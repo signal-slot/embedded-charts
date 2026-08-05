@@ -70,6 +70,8 @@ fn test_curve_chart_style_setters() {
         fill_color: Some(Rgb565::BLUE),
         smooth: false,
         smooth_subdivisions: 8,
+        #[cfg(feature = "anti-aliasing")]
+        anti_alias: None,
     };
 
     chart.set_style(style.clone());
@@ -138,6 +140,8 @@ fn test_curve_chart_base_chart_access() {
         fill_color: None,
         smooth: false,
         smooth_subdivisions: 8,
+        #[cfg(feature = "anti-aliasing")]
+        anti_alias: None,
     });
 
     assert_eq!(chart.style().line_color, Rgb565::RED);

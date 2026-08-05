@@ -719,6 +719,8 @@ mod tests {
             markers: None,
             smooth: true,
             smooth_subdivisions: 10,
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         };
         chart.set_style(style);
         assert_eq!(chart.style().line_color, Rgb565::MAGENTA);

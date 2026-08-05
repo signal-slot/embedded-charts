@@ -8,6 +8,9 @@
 mod base;
 pub mod optimized;
 
+#[cfg(feature = "anti-aliasing")]
+pub mod aa;
+
 // Re-export the text module from base
 pub use base::text;
 

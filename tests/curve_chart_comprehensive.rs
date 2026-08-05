@@ -438,6 +438,8 @@ mod curve_tests {
             }),
             smooth: false,          // Not used in CurveChart
             smooth_subdivisions: 8, // Not used in CurveChart
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         };
 
         chart.set_style(new_style.clone());
@@ -486,6 +488,8 @@ mod curve_tests {
             markers: None,
             smooth: false,
             smooth_subdivisions: 8,
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         };
         base_chart_mut.set_style(new_style);
 

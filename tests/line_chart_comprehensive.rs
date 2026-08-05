@@ -570,6 +570,8 @@ fn test_line_chart_style_accessors() {
         markers: None,
         smooth: false,
         smooth_subdivisions: 8,
+        #[cfg(feature = "anti-aliasing")]
+        anti_alias: None,
     };
 
     // Test with fill color

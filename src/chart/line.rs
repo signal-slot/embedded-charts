@@ -172,8 +172,7 @@ pub struct LineChart<C: PixelColor> {
 ///     fill_area: true,
 ///     fill_color: Some(Rgb565::CSS_LIGHT_BLUE),
 ///     markers: Some(MarkerStyle::default()),
-///     smooth: false,
-///     smooth_subdivisions: 8,
+///     ..Default::default()
 /// };
 /// ```
 #[derive(Debug, Clone)]
@@ -204,6 +203,13 @@ pub struct LineChartStyle<C: PixelColor> {
     pub smooth: bool,
     /// Number of subdivisions for smooth curves (only used when smooth = true)
     pub smooth_subdivisions: u32,
+    /// Anti-aliased line rendering (requires the `anti-aliasing` feature).
+    ///
+    /// When set, the polyline is drawn with per-pixel coverage blended
+    /// against the configured background color instead of with hard
+    /// Bresenham strokes. See [`crate::render::aa::AntiAlias`].
+    #[cfg(feature = "anti-aliasing")]
+    pub anti_alias: Option<crate::render::aa::AntiAlias<C>>,
 }
 
 /// Marker style configuration for data points.
@@ -342,8 +348,7 @@ where
     ///     fill_area: true,
     ///     fill_color: Some(Rgb565::CSS_LIGHT_CORAL),
     ///     markers: None,
-    ///     smooth: false,
-    ///     smooth_subdivisions: 8,
+    ///     ..Default::default()
     /// };
     /// chart.set_style(style);
     /// ```
@@ -488,6 +493,63 @@ where
             - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i32;
 
         Point::new(screen_x, screen_y)
+    }
+
+    /// [`Self::transform_point`] without the final rounding, for
+    /// sub-pixel-accurate anti-aliased rendering.
+    #[cfg(feature = "anti-aliasing")]
+    fn transform_point_f32<P>(
+        &self,
+        point: &P,
+        data_bounds: &DataBounds<P::X, P::Y>,
+        viewport: Rectangle,
+    ) -> (f32, f32)
+    where
+        P: DataPoint,
+        P::X: NumericConversion<P::X> + Into<f32> + Copy,
+        P::Y: NumericConversion<P::Y> + Into<f32> + Copy,
+    {
+        let data_x = point.x().into().to_number();
+        let data_y = point.y().into().to_number();
+
+        let (min_x, max_x) = if let Some(ref x_axis) = self.x_axis {
+            let axis_min: f32 = x_axis.min();
+            let axis_max: f32 = x_axis.max();
+            (axis_min.to_number(), axis_max.to_number())
+        } else {
+            (
+                data_bounds.min_x.into().to_number(),
+                data_bounds.max_x.into().to_number(),
+            )
+        };
+        let (min_y, max_y) = if let Some(ref y_axis) = self.y_axis {
+            let axis_min: f32 = y_axis.min();
+            let axis_max: f32 = y_axis.max();
+            (axis_min.to_number(), axis_max.to_number())
+        } else {
+            (
+                data_bounds.min_y.into().to_number(),
+                data_bounds.max_y.into().to_number(),
+            )
+        };
+
+        let draw_area = self.config.margins.apply_to(viewport);
+
+        let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
+            f32::from_number(data_x - min_x) / f32::from_number(max_x - min_x)
+        } else {
+            0.5
+        };
+        let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
+            f32::from_number(data_y - min_y) / f32::from_number(max_y - min_y)
+        } else {
+            0.5
+        };
+
+        let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
+        let screen_y = (draw_area.top_left.y + draw_area.size.height as i32 - 1) as f32
+            - norm_y * (draw_area.size.height as f32 - 1.0);
+        (screen_x, screen_y)
     }
 
     /// Draw markers at data points
@@ -779,13 +841,35 @@ where
         }
 
         // Draw lines between consecutive points
-        let line_style = PrimitiveStyle::with_stroke(self.style.line_color, self.style.line_width);
-        for window in screen_points.windows(2) {
-            if let [p1, p2] = window {
-                Line::new(*p1, *p2)
-                    .into_styled(line_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+        let mut drew_anti_aliased = false;
+        #[cfg(feature = "anti-aliasing")]
+        if let Some(ref aa) = self.style.anti_alias {
+            let mut aa_points: heapless::Vec<(f32, f32), 256> = heapless::Vec::new();
+            for point in data.iter() {
+                aa_points
+                    .push(self.transform_point_f32(&point, &data_bounds, viewport))
+                    .map_err(|_| ChartError::MemoryFull)?;
+            }
+            crate::render::aa::draw_aa_polyline(
+                &aa_points,
+                self.style.line_width as f32,
+                self.style.line_color,
+                aa,
+                target,
+            )
+            .map_err(|_| ChartError::RenderingError)?;
+            drew_anti_aliased = true;
+        }
+        if !drew_anti_aliased {
+            let line_style =
+                PrimitiveStyle::with_stroke(self.style.line_color, self.style.line_width);
+            for window in screen_points.windows(2) {
+                if let [p1, p2] = window {
+                    Line::new(*p1, *p2)
+                        .into_styled(line_style)
+                        .draw(target)
+                        .map_err(|_| ChartError::RenderingError)?;
+                }
             }
         }
 
@@ -824,6 +908,8 @@ where
             markers: None,
             smooth: false,
             smooth_subdivisions: 8,
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         }
     }
 }
@@ -870,6 +956,19 @@ where
     /// Set the line color
     pub fn line_color(mut self, color: C) -> Self {
         self.style.line_color = color;
+        self
+    }
+
+    /// Draw the line anti-aliased, blended against `background` (the
+    /// color the chart line is drawn over). Requires the `anti-aliasing`
+    /// feature; see [`crate::render::aa::AntiAlias::over`].
+    #[cfg(feature = "anti-aliasing")]
+    pub fn anti_alias(mut self, background: C) -> Self
+    where
+        C: Into<embedded_graphics::pixelcolor::Rgb888>,
+        embedded_graphics::pixelcolor::Rgb888: Into<C>,
+    {
+        self.style.anti_alias = Some(crate::render::aa::AntiAlias::over(background));
         self
     }
 
@@ -1068,6 +1167,8 @@ mod tests {
             markers: Some(MarkerStyle::default()),
             smooth: true,
             smooth_subdivisions: 12,
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         };
         chart.set_style(style.clone());
         assert_eq!(chart.style().line_color, Rgb565::MAGENTA);
@@ -1780,6 +1881,19 @@ where
     /// Set the line color
     pub fn line_color(mut self, color: C) -> Self {
         self.base_builder = self.base_builder.line_color(color);
+        self
+    }
+
+    /// Draw the line anti-aliased, blended against `background` (the
+    /// color the chart line is drawn over). Requires the `anti-aliasing`
+    /// feature; see [`crate::render::aa::AntiAlias::over`].
+    #[cfg(feature = "anti-aliasing")]
+    pub fn anti_alias(mut self, background: C) -> Self
+    where
+        C: Into<embedded_graphics::pixelcolor::Rgb888>,
+        embedded_graphics::pixelcolor::Rgb888: Into<C>,
+    {
+        self.base_builder = self.base_builder.anti_alias(background);
         self
     }
 
