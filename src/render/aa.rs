@@ -63,8 +63,14 @@ fn distance_to_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
     sqrt(ex * ex + ey * ey)
 }
 
+/// How steep the opaque-to-transparent edge ramp is. 1.0 gives a full
+/// pixel of gradient on each side, which reads as a blurry line; 1.5
+/// keeps the interior solid and confines the gradient to roughly the
+/// outer two-thirds of a pixel.
+const EDGE_SHARPNESS: f32 = 1.5;
+
 fn coverage(p: (f32, f32), a: (f32, f32), b: (f32, f32), half_width: f32) -> f32 {
-    (half_width + 0.5 - distance_to_segment(p, a, b)).clamp(0.0, 1.0)
+    ((half_width + 0.5 - distance_to_segment(p, a, b)) * EDGE_SHARPNESS).clamp(0.0, 1.0)
 }
 
 fn blend(bg: Rgb888, fg: Rgb888, t: f32) -> Rgb888 {
