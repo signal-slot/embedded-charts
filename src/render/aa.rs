@@ -47,7 +47,14 @@ impl<C: PixelColor> AntiAlias<C> {
 }
 
 fn sqrt(x: f32) -> f32 {
-    f32::from_number(Math::sqrt(x.to_number()))
+    // The fixed/micromath backends approximate sqrt to a few percent,
+    // which is visible as thickness ripple along an anti-aliased line;
+    // one Newton-Raphson step brings the error below 1e-4.
+    let estimate = f32::from_number(Math::sqrt(x.to_number()));
+    if estimate <= f32::EPSILON {
+        return 0.0;
+    }
+    0.5 * (estimate + x / estimate)
 }
 
 /// Distance from point `p` to the segment `a`-`b`.
