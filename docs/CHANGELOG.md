@@ -7,25 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+- **MSRV raised from 1.83 to 1.88** (required by heapless 0.9.4).
+- **heapless 0.8 -> 0.9.4.** heapless types appear in the public API, so downstream crates must use a compatible heapless 0.9 version.
+- **`AxisScale::Custom(Box<dyn ScaleTransform>)` now requires the `alloc` feature.** It is enabled by `std` (the default), but `no_std` users who relied on it must enable `alloc` and provide a global allocator.
+- **`GridContainer::Custom` now holds `CustomGrid<C>` directly instead of `Box<CustomGrid<C>>`**, so custom grids need no heap allocation.
+- **Default features changed:** `integer-math` is no longer in `default` (now `std` + `basic-charts`). `std` already enabled `floating-point`, so the default backend is unchanged in practice, but builds that depended on `integer-math` being enabled by default must enable it explicitly.
+- **Math backend selection now follows a documented precedence** (`floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`). `std` and `no_std` enable `floating-point`, so to use another backend, disable default features and do not enable `std`/`no_std`. The `config::*` helpers now report the active backend.
+- The unused optional `nb` dependency and the optional `embedded-graphics-simulator` dependency were removed (the simulator remains a dev-dependency). Any `nb` or `embedded-graphics-simulator` implicit features no longer exist.
+
 ### Added
-- Interactive capabilities (mouse/touch interaction, zoom/pan, data point selection)
-- Advanced animation features (timeline management, chart morphing, physics-based animations)
-- Performance optimization tools (advanced profiling, rendering optimization)
+- **Anti-aliased line rendering** (`render::aa`): coverage-based anti-aliased polylines with rounded joints and caps, enabled via the `anti-aliasing` feature and `LineChartBuilder::anti_alias(background)`. Colors are blended against the named background colour.
+- **Optional `alloc` feature**, enabled by `std`. Without it the crate never references the `alloc` crate.
+- **Display-specific rendering optimizations** (`render::optimized`).
+- **Platform-specific optimizations** for ARM, RISC-V and ESP32 (`platform` module), plus a windowed platform optimization demo example.
+- **Memory pool management** for fragmentation prevention (`memory::pool`).
+- **Benchmarking infrastructure** (criterion benches) and simple examples without SDL2 dependency for release artifacts.
+- **No-allocator link check:** a standalone `tests/no-alloc-link` binary crate and a `no-alloc-link` CI job that link the crate for `thumbv6m-none-eabi` without a global allocator.
+- Comprehensive CI checks for the release workflow.
 
 ### Changed
-- TBD
-
-### Deprecated
-- TBD
-
-### Removed
-- TBD
+- Legends are now rendered without heap allocation (no temporary `Vec` of visible entries), and custom grids are stored without `Box`.
+- `no_std` builds no longer need a global allocator; `alloc` is only used when the `alloc` feature is enabled.
+- Updated `micromath` to 2.2.0 and `criterion` to 0.6.
+- Math backend precedence is documented in `Cargo.toml`, the crate docs and `math`, and applied consistently to `Number` and the `Math` provider.
+- Updated GitHub Actions to Node 24 majors, replaced archived release actions, and fixed Dependabot configuration.
+- Replaced the roadmap with a release-focused plan and removed outdated planning documents.
+- Test coverage raised from 44% to 68% with new tests for axes, grid, layout, style and chart modules; tests are gated for `no_std` and all math backends.
 
 ### Fixed
-- TBD
+- **Issue #50:** `no_std` binaries using `default-features = false, features = ["no_std"]` failed to link with "no global memory allocator found".
+- Anti-aliased line width is now independent of direction and sub-pixel position (sqrt refinement for approximate backends, blending in approximately linear light); the edge ramp was sharpened and restored to unit slope.
+- Fixed `micromath` `F32Ext` import for `no_std` builds without a math backend.
+- Fixed `fixed-point` feature compilation issues, benchmark out-of-bounds drawing and `MockDisplay` bounds in examples.
+- Resolved Clippy errors from Rust 1.97, rustfmt issues and CI failures across feature combinations.
 
 ### Security
-- TBD
+- Resolved RustSec advisories by updating `serde_json` (1.0.157), `heapless` (0.9.4), `crossbeam-epoch`, `rand` and `anyhow`.
 
 ## [0.3.0] - 2025-06-23
 
