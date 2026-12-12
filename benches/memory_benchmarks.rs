@@ -36,6 +36,7 @@ fn bench_chart_memory_footprint(c: &mut Criterion) {
         });
     });
 
+    #[cfg(feature = "pie")]
     group.bench_function("pie_chart_size", |b| {
         b.iter(|| {
             let chart: PieChart<embedded_graphics::pixelcolor::Rgb565> =
@@ -364,6 +365,7 @@ fn generate_memory_report() {
         "  BarChart<Rgb565>: {} bytes",
         mem::size_of::<BarChart<Rgb565>>()
     );
+    #[cfg(feature = "pie")]
     println!(
         "  PieChart<Rgb565>: {} bytes",
         mem::size_of::<PieChart<Rgb565>>()

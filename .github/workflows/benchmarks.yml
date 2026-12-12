@@ -124,11 +124,11 @@ jobs:
     
     - name: Run memory benchmarks for ${{ matrix.features }}
       run: |
-        cargo bench --no-default-features --features "${{ matrix.features }}" --bench memory_usage
+        cargo bench --no-default-features --features "${{ matrix.features }}" --bench memory_benchmarks
     
     - name: Upload memory benchmark results
       uses: actions/upload-artifact@v4
       with:
         name: memory-benchmark-${{ strategy.job-index }}
-        path: target/criterion/memory_usage
+        path: target/criterion
         retention-days: 30
