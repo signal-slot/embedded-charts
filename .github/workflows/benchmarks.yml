@@ -1,10 +1,16 @@
 name: Performance Benchmarks
 
+# Pull requests run only a light subset (simple_benchmarks and the memory matrix).
+# The full suite and the analysis jobs run on push to main, the weekly schedule
+# and manual dispatch.
 on:
   push:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    # Run benchmarks weekly on Sunday at 3 AM UTC
+    - cron: '0 3 * * 0'
   workflow_dispatch:
     inputs:
       compare_to:
@@ -17,118 +23,320 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  benchmark:
-    name: Run Performance Benchmarks
+  benchmark-light:
+    name: Light Benchmarks (pull requests)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    
     steps:
-    - uses: actions/checkout@v4
-    
+    - uses: actions/checkout@v7
+
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry, git index and build
+      uses: actions/cache@v6
       with:
-        components: rustfmt, clippy
-    
-    - name: Cache cargo registry
-      uses: actions/cache@v4
-      with:
-        path: ~/.cargo/registry
-        key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-    
-    - name: Cache cargo index
-      uses: actions/cache@v4
-      with:
-        path: ~/.cargo/git
-        key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
-    
-    - name: Cache cargo build
-      uses: actions/cache@v4
-      with:
-        path: target
-        key: ${{ runner.os }}-cargo-build-bench-${{ hashFiles('**/Cargo.lock') }}
-    
-    # Install required system dependencies
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-bench-light-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-bench-light-
+          ${{ runner.os }}-cargo-
+
     - name: Install system dependencies
       run: |
         sudo apt-get update
         sudo apt-get install -y libsdl2-dev
-    
-    # Run benchmarks and save results
-    - name: Run benchmarks
-      run: |
-        cargo bench --all-features
-    
-    # Note: Benchmark comparison steps removed temporarily
-    # The criterion baseline features need proper configuration
-    
-    # Upload benchmark results as artifacts
+
+    - name: Run light benchmarks
+      run: cargo bench --all-features --bench simple_benchmarks
+
     - name: Upload benchmark results
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
-        name: benchmark-results
+        name: benchmark-light-results
         path: target/criterion
         retention-days: 30
-    
+
     # Comment on PR with performance changes (if significant)
     - name: Comment PR with benchmark results
       # Dependabot and fork PRs get a read-only token and cannot comment
       if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       with:
         script: |
-          const fs = require('fs');
-          const path = require('path');
-          
-          // Check if there are any significant performance changes
-          // This is a simplified version - you might want to parse criterion output more carefully
           const comment = `## Performance Benchmark Results
-          
-          Benchmarks have been run comparing this PR against the base branch.
-          
+
+          A light benchmark subset (simple_benchmarks) has been run for this PR.
+          The full suite runs on push to main.
+
           Full results are available as artifacts in the [Actions tab](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
-          
+
           To run benchmarks locally:
           \`\`\`bash
           cargo bench --all-features
           \`\`\``;
-          
-          github.rest.issues.createComment({
+
+          await github.rest.issues.createComment({
             issue_number: context.issue.number,
             owner: context.repo.owner,
             repo: context.repo.repo,
             body: comment
           });
 
-  # Run memory-specific benchmarks on different feature combinations
+  benchmark-full:
+    name: Full Benchmarks
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry, git index and build
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-bench-full-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-bench-full-
+          ${{ runner.os }}-cargo-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Run all benchmarks
+      run: cargo bench --all-features
+
+    - name: Upload benchmark results
+      uses: actions/upload-artifact@v7
+      with:
+        name: benchmark-full-results
+        path: target/criterion
+        retention-days: 30
+
   memory-benchmarks:
     name: Memory Usage Benchmarks
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         features:
           - "no_std,line,bar,minimal-memory"
           - "no_std,basic-charts,integer-math"
           - "std,basic-charts,floating-point"
           - "std,basic-charts,advanced-charts,animations"
-    
     steps:
-    - uses: actions/checkout@v4
-    
+    - uses: actions/checkout@v7
+
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
-    
+
+    - name: Cache cargo registry, git index and build
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-bench-mem-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-bench-mem-
+          ${{ runner.os }}-cargo-
+
     - name: Install system dependencies
       run: |
         sudo apt-get update
         sudo apt-get install -y libsdl2-dev
-    
+
     - name: Run memory benchmarks for ${{ matrix.features }}
       run: |
         cargo bench --no-default-features --features "${{ matrix.features }}" --bench memory_benchmarks
-    
+
     - name: Upload memory benchmark results
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: memory-benchmark-${{ strategy.job-index }}
         path: target/criterion
         retention-days: 30
+
+  test-timing:
+    name: Test Timing
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry, git index and build
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-bench-timing-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-bench-timing-
+          ${{ runner.os }}-cargo-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Run benchmark tests (performance tests)
+      run: |
+        echo "## Performance Test Results" > benchmark-results.md
+        echo "" >> benchmark-results.md
+
+        # Run tests in release mode for performance measurement
+        echo "### Default features performance" >> benchmark-results.md
+        time cargo test --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+        echo "" >> benchmark-results.md
+
+        echo "### All features performance" >> benchmark-results.md
+        time cargo test --all-features --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+        echo "" >> benchmark-results.md
+
+        echo "### Minimal features performance" >> benchmark-results.md
+        time cargo test --no-default-features --features "no_std,integer-math" --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+
+    - name: Upload test timing results
+      uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: test-timing-results
+        path: benchmark-results.md
+
+  memory-usage:
+    name: Memory Usage Analysis
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry, git index and build
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-bench-size-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-bench-size-
+          ${{ runner.os }}-cargo-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev valgrind
+
+    - name: Analyze library size and dependencies
+      run: |
+        echo "## Library Size and Dependency Analysis" > memory-report.md
+        echo "" >> memory-report.md
+
+        # Build examples with different feature combinations to analyze memory usage
+        echo "### Default features - Example builds" >> memory-report.md
+        cargo build --release --examples
+        echo "Example binaries built successfully" >> memory-report.md
+        echo "" >> memory-report.md
+
+        echo "### Minimal embedded features (no_std + integer-math)" >> memory-report.md
+        echo "Feature set: no_std, integer-math, minimal-memory" >> memory-report.md
+        cargo check --release --no-default-features --features "no_std,integer-math,minimal-memory" 2>&1 | tee -a memory-report.md
+        echo "" >> memory-report.md
+
+        echo "### Balanced embedded features (no_std + fixed-point)" >> memory-report.md
+        echo "Feature set: no_std, fixed-point, basic-charts" >> memory-report.md
+        cargo check --release --no-default-features --features "no_std,fixed-point,basic-charts" 2>&1 | tee -a memory-report.md
+        echo "" >> memory-report.md
+
+        echo "### Full embedded features (no_std + floating-point)" >> memory-report.md
+        echo "Feature set: no_std, floating-point, scatter, gauge" >> memory-report.md
+        cargo check --release --no-default-features --features "no_std,floating-point,scatter,gauge" 2>&1 | tee -a memory-report.md
+        echo "" >> memory-report.md
+
+        echo "### Dependency analysis" >> memory-report.md
+        echo "Dependency tree for minimal configuration:" >> memory-report.md
+        cargo tree --no-default-features --features "no_std,integer-math,minimal-memory" >> memory-report.md
+
+    - name: Upload memory analysis
+      uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: memory-analysis
+        path: memory-report.md
+
+  compile-time:
+    name: Compile Time Analysis
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry, git index and build
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-bench-compile-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-bench-compile-
+          ${{ runner.os }}-cargo-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Measure compile times
+      run: |
+        echo "## Compile Time Analysis" > compile-time-report.md
+        echo "" >> compile-time-report.md
+
+        # Clean build
+        cargo clean
+
+        # Measure compile time for different feature sets
+        echo "### Default features" >> compile-time-report.md
+        time cargo build --timings=html,json 2>&1 | tee -a compile-time-report.md
+        echo "" >> compile-time-report.md
+
+        cargo clean
+        echo "### Minimal embedded features" >> compile-time-report.md
+        time cargo build --no-default-features --features "no_std,integer-math,minimal-memory" --timings=html,json 2>&1 | tee -a compile-time-report.md
+        echo "" >> compile-time-report.md
+
+        cargo clean
+        echo "### All features" >> compile-time-report.md
+        time cargo build --all-features --timings=html,json 2>&1 | tee -a compile-time-report.md
+
+    - name: Upload compile time analysis
+      uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: compile-time-analysis
+        path: |
+          compile-time-report.md
+          target/cargo-timings/cargo-timing-*.html
