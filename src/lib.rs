@@ -228,6 +228,15 @@
 //! ## System Optimization
 //!
 //! ### Feature Configuration
+//!
+//! Math backends (`floating-point`, `libm-math`, `fixed-point`, `cordic-math`,
+//! `integer-math`) are selected at compile time. Enabling several is allowed, because
+//! cargo unifies features across a dependency graph; the highest-precedence one wins:
+//! `floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`.
+//! The `std` and `no_std` features enable `floating-point`, so to use another backend
+//! disable default features and don't enable `std`/`no_std`. With no backend enabled,
+//! a plain `f32` fallback is used. See [`config::math_backend`] for the active one.
+//!
 //! Choose the appropriate feature set for your target system's capabilities:
 //!
 //! ```toml
@@ -415,19 +424,32 @@ pub mod config {
         cfg!(feature = "std")
     }
 
-    /// Check if floating-point math is available
+    /// Check if the `floating-point` (micromath) backend is the active math backend
     pub const fn has_floating_point() -> bool {
         cfg!(feature = "floating-point")
     }
 
-    /// Check if fixed-point math is available
+    /// Check if the fixed-point backend is the active math backend
+    /// (i.e. `fixed-point` is enabled and no higher-precedence backend is)
     pub const fn has_fixed_point() -> bool {
-        cfg!(feature = "fixed-point")
+        cfg!(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ))
     }
 
-    /// Check if integer-only math is being used
+    /// Check if the integer-only backend is the active math backend
+    /// (i.e. `integer-math` is enabled and no higher-precedence backend is)
     pub const fn has_integer_math() -> bool {
-        cfg!(feature = "integer-math")
+        cfg!(all(
+            feature = "integer-math",
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        ))
     }
 
     /// Check if animations are available
@@ -480,29 +502,15 @@ pub mod config {
         return "default-floating-point";
     }
 
-    /// Get the system configuration category based on enabled features
+    /// Get the system configuration category based on the active math backend
     pub const fn system_category() -> &'static str {
-        #[cfg(feature = "integer-math")]
-        {
+        if has_integer_math() {
             "minimal"
-        }
-        #[cfg(all(feature = "fixed-point", not(feature = "integer-math")))]
-        {
+        } else if has_fixed_point() {
             "balanced"
-        }
-        #[cfg(all(
-            feature = "floating-point",
-            not(any(feature = "integer-math", feature = "fixed-point"))
-        ))]
-        {
+        } else if cfg!(feature = "floating-point") {
             "full-featured"
-        }
-        #[cfg(not(any(
-            feature = "integer-math",
-            feature = "fixed-point",
-            feature = "floating-point"
-        )))]
-        {
+        } else {
             "default"
         }
     }
