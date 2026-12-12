@@ -253,6 +253,32 @@ jobs:
     - name: Build with static-only features
       run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,static-only"
 
+  no-alloc-link:
+    name: No-allocator Link
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv6m-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          tests/no-alloc-link/target
+        key: ${{ runner.os }}-cargo-no-alloc-link-${{ hashFiles('tests/no-alloc-link/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-no-alloc-link-
+
+    - name: Link a binary without a global allocator
+      working-directory: tests/no-alloc-link
+      run: cargo build --release
+
   docs:
     name: Documentation
     runs-on: ubuntu-latest
