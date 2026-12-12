@@ -471,7 +471,15 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(feature = "integer-math"))] // Skip for integer-math to avoid overflow
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))] // Skip when the integer backend is active to avoid overflow
     fn test_linear_tick_generator() {
         let generator = LinearTickGenerator::new(5);
         let ticks = generator.generate_ticks(0.0f32, 10.0f32, 10);
@@ -488,7 +496,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))] // Skip for fixed-point and integer-math to avoid overflow
+    #[cfg(not(any(
+        all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ),
+        all(
+            feature = "integer-math",
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        )
+    )))] // Skip when the fixed-point or integer backend is active to avoid overflow
     fn test_linear_tick_generator_with_minor_ticks() {
         let generator = LinearTickGenerator::new(3).with_minor_ticks(2);
         let ticks = generator.generate_ticks(0.0f32, 10.0f32, 20);
@@ -518,7 +540,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))] // Skip for fixed-point and integer-math to avoid overflow
+    #[cfg(not(any(
+        all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ),
+        all(
+            feature = "integer-math",
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        )
+    )))] // Skip when the fixed-point or integer backend is active to avoid overflow
     fn test_log_tick_generator() {
         let generator = LogTickGenerator::new();
         let ticks = generator.generate_ticks(1.0f32, 1000.0f32, 10);
