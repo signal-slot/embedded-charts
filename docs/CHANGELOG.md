@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Anti-aliased line rendering** (`render::aa`): coverage-based anti-aliased polylines with rounded joints and caps, enabled via the `anti-aliasing` feature and `LineChartBuilder::anti_alias(background)`. Colors are blended against the named background colour.
+- **Anti-aliased pie charts and scatter markers:** the `anti-aliasing` feature now also covers pie charts (slices, outer arc edges, donut hole and blended edges between slices) and circular scatter markers through `PieChartBuilder::anti_alias(background)` / `ScatterChartBuilder::anti_alias(background)` (the `anti_alias` style option). Bar charts need no option and stay crisp because their edges are axis-aligned.
 - **Optional `alloc` feature**, enabled by `std`. Without it the crate never references the `alloc` crate.
 - **Display-specific rendering optimizations** (`render::optimized`).
 - **Platform-specific optimizations** for ARM, RISC-V and ESP32 (`platform` module), plus a windowed platform optimization demo example.
