@@ -144,7 +144,7 @@ fn test_grid_container_variants() {
     // Test Custom variant with fresh display
     display = create_test_display::<Rgb565>();
     let custom_grid = CustomGrid::vertical().with_lines(&[25, 50]);
-    let custom_container = GridContainer::Custom(Box::new(custom_grid));
+    let custom_container = GridContainer::Custom(custom_grid);
     assert_eq!(custom_container.orientation(), GridOrientation::Vertical);
     let result = custom_container.draw(viewport, &mut display);
     assert!(result.is_ok());
@@ -265,7 +265,7 @@ fn test_grid_system_with_different_grid_types() {
     grid_system.set_horizontal_grid(GridContainer::TickBasedF32(TickBasedGrid::horizontal()));
 
     let custom_grid = CustomGrid::vertical().with_lines(&[20, 40]);
-    grid_system.set_vertical_grid(GridContainer::Custom(Box::new(custom_grid)));
+    grid_system.set_vertical_grid(GridContainer::Custom(custom_grid));
 
     // Draw grid types separately to avoid overlap
     let mut h_only_system = GridSystem::new();
@@ -276,7 +276,7 @@ fn test_grid_system_with_different_grid_types() {
     display = create_test_display::<Rgb565>();
     let mut v_only_system = GridSystem::new();
     let custom_grid = CustomGrid::vertical().with_lines(&[20, 40]);
-    v_only_system.set_vertical_grid(GridContainer::Custom(Box::new(custom_grid)));
+    v_only_system.set_vertical_grid(GridContainer::Custom(custom_grid));
     let result = v_only_system.draw(viewport, &mut display);
     assert!(result.is_ok());
 }
@@ -288,7 +288,7 @@ fn test_grid_container_visibility() {
         GridContainer::Linear(LinearGrid::horizontal(GridSpacing::Pixels(20))),
         GridContainer::TickBasedF32(TickBasedGrid::<f32, Rgb565>::vertical()),
         GridContainer::TickBasedI32(TickBasedGrid::<i32, Rgb565>::horizontal()),
-        GridContainer::Custom(Box::new(CustomGrid::vertical())),
+        GridContainer::Custom(CustomGrid::vertical()),
     ];
 
     for container in containers {

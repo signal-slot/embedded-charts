@@ -8,15 +8,6 @@ pub mod style;
 pub mod traits;
 pub mod types;
 
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-extern crate alloc;
-
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-use alloc::boxed::Box;
-
-#[cfg(not(all(feature = "no_std", not(feature = "std"))))]
-use std::boxed::Box;
-
 // Re-export main types
 pub use builder::{CustomGridBuilder, GridBuilder, LinearGridBuilder, TickBasedGridBuilder};
 pub use style::{GridLineStyle, GridStyle, GridVisibility, MajorGridStyle, MinorGridStyle};
@@ -47,6 +38,8 @@ pub struct GridSystem<C: PixelColor> {
 
 /// Container for different grid types
 #[derive(Debug)]
+// CustomGrid is stored inline: boxing would require a global allocator on no_std.
+#[allow(clippy::large_enum_variant)]
 pub enum GridContainer<C: PixelColor> {
     /// Linear grid
     Linear(LinearGrid<C>),
@@ -55,7 +48,7 @@ pub enum GridContainer<C: PixelColor> {
     /// Tick-based grid for i32 values
     TickBasedI32(TickBasedGrid<i32, C>),
     /// Custom grid
-    Custom(Box<CustomGrid<C>>),
+    Custom(CustomGrid<C>),
 }
 
 impl<C: PixelColor + 'static> GridContainer<C> {

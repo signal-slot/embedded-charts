@@ -1,14 +1,5 @@
 //! Grid builder implementations for fluent configuration.
 
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-extern crate alloc;
-
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-use alloc::boxed::Box;
-
-#[cfg(not(all(feature = "no_std", not(feature = "std"))))]
-use std::boxed::Box;
-
 use crate::grid::{
     style::{GridStyle, GridVisibility, MajorGridStyle, MinorGridStyle},
     traits::{Grid, GridOrientation},
@@ -88,7 +79,7 @@ where
     pub fn horizontal_custom(mut self, positions: &[i32]) -> Self {
         let mut grid = CustomGrid::horizontal();
         grid.add_lines(positions);
-        self.horizontal_grid = Some(GridContainer::Custom(Box::new(grid)));
+        self.horizontal_grid = Some(GridContainer::Custom(grid));
         self
     }
 
@@ -96,7 +87,7 @@ where
     pub fn vertical_custom(mut self, positions: &[i32]) -> Self {
         let mut grid = CustomGrid::vertical();
         grid.add_lines(positions);
-        self.vertical_grid = Some(GridContainer::Custom(Box::new(grid)));
+        self.vertical_grid = Some(GridContainer::Custom(grid));
         self
     }
 
