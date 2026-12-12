@@ -1,91 +1,79 @@
 # embedded-charts Roadmap
 
-## Overview
+This roadmap describes where embedded-charts is heading. It favors shipping what already exists and keeping the `no_std` promise over adding new features.
 
-This document outlines the development roadmap for embedded-charts, providing a high-level view of planned releases and their major features. For detailed planning, see the specific release plan documents in the `docs/` directory.
+## Released
 
-## Release Timeline
+| Version | Date | Theme |
+|---------|------|-------|
+| v0.1.0 | 2025-06-02 | Chart types (line, bar, pie, scatter, gauge, stacked), axes, grids, legends, animations |
+| v0.2.0 | 2025-06-15 | Smooth curve interpolation, test infrastructure |
+| v0.3.0 | 2025-06-23 | Gradients, axis scales, dashboard layouts, data aggregation, streaming |
 
-### ✅ v0.1.0 (Released: June 2, 2025)
-**Theme:** "Foundation Release"
-- Complete chart type implementations (line, bar, pie, scatter, gauge, stacked)
-- Advanced rendering system with axes, grids, and legends
-- Animation framework with streaming support
-- Full no_std compatibility
-- 24 working examples
+See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 
-### ✅ v0.2.0 (Released: June 15, 2025)
-**Theme:** "Smooth Curves & Quality"
-- Smooth curve interpolation system (Linear, Cubic Spline, Catmull-Rom, Bezier)
-- Enhanced testing infrastructure (Phase 1.1 complete)
-- Improved no_std support and memory management
-- Fixed all major CI/CD issues
-- Test coverage baseline: 44.05%
+## Planned
 
-### 🎯 v0.3.0 (Target: December 2025)
-**Theme:** "Production Maturity & Performance Excellence"
-- Test coverage improvement: 44% → 65%
-- Performance optimization: 20-30% faster rendering
-- Memory optimization: 15-25% smaller footprint
-- Interactive framework foundation
-- Enhanced animations (physics-based)
-- New charts: Heatmap, Box Plot
-- Developer tools suite
+### v0.4.0: Ship what is on `main`
 
-[Detailed plan: docs/RELEASE_PLAN_v0.3.0.md](docs/RELEASE_PLAN_v0.3.0.md)
+`main` carries unreleased work since v0.3.0: anti-aliased line rendering, platform optimizations, heapless 0.9, and MSRV 1.88.
 
-### 🔮 v0.4.0 (Target: Q2 2026)
-**Theme:** "Advanced Interactivity"
-- Full interactive capabilities (zoom, pan, gestures)
-- 3D visualization prototypes
-- Hardware acceleration support
-- RTOS integration packages
-- Advanced chart types (candlestick, contour)
-- Accessibility features
+- Fix [#50](https://github.com/signal-slot/embedded-charts/issues/50): the crate must build on `no_std` targets without a global allocator.
+  - Move `alloc` usage (custom grids, custom scale transforms, legend layout, optimized renderers) behind an optional `alloc` feature, or replace it with static storage.
+- Add a CI job that links a minimal allocator-free binary for `thumbv6m-none-eabi`, so the regression cannot return.
+- Clean up the feature flags.
+  - The math backends are documented as mutually exclusive, yet the default feature set enables two of them.
+  - Remove the unused `nb` dependency.
+- Rewrite the changelog to match what is implemented, and document the breaking changes (heapless 0.9, MSRV 1.88).
 
-### 🔮 v0.5.0 (Target: Q4 2026)
-**Theme:** "Ecosystem Expansion"
-- Cloud connectivity features
+### v0.4.x: Lower the maintenance cost
+
+- Merge the two benchmark workflows and the overlapping benches; run only a light subset on pull requests.
+- Update GitHub Actions (Node 20 deprecation) and replace the archived `actions/create-release`.
+- Remove outdated planning documents under `docs/`.
+- Fix the Dependabot configuration (assignee and labels that do not exist).
+
+### v0.5.0: Proof on real hardware
+
+- Add examples that run on real boards (for example STM32 or ESP32 with SSD1306 / ST7789).
+- Measure flash and RAM usage on those boards and publish the numbers in the README.
+- Extend anti-aliasing from line charts to bar, pie, and scatter charts.
+- Validate the platform and display-specific optimizations by measurement; remove the ones that show no benefit.
+
+### v0.6.0: Focused feature additions
+
+- New chart types with clear embedded use cases: heatmap, box plot, error bars.
+- Minimal, input-device-independent interactivity: viewport zoom / pan and data point hit testing.
+
+### v1.0.0: API stability
+
+- Review and narrow the public API (prelude, error types).
+- Define the MSRV policy and the policy for dependencies that appear in the public API (such as heapless).
+
+## Out of scope
+
+The following items appeared in earlier roadmaps and are no longer planned. They do not fit the size and purpose of this library.
+
+- 3D visualization
+- Cloud connectivity
 - Machine learning integration
-- Industry-specific templates
-- Formal verification support
-- Platform SDK packages
-- Edge computing capabilities
-
-### 🔮 v1.0.0 (Target: 2027)
-**Theme:** "Production Certification"
-- Safety-critical certification ready
-- Complete API stability
-- Long-term support commitment
-- Enterprise features
-- Comprehensive tooling
-- Full ecosystem maturity
+- Formal verification and safety certification
 
 ## Development Principles
 
-1. **Embedded-First**: Every feature must work efficiently on resource-constrained systems
-2. **Zero Allocation**: Maintain no_std compatibility and static memory allocation
-3. **Performance**: Optimize for speed and memory usage on embedded targets
-4. **Quality**: Comprehensive testing and documentation for production use
-5. **Compatibility**: Support wide range of embedded platforms and displays
+1. **Embedded-first**: every feature must work efficiently on resource-constrained systems.
+2. **No allocator required**: the core must build and run on `no_std` targets without a global allocator.
+3. **Measured performance**: optimizations are kept only when measurements on embedded targets support them.
+4. **Honest documentation**: the README, changelog, and roadmap describe what is implemented.
+5. **Compatibility**: support a wide range of embedded platforms and displays.
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for guidelines.
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org/):
-- MAJOR version for incompatible API changes
-- MINOR version for backwards-compatible functionality additions
-- PATCH version for backwards-compatible bug fixes
-
-## Status Updates
-
-For the latest development status:
-- Check [GitHub Issues](https://github.com/signal-slot/embedded-charts/issues)
-- Review [Pull Requests](https://github.com/signal-slot/embedded-charts/pulls)
-- See [Milestones](https://github.com/signal-slot/embedded-charts/milestones)
+This project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, minor releases may contain breaking changes.
 
 ---
-*Last updated: June 15, 2025*
+*Last updated: December 12, 2026*
