@@ -139,26 +139,33 @@ fn bench_bar_chart_rendering(c: &mut Criterion) {
 
 /// Benchmark pie chart rendering
 fn bench_pie_chart_rendering(c: &mut Criterion) {
-    let mut group = c.benchmark_group("pie_chart_rendering");
+    #[cfg(feature = "pie")]
+    {
+        let mut group = c.benchmark_group("pie_chart_rendering");
 
-    for slices in &[3, 5, 8, 12, 16] {
-        group.bench_with_input(BenchmarkId::from_parameter(slices), slices, |b, &slices| {
-            let data = generate_test_data(slices);
-            let chart = PieChart::builder().radius(100).build().unwrap();
+        for slices in &[3, 5, 8, 12, 16] {
+            group.bench_with_input(BenchmarkId::from_parameter(slices), slices, |b, &slices| {
+                let data = generate_test_data(slices);
+                let chart = PieChart::builder().radius(100).build().unwrap();
 
-            b.iter(|| {
-                let mut display = create_test_display::<Rgb565>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
-                chart
-                    .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                b.iter(|| {
+                    let mut display = create_test_display::<Rgb565>();
+                    // Use larger margins to ensure no out-of-bounds drawing
+                    let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                    chart
+                        .draw(&data, &ChartConfig::default(), viewport, &mut display)
+                        .ok();
+                    black_box(display);
+                });
             });
-        });
-    }
+        }
 
-    group.finish();
+        group.finish();
+    }
+    #[cfg(not(feature = "pie"))]
+    {
+        let _ = c; // Suppress unused warning
+    }
 }
 
 /// Benchmark scatter chart rendering
