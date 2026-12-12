@@ -1,4 +1,5 @@
-//! Coverage-based anti-aliased polyline rendering.
+//! Coverage-based anti-aliased rendering of polylines, discs, rings and
+//! annular sectors.
 //!
 //! Embedded-graphics draw targets are write-only, so classic read-blend
 //! anti-aliasing is not possible in general. This module instead blends
@@ -43,6 +44,15 @@ impl<C: PixelColor> AntiAlias<C> {
             to_rgb: |c| c.into(),
             from_rgb: |c| c.into(),
         }
+    }
+
+    /// The same blending configuration with a different background color.
+    ///
+    /// Useful where a mark is drawn over something other than the chart
+    /// background, such as a pie slice edge that borders a neighbouring
+    /// slice: blend against that slice's color instead.
+    pub fn with_background(self, background: C) -> Self {
+        Self { background, ..self }
     }
 }
 
@@ -150,6 +160,215 @@ where
     Ok(())
 }
 
+/// Coverage of a pixel at `dist` from the center by a disc of `radius`
+/// (unit-slope ramp across the edge).
+fn outer_coverage(dist: f32, radius: f32) -> f32 {
+    (radius + 0.5 - dist).clamp(0.0, 1.0)
+}
+
+/// Coverage of a pixel at `dist` from the center by the outside of a hole
+/// of `radius`. A non-positive radius means no hole.
+fn inner_coverage(dist: f32, radius: f32) -> f32 {
+    if radius <= 0.0 {
+        1.0
+    } else {
+        (dist - radius + 0.5).clamp(0.0, 1.0)
+    }
+}
+
+/// Draw every pixel of the clipped box around `center` (half-extent
+/// `reach`) whose coverage, given by `cov(dx, dy)` for the offset from
+/// `center`, is positive. Each pixel is written at most once.
+fn fill_coverage<C, D, F>(
+    center: (f32, f32),
+    reach: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+    cov: F,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    F: Fn(f32, f32) -> f32,
+{
+    if reach.is_nan() || reach <= 0.0 {
+        return Ok(());
+    }
+    let bg = (aa.to_rgb)(aa.background);
+    let fg = (aa.to_rgb)(color);
+    let bounds = target.bounding_box();
+    let clip_x0 = bounds.top_left.x;
+    let clip_y0 = bounds.top_left.y;
+    let clip_x1 = clip_x0 + bounds.size.width as i32 - 1;
+    let clip_y1 = clip_y0 + bounds.size.height as i32 - 1;
+    let pad = reach + 1.0;
+    let x0 = ((center.0 - pad) as i32).max(clip_x0);
+    let x1 = ((center.0 + pad) as i32 + 1).min(clip_x1);
+    let y0 = ((center.1 - pad) as i32).max(clip_y0);
+    let y1 = ((center.1 + pad) as i32 + 1).min(clip_y1);
+
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let c = cov(px as f32 - center.0, py as f32 - center.1);
+            if c <= 0.0 {
+                continue;
+            }
+            let c = if c >= 1.0 {
+                color
+            } else {
+                (aa.from_rgb)(blend(bg, fg, c))
+            };
+            target.draw_iter(core::iter::once(Pixel(Point::new(px, py), c)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Draw an anti-aliased filled disc.
+///
+/// `center` is in screen coordinates, where integer values are pixel
+/// centers. Pixels fully inside get `color` exactly; edge pixels are
+/// blended against `aa.background` with coverage
+/// `(radius + 0.5 - distance).clamp(0, 1)`, so the summed coverage is
+/// about π·radius². Pixels are clipped to `target.bounding_box()` and each
+/// is written at most once.
+pub fn fill_aa_circle<C, D>(
+    center: (f32, f32),
+    radius: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    fill_coverage(center, radius, color, aa, target, |dx, dy| {
+        outer_coverage(sqrt(dx * dx + dy * dy), radius)
+    })
+}
+
+/// Draw an anti-aliased ring (annulus) between `inner_radius` and
+/// `outer_radius`.
+///
+/// Use it for a circle outline of stroke width `w` (radii `r ± w/2`) or
+/// for the edge band of a donut. Coverage is the minimum of the outer
+/// edge coverage `(outer_radius + 0.5 - d)` and the inner edge coverage
+/// `(d - inner_radius + 0.5)`, each clamped to `[0, 1]`; an
+/// `inner_radius` of zero or less draws a filled disc. The hole is left
+/// untouched. Coordinates, blending and clipping are as for
+/// [`fill_aa_circle`].
+pub fn draw_aa_ring<C, D>(
+    center: (f32, f32),
+    outer_radius: f32,
+    inner_radius: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    fill_coverage(center, outer_radius, color, aa, target, |dx, dy| {
+        let d = sqrt(dx * dx + dy * dy);
+        outer_coverage(d, outer_radius).min(inner_coverage(d, inner_radius))
+    })
+}
+
+/// Unit direction of `angle` in screen coordinates (y pointing down).
+fn screen_direction(angle: f32) -> (f32, f32) {
+    let x = f32::from_number(Math::cos(angle.to_number()));
+    let y = -f32::from_number(Math::sin(angle.to_number()));
+    // Renormalise: the approximate backends are a little off unit length.
+    let len = sqrt(x * x + y * y);
+    if len <= f32::EPSILON {
+        (1.0, 0.0)
+    } else {
+        (x / len, y / len)
+    }
+}
+
+/// Draw an anti-aliased annular sector (a pie slice, or a donut slice
+/// when `inner_radius > 0`).
+///
+/// Angles are in radians, counter-clockwise from +x with screen y flipped
+/// (`angle = atan2(-dy, dx)`), the convention of the pie chart. The slice
+/// sweeps counter-clockwise from `start_angle` to `end_angle`; an
+/// `end_angle` below `start_angle` wraps past 0 (so `start = 3π/2`,
+/// `end = π/4` covers the quadrant around 0). A sweep of 2π or more is a
+/// full disc or ring with no angular edges; equal angles draw nothing.
+///
+/// Radial edges are covered as in [`draw_aa_ring`]. Each angular edge
+/// gets coverage `(s + 0.5).clamp(0, 1)` from the signed distance `s` to
+/// the line of its boundary ray (positive on the slice side); the two are
+/// intersected (min) for sweeps up to π and united (max) for larger
+/// sweeps, and the result is combined with the radial coverage by min.
+/// Coordinates, blending and clipping are as for [`fill_aa_circle`].
+#[allow(clippy::too_many_arguments)]
+pub fn fill_aa_sector<C, D>(
+    center: (f32, f32),
+    outer_radius: f32,
+    inner_radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    use core::f32::consts::{PI, TAU};
+
+    let mut sweep = end_angle - start_angle;
+    if !sweep.is_finite() {
+        return Ok(());
+    }
+    if sweep < 0.0 {
+        // Wrap past 0; a bounded loop keeps garbage input cheap.
+        let mut guard = 0;
+        while sweep < 0.0 && guard < 64 {
+            sweep += TAU;
+            guard += 1;
+        }
+    }
+    if sweep >= TAU {
+        return draw_aa_ring(center, outer_radius, inner_radius, color, aa, target);
+    }
+    if sweep <= 0.0 {
+        return Ok(());
+    }
+
+    let (sx, sy) = screen_direction(start_angle);
+    let (ex, ey) = screen_direction(start_angle + sweep);
+    let union = sweep > PI;
+
+    fill_coverage(center, outer_radius, color, aa, target, |dx, dy| {
+        let d = sqrt(dx * dx + dy * dy);
+        let radial = outer_coverage(d, outer_radius).min(inner_coverage(d, inner_radius));
+        if radial <= 0.0 {
+            return 0.0;
+        }
+        // Signed distances to the boundary lines, positive on the slice
+        // side: counter-clockwise (on screen) of the start ray and
+        // clockwise of the end ray. With y pointing down these are the
+        // 2D cross products below.
+        let s_start = dx * sy - dy * sx;
+        let s_end = dy * ex - dx * ey;
+        let c_start = (s_start + 0.5).clamp(0.0, 1.0);
+        let c_end = (s_end + 0.5).clamp(0.0, 1.0);
+        let angular = if union {
+            c_start.max(c_end)
+        } else {
+            c_start.min(c_end)
+        };
+        radial.min(angular)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +399,245 @@ mod tests {
         let fg = Rgb888::new(200, 100, 50);
         assert_eq!(blend(bg, fg, 0.0), bg);
         assert_eq!(blend(bg, fg, 1.0), fg);
+    }
+
+    use core::f32::consts::{FRAC_PI_2, PI, TAU};
+    use embedded_graphics::mock_display::MockDisplay;
+
+    const BG: Rgb888 = Rgb888::BLACK;
+    const FG: Rgb888 = Rgb888::WHITE;
+
+    fn display() -> MockDisplay<Rgb888> {
+        MockDisplay::new()
+    }
+
+    fn at(d: &MockDisplay<Rgb888>, x: i32, y: i32) -> Option<Rgb888> {
+        d.get_pixel(Point::new(x, y))
+    }
+
+    /// Summed coverage of white-on-black output, in pixels.
+    fn coverage_sum(d: &MockDisplay<Rgb888>) -> f32 {
+        let mut sum = 0.0;
+        for y in 0..64 {
+            for x in 0..64 {
+                if let Some(c) = at(d, x, y) {
+                    sum += c.r() as f32 / 255.0;
+                }
+            }
+        }
+        sum
+    }
+
+    fn is_partial(c: Option<Rgb888>) -> bool {
+        matches!(c, Some(c) if c.r() > 0 && c.r() < 255)
+    }
+
+    #[test]
+    fn circle_interior_edge_and_outside() {
+        let mut d = display();
+        let aa = AntiAlias::over(BG);
+        fill_aa_circle((32.0, 32.0), 10.0, FG, &aa, &mut d).unwrap();
+        // Interior is exactly the color.
+        assert_eq!(at(&d, 32, 32), Some(FG));
+        assert_eq!(at(&d, 38, 35), Some(FG));
+        // Well outside is untouched.
+        assert_eq!(at(&d, 32, 45), None);
+        assert_eq!(at(&d, 42, 42), None);
+        assert_eq!(at(&d, 0, 0), None);
+        // On the diagonal edge (distance ~10.0 + fraction) coverage is partial.
+        assert!(is_partial(at(&d, 39, 39)), "{:?}", at(&d, 39, 39));
+        // Exactly on the radius: half coverage.
+        let c = at(&d, 42, 32).unwrap();
+        assert!((c.r() as i32 - 128).abs() <= 2, "{c:?}");
+    }
+
+    #[test]
+    fn circle_summed_coverage_is_area() {
+        for &(cx, cy, r) in &[(32.0, 32.0, 20.0), (31.3, 32.7, 12.5), (32.5, 32.5, 6.0)] {
+            let mut d = display();
+            fill_aa_circle((cx, cy), r, FG, &AntiAlias::over(BG), &mut d).unwrap();
+            let area = PI * r * r;
+            let sum = coverage_sum(&d);
+            assert!((sum - area).abs() / area < 0.02, "r={r}: {sum} vs {area}");
+        }
+    }
+
+    #[test]
+    fn circle_is_clipped_to_target() {
+        // Partly off-screen: MockDisplay panics on out-of-bounds drawing.
+        let mut d = display();
+        fill_aa_circle((2.0, 60.0), 10.0, FG, &AntiAlias::over(BG), &mut d).unwrap();
+        assert_eq!(at(&d, 0, 63), Some(FG));
+    }
+
+    #[test]
+    fn ring_hole_band_and_area() {
+        let mut d = display();
+        draw_aa_ring((32.0, 32.0), 20.0, 15.0, FG, &AntiAlias::over(BG), &mut d).unwrap();
+        // Hole and far outside are untouched.
+        assert_eq!(at(&d, 32, 32), None);
+        assert_eq!(at(&d, 40, 32), None);
+        assert_eq!(at(&d, 32, 55), None);
+        // Middle of the band is solid.
+        assert_eq!(at(&d, 32 + 17, 32), Some(FG));
+        assert_eq!(at(&d, 32, 32 - 18), Some(FG));
+        // Both edges are partial.
+        assert!(is_partial(at(&d, 32 + 20, 32)));
+        assert!(is_partial(at(&d, 32 - 15, 32)));
+        let area = PI * (20.0 * 20.0 - 15.0 * 15.0);
+        let sum = coverage_sum(&d);
+        assert!((sum - area).abs() / area < 0.03, "{sum} vs {area}");
+    }
+
+    #[test]
+    fn ring_without_hole_is_a_disc() {
+        let mut a = display();
+        let mut b = display();
+        let aa = AntiAlias::over(BG);
+        draw_aa_ring((30.4, 33.2), 9.0, 0.0, FG, &aa, &mut a).unwrap();
+        fill_aa_circle((30.4, 33.2), 9.0, FG, &aa, &mut b).unwrap();
+        a.assert_eq(&b);
+    }
+
+    #[test]
+    fn sector_first_quadrant_only() {
+        let mut d = display();
+        let aa = AntiAlias::over(BG);
+        fill_aa_sector((32.0, 32.0), 20.0, 0.0, 0.0, FRAC_PI_2, FG, &aa, &mut d).unwrap();
+        // Inside the quadrant (up and to the right on screen).
+        assert_eq!(at(&d, 40, 24), Some(FG));
+        assert_eq!(at(&d, 45, 28), Some(FG));
+        // The other quadrants are untouched (beyond the half-pixel ramp).
+        for y in 0..64 {
+            for x in 0..64 {
+                let (dx, dy) = (x - 32, y - 32);
+                if dx <= -1 || dy >= 1 {
+                    assert_eq!(at(&d, x, y), None, "({x}, {y})");
+                }
+            }
+        }
+        // Pixels on the boundary rays are half covered.
+        let c = at(&d, 40, 32).unwrap();
+        assert!((c.r() as i32 - 128).abs() <= 2, "{c:?}");
+        let c = at(&d, 32, 24).unwrap();
+        assert!((c.r() as i32 - 128).abs() <= 2, "{c:?}");
+        let area = PI * 400.0 / 4.0;
+        let sum = coverage_sum(&d);
+        assert!((sum - area).abs() / area < 0.03, "{sum} vs {area}");
+    }
+
+    #[test]
+    fn sector_diagonal_edge_is_partial() {
+        let mut d = display();
+        let aa = AntiAlias::over(BG);
+        let a = PI / 6.0;
+        fill_aa_sector((32.0, 32.0), 25.0, 0.0, a, 2.0 * a, FG, &aa, &mut d).unwrap();
+        // Point near (but not on) the start ray at 30 degrees.
+        let (x, y) = (32 + 17, 32 - 10); // angle ~30.5 degrees
+        assert!(is_partial(at(&d, x, y)), "{:?}", at(&d, x, y));
+        // Far from both rays, inside: solid.
+        assert_eq!(at(&d, 32 + 14, 32 - 14), Some(FG));
+    }
+
+    #[test]
+    fn sector_wraps_past_zero() {
+        // From -45 degrees (as 7π/4) to +45 degrees: the wedge around +x.
+        let mut d = display();
+        let aa = AntiAlias::over(BG);
+        fill_aa_sector(
+            (32.0, 32.0),
+            20.0,
+            0.0,
+            7.0 * PI / 4.0,
+            PI / 4.0,
+            FG,
+            &aa,
+            &mut d,
+        )
+        .unwrap();
+        assert_eq!(at(&d, 45, 32), Some(FG));
+        assert_eq!(at(&d, 19, 32), None);
+        assert_eq!(at(&d, 32, 20), None);
+        assert_eq!(at(&d, 32, 44), None);
+        let area = PI * 400.0 / 4.0;
+        let sum = coverage_sum(&d);
+        assert!((sum - area).abs() / area < 0.03, "{sum} vs {area}");
+    }
+
+    #[test]
+    fn sector_larger_than_pi() {
+        // Three quadrants: everything except the lower-right one on screen.
+        let mut d = display();
+        let aa = AntiAlias::over(BG);
+        fill_aa_sector(
+            (32.0, 32.0),
+            20.0,
+            0.0,
+            0.0,
+            3.0 * FRAC_PI_2,
+            FG,
+            &aa,
+            &mut d,
+        )
+        .unwrap();
+        assert_eq!(at(&d, 40, 24), Some(FG));
+        assert_eq!(at(&d, 24, 24), Some(FG));
+        assert_eq!(at(&d, 24, 40), Some(FG));
+        assert_eq!(at(&d, 40, 40), None);
+        let area = PI * 400.0 * 0.75;
+        let sum = coverage_sum(&d);
+        assert!((sum - area).abs() / area < 0.03, "{sum} vs {area}");
+    }
+
+    #[test]
+    fn sector_full_sweep_and_empty() {
+        let aa = AntiAlias::over(BG);
+        let mut a = display();
+        let mut b = display();
+        fill_aa_sector((32.0, 32.0), 15.0, 5.0, 1.0, 1.0 + TAU, FG, &aa, &mut a).unwrap();
+        draw_aa_ring((32.0, 32.0), 15.0, 5.0, FG, &aa, &mut b).unwrap();
+        a.assert_eq(&b);
+
+        let mut e = display();
+        fill_aa_sector((32.0, 32.0), 15.0, 0.0, 1.0, 1.0, FG, &aa, &mut e).unwrap();
+        e.assert_eq(&display());
+    }
+
+    #[test]
+    fn sector_halves_sum_to_disc() {
+        // Adjacent sectors share an edge: their coverages add up to one.
+        let aa = AntiAlias::over(BG);
+        let mut a = display();
+        let mut b = display();
+        fill_aa_sector((32.0, 32.0), 20.0, 0.0, 0.3, 2.0, FG, &aa, &mut a).unwrap();
+        fill_aa_sector((32.0, 32.0), 20.0, 0.0, 2.0, 0.3, FG, &aa, &mut b).unwrap();
+        let area = PI * 400.0;
+        let sum = coverage_sum(&a) + coverage_sum(&b);
+        assert!((sum - area).abs() / area < 0.02, "{sum} vs {area}");
+    }
+
+    #[test]
+    fn donut_sector_leaves_hole() {
+        let mut d = display();
+        let aa = AntiAlias::over(BG);
+        fill_aa_sector((32.0, 32.0), 20.0, 10.0, 0.0, FRAC_PI_2, FG, &aa, &mut d).unwrap();
+        assert_eq!(at(&d, 34, 30), None);
+        assert_eq!(at(&d, 43, 21), Some(FG));
+        assert!(is_partial(at(&d, 32 + 10, 32 - 1)) || is_partial(at(&d, 32 + 10, 32 - 2)));
+    }
+
+    #[test]
+    fn with_background_changes_blend_target() {
+        let red = Rgb888::new(200, 0, 0);
+        let aa = AntiAlias::over(BG).with_background(red);
+        assert_eq!(aa.background, red);
+        let mut d = display();
+        fill_aa_circle((32.0, 32.0), 10.0, FG, &aa, &mut d).unwrap();
+        // Half coverage blends white with red, not with black.
+        let c = at(&d, 42, 32).unwrap();
+        assert!((c.r() as i32 - 228).abs() <= 2, "{c:?}");
+        assert!((c.g() as i32 - 128).abs() <= 2, "{c:?}");
+        // Interior is still exactly the color.
+        assert_eq!(at(&d, 32, 32), Some(FG));
     }
 }
