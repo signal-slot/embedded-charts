@@ -2,72 +2,58 @@
 
 This directory contains comprehensive performance benchmarks for the embedded-charts library, measuring various aspects of performance critical for embedded systems.
 
-## Benchmark Categories
+## Benchmark Targets
 
-### 1. Chart Rendering (`chart_rendering.rs`)
-Measures the rendering performance of different chart types:
-- **Data Scaling**: How performance scales with different data sizes (10-256 points)
-- **Feature Impact**: Performance cost of enabling features like markers, area fill, smooth curves
-- **Chart Types**: Comparative performance of line, bar, pie, and scatter charts
-- **Viewport Scaling**: Rendering performance at different display resolutions
-- **Configuration Overhead**: Impact of margins, titles, and backgrounds
+All targets are declared in `Cargo.toml` with `harness = false`. Because of
+`autobenches`, every file in `benches/` is also a bench target, so only add a file
+here if it is intended to be one.
 
-### 2. Data Operations (`data_operations.rs`)
-Benchmarks data management and manipulation:
-- **Series Operations**: Push, extend, iteration, and sorting performance
-- **Bounds Calculations**: Data bounds computation with various data sizes
-- **Multi-Series**: Performance of managing multiple data series
-- **Sliding Windows**: Real-time data window operations
-- **Label Management**: String label storage and retrieval
-- **Data Transformations**: Normalization and filtering operations
+| Target | Measures | Subset |
+|---|---|---|
+| `simple_benchmarks` | Line/bar rendering, data series operations, cubic-spline interpolation (`smooth-curves`) | **Light (pull requests)** |
+| `memory_benchmarks` | Chart and series memory footprint, allocation patterns, per-feature overhead; the feature matrix target | **Light (pull requests)**, memory matrix |
+| `chart_benchmarks` | Line, curve, bar, pie, scatter and gauge rendering, animation updates, coordinate transforms, `MultiSeries`, sliding windows (`animations`), interpolation types and input scaling (`smooth-curves`) | Full |
+| `platform_benchmarks` | OLED, e-paper, TFT, Cortex-M0/M4 style workloads, streaming, dashboards | Full |
+| `v0_4_0_performance` | Display specific rendering, memory pools, rendering pipeline, data patterns | Full |
+| `baseline_performance` | Baseline line chart, allocation and transform numbers for regression tracking | Full |
+| `display_optimizations` | Display-specific optimisation paths | Full |
+| `simple_display_bench` | Small display rendering smoke benchmark | Full |
+| `platform_optimizations` | Platform optimisation paths | Full |
 
-### 3. Interpolation (`interpolation.rs`)
-Measures smooth curve interpolation performance:
-- **Algorithm Comparison**: Linear vs Cubic Spline vs Catmull-Rom vs Bezier
-- **Subdivision Scaling**: Performance with different subdivision counts
-- **Input Size Scaling**: How algorithms scale with number of input points
-- **Tension Effects**: Impact of tension parameter on performance
-- **Edge Cases**: Performance with minimal points, straight lines, sharp angles
-- **Smoothing Operations**: Noise reduction and data smoothing
-
-### 4. Memory Usage (`memory_usage.rs`)
-Analyzes memory allocation patterns and usage:
-- **Data Structure Sizes**: Memory footprint of series types
-- **Chart Instance Memory**: Memory usage of different chart types
-- **Memory Management**: Overhead of memory tracking and pools
-- **Scaling Analysis**: Memory usage vs data size
-- **Configuration Memory**: Memory cost of chart configuration
+Pull requests should run only the light subset (`simple_benchmarks`, plus
+`memory_benchmarks` for the memory matrix). The full set runs on push to main, on
+the schedule and on manual dispatch.
 
 ## Running Benchmarks
 
 ### Run All Benchmarks
 ```bash
-cargo bench
+cargo bench --all-features
 ```
 
 ### Run Specific Benchmark Suite
 ```bash
-# Chart rendering benchmarks only
-cargo bench --bench chart_rendering
-
-# Data operations benchmarks only
-cargo bench --bench data_operations
-
-# Interpolation benchmarks only
-cargo bench --bench interpolation
-
-# Memory usage benchmarks only
-cargo bench --bench memory_usage
+cargo bench --bench simple_benchmarks
+cargo bench --bench memory_benchmarks
+cargo bench --bench chart_benchmarks
 ```
 
 ### Run Specific Test Within a Suite
 ```bash
-# Run only line chart benchmarks
-cargo bench --bench chart_rendering -- line_chart
-
-# Run only interpolation type comparisons
-cargo bench --bench interpolation -- interpolation_types
+cargo bench --bench chart_benchmarks -- line_chart
+cargo bench --bench simple_benchmarks --all-features -- cubic_spline
 ```
+
+### Feature matrix (memory and simple benchmarks)
+```bash
+for set in "no_std,line,bar,minimal-memory" "no_std,basic-charts,integer-math" \
+           "std,basic-charts,floating-point" "std,basic-charts,advanced-charts,animations"; do
+  cargo bench --no-default-features --features "$set" --bench memory_benchmarks --no-run
+  cargo bench --no-default-features --features "$set" --bench simple_benchmarks --no-run
+done
+```
+Note that `chart_benchmarks` needs the `pie` feature, so it does not build with the
+first (`line,bar`) set.
 
 ### Generate HTML Reports
 Criterion automatically generates detailed HTML reports in `target/criterion/`:
