@@ -3,15 +3,6 @@
 use crate::error::ChartResult;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
-#[cfg(feature = "std")]
-use std::vec::Vec;
-
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-extern crate alloc;
-
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-use alloc::vec::Vec;
-
 /// Main trait for legend implementations
 pub trait Legend<C: PixelColor> {
     /// The type of legend entries this legend contains
@@ -264,9 +255,9 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         viewport: Rectangle,
     ) -> ChartResult<heapless::Vec<Rectangle, 8>> {
         let mut layouts = heapless::Vec::new();
-        let visible_entries: Vec<_> = legend.entries.iter().filter(|e| e.visible).collect();
+        let visible_entries = || legend.entries.iter().filter(|e| e.visible);
 
-        if visible_entries.is_empty() {
+        if visible_entries().next().is_none() {
             return Ok(layouts);
         }
 
@@ -275,7 +266,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 let entry_height = legend.style.text.line_height;
                 let spacing = legend.style.spacing.entry_spacing;
 
-                for (i, _) in visible_entries.iter().enumerate() {
+                for (i, _) in visible_entries().enumerate() {
                     let y_offset = i as u32 * (entry_height + spacing);
                     let bounds = Rectangle::new(
                         Point::new(viewport.top_left.x, viewport.top_left.y + y_offset as i32),
@@ -290,7 +281,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 let mut x_offset = 0u32;
                 let entry_height = legend.style.text.line_height;
 
-                for entry in visible_entries.iter() {
+                for entry in visible_entries() {
                     let entry_width = legend.style.spacing.symbol_width
                         + legend.style.spacing.symbol_text_gap
                         + entry.label.len() as u32 * legend.style.text.char_width;
@@ -430,9 +421,9 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         viewport: Rectangle,
     ) -> ChartResult<heapless::Vec<Rectangle, 8>> {
         let mut layouts = heapless::Vec::new();
-        let visible_entries: Vec<_> = legend.entries().iter().filter(|e| e.is_visible()).collect();
+        let visible_entries = || legend.entries().iter().filter(|e| e.is_visible());
 
-        if visible_entries.is_empty() {
+        if visible_entries().next().is_none() {
             return Ok(layouts);
         }
 
@@ -441,7 +432,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 let entry_height = legend.style().text.line_height;
                 let spacing = legend.style().spacing.entry_spacing;
 
-                for (i, _) in visible_entries.iter().enumerate() {
+                for (i, _) in visible_entries().enumerate() {
                     let y_offset = i as u32 * (entry_height + spacing);
                     let bounds = Rectangle::new(
                         Point::new(viewport.top_left.x, viewport.top_left.y + y_offset as i32),
@@ -456,7 +447,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 let mut x_offset = 0u32;
                 let entry_height = legend.style().text.line_height;
 
-                for entry in visible_entries.iter() {
+                for entry in visible_entries() {
                     let entry_width = legend.style().spacing.symbol_width
                         + legend.style().spacing.symbol_text_gap
                         + entry.label().len() as u32 * legend.style().text.char_width;
