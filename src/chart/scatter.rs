@@ -42,6 +42,14 @@ pub struct ScatterChartStyle<C: PixelColor> {
     pub show_connections: bool,
     /// Connection line style
     pub connection_style: Option<ConnectionStyle<C>>,
+    /// Anti-aliased circular markers (requires the `anti-aliasing` feature).
+    ///
+    /// When set, [`PointShape::Circle`] markers and their borders are drawn
+    /// with per-pixel coverage blended against the configured background
+    /// color. Other shapes and connection lines are unchanged. See
+    /// [`crate::render::aa::AntiAlias`].
+    #[cfg(feature = "anti-aliasing")]
+    pub anti_alias: Option<crate::render::aa::AntiAlias<C>>,
 }
 
 /// Style configuration for individual points
@@ -455,6 +463,11 @@ where
             return Ok(());
         }
 
+        #[cfg(feature = "anti-aliasing")]
+        if let (Some(aa), PointShape::Circle) = (&self.style.anti_alias, point_style.shape) {
+            return Self::draw_circle_anti_aliased(center, point_style, size, aa, target);
+        }
+
         let fill_style = PrimitiveStyle::with_fill(point_style.color);
 
         match point_style.shape {
@@ -589,6 +602,50 @@ where
             }
         }
 
+        Ok(())
+    }
+
+    /// Draw a circular marker and its border anti-aliased.
+    ///
+    /// The geometry matches the embedded-graphics `Circle` of diameter
+    /// `size` (border drawn inside). The border is a disc of the border
+    /// color, with the fill disc on top blended against the border color,
+    /// so both edges blend against the right neighbour.
+    #[cfg(feature = "anti-aliasing")]
+    fn draw_circle_anti_aliased<D>(
+        center: Point,
+        point_style: &PointStyle<C>,
+        size: u32,
+        aa: &crate::render::aa::AntiAlias<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        use crate::render::aa::fill_aa_circle;
+
+        if size == 0 {
+            return Ok(());
+        }
+        // An even-sized embedded-graphics circle is centred between pixels.
+        let shift = if size & 1 == 0 { -0.5 } else { 0.0 };
+        let c = (center.x as f32 + shift, center.y as f32 + shift);
+        let radius = size as f32 / 2.0;
+
+        let mut fill_aa = *aa;
+        let mut fill_radius = radius;
+        if let Some(border) = &point_style.border {
+            if border.width > 0 {
+                fill_aa_circle(c, radius, border.color, aa, target)
+                    .map_err(|_| ChartError::RenderingError)?;
+                fill_aa = aa.with_background(border.color);
+                fill_radius = radius - border.width as f32;
+            }
+        }
+        if fill_radius > 0.0 {
+            fill_aa_circle(c, fill_radius, point_style.color, &fill_aa, target)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
         Ok(())
     }
 
@@ -792,6 +849,8 @@ where
             collision_detection: CollisionSettings::default(),
             show_connections: false,
             connection_style: None,
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         }
     }
 }
@@ -844,6 +903,19 @@ where
             x_axis: None,
             y_axis: None,
         }
+    }
+
+    /// Draw circular markers and their borders anti-aliased, blended
+    /// against `background`. Requires the `anti-aliasing` feature; see
+    /// [`crate::render::aa::AntiAlias::over`].
+    #[cfg(feature = "anti-aliasing")]
+    pub fn anti_alias(mut self, background: C) -> Self
+    where
+        C: Into<embedded_graphics::pixelcolor::Rgb888>,
+        embedded_graphics::pixelcolor::Rgb888: Into<C>,
+    {
+        self.style.anti_alias = Some(crate::render::aa::AntiAlias::over(background));
+        self
     }
 
     /// Set the point shape
