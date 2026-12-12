@@ -6,15 +6,6 @@ use crate::legend::style::{LegendStyle, SymbolStyle};
 use crate::legend::traits::{Legend, LegendEntry};
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
-#[cfg(feature = "std")]
-use std::vec::Vec;
-
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-extern crate alloc;
-
-#[cfg(all(feature = "no_std", not(feature = "std")))]
-use alloc::vec::Vec;
-
 /// Legend orientation options
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LegendOrientation {
@@ -520,35 +511,31 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
             return Size::zero();
         }
 
-        let visible_entries: Vec<_> = self.entries.iter().filter(|e| e.visible).collect();
-        if visible_entries.is_empty() {
+        let visible_entries = || self.entries.iter().filter(|e| e.visible);
+        if visible_entries().next().is_none() {
             return Size::zero();
         }
 
         match self.orientation {
             LegendOrientation::Vertical => {
-                let max_width = visible_entries
-                    .iter()
+                let max_width = visible_entries()
                     .map(|e| e.calculate_size(&self.style).width)
                     .max()
                     .unwrap_or(0);
-                let total_height = visible_entries
-                    .iter()
+                let total_height = visible_entries()
                     .map(|e| e.calculate_size(&self.style).height)
                     .sum::<u32>()
-                    + (visible_entries.len().saturating_sub(1) as u32
+                    + (visible_entries().count().saturating_sub(1) as u32
                         * self.style.spacing.entry_spacing);
                 Size::new(max_width, total_height)
             }
             LegendOrientation::Horizontal => {
-                let total_width = visible_entries
-                    .iter()
+                let total_width = visible_entries()
                     .map(|e| e.calculate_size(&self.style).width)
                     .sum::<u32>()
-                    + (visible_entries.len().saturating_sub(1) as u32
+                    + (visible_entries().count().saturating_sub(1) as u32
                         * self.style.spacing.entry_spacing);
-                let max_height = visible_entries
-                    .iter()
+                let max_height = visible_entries()
                     .map(|e| e.calculate_size(&self.style).height)
                     .max()
                     .unwrap_or(0);
