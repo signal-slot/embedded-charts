@@ -90,7 +90,7 @@ impl SensorSimulator {
 
     fn get_cpu_usage(&mut self) -> f32 {
         // Simulate realistic CPU usage with occasional spikes
-        let spike = if (self.time * 10.0) as u32 % 47 == 0 {
+        let spike = if ((self.time * 10.0) as u32).is_multiple_of(47) {
             40.0
         } else {
             0.0
@@ -101,7 +101,7 @@ impl SensorSimulator {
 
     fn get_memory_usage(&mut self) -> f32 {
         // Simulate memory usage with gradual increases and garbage collection
-        if (self.time * 10.0) as u32 % 100 == 0 {
+        if ((self.time * 10.0) as u32).is_multiple_of(100) {
             self.memory_usage = 40.0; // Simulate garbage collection
         } else {
             self.memory_usage += 0.1; // Gradual increase
@@ -521,7 +521,7 @@ fn main() -> ChartResult<()> {
             perf_monitor.update(frame_time);
 
             // Print performance statistics every 5 seconds
-            if (elapsed * 10.0) as u32 % 50 == 0 && elapsed > 1.0 {
+            if ((elapsed * 10.0) as u32).is_multiple_of(50) && elapsed > 1.0 {
                 print_performance_stats(&perf_monitor, &temp_buffer, &chart_manager, total_errors);
             }
 

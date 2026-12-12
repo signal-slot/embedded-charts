@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         streaming_buffer.push_point(point)?;
 
         // Update display every 5 frames for smoother animation
-        if frame_count % 5 == 0 {
+        if frame_count.is_multiple_of(5) {
             // Clear display
             display.clear(Rgb565::BLACK)?;
 
@@ -166,7 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         frame_count += 1;
 
         // Calculate FPS
-        if frame_count % 30 == 0 {
+        if frame_count.is_multiple_of(30) {
             let elapsed = last_fps_time.elapsed();
             fps = 30.0 / elapsed.as_secs_f32();
             last_fps_time = std::time::Instant::now();

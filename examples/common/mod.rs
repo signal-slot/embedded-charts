@@ -144,7 +144,11 @@ pub mod data {
                 SystemMetric::CpuUsage => {
                     let base = 25.0;
                     let variation = 15.0 * (time * 0.1).sin();
-                    let spikes = if (time as usize) % 20 == 0 { 30.0 } else { 0.0 };
+                    let spikes = if (time as usize).is_multiple_of(20) {
+                        30.0
+                    } else {
+                        0.0
+                    };
                     (base + variation + spikes).clamp(0.0, 100.0)
                 }
                 SystemMetric::MemoryUsage => {
@@ -155,7 +159,11 @@ pub mod data {
                 }
                 SystemMetric::NetworkIO => {
                     let base = 10.0;
-                    let bursts = if (time as usize) % 15 == 0 { 40.0 } else { 0.0 };
+                    let bursts = if (time as usize).is_multiple_of(15) {
+                        40.0
+                    } else {
+                        0.0
+                    };
                     let variation = 8.0 * (time * 0.2).sin();
                     (base + bursts + variation).clamp(0.0, 100.0)
                 }

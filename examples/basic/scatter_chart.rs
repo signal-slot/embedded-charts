@@ -58,7 +58,7 @@ fn run_unified_demo() -> ChartResult<()> {
         move |display, viewport, _elapsed| {
             // Switch mode every 5 seconds
             let elapsed_secs = start_time.elapsed().as_secs();
-            let mode = if (elapsed_secs / 5) % 2 == 0 {
+            let mode = if (elapsed_secs / 5).is_multiple_of(2) {
                 DemoMode::Basic
             } else {
                 DemoMode::Clustered

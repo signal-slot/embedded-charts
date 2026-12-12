@@ -413,7 +413,9 @@ impl<C: PixelColor> PatternFill<C> {
                 let dy = py.abs_diff(center);
                 (dx * dx + dy * dy) <= (radius * radius)
             }
-            PatternType::Checkerboard { size } => ((x as u32 / size) + (y as u32 / size)) % 2 == 0,
+            PatternType::Checkerboard { size } => {
+                ((x as u32 / size) + (y as u32 / size)).is_multiple_of(2)
+            }
             PatternType::CrossHatch { spacing, width } => {
                 let h = (y as u32 % spacing) < width;
                 let v = (x as u32 % spacing) < width;

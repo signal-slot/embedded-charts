@@ -127,7 +127,12 @@ fn main() -> ChartResult<()> {
             if time - last_cpu_update >= 0.2 {
                 let cpu_value = 30.0
                     + 20.0 * (time * 0.3).sin()
-                    + 15.0 * if (time as u32) % 3 == 0 { 1.0 } else { 0.0 };
+                    + 15.0
+                        * if (time as u32).is_multiple_of(3) {
+                            1.0
+                        } else {
+                            0.0
+                        };
                 cpu_usage_stream.push_data(Point2D::new(time, cpu_value.min(100.0)));
                 last_cpu_update = time;
             }
@@ -137,7 +142,7 @@ fn main() -> ChartResult<()> {
                 let network_value = 10.0
                     + 25.0 * (time * 1.5).sin().abs()
                     + 20.0
-                        * if (time * 10.0) as u32 % 7 == 0 {
+                        * if ((time * 10.0) as u32).is_multiple_of(7) {
                             1.0
                         } else {
                             0.0
