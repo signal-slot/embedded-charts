@@ -14,6 +14,14 @@
 //! - **Stacked bars**: Support for stacked bar charts (feature-gated)
 //! - **Memory efficient**: Static allocation with compile-time bounds
 //!
+//! # Anti-aliasing
+//!
+//! Bars are axis-aligned rectangles at integer pixel positions, with an
+//! optional rectangular border. They stay crisp when the `anti-aliasing`
+//! feature is enabled: no coverage blending is applied, because blending an
+//! axis-aligned edge would only blur it. Output is identical with the feature
+//! on or off.
+//!
 //! # Basic Usage
 //!
 //! ```rust
