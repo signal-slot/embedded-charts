@@ -69,8 +69,8 @@ jobs:
         script: |
           const comment = `## Performance Benchmark Results
 
-          A light benchmark subset (simple_benchmarks) has been run for this PR.
-          The full suite runs on push to main.
+          A light benchmark subset (simple_benchmarks plus memory_benchmarks) has been run for this PR.
+          The full suite and the analysis jobs run on push to main, the weekly schedule and manual dispatch.
 
           Full results are available as artifacts in the [Actions tab](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
 
