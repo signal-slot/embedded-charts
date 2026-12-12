@@ -3,11 +3,9 @@
 use crate::error::{ChartError, ChartResult};
 use core::fmt::Debug;
 
-// Import for no_std compatibility
-#[cfg(not(feature = "std"))]
+// `Box` is only needed for the heap-allocated custom scale variant
+#[cfg(feature = "alloc")]
 use alloc::boxed::Box;
-#[cfg(feature = "std")]
-use std::boxed::Box;
 
 // Import math traits based on feature flags
 #[cfg(all(feature = "floating-point", not(feature = "std")))]
@@ -408,6 +406,9 @@ pub enum AxisScale {
     /// Logarithmic scale transformation
     Logarithmic(LogarithmicScale),
     /// Custom scale with user-defined transformation
+    ///
+    /// Requires the `alloc` feature (enabled by `std`).
+    #[cfg(feature = "alloc")]
     Custom(Box<dyn ScaleTransform>),
 }
 
@@ -430,6 +431,7 @@ impl AxisScale {
         match self {
             Self::Linear(scale) => scale.transform(value),
             Self::Logarithmic(scale) => scale.transform(value),
+            #[cfg(feature = "alloc")]
             Self::Custom(scale) => scale.transform(value),
         }
     }
@@ -439,6 +441,7 @@ impl AxisScale {
         match self {
             Self::Linear(scale) => scale.inverse(normalized),
             Self::Logarithmic(scale) => scale.inverse(normalized),
+            #[cfg(feature = "alloc")]
             Self::Custom(scale) => scale.inverse(normalized),
         }
     }
@@ -448,6 +451,7 @@ impl AxisScale {
         match self {
             Self::Linear(scale) => scale.get_ticks(count),
             Self::Logarithmic(scale) => scale.get_ticks(count),
+            #[cfg(feature = "alloc")]
             Self::Custom(scale) => scale.get_ticks(count),
         }
     }
@@ -457,6 +461,7 @@ impl AxisScale {
         match self {
             Self::Linear(scale) => scale.format_value(value),
             Self::Logarithmic(scale) => scale.format_value(value),
+            #[cfg(feature = "alloc")]
             Self::Custom(scale) => scale.format_value(value),
         }
     }
