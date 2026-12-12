@@ -256,6 +256,12 @@
 //! }
 //! ```
 //!
+//! ### Heap Allocation (`alloc` feature)
+//! The crate needs no heap allocator by default on `no_std` targets: without the
+//! `alloc` feature it never references the `alloc` crate, so binaries link without
+//! a `#[global_allocator]`. The optional `alloc` feature (enabled by `std`) adds the
+//! few heap-backed APIs, such as `AxisScale::Custom(Box<dyn ScaleTransform>)`.
+//!
 //! ### no_std Usage
 //! Complete example for embedded systems:
 //! ```rust,ignore
@@ -344,7 +350,9 @@
 #[cfg(feature = "std")]
 extern crate std;
 
-#[cfg(all(feature = "no_std", not(feature = "std")))]
+// Heap allocation is optional: only the `alloc` feature (enabled by `std`)
+// references the `alloc` crate, so no_std builds need no global allocator.
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
 // Math abstraction layer - always available
