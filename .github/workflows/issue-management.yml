@@ -202,7 +202,8 @@ jobs:
   check-pr-requirements:
     name: Check PR Requirements
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.action == 'opened'
+    # Dependabot PRs get a read-only token and an auto-generated title, so skip them
+    if: github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.user.login != 'dependabot[bot]'
     steps:
     - uses: actions/checkout@v4
     
