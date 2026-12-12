@@ -17,7 +17,7 @@ A production-ready, high-performance chart library for embedded systems and reso
 - 🎨 **Professional Styling**: Themes, gradient fills, pattern fills, and customizable appearance
 - 📈 **Smart Data Handling**: Logarithmic scales, data aggregation, LTTB downsampling
 - 🏗️ **Dashboard Layouts**: Grid-based composition for multi-chart displays
-- 💾 **Memory Efficient**: Static allocation, configurable capacity, zero heap usage
+- 💾 **Memory Efficient**: Static allocation, configurable capacity, zero heap usage (without the optional `alloc` feature)
 - 🔧 **Fully Configurable**: Modular features, extensive customization options
 - 🌐 **Universal Compatibility**: Works with any display supporting embedded-graphics
 
@@ -417,6 +417,14 @@ fn aggregate_large_dataset() -> ChartResult<()> {
 
 ### Embedded System Usage (no_std)
 
+No global allocator is required. With `default-features = false` and the `no_std` feature the crate never references the `alloc` crate, so a bare-metal binary links without `#[global_allocator]` (this was broken in 0.3.0, see [#50](https://github.com/signal-slot/embedded-charts/issues/50)). CI links an allocator-free binary for `thumbv6m-none-eabi` to guard this (see [`tests/no-alloc-link`](tests/no-alloc-link)).
+
+```toml
+[dependencies]
+embedded-charts = { version = "0.4", default-features = false, features = ["no_std", "line"] }
+embedded-graphics = "0.8"
+```
+
 ```rust
 #![no_std]
 #![no_main]
@@ -475,9 +483,9 @@ fn main() -> ! {
 | **Advanced Scales** | ✅ | Logarithmic, custom transformations, auto-tick generation |
 | **Data Aggregation** | ✅ | LTTB downsampling, statistical aggregation, memory-efficient |
 | **Professional Styling** | ✅ | Themes, gradients, patterns, advanced typography |
-| **Memory Management** | ✅ | Static allocation, configurable capacity, zero heap |
-| **no_std Support** | ✅ | Full embedded compatibility, minimal dependencies |
-| **Math Backends** | ✅ | Float, fixed-point, integer-only, CORDIC |
+| **Memory Management** | ✅ | Static allocation, configurable capacity, zero heap (no allocator needed without the `alloc` feature) |
+| **no_std Support** | ✅ | Full embedded compatibility, no global allocator required, minimal dependencies |
+| **Math Backends** | ✅ | Float (micromath/libm), fixed-point, integer-only, CORDIC; one is active, chosen by precedence |
 | **Display Compatibility** | ✅ | OLED, TFT, E-Paper, custom displays |
 
 ## 🛠️ Configuration Guide
@@ -489,11 +497,11 @@ Configure the library precisely for your needs:
 ```toml
 [dependencies]
 embedded-charts = { 
-    version = "0.3.0-dev",
+    version = "0.4",
     default-features = false,
     features = [
         # Target environment
-        "std",                    # or "no_std" for embedded
+        "std",                    # or "no_std" for embedded (no allocator needed)
         
         # Chart types (pick what you need)
         "line",                   # Line charts
@@ -502,10 +510,12 @@ embedded-charts = {
         "scatter",                # Scatter and bubble charts
         "gauge",                  # Gauge and dial charts
         
-        # Math backend (choose one)
-        "floating-point",         # Full floating-point (recommended)
-        "fixed-point",            # Fixed-point arithmetic
-        "integer-math",           # Integer-only (most constrained)
+        # Math backend (see "Math backend selection" below)
+        "floating-point",         # Full floating-point via micromath (recommended)
+        # "libm-math",            # Floating-point via libm
+        # "fixed-point",          # Fixed-point arithmetic
+        # "cordic-math",          # CORDIC trigonometry
+        # "integer-math",         # Integer-only (most constrained)
         
         # Enhanced features
         "animations",             # Real-time animations
@@ -514,6 +524,22 @@ embedded-charts = {
     ]
 }
 ```
+
+#### Math backend selection
+
+Several backend features may be enabled at once (Cargo unifies features), but exactly one is active, chosen by precedence:
+
+`floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`
+
+The default features are `std` and `basic-charts`. `std` and `no_std` both enable `floating-point`, so they win over every other backend. To use another backend, set `default-features = false`, enable the chart features you need, and do not enable `std` or `no_std`:
+
+```toml
+embedded-charts = { version = "0.4", default-features = false, features = ["line", "integer-math"] }
+```
+
+#### The `alloc` feature
+
+`alloc` is optional and is enabled by `std`. It is needed only for heap-only APIs, namely custom scale transforms (`AxisScale::Custom` with a boxed `ScaleTransform`). Without it the crate never touches the `alloc` crate, so no global allocator is needed.
 
 ### Memory Configuration Examples
 
@@ -715,6 +741,7 @@ fn robust_chart_creation() {
    - `integer-math`: Fastest, most constrained
    - `fixed-point`: Good balance of speed and precision
    - `floating-point`: Most features, moderate performance
+   - If several are enabled, the highest-precedence one wins (see "Math backend selection")
 
 2. **Optimize data series size**:
    - Use smallest capacity that meets your needs
@@ -734,7 +761,7 @@ fn robust_chart_creation() {
 
 ### Example Categories
 - **Basic Charts**: Simple chart creation and styling
-- **Interactive**: Multi-series charts with legends and animations  
+- **Multi-series**: Multi-series charts with legends and animations  
 - **Real-time**: Streaming data and live updates
 - **Embedded**: no_std examples for constrained systems
 
