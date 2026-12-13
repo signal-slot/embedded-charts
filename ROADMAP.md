@@ -40,6 +40,10 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 - Extend anti-aliasing from line charts to bar, pie, and scatter charts.
 - Validate the platform and display-specific optimizations by measurement; remove the ones that show no benefit.
 
+Status:
+- Done (no device needed): board examples under `examples/boards/` (STM32F4 + SSD1306, RP2040 + ST7789), a CI job that builds them, link-time sizes in the README (`scripts/board_sizes.sh`), and the [policy document](docs/POLICY.md).
+- Open: running the examples on boards, on-board runtime RAM, stack depth and frame timings, and keeping or removing platform/display optimizations based on measurement.
+
 ### v0.6.0: Focused feature additions
 
 - New chart types with clear embedded use cases: heatmap, box plot, error bars. **Implemented** (on main, unreleased) as the opt-in features `heatmap`, `box-plot` and `error-bars`.
