@@ -555,7 +555,7 @@ where
     /// Draw markers at data points
     fn draw_markers<D>(
         &self,
-        data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
+        data: &[crate::data::point::Point2D],
         data_bounds: &DataBounds<f32, f32>,
         viewport: Rectangle,
         target: &mut D,
@@ -565,11 +565,85 @@ where
     {
         if let Some(marker_style) = &self.style.markers {
             if marker_style.visible {
-                for point in data.iter() {
-                    let screen_point = self.transform_point(&point, data_bounds, viewport);
+                for point in data {
+                    let screen_point = self.transform_point(point, data_bounds, viewport);
                     self.draw_marker(screen_point, marker_style, target)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Draw the line through `points` (screen coordinates), segment by
+    /// segment as the points arrive.
+    fn draw_polyline<D, I>(&self, points: I, target: &mut D) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+        I: IntoIterator<Item = Point>,
+    {
+        let line_style = PrimitiveStyle::with_stroke(self.style.line_color, self.style.line_width);
+        let mut points = points.into_iter();
+        let Some(mut p1) = points.next() else {
+            return Ok(());
+        };
+        for p2 in points {
+            Line::new(p1, p2)
+                .into_styled(line_style)
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
+            p1 = p2;
+        }
+        Ok(())
+    }
+
+    /// Smoothed rendering: area fill, and the line unless it is drawn
+    /// anti-aliased, through a Catmull-Rom interpolation of `data`.
+    ///
+    /// Kept out of line so that the interpolation buffer is only on the
+    /// stack while smoothing.
+    #[inline(never)]
+    fn draw_smoothed<D>(
+        &self,
+        data: &[crate::data::point::Point2D],
+        data_bounds: &DataBounds<f32, f32>,
+        viewport: Rectangle,
+        draw_line: bool,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        use crate::math::interpolation::{
+            CurveInterpolator, InterpolationConfig, InterpolationType,
+        };
+
+        let interpolation_config = InterpolationConfig {
+            interpolation_type: InterpolationType::CatmullRom,
+            subdivisions: self.style.smooth_subdivisions,
+            tension: 0.5,
+            closed: false,
+        };
+        let interpolated = CurveInterpolator::interpolate(data, &interpolation_config)?;
+        // The smoothed curve is limited to the capacity of the chart's
+        // data series, as it always was.
+        if interpolated.len() > 256 {
+            return Err(ChartError::MemoryFull);
+        }
+
+        let to_screen =
+            |p: &crate::data::point::Point2D| self.transform_point(p, data_bounds, viewport);
+        if self.style.fill_area {
+            if let Some(fill_color) = self.style.fill_color {
+                self.draw_area_fill(
+                    || interpolated.iter().map(to_screen),
+                    fill_color,
+                    viewport,
+                    target,
+                )?;
+            }
+        }
+        if draw_line {
+            self.draw_polyline(interpolated.iter().map(to_screen), target)?;
         }
         Ok(())
     }
@@ -638,64 +712,63 @@ where
         Ok(())
     }
 
-    /// Draw area fill under the line
-    fn draw_area_fill<D>(
+    /// Draw area fill under the line.
+    ///
+    /// `screen_points` yields the line's points in screen coordinates; it
+    /// is called once per pass, so no point buffer is needed. Each column
+    /// is filled from the first segment (in line order) that spans it.
+    fn draw_area_fill<D, F, I>(
         &self,
-        screen_points: &heapless::Vec<Point, 512>,
+        screen_points: F,
         fill_color: C,
         viewport: Rectangle,
-        _data_bounds: &DataBounds<f32, f32>,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
+        F: Fn() -> I,
+        I: Iterator<Item = Point>,
     {
-        if screen_points.len() < 2 {
+        // One pass for the extent, and whether x never decreases along
+        // the line (the common case, filled in a single further pass).
+        let mut count = 0usize;
+        let mut min_x = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut last_x = i32::MIN;
+        let mut x_sorted = true;
+        for p in screen_points() {
+            count += 1;
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+            x_sorted &= p.x >= last_x;
+            last_x = p.x;
+        }
+        if count < 2 {
             return Ok(());
         }
 
         // Get the chart area (with margins applied)
         let chart_area = self.config.margins.apply_to(viewport);
         let baseline_y = chart_area.top_left.y + chart_area.size.height as i32 - 1;
-
-        use embedded_graphics::primitives::{Line, PrimitiveStyle};
         let line_style = PrimitiveStyle::with_stroke(fill_color, 1);
 
-        // Draw horizontal fill lines using scanline approach
-        let min_x = screen_points
-            .iter()
-            .map(|p| p.x)
-            .min()
-            .unwrap_or(chart_area.top_left.x);
-        let max_x = screen_points
-            .iter()
-            .map(|p| p.x)
-            .max()
-            .unwrap_or(chart_area.top_left.x);
-
-        // For each x position, find the curve y and draw a vertical line to baseline
-        for x in min_x..=max_x {
+        // Fill column `x` from the curve, as found on segment `p1`-`p2`
+        // (or the baseline when no segment spans it), to the baseline.
+        let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
             if x < chart_area.top_left.x
                 || x >= chart_area.top_left.x + chart_area.size.width as i32
             {
-                continue;
+                return Ok(());
             }
 
-            // Find the y value on the curve at this x position
             let mut curve_y = baseline_y;
-
-            // Linear interpolation between adjacent points
-            for window in screen_points.windows(2) {
-                if let [p1, p2] = window {
-                    if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
-                        if p1.x == p2.x {
-                            curve_y = p1.y.min(p2.y);
-                        } else {
-                            let t = (x - p1.x) as f32 / (p2.x - p1.x) as f32;
-                            curve_y = (p1.y as f32 + t * (p2.y - p1.y) as f32) as i32;
-                        }
-                        break;
-                    }
+            if let Some((p1, p2)) = segment {
+                if p1.x == p2.x {
+                    curve_y = p1.y.min(p2.y);
+                } else {
+                    // Linear interpolation between adjacent points
+                    let t = (x - p1.x) as f32 / (p2.x - p1.x) as f32;
+                    curve_y = (p1.y as f32 + t * (p2.y - p1.y) as f32) as i32;
                 }
             }
 
@@ -707,13 +780,43 @@ where
 
             // Draw vertical line from curve to baseline
             if curve_y <= baseline_y {
-                let top_point = Point::new(x, curve_y);
-                let bottom_point = Point::new(x, baseline_y);
-
-                Line::new(top_point, bottom_point)
+                Line::new(Point::new(x, curve_y), Point::new(x, baseline_y))
                     .into_styled(line_style)
                     .draw(target)
                     .map_err(|_| ChartError::RenderingError)?;
+            }
+            Ok(())
+        };
+
+        if x_sorted {
+            // Segments arrive left to right: each column belongs to the
+            // first segment reaching it, so walk them once.
+            let mut points = screen_points();
+            let (Some(mut p1), mut next_x) = (points.next(), min_x) else {
+                return Ok(());
+            };
+            for p2 in points {
+                while next_x <= p2.x {
+                    fill_column(next_x, Some((p1, p2)))?;
+                    next_x += 1;
+                }
+                p1 = p2;
+            }
+        } else {
+            // Arbitrary order: search the segments for every column.
+            for x in min_x..=max_x {
+                let mut segment = None;
+                let mut points = screen_points();
+                if let Some(mut p1) = points.next() {
+                    for p2 in points {
+                        if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
+                            segment = Some((p1, p2));
+                            break;
+                        }
+                        p1 = p2;
+                    }
+                }
+                fill_column(x, segment)?;
             }
         }
 
@@ -755,8 +858,9 @@ where
             return Err(ChartError::InsufficientData);
         }
 
-        // Calculate data bounds
-        let data_bounds = data.bounds()?;
+        // Calculate data bounds (through the slice: `data.bounds()` iterates
+        // over a copy of the whole series)
+        let data_bounds = crate::data::bounds::calculate_bounds(data.as_slice().iter().copied())?;
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
@@ -787,94 +891,55 @@ where
             grid.draw(chart_area, target)?;
         }
 
-        // Collect and potentially smooth the data points
-        let data_to_render = if self.style.smooth && data.len() > 2 {
-            // Create interpolated smooth curve
-            use crate::math::interpolation::{
-                CurveInterpolator, InterpolationConfig, InterpolationType,
-            };
+        // Lines, area fill and markers are drawn while iterating over the
+        // data: no screen-point buffer and no copy of the series, so the
+        // draw path's stack use does not grow with the series capacity.
+        let points = data.as_slice();
+        let to_screen =
+            |p: &crate::data::point::Point2D| self.transform_point(p, &data_bounds, viewport);
 
-            let mut input_points = heapless::Vec::<crate::data::Point2D, 256>::new();
-            for point in data.iter() {
-                input_points
-                    .push(point)
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-
-            let interpolation_config = InterpolationConfig {
-                interpolation_type: InterpolationType::CatmullRom,
-                subdivisions: self.style.smooth_subdivisions,
-                tension: 0.5,
-                closed: false,
-            };
-
-            let interpolated =
-                CurveInterpolator::interpolate(&input_points, &interpolation_config)?;
-
-            // Create a temporary data series with interpolated points
-            let mut smooth_data = crate::data::series::StaticDataSeries::new();
-            for point in interpolated.iter() {
-                smooth_data
-                    .push(*point)
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-            smooth_data
-        } else {
-            // Use original data
-            data.clone()
-        };
-
-        // Transform data points to screen coordinates
-        let mut screen_points = heapless::Vec::<Point, 512>::new();
-        for point in data_to_render.iter() {
-            let screen_point = self.transform_point(&point, &data_bounds, viewport);
-            screen_points
-                .push(screen_point)
-                .map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        // Draw area fill if enabled
-        if self.style.fill_area {
-            if let Some(fill_color) = self.style.fill_color {
-                self.draw_area_fill(&screen_points, fill_color, viewport, &data_bounds, target)?;
-            }
-        }
-
-        // Draw lines between consecutive points
-        let mut drew_anti_aliased = false;
         #[cfg(feature = "anti-aliasing")]
-        if let Some(ref aa) = self.style.anti_alias {
-            let mut aa_points: heapless::Vec<(f32, f32), 256> = heapless::Vec::new();
-            for point in data.iter() {
-                aa_points
-                    .push(self.transform_point_f32(&point, &data_bounds, viewport))
-                    .map_err(|_| ChartError::MemoryFull)?;
+        let anti_alias = self.style.anti_alias.as_ref();
+        #[cfg(not(feature = "anti-aliasing"))]
+        let anti_alias: Option<&()> = None;
+
+        if self.style.smooth && data.len() > 2 {
+            // The smoothing buffers live in their own frame, so they only
+            // cost stack when smoothing is on.
+            self.draw_smoothed(points, &data_bounds, viewport, anti_alias.is_none(), target)?;
+        } else {
+            if self.style.fill_area {
+                if let Some(fill_color) = self.style.fill_color {
+                    self.draw_area_fill(
+                        || points.iter().map(to_screen),
+                        fill_color,
+                        viewport,
+                        target,
+                    )?;
+                }
             }
-            crate::render::aa::draw_aa_polyline(
-                &aa_points,
+            if anti_alias.is_none() {
+                self.draw_polyline(points.iter().map(to_screen), target)?;
+            }
+        }
+
+        // Anti-aliased lines always follow the raw data points.
+        #[cfg(feature = "anti-aliasing")]
+        if let Some(aa) = anti_alias {
+            crate::render::aa::draw_aa_polyline_iter(
+                points
+                    .iter()
+                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
                 self.style.line_width as f32,
                 self.style.line_color,
                 aa,
                 target,
             )
             .map_err(|_| ChartError::RenderingError)?;
-            drew_anti_aliased = true;
-        }
-        if !drew_anti_aliased {
-            let line_style =
-                PrimitiveStyle::with_stroke(self.style.line_color, self.style.line_width);
-            for window in screen_points.windows(2) {
-                if let [p1, p2] = window {
-                    Line::new(*p1, *p2)
-                        .into_styled(line_style)
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
-                }
-            }
         }
 
         // Draw markers
-        self.draw_markers(data, &data_bounds, viewport, target)?;
+        self.draw_markers(points, &data_bounds, viewport, target)?;
 
         // Finally, draw axis lines, ticks, and labels (foreground layer)
         {
