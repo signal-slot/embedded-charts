@@ -37,23 +37,8 @@ impl SimpleDashboard {
         total_viewport: Rectangle,
         panel_count: usize,
     ) -> ChartResult<Vec<Rectangle, N>> {
-        let mut positions: Vec<GridPosition, N> = Vec::new();
-        let mut index = 0;
-
-        'outer: for row in 0..self.grid.rows {
-            for col in 0..self.grid.cols {
-                if index >= panel_count {
-                    break 'outer;
-                }
-                positions
-                    .push(GridPosition::new(row, col))
-                    .map_err(|_| crate::error::ChartError::MemoryFull)?;
-                index += 1;
-            }
-        }
-
         self.grid
-            .calculate_viewports(total_viewport, &positions, self.spacing)
+            .calculate_auto_viewports(total_viewport, panel_count, self.spacing)
     }
 }
 
