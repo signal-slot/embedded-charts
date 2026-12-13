@@ -1,7 +1,7 @@
 //! Tick generation algorithms for axes.
 
-use crate::axes::traits::{AxisValue, Tick, TickGenerator};
-use crate::math::{Math, NumericConversion};
+use crate::axes::traits::{nice_decade_step, AxisValue, Tick, TickGenerator};
+use crate::math::{floor_f32, Math, NumericConversion};
 use heapless::Vec;
 
 /// Linear tick generator that creates evenly spaced ticks
@@ -63,35 +63,8 @@ impl LinearTickGenerator {
             return T::from_f32(1e-6); // Safe minimum step
         }
 
-        // Find the magnitude of the step using Math abstraction
-        let rough_step_num = rough_step.to_number();
-        let magnitude = Math::floor(Math::log10(rough_step_num));
-        let ten = 10.0f32.to_number();
-        let normalized_step = rough_step_num / Math::pow(ten, magnitude);
-
-        // Choose a nice normalized step
-        let one = 1.0f32.to_number();
-        let two = 2.0f32.to_number();
-        let five = 5.0f32.to_number();
-        let ten_norm = 10.0f32.to_number();
-
-        let nice_normalized = if normalized_step <= one {
-            one
-        } else if normalized_step <= two {
-            two
-        } else if normalized_step <= five {
-            five
-        } else {
-            ten_norm
-        };
-
-        let result = if magnitude >= 0.0.to_number() && magnitude <= 10.0.to_number() {
-            nice_normalized * Math::pow(ten, magnitude)
-        } else {
-            // Fallback for extreme magnitudes to prevent overflow
-            nice_normalized
-        };
-        let step_f32 = f32::from_number(result);
+        // A nice step in the decade of the rough step
+        let step_f32 = nice_decade_step(rough_step.to_number(), rough_step);
 
         // Final safety check
         if step_f32 <= 0.0 || !step_f32.is_finite() {
@@ -171,12 +144,8 @@ impl<T: AxisValue> MajorTicks<T> {
         }
 
         // Find the first tick position (rounded down to nearest step)
-        let first_tick_value = {
-            let min_num = min.to_f32().to_number();
-            let step_num = step_f32.to_number();
-            let first_tick_num = Math::floor(min_num / step_num) * step_num;
-            T::from_f32(f32::from_number(first_tick_num))
-        };
+        // (in f32: the quotient easily exceeds the fixed-point range)
+        let first_tick_value = T::from_f32(floor_f32(min.to_f32() / step_f32) * step_f32);
 
         Self::Stepped {
             current: first_tick_value,
@@ -475,11 +444,14 @@ impl TickGenerator<f32> for LogTickGenerator {
         let max_num = max.to_number();
         let base_num = self.base.to_number();
 
-        let log_min = Math::ln(min_num) / Math::ln(base_num);
-        let log_max = Math::ln(max_num) / Math::ln(base_num);
+        // The quotients are formed in f32: under the integer backend a
+        // `Number` divided by a `Number` loses its scale.
+        let ln_base = f32::from_number(Math::ln(base_num));
+        let log_min = f32::from_number(Math::ln(min_num)) / ln_base;
+        let log_max = f32::from_number(Math::ln(max_num)) / ln_base;
 
-        let start_power = f32::from_number(Math::floor(log_min)) as i32;
-        let end_power = f32::from_number(Math::ceil(log_max)) as i32;
+        let start_power = floor_f32(log_min) as i32;
+        let end_power = -floor_f32(-log_max) as i32;
 
         for power in start_power..=end_power {
             if ticks.len() >= max_ticks.min(32) {
@@ -560,15 +532,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(all(
-        feature = "integer-math",
-        not(any(
-            feature = "floating-point",
-            feature = "libm-math",
-            feature = "fixed-point",
-            feature = "cordic-math"
-        ))
-    )))] // Skip when the integer backend is active to avoid overflow
     fn test_linear_tick_generator() {
         let generator = LinearTickGenerator::new(5);
         let ticks = generator.generate_ticks(0.0f32, 10.0f32, 10);
@@ -585,21 +548,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(
-        all(
-            feature = "fixed-point",
-            not(any(feature = "floating-point", feature = "libm-math"))
-        ),
-        all(
-            feature = "integer-math",
-            not(any(
-                feature = "floating-point",
-                feature = "libm-math",
-                feature = "fixed-point",
-                feature = "cordic-math"
-            ))
-        )
-    )))] // Skip when the fixed-point or integer backend is active to avoid overflow
     fn test_linear_tick_generator_with_minor_ticks() {
         let generator = LinearTickGenerator::new(3).with_minor_ticks(2);
         let ticks = generator.generate_ticks(0.0f32, 10.0f32, 20);
@@ -629,21 +577,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(
-        all(
-            feature = "fixed-point",
-            not(any(feature = "floating-point", feature = "libm-math"))
-        ),
-        all(
-            feature = "integer-math",
-            not(any(
-                feature = "floating-point",
-                feature = "libm-math",
-                feature = "fixed-point",
-                feature = "cordic-math"
-            ))
-        )
-    )))] // Skip when the fixed-point or integer backend is active to avoid overflow
     fn test_log_tick_generator() {
         let generator = LogTickGenerator::new();
         let ticks = generator.generate_ticks(1.0f32, 1000.0f32, 10);
@@ -659,5 +592,49 @@ mod tests {
             let log_value = f32::from_number(Math::log10(value_num));
             assert!((log_value.round() - log_value).abs() < 0.001);
         }
+    }
+
+    /// Ranges far outside I16F16's ±32768 and steps far below 1 used to
+    /// panic with an arithmetic overflow under the fixed-point, integer and
+    /// cordic backends.
+    #[test]
+    fn test_linear_ticks_extreme_ranges_do_not_overflow() {
+        let generator = LinearTickGenerator::new(5).with_minor_ticks(4);
+        for &(min, max) in &[
+            (0.0f32, 10.0f32),
+            (0.0, 0.01),
+            (-0.5, 0.5),
+            (0.0, 100_000.0),
+            (-50_000.0, 50_000.0),
+            (99_990.0, 100_010.0),
+            (-1.0e7, 1.0e7),
+        ] {
+            let ticks = generator.generate_ticks(min, max, 32);
+            assert!(!ticks.is_empty(), "no ticks for {min}..{max}");
+            for tick in &ticks {
+                assert!(tick.value >= min && tick.value <= max);
+            }
+        }
+
+        for &(min, max) in &[(0i32, 10i32), (0, 100_000), (-1_000_000, 1_000_000)] {
+            let ticks = generator.generate_ticks(min, max, 32);
+            assert!(!ticks.is_empty(), "no ticks for {min}..{max}");
+            for tick in &ticks {
+                assert!(tick.value >= min && tick.value <= max);
+            }
+        }
+    }
+
+    #[test]
+    fn test_nice_step_decades() {
+        // Exact on every backend for ranges the backend can represent
+        assert_eq!(f32::nice_step(7.3), 10.0);
+        assert_eq!(f32::nice_step(42.0), 50.0);
+        assert_eq!(f32::nice_step(150.0), 200.0);
+        assert_eq!(i32::nice_step(73), 100);
+        assert_eq!(i32::nice_step(1_500), 2_000);
+        // Beyond I16F16's range: no overflow, and still a positive step
+        assert!(f32::nice_step(1.0e6) > 0.0);
+        assert!(i32::nice_step(i32::MIN) > 0);
     }
 }
