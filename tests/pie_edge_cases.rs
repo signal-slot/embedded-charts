@@ -1,8 +1,11 @@
 //! Edge-case pixel pins for the non-anti-aliased pie / donut path.
 //!
-//! These pin today's output (per-pixel atan2 fill) so a span-based rewrite
-//! can be checked against it. Anti-aliasing stays OFF (the default), so the
-//! test passes with and without `--all-features`.
+//! First pinned from the per-pixel atan2 fill and re-pinned for the span fill
+//! (657d6a5). With libm-math both fills give identical pixels except for the
+//! single 100% slice; with the default micromath backend the span fill also
+//! adds the rim pixels and slice-edge pixels micromath's approximate sqrt and
+//! atan2 got wrong. Anti-aliasing stays OFF (the default), so the test passes
+//! with and without `--all-features`.
 
 #![cfg(feature = "pie")]
 
@@ -148,26 +151,25 @@ fn square(values: &[f32], radius: u32, donut: Option<u32>, start_deg: f32) -> Fb
 }
 
 // ---- Pinned hashes (anti-aliasing off) ----
-const SINGLE_FULL: u64 = 9924163582266226293;
-const OVER_PI: u64 = 9180076883237702669;
-const THIN_ONE_PERCENT: u64 = 9325017516904356520;
-const QUARTERS: u64 = 13930283355180789205;
-const QUARTERS_START_90: u64 = 4253377376805287577;
-const DONUT_28: u64 = 83056317727233035;
-const DONUT_50: u64 = 5541805996449016611;
-const PIE_R50: u64 = 12124282943402802945;
-const CLIPPED: u64 = 10791119467720821805;
-const BINARY_128X64: u64 = 2614273050692137393;
+const SINGLE_FULL: u64 = 12052188768684832861;
+const OVER_PI: u64 = 13906259199500131253;
+const THIN_ONE_PERCENT: u64 = 16308385130425749489;
+const QUARTERS: u64 = 3402737774798664453;
+const QUARTERS_START_90: u64 = 7332477536714166081;
+const DONUT_28: u64 = 18174604452775070281;
+const DONUT_50: u64 = 14350863625831889875;
+const PIE_R50: u64 = 17661016635857433777;
+const CLIPPED: u64 = 17949919819879362373;
+const BINARY_128X64: u64 = 7330913257955532492;
 
 #[test]
 fn single_full_slice() {
     // Radius 28: centre of a 64x64 viewport is (32, 32).
     let fb = square(&[100.0], 28, None, 0.0);
     assert_eq!(fb.get(32, 32), UNTOUCHED); // centre skipped
-                                           // Current behaviour (a quirk, pinned as-is): a single 100% slice has
-                                           // start == 0 and end == 2pi, which normalises to ~0, so only the pixels on
-                                           // the +x axis (angle exactly 0) are painted.
-    assert_eq!(fb.count(RED), 28);
+                                           // A single 100% slice fills the whole disc: every pixel within
+                                           // radius + 0.5 of the centre except the centre itself.
+    assert_eq!(fb.count(RED), 2560);
     for x in 33..=60 {
         assert_eq!(fb.get(x, 32), RED, "x={x}");
     }
