@@ -11,35 +11,25 @@ pub struct ESP32Platform;
 
 impl PlatformOptimized for ESP32Platform {
     fn fast_sqrt(x: f32) -> f32 {
-        // ESP32 has hardware FPU, use it directly
-        #[cfg(any(target_cpu = "esp32", target_cpu = "esp32s3"))]
-        {
-            x.sqrt()
+        // Use fast approximation
+        if x <= 0.0 {
+            return 0.0;
         }
 
-        // ESP32-C3 (RISC-V based) may not have FPU
-        #[cfg(not(any(target_cpu = "esp32", target_cpu = "esp32s3")))]
-        {
-            // Use fast approximation
-            if x <= 0.0 {
-                return 0.0;
+        // Initial approximation
+        let mut y = x;
+        let mut last;
+
+        // Newton-Raphson iterations
+        for _ in 0..3 {
+            last = y;
+            y = 0.5 * (y + x / y);
+            if (y - last).abs() < 0.00001 {
+                break;
             }
-
-            // Initial approximation
-            let mut y = x;
-            let mut last;
-
-            // Newton-Raphson iterations
-            for _ in 0..3 {
-                last = y;
-                y = 0.5 * (y + x / y);
-                if (y - last).abs() < 0.00001 {
-                    break;
-                }
-            }
-
-            y
         }
+
+        y
     }
 
     fn fast_sin(x: f32) -> f32 {
@@ -77,7 +67,7 @@ impl PlatformOptimized for ESP32Platform {
         Self::fast_sin(x + core::f32::consts::PI / 2.0)
     }
 
-    fn draw_line_optimized(start: Point2D, end: Point2D, mut plot: impl FnMut(i32, i32)) {
+    fn draw_line_optimized(start: Point2D, end: Point2D, plot: impl FnMut(i32, i32)) {
         // ESP32 specific optimizations:
         // - Use dual-core capabilities when available
         // - Optimize for PSRAM access patterns
@@ -210,15 +200,5 @@ impl ESP32Platform {
 
         // Ensure we hit the end point
         plot(x1, y1);
-    }
-}
-
-/// ESP32 specific features and intrinsics
-#[cfg(target_arch = "xtensa")]
-pub(crate) mod intrinsics {
-    /// Use ESP32's MAC unit for multiply-accumulate operations
-    #[inline(always)]
-    pub fn mac(acc: i32, a: i32, b: i32) -> i32 {
-        acc + a * b
     }
 }

@@ -841,6 +841,7 @@ where
         }
 
         // Draw lines between consecutive points
+        #[cfg_attr(not(feature = "anti-aliasing"), allow(unused_mut))]
         let mut drew_anti_aliased = false;
         #[cfg(feature = "anti-aliasing")]
         if let Some(ref aa) = self.style.anti_alias {
