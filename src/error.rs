@@ -142,6 +142,7 @@ impl ErrorContext {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChartError {
     /// Insufficient data to render the chart.
     ///
@@ -228,6 +229,7 @@ pub enum ChartError {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DataError {
     /// Requested data series was not found.
     ///
@@ -365,6 +367,7 @@ impl DataError {
 
 /// Data error kinds for backwards compatibility
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DataErrorKind {
     /// Requested data series was not found
     SeriesNotFound,
@@ -417,6 +420,7 @@ pub enum DataErrorKind {
 /// ```
 #[cfg(feature = "animations")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AnimationError {
     /// Invalid duration specified.
     ///
@@ -477,6 +481,7 @@ pub enum AnimationError {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LayoutError {
     /// Insufficient space for layout.
     ///
@@ -527,6 +532,7 @@ pub enum LayoutError {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderError {
     /// Drawing operation failed.
     ///
