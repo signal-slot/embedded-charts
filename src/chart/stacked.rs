@@ -92,7 +92,7 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
         // Verify all layers have the same length
         for layer in &self.layers {
             if layer.len() != data_length {
-                return Err(ChartError::DataError(crate::error::DataError::BUFFER_FULL));
+                return Err(ChartError::DataError(crate::error::DataError::BufferFull));
             }
         }
 
@@ -132,7 +132,7 @@ impl<const N: usize> StackedData<crate::data::point::Point2D, N> {
     fn check_equal_layer_lengths(&self) -> ChartResult<()> {
         let data_length = self.layers.first().map(|layer| layer.len()).unwrap_or(0);
         if self.layers.iter().any(|layer| layer.len() != data_length) {
-            return Err(ChartError::DataError(crate::error::DataError::BUFFER_FULL));
+            return Err(ChartError::DataError(crate::error::DataError::BufferFull));
         }
         Ok(())
     }
@@ -505,9 +505,7 @@ where
                         segment_rect
                             .into_styled(PrimitiveStyle::with_fill(C::from(color)))
                             .draw(target)
-                            .map_err(|_| {
-                                ChartError::RenderError(crate::error::RenderError::DrawingFailed)
-                            })?;
+                            .map_err(|_| ChartError::RenderingError)?;
 
                         current_bottom = segment_top_y;
                     }
@@ -813,9 +811,7 @@ where
                 Line::new(start, end)
                     .into_styled(line_style)
                     .draw(target)
-                    .map_err(|_| {
-                        ChartError::RenderError(crate::error::RenderError::DrawingFailed)
-                    })?;
+                    .map_err(|_| ChartError::RenderingError)?;
                 start = end;
             }
         }
@@ -902,9 +898,7 @@ where
                     );
                     rect.into_styled(PrimitiveStyle::with_fill(color))
                         .draw(target)
-                        .map_err(|_| {
-                            ChartError::RenderError(crate::error::RenderError::DrawingFailed)
-                        })?;
+                        .map_err(|_| ChartError::RenderingError)?;
                 }
             }
         }

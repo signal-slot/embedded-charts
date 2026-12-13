@@ -147,7 +147,7 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         if self.is_full() {
             match self.config.overflow_mode {
                 OverflowMode::Reject => {
-                    return Err(ChartError::DataError(DataError::BUFFER_FULL));
+                    return Err(ChartError::DataError(DataError::BufferFull));
                 }
                 OverflowMode::Callback => {
                     self.trigger_event(RingBufferEvent::DataOverwritten);
@@ -165,7 +165,7 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
             // Buffer not full, just push
             self.data
                 .push(value)
-                .map_err(|_| ChartError::DataError(DataError::BUFFER_FULL))?;
+                .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
         } else {
             // Buffer full, overwrite oldest
             let oldest_idx = self.write_pos % self.data.len();

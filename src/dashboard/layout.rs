@@ -29,7 +29,7 @@ impl DashboardLayout {
             }
             DashboardLayout::Flexible => {
                 // Future implementation
-                Err(crate::error::ChartError::ConfigurationError)
+                Err(crate::error::ChartError::InvalidConfiguration)
             }
         }
     }
