@@ -801,8 +801,8 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 
 | example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
 |---|---|---|---|---|---:|---:|---:|
-| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 15168 | 4 | 448 |
-| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 17936 | 4 | 408 |
+| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 15076 | 4 | 448 |
+| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 17940 | 4 | 408 |
 
 ### Performance Optimization Tips
 
