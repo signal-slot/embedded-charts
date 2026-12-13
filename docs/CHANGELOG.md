@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
 
+### Documentation
+- MSRV and public-dependency policy in docs/POLICY.md.
+
 ## [0.4.0] - 2026-12-13
 
 ### Breaking changes

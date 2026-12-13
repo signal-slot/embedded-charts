@@ -792,6 +792,7 @@ This library is **production-ready** and actively used in:
 - **Memory Safety**: No unsafe code, comprehensive testing
 - **Performance**: Optimized for resource-constrained environments
 - **Compatibility**: Maintained compatibility with embedded-graphics ecosystem
+- **Policies**: MSRV and public-dependency policy in [docs/POLICY.md](docs/POLICY.md)
 
 ## 📄 License
 
