@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `chart_config!`: `embedded_charts::chart_config!` (crate root).
   - The `embedded_graphics::prelude::*` glob is no longer re-exported. Code that calls `.into_styled(..)`, `.bounding_box()` or `.size()`, or names `Pixel`, `Primitive`, `Dimensions` or `OriginDimensions`, adds `use embedded_graphics::prelude::*;`.
 - **`prelude::types`, `prelude::constants` and `prelude::quick` are removed.** They had no users. Write the generic types out (`LineChart<Rgb565>`, `StaticDataSeries<Point2D, 256>`, `ColorPalette<Rgb565, 8>`), use `Margins::all(10)` / `Margins::all(5)` and `Size::new(..)` for the constants, `LineChart::builder()` / `CurveChart::builder()` for the chart functions, `Theme::light()` etc. for the themes and `embedded_charts::style::rgb565_palettes::*_palette()` for the colour palettes.
+- **`data::streaming::ErrorRecovery` is now `#[non_exhaustive]`.** A `match` on it outside the crate needs a wildcard arm.
 
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
