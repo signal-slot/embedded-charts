@@ -1,1 +1,644 @@
-//! Heatmap chart: a grid of cells coloured through a value-to-colour ramp (planned).
+//! Heatmap chart: a grid of cells coloured through a value-to-colour ramp.
+//!
+//! The module uses only heapless storage and basic `f32` arithmetic (no
+//! `sqrt`, trigonometry or `powf`), so it builds without an allocator and for
+//! every math backend.
+//!
+//! ```
+//! use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+//! use embedded_graphics::{pixelcolor::BinaryColor, prelude::*, primitives::Rectangle};
+//!
+//! let ramp = ColorRamp::<BinaryColor, 4>::from_colors(&[BinaryColor::Off, BinaryColor::On])
+//!     .unwrap();
+//! let chart = HeatmapChart::builder().ramp(ramp).cell_gap(1).build().unwrap();
+//! let mut data = HeatmapData::<2, 2>::new();
+//! data.set(0, 0, 1.0).unwrap();
+//! # let _ = (chart, data, Rectangle::new(Point::zero(), Size::new(5, 5)));
+//! ```
+
+use crate::chart::traits::Margins;
+use crate::error::{ChartError, ChartResult};
+use embedded_graphics::{
+    draw_target::DrawTarget,
+    pixelcolor::Rgb888,
+    prelude::*,
+    primitives::{PrimitiveStyleBuilder, Rectangle, StrokeAlignment},
+};
+use heapless::Vec;
+
+/// A value-to-colour ramp with up to `N` stops.
+///
+/// Stops are kept sorted by position. A normalised value in `0.0..=1.0` maps to
+/// the colour of the last stop at or below it (stepwise), or, for RGB colours,
+/// to a linear blend of the two surrounding stops
+/// ([`ColorRamp::color_at_blended`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorRamp<C, const N: usize> {
+    stops: Vec<(f32, C), N>,
+}
+
+impl<C: Copy, const N: usize> Default for ColorRamp<C, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C: Copy, const N: usize> ColorRamp<C, N> {
+    /// Create an empty ramp.
+    pub const fn new() -> Self {
+        Self { stops: Vec::new() }
+    }
+
+    /// Create a ramp from colours with evenly spaced stops from 0.0 to 1.0.
+    ///
+    /// Fails with [`ChartError::InsufficientData`] for an empty slice and
+    /// [`ChartError::MemoryFull`] if it has more than `N` colours.
+    pub fn from_colors(colors: &[C]) -> ChartResult<Self> {
+        if colors.is_empty() {
+            return Err(ChartError::InsufficientData);
+        }
+        if colors.len() > N {
+            return Err(ChartError::MemoryFull);
+        }
+        let mut ramp = Self::new();
+        let last = colors.len() - 1;
+        for (i, &c) in colors.iter().enumerate() {
+            let pos = if last == 0 {
+                0.0
+            } else {
+                i as f32 / last as f32
+            };
+            ramp.stops
+                .push((pos, c))
+                .map_err(|_| ChartError::MemoryFull)?;
+        }
+        Ok(ramp)
+    }
+
+    /// Add a stop at `position` (clamped to 0..=1), keeping stops sorted.
+    pub fn add_stop(&mut self, position: f32, color: C) -> ChartResult<()> {
+        let pos = clamp01(position);
+        let idx = self.stops.iter().take_while(|s| s.0 <= pos).count();
+        self.stops
+            .insert(idx, (pos, color))
+            .map_err(|_| ChartError::MemoryFull)
+    }
+
+    /// Builder-style [`add_stop`](Self::add_stop).
+    pub fn with_stop(mut self, position: f32, color: C) -> ChartResult<Self> {
+        self.add_stop(position, color)?;
+        Ok(self)
+    }
+
+    /// Number of stops.
+    pub fn len(&self) -> usize {
+        self.stops.len()
+    }
+
+    /// Whether the ramp has no stops.
+    pub fn is_empty(&self) -> bool {
+        self.stops.is_empty()
+    }
+
+    /// The stops as `(position, colour)` pairs.
+    pub fn stops(&self) -> &[(f32, C)] {
+        &self.stops
+    }
+
+    /// Stepwise lookup: colour of the last stop at or below `t` (clamped to
+    /// 0..=1; below the first stop gives the first colour). `None` if empty.
+    pub fn color_at(&self, t: f32) -> Option<C> {
+        let t = clamp01(t);
+        let first = self.stops.first()?;
+        let mut color = first.1;
+        for &(pos, c) in self.stops.iter() {
+            if pos <= t {
+                color = c;
+            } else {
+                break;
+            }
+        }
+        Some(color)
+    }
+
+    /// Linear blend between the surrounding stops, in integer RGB arithmetic.
+    /// `None` if the ramp is empty.
+    pub fn color_at_blended(&self, t: f32) -> Option<C>
+    where
+        C: Into<Rgb888> + From<Rgb888>,
+    {
+        let t = clamp01(t);
+        let first = self.stops.first()?;
+        let last = self.stops.last()?;
+        if t <= first.0 {
+            return Some(first.1);
+        }
+        if t >= last.0 {
+            return Some(last.1);
+        }
+        for w in self.stops.windows(2) {
+            let (p0, c0) = w[0];
+            let (p1, c1) = w[1];
+            if t >= p0 && t <= p1 {
+                let span = p1 - p0;
+                if span <= 0.0 {
+                    return Some(c1);
+                }
+                let k = (((t - p0) / span) * 256.0) as u32;
+                let k = if k > 256 { 256 } else { k };
+                let a: Rgb888 = c0.into();
+                let b: Rgb888 = c1.into();
+                let mix =
+                    |x: u8, y: u8| -> u8 { ((x as u32 * (256 - k) + y as u32 * k) / 256) as u8 };
+                return Some(C::from(Rgb888::new(
+                    mix(a.r(), b.r()),
+                    mix(a.g(), b.g()),
+                    mix(a.b(), b.b()),
+                )));
+            }
+        }
+        Some(last.1)
+    }
+}
+
+fn clamp01(v: f32) -> f32 {
+    // NaN fails both comparisons and is mapped to 0.
+    if v >= 1.0 {
+        1.0
+    } else if v > 0.0 {
+        v
+    } else {
+        0.0
+    }
+}
+
+/// A fixed `COLS` x `ROWS` grid of `f32` cells (row-major, initially 0.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatmapData<const COLS: usize, const ROWS: usize> {
+    cells: [[f32; COLS]; ROWS],
+}
+
+impl<const COLS: usize, const ROWS: usize> Default for HeatmapData<COLS, ROWS> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
+    /// Create a grid filled with 0.0.
+    pub const fn new() -> Self {
+        Self {
+            cells: [[0.0; COLS]; ROWS],
+        }
+    }
+
+    /// Create a grid from row-major data.
+    pub const fn from_rows(cells: [[f32; COLS]; ROWS]) -> Self {
+        Self { cells }
+    }
+
+    /// Number of columns.
+    pub const fn cols(&self) -> usize {
+        COLS
+    }
+
+    /// Number of rows.
+    pub const fn rows(&self) -> usize {
+        ROWS
+    }
+
+    /// Set a cell; `InvalidRange` if out of bounds.
+    pub fn set(&mut self, col: usize, row: usize, value: f32) -> ChartResult<()> {
+        match self.cells.get_mut(row).and_then(|r| r.get_mut(col)) {
+            Some(c) => {
+                *c = value;
+                Ok(())
+            }
+            None => Err(ChartError::InvalidRange),
+        }
+    }
+
+    /// Get a cell, `None` if out of bounds.
+    pub fn get(&self, col: usize, row: usize) -> Option<f32> {
+        self.cells.get(row).and_then(|r| r.get(col)).copied()
+    }
+
+    /// Smallest non-NaN value; `None` for an empty grid.
+    pub fn min(&self) -> Option<f32> {
+        self.cells
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(None, |m, v| match m {
+                Some(x) if x <= v => Some(x),
+                _ => Some(v),
+            })
+    }
+
+    /// Largest finite value; `None` for an empty grid.
+    pub fn max(&self) -> Option<f32> {
+        self.cells
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(None, |m, v| match m {
+                Some(x) if x >= v => Some(x),
+                _ => Some(v),
+            })
+    }
+}
+
+/// Visual style of a heatmap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatmapStyle<C: PixelColor> {
+    /// Gap between cells in pixels.
+    pub cell_gap: u32,
+    /// Optional cell border `(colour, width)`, drawn inside each cell.
+    pub border: Option<(C, u32)>,
+    /// Optional background filled over the whole viewport first.
+    pub background: Option<C>,
+    /// Margins around the grid.
+    pub margins: Margins,
+}
+
+impl<C: PixelColor> Default for HeatmapStyle<C> {
+    fn default() -> Self {
+        Self {
+            cell_gap: 0,
+            border: None,
+            background: None,
+            margins: Margins::all(0),
+        }
+    }
+}
+
+/// Heatmap chart.
+#[derive(Debug, Clone)]
+pub struct HeatmapChart<C: PixelColor, const N: usize = 8> {
+    ramp: ColorRamp<C, N>,
+    range: Option<(f32, f32)>,
+    style: HeatmapStyle<C>,
+}
+
+impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
+    /// Start building a heatmap chart.
+    pub fn builder() -> HeatmapChartBuilder<C, N> {
+        HeatmapChartBuilder::new()
+    }
+
+    /// The colour ramp.
+    pub fn ramp(&self) -> &ColorRamp<C, N> {
+        &self.ramp
+    }
+
+    /// The fixed value range, if any.
+    pub fn value_range(&self) -> Option<(f32, f32)> {
+        self.range
+    }
+
+    /// The style.
+    pub fn style(&self) -> &HeatmapStyle<C> {
+        &self.style
+    }
+
+    /// Normalise `value` to 0..=1 over `(min, max)`. A degenerate range
+    /// (constant data) maps to 0.5; NaN maps to 0.
+    pub fn normalize(value: f32, min: f32, max: f32) -> f32 {
+        let span = max - min;
+        if span.is_nan() || span <= 0.0 {
+            return 0.5;
+        }
+        clamp01((value - min) / span)
+    }
+
+    /// Ramp colour for `value` given the data's own range.
+    fn color_for<const COLS: usize, const ROWS: usize>(
+        &self,
+        data: &HeatmapData<COLS, ROWS>,
+        value: f32,
+    ) -> Option<C> {
+        let (lo, hi) = match self.range {
+            Some(r) => r,
+            None => (data.min()?, data.max()?),
+        };
+        self.ramp.color_at(Self::normalize(value, lo, hi))
+    }
+
+    /// Pixel size of one cell for a viewport, or `None` if nothing fits.
+    pub fn cell_size<const COLS: usize, const ROWS: usize>(
+        &self,
+        viewport: Rectangle,
+    ) -> Option<Size> {
+        if COLS == 0 || ROWS == 0 {
+            return None;
+        }
+        let m = self.style.margins;
+        let w = viewport.size.width.saturating_sub(m.left + m.right);
+        let h = viewport.size.height.saturating_sub(m.top + m.bottom);
+        let gx = self.style.cell_gap * (COLS as u32 - 1);
+        let gy = self.style.cell_gap * (ROWS as u32 - 1);
+        let cw = w.saturating_sub(gx) / COLS as u32;
+        let ch = h.saturating_sub(gy) / ROWS as u32;
+        if cw == 0 || ch == 0 {
+            None
+        } else {
+            Some(Size::new(cw, ch))
+        }
+    }
+
+    /// Draw the heatmap into `viewport`.
+    pub fn draw<D, const COLS: usize, const ROWS: usize>(
+        &self,
+        data: &HeatmapData<COLS, ROWS>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        if let Some(bg) = self.style.background {
+            viewport
+                .into_styled(PrimitiveStyleBuilder::new().fill_color(bg).build())
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
+        let Some(cell) = self.cell_size::<COLS, ROWS>(viewport) else {
+            return Ok(());
+        };
+        let origin = viewport.top_left
+            + Point::new(
+                self.style.margins.left as i32,
+                self.style.margins.top as i32,
+            );
+        let gap = self.style.cell_gap as i32;
+        for (row, cells) in data.cells.iter().enumerate() {
+            for (col, &value) in cells.iter().enumerate() {
+                let Some(color) = self.color_for(data, value) else {
+                    return Err(ChartError::InvalidConfiguration);
+                };
+                let pos = origin
+                    + Point::new(
+                        col as i32 * (cell.width as i32 + gap),
+                        row as i32 * (cell.height as i32 + gap),
+                    );
+                let mut style = PrimitiveStyleBuilder::new().fill_color(color);
+                if let Some((bc, bw)) = self.style.border {
+                    style = style
+                        .stroke_color(bc)
+                        .stroke_width(bw)
+                        .stroke_alignment(StrokeAlignment::Inside);
+                }
+                Rectangle::new(pos, cell)
+                    .into_styled(style.build())
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Builder for [`HeatmapChart`].
+#[derive(Debug, Clone)]
+pub struct HeatmapChartBuilder<C: PixelColor, const N: usize = 8> {
+    ramp: Option<ColorRamp<C, N>>,
+    range: Option<(f32, f32)>,
+    style: HeatmapStyle<C>,
+}
+
+impl<C: PixelColor, const N: usize> Default for HeatmapChartBuilder<C, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C: PixelColor, const N: usize> HeatmapChartBuilder<C, N> {
+    /// Create a builder; a ramp must be set before [`build`](Self::build).
+    pub fn new() -> Self {
+        Self {
+            ramp: None,
+            range: None,
+            style: HeatmapStyle::default(),
+        }
+    }
+
+    /// Set the colour ramp.
+    pub fn ramp(mut self, ramp: ColorRamp<C, N>) -> Self {
+        self.ramp = Some(ramp);
+        self
+    }
+
+    /// Fix the value range instead of using the data's min/max.
+    pub fn value_range(mut self, min: f32, max: f32) -> Self {
+        self.range = Some((min, max));
+        self
+    }
+
+    /// Gap between cells in pixels.
+    pub fn cell_gap(mut self, gap: u32) -> Self {
+        self.style.cell_gap = gap;
+        self
+    }
+
+    /// Border drawn inside every cell.
+    pub fn cell_border(mut self, color: C, width: u32) -> Self {
+        self.style.border = Some((color, width));
+        self
+    }
+
+    /// Background fill of the viewport.
+    pub fn background(mut self, color: C) -> Self {
+        self.style.background = Some(color);
+        self
+    }
+
+    /// Margins around the grid.
+    pub fn margins(mut self, margins: Margins) -> Self {
+        self.style.margins = margins;
+        self
+    }
+
+    /// Build the chart. Fails with `InvalidConfiguration` if the ramp is
+    /// missing or empty, and `InvalidRange` if a fixed range has min > max.
+    pub fn build(self) -> ChartResult<HeatmapChart<C, N>> {
+        let ramp = self.ramp.ok_or(ChartError::InvalidConfiguration)?;
+        if ramp.is_empty() {
+            return Err(ChartError::InvalidConfiguration);
+        }
+        if let Some((lo, hi)) = self.range {
+            if lo.is_nan() || hi.is_nan() || lo > hi {
+                return Err(ChartError::InvalidRange);
+            }
+        }
+        Ok(HeatmapChart {
+            ramp,
+            range: self.range,
+            style: self.style,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_graphics::{
+        mock_display::MockDisplay,
+        pixelcolor::{BinaryColor, Rgb565},
+    };
+
+    type Bin = BinaryColor;
+
+    fn bin_ramp() -> ColorRamp<Bin, 4> {
+        ColorRamp::from_colors(&[Bin::Off, Bin::On]).unwrap()
+    }
+
+    fn vp(w: u32, h: u32) -> Rectangle {
+        Rectangle::new(Point::zero(), Size::new(w, h))
+    }
+
+    #[test]
+    fn ramp_mapping_stepwise() {
+        let r = ColorRamp::<Bin, 4>::from_colors(&[Bin::Off, Bin::On, Bin::Off]).unwrap();
+        assert_eq!(r.color_at(0.0), Some(Bin::Off));
+        assert_eq!(r.color_at(0.5), Some(Bin::On));
+        assert_eq!(r.color_at(1.0), Some(Bin::Off));
+        assert_eq!(r.color_at(-3.0), Some(Bin::Off));
+        assert_eq!(r.color_at(7.0), Some(Bin::Off));
+        assert_eq!(ColorRamp::<Bin, 2>::new().color_at(0.5), None);
+    }
+
+    #[test]
+    fn ramp_construction_limits() {
+        assert_eq!(
+            ColorRamp::<Bin, 1>::from_colors(&[Bin::On, Bin::Off]),
+            Err(ChartError::MemoryFull)
+        );
+        assert_eq!(
+            ColorRamp::<Bin, 2>::from_colors(&[]),
+            Err(ChartError::InsufficientData)
+        );
+        let mut r = ColorRamp::<Bin, 3>::new();
+        r.add_stop(0.8, Bin::On).unwrap();
+        r.add_stop(0.2, Bin::Off).unwrap();
+        assert_eq!(r.stops()[0].0, 0.2);
+        assert_eq!(r.len(), 2);
+    }
+
+    #[test]
+    fn ramp_blend_rgb() {
+        let r = ColorRamp::<Rgb565, 2>::from_colors(&[Rgb565::BLACK, Rgb565::WHITE]).unwrap();
+        assert_eq!(r.color_at_blended(0.0), Some(Rgb565::BLACK));
+        assert_eq!(r.color_at_blended(1.0), Some(Rgb565::WHITE));
+        let mid = r.color_at_blended(0.5).unwrap();
+        assert!(mid.r() >= 15 && mid.r() <= 16);
+        assert!(mid.g() >= 31 && mid.g() <= 32);
+    }
+
+    #[test]
+    fn data_set_get_min_max() {
+        let mut d = HeatmapData::<3, 2>::new();
+        assert_eq!(d.get(0, 0), Some(0.0));
+        d.set(2, 1, 5.0).unwrap();
+        d.set(0, 0, -2.0).unwrap();
+        assert_eq!(d.get(2, 1), Some(5.0));
+        assert_eq!(d.set(3, 0, 1.0), Err(ChartError::InvalidRange));
+        assert_eq!(d.get(0, 2), None);
+        assert_eq!(d.min(), Some(-2.0));
+        assert_eq!(d.max(), Some(5.0));
+        assert_eq!(HeatmapData::<0, 0>::new().min(), None);
+    }
+
+    #[test]
+    fn draw_2x2_with_gap_pinned() {
+        let chart = HeatmapChart::builder()
+            .ramp(bin_ramp())
+            .cell_gap(1)
+            .build()
+            .unwrap();
+        let data = HeatmapData::from_rows([[0.0, 1.0], [1.0, 0.0]]);
+        let mut display = MockDisplay::<Bin>::new();
+        chart.draw(&data, vp(5, 5), &mut display).unwrap();
+        display.assert_pattern(&[".. ##", ".. ##", "     ", "## ..", "## .."]);
+    }
+
+    #[test]
+    fn draw_3x2_margins_pinned() {
+        let chart = HeatmapChart::builder()
+            .ramp(bin_ramp())
+            .margins(Margins::new(1, 0, 0, 1))
+            .build()
+            .unwrap();
+        let data = HeatmapData::from_rows([[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]]);
+        let mut display = MockDisplay::<Bin>::new();
+        chart.draw(&data, vp(7, 5), &mut display).unwrap();
+        // inner 6x4 -> cells 2x2
+        display.assert_pattern(&["       ", " ##..##", " ##..##", " ..##..", " ..##.."]);
+    }
+
+    #[test]
+    fn draw_border_pinned() {
+        let chart = HeatmapChart::builder()
+            .ramp(bin_ramp())
+            .cell_border(Bin::On, 1)
+            .build()
+            .unwrap();
+        let data = HeatmapData::from_rows([[0.0, 0.0]]);
+        let mut display = MockDisplay::<Bin>::new();
+        chart.draw(&data, vp(6, 3), &mut display).unwrap();
+        display.assert_pattern(&["######", "#.##.#", "######"]);
+    }
+
+    #[test]
+    fn value_clamping_fixed_range() {
+        let chart = HeatmapChart::builder()
+            .ramp(bin_ramp())
+            .value_range(0.0, 10.0)
+            .build()
+            .unwrap();
+        let data = HeatmapData::from_rows([[-50.0, 99.0]]);
+        let mut display = MockDisplay::<Bin>::new();
+        chart.draw(&data, vp(2, 1), &mut display).unwrap();
+        display.assert_pattern(&[".#"]);
+    }
+
+    #[test]
+    fn constant_grid_uses_middle_colour() {
+        let r = ColorRamp::<Bin, 4>::from_colors(&[Bin::Off, Bin::On, Bin::Off]).unwrap();
+        let chart = HeatmapChart::builder().ramp(r).build().unwrap();
+        let data = HeatmapData::from_rows([[3.0, 3.0]]);
+        let mut display = MockDisplay::<Bin>::new();
+        chart.draw(&data, vp(2, 1), &mut display).unwrap();
+        display.assert_pattern(&["##"]);
+    }
+
+    #[test]
+    fn empty_grid_and_tiny_viewport_draw_nothing() {
+        let chart = HeatmapChart::builder().ramp(bin_ramp()).build().unwrap();
+        let mut display = MockDisplay::<Bin>::new();
+        chart
+            .draw(&HeatmapData::<0, 0>::new(), vp(5, 5), &mut display)
+            .unwrap();
+        chart
+            .draw(&HeatmapData::<4, 4>::new(), vp(3, 3), &mut display)
+            .unwrap();
+        assert_eq!(display.affected_area().size, Size::zero());
+    }
+
+    #[test]
+    fn builder_validation() {
+        assert_eq!(
+            HeatmapChart::<Bin>::builder().build().unwrap_err(),
+            ChartError::InvalidConfiguration
+        );
+        assert_eq!(
+            HeatmapChart::builder()
+                .ramp(bin_ramp())
+                .value_range(2.0, 1.0)
+                .build()
+                .unwrap_err(),
+            ChartError::InvalidRange
+        );
+    }
+}
