@@ -119,6 +119,53 @@
 //! # }
 //! ```
 //!
+//! ### Heatmaps (feature: "heatmap")
+//! A grid of cells coloured through a value-to-colour ramp (no allocator needed):
+//! ```rust,no_run
+//! # #[cfg(feature = "heatmap")]
+//! # fn test() -> Result<(), embedded_charts::error::ChartError> {
+//! use embedded_charts::prelude::*;
+//! use embedded_graphics::pixelcolor::Rgb565;
+//!
+//! let ramp = ColorRamp::<Rgb565, 8>::from_colors(&[Rgb565::BLUE, Rgb565::RED])?;
+//! let chart = HeatmapChart::<Rgb565>::builder().ramp(ramp).build()?;
+//! let data = HeatmapData::<4, 4>::new();
+//! # let _ = (chart, data);
+//! Ok(())
+//! # }
+//! ```
+//!
+//! ### Box Plots (feature: "box-plot")
+//! Min, quartiles, median and max per category (no allocator needed):
+//! ```rust,no_run
+//! # #[cfg(feature = "box-plot")]
+//! # fn test() -> Result<(), embedded_charts::error::ChartError> {
+//! use embedded_charts::prelude::*;
+//! use embedded_graphics::pixelcolor::Rgb565;
+//!
+//! let chart = BoxPlotChart::<Rgb565>::builder().build()?;
+//! let data = BoxPlotData::<8>::new();
+//! # let _ = (chart, data);
+//! Ok(())
+//! # }
+//! ```
+//!
+//! ### Error Bars (feature: "error-bars")
+//! A standalone renderer drawing value±error whiskers that line and scatter
+//! users can overlay (no allocator needed):
+//! ```rust,no_run
+//! # #[cfg(feature = "error-bars")]
+//! # fn test() -> Result<(), embedded_charts::error::ChartError> {
+//! use embedded_charts::prelude::*;
+//! use embedded_graphics::pixelcolor::Rgb565;
+//!
+//! let renderer = ErrorBarRenderer::<Rgb565>::builder().build();
+//! let data = ErrorBarData::<16>::new();
+//! # let _ = (renderer, data);
+//! Ok(())
+//! # }
+//! ```
+//!
 //! ## Chart Traits
 //!
 //! All charts implement the core [`Chart`] trait, which provides:
@@ -201,6 +248,15 @@ pub use stacked::*;
 
 #[cfg(feature = "custom")]
 pub use custom::*;
+
+#[cfg(feature = "heatmap")]
+pub use heatmap::*;
+
+#[cfg(feature = "box-plot")]
+pub use boxplot::*;
+
+#[cfg(feature = "error-bars")]
+pub use error_bar::*;
 
 #[cfg(feature = "line")]
 pub use curve::*;

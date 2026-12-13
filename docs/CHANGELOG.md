@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Real-board crates** under `hardware/`: `frdm-mcxa153` measures cycles, stack use and a frame checksum on an NXP FRDM-MCXA153 (Cortex-M33, 24 KiB RAM) and reports them over RTT; `m5stack-core-basic` draws line, bar and pie charts on an M5Stack Core Basic (ESP32, ILI9342C) without a frame buffer. See `hardware/README.md` for the first measurements.
 
+- **Heatmap chart** (opt-in `heatmap` feature): a grid of cells coloured through a `ColorRamp`. Builds without an allocator.
+- **Box plot chart** (opt-in `box-plot` feature): min, quartiles, median and max per category. Builds without an allocator.
+- **Error bars** (opt-in `error-bars` feature): a standalone `ErrorBarRenderer` drawing value±error whiskers that line and scatter users can overlay. Builds without an allocator.
+- **Viewport zoom/pan and nearest-point hit testing** (opt-in `interaction` feature): `DataViewport`, `find_nearest_point` and `draw_highlight`, independent of the input device. Builds without an allocator.
+
 ### Fixed
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
 
