@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Board examples** under `examples/boards/` (`stm32f4-ssd1306`, `rp2040-st7789`): standalone no-allocator crates that draw line, bar and pie charts, plus a `Board Examples` CI job that builds each one for its target. They are not run on a board by CI.
 - **Real-board crates** under `hardware/`: `frdm-mcxa153` measures cycles, stack use and a frame checksum on an NXP FRDM-MCXA153 (Cortex-M33, 24 KiB RAM) and reports them over RTT; `m5stack-core-basic` draws line, bar and pie charts on an M5Stack Core Basic (ESP32, ILI9342C) without a frame buffer. See `hardware/README.md` for the first measurements.
 
 - **Heatmap chart** (opt-in `heatmap` feature): a grid of cells coloured through a `ColorRamp`. Builds without an allocator.

@@ -1058,4 +1058,17 @@ fn monochrome_only() {
 }
 ```
 
+## Board examples
+
+Standalone firmware crates under `examples/boards/` draw a line, bar and pie chart without a global allocator. Each has its own `Cargo.toml`, `Cargo.lock` and `.cargo/config.toml` naming its target.
+
+| Crate | Board | Display | Target |
+|-------|-------|---------|--------|
+| `examples/boards/stm32f4-ssd1306` | STM32F4 | SSD1306 | `thumbv7em-none-eabihf` |
+| `examples/boards/rp2040-st7789` | RP2040 | ST7789 | `thumbv6m-none-eabi` |
+
+Build one with `rustup target add <target>`, then `cd` into the crate and run `cargo build --release`.
+
+These crates build in CI (the `Board Examples` job, which loops over `examples/boards/*/`), but this project's CI does not run them on a board.
+
 This comprehensive examples documentation demonstrates the full capabilities of the embedded-charts crate, from basic usage to advanced real-time applications and embedded system optimization.
