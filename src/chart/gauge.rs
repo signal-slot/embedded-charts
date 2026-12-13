@@ -5,7 +5,7 @@
 //! temperature gauge, and progress indicators.
 
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
-use crate::data::{DataPoint, DataSeries};
+use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
 use crate::math::{Math, NumericConversion};
 use embedded_graphics::{

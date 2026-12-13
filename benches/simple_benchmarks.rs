@@ -9,7 +9,7 @@ use embedded_charts::{
         line::LineChart,
         traits::{Chart, ChartBuilder, ChartConfig},
     },
-    data::{point::Point2D, series::StaticDataSeries, DataPoint, DataSeries},
+    data::{point::Point2D, series::StaticDataSeries, DataPoint},
 };
 use embedded_graphics::{
     mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,
