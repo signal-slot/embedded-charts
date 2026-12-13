@@ -649,48 +649,158 @@ where
         Ok(())
     }
 
-    /// Draw connection lines between points
-    fn draw_connections<D>(
-        &self,
-        screen_points: &Vec<Point, 256>,
+    /// Draw one connection segment if at least one end is near the target
+    fn draw_connection_segment<D>(
+        p1: Point,
+        p2: Point,
+        line_style: PrimitiveStyle<C>,
+        target_bounds: Rectangle,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        if !self.style.show_connections || screen_points.len() < 2 {
-            return Ok(());
+        let in_bounds = |p: Point| {
+            p.x >= target_bounds.top_left.x - 10
+                && p.x < target_bounds.top_left.x + target_bounds.size.width as i32 + 10
+                && p.y >= target_bounds.top_left.y - 10
+                && p.y < target_bounds.top_left.y + target_bounds.size.height as i32 + 10
+        };
+        if in_bounds(p1) || in_bounds(p2) {
+            Line::new(p1, p2)
+                .into_styled(line_style)
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
         }
+        Ok(())
+    }
 
-        if let Some(connection_style) = &self.style.connection_style {
-            let line_style =
-                PrimitiveStyle::with_stroke(connection_style.color, connection_style.width);
+    /// Connection line style, if connections are enabled
+    fn connection_line_style(&self) -> Option<PrimitiveStyle<C>> {
+        if !self.style.show_connections {
+            return None;
+        }
+        self.style
+            .connection_style
+            .as_ref()
+            .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width))
+    }
+
+    /// Streaming draw path (no collision detection): every data point is
+    /// transformed again per pass, so no intermediate buffer is needed.
+    fn draw_streaming<P, S, D>(
+        &self,
+        data: &S,
+        data_bounds: &DataBounds<P::X, P::Y>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy + PartialOrd,
+        P::Y: Into<f32> + Copy + PartialOrd,
+        S: DataSeries<Item = P>,
+        D: DrawTarget<Color = C>,
+    {
+        if let Some(line_style) = self.connection_line_style() {
             let target_bounds = target.bounding_box();
-
-            for window in screen_points.windows(2) {
-                if let [p1, p2] = window {
-                    // Check if both points are within reasonable bounds
-                    let p1_in_bounds = p1.x >= target_bounds.top_left.x - 10
-                        && p1.x < target_bounds.top_left.x + target_bounds.size.width as i32 + 10
-                        && p1.y >= target_bounds.top_left.y - 10
-                        && p1.y < target_bounds.top_left.y + target_bounds.size.height as i32 + 10;
-
-                    let p2_in_bounds = p2.x >= target_bounds.top_left.x - 10
-                        && p2.x < target_bounds.top_left.x + target_bounds.size.width as i32 + 10
-                        && p2.y >= target_bounds.top_left.y - 10
-                        && p2.y < target_bounds.top_left.y + target_bounds.size.height as i32 + 10;
-
-                    // Only draw the line if at least one point is in bounds
-                    if p1_in_bounds || p2_in_bounds {
-                        Line::new(*p1, *p2)
-                            .into_styled(line_style)
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    }
+            let mut prev: Option<Point> = None;
+            for point in data.iter() {
+                let p = self.transform_point(&point, data_bounds, viewport);
+                if let Some(p0) = prev {
+                    Self::draw_connection_segment(p0, p, line_style, target_bounds, target)?;
                 }
+                prev = Some(p);
             }
         }
 
+        for (index, point) in data.iter().enumerate() {
+            let screen_point = self.transform_point(&point, data_bounds, viewport);
+            let point_size = self.calculate_point_size(&point, data_bounds);
+            let mut point_style = self.style.point_style;
+            point_style.color = self.calculate_point_color(&point, index, data_bounds);
+            self.draw_point(screen_point, &point_style, point_size, target)?;
+        }
+        Ok(())
+    }
+
+    /// Draw path with collision detection; needs the accepted points, so it
+    /// keeps a buffer. Kept out of line so the buffer only costs stack here.
+    #[inline(never)]
+    fn draw_with_collisions<P, S, D>(
+        &self,
+        data: &S,
+        data_bounds: &DataBounds<P::X, P::Y>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy + PartialOrd,
+        P::Y: Into<f32> + Copy + PartialOrd,
+        S: DataSeries<Item = P>,
+        D: DrawTarget<Color = C>,
+    {
+        let mut point_data = Vec::<(Point, PointStyle<C>, u32), 256>::new();
+
+        for (index, point) in data.iter().enumerate() {
+            let screen_point = self.transform_point(&point, data_bounds, viewport);
+            let point_size = self.calculate_point_size(&point, data_bounds);
+            let point_color = self.calculate_point_color(&point, index, data_bounds);
+
+            let mut point_style = self.style.point_style;
+            point_style.color = point_color;
+
+            let mut should_draw = true;
+            for (existing_point, _, existing_size) in &point_data {
+                if self.check_collision(screen_point, *existing_point, point_size, *existing_size) {
+                    match self.style.collision_detection.strategy {
+                        CollisionStrategy::Hide => {
+                            should_draw = false;
+                            break;
+                        }
+                        CollisionStrategy::Offset => {
+                            let offset = self.style.collision_detection.min_distance as i32;
+                            let screen_point =
+                                Point::new(screen_point.x + offset, screen_point.y + offset);
+                            point_data
+                                .push((screen_point, point_style, point_size))
+                                .map_err(|_| ChartError::MemoryFull)?;
+                            should_draw = false;
+                            break;
+                        }
+                        CollisionStrategy::Merge => {
+                            should_draw = false;
+                            break;
+                        }
+                        CollisionStrategy::None => {}
+                    }
+                }
+            }
+
+            if should_draw {
+                point_data
+                    .push((screen_point, point_style, point_size))
+                    .map_err(|_| ChartError::MemoryFull)?;
+            }
+        }
+
+        if let Some(line_style) = self.connection_line_style() {
+            let target_bounds = target.bounding_box();
+            for window in point_data.windows(2) {
+                Self::draw_connection_segment(
+                    window[0].0,
+                    window[1].0,
+                    line_style,
+                    target_bounds,
+                    target,
+                )?;
+            }
+        }
+
+        for (screen_point, point_style, point_size) in &point_data {
+            self.draw_point(*screen_point, point_style, *point_size, target)?;
+        }
         Ok(())
     }
 }
@@ -746,76 +856,10 @@ where
             grid.draw(chart_area, target)?;
         }
 
-        // Collect screen points and handle collisions
-        let mut screen_points = Vec::<Point, 256>::new();
-        let mut point_data = Vec::<(Point, PointStyle<C>, u32), 256>::new();
-
-        for (index, point) in data.iter().enumerate() {
-            let screen_point = self.transform_point(&point, &data_bounds, viewport);
-            let point_size = self.calculate_point_size(&point, &data_bounds);
-            let point_color = self.calculate_point_color(&point, index, &data_bounds);
-
-            let mut point_style = self.style.point_style;
-            point_style.color = point_color;
-
-            // Check for collisions if enabled
-            let mut should_draw = true;
-            if self.style.collision_detection.enabled {
-                for (existing_point, _, existing_size) in &point_data {
-                    if self.check_collision(
-                        screen_point,
-                        *existing_point,
-                        point_size,
-                        *existing_size,
-                    ) {
-                        match self.style.collision_detection.strategy {
-                            CollisionStrategy::Hide => {
-                                should_draw = false;
-                                break;
-                            }
-                            CollisionStrategy::Offset => {
-                                // Offset the point slightly
-                                let offset = self.style.collision_detection.min_distance as i32;
-                                let screen_point =
-                                    Point::new(screen_point.x + offset, screen_point.y + offset);
-                                screen_points
-                                    .push(screen_point)
-                                    .map_err(|_| ChartError::MemoryFull)?;
-                                point_data
-                                    .push((screen_point, point_style, point_size))
-                                    .map_err(|_| ChartError::MemoryFull)?;
-                                should_draw = false;
-                                break;
-                            }
-                            CollisionStrategy::Merge => {
-                                // For simplicity, just use the larger point
-                                should_draw = false;
-                                break;
-                            }
-                            CollisionStrategy::None => {
-                                // No collision handling
-                            }
-                        }
-                    }
-                }
-            }
-
-            if should_draw {
-                screen_points
-                    .push(screen_point)
-                    .map_err(|_| ChartError::MemoryFull)?;
-                point_data
-                    .push((screen_point, point_style, point_size))
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-        }
-
-        // Draw connection lines if enabled
-        self.draw_connections(&screen_points, target)?;
-
-        // Draw all points
-        for (screen_point, point_style, point_size) in &point_data {
-            self.draw_point(*screen_point, point_style, *point_size, target)?;
+        if self.style.collision_detection.enabled {
+            self.draw_with_collisions(data, &data_bounds, viewport, target)?;
+        } else {
+            self.draw_streaming(data, &data_bounds, viewport, target)?;
         }
 
         // Draw axes if configured
