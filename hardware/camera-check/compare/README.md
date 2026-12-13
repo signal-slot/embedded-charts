@@ -120,8 +120,8 @@ panel pixel (1..4), so a large, sharp capture does not alias into moiré.
    1/8..8 (`NORM_MAX_GAIN`).
 2. **Cells**: both images are averaged over `--cell` x `--cell` blocks
    (default 8, so a 40x30 grid). A cell is *lit* when its brightest channel
-   mean exceeds `--lit-threshold` (0.10); a 1 px line through an 8 px cell
-   gives about 0.125.
+   mean exceeds `--lit-threshold` (0.15); a 1 px line through an 8 px cell
+   gives about 0.125, so a cell needs a line crossing or a bend to count.
 3. **layout** = min(recall, precision) of the lit masks, where a lit cell
    counts as matched if the other image has a lit cell within one cell
    (3x3 neighbourhood). Recall catches missing content, precision extra
@@ -138,7 +138,7 @@ panel pixel (1..4), so a large, sharp capture does not alias into moiré.
    `--present-ratio` (0.40) of the reference's. A black screen or a missing
    chart fails here.
 
-**PASS** when layout >= `--layout-min` (0.80), colour >= `--colour-min`
+**PASS** when layout >= `--layout-min` (0.70), colour >= `--colour-min`
 (0.75), n > 0 and every region is present (k = n).
 
 ### Thresholds
@@ -146,8 +146,8 @@ panel pixel (1..4), so a large, sharp capture does not alias into moiré.
 | constant (`src/`) | CLI option | default | meaning |
 |---|---|---|---|
 | `compare::CELL` | `--cell` | 8 | cell size, reference pixels |
-| `compare::LIT_THRESHOLD` | `--lit-threshold` | 0.10 | lit cell, brightest channel mean |
-| `compare::LAYOUT_MIN` | `--layout-min` | 0.80 | layout score for PASS |
+| `compare::LIT_THRESHOLD` | `--lit-threshold` | 0.15 | lit cell, brightest channel mean |
+| `compare::LAYOUT_MIN` | `--layout-min` | 0.70 | layout score for PASS |
 | `compare::COLOUR_TOLERANCE` | `--colour-tolerance` | 0.12 | chromaticity distance that matches |
 | `compare::COLOUR_MIN` | `--colour-min` | 0.75 | colour score for PASS |
 | `compare::PRESENT_RATIO` | `--present-ratio` | 0.40 | light ratio for a present region |
@@ -161,12 +161,31 @@ panel pixel (1..4), so a large, sharp capture does not alias into moiré.
 | `detect::ASPECT_MIN`, `ASPECT_MAX` | | 1.0, 1.8 | accepted quad aspect |
 | `detect::MIN_FILL` | | 0.85 | component share of its quad |
 
-The defaults are set from synthetic captures only; tune them on real stills
-from the camera. On the synthetic tests the right reference scores
-layout = colour = 1.000 and present 4/4, while the wrong ones score: bars
-missing from the reference layout 0.585, pie missing 0.652, bars recoloured
-orange colour 0.533, all-black reference present 0/0, a capture showing only
-the line chart present 2/4, a dark (backlit black) capture present 0/4.
+The first defaults (lit 0.10, layout 0.80) came from synthetic captures.
+On real tailvision-02 stills (2026-12-13, fixed exposure, see
+`../../CAMERA.md`) they failed the frame the panel really showed: layout
+0.70-0.76. The camera sees about 0.49 camera pixels per panel pixel, so a
+1 px line is smeared over 2-3 panel pixels, and the backlight glows around
+bright content and toward the bottom of the panel. After gain matching that
+lights about one extra ring of cells around the line, the bars and the pie,
+which costs precision. Two changes, measured on three dark-room stills and
+the daylight fixture (all of the same frame):
+
+* `LIT_THRESHOLD` 0.10 -> 0.15: drops most of the halo cells. Above 0.20 the
+  reference's own 1 px line stops counting as lit (present 0/0 for the line
+  reference at 0.25), so 0.15 is the usable middle.
+* `LAYOUT_MIN` 0.80 -> 0.70: the right frame scores 0.80-0.84 on the real
+  stills (0.799 on the daylight fixture); the wrong references score at most
+  0.38 on them, and the hardest synthetic wrong case (pie missing from the
+  reference) 0.643. 0.70 sits between the two.
+
+With these defaults the synthetic tests score: right reference layout and
+colour above 0.9, present 4/4 or more; bars missing from the reference
+layout 0.563, pie missing 0.643, bars recoloured orange colour 0.528,
+all-black reference present 0/0, a capture showing only the line chart
+present 2/4, a dark (backlit black) capture present 0/4. The real-still
+scores are in `../../CAMERA.md` ("Compare results"); `tests/fixture.rs`
+pins them on the committed stills in `../fixtures/`.
 
 ## Tests
 
@@ -182,3 +201,9 @@ tests check the detected corners (within 3 px), PASS for the right reference
 for captures with missing content, `screen=not-found` for an unlit capture,
 the homography round trip, argument and calibration parsing, and the CLI's
 output and exit codes.
+
+`tests/fixture.rs` runs on real data from `../fixtures/`: the full-resolution
+dark-room still straightened with `tailvision-02.toml` must come out 320x240
+and PASS against `old-frame-0fa795b.png` (the frame the panel showed), and
+FAIL against a black reference and against that frame with its pie removed;
+the daylight fixture must PASS with its own corners.
