@@ -493,6 +493,32 @@ where
     }
 }
 
+/// Draws a styled line, as one `fill_solid` when it is axis-aligned.
+fn draw_axis_aligned<C, D>(
+    start: Point,
+    end: Point,
+    style: &LineStyle<C>,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    if style.width == 0 {
+        return Ok(());
+    }
+    if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
+        return target
+            .fill_solid(&rect, style.color)
+            .map_err(|_| crate::error::ChartError::RenderingError);
+    }
+    Line::new(start, end)
+        .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
+        .draw(target)
+        .map_err(|_| crate::error::ChartError::RenderingError)?;
+    Ok(())
+}
+
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C>
     for DefaultAxisRenderer<C>
 {
@@ -506,11 +532,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
     where
         D: DrawTarget<Color = C>,
     {
-        Line::new(start, end)
-            .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
-            .draw(target)
-            .map_err(|_| crate::error::ChartError::RenderingError)?;
-        Ok(())
+        draw_axis_aligned(start, end, style, target)
     }
 
     fn draw_tick<D>(
@@ -541,11 +563,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
             }
         };
 
-        Line::new(start, end)
-            .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
-            .draw(target)
-            .map_err(|_| crate::error::ChartError::RenderingError)?;
-        Ok(())
+        draw_axis_aligned(start, end, style, target)
     }
 
     fn draw_grid_line<D>(
@@ -558,11 +576,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
     where
         D: DrawTarget<Color = C>,
     {
-        Line::new(start, end)
-            .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
-            .draw(target)
-            .map_err(|_| crate::error::ChartError::RenderingError)?;
-        Ok(())
+        draw_axis_aligned(start, end, style, target)
     }
 
     fn draw_label<D>(&self, text: &str, position: Point, target: &mut D) -> ChartResult<()>
