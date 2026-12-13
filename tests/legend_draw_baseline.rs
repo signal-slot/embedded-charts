@@ -215,9 +215,9 @@ fn draw_scene<D: DrawTarget<Color = Rgb565>>(
     if standard {
         let mut legend = StandardLegend::<Rgb565>::new(pos);
         legend.set_orientation(orient);
-        for i in 0..n {
+        for (i, label) in LABELS.iter().enumerate().take(n) {
             legend
-                .add_entry(StandardLegendEntry::new(LABELS[i], entry_type(sym, i)).unwrap())
+                .add_entry(StandardLegendEntry::new(label, entry_type(sym, i)).unwrap())
                 .unwrap();
         }
         let rect = calc
@@ -227,8 +227,8 @@ fn draw_scene<D: DrawTarget<Color = Rgb565>>(
     } else {
         let mut legend = DefaultLegend::<Rgb565>::new(pos);
         legend.set_orientation(orient);
-        for i in 0..n {
-            legend.add_entry(LABELS[i], entry_type(sym, i)).unwrap();
+        for (i, label) in LABELS.iter().enumerate().take(n) {
+            legend.add_entry(label, entry_type(sym, i)).unwrap();
         }
         let rect = calc
             .calculate_legend_rect(pos, legend.calculate_size())
@@ -373,12 +373,12 @@ const FRAMES: &[(Key, u64, usize)] = &[
 
 /// (key, [draw_iter calls, draw_iter pixels, fill_contiguous calls, pixels, fill_solid calls, pixels]).
 const COUNTS_TABLE: &[(Key, [usize; 6])] = &[
-    ((false, "line", 1, "vertical"), [20, 330, 0, 0, 0, 0]),
-    ((false, "line", 1, "horizontal"), [20, 330, 0, 0, 0, 0]),
-    ((false, "line", 3, "vertical"), [160, 2190, 0, 0, 0, 0]),
-    ((false, "line", 3, "horizontal"), [160, 2190, 0, 0, 0, 0]),
-    ((false, "line", 8, "vertical"), [400, 5490, 0, 0, 0, 0]),
-    ((false, "line", 8, "horizontal"), [400, 5490, 0, 0, 0, 0]),
+    ((false, "line", 1, "vertical"), [10, 160, 0, 0, 10, 170]),
+    ((false, "line", 1, "horizontal"), [10, 160, 0, 0, 10, 170]),
+    ((false, "line", 3, "vertical"), [130, 1680, 0, 0, 30, 510]),
+    ((false, "line", 3, "horizontal"), [130, 1680, 0, 0, 30, 510]),
+    ((false, "line", 8, "vertical"), [320, 4130, 0, 0, 80, 1343]),
+    ((false, "line", 8, "horizontal"), [320, 4130, 0, 0, 80, 782]),
     ((false, "rect", 1, "vertical"), [10, 160, 0, 0, 10, 1920]),
     ((false, "rect", 1, "horizontal"), [10, 160, 0, 0, 10, 1920]),
     ((false, "rect", 3, "vertical"), [130, 1680, 0, 0, 30, 5760]),
@@ -412,12 +412,12 @@ const COUNTS_TABLE: &[(Key, [usize; 6])] = &[
         (false, "circle", 8, "horizontal"),
         [320, 4130, 0, 0, 800, 3680],
     ),
-    ((true, "line", 1, "vertical"), [20, 330, 0, 0, 0, 0]),
-    ((true, "line", 1, "horizontal"), [20, 330, 0, 0, 0, 0]),
-    ((true, "line", 3, "vertical"), [160, 2190, 0, 0, 0, 0]),
-    ((true, "line", 3, "horizontal"), [160, 2190, 0, 0, 0, 0]),
-    ((true, "line", 8, "vertical"), [400, 5490, 0, 0, 0, 0]),
-    ((true, "line", 8, "horizontal"), [400, 5490, 0, 0, 0, 0]),
+    ((true, "line", 1, "vertical"), [10, 160, 0, 0, 10, 170]),
+    ((true, "line", 1, "horizontal"), [10, 160, 0, 0, 10, 170]),
+    ((true, "line", 3, "vertical"), [130, 1680, 0, 0, 30, 510]),
+    ((true, "line", 3, "horizontal"), [130, 1680, 0, 0, 30, 510]),
+    ((true, "line", 8, "vertical"), [320, 4130, 0, 0, 80, 1343]),
+    ((true, "line", 8, "horizontal"), [320, 4130, 0, 0, 80, 782]),
     ((true, "rect", 1, "vertical"), [10, 160, 0, 0, 10, 1920]),
     ((true, "rect", 1, "horizontal"), [10, 160, 0, 0, 10, 1920]),
     ((true, "rect", 3, "vertical"), [130, 1680, 0, 0, 30, 5760]),
