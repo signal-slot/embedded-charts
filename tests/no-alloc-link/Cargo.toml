@@ -6,7 +6,7 @@ publish = false
 description = "Regression guard for #50: links embedded-charts without a global allocator"
 
 [dependencies]
-embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "heatmap", "box-plot", "error-bars", "interaction"] }
+embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "heatmap", "box-plot", "error-bars", "interaction", "gauge", "scatter", "stacked-charts"] }
 embedded-graphics = { version = "0.8", default-features = false }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"

@@ -10,7 +10,7 @@ use embedded_charts::prelude::*;
 use embedded_graphics::{
     draw_target::DrawTarget,
     geometry::{OriginDimensions, Size},
-    pixelcolor::BinaryColor,
+    pixelcolor::{BinaryColor, Rgb565},
     primitives::Rectangle,
     Pixel,
 };
@@ -158,6 +158,124 @@ fn main() -> ! {
                 let _ = draw_highlight(
                     &hit,
                     &HighlightStyle::crosshair(BinaryColor::On, 3),
+                    black_box(&mut fb),
+                );
+            }
+        }
+    }
+    // Gauge with threshold zones.
+    {
+        let mut gdata: StaticDataSeries<Point2D, 1> = StaticDataSeries::new();
+        let _ = gdata.push(Point2D::new(0.0, 75.0));
+        if let Ok(gauge) = GaugeChart::<BinaryColor>::builder()
+            .gauge_type(GaugeType::Semicircle)
+            .value_range(0.0, 100.0)
+            .radius(20)
+            .needle_style(NeedleShape::Arrow, BinaryColor::On, 0.8, 1)
+            .add_threshold_zone(0.0, 30.0, BinaryColor::On)
+            .add_threshold_zone(30.0, 70.0, BinaryColor::Off)
+            .add_threshold_zone(70.0, 100.0, BinaryColor::On)
+            .build()
+        {
+            let _ = gauge.draw(
+                black_box(&gdata),
+                gauge.config(),
+                viewport,
+                black_box(&mut fb),
+            );
+        }
+    }
+    black_box(&fb);
+
+    // Scatter chart.
+    if let Ok(chart) = ScatterChart::<BinaryColor>::builder().build() {
+        let _ = chart.draw(
+            black_box(&data),
+            chart.config(),
+            viewport,
+            black_box(&mut fb),
+        );
+    }
+    black_box(&fb);
+
+    // Stacked bars and stacked lines (two layers).
+    {
+        let mut stacked: StackedData<Point2D, 256> = StackedData::new();
+        for layer in 0..2u8 {
+            let mut s: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+            for i in 0..4u8 {
+                let _ = s.push(Point2D::new(f32::from(i), f32::from(i + layer + 1)));
+            }
+            let _ = stacked.add_layer(s, "L", Rgb565::new(10, 20, 10));
+        }
+        let bars = AnimatedStackedBarChart::<BinaryColor>::new();
+        let _ = bars.draw(
+            black_box(&stacked),
+            &ChartConfig::default(),
+            viewport,
+            black_box(&mut fb),
+        );
+        let lines = AnimatedStackedLineChart::<BinaryColor>::new();
+        let _ = lines.draw(
+            black_box(&stacked),
+            &ChartConfig::default(),
+            viewport,
+            black_box(&mut fb),
+        );
+    }
+    black_box(&fb);
+
+    // Curve chart.
+    if let Ok(chart) = CurveChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .build()
+    {
+        let _ = chart.draw(
+            black_box(&data),
+            chart.config(),
+            viewport,
+            black_box(&mut fb),
+        );
+    }
+    black_box(&fb);
+
+    // Line chart with axes and grid, plus a legend.
+    {
+        let x_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            8.0,
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+        );
+        let y_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            64.0,
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        );
+        let mut grid = GridSystem::<BinaryColor>::new();
+        grid.set_enabled(true);
+        if let Ok(chart) = LineChart::<BinaryColor>::builder()
+            .line_color(BinaryColor::On)
+            .with_x_axis(x_axis)
+            .with_y_axis(y_axis)
+            .with_grid(grid)
+            .build()
+        {
+            let _ = chart.draw(
+                black_box(&data),
+                chart.config(),
+                viewport,
+                black_box(&mut fb),
+            );
+        }
+        if let Ok(builder) =
+            StandardLegendBuilder::<BinaryColor>::new().add_line_entry("A", BinaryColor::On)
+        {
+            if let Ok(legend) = builder.build() {
+                let _ = StandardLegendRenderer::new().render(
+                    black_box(&legend),
+                    Rectangle::new(Point::new(2, 2), Size::new(40, 12)),
                     black_box(&mut fb),
                 );
             }
