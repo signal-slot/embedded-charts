@@ -741,18 +741,17 @@ where
         S: DataSeries<Item = P>,
         D: DrawTarget<Color = C>,
     {
-        let mut point_data = Vec::<(Point, PointStyle<C>, u32), 256>::new();
+        // Compact record per accepted point: screen position, size and the
+        // index of the source point. The style (colour) is recomputed from the
+        // data at draw time, so no `PointStyle` is stored on the stack.
+        let mut point_data = Vec::<(Point, u32, u32), 256>::new();
 
         for (index, point) in data.iter().enumerate() {
             let screen_point = self.transform_point(&point, data_bounds, viewport);
             let point_size = self.calculate_point_size(&point, data_bounds);
-            let point_color = self.calculate_point_color(&point, index, data_bounds);
-
-            let mut point_style = self.style.point_style;
-            point_style.color = point_color;
 
             let mut should_draw = true;
-            for (existing_point, _, existing_size) in &point_data {
+            for (existing_point, existing_size, _) in &point_data {
                 if self.check_collision(screen_point, *existing_point, point_size, *existing_size) {
                     match self.style.collision_detection.strategy {
                         CollisionStrategy::Hide => {
@@ -764,7 +763,7 @@ where
                             let screen_point =
                                 Point::new(screen_point.x + offset, screen_point.y + offset);
                             point_data
-                                .push((screen_point, point_style, point_size))
+                                .push((screen_point, point_size, index as u32))
                                 .map_err(|_| ChartError::MemoryFull)?;
                             should_draw = false;
                             break;
@@ -780,7 +779,7 @@ where
 
             if should_draw {
                 point_data
-                    .push((screen_point, point_style, point_size))
+                    .push((screen_point, point_size, index as u32))
                     .map_err(|_| ChartError::MemoryFull)?;
             }
         }
@@ -798,8 +797,16 @@ where
             }
         }
 
-        for (screen_point, point_style, point_size) in &point_data {
-            self.draw_point(*screen_point, point_style, *point_size, target)?;
+        // Accepted indices are strictly increasing: walk the data once.
+        let mut points = data.iter().enumerate();
+        for (screen_point, point_size, src_index) in &point_data {
+            let src_index = *src_index as usize;
+            let Some((index, point)) = points.by_ref().find(|(i, _)| *i == src_index) else {
+                break;
+            };
+            let mut point_style = self.style.point_style;
+            point_style.color = self.calculate_point_color(&point, index, data_bounds);
+            self.draw_point(*screen_point, &point_style, *point_size, target)?;
         }
         Ok(())
     }
