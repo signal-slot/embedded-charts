@@ -175,35 +175,59 @@ where
 {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         let mut result = StackedData::new();
+        if self.interpolate_into(&other, progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
+    }
 
-        // Interpolate each layer
+    fn interpolate_into(&self, other: &Self, progress: f32, out: &mut Self) -> bool {
+        // Interpolate each layer, reusing the layer buffers already in `out`
+        // so no layer series is built on the stack and moved.
         let layer_count = self.layer_count().min(other.layer_count());
-        for layer_idx in 0..layer_count {
-            if let (Some(from_layer), Some(to_layer)) =
-                (self.layer(layer_idx), other.layer(layer_idx))
+        out.layers.truncate(layer_count);
+        out.labels.clear();
+        out.colors.clear();
+
+        for (layer_idx, (from_layer, to_layer)) in
+            self.layers.iter().zip(other.layers.iter()).enumerate()
+        {
+            if layer_idx == out.layers.len()
+                && out
+                    .layers
+                    .push(crate::data::series::StaticDataSeries::new())
+                    .is_err()
             {
-                let mut interpolated_layer = crate::data::series::StaticDataSeries::new();
+                return false;
+            }
+            let interpolated_layer = &mut out.layers[layer_idx];
+            // Each layer is a fresh, unlabelled series, as `interpolate` builds.
+            if interpolated_layer.label().is_some() {
+                *interpolated_layer = crate::data::series::StaticDataSeries::new();
+            } else {
+                interpolated_layer.clear();
+            }
 
-                // Interpolate each point in the layer
-                let point_count = from_layer.len().min(to_layer.len());
-                for point_idx in 0..point_count {
-                    if let (Some(from_point), Some(to_point)) =
-                        (from_layer.get(point_idx), to_layer.get(point_idx))
-                    {
-                        if let Some(interpolated) = from_point.interpolate(to_point, progress) {
-                            let _ = interpolated_layer.push(interpolated);
-                        }
-                    }
+            // Interpolate each point in the layer
+            for (from_point, to_point) in from_layer.as_slice().iter().zip(to_layer.as_slice()) {
+                if let Some(interpolated) = from_point.interpolate(*to_point, progress) {
+                    let _ = interpolated_layer.push(interpolated);
                 }
+            }
 
-                // Copy layer metadata
-                let label = self.label(layer_idx).unwrap_or("Layer");
-                let color = self.color(layer_idx).unwrap_or(Rgb565::BLUE);
-                let _ = result.add_layer(interpolated_layer, label, color);
+            // Copy layer metadata
+            let label = self.label(layer_idx).unwrap_or("Layer");
+            let color = self.color(layer_idx).unwrap_or(Rgb565::BLUE);
+            let Ok(label) = heapless::String::try_from(label) else {
+                return false;
+            };
+            if out.labels.push(label).is_err() || out.colors.push(color).is_err() {
+                return false;
             }
         }
 
-        Some(result)
+        true
     }
 }
 

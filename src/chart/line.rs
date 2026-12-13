@@ -1831,7 +1831,14 @@ where
         >,
         progress: crate::animation::Progress,
     ) -> Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
-        animator.value_at(progress)
+        // Interpolate in place from the borrowed states: no copies of the two
+        // series are made on the stack.
+        let mut result = crate::data::series::StaticDataSeries::new();
+        if animator.value_into(progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
     }
 }
 
