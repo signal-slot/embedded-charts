@@ -151,6 +151,16 @@ fn square(values: &[f32], radius: u32, donut: Option<u32>, start_deg: f32) -> Fb
 }
 
 // ---- Pinned hashes (anti-aliasing off) ----
+//
+// Re-pinned for the horizontal-span fill (commit "perf: fill pie slices as
+// horizontal spans"). Compared pixel by pixel with the per-pixel atan2 fill
+// it replaced: with the default (micromath) backend each disc gains the rim
+// pixels within `radius + 0.5` that micromath's approximate sqrt left out
+// (40 at radius 28, 588 at radius 50; 10 in the clipped quadrant), and in
+// the 1%/99% pie one pixel next to a slice edge changes slice (micromath's
+// atan2 put it on the wrong side). No other pixel changed. With `libm-math`
+// old and new output are identical in every case except the single 100%
+// slice, which now fills the disc.
 const SINGLE_FULL: u64 = 12052188768684832861;
 const OVER_PI: u64 = 13906259199500131253;
 const THIN_ONE_PERCENT: u64 = 16308385130425749489;
@@ -182,6 +192,7 @@ fn single_full_slice() {
             disc += inside as usize;
         }
     }
+    assert_eq!(fb.count(UNTOUCHED), 64 * 64 - disc);
     for x in 33..=60 {
         assert_eq!(fb.get(x, 32), RED, "x={x}");
     }
