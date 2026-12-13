@@ -1,0 +1,3 @@
+# Cargo build output of every standalone crate under hardware/ (any depth).
+# Keeps `git add -A` after a build from adding hundreds of files.
+target/
