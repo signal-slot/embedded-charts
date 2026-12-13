@@ -5,6 +5,7 @@
 //!
 //! Run with: cargo run --example axis_demo
 
+use embedded_charts::axes::{calculate_nice_ranges_from_bounds, presets, RangeCalculationConfig};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
