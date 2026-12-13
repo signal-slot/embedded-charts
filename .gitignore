@@ -1,3 +1,6 @@
 /target
 # Flash backups of boards taken before writing a demo to them
 /hardware/backups/
+
+# Nested build folders (standalone crates under hardware/)
+target/
