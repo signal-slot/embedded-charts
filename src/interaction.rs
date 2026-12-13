@@ -1,1 +1,1021 @@
-//! Input-device-independent interaction: `DataViewport` zoom/pan over data bounds and nearest-data-point hit testing (planned).
+//! Input-device-independent interaction: [`DataViewport`](crate::interaction::DataViewport) zoom/pan over data
+//! bounds and nearest-data-point hit testing.
+//!
+//! Nothing in this module knows about touch panels, mice or buttons. An
+//! application translates its own input events into calls such as
+//! [`DataViewport::zoom_at_screen`](crate::interaction::DataViewport::zoom_at_screen), [`DataViewport::pan_screen`](crate::interaction::DataViewport::pan_screen) and
+//! [`find_nearest_point`](crate::interaction::find_nearest_point), then redraws its chart over
+//! [`DataViewport::visible`](crate::interaction::DataViewport::visible).
+//!
+//! # Screen mapping
+//!
+//! All screen-space functions take the *plot area* rectangle, i.e. the chart
+//! viewport with its margins already removed (`margins.apply_to(viewport)`).
+//! The mapping is the same one [`LineChart`](crate::chart::LineChart) uses:
+//! the visible minimum X lands on the left column, the visible maximum X on
+//! the right column, the visible minimum Y on the bottom row and the visible
+//! maximum Y on the top row, with fractional pixels truncated.
+//!
+//! # Allocation and math backends
+//!
+//! The module uses no allocator and only basic `f32` arithmetic (no `sqrt`,
+//! no trigonometry), so it behaves identically for every math backend.
+//! Hit testing compares squared integer pixel distances.
+//!
+//! # Example
+//!
+//! ```
+//! use embedded_charts::data::{FloatBounds, Point2D};
+//! use embedded_charts::interaction::{find_nearest_point, DataViewport};
+//! use embedded_graphics::prelude::*;
+//! use embedded_graphics::primitives::Rectangle;
+//!
+//! let full = FloatBounds::new(0.0, 10.0, 0.0, 10.0).unwrap();
+//! let mut viewport = DataViewport::new(full);
+//! let plot = Rectangle::new(Point::new(0, 0), Size::new(101, 101));
+//!
+//! // Zoom 2x around the centre, then drag the content 10 px to the left.
+//! viewport.zoom(2.0, Point2D::new(5.0, 5.0));
+//! viewport.pan_screen(-10, 0, plot);
+//!
+//! let data = [Point2D::new(5.0, 5.0), Point2D::new(6.0, 6.0)];
+//! let hit = find_nearest_point(&[&data[..]], &viewport, plot, Point::new(38, 50), 8);
+//! assert_eq!(hit.map(|h| h.point_index), Some(0));
+//! ```
+
+use embedded_graphics::{
+    prelude::{DrawTarget, PixelColor, Point, Size},
+    primitives::Rectangle,
+    Pixel,
+};
+
+use crate::data::bounds::FloatBounds;
+use crate::data::point::Point2D;
+use crate::data::series::{MultiSeries, StaticDataSeries};
+use crate::error::{ChartError, ChartResult};
+
+/// Default minimum zoom level (the full bounds are visible).
+pub const DEFAULT_MIN_ZOOM: f32 = 1.0;
+
+/// Default maximum zoom level (1/100 of the full range is visible).
+pub const DEFAULT_MAX_ZOOM: f32 = 100.0;
+
+/// The visible data window over a fixed set of full data bounds.
+///
+/// The window is always kept inside the full bounds. Its size per axis is
+/// limited by the zoom limits: at zoom level `z` the visible width is
+/// `full_width / z`, and `z` is kept within `[min_zoom, max_zoom]`
+/// (defaults [`DEFAULT_MIN_ZOOM`] and [`DEFAULT_MAX_ZOOM`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DataViewport {
+    full: FloatBounds,
+    visible: FloatBounds,
+    min_zoom: f32,
+    max_zoom: f32,
+}
+
+impl DataViewport {
+    /// Create a viewport showing all of `full_bounds`.
+    pub fn new(full_bounds: FloatBounds) -> Self {
+        Self {
+            full: full_bounds,
+            visible: full_bounds,
+            min_zoom: DEFAULT_MIN_ZOOM,
+            max_zoom: DEFAULT_MAX_ZOOM,
+        }
+    }
+
+    /// Set the zoom limits (builder style). See [`Self::set_zoom_limits`].
+    pub fn with_zoom_limits(mut self, min_zoom: f32, max_zoom: f32) -> Self {
+        self.set_zoom_limits(min_zoom, max_zoom);
+        self
+    }
+
+    /// Set the zoom limits and re-clamp the visible window to them.
+    ///
+    /// `min_zoom` is raised to at least `1.0` (the window never grows past
+    /// the full bounds) and `max_zoom` to at least `min_zoom`. Non-finite or
+    /// NaN limits are ignored and keep the previous value.
+    pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) {
+        if min_zoom.is_finite() {
+            self.min_zoom = if min_zoom < 1.0 { 1.0 } else { min_zoom };
+        }
+        if max_zoom.is_finite() {
+            self.max_zoom = max_zoom;
+        }
+        if self.max_zoom < self.min_zoom {
+            self.max_zoom = self.min_zoom;
+        }
+        // Re-apply the limits to the current window, keeping its centre.
+        let cx = (self.visible.min_x + self.visible.max_x) * 0.5;
+        let cy = (self.visible.min_y + self.visible.max_y) * 0.5;
+        self.apply_window(
+            cx,
+            cy,
+            self.visible.max_x - self.visible.min_x,
+            self.visible.max_y - self.visible.min_y,
+            0.5,
+            0.5,
+        );
+    }
+
+    /// The `(min_zoom, max_zoom)` limits.
+    pub fn zoom_limits(&self) -> (f32, f32) {
+        (self.min_zoom, self.max_zoom)
+    }
+
+    /// The full data bounds this viewport moves within.
+    pub fn full_bounds(&self) -> FloatBounds {
+        self.full
+    }
+
+    /// The currently visible data window.
+    pub fn visible(&self) -> FloatBounds {
+        self.visible
+    }
+
+    /// The current zoom level along X (`full_width / visible_width`).
+    ///
+    /// Returns `1.0` when the full X range is degenerate (zero width).
+    pub fn zoom_level(&self) -> f32 {
+        let full_w = self.full.max_x - self.full.min_x;
+        let vis_w = self.visible.max_x - self.visible.min_x;
+        if full_w > 0.0 && vis_w > 0.0 {
+            full_w / vis_w
+        } else {
+            1.0
+        }
+    }
+
+    /// Whether `point` lies inside the visible window (edges included).
+    pub fn contains(&self, point: Point2D) -> bool {
+        point.x >= self.visible.min_x
+            && point.x <= self.visible.max_x
+            && point.y >= self.visible.min_y
+            && point.y <= self.visible.max_y
+    }
+
+    /// Zoom by `factor` keeping the data point `anchor` at the same place.
+    ///
+    /// `factor > 1.0` zooms in (the window shrinks by `factor`), `factor <
+    /// 1.0` zooms out. The resulting zoom level is clamped to the zoom
+    /// limits and the window is then shifted back inside the full bounds;
+    /// only that shift can move the anchor. Non-positive or non-finite
+    /// factors are ignored.
+    pub fn zoom(&mut self, factor: f32, anchor: Point2D) {
+        if factor <= 0.0 || !factor.is_finite() || !anchor.x.is_finite() || !anchor.y.is_finite() {
+            return;
+        }
+        let v = self.visible;
+        let w = v.max_x - v.min_x;
+        let h = v.max_y - v.min_y;
+        // Fraction of the window lying left of / below the anchor.
+        let fx = if w > 0.0 {
+            (anchor.x - v.min_x) / w
+        } else {
+            0.5
+        };
+        let fy = if h > 0.0 {
+            (anchor.y - v.min_y) / h
+        } else {
+            0.5
+        };
+        self.apply_window(anchor.x, anchor.y, w / factor, h / factor, fx, fy);
+    }
+
+    /// Zoom by `factor` around the screen point `at` inside the plot area
+    /// `screen`. See [`Self::zoom`].
+    pub fn zoom_at_screen(&mut self, factor: f32, at: Point, screen: Rectangle) {
+        let anchor = self.screen_to_data(at, screen);
+        self.zoom(factor, anchor);
+    }
+
+    /// Move the window by `dx`, `dy` data units, clamped to the full bounds.
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let v = self.visible;
+        let (min_x, max_x) = clamp_axis(
+            v.min_x + dx,
+            v.max_x - v.min_x,
+            self.full.min_x,
+            self.full.max_x,
+        );
+        let (min_y, max_y) = clamp_axis(
+            v.min_y + dy,
+            v.max_y - v.min_y,
+            self.full.min_y,
+            self.full.max_y,
+        );
+        self.visible = FloatBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        };
+    }
+
+    /// Pan by a pointer drag of `dx_px`, `dy_px` pixels over the plot area
+    /// `screen`: the content follows the pointer. Dragging right reveals
+    /// smaller X values; dragging down reveals larger Y values.
+    pub fn pan_screen(&mut self, dx_px: i32, dy_px: i32, screen: Rectangle) {
+        let (sx, sy) = self.data_per_pixel(screen);
+        self.pan(-(dx_px as f32) * sx, dy_px as f32 * sy);
+    }
+
+    /// Show the full bounds again (zoom level 1).
+    ///
+    /// If `min_zoom` is above `1.0`, the window is centred on the full bounds
+    /// at `min_zoom` instead.
+    pub fn reset(&mut self) {
+        self.visible = self.full;
+        if self.min_zoom > 1.0 {
+            let z = self.min_zoom;
+            self.set_zoom_limits(z, self.max_zoom);
+        }
+    }
+
+    /// Map a data point to a screen pixel inside the plot area `screen`.
+    ///
+    /// Uses the same mapping as [`LineChart`](crate::chart::LineChart), so a
+    /// line chart drawn over [`Self::visible`] in the same plot area puts the
+    /// point on exactly this pixel. Points outside the visible window map
+    /// outside `screen` (saturating at `i32` limits).
+    pub fn data_to_screen(&self, point: Point2D, screen: Rectangle) -> Point {
+        let v = self.visible;
+        let w = v.max_x - v.min_x;
+        let h = v.max_y - v.min_y;
+        let norm_x = if w > 0.0 {
+            (point.x - v.min_x) / w
+        } else {
+            0.5
+        };
+        let norm_y = if h > 0.0 {
+            (point.y - v.min_y) / h
+        } else {
+            0.5
+        };
+        let (span_x, span_y) = pixel_spans(screen);
+        let x = screen
+            .top_left
+            .x
+            .saturating_add(floor_i32(norm_x * span_x as f32));
+        let y = screen
+            .top_left
+            .y
+            .saturating_add(span_y)
+            .saturating_sub(floor_i32(norm_y * span_y as f32));
+        Point::new(x, y)
+    }
+
+    /// Map a screen pixel inside the plot area `screen` back to data space.
+    ///
+    /// Exact inverse of [`Self::data_to_screen`] for pixel positions; the
+    /// result is not clamped to the visible window.
+    pub fn screen_to_data(&self, at: Point, screen: Rectangle) -> Point2D {
+        let v = self.visible;
+        let (span_x, span_y) = pixel_spans(screen);
+        let norm_x = if span_x > 0 {
+            (at.x - screen.top_left.x) as f32 / span_x as f32
+        } else {
+            0.5
+        };
+        let norm_y = if span_y > 0 {
+            (screen.top_left.y + span_y - at.y) as f32 / span_y as f32
+        } else {
+            0.5
+        };
+        Point2D::new(
+            v.min_x + norm_x * (v.max_x - v.min_x),
+            v.min_y + norm_y * (v.max_y - v.min_y),
+        )
+    }
+
+    /// Data units per pixel along X and Y for the plot area `screen`.
+    fn data_per_pixel(&self, screen: Rectangle) -> (f32, f32) {
+        let v = self.visible;
+        let (span_x, span_y) = pixel_spans(screen);
+        let sx = if span_x > 0 {
+            (v.max_x - v.min_x) / span_x as f32
+        } else {
+            0.0
+        };
+        let sy = if span_y > 0 {
+            (v.max_y - v.min_y) / span_y as f32
+        } else {
+            0.0
+        };
+        (sx, sy)
+    }
+
+    /// Place a window of the requested size so that `(ax, ay)` sits at the
+    /// fractions `(fx, fy)` of it, after clamping the size to the zoom limits
+    /// and the position to the full bounds.
+    fn apply_window(&mut self, ax: f32, ay: f32, w: f32, h: f32, fx: f32, fy: f32) {
+        let full_w = self.full.max_x - self.full.min_x;
+        let full_h = self.full.max_y - self.full.min_y;
+        let w = clamp_size(w, full_w, self.min_zoom, self.max_zoom);
+        let h = clamp_size(h, full_h, self.min_zoom, self.max_zoom);
+        let (min_x, max_x) = clamp_axis(ax - fx * w, w, self.full.min_x, self.full.max_x);
+        let (min_y, max_y) = clamp_axis(ay - fy * h, h, self.full.min_y, self.full.max_y);
+        self.visible = FloatBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        };
+    }
+}
+
+/// The result of a successful [`find_nearest_point`] query.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitResult {
+    /// Index of the series containing the point.
+    pub series_index: usize,
+    /// Index of the point within its series.
+    pub point_index: usize,
+    /// The data point that was hit.
+    pub point: Point2D,
+    /// Where the point is drawn on screen.
+    pub screen_point: Point,
+    /// Squared pixel distance between the query position and `screen_point`.
+    pub distance_sq: u32,
+}
+
+/// A set of point series that [`find_nearest_point`] can search.
+///
+/// Implemented for slices and arrays of `&[Point2D]`, for a single
+/// [`StaticDataSeries`] of [`Point2D`] and for a [`MultiSeries`] of
+/// [`Point2D`].
+pub trait PointSeriesSet {
+    /// Number of series.
+    fn series_count(&self) -> usize;
+    /// Points of the series at `index` (empty when out of range).
+    fn series_points(&self, index: usize) -> &[Point2D];
+}
+
+impl PointSeriesSet for [&[Point2D]] {
+    fn series_count(&self) -> usize {
+        self.len()
+    }
+    fn series_points(&self, index: usize) -> &[Point2D] {
+        self.get(index).copied().unwrap_or(&[])
+    }
+}
+
+impl<const N: usize> PointSeriesSet for [&[Point2D]; N] {
+    fn series_count(&self) -> usize {
+        N
+    }
+    fn series_points(&self, index: usize) -> &[Point2D] {
+        self.get(index).copied().unwrap_or(&[])
+    }
+}
+
+impl<const N: usize> PointSeriesSet for StaticDataSeries<Point2D, N> {
+    fn series_count(&self) -> usize {
+        1
+    }
+    fn series_points(&self, index: usize) -> &[Point2D] {
+        if index == 0 {
+            self.as_slice()
+        } else {
+            &[]
+        }
+    }
+}
+
+impl<const SERIES: usize, const POINTS: usize> PointSeriesSet
+    for MultiSeries<Point2D, SERIES, POINTS>
+{
+    fn series_count(&self) -> usize {
+        MultiSeries::series_count(self)
+    }
+    fn series_points(&self, index: usize) -> &[Point2D] {
+        self.get_series(index).map(|s| s.as_slice()).unwrap_or(&[])
+    }
+}
+
+/// Find the data point drawn nearest to the screen position `at`.
+///
+/// Every point inside the visible window of `viewport` is mapped into the
+/// plot area `screen` with [`DataViewport::data_to_screen`]; the one with the
+/// smallest squared pixel distance to `at` wins, provided that distance is
+/// at most `max_distance_px` pixels. Ties go to the lowest series index, then
+/// to the lowest point index. Points outside the visible window (and NaN
+/// points) are ignored.
+pub fn find_nearest_point<S>(
+    series: &S,
+    viewport: &DataViewport,
+    screen: Rectangle,
+    at: Point,
+    max_distance_px: u32,
+) -> Option<HitResult>
+where
+    S: PointSeriesSet + ?Sized,
+{
+    let max_sq = (max_distance_px as u64) * (max_distance_px as u64);
+    let mut best: Option<HitResult> = None;
+    let mut best_sq = u64::MAX;
+
+    for series_index in 0..series.series_count() {
+        for (point_index, point) in series.series_points(series_index).iter().enumerate() {
+            if !viewport.contains(*point) {
+                continue;
+            }
+            let screen_point = viewport.data_to_screen(*point, screen);
+            let dx = (screen_point.x as i64 - at.x as i64).unsigned_abs();
+            let dy = (screen_point.y as i64 - at.y as i64).unsigned_abs();
+            let d_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            if d_sq <= max_sq && d_sq < best_sq {
+                best_sq = d_sq;
+                best = Some(HitResult {
+                    series_index,
+                    point_index,
+                    point: *point,
+                    screen_point,
+                    distance_sq: if d_sq > u32::MAX as u64 {
+                        u32::MAX
+                    } else {
+                        d_sq as u32
+                    },
+                });
+            }
+        }
+    }
+    best
+}
+
+/// Shape of the marker drawn by [`draw_highlight`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HighlightShape {
+    /// A `+` crosshair with arms of `size` pixels on each side.
+    Crosshair,
+    /// A square outline with its edges `size` pixels from the centre.
+    Square,
+}
+
+/// Style of the marker drawn by [`draw_highlight`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HighlightStyle<C: PixelColor> {
+    /// Marker shape.
+    pub shape: HighlightShape,
+    /// Marker colour.
+    pub color: C,
+    /// Half-extent of the marker in pixels (arm length or distance from the
+    /// centre to the square's edge).
+    pub size: u32,
+}
+
+impl<C: PixelColor> HighlightStyle<C> {
+    /// A crosshair of half-extent `size`.
+    pub fn crosshair(color: C, size: u32) -> Self {
+        Self {
+            shape: HighlightShape::Crosshair,
+            color,
+            size,
+        }
+    }
+
+    /// A square outline of half-extent `size`.
+    pub fn square(color: C, size: u32) -> Self {
+        Self {
+            shape: HighlightShape::Square,
+            color,
+            size,
+        }
+    }
+}
+
+/// Draw a highlight marker centred on `hit.screen_point`.
+///
+/// Every pixel is drawn exactly once. A crosshair of size `s` covers
+/// `4 * s + 1` pixels; a square of size `s > 0` covers the `8 * s` pixels of
+/// the outline of a `(2s + 1) x (2s + 1)` box. Size `0` draws one pixel.
+pub fn draw_highlight<C, D>(
+    hit: &HitResult,
+    style: &HighlightStyle<C>,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let c = hit.screen_point;
+    let s = style.size.min(i32::MAX as u32 / 2) as i32;
+    let color = style.color;
+    let result = match style.shape {
+        HighlightShape::Crosshair => {
+            let horizontal = (-s..=s).map(move |dx| Pixel(Point::new(c.x + dx, c.y), color));
+            let vertical = (-s..=s)
+                .filter(|dy| *dy != 0)
+                .map(move |dy| Pixel(Point::new(c.x, c.y + dy), color));
+            target.draw_iter(horizontal.chain(vertical))
+        }
+        HighlightShape::Square => {
+            if s == 0 {
+                target.draw_iter(core::iter::once(Pixel(c, color)))
+            } else {
+                let top = (-s..=s).map(move |dx| Pixel(Point::new(c.x + dx, c.y - s), color));
+                let bottom = (-s..=s).map(move |dx| Pixel(Point::new(c.x + dx, c.y + s), color));
+                let left = (1 - s..s).map(move |dy| Pixel(Point::new(c.x - s, c.y + dy), color));
+                let right = (1 - s..s).map(move |dy| Pixel(Point::new(c.x + s, c.y + dy), color));
+                target.draw_iter(top.chain(bottom).chain(left).chain(right))
+            }
+        }
+    };
+    result.map_err(|_| ChartError::RenderingError)
+}
+
+/// The bounding box of the marker [`draw_highlight`] draws for `hit`.
+pub fn highlight_bounds<C: PixelColor>(hit: &HitResult, style: &HighlightStyle<C>) -> Rectangle {
+    let s = style.size.min(i32::MAX as u32 / 2);
+    Rectangle::new(
+        Point::new(hit.screen_point.x - s as i32, hit.screen_point.y - s as i32),
+        Size::new(2 * s + 1, 2 * s + 1),
+    )
+}
+
+/// `(width - 1, height - 1)` of the plot area, as used by the line chart.
+fn pixel_spans(screen: Rectangle) -> (i32, i32) {
+    let w = screen.size.width.min(i32::MAX as u32) as i32;
+    let h = screen.size.height.min(i32::MAX as u32) as i32;
+    ((w - 1).max(0), (h - 1).max(0))
+}
+
+/// `floor` for f32 without a math backend (saturating; NaN maps to 0).
+fn floor_i32(v: f32) -> i32 {
+    let t = v as i32;
+    if (t as f32) > v {
+        t.saturating_sub(1)
+    } else {
+        t
+    }
+}
+
+/// Clamp a window size to the zoom limits for an axis of `full` extent.
+fn clamp_size(size: f32, full: f32, min_zoom: f32, max_zoom: f32) -> f32 {
+    if full.is_nan() || full <= 0.0 {
+        return 0.0;
+    }
+    let largest = full / min_zoom;
+    let smallest = full / max_zoom;
+    if size.is_nan() || size < smallest {
+        smallest
+    } else if size > largest {
+        largest
+    } else {
+        size
+    }
+}
+
+/// Shift a window `[min, min + size]` so it lies inside `[full_min, full_max]`.
+fn clamp_axis(min: f32, size: f32, full_min: f32, full_max: f32) -> (f32, f32) {
+    let full = full_max - full_min;
+    if size.is_nan() || size >= full {
+        return (full_min, full_max);
+    }
+    if min.is_nan() || min <= full_min {
+        (full_min, full_min + size)
+    } else if min + size >= full_max {
+        (full_max - size, full_max)
+    } else {
+        (min, min + size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_graphics::mock_display::MockDisplay;
+    use embedded_graphics::pixelcolor::BinaryColor;
+
+    fn bounds(min_x: f32, max_x: f32, min_y: f32, max_y: f32) -> FloatBounds {
+        FloatBounds::new(min_x, max_x, min_y, max_y).unwrap()
+    }
+
+    fn approx(a: f32, b: f32) -> bool {
+        let d = a - b;
+        d < 1e-4 && d > -1e-4
+    }
+
+    fn assert_bounds(actual: FloatBounds, expected: FloatBounds) {
+        assert!(
+            approx(actual.min_x, expected.min_x)
+                && approx(actual.max_x, expected.max_x)
+                && approx(actual.min_y, expected.min_y)
+                && approx(actual.max_y, expected.max_y),
+            "{actual:?} != {expected:?}"
+        );
+    }
+
+    /// 101x101 plot area at (10, 20): one pixel per 0.1 data unit over 0..10.
+    fn plot() -> Rectangle {
+        Rectangle::new(Point::new(10, 20), Size::new(101, 101))
+    }
+
+    #[test]
+    fn new_shows_full_bounds() {
+        let vp = DataViewport::new(bounds(0.0, 10.0, -5.0, 5.0));
+        assert_eq!(vp.visible(), bounds(0.0, 10.0, -5.0, 5.0));
+        assert_eq!(vp.zoom_limits(), (DEFAULT_MIN_ZOOM, DEFAULT_MAX_ZOOM));
+        assert!(approx(vp.zoom_level(), 1.0));
+    }
+
+    #[test]
+    fn zoom_keeps_anchor_fixed() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(2.0, Point2D::new(4.0, 6.0));
+        // Anchor at 40%/60% of the window both before and after.
+        assert_bounds(vp.visible(), bounds(2.0, 7.0, 3.0, 8.0));
+        assert!(approx(vp.zoom_level(), 2.0));
+
+        vp.zoom(2.0, Point2D::new(3.0, 4.0));
+        // (3-2)/5 = 0.2, (4-3)/5 = 0.2 of the window: keeps those fractions.
+        assert_bounds(vp.visible(), bounds(2.5, 5.0, 3.5, 6.0));
+    }
+
+    #[test]
+    fn zoom_at_screen_keeps_pixel_fixed() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        let at = Point::new(10 + 30, 20 + 40);
+        let before = vp.screen_to_data(at, plot());
+        vp.zoom_at_screen(4.0, at, plot());
+        let after = vp.screen_to_data(at, plot());
+        assert!(approx(before.x, after.x) && approx(before.y, after.y));
+        assert!(approx(vp.zoom_level(), 4.0));
+    }
+
+    #[test]
+    fn zoom_out_clamps_to_full_bounds() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(0.5, Point2D::new(1.0, 1.0));
+        assert_eq!(vp.visible(), bounds(0.0, 10.0, 0.0, 10.0));
+
+        vp.zoom(4.0, Point2D::new(5.0, 5.0));
+        vp.zoom(0.1, Point2D::new(9.0, 9.0));
+        assert_eq!(vp.visible(), bounds(0.0, 10.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn zoom_out_near_edge_shifts_inside_full_bounds() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(4.0, Point2D::new(1.0, 1.0));
+        assert_bounds(vp.visible(), bounds(0.75, 3.25, 0.75, 3.25));
+        // Anchored on the top-right corner, zooming out would start below 0.
+        vp.zoom(0.5, Point2D::new(3.25, 3.25));
+        assert_bounds(vp.visible(), bounds(0.0, 5.0, 0.0, 5.0));
+    }
+
+    #[test]
+    fn zoom_in_clamps_to_max_zoom() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0)).with_zoom_limits(1.0, 4.0);
+        vp.zoom(100.0, Point2D::new(5.0, 5.0));
+        assert_bounds(vp.visible(), bounds(3.75, 6.25, 3.75, 6.25));
+        assert!(approx(vp.zoom_level(), 4.0));
+
+        // Default limit is 100x.
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(1.0e6, Point2D::new(5.0, 5.0));
+        assert!(approx(vp.zoom_level(), DEFAULT_MAX_ZOOM));
+    }
+
+    #[test]
+    fn zoom_limits_are_sanitised() {
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0)).with_zoom_limits(0.25, 0.5);
+        assert_eq!(vp.zoom_limits(), (1.0, 1.0));
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0)).with_zoom_limits(f32::NAN, 8.0);
+        assert_eq!(vp.zoom_limits(), (1.0, 8.0));
+
+        // A minimum zoom above 1 shrinks the window around its centre.
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0)).with_zoom_limits(2.0, 8.0);
+        assert_bounds(vp.visible(), bounds(2.5, 7.5, 2.5, 7.5));
+    }
+
+    #[test]
+    fn invalid_zoom_factors_are_ignored() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(2.0, Point2D::new(5.0, 5.0));
+        let before = vp.visible();
+        vp.zoom(0.0, Point2D::new(5.0, 5.0));
+        vp.zoom(-2.0, Point2D::new(5.0, 5.0));
+        vp.zoom(f32::NAN, Point2D::new(5.0, 5.0));
+        vp.zoom(f32::INFINITY, Point2D::new(5.0, 5.0));
+        vp.zoom(2.0, Point2D::new(f32::NAN, 5.0));
+        assert_eq!(vp.visible(), before);
+    }
+
+    #[test]
+    fn pan_moves_and_clamps() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        // At full zoom panning does nothing.
+        vp.pan(3.0, -3.0);
+        assert_eq!(vp.visible(), bounds(0.0, 10.0, 0.0, 10.0));
+
+        vp.zoom(2.0, Point2D::new(5.0, 5.0));
+        vp.pan(1.0, -2.0);
+        assert_bounds(vp.visible(), bounds(3.5, 8.5, 0.5, 5.5));
+
+        vp.pan(100.0, -100.0);
+        assert_bounds(vp.visible(), bounds(5.0, 10.0, 0.0, 5.0));
+        vp.pan(-100.0, 100.0);
+        assert_bounds(vp.visible(), bounds(0.0, 5.0, 5.0, 10.0));
+    }
+
+    #[test]
+    fn pan_screen_follows_the_pointer() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(2.0, Point2D::new(5.0, 5.0));
+        // 5 data units over 100 pixel steps: 0.05 per pixel.
+        let grabbed = Point2D::new(5.0, 5.0);
+        let before = vp.data_to_screen(grabbed, plot());
+        vp.pan_screen(20, -10, plot());
+        assert_bounds(vp.visible(), bounds(1.5, 6.5, 2.0, 7.0));
+        let after = vp.data_to_screen(grabbed, plot());
+        assert_eq!(after - before, Point::new(20, -10));
+
+        vp.pan_screen(-10_000, 10_000, plot());
+        assert_bounds(vp.visible(), bounds(5.0, 10.0, 5.0, 10.0));
+    }
+
+    #[test]
+    fn reset_restores_full_bounds() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(3.0, Point2D::new(2.0, 2.0));
+        vp.pan(1.0, 1.0);
+        vp.reset();
+        assert_eq!(vp.visible(), bounds(0.0, 10.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn corner_round_trips() {
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(2.0, Point2D::new(4.0, 6.0));
+        let v = vp.visible();
+        let screen = plot();
+        let corners = [
+            (Point2D::new(v.min_x, v.max_y), Point::new(10, 20)),
+            (Point2D::new(v.max_x, v.max_y), Point::new(110, 20)),
+            (Point2D::new(v.min_x, v.min_y), Point::new(10, 120)),
+            (Point2D::new(v.max_x, v.min_y), Point::new(110, 120)),
+        ];
+        for (data, pixel) in corners {
+            assert_eq!(vp.data_to_screen(data, screen), pixel);
+            let back = vp.screen_to_data(pixel, screen);
+            assert!(approx(back.x, data.x) && approx(back.y, data.y), "{back:?}");
+            assert_eq!(vp.data_to_screen(back, screen), pixel);
+        }
+    }
+
+    #[test]
+    fn screen_round_trip_every_pixel() {
+        let vp = DataViewport::new(bounds(-1.0, 1.0, -1.0, 1.0));
+        let screen = Rectangle::new(Point::new(0, 0), Size::new(17, 9));
+        for x in 0..17 {
+            for y in 0..9 {
+                let p = Point::new(x, y);
+                let d = vp.screen_to_data(p, screen);
+                // Nudge by a tiny amount to absorb truncation.
+                let d = Point2D::new(d.x + 1e-4, d.y + 1e-4);
+                assert_eq!(vp.data_to_screen(d, screen), p);
+            }
+        }
+    }
+
+    #[test]
+    fn data_to_screen_matches_line_chart_mapping() {
+        // Same values as LineChart's test_transform_point_no_axes: 200x100
+        // viewport with 10 px margins on every side.
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 20.0));
+        let draw_area = Rectangle::new(Point::new(10, 10), Size::new(180, 80));
+        assert_eq!(
+            vp.data_to_screen(Point2D::new(0.0, 0.0), draw_area),
+            Point::new(10, 89)
+        );
+        assert_eq!(
+            vp.data_to_screen(Point2D::new(10.0, 20.0), draw_area),
+            Point::new(189, 10)
+        );
+    }
+
+    #[test]
+    fn degenerate_bounds_map_to_centre() {
+        let mut vp = DataViewport::new(bounds(3.0, 3.0, 1.0, 1.0));
+        vp.zoom(2.0, Point2D::new(3.0, 1.0));
+        vp.pan(1.0, 1.0);
+        assert_eq!(vp.visible(), bounds(3.0, 3.0, 1.0, 1.0));
+        let screen = Rectangle::new(Point::new(0, 0), Size::new(11, 11));
+        assert_eq!(
+            vp.data_to_screen(Point2D::new(3.0, 1.0), screen),
+            Point::new(5, 5)
+        );
+    }
+
+    fn sample_series() -> ([Point2D; 4], [Point2D; 3]) {
+        (
+            [
+                Point2D::new(1.0, 1.0),
+                Point2D::new(2.0, 5.0),
+                Point2D::new(5.0, 5.0),
+                Point2D::new(9.0, 9.0),
+            ],
+            [
+                Point2D::new(5.0, 5.0),
+                Point2D::new(5.3, 5.0),
+                Point2D::new(8.0, 2.0),
+            ],
+        )
+    }
+
+    #[test]
+    fn hit_test_finds_nearest() {
+        let (a, _) = sample_series();
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        // (2, 5) is drawn at (30, 70).
+        let hit = find_nearest_point(&[&a[..]], &vp, plot(), Point::new(32, 71), 10).unwrap();
+        assert_eq!(hit.series_index, 0);
+        assert_eq!(hit.point_index, 1);
+        assert_eq!(hit.point, Point2D::new(2.0, 5.0));
+        assert_eq!(hit.screen_point, Point::new(30, 70));
+        assert_eq!(hit.distance_sq, 5);
+    }
+
+    #[test]
+    fn hit_test_respects_max_distance() {
+        let (a, _) = sample_series();
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        // 3-4-5 triangle from (30, 70).
+        let at = Point::new(33, 74);
+        assert!(find_nearest_point(&[&a[..]], &vp, plot(), at, 4).is_none());
+        let hit = find_nearest_point(&[&a[..]], &vp, plot(), at, 5).unwrap();
+        assert_eq!(hit.distance_sq, 25);
+        // Distance zero with radius zero still hits.
+        let hit = find_nearest_point(&[&a[..]], &vp, plot(), Point::new(30, 70), 0).unwrap();
+        assert_eq!((hit.point_index, hit.distance_sq), (1, 0));
+    }
+
+    #[test]
+    fn hit_test_ties_prefer_lowest_series_then_index() {
+        let (a, b) = sample_series();
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        // (5, 5) exists in both series at (60, 70).
+        let hit =
+            find_nearest_point(&[&b[..], &a[..]], &vp, plot(), Point::new(60, 70), 3).unwrap();
+        assert_eq!((hit.series_index, hit.point_index), (0, 0));
+        let hit =
+            find_nearest_point(&[&a[..], &b[..]], &vp, plot(), Point::new(60, 70), 3).unwrap();
+        assert_eq!((hit.series_index, hit.point_index), (0, 2));
+
+        // Equidistant points within one series: lowest index wins.
+        let same = [Point2D::new(4.0, 5.0), Point2D::new(6.0, 5.0)];
+        let hit = find_nearest_point(&[&same[..]], &vp, plot(), Point::new(60, 70), 50).unwrap();
+        assert_eq!((hit.point_index, hit.distance_sq), (0, 100));
+    }
+
+    #[test]
+    fn hit_test_multi_series() {
+        let (a, b) = sample_series();
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        // (5.3, 5) of series 1 is drawn at (63, 70).
+        let hit =
+            find_nearest_point(&[&a[..], &b[..]], &vp, plot(), Point::new(64, 70), 5).unwrap();
+        assert_eq!((hit.series_index, hit.point_index), (1, 1));
+        assert_eq!(hit.screen_point, Point::new(63, 70));
+
+        let mut multi: MultiSeries<Point2D, 2, 8> = MultiSeries::new();
+        let mut s0 = StaticDataSeries::new();
+        s0.extend(a.iter().copied()).unwrap();
+        let mut s1 = StaticDataSeries::new();
+        s1.extend(b.iter().copied()).unwrap();
+        multi.add_series(s0).unwrap();
+        multi.add_series(s1).unwrap();
+        let hit = find_nearest_point(&multi, &vp, plot(), Point::new(64, 70), 5).unwrap();
+        assert_eq!((hit.series_index, hit.point_index), (1, 1));
+        let hit = find_nearest_point(&multi, &vp, plot(), Point::new(90, 102), 5).unwrap();
+        assert_eq!((hit.series_index, hit.point_index), (1, 2));
+
+        // A single StaticDataSeries works too.
+        let single = multi.get_series(0).unwrap();
+        let hit = find_nearest_point(single, &vp, plot(), Point::new(100, 31), 5).unwrap();
+        assert_eq!((hit.series_index, hit.point_index), (0, 3));
+    }
+
+    #[test]
+    fn hit_test_ignores_points_outside_visible_window() {
+        let (a, _) = sample_series();
+        let mut vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        vp.zoom(2.0, Point2D::new(10.0, 10.0)); // visible 5..10 x 5..10
+        assert_bounds(vp.visible(), bounds(5.0, 10.0, 5.0, 10.0));
+        // (2, 5) maps left of the plot area; querying there finds nothing.
+        let p = vp.data_to_screen(Point2D::new(2.0, 5.0), plot());
+        assert!(p.x < plot().top_left.x);
+        assert!(find_nearest_point(&[&a[..]], &vp, plot(), p, 3).is_none());
+        // (5, 5) sits on the window's bottom-left corner and is included.
+        let hit = find_nearest_point(&[&a[..]], &vp, plot(), Point::new(10, 120), 3).unwrap();
+        assert_eq!(hit.point_index, 2);
+
+        let nan = [Point2D::new(f32::NAN, 7.0)];
+        assert!(find_nearest_point(&[&nan[..]], &vp, plot(), Point::new(60, 70), 1000).is_none());
+    }
+
+    #[test]
+    fn hit_test_empty_input() {
+        let vp = DataViewport::new(bounds(0.0, 10.0, 0.0, 10.0));
+        let none: [&[Point2D]; 0] = [];
+        assert!(find_nearest_point(&none, &vp, plot(), Point::new(0, 0), 100).is_none());
+        let empty: [&[Point2D]; 1] = [&[]];
+        assert!(find_nearest_point(&empty, &vp, plot(), Point::new(0, 0), 100).is_none());
+    }
+
+    fn hit_at(x: i32, y: i32) -> HitResult {
+        HitResult {
+            series_index: 0,
+            point_index: 0,
+            point: Point2D::new(0.0, 0.0),
+            screen_point: Point::new(x, y),
+            distance_sq: 0,
+        }
+    }
+
+    #[test]
+    fn draw_highlight_crosshair_pixels() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        let style = HighlightStyle::crosshair(BinaryColor::On, 2);
+        draw_highlight(&hit_at(3, 3), &style, &mut display).unwrap();
+        display.assert_pattern(&[
+            "       ", //
+            "   #   ", //
+            "   #   ", //
+            " ##### ", //
+            "   #   ", //
+            "   #   ",
+        ]);
+        assert_eq!(
+            display.affected_area(),
+            highlight_bounds(&hit_at(3, 3), &style)
+        );
+    }
+
+    #[test]
+    fn draw_highlight_square_pixels() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        let style = HighlightStyle::square(BinaryColor::On, 2);
+        draw_highlight(&hit_at(4, 3), &style, &mut display).unwrap();
+        display.assert_pattern(&[
+            "        ", //
+            "  ##### ", //
+            "  #   # ", //
+            "  #   # ", //
+            "  #   # ", //
+            "  ##### ",
+        ]);
+        assert_eq!(
+            highlight_bounds(&hit_at(4, 3), &style),
+            Rectangle::new(Point::new(2, 1), Size::new(5, 5))
+        );
+    }
+
+    #[test]
+    fn draw_highlight_size_zero_is_one_pixel() {
+        for style in [
+            HighlightStyle::crosshair(BinaryColor::On, 0),
+            HighlightStyle::square(BinaryColor::On, 0),
+        ] {
+            let mut display = MockDisplay::<BinaryColor>::new();
+            draw_highlight(&hit_at(1, 1), &style, &mut display).unwrap();
+            display.assert_pattern(&["   ", " # "]);
+        }
+    }
+
+    #[test]
+    fn draw_highlight_at_hit_test_result() {
+        // End to end: hit test on a 9x9 plot area, then draw the marker.
+        let vp = DataViewport::new(bounds(0.0, 4.0, 0.0, 4.0));
+        let screen = Rectangle::new(Point::new(2, 2), Size::new(9, 9));
+        let data = [Point2D::new(1.0, 3.0), Point2D::new(3.0, 1.0)];
+        let hit = find_nearest_point(&[&data[..]], &vp, screen, Point::new(9, 9), 3).unwrap();
+        assert_eq!(hit.point_index, 1);
+        assert_eq!(hit.screen_point, Point::new(8, 8));
+
+        let mut display = MockDisplay::<BinaryColor>::new();
+        draw_highlight(
+            &hit,
+            &HighlightStyle::square(BinaryColor::On, 1),
+            &mut display,
+        )
+        .unwrap();
+        display.assert_pattern(&[
+            "          ", //
+            "          ", //
+            "          ", //
+            "          ", //
+            "          ", //
+            "          ", //
+            "          ", //
+            "       ###", //
+            "       # #", //
+            "       ###",
+        ]);
+    }
+}
