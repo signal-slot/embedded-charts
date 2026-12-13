@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`embedded_charts::Number` is removed.** Use `embedded_charts::math::Number`. `embedded_charts::Math` stays for now.
   - **`config::system_category()` is removed.** Its labels ("minimal", "balanced", ...) were defined nowhere else; use `config::math_backend()`.
 - **`StaticDataSeries::iter()` is now an inherent method returning `core::iter::Copied<core::slice::Iter<'_, T>>`** instead of the `DataSeries::iter` result `StaticDataSeriesIter<T, N>` (which owned a copy of the series). Code breaks only if it names the returned type or keeps the iterator after the series is dropped; code that imported `DataSeries` only to call `.iter()` gets an unused-import warning. `SlidingWindowSeries::iter()` is added. Inside generic `D: DataSeries` code `iter()` still copies.
+- **`data::streaming::ErrorRecovery` is now `#[non_exhaustive]`.** A `match` on it outside the crate needs a wildcard arm.
 
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
