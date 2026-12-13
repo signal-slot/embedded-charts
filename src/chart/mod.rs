@@ -170,6 +170,15 @@ pub mod stacked;
 #[cfg(feature = "custom")]
 pub mod custom;
 
+#[cfg(feature = "heatmap")]
+pub mod heatmap;
+
+#[cfg(feature = "box-plot")]
+pub mod boxplot;
+
+#[cfg(feature = "error-bars")]
+pub mod error_bar;
+
 #[cfg(feature = "line")]
 pub mod curve;
 
