@@ -172,12 +172,7 @@ fn axes_draw_calls() {
     let mut t = CountingTarget::<Rgb565>::new(128, 96);
     bottom.draw(full(128, 96), &mut t).unwrap();
     left.draw(full(128, 96), &mut t).unwrap();
-    check(
-        "axes bottom+left ticks, no labels 128x96",
-        &t.counts,
-        12,
-        850,
-    );
+    check("axes bottom+left ticks, no labels 128x96", &t.counts, 12, 0);
 }
 
 #[cfg(all(feature = "floating-point", feature = "line"))]
@@ -238,5 +233,5 @@ fn line_axes_grid_legend_draw_calls() {
             &mut t,
         )
         .unwrap();
-    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 80, 2000);
+    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 80, 1200);
 }
