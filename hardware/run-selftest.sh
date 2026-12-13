@@ -100,6 +100,41 @@ for a in "${awks[@]}"; do
 done
 expect "check: unreadable log" 2 '' "$run" check frdm-mcxa153 "$tmp/none.log" "$ref"
 
+# --------------------------------------------------- RUN_FW_FEATURES
+# A fake cargo records its arguments: a build fails after recording, a
+# reference run prints the reference file.
+cat >"$tmp/cargo" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_DIR/cargo.$1"
+[ "$1" = build ] && exit 1
+cat "$FAKE_REF"
+EOF
+chmod +x "$tmp/cargo"
+# fwfeat <name> <wanted build args> <wanted reference args> <VAR=value...>
+fwfeat() {
+    local name=$1 wantb=$2 wantr=$3
+    shift 3
+    rm -f "$tmp/cargo.build" "$tmp/cargo.run"
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
+        "$run" frdm-mcxa153 std >/dev/null 2>&1 || true
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
+        "$run" check frdm-mcxa153 "$log" >/dev/null 2>&1 || true
+    if [ "$(cat "$tmp/cargo.build" 2>/dev/null)" = "$wantb" ] &&
+        [ "$(sed 's/.*--example reference //' "$tmp/cargo.run" 2>/dev/null)" = "$wantr" ]; then
+        pass "$name"
+    else
+        fail "$name: build '$(cat "$tmp/cargo.build" 2>/dev/null)', reference '$(cat "$tmp/cargo.run" 2>/dev/null)'"
+    fi
+}
+fwfeat "features unset" "build --release" "-- frdm-mcxa153" RUN_FEATURES= RUN_FW_FEATURES=
+fwfeat "RUN_FEATURES only" "build --release --features micromath" \
+    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath
+fwfeat "RUN_FW_FEATURES only" "build --release --features shield" \
+    "-- frdm-mcxa153" RUN_FW_FEATURES=shield
+fwfeat "RUN_FEATURES and RUN_FW_FEATURES" "build --release --features micromath,shield" \
+    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath RUN_FW_FEATURES=shield
+expect "--help documents RUN_FW_FEATURES" 0 'RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153' "$run" --help
+
 # ----------------------------------------------------------------- run mode
 # A fake probe-rs: like the real one, it reads input for the RTT down channel
 # only when stdin and stdout are terminals, and never exits on its own.

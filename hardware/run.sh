@@ -88,6 +88,10 @@ Environment:
                      port opened before sending anyway (15)
   RUN_FEATURES       cargo features for the firmware build (the math backend is
                      a build-time choice) and for the reference
+  RUN_FW_FEATURES    cargo features for the firmware build only, appended to
+                     RUN_FEATURES there and never passed to the reference
+                     (features chart-bench does not know), e.g.
+                     RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
   RUN_ADAPTER        adapter host instead of the board's default
   RUN_BUSID          bus id exported by the adapter (1-1)
   RUN_PORT           m5stack-core-basic: serial device instead of the one the
@@ -348,7 +352,11 @@ build() {
         return
     fi
     local -a args=(build --release)
-    [ -n "${RUN_FEATURES:-}" ] && args+=(--features "$RUN_FEATURES")
+    local feats=${RUN_FEATURES:-}
+    if [ -n "${RUN_FW_FEATURES:-}" ]; then
+        feats=${feats:+$feats,}$RUN_FW_FEATURES
+    fi
+    [ -n "$feats" ] && args+=(--features "$feats")
     say "building: (cd ${crate#"$repo"/} && $CARGO ${args[*]})"
     # The crate's .cargo/config.toml (target, runner) applies only from inside it.
     (cd "$crate" && "$CARGO" "${args[@]}") || die "build failed"
