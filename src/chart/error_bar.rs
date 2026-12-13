@@ -1,1 +1,618 @@
-//! Error bar renderer: draws value ± error whiskers, overlayable on line and scatter charts (planned).
+//! Error bar renderer.
+//!
+//! Draws `value ± error` whiskers (with optional end caps) in y and,
+//! optionally, in x. The renderer is standalone: it is meant to be drawn on
+//! top of a [`LineChart`](crate::chart::line::LineChart) or scatter chart
+//! that uses the same data bounds, viewport and margins. It maps data to the
+//! screen exactly like `LineChart` does, so the bar centres coincide with the
+//! line vertices.
+//!
+//! All storage is heapless and only basic `f32` arithmetic is used, so the
+//! module behaves the same for every math backend.
+//!
+//! ```
+//! use embedded_charts::chart::error_bar::*;
+//! use embedded_charts::data::Point2D;
+//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+//!
+//! let mut data = ErrorBarData::<8>::new();
+//! data.push(ErrorPoint::new(Point2D::new(0.0, 1.0), ErrorValue::symmetric(0.5))).unwrap();
+//! data.push(ErrorPoint::new(Point2D::new(1.0, 2.0), ErrorValue::asymmetric(0.2, 0.8))).unwrap();
+//! let renderer = ErrorBarRenderer::<Rgb565>::builder().color(Rgb565::RED).build();
+//! # let _ = (&data, &renderer, Rectangle::new(Point::zero(), Size::new(10, 10)));
+//! ```
+
+use crate::chart::traits::Margins;
+use crate::data::{DataBounds, Point2D};
+use crate::error::{ChartError, ChartResult};
+use embedded_graphics::{
+    draw_target::DrawTarget,
+    prelude::*,
+    primitives::{Line, PrimitiveStyle, Rectangle},
+};
+
+/// Error extent of one point. Extents are magnitudes (never negative).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ErrorValue {
+    /// Extent below the value in y (`-lo`)
+    pub y_minus: f32,
+    /// Extent above the value in y (`+hi`)
+    pub y_plus: f32,
+    /// Optional x extents `(-lo, +hi)`
+    pub x: Option<(f32, f32)>,
+}
+
+fn mag(v: f32) -> f32 {
+    if v > 0.0 {
+        v
+    } else {
+        0.0
+    }
+}
+
+impl ErrorValue {
+    /// Symmetric y error `±e`
+    pub fn symmetric(e: f32) -> Self {
+        Self::asymmetric(e, e)
+    }
+
+    /// Asymmetric y error `−lo / +hi`
+    pub fn asymmetric(lo: f32, hi: f32) -> Self {
+        Self {
+            y_minus: mag(lo),
+            y_plus: mag(hi),
+            x: None,
+        }
+    }
+
+    /// Add a symmetric x error `±e`
+    pub fn with_x(self, e: f32) -> Self {
+        self.with_x_asymmetric(e, e)
+    }
+
+    /// Add an asymmetric x error `−lo / +hi`
+    pub fn with_x_asymmetric(mut self, lo: f32, hi: f32) -> Self {
+        self.x = Some((mag(lo), mag(hi)));
+        self
+    }
+}
+
+/// A data point together with its error.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ErrorPoint {
+    /// The value (bar centre)
+    pub point: Point2D,
+    /// The error extents
+    pub error: ErrorValue,
+}
+
+impl ErrorPoint {
+    /// Create an error point
+    pub fn new(point: Point2D, error: ErrorValue) -> Self {
+        Self { point, error }
+    }
+}
+
+/// Heapless collection of error points.
+#[derive(Debug, Clone)]
+pub struct ErrorBarData<const N: usize> {
+    points: heapless::Vec<ErrorPoint, N>,
+}
+
+impl<const N: usize> ErrorBarData<N> {
+    /// Create an empty collection
+    pub fn new() -> Self {
+        Self {
+            points: heapless::Vec::new(),
+        }
+    }
+
+    /// Append a point; fails with `MemoryFull` when capacity is exhausted
+    pub fn push(&mut self, p: ErrorPoint) -> ChartResult<()> {
+        self.points.push(p).map_err(|_| ChartError::MemoryFull)
+    }
+
+    /// Number of points
+    pub fn len(&self) -> usize {
+        self.points.len()
+    }
+
+    /// Whether there are no points
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    /// Iterate the points
+    pub fn iter(&self) -> core::slice::Iter<'_, ErrorPoint> {
+        self.points.iter()
+    }
+
+    /// Bounds of the values including their error extents
+    pub fn bounds(&self) -> ChartResult<DataBounds<f32, f32>> {
+        let mut it = self.points.iter();
+        let first = it.next().ok_or(ChartError::InsufficientData)?;
+        let ext = |p: &ErrorPoint| {
+            let (xl, xh) = p.error.x.unwrap_or((0.0, 0.0));
+            (
+                p.point.x - xl,
+                p.point.x + xh,
+                p.point.y - p.error.y_minus,
+                p.point.y + p.error.y_plus,
+            )
+        };
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = ext(first);
+        for p in it {
+            let (a, b, c, d) = ext(p);
+            if a < min_x {
+                min_x = a;
+            }
+            if b > max_x {
+                max_x = b;
+            }
+            if c < min_y {
+                min_y = c;
+            }
+            if d > max_y {
+                max_y = d;
+            }
+        }
+        Ok(DataBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        })
+    }
+}
+
+impl<const N: usize> Default for ErrorBarData<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Visual style of the error bars.
+#[derive(Debug, Clone, Copy)]
+pub struct ErrorBarStyle<C: PixelColor> {
+    /// Whisker colour
+    pub color: C,
+    /// Whisker stroke width in pixels
+    pub line_width: u32,
+    /// Cap length in pixels (0 disables caps)
+    pub cap_width: u32,
+}
+
+/// Renders error bars.
+#[derive(Debug, Clone)]
+pub struct ErrorBarRenderer<C: PixelColor> {
+    style: ErrorBarStyle<C>,
+    margins: Margins,
+    bounds: Option<DataBounds<f32, f32>>,
+}
+
+impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> ErrorBarRenderer<C> {
+    /// Create a renderer with default style (red, width 1, cap 5, margins 10)
+    pub fn new() -> Self {
+        Self::builder().build()
+    }
+
+    /// Start building a renderer
+    pub fn builder() -> ErrorBarRendererBuilder<C> {
+        ErrorBarRendererBuilder::new()
+    }
+}
+
+impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Default for ErrorBarRenderer<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C: PixelColor> ErrorBarRenderer<C> {
+    /// Current style
+    pub fn style(&self) -> &ErrorBarStyle<C> {
+        &self.style
+    }
+
+    /// Map a data position to the screen exactly as `LineChart` does for the
+    /// same bounds, viewport and margins.
+    pub fn to_screen(
+        &self,
+        x: f32,
+        y: f32,
+        viewport: Rectangle,
+        bounds: &DataBounds<f32, f32>,
+    ) -> Point {
+        let area = self.margins.apply_to(viewport);
+        let nx = if bounds.max_x > bounds.min_x {
+            (x - bounds.min_x) / (bounds.max_x - bounds.min_x)
+        } else {
+            0.5
+        };
+        let ny = if bounds.max_y > bounds.min_y {
+            (y - bounds.min_y) / (bounds.max_y - bounds.min_y)
+        } else {
+            0.5
+        };
+        let sx = area.top_left.x + (nx * (area.size.width as f32 - 1.0)) as i32;
+        let sy = area.top_left.y + area.size.height as i32
+            - 1
+            - (ny * (area.size.height as f32 - 1.0)) as i32;
+        Point::new(sx, sy)
+    }
+
+    /// Draw using the explicit bounds if configured, else bounds computed
+    /// from the data including error extents.
+    pub fn draw<D, const N: usize>(
+        &self,
+        data: &ErrorBarData<N>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let bounds = match self.bounds {
+            Some(b) => b,
+            None => data.bounds()?,
+        };
+        self.draw_with_bounds(data, viewport, &bounds, target)
+    }
+
+    /// Draw with explicit data bounds (e.g. those of the chart underneath).
+    /// Whiskers are clipped to the viewport; a cap whose whisker end is
+    /// clipped is omitted.
+    pub fn draw_with_bounds<D, const N: usize>(
+        &self,
+        data: &ErrorBarData<N>,
+        viewport: Rectangle,
+        bounds: &DataBounds<f32, f32>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        if data.is_empty() {
+            return Err(ChartError::InsufficientData);
+        }
+        let stroke = PrimitiveStyle::with_stroke(self.style.color, self.style.line_width);
+        let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
+        let vx1 = vx0 + viewport.size.width as i32 - 1;
+        let vy1 = vy0 + viewport.size.height as i32 - 1;
+        let half = (self.style.cap_width / 2) as i32;
+        let cap = self.style.cap_width > 0;
+
+        let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
+            Line::new(a, b)
+                .into_styled(stroke)
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)
+        };
+
+        for p in data.iter() {
+            if !(p.point.x.is_finite() && p.point.y.is_finite()) {
+                continue;
+            }
+            let c = self.to_screen(p.point.x, p.point.y, viewport, bounds);
+            if c.x < vx0 || c.x > vx1 || c.y < vy0 || c.y > vy1 {
+                continue;
+            }
+            // y whisker (screen y grows downwards)
+            let top = self.to_screen(p.point.x, p.point.y + p.error.y_plus, viewport, bounds);
+            let bot = self.to_screen(p.point.x, p.point.y - p.error.y_minus, viewport, bounds);
+            let (ty, by) = (top.y.max(vy0), bot.y.min(vy1));
+            line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
+            if cap {
+                if top.y >= vy0 {
+                    line(
+                        Point::new((c.x - half).max(vx0), top.y),
+                        Point::new((c.x + half).min(vx1), top.y),
+                        target,
+                    )?;
+                }
+                if bot.y <= vy1 {
+                    line(
+                        Point::new((c.x - half).max(vx0), bot.y),
+                        Point::new((c.x + half).min(vx1), bot.y),
+                        target,
+                    )?;
+                }
+            }
+            if let Some((xl, xh)) = p.error.x {
+                let l = self.to_screen(p.point.x - xl, p.point.y, viewport, bounds);
+                let r = self.to_screen(p.point.x + xh, p.point.y, viewport, bounds);
+                let (lx, rx) = (l.x.max(vx0), r.x.min(vx1));
+                line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
+                if cap {
+                    if l.x >= vx0 {
+                        line(
+                            Point::new(l.x, (c.y - half).max(vy0)),
+                            Point::new(l.x, (c.y + half).min(vy1)),
+                            target,
+                        )?;
+                    }
+                    if r.x <= vx1 {
+                        line(
+                            Point::new(r.x, (c.y - half).max(vy0)),
+                            Point::new(r.x, (c.y + half).min(vy1)),
+                            target,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Builder for [`ErrorBarRenderer`].
+#[derive(Debug, Clone)]
+pub struct ErrorBarRendererBuilder<C: PixelColor> {
+    style: ErrorBarStyle<C>,
+    margins: Margins,
+    bounds: Option<DataBounds<f32, f32>>,
+}
+
+impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> ErrorBarRendererBuilder<C> {
+    /// New builder with defaults
+    pub fn new() -> Self {
+        Self {
+            style: ErrorBarStyle {
+                color: embedded_graphics::pixelcolor::Rgb565::RED.into(),
+                line_width: 1,
+                cap_width: 5,
+            },
+            margins: Margins::all(10),
+            bounds: None,
+        }
+    }
+}
+
+impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Default
+    for ErrorBarRendererBuilder<C>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C: PixelColor> ErrorBarRendererBuilder<C> {
+    /// Whisker colour
+    pub fn color(mut self, color: C) -> Self {
+        self.style.color = color;
+        self
+    }
+
+    /// Whisker stroke width
+    pub fn line_width(mut self, width: u32) -> Self {
+        self.style.line_width = width;
+        self
+    }
+
+    /// Cap length in pixels (0 = no caps)
+    pub fn cap_width(mut self, width: u32) -> Self {
+        self.style.cap_width = width;
+        self
+    }
+
+    /// Margins; must match the chart drawn underneath
+    pub fn margins(mut self, margins: Margins) -> Self {
+        self.margins = margins;
+        self
+    }
+
+    /// Explicit data bounds, to align with a chart drawn over the same bounds
+    pub fn bounds(mut self, bounds: DataBounds<f32, f32>) -> Self {
+        self.bounds = Some(bounds);
+        self
+    }
+
+    /// Build the renderer
+    pub fn build(self) -> ErrorBarRenderer<C> {
+        ErrorBarRenderer {
+            style: self.style,
+            margins: self.margins,
+            bounds: self.bounds,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_graphics::{mock_display::MockDisplay, pixelcolor::BinaryColor};
+
+    fn vp() -> Rectangle {
+        Rectangle::new(Point::zero(), Size::new(21, 21))
+    }
+
+    fn bnd() -> DataBounds<f32, f32> {
+        DataBounds {
+            min_x: 0.0,
+            max_x: 10.0,
+            min_y: 0.0,
+            max_y: 10.0,
+        }
+    }
+
+    fn render(r: &ErrorBarRenderer<BinaryColor>, d: &ErrorBarData<4>) -> MockDisplay<BinaryColor> {
+        let mut m = MockDisplay::new();
+        m.set_allow_overdraw(true);
+        r.draw_with_bounds(d, vp(), &bnd(), &mut m).unwrap();
+        m
+    }
+
+    fn rend(cap: u32) -> ErrorBarRenderer<BinaryColor> {
+        ErrorBarRenderer::builder()
+            .color(BinaryColor::On)
+            .cap_width(cap)
+            .margins(Margins::all(0))
+            .build()
+    }
+
+    fn one(x: f32, y: f32, e: ErrorValue) -> ErrorBarData<4> {
+        let mut d = ErrorBarData::new();
+        d.push(ErrorPoint::new(Point2D::new(x, y), e)).unwrap();
+        d
+    }
+
+    #[test]
+    fn symmetric_bar_with_caps() {
+        let m = render(&rend(5), &one(5.0, 5.0, ErrorValue::symmetric(2.0)));
+        m.assert_pattern(&[
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "        #####        ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "        #####        ",
+        ]);
+    }
+
+    #[test]
+    fn asymmetric_bar_no_caps() {
+        let m = render(&rend(0), &one(5.0, 5.0, ErrorValue::asymmetric(1.0, 3.0)));
+        m.assert_pattern(&[
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+        ]);
+    }
+
+    #[test]
+    fn x_error_bar() {
+        let m = render(
+            &rend(3),
+            &one(5.0, 5.0, ErrorValue::symmetric(0.0).with_x(2.0)),
+        );
+        m.assert_pattern(&[
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "                     ",
+            "      #       #      ",
+            "      #########      ",
+            "      #       #      ",
+        ]);
+    }
+
+    #[test]
+    fn whisker_clipped_at_viewport_edge() {
+        let m = render(&rend(5), &one(5.0, 8.0, ErrorValue::symmetric(5.0)));
+        m.assert_pattern(&[
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "          #          ",
+            "        #####        ",
+        ]);
+    }
+
+    #[test]
+    fn bounds_include_error_extents() {
+        let d = one(2.0, 3.0, ErrorValue::asymmetric(1.0, 4.0).with_x(0.5));
+        let b = d.bounds().unwrap();
+        assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (1.5, 2.5, 2.0, 7.0));
+        assert!(ErrorBarData::<2>::new().bounds().is_err());
+    }
+
+    #[test]
+    fn capacity_is_enforced() {
+        let mut d = ErrorBarData::<1>::new();
+        let p = ErrorPoint::new(Point2D::new(0.0, 0.0), ErrorValue::symmetric(1.0));
+        d.push(p).unwrap();
+        assert_eq!(d.push(p), Err(ChartError::MemoryFull));
+    }
+
+    #[cfg(feature = "line")]
+    #[test]
+    fn overlay_matches_line_chart_vertices() {
+        use crate::chart::line::LineChart;
+        use crate::chart::traits::{Chart, ChartBuilder};
+        use crate::data::series::StaticDataSeries;
+
+        let pts = [(0.0f32, 1.0f32), (1.0, 3.0), (2.0, 2.0), (3.0, 5.0)];
+        let mut series = StaticDataSeries::<Point2D, 256>::new();
+        let mut ebd = ErrorBarData::<8>::new();
+        for (x, y) in pts {
+            series.push(Point2D::new(x, y)).unwrap();
+            ebd.push(ErrorPoint::new(
+                Point2D::new(x, y),
+                ErrorValue::symmetric(0.0),
+            ))
+            .unwrap();
+        }
+        let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+        let margins = Margins::all(8);
+        let chart = LineChart::<BinaryColor>::builder()
+            .line_color(BinaryColor::On)
+            .line_width(1)
+            .margins(margins)
+            .build()
+            .unwrap();
+        let mut line_disp = MockDisplay::<BinaryColor>::new();
+        line_disp.set_allow_overdraw(true);
+        chart
+            .draw(&series, chart.config(), viewport, &mut line_disp)
+            .unwrap();
+
+        // Bounds the chart derives from its data
+        let bounds = series.bounds().unwrap();
+        let r = ErrorBarRenderer::builder()
+            .color(BinaryColor::On)
+            .cap_width(0)
+            .margins(margins)
+            .bounds(bounds)
+            .build();
+        // Bars with real error, drawn over the same display (overdraw ok)
+        let mut ebd2 = ErrorBarData::<8>::new();
+        for p in ebd.iter() {
+            ebd2.push(ErrorPoint::new(p.point, ErrorValue::symmetric(0.5)))
+                .unwrap();
+        }
+        let mut bar_disp = MockDisplay::<BinaryColor>::new();
+        bar_disp.set_allow_overdraw(true);
+        r.draw(&ebd2, viewport, &mut bar_disp).unwrap();
+        r.draw(&ebd2, viewport, &mut line_disp).unwrap();
+
+        for (x, y) in pts {
+            let c = r.to_screen(x, y, viewport, &bounds);
+            assert_eq!(line_disp.get_pixel(c), Some(BinaryColor::On));
+            assert_eq!(bar_disp.get_pixel(c), Some(BinaryColor::On));
+        }
+    }
+}
