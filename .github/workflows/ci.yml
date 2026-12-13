@@ -257,6 +257,24 @@ jobs:
     - name: Build with static-only features
       run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,static-only"
 
+  xtensa-build:
+    name: Xtensa (ESP32) Build
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Xtensa Rust toolchain
+      uses: esp-rs/xtensa-toolchain@v1.5
+      with:
+        default: true
+        buildtargets: esp32
+        ldproxy: false
+
+    - name: Build line, bar and pie for xtensa-esp32-none-elf
+      run: cargo +esp build -Zbuild-std=core --target xtensa-esp32-none-elf --no-default-features --features "no_std,line,bar,pie"
+
   no-alloc-link:
     name: No-allocator Link
     runs-on: ubuntu-latest
