@@ -30,6 +30,49 @@ keep the image small.
 
 Measurement protocol for both boards (command sequences, tables, removal rule): [MEASURING.md](MEASURING.md).
 
+## run.sh: one command over USB/IP
+
+`hardware/run.sh` does a whole session from the host: it attaches the board's
+USB/IP adapter, builds the release image, flashes only what changed, waits
+for `READY`, sends the commands, prints the protocol lines up to each `END`,
+stops `probe-rs run` (it never exits on its own) or closes the serial port,
+and detaches, also on errors and Ctrl-C.
+
+| Board | Adapter (`sudo usbip attach -r <adapter> -b 1-1`) | Flash and talk |
+|---|---|---|
+| `frdm-mcxa153` | `frdm-mcxa153-console` | `probe-rs run --chip MCXA153 --preverify <elf>` (skips the flash when the content matches; needs probe-rs-tools >= 0.32.0), commands on RTT down channel 0, output from up channel 0; run under util-linux `script`, because probe-rs only forwards input from its interactive prompt |
+| `m5stack-core-basic` | `m5stack-core-basic-console` | `espflash flash --chip esp32 --port <tty> <elf>` (skips unchanged regions), then UART0 at 115200 8N1 |
+
+```sh
+hardware/run.sh frdm-mcxa153 std > mcxa.log          # protocol lines on stdout, progress on stderr
+hardware/run.sh check frdm-mcxa153 mcxa.log          # compare with the host reference
+hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=40 reps=3'
+hardware/run.sh m5stack-core-basic std reps=2
+```
+
+Commands separated by `;` run one after the other in the same session (one
+flash check, one attach). An adapter that is already attached is reused and
+left attached. The first flash of the MCXA153 over the link takes about four
+minutes; later runs with an unchanged image only verify it.
+
+`check <board> <log> [<reference>]` compares every `RUN` line of the log with
+the line of the same name from the host reference (`cargo run -q
+--manifest-path hardware/chart-bench/Cargo.toml --example reference --
+<board>`, or a saved reference file) on `name kind n radius ok draw fnv lit`,
+and prints `MATCH`, `DIFF <name> <field>=<board>/<ref>`, `MISSING` or `NOREF`
+per line and a summary; it exits 0 only when all match. Timing fields
+(`cycles`, `us`, `stack`) are not compared.
+
+Settings by environment (see `hardware/run.sh --help`): `RUN_READY_TIMEOUT`
+(seconds until `READY`, including the flash, default 900), `RUN_CMD_TIMEOUT`
+(seconds per command until `END`, 300), `RUN_FEATURES` (cargo features of the
+firmware and the reference: the math backend is a build-time choice),
+`RUN_ADAPTER`, `RUN_BUSID`, `RUN_PORT`, `RUN_NO_ATTACH=1` (probe or port is
+local), `RUN_KEEP_ATTACHED=1`, `RUN_ELF`, `RUN_RAWLOG`.
+
+`hardware/run-selftest.sh` tests the script without a board (fake probe-rs and
+usbip, the check mode with every awk on the machine).
+
 ## M5Stack Core Basic: commands on the serial port
 
 One flash serves every measurement. The firmware speaks the protocol of

@@ -1,0 +1,4 @@
+RUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=- reps=1 ok=1 cycles=- us=- stack=- draw=1a2b3c4d fnv=0badf00d lit=812
+RUN board=frdm-mcxa153 name=bar6 kind=bar n=6 radius=- reps=1 ok=1 cycles=- us=- stack=- draw=5e6f7081 fnv=cafe1234 lit=1544
+RUN board=frdm-mcxa153 name=pie5 kind=pie n=5 radius=28 reps=1 ok=1 cycles=- us=- stack=- draw=92a3b4c5 fnv=deadbeef lit=2463
+END
