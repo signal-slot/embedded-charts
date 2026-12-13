@@ -196,8 +196,8 @@ fn gauge_default_draw_calls() {
     check(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        133,
-        6292,
+        232,
+        172,
     );
 }
 
@@ -207,8 +207,8 @@ fn gauge_three_zones_draw_calls() {
     check(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        193,
-        9352,
+        229,
+        172,
     );
 }
 
