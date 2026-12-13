@@ -88,6 +88,126 @@
 //! The prelude does not re-export `String` or `Vec`, so a glob import of it
 //! leaves the standard (or `alloc`) types in scope.
 //!
+//! # Pinned by doctests
+//!
+//! `tests/prelude_api.rs` pins every name the prelude keeps. The examples
+//! below pin the other direction: a name that was moved out of the prelude
+//! must not come back. Each `compile_fail` example fails with `E0432`
+//! (unresolved import) for a name from one group of the table above, and the
+//! example after it shows the module path that works.
+//!
+//! Math layer:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::Math;
+//! use embedded_charts::prelude::NumericConversion;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::math::{Math, NumericConversion};
+//! ```
+//!
+//! Legends:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::CompactLegend;
+//! use embedded_charts::prelude::SymbolStyle;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::legend::{CompactLegend, SymbolStyle};
+//! ```
+//!
+//! Legend entry types:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::SymbolShape;
+//! use embedded_charts::prelude::CompactLegendEntry;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::legend::types::{CompactLegendEntry, SymbolShape};
+//! ```
+//!
+//! Axis internals:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::AxisConfig;
+//! use embedded_charts::prelude::TickGenerator;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::axes::{AxisConfig, TickGenerator};
+//! ```
+//!
+//! Range helpers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::calculate_nice_range;
+//! use embedded_charts::prelude::RangeCalculationConfig;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::axes::range::{calculate_nice_range, RangeCalculationConfig};
+//! ```
+//!
+//! Grid builders and renderers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::CustomGrid;
+//! use embedded_charts::prelude::GridRenderer;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::grid::{CustomGrid, GridRenderer};
+//! ```
+//!
+//! Streaming (feature `animations`):
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::StreamingChartManager;
+//! use embedded_charts::prelude::ErrorRecovery;
+//! ```
+//!
+//! ```rust
+//! # #[cfg(feature = "animations")]
+//! # {
+//! use embedded_charts::data::streaming::{ErrorRecovery, StreamingChartManager};
+//! # }
+//! ```
+//!
+//! Renderers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::ChartRenderer;
+//! use embedded_charts::prelude::PrimitiveRenderer;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::render::{ChartRenderer, PrimitiveRenderer};
+//! ```
+//!
+//! Text renderer:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::TextRenderer;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::render::text::TextRenderer;
+//! ```
+//!
+//! Memory managers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::ChartMemoryManager;
+//! use embedded_charts::prelude::LabelStorage;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::memory::{ChartMemoryManager, LabelStorage};
+//! ```
+//!
 //! # Quick Start Examples
 //!
 //! ## Simple Line Chart
