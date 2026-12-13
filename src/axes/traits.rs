@@ -252,7 +252,9 @@ impl AxisValue for f32 {
             if int_val == 0 {
                 let _ = result.push('0');
             } else {
-                let mut val = int_val.abs();
+                // `unsigned_abs`: `abs` overflows for values that saturate
+                // to i32::MIN.
+                let mut val = int_val.unsigned_abs();
                 let mut digits = heapless::Vec::<u8, 16>::new();
                 while val > 0 {
                     let _ = digits.push((val % 10) as u8 + b'0');
@@ -273,7 +275,9 @@ impl AxisValue for f32 {
             if int_val == 0 {
                 let _ = result.push('0');
             } else {
-                let mut val = int_val.abs();
+                // `unsigned_abs`: `abs` overflows for values that saturate
+                // to i32::MIN.
+                let mut val = int_val.unsigned_abs();
                 let mut digits = heapless::Vec::<u8, 16>::new();
                 while val > 0 {
                     let _ = digits.push((val % 10) as u8 + b'0');
@@ -313,7 +317,8 @@ impl AxisValue for i32 {
         if *self == 0 {
             let _ = result.push('0');
         } else {
-            let mut val = self.abs();
+            // `unsigned_abs`: `abs` overflows for i32::MIN.
+            let mut val = self.unsigned_abs();
             let mut digits = heapless::Vec::<u8, 16>::new();
             while val > 0 {
                 let _ = digits.push((val % 10) as u8 + b'0');
@@ -365,5 +370,30 @@ mod tests {
 
         let step = i32::nice_step(73);
         assert!(step > 0);
+    }
+
+    #[test]
+    fn test_axis_value_extremes_do_not_panic() {
+        assert_eq!(i32::MIN.format().as_str(), "-2147483648");
+        assert_eq!(i32::MAX.format().as_str(), "2147483647");
+        assert_eq!((-42i32).format().as_str(), "-42");
+        assert_eq!((-3.0e9f32).format().as_str(), "-2147483648");
+        assert_eq!((-42.0f32).format().as_str(), "-42");
+
+        for &v in &[
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            1.0e30,
+            -1.0e30,
+            0.0,
+        ] {
+            let _ = v.format();
+            let _ = f32::nice_step(v);
+            let _ = i32::from_f32(v);
+        }
+        for &v in &[i32::MIN, i32::MAX, 0, 1, -1] {
+            assert!(i32::nice_step(v) >= 0);
+        }
     }
 }

@@ -626,6 +626,24 @@ mod tests {
     }
 
     #[test]
+    fn test_log_ticks_extreme_ranges_do_not_panic() {
+        let generator = LogTickGenerator::new().with_minor_ticks();
+        for &(min, max) in &[
+            (1.0f32, 1000.0f32),
+            (0.001, 1.0e9),
+            (1.0e-6, 1.0e-3),
+            (1.0e20, 1.0e30),
+            (f32::MIN_POSITIVE, f32::MAX),
+            (1.0, f32::INFINITY),
+        ] {
+            let ticks = generator.generate_ticks(min, max, 32);
+            for tick in &ticks {
+                assert!(tick.value >= min && tick.value <= max);
+            }
+        }
+    }
+
+    #[test]
     fn test_nice_step_decades() {
         // Exact on every backend for ranges the backend can represent
         assert_eq!(f32::nice_step(7.3), 10.0);
