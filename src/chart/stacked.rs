@@ -233,7 +233,7 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
         // Return iterator over the first layer for compatibility
         self.layers
             .first()
-            .map(|layer| layer.iter())
+            .map(DataSeries::iter)
             .into_iter()
             .flatten()
     }

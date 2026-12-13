@@ -425,6 +425,19 @@ where
     pub fn data(&self) -> &[T] {
         self.data.as_slice()
     }
+
+    /// Get an iterator over the data points, yielding copies of the points.
+    ///
+    /// The iterator borrows the series: it holds a slice iterator (two
+    /// pointers), not a copy of the backing storage. This inherent method takes
+    /// precedence over [`DataSeries::iter`] when it is called on a
+    /// `StaticDataSeries` (or a reference to one), so chart draw paths do not
+    /// put a copy of the whole series on the stack. Generic code that goes
+    /// through `DataSeries::iter` still gets the owning
+    /// [`StaticDataSeriesIter`].
+    pub fn iter(&self) -> core::iter::Copied<core::slice::Iter<'_, T>> {
+        self.data.iter().copied()
+    }
 }
 
 impl<T, const N: usize> DataSeries for StaticDataSeries<T, N>
@@ -435,9 +448,10 @@ where
     type Iter = StaticDataSeriesIter<T, N>;
 
     fn iter(&self) -> Self::Iter {
-        // Note: This clones the data vector for backwards compatibility.
-        // For better performance, use iter_ref() or data() methods which provide
-        // zero-copy access to the underlying data.
+        // Note: The trait's `Iter` type cannot borrow from `self`, so this
+        // copies the data vector. Calls on a concrete `StaticDataSeries` use
+        // the inherent, borrowing `StaticDataSeries::iter` instead; generic
+        // code should prefer `data()` or `iter_ref()` where it can.
         StaticDataSeriesIter {
             data: self.data.clone(),
             index: 0,
@@ -462,7 +476,7 @@ where
     /// Get the bounds of this data series
     pub fn bounds(&self) -> DataResult<crate::data::bounds::DataBounds<T::X, T::Y>> {
         use crate::data::bounds::calculate_bounds;
-        calculate_bounds(self.iter())
+        calculate_bounds(self.data.iter().copied())
     }
 }
 
@@ -656,6 +670,17 @@ where
             self.buffer[idx]
         })
     }
+
+    /// Get an iterator over the current data points in chronological order.
+    ///
+    /// Same as [`iter_chronological`](Self::iter_chronological): the iterator
+    /// borrows the window instead of collecting the points into a buffer. This
+    /// inherent method takes precedence over [`DataSeries::iter`] when it is
+    /// called on a `SlidingWindowSeries`; generic code that goes through
+    /// `DataSeries::iter` still gets an owning iterator.
+    pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        self.iter_chronological()
+    }
 }
 
 #[cfg(feature = "animations")]
@@ -770,5 +795,43 @@ mod tests {
         assert_eq!(points[0], Point2D::new(2.0, 2.0));
         assert_eq!(points[1], Point2D::new(3.0, 3.0));
         assert_eq!(points[2], Point2D::new(4.0, 4.0));
+
+        // The trait iterator yields the same points as the borrowing one.
+        let via_trait: Vec<Point2D, 3> = DataSeries::iter(&series).collect();
+        assert_eq!(via_trait, points);
+    }
+
+    /// Size of a value's type, for checking what an iterator holds.
+    fn size_of_val_type<V>(_: &V) -> usize {
+        core::mem::size_of::<V>()
+    }
+
+    #[test]
+    fn test_static_series_iter_borrows_instead_of_copying() {
+        let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+        for i in 0..32 {
+            series.push(Point2D::new(i as f32, (i * 2) as f32)).unwrap();
+        }
+
+        // The inherent iter() holds a slice iterator, not the 2 KiB backing Vec.
+        let it = series.iter();
+        assert!(size_of_val_type(&it) <= 2 * core::mem::size_of::<usize>());
+        assert!(core::mem::size_of::<StaticDataSeries<Point2D, 256>>() > 2048);
+
+        // Same items, in the same order, as the trait's owning iterator.
+        let mut trait_it = DataSeries::iter(&series);
+        for p in series.iter() {
+            assert_eq!(Some(p), trait_it.next());
+        }
+        assert_eq!(trait_it.next(), None);
+        assert_eq!(series.iter().len(), 32);
+
+        // Through a reference (as chart draw paths call it) the borrowing
+        // inherent method is still picked.
+        let r: &StaticDataSeries<Point2D, 256> = &series;
+        assert!(size_of_val_type(&r.iter()) <= 2 * core::mem::size_of::<usize>());
+
+        let b = series.bounds().unwrap();
+        assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (0.0, 31.0, 0.0, 62.0));
     }
 }
