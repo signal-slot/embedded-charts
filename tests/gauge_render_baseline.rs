@@ -1,7 +1,8 @@
 //! Pixel baseline for gauge charts (lit-pixel count and FNV-1a frame hash).
 //!
-//! Pins the current per-`Line` drawing so a later rewrite can report exactly
-//! which pixels change. Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
+//! Pins the span-filled arcs (exact ring `radius ± width / 2`, zone edges by
+//! integer cross products) plus the `Line` needle and `Circle` hub, so a later
+//! rewrite can report exactly which pixels change. Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
 //! every scenario's frame as text (`.` untouched, otherwise the raw color in
 //! hex) on stderr.
 //!
@@ -187,18 +188,18 @@ fn render(s: &Scenario) -> Fb {
 
 /// (name, lit pixels, frame hash)
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1225, 0x1a1db005cc50877e),
-    ("semi_mid", 1227, 0x8b2f8bb1bbe70906),
-    ("semi_max", 1227, 0x539a934d1e01f0d6),
-    ("semi_mid_bg", 12288, 0x5bd014bca3da538b),
-    ("semi_mid_extra_zone", 1227, 0x92c1a09ee3d1fc11),
-    ("semi_mid_line_needle", 1207, 0x25ee2bc5d6bf6976),
-    ("threeq_min", 1790, 0x64a7f1106484bb84),
-    ("threeq_mid", 1806, 0x004bb05dda3cce74),
-    ("threeq_max_bg_extra", 12288, 0x0463a200e59baa98),
-    ("full_min", 2332, 0x65befbab48ff4f3d),
-    ("full_mid", 2330, 0x72928494c81694ed),
-    ("full_max_bg", 12288, 0x2902d45465ee1569),
+    ("semi_min", 1177, 0xe9d5c33dabec6dff),
+    ("semi_mid", 1179, 0xfb893c00a35dd757),
+    ("semi_max", 1179, 0x8126731741f5ebcf),
+    ("semi_mid_bg", 12288, 0x8f2b1e1fac1e8112),
+    ("semi_mid_extra_zone", 1179, 0x6afdfca98b30d57f),
+    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
+    ("threeq_min", 1667, 0xd624d1a67dc0cbd7),
+    ("threeq_mid", 1683, 0x2e6c8568314038d7),
+    ("threeq_max_bg_extra", 12288, 0x3a0b318385acb519),
+    ("full_min", 2184, 0x527104feb766f609),
+    ("full_mid", 2182, 0x1dbcd03e3f08bff9),
+    ("full_max_bg", 12288, 0x47923004272add49),
 ];
 
 #[test]
