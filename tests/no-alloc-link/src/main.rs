@@ -61,10 +61,7 @@ fn main() -> ! {
         let _ = data.push(Point2D::new(f32::from(i), f32::from(i * i)));
     }
 
-    if let Ok(chart) = LineChart::builder()
-        .line_color(BinaryColor::On)
-        .build()
-    {
+    if let Ok(chart) = LineChart::builder().line_color(BinaryColor::On).build() {
         let viewport = Rectangle::new(Point::zero(), Size::new(W, H));
         let _ = chart.draw(
             black_box(&data),
@@ -72,6 +69,99 @@ fn main() -> ! {
             viewport,
             black_box(&mut fb),
         );
+    }
+    black_box(&fb);
+
+    let viewport = Rectangle::new(Point::zero(), Size::new(W, H));
+
+    // Heatmap: 4x3 grid through a 2-stop ramp.
+    {
+        use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+        let mut grid: HeatmapData<4, 3> = HeatmapData::new();
+        for r in 0..3usize {
+            for c in 0..4usize {
+                let _ = grid.set(c, r, (c + r) as f32);
+            }
+        }
+        if let Ok(ramp) =
+            ColorRamp::<BinaryColor, 2>::from_colors(&[BinaryColor::Off, BinaryColor::On])
+        {
+            if let Ok(chart) = HeatmapChart::<BinaryColor, 2>::builder().ramp(ramp).build() {
+                let _ = chart.draw(black_box(&grid), viewport, black_box(&mut fb));
+            }
+        }
+    }
+
+    // Box plot: 2 categories.
+    {
+        use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+        let mut bp: BoxPlotData<2> = BoxPlotData::new();
+        if let Ok(s) = BoxPlotStats::new(1.0, 2.0, 3.0, 4.0, 5.0) {
+            let _ = bp.push(s);
+        }
+        if let Ok(s) = BoxPlotStats::new(2.0, 3.0, 4.5, 6.0, 8.0) {
+            let _ = bp.push(s);
+        }
+        if let Ok(chart) = BoxPlotChart::<BinaryColor>::builder()
+            .box_color(BinaryColor::On)
+            .median_color(BinaryColor::On)
+            .whisker_color(BinaryColor::On)
+            .build()
+        {
+            let _ = chart.draw(black_box(&bp), viewport, black_box(&mut fb));
+        }
+    }
+
+    // Error bars over a few points.
+    {
+        use embedded_charts::chart::error_bar::{
+            ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
+        };
+        let mut eb: ErrorBarData<4> = ErrorBarData::new();
+        for i in 0..3u8 {
+            let _ = eb.push(ErrorPoint::new(
+                Point2D::new(f32::from(i), f32::from(i) * 2.0),
+                ErrorValue::symmetric(0.5),
+            ));
+        }
+        let renderer = ErrorBarRenderer::<BinaryColor>::builder()
+            .color(BinaryColor::On)
+            .build();
+        if let Ok(bounds) = eb.bounds() {
+            let _ =
+                renderer.draw_with_bounds(black_box(&eb), viewport, &bounds, black_box(&mut fb));
+        }
+    }
+
+    // Interaction: zoom, pan, nearest-point hit test and highlight.
+    {
+        use embedded_charts::interaction::{
+            draw_highlight, find_nearest_point, DataViewport, HighlightStyle,
+        };
+        let pts = [
+            Point2D::new(1.0, 1.0),
+            Point2D::new(5.0, 5.0),
+            Point2D::new(9.0, 3.0),
+        ];
+        if let Ok(full) = embedded_charts::data::bounds::FloatBounds::new(0.0, 10.0, 0.0, 10.0) {
+            let mut dv = DataViewport::new(full);
+            dv.zoom(2.0, Point2D::new(5.0, 5.0));
+            dv.pan(1.0, 0.5);
+            let series: [&[Point2D]; 1] = [&pts[..]];
+            if let Some(hit) = find_nearest_point(
+                black_box(&series),
+                &dv,
+                viewport,
+                black_box(Point::new(32, 24)),
+                16,
+            ) {
+                let _ = draw_highlight(
+                    &hit,
+                    &HighlightStyle::crosshair(BinaryColor::On, 3),
+                    black_box(&mut fb),
+                );
+            }
+        }
     }
     black_box(&fb);
 
