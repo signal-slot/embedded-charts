@@ -42,8 +42,8 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 
 ### v0.6.0: Focused feature additions
 
-- New chart types with clear embedded use cases: heatmap, box plot, error bars.
-- Minimal, input-device-independent interactivity: viewport zoom / pan and data point hit testing.
+- New chart types with clear embedded use cases: heatmap, box plot, error bars. **Implemented** (on main, unreleased) as the opt-in features `heatmap`, `box-plot` and `error-bars`.
+- Minimal, input-device-independent interactivity: viewport zoom / pan and data point hit testing. **Implemented** (on main, unreleased) as the opt-in feature `interaction`.
 
 ### v1.0.0: API stability
 
@@ -76,4 +76,4 @@ Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for 
 This project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, minor releases may contain breaking changes.
 
 ---
-*Last updated: December 12, 2026*
+*Last updated: December 13, 2026*
