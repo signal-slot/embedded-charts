@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool`: `embedded_charts::heapless_utils::<name>`; the macros `heapless_string!` and `heapless_vec!`: `embedded_charts::heapless_string!`, `embedded_charts::heapless_vec!`.
 - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `embedded_charts::memory::ChartMemoryManager<4096>` and `embedded_charts::memory::LabelStorage<16, 32>`.
+- **The error enums are now `#[non_exhaustive]`:** `ChartError`, `DataError`, `LayoutError` and `RenderError`. A `match` on one of them outside the crate needs a wildcard (`_ =>`) arm.
 
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
