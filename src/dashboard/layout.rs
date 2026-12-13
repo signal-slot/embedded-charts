@@ -1,6 +1,6 @@
 //! Layout strategies for dashboard arrangement
 
-use super::{GridLayout, GridPosition, MAX_DASHBOARD_CHARTS};
+use super::{GridLayout, MAX_DASHBOARD_CHARTS};
 use crate::error::ChartResult;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
@@ -24,23 +24,8 @@ impl DashboardLayout {
     ) -> ChartResult<Vec<Rectangle, MAX_DASHBOARD_CHARTS>> {
         match self {
             DashboardLayout::Grid(grid) => {
-                // For now, auto-arrange panels in grid order
-                let mut positions: Vec<GridPosition, MAX_DASHBOARD_CHARTS> = Vec::new();
-                let mut index = 0;
-
-                'outer: for row in 0..grid.rows {
-                    for col in 0..grid.cols {
-                        if index >= panel_count {
-                            break 'outer;
-                        }
-                        positions
-                            .push(GridPosition::new(row, col))
-                            .map_err(|_| crate::error::ChartError::MemoryFull)?;
-                        index += 1;
-                    }
-                }
-
-                grid.calculate_viewports(total_viewport, &positions, spacing)
+                // Panels are auto-arranged in grid order.
+                grid.calculate_auto_viewports(total_viewport, panel_count, spacing)
             }
             DashboardLayout::Flexible => {
                 // Future implementation
