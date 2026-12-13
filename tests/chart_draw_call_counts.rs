@@ -1,0 +1,510 @@
+//! Draw-call counts of the chart types the board scenarios do not cover:
+//! gauge, scatter, stacked bars/lines, curve, heatmap, box plot, error bars,
+//! legend, line+axes+grid+legend and a two-panel dashboard layout.
+//!
+//! On a panel without a frame buffer every DrawTarget call costs a window
+//! set-up, so the number of calls matters as much as the number of pixels.
+//! `draw_iter` is the per-pixel path (the cost that made pie slow), so its
+//! pixel count and its 1-pixel calls are reported separately. Run with
+//! `--nocapture` for the table.
+//!
+//! Each test asserts only what is true today: an upper bound equal to the
+//! current total calls and current `draw_iter` pixels, so later fixes can
+//! lower the bounds. The bounds were measured with the floating-point backend,
+//! so every test is gated on that feature.
+
+#![cfg(feature = "floating-point")]
+#![allow(dead_code, unused_imports)]
+
+use embedded_charts::{
+    chart::traits::{Chart, ChartBuilder, ChartConfig},
+    data::{point::Point2D, series::StaticDataSeries},
+};
+use embedded_graphics::{
+    pixelcolor::{BinaryColor, Rgb565},
+    prelude::*,
+    primitives::Rectangle,
+};
+
+/// Counts calls; draws nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Counts {
+    draw_iter_calls: usize,
+    draw_iter_pixels: usize,
+    /// `draw_iter` calls that carried exactly one pixel.
+    draw_iter_single_calls: usize,
+    fill_contiguous_calls: usize,
+    fill_contiguous_pixels: usize,
+    fill_solid_calls: usize,
+    fill_solid_pixels: usize,
+}
+
+impl Counts {
+    fn total_calls(&self) -> usize {
+        self.draw_iter_calls + self.fill_contiguous_calls + self.fill_solid_calls
+    }
+}
+
+struct CountingTarget<C> {
+    size: Size,
+    counts: Counts,
+    _c: core::marker::PhantomData<C>,
+}
+
+impl<C> CountingTarget<C> {
+    fn new(w: u32, h: u32) -> Self {
+        Self {
+            size: Size::new(w, h),
+            counts: Counts::default(),
+            _c: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<C> OriginDimensions for CountingTarget<C> {
+    fn size(&self) -> Size {
+        self.size
+    }
+}
+
+impl<C: PixelColor> DrawTarget for CountingTarget<C> {
+    type Color = C;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<C>>,
+    {
+        let n = pixels.into_iter().count();
+        self.counts.draw_iter_calls += 1;
+        self.counts.draw_iter_pixels += n;
+        if n == 1 {
+            self.counts.draw_iter_single_calls += 1;
+        }
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = C>,
+    {
+        let area = area.intersection(&self.bounding_box());
+        self.counts.fill_contiguous_calls += 1;
+        self.counts.fill_contiguous_pixels += colors
+            .into_iter()
+            .count()
+            .min((area.size.width * area.size.height) as usize);
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, _color: C) -> Result<(), Self::Error> {
+        let area = area.intersection(&self.bounding_box());
+        self.counts.fill_solid_calls += 1;
+        self.counts.fill_solid_pixels += (area.size.width * area.size.height) as usize;
+        Ok(())
+    }
+}
+
+fn report(name: &str, c: &Counts) {
+    eprintln!(
+        "{name}: total_calls={} draw_iter(calls={}, pixels={}, single_px_calls={}) fill_contiguous(calls={}, pixels={}) fill_solid(calls={}, pixels={})",
+        c.total_calls(),
+        c.draw_iter_calls,
+        c.draw_iter_pixels,
+        c.draw_iter_single_calls,
+        c.fill_contiguous_calls,
+        c.fill_contiguous_pixels,
+        c.fill_solid_calls,
+        c.fill_solid_pixels,
+    );
+}
+
+/// Report, require that something was drawn, and check the upper bounds
+/// (today's total calls and today's `draw_iter` pixels).
+fn check(name: &str, c: &Counts, max_calls: usize, max_iter_pixels: usize) {
+    report(name, c);
+    assert!(c.total_calls() > 0, "{name}: nothing drawn");
+    assert!(
+        c.draw_iter_pixels + c.fill_contiguous_pixels + c.fill_solid_pixels > 0,
+        "{name}: no pixels"
+    );
+    assert!(
+        c.total_calls() <= max_calls,
+        "{name}: total calls {} above bound {max_calls}",
+        c.total_calls()
+    );
+    assert!(
+        c.draw_iter_pixels <= max_iter_pixels,
+        "{name}: draw_iter pixels {} above bound {max_iter_pixels}",
+        c.draw_iter_pixels
+    );
+}
+
+fn full(w: u32, h: u32) -> Rectangle {
+    Rectangle::new(Point::zero(), Size::new(w, h))
+}
+
+fn series(values: &[f32]) -> StaticDataSeries<Point2D, 256> {
+    let mut s = StaticDataSeries::new();
+    for (i, v) in values.iter().enumerate() {
+        s.push(Point2D::new(i as f32, *v)).unwrap();
+    }
+    s
+}
+
+fn wave(n: usize) -> StaticDataSeries<Point2D, 256> {
+    let v: Vec<f32> = (0..n)
+        .map(|i| 20.0 + (i as f32 * 0.4).sin() * 15.0)
+        .collect();
+    series(&v)
+}
+
+// ---------------------------------------------------------------- gauge
+
+#[cfg(feature = "gauge")]
+fn gauge_counts(zones: bool) -> Counts {
+    use embedded_charts::chart::gauge::GaugeChart;
+    let mut b = GaugeChart::<Rgb565>::builder()
+        .value_range(0.0, 100.0)
+        .radius(100);
+    if zones {
+        b = b
+            .add_threshold_zone(0.0, 40.0, Rgb565::GREEN)
+            .add_threshold_zone(40.0, 70.0, Rgb565::YELLOW)
+            .add_threshold_zone(70.0, 100.0, Rgb565::RED);
+    }
+    let chart = b.build().unwrap();
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart
+        .draw(
+            &{
+                let mut s = StaticDataSeries::<Point2D, 1>::new();
+                s.push(Point2D::new(0.0, 65.0)).unwrap();
+                s
+            },
+            &ChartConfig::default(),
+            full(320, 240),
+            &mut t,
+        )
+        .unwrap();
+    t.counts
+}
+
+#[cfg(feature = "gauge")]
+#[test]
+fn gauge_default_draw_calls() {
+    check(
+        "gauge default r100 320x240 Rgb565",
+        &gauge_counts(false),
+        133,
+        6292,
+    );
+}
+
+#[cfg(feature = "gauge")]
+#[test]
+fn gauge_three_zones_draw_calls() {
+    check(
+        "gauge 3 threshold zones r100 320x240 Rgb565",
+        &gauge_counts(true),
+        193,
+        9352,
+    );
+}
+
+// -------------------------------------------------------------- scatter
+
+#[cfg(feature = "scatter")]
+fn scatter_counts() -> Counts {
+    use embedded_charts::chart::scatter::{PointShape, ScatterChart};
+    let chart = ScatterChart::<Rgb565>::builder()
+        .point_shape(PointShape::Circle)
+        .point_size(5)
+        .point_color(Rgb565::CYAN)
+        .build()
+        .unwrap();
+    let mut s = StaticDataSeries::<Point2D, 256>::new();
+    for i in 0..32 {
+        let x = i as f32;
+        s.push(Point2D::new(x, 20.0 + (x * 0.7).sin() * 15.0))
+            .unwrap();
+    }
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart
+        .draw(&s, &ChartConfig::default(), full(320, 240), &mut t)
+        .unwrap();
+    t.counts
+}
+
+#[cfg(feature = "scatter")]
+#[test]
+fn scatter_draw_calls() {
+    check(
+        "scatter 32 circles size 5 320x240 Rgb565",
+        &scatter_counts(),
+        160,
+        0,
+    );
+}
+
+// -------------------------------------------------------------- stacked
+
+#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
+fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> {
+    use embedded_charts::chart::stacked::StackedData;
+    let mut data = StackedData::<Point2D, 256>::new();
+    let mk = |f: &dyn Fn(f32) -> f32| {
+        let mut s = StaticDataSeries::<Point2D, 256>::new();
+        for i in 0..6 {
+            s.push(Point2D::new(i as f32, f(i as f32))).unwrap();
+        }
+        s
+    };
+    data.add_layer(mk(&|x| 10.0 + x * 2.0), "A", Rgb565::BLUE)
+        .unwrap();
+    data.add_layer(mk(&|x| 6.0 + (x * 0.9).sin() * 3.0), "B", Rgb565::RED)
+        .unwrap();
+    data.add_layer(mk(&|x| 4.0 + x), "C", Rgb565::GREEN)
+        .unwrap();
+    data
+}
+
+#[cfg(feature = "stacked-bars")]
+#[test]
+fn stacked_bars_draw_calls() {
+    use embedded_charts::chart::stacked::AnimatedStackedBarChart;
+    let chart = AnimatedStackedBarChart::<Rgb565>::new();
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart
+        .draw(
+            &stacked_data(),
+            &ChartConfig::default(),
+            full(320, 240),
+            &mut t,
+        )
+        .unwrap();
+    check("stacked bars 3 layers x 6 320x240 Rgb565", &t.counts, 18, 0);
+}
+
+#[cfg(feature = "stacked-lines")]
+#[test]
+fn stacked_lines_draw_calls() {
+    use embedded_charts::chart::stacked::AnimatedStackedLineChart;
+    let chart = AnimatedStackedLineChart::<Rgb565>::new();
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart
+        .draw(
+            &stacked_data(),
+            &ChartConfig::default(),
+            full(320, 240),
+            &mut t,
+        )
+        .unwrap();
+    check(
+        "stacked lines 3 layers x 6 320x240 Rgb565",
+        &t.counts,
+        1937,
+        1823,
+    );
+}
+
+// ---------------------------------------------------------------- curve
+
+#[cfg(feature = "line")]
+#[test]
+fn curve_draw_calls() {
+    use embedded_charts::chart::curve::CurveChart;
+    let chart = CurveChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .build()
+        .unwrap();
+    let mut t = CountingTarget::<BinaryColor>::new(128, 64);
+    chart
+        .draw(&wave(8), &ChartConfig::default(), full(128, 64), &mut t)
+        .unwrap();
+    check("curve 8 points 128x64 BinaryColor", &t.counts, 56, 171);
+}
+
+// -------------------------------------------------------------- heatmap
+
+#[cfg(feature = "heatmap")]
+#[test]
+fn heatmap_draw_calls() {
+    use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+    let ramp =
+        ColorRamp::<Rgb565, 8>::from_colors(&[Rgb565::BLUE, Rgb565::GREEN, Rgb565::RED]).unwrap();
+    let chart = HeatmapChart::<Rgb565, 8>::builder()
+        .ramp(ramp)
+        .build()
+        .unwrap();
+    let mut data = HeatmapData::<8, 4>::new();
+    for r in 0..4 {
+        for c in 0..8 {
+            data.set(c, r, (c * 4 + r) as f32).unwrap();
+        }
+    }
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart.draw(&data, full(320, 240), &mut t).unwrap();
+    check("heatmap 8x4 320x240 Rgb565", &t.counts, 32, 0);
+}
+
+// ------------------------------------------------------------- box plot
+
+#[cfg(feature = "box-plot")]
+#[test]
+fn box_plot_draw_calls() {
+    use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+    let chart = BoxPlotChart::<Rgb565>::builder().build().unwrap();
+    let mut data = BoxPlotData::<8>::default();
+    for i in 0..5 {
+        let o = i as f32 * 2.0;
+        data.push(BoxPlotStats::new(1.0 + o, 3.0 + o, 5.0 + o, 7.0 + o, 10.0 + o).unwrap())
+            .unwrap();
+    }
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart.draw(&data, full(320, 240), &mut t).unwrap();
+    check("box plot 5 categories 320x240 Rgb565", &t.counts, 30, 0);
+}
+
+// ------------------------------------------------------------ error bars
+
+#[cfg(feature = "error-bars")]
+#[test]
+fn error_bars_draw_calls() {
+    use embedded_charts::chart::error_bar::{
+        ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
+    };
+    let renderer = ErrorBarRenderer::<Rgb565>::builder()
+        .color(Rgb565::WHITE)
+        .build();
+    let mut data = ErrorBarData::<8>::new();
+    for i in 0..8 {
+        let x = i as f32;
+        data.push(ErrorPoint::new(
+            Point2D::new(x, 20.0 + (x * 0.8).sin() * 10.0),
+            ErrorValue::symmetric(3.0),
+        ))
+        .unwrap();
+    }
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    renderer.draw(&data, full(320, 240), &mut t).unwrap();
+    check("error bars 8 points 320x240 Rgb565", &t.counts, 24, 491);
+}
+
+// --------------------------------------------------------------- legend
+
+fn legend_3() -> embedded_charts::legend::StandardLegend<Rgb565> {
+    use embedded_charts::legend::{LegendBuilder, StandardLegendBuilder};
+    StandardLegendBuilder::<Rgb565>::new()
+        .add_line_entry("Temp", Rgb565::RED)
+        .unwrap()
+        .add_bar_entry("Load", Rgb565::GREEN)
+        .unwrap()
+        .add_pie_entry("Share", Rgb565::BLUE)
+        .unwrap()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn legend_draw_calls() {
+    use embedded_charts::legend::{LegendRenderer, StandardLegendRenderer};
+    let legend = legend_3();
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    StandardLegendRenderer::<Rgb565>::new()
+        .render(&legend, full(120, 80), &mut t)
+        .unwrap();
+    check(
+        "legend 3 entries standard 320x240 Rgb565",
+        &t.counts,
+        16,
+        191,
+    );
+}
+
+#[cfg(feature = "line")]
+#[test]
+fn line_axes_grid_legend_draw_calls() {
+    use embedded_charts::{
+        axes::{AxisOrientation, AxisPosition, LinearAxis},
+        chart::line::LineChart,
+        grid::GridSystem,
+        legend::{LegendRenderer, StandardLegendRenderer},
+    };
+    let chart = LineChart::<Rgb565>::builder()
+        .line_color(Rgb565::YELLOW)
+        .with_x_axis(LinearAxis::new(
+            0.0,
+            32.0,
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+        ))
+        .with_y_axis(LinearAxis::new(
+            0.0,
+            40.0,
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        ))
+        .with_grid(
+            GridSystem::<Rgb565>::builder()
+                .horizontal_linear(embedded_charts::grid::GridSpacing::Pixels(30))
+                .vertical_linear(embedded_charts::grid::GridSpacing::Pixels(40))
+                .build(),
+        )
+        .build()
+        .unwrap();
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart
+        .draw(&wave(32), &ChartConfig::default(), full(320, 240), &mut t)
+        .unwrap();
+    let chart_only = t.counts;
+    StandardLegendRenderer::<Rgb565>::new()
+        .render(
+            &legend_3(),
+            Rectangle::new(Point::new(200, 20), Size::new(110, 70)),
+            &mut t,
+        )
+        .unwrap();
+    report("  (line+axes+grid without legend)", &chart_only);
+    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 6408);
+}
+
+// ------------------------------------------------------------ dashboard
+
+/// Two side-by-side panels from `SimpleDashboard`, a line chart in the left
+/// one and a bar chart in the right one, drawn straight into the target.
+///
+/// Note: `src/dashboard/panel_simple.rs` (with `DrawTargetWrapper`) is not
+/// declared in `src/dashboard/mod.rs`, so `ChartPanel` is not compiled and
+/// cannot be measured; this scenario uses the public `SimpleDashboard`.
+#[cfg(all(feature = "line", feature = "bar"))]
+#[test]
+fn dashboard_two_panels_draw_calls() {
+    use embedded_charts::{
+        chart::{bar::BarChart, line::LineChart},
+        dashboard::{GridPosition, SimpleDashboard},
+    };
+    let dash = SimpleDashboard::new(1, 2, 8);
+    let total = full(320, 240);
+    let left = dash.get_viewport(GridPosition::new(0, 0), total);
+    let right = dash.get_viewport(GridPosition::new(0, 1), total);
+    let line = LineChart::<Rgb565>::builder()
+        .line_color(Rgb565::YELLOW)
+        .build()
+        .unwrap();
+    let bar = BarChart::<Rgb565>::builder()
+        .colors(&[Rgb565::GREEN])
+        .build()
+        .unwrap();
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    line.draw(&wave(24), &ChartConfig::default(), left, &mut t)
+        .unwrap();
+    bar.draw(
+        &series(&[10.0, 25.0, 15.0, 30.0, 20.0, 5.0]),
+        &ChartConfig::default(),
+        right,
+        &mut t,
+    )
+    .unwrap();
+    check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 29, 659);
+}
