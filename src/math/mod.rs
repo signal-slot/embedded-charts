@@ -236,6 +236,28 @@ impl Math {
     }
 }
 
+/// Exact floor of an `f32`, independent of the active math backend.
+///
+/// Gives the same result as `micromath`'s and `libm`'s `floor` for every
+/// input, but never goes through [`Number`], so it neither saturates under
+/// the `fixed-point`/`cordic-math` backends nor loses precision under
+/// `integer-math`.
+#[inline]
+pub(crate) fn floor_f32(x: f32) -> f32 {
+    // Every finite f32 at or above 2^23 in magnitude is integral; this also
+    // keeps infinities, NaNs and -0 unchanged.
+    let magnitude = x.to_bits() & 0x7fff_ffff;
+    if magnitude == 0 || magnitude >= 0x4b00_0000 {
+        return x;
+    }
+    let truncated = (x as i32) as f32;
+    if x < truncated {
+        truncated - 1.0
+    } else {
+        truncated
+    }
+}
+
 /// Type conversion utilities for different numeric types
 pub trait NumericConversion<T> {
     /// Convert from the source type to Number
@@ -255,7 +277,9 @@ impl NumericConversion<f32> for f32 {
             feature = "fixed-point",
             not(any(feature = "floating-point", feature = "libm-math"))
         ))]
-        return fixed::types::I16F16::from_num(self);
+        // Saturate: I16F16 only holds about ±32768, and `from_num` panics
+        // outside that range.
+        return fixed::types::I16F16::saturating_from_num(self);
 
         #[cfg(all(
             feature = "integer-math",
@@ -319,7 +343,9 @@ impl NumericConversion<i32> for i32 {
             feature = "fixed-point",
             not(any(feature = "floating-point", feature = "libm-math"))
         ))]
-        return fixed::types::I16F16::from_num(self);
+        // Saturate: I16F16 only holds about ±32768, and `from_num` panics
+        // outside that range.
+        return fixed::types::I16F16::saturating_from_num(self);
 
         #[cfg(all(
             feature = "integer-math",
@@ -330,7 +356,7 @@ impl NumericConversion<i32> for i32 {
                 feature = "cordic-math"
             ))
         ))]
-        return self * 1000; // Scale by 1000 for precision
+        return self.saturating_mul(1000); // Scale by 1000 for precision
 
         #[cfg(not(any(
             feature = "floating-point",
@@ -421,5 +447,45 @@ mod tests {
 
         // Should be approximately equal (allowing for precision loss in integer modes)
         assert!((original - back).abs() < 0.1);
+    }
+
+    /// `log10`, `floor` and `pow` give the decade of a value on every
+    /// backend, and do not overflow for values near the top of the
+    /// fixed-point range (the old fixed-point `ln` and `pow` panicked there).
+    #[test]
+    fn test_decade_functions() {
+        for &(value, decade) in &[
+            (0.02f32, -2i32),
+            (0.5, -1),
+            (2.5, 0),
+            (7.3, 0),
+            (42.0, 1),
+            (950.0, 2),
+            (12_345.0, 4),
+            (30_000.0, 4),
+        ] {
+            let magnitude = Math::floor(Math::log10(value.to_number()));
+            assert_eq!(
+                f32::from_number(magnitude) as i32,
+                decade,
+                "decade of {value}"
+            );
+        }
+
+        let ten = 10.0f32.to_number();
+        for k in -2i32..=4 {
+            let expected = 10.0f32.powi(k);
+            let pow = f32::from_number(Math::pow(ten, (k as f32).to_number()));
+            assert!(
+                (pow - expected).abs() <= expected * 0.01 + 0.001,
+                "10^{k} reads {pow}"
+            );
+        }
+
+        // Saturates instead of overflowing
+        let big = f32::from_number(Math::pow(ten, 9.0f32.to_number()));
+        assert!(big >= 30_000.0);
+        let _ = Math::ln(30_000.0f32.to_number());
+        let _ = Math::ln(0.0001f32.to_number());
     }
 }
