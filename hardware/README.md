@@ -28,6 +28,8 @@ The probe may also be reached over USB/IP (`usbip attach -r <host> -b 1-1`),
 for example through a serial-over-tailnet adapter; flashing is then slow, so
 keep the image small.
 
+Measurement protocol for both boards (command sequences, tables, removal rule): [MEASURING.md](MEASURING.md).
+
 ## First measurements (2026-12-13, version 0.4.0)
 
 Release build, `opt-level = "s"`, LTO, features `no_std`, `line`, `bar`, `pie`
