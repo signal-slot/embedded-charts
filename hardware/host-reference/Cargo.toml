@@ -1,0 +1,13 @@
+[package]
+name = "host-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Host render of the FRDM-MCXA153 chart scenarios: reference fnv and lit to compare with the board"
+
+[dependencies]
+embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
