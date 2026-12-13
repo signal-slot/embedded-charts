@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 - MSRV and public-dependency policy in docs/POLICY.md.
 - Public API policy in docs/POLICY.md: prelude scope, `#[non_exhaustive]`, what counts as breaking, and release rules.
+- Public API review for v1.0.0 in docs/API_REVIEW.md: what uses each prelude name, crate-root item and error variant, and which ones to keep, move out of the prelude, merge, remove or mark `#[non_exhaustive]`.
 
 ## [0.4.0] - 2026-12-13
 
