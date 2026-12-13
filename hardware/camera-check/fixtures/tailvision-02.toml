@@ -14,3 +14,16 @@ corners = [891.8, 222.0, 1045.0, 206.2, 1058.8, 321.5, 905.8, 339.0]
 # fixture tailvision-02-2026-12-13.jpg (downscaled by 2, taken 11:08 UTC;
 # the camera or board moved by about 4 full-res px since).
 daylight_fixture_corners = [448.0, 113.0, 524.8, 105.5, 530.8, 163.0, 454.5, 171.2]
+
+[frdm-mcxa153]
+# Waveshare 2.8" ST7789 shield on the FRDM-MCXA153. NOT a calibration: rough
+# corners read by eye off the 1152x648 daylight fixture (doubled to
+# full-resolution 2304x1296 capture pixels), camera order (TL-most first,
+# clockwise). Accurate to maybe +-20 px, and the camera has since moved: the
+# M5Stack panel is now about (+50, +175) px from its `corners` above, so the
+# shield may be shifted likewise. The shield was dark in frdm-mcxa153-shield-
+# 2026-12-13.jpg, so none of this was confirmed there. Which corner is panel
+# (0,0) is unknown; exact corners wait for the boot pattern (white border,
+# corner squares TL red, TR green, BR blue, BL yellow) shown by flashed
+# firmware. Named rough_corners so no tool reads it as `corners`.
+rough_corners = [984.0, 464.0, 1160.0, 536.0, 1016.0, 756.0, 840.0, 684.0]
