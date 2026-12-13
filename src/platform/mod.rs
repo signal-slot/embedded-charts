@@ -8,13 +8,16 @@
 use crate::data::Point2D;
 
 // Platform detection and configuration
-#[cfg(target_arch = "arm")]
+// The platform modules are also compiled under `cfg(test)` on the host so that
+// `cargo clippy --all-targets` and `cargo test` check them (lints, unexpected
+// cfgs, the crate-wide `deny` on raw-pointer code); only `get_platform` selects them by architecture.
+#[cfg(any(target_arch = "arm", test))]
 pub mod arm;
 
-#[cfg(target_arch = "riscv32")]
+#[cfg(any(target_arch = "riscv32", test))]
 pub mod riscv;
 
-#[cfg(target_arch = "xtensa")]
+#[cfg(any(target_arch = "xtensa", test))]
 pub mod esp32;
 
 /// Trait for platform-specific optimized operations
