@@ -1,0 +1,3 @@
+# Cargo build output of every standalone crate under hardware/ (any depth).
+# hardware/backups/ stays ignored by the root .gitignore.
+target/
