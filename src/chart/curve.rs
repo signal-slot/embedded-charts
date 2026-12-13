@@ -8,9 +8,8 @@ use crate::chart::line::{LineChart, LineChartBuilder, LineChartStyle, MarkerStyl
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries, Point2D};
 use crate::error::{ChartError, ChartResult};
-use crate::math::interpolation::{CurveInterpolator, InterpolationConfig, InterpolationType};
+use crate::math::interpolation::{InterpolationConfig, InterpolationType};
 use embedded_graphics::{draw_target::DrawTarget, prelude::*};
-use heapless::Vec;
 
 /// A smooth curve chart that uses interpolation to create fluid curves from discrete data points.
 ///
@@ -141,18 +140,19 @@ where
     }
 
     /// Generate interpolated curve points from input data.
+    ///
+    /// Reference path through [`CurveInterpolator::interpolate`](crate::math::interpolation::CurveInterpolator::interpolate); the draw path
+    /// uses [`interpolate_into`] instead, which produces the same points without
+    /// the 4 KiB intermediate buffer.
+    #[cfg(test)]
     fn interpolate_data(
         &self,
         data: &crate::data::series::StaticDataSeries<Point2D, 256>,
-    ) -> ChartResult<Vec<Point2D, 512>> {
-        // Convert data series to slice for interpolation
-        let mut points = Vec::<Point2D, 256>::new();
-        for point in data.iter() {
-            points.push(point).map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        // Perform interpolation
-        CurveInterpolator::interpolate(&points, &self.interpolation_config)
+    ) -> ChartResult<heapless::Vec<Point2D, 512>> {
+        crate::math::interpolation::CurveInterpolator::interpolate(
+            data.as_slice(),
+            &self.interpolation_config,
+        )
     }
 
     /// Transform a data point to screen coordinates using the same logic as LineChart
@@ -247,54 +247,19 @@ where
             return self.base_chart.draw(data, config, viewport, target);
         }
 
-        // Generate interpolated curve points
-        let interpolated_points = self.interpolate_data(data)?;
-
-        // Create a temporary data series with interpolated points
-        let mut curve_data = crate::data::series::StaticDataSeries::new();
-        for point in interpolated_points.iter() {
-            curve_data
-                .push(*point)
-                .map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        // Save the original marker style and remove it temporarily
-        let original_markers = self.base_chart.style().markers;
-
-        // Create a temporary chart without markers for drawing the curve
-        let mut temp_chart = LineChart::builder()
-            .line_color(self.base_chart.style().line_color)
-            .line_width(self.base_chart.style().line_width)
-            .fill_area(
-                self.base_chart
-                    .style()
-                    .fill_color
-                    .unwrap_or(self.base_chart.style().line_color),
-            )
-            .smooth(false) // Already interpolated
-            .build()?;
-
-        if self.base_chart.style().fill_area {
-            if let Some(fill_color) = self.base_chart.style().fill_color {
-                temp_chart = LineChart::builder()
-                    .line_color(self.base_chart.style().line_color)
-                    .line_width(self.base_chart.style().line_width)
-                    .fill_area(fill_color)
-                    .smooth(false)
-                    .build()?;
-            }
-        } else {
-            temp_chart = LineChart::builder()
-                .line_color(self.base_chart.style().line_color)
-                .line_width(self.base_chart.style().line_width)
-                .smooth(false)
-                .build()?;
-        }
-
-        // Draw the smooth curve without markers
-        temp_chart.draw(&curve_data, config, viewport, target)?;
+        // Draw the smooth curve (without markers) in its own frame: the
+        // interpolated series lives there only while the curve is drawn.
+        draw_curve(
+            self.base_chart.style(),
+            &self.interpolation_config,
+            data.as_slice(),
+            config,
+            viewport,
+            target,
+        )?;
 
         // Now draw markers at original data points manually
+        let original_markers = self.base_chart.style().markers;
         if let Some(marker_style) = original_markers {
             if marker_style.visible {
                 use embedded_graphics::primitives::{Circle, PrimitiveStyle};
@@ -328,6 +293,203 @@ where
 
         Ok(())
     }
+}
+
+/// Interpolate `points` and draw the result as a plain line chart without
+/// markers, with the line style of `style`.
+///
+/// Kept out of line so the 2 KiB interpolated series and the temporary
+/// [`LineChart`] are not part of the caller's frame while it draws markers.
+#[inline(never)]
+fn draw_curve<C, D>(
+    style: &LineChartStyle<C>,
+    interpolation: &InterpolationConfig,
+    points: &[Point2D],
+    config: &ChartConfig<C>,
+    viewport: embedded_graphics::primitives::Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
+    D: DrawTarget<Color = C>,
+{
+    // Interpolate straight into the series the line chart draws from: no
+    // intermediate `Vec<Point2D, 512>` and no copy of the input series. The
+    // 256-point capacity is the limit the previous path hit when it copied the
+    // interpolated points into such a series, so the errors are unchanged.
+    let mut curve_data = crate::data::series::StaticDataSeries::<Point2D, 256>::new();
+    interpolate_into(points, interpolation, &mut curve_data)?;
+
+    // Same chart the previous code ended up with: the base line color and
+    // width, the area filled with the fill color (or the line color when no
+    // fill color is set) if area filling is on, no markers, no smoothing.
+    let mut builder = LineChart::builder()
+        .line_color(style.line_color)
+        .line_width(style.line_width)
+        .smooth(false); // Already interpolated
+    if style.fill_area {
+        builder = builder.fill_area(style.fill_color.unwrap_or(style.line_color));
+    }
+    let temp_chart = builder.build()?;
+
+    temp_chart.draw(&curve_data, config, viewport, target)
+}
+
+/// Push one interpolated point, mapping a full series to `MemoryFull`.
+#[inline]
+fn push_point<const N: usize>(
+    out: &mut crate::data::series::StaticDataSeries<Point2D, N>,
+    point: Point2D,
+) -> ChartResult<()> {
+    out.push(point).map_err(|_| ChartError::MemoryFull)
+}
+
+/// Write the points [`CurveInterpolator::interpolate`](crate::math::interpolation::CurveInterpolator::interpolate) would return for
+/// `points` and `config` into `out`, one at a time, without its 4 KiB result
+/// buffer and without the cubic spline's derivative buffer.
+///
+/// The arithmetic is the same expression for expression, so the points are
+/// bit-identical (the unit tests compare both for every interpolation type).
+/// Fails with `MemoryFull` as soon as `out` is full.
+fn interpolate_into<const N: usize>(
+    points: &[Point2D],
+    config: &InterpolationConfig,
+    out: &mut crate::data::series::StaticDataSeries<Point2D, N>,
+) -> ChartResult<()> {
+    let n = points.len();
+    if n < 2 {
+        return Err(ChartError::InsufficientData);
+    }
+
+    // Two points always fall back to linear interpolation.
+    let kind = if n < 3 {
+        InterpolationType::Linear
+    } else {
+        config.interpolation_type
+    };
+
+    for i in 0..n - 1 {
+        match kind {
+            InterpolationType::Linear => {
+                let p0 = points[i];
+                let p1 = points[i + 1];
+                push_point(out, p0)?;
+                for j in 1..config.subdivisions {
+                    let t = j as f32 / config.subdivisions as f32;
+                    let x = p0.x + t * (p1.x - p0.x);
+                    let y = p0.y + t * (p1.y - p0.y);
+                    push_point(out, Point2D::new(x, y))?;
+                }
+            }
+            InterpolationType::CubicSpline => {
+                let p0 = points[i];
+                let p1 = points[i + 1];
+                let d0 = spline_derivative(points, i);
+                let d1 = spline_derivative(points, i + 1);
+
+                push_point(out, p0)?;
+
+                let h = p1.x - p0.x;
+                for j in 1..config.subdivisions {
+                    let t = j as f32 / config.subdivisions as f32;
+                    let t2 = t * t;
+                    let t3 = t2 * t;
+
+                    // Cubic Hermite interpolation
+                    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+                    let h10 = t3 - 2.0 * t2 + t;
+                    let h01 = -2.0 * t3 + 3.0 * t2;
+                    let h11 = t3 - t2;
+
+                    let x = p0.x + t * h;
+                    let y = h00 * p0.y + h10 * h * d0 + h01 * p1.y + h11 * h * d1;
+
+                    push_point(out, Point2D::new(x, y))?;
+                }
+            }
+            InterpolationType::CatmullRom => {
+                // Control points with boundary handling
+                let p0 = if i == 0 { points[0] } else { points[i - 1] };
+                let p1 = points[i];
+                let p2 = points[i + 1];
+                let p3 = if i + 2 < n {
+                    points[i + 2]
+                } else {
+                    points[n - 1]
+                };
+
+                push_point(out, p1)?;
+
+                for j in 1..config.subdivisions {
+                    let t = j as f32 / config.subdivisions as f32;
+                    let t2 = t * t;
+                    let t3 = t2 * t;
+
+                    // Catmull-Rom basis functions
+                    let x = 0.5
+                        * ((2.0 * p1.x)
+                            + (-p0.x + p2.x) * t
+                            + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
+                            + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
+
+                    let y = 0.5
+                        * ((2.0 * p1.y)
+                            + (-p0.y + p2.y) * t
+                            + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
+                            + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
+
+                    push_point(out, Point2D::new(x, y))?;
+                }
+            }
+            InterpolationType::Bezier => {
+                let p0 = points[i];
+                let p2 = points[i + 1];
+
+                // Simple control point calculation
+                let mid_x = (p0.x + p2.x) * 0.5;
+                let mid_y = (p0.y + p2.y) * 0.5;
+
+                // Curvature based on tension
+                let offset_x = (p2.y - p0.y) * config.tension * 0.2;
+                let offset_y = (p0.x - p2.x) * config.tension * 0.2;
+
+                let p1 = Point2D::new(mid_x + offset_x, mid_y + offset_y);
+
+                push_point(out, p0)?;
+
+                // Quadratic Bezier curve
+                for j in 1..config.subdivisions {
+                    let t = j as f32 / config.subdivisions as f32;
+                    let one_minus_t = 1.0 - t;
+                    let t2 = t * t;
+                    let one_minus_t2 = one_minus_t * one_minus_t;
+
+                    let x = one_minus_t2 * p0.x + 2.0 * one_minus_t * t * p1.x + t2 * p2.x;
+                    let y = one_minus_t2 * p0.y + 2.0 * one_minus_t * t * p1.y + t2 * p2.y;
+
+                    push_point(out, Point2D::new(x, y))?;
+                }
+            }
+        }
+    }
+
+    // The final point
+    push_point(out, points[n - 1])
+}
+
+/// Second-derivative estimate of the natural cubic spline at `i`, computed
+/// on demand instead of from a 256-entry buffer: zero at both ends, the same
+/// expression as [`CurveInterpolator`](crate::math::interpolation::CurveInterpolator) in between.
+#[inline]
+fn spline_derivative(points: &[Point2D], i: usize) -> f32 {
+    if i == 0 || i + 1 >= points.len() {
+        return 0.0;
+    }
+    let h1 = points[i].x - points[i - 1].x;
+    let h2 = points[i + 1].x - points[i].x;
+    let delta1 = (points[i].y - points[i - 1].y) / h1;
+    let delta2 = (points[i + 1].y - points[i].y) / h2;
+    2.0 * (delta2 - delta1) / (h1 + h2)
 }
 
 /// Builder for curve charts with fluent configuration API.
@@ -478,6 +640,7 @@ mod tests {
     use crate::chart::traits::Margins;
     use crate::data::series::StaticDataSeries;
     use crate::data::DataBounds;
+    use crate::math::interpolation::CurveInterpolator;
     use embedded_graphics::mock_display::MockDisplay;
     use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::primitives::Rectangle;
@@ -554,6 +717,92 @@ mod tests {
 
         let result = chart.interpolate_data(&data);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_interpolate_into_matches_interpolator() {
+        // The streaming draw path must produce exactly the points of
+        // `CurveInterpolator::interpolate`, bit for bit, for every type.
+        let shapes: [&[(f32, f32)]; 4] = [
+            &[(0.0, 0.0), (1.0, 3.0)],
+            &[(0.0, 0.0), (1.0, 1.0), (2.0, 0.5)],
+            &[
+                (0.0, 10.0),
+                (1.5, -3.0),
+                (2.0, 7.25),
+                (4.0, 7.0),
+                (7.0, -1.0),
+            ],
+            &[
+                (0.0, 1.0),
+                (0.3, 2.0),
+                (0.4, 2.0),
+                (1.9, -0.7),
+                (2.0, 5.0),
+                (3.3, 0.1),
+            ],
+        ];
+        let types = [
+            InterpolationType::Linear,
+            InterpolationType::CubicSpline,
+            InterpolationType::CatmullRom,
+            InterpolationType::Bezier,
+        ];
+        for shape in shapes {
+            let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+            for &(x, y) in shape {
+                data.push(Point2D::new(x, y)).unwrap();
+            }
+            for interpolation_type in types {
+                for subdivisions in [1, 2, 8, 13] {
+                    for tension in [0.0, 0.5, 0.8] {
+                        let config = InterpolationConfig {
+                            interpolation_type,
+                            subdivisions,
+                            tension,
+                            closed: false,
+                        };
+                        let expected =
+                            CurveInterpolator::interpolate(data.as_slice(), &config).unwrap();
+                        let mut streamed: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+                        interpolate_into(data.as_slice(), &config, &mut streamed).unwrap();
+                        assert_eq!(streamed.len(), expected.len());
+                        for (a, b) in streamed.as_slice().iter().zip(expected.iter()) {
+                            assert_eq!(a.x.to_bits(), b.x.to_bits());
+                            assert_eq!(a.y.to_bits(), b.y.to_bits());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_interpolate_into_full_series_is_memory_full() {
+        // 15 points with 32 subdivisions give 449 points: more than the
+        // 256-point series the curve is drawn from, as before.
+        let config = InterpolationConfig {
+            subdivisions: 32,
+            ..InterpolationConfig::default()
+        };
+        let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+        for i in 0..15 {
+            data.push(Point2D::new(i as f32, i as f32)).unwrap();
+        }
+        let mut out: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+        assert_eq!(
+            interpolate_into(data.as_slice(), &config, &mut out),
+            Err(ChartError::MemoryFull)
+        );
+        let chart: CurveChart<Rgb565> = CurveChart::builder().subdivisions(32).build().unwrap();
+        let mut display = MockDisplay::<Rgb565>::new();
+        display.set_allow_out_of_bounds_drawing(true);
+        display.set_allow_overdraw(true);
+        let viewport = Rectangle::new(Point::new(0, 0), Size::new(64, 64));
+        assert_eq!(
+            chart.draw(&data, chart.config(), viewport, &mut display),
+            Err(ChartError::MemoryFull)
+        );
     }
 
     #[test]
