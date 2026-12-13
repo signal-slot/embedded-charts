@@ -89,7 +89,7 @@ checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
 name = "embedded-charts"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "embedded-graphics",
  "heapless",

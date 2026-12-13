@@ -176,7 +176,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-embedded-charts = "0.3.0"
+embedded-charts = "0.4.0"
 embedded-graphics = "0.8"
 ```
 

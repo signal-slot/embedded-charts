@@ -1,6 +1,6 @@
 [package]
 name = "embedded-charts"
-version = "0.4.0-dev"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.88.0"
 authors = ["Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>"]
@@ -11,6 +11,8 @@ documentation = "https://docs.rs/embedded-charts"
 keywords = ["embedded", "graphics", "graph", "charts", "no_std"]
 categories = ["embedded", "graphics", "visualization"]
 readme = "README.md"
+# Keep generated reports and README images out of the published crate
+exclude = ["coverage_report/", "lcov.info", "docs/assets/", ".github/"]
 
 [dependencies]
 embedded-graphics = { version = "0.8", default-features = false }

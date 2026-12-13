@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
 ### Breaking changes
 - **MSRV raised from 1.83 to 1.88** (required by heapless 0.9.4).
 - **heapless 0.8 -> 0.9.4.** heapless types appear in the public API, so downstream crates must use a compatible heapless 0.9 version.
@@ -182,6 +184,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented dependency vulnerability monitoring through GitHub Dependabot
 - Added security-focused CI workflows for continuous vulnerability assessment
 
-[Unreleased]: https://github.com/signal-slot/embedded-charts/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/signal-slot/embedded-charts/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/signal-slot/embedded-charts/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/signal-slot/embedded-charts/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/signal-slot/embedded-charts/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/signal-slot/embedded-charts/releases/tag/v0.1.0

@@ -161,7 +161,8 @@ jobs:
         if [ -f "docs/CHANGELOG.md" ]; then
           # Try to extract the section for this version
           VERSION=${{ steps.get_version.outputs.version }}
-          awk "/^## \[?$VERSION\]?/,/^## \[?[0-9]/ { if (/^## \[?[0-9]/ && !/^## \[?$VERSION\]?/) exit; print }" docs/CHANGELOG.md > release_notes.md
+          # Print from this version's heading up to (not including) the next version heading
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { p = 1; print; next } p && /^## \[?[0-9]/ { exit } p' docs/CHANGELOG.md > release_notes.md
           
           # If no specific version section found, use a generic message
           if [ ! -s release_notes.md ]; then

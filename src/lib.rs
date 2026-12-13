@@ -243,7 +243,7 @@
 //! # Minimal configuration - Integer math only
 //! [dependencies]
 //! embedded-charts = {
-//!     version = "0.1.0",
+//!     version = "0.4",
 //!     default-features = false,
 //!     features = ["integer-math"]
 //! }
@@ -251,7 +251,7 @@
 //! # Balanced configuration - Fixed-point math with color support
 //! [dependencies]
 //! embedded-charts = {
-//!     version = "0.1.0",
+//!     version = "0.4",
 //!     default-features = false,
 //!     features = ["fixed-point", "color-support"]
 //! }
@@ -259,7 +259,7 @@
 //! # Full-featured configuration - All features enabled
 //! [dependencies]
 //! embedded-charts = {
-//!     version = "0.1.0",
+//!     version = "0.4",
 //!     default-features = false,
 //!     features = ["floating-point", "animations", "color-support"]
 //! }
