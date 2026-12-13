@@ -36,8 +36,10 @@ checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 name = "camera-ref"
 version = "0.0.0"
 dependencies = [
+ "chart-bench",
  "embedded-charts",
  "embedded-graphics",
+ "frdm-shield",
  "png",
 ]
 
@@ -46,6 +48,14 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "chart-bench"
+version = "0.0.0"
+dependencies = [
+ "embedded-charts",
+ "embedded-graphics",
+]
 
 [[package]]
 name = "crc32fast"
@@ -115,6 +125,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "frdm-shield"
+version = "0.0.0"
+dependencies = [
+ "chart-bench",
+ "embedded-graphics",
 ]
 
 [[package]]
