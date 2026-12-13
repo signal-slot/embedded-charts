@@ -1,0 +1,104 @@
+# stack-usage-charts
+
+Measures, without a board, how much stack embedded-charts needs to draw the
+chart types that `tests/stack-usage` (the line/bar/pie replica of the
+FRDM-MCXA153 board harness) does not cover. It is a sibling crate with the
+same method, so the numbers compare with the board table in
+`tests/stack-usage/README.md`. These are the "before" numbers for the fixes
+of plan #717.
+
+```sh
+scripts/stack_usage_charts.sh              # build, run, print the table
+scripts/stack_usage_charts.sh --max 8192   # also fail if a scenario needs > 8192 B
+scripts/stack_usage_charts.sh --frames 15  # also list the 15 largest stack frames
+```
+
+QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
+`$STACK_USAGE_DEPS_DIR`/`$CONNECTED_DEPS_DIR`/`target/stack-usage-deps`) and
+the `--frames` tooling are the same as for `scripts/stack_usage.sh`.
+
+## Scenarios
+
+Each scenario builds its data on its own stack (in an `#[inline(never)]`
+function), builds the chart with its builder and draws once into a 128x64
+one-bit frame buffer with `BinaryColor`. Output per scenario:
+`<name> ok=<bool> stack=<bytes> fnv=<hex> lit=<pixels>`; the script fails if
+any scenario has `ok=false`. Peak stack includes the data built on the stack.
+
+| Scenario | Chart |
+|---|---|
+| `gauge` | `GaugeChart`, `GaugeType::Semicircle`, range 0..100, default style plus 3 threshold zones, `radius(28)`, value 65 |
+| `scatter32` | `ScatterChart`, circle markers of size 3, 32 points (`StaticDataSeries<Point2D, 256>`) |
+| `stackedbar3x6` | `AnimatedStackedBarChart`, `StackedBarWidth::Fixed(12)`, 3 layers x 6 |
+| `stackedline3x16` | `AnimatedStackedLineChart` (default style), 3 layers x 16 |
+| `curve16` | `CurveChart` with the default interpolation, 16 points |
+| `heatmap8x4` | `HeatmapChart` with a 2-stop `ColorRamp`, `HeatmapData<8, 4>` |
+| `boxplot5` | `BoxPlotChart`, `BoxPlotData<8>` with 5 categories |
+| `errorbars8` | `ErrorBarRenderer` (symmetric errors, 8 points) over a `LineChart` of the same points |
+| `legendaxesgrid` | `LineChart` (32 points) with two `LinearAxis`, a `GridSystem` (16 px lines) and a 3-entry `DefaultLegend` drawn by `DefaultLegendRenderer` |
+| `dashboard2x2` | `SimpleDashboard::new(2, 2, 2)`: line, scatter, gauge (radius 12) and heatmap, one per quadrant |
+
+Notes:
+
+- The gauge's default radius is 80, which does not fit a 128x64 target (the
+  arcs would be clipped away and nothing drawn), so the scenario sets
+  `radius(28)`. `add_threshold_zone` appends to the three default zones, so
+  six zones are drawn.
+- The stacked charts take a `StackedData<Point2D, 256>` (17052 bytes, up to
+  8 layers of 256 points) whatever the number of layers used, so the data
+  alone is far above the board's 24 KiB RAM. `stackedbar3x6` and
+  `stackedline3x16` do not fit on the board; they are measured on the
+  model's 64 KiB.
+- The dashboard scenario uses `SimpleDashboard`, which only computes
+  viewports and needs no allocator. The `DrawTargetWrapper`/panel types in
+  `src/dashboard/panel.rs` and `panel_simple.rs` use `Box` and are not
+  compiled into the library (they are not declared in
+  `src/dashboard/mod.rs`), so they are not measured.
+- Chart colors for `BinaryColor` come from the `From<Rgb565>` conversion of
+  the library defaults, so some default-colored elements (e.g. the gauge's
+  black needle, hub and ticks) are `Off` and not visible in `lit`.
+
+## Method
+
+As in `tests/stack-usage/README.md`: standalone `no_std` crate (own
+`[workspace]`, own `Cargo.lock`), embedded-charts by path with
+`default-features = false` and features `no_std`, `line`, `gauge`,
+`scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars`; no global
+allocator. Built for `thumbv8m.main-none-eabi` with the board's profile
+(release, `opt-level = "s"`, LTO, `codegen-units = 1`, `panic = "abort"`),
+run on QEMU `mps2-an505` (Cortex-M33) with 64 KiB RAM. The free stack is
+painted with `0xA5A5A5A5` before each scenario and scanned afterwards;
+SysTick is off. Painting measures the stack the run used, not a static bound.
+
+## Baseline
+
+Measured on the commit that adds this crate (main at `657d6a5`), rustc
+1.100.1, embedded-graphics 0.8.2, QEMU 8.2.2:
+
+| Scenario | Peak stack (bytes) | Frame FNV-1a | Lit pixels |
+|---|---:|---|---:|
+| gauge | 1644 | b08b2c61 | 677 |
+| scatter32 | 7612 | b612c3a6 | 160 |
+| stackedbar3x6 | 36420 | 09515dbc | 2412 |
+| stackedline3x16 | 53732 | af272d05 | 3916 |
+| curve16 | 7068 | 9f2f929b | 266 |
+| heatmap8x4 | 616 | b6116325 | 256 |
+| boxplot5 | 464 | 88214740 | 712 |
+| errorbars8 | 4388 | 94d7cbc6 | 249 |
+| legendaxesgrid | 4972 | cd32200d | 771 |
+| dashboard2x2 | 7884 | 918a1b9a | 1100 |
+
+`size_of`: `StaticDataSeries<Point2D, 256>` 2092, `StackedData<Point2D, 256>`
+17052, `GaugeChart` 492, `ScatterChart` 1064, `CurveChart` 1020,
+`HeatmapChart` 112, `BoxPlotChart` 124, `ErrorBarRenderer` 48.
+
+Reading the table: gauge, heatmap and box plot are small in stack (their cost
+is draw calls, see the draw-call tests). Scatter (7.6 KiB), curve (7.1 KiB),
+legend+axes+grid (5.0 KiB, almost all the line chart) and error bars
+(4.4 KiB, again the line underneath) are in the range of the board's line
+chart less its `bounds()` clone. The stacked charts are dominated by the
+`StackedData` value itself and, for lines, by a second 17 KiB temporary
+(`--frames`: `stacked_data` 19216, `draw_stacked_bars` 17168,
+`draw_stacked_lines` 34480). The largest library frames are
+`LineChart::draw_smoothed` (12512, used by the curve chart's base line chart
+path) and `ScatterChart::draw_with_collisions` (10432).

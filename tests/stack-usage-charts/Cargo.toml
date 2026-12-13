@@ -1,0 +1,24 @@
+[package]
+name = "stack-usage-charts"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Stack-usage scenarios for the chart types the board harness does not cover (gauge, scatter, stacked, curve, heatmap, box plot, error bars, legend, dashboard), on QEMU mps2-an505 (Cortex-M33)"
+
+[dependencies]
+embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "gauge", "scatter", "stacked-charts", "heatmap", "box-plot", "error-bars"] }
+embedded-graphics = { version = "0.8", default-features = false }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same profile as hardware/frdm-mcxa153, where the board numbers come from.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
