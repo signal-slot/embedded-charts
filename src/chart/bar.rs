@@ -429,19 +429,22 @@ where
         self.orientation
     }
 
-    /// Calculate bar dimensions and positions
-    fn calculate_bar_layout(
+    /// Calculate each bar's rectangle and draw it immediately (no intermediate buffer)
+    fn draw_bars<D>(
         &self,
+        target: &mut D,
         data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
         data_bounds: &DataBounds<f32, f32>,
         viewport: Rectangle,
-    ) -> ChartResult<Vec<Rectangle, 256>> {
-        let mut bars = Vec::new();
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
         let draw_area = self.config.margins.apply_to(viewport);
 
         let data_count = data.len();
         if data_count == 0 {
-            return Ok(bars);
+            return Ok(());
         }
 
         // Calculate bar width
@@ -469,7 +472,7 @@ where
 
         // Calculate positions and sizes for each bar
         let mut current_pos = 0;
-        for point in data.iter() {
+        for (index, point) in data.iter().enumerate() {
             let bar_rect = match self.orientation {
                 BarOrientation::Vertical => {
                     let x = draw_area.top_left.x + current_pos as i32;
@@ -512,11 +515,11 @@ where
                 }
             };
 
-            bars.push(bar_rect).map_err(|_| ChartError::MemoryFull)?;
+            self.draw_bar(bar_rect, index, target)?;
             current_pos += bar_width + self.style.spacing;
         }
 
-        Ok(bars)
+        Ok(())
     }
 
     /// Draw a single bar
@@ -604,15 +607,8 @@ where
         // Calculate data bounds
         let data_bounds = data.bounds()?;
 
-        // Calculate bar layout
-        let bars = self.calculate_bar_layout(data, &data_bounds, viewport)?;
-
-        // Draw each bar
-        for (index, bar_rect) in bars.iter().enumerate() {
-            self.draw_bar(*bar_rect, index, target)?;
-        }
-
-        Ok(())
+        // Compute and draw each bar in turn
+        self.draw_bars(target, data, &data_bounds, viewport)
     }
 }
 
