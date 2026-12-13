@@ -30,6 +30,49 @@ keep the image small.
 
 Measurement protocol for both boards (command sequences, tables, removal rule): [MEASURING.md](MEASURING.md).
 
+## M5Stack Core Basic: commands on the serial port
+
+One flash serves every measurement. The firmware speaks the protocol of
+[chart-bench](chart-bench/src/lib.rs) (profile `m5stack-core-basic`) on UART0,
+the USB serial port, 115200 8N1. After boot (opening the port may reset the
+board through DTR/RTS) it prints
+
+```text
+READY board=m5stack-core-basic backend=floating-point
+```
+
+Then send one command per line (`\n`, `\r\n` accepted, at most 80 bytes) and
+read until the line `END` before sending the next; bytes sent during a draw
+wait in the 128-byte UART FIFO.
+
+| Command | Output |
+|---|---|
+| `list` | `SCENARIO name=line48 kind=line n=48 radius=0`, `... name=bar6 ...`, `... name=pie5r50 kind=pie n=5 radius=50` |
+| `std [reps=<n>]` | one `RUN` line per standard scenario (line48, bar6, pie5r50) |
+| `run kind=<line\|bar\|pie> [n=<count>] [radius=<r>] [reps=<n>]` | one `RUN` line; omitted parameters default to that kind's standard scenario; line/bar n 1..256, pie n 1..16, radius 1..54, reps 1..1000 |
+| `help` | `INFO` lines |
+| anything else | `ERR <reason>` |
+
+```text
+RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=<mean> stack=- draw=65148d25 fnv=- lit=-
+END
+```
+
+`us` is the mean of `reps` draws to the panel (40 MHz SPI), measured with the
+esp-hal system timer; the viewport is cleared before each draw, outside the
+timing. `draw` is the FNV-1a checksum of the draw calls the chart made
+(chart-bench's `HashTarget`: position and colour of every pixel, every
+`fill_solid` and `fill_contiguous` area and colour, in call order), taken on
+one extra untimed draw. It is the same for the same scenario on the host:
+compare it with chart-bench's host run (`NullTarget`), not with a photo.
+`stack`, `fnv` and `lit` are `-`: the panel keeps no frame and the stack is
+not measured. The top 16 rows show `<name> us=<us> draw=<hex>` of the last
+`RUN` line.
+
+The math backend is a build-time choice (the `chart-bench` features in
+`m5stack-core-basic/Cargo.toml`, printed in `READY`); only `floating-point`
+builds embedded-charts as `no_std`.
+
 ## First measurements (2026-12-13, version 0.4.0)
 
 Release build, `opt-level = "s"`, LTO, features `no_std`, `line`, `bar`, `pie`
