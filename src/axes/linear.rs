@@ -3,7 +3,7 @@
 use crate::axes::{
     style::AxisStyle,
     ticks::LinearTickGenerator,
-    traits::{Axis, AxisRenderer, AxisValue, TickGenerator},
+    traits::{Axis, AxisRenderer, AxisValue},
     AxisConfig, AxisOrientation, AxisPosition,
 };
 use crate::error::ChartResult;
@@ -228,6 +228,61 @@ where
         }
     }
 
+    /// Draw tick marks, then the labels of the major ticks.
+    ///
+    /// The ticks are generated twice (once per pass) rather than collected,
+    /// so no `Vec<Tick<T>, 32>` is held on the stack while drawing.
+    fn draw_ticks_and_labels<D>(&self, viewport: Rectangle, target: &mut D) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        // Use a larger limit to accommodate both major and minor ticks
+        const MAX_TICKS: usize = 50;
+
+        // Draw tick marks
+        if self.config.show_ticks {
+            for (value, is_major) in
+                self.tick_generator
+                    .ticks(self.config.min, self.config.max, MAX_TICKS)
+            {
+                let tick_pos = self.calculate_tick_position(value, viewport);
+                let tick_style = if is_major {
+                    &self.style.major_ticks
+                } else {
+                    &self.style.minor_ticks
+                };
+
+                if tick_style.visible {
+                    self.renderer.draw_tick(
+                        tick_pos,
+                        tick_style.length,
+                        self.config.orientation,
+                        &tick_style.line,
+                        target,
+                    )?;
+                }
+            }
+        }
+
+        // Draw labels
+        if self.config.show_labels && self.style.labels.visible {
+            for (value, is_major) in
+                self.tick_generator
+                    .ticks(self.config.min, self.config.max, MAX_TICKS)
+            {
+                if is_major {
+                    let label = value.format();
+                    let tick_pos = self.calculate_tick_position(value, viewport);
+                    let label_pos = self.calculate_label_position(tick_pos);
+                    self.renderer
+                        .draw_label(label.as_str(), label_pos, target)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Draw only grid lines (public method for LineChart)
     pub fn draw_grid_lines<D>(
         &self,
@@ -243,13 +298,14 @@ where
         }
 
         let grid_style = self.style.grid_lines.as_ref().unwrap();
-        let ticks = self
-            .tick_generator
-            .generate_ticks(self.config.min, self.config.max, 20);
 
-        for tick in &ticks {
-            if tick.is_major {
-                let (start, end) = self.calculate_grid_line(tick.value, viewport, chart_area);
+        // Iterate the ticks instead of collecting them: no tick buffer on the stack
+        for (value, is_major) in self
+            .tick_generator
+            .ticks(self.config.min, self.config.max, 20)
+        {
+            if is_major {
+                let (start, end) = self.calculate_grid_line(value, viewport, chart_area);
                 self.renderer
                     .draw_grid_line(start, end, grid_style, target)?;
             }
@@ -270,46 +326,7 @@ where
                 .draw_axis_line(start, end, &self.style.axis_line, target)?;
         }
 
-        // Generate ticks - use larger limit to accommodate both major and minor ticks
-        let ticks = self
-            .tick_generator
-            .generate_ticks(self.config.min, self.config.max, 50);
-
-        // Draw tick marks
-        if self.config.show_ticks {
-            for tick in &ticks {
-                let tick_pos = self.calculate_tick_position(tick.value, viewport);
-                let tick_style = if tick.is_major {
-                    &self.style.major_ticks
-                } else {
-                    &self.style.minor_ticks
-                };
-
-                if tick_style.visible {
-                    self.renderer.draw_tick(
-                        tick_pos,
-                        tick_style.length,
-                        self.config.orientation,
-                        &tick_style.line,
-                        target,
-                    )?;
-                }
-            }
-        }
-
-        // Draw labels
-        if self.config.show_labels && self.style.labels.visible {
-            for tick in &ticks {
-                if tick.is_major {
-                    if let Some(label) = &tick.label {
-                        let tick_pos = self.calculate_tick_position(tick.value, viewport);
-                        let label_pos = self.calculate_label_position(tick_pos);
-                        self.renderer
-                            .draw_label(label.as_str(), label_pos, target)?;
-                    }
-                }
-            }
-        }
+        self.draw_ticks_and_labels(viewport, target)?;
 
         Ok(())
     }
@@ -404,48 +421,7 @@ where
                 .draw_axis_line(start, end, &self.style.axis_line, target)?;
         }
 
-        // Generate ticks - use larger limit to accommodate both major and minor ticks
-        let ticks = self
-            .tick_generator
-            .generate_ticks(self.config.min, self.config.max, 50);
-
-        // Draw tick marks
-        if self.config.show_ticks {
-            for tick in &ticks {
-                let tick_pos = self.calculate_tick_position(tick.value, viewport);
-                let tick_style = if tick.is_major {
-                    &self.style.major_ticks
-                } else {
-                    &self.style.minor_ticks
-                };
-
-                if tick_style.visible {
-                    self.renderer.draw_tick(
-                        tick_pos,
-                        tick_style.length,
-                        self.config.orientation,
-                        &tick_style.line,
-                        target,
-                    )?;
-                }
-            }
-        }
-
-        // Grid lines are now drawn separately by LineChart for proper layering
-
-        // Draw labels
-        if self.config.show_labels && self.style.labels.visible {
-            for tick in &ticks {
-                if tick.is_major {
-                    if let Some(label) = &tick.label {
-                        let tick_pos = self.calculate_tick_position(tick.value, viewport);
-                        let label_pos = self.calculate_label_position(tick_pos);
-                        self.renderer
-                            .draw_label(label.as_str(), label_pos, target)?;
-                    }
-                }
-            }
-        }
+        self.draw_ticks_and_labels(viewport, target)?;
 
         Ok(())
     }
