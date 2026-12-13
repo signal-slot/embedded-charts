@@ -735,6 +735,21 @@ fn robust_chart_creation() {
 | **Standard** (256 points, floating-point) | ~8KB | Typical embedded systems |
 | **Professional** (1024 points, all features) | ~32KB | High-end embedded systems |
 
+### Link-time size on bare-metal targets
+
+These are **link-time sizes** per target, opt-level and feature set, read from the linked ELF of each `examples/boards/*/` crate (no allocator, `default-features = false`). They are **not on-board measurements**: nothing here was flashed or run on a device.
+
+- flash = `.text` + `.rodata`; static RAM = `.data` + `.bss`. `.vector_table` and `.boot2` are listed separately and not counted in flash.
+- Static RAM does not include stack or heap use at runtime.
+- On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
+- The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
+- Regenerate the table with `scripts/board_sizes.sh`. Toolchain: `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+
+| example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
+|---|---|---|---|---|---:|---:|---:|
+| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 13380 | 4 | 448 |
+| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 16044 | 4 | 408 |
+
 ### Performance Optimization Tips
 
 1. **Choose appropriate math backend**:
