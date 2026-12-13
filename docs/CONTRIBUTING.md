@@ -23,12 +23,35 @@ Thank you for your interest in contributing to embedded-charts! This document pr
    cargo build
    ```
 
-3. **Run tests:**
+3. **Install the cross targets and the MSRV toolchain:**
+   ```bash
+   rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf
+   rustup toolchain install 1.88.0   # MSRV check
+   ```
+   `thumbv6m-none-eabi` is the no_std gate, `thumbv8m.main-none-eabi` is the
+   Cortex-M33 board and the stack-usage harness, and `riscv32imac-unknown-none-elf`
+   covers the RISC-V platform module.
+
+   *Optional:* building for Xtensa (`xtensa-esp32-none-elf`, ESP32) needs the esp
+   toolchain, installed with [espup](https://github.com/esp-rs/espup)
+   (`cargo install espup && espup install`). It is not required for normal development.
+
+4. **Run tests:**
    ```bash
    cargo test
    ```
 
-4. **Run examples:**
+5. **Review commands** (run these before sending a change):
+   ```bash
+   cargo fmt --check
+   cargo clippy --all-targets --all-features -- -D warnings
+   cargo test
+   cargo test --all-features
+   cargo +1.88.0 check --all-features
+   cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts
+   ```
+
+6. **Run examples:**
    ```bash
    cargo run --example line_chart
    cargo run --example bar_chart
