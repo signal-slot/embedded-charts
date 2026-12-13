@@ -168,19 +168,11 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{
-            Circle, Line, PrimitiveStyle, Rectangle as EgRectangle,
-        };
+        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
@@ -266,4 +258,27 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
     fn calculate_size(&self) -> Size {
         DefaultLegend::calculate_size(self)
     }
+}
+
+/// Draws the 1-px horizontal legend symbol line as one `fill_solid` span.
+///
+/// Covers exactly the pixels of a 1-px stroked `Line` from `(x + 2, y)` to
+/// `(x + width - 2, y)`, where `y` is the vertical centre of `bounds`.
+pub(crate) fn draw_symbol_line<C, D>(
+    bounds: Rectangle,
+    color: C,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let y = bounds.top_left.y + bounds.size.height as i32 / 2;
+    let a = bounds.top_left.x + 2;
+    let b = bounds.top_left.x + bounds.size.width as i32 - 2;
+    let (left, right) = if a <= b { (a, b) } else { (b, a) };
+    target.fill_solid(
+        &Rectangle::new(Point::new(left, y), Size::new((right - left + 1) as u32, 1)),
+        color,
+    )
 }

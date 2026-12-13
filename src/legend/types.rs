@@ -607,14 +607,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
                 // Draw a small line segment
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                use embedded_graphics::primitives::Line;
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
@@ -717,14 +710,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
                 // Draw a small line segment
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                use embedded_graphics::primitives::Line;
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
@@ -843,19 +829,11 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{
-            Circle, Line, PrimitiveStyle, Rectangle as EgRectangle,
-        };
+        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
