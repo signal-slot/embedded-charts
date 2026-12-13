@@ -238,47 +238,66 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn pow(&self, x: fixed::types::I16F16, y: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Simple integer power for fixed-point
-        if y == fixed::types::I16F16::ZERO {
-            return fixed::types::I16F16::ONE;
+        // Integer power by squaring. I16F16 only holds about ±32768, so the
+        // products saturate instead of overflowing (which panics in debug
+        // builds); the fractional part of `y` is ignored.
+        type F = fixed::types::I16F16;
+        if y == F::ZERO {
+            return F::ONE;
         }
 
         let y_int: i32 = y.to_num();
         if y_int < 0 {
-            return fixed::types::I16F16::ONE / self.pow(x, -y);
+            // x^-n = 1 / x^n. A result too small to represent divides to
+            // +/-infinity, which saturates to the largest value.
+            let positive = self.pow(x, y.saturating_neg());
+            return F::ONE
+                .checked_div(positive)
+                .unwrap_or(if positive.is_negative() {
+                    F::MIN
+                } else {
+                    F::MAX
+                });
         }
 
-        let mut result = fixed::types::I16F16::ONE;
+        let mut result = F::ONE;
         let mut base = x;
         let mut exp = y_int as u32;
 
         while exp > 0 {
             if exp & 1 == 1 {
-                result *= base;
+                result = result.saturating_mul(base);
             }
-            base = base * base;
             exp >>= 1;
+            if exp > 0 {
+                base = base.saturating_mul(base);
+            }
         }
         result
     }
 
     #[inline]
     fn ln(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Simplified natural log approximation for fixed-point
-        if x <= fixed::types::I16F16::ZERO {
-            return fixed::types::I16F16::from_num(-100.0); // Approximate -infinity
+        type F = fixed::types::I16F16;
+        if x <= F::ZERO {
+            return F::from_num(-100.0); // Approximate -infinity
         }
 
-        // Use Taylor series approximation around x=1
-        let one = fixed::types::I16F16::ONE;
-        let t = x - one;
+        // Range reduction: x = m * 2^k with m in [1, 2), so
+        // ln(x) = k * ln(2) + ln(m). |k| <= 16, so nothing overflows.
+        let bits = x.to_bits();
+        let msb = 31 - bits.leading_zeros() as i32;
+        let k = msb - F::FRAC_NBITS as i32;
+        let m = F::from_bits(if k >= 0 { bits >> k } else { bits << -k });
 
-        // ln(1+t) ≈ t - t²/2 + t³/3 - t⁴/4 + ...
-        let t2 = t * t;
-        let t3 = t2 * t;
-        let t4 = t3 * t;
+        // ln(m) = 2 * atanh(s) = 2 * (s + s^3/3 + s^5/5 + s^7/7 + ...)
+        // with s = (m - 1) / (m + 1) in [0, 1/3).
+        let s = (m - F::ONE) / (m + F::ONE);
+        let s2 = s * s;
+        let series = F::ONE + s2 * (F::ONE / 3 + s2 * (F::ONE / 5 + s2 / 7));
+        let ln_m = s * series * 2;
 
-        t - t2 / 2 + t3 / 3 - t4 / 4
+        F::LN_2 * k + ln_m
     }
 
     #[inline]
@@ -415,6 +434,50 @@ impl FixedPointBackend {
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
 
+/// Scale of [`crate::math::Number`] under the integer backend: a `Number`
+/// of 1000 is 1.0.
+#[cfg(feature = "integer-math")]
+const INTEGER_SCALE: i32 = 1000;
+
+/// Natural log of a `Number` scaled by 1000 (`x / 1000`), in millionths;
+/// `None` for `x <= 0`.
+#[cfg(feature = "integer-math")]
+fn integer_ln_micro(x: i32) -> Option<i64> {
+    if x <= 0 {
+        return None;
+    }
+
+    // Raw x = m * 2^k with m in [1, 2), so
+    // ln(x / 1000) = k * ln(2) + ln(m) - ln(1000).
+    const MICRO: i64 = 1_000_000;
+    const LN_2_MICRO: i64 = 693_147;
+    const LN_1000_MICRO: i64 = 6_907_755;
+    let k = 31 - x.leading_zeros() as i64;
+    let m = ((x as i64) * MICRO) >> k;
+
+    // ln(m) = 2 * (s + s^3/3 + s^5/5 + s^7/7 + ...), s = (m - 1) / (m + 1)
+    let s = (m - MICRO) * MICRO / (m + MICRO);
+    let s2 = s * s / MICRO;
+    let series = MICRO + s2 * (MICRO / 3 + s2 * (MICRO / 5 + s2 / 7) / MICRO) / MICRO;
+    let ln_m = 2 * s * series / MICRO;
+
+    Some(k * LN_2_MICRO + ln_m - LN_1000_MICRO)
+}
+
+/// `a / b` rounded to nearest, halves away from zero (`b > 0`).
+#[cfg(feature = "integer-math")]
+#[inline]
+fn round_div(a: i64, b: i64) -> i64 {
+    (a + a.signum() * (b / 2)) / b
+}
+
+/// Clamp an `i64` to the `i32` range, keeping it as `i64`.
+#[cfg(feature = "integer-math")]
+#[inline]
+fn saturate_i32(x: i64) -> i64 {
+    x.clamp(i32::MIN as i64, i32::MAX as i64)
+}
+
 #[cfg(feature = "integer-math")]
 impl MathBackend<i32> for IntegerBackend {
     #[inline]
@@ -470,64 +533,72 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn floor(&self, x: i32) -> i32 {
-        x // Integers are already "floored"
+        // Numbers are scaled by 1000 (see `NumericConversion`), so round down
+        // to a multiple of 1000.
+        x.div_euclid(INTEGER_SCALE).saturating_mul(INTEGER_SCALE)
     }
 
     #[inline]
     fn ceil(&self, x: i32) -> i32 {
-        x // Integers are already "ceiled"
+        let floor = self.floor(x);
+        if floor == x {
+            floor
+        } else {
+            floor.saturating_add(INTEGER_SCALE)
+        }
     }
 
     #[inline]
     fn pow(&self, x: i32, y: i32) -> i32 {
-        if y == 0 {
-            return 1;
-        }
-        if y < 0 {
-            return 0; // Integer division would result in 0 for most cases
+        // x and y are scaled by 1000; the fractional part of y is ignored
+        // (truncated toward zero). Products are formed in i64 and saturate
+        // to the i32 range.
+        let scale = INTEGER_SCALE as i64;
+        let n = y / INTEGER_SCALE;
+        if n == 0 {
+            return INTEGER_SCALE;
         }
 
-        let mut result = 1i32;
-        let mut base = x;
-        let mut exp = y as u32;
-
+        let mut result = scale;
+        let mut base = x as i64;
+        let mut exp = n.unsigned_abs();
         while exp > 0 {
             if exp & 1 == 1 {
-                result = result.saturating_mul(base);
+                result = saturate_i32(result * base / scale);
             }
-            base = base.saturating_mul(base);
             exp >>= 1;
+            if exp > 0 {
+                base = saturate_i32(base * base / scale);
+            }
         }
-        result
+
+        if n < 0 {
+            // x^-n = 1 / x^n; too small a power divides to +/-infinity,
+            // which saturates.
+            if result == 0 {
+                return i32::MAX;
+            }
+            return saturate_i32(scale * scale / result) as i32;
+        }
+        result as i32
     }
 
     #[inline]
     fn ln(&self, x: i32) -> i32 {
-        // Very rough integer approximation of natural log
-        if x <= 0 {
-            return -1000; // Approximate -infinity
-        }
-
-        // Simple lookup table for small values
-        match x {
-            1 => 0,
-            2..=3 => 693,    // ln(2) * 1000 ≈ 693
-            4..=7 => 1386,   // ln(4) * 1000 ≈ 1386
-            8..=15 => 2079,  // ln(8) * 1000 ≈ 2079
-            16..=31 => 2772, // ln(16) * 1000 ≈ 2772
-            _ => {
-                // For larger values, use bit length approximation
-                let bit_len = 32 - x.leading_zeros() as i32;
-                bit_len * 693 // Approximate ln(2^n) = n * ln(2)
-            }
+        // ln of a number scaled by 1000, result scaled by 1000.
+        match integer_ln_micro(x) {
+            Some(ln_micro) => round_div(ln_micro, 1000) as i32,
+            None => -100 * INTEGER_SCALE, // Approximate -infinity
         }
     }
 
     #[inline]
     fn log10(&self, x: i32) -> i32 {
-        // log10(x) = ln(x) / ln(10)
-        let ln_x = self.ln(x);
-        ln_x * 1000 / 2303 // ln(10) * 1000 ≈ 2303
+        // log10(x) = ln(x) / ln(10), rounded once from the millionths
+        match integer_ln_micro(x) {
+            Some(ln_micro) => round_div(ln_micro * 1000, 2_302_585) as i32,
+            None => -100 * INTEGER_SCALE, // Approximate -infinity
+        }
     }
 
     #[inline]
