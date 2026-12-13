@@ -538,3 +538,181 @@ fn test_performance_characteristics() {
     assert!(duration.as_millis() < 200); // Increased tolerance for slower machines
     assert_eq!(interpolated.layer_count(), 5);
 }
+
+// ---------------------------------------------------------------------------
+// Pinned-pixel guards: the exact rendered output of the stacked area and bar
+// draw paths. Any change of a single pixel changes the hash or the counts.
+// ---------------------------------------------------------------------------
+
+const PIN_W: usize = 96;
+const PIN_H: usize = 64;
+
+/// Plain frame buffer that clips out-of-bounds pixels (no overdraw checks).
+struct PinBuffer {
+    pixels: [u16; PIN_W * PIN_H],
+}
+
+impl PinBuffer {
+    fn new() -> Self {
+        Self {
+            pixels: [0; PIN_W * PIN_H],
+        }
+    }
+
+    /// FNV-1a over every pixel value, row-major.
+    fn hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &p in self.pixels.iter() {
+            for b in p.to_le_bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    fn count(&self, color: Rgb565) -> usize {
+        let raw = embedded_graphics::pixelcolor::raw::RawU16::from(color).into_inner();
+        self.pixels.iter().filter(|&&p| p == raw).count()
+    }
+}
+
+impl OriginDimensions for PinBuffer {
+    fn size(&self) -> Size {
+        Size::new(PIN_W as u32, PIN_H as u32)
+    }
+}
+
+impl DrawTarget for PinBuffer {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        for Pixel(p, c) in pixels {
+            if p.x >= 0 && p.y >= 0 && (p.x as usize) < PIN_W && (p.y as usize) < PIN_H {
+                self.pixels[p.y as usize * PIN_W + p.x as usize] =
+                    embedded_graphics::pixelcolor::raw::RawU16::from(c).into_inner();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn pinned_stacked_data() -> StackedData<Point2D, 256> {
+    let mut data = StackedData::<Point2D, 256>::new();
+    let l1 = create_test_series::<256>(&[
+        (0.0, 10.0),
+        (1.0, 15.0),
+        (2.0, 4.0),
+        (3.0, 18.0),
+        (4.0, 0.0),
+        (5.0, 12.0),
+        (6.0, 7.5),
+    ]);
+    let l2 = create_test_series::<256>(&[
+        (0.0, 5.0),
+        (1.0, 0.0),
+        (2.0, 9.0),
+        (3.0, 6.0),
+        (4.0, 11.0),
+        (5.0, 3.0),
+        (6.0, 8.25),
+    ]);
+    let l3 = create_test_series::<256>(&[
+        (0.0, 2.0),
+        (1.0, 7.0),
+        (2.0, 3.5),
+        (3.0, 1.0),
+        (4.0, 6.0),
+        (5.0, 9.0),
+        (6.0, 0.5),
+    ]);
+    data.add_layer(l1, "A", Rgb565::RED).unwrap();
+    data.add_layer(l2, "B", Rgb565::GREEN).unwrap();
+    data.add_layer(l3, "C", Rgb565::BLUE).unwrap();
+    data
+}
+
+fn pinned_margins() -> ChartConfig<Rgb565> {
+    ChartConfig::<Rgb565> {
+        margins: Margins::new(4, 6, 5, 3),
+        ..ChartConfig::default()
+    }
+}
+
+#[test]
+fn test_pinned_pixels_stacked_area() {
+    let data = pinned_stacked_data();
+    let viewport = Rectangle::new(Point::new(2, 1), Size::new(90, 60));
+
+    for (line_width, expected) in [(2u32, PINNED_AREA_W2), (1u32, PINNED_AREA_W1)] {
+        let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
+        chart.set_line_width(line_width);
+        let mut fb = PinBuffer::new();
+        chart
+            .draw(&data, &pinned_margins(), viewport, &mut fb)
+            .unwrap();
+        let got = (
+            fb.hash(),
+            fb.count(Rgb565::RED),
+            fb.count(Rgb565::GREEN),
+            fb.count(Rgb565::BLUE),
+        );
+        assert_eq!(got, expected, "line_width {line_width}");
+    }
+}
+
+#[test]
+fn test_pinned_pixels_stacked_bar() {
+    let data = pinned_stacked_data();
+    let viewport = Rectangle::new(Point::new(2, 1), Size::new(90, 60));
+    let mut chart = AnimatedStackedBarChart::<Rgb565>::new();
+    chart.set_bar_width(StackedBarWidth::Fixed(9));
+    chart.set_spacing(3);
+    let mut fb = PinBuffer::new();
+    chart
+        .draw(&data, &pinned_margins(), viewport, &mut fb)
+        .unwrap();
+    let got = (
+        fb.hash(),
+        fb.count(Rgb565::RED),
+        fb.count(Rgb565::GREEN),
+        fb.count(Rgb565::BLUE),
+    );
+    assert_eq!(got, PINNED_BAR);
+}
+
+#[test]
+fn test_pinned_stacked_mismatched_layers_error() {
+    // Layers of different lengths must still be rejected by the draw paths.
+    let mut data = StackedData::<Point2D, 256>::new();
+    data.add_layer(
+        create_test_series::<256>(&[(0.0, 1.0), (1.0, 2.0)]),
+        "A",
+        Rgb565::RED,
+    )
+    .unwrap();
+    data.add_layer(create_test_series::<256>(&[(0.0, 1.0)]), "B", Rgb565::GREEN)
+        .unwrap();
+    let viewport = Rectangle::new(Point::new(0, 0), Size::new(90, 60));
+    let config = ChartConfig::<Rgb565>::default();
+    let mut fb = PinBuffer::new();
+    let line = AnimatedStackedLineChart::<Rgb565>::new();
+    assert!(matches!(
+        line.draw(&data, &config, viewport, &mut fb),
+        Err(ChartError::DataError(_))
+    ));
+    let bar = AnimatedStackedBarChart::<Rgb565>::new();
+    assert!(matches!(
+        bar.draw(&data, &config, viewport, &mut fb),
+        Err(ChartError::DataError(_))
+    ));
+    assert_eq!(fb.hash(), PinBuffer::new().hash(), "nothing drawn on error");
+}
+
+const PINNED_AREA_W2: (u64, usize, usize, usize) = (8279345104099044081, 1873, 886, 724);
+const PINNED_AREA_W1: (u64, usize, usize, usize) = (13161956493871668092, 1742, 915, 738);
+const PINNED_BAR: (u64, usize, usize, usize) = (8221661689108562185, 1197, 756, 522);
