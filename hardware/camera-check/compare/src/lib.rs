@@ -46,8 +46,8 @@ OPTIONS:
                              scores (repeatable; e.g. 0,0,320,16 for the
                              status strip)
     --cell <n>               cell size in pixels            (default 8)
-    --lit-threshold <v>      lit cell brightness, 0..1      (default 0.10)
-    --layout-min <v>         layout score for PASS          (default 0.80)
+    --lit-threshold <v>      lit cell brightness, 0..1      (default 0.15)
+    --layout-min <v>         layout score for PASS          (default 0.70)
     --colour-tolerance <v>   chromaticity distance, 0..1    (default 0.12)
     --colour-min <v>         colour score for PASS          (default 0.75)
     --present-ratio <v>      region light ratio for present (default 0.40)

@@ -134,17 +134,133 @@ right half of the frame was a bright wall.
 
 ## Calibration
 
-To be filled in by the calibration session (plan item camera-session):
-- fixed corners of the M5Stack panel in the capture frame.
-- the exposure settings it settles on.
-- how corners are re-checked when the camera moves.
+Calibrated on **2026-12-13, 16:31 UTC** (camera-session item), from
+full-resolution fixed-exposure stills taken with the `cvi-still` command in
+"Access" (`--shutter 8000 --gain 1.0 --awbgains 2.43,1.71`, autofocus on,
+LensPosition 0.980 as before). Exposure stays as the probe found it: 8 ms,
+gain at its 1.12 floor, fixed white balance. The room was dark this time, so
+the panel was the only bright thing in the frame; the colours were kept.
 
-Until then, the only corner estimate is the rough one in
-[camera-check/fixtures/README.md](camera-check/fixtures/README.md).
+**Corners** (file
+[camera-check/fixtures/tailvision-02.toml](camera-check/fixtures/tailvision-02.toml),
+pixels of a 2304x1296 `cvi-still` frame, not lens-corrected):
+
+| corner       | panel (x, y) | capture (x, y)  |
+|--------------|--------------|-----------------|
+| top-left     | (0, 0)       | (891.8, 222.0)  |
+| top-right    | (320, 0)     | (1045.0, 206.2) |
+| bottom-right | (320, 240)   | (1058.8, 321.5) |
+| bottom-left  | (0, 240)     | (905.8, 339.0)  |
+
+That is about 154x117 camera px for the panel, rotated about -5.9 deg.
+The calibration file holds full-resolution corners: compare full-resolution
+stills straight from `cvi-still`, not downscaled copies (the daylight
+fixture, downscaled by 2, has its own corners in the same file under a key
+the tool does not read).
+
+**Automatic detection does not work on this rig**, so the corners are given.
+`camera-compare` without corners says `screen not found: lit area too small`
+on the dark-room stills (the panel is about 0.6 % of the 2304x1296 frame,
+below the detector's `MIN_AREA_FRACTION` of 2 %) and `lit area is not a
+quad (fill 0.49)` on the daylight fixture (the panel's black merges with the
+bezel and the lit desk around it). The detection parameters are left at
+their defaults (see the compare README); detection is meant for a camera
+that fills more of its frame with the panel.
+
+**How the corners were found.** The panel's black edge can't be seen, so
+the corners come from the content. The panel showed the old `0fa795b`
+frame, rendered as
+[camera-check/fixtures/old-frame-0fa795b.png](camera-check/fixtures/old-frame-0fa795b.png).
+Starting from the rough corners in the fixtures README, a throwaway program
+moved each corner (and the whole quad) in steps of 4, 2, 1, 0.5 and 0.25 px
+to maximise the correlation of the straightened, lightly blurred luma with
+that reference (0.61 at the rough corners, 0.85 at the end). Two more stills
+5 s later gave the same corners within 0.5 px. The straightened view
+(`--save-warped`) shows the label row at the top edge, the line chart's last
+peak just inside the right edge, the bars' bottoms and the pie's bottom just
+inside the bottom edge, as in the reference.
+
+**Redo it when the camera or the board moves** (or after a refocus):
+
+1. Take a fixed-exposure still as in "Access".
+2. Show a known frame on the panel: a bright one is easiest (e.g. `scn bar`
+   then `run 1`, see [camera-check/README.md](camera-check/README.md)), and
+   render its reference.
+3. Run `camera-compare` with `--corners` set to the old corners (from
+   `tailvision-02.toml`) and `--save-warped warped.png --save-diff diff.png`.
+   Look at `warped.png` next to the reference: content cut off at an edge
+   means that edge must move outward, a black margin inward. In `diff.png`
+   red cells are missing (move toward them) and blue ones extra. Move the
+   corners a pixel or two at a time until the layout score stops rising and
+   the view lines up; at 0.49 camera px per panel px, 1 camera px is about
+   2 panel px.
+4. Check against a second scenario, then write the corners to
+   `tailvision-02.toml` with the date.
+5. If the camera moved so much that the rough box is lost, `capture_debug`
+   of the tailvision MCP server with `region=[860,170,1100,410]` shows where
+   the M5Stack's face is (lens-corrected coordinates, so only roughly the
+   same as `cvi-still`'s).
 
 ## Compare results
 
-To be filled in by the calibration session (plan item camera-session):
-- verdicts of the compare tool on real stills against the rendered
-  references.
-- the thresholds tuned on that data.
+What the panel showed during the whole session: the **old `0fa795b`
+three-chart frame** (no scenario strip), not a scenario of the current
+firmware, because the board was not attached or flashed. So every current
+reference (boot, line, bar, pie) is expected to FAIL, and only
+`old-frame-0fa795b.png` can PASS. That is what happened.
+
+The thresholds were retuned on these stills: `--lit-threshold` 0.10 -> 0.15
+and `--layout-min` 0.80 -> 0.70, because camera blur and backlight glow light
+a ring of extra cells around bright content (the right frame scored only
+layout 0.70-0.76 with the old defaults). Details in
+[camera-check/compare/README.md](camera-check/compare/README.md).
+
+Commands (references from `cd hardware/camera-check/render && cargo run
+--release --locked -- --out $TMPDIR/refs`, still taken 2026-12-13 16:39 UTC
+with the "Access" command into `$TMPDIR/cam/still.jpg`):
+
+```sh
+cd hardware/camera-check/compare
+for r in boot line bar pie; do
+  cargo run --release --locked -q -- --capture $TMPDIR/cam/still.jpg \
+    --reference $TMPDIR/refs/$r.png \
+    --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
+done
+cargo run --release --locked -q -- --capture $TMPDIR/cam/still.jpg \
+  --reference ../fixtures/old-frame-0fa795b.png \
+  --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
+```
+
+Output (paths shortened to `$TMPDIR/...`):
+
+```
+CAMCHECK capture=$TMPDIR/cam/still.jpg reference=$TMPDIR/refs/boot.png screen=given layout=0.000 colour=1.000 present=0/0 verdict=FAIL
+CAMCHECK capture=$TMPDIR/cam/still.jpg reference=$TMPDIR/refs/line.png screen=given layout=0.193 colour=0.000 present=3/3 verdict=FAIL
+CAMCHECK capture=$TMPDIR/cam/still.jpg reference=$TMPDIR/refs/bar.png screen=given layout=0.293 colour=0.991 present=1/1 verdict=FAIL
+CAMCHECK capture=$TMPDIR/cam/still.jpg reference=$TMPDIR/refs/pie.png screen=given layout=0.319 colour=0.753 present=1/1 verdict=FAIL
+CAMCHECK capture=$TMPDIR/cam/still.jpg reference=../fixtures/old-frame-0fa795b.png screen=given layout=0.835 colour=0.831 present=5/5 verdict=PASS
+```
+
+How to read them:
+
+- **boot, line, bar, pie: FAIL, expected** (the board showed an old frame).
+  boot is a black panel below its strip, so it has no lit cells to find
+  (present 0/0). line, bar and pie each find their own chart's light on the
+  panel (present k/k: the old frame has a line, bars and a pie in the same
+  places) but the panel shows two more charts than each reference, so the
+  layout precision fails (0.19-0.32). The line reference's colour is 0.000
+  because its line runs through different cells from the old frame's line.
+- **old frame: PASS** — the frame the panel really showed.
+- Without corners (automatic detection) every run prints
+  `screen not found: lit area too small (47677 px)` and
+  `CAMCHECK ... screen=not-found verdict=FAIL`.
+
+Scores of the same frame on other stills (same corners unless noted):
+dark-room stills at 16:31-16:36 UTC: layout 0.829-0.840, colour
+0.878-0.882, present 5/5, PASS; the daylight fixture with its own corners:
+layout 0.799, colour 0.923, present 5/5, PASS. `tests/fixture.rs` in the
+compare crate pins the committed stills.
+
+The full run procedure for a person on a node (attach the board, flash once,
+show each scenario, capture, compare) is in
+[camera-check/README.md](camera-check/README.md).
