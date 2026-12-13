@@ -199,7 +199,12 @@ where
     ///
     /// Slice bounds are inclusive at both ends and, where slices touch, the
     /// later slice wins, as when each slice was drawn over the previous one.
-    fn draw_slices_plain<D>(&self, slices: &[PieSlice], target: &mut D) -> ChartResult<()>
+    fn draw_slices_plain<D>(
+        &self,
+        center: Point,
+        slices: &[PieSlice],
+        target: &mut D,
+    ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
@@ -218,7 +223,7 @@ where
             return Ok(());
         }
 
-        let (cx, cy) = (self.center.x as i64, self.center.y as i64);
+        let (cx, cy) = (center.x as i64, center.y as i64);
         let r = self.radius as i64;
         // Pixels whose centre is within `r + 0.5` of the centre.
         let limit = r.saturating_mul(r).saturating_add(r);
@@ -283,7 +288,7 @@ where
     }
 
     /// Draw the center circle for donut charts
-    fn draw_donut_center<D>(&self, target: &mut D) -> ChartResult<()>
+    fn draw_donut_center<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
@@ -297,8 +302,8 @@ where
             let fill_style = PrimitiveStyle::with_fill(center_color);
             Circle::new(
                 Point::new(
-                    self.center.x - inner_radius as i32,
-                    self.center.y - inner_radius as i32,
+                    center.x - inner_radius as i32,
+                    center.y - inner_radius as i32,
                 ),
                 inner_radius * 2,
             )
@@ -314,7 +319,7 @@ where
     /// [`PieChartStyle::anti_alias`] is set. Returns `false` (drawing
     /// nothing) when it is not.
     ///
-    /// One pass over the rows of the disc, centred on `self.center`,
+    /// One pass over the rows of the disc, centred on `center`,
     /// decides the final color of each pixel, so every pixel is written
     /// once:
     ///
@@ -334,7 +339,12 @@ where
     /// [`DrawTarget::fill_solid`] of height 1; the blended pixels between
     /// two runs as one `draw_iter` call.
     #[cfg(feature = "anti-aliasing")]
-    fn draw_slices_anti_aliased<D>(&self, slices: &[PieSlice], target: &mut D) -> ChartResult<bool>
+    fn draw_slices_anti_aliased<D>(
+        &self,
+        center: Point,
+        slices: &[PieSlice],
+        target: &mut D,
+    ) -> ChartResult<bool>
     where
         D: DrawTarget<Color = C>,
     {
@@ -485,7 +495,7 @@ where
             }
         };
 
-        let (cx, cy) = (self.center.x as i64, self.center.y as i64);
+        let (cx, cy) = (center.x as i64, center.y as i64);
         // Rows and columns within `radius + 1` of the centre (coverage is
         // zero from `radius + 0.5`), clipped to the target.
         let reach = self.radius as i64 + 1;
@@ -970,24 +980,20 @@ where
         let center_y = viewport.top_left.y + title_height as i32 + (available_height as i32) / 2;
         let actual_center = Point::new(center_x, center_y);
 
-        // Create a temporary pie chart with the calculated center for drawing
-        let mut chart_for_drawing = self.clone();
-        chart_for_drawing.center = actual_center;
-
         // Calculate slices
-        let slices = chart_for_drawing.calculate_slices(data)?;
+        let slices = self.calculate_slices(data)?;
 
         // Anti-aliased path (feature-gated); draws slices and donut hole.
         #[cfg(feature = "anti-aliasing")]
-        let drew_anti_aliased = chart_for_drawing.draw_slices_anti_aliased(&slices, target)?;
+        let drew_anti_aliased = self.draw_slices_anti_aliased(actual_center, &slices, target)?;
         #[cfg(not(feature = "anti-aliasing"))]
         let drew_anti_aliased = false;
 
         if !drew_anti_aliased {
-            chart_for_drawing.draw_slices_plain(&slices, target)?;
+            self.draw_slices_plain(actual_center, &slices, target)?;
 
             // Draw donut center if applicable
-            chart_for_drawing.draw_donut_center(target)?;
+            self.draw_donut_center(actual_center, target)?;
         }
 
         // Draw title if present
