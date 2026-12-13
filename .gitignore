@@ -1,3 +1,5 @@
 target/
+# Build output of the standalone crates under hardware/, each with its own target/
+/hardware/**/target/
 # Flash backups of boards taken before writing a demo to them
 /hardware/backups/
