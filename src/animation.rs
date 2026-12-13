@@ -4,7 +4,6 @@
 //! where applications control the timeline externally. The design eliminates complex
 //! internal state management in favor of stateless, on-demand interpolation.
 
-use crate::data::DataSeries;
 use crate::error::ChartResult;
 use crate::time::{Milliseconds, TimeProvider};
 
@@ -51,6 +50,26 @@ impl EasingFunction {
 pub trait Interpolatable: Clone {
     /// Interpolate between two values with the given progress (0.0 to 1.0).
     fn interpolate(self, other: Self, progress: f32) -> Option<Self>;
+
+    /// Interpolate between `self` and `other` into `out`, borrowing both inputs.
+    ///
+    /// Writes the same value [`interpolate`](Self::interpolate) would return
+    /// into `out` and returns `true`, or returns `false` where `interpolate`
+    /// returns `None` (`out` is then left in an unspecified but valid state).
+    ///
+    /// The default implementation clones both inputs and calls `interpolate`.
+    /// Large containers (series, `heapless::Vec`) override it to write the
+    /// result element by element into `out`, so animating them does not put
+    /// whole-series copies on the stack.
+    fn interpolate_into(&self, other: &Self, progress: f32, out: &mut Self) -> bool {
+        match self.clone().interpolate(other.clone(), progress) {
+            Some(value) => {
+                *out = value;
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 impl Interpolatable for f32 {
@@ -86,41 +105,56 @@ impl Interpolatable for crate::data::point::IntPoint {
 impl Interpolatable for crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256> {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         let mut result = crate::data::series::StaticDataSeries::new();
+        if self.interpolate_into(&other, progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
+    }
+
+    fn interpolate_into(&self, other: &Self, progress: f32, out: &mut Self) -> bool {
+        // The result is a fresh, unlabelled series, as `interpolate` returns.
+        if out.label().is_some() {
+            *out = crate::data::series::StaticDataSeries::new();
+        } else {
+            out.clear();
+        }
 
         // Handle different data sizes by taking the minimum
-        let min_len = self.len().min(other.len());
-
-        for i in 0..min_len {
-            if let (Some(from_point), Some(to_point)) = (self.get(i), other.get(i)) {
-                if let Some(interpolated_point) = from_point.interpolate(to_point, progress) {
-                    if result.push(interpolated_point).is_err() {
-                        return None; // Buffer full
-                    }
+        for (from_point, to_point) in self.as_slice().iter().zip(other.as_slice()) {
+            if let Some(interpolated_point) = from_point.interpolate(*to_point, progress) {
+                if out.push(interpolated_point).is_err() {
+                    return false; // Buffer full
                 }
             }
         }
 
-        Some(result)
+        true
     }
 }
 
 impl<const N: usize> Interpolatable for heapless::Vec<f32, N> {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         let mut result = heapless::Vec::new();
+        if self.interpolate_into(&other, progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
+    }
+
+    fn interpolate_into(&self, other: &Self, progress: f32, out: &mut Self) -> bool {
+        out.clear();
 
         // Handle different vector sizes by taking the minimum
-        let min_len = self.len().min(other.len());
-
-        for i in 0..min_len {
-            if let (Some(from_val), Some(to_val)) = (self.get(i), other.get(i)) {
-                let interpolated = from_val + (to_val - from_val) * progress;
-                if result.push(interpolated).is_err() {
-                    return None; // Buffer full
-                }
+        for (from_val, to_val) in self.iter().zip(other.iter()) {
+            let interpolated = from_val + (to_val - from_val) * progress;
+            if out.push(interpolated).is_err() {
+                return false; // Buffer full
             }
         }
 
-        Some(result)
+        true
     }
 }
 
@@ -166,6 +200,27 @@ impl<T: Interpolatable> ChartAnimator<T> {
         self.from_state
             .clone()
             .interpolate(self.to_state.clone(), eased_progress)
+    }
+
+    /// Write the interpolated value at the given progress into `out`.
+    ///
+    /// The in-place form of [`value_at`](Self::value_at): it borrows the two
+    /// states instead of cloning them, so for series types (which override
+    /// [`Interpolatable::interpolate_into`]) no whole-series copies are put on
+    /// the stack. `out` can be reused from frame to frame.
+    ///
+    /// # Arguments
+    /// * `progress` - Animation progress (0-100)
+    /// * `out` - Receives the interpolated value
+    ///
+    /// # Returns
+    /// `true` if `out` holds the value `value_at` would return, `false` where
+    /// `value_at` returns `None` (`out` is then unspecified)
+    pub fn value_into(&self, progress: Progress, out: &mut T) -> bool {
+        let linear_progress = (progress as f32) / 100.0;
+        let eased_progress = self.easing.apply(linear_progress);
+        self.from_state
+            .interpolate_into(&self.to_state, eased_progress, out)
     }
 
     /// Update the target state for a new transition.
@@ -274,12 +329,51 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
     /// # Returns
     /// The interpolated value, or None if no keyframes are set
     pub fn value_at(&self, progress: Progress) -> Option<T> {
+        match self.segment_at(progress)? {
+            Segment::State(state) => Some(state.clone()),
+            Segment::Between(from_state, to_state, eased_progress) => from_state
+                .clone()
+                .interpolate(to_state.clone(), eased_progress),
+        }
+    }
+
+    /// Write the interpolated value at the given progress into `out`.
+    ///
+    /// The in-place form of [`value_at`](Self::value_at): it borrows the
+    /// keyframe states instead of cloning them, so for series types (which
+    /// override [`Interpolatable::interpolate_into`]) no whole-series copies
+    /// are put on the stack.
+    ///
+    /// # Arguments
+    /// * `progress` - Animation progress (0-100)
+    /// * `out` - Receives the interpolated value
+    ///
+    /// # Returns
+    /// `true` if `out` holds the value `value_at` would return, `false` where
+    /// `value_at` returns `None` (`out` is then unchanged if no keyframes are
+    /// set, unspecified otherwise)
+    pub fn value_into(&self, progress: Progress, out: &mut T) -> bool {
+        match self.segment_at(progress) {
+            None => false,
+            Some(Segment::State(state)) => {
+                out.clone_from(state);
+                true
+            }
+            Some(Segment::Between(from_state, to_state, eased_progress)) => {
+                from_state.interpolate_into(to_state, eased_progress, out)
+            }
+        }
+    }
+
+    /// Find the keyframe state or keyframe pair (with eased local progress)
+    /// for the given progress, or `None` if no keyframes are set.
+    fn segment_at(&self, progress: Progress) -> Option<Segment<'_, T>> {
         if self.keyframes.is_empty() {
             return None;
         }
 
         if self.keyframes.len() == 1 {
-            return Some(self.keyframes[0].1.clone());
+            return Some(Segment::State(&self.keyframes[0].1));
         }
 
         // Find the keyframe pair to interpolate between
@@ -297,7 +391,7 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
 
         // If we're past the last keyframe, return the last state
         if from_idx == self.keyframes.len() - 1 {
-            return Some(self.keyframes[from_idx].1.clone());
+            return Some(Segment::State(&self.keyframes[from_idx].1));
         }
 
         // If we haven't found a 'to' keyframe, use the last one
@@ -311,7 +405,7 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
         // Calculate local progress between the two keyframes
         let progress_range = to_progress.saturating_sub(*from_progress);
         if progress_range == 0 {
-            return Some(from_state.clone());
+            return Some(Segment::State(from_state));
         }
 
         let local_progress =
@@ -323,9 +417,7 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
             .unwrap_or(EasingFunction::Linear);
         let eased_progress = easing.apply(local_progress);
 
-        from_state
-            .clone()
-            .interpolate(to_state.clone(), eased_progress)
+        Some(Segment::Between(from_state, to_state, eased_progress))
     }
 
     /// Get the number of keyframes.
@@ -338,6 +430,14 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
         self.keyframes.clear();
         self.easing_functions.clear();
     }
+}
+
+/// What [`MultiStateAnimator`] yields at a given progress.
+enum Segment<'a, T> {
+    /// A keyframe state, returned as is.
+    State(&'a T),
+    /// A keyframe pair and the eased progress between them.
+    Between(&'a T, &'a T, f32),
 }
 
 impl<T: Interpolatable, const N: usize> Default for MultiStateAnimator<T, N> {
