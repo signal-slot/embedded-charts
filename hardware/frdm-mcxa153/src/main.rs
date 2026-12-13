@@ -1,28 +1,51 @@
 //! Measures embedded-charts on a real Cortex-M33 without an allocator.
 //!
-//! Each scenario draws one chart into a 128x64 one-bit frame buffer (the size
-//! of an SSD1306 panel) and reports, over RTT:
+//! Charts are drawn into chart-bench's 128x64 one-bit frame buffer (the size
+//! of an SSD1306 panel). Results go out over RTT up channel 0; commands come
+//! in on RTT down channel 0 ("Terminal", 64 bytes), so one flash serves many
+//! measurements. Flash and static RAM come from the ELF (`size`).
 //!
-//! - `cycles`: core clock cycles the draw took (SysTick, wraps counted);
-//! - `stack`: bytes of stack the draw used (the free stack is painted first
-//!   and scanned afterwards);
-//! - `fnv`: FNV-1a of the frame buffer, to compare with a host render;
-//! - `lit`: pixels set.
+//! Boot output: two information lines, the three chart scenarios once
+//! (MEASURING.md `RUN scn=... i=0` lines), chart-bench's banner
+//! `READY board=frdm-mcxa153 backend=<backend>`, then `READY frdm-mcxa153`.
 //!
-//! Flash and static RAM come from the ELF (`cargo size --release`).
+//! # Two protocols on one line reader
 //!
-//! After the boot output the firmware prints `READY frdm-mcxa153` and takes
-//! commands on RTT down channel 0 (see `hardware/MEASURING.md`):
-//! `help`, `list`, `scn <name>`, `opt <name> <value>`, `run <n>`. One flash
-//! then serves many measurements. The `opt` switches act on the kernel
-//! scenarios only (`src/platform` versus the generic code path): no chart
-//! calls the platform module or `render/optimized.rs`.
+//! Every received byte goes to chart-bench's [`LineBuffer`] (what
+//! `chart_bench::handle_byte` does); each complete line is then dispatched by
+//! [`dispatch`] on its first two space-separated tokens:
+//!
+//! | Line | Goes to | Output |
+//! |---|---|---|
+//! | `scn <name>`, `opt <name> <off\|on>` | MEASURING.md | `OK ...` or `ERR ...`, then `END` |
+//! | `run <n>` (second token without `=`) | MEASURING.md | `RUN scn=...` lines, then `END n=<n>` (or `ERR ...`, `END`) |
+//! | `help`, `list` | both, MEASURING.md first | its lines, then chart-bench's `INFO`/`SCENARIO` lines and `END` |
+//! | anything else (`std`, `run kind=...`, unknown) | chart-bench | `RUN board=...` / `ERR ...` lines, then `END` |
+//! | empty line | chart-bench | nothing |
+//!
+//! So every non-empty command ends with a line starting with `END`, and the
+//! lines each protocol documents are unchanged; the two kinds of `RUN` line
+//! differ in their first field (`scn=` versus `board=`). A line longer than
+//! 80 bytes answers `ERR line too long`, `END`.
+//!
+//! The MEASURING.md switches (`opt`) act on the kernel scenarios only
+//! (`src/platform` versus the generic code path): no chart calls the platform
+//! module or `render/optimized.rs`.
+//!
+//! Cycles are core clock cycles from the DWT cycle counter (SysTick with
+//! counted wraps if the core has none); stack bytes come from painting the
+//! free stack before a draw and scanning it afterwards. Nothing here uses
+//! `core::fmt`: numbers are written by hand.
 #![no_std]
 #![no_main]
 
+use chart_bench::{
+    draw_scenario, run_command, write_banner, write_line_too_long, FrameBuffer, LineBuffer, Probe,
+    Push, Sink, TimeUnit, FRDM_MCXA153,
+};
 use core::hint::black_box;
-use core::sync::atomic::{AtomicU32, Ordering};
-use cortex_m::peripheral::syst::SystClkSource;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use cortex_m::peripheral::{syst::SystClkSource, DWT};
 use cortex_m_rt::{entry, exception};
 use embedded_charts::math::Math;
 use embedded_charts::platform::{get_platform, PlatformOptimized};
@@ -30,40 +53,78 @@ use embedded_charts::prelude::*;
 use embedded_graphics::prelude::Primitive;
 use embedded_graphics::primitives::{Line, PrimitiveStyle};
 use embedded_graphics::{
-    draw_target::DrawTarget,
-    geometry::{OriginDimensions, Size},
-    pixelcolor::BinaryColor,
-    primitives::Rectangle,
-    Pixel,
+    draw_target::DrawTarget, geometry::Size, pixelcolor::BinaryColor, primitives::Rectangle, Pixel,
 };
-use rtt_target::{rprintln, rtt_init, set_print_channel, ChannelMode, DownChannel};
+use rtt_target::{rtt_init, ChannelMode, DownChannel, UpChannel};
 
-const W: usize = 128;
-const H: usize = 64;
 const RELOAD: u32 = 0x00FF_FFFF;
-/// Longest accepted command line, without the line end.
-const LINE_MAX: usize = 64;
 const PAINT: u32 = 0xA5A5_A5A5;
 
+/// SysTick wraps, used only when the core has no DWT cycle counter.
 static WRAPS: AtomicU32 = AtomicU32::new(0);
+/// The DWT cycle counter runs.
+static DWT_CLOCK: AtomicBool = AtomicBool::new(false);
 
 #[exception]
 fn SysTick() {
     WRAPS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// RTT up channel 0, as a chart-bench sink.
+struct Out(UpChannel);
+
+impl Sink for Out {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+}
+
+/// Up channel 0 for the fault handlers, which never return to `main`.
+fn fault_out() -> Option<Out> {
+    // SAFETY: called only from the panic and HardFault handlers, after
+    // `rtt_init!`; `main` does not run again afterwards.
+    unsafe { UpChannel::conjure(0) }.map(Out)
+}
+
+fn dec<S: Sink + ?Sized>(s: &mut S, mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    s.write(&buf[i..]);
+}
+
+fn hex8<S: Sink + ?Sized>(s: &mut S, v: u32) {
+    let mut buf = [0u8; 8];
+    for (i, b) in buf.iter_mut().enumerate() {
+        *b = b"0123456789abcdef"[((v >> (28 - 4 * i)) & 0xF) as usize];
+    }
+    s.write(&buf);
+}
+
 #[exception]
 unsafe fn HardFault(ef: &cortex_m_rt::ExceptionFrame) -> ! {
     let cfsr = (0xE000_ED28 as *const u32).read_volatile();
     let bfar = (0xE000_ED38 as *const u32).read_volatile();
-    rprintln!(
-        "HARDFAULT pc={:08x} lr={:08x} cfsr={:08x} bfar={:08x} frame={:08x}",
-        ef.pc(),
-        ef.lr(),
-        cfsr,
-        bfar,
-        ef as *const _ as u32
-    );
+    if let Some(mut o) = fault_out() {
+        o.write(b"HARDFAULT pc=");
+        hex8(&mut o, ef.pc());
+        o.write(b" lr=");
+        hex8(&mut o, ef.lr());
+        o.write(b" cfsr=");
+        hex8(&mut o, cfsr);
+        o.write(b" bfar=");
+        hex8(&mut o, bfar);
+        o.write(b" frame=");
+        hex8(&mut o, ef as *const _ as u32);
+        o.write(b"\n");
+    }
     loop {
         cortex_m::asm::nop();
     }
@@ -71,61 +132,12 @@ unsafe fn HardFault(ef: &cortex_m_rt::ExceptionFrame) -> ! {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    rprintln!("PANIC");
+    cortex_m::interrupt::disable();
+    if let Some(mut o) = fault_out() {
+        o.write(b"PANIC\n");
+    }
     loop {
         cortex_m::asm::nop();
-    }
-}
-
-/// One bit per pixel, row-major, as an SSD1306 driver keeps it.
-struct FrameBuffer {
-    bits: [u8; W * H / 8],
-}
-
-impl FrameBuffer {
-    fn clear(&mut self) {
-        self.bits = [0; W * H / 8];
-    }
-
-    fn fnv(&self) -> u32 {
-        let mut h: u32 = 0x811C_9DC5;
-        for b in self.bits {
-            h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
-        }
-        h
-    }
-
-    fn lit(&self) -> u32 {
-        self.bits.iter().map(|b| b.count_ones()).sum()
-    }
-}
-
-impl OriginDimensions for FrameBuffer {
-    fn size(&self) -> Size {
-        Size::new(W as u32, H as u32)
-    }
-}
-
-impl DrawTarget for FrameBuffer {
-    type Color = BinaryColor;
-    type Error = core::convert::Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        for Pixel(p, c) in pixels {
-            if p.x >= 0 && p.y >= 0 && (p.x as usize) < W && (p.y as usize) < H {
-                let i = p.y as usize * W + p.x as usize;
-                let mask = 1u8 << (i % 8);
-                if c.is_on() {
-                    self.bits[i / 8] |= mask;
-                } else {
-                    self.bits[i / 8] &= !mask;
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -167,7 +179,11 @@ fn stack_used(top: u32) -> u32 {
     top.saturating_sub(p as u32)
 }
 
+/// A time stamp in core clock cycles.
 fn now() -> u64 {
+    if DWT_CLOCK.load(Ordering::Relaxed) {
+        return u64::from(DWT::cycle_count());
+    }
     loop {
         let w0 = WRAPS.load(Ordering::Relaxed);
         let v = cortex_m::peripheral::SYST::get_current();
@@ -177,6 +193,51 @@ fn now() -> u64 {
         }
     }
 }
+
+/// Cycles since the stamp `t0`. The DWT counter is 32 bits wide and wraps
+/// (after about 44 s at 96 MHz); one draw is far shorter.
+fn since(t0: u64) -> u64 {
+    let t1 = now();
+    if DWT_CLOCK.load(Ordering::Relaxed) {
+        u64::from((t1 as u32).wrapping_sub(t0 as u32))
+    } else {
+        t1 - t0
+    }
+}
+
+/// Cycles and stack for chart-bench.
+struct Board {
+    t0: u64,
+    top: u32,
+}
+
+impl Probe for Board {
+    const TIME: TimeUnit = TimeUnit::Cycles;
+
+    #[inline(always)]
+    fn start(&mut self) {
+        self.t0 = now();
+    }
+
+    #[inline(always)]
+    fn stop(&mut self) -> u64 {
+        since(self.t0)
+    }
+
+    #[inline(always)]
+    fn stack_begin(&mut self) {
+        paint_stack();
+        self.top = cortex_m::register::msp::read();
+    }
+
+    #[inline(always)]
+    fn stack_end(&mut self) -> Option<u32> {
+        Some(stack_used(self.top))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The MEASURING.md protocol: help, list, scn, opt, run <n>.
 
 const SCNS: [&str; 8] = [
     "line", "bar", "pie", "k_sqrt", "k_sin", "k_cos", "k_line", "k_rect",
@@ -189,13 +250,15 @@ struct State {
     on: [bool; 5],
 }
 
-fn onoff(b: bool) -> &'static str {
+fn onoff(b: bool) -> &'static [u8] {
     if b {
-        "on"
+        b"on"
     } else {
-        "off"
+        b"off"
     }
 }
+
+const FNV0: u32 = 0x811C_9DC5;
 
 fn fold(h: u32, v: u32) -> u32 {
     let mut h = h;
@@ -204,8 +267,6 @@ fn fold(h: u32, v: u32) -> u32 {
     }
     h
 }
-
-const FNV0: u32 = 0x811C_9DC5;
 
 /// 256 fixed inputs per float kernel, folded through `f`.
 fn kernel(f: impl Fn(f32) -> f32, base: f32, step: f32) -> u32 {
@@ -267,21 +328,31 @@ fn kernel_rect<P: PlatformOptimized>(_p: &P, fb: &mut FrameBuffer, on: bool) {
     }
 }
 
+fn platform_sqrt<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
+    P::fast_sqrt(x)
+}
+fn platform_sin<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
+    P::fast_sin(x)
+}
+fn platform_cos<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
+    P::fast_cos(x)
+}
+
 /// Runs scenario `st.scn` once. `Ok(Some(h))` replaces the frame checksum
-/// with the fold of the kernel results.
-fn dispatch(st: &State, fb: &mut FrameBuffer, vp: Rectangle) -> Result<Option<u32>, ()> {
+/// with the fold of the kernel results. The chart scenarios are chart-bench's
+/// standard FRDM set (line 32 points, bar 6 bars `Fixed(12)`, pie 5 slices
+/// radius 28, full frame): the same data and charts as before the port.
+fn measuring_draw(st: &State, fb: &mut FrameBuffer) -> Result<Option<u32>, ()> {
     let p = get_platform();
     let o = st.on;
     let ok = |b: bool| if b { Ok(None) } else { Err(()) };
     match st.scn {
-        0 => ok(draw_line(fb, vp)),
-        1 => ok(draw_bars(fb, vp)),
-        2 => ok(draw_pie(fb, vp)),
-        3 if o[0] => Ok(Some(kernel(|x| get_platform_sqrt(&p, x), 0.5, 0.37))),
+        s @ 0..=2 => ok(draw_scenario(&FRDM_MCXA153, &FRDM_MCXA153.standard[s], fb)),
+        3 if o[0] => Ok(Some(kernel(|x| platform_sqrt(&p, x), 0.5, 0.37))),
         3 => Ok(Some(kernel(Math::sqrt, 0.5, 0.37))),
-        4 if o[1] => Ok(Some(kernel(|x| get_platform_sin(&p, x), -6.4, 0.05))),
+        4 if o[1] => Ok(Some(kernel(|x| platform_sin(&p, x), -6.4, 0.05))),
         4 => Ok(Some(kernel(Math::sin, -6.4, 0.05))),
-        5 if o[2] => Ok(Some(kernel(|x| get_platform_cos(&p, x), -6.4, 0.05))),
+        5 if o[2] => Ok(Some(kernel(|x| platform_cos(&p, x), -6.4, 0.05))),
         5 => Ok(Some(kernel(Math::cos, -6.4, 0.05))),
         6 => {
             kernel_line(&p, fb, o[3]);
@@ -294,183 +365,155 @@ fn dispatch(st: &State, fb: &mut FrameBuffer, vp: Rectangle) -> Result<Option<u3
     }
 }
 
-fn get_platform_sqrt<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
-    P::fast_sqrt(x)
-}
-fn get_platform_sin<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
-    P::fast_sin(x)
-}
-fn get_platform_cos<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
-    P::fast_cos(x)
-}
-
-/// Draws once and prints one `RUN` line; `false` if the draw failed.
-fn run_once(st: &State, fb: &mut FrameBuffer, vp: Rectangle, i: u32) -> bool {
-    fb.clear();
+/// Draws once and prints one MEASURING.md `RUN` line; `false` if the draw
+/// failed.
+fn run_once(st: &State, fb: &mut FrameBuffer, i: u32, out: &mut Out) -> bool {
+    fb.clear_all();
     paint_stack();
     let top = cortex_m::register::msp::read();
     let t0 = now();
-    let r = dispatch(st, black_box(fb), vp);
-    let t1 = now();
+    let r = measuring_draw(st, black_box(fb));
+    let cycles = since(t0);
     let stack = stack_used(top);
     let Ok(h) = r else { return false };
-    rprintln!(
-        "RUN scn={} sqrt={} sin={} cos={} line={} rect={} i={} cycles={} stack={} fnv={:08x} lit={}",
-        SCNS[st.scn],
-        onoff(st.on[0]),
-        onoff(st.on[1]),
-        onoff(st.on[2]),
-        onoff(st.on[3]),
-        onoff(st.on[4]),
-        i,
-        t1 - t0,
-        stack,
-        h.unwrap_or_else(|| fb.fnv()),
-        fb.lit()
-    );
+    out.write(b"RUN scn=");
+    out.write(SCNS[st.scn].as_bytes());
+    for (name, on) in OPTS.iter().zip(st.on) {
+        out.write(b" ");
+        out.write(name.as_bytes());
+        out.write(b"=");
+        out.write(onoff(on));
+    }
+    out.write(b" i=");
+    dec(out, u64::from(i));
+    out.write(b" cycles=");
+    dec(out, cycles);
+    out.write(b" stack=");
+    dec(out, u64::from(stack));
+    out.write(b" fnv=");
+    hex8(out, h.unwrap_or_else(|| fb.fnv()));
+    out.write(b" lit=");
+    dec(out, u64::from(fb.lit()));
+    out.write(b"\n");
     true
 }
 
-fn parse_n(s: &str) -> Option<u32> {
-    if s.is_empty() || s.len() > 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
+/// `1..=1000`, digits only.
+fn parse_n(s: &[u8]) -> Option<u32> {
+    if s.is_empty() || s.len() > 4 || !s.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    s.parse().ok().filter(|n| (1..=1000).contains(n))
+    let n = s.iter().fold(0u32, |a, &d| a * 10 + u32::from(d - b'0'));
+    (1..=1000).contains(&n).then_some(n)
 }
 
-fn list() {
-    rprintln!("SCN line points=32");
-    rprintln!("SCN bar bars=6 width=Fixed(12)");
-    rprintln!("SCN pie slices=5 radius=28");
-    rprintln!("SCN k_sqrt inputs=256 range=0.5..94");
-    rprintln!("SCN k_sin inputs=256 range=-6.4..6.4");
-    rprintln!("SCN k_cos inputs=256 range=-6.4..6.4");
-    rprintln!("SCN k_line segments=16 frame=128x64");
-    rprintln!("SCN k_rect rects=8 frame=128x64");
-    for (n, d) in OPTS.iter().zip([
-        "sqrt kernel: on=get_platform().fast_sqrt, off=Math::sqrt (micromath)",
-        "sin kernel: on=get_platform().fast_sin, off=Math::sin (micromath)",
-        "cos kernel: on=get_platform().fast_cos, off=Math::cos (micromath)",
-        "line kernel: on=draw_line_optimized, off=embedded-graphics Line",
-        "rect kernel: on=fill_rect_optimized, off=embedded-graphics Rectangle fill",
-    ]) {
-        rprintln!("OPT {} off|on default=off {}", n, d);
-    }
+fn measuring_list(out: &mut Out) {
+    out.write(
+        b"SCN line points=32\n\
+          SCN bar bars=6 width=Fixed(12)\n\
+          SCN pie slices=5 radius=28\n\
+          SCN k_sqrt inputs=256 range=0.5..94\n\
+          SCN k_sin inputs=256 range=-6.4..6.4\n\
+          SCN k_cos inputs=256 range=-6.4..6.4\n\
+          SCN k_line segments=16 frame=128x64\n\
+          SCN k_rect rects=8 frame=128x64\n\
+          OPT sqrt off|on default=off sqrt kernel: on=get_platform().fast_sqrt, off=Math::sqrt (micromath)\n\
+          OPT sin off|on default=off sin kernel: on=get_platform().fast_sin, off=Math::sin (micromath)\n\
+          OPT cos off|on default=off cos kernel: on=get_platform().fast_cos, off=Math::cos (micromath)\n\
+          OPT line off|on default=off line kernel: on=draw_line_optimized, off=embedded-graphics Line\n\
+          OPT rect off|on default=off rect kernel: on=fill_rect_optimized, off=embedded-graphics Rectangle fill\n",
+    );
 }
 
-fn command(line: &str, st: &mut State, fb: &mut FrameBuffer, vp: Rectangle) {
-    let mut it = line.split(' ');
+/// One MEASURING.md command, split on single spaces as before the port.
+/// Returns `true` if it wrote its own end line (`END n=<n>`).
+fn measuring_command(line: &[u8], st: &mut State, fb: &mut FrameBuffer, out: &mut Out) -> bool {
+    let mut it = line.split(|&b| b == b' ');
     let (cmd, a, b) = (it.next(), it.next(), it.next());
     if it.next().is_some() {
-        rprintln!("ERR too many arguments");
-        return;
+        out.write(b"ERR too many arguments\n");
+        return false;
     }
     match (cmd, a, b) {
-        (Some("help"), None, None) => {
-            rprintln!("help | list | scn <name> | opt <name> <off|on> | run <1..1000>");
-            rprintln!("opt acts on the k_* scenarios only");
+        (Some(b"help"), None, None) => {
+            out.write(
+                b"help | list | scn <name> | opt <name> <off|on> | run <1..1000>\n\
+                  opt acts on the k_* scenarios only\n",
+            );
         }
-        (Some("list"), None, None) => list(),
-        (Some("scn"), Some(n), None) => match SCNS.iter().position(|s| *s == n) {
+        (Some(b"list"), None, None) => measuring_list(out),
+        (Some(b"scn"), Some(n), None) => match SCNS.iter().position(|s| s.as_bytes() == n) {
             Some(i) => {
                 st.scn = i;
-                rprintln!("OK scn={}", n);
+                out.write(b"OK scn=");
+                out.write(n);
+                out.write(b"\n");
             }
-            None => {
-                rprintln!("ERR unknown scenario");
-            }
+            None => out.write(b"ERR unknown scenario\n"),
         },
-        (Some("opt"), Some(n), Some(v)) => {
-            let Some(i) = OPTS.iter().position(|s| *s == n) else {
-                rprintln!("ERR unknown option");
-                return;
+        (Some(b"opt"), Some(n), Some(v)) => {
+            let Some(i) = OPTS.iter().position(|s| s.as_bytes() == n) else {
+                out.write(b"ERR unknown option\n");
+                return false;
             };
             match v {
-                "on" | "off" => {
-                    st.on[i] = v == "on";
-                    rprintln!("OK opt {}={}", n, v);
+                b"on" | b"off" => {
+                    st.on[i] = v == b"on";
+                    out.write(b"OK opt ");
+                    out.write(n);
+                    out.write(b"=");
+                    out.write(v);
+                    out.write(b"\n");
                 }
-                _ => {
-                    rprintln!("ERR bad value");
-                }
+                _ => out.write(b"ERR bad value\n"),
             }
         }
-        (Some("run"), Some(n), None) => match parse_n(n) {
+        (Some(b"run"), Some(n), None) => match parse_n(n) {
             Some(n) => {
                 for i in 0..n {
-                    if !run_once(st, fb, vp, i) {
-                        rprintln!("ERR draw failed");
-                        return;
+                    if !run_once(st, fb, i, out) {
+                        out.write(b"ERR draw failed\n");
+                        return false;
                     }
                 }
-                rprintln!("END n={}", n);
+                out.write(b"END n=");
+                dec(out, u64::from(n));
+                out.write(b"\n");
+                return true;
             }
-            None => {
-                rprintln!("ERR bad count");
-            }
+            None => out.write(b"ERR bad count\n"),
         },
-        (Some("help" | "list" | "scn" | "opt" | "run"), ..) => {
-            rprintln!("ERR bad arguments");
+        (Some(b"help" | b"list" | b"scn" | b"opt" | b"run"), ..) => {
+            out.write(b"ERR bad arguments\n");
         }
-        _ => {
-            rprintln!("ERR unknown command");
+        _ => out.write(b"ERR unknown command\n"),
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch between the two protocols (see the table at the top).
+
+/// Runs one complete command line (without CR/LF).
+fn dispatch(line: &[u8], st: &mut State, fb: &mut FrameBuffer, probe: &mut Board, out: &mut Out) {
+    let mut tokens = line.split(|&b| b == b' ').filter(|t| !t.is_empty());
+    let first = tokens.next().unwrap_or(b"");
+    let second = tokens.next();
+    match first {
+        b"scn" | b"opt" => {
+            measuring_command(line, st, fb, out);
+            out.write(b"END\n");
         }
-    }
-}
-
-type Series = StaticDataSeries<Point2D, 256>;
-
-/// Builds the data and the chart and draws it: what an application does for
-/// one frame. Kept out of line so that its stack is measured on its own.
-#[inline(never)]
-fn draw_line(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
-    let mut data = Series::new();
-    for i in 0..32u8 {
-        let x = f32::from(i);
-        let y = f32::from((i * 7) % 23) + x * 0.5;
-        let _ = data.push(Point2D::new(x, y));
-    }
-    match LineChart::builder().line_color(BinaryColor::On).build() {
-        Ok(chart) => chart
-            .draw(black_box(&data), chart.config(), viewport, fb)
-            .is_ok(),
-        Err(_) => false,
-    }
-}
-
-#[inline(never)]
-fn draw_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
-    let mut data = Series::new();
-    for (i, v) in [30.0f32, 50.0, 20.0, 60.0, 40.0, 55.0].iter().enumerate() {
-        let _ = data.push(Point2D::new(i as f32, *v));
-    }
-    match BarChart::builder()
-        .bar_width(BarWidth::Fixed(12))
-        .colors(&[BinaryColor::On])
-        .build()
-    {
-        Ok(chart) => chart
-            .draw(black_box(&data), chart.config(), viewport, fb)
-            .is_ok(),
-        Err(_) => false,
-    }
-}
-
-#[inline(never)]
-fn draw_pie(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
-    let mut data = Series::new();
-    for (i, v) in [30.0f32, 25.0, 20.0, 15.0, 10.0].iter().enumerate() {
-        let _ = data.push(Point2D::new(i as f32 + 1.0, *v));
-    }
-    match PieChart::builder()
-        .radius(28)
-        .colors(&[BinaryColor::On, BinaryColor::Off])
-        .build()
-    {
-        Ok(chart) => chart
-            .draw(black_box(&data), chart.config(), viewport, fb)
-            .is_ok(),
-        Err(_) => false,
+        b"run" if second.is_some_and(|t| !t.contains(&b'=')) => {
+            if !measuring_command(line, st, fb, out) {
+                out.write(b"END\n");
+            }
+        }
+        b"help" | b"list" => {
+            measuring_command(line, st, fb, out);
+            run_command(line, &FRDM_MCXA153, fb, probe, out);
+        }
+        _ => run_command(line, &FRDM_MCXA153, fb, probe, out),
     }
 }
 
@@ -480,75 +523,87 @@ fn main() -> ! {
         up: { 0: { size: 1024, mode: ChannelMode::BlockIfFull, name: "Terminal" } }
         down: { 0: { size: 64, name: "Terminal" } }
     };
-    set_print_channel(ch.up.0);
+    let mut out = Out(ch.up.0);
     let mut down: DownChannel = ch.down.0;
-    let mut cp = cortex_m::Peripherals::take().unwrap();
-    cp.SYST.set_clock_source(SystClkSource::Core);
-    cp.SYST.set_reload(RELOAD);
-    cp.SYST.clear_current();
-    cp.SYST.enable_interrupt();
-    cp.SYST.enable_counter();
 
-    static mut FB: FrameBuffer = FrameBuffer {
-        bits: [0; W * H / 8],
-    };
+    let mut cp = cortex_m::Peripherals::take().unwrap();
+    cp.DCB.enable_trace();
+    cp.DWT.enable_cycle_counter();
+    if DWT::has_cycle_counter() && DWT::cycle_counter_enabled() {
+        DWT_CLOCK.store(true, Ordering::Relaxed);
+    } else {
+        cp.SYST.set_clock_source(SystClkSource::Core);
+        cp.SYST.set_reload(RELOAD);
+        cp.SYST.clear_current();
+        cp.SYST.enable_interrupt();
+        cp.SYST.enable_counter();
+    }
+
+    static mut FB: FrameBuffer = FrameBuffer::new();
     // SAFETY: `main` runs once and is the only user of `FB`.
     let fb = unsafe { &mut *core::ptr::addr_of_mut!(FB) };
-    let viewport = Rectangle::new(Point::zero(), Size::new(W as u32, H as u32));
 
-    rprintln!("embedded-charts on FRDM-MCXA153, {}x{} 1bpp", W, H);
-    rprintln!(
-        "sizes series256={} line={} bar={} pie={} msp={:08x}",
-        core::mem::size_of::<StaticDataSeries<Point2D, 256>>(),
-        core::mem::size_of::<LineChart<BinaryColor>>(),
-        core::mem::size_of::<BarChart<BinaryColor>>(),
-        core::mem::size_of::<PieChart<BinaryColor>>(),
-        cortex_m::register::msp::read()
+    out.write(b"embedded-charts on FRDM-MCXA153, 128x64 1bpp, clock=");
+    out.write(if DWT_CLOCK.load(Ordering::Relaxed) {
+        b"dwt\n"
+    } else {
+        b"systick\n"
+    });
+    out.write(b"sizes series256=");
+    dec(
+        &mut out,
+        core::mem::size_of::<StaticDataSeries<Point2D, 256>>() as u64,
     );
+    out.write(b" line=");
+    dec(
+        &mut out,
+        core::mem::size_of::<LineChart<BinaryColor>>() as u64,
+    );
+    out.write(b" bar=");
+    dec(
+        &mut out,
+        core::mem::size_of::<BarChart<BinaryColor>>() as u64,
+    );
+    out.write(b" pie=");
+    dec(
+        &mut out,
+        core::mem::size_of::<PieChart<BinaryColor>>() as u64,
+    );
+    out.write(b" msp=");
+    hex8(&mut out, cortex_m::register::msp::read());
+    out.write(b"\n");
 
     let mut st = State {
         scn: 0,
         on: [false; 5],
     };
-    // One-shot run of the three chart scenarios, as before.
+    // One-shot run of the three chart scenarios, as before the command port.
     for s in 0..3 {
         st.scn = s;
-        run_once(&st, fb, viewport, 0);
+        run_once(&st, fb, 0, &mut out);
     }
     st.scn = 0;
-    rprintln!("READY frdm-mcxa153");
+    write_banner(FRDM_MCXA153.board, &mut out);
+    out.write(b"READY frdm-mcxa153\n");
 
-    let mut buf = [0u8; LINE_MAX];
-    let mut len = 0usize;
-    let mut over = false;
+    let mut probe = Board { t0: 0, top: 0 };
+    let mut lines = LineBuffer::new();
     loop {
         let mut chunk = [0u8; 16];
         let n = down.read(&mut chunk);
         if n == 0 {
-            cortex_m::asm::wfi();
+            // Busy polling: RTT input raises no interrupt, so `wfi` could
+            // sleep for good when no SysTick runs.
+            core::hint::spin_loop();
             continue;
         }
         for &c in &chunk[..n] {
-            match c {
-                b'\r' => {}
-                b'\n' => {
-                    match core::str::from_utf8(&buf[..len]) {
-                        _ if over => {
-                            rprintln!("ERR line too long");
-                        }
-                        Ok(l) if l.is_ascii() => command(l, &mut st, fb, viewport),
-                        _ => {
-                            rprintln!("ERR not ascii");
-                        }
-                    }
-                    len = 0;
-                    over = false;
-                }
-                _ if len < LINE_MAX => {
-                    buf[len] = c;
-                    len += 1;
-                }
-                _ => over = true,
+            // chart_bench::handle_byte, with `dispatch` in place of
+            // `run_command`.
+            match lines.push(c) {
+                Push::Pending => {}
+                Push::Line(line) => dispatch(line, &mut st, fb, &mut probe, &mut out),
+                Push::TooLong => write_line_too_long(&mut out),
             }
         }
     }
