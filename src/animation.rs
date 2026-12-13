@@ -252,8 +252,16 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
             crate::error::ChartError::DataError(crate::error::DataError::BUFFER_FULL)
         })?;
 
-        // Sort keyframes by progress
-        self.keyframes.sort_by_key(|(progress, _)| *progress);
+        // Sort keyframes by progress. A stable insertion sort keeps keyframes
+        // with equal progress in insertion order without needing `alloc`
+        // (`slice::sort_by_key` is only available with the `alloc` crate).
+        for i in 1..self.keyframes.len() {
+            let mut j = i;
+            while j > 0 && self.keyframes[j - 1].0 > self.keyframes[j].0 {
+                self.keyframes.swap(j - 1, j);
+                j -= 1;
+            }
+        }
 
         Ok(())
     }

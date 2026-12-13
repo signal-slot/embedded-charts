@@ -8,6 +8,14 @@
 //! - `fixed-point`: Fixed-point arithmetic using the fixed crate
 //! - `integer-math`: Integer-only math for the most constrained environments
 //! - `cordic-math`: CORDIC-based trigonometric functions
+//!
+//! # Backend selection
+//!
+//! Exactly one backend is active. If several features are enabled (e.g. through
+//! cargo feature unification) the highest-precedence one is used:
+//! `floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`.
+//! [`Number`] and the [`Math::backend`] provider follow the same precedence. If no
+//! backend feature is enabled, an `f32` fallback backend is used.
 
 pub mod backends;
 pub mod interpolation;
@@ -19,27 +27,40 @@ pub use traits::{FloatLike, MathOps, TrigOps};
 // Re-export backend implementations
 pub use backends::*;
 
-/// Primary numeric type used throughout the library
-#[cfg(feature = "floating-point")]
+/// Primary numeric type used throughout the library.
+///
+/// Selected with the same precedence as [`Math::backend`]: `floating-point` and
+/// `libm-math` use `f32`, `fixed-point` uses `I16F16`, `integer-math` uses `i32`;
+/// `cordic-math` and the no-backend fallback use `f32`.
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
 pub type Number = f32;
 
-#[cfg(all(feature = "fixed-point", not(feature = "floating-point")))]
+#[cfg(all(
+    feature = "fixed-point",
+    not(any(feature = "floating-point", feature = "libm-math"))
+))]
 /// Primary numeric type for fixed-point math backend
 pub type Number = fixed::types::I16F16;
 
 #[cfg(all(
     feature = "integer-math",
-    not(any(feature = "floating-point", feature = "fixed-point"))
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
 ))]
 /// Primary numeric type for integer-only math backend
 pub type Number = i32;
 
 #[cfg(not(any(
     feature = "floating-point",
+    feature = "libm-math",
     feature = "fixed-point",
-    feature = "integer-math"
+    all(feature = "integer-math", not(feature = "cordic-math"))
 )))]
-/// Default numeric type for mathematical operations
+/// Default numeric type for mathematical operations (CORDIC or no backend)
 pub type Number = f32;
 
 /// Math operations provider - selects the appropriate backend based on features
@@ -53,6 +74,7 @@ impl Math {
     }
 
     #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
+    /// Get the libm math backend instance
     pub fn backend() -> backends::LibmBackend {
         backends::LibmBackend
     }
@@ -74,6 +96,7 @@ impl Math {
             feature = "fixed-point"
         ))
     ))]
+    /// Get the CORDIC math backend instance
     pub fn backend() -> backends::CordicBackend {
         backends::CordicBackend
     }
@@ -225,44 +248,62 @@ pub trait NumericConversion<T> {
 impl NumericConversion<f32> for f32 {
     #[inline]
     fn to_number(self) -> Number {
-        #[cfg(feature = "floating-point")]
+        #[cfg(any(feature = "floating-point", feature = "libm-math"))]
         return self;
 
-        #[cfg(all(feature = "fixed-point", not(feature = "floating-point")))]
+        #[cfg(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ))]
         return fixed::types::I16F16::from_num(self);
 
         #[cfg(all(
             feature = "integer-math",
-            not(any(feature = "floating-point", feature = "fixed-point"))
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
         ))]
         return (self * 1000.0) as i32; // Scale by 1000 for integer representation
 
         #[cfg(not(any(
             feature = "floating-point",
+            feature = "libm-math",
             feature = "fixed-point",
-            feature = "integer-math"
+            all(feature = "integer-math", not(feature = "cordic-math"))
         )))]
         return self;
     }
 
     #[inline]
     fn from_number(n: Number) -> f32 {
-        #[cfg(feature = "floating-point")]
+        #[cfg(any(feature = "floating-point", feature = "libm-math"))]
         return n;
 
-        #[cfg(all(feature = "fixed-point", not(feature = "floating-point")))]
+        #[cfg(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ))]
         return n.to_num();
 
         #[cfg(all(
             feature = "integer-math",
-            not(any(feature = "floating-point", feature = "fixed-point"))
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
         ))]
         return n as f32 / 1000.0; // Unscale from integer representation
 
         #[cfg(not(any(
             feature = "floating-point",
+            feature = "libm-math",
             feature = "fixed-point",
-            feature = "integer-math"
+            all(feature = "integer-math", not(feature = "cordic-math"))
         )))]
         return n;
     }
@@ -271,44 +312,62 @@ impl NumericConversion<f32> for f32 {
 impl NumericConversion<i32> for i32 {
     #[inline]
     fn to_number(self) -> Number {
-        #[cfg(feature = "floating-point")]
+        #[cfg(any(feature = "floating-point", feature = "libm-math"))]
         return self as f32;
 
-        #[cfg(all(feature = "fixed-point", not(feature = "floating-point")))]
+        #[cfg(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ))]
         return fixed::types::I16F16::from_num(self);
 
         #[cfg(all(
             feature = "integer-math",
-            not(any(feature = "floating-point", feature = "fixed-point"))
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
         ))]
         return self * 1000; // Scale by 1000 for precision
 
         #[cfg(not(any(
             feature = "floating-point",
+            feature = "libm-math",
             feature = "fixed-point",
-            feature = "integer-math"
+            all(feature = "integer-math", not(feature = "cordic-math"))
         )))]
         return self as f32;
     }
 
     #[inline]
     fn from_number(n: Number) -> i32 {
-        #[cfg(feature = "floating-point")]
+        #[cfg(any(feature = "floating-point", feature = "libm-math"))]
         return n as i32;
 
-        #[cfg(all(feature = "fixed-point", not(feature = "floating-point")))]
+        #[cfg(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ))]
         return n.to_num();
 
         #[cfg(all(
             feature = "integer-math",
-            not(any(feature = "floating-point", feature = "fixed-point"))
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
         ))]
         return n / 1000; // Unscale from integer representation
 
         #[cfg(not(any(
             feature = "floating-point",
+            feature = "libm-math",
             feature = "fixed-point",
-            feature = "integer-math"
+            all(feature = "integer-math", not(feature = "cordic-math"))
         )))]
         return n as i32;
     }
@@ -319,7 +378,15 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(feature = "integer-math"))] // Skip for integer-math to avoid precision issues
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))] // Skip when the integer backend is active to avoid precision issues
     fn test_basic_math_operations() {
         let a = 4.0f32.to_number();
         let b = 2.0f32.to_number();

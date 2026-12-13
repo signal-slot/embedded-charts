@@ -110,6 +110,10 @@
 //! Some exports are only available when specific features are enabled:
 //!
 //! - **animations**: Animation and streaming chart support
+//! - **heatmap**: `HeatmapChart` with `ColorRamp` and `HeatmapData`
+//! - **box-plot**: `BoxPlotChart` with `BoxPlotData` and `BoxPlotStats`
+//! - **error-bars**: `ErrorBarRenderer` with `ErrorBarData` and `ErrorPoint`
+//! - **interaction**: `DataViewport` zoom/pan, `find_nearest_point` hit testing and `draw_highlight`
 //! - **color-support**: Extended color palette functions
 //! - **std**: Standard library time providers and error traits
 //!
@@ -219,6 +223,24 @@ pub use crate::chart::{
 pub use crate::chart::stacked::{
     AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
     AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData,
+};
+
+#[cfg(feature = "heatmap")]
+pub use crate::chart::{ColorRamp, HeatmapChart, HeatmapChartBuilder, HeatmapData, HeatmapStyle};
+
+#[cfg(feature = "box-plot")]
+pub use crate::chart::{
+    BoxPlotChart, BoxPlotChartBuilder, BoxPlotData, BoxPlotStats, BoxPlotStyle, BoxWidth,
+};
+
+#[cfg(feature = "error-bars")]
+pub use crate::chart::{
+    ErrorBarData, ErrorBarRenderer, ErrorBarRendererBuilder, ErrorBarStyle, ErrorPoint, ErrorValue,
+};
+
+#[cfg(feature = "interaction")]
+pub use crate::interaction::{
+    draw_highlight, find_nearest_point, DataViewport, HighlightStyle, HitResult,
 };
 
 // Data types

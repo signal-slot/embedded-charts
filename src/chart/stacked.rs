@@ -882,7 +882,7 @@ where
             }
 
             // Remove duplicates and sort
-            intersections.sort();
+            intersections.sort_unstable();
 
             // Manual deduplication for heapless::Vec
             let mut unique_intersections = heapless::Vec::<i32, 8>::new();

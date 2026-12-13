@@ -1,0 +1,6 @@
+[build]
+# Cortex-M33 without FPU, as on the NXP FRDM-MCXA153.
+target = "thumbv8m.main-none-eabi"
+
+[target."thumbv8m.main-none-eabi"]
+rustflags = ["-C", "link-arg=-Tlink.x"]

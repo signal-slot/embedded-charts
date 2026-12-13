@@ -16,6 +16,7 @@ use embedded_graphics::{
     primitives::Rectangle,
 };
 
+pub mod aa_pixels;
 pub mod chart_testing;
 pub mod data_generators;
 pub mod performance;

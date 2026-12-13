@@ -1,0 +1,29 @@
+[package]
+name = "rp2040-st7789"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Build-verified RP2040 + ST7789 firmware example for embedded-charts (no global allocator)"
+
+[dependencies]
+embedded-charts = { path = "../../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+embedded-hal = "1.0"
+embedded-hal-bus = "0.3"
+fugit = "0.3"
+mipidsi = "0.10"
+rp2040-boot2 = "0.3"
+rp2040-hal = { version = "0.12", features = ["rt", "critical-section-impl"] }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true

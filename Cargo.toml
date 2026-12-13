@@ -1,6 +1,6 @@
 [package]
 name = "embedded-charts"
-version = "0.4.0-dev"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.88.0"
 authors = ["Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>"]
@@ -11,11 +11,12 @@ documentation = "https://docs.rs/embedded-charts"
 keywords = ["embedded", "graphics", "graph", "charts", "no_std"]
 categories = ["embedded", "graphics", "visualization"]
 readme = "README.md"
+# Keep generated reports and README images out of the published crate
+exclude = ["coverage_report/", "lcov.info", "docs/assets/", ".github/", "hardware/"]
 
 [dependencies]
 embedded-graphics = { version = "0.8", default-features = false }
 heapless = { version = "0.9.4", default-features = false }
-nb = { version = "1.0", optional = true, default-features = false }
 
 # Math backend dependencies
 micromath = { version = "2.0", optional = true, default-features = false }
@@ -23,22 +24,27 @@ libm = { version = "0.2", optional = true, default-features = false }
 fixed = { version = "1.0", optional = true, default-features = false }
 cordic = { version = "0.1", optional = true, default-features = false }
 
-# Development and testing dependencies
-embedded-graphics-simulator = { version = "0.7", optional = true }
-
 [dev-dependencies]
 embedded-graphics-simulator = { version = "0.7", features = ["with-sdl"] }
 image = "0.25"
 criterion = { version = "0.6", features = ["html_reports"] }
 
 [features]
-default = ["std", "basic-charts", "integer-math"]
+default = ["std", "basic-charts"]
 
 # std/no_std support
-std = ["floating-point", "animations"]  # Enhanced features for std environments
+std = ["alloc", "floating-point", "animations"]  # Enhanced features for std environments (implies `alloc`)
 no_std = ["floating-point"]            # Use micromath for no_std floating-point operations
+# Heap allocation support. Optional: without it the crate never references the
+# `alloc` crate, so no_std binaries link without a global allocator. Enables
+# heap-only APIs such as `AxisScale::Custom(Box<dyn ScaleTransform>)`.
+alloc = []
 
-# Math backend features - mutually exclusive
+# Math backend features. Several may be enabled at once (cargo unifies features);
+# exactly one is active, chosen by precedence:
+#   floating-point > libm-math > fixed-point > cordic-math > integer-math
+# `std` and `no_std` enable `floating-point`, so they win over every other backend.
+# To use another backend: default-features = false and don't enable `std`/`no_std`.
 floating-point = ["micromath"]        # Full floating-point math with micromath
 libm-math = ["libm"]                  # Alternative floating-point with libm
 fixed-point = ["fixed"]               # Fixed-point arithmetic
@@ -58,6 +64,10 @@ donut = []
 scatter = []
 gauge = []
 custom = []
+heatmap = []                          # Heatmap chart (value-to-colour ramp)
+box-plot = []                         # Box plot chart (min/quartiles/median/max)
+error-bars = []                       # Error bar renderer (value +/- error whiskers)
+interaction = []                      # Viewport zoom/pan and nearest-point hit testing
 
 # Rendering features
 color-support = ["basic-charts"]     # Color support requires basic chart functionality for doctests
@@ -243,6 +253,26 @@ required-features = ["std", "pie"]
 name = "memory_report"
 path = "examples/memory_report.rs"
 required-features = ["std", "advanced-charts", "animations"]
+
+[[example]]
+name = "heatmap_chart"
+path = "examples/basic/heatmap_chart.rs"
+required-features = ["std", "heatmap"]
+
+[[example]]
+name = "box_plot_chart"
+path = "examples/basic/box_plot_chart.rs"
+required-features = ["std", "box-plot"]
+
+[[example]]
+name = "error_bar_chart"
+path = "examples/basic/error_bar_chart.rs"
+required-features = ["std", "error-bars"]
+
+[[example]]
+name = "zoom_pan_hit_test"
+path = "examples/interactive/zoom_pan_hit_test.rs"
+required-features = ["std", "interaction", "line"]
 
 # Benchmarks
 [[bench]]

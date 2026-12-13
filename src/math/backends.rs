@@ -751,6 +751,117 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     }
 }
 
+/// `f32` adapter for the CORDIC backend.
+///
+/// With `cordic-math` as the active backend, [`crate::math::Number`] is `f32`;
+/// these operations convert to `I16F16` (saturating), run the CORDIC/fixed-point
+/// implementation above and convert back.
+#[cfg(feature = "cordic-math")]
+impl MathBackend<f32> for CordicBackend {
+    #[inline]
+    fn sqrt(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::sqrt(self, v))
+    }
+
+    #[inline]
+    fn abs(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::abs(self, v))
+    }
+
+    #[inline]
+    fn min(&self, a: f32, b: f32) -> f32 {
+        if a < b {
+            a
+        } else {
+            b
+        }
+    }
+
+    #[inline]
+    fn max(&self, a: f32, b: f32) -> f32 {
+        if a > b {
+            a
+        } else {
+            b
+        }
+    }
+
+    #[inline]
+    fn floor(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::floor(self, v))
+    }
+
+    #[inline]
+    fn ceil(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::ceil(self, v))
+    }
+
+    #[inline]
+    fn pow(&self, x: f32, y: f32) -> f32 {
+        cordic_f32_binary(x, y, |a, b| MathBackend::pow(self, a, b))
+    }
+
+    #[inline]
+    fn ln(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::ln(self, v))
+    }
+
+    #[inline]
+    fn log10(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::log10(self, v))
+    }
+
+    #[inline]
+    fn sin(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::sin(self, v))
+    }
+
+    #[inline]
+    fn cos(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::cos(self, v))
+    }
+
+    #[inline]
+    fn tan(&self, x: f32) -> f32 {
+        cordic_f32_unary(x, |v| MathBackend::tan(self, v))
+    }
+
+    #[inline]
+    fn to_radians(&self, degrees: f32) -> f32 {
+        degrees * (core::f32::consts::PI / 180.0)
+    }
+
+    #[inline]
+    fn to_degrees(&self, radians: f32) -> f32 {
+        radians * (180.0 / core::f32::consts::PI)
+    }
+
+    #[inline]
+    fn atan2(&self, y: f32, x: f32) -> f32 {
+        cordic_f32_binary(y, x, |a, b| MathBackend::atan2(self, a, b))
+    }
+}
+
+#[cfg(feature = "cordic-math")]
+#[inline]
+fn cordic_f32_unary(x: f32, f: impl FnOnce(fixed::types::I16F16) -> fixed::types::I16F16) -> f32 {
+    f(fixed::types::I16F16::saturating_from_num(x)).to_num::<f32>()
+}
+
+#[cfg(feature = "cordic-math")]
+#[inline]
+fn cordic_f32_binary(
+    a: f32,
+    b: f32,
+    f: impl FnOnce(fixed::types::I16F16, fixed::types::I16F16) -> fixed::types::I16F16,
+) -> f32 {
+    f(
+        fixed::types::I16F16::saturating_from_num(a),
+        fixed::types::I16F16::saturating_from_num(b),
+    )
+    .to_num::<f32>()
+}
+
 // Default backend selection with priority order
 #[cfg(feature = "floating-point")]
 pub use self::FloatingPointBackend as DefaultBackend;

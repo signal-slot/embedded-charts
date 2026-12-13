@@ -370,7 +370,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))] // Skip for fixed-point and integer-math to avoid overflow
+    #[cfg(not(any(
+        all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ),
+        all(
+            feature = "integer-math",
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        )
+    )))] // Skip when the fixed-point or integer backend is active to avoid overflow
     fn test_axis_value_f32() {
         let value = core::f32::consts::PI;
         assert_eq!(value.to_f32(), core::f32::consts::PI);
@@ -381,7 +395,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))] // Skip for fixed-point and integer-math to avoid overflow
+    #[cfg(not(any(
+        all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ),
+        all(
+            feature = "integer-math",
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        )
+    )))] // Skip when the fixed-point or integer backend is active to avoid overflow
     fn test_axis_value_i32() {
         let value = 42i32;
         assert_eq!(value.to_f32(), 42.0);

@@ -35,6 +35,24 @@ pub struct PieChartStyle<C: PixelColor> {
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
     pub donut_inner_radius: Option<u32>,
+    /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
+    ///
+    /// When set, slices are drawn with per-pixel coverage blending:
+    ///
+    /// - the outer arc of every slice is blended against the configured
+    ///   [`AntiAlias`](crate::render::aa::AntiAlias) background;
+    /// - the donut-hole edge is blended between the slice color and the
+    ///   hole color (the chart background color, or white if none is set,
+    ///   as with anti-aliasing off);
+    /// - the radial edges between neighbouring slices are blended between
+    ///   the two slice colors (not against the background, so no seam
+    ///   shows between slices).
+    ///
+    /// Slice outlines ([`border`](Self::border)) and labels are not drawn,
+    /// with or without anti-aliasing. `None` (the default) renders exactly
+    /// as with the feature off.
+    #[cfg(feature = "anti-aliasing")]
+    pub anti_alias: Option<crate::render::aa::AntiAlias<C>>,
 }
 
 /// Label style for pie chart slices
@@ -321,6 +339,249 @@ where
 
         Ok(())
     }
+
+    /// Draw all slices and the donut hole anti-aliased, if
+    /// [`PieChartStyle::anti_alias`] is set. Returns `false` (drawing
+    /// nothing) when it is not.
+    ///
+    /// Three passes, all centred on `self.center` (the drawing centre):
+    ///
+    /// 1. Each slice is drawn as a ring through a crisp angular filter, so
+    ///    every pixel belongs to exactly one slice and only the radial
+    ///    coverage (outer arc against the background, hole edge against
+    ///    the hole color) is blended.
+    /// 2. The donut hole interior is filled with the hole color.
+    /// 3. The seam at the start of each slice is redrawn as a sector
+    ///    blended against the preceding slice's color, restricted to
+    ///    pixels next to that seam and clear of the arc and hole edges.
+    #[cfg(feature = "anti-aliasing")]
+    fn draw_slices_anti_aliased<D>(&self, slices: &[PieSlice], target: &mut D) -> ChartResult<bool>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        use crate::render::aa::{draw_aa_ring, fill_aa_circle, fill_aa_sector};
+        use core::f32::consts::TAU;
+
+        let aa = match self.style.anti_alias {
+            Some(aa) => aa,
+            None => return Ok(false),
+        };
+        if self.style.colors.is_empty() {
+            return Err(ChartError::InvalidConfiguration);
+        }
+        let colors = &self.style.colors;
+        let color_of = |i: usize| colors[i % colors.len()];
+
+        let (cx, cy) = (self.center.x, self.center.y);
+        let center = (cx as f32, cy as f32);
+        let radius = self.radius as f32;
+        let inner = self.style.donut_inner_radius.unwrap_or(0) as f32;
+        let hole_color = self
+            .config
+            .background_color
+            .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into());
+        let offset = move |p: Point| ((p.x - cx) as f32, (p.y - cy) as f32);
+        let dist_sq = move |p: Point| {
+            let (dx, dy) = offset(p);
+            dx * dx + dy * dy
+        };
+        let err = |_| ChartError::RenderingError;
+
+        // Normalised start angle and sweep of each slice.
+        let mut spans: Vec<(f32, f32), 16> = Vec::new();
+        for slice in slices {
+            let sweep = slice.end_angle - slice.start_angle;
+            let sweep = if sweep.is_finite() {
+                sweep.max(0.0)
+            } else {
+                0.0
+            };
+            spans
+                .push((normalize_angle(slice.start_angle), sweep))
+                .map_err(|_| ChartError::MemoryFull)?;
+        }
+
+        // Pass 1: radially anti-aliased slices with crisp angular bounds.
+        for (i, &(start, sweep)) in spans.iter().enumerate() {
+            if sweep <= 0.0 {
+                continue;
+            }
+            let color = color_of(i);
+            let in_slice = move |p: Point| {
+                if sweep >= TAU - 1e-4 {
+                    return true;
+                }
+                let (dx, dy) = offset(p);
+                let angle = f32::from_number(Math::atan2((-dy).to_number(), dx.to_number()));
+                normalize_angle(angle - start) < sweep
+            };
+            if inner > 0.0 {
+                // Split at mid-band: the outer arc blends against the
+                // background, the hole edge against the hole color.
+                let mid = (radius + inner) * 0.5;
+                let mid_sq = mid * mid;
+                draw_aa_ring(
+                    center,
+                    radius,
+                    inner,
+                    color,
+                    &aa,
+                    &mut PixelFilter::new(target, |p| dist_sq(p) >= mid_sq && in_slice(p)),
+                )
+                .map_err(err)?;
+                draw_aa_ring(
+                    center,
+                    radius,
+                    inner,
+                    color,
+                    &aa.with_background(hole_color),
+                    &mut PixelFilter::new(target, |p| dist_sq(p) < mid_sq && in_slice(p)),
+                )
+                .map_err(err)?;
+            } else {
+                draw_aa_ring(
+                    center,
+                    radius,
+                    0.0,
+                    color,
+                    &aa,
+                    &mut PixelFilter::new(target, in_slice),
+                )
+                .map_err(err)?;
+            }
+        }
+
+        // Pass 2: the hole interior. A disc of radius `inner - 1` covers
+        // exactly the pixels the rings left untouched (distance below
+        // `inner - 0.5`); blending hole against hole keeps them solid.
+        if inner > 0.0 {
+            fill_aa_circle(
+                center,
+                inner - 1.0,
+                hole_color,
+                &aa.with_background(hole_color),
+                target,
+            )
+            .map_err(err)?;
+        }
+
+        // Pass 3: blend each seam between the two slice colors.
+        let visible = spans.iter().filter(|s| s.1 > 0.0).count();
+        if visible < 2 {
+            return Ok(true);
+        }
+        // Only where radial coverage is full, so the arc and hole edges
+        // from pass 1 are kept; the exact center pixel is left alone.
+        let lo = if inner > 0.0 { inner + 0.5 } else { 1.0 };
+        let hi = radius - 0.5;
+        if hi < lo {
+            return Ok(true);
+        }
+        let (lo_sq, hi_sq) = (lo * lo, hi * hi);
+        let n = spans.len();
+        for (i, &(_, sweep)) in spans.iter().enumerate() {
+            if sweep <= 0.0 {
+                continue;
+            }
+            // The nearest preceding visible slice borders this one.
+            let mut prev = i;
+            loop {
+                prev = (prev + n - 1) % n;
+                if spans[prev].1 > 0.0 {
+                    break;
+                }
+            }
+            let slice = &slices[i];
+            let (sx, sy) = (
+                f32::from_number(Math::cos(slice.start_angle.to_number())),
+                -f32::from_number(Math::sin(slice.start_angle.to_number())),
+            );
+            let near_seam = move |p: Point| {
+                let d2 = dist_sq(p);
+                if d2 < lo_sq || d2 > hi_sq {
+                    return false;
+                }
+                let (dx, dy) = offset(p);
+                // Ahead along the start ray, within a pixel of its line.
+                let along = dx * sx + dy * sy;
+                let across = dx * sy - dy * sx;
+                along > 0.0 && (-1.0..=1.0).contains(&across)
+            };
+            fill_aa_sector(
+                center,
+                radius,
+                inner,
+                slice.start_angle,
+                slice.end_angle,
+                color_of(i),
+                &aa.with_background(color_of(prev)),
+                &mut PixelFilter::new(target, near_seam),
+            )
+            .map_err(err)?;
+        }
+
+        Ok(true)
+    }
+}
+
+/// Normalise an angle in radians to `[0, 2π)` (bounded, for garbage input).
+#[cfg(feature = "anti-aliasing")]
+fn normalize_angle(angle: f32) -> f32 {
+    use core::f32::consts::TAU;
+    if !angle.is_finite() {
+        return 0.0;
+    }
+    let mut a = angle;
+    let mut guard = 0;
+    while a >= TAU && guard < 64 {
+        a -= TAU;
+        guard += 1;
+    }
+    while a < 0.0 && guard < 128 {
+        a += TAU;
+        guard += 1;
+    }
+    if (0.0..TAU).contains(&a) {
+        a
+    } else {
+        0.0
+    }
+}
+
+/// A draw target that forwards only the pixels `keep` accepts.
+#[cfg(feature = "anti-aliasing")]
+struct PixelFilter<'a, D, F> {
+    target: &'a mut D,
+    keep: F,
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<'a, D, F> PixelFilter<'a, D, F> {
+    fn new(target: &'a mut D, keep: F) -> Self {
+        Self { target, keep }
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<D: DrawTarget, F> Dimensions for PixelFilter<'_, D, F> {
+    fn bounding_box(&self) -> Rectangle {
+        self.target.bounding_box()
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<D: DrawTarget, F: Fn(Point) -> bool> DrawTarget for PixelFilter<'_, D, F> {
+    type Color = D::Color;
+    type Error = D::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        let keep = &self.keep;
+        self.target
+            .draw_iter(pixels.into_iter().filter(|Pixel(p, _)| keep(*p)))
+    }
 }
 impl<C: PixelColor> Default for PieChart<C>
 where
@@ -379,13 +640,21 @@ where
         // Calculate slices
         let slices = chart_for_drawing.calculate_slices(data)?;
 
-        // Draw each slice using the chart with correct center
-        for (index, slice) in slices.iter().enumerate() {
-            chart_for_drawing.draw_slice(slice, index, target)?;
-        }
+        // Anti-aliased path (feature-gated); draws slices and donut hole.
+        #[cfg(feature = "anti-aliasing")]
+        let drew_anti_aliased = chart_for_drawing.draw_slices_anti_aliased(&slices, target)?;
+        #[cfg(not(feature = "anti-aliasing"))]
+        let drew_anti_aliased = false;
 
-        // Draw donut center if applicable
-        chart_for_drawing.draw_donut_center(target)?;
+        if !drew_anti_aliased {
+            // Draw each slice using the chart with correct center
+            for (index, slice) in slices.iter().enumerate() {
+                chart_for_drawing.draw_slice(slice, index, target)?;
+            }
+
+            // Draw donut center if applicable
+            chart_for_drawing.draw_donut_center(target)?;
+        }
 
         // Draw title if present
         if let Some(title) = &config.title {
@@ -433,6 +702,8 @@ where
             labels: LabelStyle::default(),
             start_angle: 0.0,
             donut_inner_radius: None,
+            #[cfg(feature = "anti-aliasing")]
+            anti_alias: None,
         }
     }
 }
@@ -593,6 +864,20 @@ where
     /// Set the background color
     pub fn background_color(mut self, color: C) -> Self {
         self.config.background_color = Some(color);
+        self
+    }
+
+    /// Draw slices anti-aliased, blending the outer arc against
+    /// `background` (the color the chart is drawn over). Requires the
+    /// `anti-aliasing` feature; see [`PieChartStyle::anti_alias`] for what
+    /// is blended against what. Slice outlines are not drawn.
+    #[cfg(feature = "anti-aliasing")]
+    pub fn anti_alias(mut self, background: C) -> Self
+    where
+        C: Into<embedded_graphics::pixelcolor::Rgb888>,
+        embedded_graphics::pixelcolor::Rgb888: Into<C>,
+    {
+        self.style.anti_alias = Some(crate::render::aa::AntiAlias::over(background));
         self
     }
 }

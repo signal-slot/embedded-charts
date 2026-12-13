@@ -8,7 +8,7 @@ use embedded_graphics::{
     primitives::{Circle, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle},
 };
 
-#[cfg(not(feature = "std"))]
+#[cfg(all(not(feature = "std"), feature = "floating-point"))]
 use micromath::F32Ext;
 
 /// Main renderer for chart components
