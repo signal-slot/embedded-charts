@@ -1,0 +1,16 @@
+# tailvision-02 looking at the M5Stack Core Basic's ILI9342C panel.
+#
+# Corners of the visible 320x240 panel area (TL TR BR BL, x,y pairs) in
+# pixels of a full-resolution 2304x1296 `cvi-still` frame (not
+# lens-corrected), as camera-compare's --calibration reads them.
+# Fitted on 2026-12-13 16:31 UTC on tailvision-02-2026-12-13-dark.jpg by
+# maximising the correlation of the straightened view with
+# old-frame-0fa795b.png (what the panel showed); stable within 0.5 px over
+# three stills. See ../../CAMERA.md "Calibration" for how to redo it when the
+# camera or the board moves.
+corners = [891.8, 222.0, 1045.0, 206.2, 1058.8, 321.5, 905.8, 339.0]
+
+# Not read by camera-compare: the same panel in the 1152x648 daylight
+# fixture tailvision-02-2026-12-13.jpg (downscaled by 2, taken 11:08 UTC;
+# the camera or board moved by about 4 full-res px since).
+daylight_fixture_corners = [448.0, 113.0, 524.8, 105.5, 530.8, 163.0, 454.5, 171.2]

@@ -58,8 +58,8 @@ impl Default for Params {
 }
 
 pub const CELL: usize = 8;
-pub const LIT_THRESHOLD: f32 = 0.10;
-pub const LAYOUT_MIN: f32 = 0.80;
+pub const LIT_THRESHOLD: f32 = 0.15;
+pub const LAYOUT_MIN: f32 = 0.70;
 pub const COLOUR_TOLERANCE: f32 = 0.12;
 pub const COLOUR_MIN: f32 = 0.75;
 pub const PRESENT_RATIO: f32 = 0.40;
