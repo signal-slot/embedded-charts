@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`memory` is `#[doc(hidden)]`.** Its pools and managers (`ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats`, `memory::pool::*`) are internal and not covered by semver; the path still compiles but may change in any release. `MemoryStats`, which `UnifiedStreamingBuffer::memory_stats()` returns, has a documented path: `embedded_charts::data::streaming::MemoryStats` (also `embedded_charts::data::MemoryStats`; feature `animations`).
   - **`embedded_charts::Number` is removed.** Use `embedded_charts::math::Number`. `embedded_charts::Math` stays for now.
   - **`config::system_category()` is removed.** Its labels ("minimal", "balanced", ...) were defined nowhere else; use `config::math_backend()`.
+- **`data::streaming::ErrorRecovery` is now `#[non_exhaustive]`.** A `match` on it outside the crate needs a wildcard arm.
 
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
