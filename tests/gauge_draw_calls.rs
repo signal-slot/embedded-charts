@@ -1,5 +1,8 @@
 //! Draw-call counts for gauge charts, for the same scenarios as
 //! `gauge_render_baseline.rs`. Run with `--nocapture` to print them.
+//!
+//! The background arc and threshold zones are drawn as height-1 `fill_solid`
+//! row spans; only the needle (one thick `Line` per stroke) uses `draw_iter`.
 
 #![cfg(all(feature = "gauge", feature = "floating-point"))]
 
@@ -170,19 +173,66 @@ fn count(s: &Scenario) -> Counts {
 
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [123, 3226, 0, 0, 10, 80]),
-    ("semi_mid", [123, 3226, 0, 0, 10, 80]),
-    ("semi_max", [123, 3226, 0, 0, 10, 80]),
-    ("semi_mid_bg", [123, 3226, 0, 0, 11, 12368]),
-    ("semi_mid_extra_zone", [141, 3706, 0, 0, 10, 80]),
-    ("semi_mid_line_needle", [121, 3194, 0, 0, 10, 80]),
-    ("threeq_min", [153, 4385, 0, 0, 10, 80]),
-    ("threeq_mid", [153, 4406, 0, 0, 10, 80]),
-    ("threeq_max_bg_extra", [180, 5085, 0, 0, 11, 12368]),
-    ("full_min", [183, 5706, 0, 0, 10, 80]),
-    ("full_mid", [183, 5706, 0, 0, 10, 80]),
-    ("full_max_bg", [183, 5706, 0, 0, 11, 12368]),
+    ("semi_min", [3, 98, 0, 0, 107, 1103]),
+    ("semi_mid", [3, 98, 0, 0, 107, 1103]),
+    ("semi_max", [3, 98, 0, 0, 107, 1103]),
+    ("semi_mid_bg", [3, 98, 0, 0, 108, 13391]),
+    ("semi_mid_extra_zone", [3, 98, 0, 0, 112, 1103]),
+    ("semi_mid_line_needle", [1, 66, 0, 0, 107, 1103]),
+    ("threeq_min", [3, 77, 0, 0, 131, 1607]),
+    ("threeq_mid", [3, 98, 0, 0, 131, 1607]),
+    ("threeq_max_bg_extra", [3, 77, 0, 0, 136, 13895]),
+    ("full_min", [3, 98, 0, 0, 184, 2108]),
+    ("full_mid", [3, 98, 0, 0, 184, 2108]),
+    ("full_max_bg", [3, 98, 0, 0, 185, 14396]),
 ];
+
+/// Total draw calls of the per-segment `Line` drawing these counts replace
+/// (60 thick lines for the background arc, one per 3 degrees of each zone,
+/// plus the needle and hub), per scenario.
+const BEFORE_TOTAL_CALLS: [(&str, usize); 12] = [
+    ("semi_min", 133),
+    ("semi_mid", 133),
+    ("semi_max", 133),
+    ("semi_mid_bg", 134),
+    ("semi_mid_extra_zone", 151),
+    ("semi_mid_line_needle", 131),
+    ("threeq_min", 163),
+    ("threeq_mid", 163),
+    ("threeq_max_bg_extra", 191),
+    ("full_min", 193),
+    ("full_mid", 193),
+    ("full_max_bg", 194),
+];
+
+#[test]
+fn gauge_draws_fewer_calls_than_before() {
+    for (s, &(name, before)) in SCENARIOS.iter().zip(BEFORE_TOTAL_CALLS.iter()) {
+        assert_eq!(s.name, name);
+        let c = count(s);
+        assert!(
+            c.total_calls() < before,
+            "{name}: {} calls, not fewer than {before}",
+            c.total_calls()
+        );
+    }
+}
+
+#[test]
+fn gauge_arcs_use_fill_solid_not_draw_iter() {
+    for s in &SCENARIOS {
+        let c = count(s);
+        // Only the needle strokes: the shaft, plus two head strokes for an
+        // arrow.
+        let needle_strokes = if matches!(s.shape, Line) { 1 } else { 3 };
+        assert_eq!(c.draw_iter_calls, needle_strokes, "{}", s.name);
+        assert_eq!(c.fill_contiguous_calls, 0, "{}", s.name);
+        // Arcs are many spans of a row each: on average more than one pixel
+        // per call, and at least one call per arc row (radius 40 + 4).
+        assert!(c.fill_solid_calls > 88, "{}", s.name);
+        assert!(c.fill_solid_pixels > 5 * c.fill_solid_calls, "{}", s.name);
+    }
+}
 
 #[test]
 fn gauge_draw_calls_are_pinned() {
