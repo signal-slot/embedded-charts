@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 - MSRV and public-dependency policy in docs/POLICY.md.
 
+- Public API review for v1.0.0 in docs/API_REVIEW.md (Part 3, plan #715): what each prelude name and error variant is used by, and which ones to keep, move out of the prelude, merge, remove or mark `#[non_exhaustive]`.
+
 ## [0.4.0] - 2026-12-13
 
 ### Breaking changes
