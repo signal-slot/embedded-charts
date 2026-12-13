@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Gradient and pattern fills draw one row (or column) per call:** pattern and radial-gradient rectangle fills use `fill_contiguous` per row, linear gradient columns and `draw_horizontal_line` use `fill_solid`, instead of one `Pixel` or 1-px `Line` draw each. Colours are unchanged. Far fewer bus transactions on SPI panels without a frame buffer.
 
 ### Fixed
+- **Legends with more than 8 entries failed to render:** `StandardLegendRenderer` and `DefaultLegendRenderer` laid out entries in an 8-element buffer, so rendering a `StandardLegend` of 9 to 16 entries returned `ConfigurationError` and drew nothing. Entry bounds are now computed on the fly with no buffer, so every entry is drawn; pixels for legends of 8 entries or fewer are unchanged. `LegendRenderer::calculate_layout` still returns at most 8 rectangles.
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
 
 ### Performance
