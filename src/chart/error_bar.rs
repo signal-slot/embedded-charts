@@ -282,7 +282,36 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         let half = (self.style.cap_width / 2) as i32;
         let cap = self.style.cap_width > 0;
 
+        let width = self.style.line_width;
+        // Axis-aligned lines are drawn as one `fill_solid` span (a single
+        // window set-up) instead of one pixel at a time; anything else keeps
+        // the styled `Line`.
         let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
+            let forward = a.x <= b.x && a.y <= b.y;
+            // Even widths are direction dependent in embedded-graphics, so
+            // reversed lines keep the styled `Line`.
+            if width > 0 && (a.x == b.x || a.y == b.y) && (forward || width % 2 == 1) {
+                let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
+                let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
+                // Pixel extent embedded-graphics gives a thick line: the
+                // stroke is centred on the line; an even width has one extra
+                // pixel to the right of a vertical line and above a
+                // horizontal one.
+                let lo = width as i32 / 2;
+                let hi = (width as i32 - 1) / 2;
+                let (x0, x1, y0, y1) = if a.x == b.x {
+                    (x0 - hi, x1 + lo, y0, y1)
+                } else {
+                    (x0, x1, y0 - lo, y1 + hi)
+                };
+                let rect = Rectangle::new(
+                    Point::new(x0, y0),
+                    Size::new((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32),
+                );
+                return target
+                    .fill_solid(&rect, self.style.color)
+                    .map_err(|_| ChartError::RenderingError);
+            }
             Line::new(a, b)
                 .into_styled(stroke)
                 .draw(target)
