@@ -1,0 +1,13 @@
+[package]
+name = "frdm-shield"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "320x240 frame layout of the FRDM-MCXA153 ST7789 shield: the chart-bench frame buffer scaled 2x under a label strip, shared by the firmware and the camera-check renderer"
+
+[dependencies]
+chart-bench = { path = "../chart-bench", default-features = false }
+embedded-graphics = { version = "0.8", default-features = false }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
