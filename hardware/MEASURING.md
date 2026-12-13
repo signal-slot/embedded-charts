@@ -47,6 +47,12 @@ Then open the serial port with any terminal that sends `\n` line ends
 `READY m5stack-core-basic`. **Do not send a command while a `run` is in
 progress**: the UART FIFO is 128 bytes and is not read until `END`.
 
+> **M5Stack:** the firmware in `hardware/m5stack-core-basic` now speaks the
+> chart-bench protocol (`list`, `std`, `run kind=...`, `READY board=...`; see
+> [README.md](README.md#m5stack-core-basic-commands-on-the-serial-port)). It
+> has no `scn`/`opt` commands and no kernel scenarios; the M5 parts of this
+> file describe the earlier firmware of commit `89a3f5f`.
+>
 > Note on sources: the FRDM firmware is read from the merged
 > `hardware/frdm-mcxa153/src/main.rs`. The M5Stack firmware is not merged
 > (its review is held for lack of an esp toolchain); the names below are from

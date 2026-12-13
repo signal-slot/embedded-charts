@@ -8,7 +8,11 @@ rust-version = "1.97"
 description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 320x240 over SPI) without an allocator or a frame buffer"
 
 [dependencies]
-embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+# Command protocol, scenarios and the draw-stream checksum, shared with the
+# FRDM-MCXA153 firmware and the host reference. The math backend of
+# embedded-charts is a build-time choice made here: only `floating-point`
+# builds the library as no_std (see hardware/chart-bench/Cargo.toml).
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
 embedded-graphics = { version = "0.8", default-features = false }
 esp-hal = { version = "1", features = ["esp32", "unstable"] }
 esp-bootloader-esp-idf = { version = "*", features = ["esp32"] }
