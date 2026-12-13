@@ -1,0 +1,16 @@
+[package]
+name = "camera-compare"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Coarse camera-to-reference check for the M5Stack Core Basic's 320x240 panel: find the screen in a photo, straighten it, compare with a reference PNG"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[profile.dev]
+# The tests warp and blur 1280x960 synthetic captures; keep them quick.
+opt-level = 2
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
