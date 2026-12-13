@@ -2,16 +2,22 @@
 
 ROADMAP.md v1.0.0 asks to "review and narrow the public API (prelude, error types)". This document is the review: an inventory of the prelude, the crate root and the error types, who uses each item, and a proposal that three follow-up items carry out (section 5). It changes no code. The rules it applies are in [POLICY.md](POLICY.md#public-api-policy).
 
-It replaces the earlier proposal that was in this file (plan #713, taken at commit `0bc54ab`).
+It replaces the earlier proposal that was in this file (plan #713, taken at commit `0bc54ab`). It was written at `0ba9011` and refreshed on the tip `2d06214` after `e2d427c` carried out the prelude part (see Status).
 
-**Snapshot.** Everything below is for commit `32d879d` (tip of `main`, version 0.4.0 plus Unreleased). File and line numbers refer to that commit.
+**Snapshot.** The inventories in sections 1 and 2 are for commit `2d06214` (tip of `main`, version 0.4.0 plus Unreleased): `src/prelude.rs`, `src/error.rs` and `src/lib.rs` as they are there. The usage counts (EX to DOC columns), the error site tables of section 3 and the trial of section 4.6 were taken at `32d879d`; `src/error.rs` and `src/lib.rs` are unchanged since then, so their line numbers still hold, and `src/prelude.rs` line numbers were updated. The usage counts were not re-run after `e2d427c`.
+
+**Status at `2d06214`.**
+
+- **Done in `e2d427c`:** the prelude narrowing of section 4.1 and 5(b): 95 names and the two `prelude::types` aliases are gone (1.6), `GridOrientation` stayed, the prelude module docs now list where the moved groups live, six examples and one `docs/EXAMPLES.md` snippet import by path, and the breaking changes are in `docs/CHANGELOG.md`. Nothing else in `src/` changed for this review: `src/error.rs` and `src/lib.rs` are byte-identical to `0ba9011`.
+- **Not done:** everything in section 4.2 (error types), 4.3 and 5(a), 5(c), and the DEFERRED rows. Two results from other plans (`errors-narrow`, plans #713 and #715) are in flight and not on this tip; section 3 and 4.2 describe the tip, not them.
 
 **Summary of the proposal.**
 
-- The prelude has 262 top-level names, a glob of `embedded_graphics::prelude`, and three submodules with 40 more names. 95 names move out of the prelude (each stays reachable by its module path), 2 type aliases are removed, 1 more removal is deferred. 167 top-level names stay.
-- The five error enums, `DataErrorKind`, `ErrorContext` and `ErrorRecovery` become `#[non_exhaustive]`. `ChartError::ConfigurationError` merges into `ChartError::InvalidConfiguration`. `From<LayoutError>` and `From<RenderError>` stop discarding the source error.
+- The prelude had 262 top-level names, a glob of `embedded_graphics::prelude`, and three submodules with 40 more names. **Done (`e2d427c`):** 95 names moved out of the prelude (each stays reachable by its module path) and 2 type aliases were removed. It now has 167 top-level names, the glob, and submodules with 38 names. 1 more removal (`GridOrientation`) is still deferred (#709).
+- **Still open:** the five error enums, `DataErrorKind`, `ErrorContext` and `ErrorRecovery` become `#[non_exhaustive]`. `ChartError::ConfigurationError` merges into `ChartError::InvalidConfiguration`. `From<LayoutError>` and `From<RenderError>` stop discarding the source error.
 - Everything that needs an edit in a file reserved for plans #707, #709, #710 or #711 is tagged DEFERRED.
-- The NOW part was tried on a scratch copy (section 4.6). It needs explicit imports in 6 example files and edits at four places in `tests/error_comprehensive.rs`. No hardware crate, board example, bench or other test needs a change.
+- The NOW part was tried on a scratch copy (section 4.6); the prelude half is now real (6 example files got explicit imports) and the error half still needs edits at four places in `tests/error_comprehensive.rs`. No hardware crate, board example, bench or other test needs a change.
+- `platform` and `render::optimized` are removed or hidden only if the board measurements in `hardware/MEASURING.md` show no benefit (section 2, 4.3).
 
 ## How usage was measured
 
@@ -36,17 +42,9 @@ Consumer columns:
 
 ## 1. Inventory of the prelude (`src/prelude.rs`)
 
-The groups and their order are those of the file. "From" is the module the name is re-exported from, relative to the crate root. "Proposal" is explained in section 4.
+The groups and their order are those of the file at `2d06214`; every name in the tables below is exported by `src/prelude.rs` now, and 1.6 lists the names that `e2d427c` removed. "From" is the module the name is re-exported from, relative to the crate root. "Proposal" is explained in section 4. The usage counts are from `32d879d`.
 
 ### 1.1 Top-level re-exports
-
-#### Math abstraction layer
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `Math` | `math` | – | · | · | · | · | · | · | 1 | · | 7 | **move out** (NOW) |
-| `Number` | `math` | – | · | · | · | · | · | · | · | · | 18 | **move out** (NOW) |
-| `NumericConversion` | `math` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 
 #### Core traits
 
@@ -67,95 +65,40 @@ The groups and their order are those of the file. "From" is the module the name 
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `BackgroundStyle` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CompactLegend` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CompactLegendBuilder` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomLegend` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomLegendBuilder` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `DefaultLegend` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `DefaultLegendEntry` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `DefaultLegendRenderer` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `Legend` | `legend` | – | · | · | · | · | · | · | · | · | 10 | keep |
 | `LegendAlignment` | `legend` | – | 2 | · | · | · | · | · | · | · | · | keep |
 | `LegendBuilder` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
 | `LegendEntry` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
 | `LegendEntryType` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
-| `LegendMargins` | `legend` | – | 2 | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `LegendOrientation` | `legend` | – | 15 | · | · | · | · | · | · | · | 1 | keep |
 | `LegendRenderer` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
 | `LegendStyle` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
 | `PositionCalculator` | `legend` | – | 7 | · | · | · | · | · | · | · | · | keep |
-| `SpacingStyle` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `StandardLegend` | `legend` | – | 2 | · | · | · | · | · | · | · | · | keep |
 | `StandardLegendBuilder` | `legend` | – | 15 | · | · | · | · | · | · | · | 1 | keep |
 | `StandardLegendRenderer` | `legend` | – | 16 | · | · | · | · | · | · | · | · | keep |
-| `SymbolStyle` | `legend` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `TextStyle` | `legend` | – | · | · | · | · | · | · | · | · | 1 | **move out** (NOW) |
-| `CompactLegendEntry` | `legend::types` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomLayoutParams` | `legend::types` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomLegendEntry` | `legend::types` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `LegendMarkerShape` | `legend::types` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `LegendMarkerStyle` | `legend::types` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `StandardLegendEntry` | `legend::types` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `SymbolShape` | `legend::types` | – | 2 | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `LegendPos` | `legend::position` | – | 15 | · | · | · | · | · | · | · | 1 | keep |
 
 #### Axes types
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `AxisConfig` | `axes` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `AxisOrientation` | `axes` | – | · | · | 8 | · | · | · | · | · | · | keep |
 | `AxisPosition` | `axes` | – | · | · | 7 | · | · | · | · | · | · | keep |
-| `AxisStyle` | `axes` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `AxisValue` | `axes` | – | · | · | 2 | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomAxisBuilder` | `axes` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomTickGenerator` | `axes` | – | · | · | 3 | · | · | · | · | · | · | **move out** (NOW) |
 | `LinearAxis` | `axes` | – | · | · | 7 | · | · | · | · | · | 3 | keep |
 | `LinearAxisBuilder` | `axes` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `LinearTickGenerator` | `axes` | – | · | · | 8 | · | · | · | · | · | 1 | **move out** (NOW) |
-| `TickStyle` | `axes` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `presets` | `axes::builder` | – | 3 | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `Axis` | `axes::traits` | – | · | · | 3 | · | · | · | · | · | 7 | keep |
-| `AxisRenderer` | `axes::traits` | – | · | · | 2 | · | · | · | · | · | · | **move out** (NOW) |
-| `Tick` | `axes::traits` | – | · | · | 3 | · | · | · | · | · | 4 | **move out** (NOW) |
-| `TickGenerator` | `axes::traits` | – | · | · | 5 | · | · | · | · | · | · | **move out** (NOW) |
-
-#### Axis range calculation
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `calculate_nice_range` | `axes::range` | – | · | · | · | · | · | · | · | · | 1 | **move out** (NOW) |
-| `calculate_nice_ranges_from_bounds` | `axes::range` | – | 1 | · | · | · | · | · | · | · | 1 | **move out** (NOW) |
-| `calculate_nice_ranges_separate_config` | `axes::range` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `RangeCalculationConfig` | `axes::range` | – | 1 | · | · | · | · | · | · | · | 1 | **move out** (NOW) |
 
 #### Grid types
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `CustomGrid` | `grid` | – | · | · | 2 | · | · | · | · | · | · | **move out** (NOW) |
-| `CustomGridBuilder` | `grid` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `GridBuilder` | `grid` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `GridContainer` | `grid` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `GridLineStyle` | `grid` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `GridSpacing` | `grid` | – | 1 | · | 3 | · | · | · | · | · | 2 | keep |
 | `GridStyle` | `grid` | – | · | · | 3 | · | · | · | · | · | 1 | keep |
 | `GridSystem` | `grid` | – | 1 | · | 3 | · | · | · | · | · | 1 | keep |
-| `GridType` | `grid` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `GridVisibility` | `grid` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `LinearGrid` | `grid` | – | · | · | 3 | · | · | · | · | · | 2 | keep |
-| `LinearGridBuilder` | `grid` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `MajorGridStyle` | `grid` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `MinorGridStyle` | `grid` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `TickBasedGrid` | `grid` | – | · | · | 2 | · | · | · | · | · | 1 | **move out** (NOW) |
-| `TickBasedGridBuilder` | `grid` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `DefaultGridRenderer` | `grid::traits` | – | · | · | 2 | · | · | · | · | · | · | **move out** (NOW) |
 | `Grid` | `grid::traits` | – | · | · | 3 | · | · | · | · | · | 15 | keep |
-| `GridConfiguration` | `grid::traits` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `GridOrientation` | `grid::traits` | – | · | · | 3 | · | · | · | · | · | 1 | move out, DEFERRED (#709) |
-| `GridRenderer` | `grid::traits` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `TickAlignedGrid` | `grid::traits` | – | · | · | 2 | · | · | · | · | · | · | **move out** (NOW) |
+| `GridOrientation` | `grid::traits` | – | · | · | 3 | · | · | · | · | · | 1 | kept by `e2d427c`; move out, DEFERRED (#709) |
 
 #### Chart types
 
@@ -252,31 +195,6 @@ The groups and their order are those of the file. "From" is the module the name 
 | `TimestampedPoint` | `data` | – | · | · | · | · | · | · | · | · | 1 | keep |
 | `SlidingWindowSeries` | `data` | `animations` | · | · | 1 | · | 1 | · | · | · | 5 | keep |
 
-#### Streaming types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `ChartInstance` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `ChartInstanceConfig` | `data::streaming` | `animations` | 1 | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `ChartType` | `data::streaming` | `animations` | 1 | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `ErrorRecovery` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `ManagerConfig` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `ManagerMetrics` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `MemoryStrategy` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `MonitoringLevel` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `PipelineConfig` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `PipelineMetrics` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `SourceConfig` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `SourceState` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `StreamingChartManager` | `data::streaming` | `animations` | 1 | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `StreamingConfig` | `data::streaming` | `animations` | 1 | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `StreamingDataPipeline` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `StreamingDataSource` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `StreamingMetrics` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `SyncMode` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `SyncState` | `data::streaming` | `animations` | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `UnifiedStreamingBuffer` | `data::streaming` | `animations` | 1 | · | · | · | · | · | · | · | · | **move out** (NOW) |
-
 #### Style types
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
@@ -307,27 +225,6 @@ The groups and their order are those of the file. "From" is the module the name 
 | `ChartLayout` | `layout` | – | · | · | 1 | · | · | · | · | · | · | keep |
 | `ComponentPositioning` | `layout` | – | · | · | 1 | · | · | · | · | · | · | keep |
 | `Viewport` | `layout` | – | · | · | 1 | · | · | · | · | · | 4 | keep |
-
-#### Rendering types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `ChartRenderer` | `render` | – | 1 | · | 3 | · | · | · | · | · | · | **move out** (NOW) |
-| `ClippingRenderer` | `render` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `EnhancedChartRenderer` | `render` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `PrimitiveRenderer` | `render` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `AnimationFrameRenderer` | `render` | `animations` | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `TextRenderer` | `render::text` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-
-#### Memory management
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `ChartMemoryManager` | `memory` | – | · | · | 1 | · | · | · | · | · | 1 | **move out** (NOW) |
-| `FixedCapacityCollections` | `memory` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `LabelStorage` | `memory` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `ManagedSlidingWindow` | `memory` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
-| `MemoryStats` | `memory` | – | · | · | 1 | · | · | · | · | · | · | **move out** (NOW) |
 
 #### Error types
 
@@ -371,7 +268,6 @@ The groups and their order are those of the file. "From" is the module the name 
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `fluent_quick` | `fluent` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
 | `FluentChart` | `fluent` | – | · | · | · | · | · | · | · | · | · | keep |
 | `ChartPreset` | `fluent` | – | · | · | · | · | · | · | · | · | 1 | keep |
 
@@ -385,36 +281,16 @@ The groups and their order are those of the file. "From" is the module the name 
 | `Line` | `embedded_graphics` | – | 5 | · | 2 | · | 1 | · | 1 | 5 | 18 | keep |
 | `Rectangle` | `embedded_graphics` | – | 30 | 2 | 32 | 2 | 6 | 1 | 1 | 5 | 10 | keep |
 
-#### heapless
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `String` | `heapless` | – | 9 | · | 8 | · | · | · | 1 | 2 | 1 | **move out** (NOW) |
-| `Vec` | `heapless` | – | 10 | · | 26 | · | 4 | · | · | 2 | 8 | **move out** (NOW) |
-
-#### heapless utilities
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `sizes` | `heapless_utils` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `string` | `heapless_utils` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `vec` | `heapless_utils` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `CircularBuffer` | `heapless_utils` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `HeaplessConfig` | `heapless_utils` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-| `HeaplessPool` | `heapless_utils` | – | · | · | · | · | · | · | · | · | · | **move out** (NOW) |
-
 #### Macros
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `heapless_string!` | crate root (`#[macro_export]`) | – | · | · | · | · | · | · | · | · | 1 | **move out** (NOW) |
-| `heapless_vec!` | crate root (`#[macro_export]`) | – | · | · | · | · | · | · | · | · | 1 | **move out** (NOW) |
 | `data_points!` | crate root (`#[macro_export]`) | – | · | · | 1 | · | · | · | · | · | 7 | keep |
 | `chart_config!` | crate root (`#[macro_export]`) | – | · | · | · | · | · | · | · | · | 4 | keep |
 
 ### 1.2 `embedded_graphics::prelude::*`
 
-`src/prelude.rs:323` also re-exports the whole embedded-graphics prelude as a glob. These are the names from it that some consumer uses; the others (`GrayColor`, `IntoStorage`, `PointsIter`, `ContainsPoint`, `Angle`, `AngleUnit`, `OffsetOutline`, `ImageDrawable`, `DrawTargetExt`, `StyledDrawable` and so on) are not named anywhere. Proposal: keep the glob (section 4.1).
+`src/prelude.rs:307` also re-exports the whole embedded-graphics prelude as a glob. These are the names from it that some consumer uses; the others (`GrayColor`, `IntoStorage`, `PointsIter`, `ContainsPoint`, `Angle`, `AngleUnit`, `OffsetOutline`, `ImageDrawable`, `DrawTargetExt`, `StyledDrawable` and so on) are not named anywhere. Proposal: keep the glob (section 4.1).
 
 | Name | EX | BD | TS | NS | BN | FR | M5 | HW | DOC |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
@@ -435,7 +311,7 @@ The groups and their order are those of the file. "From" is the module the name 
 
 ### 1.3 Submodules `types`, `constants`, `quick`
 
-`prelude::types`, `prelude::constants` and `prelude::quick` are public modules defined in `src/prelude.rs` (lines 339, 396, 426). No consumer names `prelude::types::` or `types::` from the prelude. `constants::` and `quick::` are used through the glob as shown.
+`prelude::types`, `prelude::constants` and `prelude::quick` are public modules defined in `src/prelude.rs` (lines 314, 365, 395). No consumer names `prelude::types::` or `types::` from the prelude. `constants::` and `quick::` are used through the glob as shown.
 
 #### `prelude::types`
 
@@ -448,8 +324,6 @@ The groups and their order are those of the file. "From" is the module the name 
 | `StandardDataSeries` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | keep |
 | `StandardMultiSeries` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | keep |
 | `StandardColorPalette` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | keep |
-| `StandardMemoryManager` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | **remove** (NOW) |
-| `StandardLabelStorage` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | **remove** (NOW) |
 | `StandardSlidingWindow` | `prelude::types` | `animations` | · | · | · | · | · | · | · | · | · | keep |
 
 #### `prelude::constants`
@@ -494,15 +368,119 @@ The groups and their order are those of the file. "From" is the module the name 
 
 ### 1.4 Macros
 
-`data_points!`, `chart_config!` (defined in `src/prelude.rs:577` and `:606`), `heapless_string!` and `heapless_vec!` (defined in `src/heapless_utils.rs`) are `#[macro_export]`, so they live at the crate root (`embedded_charts::data_points!`) whether or not the prelude re-exports them. Their rows are in the "Macros" table of 1.1. `data_points!` unwraps on a full series (256 points); that is a behaviour question, not a naming one, and is left as it is.
+`data_points!` and `chart_config!` (defined in `src/prelude.rs:546` and `:575`, re-exported at `:601` and `:603`) are `#[macro_export]`, so they live at the crate root (`embedded_charts::data_points!`) as well as in the prelude. `heapless_string!` and `heapless_vec!` (defined in `src/heapless_utils.rs`) are also `#[macro_export]`; since `e2d427c` the prelude no longer re-exports them (1.6). Their rows are in the "Macros" table of 1.1. `data_points!` unwraps on a full series (256 points); that is a behaviour question, not a naming one, and is left as it is.
 
 ### 1.5 What the numbers show
+
+These observations were made before `e2d427c`; the groups they mention as having no consumer are the ones it removed (1.6).
 
 - 131 of the 262 top-level names are not named by any consumer (EX to HW). Most are builders and style structs that are reached through `X::builder()` and never spelled out, so "not named" is not "not needed"; it is a reason to look, not a verdict.
 - Whole groups with no consumer outside one test file or one example: the streaming manager types (20 names, 1 example), `memory` (5 names, 1 test file), `render` (6 names, 1 example and 3 test files), `heapless_utils` (6 names, none), the compact, custom and default legend variants (none), `prelude::types` (none).
 - `String` and `Vec` are `heapless::String` and `heapless::Vec`. A glob import replaces the standard `String` and `Vec` with them in the importing file. Only `examples/basic/stacked_bar_chart.rs` relies on this (section 4.6); every other file that uses heapless collections imports them by path.
 - `TextStyle` (legend) has the same name as `embedded_graphics::text::TextStyle`. `LegendMarkerShape`, `LegendMarkerStyle`, `LegendPos` and `GaugeTickStyle` exist only as prelude aliases, because their real names (`MarkerShape`, `MarkerStyle`, `LegendPosition`, `TickStyle`) collide with other prelude names.
 - `fluent_quick` (an alias of `fluent::quick`) and `prelude::quick` are two different "quick start" modules. Nothing uses `fluent_quick`.
+
+### 1.6 Removed from the prelude by `e2d427c`
+
+Commit `e2d427c` ("refactor!: narrow the prelude to the common chart api") carried out the NOW prelude rows of section 4.1 and 5(b). The 95 names below are no longer in `src/prelude.rs`; each stays reachable by the path shown. The two aliases `prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` were removed outright. They are not in the tables above any more. `GridOrientation` was kept as planned (DEFERRED, section 4.1).
+
+| Name | Was in group | Reach it as |
+|---|---|---|
+| `Math` | Math abstraction layer | `embedded_charts::math` |
+| `Number` | Math abstraction layer | `embedded_charts::math` |
+| `NumericConversion` | Math abstraction layer | `embedded_charts::math` |
+| `BackgroundStyle` | Legend types | `embedded_charts::legend` |
+| `CompactLegend` | Legend types | `embedded_charts::legend` |
+| `CompactLegendBuilder` | Legend types | `embedded_charts::legend` |
+| `CustomLegend` | Legend types | `embedded_charts::legend` |
+| `CustomLegendBuilder` | Legend types | `embedded_charts::legend` |
+| `DefaultLegend` | Legend types | `embedded_charts::legend` |
+| `DefaultLegendEntry` | Legend types | `embedded_charts::legend` |
+| `DefaultLegendRenderer` | Legend types | `embedded_charts::legend` |
+| `LegendMargins` | Legend types | `embedded_charts::legend` |
+| `SpacingStyle` | Legend types | `embedded_charts::legend` |
+| `SymbolStyle` | Legend types | `embedded_charts::legend` |
+| `TextStyle` | Legend types | `embedded_charts::legend` |
+| `CompactLegendEntry` | Legend types | `embedded_charts::legend::types` |
+| `CustomLayoutParams` | Legend types | `embedded_charts::legend::types` |
+| `CustomLegendEntry` | Legend types | `embedded_charts::legend::types` |
+| `LegendMarkerShape` | Legend types | `embedded_charts::legend::types` |
+| `LegendMarkerStyle` | Legend types | `embedded_charts::legend::types` |
+| `StandardLegendEntry` | Legend types | `embedded_charts::legend::types` |
+| `SymbolShape` | Legend types | `embedded_charts::legend::types` |
+| `AxisConfig` | Axes types | `embedded_charts::axes` |
+| `AxisStyle` | Axes types | `embedded_charts::axes` |
+| `AxisValue` | Axes types | `embedded_charts::axes` |
+| `CustomAxisBuilder` | Axes types | `embedded_charts::axes` |
+| `CustomTickGenerator` | Axes types | `embedded_charts::axes` |
+| `LinearTickGenerator` | Axes types | `embedded_charts::axes` |
+| `TickStyle` | Axes types | `embedded_charts::axes` |
+| `presets` | Axes types | `embedded_charts::axes::presets` |
+| `AxisRenderer` | Axes types | `embedded_charts::axes::traits` |
+| `Tick` | Axes types | `embedded_charts::axes::traits` |
+| `TickGenerator` | Axes types | `embedded_charts::axes::traits` |
+| `calculate_nice_range` | Axis range calculation | `embedded_charts::axes::range` |
+| `calculate_nice_ranges_from_bounds` | Axis range calculation | `embedded_charts::axes::range` |
+| `calculate_nice_ranges_separate_config` | Axis range calculation | `embedded_charts::axes::range` |
+| `RangeCalculationConfig` | Axis range calculation | `embedded_charts::axes::range` |
+| `CustomGrid` | Grid types | `embedded_charts::grid` |
+| `CustomGridBuilder` | Grid types | `embedded_charts::grid` |
+| `GridBuilder` | Grid types | `embedded_charts::grid` |
+| `GridContainer` | Grid types | `embedded_charts::grid` |
+| `GridLineStyle` | Grid types | `embedded_charts::grid` |
+| `GridType` | Grid types | `embedded_charts::grid` |
+| `GridVisibility` | Grid types | `embedded_charts::grid` |
+| `LinearGridBuilder` | Grid types | `embedded_charts::grid` |
+| `MajorGridStyle` | Grid types | `embedded_charts::grid` |
+| `MinorGridStyle` | Grid types | `embedded_charts::grid` |
+| `TickBasedGrid` | Grid types | `embedded_charts::grid` |
+| `TickBasedGridBuilder` | Grid types | `embedded_charts::grid` |
+| `DefaultGridRenderer` | Grid types | `embedded_charts::grid::traits` |
+| `GridConfiguration` | Grid types | `embedded_charts::grid::traits` |
+| `GridRenderer` | Grid types | `embedded_charts::grid::traits` |
+| `TickAlignedGrid` | Grid types | `embedded_charts::grid::traits` |
+| `ChartInstance` | Streaming types | `embedded_charts::data::streaming` |
+| `ChartInstanceConfig` | Streaming types | `embedded_charts::data::streaming` |
+| `ChartType` | Streaming types | `embedded_charts::data::streaming` |
+| `ErrorRecovery` | Streaming types | `embedded_charts::data::streaming` |
+| `ManagerConfig` | Streaming types | `embedded_charts::data::streaming` |
+| `ManagerMetrics` | Streaming types | `embedded_charts::data::streaming` |
+| `MemoryStrategy` | Streaming types | `embedded_charts::data::streaming` |
+| `MonitoringLevel` | Streaming types | `embedded_charts::data::streaming` |
+| `PipelineConfig` | Streaming types | `embedded_charts::data::streaming` |
+| `PipelineMetrics` | Streaming types | `embedded_charts::data::streaming` |
+| `SourceConfig` | Streaming types | `embedded_charts::data::streaming` |
+| `SourceState` | Streaming types | `embedded_charts::data::streaming` |
+| `StreamingChartManager` | Streaming types | `embedded_charts::data::streaming` |
+| `StreamingConfig` | Streaming types | `embedded_charts::data::streaming` |
+| `StreamingDataPipeline` | Streaming types | `embedded_charts::data::streaming` |
+| `StreamingDataSource` | Streaming types | `embedded_charts::data::streaming` |
+| `StreamingMetrics` | Streaming types | `embedded_charts::data::streaming` |
+| `SyncMode` | Streaming types | `embedded_charts::data::streaming` |
+| `SyncState` | Streaming types | `embedded_charts::data::streaming` |
+| `UnifiedStreamingBuffer` | Streaming types | `embedded_charts::data::streaming` |
+| `ChartRenderer` | Rendering types | `embedded_charts::render` |
+| `ClippingRenderer` | Rendering types | `embedded_charts::render` |
+| `EnhancedChartRenderer` | Rendering types | `embedded_charts::render` |
+| `PrimitiveRenderer` | Rendering types | `embedded_charts::render` |
+| `AnimationFrameRenderer` | Rendering types | `embedded_charts::render` |
+| `TextRenderer` | Rendering types | `embedded_charts::render::text` |
+| `ChartMemoryManager` | Memory management | `embedded_charts::memory` |
+| `FixedCapacityCollections` | Memory management | `embedded_charts::memory` |
+| `LabelStorage` | Memory management | `embedded_charts::memory` |
+| `ManagedSlidingWindow` | Memory management | `embedded_charts::memory` |
+| `MemoryStats` | Memory management | `embedded_charts::memory` |
+| `fluent_quick` | Fluent API | `embedded_charts::fluent::quick` |
+| `String` | heapless | `embedded_charts::heapless` |
+| `Vec` | heapless | `embedded_charts::heapless` |
+| `sizes` | heapless utilities | `embedded_charts::heapless_utils` |
+| `string` | heapless utilities | `embedded_charts::heapless_utils` |
+| `vec` | heapless utilities | `embedded_charts::heapless_utils` |
+| `CircularBuffer` | heapless utilities | `embedded_charts::heapless_utils` |
+| `HeaplessConfig` | heapless utilities | `embedded_charts::heapless_utils` |
+| `HeaplessPool` | heapless utilities | `embedded_charts::heapless_utils` |
+| `heapless_string!` | Macros | `embedded_charts::heapless_string!` (crate root) |
+| `heapless_vec!` | Macros | `embedded_charts::heapless_vec!` (crate root) |
 
 ## 2. Inventory of the crate root (`src/lib.rs`)
 
@@ -515,18 +493,18 @@ The cells count files that name the item through `embedded_charts::<item>` (in a
 | `pub mod data` | 372 | `streaming` needs `animations` | 6 | · | 27 | 1 | 6 | · | · | · | Keep. `data::streaming::*` is also re-exported at `data::`; the documented path after the prelude change is `data::streaming::`. |
 | `pub mod fluent` | 373 | – | · | · | · | · | · | · | · | · | Keep. No consumer uses it; only its own doc-tests do. `FluentChart` and `ChartPreset` stay in the prelude, `fluent_quick` leaves it. |
 | `pub mod layout` | 374 | – | · | · | 1 | · | · | · | · | · | Keep. |
-| `pub mod render` | 375 | `aa` needs `anti-aliasing` | 1 | · | 4 | · | 2 | · | 1 | · | Keep `render::base` items by path, out of the prelude. `render::optimized` and its re-exports (`DisplayType`, `EPaperRenderer`, `OLEDRenderer`, `OptimizedRenderer`, `TFTRenderer`): pending plan #711's measurements, no decision here. |
+| `pub mod render` | 375 | `aa` needs `anti-aliasing` | 1 | · | 4 | · | 2 | · | 1 | · | Keep `render::base` items by path, out of the prelude. `render::optimized` and its re-exports (`DisplayType`, `EPaperRenderer`, `OLEDRenderer`, `OptimizedRenderer`, `TFTRenderer`): removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
 | `pub mod style` | 376 | – | 1 | · | 10 | · | · | · | · | · | Keep. |
 | `pub mod grid` | 379 | – | · | · | 5 | · | · | · | · | · | Keep. Only the core names stay in the prelude. |
 | `pub mod animation` | 383 | `animations` | 2 | · | 2 | · | · | · | · | · | Keep. |
 | `pub mod time` | 386 | – | · | · | 1 | · | · | · | · | · | Keep. |
 | `pub mod axes` | 388 | – | 1 | · | 13 | · | · | · | · | · | Keep. Only the core names stay in the prelude. |
 | `pub mod legend` | 390 | – | · | · | · | · | · | · | · | · | Keep. Only the standard legend stays in the prelude. |
-| `pub mod memory` | 393 | – | · | · | 1 | · | · | · | · | · | Keep by path, out of the prelude. One test file is its only consumer. |
-| `pub mod platform` | 396 | children per target | 1 | · | 1 | · | 1 | · | 1 | · | Pending plan #711's measurements, no decision here. |
-| `pub mod heapless_utils` | 399 | – | · | · | · | · | · | · | · | · | Keep by path, out of the prelude. No consumer. |
+| `pub mod memory` | 393 | – | · | · | 1 | · | · | · | · | · | Keep by path; out of the prelude since `e2d427c`. One test file is its only consumer. |
+| `pub mod platform` | 396 | children per target | 1 | · | 1 | · | 1 | · | 1 | · | Removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
+| `pub mod heapless_utils` | 399 | – | · | · | · | · | · | · | · | · | Keep by path; out of the prelude since `e2d427c`. No consumer. |
 | `pub mod dashboard` | 402 | – | 1 | · | 1 | · | · | · | · | · | Keep. Not in the prelude, which is right. `src/dashboard/panel.rs` is not in the module tree (section 3.10). |
-| `pub mod prelude` | 405 | – | 42 | 2 | 34 | 2 | 8 | 1 | 1 | 2 | Narrow (section 4.1). The counts are the files with `prelude::*`. |
+| `pub mod prelude` | 405 | – | 42 | 2 | 34 | 2 | 8 | 1 | 1 | 2 | Narrowed by `e2d427c` (section 4.1, done); `GridOrientation` is the remaining DEFERRED name. The counts are the files with `prelude::*`. |
 | `pub mod error` | 408 | – | 1 | · | 21 | · | · | · | · | · | Keep, narrow (section 4.2). |
 | `pub mod interaction` | 412 | `interaction` | 1 | · | · | 1 | · | · | · | · | Reserved for #707, no decision here. |
 | `pub use embedded_graphics` | 415 | – | · | · | · | · | · | · | · | · | Keep. POLICY.md tells users to prefer it. |
@@ -537,11 +515,11 @@ The cells count files that name the item through `embedded_charts::<item>` (in a
 
 Private items: `extern crate std` (line 360) and `extern crate alloc` (line 365). The crate-level attributes `#![deny(missing_docs)]` and `#![deny(unsafe_code)]` stay.
 
-`src/lib.rs` needs no change for the proposal. The module list in its docs (lines 336 to 350) does not mention `dashboard`, `heapless_utils`, `platform` or `interaction`; that is a documentation gap for the prelude item to close if it touches the file.
+`src/lib.rs` needs no change for the proposal and is unchanged since `0ba9011` (`e2d427c` did not touch it). It exports exactly the 24 items above: 19 `pub mod` (plus `config`), `pub use embedded_graphics`, `pub use heapless`, `pub use math::{Math, Number}`, `pub const VERSION`. The module list in its docs (lines 336 to 350) does not mention `dashboard`, `heapless_utils`, `platform` or `interaction`; that is a documentation gap for the prelude item to close if it touches the file.
 
 ## 3. Error types
 
-`src/error.rs` defines `ErrorContext`, `ChartError`, `DataError`, `DataErrorKind`, `AnimationError` (feature `animations`), `LayoutError`, `RenderError`, five `*Result` aliases, five `From` impls, `Display` for the five enums and, with `std`, `std::error::Error` for them. `ErrorRecovery` is in `src/data/streaming.rs:274`. None of them is `#[non_exhaustive]`; nothing in the crate is.
+`src/error.rs` defines `ErrorContext`, `ChartError`, `DataError`, `DataErrorKind`, `AnimationError` (feature `animations`), `LayoutError`, `RenderError`, five `*Result` aliases, five `From` impls, `Display` for the five enums and, with `std`, `std::error::Error` for them. `ErrorRecovery` is in `src/data/streaming.rs:274`. None of them is `#[non_exhaustive]`; nothing in the crate is. `src/error.rs` is unchanged since `0ba9011`, so this section and its line numbers hold on the tip. `ErrorRecovery` left the prelude in `e2d427c` (1.6).
 
 In the tables, "constructed" is every place that builds the value (including `map_err` closures), "matched" is every `match` arm, `matches!`, `if let` or comparison. Unit tests inside `src/` and doc comments are not listed as sites; they are counted in the last column. A plan number after a file means the file is reserved for that plan. The only `src/` matches are the `Display` and `Error::source` impls in `src/error.rs`: no code in the crate ever inspects an error it receives.
 
@@ -646,7 +624,7 @@ In the tables, "constructed" is every place that builds the value (including `ma
 
 ### 3.9 `ErrorRecovery`
 
-`pub enum ErrorRecovery { StopOnError, ContinueOnError, RetryOnError }` (`src/data/streaming.rs:274`, feature `animations`) is the type of the public field `PipelineConfig::error_recovery` (`:256`). The field is set once, in `PipelineConfig::default()` (`:303`), and **never read**: the pipeline behaves the same for every value. `StopOnError` and `RetryOnError` are never constructed. No example, test, bench or hardware crate names the type or the field. It is in the prelude today.
+`pub enum ErrorRecovery { StopOnError, ContinueOnError, RetryOnError }` (`src/data/streaming.rs:274`, feature `animations`) is the type of the public field `PipelineConfig::error_recovery` (`:256`). The field is set once, in `PipelineConfig::default()` (`:303`), and **never read**: the pipeline behaves the same for every value. `StopOnError` and `RetryOnError` are never constructed. No example, test, bench or hardware crate names the type or the field. It was in the prelude; `e2d427c` removed it (reach it as `data::streaming::ErrorRecovery`).
 
 ### 3.10 Findings
 
@@ -675,6 +653,8 @@ Overlapping:
 
 ## 4. Proposal
 
+**Status column.** Rows of 4.1 tagged NOW and carried out by `e2d427c` are marked *done in `e2d427c`*. Everything else in 4.2 to 4.5 is still a proposal.
+
 **NOW** means a follow-up item of this plan can do it without touching a reserved file. **DEFERRED** means it needs an edit in `src/chart/**` (plan #709), `src/platform/**` or `src/render/optimized.rs` (#711), `hardware/**` (#710), or `src/chart/heatmap.rs`, `src/chart/boxplot.rs`, `src/chart/error_bar.rs`, `src/interaction.rs` (#707); it waits for that plan to finish and is not part of the follow-up items. Per-name proposals for the prelude are in the last column of the tables in section 1; the tables here give them per area with the reason.
 
 Hard constraint, applied throughout: a name that `hardware/frdm-mcxa153`, `hardware/m5stack-core-basic` or `examples/boards/*` takes from `prelude::*` stays in the prelude (section 4.5).
@@ -683,36 +663,36 @@ Hard constraint, applied throughout: a name that `hardware/frdm-mcxa153`, `hardw
 
 | Area | Proposal | Tag | Names | Reason |
 |---|---|---|---|---|
-| Math | move out | NOW | `Math`, `Number`, `NumericConversion` | Backend plumbing. `Math` and `Number` are also at the crate root. |
+| Math | move out | NOW, **done in `e2d427c`** | `Math`, `Number`, `NumericConversion` | Backend plumbing. `Math` and `Number` are also at the crate root. |
 | Core traits | keep | – | all 10 | Needed for `.draw()`, `.build()`, `.config()`. |
 | Legend, standard | keep | – | `Legend`, `LegendBuilder`, `LegendEntry`, `LegendEntryType`, `LegendRenderer`, `LegendStyle`, `LegendOrientation`, `LegendAlignment`, `LegendPos`, `PositionCalculator`, `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer` | The legend the examples build. `PositionCalculator` is how 7 examples place it. |
-| Legend, other | move out | NOW | `BackgroundStyle`, `CompactLegend`, `CompactLegendBuilder`, `CustomLegend`, `CustomLegendBuilder`, `DefaultLegend`, `DefaultLegendEntry`, `DefaultLegendRenderer`, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle`, `CompactLegendEntry`, `CustomLayoutParams`, `CustomLegendEntry`, `LegendMarkerShape`, `LegendMarkerStyle`, `StandardLegendEntry`, `SymbolShape` | Variants and style parts no consumer names, except `LegendMargins` and `SymbolShape` (3 examples). `TextStyle` collides with embedded-graphics. |
+| Legend, other | move out | NOW, **done in `e2d427c`** | `BackgroundStyle`, `CompactLegend`, `CompactLegendBuilder`, `CustomLegend`, `CustomLegendBuilder`, `DefaultLegend`, `DefaultLegendEntry`, `DefaultLegendRenderer`, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle`, `CompactLegendEntry`, `CustomLayoutParams`, `CustomLegendEntry`, `LegendMarkerShape`, `LegendMarkerStyle`, `StandardLegendEntry`, `SymbolShape` | Variants and style parts no consumer names, except `LegendMargins` and `SymbolShape` (3 examples). `TextStyle` collides with embedded-graphics. |
 | Axes, core | keep | – | `Axis`, `AxisOrientation`, `AxisPosition`, `LinearAxis`, `LinearAxisBuilder` | What a chart with axes needs. |
-| Axes, internals | move out | NOW | `AxisConfig`, `AxisStyle`, `AxisValue`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `TickStyle`, `presets`, `AxisRenderer`, `Tick`, `TickGenerator` | Tick generation and rendering internals. `presets` is a lowercase module name in a glob. |
-| Axis range helpers | move out | NOW | `calculate_nice_range`, `calculate_nice_ranges_from_bounds`, `calculate_nice_ranges_separate_config`, `RangeCalculationConfig` | Helpers; one example uses them. |
+| Axes, internals | move out | NOW, **done in `e2d427c`** | `AxisConfig`, `AxisStyle`, `AxisValue`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `TickStyle`, `presets`, `AxisRenderer`, `Tick`, `TickGenerator` | Tick generation and rendering internals. `presets` is a lowercase module name in a glob. |
+| Axis range helpers | move out | NOW, **done in `e2d427c`** | `calculate_nice_range`, `calculate_nice_ranges_from_bounds`, `calculate_nice_ranges_separate_config`, `RangeCalculationConfig` | Helpers; one example uses them. |
 | Grid, core | keep | – | `Grid`, `GridSystem`, `GridStyle`, `GridSpacing`, `LinearGrid` | What a chart with a grid needs. |
-| Grid, internals | move out | NOW | `CustomGrid`, `CustomGridBuilder`, `GridBuilder`, `GridContainer`, `GridLineStyle`, `GridType`, `GridVisibility`, `LinearGridBuilder`, `MajorGridStyle`, `MinorGridStyle`, `TickBasedGrid`, `TickBasedGridBuilder`, `DefaultGridRenderer`, `GridConfiguration`, `GridRenderer`, `TickAlignedGrid` | Grid internals. The grid tests already import them by path. |
+| Grid, internals | move out | NOW, **done in `e2d427c`** | `CustomGrid`, `CustomGridBuilder`, `GridBuilder`, `GridContainer`, `GridLineStyle`, `GridType`, `GridVisibility`, `LinearGridBuilder`, `MajorGridStyle`, `MinorGridStyle`, `TickBasedGrid`, `TickBasedGridBuilder`, `DefaultGridRenderer`, `GridConfiguration`, `GridRenderer`, `TickAlignedGrid` | Grid internals. The grid tests already import them by path. |
 | Grid | move out | DEFERRED (#709) | `GridOrientation` | The doc-test of `LineChart::set_grid` (`src/chart/line.rs:403`) takes it from the prelude. Move it out when that doc-test can be edited. |
 | Chart types: line, curve, bar, pie, scatter, gauge, stacked, animated | keep | – | all | Chart types, builders and their styles are what the prelude is for. A second pass over the scatter and gauge style structs waits for #709. |
 | Chart types: heatmap, box plot, error bars; interaction | keep | DEFERRED (#707) | 22 names | Plan #707 owns these modules and decides what of them belongs in the prelude. No change here. |
 | Data | keep | – | all 13 | Series, points and bounds. |
-| Streaming | move out | NOW | all 20, including `ErrorRecovery` | Streaming manager and pipeline internals. `ChartType`, `SyncMode`, `SourceState` are generic names. One example uses 5 of them. |
+| Streaming | move out | NOW, **done in `e2d427c`** | all 20, including `ErrorRecovery` | Streaming manager and pipeline internals. `ChartType`, `SyncMode`, `SourceState` are generic names. One example uses 5 of them. |
 | Style, theme, palettes | keep | – | all 13 | Styles. |
 | Layout | keep | – | `ChartLayout`, `ComponentPositioning`, `Viewport` | Small, and layout is part of placing a chart. |
-| Rendering | move out | NOW | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`, `AnimationFrameRenderer`, `TextRenderer` | Renderers. |
-| Memory | move out | NOW | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats` | Memory managers. |
+| Rendering | move out | NOW, **done in `e2d427c`** | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`, `AnimationFrameRenderer`, `TextRenderer` | Renderers. |
+| Memory | move out | NOW, **done in `e2d427c`** | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats` | Memory managers. |
 | Errors and results | keep | – | all 10 | Error and result types. `ErrorContext` and `DataErrorKind` stay out of the prelude, reached as `error::`. |
 | Animation | keep | – | all 7 | The `animations` feature's user-facing types. |
 | Time | keep | – | all 6 | Needed to drive animations. |
-| Fluent | keep `FluentChart`, `ChartPreset`; move out `fluent_quick` | NOW | `fluent_quick` | An alias nobody uses, next to `prelude::quick`. |
+| Fluent | keep `FluentChart`, `ChartPreset`; move out `fluent_quick` | NOW, **done in `e2d427c`** | `fluent_quick` | An alias nobody uses, next to `prelude::quick`. |
 | embedded-graphics | keep | – | `BinaryColor`, `Rgb565`, `Circle`, `Line`, `Rectangle`, the prelude glob | The board crates take `Point`, `Size`, `DrawTarget`, `RgbColor` and `PixelColor` from it (section 4.5). |
-| heapless | move out | NOW | `String`, `Vec` | They replace the standard `String` and `Vec` in every file that imports the glob. |
-| heapless utilities | move out | NOW | `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool`, `heapless_string!`, `heapless_vec!` | Heapless pools and helpers; no consumer. The macros stay at the crate root. |
+| heapless | move out | NOW, **done in `e2d427c`** | `String`, `Vec` | They replace the standard `String` and `Vec` in every file that imports the glob. |
+| heapless utilities | move out | NOW, **done in `e2d427c`** | `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool`, `heapless_string!`, `heapless_vec!` | Heapless pools and helpers; no consumer. The macros stay at the crate root. |
 | Macros | keep | – | `data_points!`, `chart_config!` | Used by the docs. |
-| `prelude::types` | remove two aliases | NOW | `StandardMemoryManager`, `StandardLabelStorage` | Aliases of memory types that leave the prelude. They exist only here, so they are removed, not moved. No user. |
+| `prelude::types` | remove two aliases | NOW, **done in `e2d427c`** | `StandardMemoryManager`, `StandardLabelStorage` | Aliases of memory types that leave the prelude. They exist only here, so they are removed, not moved. No user. |
 | `prelude::types` (rest), `prelude::constants`, `prelude::quick` | keep | – | 38 names | No change. |
 
-Nothing is merged or renamed in the prelude, and nothing is added.
+Nothing is merged or renamed in the prelude, and nothing is added. After `e2d427c` the only open prelude row is `GridOrientation` (DEFERRED, #709); the doc-test of `LineChart::set_grid` still takes it from the prelude. The "Fluent" row (keep `FluentChart`, `ChartPreset`; move out `fluent_quick`) is done: the prelude has `pub use crate::fluent::{Chart as FluentChart, ChartPreset}` only.
 
 ### 4.2 Error types
 
@@ -737,7 +717,7 @@ Nothing is merged or renamed in the prelude, and nothing is added.
 
 ### 4.3 Crate root
 
-No change to `src/lib.rs` items (section 2). `platform` and `render::optimized`: pending plan #711's measurements, no decision here.
+No change to `src/lib.rs` items (section 2). `platform` and `render::optimized` are removed (or hidden with `#[doc(hidden)]`, and the `render::` re-exports dropped) only if the board measurements in `hardware/MEASURING.md` show no benefit; with a benefit they stay. No decision here. **Would break** (if removed): `hardware/m5stack-core-basic` (`platform::{GenericPlatform, PlatformOptimized}`, `platform::esp32::ESP32Platform`, `render::{OptimizedRenderer, TFTRenderer}`) and `examples/platform_optimized_chart.rs`. **Migration:** none for the default build, which uses the generic path; board crates drop the platform types.
 
 ### 4.4 Not covered, left open
 
@@ -747,6 +727,8 @@ No change to `src/lib.rs` items (section 2). `platform` and `render::optimized`:
 - **Glob re-exports** (`chart::*`, `axes::*`, `data::*`, `style::*`, `math::backends::*`) make every `pub` item of the underlying files API. Listing them needs `cargo public-api` or rustdoc JSON on the tip that #707, #709 and #711 leave behind.
 
 ### 4.5 Names the hardware and board crates need
+
+Still true on the tip: `e2d427c` kept every name below (its message says so).
 
 Measured by replacing `use embedded_charts::prelude::*;` with an explicit list and compiling (`cargo check`, each crate for its own target) until no name was missing. `hardware/m5stack-core-basic` could not be compiled here (no Xtensa toolchain on this machine), so its row comes from reading `src/main.rs`: the chart types it names plus the two traits its `.build()`, `.draw()` and `.config()` calls need. It imports `embedded_graphics::prelude::*` and its primitives itself.
 
@@ -770,7 +752,7 @@ All of them are "keep" in section 4.1. Outside the prelude, `hardware/m5stack-co
 
 ### 4.6 The proposal was tried
 
-The NOW rows were applied to a scratch copy of commit `32d879d` and built. The scratch copy is not part of this change.
+This trial predates `e2d427c`; its prelude half is what `e2d427c` then did. The NOW rows were applied to a scratch copy of commit `32d879d` and built. The scratch copy is not part of this change.
 
 Prelude (section 4.1):
 
@@ -796,7 +778,9 @@ Error types (section 4.2), on top of the above:
 
 Each item adds its entries under `## [Unreleased]` in `docs/CHANGELOG.md`, in a `### Breaking changes` section placed first (as in `[0.4.0]`); the section does not exist under Unreleased yet, so the first item to land creates it. Each runs the project checks: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`, `cargo test --all-features`, `cargo +1.88.0 check --all-features`, and the `thumbv6m-none-eabi` build without `alloc`. No item changes the imports of `hardware/frdm-mcxa153`, so its `thumbv8m.main-none-eabi` build is only needed as a safety check for (b).
 
-### (a) errors-narrow
+### (a) errors-narrow — still open
+
+Not on the tip. Work of the same name is in flight in plans #713 and #715 (not merged here); reconcile this section with whichever lands.
 
 Files: `src/error.rs`, `src/data/streaming.rs` (`ErrorRecovery` only), `src/axes/builder.rs`, `src/dashboard/layout.rs`, `src/dashboard/panel.rs`, `src/legend/builder.rs`, `src/legend/mod.rs`, `src/legend/traits.rs`, `src/legend/types.rs`, `tests/error_comprehensive.rs`. No file under `src/chart/`, `src/platform/`, `hardware/`, and not `src/render/optimized.rs` or `src/interaction.rs`.
 
@@ -815,7 +799,9 @@ CHANGELOG, under `### Breaking changes`:
 > - **Converting a `LayoutError` or `RenderError` into a `ChartError` keeps the source error:** `From<LayoutError>` now gives `ChartError::LayoutError(e)` (it was `ChartError::InvalidConfiguration`) and `From<RenderError>` gives `ChartError::RenderError(e)` (it was `ChartError::RenderingError`). Code that matched the old variants after a `?` must match the new ones.
 > - **`impl From<&str> for DataError` is removed.** It discarded the message and returned `DataError::InvalidDataPoint`; use `DataError::invalid_data_point(operation)`.
 
-### (b) prelude-narrow
+### (b) prelude-narrow — DONE in `e2d427c`
+
+**Status: carried out by `e2d427c` at `2d06214`.** The list below is kept as the record of what moved and the migration table; check names against 1.6. The module docs of `src/prelude.rs` were rewritten as step 5 asked; the changelog entries are in `docs/CHANGELOG.md`.
 
 Files: `src/prelude.rs`, `src/lib.rs` (docs only, if at all), and the 6 example files below. No hardware crate, board example, bench or test needs a change.
 
@@ -877,7 +863,9 @@ CHANGELOG, under `### Breaking changes`:
 > - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 > - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `memory::ChartMemoryManager<4096>` and `memory::LabelStorage<16, 32>`.
 
-### (c) prelude-pin
+### (c) prelude-pin — still open
+
+Not started; `e2d427c` added no pin tests. It can run now that (b) is done.
 
 It runs after (b). Files: a new `tests/prelude_pin.rs`, and `compile_fail` doc-tests in the module docs of `src/prelude.rs`. What it pins:
 
@@ -894,9 +882,43 @@ CHANGELOG: no breaking change. One line under `### Added`:
 
 > - Compile tests that pin the contents of the prelude (`tests/prelude_pin.rs` and `compile_fail` doc-tests in `src/prelude.rs`).
 
+## 6. Breakage list and migration
+
+Refreshed at `2d06214`. Section 6.1 lists what the proposals that are still open would break; 6.2 is the migration note for each, and for the part that `e2d427c` already broke. All of it is 0.x, so each lands directly under `### Breaking changes` in `docs/CHANGELOG.md` (POLICY.md).
+
+### 6.1 Breakage list
+
+| # | Proposal (section) | State | Who breaks | Where it shows in this repository |
+|---|---|---|---|---|
+| B0 | Prelude narrowed, 95 names + 2 aliases (4.1, 5b) | **done, `e2d427c`** | Any `use embedded_charts::prelude::*` file that names a moved item, and any file that relied on the glob's `String`/`Vec` being `heapless`'s | 6 examples (fixed in the commit); no hardware crate, board example, bench or test |
+| B1 | `#[non_exhaustive]` on `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError`, `ErrorContext`, `ErrorRecovery` (4.2) | open | A `match` on one of the enums without a wildcard arm; a struct literal of `ErrorContext` | `tests/error_comprehensive.rs`; none in examples, benches, hardware |
+| B2 | `ChartError::ConfigurationError` merged into `InvalidConfiguration` (4.2) | open | Code that names or matches `ConfigurationError` | `tests/error_comprehensive.rs:66` |
+| B3 | `From<LayoutError>` and `From<RenderError>` for `ChartError` keep the source (4.2) | open | Code that matched `InvalidConfiguration` or `RenderingError` after a `?` on those errors | `tests/error_comprehensive.rs:86,91` |
+| B4 | `From<&str> for DataError` removed (4.2) | open | Code that turned a `&str` into a `DataError` with `?` or `.into()` | `tests/error_comprehensive.rs:213` |
+| B5 | `GridOrientation` out of the prelude (4.1, DEFERRED #709) | open, waits for #709 | Files that take it from the glob | doc-test of `LineChart::set_grid` (`src/chart/line.rs:403`); 3 test files |
+| B6 | `ErrorRecovery` and `PipelineConfig::error_recovery` removed or implemented (4.2, open question) | open | Code that sets the field | none in this repository |
+| B7 | `ChartError::RenderingError`, `InsufficientData`, `MemoryFull`, `InvalidData` merged with the `DataError`/`RenderError` variants; the `DataError` constants replaced (4.2, DEFERRED #709/#707) | open, waits | Matches and constructions of the merged variants | 44 of 78 `RenderingError` sites are in `src/chart/**`; tests 5 to 7 files |
+| B8 | `platform` and `render::optimized` removed or hidden (4.3) | **only if `hardware/MEASURING.md` shows no benefit** | Code that imports `platform::*`, `render::OptimizedRenderer` and the other four re-exports | `hardware/m5stack-core-basic`, `examples/platform_optimized_chart.rs` |
+
+### 6.2 Migration
+
+- **B0 (already in the tip).** Import by module path; the table in 5(b) and section 1.6 give the path of every moved name. Glob users who relied on `String`/`Vec` now get the standard types; use `embedded_charts::heapless::{String, Vec}` for the heapless ones. `StandardMemoryManager` becomes `memory::ChartMemoryManager<4096>`, `StandardLabelStorage` becomes `memory::LabelStorage<16, 32>`.
+- **B1.** Add `_ => ...` to every `match` on these enums. Build an `ErrorContext` with `ErrorContext::new(..)` or `with_numeric(..)`, never a struct literal; read its public fields as before.
+- **B2.** Replace `ChartError::ConfigurationError` with `ChartError::InvalidConfiguration`; it already meant the same.
+- **B3.** `?` now gives `ChartError::LayoutError(e)` and `ChartError::RenderError(e)`. Match those, or `e.source()` under `std`, instead of `InvalidConfiguration` / `RenderingError`.
+- **B4.** Use `DataError::invalid_data_point(operation)`, or write the variant.
+- **B5.** Add `use embedded_charts::grid::traits::GridOrientation;` (also reachable as `embedded_charts::grid::GridOrientation` through the module glob).
+- **B6.** If it is removed, drop the assignment; the pipeline never read the field.
+- **B7.** Not yet specified beyond 4.2; do after #709 and #707 land, in one commit per merge, with a `_` arm already in place from B1.
+- **B8.** Only after the measurements. If removed, switch the board firmware to the generic renderer and the generic `PlatformOptimized` default; if kept, no migration.
+
+Changelog wording for the open items is the quoted text in 5(a); the wording for B0 is already in `docs/CHANGELOG.md`.
+
 ---
 
 # Part 2: Decisions for plan #713 (binding for the narrowing steps)
+
+> **Status at `2d06214`.** Part 2 describes the prelude *before* `e2d427c`: its section 8.1 lists the 53 `pub use` lines of that file and its line numbers are those of `5bf221a`. The tip does not follow Part 2: `e2d427c` carried out section 5(b) of Part 1, which is narrower than Part 2's section 8 (for example `AnimatedChart`, `LegendPos`, `Theme` helpers, `prelude::quick`, `constants`, `types`, time and animation types all remained in the prelude). Rows of Part 2 that name items still exported are decisions not taken; rows for items listed in 1.6 are overtaken. Part 2's error decisions (section 10) are open; `src/error.rs` is unchanged.
 
 > **Note added when this part was carried onto `main`.** Part 2 was written against the earlier proposal that was in this file (commit `65b0cd4`; read it with `git show 65b0cd4:docs/API_REVIEW.md`). `main` has since replaced that text with sections 1 to 5 above (plan #715). In Part 2, "Part 1", its section numbers 1 to 6, its findings F1 to F7 and its open questions all mean the `65b0cd4` text, not the sections above. Part 2 and sections 1 to 5 have not been reconciled: the plan #713 steps (section 12) follow Part 2, the plan #715 items follow section 5. The baselines in `docs/api/` (section 7) serve both.
 
