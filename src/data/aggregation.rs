@@ -86,8 +86,8 @@
 use crate::data::{DataPoint, DataSeries, StaticDataSeries};
 use crate::error::{DataError, DataResult};
 
-#[cfg(all(not(feature = "std"), feature = "floating-point"))]
-use micromath::F32Ext;
+#[cfg(not(feature = "std"))]
+use crate::math::f32ops::F32Ops;
 
 /// Strategy for aggregating multiple data points into a single representative point
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

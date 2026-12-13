@@ -8,8 +8,8 @@ use core::fmt::Debug;
 use alloc::boxed::Box;
 
 // Import math traits based on feature flags
-#[cfg(all(feature = "floating-point", not(feature = "std")))]
-use micromath::F32Ext;
+#[cfg(not(feature = "std"))]
+use crate::math::f32ops::F32Ops;
 
 /// Trait for axis scale transformations
 pub trait ScaleTransform: Debug {

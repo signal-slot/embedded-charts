@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Viewport zoom/pan and nearest-point hit testing** (opt-in `interaction` feature): `DataViewport`, `find_nearest_point` and `draw_highlight`, independent of the input device. Builds without an allocator.
 
 ### Changed
+- **The crate is now `no_std` whenever `std` is off**, so `--no-default-features --features <backend>` (`libm-math`, `fixed-point`, `integer-math`, `cordic-math`) now builds for bare-metal targets such as `thumbv6m-none-eabi` instead of failing with `can't find crate for std`. The `no_std` feature is unchanged (it still enables `floating-point`) and the selection precedence of the math backends is unchanged. This is not transparent for consumers that build without `std`: they now also lose the std-only items, such as the `Box`/`String`/`Vec` re-exports in the prelude and the `std::error::Error` impls; enable `std` or `alloc` to get them back. The `f32` calls that needed `std` or micromath in `axes/scale.rs`, `data/aggregation.rs` and `render/base.rs` now go through a private helper that uses micromath, libm or a core-only fallback per backend.
 - **Gradient and pattern fills draw one row (or column) per call:** pattern and radial-gradient rectangle fills use `fill_contiguous` per row, linear gradient columns and `draw_horizontal_line` use `fill_solid`, instead of one `Pixel` or 1-px `Line` draw each. Colours are unchanged. Far fewer bus transactions on SPI panels without a frame buffer.
 
 ### Fixed
