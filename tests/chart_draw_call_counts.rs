@@ -190,13 +190,22 @@ fn gauge_counts(zones: bool) -> Counts {
     t.counts
 }
 
+// Bounds re-pinned after b1b188a ("perf: draw gauge arcs and zones as
+// horizontal fill_solid spans"). The old bounds (133 / 193 calls) counted the
+// thick `Line` segments of the previous implementation, one `draw_iter` each.
+// The arcs are now one height-1 `fill_solid` per row run (~229 calls), so the
+// call count is higher by design while `draw_iter` drops to 3 calls and the
+// total pixel count stays far below the old pixel bounds. Measured:
+// default 232 calls, three zones 229 calls (floating-point backend). These
+// tests only run with the `gauge` feature, i.e. under --all-features, which is
+// why the mismatch was not seen with default features.
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_default_draw_calls() {
     check(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        133,
+        236,
         6292,
     );
 }
@@ -207,7 +216,7 @@ fn gauge_three_zones_draw_calls() {
     check(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        193,
+        236,
         9352,
     );
 }
