@@ -89,6 +89,37 @@ impl GridLayout {
         Rectangle::new(Point::new(x, y), Size::new(width, height))
     }
 
+    /// Viewports for the first `panel_count` cells in row-major order,
+    /// without an intermediate position list.
+    pub(super) fn calculate_auto_viewports<const N: usize>(
+        &self,
+        total_viewport: Rectangle,
+        panel_count: usize,
+        spacing: u32,
+    ) -> crate::error::ChartResult<Vec<Rectangle, N>> {
+        let mut viewports = Vec::new();
+        let mut index = 0;
+
+        'outer: for row in 0..self.rows {
+            for col in 0..self.cols {
+                if index >= panel_count {
+                    break 'outer;
+                }
+                let viewport = self.calculate_cell_viewport(
+                    total_viewport,
+                    GridPosition::new(row, col),
+                    spacing,
+                );
+                viewports
+                    .push(viewport)
+                    .map_err(|_| crate::error::ChartError::MemoryFull)?;
+                index += 1;
+            }
+        }
+
+        Ok(viewports)
+    }
+
     /// Calculate viewports for all panels in order
     pub fn calculate_viewports<const N: usize>(
         &self,

@@ -3,8 +3,7 @@
 #![cfg(feature = "std")]
 
 use embedded_charts::dashboard::{
-    DashboardLayout, GridLayout, GridPosition, LayoutPreset, SimpleDashboard,
-    MAX_DASHBOARD_CHARTS,
+    DashboardLayout, GridLayout, GridPosition, LayoutPreset, SimpleDashboard, MAX_DASHBOARD_CHARTS,
 };
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
@@ -29,8 +28,7 @@ fn fnv(rects: &[Rectangle]) -> u64 {
 fn all_simple(rows: u8, cols: u8, spacing: u32, count: usize) -> Vec<Rectangle> {
     let d = SimpleDashboard::new(rows, cols, spacing);
     let vp = Rectangle::new(Point::new(3, -7), Size::new(317, 241));
-    let v: heapless::Vec<Rectangle, MAX_DASHBOARD_CHARTS> =
-        d.get_all_viewports(vp, count).unwrap();
+    let v: heapless::Vec<Rectangle, MAX_DASHBOARD_CHARTS> = d.get_all_viewports(vp, count).unwrap();
     v.iter().copied().collect()
 }
 
@@ -52,7 +50,13 @@ fn expected(rows: u8, cols: u8, spacing: u32, count: usize) -> Vec<Rectangle> {
 
 #[test]
 fn simple_dashboard_matches_cellwise() {
-    for (r, c, s, n) in [(2, 2, 10, 3), (3, 3, 5, 9), (4, 4, 0, 16), (1, 3, 7, 2), (2, 2, 4, 0)] {
+    for (r, c, s, n) in [
+        (2, 2, 10, 3),
+        (3, 3, 5, 9),
+        (4, 4, 0, 16),
+        (1, 3, 7, 2),
+        (2, 2, 4, 0),
+    ] {
         assert_eq!(all_simple(r, c, s, n), expected(r, c, s, n), "{r}x{c}");
     }
 }
@@ -99,7 +103,9 @@ fn layout_calculate_viewports_matches() {
             );
         }
     }
-    assert!(DashboardLayout::Flexible.calculate_viewports(vp, 1, 0).is_err());
+    assert!(DashboardLayout::Flexible
+        .calculate_viewports(vp, 1, 0)
+        .is_err());
 }
 
 #[test]
