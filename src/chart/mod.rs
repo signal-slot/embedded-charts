@@ -211,6 +211,10 @@ pub mod scatter;
 #[cfg(feature = "gauge")]
 pub mod gauge;
 
+#[cfg(feature = "gauge")]
+#[cfg_attr(not(test), allow(dead_code))]
+mod gauge_spans;
+
 #[cfg(feature = "stacked-charts")]
 pub mod stacked;
 
