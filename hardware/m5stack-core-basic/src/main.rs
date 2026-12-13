@@ -1,30 +1,40 @@
 //! embedded-charts on an M5Stack Core Basic: ESP32, ILI9342C 320x240 on SPI.
 //!
-//! Measurement firmware: one flash serves many measurements. The command
-//! protocol, the scenarios (profile `m5stack-core-basic` of
-//! hardware/chart-bench: standard set line48, bar6, pie5r50), the result
-//! lines and the draw-stream checksum all come from chart-bench; this file
-//! only adds the panel, the clock and the serial port.
+//! Measurement firmware: one flash serves many measurements. It speaks two
+//! command sets on UART0 (the USB serial port, 115200 8N1, RX = GPIO3):
 //!
-//! After boot it prints `READY board=m5stack-core-basic backend=<backend>`
-//! and reads commands from UART0 (the USB serial port, 115200 8N1, RX =
-//! GPIO3). All output goes through esp-println, which writes UART0 TX
-//! itself; the `Uart` here only receives. Every non-empty command ends with
-//! `END`; see hardware/README.md for the commands and the `RUN` line.
+//! - the chart-bench protocol of hardware/chart-bench (profile
+//!   `m5stack-core-basic`: standard set line48, bar6, pie5r50): `list`,
+//!   `std [reps=<n>]`, `run kind=<line|bar|pie> ...`, `help`; see
+//!   hardware/README.md for its `RUN` line;
+//! - the optimization switches shared with the FRDM-MCXA153 firmware
+//!   (hardware/MEASURING.md), handled in [`switches`]:
+//!   `scn <k_sqrt|k_sin|k_cos|k_line|k_rect|line|bar|pie>`,
+//!   `opt platform <native|generic|math>`, `opt renderer <none|tft>` and
+//!   `run <1..1000>` (a bare number), which prints per run
+//!   `RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>`.
+//!
+//! `help` and `list` print the lines of both sets. After boot it prints
+//! `READY board=m5stack-core-basic backend=<backend>`. All output goes
+//! through esp-println, which writes UART0 TX itself; the `Uart` here only
+//! receives. Every non-empty command ends with a line starting with `END`
+//! (`END n=<runs>` after `run <n>`).
 //!
 //! Send one command (at most 80 bytes) at a time and wait for `END`: bytes
 //! that arrive during a draw wait in the 128-byte hardware RX FIFO.
 //!
 //! The charts are drawn straight to the panel through `mipidsi`: there is no
-//! frame buffer and no allocator. `us` is the mean of `reps` timed draws;
-//! `draw` is the FNV-1a checksum of the calls the chart made on its target
-//! (chart-bench's `HashTarget`), taken on one extra, untimed draw, and equals
-//! the host reference (`NullTarget`) for the same scenario. `stack`, `fnv`
-//! and `lit` are `-`: the panel keeps no frame and the stack is not measured.
+//! frame buffer and no allocator, and no `core::fmt`. In the chart-bench set
+//! `us` is the mean of `reps` timed draws; `draw` is the FNV-1a checksum of
+//! the calls the chart made on its target (chart-bench's `HashTarget`), taken
+//! on one extra, untimed draw, and equals the host reference (`NullTarget`)
+//! for the same scenario. `stack`, `fnv` and `lit` are `-`: the panel keeps
+//! no frame and the stack is not measured.
 //!
-//! The top 16 rows (y 0..16) are a strip no chart draws in. After every
-//! command that printed a `RUN` line it shows `<name> us=<us> draw=<hex>` of
-//! the last one.
+//! The top 16 rows (y 0..16) are a strip no chart draws in. It shows a label
+//! of the scenario and its checksum for the camera: `<name> us=<us>
+//! draw=<hex>` after a chart-bench command that printed a `RUN` line, and
+//! `<scn> <platform> <renderer> fnv=<hex>` after every run of `run <n>`.
 #![no_std]
 #![no_main]
 
@@ -58,6 +68,10 @@ use mipidsi::{
     options::{ColorInversion, ColorOrder},
     Builder,
 };
+
+mod switches;
+
+use switches::{Handled, Switches};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -221,31 +235,35 @@ impl<D: DrawTarget<Color = Rgb565>> BenchTarget for Panel<D> {
 }
 
 impl<D: DrawTarget<Color = Rgb565>> Panel<D> {
-    /// `<name> us=<us> draw=<hex>` of the last `RUN` line in the top strip.
-    fn label(&mut self, out: &Out) {
+    /// Clears the top strip and writes the concatenated `parts` into it
+    /// (cut at the 53 columns that fit; only ASCII reaches here).
+    fn label(&mut self, parts: &[&[u8]]) {
         let _ = self.display.fill_solid(&STRIP, Rgb565::BLACK);
         let mut text = [0u8; 53]; // 320 / 6 columns
         let mut n = 0;
-        let parts: [&[u8]; 5] = [
-            out.run_field(b"name"),
-            b" us=",
-            out.run_field(b"us"),
-            b" draw=",
-            out.run_field(b"draw"),
-        ];
         for part in parts {
-            for &b in part {
+            for &b in *part {
                 if n < text.len() {
                     text[n] = b;
                     n += 1;
                 }
             }
         }
-        // Only ASCII bytes reach here (chart-bench output).
         if let Ok(s) = core::str::from_utf8(&text[..n]) {
             let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
             let _ = Text::new(s, Point::new(4, 11), style).draw(&mut self.display);
         }
+    }
+
+    /// `<name> us=<us> draw=<hex>` of the last chart-bench `RUN` line.
+    fn label_last_run(&mut self, out: &Out) {
+        self.label(&[
+            out.run_field(b"name"),
+            b" us=",
+            out.run_field(b"us"),
+            b" draw=",
+            out.run_field(b"draw"),
+        ]);
     }
 }
 
@@ -317,6 +335,7 @@ fn main() -> ! {
     let mut clock = Clock { t0: Instant::now() };
     let mut out = Out::new();
     let mut lines = LineBuffer::new();
+    let mut switches = Switches::new();
     // An RX error (FIFO overflow, framing, glitch) spoils the line it hit.
     let mut rx_error = false;
     let mut chunk = [0u8; 16];
@@ -348,6 +367,12 @@ fn main() -> ! {
                 }
                 Push::Line(line) => {
                     out.forget_run();
+                    // `scn`, `opt` and `run <n>` are answered here; `help`
+                    // and `list` print their switch lines here and then the
+                    // chart-bench lines; everything else is chart-bench's.
+                    if switches.handle(line, &mut panel, &mut out) == Handled::Done {
+                        continue;
+                    }
                     chart_bench::run_command(
                         line,
                         &M5STACK_CORE_BASIC,
@@ -356,7 +381,7 @@ fn main() -> ! {
                         &mut out,
                     );
                     if out.last_run_len > 0 {
-                        panel.label(&out);
+                        panel.label_last_run(&out);
                     }
                 }
             }
