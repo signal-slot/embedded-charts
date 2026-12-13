@@ -273,7 +273,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                         Size::new(viewport.size.width, entry_height),
                     );
                     if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
+                        return Err(crate::error::ChartError::InvalidConfiguration);
                     }
                 }
             }
@@ -291,7 +291,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                         Size::new(entry_width, entry_height),
                     );
                     if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
+                        return Err(crate::error::ChartError::InvalidConfiguration);
                     }
 
                     x_offset += entry_width + legend.style.spacing.entry_spacing;
@@ -439,7 +439,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                         Size::new(viewport.size.width, entry_height),
                     );
                     if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
+                        return Err(crate::error::ChartError::InvalidConfiguration);
                     }
                 }
             }
@@ -457,7 +457,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                         Size::new(entry_width, entry_height),
                     );
                     if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
+                        return Err(crate::error::ChartError::InvalidConfiguration);
                     }
 
                     x_offset += entry_width + legend.style().spacing.entry_spacing;

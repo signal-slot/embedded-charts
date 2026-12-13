@@ -62,10 +62,6 @@ fn test_chart_error_display() {
             ChartError::InvalidConfiguration,
             "Invalid configuration provided",
         ),
-        (
-            ChartError::ConfigurationError,
-            "Configuration error occurred",
-        ),
     ];
 
     for (error, expected_msg) in errors {
@@ -83,12 +79,12 @@ fn test_chart_error_from_sub_errors() {
     // From LayoutError
     let layout_err = LayoutError::InsufficientSpace;
     let chart_err: ChartError = layout_err.into();
-    assert_eq!(chart_err, ChartError::InvalidConfiguration);
+    assert_eq!(chart_err, ChartError::LayoutError(layout_err));
 
     // From RenderError
     let render_err = RenderError::DrawingFailed;
     let chart_err: ChartError = render_err.into();
-    assert_eq!(chart_err, ChartError::RenderingError);
+    assert_eq!(chart_err, ChartError::RenderError(render_err));
 }
 
 #[test]
@@ -206,12 +202,6 @@ fn test_data_error_simple() {
     for (kind, expected) in kinds {
         assert_eq!(DataError::simple(kind), expected);
     }
-}
-
-#[test]
-fn test_data_error_from_str() {
-    let err: DataError = "some error message".into();
-    assert_eq!(err, DataError::InvalidDataPoint { context: None });
 }
 
 #[test]

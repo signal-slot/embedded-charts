@@ -270,7 +270,10 @@ pub enum SyncMode {
 }
 
 /// Error recovery strategy
+///
+/// The pipeline stores this value but does not act on it yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum ErrorRecovery {
     /// Stop pipeline on first error
     StopOnError,

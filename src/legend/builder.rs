@@ -136,7 +136,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -156,7 +156,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -170,7 +170,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -190,7 +190,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -204,7 +204,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -220,7 +220,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -229,7 +229,7 @@ where
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 
@@ -308,7 +308,7 @@ where
         let entry = CompactLegendEntry::new(label, entry_type)?;
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(self)
     }
 }

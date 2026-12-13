@@ -79,6 +79,7 @@ extern crate std;
 /// This struct provides additional context for errors while maintaining
 /// no_std compatibility by using static string references.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ErrorContext {
     /// The operation that was being performed when the error occurred
     pub operation: &'static str,
@@ -141,7 +142,26 @@ impl ErrorContext {
 ///     Err(e) => println!("Other error: {}", e),
 /// }
 /// ```
+///
+/// The enum is `#[non_exhaustive]`: a `match` outside this crate needs a
+/// wildcard arm, so adding a variant is not a breaking change.
+///
+/// ```rust,compile_fail
+/// use embedded_charts::error::ChartError;
+///
+/// fn describe(e: ChartError) -> &'static str {
+///     match e {
+///         ChartError::InsufficientData => "data",
+///         ChartError::InvalidRange => "range",
+///         ChartError::InvalidData => "invalid",
+///         ChartError::MemoryFull => "memory",
+///         ChartError::RenderingError => "render",
+///         ChartError::InvalidConfiguration => "config",
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChartError {
     /// Insufficient data to render the chart.
     ///
@@ -171,10 +191,6 @@ pub enum ChartError {
     ///
     /// Returned when chart configuration contains invalid or conflicting settings.
     InvalidConfiguration,
-    /// Configuration error occurred.
-    ///
-    /// More specific configuration error, typically with additional context.
-    ConfigurationError,
     /// Render error occurred.
     ///
     /// Specific rendering error with detailed error information.
@@ -228,6 +244,7 @@ pub enum ChartError {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DataError {
     /// Requested data series was not found.
     ///
@@ -365,6 +382,7 @@ impl DataError {
 
 /// Data error kinds for backwards compatibility
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DataErrorKind {
     /// Requested data series was not found
     SeriesNotFound,
@@ -417,6 +435,7 @@ pub enum DataErrorKind {
 /// ```
 #[cfg(feature = "animations")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AnimationError {
     /// Invalid duration specified.
     ///
@@ -477,6 +496,7 @@ pub enum AnimationError {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LayoutError {
     /// Insufficient space for layout.
     ///
@@ -527,6 +547,7 @@ pub enum LayoutError {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderError {
     /// Drawing operation failed.
     ///
@@ -550,14 +571,6 @@ pub enum RenderError {
     ColorConversionFailed,
 }
 
-impl From<&str> for DataError {
-    fn from(_msg: &str) -> Self {
-        // For no_std compatibility, we can't store the string message
-        // so we return a generic error variant
-        DataError::simple(DataErrorKind::InvalidDataPoint)
-    }
-}
-
 impl From<DataError> for ChartError {
     fn from(error: DataError) -> Self {
         ChartError::DataError(error)
@@ -572,14 +585,14 @@ impl From<AnimationError> for ChartError {
 }
 
 impl From<LayoutError> for ChartError {
-    fn from(_error: LayoutError) -> Self {
-        ChartError::InvalidConfiguration
+    fn from(error: LayoutError) -> Self {
+        ChartError::LayoutError(error)
     }
 }
 
 impl From<RenderError> for ChartError {
-    fn from(_error: RenderError) -> Self {
-        ChartError::RenderingError
+    fn from(error: RenderError) -> Self {
+        ChartError::RenderError(error)
     }
 }
 
@@ -637,7 +650,6 @@ impl core::fmt::Display for ChartError {
             ChartError::MemoryFull => write!(f, "Memory allocation failed or buffer is full"),
             ChartError::RenderingError => write!(f, "Error occurred during rendering"),
             ChartError::InvalidConfiguration => write!(f, "Invalid configuration provided"),
-            ChartError::ConfigurationError => write!(f, "Configuration error occurred"),
             ChartError::RenderError(err) => write!(f, "Render error: {err}"),
             ChartError::LayoutError(err) => write!(f, "Layout error: {err}"),
             ChartError::DataError(err) => write!(f, "Data error: {err}"),

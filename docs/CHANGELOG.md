@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+- **Error types are now `#[non_exhaustive]`:** `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError`, the `ErrorContext` struct and `data::streaming::ErrorRecovery`. A `match` on one of the enums needs a wildcard arm, and `ErrorContext` is built with `ErrorContext::new` or `ErrorContext::with_numeric`, not with a struct literal.
+- **`ChartError::ConfigurationError` is removed.** The axis builders, legends and dashboard layouts that returned it now return `ChartError::InvalidConfiguration`, which already meant the same.
+- **Converting a `LayoutError` or `RenderError` into a `ChartError` keeps the source error:** `From<LayoutError>` now gives `ChartError::LayoutError(e)` (it was `ChartError::InvalidConfiguration`) and `From<RenderError>` gives `ChartError::RenderError(e)` (it was `ChartError::RenderingError`). Code that matched the old variants after a `?` must match the new ones.
+- **`impl From<&str> for DataError` is removed.** It discarded the message and returned `DataError::InvalidDataPoint`; use `DataError::invalid_data_point(operation)`.
+
 ### Added
 - **Link-time size script and README table:** `scripts/board_sizes.sh` reports flash and static RAM of each `examples/boards` crate from the linked ELF; the README publishes the table, labelled as link-time sizes and not on-board measurements.
 - **Board examples** under `examples/boards/` (`stm32f4-ssd1306`, `rp2040-st7789`): standalone no-allocator crates that draw line, bar and pie charts, plus a `Board Examples` CI job that builds each one for its target. They are not run on a board by CI.
