@@ -407,6 +407,10 @@ pub mod prelude;
 // Error types
 pub mod error;
 
+/// Viewport zoom/pan and nearest-point hit testing
+#[cfg(feature = "interaction")]
+pub mod interaction;
+
 // Re-export commonly used types
 pub use embedded_graphics;
 pub use heapless;

@@ -64,6 +64,10 @@ donut = []
 scatter = []
 gauge = []
 custom = []
+heatmap = []                          # Heatmap chart (value-to-colour ramp)
+box-plot = []                         # Box plot chart (min/quartiles/median/max)
+error-bars = []                       # Error bar renderer (value +/- error whiskers)
+interaction = []                      # Viewport zoom/pan and nearest-point hit testing
 
 # Rendering features
 color-support = ["basic-charts"]     # Color support requires basic chart functionality for doctests
@@ -249,6 +253,26 @@ required-features = ["std", "pie"]
 name = "memory_report"
 path = "examples/memory_report.rs"
 required-features = ["std", "advanced-charts", "animations"]
+
+[[example]]
+name = "heatmap_chart"
+path = "examples/basic/heatmap_chart.rs"
+required-features = ["std", "heatmap"]
+
+[[example]]
+name = "box_plot_chart"
+path = "examples/basic/box_plot_chart.rs"
+required-features = ["std", "box-plot"]
+
+[[example]]
+name = "error_bar_chart"
+path = "examples/basic/error_bar_chart.rs"
+required-features = ["std", "error-bars"]
+
+[[example]]
+name = "zoom_pan_hit_test"
+path = "examples/interactive/zoom_pan_hit_test.rs"
+required-features = ["std", "interaction", "line"]
 
 # Benchmarks
 [[bench]]
