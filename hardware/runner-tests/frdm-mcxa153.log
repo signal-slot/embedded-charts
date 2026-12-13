@@ -1,0 +1,8 @@
+      Erasing [32m✔[0m 100% [####################]  24.00 KiB
+READY board=frdm-mcxa153 backend=micromath
+Terminal> std
+INFO std board=frdm-mcxa153 scenarios=3
+[2KRUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=- reps=1 ok=1 cycles=207692 us=- stack=17740 draw=1a2b3c4d fnv=0badf00d lit=812Terminal> 
+[2KRUN board=frdm-mcxa153 name=bar6 kind=bar n=6 radius=- reps=1 ok=1 cycles=121318 us=- stack=18716 draw=5e6f7081 fnv=cafe1234 lit=1544
+RUN board=frdm-mcxa153 name=pie5 kind=pie n=5 radius=28 reps=1 ok=1 cycles=11122894 us=- stack=11148 draw=92a3b4c5 fnv=deadbeef lit=2463   
+END
