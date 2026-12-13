@@ -14,11 +14,7 @@ use embedded_charts::{
     },
     data::{point::Point2D, series::StaticDataSeries},
 };
-use embedded_graphics::{
-    pixelcolor::{raw::RawU16, Rgb565},
-    prelude::*,
-    primitives::Rectangle,
-};
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 const W: usize = 64;
 const H: usize = 64;
@@ -44,6 +40,7 @@ impl Fb {
         self.px[y * W + x]
     }
     /// FNV-1a over (x, y, raw color) of every pixel.
+    #[cfg(feature = "floating-point")]
     fn hash(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |b: u8| {
@@ -54,7 +51,8 @@ impl Fb {
             for x in 0..W {
                 eat(x as u8);
                 eat(y as u8);
-                let raw: u16 = RawU16::from(self.get(x, y)).into_inner();
+                let raw: u16 =
+                    embedded_graphics::pixelcolor::raw::RawU16::from(self.get(x, y)).into_inner();
                 eat(raw as u8);
                 eat((raw >> 8) as u8);
             }
@@ -118,7 +116,9 @@ fn render(donut: Option<u32>) -> Fb {
 // pixels whose centre is within `radius + 0.5` of the centre (integer test),
 // where the per-pixel micromath `sqrt` of the default backend used to leave
 // out 40 rim pixels. No pixel changed slice.
+#[cfg(feature = "floating-point")]
 const PIE_HASH: u64 = 0x9c1a_4b48_e4af_cb13;
+#[cfg(feature = "floating-point")]
 const DONUT_HASH: u64 = 0x38e8_c2c2_6c35_43b9;
 
 /// Pixels with `1 <= dx² + dy² <= r² + r` (distance at most `r + 0.5`,
@@ -148,6 +148,7 @@ fn pie_pixels_are_pinned() {
     assert_eq!(fb.get(32, 3), UNTOUCHED); // just outside radius 28
     let drawn = fb.px.iter().filter(|&&c| c != UNTOUCHED).count();
     assert_eq!(drawn, disc_pixels(28));
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(), PIE_HASH);
 }
 
@@ -159,5 +160,6 @@ fn donut_pixels_are_pinned() {
     assert_eq!(fb.get(40, 48), BLUE);
     assert_eq!(fb.get(32, 32), Rgb565::WHITE); // donut hole
     assert_eq!(fb.get(2, 2), UNTOUCHED);
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(), DONUT_HASH);
 }
