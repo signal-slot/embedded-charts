@@ -101,171 +101,260 @@ impl LinearTickGenerator {
         T::from_f32(step_f32)
     }
 
-    /// Generate major ticks for the range
-    fn generate_major_ticks<T: AxisValue>(&self, min: T, max: T) -> Vec<Tick<T>, 32> {
-        let mut ticks = Vec::new();
+    /// Iterate the ticks `generate_ticks` would return, in the same order,
+    /// as `(value, is_major)` pairs, without building any buffer.
+    ///
+    /// The draw paths of [`crate::axes::LinearAxis`] use this so that no
+    /// `heapless::Vec<Tick<T>, 32>` (about 1 KiB on a 32-bit target) sits on
+    /// the stack while drawing. A major tick's label is `value.format()`.
+    pub(crate) fn ticks<T: AxisValue>(&self, min: T, max: T, max_ticks: usize) -> LinearTicks<T> {
+        let cap = max_ticks.min(32);
+        let all_majors = MajorTicks::new(min, max, self.preferred_count);
+        let kept_majors = if self.include_minor_ticks {
+            all_majors.clone().take(cap).count()
+        } else {
+            0
+        };
+        let minors = if self.include_minor_ticks {
+            MinorTicks::new(
+                all_majors.clone(),
+                min,
+                max,
+                self.minor_tick_ratio,
+                cap.saturating_sub(kept_majors).min(32),
+            )
+        } else {
+            None
+        };
+        let mut majors = all_majors.take(cap);
+        let mut minors = minors;
+        let next_major = majors.next();
+        let next_minor = minors.as_mut().and_then(|m| m.next());
+        LinearTicks {
+            majors,
+            minors,
+            next_major,
+            next_minor,
+        }
+    }
+}
 
-        let step = Self::calculate_nice_step(min, max, self.preferred_count);
+/// Major tick values of a [`LinearTickGenerator`], produced lazily.
+#[derive(Debug, Clone)]
+enum MajorTicks<T> {
+    /// The step was unusable: a tick at `min` and, if different, at `max`.
+    Fallback { min: T, max: T, emitted: u8 },
+    /// Evenly spaced ticks starting at the first step multiple below `min`.
+    Stepped {
+        current: T,
+        min: T,
+        max: T,
+        step: f32,
+        iterations: u32,
+        emitted: usize,
+        done: bool,
+    },
+}
+
+impl<T: AxisValue> MajorTicks<T> {
+    fn new(min: T, max: T, preferred_count: usize) -> Self {
+        let step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
         let step_f32 = step.to_f32();
 
         // Safety check: prevent infinite loops from zero or very small steps
         if step_f32 <= 0.0 || step_f32 < 1e-10 || !step_f32.is_finite() {
-            // Fallback: create simple ticks at min and max
-            let label_min = min.format();
-            let label_max = max.format();
-            let _ = ticks.push(Tick::major(min, label_min.as_str()));
-            if min.to_f32() != max.to_f32() {
-                let _ = ticks.push(Tick::major(max, label_max.as_str()));
-            }
-            return ticks;
+            return Self::Fallback {
+                min,
+                max,
+                emitted: 0,
+            };
         }
 
         // Find the first tick position (rounded down to nearest step)
         let first_tick_value = {
-            let min_f32 = min.to_f32();
-            let min_num = min_f32.to_number();
+            let min_num = min.to_f32().to_number();
             let step_num = step_f32.to_number();
             let first_tick_num = Math::floor(min_num / step_num) * step_num;
-            let first_tick_f32 = f32::from_number(first_tick_num);
-            T::from_f32(first_tick_f32)
+            T::from_f32(f32::from_number(first_tick_num))
         };
 
-        // Generate ticks with additional safety checks
-        let mut current = first_tick_value;
-        let mut iteration_count = 0;
-        let max_iterations = 100; // Safety limit
-
-        while current.to_f32() <= max.to_f32()
-            && ticks.len() < 32
-            && iteration_count < max_iterations
-        {
-            if current.to_f32() >= min.to_f32() {
-                let label = current.format();
-
-                let _ = ticks.push(Tick::major(current, label.as_str()));
-            }
-
-            let prev_value = current.to_f32();
-            current = T::from_f32(current.to_f32() + step_f32);
-            iteration_count += 1;
-
-            // Safety check: ensure we're actually making progress
-            if current.to_f32() <= prev_value {
-                break; // Step is too small, causing no progress
-            }
+        Self::Stepped {
+            current: first_tick_value,
+            min,
+            max,
+            step: step_f32,
+            iterations: 0,
+            emitted: 0,
+            done: false,
         }
-
-        ticks
     }
+}
 
-    /// Generate minor ticks for the given range
-    fn generate_minor_ticks_for_range<T: AxisValue>(
-        &self,
-        min: T,
-        max: T,
-        major_ticks: &[Tick<T>],
-    ) -> Vec<Tick<T>, 32> {
-        let mut minor_ticks = Vec::new();
+impl<T: AxisValue> Iterator for MajorTicks<T> {
+    type Item = T;
 
-        if major_ticks.len() < 2 {
-            return minor_ticks;
-        }
+    fn next(&mut self) -> Option<T> {
+        match self {
+            Self::Fallback { min, max, emitted } => {
+                let value = match *emitted {
+                    0 => *min,
+                    1 if min.to_f32() != max.to_f32() => *max,
+                    _ => return None,
+                };
+                *emitted += 1;
+                Some(value)
+            }
+            Self::Stepped {
+                current,
+                min,
+                max,
+                step,
+                iterations,
+                emitted,
+                done,
+            } => {
+                // Safety limits: at most 32 ticks and 100 iterations
+                while !*done
+                    && current.to_f32() <= max.to_f32()
+                    && *emitted < 32
+                    && *iterations < 100
+                {
+                    let value = *current;
+                    let keep = value.to_f32() >= min.to_f32();
 
-        // Calculate the step size between major ticks
-        let major_step = major_ticks[1].value.to_f32() - major_ticks[0].value.to_f32();
-        let minor_step = major_step / (self.minor_tick_ratio + 1) as f32;
+                    let prev_value = current.to_f32();
+                    *current = T::from_f32(current.to_f32() + *step);
+                    *iterations += 1;
 
-        // Generate minor ticks between ALL consecutive pairs of major ticks
-        for window in major_ticks.windows(2) {
-            if let [tick1, tick2] = window {
-                for i in 1..=self.minor_tick_ratio {
-                    let minor_value_f32 = tick1.value.to_f32() + minor_step * i as f32;
-
-                    // Only add if within range and not equal to the next major tick
-                    if minor_value_f32 >= min.to_f32() && minor_value_f32 <= max.to_f32() {
-                        // Make sure we don't add a minor tick exactly at a major tick position
-                        let distance_to_next_major = (tick2.value.to_f32() - minor_value_f32).abs();
-                        if distance_to_next_major > 0.001 {
-                            // Small tolerance for floating point comparison
-                            let minor_value = T::from_f32(minor_value_f32);
-                            if minor_ticks.len() < 32 {
-                                let _ = minor_ticks.push(Tick::minor(minor_value));
-                            }
-                        }
+                    // Safety check: stop when the step makes no progress
+                    if current.to_f32() <= prev_value {
+                        *done = true;
                     }
+
+                    if keep {
+                        *emitted += 1;
+                        return Some(value);
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Minor tick values between consecutive major ticks, produced lazily.
+#[derive(Debug, Clone)]
+struct MinorTicks<T> {
+    /// Remaining major ticks; `tick2` is the end of the current window.
+    majors: MajorTicks<T>,
+    tick1: T,
+    tick2: T,
+    /// Next minor index within the window (1..=ratio)
+    index: usize,
+    ratio: usize,
+    minor_step: f32,
+    min: T,
+    max: T,
+    /// How many more minor ticks may be produced
+    remaining: usize,
+}
+
+impl<T: AxisValue> MinorTicks<T> {
+    fn new(mut majors: MajorTicks<T>, min: T, max: T, ratio: usize, limit: usize) -> Option<Self> {
+        let tick1 = majors.next()?;
+        let tick2 = majors.next()?;
+        // The step between the first two major ticks sets the minor step
+        let major_step = tick2.to_f32() - tick1.to_f32();
+        Some(Self {
+            majors,
+            tick1,
+            tick2,
+            index: 1,
+            ratio,
+            minor_step: major_step / (ratio + 1) as f32,
+            min,
+            max,
+            remaining: limit,
+        })
+    }
+}
+
+impl<T: AxisValue> Iterator for MinorTicks<T> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<T> {
+        while self.remaining > 0 {
+            if self.index > self.ratio {
+                // Move to the next pair of major ticks
+                let next = self.majors.next()?;
+                self.tick1 = self.tick2;
+                self.tick2 = next;
+                self.index = 1;
+            }
+            let minor_value_f32 = self.tick1.to_f32() + self.minor_step * self.index as f32;
+            self.index += 1;
+
+            // Only add if within range and not equal to the next major tick
+            if minor_value_f32 >= self.min.to_f32() && minor_value_f32 <= self.max.to_f32() {
+                let distance_to_next_major = (self.tick2.to_f32() - minor_value_f32).abs();
+                // Small tolerance for floating point comparison
+                if distance_to_next_major > 0.001 {
+                    self.remaining -= 1;
+                    return Some(T::from_f32(minor_value_f32));
                 }
             }
         }
-
-        minor_ticks
+        None
     }
+}
 
-    /// Generate minor ticks between major ticks (legacy method for compatibility)
-    #[allow(dead_code)]
-    fn generate_minor_ticks<T: AxisValue>(&self, major_ticks: &[Tick<T>]) -> Vec<Tick<T>, 32> {
-        let mut minor_ticks = Vec::new();
+/// Ticks of a [`LinearTickGenerator`] in drawing order: major and minor
+/// ticks merged by value, a major tick first when values are equal.
+///
+/// Both inputs are non-decreasing, so this merge yields the same sequence as
+/// appending the minor ticks to the major ticks and stable-sorting by value.
+#[derive(Debug, Clone)]
+pub(crate) struct LinearTicks<T> {
+    majors: core::iter::Take<MajorTicks<T>>,
+    minors: Option<MinorTicks<T>>,
+    next_major: Option<T>,
+    next_minor: Option<T>,
+}
 
-        if major_ticks.len() < 2 {
-            return minor_ticks;
+impl<T: AxisValue> Iterator for LinearTicks<T> {
+    /// `(value, is_major)`
+    type Item = (T, bool);
+
+    fn next(&mut self) -> Option<(T, bool)> {
+        let take_minor = match (self.next_major, self.next_minor) {
+            (None, None) => return None,
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (Some(major), Some(minor)) => major.to_f32() > minor.to_f32(),
+        };
+        if take_minor {
+            let value = self.next_minor?;
+            self.next_minor = self.minors.as_mut().and_then(|m| m.next());
+            Some((value, false))
+        } else {
+            let value = self.next_major?;
+            self.next_major = self.majors.next();
+            Some((value, true))
         }
-
-        // Calculate the step size between major ticks
-        let major_step = major_ticks[1].value.to_f32() - major_ticks[0].value.to_f32();
-        let minor_step = major_step / (self.minor_tick_ratio + 1) as f32;
-
-        // Generate minor ticks between each pair of major ticks
-        for window in major_ticks.windows(2) {
-            if let [tick1, _tick2] = window {
-                for i in 1..=self.minor_tick_ratio {
-                    let minor_value = T::from_f32(tick1.value.to_f32() + minor_step * i as f32);
-                    if minor_ticks.len() < 32 {
-                        let _ = minor_ticks.push(Tick::minor(minor_value));
-                    }
-                }
-            }
-        }
-
-        minor_ticks
     }
 }
 
 impl<T: AxisValue> TickGenerator<T> for LinearTickGenerator {
     fn generate_ticks(&self, min: T, max: T, max_ticks: usize) -> Vec<Tick<T>, 32> {
         let mut all_ticks = Vec::new();
-
-        // Generate major ticks
-        let major_ticks = self.generate_major_ticks(min, max);
-
-        // Add major ticks to the result
-        for tick in &major_ticks {
-            if all_ticks.len() < max_ticks.min(32) {
-                let _ = all_ticks.push(tick.clone());
-            }
+        for (value, is_major) in self.ticks(min, max, max_ticks) {
+            let tick = if is_major {
+                Tick::major(value, value.format().as_str())
+            } else {
+                Tick::minor(value)
+            };
+            let _ = all_ticks.push(tick);
         }
-
-        // Generate and add minor ticks if enabled
-        if self.include_minor_ticks {
-            let minor_ticks = self.generate_minor_ticks_for_range(min, max, &major_ticks);
-
-            for tick in minor_ticks {
-                if all_ticks.len() < max_ticks.min(32) {
-                    let _ = all_ticks.push(tick);
-                }
-            }
-
-            // Sort ticks by value (manual implementation for heapless::Vec)
-            let len = all_ticks.len();
-            for i in 0..len {
-                for j in 0..len - 1 - i {
-                    let a_val = all_ticks[j].value.to_f32();
-                    let b_val = all_ticks[j + 1].value.to_f32();
-                    if a_val > b_val {
-                        all_ticks.swap(j, j + 1);
-                    }
-                }
-            }
-        }
-
         all_ticks
     }
 
