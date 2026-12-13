@@ -3,7 +3,8 @@
 //! On a panel without a frame buffer every draw call costs a window set-up,
 //! so the number of calls matters as much as the number of pixels. This test
 //! records the counts (printed with `--nocapture`) so renderer changes show
-//! up as fewer and larger calls. It only asserts what is true today.
+//! up as fewer and larger calls. The pie is filled as horizontal spans
+//! (one `fill_solid` per run of one colour in a row), which is asserted.
 
 #![cfg(all(feature = "line", feature = "bar", feature = "pie"))]
 
@@ -223,4 +224,39 @@ fn draw_call_counts_are_reported() {
         assert!(c.total_calls() > 0);
         assert!(c.draw_iter_pixels + c.fill_contiguous_pixels + c.fill_solid_pixels > 0);
     }
+}
+
+/// Pixels with `1 <= dx² + dy² <= r² + r` (within `r + 0.5` of the centre,
+/// the centre itself left out): the pixels of a plain pie of radius `r`.
+fn disc_pixels(r: i64) -> usize {
+    let mut n = 0;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let d2 = dx * dx + dy * dy;
+            if d2 >= 1 && d2 <= r * r + r {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn pie_is_filled_with_few_spans() {
+    // Board scenario: 5 slices, radius 28, 128x64 BinaryColor. With one
+    // draw call per pixel this used to take 2548 calls.
+    let pie28 = pie_r28();
+    report("pie r28 128x64 BinaryColor", &pie28);
+    assert_eq!(pie28.draw_iter_calls, 0, "no per-pixel draw_iter");
+    // At most a few spans per row: 57 rows, 5 slices.
+    assert!(pie28.total_calls() <= 200, "{pie28:?}");
+    // Every pixel of the disc exactly once (no overdraw between slices).
+    assert_eq!(pie28.fill_solid_pixels, disc_pixels(28));
+
+    // ESP32 scenario: radius 50 on 320x240 Rgb565 (used to be 7480 calls).
+    let pie50 = pie_r50();
+    report("pie r50 320x240 Rgb565", &pie50);
+    assert_eq!(pie50.draw_iter_calls, 0, "no per-pixel draw_iter");
+    assert!(pie50.total_calls() <= 350, "{pie50:?}");
+    assert_eq!(pie50.fill_solid_pixels, disc_pixels(50));
 }
