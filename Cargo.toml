@@ -312,3 +312,8 @@ harness = false
 [[bench]]
 name = "platform_optimizations"
 harness = false
+
+[[bench]]
+name = "chart_types_draw"
+harness = false
+required-features = ["std", "line", "gauge", "scatter", "stacked-charts", "heatmap", "box-plot", "error-bars"]
