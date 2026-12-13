@@ -1,4 +1,4 @@
-/target
+target/
 # Flash backups of boards taken before writing a demo to them
 /hardware/backups/
 
