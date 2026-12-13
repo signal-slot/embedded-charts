@@ -137,10 +137,70 @@ fn bench_bar_chart_rendering(c: &mut Criterion) {
     group.finish();
 }
 
+/// DrawTarget that only counts calls, to show draw-call counts in bench output.
+#[cfg(feature = "pie")]
+#[derive(Default)]
+struct CountingTarget {
+    draw_iter_calls: usize,
+    draw_iter_pixels: usize,
+    fill_contiguous_calls: usize,
+    fill_solid_calls: usize,
+}
+
+#[cfg(feature = "pie")]
+impl OriginDimensions for CountingTarget {
+    fn size(&self) -> Size {
+        Size::new(320, 240)
+    }
+}
+
+#[cfg(feature = "pie")]
+impl DrawTarget for CountingTarget {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        self.draw_iter_calls += 1;
+        self.draw_iter_pixels += pixels.into_iter().count();
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, _area: &Rectangle, _colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Rgb565>,
+    {
+        self.fill_contiguous_calls += 1;
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, _area: &Rectangle, _color: Rgb565) -> Result<(), Self::Error> {
+        self.fill_solid_calls += 1;
+        Ok(())
+    }
+}
+
 /// Benchmark pie chart rendering
 fn bench_pie_chart_rendering(c: &mut Criterion) {
     #[cfg(feature = "pie")]
     {
+        // Report draw-call counts once, before timing.
+        {
+            let data = generate_test_data(5);
+            let chart = PieChart::builder().radius(50).build().unwrap();
+            let mut t = CountingTarget::default();
+            let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            chart
+                .draw(&data, &ChartConfig::default(), viewport, &mut t)
+                .ok();
+            eprintln!(
+                "pie draw calls (5 slices, radius 50): draw_iter calls={} pixels={}, fill_contiguous calls={}, fill_solid calls={}",
+                t.draw_iter_calls, t.draw_iter_pixels, t.fill_contiguous_calls, t.fill_solid_calls
+            );
+        }
+
         let mut group = c.benchmark_group("pie_chart_rendering");
 
         for slices in &[3, 5, 8, 12, 16] {
