@@ -51,7 +51,7 @@ Status:
 
 ### v1.0.0: API stability
 
-- Review and narrow the public API (prelude, error types).
+- Review and narrow the public API (prelude, error types). The rules are in the [public API policy](docs/POLICY.md#public-api-policy).
 - Define the MSRV policy and the policy for dependencies that appear in the public API (such as heapless). The policy is written in [docs/POLICY.md](docs/POLICY.md).
 
 ## Out of scope

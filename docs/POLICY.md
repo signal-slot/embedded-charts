@@ -31,3 +31,36 @@ Dependencies that do not appear in the public API (`micromath`, `libm`, `fixed`,
 ## Feature flags
 
 Removing or renaming a Cargo feature is a breaking change and is listed under "Breaking changes".
+
+## Public API policy
+
+### Prelude
+
+- `embedded_charts::prelude` holds what a typical chart user needs: chart types and builders, data series and points, the core chart traits, styles, common embedded-graphics types, and the error and result types.
+- Specialised items (platform code, optimized renderers, optional-feature internals, rarely used helpers) are reached by their module path, not through the prelude.
+- Adding a name to the prelude is a minor change. Removing one is a breaking change and is listed under "Breaking changes".
+- The prelude stays small because glob imports (`use embedded_charts::prelude::*`) collide with user names and with each other, and every added name can break a downstream crate.
+
+### `#[non_exhaustive]`
+
+- Public enums that may grow are `#[non_exhaustive]`: error enums, error kinds and configuration enums.
+- Adding a variant to a `#[non_exhaustive]` enum is not a breaking change.
+- Adding `#[non_exhaustive]` to an existing enum or struct is a breaking change, because downstream `match` and struct-literal code stops compiling. It is listed under "Breaking changes".
+- Public structs with public fields that may grow are `#[non_exhaustive]`, or have private fields and constructors or builders.
+
+### Breaking changes
+
+These are breaking changes of the public API:
+
+- Removing or renaming a public item (including a prelude name, see above).
+- Changing a function or method signature, a trait bound, or a public field.
+- Removing a trait impl.
+- A behaviour change that callers depend on.
+
+Every breaking change is listed under "Breaking changes" in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
+
+### Releases
+
+- Before 1.0, breaking changes are released in a minor release (`0.x.0`).
+- From 1.0 on, breaking changes are released only in a major release.
+- Patch releases never contain breaking changes.
