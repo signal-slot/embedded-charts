@@ -202,15 +202,6 @@ impl ESP32Platform {
     }
 }
 
-/// ESP32 specific features and intrinsics
-pub(crate) mod intrinsics {
-    /// Use ESP32's MAC unit for multiply-accumulate operations
-    #[inline(always)]
-    pub fn mac(acc: i32, a: i32, b: i32) -> i32 {
-        acc + a * b
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,10 +233,5 @@ mod tests {
     #[test]
     fn platforms_work_on_host() {
         check::<ESP32Platform>();
-    }
-
-    #[test]
-    fn intrinsics_work() {
-        assert_eq!(intrinsics::mac(1, 2, 3), 7);
     }
 }
