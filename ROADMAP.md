@@ -42,6 +42,7 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 
 Status:
 - Done (no device needed): board examples under `examples/boards/` (STM32F4 + SSD1306, RP2040 + ST7789), a CI job that builds them, link-time sizes in the README (`scripts/board_sizes.sh`), and the [policy document](docs/POLICY.md).
+- Done on the host (no device needed): the board-run lesson (stack use too large for small MCUs, pie far slower; see `hardware/README.md`) was applied to the other chart types (gauge, scatter, stacked, curve, heatmap, box plot, error bars, legends, dashboard). Numbers are in [docs/STACK_AND_DRAW_CALLS.md](docs/STACK_AND_DRAW_CALLS.md); the QEMU stack harness is `tests/stack-usage-charts`.
 - Open: running the examples on boards, on-board runtime RAM, stack depth and frame timings, and keeping or removing platform/display optimizations based on measurement.
 
 ### v0.6.0: Focused feature additions
