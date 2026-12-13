@@ -11,35 +11,24 @@ pub struct ESP32Platform;
 
 impl PlatformOptimized for ESP32Platform {
     fn fast_sqrt(x: f32) -> f32 {
-        // ESP32 has hardware FPU, use it directly
-        #[cfg(any(target_cpu = "esp32", target_cpu = "esp32s3"))]
-        {
-            x.sqrt()
+        // Newton-Raphson approximation (always used: `target_cpu` is not a cfg
+        // value rustc knows, so the former FPU branch was dead code)
+        if x <= 0.0 {
+            return 0.0;
         }
 
-        // ESP32-C3 (RISC-V based) may not have FPU
-        #[cfg(not(any(target_cpu = "esp32", target_cpu = "esp32s3")))]
-        {
-            // Use fast approximation
-            if x <= 0.0 {
-                return 0.0;
+        let mut y = x;
+        let mut last;
+
+        for _ in 0..3 {
+            last = y;
+            y = 0.5 * (y + x / y);
+            if (y - last).abs() < 0.00001 {
+                break;
             }
-
-            // Initial approximation
-            let mut y = x;
-            let mut last;
-
-            // Newton-Raphson iterations
-            for _ in 0..3 {
-                last = y;
-                y = 0.5 * (y + x / y);
-                if (y - last).abs() < 0.00001 {
-                    break;
-                }
-            }
-
-            y
         }
+
+        y
     }
 
     fn fast_sin(x: f32) -> f32 {
@@ -77,7 +66,7 @@ impl PlatformOptimized for ESP32Platform {
         Self::fast_sin(x + core::f32::consts::PI / 2.0)
     }
 
-    fn draw_line_optimized(start: Point2D, end: Point2D, mut plot: impl FnMut(i32, i32)) {
+    fn draw_line_optimized(start: Point2D, end: Point2D, plot: impl FnMut(i32, i32)) {
         // ESP32 specific optimizations:
         // - Use dual-core capabilities when available
         // - Optimize for PSRAM access patterns
@@ -214,11 +203,49 @@ impl ESP32Platform {
 }
 
 /// ESP32 specific features and intrinsics
-#[cfg(target_arch = "xtensa")]
 pub(crate) mod intrinsics {
     /// Use ESP32's MAC unit for multiply-accumulate operations
     #[inline(always)]
     pub fn mac(acc: i32, a: i32, b: i32) -> i32 {
         acc + a * b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::PlatformOptimized;
+
+    fn line_points<P: PlatformOptimized>(a: (f32, f32), b: (f32, f32)) -> usize {
+        let mut n = 0;
+        let mut last = (i32::MIN, i32::MIN);
+        P::draw_line_optimized(Point2D::new(a.0, a.1), Point2D::new(b.0, b.1), |x, y| {
+            n += 1;
+            last = (x, y);
+        });
+        assert_eq!(last, (b.0 as i32, b.1 as i32));
+        n
+    }
+
+    fn check<P: PlatformOptimized>() {
+        assert!((P::fast_sqrt(16.0) - 4.0).abs() < 0.2);
+        assert!(P::fast_sin(0.0).abs() < 0.01);
+        assert!(P::fast_sin(1.0).is_finite() && P::fast_cos(1.0).is_finite());
+        assert!(line_points::<P>((0.0, 0.0), (10.0, 3.0)) >= 11);
+        assert!(line_points::<P>((0.0, 0.0), (3.0, 10.0)) >= 11);
+        assert!(line_points::<P>((5.0, 5.0), (0.0, 0.0)) >= 6);
+        let mut n = 0;
+        P::fill_rect_optimized(Point2D::new(2.0, 3.0), 4, 5, |_, _| n += 1);
+        assert_eq!(n, 20);
+    }
+
+    #[test]
+    fn platforms_work_on_host() {
+        check::<ESP32Platform>();
+    }
+
+    #[test]
+    fn intrinsics_work() {
+        assert_eq!(intrinsics::mac(1, 2, 3), 7);
     }
 }
