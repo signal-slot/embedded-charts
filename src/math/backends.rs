@@ -186,26 +186,22 @@ pub struct FixedPointBackend;
 impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
     #[inline]
     fn sqrt(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Simple Newton-Raphson method for square root
         if x <= fixed::types::I16F16::ZERO {
             return fixed::types::I16F16::ZERO;
         }
 
-        let mut guess = x / 2;
-        for _ in 0..8 {
-            // 8 iterations should be sufficient for I16F16
-            let new_guess = (guess + x / guess) / 2;
-            if (new_guess - guess).abs() < fixed::types::I16F16::from_num(0.001) {
-                break;
-            }
-            guess = new_guess;
-        }
-        guess
+        // sqrt(bits / 2^16) * 2^16 = sqrt(bits * 2^16): an exact integer square
+        // root on the raw bits, so neither tiny nor large inputs can divide by
+        // zero or overflow (the old Newton iteration started at x / 2, which is
+        // zero for the smallest values).
+        let scaled = (x.to_bits() as u64) << fixed::types::I16F16::FRAC_NBITS;
+        fixed::types::I16F16::from_bits(isqrt_u64(scaled) as i32)
     }
 
     #[inline]
     fn abs(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        x.abs()
+        // `abs` overflows for the most negative value.
+        x.saturating_abs()
     }
 
     #[inline]
@@ -233,7 +229,8 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn ceil(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        x.ceil()
+        // `ceil` overflows above the largest integer value.
+        x.saturating_ceil()
     }
 
     #[inline]
@@ -310,18 +307,9 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn sin(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Taylor series approximation for sine
-        let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        let two_pi = pi * 2;
-
-        // Normalize angle to [-π, π]
-        let mut angle = x;
-        while angle > pi {
-            angle -= two_pi;
-        }
-        while angle < -pi {
-            angle += two_pi;
-        }
+        // Taylor series approximation for sine, on the angle normalized
+        // to [-π, π]
+        let angle = wrap_angle_fixed(x);
 
         // sin(x) ≈ x - x³/6 + x⁵/120 - x⁷/5040
         let x2 = angle * angle;
@@ -334,9 +322,9 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn cos(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // cos(x) = sin(x + π/2)
+        // cos(x) = sin(x + π/2); normalize first so the sum cannot overflow
         let pi_2 = fixed::types::I16F16::from_num(core::f32::consts::FRAC_PI_2); // π/2
-        self.sin(x + pi_2)
+        self.sin(wrap_angle_fixed(x) + pi_2)
     }
 
     #[inline]
@@ -359,14 +347,19 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn to_radians(&self, degrees: fixed::types::I16F16) -> fixed::types::I16F16 {
+        // degrees * π / 180 on the raw bits in i64, saturating: the I16F16
+        // product overflows above about 10430 degrees.
         let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        degrees * pi / fixed::types::I16F16::from_num(180.0)
+        let bits = degrees.to_bits() as i64 * pi.to_bits() as i64 / (180 << 16);
+        fixed::types::I16F16::from_bits(saturate_bits_i32(bits))
     }
 
     #[inline]
     fn to_degrees(&self, radians: fixed::types::I16F16) -> fixed::types::I16F16 {
+        // radians * 180 / π on the raw bits in i64, saturating.
         let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        radians * fixed::types::I16F16::from_num(180.0) / pi
+        let bits = radians.to_bits() as i64 * (180 << 16) / pi.to_bits() as i64;
+        fixed::types::I16F16::from_bits(saturate_bits_i32(bits))
     }
 
     #[inline]
@@ -386,9 +379,13 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
             }
         }
 
-        // Use atan(y/x) and adjust for quadrant
-        let ratio = y / x;
-        let atan_ratio = self.atan_approx(ratio);
+        // Use atan(y/x) and adjust for quadrant. A ratio too large for I16F16
+        // means |y/x| is effectively infinite: atan is ±π/2.
+        let atan_ratio = match y.checked_div(x) {
+            Some(ratio) => self.atan_approx(ratio),
+            None if y.is_negative() != x.is_negative() => -pi_2,
+            None => pi_2,
+        };
 
         if x > zero {
             atan_ratio
@@ -405,7 +402,7 @@ impl FixedPointBackend {
     /// Approximate atan using polynomial approximation
     #[allow(clippy::only_used_in_recursion)]
     fn atan_approx(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let abs_x = x.abs();
+        let abs_x = x.saturating_abs();
         let pi_4 = fixed::types::I16F16::from_num(core::f32::consts::FRAC_PI_4); // π/4
 
         // For |x| <= 1, use: atan(x) ≈ x - x³/3 + x⁵/5 - x⁷/7
@@ -427,6 +424,45 @@ impl FixedPointBackend {
                 -pi_4 * 2 - atan_inv
             }
         }
+    }
+}
+
+/// Normalize an angle in radians to [-π, π) without overflowing, for any
+/// I16F16 value; angles already in [-π, π] are returned unchanged.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+fn wrap_angle_fixed(x: fixed::types::I16F16) -> fixed::types::I16F16 {
+    type F = fixed::types::I16F16;
+    let pi = F::from_num(core::f32::consts::PI);
+    if x >= -pi && x <= pi {
+        return x;
+    }
+    let pi_bits = pi.to_bits() as i64;
+    let wrapped = (x.to_bits() as i64 + pi_bits).rem_euclid(2 * pi_bits) - pi_bits;
+    F::from_bits(wrapped as i32)
+}
+
+/// Clamp raw I16F16 bits held in an `i64` to the `i32` range.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+#[inline]
+fn saturate_bits_i32(bits: i64) -> i32 {
+    bits.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+/// Integer square root: the largest `r` with `r * r <= n`.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+fn isqrt_u64(n: u64) -> u64 {
+    if n < 2 {
+        return n;
+    }
+    // Newton iteration from a power of two at or above the root; it
+    // decreases monotonically to floor(sqrt(n)).
+    let mut x = 1u64 << (64 - n.leading_zeros()).div_ceil(2);
+    loop {
+        let y = (x + n / x) / 2;
+        if y >= x {
+            return x;
+        }
+        x = y;
     }
 }
 
@@ -510,7 +546,8 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn abs(&self, x: i32) -> i32 {
-        x.abs()
+        // `abs` overflows for i32::MIN.
+        x.saturating_abs()
     }
 
     #[inline]
@@ -632,9 +669,10 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn cos(&self, x: i32) -> i32 {
-        // cos(x) = sin(x + π/2)
+        // cos(x) = sin(x + π/2). `sin` reduces modulo 2π anyway; reducing
+        // first keeps the sum in range.
         let pi_2_1000 = 1571; // π/2 * 1000
-        self.sin(x + pi_2_1000)
+        self.sin(x % 6284 + pi_2_1000)
     }
 
     #[inline]
@@ -656,14 +694,14 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn to_radians(&self, degrees: i32) -> i32 {
-        // Convert degrees to milliradians
-        (degrees * 3142) / (180 * 1000)
+        // Convert degrees to milliradians (i64 so the product cannot overflow)
+        ((degrees as i64 * 3142) / (180 * 1000)) as i32
     }
 
     #[inline]
     fn to_degrees(&self, radians: i32) -> i32 {
-        // Convert milliradians to degrees
-        (radians * 180 * 1000) / 3142
+        // Convert milliradians to degrees (i64, saturating to the i32 range)
+        saturate_i32((radians as i64 * 180 * 1000) / 3142) as i32
     }
 
     #[inline]
@@ -683,17 +721,18 @@ impl MathBackend<i32> for IntegerBackend {
             }
         }
 
-        // Simple quadrant-based approximation
-        let abs_y = y.abs();
-        let abs_x = x.abs();
+        // Simple quadrant-based approximation (i64 so nothing overflows;
+        // the angle is at most π/2 * 1000)
+        let abs_y = (y as i64).abs();
+        let abs_x = (x as i64).abs();
 
         // Use a simple lookup table approach for basic angles
         let angle = if abs_x >= abs_y {
             // More horizontal than vertical
-            (abs_y * pi_2_1000) / abs_x / 2 // Rough approximation
+            ((abs_y * pi_2_1000 as i64) / abs_x / 2) as i32 // Rough approximation
         } else {
             // More vertical than horizontal
-            pi_2_1000 - (abs_x * pi_2_1000) / abs_y / 2
+            pi_2_1000 - ((abs_x * pi_2_1000 as i64) / abs_y / 2) as i32
         };
 
         // Adjust for quadrant
@@ -724,7 +763,8 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
 
     #[inline]
     fn abs(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        x.abs()
+        // `abs` overflows for the most negative value.
+        x.saturating_abs()
     }
 
     #[inline]
@@ -752,7 +792,8 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
 
     #[inline]
     fn ceil(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        x.ceil()
+        // `ceil` overflows above the largest integer value.
+        x.saturating_ceil()
     }
 
     #[inline]
@@ -775,14 +816,15 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
 
     #[inline]
     fn sin(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Use CORDIC for trigonometric functions
-        let (sin_val, _cos_val) = cordic::sin_cos(x);
+        // Use CORDIC for trigonometric functions, on the angle normalized
+        // to [-π, π]
+        let (sin_val, _cos_val) = cordic::sin_cos(wrap_angle_fixed(x));
         sin_val
     }
 
     #[inline]
     fn cos(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let (_sin_val, cos_val) = cordic::sin_cos(x);
+        let (_sin_val, cos_val) = cordic::sin_cos(wrap_angle_fixed(x));
         cos_val
     }
 
@@ -804,14 +846,12 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
 
     #[inline]
     fn to_radians(&self, degrees: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        degrees * pi / fixed::types::I16F16::from_num(180.0)
+        FixedPointBackend.to_radians(degrees)
     }
 
     #[inline]
     fn to_degrees(&self, radians: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        radians * fixed::types::I16F16::from_num(180.0) / pi
+        FixedPointBackend.to_degrees(radians)
     }
 
     #[inline]
@@ -916,6 +956,10 @@ impl MathBackend<f32> for CordicBackend {
 #[cfg(feature = "cordic-math")]
 #[inline]
 fn cordic_f32_unary(x: f32, f: impl FnOnce(fixed::types::I16F16) -> fixed::types::I16F16) -> f32 {
+    // `saturating_from_num` panics on NaN; NaN in gives NaN out, as with f32.
+    if x.is_nan() {
+        return f32::NAN;
+    }
     f(fixed::types::I16F16::saturating_from_num(x)).to_num::<f32>()
 }
 
@@ -926,6 +970,9 @@ fn cordic_f32_binary(
     b: f32,
     f: impl FnOnce(fixed::types::I16F16, fixed::types::I16F16) -> fixed::types::I16F16,
 ) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        return f32::NAN;
+    }
     f(
         fixed::types::I16F16::saturating_from_num(a),
         fixed::types::I16F16::saturating_from_num(b),
