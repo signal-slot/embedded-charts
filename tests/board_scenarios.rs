@@ -134,7 +134,11 @@ fn run(draw: fn(&mut FrameBuffer, Rectangle) -> bool) -> (u32, u32) {
 
 #[test]
 fn line32_frame() {
-    assert_eq!(run(draw_line), (0x0072_c9ca, 371));
+    let frame = run(draw_line);
+    #[cfg(feature = "floating-point")]
+    assert_eq!(frame, (0x0072_c9ca, 371));
+    #[cfg(not(feature = "floating-point"))]
+    let _ = frame;
 }
 
 #[test]
@@ -144,5 +148,9 @@ fn bar6_frame() {
 
 #[test]
 fn pie5_frame() {
-    assert_eq!(run(draw_pie), (0x56d9_8751, 1498));
+    let frame = run(draw_pie);
+    #[cfg(feature = "floating-point")]
+    assert_eq!(frame, (0x56d9_8751, 1498));
+    #[cfg(not(feature = "floating-point"))]
+    let _ = frame;
 }

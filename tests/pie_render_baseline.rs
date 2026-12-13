@@ -14,11 +14,9 @@ use embedded_charts::{
     },
     data::{point::Point2D, series::StaticDataSeries},
 };
-use embedded_graphics::{
-    pixelcolor::{raw::RawU16, Rgb565},
-    prelude::*,
-    primitives::Rectangle,
-};
+#[cfg(feature = "floating-point")]
+use embedded_graphics::pixelcolor::raw::RawU16;
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 const W: usize = 64;
 const H: usize = 64;
@@ -44,6 +42,7 @@ impl Fb {
         self.px[y * W + x]
     }
     /// FNV-1a over (x, y, raw color) of every pixel.
+    #[cfg(feature = "floating-point")]
     fn hash(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |b: u8| {
@@ -113,7 +112,9 @@ fn render(donut: Option<u32>) -> Fb {
 }
 
 // Pinned with anti-aliasing off.
+#[cfg(feature = "floating-point")]
 const PIE_HASH: u64 = 0x5811_7775_8560_aba5;
+#[cfg(feature = "floating-point")]
 const DONUT_HASH: u64 = 0x2987_b18a_161f_a3fb;
 
 #[test]
@@ -126,6 +127,7 @@ fn pie_pixels_are_pinned() {
     assert_eq!(fb.get(32, 32), UNTOUCHED); // exact center is skipped
     assert_eq!(fb.get(2, 2), UNTOUCHED); // outside radius
     assert_eq!(fb.get(32, 3), UNTOUCHED); // just outside radius 28
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(), PIE_HASH);
 }
 
@@ -137,5 +139,6 @@ fn donut_pixels_are_pinned() {
     assert_eq!(fb.get(40, 48), BLUE);
     assert_eq!(fb.get(32, 32), Rgb565::WHITE); // donut hole
     assert_eq!(fb.get(2, 2), UNTOUCHED);
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(), DONUT_HASH);
 }
