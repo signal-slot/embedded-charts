@@ -16,15 +16,20 @@ chart-bench = { path = "../chart-bench", default-features = false, features = ["
 embedded-graphics = { version = "0.8", default-features = false }
 esp-hal = { version = "1", features = ["esp32", "unstable"] }
 esp-bootloader-esp-idf = { version = "*", features = ["esp32"] }
-esp-println = { version = "*", features = ["esp32"] }
+# UART printer only (what `auto` picks on the ESP32 anyway), no log colours.
+esp-println = { version = "*", default-features = false, features = ["esp32", "uart", "critical-section"] }
 mipidsi = "0.10"
 embedded-hal-bus = "0.3"
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
 
+# Small image for slow flashing: "s" came out smaller than "z" here
+# (134,416 vs 136,208 B app image). The ELF keeps no debug info; espflash
+# needs none.
 [profile.release]
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
-debug = 2
+debug = false
+panic = "abort"
