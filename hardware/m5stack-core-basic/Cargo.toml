@@ -13,6 +13,10 @@ description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 3
 # embedded-charts is a build-time choice made here: only `floating-point`
 # builds the library as no_std (see hardware/chart-bench/Cargo.toml).
 chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+# Already in the graph through chart-bench (same path, features unified there):
+# the `scn`/`opt` switches call `platform`, `render::TFTRenderer` and `Math`
+# directly.
+embedded-charts = { path = "../..", default-features = false }
 embedded-graphics = { version = "0.8", default-features = false }
 esp-hal = { version = "1", features = ["esp32", "unstable"] }
 esp-bootloader-esp-idf = { version = "*", features = ["esp32"] }

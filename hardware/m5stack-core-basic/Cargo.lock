@@ -974,6 +974,7 @@ name = "m5stack-core-basic-demo"
 version = "0.0.0"
 dependencies = [
  "chart-bench",
+ "embedded-charts",
  "embedded-graphics",
  "embedded-hal-bus",
  "esp-bootloader-esp-idf",
