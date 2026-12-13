@@ -144,5 +144,8 @@ fn bar6_frame() {
 
 #[test]
 fn pie5_frame() {
-    assert_eq!(run(draw_pie), (0x56d9_8751, 1498));
+    // Re-pinned after 657d6a5 "perf: fill pie slices as horizontal spans":
+    // the disc is now exactly the pixels within radius + 0.5 (the old
+    // per-pixel micromath sqrt dropped rim pixels), so 1498 -> 1521 pixels.
+    assert_eq!(run(draw_pie), (487_951_778, 1521));
 }
