@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+- **The error enums are now `#[non_exhaustive]`:** `ChartError`, `DataError`, `LayoutError` and `RenderError`. A `match` on one of them outside the crate needs a wildcard (`_ =>`) arm.
+
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
 - **Link-time size script and README table:** `scripts/board_sizes.sh` reports flash and static RAM of each `examples/boards` crate from the linked ELF; the README publishes the table, labelled as link-time sizes and not on-board measurements.
