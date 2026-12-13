@@ -23,25 +23,39 @@
 //!
 //! # What's Included
 //!
+//! The prelude holds the common chart API: what a program needs to build a
+//! chart, feed it data and draw it. Specialised items live in their modules
+//! and are imported by path (see [Not in the prelude](#not-in-the-prelude)).
+//!
 //! ## Core Chart Types
 //! - [`LineChart`], [`CurveChart`], [`BarChart`], [`PieChart`], `ScatterChart`, `GaugeChart`
 //! - Chart builders and style configurations
+//! - The core traits [`Chart`], [`ChartBuilder`], [`ChartConfig`], [`Margins`]
 //! - Animation support (feature-gated)
 //!
 //! ## Data Management
 //! - [`Point2D`], [`StaticDataSeries`], [`MultiSeries`]
 //! - Data bounds calculation utilities
-//! - Streaming data support (feature-gated)
 //!
-//! ## Styling and Themes
+//! ## Axes, Grids and Legends
+//! - [`LinearAxis`] and its builder, [`AxisPosition`], [`AxisOrientation`]
+//! - [`LinearGrid`], [`GridSystem`], [`GridStyle`], [`GridSpacing`]
+//! - The standard legend ([`StandardLegend`], [`StandardLegendBuilder`],
+//!   [`StandardLegendRenderer`]) and [`PositionCalculator`] to place it
+//!
+//! ## Styling, Themes and Layout
 //! - Color palettes and themes
 //! - Line styles, fill patterns, and borders
-//! - Typography support (feature-gated)
+//! - [`ChartLayout`], [`ComponentPositioning`], [`Viewport`]
 //!
-//! ## Layout and Rendering
-//! - Chart layout and positioning
-//! - Rendering primitives and utilities
-//! - Memory management tools
+//! ## Errors, Time and Fluent API
+//! - [`ChartError`], [`DataError`], [`LayoutError`], [`RenderError`] and their `*Result` aliases
+//! - Time providers for animations ([`TimeProvider`], [`ManualTimeProvider`], ...)
+//! - [`FluentChart`] and [`ChartPreset`]
+//!
+//! ## embedded-graphics
+//! - [`Rgb565`], [`BinaryColor`], [`Circle`], [`Line`], [`Rectangle`] and the
+//!   `embedded_graphics::prelude::*` glob (`Point`, `Size`, `DrawTarget`, ...)
 //!
 //! ## Utility Modules
 //! - [`types`] - Common type aliases for convenience
@@ -51,6 +65,28 @@
 //! ## Utility Macros
 //! - [`data_points!`] - Create data series from tuples
 //! - [`chart_config!`] - Fluent chart configuration syntax
+//!
+//! # Not in the prelude
+//!
+//! These items are public but are imported by their module path:
+//!
+//! | Items | Path |
+//! |---|---|
+//! | Math layer: `Math`, `Number`, `NumericConversion` | [`crate::math`] (`Math` and `Number` also at the crate root) |
+//! | Compact, custom and default legends, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle`, `BackgroundStyle` | [`crate::legend`] |
+//! | Legend entry types, `SymbolShape`, legend `MarkerShape`/`MarkerStyle` | [`crate::legend::types`] |
+//! | Axis internals (`AxisConfig`, `AxisStyle`, `TickGenerator`, `LinearTickGenerator`, ...), `presets` | [`crate::axes`], [`crate::axes::presets`] |
+//! | Range helpers (`calculate_nice_range`, `RangeCalculationConfig`, ...) | [`crate::axes::range`] |
+//! | Grid builders, renderers, custom and tick-based grids | [`crate::grid`] |
+//! | Streaming manager, pipeline, buffers and configs (feature `animations`) | `crate::data::streaming` |
+//! | Renderers (`ChartRenderer`, `PrimitiveRenderer`, `TextRenderer`, ...) | [`crate::render`], [`crate::render::text`] |
+//! | Memory managers (`ChartMemoryManager`, `LabelStorage`, ...) | [`crate::memory`] |
+//! | Fluent quick constructors | [`crate::fluent::quick`] |
+//! | `heapless::String`, `heapless::Vec` | [`crate::heapless`] |
+//! | Heapless utilities and the `heapless_string!`/`heapless_vec!` macros | [`crate::heapless_utils`], crate root |
+//!
+//! The prelude does not re-export `String` or `Vec`, so a glob import of it
+//! leaves the standard (or `alloc`) types in scope.
 //!
 //! # Quick Start Examples
 //!
@@ -124,9 +160,6 @@
 //! - No heap usage in `no_std` environments
 //! - Configurable memory usage through type parameters
 
-// Math abstraction layer
-pub use crate::math::{Math, Number, NumericConversion};
-
 // Core traits
 pub use crate::chart::traits::{
     Chart, ChartBuilder, ChartConfig, IncrementalChart, Margins, StylableChart,
@@ -139,48 +172,24 @@ pub use crate::chart::traits::{AxisChart, LegendChart};
 
 // Legend types
 pub use crate::legend::{
-    BackgroundStyle, CompactLegend, CompactLegendBuilder, CustomLegend, CustomLegendBuilder,
-    DefaultLegend, DefaultLegendEntry, DefaultLegendRenderer, Legend, LegendAlignment,
-    LegendBuilder, LegendEntry, LegendEntryType, LegendMargins, LegendOrientation, LegendRenderer,
-    LegendStyle, PositionCalculator, SpacingStyle, StandardLegend, StandardLegendBuilder,
-    StandardLegendRenderer, SymbolStyle, TextStyle,
-};
-
-pub use crate::legend::types::{
-    CompactLegendEntry, CustomLayoutParams, CustomLegendEntry, MarkerShape as LegendMarkerShape,
-    MarkerStyle as LegendMarkerStyle, StandardLegendEntry, SymbolShape,
+    Legend, LegendAlignment, LegendBuilder, LegendEntry, LegendEntryType, LegendOrientation,
+    LegendRenderer, LegendStyle, PositionCalculator, StandardLegend, StandardLegendBuilder,
+    StandardLegendRenderer,
 };
 
 pub use crate::legend::position::LegendPosition as LegendPos;
 
 // Axes types
-pub use crate::axes::{
-    AxisConfig, AxisOrientation, AxisPosition, AxisStyle, AxisValue, CustomAxisBuilder,
-    CustomTickGenerator, LinearAxis, LinearAxisBuilder, LinearTickGenerator, TickStyle,
-};
+pub use crate::axes::{AxisOrientation, AxisPosition, LinearAxis, LinearAxisBuilder};
 
-pub use crate::axes::builder::presets;
-
-pub use crate::axes::traits::{Axis, AxisRenderer, Tick, TickGenerator};
-
-// Axis range calculation
-pub use crate::axes::range::{
-    calculate_nice_range, calculate_nice_ranges_from_bounds, calculate_nice_ranges_separate_config,
-    RangeCalculationConfig,
-};
+pub use crate::axes::traits::Axis;
 
 // Grid types
-pub use crate::grid::{
-    CustomGrid, CustomGridBuilder, GridBuilder, GridContainer, GridLineStyle, GridSpacing,
-    GridStyle, GridSystem, GridType, GridVisibility, LinearGrid, LinearGridBuilder, MajorGridStyle,
-    MinorGridStyle, TickBasedGrid, TickBasedGridBuilder,
-};
+pub use crate::grid::{GridSpacing, GridStyle, GridSystem, LinearGrid};
 
-pub use crate::grid::traits::{
-    DefaultGridRenderer, Grid, GridConfiguration, GridOrientation, GridRenderer,
-};
-
-pub use crate::grid::traits::TickAlignedGrid;
+// `GridOrientation` is DEFERRED: the doc-test of `LineChart::set_grid`
+// (src/chart/line.rs) takes it from the prelude. See docs/API_REVIEW.md 4.1.
+pub use crate::grid::traits::{Grid, GridOrientation};
 
 // Chart types
 #[cfg(feature = "line")]
@@ -252,15 +261,6 @@ pub use crate::data::{
 #[cfg(feature = "animations")]
 pub use crate::data::SlidingWindowSeries;
 
-// Streaming types
-#[cfg(feature = "animations")]
-pub use crate::data::streaming::{
-    ChartInstance, ChartInstanceConfig, ChartType, ErrorRecovery, ManagerConfig, ManagerMetrics,
-    MemoryStrategy, MonitoringLevel, PipelineConfig, PipelineMetrics, SourceConfig, SourceState,
-    StreamingChartManager, StreamingConfig, StreamingDataPipeline, StreamingDataSource,
-    StreamingMetrics, SyncMode, SyncState, UnifiedStreamingBuffer,
-};
-
 // Style types
 pub use crate::style::{
     BorderStyle, ColorInterpolation, ColorPalette, ColorUtils, FillPattern, FillStyle, LineCap,
@@ -275,21 +275,6 @@ pub use crate::style::rgb565_palettes;
 
 // Layout types
 pub use crate::layout::{ChartLayout, ComponentPositioning, Viewport};
-
-// Rendering types
-pub use crate::render::{
-    ChartRenderer, ClippingRenderer, EnhancedChartRenderer, PrimitiveRenderer,
-};
-
-#[cfg(feature = "animations")]
-pub use crate::render::AnimationFrameRenderer;
-
-pub use crate::render::text::TextRenderer;
-
-// Memory management
-pub use crate::memory::{
-    ChartMemoryManager, FixedCapacityCollections, LabelStorage, ManagedSlidingWindow, MemoryStats,
-};
 
 // Error types
 pub use crate::error::{
@@ -316,7 +301,6 @@ pub use crate::time::{
 pub use crate::time::StdTimeProvider;
 
 // Fluent API for convenient chart creation
-pub use crate::fluent::quick as fluent_quick;
 pub use crate::fluent::{Chart as FluentChart, ChartPreset};
 
 // Re-export embedded-graphics types commonly used with charts
@@ -325,15 +309,6 @@ pub use embedded_graphics::{
     prelude::*,
     primitives::{Circle, Line, Rectangle},
 };
-
-// Re-export heapless types for data storage
-pub use heapless::{String, Vec};
-
-// Enhanced heapless utilities for no_std support
-pub use crate::heapless_utils::{sizes, string, vec, CircularBuffer, HeaplessConfig, HeaplessPool};
-
-// Re-export heapless utility macros
-pub use crate::{heapless_string, heapless_vec};
 
 /// Common type aliases for convenience
 pub mod types {
@@ -384,12 +359,6 @@ pub mod types {
     /// Standard sliding window for real-time data (100 points)
     #[cfg(feature = "animations")]
     pub type StandardSlidingWindow = SlidingWindowSeries<Point2D, 100>;
-
-    /// Standard memory manager (4KB pool)
-    pub type StandardMemoryManager = ChartMemoryManager<4096>;
-
-    /// Standard label storage (16 labels, 32 chars each)
-    pub type StandardLabelStorage = LabelStorage<16, 32>;
 }
 
 /// Commonly used constants

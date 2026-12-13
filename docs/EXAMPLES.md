@@ -973,7 +973,8 @@ type SmallSeries = StaticDataSeries<Point2D, 32>;   // For memory-constrained sy
 type MediumSeries = StaticDataSeries<Point2D, 128>; // For standard systems
 type LargeSeries = StaticDataSeries<Point2D, 512>;  // For full-featured systems
 
-// Monitor memory usage
+// Monitor memory usage (memory managers are not in the prelude)
+use embedded_charts::memory::ChartMemoryManager;
 let memory_manager: ChartMemoryManager<2048> = ChartMemoryManager::new();
 let stats = memory_manager.stats();
 println!("Memory usage: {}/{} bytes", stats.used_bytes, stats.total_bytes);
