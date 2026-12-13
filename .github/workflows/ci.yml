@@ -279,6 +279,38 @@ jobs:
       working-directory: tests/no-alloc-link
       run: cargo build --release
 
+  board-examples:
+    name: Board Examples
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt
+        targets: thumbv6m-none-eabi, thumbv7em-none-eabihf
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          examples/boards/*/target
+        key: ${{ runner.os }}-cargo-board-examples-${{ hashFiles('examples/boards/*/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-board-examples-
+
+    - name: Build every board example for its target
+      run: |
+        set -e
+        for d in examples/boards/*/; do
+          echo "::group::$d"
+          (cd "$d" && cargo fmt --check && cargo build --release --locked)
+          echo "::endgroup::"
+        done
+
   docs:
     name: Documentation
     runs-on: ubuntu-latest
