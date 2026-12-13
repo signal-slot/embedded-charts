@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
 
+### Performance
+- **Pie slices are now filled as horizontal spans:** the plain (not anti-aliased) pie path walks the rows of the disc and emits one `fill_solid` per run of one colour, choosing each pixel's slice with integer cross products against per-slice edge vectors, instead of a `sqrt` and an `atan2` and one `Pixel` draw for every pixel of each slice's bounding box. The 5-slice radius-28 board scenario takes 137 draw calls instead of 2548, and radius 50 takes 243 instead of 7480. Pixel changes: the disc is now exactly the pixels within `radius + 0.5` of the centre; with the default `floating-point` (micromath) backend the approximate per-pixel `sqrt` used to leave out rim pixels (40 at radius 28, 588 at radius 50). A few pixels right next to a slice edge can change slice where micromath's approximate `atan2` put them on the wrong side. With `libm-math` (exact `sqrt` and `atan2`) the output is unchanged. Fixed-point, CORDIC and integer backends place slice edges more accurately than before. A single slice of 100% now fills the whole disc, where it used to draw only the pixels on its start ray. A zero-value slice draws nothing.
+
 ### Documentation
 - MSRV and public-dependency policy in docs/POLICY.md.
 

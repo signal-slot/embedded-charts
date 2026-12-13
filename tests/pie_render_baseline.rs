@@ -113,8 +113,28 @@ fn render(donut: Option<u32>) -> Fb {
 }
 
 // Pinned with anti-aliasing off.
-const PIE_HASH: u64 = 0x5811_7775_8560_aba5;
-const DONUT_HASH: u64 = 0x2987_b18a_161f_a3fb;
+//
+// Re-pinned when slices became horizontal spans: the disc is now exactly the
+// pixels whose centre is within `radius + 0.5` of the centre (integer test),
+// where the per-pixel micromath `sqrt` of the default backend used to leave
+// out 40 rim pixels. No pixel changed slice.
+const PIE_HASH: u64 = 0x9c1a_4b48_e4af_cb13;
+const DONUT_HASH: u64 = 0x38e8_c2c2_6c35_43b9;
+
+/// Pixels with `1 <= dx² + dy² <= r² + r` (distance at most `r + 0.5`,
+/// centre left out) around the viewport centre (32, 32).
+fn disc_pixels(r: i32) -> usize {
+    let mut n = 0;
+    for y in 0..H as i32 {
+        for x in 0..W as i32 {
+            let d2 = (x - 32) * (x - 32) + (y - 32) * (y - 32);
+            if d2 >= 1 && d2 <= r * r + r {
+                n += 1;
+            }
+        }
+    }
+    n
+}
 
 #[test]
 fn pie_pixels_are_pinned() {
@@ -126,6 +146,8 @@ fn pie_pixels_are_pinned() {
     assert_eq!(fb.get(32, 32), UNTOUCHED); // exact center is skipped
     assert_eq!(fb.get(2, 2), UNTOUCHED); // outside radius
     assert_eq!(fb.get(32, 3), UNTOUCHED); // just outside radius 28
+    let drawn = fb.px.iter().filter(|&&c| c != UNTOUCHED).count();
+    assert_eq!(drawn, disc_pixels(28));
     assert_eq!(fb.hash(), PIE_HASH);
 }
 
