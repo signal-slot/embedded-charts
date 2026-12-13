@@ -100,6 +100,9 @@ fn blend(bg: Rgb888, fg: Rgb888, t: f32) -> Rgb888 {
 
 /// Draw an anti-aliased polyline through `points` (screen coordinates,
 /// where integer values are pixel centers).
+///
+/// A wrapper around [`draw_aa_polyline_iter`] for callers that already
+/// hold the points in a slice.
 pub fn draw_aa_polyline<C, D>(
     points: &[(f32, f32)],
     width: f32,
@@ -111,9 +114,35 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    if points.len() < 2 {
+    draw_aa_polyline_iter(points.iter().copied(), width, color, aa, target)
+}
+
+/// Draw an anti-aliased polyline through the points an iterator yields
+/// (screen coordinates, where integer values are pixel centers).
+///
+/// Renders exactly what [`draw_aa_polyline`] renders for the same points,
+/// but needs no buffer: only a window of four consecutive points is held,
+/// so the points can be produced on the fly (for example by transforming
+/// a data series point by point).
+pub fn draw_aa_polyline_iter<C, D, I>(
+    points: I,
+    width: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    I: IntoIterator<Item = (f32, f32)>,
+{
+    let mut points = points.into_iter();
+    let Some(mut a) = points.next() else {
         return Ok(());
-    }
+    };
+    let Some(mut b) = points.next() else {
+        return Ok(());
+    };
     let half = (width.max(1.0)) * 0.5;
     let pad = half + 1.0;
     let bg = (aa.to_rgb)(aa.background);
@@ -124,9 +153,11 @@ where
     let clip_x1 = clip_x0 + bounds.size.width as i32 - 1;
     let clip_y1 = clip_y0 + bounds.size.height as i32 - 1;
 
-    for i in 0..points.len() - 1 {
-        let a = points[i];
-        let b = points[i + 1];
+    // Sliding window over the polyline: segment `a`-`b`, with its
+    // neighbours `prev`-`a` and `b`-`next` when they exist.
+    let mut prev: Option<(f32, f32)> = None;
+    let mut next = points.next();
+    loop {
         let x0 = ((a.0.min(b.0) - pad) as i32).max(clip_x0);
         let x1 = ((a.0.max(b.0) + pad) as i32 + 1).min(clip_x1);
         let y0 = ((a.1.min(b.1) - pad) as i32).max(clip_y0);
@@ -142,11 +173,15 @@ where
                 // A pixel in reach of two consecutive segments is drawn
                 // once, by the segment covering it most (ties go to the
                 // later segment, consistently on both sides).
-                if i > 0 && coverage(p, points[i - 1], a, half) > cov {
-                    continue;
+                if let Some(prev) = prev {
+                    if coverage(p, prev, a, half) > cov {
+                        continue;
+                    }
                 }
-                if i + 2 < points.len() && coverage(p, b, points[i + 2], half) >= cov {
-                    continue;
+                if let Some(next) = next {
+                    if coverage(p, b, next, half) >= cov {
+                        continue;
+                    }
                 }
                 let c = if cov >= 1.0 {
                     color
@@ -156,8 +191,15 @@ where
                 target.draw_iter(core::iter::once(Pixel(Point::new(px, py), c)))?;
             }
         }
+
+        let Some(n) = next else {
+            return Ok(());
+        };
+        prev = Some(a);
+        a = b;
+        b = n;
+        next = points.next();
     }
-    Ok(())
 }
 
 /// Coverage of a pixel at `dist` from the center by a disc of `radius`
