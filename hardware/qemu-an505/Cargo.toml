@@ -1,0 +1,27 @@
+[package]
+name = "qemu-an505-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs chart-bench's frdm-mcxa153 commands on an emulated Cortex-M33 (QEMU mps2-an505) so its lines can be compared with the host reference"
+
+[dependencies]
+# Same backend as the FRDM-MCXA153 firmware.
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as hardware/frdm-mcxa153.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+
+[profile.dev]
+panic = "abort"
