@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Error bars** (opt-in `error-bars` feature): a standalone `ErrorBarRenderer` drawing value±error whiskers that line and scatter users can overlay. Builds without an allocator.
 - **Viewport zoom/pan and nearest-point hit testing** (opt-in `interaction` feature): `DataViewport`, `find_nearest_point` and `draw_highlight`, independent of the input device. Builds without an allocator.
 
+### Changed
+- **Gradient and pattern fills draw one row (or column) per call:** pattern and radial-gradient rectangle fills use `fill_contiguous` per row, linear gradient columns and `draw_horizontal_line` use `fill_solid`, instead of one `Pixel` or 1-px `Line` draw each. Colours are unchanged. Far fewer bus transactions on SPI panels without a frame buffer.
+
 ### Fixed
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
 
