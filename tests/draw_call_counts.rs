@@ -260,3 +260,60 @@ fn pie_is_filled_with_few_spans() {
     assert!(pie50.total_calls() <= 350, "{pie50:?}");
     assert_eq!(pie50.fill_solid_pixels, disc_pixels(50));
 }
+
+/// Anti-aliased pie: 5 slices, radius 50, 320x240 Rgb565, blended over black.
+#[cfg(feature = "anti-aliasing")]
+fn pie_r50_aa(donut: bool) -> Counts {
+    let colors = [
+        Rgb565::RED,
+        Rgb565::GREEN,
+        Rgb565::BLUE,
+        Rgb565::YELLOW,
+        Rgb565::CYAN,
+    ];
+    let mut builder = PieChart::builder()
+        .radius(50)
+        .colors(&colors)
+        .anti_alias(Rgb565::BLACK);
+    if donut {
+        builder = builder.donut(20);
+    }
+    let chart = builder.build().unwrap();
+    let data = series(&[30.0, 25.0, 20.0, 15.0, 10.0]);
+    let mut t = CountingTarget::<Rgb565>::new(320, 240);
+    chart
+        .draw(
+            &data,
+            &ChartConfig::default(),
+            Rectangle::new(Point::zero(), Size::new(320, 240)),
+            &mut t,
+        )
+        .unwrap();
+    t.counts
+}
+
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn anti_aliased_pie_fills_interior_spans() {
+    // Radius 50 on 320x240 Rgb565, plain and as a donut. Drawn as rings
+    // and seam sectors through a per-pixel atan2 filter this took 2211
+    // draw_iter calls (8432 pixels, with overdraw) for the pie and 4587
+    // calls (8260 pixels) for the donut; now 573 and 615 calls.
+    let disc = disc_pixels(50) + 1; // the centre pixel is drawn too
+    for (name, donut) in [("pie r50 aa", false), ("donut r50/20 aa", true)] {
+        let c = pie_r50_aa(donut);
+        report(name, &c);
+        // Interior runs (slice and hole) are spans; only edge pixels are
+        // blended, in one draw_iter call per stretch between spans.
+        assert!(c.fill_solid_pixels > 7000, "{name}: {c:?}");
+        assert!(c.draw_iter_pixels < 800, "{name}: {c:?}");
+        assert!(c.total_calls() <= 800, "{name}: {c:?}");
+        // Each pixel is written at most once (no overdraw between passes);
+        // a few pixels right at r + 0.5 get no coverage.
+        let drawn = c.fill_solid_pixels + c.draw_iter_pixels;
+        assert!(
+            drawn <= disc && drawn + 32 >= disc,
+            "{name}: {drawn} of {disc}"
+        );
+    }
+}
