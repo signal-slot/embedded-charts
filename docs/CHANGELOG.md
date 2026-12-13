@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
+- **The fixed-point, cordic and integer backends no longer panic on out-of-range values in tick and axis computation:** tick steps, log ticks, axis labels and patterned grid lines overflowed `I16F16` or the scaled `i32` and panicked in debug builds. The backends' `sqrt`, `abs`, `ceil`, `cos`, `to_radians`, `to_degrees` and `atan2` and the `f32` conversions now saturate or reduce their input instead (a NaN converts to 0 under `fixed-point`), and the grid computes dash lengths without squaring beyond the backend's range. Results under `floating-point` are unchanged.
 
 ### Documentation
 - MSRV and public-dependency policy in docs/POLICY.md.

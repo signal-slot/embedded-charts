@@ -278,8 +278,13 @@ impl NumericConversion<f32> for f32 {
             not(any(feature = "floating-point", feature = "libm-math"))
         ))]
         // Saturate: I16F16 only holds about ±32768, and `from_num` panics
-        // outside that range.
-        return fixed::types::I16F16::saturating_from_num(self);
+        // outside that range. `saturating_from_num` still panics on NaN, which
+        // maps to zero like the `as i32` cast of the integer backend.
+        return if self.is_nan() {
+            fixed::types::I16F16::ZERO
+        } else {
+            fixed::types::I16F16::saturating_from_num(self)
+        };
 
         #[cfg(all(
             feature = "integer-math",
@@ -425,6 +430,72 @@ mod tests {
         assert!((f32::from_number(sqrt_result) - 2.0).abs() < 0.1);
         assert!((f32::from_number(min_result) - 2.0).abs() < 0.1);
         assert!((f32::from_number(max_result) - 4.0).abs() < 0.1);
+    }
+
+    /// Out-of-range and non-finite inputs must give some value, never a panic,
+    /// on every backend (I16F16 and the scaled i32 overflow easily).
+    #[test]
+    fn test_extreme_inputs_do_not_panic() {
+        let values = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+            1.0e30,
+            -1.0e30,
+            1.0e9,
+            -1.0e9,
+            65536.0,
+            32767.0,
+            -32768.0,
+            2147483.0,
+            -2147483.0,
+            1000.0,
+            -1000.0,
+            12.5,
+            -12.5,
+            1.0,
+            -1.0,
+            0.001,
+            -0.001,
+            1.0e-6,
+            f32::MIN_POSITIVE,
+            0.0,
+            -0.0,
+        ];
+        let ints = [i32::MAX, i32::MIN, 1_000_000, -1_000_000, 0, 1, -1];
+
+        for &i in &ints {
+            let n = i.to_number();
+            let _ = i32::from_number(n);
+            let _ = f32::from_number(n);
+        }
+
+        for &v in &values {
+            let x = v.to_number();
+            let _ = f32::from_number(x);
+            let _ = i32::from_number(x);
+            let _ = Math::sqrt(x);
+            let _ = Math::abs(x);
+            let _ = Math::floor(x);
+            let _ = Math::ceil(x);
+            let _ = Math::ln(x);
+            let _ = Math::log10(x);
+            let _ = Math::sin(x);
+            let _ = Math::cos(x);
+            let _ = Math::tan(x);
+            let _ = Math::to_radians(x);
+            let _ = Math::to_degrees(x);
+            let _ = floor_f32(v);
+            for &w in &values {
+                let y = w.to_number();
+                let _ = Math::min(x, y);
+                let _ = Math::max(x, y);
+                let _ = Math::pow(x, y);
+                let _ = Math::atan2(x, y);
+            }
+        }
     }
 
     #[test]
