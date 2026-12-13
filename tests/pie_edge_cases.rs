@@ -166,13 +166,27 @@ const BINARY_128X64: u64 = 7330913257955532492;
 fn single_full_slice() {
     // Radius 28: centre of a 64x64 viewport is (32, 32).
     let fb = square(&[100.0], 28, None, 0.0);
-    assert_eq!(fb.get(32, 32), UNTOUCHED); // centre skipped
-                                           // A single 100% slice fills the whole disc: every pixel within
-                                           // radius + 0.5 of the centre except the centre itself.
-    assert_eq!(fb.count(RED), 2560);
+    // Centre skipped.
+    assert_eq!(fb.get(32, 32), UNTOUCHED);
+    // A single 100% slice fills the whole disc: every pixel within
+    // radius + 0.5 of the centre (dx^2 + dy^2 <= r^2 + r), centre excluded.
+    // (Before the span rewrite it drew only the 28 pixels on its start ray.)
+    let r2 = 28 * 28 + 28;
+    let mut disc = 0;
+    for y in 0..64i32 {
+        for x in 0..64i32 {
+            let (dx, dy) = (x - 32, y - 32);
+            let inside = dx * dx + dy * dy <= r2 && (dx, dy) != (0, 0);
+            let want = if inside { RED } else { UNTOUCHED };
+            assert_eq!(fb.get(x as usize, y as usize), want, "({x}, {y})");
+            disc += inside as usize;
+        }
+    }
     for x in 33..=60 {
         assert_eq!(fb.get(x, 32), RED, "x={x}");
     }
+    assert_eq!(disc, 2560);
+    assert_eq!(fb.count(RED), 2560);
     assert_eq!(fb.hash(rgb_key), SINGLE_FULL);
 }
 
