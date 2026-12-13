@@ -19,7 +19,9 @@ rtt-target = "0.6"
 
 [profile.release]
 panic = "abort"
-opt-level = "s"
+# "z" together with the inline threshold in .cargo/config.toml keeps the
+# image under 28 KiB: flashing over USB/IP runs at about 21 KiB in 208 s.
+opt-level = "z"
 lto = true
 codegen-units = 1
 debug = 2
