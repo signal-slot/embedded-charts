@@ -13,10 +13,14 @@
 //!
 //! After the boot output the firmware prints `READY frdm-mcxa153` and takes
 //! commands on RTT down channel 0 (see `hardware/MEASURING.md`):
-//! `help`, `list`, `scn <name>`, `opt <name> <value>`, `run <n>`. One flash
-//! then serves many measurements. The `opt` switches act on the kernel
+//! `help`, `list`, `scn <name>`, `opt <name> <off|on>`, `run <1..1000>`. One
+//! flash then serves many measurements. The `opt` switches act on the kernel
 //! scenarios only (`src/platform` versus the generic code path): no chart
 //! calls the platform module or `render/optimized.rs`.
+//!
+//! Output is written with a few byte-level helpers instead of `core::fmt`:
+//! that keeps the image under the 28 KiB flash budget (flashing over USB/IP
+//! runs at about 21 KiB in 208 s).
 #![no_std]
 #![no_main]
 
@@ -36,7 +40,7 @@ use embedded_graphics::{
     primitives::Rectangle,
     Pixel,
 };
-use rtt_target::{rprintln, rtt_init, set_print_channel, ChannelMode, DownChannel};
+use rtt_target::{rtt_init, ChannelMode, DownChannel, UpChannel};
 
 const W: usize = 128;
 const H: usize = 64;
@@ -47,6 +51,92 @@ const PAINT: u32 = 0xA5A5_A5A5;
 
 static WRAPS: AtomicU32 = AtomicU32::new(0);
 
+// ---- Output: RTT up channel 0, no core::fmt -------------------------------
+
+/// Writes raw bytes to RTT up channel 0 (blocks while the host is behind).
+#[inline(never)]
+fn out(b: &[u8]) {
+    // SAFETY: `rtt_init!` has run before the first call (main does it first;
+    // the fault handlers only run after main started). Only one writer is
+    // alive at a time: everything runs in thread mode except HardFault and
+    // the panic handler, which never return.
+    if let Some(mut up) = unsafe { UpChannel::conjure(0) } {
+        up.write(b);
+    }
+}
+
+fn s(t: &str) {
+    out(t.as_bytes());
+}
+
+/// Decimal, by subtracting powers of ten: no 64-bit division helper.
+#[inline(never)]
+fn dec(mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut n = 0;
+    let mut p: u64 = 10_000_000_000_000_000_000;
+    loop {
+        let mut d = b'0';
+        while v >= p {
+            v -= p;
+            d += 1;
+        }
+        if n > 0 || d != b'0' || p == 1 {
+            buf[n] = d;
+            n += 1;
+        }
+        if p == 1 {
+            break;
+        }
+        // The next lower power of ten, without dividing.
+        let mut q = 1;
+        while q * 10 < p {
+            q *= 10;
+        }
+        p = q;
+    }
+    out(&buf[..n]);
+}
+
+/// Eight lower-case hex digits.
+#[inline(never)]
+fn hex(v: u32) {
+    let mut buf = [0u8; 8];
+    for (i, b) in buf.iter_mut().enumerate() {
+        let d = ((v >> (28 - 4 * i)) & 0xF) as u8;
+        *b = if d < 10 { b'0' + d } else { b'a' + d - 10 };
+    }
+    out(&buf);
+}
+
+/// ` key=` followed by a decimal value.
+#[inline(never)]
+fn kv(k: &str, v: u64) {
+    s(k);
+    dec(v);
+}
+
+fn nl() {
+    out(b"\n");
+}
+
+#[inline(never)]
+fn line(t: &str) {
+    s(t);
+    nl();
+}
+
+extern "C" {
+    fn DefaultHandler();
+}
+
+/// The device interrupt part of the vector table: one entry instead of the
+/// generic 480 (cortex-m-rt "device" feature). `main` masks every NVIC line
+/// before anything else, so no device interrupt can index past it.
+#[link_section = ".vector_table.interrupts"]
+#[no_mangle]
+static __INTERRUPTS: [unsafe extern "C" fn(); 1] = [DefaultHandler];
+
 #[exception]
 fn SysTick() {
     WRAPS.fetch_add(1, Ordering::Relaxed);
@@ -56,14 +146,17 @@ fn SysTick() {
 unsafe fn HardFault(ef: &cortex_m_rt::ExceptionFrame) -> ! {
     let cfsr = (0xE000_ED28 as *const u32).read_volatile();
     let bfar = (0xE000_ED38 as *const u32).read_volatile();
-    rprintln!(
-        "HARDFAULT pc={:08x} lr={:08x} cfsr={:08x} bfar={:08x} frame={:08x}",
-        ef.pc(),
-        ef.lr(),
-        cfsr,
-        bfar,
-        ef as *const _ as u32
-    );
+    for (k, v) in [
+        ("HARDFAULT pc=", ef.pc()),
+        (" lr=", ef.lr()),
+        (" cfsr=", cfsr),
+        (" bfar=", bfar),
+        (" frame=", ef as *const _ as u32),
+    ] {
+        s(k);
+        hex(v);
+    }
+    nl();
     loop {
         cortex_m::asm::nop();
     }
@@ -71,7 +164,7 @@ unsafe fn HardFault(ef: &cortex_m_rt::ExceptionFrame) -> ! {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    rprintln!("PANIC");
+    line("PANIC");
     loop {
         cortex_m::asm::nop();
     }
@@ -88,7 +181,7 @@ impl FrameBuffer {
     }
 
     fn fnv(&self) -> u32 {
-        let mut h: u32 = 0x811C_9DC5;
+        let mut h: u32 = FNV0;
         for b in self.bits {
             h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
         }
@@ -115,17 +208,22 @@ impl DrawTarget for FrameBuffer {
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
         for Pixel(p, c) in pixels {
-            if p.x >= 0 && p.y >= 0 && (p.x as usize) < W && (p.y as usize) < H {
-                let i = p.y as usize * W + p.x as usize;
-                let mask = 1u8 << (i % 8);
-                if c.is_on() {
-                    self.bits[i / 8] |= mask;
-                } else {
-                    self.bits[i / 8] &= !mask;
-                }
-            }
+            plot_c(self, p.x, p.y, c.is_on());
         }
         Ok(())
+    }
+}
+
+#[inline(never)]
+fn plot_c(fb: &mut FrameBuffer, x: i32, y: i32, on: bool) {
+    if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
+        let i = y as usize * W + x as usize;
+        let mask = 1u8 << (i % 8);
+        if on {
+            fb.bits[i / 8] |= mask;
+        } else {
+            fb.bits[i / 8] &= !mask;
+        }
     }
 }
 
@@ -178,10 +276,25 @@ fn now() -> u64 {
     }
 }
 
-const SCNS: [&str; 8] = [
-    "line", "bar", "pie", "k_sqrt", "k_sin", "k_cos", "k_line", "k_rect",
+/// Scenario names and their `list` description.
+const SCNS: [(&str, &str); 8] = [
+    ("line", "points=32"),
+    ("bar", "bars=6 width=Fixed(12)"),
+    ("pie", "slices=5 radius=28"),
+    ("k_sqrt", "n=256"),
+    ("k_sin", "n=256"),
+    ("k_cos", "n=256"),
+    ("k_line", "n=16"),
+    ("k_rect", "n=8"),
 ];
-const OPTS: [&str; 5] = ["sqrt", "sin", "cos", "line", "rect"];
+/// Switch names and what `on` selects (`off` is the generic path).
+const OPTS: [(&str, &str); 5] = [
+    ("sqrt", "fast_sqrt"),
+    ("sin", "fast_sin"),
+    ("cos", "fast_cos"),
+    ("line", "draw_line_optimized"),
+    ("rect", "fill_rect_optimized"),
+];
 
 struct State {
     scn: usize,
@@ -197,31 +310,23 @@ fn onoff(b: bool) -> &'static str {
     }
 }
 
-fn fold(h: u32, v: u32) -> u32 {
-    let mut h = h;
-    for b in v.to_le_bytes() {
-        h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
-    }
-    h
-}
-
 const FNV0: u32 = 0x811C_9DC5;
 
 /// 256 fixed inputs per float kernel, folded through `f`.
-fn kernel(f: impl Fn(f32) -> f32, base: f32, step: f32) -> u32 {
+#[inline(never)]
+fn kernel(f: fn(f32) -> f32, base: f32, step: f32) -> u32 {
     let mut h = FNV0;
     for i in 0..256u32 {
         let x = black_box(base + i as f32 * step);
-        h = fold(h, black_box(f(x)).to_bits());
+        for b in black_box(f(x)).to_bits().to_le_bytes() {
+            h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
     }
     h
 }
 
 fn plot(fb: &mut FrameBuffer, x: i32, y: i32) {
-    let _ = fb.draw_iter(core::iter::once(Pixel(
-        embedded_graphics::geometry::Point::new(x, y),
-        BinaryColor::On,
-    )));
+    plot_c(fb, x, y, true);
 }
 
 fn kernel_line<P: PlatformOptimized>(_p: &P, fb: &mut FrameBuffer, on: bool) {
@@ -267,8 +372,22 @@ fn kernel_rect<P: PlatformOptimized>(_p: &P, fb: &mut FrameBuffer, on: bool) {
     }
 }
 
+/// The float kernel of scenario `scn` (3..=5): the platform's fast path when
+/// `on`, `Math` (micromath) otherwise. Also returns the input base and step.
+fn float_kernel<P: PlatformOptimized>(_p: &P, scn: usize, on: bool) -> (fn(f32) -> f32, f32) {
+    match (scn, on) {
+        (3, true) => (P::fast_sqrt, 0.5),
+        (3, false) => (Math::sqrt, 0.5),
+        (4, true) => (P::fast_sin, -6.4),
+        (4, false) => (Math::sin, -6.4),
+        (_, true) => (P::fast_cos, -6.4),
+        (_, false) => (Math::cos, -6.4),
+    }
+}
+
 /// Runs scenario `st.scn` once. `Ok(Some(h))` replaces the frame checksum
 /// with the fold of the kernel results.
+#[inline(never)]
 fn dispatch(st: &State, fb: &mut FrameBuffer, vp: Rectangle) -> Result<Option<u32>, ()> {
     let p = get_platform();
     let o = st.on;
@@ -277,12 +396,11 @@ fn dispatch(st: &State, fb: &mut FrameBuffer, vp: Rectangle) -> Result<Option<u3
         0 => ok(draw_line(fb, vp)),
         1 => ok(draw_bars(fb, vp)),
         2 => ok(draw_pie(fb, vp)),
-        3 if o[0] => Ok(Some(kernel(|x| get_platform_sqrt(&p, x), 0.5, 0.37))),
-        3 => Ok(Some(kernel(Math::sqrt, 0.5, 0.37))),
-        4 if o[1] => Ok(Some(kernel(|x| get_platform_sin(&p, x), -6.4, 0.05))),
-        4 => Ok(Some(kernel(Math::sin, -6.4, 0.05))),
-        5 if o[2] => Ok(Some(kernel(|x| get_platform_cos(&p, x), -6.4, 0.05))),
-        5 => Ok(Some(kernel(Math::cos, -6.4, 0.05))),
+        k @ 3..=5 => {
+            let (f, base) = float_kernel(&p, k, o[k - 3]);
+            let step = if k == 3 { 0.37 } else { 0.05 };
+            Ok(Some(kernel(f, base, step)))
+        }
         6 => {
             kernel_line(&p, fb, o[3]);
             Ok(None)
@@ -294,17 +412,8 @@ fn dispatch(st: &State, fb: &mut FrameBuffer, vp: Rectangle) -> Result<Option<u3
     }
 }
 
-fn get_platform_sqrt<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
-    P::fast_sqrt(x)
-}
-fn get_platform_sin<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
-    P::fast_sin(x)
-}
-fn get_platform_cos<P: PlatformOptimized>(_p: &P, x: f32) -> f32 {
-    P::fast_cos(x)
-}
-
 /// Draws once and prints one `RUN` line; `false` if the draw failed.
+#[inline(never)]
 fn run_once(st: &State, fb: &mut FrameBuffer, vp: Rectangle, i: u32) -> bool {
     fb.clear();
     paint_stack();
@@ -314,107 +423,120 @@ fn run_once(st: &State, fb: &mut FrameBuffer, vp: Rectangle, i: u32) -> bool {
     let t1 = now();
     let stack = stack_used(top);
     let Ok(h) = r else { return false };
-    rprintln!(
-        "RUN scn={} sqrt={} sin={} cos={} line={} rect={} i={} cycles={} stack={} fnv={:08x} lit={}",
-        SCNS[st.scn],
-        onoff(st.on[0]),
-        onoff(st.on[1]),
-        onoff(st.on[2]),
-        onoff(st.on[3]),
-        onoff(st.on[4]),
-        i,
-        t1 - t0,
-        stack,
-        h.unwrap_or_else(|| fb.fnv()),
-        fb.lit()
-    );
+    s("RUN scn=");
+    s(SCNS[st.scn].0);
+    for (k, (name, _)) in OPTS.iter().enumerate() {
+        s(" ");
+        s(name);
+        s("=");
+        s(onoff(st.on[k]));
+    }
+    kv(" i=", u64::from(i));
+    kv(" cycles=", t1 - t0);
+    kv(" stack=", u64::from(stack));
+    s(" fnv=");
+    hex(h.unwrap_or_else(|| fb.fnv()));
+    kv(" lit=", u64::from(fb.lit()));
+    nl();
     true
 }
 
-fn parse_n(s: &str) -> Option<u32> {
-    if s.is_empty() || s.len() > 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
+/// `1..=1000`, decimal digits only.
+fn parse_n(t: &[u8]) -> Option<u32> {
+    if t.is_empty() || t.len() > 4 {
         return None;
     }
-    s.parse().ok().filter(|n| (1..=1000).contains(n))
-}
-
-fn list() {
-    rprintln!("SCN line points=32");
-    rprintln!("SCN bar bars=6 width=Fixed(12)");
-    rprintln!("SCN pie slices=5 radius=28");
-    rprintln!("SCN k_sqrt inputs=256 range=0.5..94");
-    rprintln!("SCN k_sin inputs=256 range=-6.4..6.4");
-    rprintln!("SCN k_cos inputs=256 range=-6.4..6.4");
-    rprintln!("SCN k_line segments=16 frame=128x64");
-    rprintln!("SCN k_rect rects=8 frame=128x64");
-    for (n, d) in OPTS.iter().zip([
-        "sqrt kernel: on=get_platform().fast_sqrt, off=Math::sqrt (micromath)",
-        "sin kernel: on=get_platform().fast_sin, off=Math::sin (micromath)",
-        "cos kernel: on=get_platform().fast_cos, off=Math::cos (micromath)",
-        "line kernel: on=draw_line_optimized, off=embedded-graphics Line",
-        "rect kernel: on=fill_rect_optimized, off=embedded-graphics Rectangle fill",
-    ]) {
-        rprintln!("OPT {} off|on default=off {}", n, d);
-    }
-}
-
-fn command(line: &str, st: &mut State, fb: &mut FrameBuffer, vp: Rectangle) {
-    let mut it = line.split(' ');
-    let (cmd, a, b) = (it.next(), it.next(), it.next());
-    if it.next().is_some() {
-        rprintln!("ERR too many arguments");
-        return;
-    }
-    match (cmd, a, b) {
-        (Some("help"), None, None) => {
-            rprintln!("help | list | scn <name> | opt <name> <off|on> | run <1..1000>");
-            rprintln!("opt acts on the k_* scenarios only");
+    let mut n = 0u32;
+    for &b in t {
+        if !b.is_ascii_digit() {
+            return None;
         }
-        (Some("list"), None, None) => list(),
-        (Some("scn"), Some(n), None) => match SCNS.iter().position(|s| *s == n) {
+        n = n * 10 + u32::from(b - b'0');
+    }
+    (1..=1000).contains(&n).then_some(n)
+}
+
+#[inline(never)]
+fn list() {
+    for (n, d) in SCNS {
+        s("SCN ");
+        s(n);
+        s(" ");
+        line(d);
+    }
+    for (n, d) in OPTS {
+        s("OPT ");
+        s(n);
+        s(" off|on default=off on=");
+        line(d);
+    }
+}
+
+fn find<const N: usize>(tab: &[(&str, &str); N], t: &[u8]) -> Option<usize> {
+    tab.iter().position(|(n, _)| n.as_bytes() == t)
+}
+
+#[inline(never)]
+fn err(t: &str) {
+    s("ERR ");
+    line(t);
+}
+
+#[inline(never)]
+fn command(cmdline: &[u8], st: &mut State, fb: &mut FrameBuffer, vp: Rectangle) {
+    let mut w: [&[u8]; 4] = [&[]; 4];
+    let mut n = 0;
+    for t in cmdline.split(|&c| c == b' ') {
+        if n == w.len() {
+            return err("too many arguments");
+        }
+        w[n] = t;
+        n += 1;
+    }
+    let (a, b) = (w[1], w[2]);
+    match (w[0], n) {
+        (b"help", 1) => {
+            line("help | list | scn <name> | opt <name> <off|on> | run <1..1000>");
+            line("opt acts on the k_* scenarios only");
+        }
+        (b"list", 1) => list(),
+        (b"scn", 2) => match find(&SCNS, a) {
             Some(i) => {
                 st.scn = i;
-                rprintln!("OK scn={}", n);
+                s("OK scn=");
+                line(SCNS[i].0);
             }
-            None => {
-                rprintln!("ERR unknown scenario");
-            }
+            None => err("unknown scenario"),
         },
-        (Some("opt"), Some(n), Some(v)) => {
-            let Some(i) = OPTS.iter().position(|s| *s == n) else {
-                rprintln!("ERR unknown option");
-                return;
+        (b"opt", 3) => {
+            let Some(i) = find(&OPTS, a) else {
+                return err("unknown option");
             };
-            match v {
-                "on" | "off" => {
-                    st.on[i] = v == "on";
-                    rprintln!("OK opt {}={}", n, v);
-                }
-                _ => {
-                    rprintln!("ERR bad value");
-                }
-            }
+            let v = match b {
+                b"on" => true,
+                b"off" => false,
+                _ => return err("bad value"),
+            };
+            st.on[i] = v;
+            s("OK opt ");
+            s(OPTS[i].0);
+            s("=");
+            line(onoff(v));
         }
-        (Some("run"), Some(n), None) => match parse_n(n) {
+        (b"run", 2) => match parse_n(a) {
             Some(n) => {
                 for i in 0..n {
                     if !run_once(st, fb, vp, i) {
-                        rprintln!("ERR draw failed");
-                        return;
+                        return err("draw failed");
                     }
                 }
-                rprintln!("END n={}", n);
+                kv("END n=", u64::from(n));
+                nl();
             }
-            None => {
-                rprintln!("ERR bad count");
-            }
+            None => err("bad count"),
         },
-        (Some("help" | "list" | "scn" | "opt" | "run"), ..) => {
-            rprintln!("ERR bad arguments");
-        }
-        _ => {
-            rprintln!("ERR unknown command");
-        }
+        (b"help" | b"list" | b"scn" | b"opt" | b"run", _) => err("bad arguments"),
+        _ => err("unknown command"),
     }
 }
 
@@ -480,9 +602,16 @@ fn main() -> ! {
         up: { 0: { size: 1024, mode: ChannelMode::BlockIfFull, name: "Terminal" } }
         down: { 0: { size: 64, name: "Terminal" } }
     };
-    set_print_channel(ch.up.0);
+    // Output goes through `out`, which conjures up channel 0 per write.
+    let _: UpChannel = ch.up.0;
     let mut down: DownChannel = ch.down.0;
     let mut cp = cortex_m::Peripherals::take().unwrap();
+    // Mask every device interrupt the boot ROM may have left enabled: the
+    // vector table has no entries for them (see `__INTERRUPTS`).
+    for icer in cp.NVIC.icer.iter() {
+        // SAFETY: writing ones to ICER only disables interrupt lines.
+        unsafe { icer.write(u32::MAX) };
+    }
     cp.SYST.set_clock_source(SystClkSource::Core);
     cp.SYST.set_reload(RELOAD);
     cp.SYST.clear_current();
@@ -496,27 +625,38 @@ fn main() -> ! {
     let fb = unsafe { &mut *core::ptr::addr_of_mut!(FB) };
     let viewport = Rectangle::new(Point::zero(), Size::new(W as u32, H as u32));
 
-    rprintln!("embedded-charts on FRDM-MCXA153, {}x{} 1bpp", W, H);
-    rprintln!(
-        "sizes series256={} line={} bar={} pie={} msp={:08x}",
-        core::mem::size_of::<StaticDataSeries<Point2D, 256>>(),
-        core::mem::size_of::<LineChart<BinaryColor>>(),
-        core::mem::size_of::<BarChart<BinaryColor>>(),
-        core::mem::size_of::<PieChart<BinaryColor>>(),
-        cortex_m::register::msp::read()
+    line("embedded-charts on FRDM-MCXA153, 128x64 1bpp");
+    kv(
+        "sizes series256=",
+        core::mem::size_of::<StaticDataSeries<Point2D, 256>>() as u64,
     );
+    kv(
+        " line=",
+        core::mem::size_of::<LineChart<BinaryColor>>() as u64,
+    );
+    kv(
+        " bar=",
+        core::mem::size_of::<BarChart<BinaryColor>>() as u64,
+    );
+    kv(
+        " pie=",
+        core::mem::size_of::<PieChart<BinaryColor>>() as u64,
+    );
+    s(" msp=");
+    hex(cortex_m::register::msp::read());
+    nl();
 
     let mut st = State {
         scn: 0,
         on: [false; 5],
     };
     // One-shot run of the three chart scenarios, as before.
-    for s in 0..3 {
-        st.scn = s;
+    for scn in 0..3 {
+        st.scn = scn;
         run_once(&st, fb, viewport, 0);
     }
     st.scn = 0;
-    rprintln!("READY frdm-mcxa153");
+    line("READY frdm-mcxa153");
 
     let mut buf = [0u8; LINE_MAX];
     let mut len = 0usize;
@@ -532,14 +672,13 @@ fn main() -> ! {
             match c {
                 b'\r' => {}
                 b'\n' => {
-                    match core::str::from_utf8(&buf[..len]) {
-                        _ if over => {
-                            rprintln!("ERR line too long");
-                        }
-                        Ok(l) if l.is_ascii() => command(l, &mut st, fb, viewport),
-                        _ => {
-                            rprintln!("ERR not ascii");
-                        }
+                    let l = &buf[..len];
+                    if over {
+                        err("line too long");
+                    } else if l.is_ascii() {
+                        command(l, &mut st, fb, viewport);
+                    } else {
+                        err("not ascii");
                     }
                     len = 0;
                     over = false;

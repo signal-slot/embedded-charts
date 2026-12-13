@@ -11,7 +11,10 @@ embedded-graphics = { version = "0.8", default-features = false }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 # The boot ROM enters the application with its own stack pointer and vector
 # table: set both from the image.
-cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor"] }
+# "device": the firmware provides a one-entry device interrupt table (see
+# `__INTERRUPTS` in src/main.rs) instead of the generic 480-entry one, which
+# saves 1.9 KiB of flash; main masks every NVIC line, so none is ever taken.
+cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor", "device"] }
 rtt-target = "0.6"
 
 # Standalone: not part of the main package or any workspace.
@@ -19,9 +22,12 @@ rtt-target = "0.6"
 
 [profile.release]
 panic = "abort"
-# "z" together with the inline threshold in .cargo/config.toml keeps the
-# image under 28 KiB: flashing over USB/IP runs at about 21 KiB in 208 s.
-opt-level = "z"
+# The flash budget is 28 KiB (28672 bytes of text+data): flashing over USB/IP
+# runs at about 21 KiB in 208 s. With this toolchain opt-level 2 links
+# smaller than "s" or "z" (34 KiB / 32 KiB): it inlines the charts' constant
+# configuration and drops the code paths it disables. No core::fmt and the
+# short interrupt table do the rest.
+opt-level = 2
 lto = true
 codegen-units = 1
 debug = 2
