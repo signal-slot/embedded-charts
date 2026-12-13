@@ -1,0 +1,6 @@
+[build]
+target = "thumbv8m.main-none-eabi"
+
+[target."thumbv8m.main-none-eabi"]
+runner = "probe-rs run --chip MCXA153"
+rustflags = ["-C", "link-arg=-Tlink.x"]

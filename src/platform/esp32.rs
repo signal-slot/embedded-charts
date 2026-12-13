@@ -221,13 +221,4 @@ pub(crate) mod intrinsics {
     pub fn mac(acc: i32, a: i32, b: i32) -> i32 {
         acc + a * b
     }
-
-    /// Prefetch data for better cache performance
-    #[inline(always)]
-    pub fn prefetch(addr: *const u8) {
-        // Hint to the processor to prefetch data
-        unsafe {
-            core::ptr::read_volatile(addr);
-        }
-    }
 }

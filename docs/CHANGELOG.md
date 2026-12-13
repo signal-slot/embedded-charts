@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Real-board crates** under `hardware/`: `frdm-mcxa153` measures cycles, stack use and a frame checksum on an NXP FRDM-MCXA153 (Cortex-M33, 24 KiB RAM) and reports them over RTT; `m5stack-core-basic` draws line, bar and pie charts on an M5Stack Core Basic (ESP32, ILI9342C) without a frame buffer. See `hardware/README.md` for the first measurements.
+
+### Fixed
+- **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
+
 ## [0.4.0] - 2026-12-13
 
 ### Breaking changes
