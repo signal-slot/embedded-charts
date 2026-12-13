@@ -15,6 +15,7 @@
 //!
 //! Run with: cargo run --example zoom_pan_hit_test --features interaction
 
+use embedded_charts::axes::presets;
 use embedded_charts::interaction::{
     draw_highlight, find_nearest_point, DataViewport, HighlightStyle, HitResult,
 };

@@ -16,6 +16,9 @@
 //!
 //! Run with: cargo run --example unified_streaming_demo --features "std,animations"
 
+use embedded_charts::data::streaming::{
+    ChartInstanceConfig, ChartType, StreamingChartManager, StreamingConfig, UnifiedStreamingBuffer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction

@@ -14,6 +14,7 @@
 //!
 //! Run with: cargo run --example legend_demo --features std,fonts
 
+use embedded_charts::legend::{types::SymbolShape, LegendMargins};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction

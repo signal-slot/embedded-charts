@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+- **The prelude is narrower.** `use embedded_charts::prelude::*` now brings in the common chart API only; the items below stay public and are imported by module path. Charts, builders, chart styles, data series, the core traits, the standard legend, `LinearAxis`, `LinearGrid`, styles, themes, layout, errors, animation, time, `FluentChart`, `ChartPreset`, the embedded-graphics re-exports, `types`, `constants`, `quick`, `data_points!` and `chart_config!` stay in the prelude. Removed from the prelude, and where they are now:
+  - `Math`, `Number`: `embedded_charts::{Math, Number}` or `embedded_charts::math`; `NumericConversion`: `embedded_charts::math::NumericConversion`.
+  - `BackgroundStyle`, `CompactLegend`, `CompactLegendBuilder`, `CustomLegend`, `CustomLegendBuilder`, `DefaultLegend`, `DefaultLegendEntry`, `DefaultLegendRenderer`, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle`: `embedded_charts::legend::<Name>`.
+  - `CompactLegendEntry`, `CustomLayoutParams`, `CustomLegendEntry`, `StandardLegendEntry`, `SymbolShape`: `embedded_charts::legend::types::<Name>`. The prelude-only aliases `LegendMarkerShape` and `LegendMarkerStyle` are gone; use `embedded_charts::legend::types::{MarkerShape, MarkerStyle}`.
+  - `AxisConfig`, `AxisStyle`, `AxisValue`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `TickStyle`, `AxisRenderer`, `Tick`, `TickGenerator`, `presets`: `embedded_charts::axes::<name>`.
+  - `calculate_nice_range`, `calculate_nice_ranges_from_bounds`, `calculate_nice_ranges_separate_config`, `RangeCalculationConfig`: `embedded_charts::axes::range::<name>` (also `embedded_charts::axes::<name>`).
+  - `CustomGrid`, `CustomGridBuilder`, `GridBuilder`, `GridContainer`, `GridLineStyle`, `GridType`, `GridVisibility`, `LinearGridBuilder`, `MajorGridStyle`, `MinorGridStyle`, `TickBasedGrid`, `TickBasedGridBuilder`, `DefaultGridRenderer`, `GridConfiguration`, `GridRenderer`, `TickAlignedGrid`: `embedded_charts::grid::<Name>`.
+  - `ChartInstance`, `ChartInstanceConfig`, `ChartType`, `ErrorRecovery`, `ManagerConfig`, `ManagerMetrics`, `MemoryStrategy`, `MonitoringLevel`, `PipelineConfig`, `PipelineMetrics`, `SourceConfig`, `SourceState`, `StreamingChartManager`, `StreamingConfig`, `StreamingDataPipeline`, `StreamingDataSource`, `StreamingMetrics`, `SyncMode`, `SyncState`, `UnifiedStreamingBuffer` (feature `animations`): `embedded_charts::data::streaming::<Name>`.
+  - `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`, `AnimationFrameRenderer` (feature `animations`): `embedded_charts::render::<Name>`; `TextRenderer`: `embedded_charts::render::text::TextRenderer`.
+  - `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats`: `embedded_charts::memory::<Name>`.
+  - `fluent_quick`: `embedded_charts::fluent::quick`.
+  - `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool`: `embedded_charts::heapless_utils::<name>`; the macros `heapless_string!` and `heapless_vec!`: `embedded_charts::heapless_string!`, `embedded_charts::heapless_vec!`.
+- **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
+- **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `embedded_charts::memory::ChartMemoryManager<4096>` and `embedded_charts::memory::LabelStorage<16, 32>`.
+
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
 - **Link-time size script and README table:** `scripts/board_sizes.sh` reports flash and static RAM of each `examples/boards` crate from the linked ELF; the README publishes the table, labelled as link-time sizes and not on-board measurements.

@@ -16,6 +16,7 @@
 //!
 //! Run with: cargo run --example interactive_scatter_demo --features std
 
+use embedded_charts::legend::types::SymbolShape;
 use embedded_charts::prelude::*;
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},

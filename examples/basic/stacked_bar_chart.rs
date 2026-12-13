@@ -6,6 +6,8 @@
 //! - Professional styling and legends
 //! - Real-world business data scenarios
 
+use embedded_charts::heapless::Vec;
+use embedded_charts::legend::LegendMargins;
 use embedded_charts::prelude::*;
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
