@@ -144,8 +144,9 @@ fn bar6_frame() {
 
 #[test]
 fn pie5_frame() {
-    // Was (0x56d9_8751, 1498). The span fill of the plain pie draws every
-    // pixel within radius + 0.5; micromath's approximate per-pixel sqrt used
-    // to leave 23 such rim pixels of the lit slices out. No pixel was removed.
+    // Was (0x56d9_8751, 1498). Re-pinned for the horizontal-span pie fill: the
+    // disc gained the 40 rim pixels (within radius + 0.5) that micromath's
+    // approximate per-pixel sqrt used to leave out (23 more pixels lit). No
+    // pixel was removed and no pixel changed slice.
     assert_eq!(run(draw_pie), (0x1d15_8da2, 1521));
 }
