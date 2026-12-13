@@ -280,6 +280,52 @@ fn create_dashboard() -> ChartResult<()> {
 }
 ```
 
+### Heatmap (opt-in `heatmap` feature)
+
+```rust,no_run
+use embedded_charts::prelude::*;
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+
+fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    // 3 columns x 2 rows, row-major
+    let data = HeatmapData::<3, 2>::from_rows([[0.0, 5.0, 10.0], [10.0, 5.0, 0.0]]);
+
+    // Blue -> green -> red ramp
+    let ramp = ColorRamp::<Rgb565, 8>::from_colors(&[Rgb565::BLUE, Rgb565::GREEN, Rgb565::RED])?;
+    let chart = HeatmapChart::<Rgb565, 8>::builder()
+        .ramp(ramp)
+        .value_range(0.0, 10.0)
+        .cell_gap(1)
+        .build()?;
+
+    let viewport = Rectangle::new(Point::zero(), Size::new(120, 80));
+    chart.draw(&data, viewport, display)
+}
+```
+
+### Zoom, Pan and Hit Testing (opt-in `interaction` feature)
+
+```rust,no_run
+use embedded_charts::prelude::*;
+use embedded_graphics::{prelude::*, primitives::Rectangle};
+
+fn handle_touch() {
+    let full = FloatBounds::new(0.0, 10.0, 0.0, 10.0).unwrap();
+    let mut viewport = DataViewport::new(full);
+    let plot = Rectangle::new(Point::zero(), Size::new(101, 101));
+
+    // Translate your own input events into viewport calls
+    viewport.zoom_at_screen(2.0, Point::new(50, 50), plot);
+    viewport.pan_screen(-10, 0, plot);
+
+    // Which data point is under the finger (within 8 px)?
+    let data = [Point2D::new(5.0, 5.0), Point2D::new(6.0, 6.0)];
+    if let Some(hit) = find_nearest_point(&[&data[..]], &viewport, plot, Point::new(38, 50), 8) {
+        let _ = (hit.series_index, hit.point_index);
+    }
+}
+```
+
 ### Gradient Fills Example
 
 ```rust
@@ -473,6 +519,9 @@ fn main() -> ! {
 | **Donut Charts** | ✅ | Percentage-based sizing, helper methods, center content |
 | **Gauge Charts** | ✅ | Semicircle/full, threshold zones, needle animations |
 | **Scatter Charts** | ✅ | Bubble charts, collision detection, clustering |
+| **Heatmaps** | ✅ | Opt-in `heatmap` feature: grid of cells coloured through a value-to-colour ramp |
+| **Box Plots** | ✅ | Opt-in `box-plot` feature: min/quartiles/median/max per category |
+| **Error Bars** | ✅ | Opt-in `error-bars` feature: value ± error whiskers to overlay on line/scatter charts |
 
 | System Feature | Status | Description |
 |----------------|--------|-------------|
@@ -486,6 +535,7 @@ fn main() -> ! {
 | **Memory Management** | ✅ | Static allocation, configurable capacity, zero heap (no allocator needed without the `alloc` feature) |
 | **no_std Support** | ✅ | Full embedded compatibility, no global allocator required, minimal dependencies |
 | **Math Backends** | ✅ | Float (micromath/libm), fixed-point, integer-only, CORDIC; one is active, chosen by precedence |
+| **Zoom/Pan & Hit Testing** | ✅ | Opt-in `interaction` feature: input-device-independent viewport zoom/pan and nearest-point lookup |
 | **Display Compatibility** | ✅ | OLED, TFT, E-Paper, custom displays |
 
 ## 🛠️ Configuration Guide
@@ -509,6 +559,10 @@ embedded-charts = {
         "pie",                    # Pie and donut charts
         "scatter",                # Scatter and bubble charts
         "gauge",                  # Gauge and dial charts
+        # "heatmap",              # Heatmap: grid of cells coloured through a value-to-colour ramp
+        # "box-plot",             # Box plot: min/quartiles/median/max per category
+        # "error-bars",           # Error bars: value +/- error whiskers, overlay on line/scatter
+        # "interaction",          # Viewport zoom/pan and nearest-point hit testing
         
         # Math backend (see "Math backend selection" below)
         "floating-point",         # Full floating-point via micromath (recommended)
