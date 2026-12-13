@@ -1,0 +1,26 @@
+[package]
+name = "stm32f4-ssd1306"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Board example: embedded-charts on an STM32F411 driving an SSD1306 OLED, no global allocator"
+
+[dependencies]
+embedded-charts = { path = "../../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+panic-halt = "1"
+stm32f4xx-hal = { version = "0.23", features = ["stm32f411"] }
+ssd1306 = "0.10"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
