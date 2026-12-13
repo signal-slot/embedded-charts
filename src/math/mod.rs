@@ -96,6 +96,7 @@ impl Math {
             feature = "fixed-point"
         ))
     ))]
+    /// Get the CORDIC math backend instance
     pub fn backend() -> backends::CordicBackend {
         backends::CordicBackend
     }
