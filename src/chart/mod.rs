@@ -226,6 +226,10 @@ pub mod boxplot;
 #[cfg(feature = "error-bars")]
 pub mod error_bar;
 
+#[cfg(any(feature = "error-bars", feature = "box-plot"))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod axis_line;
+
 #[cfg(feature = "line")]
 pub mod curve;
 
