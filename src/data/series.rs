@@ -132,9 +132,7 @@ where
 
     /// Add a data point to the series
     pub fn push(&mut self, point: T) -> DataResult<()> {
-        self.data
-            .push(point)
-            .map_err(|_| DataError::buffer_full("push data point", N))
+        self.data.push(point).map_err(|_| DataError::BufferFull)
     }
 
     /// Add multiple data points from an iterator
@@ -503,7 +501,7 @@ where
         let index = self.series.len();
         self.series
             .push(series)
-            .map_err(|_| DataError::buffer_full("add data series", SERIES))?;
+            .map_err(|_| DataError::BufferFull)?;
         Ok(index)
     }
 
@@ -540,11 +538,7 @@ where
         T::Y: PartialOrd + Copy,
     {
         if self.series.is_empty() {
-            return Err(DataError::insufficient_data(
-                "calculate combined bounds",
-                1,
-                0,
-            ));
+            return Err(DataError::InsufficientData);
         }
 
         let mut combined_bounds = self.series[0].bounds()?;

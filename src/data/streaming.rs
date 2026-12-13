@@ -98,7 +98,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
         // Check memory usage
         if self.buffer.memory_stats().utilization_percent() > self.config.memory_threshold {
-            return Err(ChartError::DataError(DataError::BUFFER_FULL));
+            return Err(ChartError::DataError(DataError::BufferFull));
         }
 
         // Add the point
@@ -325,13 +325,13 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     /// Add a data source to the pipeline
     pub fn add_source(&mut self, source: StreamingDataSource<N>) -> ChartResult<usize> {
         if self.sources.len() >= self.config.max_sources {
-            return Err(ChartError::DataError(DataError::BUFFER_FULL));
+            return Err(ChartError::DataError(DataError::BufferFull));
         }
 
         let index = self.sources.len();
         self.sources
             .push(source)
-            .map_err(|_| ChartError::DataError(DataError::BUFFER_FULL))?;
+            .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
 
         Ok(index)
     }
@@ -461,12 +461,12 @@ impl<const N: usize> StreamingDataSource<N> {
     /// Update the data source with a new point
     pub fn update(&mut self, point: Point2D) -> ChartResult<()> {
         if self.state != SourceState::Active {
-            return Err(ChartError::DataError(DataError::INVALID_DATA_POINT));
+            return Err(ChartError::DataError(DataError::InvalidDataPoint));
         }
 
         // Validate data if enabled
         if self.config.validate_data && !self.is_valid_point(&point) {
-            return Err(ChartError::DataError(DataError::INVALID_DATA_POINT));
+            return Err(ChartError::DataError(DataError::InvalidDataPoint));
         }
 
         self.buffer.push(point)
@@ -666,7 +666,7 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         config: ChartInstanceConfig,
     ) -> ChartResult<u32> {
         if self.charts.len() >= MAX_CHARTS {
-            return Err(ChartError::DataError(DataError::BUFFER_FULL));
+            return Err(ChartError::DataError(DataError::BufferFull));
         }
 
         let chart_id = self.metrics.total_charts;
@@ -679,7 +679,7 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
 
         self.charts
             .push(instance)
-            .map_err(|_| ChartError::DataError(DataError::BUFFER_FULL))?;
+            .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
 
         self.metrics.total_charts += 1;
         self.metrics.active_charts += 1;

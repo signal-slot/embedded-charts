@@ -175,7 +175,7 @@ fn test_static_data_series_capacity_limits() {
     let result = series.push(Point2D::new(4.0, 4.0));
     assert!(result.is_err());
     match result {
-        Err(DataError::BufferFull { .. }) => {} // Expected
+        Err(DataError::BufferFull) => {} // Expected
         _ => panic!("Expected BufferFull error"),
     }
 
@@ -585,7 +585,7 @@ fn test_multi_series_bounds_edge_cases() {
     let result = multi.combined_bounds();
     assert!(result.is_err());
     match result {
-        Err(DataError::InsufficientData { .. }) => {} // Expected
+        Err(DataError::InsufficientData) => {} // Expected
         _ => panic!("Expected InsufficientData error"),
     }
 }
@@ -603,7 +603,7 @@ fn test_multi_series_capacity_limits() -> DataResult<()> {
     let result = multi.add_series(StaticDataSeries::with_label("Series 3"));
     assert!(result.is_err());
     match result {
-        Err(DataError::BufferFull { .. }) => {} // Expected
+        Err(DataError::BufferFull) => {} // Expected
         _ => panic!("Expected BufferFull error"),
     }
 

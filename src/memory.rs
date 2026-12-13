@@ -240,12 +240,12 @@ impl<const MAX_LABELS: usize, const MAX_LENGTH: usize> LabelStorage<MAX_LABELS, 
     pub fn add_label(&mut self, label: &str) -> DataResult<usize> {
         let mut string = heapless::String::new();
         if string.push_str(label).is_err() {
-            return Err(DataError::INVALID_DATA_POINT);
+            return Err(DataError::InvalidDataPoint);
         }
         let index = self.labels.len();
         self.labels
             .push(string)
-            .map_err(|_| DataError::BUFFER_FULL)?;
+            .map_err(|_| DataError::BufferFull)?;
         self.update_memory_stats();
         Ok(index)
     }

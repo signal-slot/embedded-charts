@@ -20,11 +20,11 @@ fn test_data_bounds_creation() {
     // Invalid bounds - min > max
     let result = DataBounds::new(10.0f32, 0.0, 0.0, 20.0);
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INVALID_DATA_POINT);
+    assert_eq!(result.unwrap_err(), DataError::InvalidDataPoint);
 
     let result = DataBounds::new(0.0f32, 10.0, 20.0, 0.0);
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INVALID_DATA_POINT);
+    assert_eq!(result.unwrap_err(), DataError::InvalidDataPoint);
 
     // Equal bounds (valid)
     let bounds = DataBounds::new(5.0f32, 5.0, 10.0, 10.0).unwrap();
@@ -217,7 +217,7 @@ fn test_calculate_bounds_empty() {
     let points = Vec::<Point2D, 8>::new();
     let result = calculate_bounds(points.into_iter());
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INSUFFICIENT_DATA);
+    assert_eq!(result.unwrap_err(), DataError::InsufficientData);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn test_calculate_multi_series_bounds_empty() {
     let series: Vec<Vec<Point2D, 4>, 2> = Vec::new();
     let result = calculate_multi_series_bounds(series.into_iter().map(|s| s.into_iter()));
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INSUFFICIENT_DATA);
+    assert_eq!(result.unwrap_err(), DataError::InsufficientData);
 }
 
 #[test]
