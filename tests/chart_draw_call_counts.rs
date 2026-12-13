@@ -190,14 +190,18 @@ fn gauge_counts(zones: bool) -> Counts {
     t.counts
 }
 
+// The arcs and zones are horizontal `fill_solid` spans: one call per scanline
+// run, so more calls than the old thick `Line` segments (133 and 193) but far
+// fewer `draw_iter` pixels (6292 and 9352 before); only the needle is left on
+// the per-pixel path.
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_default_draw_calls() {
     check(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        133,
-        6292,
+        232,
+        172,
     );
 }
 
@@ -207,8 +211,8 @@ fn gauge_three_zones_draw_calls() {
     check(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        193,
-        9352,
+        229,
+        172,
     );
 }
 
