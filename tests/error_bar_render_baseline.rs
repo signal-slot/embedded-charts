@@ -188,7 +188,7 @@ fn report(name: &str, r: &(u64, usize, Counts)) {
 }
 
 // (name, kind, cap, width)
-const CASES: [(&str, Kind, u32, u32); 16] = [
+const CASES: [(&str, Kind, u32, u32); 18] = [
     ("vert_cap_w1", Kind::Vertical, 7, 1),
     ("vert_nocap_w1", Kind::Vertical, 0, 1),
     ("vert_cap_w3", Kind::Vertical, 7, 3),
@@ -205,10 +205,12 @@ const CASES: [(&str, Kind, u32, u32); 16] = [
     ("off_nocap_w3", Kind::OffScreen, 0, 3),
     ("both_cap_w2", Kind::Both, 6, 2),
     ("off_cap_w2", Kind::OffScreen, 6, 2),
+    ("horiz_cap_w2", Kind::Horizontal, 6, 2),
+    ("vert_cap_w4", Kind::Vertical, 8, 4),
 ];
 
 /// (name, frame hash, lit pixels, draw_iter calls, draw_iter pixels, fill_solid calls, fill_solid pixels)
-const EXPECTED: [(&str, u64, usize, usize, usize, usize, usize); 16] = [
+const EXPECTED: [(&str, u64, usize, usize, usize, usize, usize); 18] = [
     ("vert_cap_w1", 0xe0516b117f099843, 70, 6, 74, 0, 0),
     ("vert_nocap_w1", 0x9b6b4caad14774cb, 46, 2, 46, 0, 0),
     ("vert_cap_w3", 0x04324bf424b43217, 198, 6, 222, 0, 0),
@@ -225,6 +227,8 @@ const EXPECTED: [(&str, u64, usize, usize, usize, usize, usize); 16] = [
     ("off_nocap_w3", 0x9b3592c6c54986d4, 468, 4, 486, 0, 0),
     ("both_cap_w2", 0x4f46e34d3816e00d, 132, 6, 148, 0, 0),
     ("off_cap_w2", 0x1c0fcbd81273090b, 360, 8, 380, 0, 0),
+    ("horiz_cap_w2", 0x586caf6ed2726b94, 122, 12, 194, 0, 0),
+    ("vert_cap_w4", 0x6f517f8c767914dd, 288, 6, 328, 0, 0),
 ];
 
 #[test]
