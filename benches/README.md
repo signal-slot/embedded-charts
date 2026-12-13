@@ -19,6 +19,7 @@ here if it is intended to be one.
 | `display_optimizations` | Display-specific optimisation paths | Full |
 | `simple_display_bench` | Small display rendering smoke benchmark | Full |
 | `platform_optimizations` | Platform optimisation paths | Full |
+| `chart_types_draw` | One draw of gauge (default, 3 zones), scatter, stacked bars/lines, curve, heatmap, box plot, error bars, line with legend+axes+grid and a 2-panel dashboard into a 320x240 `Rgb565` call-counting target and frame buffer; needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars` (`cargo bench --all-features --bench chart_types_draw -- --quick`) | Full |
 
 Pull requests should run only the light subset (`simple_benchmarks`, plus
 `memory_benchmarks` for the memory matrix). The full set runs on push to main, on
