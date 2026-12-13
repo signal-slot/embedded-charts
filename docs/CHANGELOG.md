@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 - MSRV and public-dependency policy in docs/POLICY.md.
+- Public API policy in docs/POLICY.md: prelude scope, `#[non_exhaustive]`, what counts as breaking, and release rules.
 
 ## [0.4.0] - 2026-12-13
 
