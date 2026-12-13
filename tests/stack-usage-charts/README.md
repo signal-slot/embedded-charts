@@ -36,6 +36,7 @@ any scenario has `ok=false`. Peak stack includes the data built on the stack.
 | `boxplot5` | `BoxPlotChart`, `BoxPlotData<8>` with 5 categories |
 | `errorbars8` | `ErrorBarRenderer` (symmetric errors, 8 points) over a `LineChart` of the same points |
 | `legendaxesgrid` | `LineChart` (32 points) with two `LinearAxis`, a `GridSystem` (16 px lines) and a 3-entry `DefaultLegend` drawn by `DefaultLegendRenderer` |
+| `legendonly`, `axesonly`, `gridonly` | The `legendaxesgrid` chart (same 32 points, axes, grid and legend parameters) with only the legend, only the two axes or only the grid, to split the combined stack use by part |
 | `dashboard2x2` | `SimpleDashboard::new(2, 2, 2)`: line, scatter, gauge (radius 12) and heatmap, one per quadrant |
 
 Notes:

@@ -379,6 +379,70 @@ fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     ok & renderer.render(&legend, viewport, fb).is_ok()
 }
 
+/// The `draw_legend_axes_grid` scenario with each part switchable, to split
+/// its stack use into the parts of the combined scenario (same data, size
+/// and parameters).
+#[inline(never)]
+fn draw_line_parts(
+    fb: &mut FrameBuffer,
+    viewport: Rectangle,
+    with_legend: bool,
+    with_axes: bool,
+    with_grid: bool,
+) -> bool {
+    let mut data = Series::new();
+    fill(&mut data, 32);
+    let mut builder = LineChart::builder().line_color(BinaryColor::On);
+    if with_grid {
+        let grid = GridSystem::<BinaryColor>::builder()
+            .horizontal_linear(GridSpacing::Pixels(16))
+            .vertical_linear(GridSpacing::Pixels(16))
+            .build();
+        builder = builder.with_grid(grid);
+    }
+    if with_axes {
+        let x_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            32.0,
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+        );
+        let y_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            40.0,
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        );
+        builder = builder.with_x_axis(x_axis).with_y_axis(y_axis);
+    }
+    let chart = match builder.build() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let mut ok = chart
+        .draw(black_box(&data), chart.config(), viewport, fb)
+        .is_ok();
+    if with_legend {
+        let mut legend = DefaultLegend::<BinaryColor>::new(LegendPosition::TopRight);
+        for label in ["a", "b", "c"] {
+            ok &= legend
+                .add_entry(
+                    label,
+                    LegendEntryType::Line {
+                        color: BinaryColor::On,
+                        width: 1,
+                        pattern: LinePattern::Solid,
+                        marker: None,
+                    },
+                )
+                .is_ok();
+        }
+        let renderer = DefaultLegendRenderer::<BinaryColor>::new();
+        ok &= renderer.render(&legend, viewport, fb).is_ok();
+    }
+    ok
+}
+
 #[inline(never)]
 fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let dash = SimpleDashboard::new(2, 2, 2);
@@ -454,6 +518,15 @@ fn main() -> ! {
     measure("errorbars8", fb, |fb| draw_error_bars(fb, viewport));
     measure("legendaxesgrid", fb, |fb| {
         draw_legend_axes_grid(fb, viewport)
+    });
+    measure("legendonly", fb, |fb| {
+        draw_line_parts(fb, viewport, true, false, false)
+    });
+    measure("axesonly", fb, |fb| {
+        draw_line_parts(fb, viewport, false, true, false)
+    });
+    measure("gridonly", fb, |fb| {
+        draw_line_parts(fb, viewport, false, false, true)
     });
     measure("dashboard2x2", fb, |fb| draw_dashboard(fb, viewport));
 

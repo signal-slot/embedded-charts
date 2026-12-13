@@ -25,7 +25,7 @@
 # tests/stack-usage (scripts/stack_usage.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=10
+EXPECTED_ROWS=13
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -157,6 +157,9 @@ describe() {
         boxplot5) echo "box plot, 5 categories" ;;
         errorbars8) echo "error bars, 8 points over a line chart" ;;
         legendaxesgrid) echo "line chart + linear axes + grid + 3-entry legend" ;;
+        legendonly) echo "line chart (32 points) + 3-entry legend only" ;;
+        axesonly) echo "line chart (32 points) + linear axes only" ;;
+        gridonly) echo "line chart (32 points) + grid only" ;;
         dashboard2x2) echo "2x2 SimpleDashboard: line, scatter, gauge, heatmap" ;;
         *) echo "$1" ;;
     esac
