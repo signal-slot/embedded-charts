@@ -1,0 +1,91 @@
+name: Hardware crates
+
+# Builds and tests the real-board measurement crates under hardware/.
+# hardware/m5stack-core-basic is deliberately NOT built here: it needs the
+# esp toolchain (espup), which is not available on the hosted runners.
+
+on:
+  push:
+    paths:
+      - 'hardware/**'
+      - '.github/workflows/hardware.yml'
+  pull_request:
+    paths:
+      - 'hardware/**'
+      - '.github/workflows/hardware.yml'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  chart-bench:
+    name: chart-bench (host test, thumbv6m build)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv6m-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          hardware/chart-bench/target
+        key: ${{ runner.os }}-cargo-chart-bench-${{ hashFiles('hardware/chart-bench/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-chart-bench-
+
+    - name: Test
+      run: cargo test --manifest-path hardware/chart-bench/Cargo.toml
+
+    - name: Build for thumbv6m-none-eabi
+      run: cargo build --manifest-path hardware/chart-bench/Cargo.toml --target thumbv6m-none-eabi
+
+  frdm-mcxa153:
+    name: frdm-mcxa153 (thumbv8m.main build)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          hardware/frdm-mcxa153/target
+        key: ${{ runner.os }}-cargo-frdm-mcxa153-${{ hashFiles('hardware/frdm-mcxa153/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-frdm-mcxa153-
+
+    - name: Build release image
+      working-directory: hardware/frdm-mcxa153
+      run: cargo build --release
+
+    - name: Install binutils
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y binutils-arm-none-eabi
+
+    - name: Image size
+      working-directory: hardware/frdm-mcxa153
+      run: |
+        elf=$(find target/thumbv8m.main-none-eabi/release -maxdepth 1 -type f -perm -u+x ! -name '*.d' ! -name '*.so' | head -n 1)
+        {
+          echo "### frdm-mcxa153 release image size"
+          echo '```'
+          arm-none-eabi-size "$elf"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
