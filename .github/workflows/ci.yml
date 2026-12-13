@@ -224,14 +224,15 @@ jobs:
           - thumbv7em-none-eabihf  # ARM Cortex-M4/M7
           - thumbv6m-none-eabi     # ARM Cortex-M0/M0+
           - riscv32imac-unknown-none-elf  # RISC-V
+          - thumbv8m.main-none-eabi  # ARM Cortex-M33 without FPU
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: ${{ matrix.target }}
-    
+
     - name: Cache cargo registry
       uses: actions/cache@v4
       with:
@@ -243,7 +244,10 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-cargo-${{ matrix.target }}-
           ${{ runner.os }}-cargo-
-    
+
+    - name: Build line, bar and pie for no-std target
+      run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,line,bar,pie"
+
     - name: Build for no-std target
       run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,basic-charts"
     
