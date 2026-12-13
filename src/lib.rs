@@ -351,7 +351,7 @@
 //!
 //! For complete API documentation, see the [API Documentation](API_DOCUMENTATION.md).
 
-#![cfg_attr(feature = "no_std", no_std)]
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 

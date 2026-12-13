@@ -34,7 +34,7 @@ default = ["std", "basic-charts"]
 
 # std/no_std support
 std = ["alloc", "floating-point", "animations"]  # Enhanced features for std environments (implies `alloc`)
-no_std = ["floating-point"]            # Use micromath for no_std floating-point operations
+no_std = ["floating-point"]            # Alias: enables the micromath floating-point backend (the crate is no_std whenever `std` is off)
 # Heap allocation support. Optional: without it the crate never references the
 # `alloc` crate, so no_std binaries link without a global allocator. Enables
 # heap-only APIs such as `AxisScale::Custom(Box<dyn ScaleTransform>)`.
@@ -45,6 +45,8 @@ alloc = []
 #   floating-point > libm-math > fixed-point > cordic-math > integer-math
 # `std` and `no_std` enable `floating-point`, so they win over every other backend.
 # To use another backend: default-features = false and don't enable `std`/`no_std`.
+# The crate is `no_std` whenever `std` is off; the `no_std` feature is only an
+# alias that selects the micromath `floating-point` backend.
 floating-point = ["micromath"]        # Full floating-point math with micromath
 libm-math = ["libm"]                  # Alternative floating-point with libm
 fixed-point = ["fixed"]               # Fixed-point arithmetic
