@@ -18,6 +18,7 @@
 //! backend feature is enabled, an `f32` fallback backend is used.
 
 pub mod backends;
+pub(crate) mod f32ops;
 pub mod interpolation;
 pub mod traits;
 
