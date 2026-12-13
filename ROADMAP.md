@@ -39,6 +39,7 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 - Measure flash and RAM usage on those boards and publish the numbers in the README.
 - Extend anti-aliasing from line charts to bar, pie, and scatter charts.
 - Validate the platform and display-specific optimizations by measurement; remove the ones that show no benefit.
+- Apply the board-run lesson (stack use too large for small MCUs, pie far slower; see `hardware/README.md`) on the host to the other chart types (gauge, scatter, stacked, curve, heatmap, box plot, error bars, legends, dashboard). Numbers are in `docs/STACK_AND_DRAW_CALLS.md`; stack use is measured with the QEMU harness `tests/stack-usage-charts`.
 
 Status:
 - Done (no device needed): board examples under `examples/boards/` (STM32F4 + SSD1306, RP2040 + ST7789), a CI job that builds them, link-time sizes in the README (`scripts/board_sizes.sh`), and the [policy document](docs/POLICY.md).
