@@ -119,14 +119,39 @@ A host accuracy check of the kernels found:
   mode and **lose pixels in batch mode**. `renderer=tft` outside batch must
   match `renderer=none` in fnv; the M5 firmware does not use `begin_batch`.
 
-**Which platform the FRDM build selects.** `get_platform()` picks
-`CortexM4Platform` only when `target_feature = "dsp"` is set and otherwise
-`CortexM0Platform` for ARM. `rustc --print cfg --target thumbv8m.main-none-eabi`
-prints only `target_arch="arm"` (no `dsp`), and `.cargo/config.toml` adds no
-`target-feature`, so the `on` side of the FRDM firmware appears to be
-`CortexM0Platform`, which has the sin/cos bug above.
-**TODO (item frdm-platform-select):** confirm this and replace this paragraph
-with its answer. Until then do not assume which platform `on` means.
+**Which platform the FRDM build selects.** In `src/platform/mod.rs`,
+`get_platform()` returns `arm::CortexM4Platform` only under
+`#[cfg(all(target_arch = "arm", target_feature = "dsp"))]` and
+`arm::CortexM0Platform` under
+`#[cfg(all(target_arch = "arm", not(target_feature = "dsp")))]`.
+`rustc --print cfg --target thumbv8m.main-none-eabi` prints only
+`target_arch="arm"` (no `dsp`), and `.cargo/config.toml` adds no
+`target-feature`. So on the FRDM-MCXA153 build every `on` run (`sqrt`, `sin`,
+`cos`, `line`, `rect`) uses **`CortexM0Platform`**, not a Cortex-M33/M4
+implementation. This is a fact of the library, not a firmware fault.
+
+`CortexM0Platform`'s `fast_sin`/`fast_cos` are off by up to **0.75**. So every
+FRDM run that depends on sin/cos with `on` (`k_sin`, `k_cos`, and `pie`
+if it uses the platform sin/cos) can draw different pixels from `off`. Judge
+these runs for correctness, not only by cycles:
+
+- Compare the result against the `off` baseline (`Math::sin`/`Math::cos`,
+  micromath) or the host generic reference, and apply the correctness rule in
+  section 5 before looking at cycles.
+- Do not treat an fnv mismatch on these runs as a firmware fault. The firmware
+  hashes what the library returned. A mismatch is the library's wrong output.
+- A speed gain on `k_sin`/`k_cos` with `on` does not count for the
+  optimization while the output is wrong.
+
+**Core Basic platform comparison.** On the M5 (Xtensa), `get_platform()` picks
+`esp32::ESP32Platform` under `#[cfg(target_arch = "xtensa")]`. Its `fast_sqrt`
+in `src/platform/esp32.rs` is a Newton-Raphson iteration (3 steps from
+`y = x`), not the ESP32 FPU sqrt (the former FPU branch was dead code).
+`GenericPlatform::fast_sqrt` is an inverse-square-root approximation. So the
+`opt platform native` vs `generic` comparison on `k_sqrt` measures
+`ESP32Platform` (Newton) against `GenericPlatform`. A cycles/us win or loss
+there says nothing about the hardware sqrt. Record it as such and do not use it
+to keep or remove a hardware-sqrt optimization.
 
 ## 3. Command sequences
 
@@ -315,7 +340,10 @@ Judge each optimization on kernel scenarios only.
    removed only if it fails on both. If it passes on one board and fails on
    the other, keep it for the board where it pays, and note the board in the
    decision. A correctness failure on either board is enough to remove or fix it.
-4. A result with an `ERR` line or fewer than 20 kept runs is not a result: rerun.
+4. **Known wrong output is not kept for speed alone.** An optimization with
+   known wrong output (for example `CortexM0Platform` sin/cos) is fixed or
+   removed even when it is faster.
+5. A result with an `ERR` line or fewer than 20 kept runs is not a result: rerun.
 
 Record the decision per optimization (keep / remove / fix) with the two tables
 as the evidence.
