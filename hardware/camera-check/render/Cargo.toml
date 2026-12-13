@@ -1,0 +1,14 @@
+[package]
+name = "camera-ref"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Host render of the M5Stack Core Basic screen frames as PNG reference images for the camera check"
+
+[dependencies]
+embedded-charts = { path = "../../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+png = "0.17"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
