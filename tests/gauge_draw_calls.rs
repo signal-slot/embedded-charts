@@ -255,7 +255,6 @@ fn gauge_draw_calls_are_pinned() {
             c.tuple()
         );
         bad |= c.tuple() != want;
-        let _ = name;
     }
     assert!(!bad, "counts differ from pinned values");
 }
