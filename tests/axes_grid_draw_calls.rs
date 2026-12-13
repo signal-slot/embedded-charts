@@ -144,11 +144,11 @@ fn grid_counts(width: u32, minor: bool) -> Counts {
 #[test]
 fn grid_draw_calls() {
     for (name, w, minor, calls, px) in [
-        ("grid major w1 128x96", 1, false, 7, 750),
-        ("grid major w3 128x96", 3, false, 7, 2250),
+        ("grid major w1 128x96", 1, false, 6, 0),
+        ("grid major w3 128x96", 3, false, 6, 0),
         // The minor grid is not drawn by `LinearGrid` today: same counts.
-        ("grid major+minor w1 128x96", 1, true, 7, 750),
-        ("grid major+minor w3 128x96", 3, true, 7, 2250),
+        ("grid major+minor w1 128x96", 1, true, 6, 0),
+        ("grid major+minor w3 128x96", 3, true, 6, 0),
     ] {
         let c = grid_counts(w, minor);
         check(name, &c, calls, px);
@@ -238,5 +238,5 @@ fn line_axes_grid_legend_draw_calls() {
             &mut t,
         )
         .unwrap();
-    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 80, 2000);
+    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 80, 1250);
 }

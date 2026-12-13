@@ -183,13 +183,21 @@ where
                     let start = Point::new(x_pos, viewport.top_left.y);
                     let end = Point::new(x_pos, viewport.top_left.y + viewport.size.height as i32);
 
-                    Line::new(start, end)
-                        .into_styled(PrimitiveStyle::with_stroke(
-                            self.style.major.line.line_style.color,
-                            self.style.major.line.line_style.width,
-                        ))
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+                    let ls = &self.style.major.line.line_style;
+                    if ls.width == 0 {
+                        // A zero-width stroke draws nothing.
+                    } else if let Some(rect) =
+                        crate::chart::axis_line::axis_line_rect(start, end, ls.width)
+                    {
+                        target
+                            .fill_solid(&rect, ls.color)
+                            .map_err(|_| ChartError::RenderingError)?;
+                    } else {
+                        Line::new(start, end)
+                            .into_styled(PrimitiveStyle::with_stroke(ls.color, ls.width))
+                            .draw(target)
+                            .map_err(|_| ChartError::RenderingError)?;
+                    }
                 }
             }
         }
@@ -211,13 +219,21 @@ where
                     let start = Point::new(viewport.top_left.x, y_pos);
                     let end = Point::new(viewport.top_left.x + viewport.size.width as i32, y_pos);
 
-                    Line::new(start, end)
-                        .into_styled(PrimitiveStyle::with_stroke(
-                            self.style.major.line.line_style.color,
-                            self.style.major.line.line_style.width,
-                        ))
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+                    let ls = &self.style.major.line.line_style;
+                    if ls.width == 0 {
+                        // A zero-width stroke draws nothing.
+                    } else if let Some(rect) =
+                        crate::chart::axis_line::axis_line_rect(start, end, ls.width)
+                    {
+                        target
+                            .fill_solid(&rect, ls.color)
+                            .map_err(|_| ChartError::RenderingError)?;
+                    } else {
+                        Line::new(start, end)
+                            .into_styled(PrimitiveStyle::with_stroke(ls.color, ls.width))
+                            .draw(target)
+                            .map_err(|_| ChartError::RenderingError)?;
+                    }
                 }
             }
         }

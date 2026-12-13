@@ -231,7 +231,6 @@ pub mod boxplot;
 pub mod error_bar;
 
 // Crate-internal helper; callers are added by the chart, axes and grid fixes.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod axis_line;
 
 #[cfg(feature = "line")]
