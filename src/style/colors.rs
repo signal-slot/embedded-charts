@@ -32,7 +32,7 @@ impl<C: PixelColor, const N: usize> ColorPalette<C, N> {
     pub fn add_color(&mut self, color: C) -> Result<(), crate::error::DataError> {
         self.colors
             .push(color)
-            .map_err(|_| crate::error::DataError::buffer_full("add color to palette", N))
+            .map_err(|_| crate::error::DataError::BufferFull)
     }
 
     /// Get the next color in the palette (cycles through)

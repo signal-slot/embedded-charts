@@ -61,7 +61,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
     /// Add an entry to the legend
     pub fn add_entry(&mut self, label: &str, entry_type: LegendEntryType<C>) -> ChartResult<()> {
         let label_string = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
 
         let entry = DefaultLegendEntry {
             label: label_string,
@@ -71,7 +71,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
 
         self.entries
             .push(entry)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
 
         Ok(())
     }
@@ -133,7 +133,7 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -231,7 +231,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)
     }
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
@@ -239,7 +239,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
             self.entries.remove(index);
             Ok(())
         } else {
-            Err(crate::error::ChartError::ConfigurationError)
+            Err(crate::error::ChartError::InvalidConfiguration)
         }
     }
 

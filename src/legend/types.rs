@@ -171,7 +171,7 @@ where
     pub fn add_entry(&mut self, entry: CompactLegendEntry<C>) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 }
@@ -201,7 +201,7 @@ where
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -257,7 +257,7 @@ impl<C: PixelColor> CompactLegendEntry<C> {
         let mut label_string = heapless::String::new();
         label_string
             .push_str(label)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(Self {
             label: label_string,
             entry_type,
@@ -315,7 +315,7 @@ where
     pub fn add_entry(&mut self, entry: CustomLegendEntry<C>) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 }
@@ -345,7 +345,7 @@ where
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -413,7 +413,7 @@ impl<C: PixelColor> CustomLegendEntry<C> {
         let mut label_string = heapless::String::new();
         label_string
             .push_str(label)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(Self {
             label: label_string,
             entry_type,
@@ -474,7 +474,7 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)
     }
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
@@ -482,7 +482,7 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
             self.entries.remove(index);
             Ok(())
         } else {
-            Err(crate::error::ChartError::ConfigurationError)
+            Err(crate::error::ChartError::InvalidConfiguration)
         }
     }
 
@@ -550,7 +550,7 @@ impl<C: PixelColor> StandardLegendEntry<C> {
     /// Create a new standard legend entry
     pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
         let label_string = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
 
         Ok(Self {
             label: label_string,
@@ -567,7 +567,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -677,7 +677,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -802,7 +802,7 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label =
-            heapless::String::try_from(label).map_err(|_| ChartError::ConfigurationError)?;
+            heapless::String::try_from(label).map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 

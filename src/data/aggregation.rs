@@ -461,7 +461,7 @@ where
 
     fn calculate_group_stats(&self, points: &[T]) -> DataResult<GroupStats<T>> {
         if points.is_empty() {
-            return Err(DataError::insufficient_data("calculate_group_stats", 1, 0));
+            return Err(DataError::InsufficientData);
         }
 
         let first = points[0];
@@ -533,7 +533,7 @@ where
     /// Aggregate a group of points using the specified strategy
     fn aggregate_group(&self, points: &[T], strategy: AggregationStrategy) -> DataResult<T> {
         if points.is_empty() {
-            return Err(DataError::insufficient_data("aggregate_group", 1, 0));
+            return Err(DataError::InsufficientData);
         }
 
         match strategy {
@@ -619,11 +619,7 @@ where
     /// Calculate the average point of a group for LTTB algorithm
     fn calculate_average_point(&self, points: &[T]) -> DataResult<T> {
         if points.is_empty() {
-            return Err(DataError::insufficient_data(
-                "calculate_average_point",
-                1,
-                0,
-            ));
+            return Err(DataError::InsufficientData);
         }
 
         let mut sum_x: f32 = points[0].x().into();

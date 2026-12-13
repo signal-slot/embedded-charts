@@ -300,11 +300,11 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
         easing: EasingFunction,
     ) -> ChartResult<()> {
         self.keyframes.push((progress, state)).map_err(|_| {
-            crate::error::ChartError::DataError(crate::error::DataError::BUFFER_FULL)
+            crate::error::ChartError::DataError(crate::error::DataError::BufferFull)
         })?;
 
         self.easing_functions.push(easing).map_err(|_| {
-            crate::error::ChartError::DataError(crate::error::DataError::BUFFER_FULL)
+            crate::error::ChartError::DataError(crate::error::DataError::BufferFull)
         })?;
 
         // Sort keyframes by progress. A stable insertion sort keeps keyframes
@@ -543,7 +543,7 @@ impl<T: Copy + Clone> StreamingAnimator<T> {
     pub fn update_with_delta(
         &mut self,
         _delta_time: Milliseconds,
-    ) -> crate::error::AnimationResult<bool> {
+    ) -> crate::error::ChartResult<bool> {
         // For streaming animations, we don't need to track time-based updates
         // The animation state is controlled externally via set_interpolation_progress
         Ok(false)

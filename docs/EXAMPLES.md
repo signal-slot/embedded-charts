@@ -1011,18 +1011,20 @@ fn robust_chart_rendering() -> ChartResult<()> {
 
     match chart.draw(&data, &config, viewport, &mut display) {
         Ok(()) => println!("Chart rendered successfully"),
-        Err(ChartError::InvalidData(msg)) => {
-            println!("Data validation failed: {}", msg);
+        Err(ChartError::InvalidData) => {
+            println!("Data validation failed");
             // Handle data error - maybe use default data
         },
-        Err(ChartError::RenderError(err)) => {
-            println!("Rendering failed: {:?}", err);
+        Err(ChartError::RenderingError) => {
+            println!("Rendering failed");
             // Handle render error - maybe retry or use simpler chart
         },
-        Err(ChartError::MemoryError(err)) => {
-            println!("Memory error: {:?}", err);
+        Err(ChartError::MemoryFull) => {
+            println!("Memory error");
             // Handle memory error - maybe reduce data size
         },
+        // ChartError is #[non_exhaustive]: a wildcard arm is required
+        Err(e) => println!("Other error: {}", e),
     }
 
     Ok(())
