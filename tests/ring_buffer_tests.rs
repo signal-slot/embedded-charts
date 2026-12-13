@@ -77,7 +77,7 @@ fn test_ring_buffer_overflow_reject() {
     let result = buffer.push(Point2D::new(3.0, 3.0));
     assert!(matches!(
         result,
-        Err(ChartError::DataError(DataError::BUFFER_FULL))
+        Err(ChartError::DataError(DataError::BufferFull))
     ));
 
     // Buffer should remain unchanged

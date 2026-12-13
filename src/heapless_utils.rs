@@ -91,7 +91,7 @@ pub mod string {
 
     /// Create a heapless string from a string slice with error handling
     pub fn try_from_str<const N: usize>(s: &str) -> DataResult<String<N>> {
-        String::try_from(s).map_err(|_| DataError::buffer_full("create heapless string", N))
+        String::try_from(s).map_err(|_| DataError::BufferFull)
     }
 
     /// Create a heapless string from a string slice, truncating if necessary
@@ -102,16 +102,12 @@ pub mod string {
 
     /// Safely push a string slice to a heapless string
     pub fn push_str_safe<const N: usize>(string: &mut String<N>, s: &str) -> DataResult<()> {
-        string
-            .push_str(s)
-            .map_err(|_| DataError::buffer_full("push string", N))
+        string.push_str(s).map_err(|_| DataError::BufferFull)
     }
 
     /// Push a character with error handling
     pub fn push_char_safe<const N: usize>(string: &mut String<N>, c: char) -> DataResult<()> {
-        string
-            .push(c)
-            .map_err(|_| DataError::buffer_full("push character", N))
+        string.push(c).map_err(|_| DataError::BufferFull)
     }
 
     /// Format a number into a heapless string
@@ -154,7 +150,7 @@ pub mod string {
         while value > 0 {
             digits
                 .push((value % 10) as u8)
-                .map_err(|_| DataError::buffer_full("format integer", 16))?;
+                .map_err(|_| DataError::BufferFull)?;
             value /= 10;
         }
 
@@ -173,8 +169,7 @@ pub mod vec {
 
     /// Safely push an item to a heapless vector
     pub fn push_safe<T, const N: usize>(vec: &mut Vec<T, N>, item: T) -> DataResult<()> {
-        vec.push(item)
-            .map_err(|_| DataError::buffer_full("push item", N))
+        vec.push(item).map_err(|_| DataError::BufferFull)
     }
 
     /// Extend a heapless vector from an iterator with error handling
@@ -191,9 +186,9 @@ pub mod vec {
     /// Create a heapless vector from a slice with error handling
     pub fn try_from_slice<T: Clone, const N: usize>(slice: &[T]) -> DataResult<Vec<T, N>> {
         if slice.len() > N {
-            return Err(DataError::buffer_full("create from slice", N));
+            return Err(DataError::BufferFull);
         }
-        Vec::from_slice(slice).map_err(|_| DataError::buffer_full("create from slice", N))
+        Vec::from_slice(slice).map_err(|_| DataError::BufferFull)
     }
 
     /// Sort a heapless vector using insertion sort (good for small vecs)

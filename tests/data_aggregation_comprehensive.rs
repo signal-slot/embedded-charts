@@ -142,7 +142,7 @@ mod group_stats_tests {
     fn test_group_stats_empty_error() {
         let series = create_test_data();
         let result = series.calculate_group_stats(&[]);
-        assert!(matches!(result, Err(DataError::InsufficientData { .. })));
+        assert!(matches!(result, Err(DataError::InsufficientData)));
     }
 }
 

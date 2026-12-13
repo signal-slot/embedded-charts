@@ -1013,7 +1013,7 @@ Decision words: **keep** = stays public, unchanged in shape. **keep (narrowed)**
 | 39 | 287 | `render::text::TextRenderer` | 0/1 | remove | Render primitive. |
 | 40 | 290 | `memory::{ChartMemoryManager, FixedCapacityCollections, LabelStorage, ManagedSlidingWindow, MemoryStats}` | 0/1 each | remove | Memory pools are internals. The module becomes hidden (section 9, row `memory`). |
 | 41 | 295 | `error::{ChartError, ChartResult, DataError, DataResult, LayoutError, LayoutResult, RenderError, RenderResult}` | `ChartError` 21/30, `ChartResult` 32/39, the other six 0/x | keep (narrowed): keep `ChartError`, `ChartResult`; remove the other six | Chart code returns `ChartResult`, and `?` converts `DataError` through `From`, so users rarely name the sub-errors. They stay at `error::*`. |
-| 42 | 301 | `error::{AnimationError, AnimationResult}` (`animations`) | 0/1, 0/1 | remove | The types are removed in section 10. |
+| 42 | 301 | `error::{AnimationError, AnimationResult}` (`animations`) | 0/1, 0/1 | remove **(done, step 1)** | The types are removed in section 10. |
 | 43 | 305 | `animation::{ChartAnimator, EasingFunction, Interpolatable, MultiStateAnimator, Progress, StreamingAnimator, TimeBasedProgress}` (`animations`) | `ChartAnimator` 7/10, `EasingFunction` 6/9, `Progress` 4/6, `TimeBasedProgress` 4/5, rest at most 2 | remove | Feature-shaped (F4). Animation users add `use embedded_charts::animation::*;`. |
 | 44 | 311 | `time::{ManualTimeProvider, Microseconds, Milliseconds, MonotonicTimeProvider, TimeProvider}` | `ManualTimeProvider` 3/4, `MonotonicTimeProvider` 1/1, rest 0/0 | remove | Only animation and streaming code uses these. Path: `time::*`. |
 | 45 | 316 | `time::StdTimeProvider` (`std`) | 1/1 | remove | Same as row 44, and feature-shaped. |
@@ -1084,79 +1084,79 @@ The prelude of sections 8.1 and 8.2 was applied to a scratch worktree of `5bf221
 
 | Item | Line | Decision | Reason |
 |---|---|---|---|
-| `ErrorContext` (struct: `operation`, `hint`, `numeric_context`; `new`, `with_numeric`) | 82-111 | remove | Only `tests/error_comprehensive.rs` reads it, and no code in `src/` reads `ctx.*`. It is 48 of the 56 bytes of `DataError` on x86-64, and it makes `ChartError` and `ChartResult<()>` 56 bytes too, so every fallible call carries that on the stack (`size_of` at `5bf221a`, x86-64, features `integer-math,line`; `LayoutError` and `RenderError` are 1 byte each). On a 32-bit MCU the pointers and `usize` halve, so it is still tens of bytes. Without it, `DataError` is a field-less enum of 1 byte and `ChartError` fits in 2. |
-| `ChartError` | 145 | keep, `#[non_exhaustive]`. Variants per 10.2. | It is the main error, used by 20 example files, 14 test files and the README. |
-| `DataError` | 231 | keep, `#[non_exhaustive]`, unit variants only (no `{ context }`). Variants per 10.3. | It appears in public signatures (`DataResult` from `StaticDataSeries::push`, `grid::types::...::add_line`, the `data::*` helpers). |
-| `DataErrorKind` | 368 | remove | Its doc calls it "for backwards compatibility": it is a copy of `DataError`'s variant names. Its only user is `DataError::simple`, which `From<&str>` and one test call. |
-| `AnimationError` (`animations`) | 420 | remove | None of its 5 variants is built anywhere in `src/`. Its alias's only user, `StreamingAnimator::update_with_delta` (`src/animation.rs:446`), always returns `Ok(false)`. Removing it also removes the only feature-gated `ChartError` variant (F4). |
-| `LayoutError` | 480 | keep, `#[non_exhaustive]`. Variants per 10.4. | `ChartLayout` (`src/layout.rs`) returns it. |
-| `RenderError` | 530 | keep, `#[non_exhaustive]`. Variants per 10.5. | `src/render/base.rs` (`ChartRenderer` and friends) returns it. |
+| `ErrorContext` (struct: `operation`, `hint`, `numeric_context`; `new`, `with_numeric`) | 82-111 | remove **(done)** | Only `tests/error_comprehensive.rs` reads it, and no code in `src/` reads `ctx.*`. It is 48 of the 56 bytes of `DataError` on x86-64, and it makes `ChartError` and `ChartResult<()>` 56 bytes too, so every fallible call carries that on the stack (`size_of` at `5bf221a`, x86-64, features `integer-math,line`; `LayoutError` and `RenderError` are 1 byte each). On a 32-bit MCU the pointers and `usize` halve, so it is still tens of bytes. Without it, `DataError` is a field-less enum of 1 byte and `ChartError` fits in 2. |
+| `ChartError` | 145 | keep, `#[non_exhaustive]`. Variants per 10.2. **(done)** | It is the main error, used by 20 example files, 14 test files and the README. |
+| `DataError` | 231 | keep, `#[non_exhaustive]`, unit variants only (no `{ context }`). Variants per 10.3. **(done)** | It appears in public signatures (`DataResult` from `StaticDataSeries::push`, `grid::types::...::add_line`, the `data::*` helpers). |
+| `DataErrorKind` | 368 | remove **(done)** | Its doc calls it "for backwards compatibility": it is a copy of `DataError`'s variant names. Its only user is `DataError::simple`, which `From<&str>` and one test call. |
+| `AnimationError` (`animations`) | 420 | remove **(done)** | None of its 5 variants is built anywhere in `src/`. Its alias's only user, `StreamingAnimator::update_with_delta` (`src/animation.rs:446`), always returns `Ok(false)`. Removing it also removes the only feature-gated `ChartError` variant (F4). |
+| `LayoutError` | 480 | keep, `#[non_exhaustive]`. Variants per 10.4. **(done)** | `ChartLayout` (`src/layout.rs`) returns it. |
+| `RenderError` | 530 | keep, `#[non_exhaustive]`. Variants per 10.5. **(done)** | `src/render/base.rs` (`ChartRenderer` and friends) returns it. |
 
 ### 10.2 `ChartError` variants
 
 | Variant | Built in | Decision | Reason / replacement |
 |---|---|---|---|
-| `InsufficientData` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, error_bar*, curve, math/interpolation | keep | Widely used. |
-| `InvalidRange` | heatmap*, boxplot*, axes/scale, math/interpolation | keep | Distinct meaning (min > max). |
-| `InvalidData` | boxplot* (11x), axes/scale; matched in 2 examples | keep | It overlaps `DataError::InvalidDataPoint`, but boxplot* builds it, so it stays (D4). |
-| `MemoryFull` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, error_bar*, curve, stacked, dashboard/{grid,simple,layout}, style/gradient, math/interpolation | keep | It overlaps `DataError::BufferFull` (D2), but it is built in 7 files owned by other plans. |
-| `RenderingError` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, error_bar*, interaction*, curve, gauge, axes/linear, grid/{mod,traits}, legend/{mod,traits,types} | keep | It is the de-facto render error: the drawing code maps every `DrawTarget` error to it with `map_err`. It becomes the only one once `RenderError(..)` goes. |
-| `InvalidConfiguration` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, axes/scale, legend/types, style/gradient | keep | It is the canonical configuration error. |
-| `ConfigurationError` | legend/{builder,traits,types,mod}, axes/builder, dashboard/layout; tests/error_comprehensive | remove; replace with `InvalidConfiguration` | Its doc ("more specific configuration error, typically with additional context") describes context it does not carry, so it is a duplicate. None of its builders are in forbidden files. |
-| `RenderError(RenderError)` | chart/stacked (3x `RenderError::DrawingFailed`); tests/error_comprehensive | remove; replace with `RenderingError` | `From<RenderError> for ChartError` already maps every `RenderError` to `RenderingError`, so this wrapper is a second way to say the same thing. |
-| `LayoutError(LayoutError)` | none (only tests/error_comprehensive) | remove | Never built. `From<LayoutError>` maps to `InvalidConfiguration`, and that stays. |
-| `DataError(DataError)` | animation, chart/stacked, data/{ring_buffer,streaming} (and every `?` through `From<DataError>`) | keep | Lossless wrapper, used. |
-| `AnimationError(AnimationError)` (`animations`) | none | remove | The type is removed (10.1). A variant that exists only with a feature breaks exhaustive matches when features unify (F4). |
+| `InsufficientData` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, error_bar*, curve, math/interpolation | keep **(done)** | Widely used. |
+| `InvalidRange` | heatmap*, boxplot*, axes/scale, math/interpolation | keep **(done)** | Distinct meaning (min > max). |
+| `InvalidData` | boxplot* (11x), axes/scale; matched in 2 examples | keep **(done)** | It overlaps `DataError::InvalidDataPoint`, but boxplot* builds it, so it stays (D4). |
+| `MemoryFull` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, error_bar*, curve, stacked, dashboard/{grid,simple,layout}, style/gradient, math/interpolation | keep **(done)** | It overlaps `DataError::BufferFull` (D2), but it is built in 7 files owned by other plans. |
+| `RenderingError` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, error_bar*, interaction*, curve, gauge, axes/linear, grid/{mod,traits}, legend/{mod,traits,types} | keep **(done)** | It is the de-facto render error: the drawing code maps every `DrawTarget` error to it with `map_err`. It becomes the only one once `RenderError(..)` goes. |
+| `InvalidConfiguration` | line*, bar*, pie*, scatter*, heatmap*, boxplot*, axes/scale, legend/types, style/gradient | keep **(done)** | It is the canonical configuration error. |
+| `ConfigurationError` | legend/{builder,traits,types,mod}, axes/builder, dashboard/layout; tests/error_comprehensive | remove; replace with `InvalidConfiguration` **(done)** | Its doc ("more specific configuration error, typically with additional context") describes context it does not carry, so it is a duplicate. None of its builders are in forbidden files. |
+| `RenderError(RenderError)` | chart/stacked (3x `RenderError::DrawingFailed`); tests/error_comprehensive | remove; replace with `RenderingError` **(done)** | `From<RenderError> for ChartError` already maps every `RenderError` to `RenderingError`, so this wrapper is a second way to say the same thing. |
+| `LayoutError(LayoutError)` | none (only tests/error_comprehensive) | remove **(done)** | Never built. `From<LayoutError>` maps to `InvalidConfiguration`, and that stays. |
+| `DataError(DataError)` | animation, chart/stacked, data/{ring_buffer,streaming} (and every `?` through `From<DataError>`) | keep **(done)** | Lossless wrapper, used. |
+| `AnimationError(AnimationError)` (`animations`) | none | remove **(done)** | The type is removed (10.1). A variant that exists only with a feature breaks exhaustive matches when features unify (F4). |
 
 ### 10.3 `DataError` variants and helpers
 
 | Item | Built in | Decision | Replacement |
 |---|---|---|---|
-| `SeriesNotFound { context }`, `SERIES_NOT_FOUND` | none | remove | - |
-| `IndexOutOfBounds { context }`, `INDEX_OUT_OF_BOUNDS`, `index_out_of_bounds()` | none | remove | - |
-| `ScalingError { context }`, `SCALING_ERROR` | none | remove | - |
-| `InvalidDataPoint { context }`, `INVALID_DATA_POINT`, `invalid_data_point()` | data/{bounds,streaming}, memory | keep as unit variant `InvalidDataPoint` | `DataError::INVALID_DATA_POINT`, `DataError::invalid_data_point(..)` and `DataError::InvalidDataPoint { .. }` all become `DataError::InvalidDataPoint` |
-| `BufferFull { context }`, `BUFFER_FULL`, `buffer_full()` | animation, chart/stacked, data/{ring_buffer,series,streaming}, grid/types, memory, style/colors, heapless_utils | keep as unit variant `BufferFull` | as above, `DataError::BufferFull` |
-| `InsufficientData { context }`, `INSUFFICIENT_DATA`, `insufficient_data()` | data/{aggregation,bounds,series} | keep as unit variant `InsufficientData` | as above, `DataError::InsufficientData` |
-| `simple(DataErrorKind)` | `From<&str>` only, plus 1 test | remove | Write the variant. |
-| the six associated consts | (above) | remove | Each is now identical to its unit variant. |
-| the four constructor fns | (above) | remove | They existed to fill `context`. |
+| `SeriesNotFound { context }`, `SERIES_NOT_FOUND` | none | remove **(done)** | - |
+| `IndexOutOfBounds { context }`, `INDEX_OUT_OF_BOUNDS`, `index_out_of_bounds()` | none | remove **(done)** | - |
+| `ScalingError { context }`, `SCALING_ERROR` | none | remove **(done)** | - |
+| `InvalidDataPoint { context }`, `INVALID_DATA_POINT`, `invalid_data_point()` | data/{bounds,streaming}, memory | keep as unit variant `InvalidDataPoint` **(done)** | `DataError::INVALID_DATA_POINT`, `DataError::invalid_data_point(..)` and `DataError::InvalidDataPoint { .. }` all become `DataError::InvalidDataPoint` |
+| `BufferFull { context }`, `BUFFER_FULL`, `buffer_full()` | animation, chart/stacked, data/{ring_buffer,series,streaming}, grid/types, memory, style/colors, heapless_utils | keep as unit variant `BufferFull` **(done)** | as above, `DataError::BufferFull` |
+| `InsufficientData { context }`, `INSUFFICIENT_DATA`, `insufficient_data()` | data/{aggregation,bounds,series} | keep as unit variant `InsufficientData` **(done)** | as above, `DataError::InsufficientData` |
+| `simple(DataErrorKind)` | `From<&str>` only, plus 1 test | remove **(done)** | Write the variant. |
+| the six associated consts | (above) | remove **(done)** | Each is now identical to its unit variant. |
+| the four constructor fns | (above) | remove **(done)** | They existed to fill `context`. |
 
 ### 10.4 `LayoutError` variants
 
 | Variant | Built in | Decision | Reason |
 |---|---|---|---|
-| `InsufficientSpace` | layout (6x) | keep | Used. |
-| `InvalidConfiguration` | none | remove | Never built, and duplicates `ChartError::InvalidConfiguration`. |
-| `PositioningFailed` | none | remove | Never built. |
+| `InsufficientSpace` | layout (6x) | keep **(done)** | Used. |
+| `InvalidConfiguration` | none | remove **(done)** | Never built, and duplicates `ChartError::InvalidConfiguration`. |
+| `PositioningFailed` | none | remove **(done)** | Never built. |
 
 ### 10.5 `RenderError` variants
 
 | Variant | Built in | Decision | Reason |
 |---|---|---|---|
-| `DrawingFailed` | render/base, chart/stacked (inside the wrapper being removed) | keep | Used by `render::base`. |
-| `TextRenderingFailed` | render/base | keep | Used. |
-| `ClippingFailed` | none | remove | Never built. |
-| `ColorConversionFailed` | none | remove | Never built. |
+| `DrawingFailed` | render/base, chart/stacked (inside the wrapper being removed) | keep **(done)** | Used by `render::base`. |
+| `TextRenderingFailed` | render/base | keep **(done)** | Used. |
+| `ClippingFailed` | none | remove **(done)** | Never built. |
+| `ColorConversionFailed` | none | remove **(done)** | Never built. |
 
 ### 10.6 Aliases, conversions, trait impls
 
 | Item | Line | Decision | Reason |
 |---|---|---|---|
-| `ChartResult<T>` | 587 | keep | 30 example files. |
-| `DataResult<T>` | 590 | keep | In public signatures of `data::*`. |
-| `AnimationResult<T>` (`animations`) | 594 | remove | Its type is removed. `StreamingAnimator::update_with_delta` returns `ChartResult<bool>` instead. |
-| `LayoutResult<T>` | 597 | keep | `ChartLayout` returns it. |
-| `RenderResult<T>` | 600 | keep | `render::base` returns it. |
-| `impl From<&str> for DataError` | 553 | remove | It throws the message away and always yields `InvalidDataPoint`, so any `?` on a `&str` error turns silently into a wrong variant. If the compile in step 1 shows a user, keep it and record it. |
-| `impl From<DataError> for ChartError` | 561 | keep | Lossless. It is what makes `?` work from data code. |
-| `impl From<AnimationError> for ChartError` (`animations`) | 568 | remove | Its type is removed. |
-| `impl From<LayoutError> for ChartError` | 574 | keep (maps to `InvalidConfiguration`) | Behaviour unchanged. Its doc should say it is lossy. |
-| `impl From<RenderError> for ChartError` | 580 | keep (maps to `RenderingError`) | Same as above. |
-| `impl std::error::Error` for `ChartError` / `DataError` / `LayoutError` / `RenderError` (`std`) | 603-628 | keep. `ChartError::source()` keeps only the `DataError` arm. | Moving to `core::error::Error` (stable since 1.81, MSRV is 1.88) would be additive, not a narrowing, so it is not part of this step. It is listed for the planner in the report. |
-| `impl std::error::Error for AnimationError` | 620-622 | remove | Its type is removed. |
-| `impl Display` for the five enums | 631-742 | keep for the four kept types, drop removed arms and the `AnimationError` impl | Messages of kept variants are unchanged, except that `DataError` loses the context text. |
-| `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` on all | - | keep | `Copy` is cheaper still without `ErrorContext`. |
+| `ChartResult<T>` | 587 | keep **(done)** | 30 example files. |
+| `DataResult<T>` | 590 | keep **(done)** | In public signatures of `data::*`. |
+| `AnimationResult<T>` (`animations`) | 594 | remove **(done)** | Its type is removed. `StreamingAnimator::update_with_delta` returns `ChartResult<bool>` instead. |
+| `LayoutResult<T>` | 597 | keep **(done)** | `ChartLayout` returns it. |
+| `RenderResult<T>` | 600 | keep **(done)** | `render::base` returns it. |
+| `impl From<&str> for DataError` | 553 | remove **(done)** | It throws the message away and always yields `InvalidDataPoint`, so any `?` on a `&str` error turns silently into a wrong variant. If the compile in step 1 shows a user, keep it and record it. |
+| `impl From<DataError> for ChartError` | 561 | keep **(done)** | Lossless. It is what makes `?` work from data code. |
+| `impl From<AnimationError> for ChartError` (`animations`) | 568 | remove **(done)** | Its type is removed. |
+| `impl From<LayoutError> for ChartError` | 574 | keep (maps to `InvalidConfiguration`) **(done)** | Behaviour unchanged. Its doc should say it is lossy. |
+| `impl From<RenderError> for ChartError` | 580 | keep (maps to `RenderingError`) **(done)** | Same as above. |
+| `impl std::error::Error` for `ChartError` / `DataError` / `LayoutError` / `RenderError` (`std`) | 603-628 | keep. `ChartError::source()` keeps only the `DataError` arm. **(done)** | Moving to `core::error::Error` (stable since 1.81, MSRV is 1.88) would be additive, not a narrowing, so it is not part of this step. It is listed for the planner in the report. |
+| `impl std::error::Error for AnimationError` | 620-622 | remove **(done)** | Its type is removed. |
+| `impl Display` for the five enums | 631-742 | keep for the four kept types, drop removed arms and the `AnimationError` impl **(done)** | Messages of kept variants are unchanged, except that `DataError` loses the context text. |
+| `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` on all | - | keep **(done)** | `Copy` is cheaper still without `ErrorContext`. |
 
 ## 11. Deferred changes
 
@@ -1180,6 +1180,8 @@ The steps run in this order. Each step ends with all the project checks green: `
 Before each step, re-run the greps of the step against the integration tip. Files of plans #709/#711/#707 may have changed since `5bf221a`. Anything that now builds a variant scheduled for removal stays, and goes into section 11.
 
 ### Step 1: errors-narrow
+
+**Status: done.** Landed as two commits: `refactor!: make error enums non_exhaustive` and `refactor!: remove redundant error variants and types`. Every item of changes 1-8 below was made as written; no variant scheduled for removal was built in a file of another plan, so nothing new went into section 11. Two details the list did not fix: `LayoutError` now has a single variant, so it is a zero-sized type, and `ChartError`/`ChartResult<()>` are 1 byte, not 2 (the compiler packs `DataError` into the niche). `docs/EXAMPLES.md:1018` was changed as planned; its `match` also named variants that never existed (`InvalidData(msg)`, `MemoryError(err)`), so it now uses `InvalidData`, `RenderingError`, `MemoryFull` and a wildcard arm.
 
 Changes:
 1. `#[non_exhaustive]` on `ChartError`, `DataError`, `LayoutError`, `RenderError`.

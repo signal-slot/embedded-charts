@@ -191,7 +191,7 @@ fn test_cumulative_calculation_mismatched_lengths() {
     let result = stacked.calculate_cumulative();
     assert!(matches!(
         result,
-        Err(ChartError::DataError(DataError::BUFFER_FULL))
+        Err(ChartError::DataError(DataError::BufferFull))
     ));
 }
 

@@ -296,7 +296,7 @@ fn test_label_storage_error_cases() {
     // Test label that's too long
     let long_label = "This is a very long label that exceeds the maximum length";
     let result = storage.add_label(long_label);
-    assert!(matches!(result, Err(DataError::INVALID_DATA_POINT)));
+    assert!(matches!(result, Err(DataError::InvalidDataPoint)));
 
     // Fill up the storage
     for i in 0..5 {
@@ -305,7 +305,7 @@ fn test_label_storage_error_cases() {
 
     // Try to add one more - should fail with buffer full
     let result = storage.add_label("Overflow");
-    assert!(matches!(result, Err(DataError::BUFFER_FULL)));
+    assert!(matches!(result, Err(DataError::BufferFull)));
 }
 
 #[test]

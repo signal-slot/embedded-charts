@@ -130,11 +130,11 @@ where
 
     /// Build the linear axis
     pub fn build(self) -> Result<LinearAxis<T, C>, ChartError> {
-        let min = self.min.ok_or(ChartError::ConfigurationError)?;
-        let max = self.max.ok_or(ChartError::ConfigurationError)?;
+        let min = self.min.ok_or(ChartError::InvalidConfiguration)?;
+        let max = self.max.ok_or(ChartError::InvalidConfiguration)?;
 
         if min.to_f32() >= max.to_f32() {
-            return Err(ChartError::ConfigurationError);
+            return Err(ChartError::InvalidConfiguration);
         }
 
         let axis = LinearAxis::new(min, max, self.orientation, self.position)
@@ -236,11 +236,11 @@ where
 
     /// Build the custom axis (returns a LinearAxis with custom tick generator)
     pub fn build(self) -> Result<LinearAxis<T, C>, ChartError> {
-        let min = self.min.ok_or(ChartError::ConfigurationError)?;
-        let max = self.max.ok_or(ChartError::ConfigurationError)?;
+        let min = self.min.ok_or(ChartError::InvalidConfiguration)?;
+        let max = self.max.ok_or(ChartError::InvalidConfiguration)?;
 
         if min.to_f32() >= max.to_f32() {
-            return Err(ChartError::ConfigurationError);
+            return Err(ChartError::InvalidConfiguration);
         }
 
         // Create a linear axis and replace its tick generator

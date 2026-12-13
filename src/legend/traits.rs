@@ -265,7 +265,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .map(|e| e.label.len());
         for bounds in layout_iter(legend.orientation, &legend.style, viewport, label_lens) {
             if layouts.push(bounds).is_err() {
-                return Err(crate::error::ChartError::ConfigurationError);
+                return Err(crate::error::ChartError::InvalidConfiguration);
             }
         }
         Ok(layouts)
@@ -405,7 +405,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .map(|e| e.label().len());
         for bounds in layout_iter(legend.orientation(), legend.style(), viewport, label_lens) {
             if layouts.push(bounds).is_err() {
-                return Err(crate::error::ChartError::ConfigurationError);
+                return Err(crate::error::ChartError::InvalidConfiguration);
             }
         }
         Ok(layouts)

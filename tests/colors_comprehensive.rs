@@ -39,7 +39,7 @@ fn test_color_palette_add_color() {
     // Try to add beyond capacity
     let result = palette.add_color(BinaryColor::Off);
     assert!(result.is_err());
-    assert!(matches!(result.unwrap_err(), DataError::BufferFull { .. }));
+    assert!(matches!(result.unwrap_err(), DataError::BufferFull));
 }
 
 #[test]
@@ -569,19 +569,10 @@ fn test_palette_memory_usage() {
 
 #[test]
 fn test_data_error_display() {
-    let error = DataError::buffer_full("test operation", 10);
+    let error = DataError::BufferFull;
 
-    // Just verify it can be created and has the expected type
-    match error {
-        DataError::BufferFull { context } => {
-            assert!(context.is_some());
-            if let Some(ctx) = context {
-                assert_eq!(ctx.operation, "test operation");
-                assert_eq!(ctx.numeric_context, Some(10));
-            }
-        }
-        _ => panic!("Wrong error type"),
-    }
+    assert_eq!(format!("{error}"), "Buffer capacity exceeded");
+    assert!(matches!(error, DataError::BufferFull));
 }
 
 #[cfg(feature = "color-support")]

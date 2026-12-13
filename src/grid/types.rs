@@ -530,7 +530,7 @@ impl<C: PixelColor> CustomGrid<C> {
     pub fn add_line(&mut self, position: i32) -> Result<(), crate::error::DataError> {
         self.positions
             .push(position)
-            .map_err(|_| crate::error::DataError::buffer_full("add grid line", 32))
+            .map_err(|_| crate::error::DataError::BufferFull)
     }
 
     /// Add multiple grid lines

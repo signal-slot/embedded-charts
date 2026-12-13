@@ -282,9 +282,6 @@ pub use crate::error::{
     RenderResult,
 };
 
-#[cfg(feature = "animations")]
-pub use crate::error::{AnimationError, AnimationResult};
-
 // Animation types
 #[cfg(feature = "animations")]
 pub use crate::animation::{
