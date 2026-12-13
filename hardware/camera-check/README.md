@@ -126,5 +126,142 @@ Capture the screen (step below) before sending the next `scn`.
 
 ## Capture and compare
 
-Placeholder: the render, capture (tailvision-02, see `hardware/CAMERA.md`) and
-compare commands are added by a later change.
+These steps run on the node that has `ssh` access to `tailvision-02` and a Rust
+toolchain. Scratch files go to `$TMPDIR` (any directory works; do not commit
+them). The camera method, resolution and calibration are recorded in
+[`../CAMERA.md`](../CAMERA.md); if the commands below disagree with it, trust
+`CAMERA.md`.
+
+### 1. Render the references (once per checkout)
+
+```sh
+cd hardware/camera-check/render
+cargo run --release --locked -- --out "$TMPDIR/refs"
+```
+
+This writes `boot.png`, `line.png`, `bar.png`, `pie.png` and the `k_*` frames
+into the directory and prints `REF scn=<name> fnv=<8 hex> file=<path>` per
+frame. For `line`, `bar` and `pie` the `fnv` must equal the one the board
+printed in its `RUN` line (and shows in its banner); a mismatch means the
+firmware and the renderer have diverged. See `render/README.md`.
+
+### 2. Capture a still with tailvision-02
+
+The access method is recorded in `hardware/CAMERA.md` (section "Access"):
+`cvi-still` over ssh with fixed exposure, which keeps the panel's colours.
+At the time of writing:
+
+```sh
+ssh root@tailvision-02 -- \
+  'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
+  > "$TMPDIR/still.jpg"
+```
+
+It takes about 5 s and returns a 2304x1296 JPEG. Do not capture while a
+tailvision MCP capture is running (same camera).
+
+### 3. Compare the still with the reference of the scenario shown
+
+```sh
+cd hardware/camera-check/compare
+cargo run --release --locked -- \
+  --capture "$TMPDIR/still.jpg" --reference "$TMPDIR/refs/line.png" \
+  --calibration <calibration-file> --ignore 0,0,320,16 \
+  --save-warped "$TMPDIR/warped.png" --save-diff "$TMPDIR/diff.png"
+```
+
+- `--calibration <file>` holds the panel's four corners in capture pixels
+  (a `corners = [x0, y0, ..., y3]` line); `CAMERA.md` ("Calibration") says
+  where the current one is and how it was made. Without `--calibration` or
+  `--corners`, the tool looks for the lit screen itself and prints the
+  `corners = [...]` line it found, which you can save as a calibration file.
+  Re-check the corners (look at `warped.png`) whenever the camera or the board
+  has been moved.
+- `--ignore 0,0,320,16` leaves out the top 16 rows, the status strip with
+  timing and checksum text that changes between runs.
+- `--save-warped` is the straightened 320x240 capture, `--save-diff` the
+  difference picture (red: in the reference but missing in the capture, blue:
+  extra in the capture, grey: ignored). Use them when a check fails.
+- Thresholds (`--layout-min`, `--colour-min`, `--lit-threshold`,
+  `--colour-tolerance`, `--present-ratio`, ...) are listed by `--help` and in
+  `compare/README.md`; the defaults are fine unless `CAMERA.md` says otherwise.
+
+The last line of output is the verdict:
+
+```
+CAMCHECK capture=<file> reference=<file> screen=<found|given> layout=<0..1> colour=<0..1> present=<k>/<n> verdict=<PASS|FAIL>
+```
+
+| Field | Meaning |
+|---|---|
+| `screen=found` / `given` | the screen was detected automatically / the corners came from `--corners` or `--calibration` |
+| `layout` | how well the lit and dark regions match the reference (needs `--layout-min`, 0.80) |
+| `colour` | how many lit cells have the reference's colour within tolerance (needs `--colour-min`, 0.75) |
+| `present=k/n` | `k` of the `n` reference regions (the chart areas) are visibly there |
+| `verdict` | `PASS` if all scores are above their minimums, else `FAIL` |
+
+What the verdicts mean:
+
+- **`verdict=PASS`** (exit 0): the right layout, colours and charts are on the
+  screen. It is a coarse check, not pixel-exact.
+- **`screen=not-found verdict=FAIL`** (exit 1): with no corners given, no lit
+  screen was found: the panel is dark, the board is off, or the camera does not
+  see it. Look at the still itself first.
+- **`present=0/n` with `screen=given`**: the corners are fixed, so a dark screen
+  shows up as no region present instead of `not-found`. Same causes as above.
+- **`verdict=FAIL` with the screen found and some regions present**: look at
+  `diff.png`. Low `layout` means a wrong or missing chart (or the wrong
+  scenario on the screen, or wrong corners); low `colour` with good layout means
+  the colours are off (exposure, white balance, or the panel's colour order or
+  inversion).
+- Exit status 2 is a usage or file error (bad path, not a 320x240 reference),
+  not a verdict.
+
+The `fnv` in the board's banner and `RUN` line tells you which frame the
+camera saw: it must equal the `REF` fnv for `line`, `bar` and `pie`. For `k_*`
+a difference is expected (the renderer uses `GenericPlatform`), and those
+frames draw nothing below the strip, so there is little to compare.
+
+### 4. Loop over all scenarios
+
+Per scenario: show it on the board (console from the board-side steps), capture
+before the next `scn`, compare against that scenario's reference. Console:
+
+```
+scn line
+run 1
+```
+
+then, on the node (the board's console must be closed or left idle while a
+capture runs; the reference name equals the scenario name):
+
+```sh
+cd hardware/camera-check/compare
+ssh root@tailvision-02 -- \
+  'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
+  > "$TMPDIR/line.jpg"
+cargo run --release --locked -- --capture "$TMPDIR/line.jpg" \
+  --reference "$TMPDIR/refs/line.png" --calibration <calibration-file> \
+  --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png" | tail -n 1
+```
+
+Repeat with `bar` and `pie`. As a script, once the board shows the scenario:
+
+```sh
+for s in line bar pie; do
+  printf 'scn %s\nrun 1\n' "$s" > /dev/ttyUSB0   # or type them in picocom
+  sleep 2                                         # let the run finish and the banner draw
+  ssh root@tailvision-02 -- \
+    'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
+    > "$TMPDIR/$s.jpg"
+  (cd hardware/camera-check/compare && cargo run -q --release --locked -- \
+    --capture "$TMPDIR/$s.jpg" --reference "$TMPDIR/refs/$s.png" \
+    --calibration <calibration-file> --ignore 0,0,320,16 | tail -n 1)
+done
+```
+
+(Set the tty once with `stty -F /dev/ttyUSB0 115200 raw` and keep no other
+program holding it; run the loop from the repository root.) Take the scenario
+names from `list`. The `k_*` scenarios and the boot frame (`boot.png`: black
+panel with the banner) can be added to the loop the same way, but `k_*` only
+confirm that the panel shows the strip and stays dark below it.
