@@ -1,5 +1,21 @@
 # host-reference
 
+**Superseded.** The host reference for the boards' standard set is now
+`hardware/chart-bench/examples/reference.rs`, and `hardware/run.sh` check
+mode compares a board log against it:
+
+    cargo run --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <frdm-mcxa153|m5stack-core-basic>
+    hardware/run.sh check <board> <logfile>
+
+This crate is the older standalone tool; it still builds
+(`cargo build --manifest-path hardware/host-reference/Cargo.toml --locked`)
+and is kept only for its `--ascii` frame dumps of the three old FRDM-MCXA153
+scenarios. Its `REF` lines are **not** the current expected values and are
+not what the firmware prints now (`RUN ... END`); do not compare board logs
+against them.
+
+The rest of this file describes the old tool.
+
 Renders the three FRDM-MCXA153 scenarios (line 32 points, bar 6 bars
 `Fixed(12)`, pie 5 slices radius 28; 128x64, one bit per pixel) on the host
 with the same code as `hardware/frdm-mcxa153/src/main.rs`, and prints
@@ -16,19 +32,11 @@ The numbers depend on the embedded-charts commit (it is a path dependency on
 after changing the library and compare against a board built from the same
 commit. If the scenarios in the FRDM firmware change, update `src/main.rs`.
 
-## Current host reference values
+## Historical values (stale)
 
-These are **host** values (x86-64 with an FPU), not board values. They are
-the output of `cargo run --release --locked` for embedded-charts at commit
-`2d06214` (`2d0621429ef0`):
+Host values from embedded-charts commit `2d06214` only; the library has
+changed since (e.g. the pie drawing), so they are not current:
 
     REF scn=line fnv=0072c9ca lit=371
     REF scn=bar fnv=20baa026 lit=1788
     REF scn=pie fnv=1d158da2 lit=1521
-
-Compared with the earlier values for commit `0bc54ab` (the old README
-carried none; they were re-derived by building this crate against `0bc54ab`):
-`line` and `bar` are unchanged; `pie` changed from `fnv=56d98751 lit=1498`
-to `fnv=1d158da2 lit=1521` (the pie slices are now filled as horizontal
-spans). A board's RUN line is only comparable with the REF line of the same
-library commit.
