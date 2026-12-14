@@ -1,0 +1,18 @@
+[package]
+name = "camera-calibrate"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Refine a screen's four corners in a camera still by correlating the straightened view with a known reference frame"
+
+[dependencies]
+# Image loading, the homography and the warp come from camera-compare's lib.
+camera-compare = { path = "../compare" }
+
+[profile.dev]
+# The search warps and correlates a 320x240 view about a thousand times;
+# keep `cargo test` quick.
+opt-level = 2
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
