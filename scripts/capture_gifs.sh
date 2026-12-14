@@ -12,7 +12,7 @@ CAPTURE_GIF=1 cargo run --example ring_buffer_demo --all-features --release
 
 # Add more examples here as they get GIF capture support
 # echo "2. Capturing streaming animation demo..."
-# CAPTURE_GIF=1 cargo run --example streaming_animation --all-features --release
+# CAPTURE_GIF=1 cargo run --example streaming_animation_demo --all-features --release
 
 echo "GIF capture complete!"
 echo "Generated files:"
