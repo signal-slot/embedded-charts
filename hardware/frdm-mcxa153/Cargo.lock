@@ -161,7 +161,16 @@ dependencies = [
  "cortex-m-rt",
  "embedded-charts",
  "embedded-graphics",
+ "frdm-shield",
  "rtt-target",
+]
+
+[[package]]
+name = "frdm-shield"
+version = "0.0.0"
+dependencies = [
+ "chart-bench",
+ "embedded-graphics",
 ]
 
 [[package]]
