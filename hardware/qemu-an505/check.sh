@@ -15,8 +15,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
-# The commands src/main.rs runs (COMMANDS there), in the same order.
-commands=("std" "run kind=pie n=7 radius=20")
+# The commands come from the image itself: src/main.rs (COMMANDS) prints a
+# 'CMD <command>' line before running each one; they are read from there below.
 fields=(name kind n radius ok draw fnv lit)
 qemu_timeout=${QEMU_TIMEOUT:-60}
 
@@ -38,6 +38,12 @@ qemu_out=$(timeout "$qemu_timeout" qemu-system-arm -machine mps2-an505 -cpu cort
     exit 1
 }
 printf '%s\n' "$qemu_out"
+
+mapfile -t commands < <(sed -n 's/^CMD //p' <<<"$qemu_out")
+if [ "${#commands[@]}" -eq 0 ]; then
+    echo "DIFF QEMU printed no CMD lines"
+    exit 1
+fi
 
 echo "== host reference"
 host_out=""
