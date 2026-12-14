@@ -15,6 +15,7 @@ pub struct GridBuilder<C: PixelColor> {
     vertical_grid: Option<GridContainer<C>>,
     style: GridStyle<C>,
     enabled: bool,
+    dashed: bool,
 }
 
 impl<C: PixelColor + 'static> GridBuilder<C>
@@ -28,6 +29,7 @@ where
             vertical_grid: None,
             style: GridStyle::default(),
             enabled: true,
+            dashed: false,
         }
     }
 
@@ -93,18 +95,21 @@ where
 
     /// Set the overall grid style
     pub fn style(mut self, style: GridStyle<C>) -> Self {
+        self.dashed = false;
         self.style = style;
         self
     }
 
     /// Use professional grid styling
     pub fn professional(mut self) -> Self {
+        self.dashed = false;
         self.style = GridStyle::professional();
         self
     }
 
     /// Use minimal grid styling
     pub fn minimal(mut self) -> Self {
+        self.dashed = false;
         self.style = GridStyle::minimal();
         self
     }
@@ -112,6 +117,7 @@ where
     /// Use dashed grid styling
     pub fn dashed(mut self) -> Self {
         self.style = GridStyle::dashed();
+        self.dashed = true;
         self
     }
 
@@ -151,11 +157,19 @@ where
         grid_system.style = self.style;
         grid_system.enabled = self.enabled;
 
-        if let Some(horizontal) = self.horizontal_grid {
+        if let Some(mut horizontal) = self.horizontal_grid {
+            // The child grids draw with their own style, so the dashed style
+            // has to be handed down for the pattern to reach the renderer.
+            if self.dashed {
+                horizontal.set_style(grid_system.style.clone());
+            }
             grid_system.horizontal = Some(horizontal);
         }
 
-        if let Some(vertical) = self.vertical_grid {
+        if let Some(mut vertical) = self.vertical_grid {
+            if self.dashed {
+                vertical.set_style(grid_system.style.clone());
+            }
             grid_system.vertical = Some(vertical);
         }
 
