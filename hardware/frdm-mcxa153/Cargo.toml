@@ -27,6 +27,11 @@ default = ["floating-point"]
 # bare-metal target: chart-bench's other backends build the library with std.
 floating-point = ["chart-bench/floating-point"]
 
+# Optional output on the Waveshare 2.8" TFT Touch Shield (ST7789, 320x240) on
+# the Arduino header: src/shield/, see SHIELD.md. Off by default so the
+# measurement image (flashed over slow USB/IP) does not grow.
+shield = []
+
 # Standalone: not part of the main package or any workspace.
 [workspace]
 
