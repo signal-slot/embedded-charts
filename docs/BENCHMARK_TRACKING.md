@@ -17,7 +17,7 @@ is done).
 | `memory-benchmarks`: `--bench memory_benchmarks` over 4 feature sets | yes | yes |
 | `benchmark-full`: `cargo bench --all-features` (every bench target) | no | yes |
 | `test-timing`: release-mode `cargo test` timings (default, all features, minimal) | no | yes |
-| `memory-usage`: example builds, `cargo check` of embedded feature sets, `cargo tree` | no | yes |
+| `memory-usage`: `cargo build --release --examples`, `cargo check --release` of three embedded feature sets, `cargo tree` for the minimal one | no | yes |
 | `compile-time`: `cargo build --timings` for default, minimal and all features | no | yes |
 
 The PR comment is posted only for pull requests from the same repository that are
@@ -29,10 +29,10 @@ not opened by Dependabot (those get a read-only token).
 |---|---|---|
 | `benchmark-light-results` | `benchmark-light` | `target/criterion` |
 | `benchmark-full-results` | `benchmark-full` | `target/criterion` |
-| `memory-benchmark-<n>` | `memory-benchmarks` (one per feature set) | `target/criterion` |
+| `memory-benchmark-<n>` (`<n>` is the matrix job index, 0 to 3) | `memory-benchmarks` (one per feature set) | `target/criterion` |
 | `test-timing-results` | `test-timing` | `benchmark-results.md` |
 | `memory-analysis` | `memory-usage` | `memory-report.md` |
-| `compile-time-analysis` | `compile-time` | `compile-time-report.md` and cargo timing HTML |
+| `compile-time-analysis` | `compile-time` | `compile-time-report.md` and `target/cargo-timings/cargo-timing-*.html` |
 
 Criterion artifacts are kept for 30 days. Download them from the run page in the
 Actions tab.
@@ -52,7 +52,7 @@ Actions tab.
 | `platform_optimizations` | Full |
 | `chart_types_draw` | Full (declares `required-features` in `Cargo.toml`: `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars`; `--all-features` covers them) |
 
-`chart_benchmarks` needs the `pie` feature, so it is not part of the memory matrix.
+`chart_benchmarks` compiles with any feature set, but its pie, scatter, gauge and animation cases are compiled in only when the matching feature is on, so it is not part of the memory matrix.
 
 ## Running locally
 
@@ -94,6 +94,11 @@ cargo build --release --examples
 valgrind --tool=massif target/release/examples/line_chart
 ms_print massif.out.*
 ```
+
+`platform_benchmarks` models embedded workloads (OLED, e-paper, TFT, Cortex-M style)
+but runs on the host like every other bench target. `cargo bench --target
+thumbv7em-none-eabihf` cannot work: Criterion needs `std`, which that bare-metal
+target does not have. For on-target numbers see `hardware/README.md`.
 
 ## Notes
 
