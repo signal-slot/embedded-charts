@@ -1,5 +1,6 @@
 //! Host renderer for the pictures the M5Stack Core Basic firmware
 //! (`hardware/m5stack-core-basic/src/main.rs`) leaves on its 320x240 panel.
+//! The FRDM-MCXA153 shield screen (also 320x240) is in [`frdm`].
 //!
 //! Mirrors the firmware: same hash (`fold_pixel` over every pixel drawn, in
 //! draw order), same charts, same label strip. Default options
@@ -27,9 +28,14 @@ use embedded_graphics::{
     text::Text,
 };
 
+pub mod frdm;
+
 pub const WIDTH: u32 = 320;
 pub const HEIGHT: u32 = 240;
 pub const STRIP_H: u32 = 16;
+
+// The shield panel has the same size, so [`Frame`] serves both screens.
+const _: () = assert!(WIDTH == frdm_shield::WIDTH && HEIGHT == frdm_shield::HEIGHT);
 
 const FNV_BASIS: u32 = 0x811c_9dc5;
 const FNV_PRIME: u32 = 0x0100_0193;
@@ -398,4 +404,45 @@ pub fn render_all(out: &Path) -> Result<Vec<FrameInfo>, Box<dyn std::error::Erro
         res.push((s.to_owned(), h, p));
     }
     Ok(res)
+}
+
+/// `(name, shield fnv, chart-bench (fnv, lit) or None for boot, path)` of one
+/// written shield frame.
+pub type ShieldInfo = (String, u32, Option<(u32, u32)>, PathBuf);
+
+/// Render the FRDM-MCXA153 shield frames into `out` (created if missing):
+/// `boot.png`, then `line.png`, `bar.png`, `pie.png`.
+pub fn render_frdm_all(out: &Path) -> Result<Vec<ShieldInfo>, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(out)?;
+    let mut res = Vec::new();
+    let b = frdm::render_boot();
+    let p = out.join("boot.png");
+    write_png(&p, &b.frame)?;
+    res.push(("boot".to_owned(), b.fnv, b.fb, p));
+    for s in frdm::SCENARIOS {
+        let f = frdm::render_scenario(s).ok_or_else(|| format!("scenario {s} failed to draw"))?;
+        let p = out.join(format!("{s}.png"));
+        write_png(&p, &f.frame)?;
+        res.push((s.to_owned(), f.fnv, f.fb, p));
+    }
+    Ok(res)
+}
+
+/// The REF line of one shield frame:
+/// `REF scn=<name> fnv=<8 hex> fb=<8 hex> lit=<n> file=<path>`, where `fnv` is
+/// the shield frame checksum and `fb`/`lit` are what the board's `RUN` line
+/// reports as `fnv`/`lit`. The boot frame has no `fb` and `lit`.
+pub fn shield_ref_line(info: &ShieldInfo) -> String {
+    let (name, fnv, fb, path) = info;
+    match fb {
+        Some((h, lit)) => format!(
+            "REF scn={} fnv={:08x} fb={:08x} lit={} file={}",
+            name,
+            fnv,
+            h,
+            lit,
+            path.display()
+        ),
+        None => format!("REF scn={} fnv={:08x} file={}", name, fnv, path.display()),
+    }
 }
