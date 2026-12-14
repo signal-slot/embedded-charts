@@ -37,6 +37,7 @@ pub struct FrameBuffer {
 
 impl FrameBuffer {
     /// A cleared frame (usable in a `static`).
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             bits: [0; FB_WIDTH * FB_HEIGHT / 8],
@@ -49,11 +50,13 @@ impl FrameBuffer {
     }
 
     /// The frame bytes.
+    #[must_use]
     pub fn bytes(&self) -> &[u8; FB_WIDTH * FB_HEIGHT / 8] {
         &self.bits
     }
 
     /// FNV-1a 32 over the bytes, in order.
+    #[must_use]
     pub fn fnv(&self) -> u32 {
         let mut h = Fnv1a::new();
         h.bytes(&self.bits);
@@ -61,6 +64,7 @@ impl FrameBuffer {
     }
 
     /// Number of pixels set.
+    #[must_use]
     pub fn lit(&self) -> u32 {
         self.bits.iter().map(|b| b.count_ones()).sum()
     }
@@ -73,6 +77,10 @@ impl Default for FrameBuffer {
 }
 
 impl OriginDimensions for FrameBuffer {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the frame is a few hundred pixels wide"
+    )]
     fn size(&self) -> Size {
         Size::new(FB_WIDTH as u32, FB_HEIGHT as u32)
     }
@@ -82,6 +90,10 @@ impl DrawTarget for FrameBuffer {
     type Color = BinaryColor;
     type Error = Infallible;
 
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "x and y are checked non-negative first"
+    )]
     fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
@@ -116,7 +128,7 @@ impl BenchTarget for FrameBuffer {
 }
 
 /// A 320x240 Rgb565 target that discards every pixel: stands in for the
-/// M5Stack Core Basic panel when its draw stream is checksummed on the host.
+/// `M5Stack` Core Basic panel when its draw stream is checksummed on the host.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NullTarget;
 

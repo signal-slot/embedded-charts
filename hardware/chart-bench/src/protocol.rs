@@ -28,6 +28,7 @@ pub enum Push<'a> {
 
 impl LineBuffer {
     /// An empty buffer.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             buf: [0; MAX_LINE],
@@ -118,6 +119,10 @@ fn reps(r: Option<u32>) -> Result<u32, &'static str> {
 
 /// Parses one line. `Ok(None)` for an empty line (no output, no `END`);
 /// `Err(reason)` is printed as `ERR <reason>`.
+///
+/// # Errors
+///
+/// A static reason string when the line is not a valid command.
 pub fn parse<C>(line: &[u8], profile: &Profile<C>) -> Result<Option<Command>, &'static str> {
     let mut t = tokens(line);
     let Some(cmd) = t.next() else {
