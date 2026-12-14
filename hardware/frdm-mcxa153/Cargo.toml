@@ -19,6 +19,8 @@ rtt-target = "0.6"
 # Command protocol, scenarios, draw checksum and frame buffer shared with the
 # M5Stack firmware and the host reference.
 chart-bench = { path = "../chart-bench", default-features = false }
+# Shield frame layout, shared with the camera-check renderer (feature `shield`).
+frdm-shield = { path = "../frdm-shield", optional = true }
 
 [features]
 default = ["floating-point"]
@@ -30,7 +32,7 @@ floating-point = ["chart-bench/floating-point"]
 # Optional output on the Waveshare 2.8" TFT Touch Shield (ST7789, 320x240) on
 # the Arduino header: src/shield/, see SHIELD.md. Off by default so the
 # measurement image (flashed over slow USB/IP) does not grow.
-shield = []
+shield = ["dep:frdm-shield"]
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
