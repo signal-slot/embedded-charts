@@ -39,8 +39,7 @@
 #![no_main]
 
 use chart_bench::{
-    write_banner, write_line_too_long, BenchTarget, LineBuffer, Probe, Push, Sink, TimeUnit,
-    M5STACK_CORE_BASIC,
+    write_banner, write_line_too_long, LineBuffer, Probe, Push, Sink, TimeUnit, M5STACK_CORE_BASIC,
 };
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
@@ -77,6 +76,13 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 const BOARD: &str = "m5stack-core-basic";
 const STRIP: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(320, 16));
+
+// The one draw target (charts, checksum and label) and the command runner
+// that draws through it.
+mod bench;
+mod panel;
+
+use panel::Panel;
 
 /// `PANIC <file>:<line>` without `core::fmt`.
 #[panic_handler]
@@ -171,69 +177,6 @@ impl Sink for Out {
 
 // ------------------------------------------------------------------- panel
 
-/// The panel as a chart-bench target. Forwards to the display, but clips
-/// every call to the panel itself and always consumes the whole pixel or
-/// colour iterator, so that the `HashTarget` around it sees exactly what it
-/// sees around the host's `NullTarget` (mipidsi's `draw_iter` does not clip,
-/// and its `fill_contiguous` stops reading colours at the clipped area).
-struct Panel<D> {
-    display: D,
-}
-
-impl<D: DrawTarget<Color = Rgb565>> Dimensions for Panel<D> {
-    fn bounding_box(&self) -> Rectangle {
-        self.display.bounding_box()
-    }
-}
-
-impl<D: DrawTarget<Color = Rgb565>> DrawTarget for Panel<D> {
-    type Color = Rgb565;
-    type Error = D::Error;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Rgb565>>,
-    {
-        let bb = self.display.bounding_box();
-        self.display
-            .draw_iter(pixels.into_iter().filter(|p| bb.contains(p.0)))
-    }
-
-    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Rgb565>,
-    {
-        let bb = self.display.bounding_box();
-        if area.intersection(&bb) == *area {
-            // Inside the panel: mipidsi reads exactly width * height colours.
-            self.display.fill_contiguous(area, colors)
-        } else {
-            self.draw_iter(area.points().zip(colors).map(|(p, c)| Pixel(p, c)))
-        }
-    }
-
-    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
-        // mipidsi clips fill_solid itself.
-        self.display.fill_solid(area, color)
-    }
-}
-
-impl<D: DrawTarget<Color = Rgb565>> BenchTarget for Panel<D> {
-    /// Clears the chart's viewport (outside the timing and the checksum), so
-    /// the other charts of a `std` run stay on screen.
-    fn prepare(&mut self, viewport: Rectangle) {
-        let _ = self.display.fill_solid(&viewport, Rgb565::BLACK);
-    }
-
-    fn fnv(&self) -> Option<u32> {
-        None
-    }
-
-    fn lit(&self) -> Option<u32> {
-        None
-    }
-}
-
 impl<D: DrawTarget<Color = Rgb565>> Panel<D> {
     /// Clears the top strip and writes the concatenated `parts` into it
     /// (cut at the 53 columns that fit; only ASCII reaches here).
@@ -251,7 +194,7 @@ impl<D: DrawTarget<Color = Rgb565>> Panel<D> {
         }
         if let Ok(s) = core::str::from_utf8(&text[..n]) {
             let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
-            let _ = Text::new(s, Point::new(4, 11), style).draw(&mut self.display);
+            let _ = Text::new(s, Point::new(4, 11), style).draw(self);
         }
     }
 
@@ -331,7 +274,7 @@ fn main() -> ! {
         .unwrap()
         .with_rx(p.GPIO3);
 
-    let mut panel = Panel { display };
+    let mut panel = Panel::new(display);
     let mut clock = Clock { t0: Instant::now() };
     let mut out = Out::new();
     let mut lines = LineBuffer::new();
@@ -373,13 +316,7 @@ fn main() -> ! {
                     if switches.handle(line, &mut panel, &mut out) == Handled::Done {
                         continue;
                     }
-                    chart_bench::run_command(
-                        line,
-                        &M5STACK_CORE_BASIC,
-                        &mut panel,
-                        &mut clock,
-                        &mut out,
-                    );
+                    bench::run_command(line, &M5STACK_CORE_BASIC, &mut panel, &mut clock, &mut out);
                     if out.last_run_len > 0 {
                         panel.label_last_run(&out);
                     }
