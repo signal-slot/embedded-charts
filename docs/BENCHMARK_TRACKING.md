@@ -50,6 +50,7 @@ Actions tab.
 | `display_optimizations` | Full |
 | `simple_display_bench` | Full |
 | `platform_optimizations` | Full |
+| `chart_types_draw` | Full (needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars`; `--all-features` covers it) |
 
 `chart_benchmarks` needs the `pie` feature, so it is not part of the memory matrix.
 
@@ -89,9 +90,6 @@ cargo flamegraph --bench chart_benchmarks -- --bench
 cargo build --release --examples
 valgrind --tool=massif target/release/examples/line_chart
 ms_print massif.out.*
-
-# Embedded targets
-cargo bench --target thumbv7em-none-eabihf --bench platform_benchmarks
 ```
 
 ## Notes

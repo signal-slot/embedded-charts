@@ -136,15 +136,10 @@ To add a new benchmark:
 
 ## CI Integration
 
-These benchmarks can be integrated into CI pipelines:
-```yaml
-# Example GitHub Actions step
-- name: Run benchmarks
-  run: cargo bench --all-features -- --save-baseline main
-  
-- name: Compare performance
-  run: cargo bench --all-features -- --baseline main
-```
+Which benchmarks run in CI, when, and which artifacts they produce is described in
+[`docs/BENCHMARK_TRACKING.md`](../docs/BENCHMARK_TRACKING.md). CI does not compare
+against a baseline automatically; use Criterion's `--save-baseline` / `--baseline`
+locally.
 
 ## Optimization Workflow
 
