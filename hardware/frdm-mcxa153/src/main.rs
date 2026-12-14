@@ -2,14 +2,16 @@
 //!
 //! Charts are drawn into chart-bench's 128x64 one-bit frame buffer (the size
 //! of an SSD1306 panel). Results go out over RTT up channel 0; commands come
-//! in on RTT down channel 0 ("Terminal", 64 bytes), so one flash serves many
+//! in on RTT down channel 0 ("Terminal", 128 bytes), so one flash serves many
 //! measurements. Flash and static RAM come from the ELF (`size`); the
 //! release image must stay within 28 KiB of text+data (see
 //! `.cargo/config.toml` and `[profile.release]`), so reply strings are short.
 //!
-//! Boot output: one information line, the three chart scenarios once
-//! (MEASURING.md `RUN scn=... i=0` lines), chart-bench's banner
-//! `READY board=frdm-mcxa153 backend=<backend>`, then `READY frdm-mcxa153`.
+//! Boot output, in this order and nothing else: the clock line, the `sizes`
+//! line, chart-bench's banner `READY board=frdm-mcxa153 backend=<backend>`,
+//! then `READY frdm-mcxa153`. No scenario runs before `READY`, so every
+//! `RUN` line a host sees comes from a command. The 128-byte down channel
+//! holds the longest command (80 bytes plus newline) in one piece.
 //!
 //! # Two protocols on one line reader
 //!
@@ -521,7 +523,7 @@ fn main() -> ! {
     }
     let ch = rtt_init! {
         up: { 0: { size: 1024, mode: ChannelMode::BlockIfFull, name: "Terminal" } }
-        down: { 0: { size: 64, name: "Terminal" } }
+        down: { 0: { size: 128, name: "Terminal" } }
     };
     let mut out = Out(ch.up.0);
     let mut down: DownChannel = ch.down.0;
@@ -556,12 +558,6 @@ fn main() -> ! {
         scn: 0,
         on: [false; 5],
     };
-    // One-shot run of the three chart scenarios.
-    for s in 0..3 {
-        st.scn = s;
-        run_once(&st, fb, 0, &mut out);
-    }
-    st.scn = 0;
     #[cfg(feature = "shield")]
     shield::draw_test_frame(&mut shield::init());
     write_banner(FRDM_MCXA153.board, &mut out);
