@@ -1,11 +1,20 @@
 //! Links embedded-charts for a bare-metal target with NO global allocator.
 //! If the library ever references `alloc` again this fails at link time
 //! ("no global memory allocator found but one is required"). See issue #50.
+//!
+//! Layout: `src/main.rs` and each `src/bin/*.rs` are separate binaries that
+//! include `src/common.rs` (framebuffer, Rgb565 checksum target, panic handler,
+//! entry convention). All opt-in features except `std`/`alloc`/`capture` are
+//! enabled. CI builds `cargo build --release --target T` for thumbv6m-none-eabi,
+//! thumbv7em-none-eabihf, thumbv8m.main-none-eabi and riscv32imac-unknown-none-elf;
+//! `build.rs` writes the per-target memory.x.
 #![no_std]
 #![no_main]
 
+mod common;
+
 use core::hint::black_box;
-use cortex_m_rt::entry;
+use common::{FrameBuffer, H, W};
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::grid::GridSystem;
 use embedded_charts::legend::{
@@ -13,53 +22,15 @@ use embedded_charts::legend::{
 };
 use embedded_charts::prelude::*;
 use embedded_graphics::{
-    draw_target::DrawTarget,
-    geometry::{OriginDimensions, Size},
+    geometry::Size,
     pixelcolor::{BinaryColor, Rgb565},
     primitives::Rectangle,
-    Pixel,
 };
 
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-
-const W: u32 = 64;
-const H: u32 = 48;
-
-struct FrameBuffer {
-    pixels: [BinaryColor; (W * H) as usize],
-}
-
-impl OriginDimensions for FrameBuffer {
-    fn size(&self) -> Size {
-        Size::new(W, H)
-    }
-}
-
-impl DrawTarget for FrameBuffer {
-    type Color = BinaryColor;
-    type Error = core::convert::Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        for Pixel(p, c) in pixels {
-            if p.x >= 0 && p.y >= 0 && (p.x as u32) < W && (p.y as u32) < H {
-                self.pixels[(p.y as u32 * W + p.x as u32) as usize] = c;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[entry]
+#[cfg_attr(target_arch = "arm", cortex_m_rt::entry)]
+#[cfg_attr(target_arch = "riscv32", riscv_rt::entry)]
 fn main() -> ! {
-    let mut fb = FrameBuffer {
-        pixels: [BinaryColor::Off; (W * H) as usize],
-    };
+    let mut fb = FrameBuffer::new();
 
     let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
     for i in 0..8u8 {
@@ -289,6 +260,6 @@ fn main() -> ! {
     black_box(&fb);
 
     loop {
-        cortex_m::asm::nop();
+        core::hint::spin_loop();
     }
 }
