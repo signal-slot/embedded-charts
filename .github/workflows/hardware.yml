@@ -108,3 +108,30 @@ jobs:
           echo
           echo 'Flash use is text + data; RAM use is data + bss.'
         } >> "$GITHUB_STEP_SUMMARY"
+
+  host-checks:
+    name: run.sh checks (shellcheck, mock test, QEMU M33)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+
+    - name: Install qemu-system-arm and shellcheck
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y qemu-system-arm shellcheck
+
+    - name: shellcheck hardware/run.sh
+      run: shellcheck hardware/run.sh
+
+    - name: run.sh mock test (fake usbip, probe-rs, espflash)
+      run: bash hardware/tests/run_sh_mock.sh
+
+    # Runs the standard scenarios on QEMU mps2-an505 (Cortex-M33) and
+    # compares them with the host reference.
+    - name: QEMU Cortex-M33 check
+      run: bash hardware/qemu-an505/check.sh
