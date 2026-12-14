@@ -191,28 +191,43 @@ fn gauge_counts(zones: bool) -> Counts {
 }
 
 // The arcs and zones are horizontal `fill_solid` spans: one call per scanline
-// run, so more calls than the old thick `Line` segments (133 and 193) but far
-// fewer `draw_iter` pixels (6292 and 9352 before); only the needle is left on
-// the per-pixel path.
+// run. The needle is thick `Line`s drawn through the gauge's span wrapper,
+// which writes each same-colour run along a row or column as one
+// `fill_solid`, so no pixel goes through `draw_iter`. That costs more calls
+// than one `draw_iter` per needle stroke (232 and 229 calls before), but every
+// `draw_iter` pixel was a window set-up of its own: window set-ups (calls plus
+// `draw_iter` pixels) drop from 232 + 172 = 404 to 330 and from 229 + 172 =
+// 401 to 327. The thick `Line` segment arcs before that took 133 and 193
+// calls carrying 6292 and 9352 `draw_iter` pixels.
+#[cfg(feature = "gauge")]
+fn check_gauge(name: &str, c: &Counts, max_calls: usize, max_window_setups: usize) {
+    check(name, c, max_calls, 0);
+    let setups = c.total_calls() + c.draw_iter_pixels;
+    assert!(
+        setups <= max_window_setups,
+        "{name}: window set-ups {setups} above bound {max_window_setups}"
+    );
+}
+
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_default_draw_calls() {
-    check(
+    check_gauge(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        232,
-        172,
+        330,
+        330,
     );
 }
 
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_three_zones_draw_calls() {
-    check(
+    check_gauge(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        229,
-        172,
+        327,
+        327,
     );
 }
 
