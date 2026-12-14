@@ -190,14 +190,18 @@ fn gauge_counts(zones: bool) -> Counts {
     t.counts
 }
 
+// The arcs are drawn as height-1 fill_solid row runs (b1b188a) instead of
+// thick Line segments: draw_iter pixels fell from 6292/9352 to 172 (only the
+// needle and hub remain per-pixel), and the call count rose because each row
+// run of the ring is one fill_solid.
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_default_draw_calls() {
     check(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        133,
-        6292,
+        232,
+        172,
     );
 }
 
@@ -207,8 +211,8 @@ fn gauge_three_zones_draw_calls() {
     check(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        193,
-        9352,
+        229,
+        172,
     );
 }
 
