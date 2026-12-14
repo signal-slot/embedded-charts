@@ -40,8 +40,9 @@
 #![no_main]
 
 use chart_bench::{
-    draw_scenario, run_command, write_banner, write_line_too_long, FrameBuffer, LineBuffer, Probe,
-    Push, Sink, TimeUnit, FRDM_MCXA153,
+    draw_scenario, run_command, write_banner, write_dec as dec, write_hex8 as hex8,
+    write_line_too_long, FrameBuffer, HashTarget, LineBuffer, Probe, Push, Sink, TimeUnit,
+    FRDM_MCXA153,
 };
 use core::hint::black_box;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -84,28 +85,6 @@ fn fault_out() -> Option<Out> {
     // SAFETY: called only from the panic and HardFault handlers, after
     // `rtt_init!`; `main` does not run again afterwards.
     unsafe { UpChannel::conjure(0) }.map(Out)
-}
-
-fn dec<S: Sink + ?Sized>(s: &mut S, mut v: u64) {
-    let mut buf = [0u8; 20];
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-        if v == 0 {
-            break;
-        }
-    }
-    s.write(&buf[i..]);
-}
-
-fn hex8<S: Sink + ?Sized>(s: &mut S, v: u32) {
-    let mut buf = [0u8; 8];
-    for (i, b) in buf.iter_mut().enumerate() {
-        *b = b"0123456789abcdef"[((v >> (28 - 4 * i)) & 0xF) as usize];
-    }
-    s.write(&buf);
 }
 
 #[exception]
@@ -347,7 +326,13 @@ fn measuring_draw(st: &State, fb: &mut FrameBuffer) -> Result<Option<u32>, ()> {
     let o = st.on;
     let ok = |b: bool| if b { Ok(None) } else { Err(()) };
     match st.scn {
-        s @ 0..=2 => ok(draw_scenario(&FRDM_MCXA153, &FRDM_MCXA153.standard[s], fb)),
+        // Through a non-hashing `HashTarget`, the target type chart-bench's
+        // `run_command` draws into, so the chart code is linked once.
+        s @ 0..=2 => ok(draw_scenario(
+            &FRDM_MCXA153,
+            &FRDM_MCXA153.standard[s],
+            &mut HashTarget::passthrough(fb),
+        )),
         3 if o[0] => Ok(Some(kernel(|x| platform_sqrt(&p, x), 0.5, 0.37))),
         3 => Ok(Some(kernel(Math::sqrt, 0.5, 0.37))),
         4 if o[1] => Ok(Some(kernel(|x| platform_sin(&p, x), -6.4, 0.05))),
