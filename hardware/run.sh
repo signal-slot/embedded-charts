@@ -25,6 +25,7 @@ RUN_READY_TIMEOUT=${RUN_READY_TIMEOUT:-900}
 RUN_CMD_TIMEOUT=${RUN_CMD_TIMEOUT:-300}
 RUN_BOOT_WAIT=${RUN_BOOT_WAIT:-15}
 RUN_BUSID=${RUN_BUSID:-1-1}
+RUN_SYSFS=${RUN_SYSFS:-/sys}
 
 usage() {
     cat <<'EOF'
@@ -100,6 +101,7 @@ Environment:
   RUN_KEEP_ATTACHED=1  leave the adapter attached at the end
   RUN_ELF            use this image instead of building one
   RUN_RAWLOG         also keep the raw probe-rs/serial output in this file
+  RUN_SYSFS          TEST ONLY: sysfs root instead of /sys (a fake tree for the mock test)
   CARGO PROBE_RS ESPFLASH USBIP SUDO SCRIPT  commands to use
 
 Examples:
@@ -305,7 +307,7 @@ attach() {
     attached_here=1
     for _ in $(seq 100); do
         found=$(usbip_lookup)
-        [ -n "$found" ] && [ -e "/sys/bus/usb/devices/${found#* }" ] && break
+        [ -n "$found" ] && [ -e "$RUN_SYSFS/bus/usb/devices/${found#* }" ] && break
         found=
         sleep 0.2
     done
@@ -335,7 +337,7 @@ find_tty() {
     [ -n "${busid:-}" ] || die "set RUN_PORT to the serial device of the board"
     local _ dev
     for _ in $(seq 100); do
-        dev=$(find "/sys/bus/usb/devices/$busid/" -maxdepth 3 \
+        dev=$(find "$RUN_SYSFS/bus/usb/devices/$busid/" -maxdepth 3 \
             \( -name 'ttyUSB*' -o -name 'ttyACM*' \) 2>/dev/null | head -n 1)
         if [ -n "$dev" ] && [ -e "/dev/${dev##*/}" ]; then
             tty=/dev/${dev##*/}
@@ -343,7 +345,7 @@ find_tty() {
         fi
         sleep 0.2
     done
-    die "no ttyUSB/ttyACM under /sys/bus/usb/devices/$busid (set RUN_PORT)"
+    die "no ttyUSB/ttyACM under $RUN_SYSFS/bus/usb/devices/$busid (set RUN_PORT)"
 }
 
 build() {

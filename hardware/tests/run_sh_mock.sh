@@ -283,6 +283,36 @@ if [ "$have_sys" = 1 ]; then
     ok "check: the collected run output passes" test $? = 0
 fi
 
+# -------------------------------------------------- RUN_SYSFS: a fake sysfs tree
+# Works without /sys/bus/usb/devices: the attach waits for the fake entry.
+sysroot=$tmp/sysfs
+mkdir -p "$sysroot/bus/usb/devices/7-7"
+real_busid=$busid
+busid=7-7
+export RUN_SYSFS=$sysroot
+new_state
+runsh frdm-mcxa153 std
+ok "sysfs override: run succeeds" test $? = 0
+ok "sysfs override: one attach" test "$(usbip_calls attach | wc -l)" = 1
+ok "sysfs override: detached, as run.sh attached" test "$(usbip_calls detach | wc -l)" = 1
+ok "sysfs override: no longer attached" test ! -f "$tmp/w/attached"
+new_state
+echo frdm-mcxa153-console >"$tmp/w/attached"
+runsh frdm-mcxa153 std
+ok "sysfs override, already attached: succeeds" test $? = 0
+ok "sysfs override, already attached: no attach" test "$(usbip_calls attach | wc -l)" = 0
+ok "sysfs override, already attached: no detach" test "$(usbip_calls detach | wc -l)" = 0
+# The device never shows up in the fake tree: error, and run.sh detaches what it attached.
+new_state
+rm -rf "$sysroot/bus/usb/devices/7-7"
+RUN_SYSFS=$sysroot runsh frdm-mcxa153 std
+rc=$?
+rm -rf "$sysroot"
+ok "sysfs override: device missing in the tree is an error" test "$rc" != 0
+ok "sysfs override: the real /sys is not consulted" test ! -d /sys/bus/usb/devices/7-7
+unset RUN_SYSFS
+busid=$real_busid
+
 if [ "$fails" = 0 ]; then
     echo "run_sh_mock: all passed"
 else
