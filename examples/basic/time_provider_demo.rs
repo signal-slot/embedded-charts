@@ -6,7 +6,11 @@
 //!
 //! Run with: cargo run --example time_provider_demo --features "std,animations,line"
 
+use embedded_charts::animation::{ChartAnimator, EasingFunction, TimeBasedProgress};
 use embedded_charts::prelude::*;
+use embedded_charts::time::{
+    ManualTimeProvider, MonotonicTimeProvider, StdTimeProvider, TimeProvider,
+};
 
 // Import the common abstraction
 #[path = "../common/mod.rs"]

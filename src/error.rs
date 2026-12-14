@@ -18,8 +18,8 @@
 //!
 //! ## Basic Error Handling
 //! ```rust
+//! use embedded_charts::error::DataError;
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
 //! match data.push(Point2D::new(0.0, 10.0)) {

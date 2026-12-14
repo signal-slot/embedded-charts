@@ -4,6 +4,7 @@
 
 #![allow(clippy::uninlined_format_args)]
 
+use embedded_charts::animation::TimeBasedProgress;
 #[cfg(feature = "bar")]
 use embedded_charts::chart::BarChart;
 #[cfg(feature = "gauge")]

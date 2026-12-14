@@ -12,6 +12,7 @@ use embedded_charts::data::series::MultiSeries;
 #[cfg(feature = "animations")]
 use embedded_charts::data::series::SlidingWindowSeries;
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
 use std::hint::black_box;
 

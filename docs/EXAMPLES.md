@@ -242,6 +242,7 @@ Several examples support both static and animated modes:
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn simple_line_chart() -> ChartResult<()> {
@@ -264,7 +265,7 @@ fn simple_line_chart() -> ChartResult<()> {
     let config = chart_config! {
         title: "Simple Line Chart",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
     };
 
     // Render (assuming you have a display)
@@ -279,6 +280,7 @@ fn simple_line_chart() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn basic_bar_chart() -> ChartResult<()> {
@@ -303,7 +305,7 @@ fn basic_bar_chart() -> ChartResult<()> {
     let config = chart_config! {
         title: "Monthly Sales",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
         grid: true,
     };
 
@@ -318,6 +320,7 @@ fn basic_bar_chart() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn simple_pie_chart() -> ChartResult<()> {
@@ -339,7 +342,7 @@ fn simple_pie_chart() -> ChartResult<()> {
     let config = chart_config! {
         title: "Market Share",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(300, 300));
@@ -355,6 +358,9 @@ fn simple_pie_chart() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
+use embedded_charts::axes::LinearAxis;
+use embedded_charts::legend::{Legend, LegendOrientation};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn multi_series_chart() -> ChartResult<()> {
@@ -391,7 +397,7 @@ fn multi_series_chart() -> ChartResult<()> {
     let config = chart_config! {
         title: "Environmental Monitoring",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
         grid: true,
     };
 
@@ -406,6 +412,7 @@ fn multi_series_chart() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn gauge_with_thresholds() -> ChartResult<()> {
@@ -452,7 +459,7 @@ fn gauge_with_thresholds() -> ChartResult<()> {
     let config = chart_config! {
         title: "Temperature Monitor",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(300, 200));
@@ -466,6 +473,7 @@ fn gauge_with_thresholds() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn scatter_plot_clustering() -> ChartResult<()> {
@@ -503,7 +511,7 @@ fn scatter_plot_clustering() -> ChartResult<()> {
     let config = chart_config! {
         title: "Data Clustering Analysis",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
         grid: true,
     };
 
@@ -525,6 +533,8 @@ fn random_offset() -> f32 {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
+use embedded_charts::grid::{GridStyle, GridSystem};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn professional_styled_chart() -> ChartResult<()> {
@@ -534,7 +544,9 @@ fn professional_styled_chart() -> ChartResult<()> {
     ];
 
     // Use professional styling
-    let chart = quick::professional_line_chart()
+    let chart = LineChart::builder()
+        .line_color(Rgb565::CSS_STEEL_BLUE)
+        .line_width(2)
         .with_markers(MarkerStyle {
             shape: MarkerShape::Circle,
             size: 8,
@@ -557,7 +569,7 @@ fn professional_styled_chart() -> ChartResult<()> {
     let config = chart_config! {
         title: "Quarterly Revenue Growth",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
         grid: true,
     };
 
@@ -572,6 +584,7 @@ fn professional_styled_chart() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn dark_theme_chart() -> ChartResult<()> {
@@ -593,13 +606,13 @@ fn dark_theme_chart() -> ChartResult<()> {
         .build()?;
 
     // Apply dark theme
-    let theme = quick::dark_theme();
+    let theme = Theme::<Rgb565>::dark();
     chart.apply_theme(&theme);
 
     let config = chart_config! {
         title: "OLED Optimized Chart",
         background: Rgb565::BLACK,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
         grid: true,
     };
 
@@ -614,6 +627,8 @@ fn dark_theme_chart() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
+use embedded_charts::legend::{Legend, LegendOrientation};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn custom_palette_chart() -> ChartResult<()> {
@@ -646,7 +661,7 @@ fn custom_palette_chart() -> ChartResult<()> {
     let config = chart_config! {
         title: "Custom Color Scheme",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(400, 300));
@@ -688,7 +703,7 @@ fn streaming_chart_example() -> ChartResult<()> {
         let config = chart_config! {
             title: "Real-time Temperature",
             background: Rgb565::BLACK,
-            margins: constants::MINIMAL_MARGINS,
+            margins: Margins::all(5),
         };
 
         let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
@@ -740,7 +755,7 @@ fn animated_transition_example() -> ChartResult<()> {
     let config = chart_config! {
         title: "Animated Transition",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
     };
 
     // Animate transition (in real application, this would be in update loop)
@@ -765,6 +780,7 @@ fn animated_transition_example() -> ChartResult<()> {
 #![no_std]
 
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn embedded_temperature_monitor() -> ChartResult<()> {
@@ -782,13 +798,13 @@ fn embedded_temperature_monitor() -> ChartResult<()> {
     let chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .line_width(2)
-        .margins(constants::MINIMAL_MARGINS)
+        .margins(Margins::all(5))
         .build()?;
 
     let config = chart_config! {
         title: "Temp",
         background: Rgb565::WHITE,
-        margins: constants::MINIMAL_MARGINS,
+        margins: Margins::all(5),
     };
 
     // Render to small embedded display (128x64 OLED)
@@ -805,6 +821,7 @@ fn embedded_temperature_monitor() -> ChartResult<()> {
 #![no_std]
 
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn iot_dashboard() -> ChartResult<()> {
@@ -827,7 +844,7 @@ fn iot_dashboard() -> ChartResult<()> {
     let temp_chart = LineChart::builder()
         .line_color(Rgb565::RED)
         .line_width(1)
-        .margins(constants::MINIMAL_MARGINS)
+        .margins(Margins::all(5))
         .build()?;
 
     let temp_viewport = Rectangle::new(Point::new(0, 0), Size::new(160, 80));
@@ -837,7 +854,7 @@ fn iot_dashboard() -> ChartResult<()> {
     let humidity_chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .line_width(1)
-        .margins(constants::MINIMAL_MARGINS)
+        .margins(Margins::all(5))
         .build()?;
 
     let humidity_viewport = Rectangle::new(Point::new(160, 0), Size::new(160, 80));
@@ -869,6 +886,10 @@ fn iot_dashboard() -> ChartResult<()> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
+use embedded_charts::axes::LinearAxis;
+use embedded_charts::grid::GridSystem;
+use embedded_charts::legend::{Legend, LegendOrientation};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
 fn performance_dashboard() -> ChartResult<()> {
@@ -895,7 +916,9 @@ fn performance_dashboard() -> ChartResult<()> {
     multi_series.add_series("Network I/O (MB/s)", network_data)?;
 
     // Professional dashboard styling
-    let chart = quick::professional_line_chart()
+    let chart = LineChart::builder()
+        .line_color(Rgb565::CSS_STEEL_BLUE)
+        .line_width(2)
         .with_legend(Legend::builder()
             .position(LegendPosition::TopLeft)
             .orientation(LegendOrientation::Vertical)
@@ -913,7 +936,7 @@ fn performance_dashboard() -> ChartResult<()> {
     let config = chart_config! {
         title: "System Performance Monitor",
         background: Rgb565::WHITE,
-        margins: constants::STANDARD_MARGINS,
+        margins: Margins::all(10),
         grid: true,
     };
 
@@ -930,6 +953,8 @@ fn performance_dashboard() -> ChartResult<()> {
 #![no_std]
 
 use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
+use embedded_charts::data::IntPoint;
 use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 
 fn memory_optimized_chart() -> ChartResult<()> {
@@ -985,11 +1010,12 @@ println!("Memory usage: {}/{} bytes", stats.used_bytes, stats.total_bytes);
 ```rust
 // Use minimal margins for small displays
 let config = chart_config! {
-    margins: constants::MINIMAL_MARGINS,
+    margins: Margins::all(5),
     grid: false, // Disable grid for better performance
 };
 
 // Use integer coordinates for memory efficiency
+use embedded_charts::data::IntPoint;
 let int_data: StaticDataSeries<IntPoint, 64> = StaticDataSeries::new();
 
 // Optimize viewport size for your display
@@ -1051,7 +1077,7 @@ fn without_animations() {
 
 #[cfg(feature = "color-support")]
 fn with_colors() {
-    let palette = quick::professional_colors();
+    let palette = embedded_charts::style::rgb565_palettes::professional_palette();
 }
 
 #[cfg(not(feature = "color-support"))]

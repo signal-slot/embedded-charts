@@ -5,6 +5,9 @@
 //!
 //! Run with: cargo run --example line_chart_visual --features std
 
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -44,7 +47,7 @@ fn main() -> ChartResult<()> {
 
     // Pre-create legend and layout objects outside the loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Temperature", Rgb565::BLUE)?
         .professional_style()

@@ -8,6 +8,7 @@
 //! Run with: cargo run --example real_time_dashboard --features std
 
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 #[allow(unused_imports)]
 use std::time::Duration;
 use std::time::Instant;

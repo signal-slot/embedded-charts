@@ -6,6 +6,7 @@
 //! Run with: cargo run --example platform_optimized_chart --features "std,line"
 
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 
 // Import the common abstraction
 #[path = "common/mod.rs"]
