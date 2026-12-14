@@ -13,8 +13,9 @@ use chart_bench::{run_command, write_banner, FrameBuffer, NoProbe, Sink, FRDM_MC
 use cortex_m_rt::entry;
 use cortex_m_semihosting::{debug, hio};
 
-/// What is run, in order. check.sh runs the host reference with the same
-/// commands.
+/// What is run, in order. The only copy of the list: the image prints each
+/// command as a `CMD <command>` line before running it, and check.sh runs the
+/// host reference for exactly the commands it reads from those lines.
 pub const COMMANDS: [&[u8]; 2] = [b"std", b"run kind=pie n=7 radius=20"];
 
 /// Semihosting stdout.
@@ -38,6 +39,9 @@ fn main() -> ! {
     let mut fb = FrameBuffer::new();
     write_banner(FRDM_MCXA153.board, &mut out);
     for cmd in COMMANDS {
+        out.write(b"CMD ");
+        out.write(cmd);
+        out.write(b"\n");
         run_command(cmd, &FRDM_MCXA153, &mut fb, &mut NoProbe, &mut out);
     }
     debug::exit(debug::EXIT_SUCCESS);
