@@ -4,6 +4,7 @@
 //! needle animations, and threshold zones. Supports various gauge styles including speedometer,
 //! temperature gauge, and progress indicators.
 
+use super::gauge_spans::SpanTarget;
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
@@ -540,8 +541,14 @@ where
             0.0
         };
 
+        // The arcs are already height-1 `fill_solid` spans. The needle is
+        // thick `Line`s, which embedded-graphics hands over pixel by pixel;
+        // the span wrapper turns its same-row runs into `fill_solid` calls.
+        // Flush it before the hub so the hub still covers the needle.
         self.draw_arcs(center, target)?;
-        self.draw_needle(center, current_value, target)?;
+        let mut spans = SpanTarget::new(target);
+        self.draw_needle(center, current_value, &mut spans)?;
+        spans.finish().map_err(|_| ChartError::RenderingError)?;
         self.draw_center_hub(center, target)?;
 
         Ok(())

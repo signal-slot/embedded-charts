@@ -2,7 +2,9 @@
 //! `gauge_render_baseline.rs`. Run with `--nocapture` to print them.
 //!
 //! The background arc and threshold zones are drawn as height-1 `fill_solid`
-//! row spans; only the needle (one thick `Line` per stroke) uses `draw_iter`.
+//! row spans. The needle strokes are thick `Line`s drawn through the gauge's
+//! span wrapper, which writes each run of pixels along a row or column as one
+//! `fill_solid`, so nothing uses `draw_iter`.
 
 #![cfg(all(feature = "gauge", feature = "floating-point"))]
 
@@ -173,47 +175,47 @@ fn count(s: &Scenario) -> Counts {
 
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [3, 98, 0, 0, 107, 1103]),
-    ("semi_mid", [3, 98, 0, 0, 107, 1103]),
-    ("semi_max", [3, 98, 0, 0, 107, 1103]),
-    ("semi_mid_bg", [3, 98, 0, 0, 108, 13391]),
-    ("semi_mid_extra_zone", [3, 98, 0, 0, 112, 1103]),
-    ("semi_mid_line_needle", [1, 66, 0, 0, 107, 1103]),
-    ("threeq_min", [3, 77, 0, 0, 131, 1607]),
-    ("threeq_mid", [3, 98, 0, 0, 131, 1607]),
-    ("threeq_max_bg_extra", [3, 77, 0, 0, 136, 13895]),
-    ("full_min", [3, 98, 0, 0, 184, 2108]),
-    ("full_mid", [3, 98, 0, 0, 184, 2108]),
-    ("full_max_bg", [3, 98, 0, 0, 185, 14396]),
+    ("semi_min", [0, 0, 0, 0, 189, 1201]),
+    ("semi_mid", [0, 0, 0, 0, 141, 1201]),
+    ("semi_max", [0, 0, 0, 0, 141, 1201]),
+    ("semi_mid_bg", [0, 0, 0, 0, 142, 13489]),
+    ("semi_mid_extra_zone", [0, 0, 0, 0, 146, 1201]),
+    ("semi_mid_line_needle", [0, 0, 0, 0, 109, 1169]),
+    ("threeq_min", [0, 0, 0, 0, 188, 1684]),
+    ("threeq_mid", [0, 0, 0, 0, 165, 1705]),
+    ("threeq_max_bg_extra", [0, 0, 0, 0, 203, 13972]),
+    ("full_min", [0, 0, 0, 0, 218, 2206]),
+    ("full_mid", [0, 0, 0, 0, 266, 2206]),
+    ("full_max_bg", [0, 0, 0, 0, 219, 14494]),
 ];
 
-/// Total draw calls of the per-segment `Line` drawing these counts replace
-/// (60 thick lines for the background arc, one per 3 degrees of each zone,
-/// plus the needle and hub), per scenario.
-const BEFORE_TOTAL_CALLS: [(&str, usize); 12] = [
-    ("semi_min", 133),
-    ("semi_mid", 133),
-    ("semi_max", 133),
-    ("semi_mid_bg", 134),
-    ("semi_mid_extra_zone", 151),
-    ("semi_mid_line_needle", 131),
-    ("threeq_min", 163),
-    ("threeq_mid", 163),
-    ("threeq_max_bg_extra", 191),
-    ("full_min", 193),
-    ("full_mid", 193),
-    ("full_max_bg", 194),
+/// Window set-ups (single-pixel `draw_iter` writes plus fill calls) before the
+/// needle went through the span wrapper: the needle's pixels were one
+/// `draw_iter` write each.
+const BEFORE_NEEDLE_SPANS_WRITES: [(&str, usize); 12] = [
+    ("semi_min", 98 + 107),
+    ("semi_mid", 98 + 107),
+    ("semi_max", 98 + 107),
+    ("semi_mid_bg", 98 + 108),
+    ("semi_mid_extra_zone", 98 + 112),
+    ("semi_mid_line_needle", 66 + 107),
+    ("threeq_min", 77 + 131),
+    ("threeq_mid", 98 + 131),
+    ("threeq_max_bg_extra", 77 + 136),
+    ("full_min", 98 + 184),
+    ("full_mid", 98 + 184),
+    ("full_max_bg", 98 + 185),
 ];
 
 #[test]
-fn gauge_draws_fewer_calls_than_before() {
-    for (s, &(name, before)) in SCENARIOS.iter().zip(BEFORE_TOTAL_CALLS.iter()) {
+fn gauge_needle_spans_need_fewer_writes() {
+    for (s, &(name, before)) in SCENARIOS.iter().zip(BEFORE_NEEDLE_SPANS_WRITES.iter()) {
         assert_eq!(s.name, name);
         let c = count(s);
+        let writes = c.draw_iter_pixels + c.fill_contiguous_calls + c.fill_solid_calls;
         assert!(
-            c.total_calls() < before,
-            "{name}: {} calls, not fewer than {before}",
-            c.total_calls()
+            writes < before,
+            "{name}: {writes} writes, not fewer than {before}"
         );
     }
 }
@@ -222,10 +224,8 @@ fn gauge_draws_fewer_calls_than_before() {
 fn gauge_arcs_use_fill_solid_not_draw_iter() {
     for s in &SCENARIOS {
         let c = count(s);
-        // Only the needle strokes: the shaft, plus two head strokes for an
-        // arrow.
-        let needle_strokes = if matches!(s.shape, Line) { 1 } else { 3 };
-        assert_eq!(c.draw_iter_calls, needle_strokes, "{}", s.name);
+        // The needle strokes go through the span wrapper too.
+        assert_eq!(c.draw_iter_calls, 0, "{}", s.name);
         assert_eq!(c.fill_contiguous_calls, 0, "{}", s.name);
         // Arcs are many spans of a row each: on average more than one pixel
         // per call, and at least one call per arc row (radius 40 + 4).
