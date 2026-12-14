@@ -49,7 +49,7 @@ use embedded_graphics::{
 use std::convert::Infallible;
 
 /// The boards the census runs for.
-const BOARDS: [&str; 2] = ["frdm-mcxa153", "m5stack-core-basic"];
+pub const BOARDS: [&str; 2] = ["frdm-mcxa153", "m5stack-core-basic"];
 
 #[derive(Default)]
 struct Census {
@@ -161,10 +161,11 @@ fn scenarios<C>(p: &Profile<C>) -> Vec<Scenario> {
     v
 }
 
-fn census<C>(p: &Profile<C>)
+fn census<C>(p: &Profile<C>) -> Vec<String>
 where
     C: PixelColor + ColorCode + From<Rgb565> + 'static,
 {
+    let mut lines = Vec::new();
     for s in scenarios(p) {
         let mut t = Counter::<C>::new(p.size);
         let ok = draw_scenario(p, &s, &mut t);
@@ -172,7 +173,7 @@ where
         s.write_name(&mut name);
         let c = &t.c;
         let avg = c.px.checked_div(c.draw_iter).unwrap_or(0);
-        println!(
+        lines.push(format!(
             "CENSUS scn={} kind={} n={} radius={} draw_iter={} px={} px_min={} px_avg={} \
              px_max={} fill={} fill_px={} contig={} clear={} outside={}{}",
             name.0,
@@ -190,16 +191,26 @@ where
             c.clear,
             c.outside,
             if ok { "" } else { " ok=0" },
-        );
+        ));
     }
-    println!("END");
+    lines.push("END".into());
+    lines
+}
+
+/// The census lines of `board`, `END` last; `None` for an unknown board.
+pub fn render(board: &str) -> Option<Vec<String>> {
+    match board {
+        "frdm-mcxa153" => Some(census(&FRDM_MCXA153)),
+        "m5stack-core-basic" => Some(census(&M5STACK_CORE_BASIC)),
+        _ => None,
+    }
 }
 
 fn main() {
-    match std::env::args().nth(1).as_deref() {
-        Some("frdm-mcxa153") => census(&FRDM_MCXA153),
-        Some("m5stack-core-basic") => census(&M5STACK_CORE_BASIC),
-        _ => {
+    let board = std::env::args().nth(1).unwrap_or_default();
+    match render(&board) {
+        Some(lines) => lines.iter().for_each(|l| println!("{l}")),
+        None => {
             eprintln!("usage: census <{}>", BOARDS.join("|"));
             std::process::exit(2);
         }
