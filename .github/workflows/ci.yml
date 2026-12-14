@@ -257,6 +257,68 @@ jobs:
     - name: Build with static-only features
       run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,static-only"
 
+  no-std-backends:
+    name: Math Backend ${{ matrix.backend }} (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [libm-math, fixed-point, integer-math, cordic-math]
+        target: [thumbv6m-none-eabi, thumbv8m.main-none-eabi]
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.target }}
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ matrix.target }}-${{ matrix.backend }}-
+          ${{ runner.os }}-cargo-
+
+    - name: Build basic-charts with ${{ matrix.backend }}
+      run: cargo build --target ${{ matrix.target }} --no-default-features --features "basic-charts,${{ matrix.backend }}"
+
+    - name: Build advanced-charts with ${{ matrix.backend }}
+      run: cargo build --target ${{ matrix.target }} --no-default-features --features "advanced-charts,${{ matrix.backend }}"
+
+  backend-host-tests:
+    name: Math Backend ${{ matrix.backend }} (host tests)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [libm-math, fixed-point, integer-math, cordic-math]
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-backend-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-backend-${{ matrix.backend }}-
+          ${{ runner.os }}-cargo-
+
+    - name: Test with ${{ matrix.backend }}
+      run: cargo test --no-default-features --features "basic-charts,${{ matrix.backend }}"
+
   xtensa-build:
     name: Xtensa (ESP32) Build
     runs-on: ubuntu-latest
