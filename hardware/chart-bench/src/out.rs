@@ -6,8 +6,8 @@ pub trait Sink {
     fn write(&mut self, bytes: &[u8]);
 }
 
-/// Writes `v` in decimal.
-pub(crate) fn dec<S: Sink + ?Sized>(sink: &mut S, mut v: u64) {
+/// Writes `v` in decimal (no `core::fmt`).
+pub fn write_dec<S: Sink + ?Sized>(sink: &mut S, mut v: u64) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     loop {
@@ -21,8 +21,11 @@ pub(crate) fn dec<S: Sink + ?Sized>(sink: &mut S, mut v: u64) {
     sink.write(&buf[i..]);
 }
 
+pub(crate) use write_dec as dec;
+pub(crate) use write_hex8 as hex8;
+
 /// Writes `v` as 8 lowercase hex digits.
-pub(crate) fn hex8<S: Sink + ?Sized>(sink: &mut S, v: u32) {
+pub fn write_hex8<S: Sink + ?Sized>(sink: &mut S, v: u32) {
     let mut buf = [0u8; 8];
     for (i, b) in buf.iter_mut().enumerate() {
         let nibble = (v >> (28 - 4 * i)) & 0xF;

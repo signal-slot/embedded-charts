@@ -172,11 +172,14 @@ fn run_scenario<C, D, P, S>(
     let mut ok = true;
     let mut total: u64 = 0;
     let mut stack: Option<u32> = Some(0);
+    // Every draw goes through `HashTarget<D>`, the timed ones without
+    // hashing, so the chart code is compiled for that one target type.
     for _ in 0..reps {
         target.prepare(viewport);
+        let mut plain = HashTarget::passthrough(&mut *target);
         probe.stack_begin();
         probe.start();
-        ok &= draw_scenario(profile, s, target);
+        ok &= draw_scenario(profile, s, &mut plain);
         total = total.wrapping_add(probe.stop());
         let used = probe.stack_end();
         stack = match (stack, used) {
