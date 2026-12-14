@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Heatmap computes its value range once per draw:** `HeatmapChart::draw` no longer scans the grid for every cell, so auto-range draws are linear in the cell count. Pixels are unchanged.
 - **Scatter collision detection uses a smaller stack buffer:** it no longer keeps a full `PointStyle` per point, so the 256-entry buffer shrinks from 9,216 to 4,096 bytes (36 to 16 bytes per entry). Pixels are identical.
 - **Interaction highlight markers are drawn as `fill_solid` spans:** `draw_highlight` draws a crosshair in 3 calls and a square outline in 4, instead of one per-pixel `draw_iter`. Pixels are unchanged.
+- **Dashboard viewport calculation no longer builds an intermediate position list on the stack;** layouts are unchanged.
 - **Legend line symbols are drawn as one `fill_solid` span** instead of a per-pixel `Line`, so a panel without a frame buffer sets up one window per symbol. Pixels are unchanged.
 
 ### Documentation
