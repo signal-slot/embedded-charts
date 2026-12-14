@@ -1,0 +1,5 @@
+READY board=m5stack-core-basic backend=floating-point
+RUN board=m5stack-core-basic name=line48 kind=line n=48 radius=0 reps=1 ok=1 cycles=- us=- stack=- draw=ebb77cfe fnv=- lit=-
+RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=- stack=- draw=65148d25 fnv=- lit=-
+RUN board=m5stack-core-basic name=pie5r50 kind=pie n=5 radius=50 reps=1 ok=1 cycles=- us=- stack=- draw=cdf7f125 fnv=- lit=-
+END

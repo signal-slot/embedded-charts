@@ -1,0 +1,20 @@
+ets Jul 29 2019 12:21:46
+
+rst:0x1 (POWERON_RESET),boot:0x1f (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:2
+load:0x3fff0030,len:7172
+load:0x40078000,len:15564
+ho 0 tail 12 room 4
+load:0x40080400,len:4
+0x40080400 - _start
+entry 0x40080400
+I (31) boot: ESP-IDF v5.1-dev 2nd stage bootloader
+READY board=m5stack-core-basic backend=floating-point
+std
+INFO std board=m5stack-core-basic scenarios=3
+RUN board=m5stack-core-basic name=line48 kind=line n=48 radius=0 reps=1 ok=1 cycles=- us=61342 stack=- draw=ebb77cfe fnv=- lit=-
+RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=48210 stack=- draw=65148d25 fnv=- lit=-
+RUN board=m5stack-core-basic name=pie5r50 kind=pie n=5 radius=50 reps=1 ok=1 cycles=- us=187653 stack=- draw=cdf7f125 fnv=- lit=-
+END

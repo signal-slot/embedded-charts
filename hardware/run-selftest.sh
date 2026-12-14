@@ -98,6 +98,14 @@ for a in "${awks[@]}"; do
     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
 done
+# Core Basic: a serial log with boot noise and real microsecond timings.
+cbfix_log=$fix/m5stack-core-basic.log
+cbfix_ref=$fix/m5stack-core-basic.ref
+sed 's/draw=65148d25/draw=65148d26/' "$cbfix_log" >"$tmp/cb-draw.log"
+expect "check: Core Basic log (boot noise, us timings)" 0 '^check m5stack-core-basic: 3 match, 0 bad' \
+    "$run" check m5stack-core-basic "$cbfix_log" "$cbfix_ref"
+expect "check: Core Basic one draw= differs" 1 '^DIFF bar6 draw=65148d26/65148d25$' \
+    "$run" check m5stack-core-basic "$tmp/cb-draw.log" "$cbfix_ref"
 expect "check: unreadable log" 2 '' "$run" check frdm-mcxa153 "$tmp/none.log" "$ref"
 
 # --------------------------------------------------- RUN_FW_FEATURES
