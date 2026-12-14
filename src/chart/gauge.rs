@@ -8,7 +8,7 @@ use super::gauge_spans::SpanTarget;
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
-use crate::math::{Math, NumericConversion};
+use crate::math::{Math, Number, NumericConversion};
 use embedded_graphics::{
     draw_target::DrawTarget,
     prelude::*,
@@ -417,10 +417,8 @@ where
         let angle_num = angle_rad.to_number();
         let needle_length_num = (needle_length as f32).to_number();
 
-        let needle_end_x =
-            center.x + f32::from_number(needle_length_num * Math::cos(angle_num)) as i32;
-        let needle_end_y =
-            center.y + f32::from_number(needle_length_num * Math::sin(angle_num)) as i32;
+        let needle_end_x = center.x + scaled(needle_length_num, Math::cos(angle_num)) as i32;
+        let needle_end_y = center.y + scaled(needle_length_num, Math::sin(angle_num)) as i32;
 
         Line::new(center, Point::new(needle_end_x, needle_end_y))
             .into_styled(PrimitiveStyle::with_stroke(
@@ -442,14 +440,14 @@ where
             let arrow_angle2_num = arrow_angle2.to_number();
             let arrow_length_num = (arrow_length as f32).to_number();
 
-            let arrow_x1 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle1_num)) as i32;
-            let arrow_y1 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle1_num)) as i32;
-            let arrow_x2 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle2_num)) as i32;
-            let arrow_y2 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle2_num)) as i32;
+            let arrow_x1 =
+                needle_end_x - scaled(arrow_length_num, Math::cos(arrow_angle1_num)) as i32;
+            let arrow_y1 =
+                needle_end_y - scaled(arrow_length_num, Math::sin(arrow_angle1_num)) as i32;
+            let arrow_x2 =
+                needle_end_x - scaled(arrow_length_num, Math::cos(arrow_angle2_num)) as i32;
+            let arrow_y2 =
+                needle_end_y - scaled(arrow_length_num, Math::sin(arrow_angle2_num)) as i32;
 
             Line::new(
                 Point::new(needle_end_x, needle_end_y),
@@ -833,6 +831,38 @@ impl<C: Copy> ArcBand<C> {
     }
 }
 
+/// `len * unit` as `f32`, where `len` and `unit` are [`Number`]s.
+///
+/// Under the `integer-math` backend a `Number` is scaled by 1000, so the
+/// product of two of them is scaled by 1000 twice; multiply in `f32` there so
+/// the result matches the floating-point backend. Other backends multiply
+/// as `Number`, unchanged.
+#[cfg(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+))]
+fn scaled(len: Number, unit: Number) -> f32 {
+    f32::from_number(len) * f32::from_number(unit)
+}
+
+#[cfg(not(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+)))]
+fn scaled(len: Number, unit: Number) -> f32 {
+    f32::from_number(len * unit)
+}
+
 /// Unit direction of `degrees` (screen orientation, y down), scaled by
 /// [`DIRECTION_SCALE`] and rounded to integers.
 ///
@@ -940,6 +970,41 @@ mod tests {
         assert_eq!(chart.value_to_angle(0.0), -90.0);
         assert_eq!(chart.value_to_angle(50.0), 0.0);
         assert_eq!(chart.value_to_angle(100.0), 90.0);
+    }
+
+    /// Needle offsets must match the floating-point result (within 1 px) on
+    /// every backend; integer-math used to be off by a factor 1000. Axis angles
+    /// are exact even for the coarse piecewise-linear integer sine; at other
+    /// angles only the length is bounded, as backend trig accuracy varies.
+    #[test]
+    fn test_needle_offsets_match_float() {
+        use core::f32::consts::{FRAC_PI_2, PI};
+        const AXIS: [f32; 4] = [0.0, FRAC_PI_2, PI, -FRAC_PI_2];
+        let len = 40.0f32;
+        // The I16F16 backend's own cos(pi/2) is about 0.07 off.
+        let tol = if cfg!(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        )) {
+            4.0
+        } else {
+            1.0
+        };
+        for &rad in &[0.0f32, FRAC_PI_2, PI, -FRAC_PI_2, 0.5, 1.0, 2.0, -1.0] {
+            let n = rad.to_number();
+            let dx = super::scaled(len.to_number(), Math::cos(n));
+            let dy = super::scaled(len.to_number(), Math::sin(n));
+            let exact = AXIS.contains(&rad);
+            if exact {
+                assert!((dx - len * rad.cos()).abs() <= tol, "dx at {rad}: {dx}");
+                assert!((dy - len * rad.sin()).abs() <= tol, "dy at {rad}: {dy}");
+            } else {
+                assert!(
+                    dx.abs() <= len + 1.0 && dy.abs() <= len + 1.0,
+                    "{rad}: {dx} {dy}"
+                );
+            }
+        }
     }
 
     #[test]
