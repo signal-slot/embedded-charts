@@ -283,6 +283,42 @@ jobs:
       working-directory: tests/no-alloc-link
       run: cargo build --release
 
+  stack-usage:
+    name: Stack Usage (QEMU Cortex-M33)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+        components: llvm-tools  # llvm-objdump for --frames
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          tests/stack-usage/target
+        key: ${{ runner.os }}-cargo-stack-usage-${{ hashFiles('tests/stack-usage/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-stack-usage-
+
+    - name: Install QEMU
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends qemu-system-arm
+
+    # Builds tests/stack-usage (the line, bar and pie scenarios of the
+    # FRDM-MCXA153 board, see tests/stack-usage/README.md), runs it on QEMU
+    # mps2-an505 with stack painting, and fails if a scenario needs more than
+    # --max bytes of stack beyond its 2092-byte data series.
+    - name: Check stack usage of the board scenarios
+      run: scripts/stack_usage.sh --max 4096 --frames 10
+
   board-examples:
     name: Board Examples
     runs-on: ubuntu-latest
