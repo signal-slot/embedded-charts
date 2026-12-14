@@ -39,6 +39,9 @@
 #![no_std]
 #![no_main]
 
+#[cfg(feature = "shield")]
+mod shield;
+
 use chart_bench::{
     draw_scenario, run_command, write_banner, write_dec as dec, write_hex8 as hex8,
     write_line_too_long, FrameBuffer, HashTarget, LineBuffer, Probe, Push, Sink, TimeUnit,
@@ -568,6 +571,8 @@ fn main() -> ! {
         run_once(&st, fb, 0, &mut out);
     }
     st.scn = 0;
+    #[cfg(feature = "shield")]
+    shield::draw_test_frame(&mut shield::init());
     write_banner(FRDM_MCXA153.board, &mut out);
     out.write(b"READY frdm-mcxa153\n");
 
