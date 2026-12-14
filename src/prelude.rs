@@ -71,7 +71,7 @@
 //!
 //! | Items | Path |
 //! |---|---|
-//! | Math layer: `Math`, `Number`, `NumericConversion` | [`crate::math`] (`Math` and `Number` also at the crate root) |
+//! | Math layer: `Math`, `Number`, `NumericConversion` | [`crate::math`] (`Math` also at the crate root) |
 //! | Legends: `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `LegendPosition` (was `LegendPos`), `LegendOrientation`, `LegendAlignment`, `PositionCalculator`, the `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry` traits, compact/custom legends and styles | [`crate::legend`] |
 //! | Legend entry types, `SymbolShape`, legend `MarkerShape`/`MarkerStyle` | [`crate::legend::types`] |
 //! | Axes: `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `TickGenerator`, ..., `presets` | [`crate::axes`] |
@@ -89,10 +89,9 @@
 //! | Errors: `DataError`, `DataResult`, `LayoutError`, `LayoutResult`, `RenderError`, `RenderResult` | [`crate::error`] |
 //! | Fluent API: `fluent::Chart`, `ChartPreset`, `fluent::quick` | [`crate::fluent`] |
 //! | Renderers (`ChartRenderer`, `PrimitiveRenderer`, `TextRenderer`, ...) | [`crate::render`], [`crate::render::text`] |
-//! | Memory managers (`ChartMemoryManager`, `LabelStorage`, ...) | [`crate::memory`] |
+//! | `MemoryStats` (returned by `UnifiedStreamingBuffer::memory_stats`, feature `animations`) | `crate::data::streaming` |
 //! | The `chart_config!` macro | crate root |
 //! | `heapless::String`, `heapless::Vec` | [`crate::heapless`] |
-//! | Heapless utilities and the `heapless_string!`/`heapless_vec!` macros | [`crate::heapless_utils`], crate root |
 //! | The rest of `embedded_graphics::prelude` (`Primitive`, `Dimensions`, `OriginDimensions`, `Pixel`, ...) | `embedded_graphics::prelude` |
 //!
 //! The prelude does not re-export `String` or `Vec`, so a glob import of it
@@ -315,15 +314,11 @@
 //! use embedded_charts::render::text::TextRenderer;
 //! ```
 //!
-//! Memory managers:
+//! Memory managers (internal; the `memory` module is `#[doc(hidden)]`):
 //!
 //! ```compile_fail,E0432
 //! use embedded_charts::prelude::ChartMemoryManager;
 //! use embedded_charts::prelude::LabelStorage;
-//! ```
-//!
-//! ```rust
-//! use embedded_charts::memory::{ChartMemoryManager, LabelStorage};
 //! ```
 //!
 //! The embedded-graphics prelude is no longer globbed:

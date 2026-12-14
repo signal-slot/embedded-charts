@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 - **The prelude is narrower.** `use embedded_charts::prelude::*` now brings in the common chart API only; the items below stay public and are imported by module path. (A second step, below, narrows it further and lists what the prelude keeps.) Removed from the prelude, and where they are now:
-  - `Math`, `Number`: `embedded_charts::{Math, Number}` or `embedded_charts::math`; `NumericConversion`: `embedded_charts::math::NumericConversion`.
+  - `Math`, `Number`: `embedded_charts::math` (`Math` also at the crate root); `NumericConversion`: `embedded_charts::math::NumericConversion`.
   - `BackgroundStyle`, `CompactLegend`, `CompactLegendBuilder`, `CustomLegend`, `CustomLegendBuilder`, `DefaultLegend`, `DefaultLegendEntry`, `DefaultLegendRenderer`, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle`: `embedded_charts::legend::<Name>`.
   - `CompactLegendEntry`, `CustomLayoutParams`, `CustomLegendEntry`, `StandardLegendEntry`, `SymbolShape`: `embedded_charts::legend::types::<Name>`. The prelude-only aliases `LegendMarkerShape` and `LegendMarkerStyle` are gone; use `embedded_charts::legend::types::{MarkerShape, MarkerStyle}`.
   - `AxisConfig`, `AxisStyle`, `AxisValue`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `TickStyle`, `AxisRenderer`, `Tick`, `TickGenerator`, `presets`: `embedded_charts::axes::<name>`.
@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`, `AnimationFrameRenderer` (feature `animations`): `embedded_charts::render::<Name>`; `TextRenderer`: `embedded_charts::render::text::TextRenderer`.
   - `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats`: `embedded_charts::memory::<Name>`.
   - `fluent_quick`: `embedded_charts::fluent::quick`.
-  - `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool`: `embedded_charts::heapless_utils::<name>`; the macros `heapless_string!` and `heapless_vec!`: `embedded_charts::heapless_string!`, `embedded_charts::heapless_vec!`.
+  - `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool` and the macros `heapless_string!`, `heapless_vec!`: removed together with the `heapless_utils` module (see below).
 - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `embedded_charts::memory::ChartMemoryManager<4096>` and `embedded_charts::memory::LabelStorage<16, 32>`.
 - **The error enums are now `#[non_exhaustive]`:** `ChartError`, `DataError`, `LayoutError` and `RenderError`. A `match` on one of them outside the crate needs a wildcard (`_ =>`) arm.
@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `chart_config!`: `embedded_charts::chart_config!` (crate root).
   - The `embedded_graphics::prelude::*` glob is no longer re-exported. Code that calls `.into_styled(..)`, `.bounding_box()` or `.size()`, or names `Pixel`, `Primitive`, `Dimensions` or `OriginDimensions`, adds `use embedded_graphics::prelude::*;`.
 - **`prelude::types`, `prelude::constants` and `prelude::quick` are removed.** They had no users. Write the generic types out (`LineChart<Rgb565>`, `StaticDataSeries<Point2D, 256>`, `ColorPalette<Rgb565, 8>`), use `Margins::all(10)` / `Margins::all(5)` and `Size::new(..)` for the constants, `LineChart::builder()` / `CurveChart::builder()` for the chart functions, `Theme::light()` etc. for the themes and `embedded_charts::style::rgb565_palettes::*_palette()` for the colour palettes.
+- **Internal helpers are no longer part of the public API** (crate root):
+  - **`heapless_utils` is removed**, with everything in it (`sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool`) and its two `#[macro_export]` macros `heapless_string!` and `heapless_vec!`. Nothing in the crate used it. Use `heapless::{String, Vec}` (also `embedded_charts::heapless`) directly: `heapless::String::try_from("..")`, `heapless::Vec::from_slice(&[..])`.
+  - **`memory` is `#[doc(hidden)]`.** Its pools and managers (`ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats`, `memory::pool::*`) are internal and not covered by semver; the path still compiles but may change in any release. `MemoryStats`, which `UnifiedStreamingBuffer::memory_stats()` returns, has a documented path: `embedded_charts::data::streaming::MemoryStats` (also `embedded_charts::data::MemoryStats`; feature `animations`).
+  - **`embedded_charts::Number` is removed.** Use `embedded_charts::math::Number`. `embedded_charts::Math` stays for now.
+  - **`config::system_category()` is removed.** Its labels ("minimal", "balanced", ...) were defined nowhere else; use `config::math_backend()`.
 
 ### Added
 - **In-place animation interpolation:** `Interpolatable::interpolate_into` (a provided method, so existing implementors still compile), `ChartAnimator::value_into` and `MultiStateAnimator::value_into` interpolate `heapless::Vec<f32, N>`, `StaticDataSeries<Point2D, 256>` and `StackedData` into a caller-owned value without whole-series stack copies.
