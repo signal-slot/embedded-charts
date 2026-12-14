@@ -25,7 +25,7 @@
 # tests/stack-usage (scripts/stack_usage.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=10
+EXPECTED_ROWS=15
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -129,6 +129,14 @@ log "Building tests/stack-usage-charts (release, $TARGET)..."
 # working directory, so build from inside the crate.
 (cd "$CRATE" && cargo build --release --locked --quiet >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage-charts"
+# The legend/axes/grid part scenarios are a second image (feature "parts"):
+# in the same image they would share one LineChart::draw with the combined
+# scenario and change how LTO inlines it, moving the existing numbers.
+PARTS_ELF="$CRATE/target/$TARGET/release/stack-usage-charts-parts"
+cp "$ELF" "$ELF.main"
+(cd "$CRATE" && cargo build --release --locked --quiet --features parts >&2)
+cp "$ELF" "$PARTS_ELF"
+mv "$ELF.main" "$ELF"
 
 find_qemu
 log "Running on $("${QEMU[@]}" --version | head -1), machine mps2-an505..."
@@ -143,6 +151,18 @@ if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$OUT"; then
     log "$OUT"
     exit 1
 fi
+set +e
+POUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+    -monitor none -serial none \
+    -semihosting-config enable=on,target=native -kernel "$PARTS_ELF" 2>&1)"
+status=$?
+set -e
+if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$POUT"; then
+    log "error: the parts firmware did not finish (qemu exit status $status). Output:"
+    log "$POUT"
+    exit 1
+fi
+OUT="$OUT"$'\n'"$POUT"
 
 # --- Report -----------------------------------------------------------------
 
@@ -157,12 +177,20 @@ describe() {
         boxplot5) echo "box plot, 5 categories" ;;
         errorbars8) echo "error bars, 8 points over a line chart" ;;
         legendaxesgrid) echo "line chart + linear axes + grid + 3-entry legend" ;;
+        legendonly) echo "line chart (32 points) + 3-entry legend only" ;;
+        axesonly) echo "line chart (32 points) + linear axes only" ;;
+        gridonly) echo "line chart (32 points) + grid only" ;;
+        partsplain) echo "parts image: plain line chart (32 points)" ;;
+        legendonly) echo "parts image: line chart + 3-entry legend only" ;;
+        axesonly) echo "parts image: line chart + linear axes only" ;;
+        gridonly) echo "parts image: line chart + grid only" ;;
+        partsall) echo "parts image: line chart + axes + grid + legend" ;;
         dashboard2x2) echo "2x2 SimpleDashboard: line, scatter, gauge, heatmap" ;;
         *) echo "$1" ;;
     esac
 }
 
-sizes="$(grep '^sizes ' <<<"$OUT" || true)"
+sizes="$(grep -m1 '^sizes ' <<<"$OUT" || true)"
 echo "Stack used by one draw into a 128x64 BinaryColor frame buffer, including the"
 echo "data each scenario builds on its own stack"
 echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes })"
