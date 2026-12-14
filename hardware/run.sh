@@ -55,7 +55,9 @@ Run mode (<board> <command...>):
   4. Waits for the boot banner "READY board=<b> backend=<x>".
   5. Sends each command (commands separated by ';' run one after the other in
      the same session) and prints the READY line and the protocol lines
-     (SCENARIO, RUN, INFO, ERR) up to and including each "END" on stdout.
+     (SCENARIO, RUN, INFO, ERR, OK, SCN, OPT) up to and including each end marker
+     ("END" or "END n=<n>") on stdout. A line starting with PANIC is printed
+     and ends the session with a non-zero exit.
   6. Stops probe-rs (it never exits on its own) or closes the serial port, and
      detaches the adapter (sudo usbip detach -p <port>). This also happens on
      errors and Ctrl-C.
@@ -69,7 +71,8 @@ Firmware commands (one line each):
   help
 
 Check mode (check <board> <logfile> [<reference-file>]):
-  Compares every RUN line of <logfile> with the reference line of the same
+  Compares every RUN line of <logfile> that carries the chart-bench fields
+  (RUN board=...) with the reference line of the same
   name, on the fields name kind n radius ok draw fnv lit. The reference comes
   from <reference-file> or, without it, from
     cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
@@ -78,7 +81,8 @@ Check mode (check <board> <logfile> [<reference-file>]):
   "MISSING <name>" (a reference line absent from the log) or "NOREF <name>" (a
   log line without a reference line), then a summary. Exits 0 when all lines
   match, 1 on any DIFF, MISSING or NOREF (or no RUN line at all), 2 on usage
-  errors. Needs no board; only bash, coreutils and awk (and cargo without a
+  errors. Legacy RUN lines (no board= field) and OK, SCN, OPT, INFO lines are
+  ignored. Needs no board; only bash, coreutils and awk (and cargo without a
   reference file).
 
 Environment:
@@ -153,7 +157,8 @@ clean() {
         n = split($0, part, "\r")
         for (i = 1; i <= n; i++) {
             s = part[i]
-            if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END)( |$)/)) {
+            if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END)( |$)/) ||
+                match(s, /(^|> )(OK|SCN|OPT|PANIC)( |$)/)) {
                 s = substr(s, RSTART)
                 sub(/^[ >]/, "", s)
                 sub(/[ \t]+$/, "", s)
@@ -204,7 +209,7 @@ check_mode() {
     FNR == NR {
         if ($1 == "RUN") {
             parse($0, r)
-            if (!("name" in r)) next
+            if (!("name" in r) || !("board" in r)) next
             nm = r["name"]
             if (!(nm in have)) { order[++nref] = nm; have[nm] = 1 }
             for (i = 1; i <= nf; i++)
@@ -214,6 +219,7 @@ check_mode() {
     }
     $1 == "RUN" {
         parse($0, b)
+        if (!("board" in b)) next   # legacy RUN line without chart-bench fields
         nm = ("name" in b) ? b["name"] : "(none)"
         nlog++
         if (("board" in b) && b["board"] != board)
@@ -385,6 +391,10 @@ wait_ready() {
     while :; do
         clean <"$work/raw" >"$work/clean"
         grep -q '^READY' "$work/clean" && return 0
+        if grep -q '^PANIC' "$work/clean"; then
+            grep '^PANIC' "$work/clean"
+            die "the firmware panicked before READY"
+        fi
         session_alive || { show_raw_tail; die "the session ended before READY"; }
         [ $((SECONDS - start)) -lt "$limit" ] || return 1
         sleep 0.2
@@ -415,14 +425,19 @@ send_line() {
 
 # Sends one command and prints its lines up to and including END.
 run_command() {
-    local cmd=$1 before start end
+    local cmd=$1 before start end panic
     before=$(wc -l <"$work/clean")
     say "> $cmd"
     send_line "$cmd"
     start=$SECONDS
     while :; do
         clean <"$work/raw" >"$work/clean"
-        end=$(awk -v from="$before" 'NR > from && $0 == "END" { print NR; exit }' "$work/clean")
+        end=$(awk -v from="$before" 'NR > from && /^END( |$)/ { print NR; exit }' "$work/clean")
+        panic=$(awk -v from="$before" 'NR > from && /^PANIC/ { print NR; exit }' "$work/clean")
+        if [ -n "$panic" ] && { [ -z "$end" ] || [ "$panic" -lt "$end" ]; }; then
+            sed -n "$((before + 1)),${panic}p" "$work/clean"
+            die "the firmware panicked: $(sed -n "${panic}p" "$work/clean")"
+        fi
         if [ -n "$end" ]; then
             sed -n "$((before + 1)),${end}p" "$work/clean"
             return 0
