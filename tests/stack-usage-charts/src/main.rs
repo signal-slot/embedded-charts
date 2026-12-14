@@ -20,6 +20,7 @@ use core::hint::black_box;
 use cortex_m_rt::{entry, exception};
 use cortex_m_semihosting::{debug, hprintln};
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+#[cfg(not(feature = "parts"))]
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
 use embedded_charts::grid::GridSystem;
 use embedded_charts::legend::{
@@ -173,10 +174,12 @@ fn fill(data: &mut Series, n: u8) {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 fn run<T>(r: ChartResult<T>) -> bool {
     r.is_ok()
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_gauge(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = StaticDataSeries::<Point2D, 1>::new();
@@ -197,6 +200,7 @@ fn draw_gauge(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_scatter(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -212,6 +216,7 @@ fn draw_scatter(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
 }
 
 /// Three layers of `n` points each.
+#[cfg(not(feature = "parts"))]
 fn stacked_data(n: u8) -> StackedData<Point2D, 256> {
     let mut stacked = StackedData::<Point2D, 256>::new();
     for layer in 0..3u8 {
@@ -225,6 +230,7 @@ fn stacked_data(n: u8) -> StackedData<Point2D, 256> {
     stacked
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_stacked_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let data = stacked_data(6);
@@ -243,6 +249,7 @@ fn draw_stacked_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_stacked_lines(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let data = stacked_data(16);
@@ -257,6 +264,7 @@ fn draw_stacked_lines(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_curve(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -267,6 +275,7 @@ fn draw_curve(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_heatmap(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = HeatmapData::<8, 4>::new();
@@ -286,6 +295,7 @@ fn draw_heatmap(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_boxplot(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = BoxPlotData::<8>::new();
@@ -306,6 +316,7 @@ fn draw_boxplot(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_error_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut series = Series::new();
@@ -329,6 +340,7 @@ fn draw_error_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     a.is_ok() && b.is_ok()
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -380,6 +392,7 @@ fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     ok & renderer.render(&legend, viewport, fb).is_ok()
 }
 
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let dash = SimpleDashboard::new(2, 2, 2);
@@ -419,6 +432,7 @@ fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     ok
 }
 
+#[cfg(not(feature = "parts"))]
 #[entry]
 fn main() -> ! {
     static mut FB: FrameBuffer = FrameBuffer {
@@ -457,6 +471,106 @@ fn main() -> ! {
         draw_legend_axes_grid(fb, viewport)
     });
     measure("dashboard2x2", fb, |fb| draw_dashboard(fb, viewport));
+
+    hprintln!("DONE");
+    debug::exit(debug::EXIT_SUCCESS);
+    loop {
+        cortex_m::asm::nop();
+    }
+}
+
+/// The `draw_legend_axes_grid` chart with only some of its parts, one
+/// specialised function per scenario. Built only with `--features parts`:
+/// sharing one `LineChart::draw` between these scenarios and the combined one
+/// changes how LTO inlines it, which would move the numbers of the existing
+/// scenarios, so the part scenarios run in a separate firmware image.
+#[cfg(feature = "parts")]
+#[inline(never)]
+fn draw_line_parts<const LEGEND: bool, const AXES: bool, const GRID: bool>(
+    fb: &mut FrameBuffer,
+    viewport: Rectangle,
+) -> bool {
+    let mut data = Series::new();
+    fill(&mut data, 32);
+    let mut builder = LineChart::builder().line_color(BinaryColor::On);
+    if GRID {
+        builder = builder.with_grid(
+            GridSystem::<BinaryColor>::builder()
+                .horizontal_linear(GridSpacing::Pixels(16))
+                .vertical_linear(GridSpacing::Pixels(16))
+                .build(),
+        );
+    }
+    if AXES {
+        builder = builder
+            .with_x_axis(LinearAxis::<f32, BinaryColor>::new(
+                0.0,
+                32.0,
+                AxisOrientation::Horizontal,
+                AxisPosition::Bottom,
+            ))
+            .with_y_axis(LinearAxis::<f32, BinaryColor>::new(
+                0.0,
+                40.0,
+                AxisOrientation::Vertical,
+                AxisPosition::Left,
+            ));
+    }
+    let chart = match builder.build() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let mut ok = chart
+        .draw(black_box(&data), chart.config(), viewport, fb)
+        .is_ok();
+    if LEGEND {
+        let mut legend = DefaultLegend::<BinaryColor>::new(LegendPosition::TopRight);
+        for label in ["a", "b", "c"] {
+            ok &= legend
+                .add_entry(
+                    label,
+                    LegendEntryType::Line {
+                        color: BinaryColor::On,
+                        width: 1,
+                        pattern: LinePattern::Solid,
+                        marker: None,
+                    },
+                )
+                .is_ok();
+        }
+        let renderer = DefaultLegendRenderer::<BinaryColor>::new();
+        ok &= renderer.render(&legend, viewport, fb).is_ok();
+    }
+    ok
+}
+
+#[cfg(feature = "parts")]
+#[entry]
+fn main() -> ! {
+    static mut FB: FrameBuffer = FrameBuffer {
+        bits: [0; W * H / 8],
+    };
+    let fb: &mut FrameBuffer = FB;
+    let viewport = Rectangle::new(Point::zero(), Size::new(W as u32, H as u32));
+
+    hprintln!("embedded-charts stack usage (legend/axes/grid parts) on QEMU mps2-an505");
+    hprintln!("sizes series256={}", core::mem::size_of::<Series>());
+
+    measure("partsplain", fb, |fb| {
+        draw_line_parts::<false, false, false>(fb, viewport)
+    });
+    measure("legendonly", fb, |fb| {
+        draw_line_parts::<true, false, false>(fb, viewport)
+    });
+    measure("axesonly", fb, |fb| {
+        draw_line_parts::<false, true, false>(fb, viewport)
+    });
+    measure("gridonly", fb, |fb| {
+        draw_line_parts::<false, false, true>(fb, viewport)
+    });
+    measure("partsall", fb, |fb| {
+        draw_line_parts::<true, true, true>(fb, viewport)
+    });
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);
