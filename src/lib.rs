@@ -238,6 +238,19 @@
 //! disable default features and don't enable `std`/`no_std`. With no backend enabled,
 //! a plain `f32` fallback is used. See [`config::math_backend`] for the active one.
 //!
+//! The crate is `no_std` whenever the `std` feature is off, so every backend builds
+//! for bare-metal targets. The `no_std` feature is only an alias that enables
+//! `floating-point`; it is not needed to get a `no_std` build. On an FPU-less MCU,
+//! pick a non-default backend like this (do not enable `std` or `no_std`):
+//!
+//! ```toml
+//! [dependencies]
+//! embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
+//! ```
+//!
+//! Items that need `std` or `alloc` (the `std::error::Error` impls, boxed custom
+//! scales) are available only with the `std` or `alloc` feature.
+//!
 //! Choose the appropriate feature set for your target system's capabilities:
 //!
 //! ```toml
