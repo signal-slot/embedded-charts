@@ -1,25 +1,31 @@
 # Public API review for v1.0.0
 
-ROADMAP.md v1.0.0 asks to "review and narrow the public API (prelude, error types)". This document is the review: an inventory of the prelude, the crate root and the error types, who uses each item, and a proposal that three follow-up items carry out (section 5). It changes no code. The rules it applies are in [POLICY.md](POLICY.md#public-api-policy).
+ROADMAP.md v1.0.0 asks to "review and narrow the public API (prelude, error types)". This document is the review: an inventory of the prelude, the crate root and the error types, who uses each item, and the keep / hide / remove decision for each with the reason. The rules it applies are in [POLICY.md](POLICY.md#public-api-policy). Every breaking change it records as done is listed under `[Unreleased]` / `### Breaking changes` in [CHANGELOG.md](CHANGELOG.md).
 
-It replaces the earlier proposal that was in this file (plan #713, taken at commit `0bc54ab`). It was written at `0ba9011` and refreshed on the tip `2d06214` after `e2d427c` carried out the prelude part (see Status).
+**Inventory tool:** `public-api` 0.53.0, the library behind `cargo-public-api` 0.53.0, reading nightly rustdoc JSON (format version 61); see section 7 for the wrapper and the commands.
 
-**Snapshot.** The inventories in sections 1 and 2 are for commit `2d06214` (tip of `main`, version 0.4.0 plus Unreleased): `src/prelude.rs`, `src/error.rs` and `src/lib.rs` as they are there. The usage counts (EX to DOC columns), the error site tables of section 3 and the trial of section 4.6 were taken at `32d879d`; `src/error.rs` and `src/lib.rs` are unchanged since then, so their line numbers still hold, and `src/prelude.rs` line numbers were updated. The usage counts were not re-run after `e2d427c`.
+**How to read this file.** It has two parts, written at different times:
 
-**Status at `2d06214`.**
+- **Part 1 (sections 1 to 6)** is the inventory and the first proposal, written against commits `0ba9011` to `2d06214`. Its inventories, usage counts and "still open" tags describe the code *before* the narrowing steps below. They are kept as the record of what was measured. **Where Part 1 and the status below differ, the status below and Part 2 are current.**
+- **Part 2 (sections 7 to 12)** is the decision table the narrowing steps followed. Each row carries its outcome. Section 13 gives the current result per type and the open follow-ups.
 
-- **Done in `e2d427c`:** the prelude narrowing of section 4.1 and 5(b): 95 names and the two `prelude::types` aliases are gone (1.6), `GridOrientation` stayed, the prelude module docs now list where the moved groups live, six examples and one `docs/EXAMPLES.md` snippet import by path, and the breaking changes are in `docs/CHANGELOG.md`. Nothing else in `src/` changed for this review: `src/error.rs` and `src/lib.rs` are byte-identical to `0ba9011`.
-- **Part 2, step 2 (prelude-slim) done:** the prelude is down to the chart-user essentials of section 8; see section 12, step 2.
-- **Part 2, step 3 (lib-internals) done:** every hide/remove row of section 9 is carried out (`heapless_utils` deleted, `memory` hidden, `Number` and `config::system_category` removed); see section 12, step 3.
-- **Not done:** everything in section 4.2 (error types), 4.3 and 5(a), 5(c), and the DEFERRED rows. Two results from other plans (`errors-narrow`, plans #713 and #715) are in flight and not on this tip; section 3 and 4.2 describe the tip, not them.
+**Status at the integration tip `a95f67f`, which contains the narrowing commits `18436f7`, `26a53f5`, `b48a896` and `5fbf8c3` (checked with `grep` and `cargo build` against `src/`).**
 
-**Summary of the proposal.**
+- [x] **Inventory (api-inventory): done.** Sections 1 to 3 and 7 to 10.
+- [x] **Errors (errors-narrow): done.** `ChartError`, `DataError`, `LayoutError` and `RenderError` are `#[non_exhaustive]`. `ErrorContext`, `DataErrorKind` and `AnimationError` (with `AnimationResult`) are removed; redundant variants are removed or merged (section 13.1). Commits `18436f7` and `26a53f5`.
+- [x] **Prelude (prelude-slim): done.** `src/prelude.rs` has 22 `pub use` lines (it had 53 in the section 8.1 baseline and 262 top-level names at `0ba9011`). `prelude::types`, `prelude::constants` and `prelude::quick` are gone. Pinned by `tests/prelude_api.rs`. Commit `b48a896`. Four groups stay on purpose (D1, D4): the three grid names `GridSpacing`, `LinearGrid`, `GridOrientation`, and `interaction::*`.
+- [x] **Crate-root internals (lib-internals): done.** `heapless_utils` (with `heapless_string!` and `heapless_vec!`), `embedded_charts::Number` and `config::system_category` are removed; `memory` is `#[doc(hidden)]`. Commit `5fbf8c3`.
+- [x] **Verify (api-verify): done.** Listings regenerated and diffed against the baseline; project checks green.
+- [ ] **Follow-ups owned by other plans, not done here:** D1, D2, D4 (plans #709 and #707), D3 (plan #711), D8 (`hardware/`). See section 13.2.
+- [ ] **Not decided:** `ErrorRecovery` (`data::streaming`, feature `animations`) is not `#[non_exhaustive]` and its field is never read (3.9); the move to `core::error::Error` (10.6); the `chart::*` duplicate-path question (D5).
 
-- The prelude had 262 top-level names, a glob of `embedded_graphics::prelude`, and three submodules with 40 more names. **Done (`e2d427c`):** 95 names moved out of the prelude (each stays reachable by its module path) and 2 type aliases were removed. It now has 167 top-level names, the glob, and submodules with 38 names. 1 more removal (`GridOrientation`) is still deferred (#709).
-- **Still open:** the five error enums, `DataErrorKind`, `ErrorContext` and `ErrorRecovery` become `#[non_exhaustive]`. `ChartError::ConfigurationError` merges into `ChartError::InvalidConfiguration`. `From<LayoutError>` and `From<RenderError>` stop discarding the source error.
-- Everything that needs an edit in a file reserved for plans #707, #709, #710 or #711 is tagged DEFERRED.
-- The NOW part was tried on a scratch copy (section 4.6); the prelude half is now real (6 example files got explicit imports) and the error half still needs edits at four places in `tests/error_comprehensive.rs`. No hardware crate, board example, bench or other test needs a change.
-- `platform` and `render::optimized` are removed or hidden only if the board measurements in `hardware/MEASURING.md` show no benefit (section 2, 4.3).
+**Snapshot of the inventories.** Sections 1 and 2 list `src/prelude.rs` and `src/lib.rs` at `2d06214`; section 3 lists `src/error.rs` at `32d879d` and `2d06214`. Those listings are the *before* state. For the current state read section 13, `src/prelude.rs`, `src/error.rs` and `src/lib.rs`. The usage counts were taken at `32d879d` and `5bf221a` and not re-run.
+
+**Summary of the outcome.**
+
+- Prelude: 262 top-level names, a glob of `embedded_graphics::prelude` and 40 names in three submodules at `0ba9011`. `e2d427c` moved 95 names out; `b48a896` removed the rest of what Part 2 section 8 lists. What remains is the chart traits, the chart types with builders and styles, `Point2D`/`StaticDataSeries` and friends, the style and theme types, `ChartError`/`ChartResult`, a short list of embedded-graphics names and the `data_points!` macro. Everything removed stays reachable by its module path.
+- Errors: four `#[non_exhaustive]` enums (`ChartError` 7 variants, `DataError` 3, `LayoutError` 1, `RenderError` 2), all unit variants except `ChartError::DataError(DataError)`. `ChartError` and `ChartResult<()>` are 1 byte (were 56 on x86-64).
+- Crate root: dead helpers removed, `memory` hidden. `platform` and `render::optimized` stay public until plan #711 decides (D3).
 
 ## How usage was measured
 
@@ -655,6 +661,8 @@ Overlapping:
 
 ## 4. Proposal
 
+> **Outcome at `a95f67f`.** The proposals of 4.1 to 4.3 were carried out as Part 2 refined them (sections 8 to 10 and 13). Differences: the error enums lost `ErrorContext`, `DataErrorKind` and `AnimationError` outright (4.2 proposed keeping `DataError` with its context); `ChartError::MemoryFull` and `InvalidData` stay (D2, D4). The statements "still open" and "still a proposal" below describe `2d06214`.
+
 **Status column.** Rows of 4.1 tagged NOW and carried out by `e2d427c` are marked *done in `e2d427c`*. Everything else in 4.2 to 4.5 is still a proposal.
 
 **NOW** means a follow-up item of this plan can do it without touching a reserved file. **DEFERRED** means it needs an edit in `src/chart/**` (plan #709), `src/platform/**` or `src/render/optimized.rs` (#711), `hardware/**` (#710), or `src/chart/heatmap.rs`, `src/chart/boxplot.rs`, `src/chart/error_bar.rs`, `src/interaction.rs` (#707); it waits for that plan to finish and is not part of the follow-up items. Per-name proposals for the prelude are in the last column of the tables in section 1; the tables here give them per area with the reason.
@@ -778,9 +786,11 @@ Error types (section 4.2), on top of the above:
 
 ## 5. Implementation split
 
+> **Outcome at `a95f67f`:** (a), (b) and (c) are done; see the headings.
+
 Each item adds its entries under `## [Unreleased]` in `docs/CHANGELOG.md`, in a `### Breaking changes` section placed first (as in `[0.4.0]`); the section does not exist under Unreleased yet, so the first item to land creates it. Each runs the project checks: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`, `cargo test --all-features`, `cargo +1.88.0 check --all-features`, and the `thumbv6m-none-eabi` build without `alloc`. No item changes the imports of `hardware/frdm-mcxa153`, so its `thumbv8m.main-none-eabi` build is only needed as a safety check for (b).
 
-### (a) errors-narrow — still open
+### (a) errors-narrow — DONE (Part 2, step 1; commits `18436f7`, `26a53f5`)
 
 Not on the tip. Work of the same name is in flight in plans #713 and #715 (not merged here); reconcile this section with whichever lands.
 
@@ -865,7 +875,7 @@ CHANGELOG, under `### Breaking changes`:
 > - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 > - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `memory::ChartMemoryManager<4096>` and `memory::LabelStorage<16, 32>`.
 
-### (c) prelude-pin — still open
+### (c) prelude-pin — DONE (`tests/prelude_api.rs`, commits `e7dd8dc` and `b48a896`)
 
 Not started; `e2d427c` added no pin tests. It can run now that (b) is done.
 
@@ -920,7 +930,7 @@ Changelog wording for the open items is the quoted text in 5(a); the wording for
 
 # Part 2: Decisions for plan #713 (binding for the narrowing steps)
 
-> **Status at `2d06214`.** Part 2 describes the prelude *before* `e2d427c`: its section 8.1 lists the 53 `pub use` lines of that file and its line numbers are those of `5bf221a`. The tip does not follow Part 2: `e2d427c` carried out section 5(b) of Part 1, which is narrower than Part 2's section 8 (for example `AnimatedChart`, `LegendPos`, `Theme` helpers, `prelude::quick`, `constants`, `types`, time and animation types all remained in the prelude). Rows of Part 2 that name items still exported are decisions not taken; rows for items listed in 1.6 are overtaken. Part 2's error decisions (section 10) are open; `src/error.rs` is unchanged.
+> **Status at the integration tip `a95f67f`.** Part 2 has been carried out: steps 1 to 3 of section 12 are done and each row of sections 8 to 10 is tagged with its outcome. Rows tagged *(done, step 2; already gone since `e2d427c`)* were removed by the earlier prelude commit, before Part 2's steps ran. Rows tagged *keep* are unchanged at the tip. The 53 `pub use` lines of section 8.1 are the baseline at `5bf221a`; the tip has 22 (`grep -c 'pub use' src/prelude.rs`). Line numbers in sections 8 to 10 are those of `5bf221a` and no longer match the files. What is left open is in section 11 (D1 to D8) and summarised in section 13.
 
 > **Note added when this part was carried onto `main`.** Part 2 was written against the earlier proposal that was in this file (commit `65b0cd4`; read it with `git show 65b0cd4:docs/API_REVIEW.md`). `main` has since replaced that text with sections 1 to 5 above (plan #715). In Part 2, "Part 1", its section numbers 1 to 6, its findings F1 to F7 and its open questions all mean the `65b0cd4` text, not the sections above. Part 2 and sections 1 to 5 have not been reconciled: the plan #713 steps (section 12) follow Part 2, the plan #715 items follow section 5. The baselines (section 7, generated, not committed) serve both.
 
@@ -993,6 +1003,8 @@ Decision words: **keep** = stays public, unchanged in shape. **keep (narrowed)**
 ## 8. Decisions: `src/prelude.rs`
 
 ### 8.1 The 53 `pub use` lines
+
+Baseline listing at `5bf221a`. Outcome at the tip: every row that says *remove* is done; the rows that say *keep* or *keep (narrowed)* are what the 22 `pub use` lines of `src/prelude.rs` hold (section 13.1). Rows 12 and 13 still keep `GridSpacing`, `LinearGrid` and `GridOrientation` (D1), and row 29 keeps `interaction::*` (D4).
 
 | # | Line | `pub use` (gate) | Usage: via prelude / any | Decision | Reason |
 |---|---|---|---|---|---|
@@ -1184,6 +1196,8 @@ The prelude of sections 8.1 and 8.2 was applied to a scratch worktree of `5bf221
 
 ## 11. Deferred changes
 
+**Status at the tip: none of D1 to D8 is done.** Each row below is still open and keeps its owner; section 13.2 lists them with the current state of the code.
+
 These are changes the decisions imply in files the plan #713 steps must not edit. They are for plans #709, #711 and #707, or for whoever narrows after they land.
 
 | Id | Owner | File(s) | What stays now | Change to make later |
@@ -1252,4 +1266,66 @@ Files: `src/lib.rs`, `src/heapless_utils.rs` (deleted), `src/data/streaming.rs`,
 
 ### Step 4: api-verify (read-only)
 
+**Status: done.** It found no removed item without a row in sections 8 to 10, and no row that says remove or hide that is still public (except the deferred ones of section 11). The one handoff it left is this document's refresh.
+
 Regenerate both listings with the commands in section 7 and diff them against the `.body` files generated at the snapshot commit. Every removed line must map to a row in sections 8-10 that says remove/hide. Every added line must be one of: `#[non_exhaustive]` attributes, `data::streaming::MemoryStats`, or the explicit embedded-graphics names of row 48 (they replace the single `<<embedded_graphics::prelude::*>>` line). Check that every breaking item is in docs/CHANGELOG.md, and re-run the project checks.
+
+## 13. Outcome at the integration tip
+
+Everything here was re-checked at `a95f67f` with `grep` over `src/`, `tests/`, `examples/`, `benches/` and `hardware/`, and with `cargo build` (host, all features; `thumbv6m-none-eabi`).
+
+### 13.1 Per-item outcome
+
+**Error types (`src/error.rs`).** Every type this review names:
+
+| Type | Outcome | Done? |
+|---|---|---|
+| `ChartError` | kept, `#[non_exhaustive]`; 7 variants: `InsufficientData`, `InvalidRange`, `InvalidData`, `MemoryFull`, `RenderingError`, `InvalidConfiguration`, `DataError(DataError)`. Removed: `ConfigurationError` (use `InvalidConfiguration`), `RenderError(_)` (use `RenderingError`), `LayoutError(_)`, `AnimationError(_)`. | done |
+| `DataError` | kept, `#[non_exhaustive]`, unit variants `InvalidDataPoint`, `BufferFull`, `InsufficientData`. Removed: `SeriesNotFound`, `IndexOutOfBounds`, `ScalingError`, the `{ context }` fields, the six associated constants, `simple`, the four constructor functions, `impl From<&str>`. | done |
+| `DataErrorKind` | removed (copy of `DataError`'s variant names; only user was `DataError::simple`). | done |
+| `ErrorContext` | removed (it made `DataError` 56 bytes; nothing in `src/` read it). | done |
+| `AnimationError` | removed with `AnimationResult`, `From<AnimationError>` and `ChartError::AnimationError`; `StreamingAnimator::update_with_delta` returns `ChartResult<bool>`. | done |
+| `LayoutError` | kept, `#[non_exhaustive]`; one variant `InsufficientSpace`. Removed `InvalidConfiguration`, `PositioningFailed` (never built). | done |
+| `RenderError` | kept, `#[non_exhaustive]`; `DrawingFailed`, `TextRenderingFailed`. Removed `ClippingFailed`, `ColorConversionFailed` (never built). | done |
+| `ChartResult`, `DataResult`, `LayoutResult`, `RenderResult` | kept. `AnimationResult` removed. | done |
+| `From<DataError>`, `From<LayoutError>`, `From<RenderError>` for `ChartError` | kept; the last two are lossy (documented). | done |
+| `ErrorRecovery` (`data::streaming`) | not touched: not `#[non_exhaustive]`, field never read (3.9). It is not in `src/error.rs` and not in the prelude; it is not decided here. | open, no owner |
+| `ChartError::MemoryFull`, `ChartError::InvalidData` | kept because files of plans #709 and #707 build them. | deferred (D2, D4) |
+
+**Prelude (`src/prelude.rs`, 22 `pub use` lines).**
+
+| Decision | Outcome | Done? |
+|---|---|---|
+| remove the rows of 8.1 marked remove (legend, axes, grid, streaming, render, memory, animation, time, layout, fluent, `heapless`, `heapless_utils`, `Math`/`Number`, `AnimationError`, extra embedded-graphics names, `chart_config`) | removed; each is reachable by its module path (CHANGELOG lists where). | done |
+| `prelude::types`, `constants`, `quick` | removed. | done |
+| keep: `Chart`, `ChartBuilder`, `ChartConfig`, `Margins`; the chart types, builders and styles; `Point2D`, `StaticDataSeries` and the other `data` names; style types and `Theme`; `ChartError`, `ChartResult`; `DrawTarget`, `Point`, `Size`, `BinaryColor`, `Rgb565` and a few other embedded-graphics names; `data_points!` | kept. | done |
+| `GridSpacing`, `LinearGrid`, `GridOrientation` | kept for now. | deferred (D1, #709) |
+| heatmap, box plot, error bars | kept (they are chart types). | done, no change |
+| `interaction::*` | kept for now. | deferred (D4, #707) |
+
+**Crate root (`src/lib.rs`).**
+
+| Item | Outcome | Done? |
+|---|---|---|
+| `heapless_utils`, `heapless_string!`, `heapless_vec!` | removed | done |
+| `embedded_charts::Number` | removed (`embedded_charts::math::Number`) | done |
+| `config::system_category` | removed | done |
+| `pub mod memory` | `#[doc(hidden)]`; `data::streaming::MemoryStats` gives the returned type a documented path | done |
+| `pub use math::Math` | kept; second path to `math::Math` | deferred (D8) |
+| `pub mod platform`, `render::optimized` and its `render::` re-exports | kept public | deferred (D3, #711) |
+| `pub mod interaction`, `chart::*` glob re-exports | kept | deferred (D4, D5) |
+| `math`, `chart`, `data`, `fluent`, `layout`, `render`, `style`, `grid`, `animation`, `time`, `axes`, `legend`, `dashboard`, `prelude`, `error`, `embedded_graphics`, `heapless`, `VERSION`, `config` (other fns) | kept | done, no change |
+
+### 13.2 Open follow-ups
+
+These are recorded here and in section 11. None is done by this plan; each waits on a plan that owns the files.
+
+- **D8 (`hardware/`).** `hardware/m5stack-core-basic` imports `use embedded_charts::Math;` (now at `hardware/m5stack-core-basic/src/switches.rs:51`; section 11 says `main.rs:43`, which is out of date). Change it to `use embedded_charts::math::Math;`, then remove `pub use math::Math;` from `src/lib.rs`. `hardware/` is outside this plan's scope.
+- **D3 (plan #711).** Decide `src/platform` and `src/render/optimized.rs` (with the `render::` re-exports): hide or remove them if the board measurements show no benefit, and change the M5Stack firmware imports to match. The same decision clears the dead-code warnings that `cargo build --no-default-features --features integer-math,line --target thumbv6m-none-eabi` prints for `src/platform/arm.rs` (`clz`, `qadd`, `qsub` and others are never used); they are not seen on the host.
+- **D1, D2 (plan #709) and D4 (plan #707).** D1: add the grid import to the `LineChart::set_grid` doctest in `src/chart/line.rs`, then drop `GridSpacing`, `LinearGrid` and `GridOrientation` from the prelude. D2: replace `ChartError::MemoryFull` with `ChartError::DataError(DataError::BufferFull)` once every chart builder can change in one commit. D4: move `interaction::*` out of the prelude and fold `ChartError::InvalidData` into `DataError::InvalidDataPoint`; both wait for the heatmap, box-plot, error-bars and interaction modules to land.
+- **D5, D6, D7** are unchanged: D5 (one path per chart type) waits for #709 and #707; D6 and D7 need no change.
+- **Not in the decisions, for the v1.0.0 planner:** `ErrorRecovery` is not `#[non_exhaustive]` (3.9); `impl std::error::Error` could become `core::error::Error` (additive, MSRV 1.88 allows it).
+
+### 13.3 CHANGELOG
+
+Every item marked done above appears under `[Unreleased]` / `### Breaking changes` in CHANGELOG.md: the prelude removals and their new paths, the `heapless` re-export removal, `prelude::types/constants/quick`, the four `#[non_exhaustive]` enums, `ErrorContext` and `DataErrorKind`, the removed `DataError` variants, constants, constructors and `From<&str>`, `ChartError::ConfigurationError`, `RenderError(_)`, `LayoutError(_)` and `AnimationError(_)`, `AnimationError`/`AnimationResult`, the unused `LayoutError` and `RenderError` variants, `heapless_utils` with its macros, hidden `memory`, `embedded_charts::Number` and `config::system_category`.
