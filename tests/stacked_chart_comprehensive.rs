@@ -13,7 +13,7 @@
 //! - Error handling and memory limits
 //! - DataSeries trait implementation
 
-#![cfg(feature = "stacked-charts")]
+#![cfg(all(feature = "stacked-charts", feature = "animations"))]
 
 use embedded_charts::{
     animation::Interpolatable,
