@@ -72,6 +72,14 @@ progress**: the UART FIFO is 128 bytes and is not read until `END`.
 > and `lit=`) with `hardware/run.sh check <board> <log>`, which compares it
 > with `cargo run -q --manifest-path hardware/chart-bench/Cargo.toml
 > --example reference -- <board>`.
+>
+> **Core Basic and chart-bench:** besides the commands of this file, the Core
+> Basic firmware still accepts the chart-bench commands described in
+> [README.md](README.md) (`std`, `run kind=<line|bar|pie> ...`); `help` and
+> `list` also print chart-bench's lines.
+>
+> **FRDM image size:** 27288 bytes text+data at link time (from the firmware
+> item's build report; a link-time size, not a flash or on-board measurement).
 
 Common commands (both boards): `help`, `list`, `scn <name>`,
 `opt <name> <value>`, `run <n>` with n in 1..=1000 (a bare number; `run kind=...`
