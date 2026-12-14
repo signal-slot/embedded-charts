@@ -382,7 +382,7 @@ const EXPECTED: [(u64, u32); 16] = [
     (0x378a19ed7c68f0f1, 76800), // rgb_3x2_gap_border_margin
 ];
 
-/// Baselines already on main (frame hashes and per-colour counts).
+// Baselines already on main (frame hashes and per-colour counts).
 mod main_baseline {
     //! Golden pixel baseline for heatmap charts.
     //!

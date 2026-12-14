@@ -329,7 +329,7 @@ const EXPECTED: [(u64, u32); 8] = [
     (0xc6519085ae2f0ccd, 5484),  // rgb_narrow_clamped
 ];
 
-/// Baselines already on main (frame hashes and per-colour counts).
+// Baselines already on main (frame hashes and per-colour counts).
 mod main_baseline {
     //! Golden pixel and draw-call baseline for the box plot.
     //!

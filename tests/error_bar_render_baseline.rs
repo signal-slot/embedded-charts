@@ -293,7 +293,7 @@ const EXPECTED: [(u64, u32); 8] = [
     (0xcd8ac7e564d95c71, 802),  // rgb_clipped
 ];
 
-/// Baselines already on main (frame hashes and per-colour counts).
+// Baselines already on main (frame hashes and per-colour counts).
 mod main_baseline {
     //! Pixel and draw-call baseline for the error bar renderer.
     //!
