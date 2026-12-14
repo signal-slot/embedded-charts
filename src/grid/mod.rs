@@ -17,11 +17,8 @@ pub use types::{CustomGrid, GridSpacing, GridType, LinearGrid, TickBasedGrid};
 pub use traits::TickAlignedGrid;
 
 use crate::axes::traits::TickGenerator;
-use crate::error::{ChartError, ChartResult};
-use embedded_graphics::{
-    prelude::*,
-    primitives::{Line, PrimitiveStyle, Rectangle},
-};
+use crate::error::ChartResult;
+use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Main grid renderer that coordinates different grid types
 #[derive(Debug)]
@@ -72,6 +69,16 @@ impl<C: PixelColor + 'static> GridContainer<C> {
             GridContainer::TickBasedF32(grid) => grid.orientation(),
             GridContainer::TickBasedI32(grid) => grid.orientation(),
             GridContainer::Custom(grid) => grid.orientation(),
+        }
+    }
+
+    /// Replace the style of the wrapped grid
+    pub fn set_style(&mut self, style: GridStyle<C>) {
+        match self {
+            GridContainer::Linear(grid) => grid.set_style(style),
+            GridContainer::TickBasedF32(grid) => grid.set_style(style),
+            GridContainer::TickBasedI32(grid) => grid.set_style(style),
+            GridContainer::Custom(grid) => grid.set_style(style),
         }
     }
 
@@ -183,21 +190,15 @@ where
                     let start = Point::new(x_pos, viewport.top_left.y);
                     let end = Point::new(x_pos, viewport.top_left.y + viewport.size.height as i32);
 
-                    let ls = &self.style.major.line.line_style;
-                    if ls.width == 0 {
-                        // A zero-width stroke draws nothing.
-                    } else if let Some(rect) =
-                        crate::chart::axis_line::axis_line_rect(start, end, ls.width)
-                    {
-                        target
-                            .fill_solid(&rect, ls.color)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    } else {
-                        Line::new(start, end)
-                            .into_styled(PrimitiveStyle::with_stroke(ls.color, ls.width))
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    }
+                    // Goes through the renderer so the pattern is honoured;
+                    // its solid arm keeps the fill fast path.
+                    traits::GridRenderer::<C>::draw_grid_line(
+                        &traits::DefaultGridRenderer,
+                        start,
+                        end,
+                        &self.style.major.line.line_style,
+                        target,
+                    )?;
                 }
             }
         }
@@ -219,21 +220,15 @@ where
                     let start = Point::new(viewport.top_left.x, y_pos);
                     let end = Point::new(viewport.top_left.x + viewport.size.width as i32, y_pos);
 
-                    let ls = &self.style.major.line.line_style;
-                    if ls.width == 0 {
-                        // A zero-width stroke draws nothing.
-                    } else if let Some(rect) =
-                        crate::chart::axis_line::axis_line_rect(start, end, ls.width)
-                    {
-                        target
-                            .fill_solid(&rect, ls.color)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    } else {
-                        Line::new(start, end)
-                            .into_styled(PrimitiveStyle::with_stroke(ls.color, ls.width))
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    }
+                    // Goes through the renderer so the pattern is honoured;
+                    // its solid arm keeps the fill fast path.
+                    traits::GridRenderer::<C>::draw_grid_line(
+                        &traits::DefaultGridRenderer,
+                        start,
+                        end,
+                        &self.style.major.line.line_style,
+                        target,
+                    )?;
                 }
             }
         }
