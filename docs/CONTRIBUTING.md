@@ -211,6 +211,8 @@ Releases follow semantic versioning:
 - **Minor (0.x.0):** New features, non-breaking changes
 - **Major (x.0.0):** Breaking changes
 
+See [release.yml](../.github/workflows/release.yml) for the complete release process.
+
 ## 📄 License
 
 By contributing to embedded-charts, you agree that your contributions will be licensed under the same terms as the project (MIT OR Apache-2.0).
