@@ -42,7 +42,7 @@ mod scenario;
 
 pub use frame::{BenchTarget, FrameBuffer, NullTarget, FB_HEIGHT, FB_WIDTH};
 pub use hash::{ColorCode, Fnv1a, HashTarget};
-pub use out::Sink;
+pub use out::{write_dec, write_hex8, Sink};
 pub use profile::{Profile, FRDM_MCXA153, M5STACK_CORE_BASIC};
 pub use protocol::{parse, Command, LineBuffer, Push, MAX_LINE};
 pub use run::{

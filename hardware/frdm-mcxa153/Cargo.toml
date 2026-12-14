@@ -33,3 +33,11 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 debug = 2
+
+# RTT output and cortex-m helpers sit outside the timed draws (the cycle
+# counter read is one volatile load either way): compile them for size.
+[profile.release.package.rtt-target]
+opt-level = "z"
+
+[profile.release.package.cortex-m]
+opt-level = "z"

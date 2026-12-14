@@ -95,9 +95,15 @@ impl ColorCode for Rgb565 {
 /// Pixels and colours are hashed as the inner target consumes them, so an
 /// inner target must consume the whole iterator (the frame buffer, the null
 /// target and the embedded-graphics defaults do).
+///
+/// A [`HashTarget::passthrough`] target forwards the same calls without
+/// hashing: timed draws use it so that a chart's drawing code is compiled for
+/// one target type only (`HashTarget<T>`), not once for `T` and once more for
+/// the hashed draw. That keeps firmware images small.
 pub struct HashTarget<'a, T: DrawTarget> {
     inner: &'a mut T,
     hash: Fnv1a,
+    on: bool,
 }
 
 impl<'a, T: DrawTarget> HashTarget<'a, T> {
@@ -106,6 +112,17 @@ impl<'a, T: DrawTarget> HashTarget<'a, T> {
         Self {
             inner,
             hash: Fnv1a::new(),
+            on: true,
+        }
+    }
+
+    /// Wraps `inner` without hashing: every call is forwarded unchanged and
+    /// [`HashTarget::hash`] stays at the FNV-1a offset basis.
+    pub fn passthrough(inner: &'a mut T) -> Self {
+        Self {
+            inner,
+            hash: Fnv1a::new(),
+            on: false,
         }
     }
 
@@ -146,13 +163,15 @@ where
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        let hash = &mut self.hash;
+        let (hash, on) = (&mut self.hash, self.on);
         self.inner
             .draw_iter(pixels.into_iter().inspect(|Pixel(p, c)| {
-                hash.byte(b'P');
-                hash.i32(p.x);
-                hash.i32(p.y);
-                hash.u32(c.code());
+                if on {
+                    hash.byte(b'P');
+                    hash.i32(p.x);
+                    hash.i32(p.y);
+                    hash.u32(c.code());
+                }
             }))
     }
 
@@ -160,21 +179,33 @@ where
     where
         I: IntoIterator<Item = Self::Color>,
     {
-        area(&mut self.hash, b'C', a);
-        let hash = &mut self.hash;
-        self.inner
-            .fill_contiguous(a, colors.into_iter().inspect(|c| hash.u32(c.code())))
+        let (hash, on) = (&mut self.hash, self.on);
+        if on {
+            area(hash, b'C', a);
+        }
+        self.inner.fill_contiguous(
+            a,
+            colors.into_iter().inspect(|c| {
+                if on {
+                    hash.u32(c.code());
+                }
+            }),
+        )
     }
 
     fn fill_solid(&mut self, a: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
-        area(&mut self.hash, b'S', a);
-        self.hash.u32(color.code());
+        if self.on {
+            area(&mut self.hash, b'S', a);
+            self.hash.u32(color.code());
+        }
         self.inner.fill_solid(a, color)
     }
 
     fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
-        self.hash.byte(b'K');
-        self.hash.u32(color.code());
+        if self.on {
+            self.hash.byte(b'K');
+            self.hash.u32(color.code());
+        }
         self.inner.clear(color)
     }
 }
@@ -194,6 +225,22 @@ mod tests {
         let mut h = Fnv1a::new();
         h.bytes(b"foobar");
         assert_eq!(h.value(), 0xbf9c_f968);
+    }
+
+    #[test]
+    fn passthrough_forwards_without_hashing() {
+        use crate::{draw_scenario, FrameBuffer, FRDM_MCXA153};
+        for s in &FRDM_MCXA153.standard {
+            let mut a = FrameBuffer::new();
+            let mut plain = HashTarget::passthrough(&mut a);
+            assert!(draw_scenario(&FRDM_MCXA153, s, &mut plain));
+            assert_eq!(plain.hash(), Fnv1a::BASIS);
+            let mut b = FrameBuffer::new();
+            let mut hashed = HashTarget::new(&mut b);
+            assert!(draw_scenario(&FRDM_MCXA153, s, &mut hashed));
+            assert_ne!(hashed.hash(), Fnv1a::BASIS);
+            assert_eq!(a.bytes(), b.bytes());
+        }
     }
 
     #[test]
