@@ -1,17 +1,10 @@
 # Embedded Charts Examples
 
-Comprehensive examples demonstrating the capabilities of the embedded-charts crate. This directory contains a curated set of high-quality examples demonstrating the capabilities of the embedded-charts library. All examples use the common window system abstraction for consistent behavior and easy maintenance.
+Comprehensive examples demonstrating the capabilities of the embedded-charts crate. The `examples/` directory contains a curated set of examples demonstrating the capabilities of the embedded-charts library. The simulator examples use the common window system abstraction in `examples/common/` for consistent behavior and easy maintenance.
 
 ## Overview
 
-The examples have been carefully organized into **22 focused demonstrations** that showcase the library's features without overwhelming users. Each example follows project standards and demonstrates complete functionality.
-
-**Recent Cleanup (2025-06-07):** All examples have been thoroughly cleaned up and optimized:
-- ✅ All compilation errors resolved
-- ✅ Unused code and imports removed
-- ✅ Common utilities streamlined (633 → ~330 lines)
-- ✅ Consistent error handling patterns
-- ✅ Verified functionality across all examples
+This guide covers a selection of the examples. Every example, with the features it needs, is declared as an `[[example]]` entry (`name`, `path`, `required-features`) in `Cargo.toml`. Each example demonstrates complete functionality.
 
 ## Table of Contents
 
@@ -32,7 +25,7 @@ The examples have been carefully organized into **22 focused demonstrations** th
 
 Core chart types and fundamental features. These examples are perfect for learning and demonstrating chart capabilities.
 
-**Requirements:** `std` feature
+**Requirements:** `std` feature, plus the chart's own feature where it is not a default one: `scatter` (scatter and bubble), `gauge`, `stacked-charts` (see [Running Examples](#running-examples))
 
 #### Chart Types
 - **`line_chart.rs`** - Basic line chart with temperature data and markers
@@ -60,7 +53,7 @@ Core chart types and fundamental features. These examples are perfect for learni
 
 Advanced examples with real-time updates, animations, and complex interactions.
 
-**Requirements:** `std` feature
+**Requirements:** `std` feature, plus `scatter` for `interactive_scatter_demo` and `gauge` for `real_time_dashboard`
 
 - **`interactive_scatter_demo.rs`** - Interactive scatter plot with real-time updates
 - **`multi_series_chart.rs`** - Multiple data series on single charts
@@ -70,11 +63,10 @@ Advanced examples with real-time updates, animations, and complex interactions.
 
 ### 🔧 Common Utilities (`common/`)
 
-Shared abstractions and utilities used by all examples (recently streamlined):
+Shared abstractions and utilities used by the simulator examples:
 
-- **`display.rs`** - Unified display abstraction (MockDisplay/SimulatorDisplay)
-- **`window.rs`** - Window management and event handling
-- **`mod.rs`** - Essential data generation, configurations, and utility functions (cleaned up from 633 to ~330 lines)
+- **`window.rs`** - Window management, event handling and the `window::run` render loop
+- **`mod.rs`** - Essential data generation, configurations, and utility functions
 - **`capture.rs`** - Screenshot and GIF capture utilities for documentation
 
 **Key utilities available:**
@@ -85,7 +77,7 @@ Shared abstractions and utilities used by all examples (recently streamlined):
 
 ## 🎨 Visual Assets
 
-All examples can generate screenshots when run with the `capture` feature:
+Examples that render through `window::run` save a screenshot (or a GIF for animated ones) when run with the `capture` feature:
 
 ```bash
 # Generate screenshot while running example
@@ -95,14 +87,14 @@ cargo run --example line_chart --features std,capture
 ./scripts/generate_assets.sh
 ```
 
-Generated assets are saved to `assets/` directory:
-- `theme_showcase.png` - Complete theme collection
+Generated assets are saved to the `docs/assets/` directory, named after the window title:
+- `theme_showcase_-_all_themes.png` - Complete theme collection
 - `line_chart_example.png` - Line chart demonstration
 - `bar_chart_example.png` - Bar chart demonstration
 - `pie_chart_example.png` - Pie chart demonstration
-- `scatter_chart_demo_*.png` - Scatter plot with clustering
+- `scatter_chart_demo_*.gif` - Scatter plot with clustering
 - `basic_gauge_chart.png` - Gauge chart demonstration
-- `production_ready_demo_*.png` - Production dashboard
+- `production_ready_demo_*.gif` - Production dashboard
 
 ## Running Examples
 
@@ -113,21 +105,19 @@ cargo run --example line_chart --features std
 cargo run --example bar_chart --features std
 cargo run --example pie_chart --features std
 cargo run --example scatter_chart --features "std scatter"
-cargo run --example bubble_chart --features std
-cargo run --example gauge_chart --features std
+cargo run --example bubble_chart --features std,scatter
+cargo run --example gauge_chart --features std,gauge
 
-# Stacked charts (with optional animation)
-cargo run --example stacked_bar_chart --features std
-cargo run --example stacked_bar_chart --features std,animations  # Animated version
-cargo run --example stacked_line_chart --features std
-cargo run --example stacked_line_chart --features std,animations  # Animated version
+# Stacked charts (animated: `std` enables `animations`)
+cargo run --example stacked_bar_chart --features std,stacked-charts
+cargo run --example stacked_line_chart --features std,stacked-charts
 ```
 
 ### System Components
 ```bash
 # Axes and legends
-cargo run --example axis_demo --features std,fonts
-cargo run --example legend_demo --features std,fonts
+cargo run --example axis_demo --features std
+cargo run --example legend_demo --features std
 cargo run --example theme_showcase --features std
 
 # Monitoring and dashboards
@@ -146,10 +136,10 @@ cargo run --example time_provider_demo --features std,animations
 ### Interactive Examples
 ```bash
 # Interactive and real-time
-cargo run --example interactive_scatter_demo --features std
+cargo run --example interactive_scatter_demo --features std,scatter
 cargo run --example multi_series_chart --features std
 cargo run --example multi_series_dashboard --features std
-cargo run --example real_time_dashboard --features std
+cargo run --example real_time_dashboard --features std,gauge
 cargo run --example unified_streaming_demo --features std,animations
 ```
 
@@ -187,14 +177,13 @@ use embedded_charts::prelude::*;
 #[path = "../common/mod.rs"]
 mod common;
 
-use common::{DisplayConfig, WindowConfig, utils};
+use common::{window, WindowConfig};
 
 #[cfg(feature = "std")]
 fn main() -> ChartResult<()> {
-    utils::run(
-        DisplayConfig::new(DisplaySize::Large),
+    window::run(
         WindowConfig::new("Window Title"),
-        |display, viewport| {
+        move |display, viewport, _elapsed| {
             // Chart rendering code here
             Ok(())
         },
@@ -203,7 +192,7 @@ fn main() -> ChartResult<()> {
 
 #[cfg(not(feature = "std"))]
 fn main() {
-    utils::print_feature_requirement("std", "basic");
+    common::utils::print_feature_requirement("std", "basic");
 }
 ```
 
@@ -214,10 +203,10 @@ All examples in this curated set meet these standards:
 ✅ **Complete Functionality** - No placeholder code or TODO comments
 ✅ **Visual Output** - All examples produce actual visual results
 ✅ **Project Standards** - Follow consistent patterns and best practices
-✅ **Build Successfully** - Verified with `cargo build --examples` (all compilation errors resolved)
+✅ **Build Successfully** - `cargo build --examples --all-features` builds every example (plain `cargo build --examples` skips those whose `required-features` are not enabled)
 ✅ **Educational Value** - Clear demonstration of specific features
 ✅ **Professional Quality** - Production-ready code and styling
-✅ **Clean Code** - Unused imports and dead code removed (2025-06-07 cleanup)
+✅ **Clean Code** - Unused imports and dead code removed
 ✅ **Consistent Patterns** - Standardized error handling and import structure
 
 ## Getting Started
@@ -230,22 +219,26 @@ All examples in this curated set meet these standards:
 
 ## Animation Support
 
-Several examples support both static and animated modes:
+Several examples have both static and animated code paths, chosen by the `animations` feature. The simulator examples need `std`, and `std` enables `animations`, so they always run in the animated mode:
 
-- **`stacked_bar_chart.rs`** - Add `--features animations` for smooth transitions
-- **`stacked_line_chart.rs`** - Add `--features animations` for area morphing
-- Other animation examples require the `animations` feature
+- **`stacked_bar_chart.rs`** - Smooth transitions between data sets
+- **`stacked_line_chart.rs`** - Area morphing between data sets
+- The animation examples list `animations` in their `required-features`; `std` already provides it
 
 ## Basic Examples
+
+The snippets below take the display as a parameter: any embedded-graphics `DrawTarget` works (a `SimulatorDisplay` on the desktop, a display driver on hardware).
 
 ### Simple Line Chart
 
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-fn simple_line_chart() -> ChartResult<()> {
+fn simple_line_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Create sample data
     let data = data_points![
         (0.0, 10.0),
@@ -268,9 +261,9 @@ fn simple_line_chart() -> ChartResult<()> {
         margins: Margins::all(10),
     };
 
-    // Render (assuming you have a display)
+    // Render to any embedded-graphics DrawTarget
     let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-    chart.draw(&data, &config, viewport, &mut display)?;
+    chart.draw(&data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -281,9 +274,11 @@ fn simple_line_chart() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-fn basic_bar_chart() -> ChartResult<()> {
+fn basic_bar_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Create data for monthly sales
     let sales_data = data_points![
         (1.0, 1200.0),  // January
@@ -298,7 +293,7 @@ fn basic_bar_chart() -> ChartResult<()> {
     let chart = BarChart::builder()
         .orientation(BarOrientation::Vertical)
         .bar_width(BarWidth::Fixed(30))
-        .bar_color(Rgb565::GREEN)
+        .colors(&[Rgb565::GREEN])
         .spacing(10)
         .build()?;
 
@@ -310,7 +305,7 @@ fn basic_bar_chart() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(400, 300));
-    chart.draw(&sales_data, &config, viewport, &mut display)?;
+    chart.draw(&sales_data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -321,9 +316,11 @@ fn basic_bar_chart() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-fn simple_pie_chart() -> ChartResult<()> {
+fn simple_pie_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Market share data
     let market_data = data_points![
         (1.0, 35.0),  // Product A
@@ -334,8 +331,14 @@ fn simple_pie_chart() -> ChartResult<()> {
     ];
 
     let chart = PieChart::builder()
-        .center_style(CenterStyle::Filled(Rgb565::WHITE))
-        .slice_spacing(3)
+        .radius(120)
+        .colors(&[
+            Rgb565::BLUE,
+            Rgb565::RED,
+            Rgb565::GREEN,
+            Rgb565::YELLOW,
+            Rgb565::CYAN,
+        ])
         .start_angle(0.0)
         .build()?;
 
@@ -346,7 +349,7 @@ fn simple_pie_chart() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(300, 300));
-    chart.draw(&market_data, &config, viewport, &mut display)?;
+    chart.draw(&market_data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -359,11 +362,16 @@ fn simple_pie_chart() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_charts::axes::LinearAxis;
-use embedded_charts::legend::{Legend, LegendOrientation};
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::axes::presets;
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, StandardLegendBuilder,
+    StandardLegendRenderer,
+};
 
-fn multi_series_chart() -> ChartResult<()> {
+fn multi_series_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Temperature and humidity data
     let temp_data = data_points![
         (0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8),
@@ -375,23 +383,25 @@ fn multi_series_chart() -> ChartResult<()> {
         (4.0, 75.0), (5.0, 73.0), (6.0, 69.0), (7.0, 66.0),
     ];
 
-    // Create multi-series container
-    let mut multi_series = MultiSeries::new();
-    multi_series.add_series("Temperature (°C)", temp_data)?;
-    multi_series.add_series("Humidity (%)", humidity_data)?;
+    // One chart per series. Both share the same axis ranges, so they
+    // overlay on the same scale in the same viewport.
+    let series_chart = |color: Rgb565| -> ChartResult<LineChart<Rgb565>> {
+        LineChart::builder()
+            .line_color(color)
+            .line_width(2)
+            .with_x_axis(presets::x_axis_bottom(0.0, 7.0).build()?)
+            .with_y_axis(presets::y_axis_left(0.0, 100.0).build()?)
+            .build()
+    };
+    let temp_chart = series_chart(Rgb565::RED)?;
+    let humidity_chart = series_chart(Rgb565::BLUE)?;
 
-    // Build chart with legend
-    let chart = LineChart::builder()
-        .line_color(Rgb565::BLUE) // Default color
-        .line_width(2)
-        .with_legend(Legend::builder()
-            .position(LegendPosition::TopRight)
-            .orientation(LegendOrientation::Vertical)
-            .build()?)
-        .with_axes(LinearAxis::builder()
-            .x_label("Time (hours)")
-            .y_label("Value")
-            .build()?)
+    // Legends live in `embedded_charts::legend`
+    let legend = StandardLegendBuilder::new()
+        .position(LegendPosition::TopRight)
+        .orientation(LegendOrientation::Vertical)
+        .add_line_entry("Temperature (°C)", Rgb565::RED)?
+        .add_line_entry("Humidity (%)", Rgb565::BLUE)?
         .build()?;
 
     let config = chart_config! {
@@ -402,7 +412,11 @@ fn multi_series_chart() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(480, 320));
-    chart.draw(&multi_series, &config, viewport, &mut display)?;
+    temp_chart.draw(&temp_data, &config, viewport, display)?;
+    humidity_chart.draw(&humidity_data, &config, viewport, display)?;
+
+    let legend_area = Rectangle::new(Point::new(360, 10), Size::new(110, 40));
+    StandardLegendRenderer::new().render(&legend, legend_area, display)?;
 
     Ok(())
 }
@@ -413,48 +427,30 @@ fn multi_series_chart() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-fn gauge_with_thresholds() -> ChartResult<()> {
+fn gauge_with_thresholds<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Current temperature reading
     let current_temp = 75.0;
 
     let chart = GaugeChart::builder()
         .gauge_type(GaugeType::Semicircle)
-        .value_range(ValueRange::new(0.0, 100.0))
+        .value_range(0.0, 100.0)
         // Green zone (safe)
-        .add_threshold_zone(ThresholdZone {
-            min: 0.0,
-            max: 60.0,
-            color: Rgb565::GREEN,
-        })
+        .add_threshold_zone(0.0, 60.0, Rgb565::GREEN)
         // Yellow zone (warning)
-        .add_threshold_zone(ThresholdZone {
-            min: 60.0,
-            max: 80.0,
-            color: Rgb565::YELLOW,
-        })
+        .add_threshold_zone(60.0, 80.0, Rgb565::YELLOW)
         // Red zone (critical)
-        .add_threshold_zone(ThresholdZone {
-            min: 80.0,
-            max: 100.0,
-            color: Rgb565::RED,
-        })
-        .needle_style(NeedleStyle {
-            shape: NeedleShape::Arrow,
-            color: Rgb565::BLACK,
-            width: 3,
-        })
-        .value_display_style(ValueDisplayStyle {
-            show_value: true,
-            show_unit: true,
-            unit: "°C",
-            precision: 1,
-        })
+        .add_threshold_zone(80.0, 100.0, Rgb565::RED)
+        // shape, color, length (fraction of the radius), width
+        .needle_style(NeedleShape::Arrow, Rgb565::BLACK, 0.8, 3)
         .build()?;
 
-    // Create single-point data for current value
-    let gauge_data = data_points![(0.0, current_temp)];
+    // Single-point data for the current value (a gauge takes a series of capacity 1)
+    let mut gauge_data = StaticDataSeries::<Point2D, 1>::new();
+    gauge_data.push(Point2D::new(0.0, current_temp))?;
 
     let config = chart_config! {
         title: "Temperature Monitor",
@@ -463,7 +459,7 @@ fn gauge_with_thresholds() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(300, 200));
-    chart.draw(&gauge_data, &config, viewport, &mut display)?;
+    chart.draw(&gauge_data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -474,38 +470,38 @@ fn gauge_with_thresholds() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::chart::scatter::{CollisionSettings, CollisionStrategy};
 
-fn scatter_plot_clustering() -> ChartResult<()> {
+fn scatter_plot_clustering<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Generate sample data with clusters
-    let mut data = StaticDataSeries::<Point2D, 100>::new();
-    
+    let mut data = StaticDataSeries::<Point2D, 256>::new();
+
     // Cluster 1 (bottom-left)
     for i in 0..20 {
-        let x = 10.0 + (i as f32) * 0.5 + random_offset();
-        let y = 15.0 + (i as f32) * 0.3 + random_offset();
+        let x = 10.0 + (i as f32) * 0.5 + random_offset(i);
+        let y = 15.0 + (i as f32) * 0.3 + random_offset(i + 7);
         data.push(Point2D::new(x, y))?;
     }
-    
+
     // Cluster 2 (top-right)
     for i in 0..20 {
-        let x = 40.0 + (i as f32) * 0.4 + random_offset();
-        let y = 35.0 + (i as f32) * 0.2 + random_offset();
+        let x = 40.0 + (i as f32) * 0.4 + random_offset(i + 3);
+        let y = 35.0 + (i as f32) * 0.2 + random_offset(i + 11);
         data.push(Point2D::new(x, y))?;
     }
 
     let chart = ScatterChart::builder()
-        .point_style(PointStyle {
-            shape: PointShape::Circle,
-            size: SizeMapping::Fixed(6),
-            color: ColorMapping::Gradient {
-                start_color: Rgb565::BLUE,
-                end_color: Rgb565::RED,
-                strategy: ColorMappingStrategy::ByValue,
-            },
+        .point_shape(PointShape::Circle)
+        .point_size(6)
+        .point_color(Rgb565::BLUE)
+        .with_collision_detection(CollisionSettings {
+            enabled: true,
+            min_distance: 4,
+            strategy: CollisionStrategy::Offset,
         })
-        .collision_detection(true)
-        .clustering_enabled(true)
         .build()?;
 
     let config = chart_config! {
@@ -516,14 +512,14 @@ fn scatter_plot_clustering() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(400, 300));
-    chart.draw(&data, &config, viewport, &mut display)?;
+    chart.draw(&data, &config, viewport, display)?;
 
     Ok(())
 }
 
-fn random_offset() -> f32 {
-    // Simple pseudo-random for demo
-    (core::ptr::addr_of!(random_offset) as usize % 100) as f32 / 100.0 - 0.5
+fn random_offset(seed: u32) -> f32 {
+    // Simple deterministic jitter for the demo
+    ((seed * 37) % 100) as f32 / 100.0 - 0.5
 }
 ```
 
@@ -534,10 +530,12 @@ fn random_offset() -> f32 {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_charts::grid::{GridStyle, GridSystem};
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::grid::GridSystem;
 
-fn professional_styled_chart() -> ChartResult<()> {
+fn professional_styled_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     let data = data_points![
         (0.0, 100.0), (1.0, 120.0), (2.0, 115.0), (3.0, 135.0),
         (4.0, 140.0), (5.0, 125.0), (6.0, 150.0), (7.0, 145.0),
@@ -553,17 +551,12 @@ fn professional_styled_chart() -> ChartResult<()> {
             color: Rgb565::WHITE,
             visible: true,
         })
-        .fill_area(Rgb565::new(70 >> 3, 130 >> 2, 180 >> 3)) // Semi-transparent steel blue
+        .fill_area(Rgb565::new(70 >> 3, 130 >> 2, 180 >> 3)) // Light steel blue fill
         .with_grid(GridSystem::builder()
-            .horizontal_linear(GridSpacing::Fixed(20.0))
-            .vertical_linear(GridSpacing::Fixed(10.0))
-            .style(GridStyle {
-                major_line_color: Rgb565::new(200 >> 3, 200 >> 2, 200 >> 3),
-                minor_line_color: Rgb565::new(240 >> 3, 240 >> 2, 240 >> 3),
-                major_line_width: 1,
-                minor_line_width: 1,
-            })
-            .build()?)
+            .horizontal_linear(GridSpacing::DataUnits(20.0))
+            .vertical_linear(GridSpacing::DataUnits(1.0))
+            .professional()
+            .build())
         .build()?;
 
     let config = chart_config! {
@@ -574,7 +567,7 @@ fn professional_styled_chart() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(500, 350));
-    chart.draw(&data, &config, viewport, &mut display)?;
+    chart.draw(&data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -585,39 +578,40 @@ fn professional_styled_chart() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-fn dark_theme_chart() -> ChartResult<()> {
+fn dark_theme_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     let data = data_points![
         (0.0, 45.0), (1.0, 52.0), (2.0, 48.0), (3.0, 55.0),
         (4.0, 60.0), (5.0, 58.0), (6.0, 62.0), (7.0, 65.0),
     ];
 
+    // Take the colors from the dark theme
+    let theme = Theme::<Rgb565>::dark();
+
     let chart = LineChart::builder()
-        .line_color(Rgb565::CYAN)
+        .line_color(theme.primary)
         .line_width(3)
         .with_markers(MarkerStyle {
             shape: MarkerShape::Circle,
             size: 6,
-            color: Rgb565::WHITE,
+            color: theme.accent,
             visible: true,
         })
         .fill_area(Rgb565::new(0, 15, 15)) // Dark cyan fill
         .build()?;
 
-    // Apply dark theme
-    let theme = Theme::<Rgb565>::dark();
-    chart.apply_theme(&theme);
-
     let config = chart_config! {
         title: "OLED Optimized Chart",
-        background: Rgb565::BLACK,
+        background: theme.background,
         margins: Margins::all(10),
         grid: true,
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-    chart.draw(&data, &config, viewport, &mut display)?;
+    chart.draw(&data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -628,35 +622,28 @@ fn dark_theme_chart() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_charts::legend::{Legend, LegendOrientation};
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, StandardLegendBuilder,
+    StandardLegendRenderer,
+};
 
-fn custom_palette_chart() -> ChartResult<()> {
-    // Create custom color palette
-    let mut custom_palette = ColorPalette::new();
+fn custom_palette_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    // Create custom color palette (capacity 4)
+    let mut custom_palette: ColorPalette<Rgb565, 4> = ColorPalette::new();
     custom_palette.add_color(Rgb565::new(31, 20, 0))?;  // Orange
     custom_palette.add_color(Rgb565::new(0, 31, 15))?;  // Green
     custom_palette.add_color(Rgb565::new(15, 0, 31))?;  // Purple
     custom_palette.add_color(Rgb565::new(31, 0, 15))?;  // Pink
 
     // Multi-series data
-    let series1 = data_points![(0.0, 10.0), (1.0, 15.0), (2.0, 12.0), (3.0, 18.0)];
-    let series2 = data_points![(0.0, 8.0), (1.0, 12.0), (2.0, 14.0), (3.0, 16.0)];
-    let series3 = data_points![(0.0, 5.0), (1.0, 8.0), (2.0, 10.0), (3.0, 12.0)];
-
-    let mut multi_series = MultiSeries::new();
-    multi_series.add_series("Series A", series1)?;
-    multi_series.add_series("Series B", series2)?;
-    multi_series.add_series("Series C", series3)?;
-
-    let chart = LineChart::builder()
-        .line_width(2)
-        .color_palette(custom_palette)
-        .with_legend(Legend::builder()
-            .position(LegendPosition::BottomCenter)
-            .orientation(LegendOrientation::Horizontal)
-            .build()?)
-        .build()?;
+    let series = [
+        ("Series A", data_points![(0.0, 10.0), (1.0, 15.0), (2.0, 12.0), (3.0, 18.0)]),
+        ("Series B", data_points![(0.0, 8.0), (1.0, 12.0), (2.0, 14.0), (3.0, 16.0)]),
+        ("Series C", data_points![(0.0, 5.0), (1.0, 8.0), (2.0, 10.0), (3.0, 12.0)]),
+    ];
 
     let config = chart_config! {
         title: "Custom Color Scheme",
@@ -665,7 +652,25 @@ fn custom_palette_chart() -> ChartResult<()> {
     };
 
     let viewport = Rectangle::new(Point::zero(), Size::new(400, 300));
-    chart.draw(&multi_series, &config, viewport, &mut display)?;
+    let mut legend = StandardLegendBuilder::new()
+        .position(LegendPosition::Bottom)
+        .orientation(LegendOrientation::Horizontal);
+
+    // One chart per series, each taking the next palette color
+    for (label, data) in series.iter() {
+        let color = custom_palette.next_color().unwrap_or(Rgb565::BLACK);
+        let chart = LineChart::builder()
+            .line_width(2)
+            .line_color(color)
+            .with_x_axis(embedded_charts::axes::presets::x_axis_bottom(0.0, 3.0).build()?)
+            .with_y_axis(embedded_charts::axes::presets::y_axis_left(0.0, 20.0).build()?)
+            .build()?;
+        chart.draw(data, &config, viewport, display)?;
+        legend = legend.add_line_entry(label, color)?;
+    }
+
+    let legend_area = Rectangle::new(Point::new(10, 270), Size::new(380, 20));
+    StandardLegendRenderer::new().render(&legend.build()?, legend_area, display)?;
 
     Ok(())
 }
@@ -678,46 +683,58 @@ fn custom_palette_chart() -> ChartResult<()> {
 ```rust
 #[cfg(feature = "animations")]
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+#[cfg(feature = "animations")]
+use embedded_charts::chart_config;
+#[cfg(feature = "animations")]
+use embedded_charts::data::SlidingWindowSeries;
 
 #[cfg(feature = "animations")]
-fn streaming_chart_example() -> ChartResult<()> {
-    // Create sliding window for real-time data
-    let mut streaming_data: SlidingWindowSeries<Point2D, 50> = 
+fn streaming_chart_example<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    // Create sliding window for real-time data (keeps the newest 50 points)
+    let mut streaming_data: SlidingWindowSeries<Point2D, 50> =
         SlidingWindowSeries::new();
+
+    let chart = LineChart::builder()
+        .line_color(Rgb565::GREEN)
+        .line_width(2)
+        .fill_area(Rgb565::new(0, 15, 0))
+        .build()?;
+
+    let config = chart_config! {
+        title: "Real-time Temperature",
+        background: Rgb565::BLACK,
+        margins: Margins::all(5),
+    };
+    let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
 
     // Simulate sensor readings
     for i in 0..100 {
         let timestamp = i as f32 * 0.1;
-        let temperature = 20.0 + (timestamp * 0.5).sin() * 5.0 + random_noise();
-        
-        streaming_data.push(Point2D::new(timestamp, temperature))?;
-        
+        let temperature = 20.0 + (timestamp * 0.5).sin() * 5.0 + random_noise(i);
+
+        streaming_data.push(Point2D::new(timestamp, temperature));
+
+        // LineChart draws a StaticDataSeries: copy the window into one
+        let mut frame: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+        for point in streaming_data.iter() {
+            frame.push(point)?;
+        }
+
         // Render chart (in real application, this would be in update loop)
-        let chart = LineChart::builder()
-            .line_color(Rgb565::GREEN)
-            .line_width(2)
-            .fill_area(Rgb565::new(0, 15, 0))
-            .build()?;
+        chart.draw(&frame, &config, viewport, display)?;
 
-        let config = chart_config! {
-            title: "Real-time Temperature",
-            background: Rgb565::BLACK,
-            margins: Margins::all(5),
-        };
-
-        let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-        chart.draw(&streaming_data, &config, viewport, &mut display)?;
-        
         // In real application: delay or wait for next sensor reading
     }
 
     Ok(())
 }
 
-fn random_noise() -> f32 {
-    // Simple noise simulation
-    (core::ptr::addr_of!(random_noise) as usize % 200) as f32 / 100.0 - 1.0
+fn random_noise(seed: u32) -> f32 {
+    // Simple deterministic noise for the demo
+    ((seed * 53) % 200) as f32 / 100.0 - 1.0
 }
 ```
 
@@ -726,10 +743,16 @@ fn random_noise() -> f32 {
 ```rust
 #[cfg(feature = "animations")]
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+#[cfg(feature = "animations")]
+use embedded_charts::chart_config;
+#[cfg(feature = "animations")]
+use embedded_charts::animation::{ChartAnimator, EasingFunction};
 
 #[cfg(feature = "animations")]
-fn animated_transition_example() -> ChartResult<()> {
+fn animated_transition_example<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Initial data
     let initial_data = data_points![
         (0.0, 10.0), (1.0, 15.0), (2.0, 12.0), (3.0, 18.0), (4.0, 16.0)
@@ -746,25 +769,22 @@ fn animated_transition_example() -> ChartResult<()> {
         .build()?;
 
     // Create transition animator
-    let animator = chart.create_transition_animator(
-        initial_data,
-        target_data,
-        EasingFunction::EaseInOut,
-    );
+    let animator = ChartAnimator::new(initial_data, target_data, EasingFunction::EaseInOut);
 
     let config = chart_config! {
         title: "Animated Transition",
         background: Rgb565::WHITE,
         margins: Margins::all(10),
     };
+    let viewport = Rectangle::new(Point::zero(), Size::new(400, 300));
 
     // Animate transition (in real application, this would be in update loop)
-    for frame in 0..=100 {
-        let progress = Progress::from_percentage(frame);
-        let viewport = Rectangle::new(Point::zero(), Size::new(400, 300));
-        
-        chart.draw_animated(&initial_data, &config, viewport, &mut display, progress)?;
-        
+    for progress in 0..=100u8 {
+        // Progress is 0..=100
+        if let Some(frame) = animator.value_at(progress) {
+            chart.draw(&frame, &config, viewport, display)?;
+        }
+
         // In real application: delay for frame rate control
     }
 
@@ -781,17 +801,20 @@ fn animated_transition_example() -> ChartResult<()> {
 
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::math::Math;
 
-fn embedded_temperature_monitor() -> ChartResult<()> {
-    // Create data series with static allocation
-    let mut sensor_data: StaticDataSeries<Point2D, 64> = StaticDataSeries::new();
-    
+fn embedded_temperature_monitor<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    // Create data series with static allocation (charts draw a 256-point series)
+    let mut sensor_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+
     // Simulate sensor readings (in real application, read from actual sensor)
     for i in 0..20 {
         let time = i as f32;
-        let temp = 22.0 + (i as f32 * 0.1).sin() * 2.0;
-        let _ = sensor_data.push(Point2D::new(time, temp));
+        let temp = 22.0 + Math::sin(time * 0.1) * 2.0;
+        sensor_data.push(Point2D::new(time, temp))?;
     }
 
     // Create minimal chart for small display
@@ -809,7 +832,7 @@ fn embedded_temperature_monitor() -> ChartResult<()> {
 
     // Render to small embedded display (128x64 OLED)
     let viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
-    chart.draw(&sensor_data, &config, viewport, &mut display)?;
+    chart.draw(&sensor_data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -822,24 +845,27 @@ fn embedded_temperature_monitor() -> ChartResult<()> {
 
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::math::Math;
 
-fn iot_dashboard() -> ChartResult<()> {
+fn iot_dashboard<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // Multiple sensor readings
-    let mut temp_data: StaticDataSeries<Point2D, 32> = StaticDataSeries::new();
-    let mut humidity_data: StaticDataSeries<Point2D, 32> = StaticDataSeries::new();
-    let mut pressure_data: StaticDataSeries<Point2D, 32> = StaticDataSeries::new();
+    let mut temp_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+    let mut humidity_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+    let mut pressure_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
 
     // Simulate sensor readings
     for i in 0..20 {
         let time = i as f32;
-        let _ = temp_data.push(Point2D::new(time, 22.0 + (time * 0.1).sin() * 3.0));
-        let _ = humidity_data.push(Point2D::new(time, 65.0 + (time * 0.15).cos() * 10.0));
-        let _ = pressure_data.push(Point2D::new(time, 1013.0 + (time * 0.05).sin() * 5.0));
+        temp_data.push(Point2D::new(time, 22.0 + Math::sin(time * 0.1) * 3.0))?;
+        humidity_data.push(Point2D::new(time, 65.0 + Math::cos(time * 0.15) * 10.0))?;
+        pressure_data.push(Point2D::new(time, 1013.0 + Math::sin(time * 0.05) * 5.0))?;
     }
 
     // Create dashboard layout with multiple charts
-    
+
     // Temperature chart (top-left)
     let temp_chart = LineChart::builder()
         .line_color(Rgb565::RED)
@@ -848,7 +874,7 @@ fn iot_dashboard() -> ChartResult<()> {
         .build()?;
 
     let temp_viewport = Rectangle::new(Point::new(0, 0), Size::new(160, 80));
-    temp_chart.draw(&temp_data, &chart_config! { title: "Temp °C" }, temp_viewport, &mut display)?;
+    temp_chart.draw(&temp_data, &chart_config! { title: "Temp °C", }, temp_viewport, display)?;
 
     // Humidity chart (top-right)
     let humidity_chart = LineChart::builder()
@@ -858,23 +884,20 @@ fn iot_dashboard() -> ChartResult<()> {
         .build()?;
 
     let humidity_viewport = Rectangle::new(Point::new(160, 0), Size::new(160, 80));
-    humidity_chart.draw(&humidity_data, &chart_config! { title: "Humidity %" }, humidity_viewport, &mut display)?;
+    humidity_chart.draw(&humidity_data, &chart_config! { title: "Humidity %", }, humidity_viewport, display)?;
 
     // Pressure gauge (bottom)
     let pressure_gauge = GaugeChart::builder()
         .gauge_type(GaugeType::Semicircle)
-        .value_range(ValueRange::new(1000.0, 1030.0))
-        .needle_style(NeedleStyle {
-            shape: NeedleShape::Arrow,
-            color: Rgb565::BLACK,
-            width: 1,
-        })
+        .value_range(1000.0, 1030.0)
+        .needle_style(NeedleShape::Arrow, Rgb565::BLACK, 0.8, 1)
         .build()?;
 
-    let current_pressure = pressure_data.last().map(|p| p.y()).unwrap_or(1013.0);
-    let pressure_point = data_points![(0.0, current_pressure)];
+    let current_pressure = pressure_data.as_slice().last().map(|p| p.y()).unwrap_or(1013.0);
+    let mut pressure_point: StaticDataSeries<Point2D, 1> = StaticDataSeries::new();
+    pressure_point.push(Point2D::new(0.0, current_pressure))?;
     let pressure_viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
-    pressure_gauge.draw(&pressure_point, &chart_config! { title: "Pressure hPa" }, pressure_viewport, &mut display)?;
+    pressure_gauge.draw(&pressure_point, &chart_config! { title: "Pressure hPa", }, pressure_viewport, display)?;
 
     Ok(())
 }
@@ -887,12 +910,17 @@ fn iot_dashboard() -> ChartResult<()> {
 ```rust
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
-use embedded_charts::axes::LinearAxis;
+use embedded_charts::axes::presets;
 use embedded_charts::grid::GridSystem;
-use embedded_charts::legend::{Legend, LegendOrientation};
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, StandardLegendBuilder,
+    StandardLegendRenderer,
+};
 
-fn performance_dashboard() -> ChartResult<()> {
+fn performance_dashboard<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     // System metrics data
     let cpu_data = data_points![
         (0.0, 25.0), (1.0, 30.0), (2.0, 45.0), (3.0, 60.0),
@@ -909,29 +937,11 @@ fn performance_dashboard() -> ChartResult<()> {
         (4.0, 20.0), (5.0, 30.0), (6.0, 40.0), (7.0, 25.0),
     ];
 
-    // Create multi-series chart
-    let mut multi_series = MultiSeries::new();
-    multi_series.add_series("CPU Usage (%)", cpu_data)?;
-    multi_series.add_series("Memory Usage (%)", memory_data)?;
-    multi_series.add_series("Network I/O (MB/s)", network_data)?;
-
-    // Professional dashboard styling
-    let chart = LineChart::builder()
-        .line_color(Rgb565::CSS_STEEL_BLUE)
-        .line_width(2)
-        .with_legend(Legend::builder()
-            .position(LegendPosition::TopLeft)
-            .orientation(LegendOrientation::Vertical)
-            .build()?)
-        .with_axes(LinearAxis::builder()
-            .x_label("Time (minutes)")
-            .y_label("Usage (%)")
-            .build()?)
-        .with_grid(GridSystem::builder()
-            .horizontal_linear(GridSpacing::Fixed(10.0))
-            .vertical_linear(GridSpacing::Fixed(1.0))
-            .build()?)
-        .build()?;
+    let series = [
+        ("CPU Usage (%)", Rgb565::CSS_STEEL_BLUE, &cpu_data),
+        ("Memory Usage (%)", Rgb565::CSS_ORANGE, &memory_data),
+        ("Network I/O (MB/s)", Rgb565::CSS_SEA_GREEN, &network_data),
+    ];
 
     let config = chart_config! {
         title: "System Performance Monitor",
@@ -939,9 +949,31 @@ fn performance_dashboard() -> ChartResult<()> {
         margins: Margins::all(10),
         grid: true,
     };
-
     let viewport = Rectangle::new(Point::zero(), Size::new(600, 400));
-    chart.draw(&multi_series, &config, viewport, &mut display)?;
+
+    // Professional dashboard styling: shared axes, so every series uses the same scale
+    let mut legend = StandardLegendBuilder::new()
+        .position(LegendPosition::TopLeft)
+        .orientation(LegendOrientation::Vertical);
+    for (i, (label, color, data)) in series.iter().enumerate() {
+        let mut builder = LineChart::builder()
+            .line_color(*color)
+            .line_width(2)
+            .with_x_axis(presets::professional_x_axis(0.0, 7.0).build()?)
+            .with_y_axis(presets::professional_y_axis(0.0, 100.0).build()?);
+        if i == 0 {
+            // Draw the grid once, with the first series
+            builder = builder.with_grid(GridSystem::builder()
+                .horizontal_linear(GridSpacing::DataUnits(10.0))
+                .vertical_linear(GridSpacing::DataUnits(1.0))
+                .build());
+        }
+        builder.build()?.draw(data, &config, viewport, display)?;
+        legend = legend.add_line_entry(label, *color)?;
+    }
+
+    let legend_area = Rectangle::new(Point::new(20, 20), Size::new(160, 60));
+    StandardLegendRenderer::new().render(&legend.build()?, legend_area, display)?;
 
     Ok(())
 }
@@ -955,17 +987,24 @@ fn performance_dashboard() -> ChartResult<()> {
 use embedded_charts::prelude::*;
 use embedded_charts::chart_config;
 use embedded_charts::data::IntPoint;
-use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 
-fn memory_optimized_chart() -> ChartResult<()> {
-    // Use minimal data series for memory-constrained systems
+fn memory_optimized_chart<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = BinaryColor>,
+{
+    // Store raw readings as integer points in a small series
     let mut sensor_data: StaticDataSeries<IntPoint, 16> = StaticDataSeries::new();
-    
-    // Use integer coordinates to save memory
+
     for i in 0..12 {
         let time = i;
         let value = 50 + (i * 3) % 20; // Simple pattern
-        let _ = sensor_data.push(IntPoint::new(time, value));
+        sensor_data.push(IntPoint::new(time, value))?;
+    }
+
+    // Charts draw a StaticDataSeries<Point2D, 256>: convert when rendering
+    let mut plot_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+    for p in sensor_data.iter() {
+        plot_data.push(Point2D::new(p.x as f32, p.y as f32))?;
     }
 
     // Minimal chart configuration for monochrome display
@@ -982,7 +1021,7 @@ fn memory_optimized_chart() -> ChartResult<()> {
 
     // Small display viewport (64x32 OLED)
     let viewport = Rectangle::new(Point::zero(), Size::new(64, 32));
-    chart.draw(&sensor_data, &config, viewport, &mut display)?;
+    chart.draw(&plot_data, &config, viewport, display)?;
 
     Ok(())
 }
@@ -1002,14 +1041,14 @@ type LargeSeries = StaticDataSeries<Point2D, 512>;  // For full-featured systems
 use embedded_charts::memory::ChartMemoryManager;
 let memory_manager: ChartMemoryManager<2048> = ChartMemoryManager::new();
 let stats = memory_manager.stats();
-println!("Memory usage: {}/{} bytes", stats.used_bytes, stats.total_bytes);
+println!("Memory usage: {}/{} bytes", stats.used, stats.total_allocated);
 ```
 
 ### Performance Optimization
 
 ```rust
 // Use minimal margins for small displays
-let config = chart_config! {
+let config: ChartConfig<Rgb565> = chart_config! {
     margins: Margins::all(5),
     grid: false, // Disable grid for better performance
 };
@@ -1026,17 +1065,26 @@ let medium_viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
 ### Error Handling Patterns
 
 ```rust
-use embedded_charts::error::*;
+use embedded_charts::prelude::*;
+use embedded_charts::chart_config;
 
-fn robust_chart_rendering() -> ChartResult<()> {
+fn robust_chart_rendering<D>(display: &mut D) -> ChartResult<()>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
     let data = data_points![(0.0, 10.0), (1.0, 20.0)];
-    
+
     let chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .build()
-        .map_err(|e| ChartError::BuildError(format!("Failed to build chart: {:?}", e)))?;
+        .inspect_err(|e| println!("Failed to build chart: {}", e))?;
 
-    match chart.draw(&data, &config, viewport, &mut display) {
+    let config = chart_config! {
+        margins: Margins::all(10),
+    };
+    let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
+
+    match chart.draw(&data, &config, viewport, display) {
         Ok(()) => println!("Chart rendered successfully"),
         Err(ChartError::InvalidData) => {
             println!("Data validation failed");
@@ -1061,18 +1109,19 @@ fn robust_chart_rendering() -> ChartResult<()> {
 ### Feature-Conditional Code
 
 ```rust
+use embedded_charts::prelude::*;
 // Conditional compilation for different features
 #[cfg(feature = "animations")]
 fn with_animations() {
     // Animation-specific code
+    use embedded_charts::data::SlidingWindowSeries;
     let streaming_data: SlidingWindowSeries<Point2D, 100> = SlidingWindowSeries::new();
 }
 
 #[cfg(not(feature = "animations"))]
 fn without_animations() {
     // Static chart code
-    let static_data: StaticDataSeries<Point2D,
-100> = StaticDataSeries::new();
+    let static_data: StaticDataSeries<Point2D, 100> = StaticDataSeries::new();
 }
 
 #[cfg(feature = "color-support")]
