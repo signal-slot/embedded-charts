@@ -3,7 +3,9 @@ target = "xtensa-esp32-none-elf"
 
 [target.xtensa-esp32-none-elf]
 runner = "espflash flash --monitor"
-rustflags = ["-C", "link-arg=-nostartfiles"]
+# fmt-debug=none: no `Debug` formatting code in core (built here by
+# build-std) or the HAL; the firmware never prints with `core::fmt`.
+rustflags = ["-C", "link-arg=-nostartfiles", "-Z", "fmt-debug=none"]
 
 [unstable]
 build-std = ["core"]

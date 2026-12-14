@@ -42,9 +42,7 @@
 //! After every run the label `<scn> <platform> <renderer> fnv=<8 hex>` is
 //! drawn in the top strip.
 
-use chart_bench::{
-    draw_scenario, BenchTarget, Fnv1a, HashTarget, Kind, NullTarget, Sink, M5STACK_CORE_BASIC,
-};
+use chart_bench::{draw_scenario, BenchTarget, Fnv1a, Kind, NullTarget, Sink, M5STACK_CORE_BASIC};
 use core::convert::Infallible;
 use embedded_charts::data::Point2D;
 use embedded_charts::platform::esp32::ESP32Platform;
@@ -559,11 +557,13 @@ impl Switches {
             let t0 = Instant::now();
             let mut ok = draw_scenario(profile, &scenario, panel);
             let us = t0.elapsed().as_micros();
-            // One extra, untimed draw through chart-bench's checksum.
+            // One extra, untimed draw through the checksum (Panel hashes
+            // as chart-bench's HashTarget does, without a second copy of
+            // the chart code for another target type).
             panel.prepare(viewport);
-            let mut hashed = HashTarget::new(panel);
-            ok &= draw_scenario(profile, &scenario, &mut hashed);
-            return (ok, us, hashed.hash());
+            panel.start_hash();
+            ok &= draw_scenario(profile, &scenario, panel);
+            return (ok, us, panel.take_hash());
         }
         let mut hash = Fnv1a::new();
         let t0 = Instant::now();
