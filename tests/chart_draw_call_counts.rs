@@ -196,8 +196,8 @@ fn gauge_default_draw_calls() {
     check(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        133,
-        6292,
+        232,
+        172,
     );
 }
 
@@ -207,8 +207,8 @@ fn gauge_three_zones_draw_calls() {
     check(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        193,
-        9352,
+        229,
+        172,
     );
 }
 
@@ -507,4 +507,164 @@ fn dashboard_two_panels_draw_calls() {
     )
     .unwrap();
     check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 29, 659);
+}
+
+/// 2x2 `SimpleDashboard` on 320x240 with a bar chart, a gauge (radius 40,
+/// three threshold zones, value 75), a heatmap and an error-bar chart drawn
+/// into the panel viewports, as the examples do. Panels add no draw calls:
+/// every total equals the sum of each chart drawn alone into a target of its
+/// viewport size. Heatmap cells and bar fills reach `fill_solid`.
+///
+/// The error bars and the gauge zones already use `fill_solid` and are
+/// asserted so.
+#[cfg(all(
+    feature = "bar",
+    feature = "gauge",
+    feature = "heatmap",
+    feature = "error-bars"
+))]
+#[test]
+fn dashboard_panels_add_no_draw_calls() {
+    use embedded_charts::{
+        chart::{
+            bar::BarChart,
+            error_bar::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue},
+            gauge::GaugeChart,
+            heatmap::{ColorRamp, HeatmapChart, HeatmapData},
+        },
+        dashboard::{GridPosition, SimpleDashboard},
+    };
+
+    fn draw_panel<D: DrawTarget<Color = Rgb565>>(idx: usize, vp: Rectangle, t: &mut D)
+    where
+        D::Error: core::fmt::Debug,
+    {
+        match idx {
+            0 => {
+                let bar = BarChart::<Rgb565>::builder()
+                    .colors(&[Rgb565::GREEN])
+                    .build()
+                    .unwrap();
+                bar.draw(
+                    &series(&[10.0, 25.0, 15.0, 30.0, 20.0, 5.0]),
+                    &ChartConfig::default(),
+                    vp,
+                    t,
+                )
+                .unwrap();
+            }
+            1 => {
+                let gauge = GaugeChart::<Rgb565>::builder()
+                    .value_range(0.0, 100.0)
+                    .radius(40)
+                    .add_threshold_zone(0.0, 40.0, Rgb565::GREEN)
+                    .add_threshold_zone(40.0, 70.0, Rgb565::YELLOW)
+                    .add_threshold_zone(70.0, 100.0, Rgb565::RED)
+                    .build()
+                    .unwrap();
+                let mut s = StaticDataSeries::<Point2D, 1>::new();
+                s.push(Point2D::new(0.0, 75.0)).unwrap();
+                gauge.draw(&s, &ChartConfig::default(), vp, t).unwrap();
+            }
+            2 => {
+                let ramp = ColorRamp::<Rgb565, 8>::from_colors(&[
+                    Rgb565::BLUE,
+                    Rgb565::GREEN,
+                    Rgb565::RED,
+                ])
+                .unwrap();
+                let chart = HeatmapChart::<Rgb565, 8>::builder()
+                    .ramp(ramp)
+                    .build()
+                    .unwrap();
+                let mut data = HeatmapData::<8, 4>::new();
+                for r in 0..4 {
+                    for c in 0..8 {
+                        data.set(c, r, (c * 4 + r) as f32).unwrap();
+                    }
+                }
+                chart.draw(&data, vp, t).unwrap();
+            }
+            _ => {
+                let renderer = ErrorBarRenderer::<Rgb565>::builder()
+                    .color(Rgb565::WHITE)
+                    .build();
+                let mut data = ErrorBarData::<8>::new();
+                for i in 0..8 {
+                    let x = i as f32;
+                    data.push(ErrorPoint::new(
+                        Point2D::new(x, 20.0 + (x * 0.8).sin() * 10.0),
+                        ErrorValue::symmetric(3.0),
+                    ))
+                    .unwrap();
+                }
+                renderer.draw(&data, vp, t).unwrap();
+            }
+        }
+    }
+
+    let dash = SimpleDashboard::new(2, 2, 8);
+    let total = full(320, 240);
+    let names = ["bar", "gauge r40 3 zones", "heatmap 8x4", "error bars"];
+    let mut combined = CountingTarget::<Rgb565>::new(320, 240);
+    let mut sum = Counts::default();
+    let mut heat = Counts::default();
+    let mut bar = Counts::default();
+    let mut err = Counts::default();
+    let mut gauge = Counts::default();
+    #[allow(clippy::needless_range_loop)]
+    for idx in 0..4usize {
+        let vp = dash.get_viewport(GridPosition::new((idx / 2) as u8, (idx % 2) as u8), total);
+        draw_panel(idx, vp, &mut combined);
+
+        let mut alone = CountingTarget::<Rgb565>::new(vp.size.width, vp.size.height);
+        draw_panel(idx, full(vp.size.width, vp.size.height), &mut alone);
+        report(
+            &format!("dashboard panel {} alone", names[idx]),
+            &alone.counts,
+        );
+        let c = alone.counts;
+        sum.draw_iter_calls += c.draw_iter_calls;
+        sum.draw_iter_pixels += c.draw_iter_pixels;
+        sum.draw_iter_single_calls += c.draw_iter_single_calls;
+        sum.fill_contiguous_calls += c.fill_contiguous_calls;
+        sum.fill_contiguous_pixels += c.fill_contiguous_pixels;
+        sum.fill_solid_calls += c.fill_solid_calls;
+        sum.fill_solid_pixels += c.fill_solid_pixels;
+        match idx {
+            0 => bar = c,
+            1 => gauge = c,
+            2 => heat = c,
+            3 => err = c,
+            _ => {}
+        }
+    }
+    report("dashboard 2x2 combined", &combined.counts);
+    report("dashboard 2x2 sum of panels alone", &sum);
+
+    let c = combined.counts;
+    assert_eq!(c.draw_iter_calls, sum.draw_iter_calls, "draw_iter calls");
+    assert_eq!(c.draw_iter_pixels, sum.draw_iter_pixels, "draw_iter pixels");
+    assert_eq!(
+        c.fill_solid_calls + c.fill_contiguous_calls,
+        sum.fill_solid_calls + sum.fill_contiguous_calls,
+        "fill calls"
+    );
+    assert_eq!(c.total_calls(), sum.total_calls(), "total calls");
+
+    // Heatmap cells and bar fills are solid fills that add no draw_iter pixels.
+    assert!(heat.fill_solid_calls >= 32, "heatmap cells use fill_solid");
+    assert_eq!(heat.draw_iter_pixels, 0, "heatmap cells add no draw_iter");
+    assert!(bar.fill_solid_calls > 0, "bar fills use fill_solid");
+    assert_eq!(bar.draw_iter_pixels, 0, "bar fills add no draw_iter");
+    // Error bars are already drawn with fill_solid (21148e8).
+    assert!(err.fill_solid_calls > 0, "error bar lines use fill_solid");
+    assert_eq!(err.draw_iter_pixels, 0, "error bars add no draw_iter");
+    assert!(bar.fill_solid_pixels > 0);
+    // Gauge zones are drawn as fill_solid spans; draw_iter keeps only the needle and arc edges.
+    assert!(gauge.fill_solid_calls > 0, "gauge uses fill_solid");
+    assert!(
+        gauge.fill_solid_pixels > gauge.draw_iter_pixels,
+        "gauge area is mostly fill_solid"
+    );
 }
