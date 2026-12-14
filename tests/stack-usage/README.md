@@ -96,6 +96,24 @@ heapless 0.9.4, embedded-graphics 0.8.2, QEMU 8.2.2 (Ubuntu
 `LineChart<BinaryColor>` 1008, `BarChart<BinaryColor>` 148,
 `PieChart<BinaryColor>` 160.
 
+### After
+
+Measured with `scripts/stack_usage.sh` on commit `c94d042` (main with the
+stack and span changes), the same toolchain and QEMU as the baseline:
+
+| Scenario | Peak stack, before (bytes) | Peak stack, after (bytes) | Beyond the series, before | Beyond the series, after | Frame FNV-1a (after) | Lit pixels (after) |
+|---|---:|---:|---:|---:|---|---:|
+| line32: line chart, 32 points | 17740 | 3700 | 15648 | 1608 | 0072c9ca | 371 |
+| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | 18716 | 2352 | 16624 | 260 | 20baa026 | 1788 |
+| pie5: pie chart, 5 slices, radius 28 | 11148 | 3424 | 9056 | 1332 | 1d158da2 | 1521 |
+
+All three are under 4096 bytes beyond the series. The pie hash and lit
+count changed from the baseline (`56d98751`, 1498) because the pie is now
+filled as spans and the disc is exactly the pixels within radius + 0.5
+(see the changelog); line and bar are pixel-identical. The "Board" column
+of the baseline table holds the numbers measured on the board at 0.4.0;
+no board was measured after the changes.
+
 ### Where it goes (baseline)
 
 Frames from `--frames`, and the call chain that sets each peak. The frames
