@@ -6,7 +6,7 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 
 ### Prerequisites
 
-- Rust 1.70.0 or later
+- Rust 1.88.0 or later (the MSRV, `rust-version` in `Cargo.toml`)
 - Git
 - Basic understanding of embedded systems and graphics programming
 
@@ -62,7 +62,7 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 ### Code Quality Standards
 
 - **Formatting:** Use `cargo fmt` before committing
-- **Linting:** Ensure `cargo clippy -- -D warnings` passes
+- **Linting:** Ensure `cargo clippy --all-targets --all-features -- -D warnings` passes
 - **Testing:** Add tests for new functionality
 - **Documentation:** Document all public APIs with examples
 
@@ -93,7 +93,9 @@ embedded-charts/
 │   ├── grid/           # Grid system
 │   ├── legend/         # Legend system
 │   ├── render/         # Rendering primitives
-│   ├── animation/      # Animation system
+│   ├── animation.rs    # Animation system
+│   ├── dashboard/      # Dashboard layouts
+│   ├── platform/       # Platform-specific modules
 │   ├── math/           # Math abstraction layer
 │   └── prelude.rs      # Convenient re-exports
 ├── examples/           # Example applications
@@ -127,11 +129,8 @@ embedded-charts/
 2. **Make your changes** following the coding guidelines
 3. **Add tests** for new functionality
 4. **Update documentation** as needed
-5. **Run the full test suite:**
+5. **Run the review commands** listed under Development Setup, plus the docs build:
    ```bash
-   cargo test
-   cargo clippy -- -D warnings
-   cargo fmt --check
    cargo doc --no-deps
    ```
 6. **Submit a pull request** with a clear description
@@ -174,8 +173,8 @@ cargo test
 # Run tests for specific features
 cargo test --features "line,bar,pie"
 
-# Run tests without default features
-cargo test --no-default-features
+# Check the crate builds without default features
+cargo build --no-default-features
 
 # Run integration tests
 cargo test --test integration_tests
@@ -211,8 +210,6 @@ Releases follow semantic versioning:
 - **Patch (0.1.x):** Bug fixes, documentation updates
 - **Minor (0.x.0):** New features, non-breaking changes
 - **Major (x.0.0):** Breaking changes
-
-See [RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) for the complete release process.
 
 ## 📄 License
 
