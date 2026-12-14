@@ -837,7 +837,6 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 
 - 📖 [API Documentation](https://docs.rs/embedded-charts) - Complete API reference
 - 🎯 [Examples Collection](examples/) - 20+ working examples
-- 📋 [Feature Guide](docs/EXAMPLES.md) - Comprehensive feature documentation
 - 🔄 [Changelog](docs/CHANGELOG.md) - Version history and updates
 - 🤝 [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
 
