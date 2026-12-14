@@ -92,6 +92,37 @@ should run from a calibration file: detection needs a lit panel and darker
 surroundings, a calibration does not (and it makes a dark screen show up as a
 `present=0/n` FAIL rather than `screen=not-found`).
 
+### Small screens in a wide frame
+
+The detector wants the lit screen to cover `detect::MIN_AREA_FRACTION` = 2 %
+of the capture. On tailvision-02 the M5Stack panel is about 0.6 % and the
+FRDM-MCXA153 shield 1-2 % of the frame, so give the detector a hint:
+
+    --min-area <fraction>    smallest lit screen, share of the whole capture
+                             (default 0.02, unchanged)
+    --search x0,y0,x1,y1     only look inside this capture rectangle
+
+    camera-compare --capture still.jpg --reference ref.png \
+        --min-area 0.004 --search 340,240,540,420
+
+`--search` is in capture pixels; the corners of the result are too. Keep a
+dark margin of a few percent of the rectangle around the screen: the
+surroundings level is measured on the rectangle's border. `--min-area` is
+always a share of the whole capture, not of the rectangle, so a number
+carries over between runs. A bright object elsewhere in the frame is ignored
+when it lies outside the rectangle. Both options only matter when the
+corners are not given.
+
+A calibration section can carry the rectangle, read with `--screen` like
+`corners`:
+
+    [frdm-mcxa153]
+    search = [340, 240, 540, 420]   # x0, y0, x1, y1 capture pixels
+
+`--search` on the command line wins. A section with `corners` uses them (and
+`search` is not needed); a section with only `search` detects inside it. Use
+`--min-area` as well: it has no calibration key.
+
 ## How it works
 
 ### 1. Find the screen (when no corners are given)
@@ -176,7 +207,7 @@ panel pixel (1..4), so a large, sharp capture does not alias into moiré.
 | `compare::NORM_MAX_GAIN` | | 8 | gain clamp |
 | `detect::DETECT_LONG_SIDE` | | 320 | segmentation resolution |
 | `detect::THRESHOLD_K_SIGMA`, `MIN_STEP` | | 6, 0.02 | panel threshold above surroundings |
-| `detect::MIN_AREA_FRACTION` | | 0.02 | smallest panel, share of capture |
+| `detect::MIN_AREA_FRACTION` | `--min-area` | 0.02 | smallest panel, share of capture |
 | `detect::ASPECT_MIN`, `ASPECT_MAX` | | 1.0, 1.8 | accepted quad aspect |
 | `detect::MIN_FILL` | | 0.85 | component share of its quad |
 

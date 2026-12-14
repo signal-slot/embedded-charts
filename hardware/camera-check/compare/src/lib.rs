@@ -28,6 +28,7 @@ USAGE:
                    [--corners x0,y0,x1,y1,x2,y2,x3,y3 |
                     --calibration <file.toml> [--screen <name>]]
                    [--save-warped <out.png>] [--save-diff <out.png>]
+                   [--min-area <fraction>] [--search x0,y0,x1,y1]
                    [--ignore x,y,w,h]... [threshold options]
 
 The corners are the top-left, top-right, bottom-right and bottom-left outer
@@ -45,6 +46,15 @@ OPTIONS:
                              (e.g. frdm-mcxa153); `rough_corners` is never
                              read. Corners are in panel order (TL TR BR BL
                              of the panel), also for a rotated screen.
+    --min-area <fraction>    detection: smallest lit screen, share of the
+                             whole capture (default 0.02; a small screen in
+                             a wide frame needs e.g. 0.004)
+    --search x0,y0,x1,y1     detection: only look for the lit screen inside
+                             this capture rectangle (pixels); a `search =
+                             [x0, y0, x1, y1]` line of the --screen section
+                             does the same, --search wins. Keep a dark
+                             margin around the screen inside it. Ignored
+                             when corners are given.
     --save-warped <file>     write the straightened 320x240 capture
     --save-diff <file>       write a difference picture (red: missing,
                              blue: extra, grey: ignored)
@@ -85,6 +95,7 @@ pub struct Args {
     pub save_warped: Option<PathBuf>,
     pub save_diff: Option<PathBuf>,
     pub params: Params,
+    pub detect: detect::DetectOptions,
 }
 
 /// What the command line asked for.
@@ -108,6 +119,54 @@ fn numbers<T: std::str::FromStr>(s: &str, n: usize, what: &str) -> Result<Vec<T>
 
 fn corners_from(v: &[f64]) -> [Pt; 4] {
     [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]]]
+}
+
+/// `x0,y0,x1,y1`: a capture rectangle, x1 > x0 and y1 > y0, not negative.
+pub fn parse_search(s: &str, what: &str) -> Result<[f64; 4], String> {
+    let v: Vec<f64> = numbers(s, 4, what)?;
+    if v.iter().any(|x| !x.is_finite() || *x < 0.0) || v[2] <= v[0] || v[3] <= v[1] {
+        return Err(format!(
+            "{what}: need 0 <= x0 < x1 and 0 <= y0 < y1, got `{s}`"
+        ));
+    }
+    Ok([v[0], v[1], v[2], v[3]])
+}
+
+/// The `search = [x0, y0, x1, y1]` line of a calibration file's section
+/// (`screen` = None: before any header), if it has one.
+pub fn parse_calibration_search(
+    text: &str,
+    screen: Option<&str>,
+) -> Result<Option<[f64; 4]>, String> {
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(h) = line.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            current = Some(
+                h.trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .trim()
+                    .to_string(),
+            );
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("search") else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        if current.as_deref() != screen {
+            continue;
+        }
+        let inner = rest
+            .trim()
+            .strip_prefix('[')
+            .and_then(|r| r.strip_suffix(']'))
+            .ok_or("calibration: `search` must be a one-line array [x0, y0, x1, y1]")?;
+        return parse_search(inner, "calibration search").map(Some);
+    }
+    Ok(None)
 }
 
 pub fn parse_corners(s: &str) -> Result<[Pt; 4], String> {
@@ -205,6 +264,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
     let mut save_warped = None;
     let mut save_diff = None;
     let mut params = Params::default();
+    let mut detect = detect::DetectOptions::default();
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(Command::Help);
@@ -221,6 +281,14 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
             "--screen" => screen_name = Some(value()?),
             "--save-warped" => save_warped = Some(PathBuf::from(value()?)),
             "--save-diff" => save_diff = Some(PathBuf::from(value()?)),
+            "--min-area" => {
+                let v: f64 = num(&a, value()?)?;
+                if !(v > 0.0 && v <= 1.0) {
+                    return Err("--min-area must be in (0, 1]".into());
+                }
+                detect.min_area = v;
+            }
+            "--search" => detect.search = Some(parse_search(&value()?, "--search")?),
             "--ignore" => {
                 let v: Vec<usize> = numbers(&value()?, 4, "--ignore")?;
                 params.ignore.push([v[0], v[1], v[2], v[3]]);
@@ -254,6 +322,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
         save_warped,
         save_diff,
         params,
+        detect,
     })))
 }
 
@@ -302,6 +371,23 @@ pub fn check(
     corners: Option<[Pt; 4]>,
     params: &Params,
 ) -> Result<Verdict, String> {
+    check_with(
+        capture,
+        reference,
+        corners,
+        params,
+        &detect::DetectOptions::default(),
+    )
+}
+
+/// [`check`] with detector options (used when `corners` is None).
+pub fn check_with(
+    capture: &Image,
+    reference: &Image,
+    corners: Option<[Pt; 4]>,
+    params: &Params,
+    detect_opts: &detect::DetectOptions,
+) -> Result<Verdict, String> {
     if (reference.width, reference.height) != (PANEL_WIDTH, PANEL_HEIGHT) {
         return Err(format!(
             "reference is {}x{}, expected {PANEL_WIDTH}x{PANEL_HEIGHT}",
@@ -310,7 +396,7 @@ pub fn check(
     }
     let (corners, detected) = match corners {
         Some(c) => (c, false),
-        None => match detect::detect(capture) {
+        None => match detect::detect_with(capture, detect_opts) {
             Ok(d) => (d.corners, true),
             Err(why) => return Ok(Verdict::NotFound(why)),
         },
@@ -330,6 +416,7 @@ pub fn check(
 pub fn run(args: &Args) -> Result<i32, String> {
     let capture = Image::load(&args.capture)?;
     let reference = Image::load(&args.reference)?;
+    let mut detect_opts = args.detect;
     let corners = match &args.screen {
         Screen::Corners(c) => Some(*c),
         Screen::Calibration(f, name) => {
@@ -338,14 +425,22 @@ pub fn run(args: &Args) -> Result<i32, String> {
                 // Not on the CAMCHECK line: other docs rely on its format.
                 eprintln!("camera-compare: screen section [{n}] of {}", f.display());
             }
-            Some(
-                parse_calibration_screen(&text, name.as_deref())
-                    .map_err(|e| format!("{}: {e}", f.display()))?,
-            )
+            let ctx = |e: String| format!("{}: {e}", f.display());
+            let search = parse_calibration_search(&text, name.as_deref()).map_err(ctx)?;
+            if detect_opts.search.is_none() {
+                detect_opts.search = search;
+            }
+            match parse_calibration_screen(&text, name.as_deref()) {
+                Ok(c) => Some(c),
+                // A section with only `search` asks for detection inside it.
+                Err(e) if search.is_some() && e.contains("no `corners") => None,
+                Err(e) if search.is_some() && e.contains("no top-level `corners") => None,
+                Err(e) => return Err(ctx(e)),
+            }
         }
         Screen::Detect => None,
     };
-    let verdict = check(&capture, &reference, corners, &args.params)?;
+    let verdict = check_with(&capture, &reference, corners, &args.params, &detect_opts)?;
     match &verdict {
         Verdict::NotFound(why) => eprintln!("screen not found: {why}"),
         Verdict::Compared {
