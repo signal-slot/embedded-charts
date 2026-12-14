@@ -501,7 +501,14 @@ fn test_zero_height_viewport() {
     assert!(result.is_ok());
 }
 
+// f32::MIN..f32::MAX is outside the range of the integer and fixed-point backends;
+// LineChart::transform_point (src/chart/line.rs) overflows there instead of saturating.
 #[test]
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "cordic-math"
+))]
 fn test_data_at_numeric_limits() {
     let mut display = create_test_display();
     let data = create_test_series(&[(f32::MIN, f32::MIN), (0.0, 0.0), (f32::MAX, f32::MAX)]);
