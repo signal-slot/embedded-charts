@@ -13,17 +13,6 @@
 //! failure message prints the observed table.
 
 #![cfg(feature = "gauge")]
-// With `integer-math` alone the test is compiled out, leaving helpers unused.
-#![cfg_attr(
-    not(any(
-        feature = "floating-point",
-        feature = "libm-math",
-        feature = "fixed-point",
-        feature = "cordic-math"
-    )),
-    allow(dead_code)
-)]
-
 use embedded_charts::{
     chart::{
         gauge::{GaugeChart, GaugeType, NeedleShape},
@@ -210,10 +199,6 @@ fn all() -> [(u64, u32); 12] {
 }
 
 // ---- Pinned values, one table per active math backend ----
-//
-// `integer-math` is not pinned: with that backend alone the gauge panics in
-// debug builds ("attempt to exponentiate with overflow" in the trig code), so
-// the test is compiled out for it.
 
 #[cfg(feature = "floating-point")]
 const EXPECTED: [(u64, u32); 12] = [
@@ -288,12 +273,30 @@ const EXPECTED: [(u64, u32); 12] = [
     (0xf021564e751f383e, 4145), // rgb custom 45..315 3 zones arrow v60
 ];
 
-#[cfg(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "cordic-math"
+#[cfg(all(
+    not(feature = "floating-point"),
+    not(feature = "libm-math"),
+    not(feature = "fixed-point"),
+    not(feature = "cordic-math"),
+    feature = "integer-math"
 ))]
+const EXPECTED: [(u64, u32); 12] = [
+    // Re-pinned for the integer-math scale fix: the needle and arrow vectors
+    // were scaled by 1000 twice before. Other backends' tables are unchanged.
+    (0xfb6b49a0384c418c, 517),  // mono semicircle default v50
+    (0x287524f89d45b044, 515),  // mono semicircle v0
+    (0x8b461b424fc27af5, 516),  // mono semicircle v100
+    (0x22743f0d60c67b5c, 1021), // mono full circle v50
+    (0x794c4c9b05aae43c, 785),  // mono three-quarter pointer v50
+    (0xd0d183221f2e1be2, 2847), // rgb semicircle default v50
+    (0x2c6e952953ce716a, 2841), // rgb semicircle v0
+    (0x1366033332e4cf3e, 2844), // rgb semicircle v100
+    (0x4ea81ac36df0f5d8, 5338), // rgb full circle v50
+    (0x8572ec82b345b9e9, 2784), // rgb semicircle 3 zones v75
+    (0x196005d4f21611c6, 4029), // rgb three-quarter 3 zones line v30
+    (0xd1d0d894d4375486, 4029), // rgb custom 45..315 3 zones arrow v60
+];
+
 #[test]
 fn gauge_pixels_are_pinned() {
     let got = all();
