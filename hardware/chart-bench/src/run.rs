@@ -125,7 +125,7 @@ pub fn run_command<C, D, P, S>(
             }
         }
         Ok(Some(Command::Run { scenario, reps })) => {
-            run_scenario(profile, &scenario, reps, target, probe, sink)
+            run_scenario(profile, &scenario, reps, target, probe, sink);
         }
     }
     sink.write(b"END\n");

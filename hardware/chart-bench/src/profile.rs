@@ -56,7 +56,7 @@ impl<C> Profile<C> {
         Scenario {
             kind,
             n: 1,
-            radius: if kind == Kind::Pie { 1 } else { 0 },
+            radius: u32::from(kind == Kind::Pie),
         }
     }
 
@@ -107,7 +107,7 @@ pub const FRDM_MCXA153: Profile<BinaryColor> = Profile {
     ],
 };
 
-/// M5Stack Core Basic: ILI9342C 320x240 Rgb565, line on top, bars bottom
+/// `M5Stack` Core Basic: ILI9342C 320x240 Rgb565, line on top, bars bottom
 /// left, pie bottom right.
 pub const M5STACK_CORE_BASIC: Profile<Rgb565> = Profile {
     board: "m5stack-core-basic",

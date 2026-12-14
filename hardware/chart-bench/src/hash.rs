@@ -19,6 +19,7 @@ impl Fnv1a {
     pub const PRIME: u32 = 0x0100_0193;
 
     /// A fresh hash.
+    #[must_use]
     pub const fn new() -> Self {
         Self(Self::BASIS)
     }
@@ -50,6 +51,7 @@ impl Fnv1a {
     }
 
     /// The hash so far.
+    #[must_use]
     pub const fn value(&self) -> u32 {
         self.0
     }
@@ -127,6 +129,7 @@ impl<'a, T: DrawTarget> HashTarget<'a, T> {
     }
 
     /// The checksum of the calls so far.
+    #[must_use]
     pub fn hash(&self) -> u32 {
         self.hash.value()
     }
