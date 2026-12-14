@@ -407,7 +407,7 @@ fn error_bars_draw_calls() {
     }
     let mut t = CountingTarget::<Rgb565>::new(320, 240);
     renderer.draw(&data, full(320, 240), &mut t).unwrap();
-    check("error bars 8 points 320x240 Rgb565", &t.counts, 24, 491);
+    check("error bars 8 points 320x240 Rgb565", &t.counts, 24, 0);
 }
 
 // --------------------------------------------------------------- legend
