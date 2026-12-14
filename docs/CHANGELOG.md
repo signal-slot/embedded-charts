@@ -92,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Legend line symbols are drawn as one `fill_solid` span** instead of a per-pixel `Line`, so a panel without a frame buffer sets up one window per symbol. Pixels are unchanged.
 
 ### Documentation
+- Stack and draw-call measurements per chart type (gauge, scatter, stacked bars and lines, curve, heatmap, box plot, error bars, line with legend, axes and grid, dashboard layout) in docs/STACK_AND_DRAW_CALLS.md, with the QEMU scenarios (`scripts/stack_usage_charts.sh`) and the host draw-call test (`tests/chart_draw_call_counts.rs`). Box plot and dashboard layouts needed no draw-call change: the box plot already fills everything with `fill_solid` (30 calls, 0 `draw_iter` pixels) and a dashboard draws exactly the sum of its panels (243 calls for a 2x2 layout); both are pinned by tests. Scatter and stacked charts are measured only.
 - MSRV and public-dependency policy in docs/POLICY.md.
 - Public API policy in docs/POLICY.md: prelude scope, `#[non_exhaustive]`, what counts as breaking, and release rules.
 - Public API review for v1.0.0 in docs/API_REVIEW.md: what uses each prelude name, crate-root item and error variant, and which ones to keep, move out of the prelude, merge, remove or mark `#[non_exhaustive]`.

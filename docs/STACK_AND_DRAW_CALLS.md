@@ -84,34 +84,202 @@ and the `thumbv6m` `no_std` build, and must not add alloc use.
 
 ## Results
 
-`TBD` cells are filled in by a later item. "Before" is the commit before the
-fix of that chart, "after" the commit after it; charts that are only
-measured have the same value in both columns.
+All numbers were taken on the host with the commands under "Tools", at
+commit 67e36b0 (QEMU 8.2.2, `qemu-system-arm` from the
+machine). "Before" is the commit before the fix of that chart (the stack
+column was measured by building that commit's chart source into the same
+scenario crate; the call columns come from the fix commit's message where
+the test did not exist yet). Charts that are only measured have the same
+value in both columns. Nothing here was run on a board.
 
-### 128x64 BinaryColor
+The stack figures are the peak stack of one scenario into a 128x64
+`BinaryColor` frame buffer, *including* the data the scenario builds on its
+own stack. "Beyond data" subtracts that data (series256=2092,
+stacked256=17052, gauge=492, scatter=1064, curve=1020, heatmap=112,
+boxplot=124, errorbar=48 bytes; the dashboard scenario does not report its
+data size). The painted peak jitters by a few tens of bytes when LTO
+inlines differently (error bars read 4404, 4444 and 4452 in three builds of
+unrelated code), so read differences under about 50 bytes as noise.
 
-| Chart | stack before | stack after | calls before | calls after | draw_iter pixels before | draw_iter pixels after |
-|---|---|---|---|---|---|---|
-| gauge | TBD | TBD | TBD | TBD | TBD | TBD |
-| scatter | TBD | TBD | TBD | TBD | TBD | TBD |
-| stacked | TBD | TBD | TBD | TBD | TBD | TBD |
-| curve | TBD | TBD | TBD | TBD | TBD | TBD |
-| heatmap | TBD | TBD | TBD | TBD | TBD | TBD |
-| box plot | TBD | TBD | TBD | TBD | TBD | TBD |
-| error bars | TBD | TBD | TBD | TBD | TBD | TBD |
-| legend + axes + grid | TBD | TBD | TBD | TBD | TBD | TBD |
-| dashboard layout | TBD | TBD | TBD | TBD | TBD | TBD |
+### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
-### 320x240 Rgb565
+| Chart | peak before | peak after | beyond data after | Notes |
+|---|---:|---:|---:|---|
+| gauge (semicircle, 3 zones) | 1620 | 2036 | 1544 | before = Line-segment arcs and `draw_iter` needle (before b1b188a); 1940 with span arcs and the old needle. The span fixes trade ~400 B of stack for calls (see below). The 128x64 frame differs: 677 lit pixels before, 718 after (arcs are no longer Line segments) |
+| scatter (32 points) | 7532 | 7532 | 6468 | measured only by this plan. The collision buffer was shrunk by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG); the peak of the scenario is the same 7532 B, and the `draw_with_collisions` frame is 6320 B now against 10424 B in the earlier measurement |
+| stacked bars (3x6) | 36420 | 36420 | 19368 | measured only |
+| stacked lines/area (3x16) | 53724 | 53724 | 36672 | measured only |
+| curve (16 points) | 7108 | 7108 | 6088 | measured only |
+| heatmap (8x4) | 616 | 576 | 464 | min/max resolved once per draw (52aa059); -40 B |
+| box plot (5 categories) | 464 | 464 | 340 | already optimal |
+| error bars (8 points over a line) | 4444 | 4452 | 4404 | before = e052dd3^; +8 B is noise; the chart's own frames are small (below) |
+| line + axes + grid + 3-entry legend | 4820 | 4712 | 2620 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); -108 B |
+| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 7780 | n/a | `SimpleDashboard` itself is about 184 B |
 
-| Chart | stack before | stack after | calls before | calls after | draw_iter pixels before | draw_iter pixels after |
-|---|---|---|---|---|---|---|
-| gauge | TBD | TBD | TBD | TBD | TBD | TBD |
-| scatter | TBD | TBD | TBD | TBD | TBD | TBD |
-| stacked | TBD | TBD | TBD | TBD | TBD | TBD |
-| curve | TBD | TBD | TBD | TBD | TBD | TBD |
-| heatmap | TBD | TBD | TBD | TBD | TBD | TBD |
-| box plot | TBD | TBD | TBD | TBD | TBD | TBD |
-| error bars | TBD | TBD | TBD | TBD | TBD | TBD |
-| legend + axes + grid | TBD | TBD | TBD | TBD | TBD | TBD |
-| dashboard layout | TBD | TBD | TBD | TBD | TBD | TBD |
+The same run also reports four parts scenarios (line chart of 32 points
+alone 3812 B; plus legend only 4428 B; plus axes only 4024 B; plus grid
+only 5376 B; all together 5504 B) so the cost of each part can be read
+separately.
+
+Largest frames of the firmware (`--frames 12`, push + `sub sp` of the
+prologue; LTO inlines chart draws into the scenario functions): 34472
+`draw_stacked_lines`, 19216 `stacked_data`, 17168 `draw_stacked_bars`,
+12464 `LineChart::draw_smoothed`, 6320 `ScatterChart::draw_with_collisions`
+(10424 before c34eb98), 4192 `CurveInterpolator::linear_interpolation`, 3832
+`draw_legend_axes_grid`, 3728 `draw_error_bars`, 3440 `draw_dashboard`, 3232
+`curve::draw_curve`.
+
+### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
+
+`iter` = calls / pixels through `draw_iter`; `fill` = `fill_solid` calls /
+pixels filled. Every `single_px_calls` count is 0.
+
+| Chart | calls before | calls after | draw_iter px before | draw_iter px after | fill after |
+|---|---:|---:|---:|---:|---|
+| gauge, default r100 | 133 | 330 | 6292 | 0 | 330 / 2779 |
+| gauge, 3 threshold zones r100 | 193 | 327 | 9352 | 0 | 327 / 2779 |
+| scatter, 32 circles | 160 | 160 | 0 | 0 | 160 / 672 (measured only) |
+| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 53715 (measured only) |
+| stacked lines 3x6 | 1937 | 1937 | 1823 | 1823 | 1922 / 58038, iter 15 calls (measured only) |
+| curve, 8 points, 128x64 BinaryColor | 56 | 56 | 171 | 171 | 0 (measured only; 56 `draw_iter` calls) |
+| heatmap 8x4 | 32 | 32 | 0 | 0 | 32 / 76800 |
+| box plot, 5 categories | 30 | 30 | 0 | 0 | 30 / 9984 |
+| error bars, 8 points | 24 | 24 | 0 | 0 | 24 / 491 |
+| line + axes + grid (no legend) | 72 | 72 | 6217 | 904 | 25 / 5313, iter 47 calls |
+| line + axes + grid + legend | 88 | 88 | 6391 | 1078 | 28 / 5714, iter 60 calls |
+| legend, 3 entries (standard) | 16 | 16 | 174 | 174 | 3 / 401, iter 13 calls |
+| dashboard 2x2 (host fixture: gauge r40, heatmap, error bars, bar) | 243 | 243 | 0 | 0 | 243 / 25102 |
+
+Sources of the "before" figures:
+
+- **Gauge.** The 133 / 193 calls and 6292 / 9352 `draw_iter` pixels are the
+  Line-segment arcs before b1b188a, quoted in the message of 56feee8. Two
+  steps followed. b1b188a drew arcs and zones as height-1 `fill_solid` row
+  spans; the needle still went through `draw_iter`: 232 / 229 calls, 172
+  `draw_iter` pixels (404 / 401 window set-ups). 56feee8 draws the needle
+  through the private span accumulator `SpanTarget`: 330 / 327 calls, 0
+  `draw_iter` pixels, the same 330 / 327 window set-ups (calls plus
+  `draw_iter` pixels). The call count rises, the number of bus
+  transactions falls from 404 to 330 (and from 6292+133 to 330 against the
+  original). `SpanTarget` only helps targets with a real `fill_solid`; a
+  diagonal needle stays mostly one pixel per run, so a further gain would
+  need the needle drawn row by row, which changes pixels and is not part of
+  this plan. The gauge panel in the dashboard (radius 40, 3 zones) draws as
+  181 `fill_solid` calls alone.
+- **Error bars.** 24 calls / 491 filled pixels before and after e052dd3.
+  The gain is that reversed lines with an even `line_width` used to fall
+  back to the styled `Line` (per-pixel `draw_iter`) and are now one
+  rectangle; width 0 still draws nothing. The calls before 21148e8 (styled
+  Lines for every whisker) were not measured.
+- **Heatmap.** 52aa059 resolves the value range once per draw instead of per
+  cell. The counts do not change (32 `fill_solid`, 0 `draw_iter`); the gain
+  is the 40 B of stack. Pixels are pinned by
+  `tests/heatmap_render_baseline.rs`.
+- **Box plot.** `fix-boxplot` found it needs no work: whiskers and caps
+  already go through `fill_solid` (30 calls, 9984 px, 0 `draw_iter`).
+- **Legend.** `audit-legend` found no outlier. Its earlier fixture gave 16
+  calls, 191 `draw_iter` pixels and 2 `fill_solid`; the figures above are
+  the test's own fixture. Legends of 9 to 16 entries used to fail to
+  render; that fix changed no pixels of legends of 8 entries or fewer.
+- **Dashboard.** `tests/chart_draw_call_counts.rs` pins that a 2x2 dashboard
+  draws exactly the sum of its panels alone (243 calls, 25102 pixels) and
+  that a panel adds no draw call (the 1x2 line + bar dashboard adds none:
+  29 calls, 23 of them `draw_iter` from the line chart, 6 `fill_solid`). The
+  only dashboard change is 70b40c9 (viewports are built without a
+  temporary position list, a stack-temporary fix; draw calls are not
+  affected). Dashboard panels are not a draw-call outlier.
+
+### Per-chart notes
+
+- **Gauge.** After the span fix there is no `draw_iter` pixel left on a
+  target with `fill_solid`. Static frames of `gauge.rs` and `error_bar.rs`
+  together are about 1.1 KiB (`audit-stack-fixed`); the 340 B + 116 B
+  `Styled<Line>` path is the part a later change should shrink. The added
+  state of the span needle is the `SpanTarget` (target reference, clip
+  rectangle, one pending run).
+- **Scatter.** Measured only by this plan. 160 `fill_solid` calls for 32
+  circles, no `draw_iter`. Its stack outlier was the 9216-byte collision
+  buffer; c34eb98 (another plan) shrank it to 4096 B and the
+  `draw_with_collisions` frame went from 10424 B to 6320 B. What is left is
+  the 4 KiB buffer itself.
+- **Stacked bars.** Measured only. 18 calls, no per-pixel work. The stack
+  figure is dominated by the 17 KiB data the scenario holds.
+- **Stacked lines.** Measured only. 1937 calls: 1922 `fill_solid` (area fills
+  per row) and 15 `draw_iter` calls with 1823 pixels (the lines).
+- **Curve.** Measured only. 56 `draw_iter` calls for 171 pixels at 128x64
+  (the curve is drawn through `draw_iter`); static frames: `draw_curve` 3232 B (about
+  3.3 KiB).
+- **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
+  per-pixel path.
+- **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
+  `draw_iter` pixels, with no `fill_*` call at all. After a98bfe1 (axis
+  lines and ticks as fills) and 67e36b0 (solid grid lines as fills) the
+  same draw is 72 calls, 25 of them `fill_solid` (5313 px), and 904
+  `draw_iter` pixels in 47 calls; with the legend 88 calls and 1078
+  pixels. Both commits pin pixel-identical output (CHANGELOG). The rest
+  is the line itself, text glyphs and dashed or dotted grid lines.
+
+### Regression check: each feature alone for thumbv6m (no alloc)
+
+Run from the repository root; every line printed `ok` at this commit.
+`no_std` selects the micromath backend; there is no `std` or `alloc`.
+
+```sh
+for f in line bar pie donut scatter gauge custom stacked-bars stacked-lines \
+         stacked-charts heatmap box-plot error-bars interaction; do
+  cargo build -q --target thumbv6m-none-eabi --no-default-features \
+      --features no_std,$f && echo "ok $f"
+done
+cargo build -q --target thumbv6m-none-eabi --no-default-features --features no_std
+```
+
+`cargo +1.88.0` for the same target was not run here: the 1.88.0 toolchain
+has no `thumbv6m-none-eabi` standard library installed on this machine
+(`E0463`). `nostd-feature-sweep` reported that every feature builds alone
+and that `--all-features` builds on 1.88.0 at commit 65b0cd4.
+
+## Follow-ups for other plans
+
+These were found while measuring and are not changed by this plan.
+
+- **Stacked per-row area fills and the scatter collision buffer (#709).**
+  Stacked lines/area draw one `fill_solid` per row of each layer (1922 calls
+  for a 3x6 chart). `ScatterChart::draw_with_collisions` held a 9216 B
+  buffer (frame 10424 B); it is now 4096 B (frame 6320 B, c34eb98), so what
+  remains is whether 256 entries is the right capacity. Both files belong
+  to #709.
+- **Curve and line frames (#709).** `LineChart::draw_smoothed` has a frame of
+  about 12.5 KiB (12464 B) and `CurveInterpolator::linear_interpolation` a
+  4 KiB interpolation `Vec` (4192 B frame) in `line.rs`'s path. These are the
+  real stack outliers. `draw_curve` itself is only 3232 B.
+- **Math-backend overflow sites.** The integer-math gauge computes in the
+  wrong scale (a x1000 error at `gauge.rs` angle sites; the item
+  `gauge-integer-scale` was in review and has no CHANGELOG line at this
+  commit) and panics. The CHANGELOG records that tick and axis computation
+  and patterned grid lines no longer panic under the fixed-point, cordic and
+  integer backends; the scatter and line paths were not re-checked here.
+  Math-backend work owns what remains.
+- **The `no_std` feature forces the floating-point backend (#713, #715).**
+  `no_std` enables `floating-point`, which wins by precedence, so on thumb
+  the other backends are never built through that feature. A real thumbv6m
+  build of another backend needs `--no-default-features` with no `no_std`
+  and a separate `no_std` gate in `src/lib.rs`, which belongs to #713/#715.
+- **The `pie5_frame` re-pin (#709).** The `pie5_frame` host checksum
+  (board scenario) is stale against the current pie output (found by
+  `diagnose-pie5-frame`; the re-pin item `repin-pie5-frame` was not part of
+  this tree when the doc was written), and any further pie change needs a
+  re-pin. `pie.rs` belongs to #709.
+- **Unused dashboard panel wrapper.** `study-dashboard` found the dashboard panel
+  wrapper adds no draw call of its own and is unused on the measured path;
+  it can be removed or documented in an API review.
+- **Axes and grid (`study-axes-grid`).** The 6217 per-pixel draws (before the fixes) came from
+  styled `Line`s for axis lines, ticks and grid lines. `axis_line_rect` is
+  the fix helper; sites of the study, in order: `grid/traits.rs` (239, 255), `axes/linear.rs`
+  (509, 544, 561), `grid/mod.rs` (186, 214). Not replaceable by rectangles:
+  text glyphs (`linear.rs` 584) and dotted circles (`grid/traits.rs` 382,
+  464); the dashed segments (`traits.rs` 325, 452) need their own check of
+  truncated endpoints. Solid axis-aligned lines are fixed (see Line + axes
+  + grid above); the dashed and dotted code was left alone. `GridSystemBuilder::dashed()` has no visible effect
+  (`study-grid-dashed`; separate item `fix-grid-dashed`, not yet done).
+- **Out of scope but noted.** The legend's `calculate_layout` still returns
+  at most 8 rectangles, and `prelude_api` needed fixes from #713.
