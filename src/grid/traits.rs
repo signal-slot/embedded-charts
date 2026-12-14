@@ -236,10 +236,20 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
         // For dashed/dotted lines, we need to implement pattern drawing
         match style.pattern {
             crate::style::LinePattern::Solid => {
-                Line::new(start, end)
-                    .into_styled(primitive_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                if style.width == 0 {
+                    // A zero-width stroke draws nothing.
+                } else if let Some(rect) =
+                    crate::chart::axis_line::axis_line_rect(start, end, style.width)
+                {
+                    target
+                        .fill_solid(&rect, style.color)
+                        .map_err(|_| ChartError::RenderingError)?;
+                } else {
+                    Line::new(start, end)
+                        .into_styled(primitive_style)
+                        .draw(target)
+                        .map_err(|_| ChartError::RenderingError)?;
+                }
             }
             crate::style::LinePattern::Dashed => {
                 self.draw_dashed_line(start, end, style, target)?;
