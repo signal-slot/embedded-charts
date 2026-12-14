@@ -50,8 +50,9 @@ Actions tab.
 | `display_optimizations` | Full |
 | `simple_display_bench` | Full |
 | `platform_optimizations` | Full |
+| `chart_types_draw` | Full (needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars`; `--all-features` covers them) |
 
-`chart_benchmarks` needs the `pie` feature, so it is not part of the memory matrix.
+`chart_benchmarks` compiles with any feature set, but its pie benchmarks need the `pie` feature (and the scatter and gauge ones need `scatter` and `gauge`), so it is not part of the memory matrix.
 
 ## Running locally
 
@@ -82,7 +83,7 @@ Criterion HTML reports are written to `target/criterion/report/index.html`.
 ## Analysis tools
 
 ```bash
-# Flamegraph
+# Flamegraph (needs `cargo install flamegraph`)
 cargo flamegraph --bench chart_benchmarks -- --bench
 
 # Memory profiling
@@ -90,9 +91,16 @@ cargo build --release --examples
 valgrind --tool=massif target/release/examples/line_chart
 ms_print massif.out.*
 
-# Embedded targets
-cargo bench --target thumbv7em-none-eabihf --bench platform_benchmarks
 ```
+
+## Embedded targets
+
+The benches cannot run on a bare-metal target such as `thumbv7em-none-eabihf`:
+Criterion needs `std` and a host operating system. `platform_benchmarks` and
+`platform_optimizations` measure the platform-specific code paths on the host. To
+check that the library still builds for a target, use `cargo build --target
+thumbv7em-none-eabihf --no-default-features --features "no_std,basic-charts"`; CI
+does this in the `no-std-targets` job of `ci.yml`.
 
 ## Notes
 
