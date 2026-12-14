@@ -4,3 +4,7 @@
 
 # Nested build folders (standalone crates under hardware/)
 target/
+
+# Coverage output (cargo llvm-cov in CI writes lcov.info)
+/coverage_report/
+/lcov.info
