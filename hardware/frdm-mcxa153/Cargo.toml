@@ -11,7 +11,10 @@ embedded-graphics = { version = "0.8", default-features = false }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 # The boot ROM enters the application with its own stack pointer and vector
 # table: set both from the image.
-cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor"] }
+# "device": the firmware provides a one-entry device interrupt table (see
+# `__INTERRUPTS` in src/main.rs) instead of the generic 480-entry one, which
+# saves 1.9 KiB of flash; main first masks every NVIC line, so none is taken.
+cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor", "device"] }
 rtt-target = "0.6"
 # Command protocol, scenarios, draw checksum and frame buffer shared with the
 # M5Stack firmware and the host reference.
@@ -29,7 +32,7 @@ floating-point = ["chart-bench/floating-point"]
 
 [profile.release]
 panic = "abort"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 debug = 2
