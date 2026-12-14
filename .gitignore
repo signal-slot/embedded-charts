@@ -3,3 +3,6 @@ target/
 /hardware/**/target/
 # Flash backups of boards taken before writing a demo to them
 /hardware/backups/
+# Coverage output (cargo llvm-cov in CI writes lcov.info)
+/coverage_report/
+/lcov.info
