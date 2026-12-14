@@ -563,7 +563,11 @@ fn main() -> ! {
     }
     st.scn = 0;
     #[cfg(feature = "shield")]
-    shield::draw_test_frame(&mut shield::init());
+    let mut panel = {
+        let mut d = shield::init();
+        let _ = frdm_shield::draw_boot(&mut d);
+        d
+    };
     write_banner(FRDM_MCXA153.board, &mut out);
     out.write(b"READY frdm-mcxa153\n");
 
@@ -583,7 +587,11 @@ fn main() -> ! {
             // `run_command`.
             match lines.push(c) {
                 Push::Pending => {}
-                Push::Line(line) => dispatch(line, &mut st, fb, &mut probe, &mut out),
+                Push::Line(line) => {
+                    dispatch(line, &mut st, fb, &mut probe, &mut out);
+                    #[cfg(feature = "shield")]
+                    shield::after_command(&mut panel, fb, line, &SCNS, st.scn);
+                }
                 Push::TooLong => write_line_too_long(&mut out),
             }
         }

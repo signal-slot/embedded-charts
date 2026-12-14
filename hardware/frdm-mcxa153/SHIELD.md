@@ -31,12 +31,31 @@ three `RUN scn=... i=0` lines. Then, before `READY board=...` and
    gamma), INVOFF or INVON, and NORON. It then clears the RAM to black and
    sends DISPON.
 5. turns on the backlight (D9 high).
-6. draws the [test frame](#what-the-test-frame-should-look-like).
+6. draws the [boot pattern](#what-the-test-frame-should-look-like) with `frdm_shield::draw_boot`.
 
 This adds about 0.6 s to the boot: two full-screen fills at 6 MHz, plus the
 reset waits. The RTT protocol, the command loop and every output line stay
-the same. In `src/main.rs`, the only shield code is `mod shield;` and one
-call, both under `#[cfg(feature = "shield")]`.
+the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
+and `draw_boot` at boot, and one `shield::after_command` call after each
+`dispatch`, all under `#[cfg(feature = "shield")]`.
+
+After every command line that ran a scenario, the firmware calls
+`frdm_shield::draw_frame(panel, fb, name)` (layout in
+[`../frdm-shield`](../frdm-shield/README.md)). The drawing comes after the
+timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
+output line are the same as in the default image. `name` is the current `scn`
+entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
+`run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
+bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
+MHz, drawn while the next command waits in the RTT down buffer.
+
+| Command | The panel shows |
+|---|---|
+| `scn line` / `scn bar` / `scn pie`, `run 1` | strip `line fnv=<h> lit=<n>` (or `bar`, `pie`) and the chart, 2x, deep sky blue on black. `<h>` and `<n>` equal the `fnv=` and `lit=` of the `RUN` line. |
+| `scn k_sqrt`, `k_sin`, `k_cos`, `run 1` | strip with the kernel name; the frame is black and `lit=0`, because these kernels draw nothing. The strip's fnv is the empty buffer's. The `RUN` line prints the kernel result hash instead, so the two fnv values differ here. |
+| `scn k_line` / `k_rect`, `run 1` | strip with the kernel name and its pixels; `fnv=` and `lit=` equal the `RUN` line's. |
+| `run kind=line` / `bar` / `pie` (chart-bench) | strip `<kind> fnv=<h> lit=<n>` with the buffer of that run; its `fnv=` and `lit=` match the chart-bench `RUN` line's. |
+
 
 The drawing interface is `shield::St7789`. It implements
 embedded-graphics 0.8 `DrawTarget<Color = Rgb565, Error = Infallible>` and
@@ -144,24 +163,19 @@ that line, so the driver sends SWRESET.
 
 ## Image sizes
 
-`size` of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`,
-built with rustc 1.100.1 at the commit this file was added in:
+`size` of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
+(rustc as installed on the build machine; `./shield-image-check.sh` rebuilds
+both and prints these numbers):
 
 | Build | text | data | bss |
 |---|---|---|---|
-| before this change (default features) | 30144 | 0 | 2196 |
-| default features (no `shield`) | 30144 | 0 | 2196 |
-| `--features shield` | 31924 | 0 | 2196 |
+| default features (no `shield`), before and after wiring `frdm-shield` | 24036 | 0 | 2192 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 28884 | 0 | 2192 |
 
-`./shield-image-check.sh` rebuilds both images, prints these numbers and
-fails if a shield symbol reaches the default image.
-
-The default image's loadable segments (`llvm-objcopy -O binary`) are
-byte-identical to the image built before this change. Only the debug info
-differs, because `main.rs` line numbers moved. The default image has no
-`shield` or `St7789` symbols. The shield adds 1780 bytes of flash and no
-static RAM. Its state is one value on
-the stack.
+The shield image is 4848 bytes (4.7 KiB) larger, with no extra static RAM. The
+default image has no `shield`, `frdm_shield` or `St7789` symbols and is the
+same size with the optional dependency in Cargo.lock. (The absolute numbers
+differ from earlier ones, 30144/31924, because they come from another rustc.)
 
 ## Building and flashing (for a person at the board)
 
@@ -183,7 +197,25 @@ cargo run --release --locked --features shield
 # equivalent: probe-rs run --chip MCXA153 target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure
 ```
 
-Wait for `READY frdm-mcxa153`. By then the test frame is on the panel.
+Wait for `READY frdm-mcxa153`. By then the boot pattern is on the panel.
+Then type, one line at a time, in the RTT terminal (or pass them to `run.sh` as above):
+
+```
+scn line
+run 1
+scn bar
+run 1
+scn pie
+run 1
+scn k_line
+run 1
+scn k_sqrt
+run 1
+```
+
+After each `run 1` the panel changes to the chart with its strip. Compare the
+strip's `fnv=` and `lit=` with the `RUN` line; they are equal except for
+`k_sqrt`, `k_sin` and `k_cos`.
 
 **With `hardware/run.sh`** (see `hardware/run.sh --help`), from the
 repository root. Either hand it the shield image you built:
@@ -194,18 +226,16 @@ RUN_ELF=$PWD/hardware/frdm-mcxa153/target/thumbv8m.main-none-eabi/release/frdm-m
     hardware/run.sh frdm-mcxa153 list
 ```
 
-or let it build with `RUN_FEATURES`. This works in run mode only:
+or let it build the firmware with the shield feature (firmware only):
 
 ```sh
-RUN_FEATURES=shield hardware/run.sh frdm-mcxa153 list
+RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
 ```
 
-Do not set `RUN_FEATURES=shield` for `run.sh check`. Check mode passes the
-features to chart-bench's reference build, and chart-bench has no `shield`
-feature. A separate plan item adds a firmware-only variable,
-`RUN_FW_FEATURES`. Once that has landed, use it instead of `RUN_FEATURES`.
+Do not use `RUN_FEATURES=shield`: it also goes to chart-bench's reference
+build, which has no `shield` feature.
 
-The shield image is 1.7 KiB larger than the measurement image. probe-rs
+The shield image is 4.7 KiB larger than the measurement image. probe-rs
 `--preverify` (run.sh) rewrites only the flash sectors that changed. To go
 back to the measurement image, build and flash without `--features shield`.
 
@@ -226,7 +256,7 @@ choose it. A mirrored frame is always wrong. The test frame shows:
   - bottom-right **blue**
   - bottom-left **yellow**
 
-This is the same geometry as `frdm_shield::draw_boot`, without the strip text.
+This is `frdm_shield::draw_boot`, which also writes `frdm-mcxa153 shield ready` in white from x = 16, near the top.
 
 If something looks wrong, compare it with the list below and change the
 named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
