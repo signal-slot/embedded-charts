@@ -14,7 +14,11 @@ The library includes a built-in GIF capture utility that can automatically recor
 
 ### 1. Import the Capture Module
 
-Add these imports to your example:
+Add these imports to your example. The `#[path]` form compiles
+`examples/common/capture.rs` straight into the example, so it needs no
+`capture` feature. `examples/basic/ring_buffer_demo.rs` uses it as shown here
+(the path is relative to the example's own directory, so it is correct for
+files in `examples/basic/` and `examples/interactive/`; adjust it for others):
 
 ```rust
 // Import capture utilities for GIF generation
@@ -41,22 +45,26 @@ if capture_enabled {
 
 ### 3. Capture Frames in Your Render Loop
 
-Inside your main loop, after rendering to the display:
+Inside your main loop, after rendering to the display. `main` must return
+`Result<(), Box<dyn std::error::Error>>` for the `?` below, and `display` must be
+an `embedded_graphics_simulator::SimulatorDisplay<Rgb565>`
+(`add_frame(&mut self, display: &SimulatorDisplay<Rgb565>)`,
+`save_gif<P: AsRef<Path>>(&self, path: P)`):
 
 ```rust
 // Capture frame for GIF if enabled
 if capture_enabled && capture_frame_count < max_capture_frames {
     gif_capture.add_frame(&display);
     capture_frame_count += 1;
-    println!("Captured frame {}/{}", capture_frame_count, max_capture_frames);
-    
+    println!("Captured frame {capture_frame_count}/{max_capture_frames}");
+
     // Save GIF when we have enough frames
     if capture_frame_count >= max_capture_frames {
         println!("Saving GIF...");
         gif_capture.save_gif("docs/assets/your_example.gif")?;
         println!("GIF saved successfully!");
         // Optionally exit after saving
-        break 'main_loop;
+        break 'running; // label of your event loop
     }
 }
 ```
@@ -86,17 +94,22 @@ The `max_capture_frames` controls the GIF duration:
 
 ## Running with GIF Capture
 
-To generate a GIF:
+The example still opens its simulator window while capturing, so run it on a
+machine with a display. Use the features the example's `[[example]]` entry in
+`Cargo.toml` requires; for `ring_buffer_demo` that is `std,line`:
 
 ```bash
-CAPTURE_GIF=1 cargo run --example your_example --all-features
+CAPTURE_GIF=1 cargo run --release --example ring_buffer_demo --features std,line
 ```
 
-To run normally without capture:
+To run normally without capture, leave out `CAPTURE_GIF`:
 
 ```bash
-cargo run --example your_example --all-features
+cargo run --example ring_buffer_demo --features std,line
 ```
+
+`CAPTURE_GIF` is only checked for being set (any value works) and only by
+examples that contain the snippet above.
 
 ## Example: Ring Buffer Demo
 
@@ -116,11 +129,11 @@ See `examples/basic/ring_buffer_demo.rs` for a complete implementation that:
 
 ## Automation
 
-Add your example to `scripts/generate_assets.sh`:
+Add your example to `scripts/generate_assets.sh` (adjust the features to what the example needs):
 
 ```bash
 echo "  - Your feature demo..."
-CAPTURE_GIF=1 cargo run --example your_example --all-features --release
+CAPTURE_GIF=1 cargo run --example your_example --features std,line --release
 ```
 
 This allows regenerating all assets with:

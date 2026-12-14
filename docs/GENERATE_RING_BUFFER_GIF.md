@@ -2,11 +2,24 @@
 
 To generate the ring buffer demo GIF for the README:
 
+## Method 0: Built-in capture (preferred)
+
+The example records its own GIF (60 frames at 20 FPS, saved to
+`docs/assets/ring_buffer_demo.gif`, then it exits). See
+[ADDING_GIF_CAPTURE.md](ADDING_GIF_CAPTURE.md) for how this works. It opens a
+simulator window, so a display is needed:
+
+```bash
+CAPTURE_GIF=1 cargo run --release --example ring_buffer_demo --features std,line
+```
+
+The methods below are alternatives for a longer, externally recorded GIF.
+
 ## Method 1: Using Screen Recording
 
 1. Run the ring buffer demo:
    ```bash
-   cargo run --example ring_buffer_demo --all-features
+   cargo run --example ring_buffer_demo --features std,line
    ```
 
 2. Use a screen recording tool to capture the window:
@@ -27,7 +40,7 @@ To generate the ring buffer demo GIF for the README:
 
 ```bash
 # Start the demo
-cargo run --example ring_buffer_demo --all-features &
+cargo run --example ring_buffer_demo --features std,line &
 DEMO_PID=$!
 
 # Wait for window to appear
@@ -58,7 +71,7 @@ pip install asciinema
 asciinema rec ring_buffer_demo.cast
 
 # Run the demo
-cargo run --example ring_buffer_demo --all-features
+cargo run --example ring_buffer_demo --features std,line
 
 # Stop recording (Ctrl+D)
 
