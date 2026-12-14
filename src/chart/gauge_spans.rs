@@ -1,17 +1,16 @@
 //! Span accumulator for gauge drawing.
 //!
-//! The gauge draws its background arc, threshold zones and needle with
-//! embedded-graphics primitives, which hand the draw target one pixel at a
-//! time through `draw_iter`. On targets with a real `fill_solid` (frame
-//! buffers, display drivers that set an address window) that is far slower
-//! than writing horizontal runs.
+//! The gauge draws its needle with thick embedded-graphics `Line`s, which
+//! hand the draw target one pixel at a time through `draw_iter`. On targets
+//! with a real `fill_solid` (frame buffers, display drivers that set an
+//! address window) that is slower than writing runs.
 //!
 //! [`SpanTarget`] wraps a draw target and collects consecutive pixels of the
-//! same colour on the same row into one horizontal run, which it writes with a
-//! single `fill_solid`. A pixel that does not extend the pending run (another
-//! row, a gap, another colour, or any other draw call) flushes the run first,
-//! so the pixels reach the target in the original order and the final image
-//! is unchanged.
+//! same colour into one run along a row (left to right) or a column (top to
+//! bottom), which it writes with a single `fill_solid`. A pixel that does not
+//! extend the pending run (a gap, another direction, another colour, or any
+//! other draw call) flushes the run first, so the pixels reach the target in
+//! the original order and the final image is unchanged.
 //!
 //! Pixels outside the target's bounding box are dropped, as the
 //! embedded-graphics `DrawTarget` contract requires of `draw_iter`. Runs are
@@ -27,15 +26,37 @@ use embedded_graphics::{
     Pixel,
 };
 
-/// A pending horizontal run of same-coloured pixels.
+/// A pending run of same-coloured pixels: one row (`height == 1`) or one
+/// column (`width == 1`).
 #[derive(Clone, Copy)]
 struct Run<C> {
     start: Point,
-    len: u32,
+    width: u32,
+    height: u32,
     color: C,
 }
 
-/// Draw target wrapper that turns same-colour horizontal pixel runs into
+impl<C> Run<C> {
+    /// Grow the run by `point` if it is the next pixel to the right of a row
+    /// run or below a column run. A single pixel can grow either way.
+    fn extend(&mut self, point: Point) -> bool {
+        let x = i64::from(point.x);
+        let y = i64::from(point.y);
+        let x0 = i64::from(self.start.x);
+        let y0 = i64::from(self.start.y);
+        if self.height == 1 && y == y0 && x == x0 + i64::from(self.width) {
+            self.width += 1;
+            true
+        } else if self.width == 1 && x == x0 && y == y0 + i64::from(self.height) {
+            self.height += 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Draw target wrapper that turns same-colour row and column pixel runs into
 /// `fill_solid` calls.
 ///
 /// Call [`SpanTarget::finish`] to write the last run and get its error, if
@@ -66,9 +87,10 @@ where
     /// Write the pending run, if any.
     fn flush(&mut self) -> Result<(), D::Error> {
         match self.run.take() {
-            Some(run) => self
-                .target
-                .fill_solid(&Rectangle::new(run.start, Size::new(run.len, 1)), run.color),
+            Some(run) => self.target.fill_solid(
+                &Rectangle::new(run.start, Size::new(run.width, run.height)),
+                run.color,
+            ),
             None => Ok(()),
         }
     }
@@ -116,18 +138,15 @@ where
                 continue;
             }
             if let Some(run) = self.run.as_mut() {
-                if run.start.y == point.y
-                    && run.color == color
-                    && i64::from(run.start.x) + i64::from(run.len) == i64::from(point.x)
-                {
-                    run.len += 1;
+                if run.color == color && run.extend(point) {
                     continue;
                 }
             }
             self.flush()?;
             self.run = Some(Run {
                 start: point,
-                len: 1,
+                width: 1,
+                height: 1,
                 color,
             });
         }
@@ -392,6 +411,29 @@ mod tests {
         assert_eq!(direct.draw_iter_pixels, W as u32 + 6);
         assert_eq!(spans.fill_solid_calls, 1);
         assert!(spans.pixels[5].iter().all(|&c| c == Rgb565::RED));
+    }
+
+    #[test]
+    fn column_runs_become_one_fill() {
+        let mut fb = CountingFb::new();
+        let mut spans = SpanTarget::new(&mut fb);
+        spans
+            .draw_iter((2..10).map(|y| Pixel(Point::new(7, y), Rgb565::RED)))
+            .unwrap();
+        // A row run after a column run, and a pixel that would extend the
+        // column but follows the row run, start new runs.
+        spans
+            .draw_iter([
+                Pixel(Point::new(8, 9), Rgb565::RED),
+                Pixel(Point::new(9, 9), Rgb565::RED),
+                Pixel(Point::new(7, 10), Rgb565::RED),
+            ])
+            .unwrap();
+        spans.finish().unwrap();
+        assert_eq!(fb.fill_solid_calls, 3);
+        assert!((2..=10).all(|y| fb.pixels[y][7] == Rgb565::RED));
+        assert_eq!(fb.pixels[9][9], Rgb565::RED);
+        assert_eq!(fb.pixels[1][7], Rgb565::BLACK);
     }
 
     #[test]
