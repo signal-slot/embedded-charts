@@ -5,7 +5,7 @@
 
 set -e
 
-echo "🎨 Generating visual assets for embedded-graphics-graph documentation..."
+echo "🎨 Generating visual assets for embedded-charts documentation..."
 
 # Create docs assets directory
 mkdir -p docs/assets
