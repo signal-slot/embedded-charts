@@ -1,10 +1,10 @@
 #!/bin/bash
-# Run comprehensive benchmarks for embedded-charts v0.4.0
+# Run the criterion benchmark suite for embedded-charts
 
 set -e
 
 echo "====================================="
-echo "Embedded Charts v0.4.0 Benchmark Suite"
+echo "Embedded Charts Benchmark Suite"
 echo "====================================="
 echo ""
 
@@ -28,7 +28,7 @@ run_benchmark() {
     
     echo -e "${YELLOW}Running $description...${NC}"
     
-    if cargo bench --bench "$bench_name" -- --save-baseline "$bench_name"_baseline 2>&1 | tee "$RESULTS_DIR/$bench_name.log"; then
+    if cargo bench --bench "$bench_name" --all-features -- --save-baseline "$bench_name"_baseline 2>&1 | tee "$RESULTS_DIR/$bench_name.log"; then
         echo -e "${GREEN}✓ $description completed${NC}"
     else
         echo -e "${RED}✗ $description failed${NC}"
@@ -81,12 +81,6 @@ EOF
     echo ""
 }
 
-# Check if criterion is installed
-if ! cargo bench --help | grep -q criterion; then
-    echo -e "${RED}Error: criterion not found. Please ensure it's in dev-dependencies${NC}"
-    exit 1
-fi
-
 # Build release version first for accurate benchmarks
 echo -e "${YELLOW}Building release version...${NC}"
 cargo build --release --all-features
@@ -123,15 +117,15 @@ See memory_benchmarks.log and memory_usage.txt for detailed results.
 
 ## Key Metrics
 
-- Line Chart (1000 points): Check chart_benchmarks.log
-- Memory footprint: See memory_usage.txt
-- Platform optimizations: See platform_benchmarks.log
+- Rendering and data-handling timings: chart_benchmarks.log
+- Simulated display-profile timings: platform_benchmarks.log
+- Struct and series sizes: memory_usage.txt (and memory_benchmarks.log)
 
 ## Comparison with Baseline
 
 To compare with previous results:
 \`\`\`bash
-cargo bench --bench chart_benchmarks -- --baseline chart_benchmarks_baseline
+cargo bench --bench chart_benchmarks --all-features -- --baseline chart_benchmarks_baseline
 \`\`\`
 
 EOF
@@ -154,7 +148,7 @@ echo "  target/criterion/*/report/index.html"
 echo ""
 
 # Optional: Open the criterion HTML report
-if command -v xdg-open &> /dev/null; then
+if [ -t 0 ] && command -v xdg-open &> /dev/null; then
     read -p "Open benchmark reports in browser? (y/n) " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
