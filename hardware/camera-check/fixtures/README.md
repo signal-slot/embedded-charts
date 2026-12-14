@@ -98,3 +98,60 @@ against `old-frame-0fa795b.png`): TL (448.0, 113.0), TR (524.8, 105.5),
 BR (530.8, 163.0), BL (454.5, 171.2) in the 1152x648 image. Doubled, they
 sit about 4 full-resolution px right of and below the dark still's corners:
 the camera or the board moved slightly between 11:08 and 16:31.
+
+## frdm-mcxa153-shield-2026-12-14.jpg
+
+The Waveshare 2.8" ST7789 shield on the FRDM-MCXA153, filmed by
+tailvision-02. **The shield was dark in every still, so the geometry below is
+a rough estimate read by eye, not a calibration.**
+
+- **Taken:** 2026-12-14 about 13:56 UTC (three stills 10 s apart), full
+  resolution 2304x1296 straight from `cvi-still`, not downscaled. The second
+  still is committed: 607,873 bytes, under the 700 KB guideline.
+- **Command:** `ssh root@tailvision-02 -- 'cvi-still --output - --quality 85
+  --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 --metadata /tmp/m.json
+  2>/dev/null' > still.jpg`; the metadata file was read and then removed.
+- **Metadata (same for all three):** ExposureTime 7992, AnalogueGain 1.1221,
+  DigitalGain 1.0, ColourGains [2.4297, 1.7100], ColourTemperature 6435,
+  LensPosition 0.980, ScalerCrop (0, 0)/4608x2592, SensorMode 2304x1296
+  binned, imx708_wide.
+- **What the screens showed:** the M5Stack showed the three-chart frame (line,
+  bars, pie). The shield showed a uniformly dark glass area inside its white
+  bezel line (backlight off or nothing drawn). Nothing is blown out, so
+  shorter shutters (4 ms, 2 ms) were not tried: they would only darken the
+  M5Stack.
+- **Camera position:** the shield sits below the M5Stack, tilted, with the
+  glass edge at about x 850..1165, y 655..940.
+
+Rough corners of the dark active area (full-resolution capture px, camera
+order, eyeballed, +-20 px):
+
+| corner (camera order) | capture (x, y) |
+|-----------------------|----------------|
+| 1 top                 | (992, 658)     |
+| 2 right               | (1162, 748)    |
+| 3 bottom              | (1005, 935)    |
+| 4 left                | (850, 838)     |
+
+- **Size:** about 192 px along edge 1-2 and about 240 px along edge 2-3 (and
+  230 px along 1-4).
+- **Rotation:** edge 1-2 runs about 28 degrees below horizontal; the long
+  edge about 30 degrees off vertical. The panel is portrait-ish in the frame,
+  turned about 28-30 degrees.
+- **Camera px per panel px:** assuming the 320x240 area, the long edge
+  (~240 px / 320) gives about 0.75 and the short (~192 px / 240) about 0.80:
+  roughly 0.78, about 1.6x the M5Stack's 0.49.
+- **Resolution verdict:** the camera resolves this panel better than the
+  M5Stack, so the coarse cell grid is resolvable once the panel is lit and
+  its corners are known.
+- **Automatic detection:** `cargo run --release --locked -- --capture
+  frdm-mcxa153-shield-2026-12-14.jpg --reference old-frame-0fa795b.png`
+  (no corners) printed `screen not found: lit area is not a quad (fill 0.51)`
+  and `CAMCHECK ... screen=not-found verdict=FAIL`. The shield is not lit and
+  a 0.5 % panel is under the 2 % lit-area threshold anyway, so pass corners.
+- **Pending:** which camera corner is panel (0,0) and the exact corners are
+  unknown until known content is on the panel. The planned shield firmware
+  shows a boot pattern with a white border and corner squares TL red, TR
+  green, BR blue, BL yellow; a person must flash the board and capture the
+  panel, then fit the corners as in CAMERA.md "Calibration".
+  `tailvision-02.toml` `[frdm-mcxa153]` holds only `rough_corners`.
