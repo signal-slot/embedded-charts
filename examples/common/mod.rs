@@ -7,6 +7,7 @@ pub mod window;
 #[cfg(all(feature = "std", feature = "capture"))]
 pub mod capture;
 
+use embedded_charts::legend::{Legend, LegendRenderer, StandardLegend, StandardLegendRenderer};
 use embedded_charts::prelude::*;
 use embedded_graphics::pixelcolor::Rgb565;
 

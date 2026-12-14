@@ -6,7 +6,12 @@
 //!
 //! Run with: cargo run --example multi_series_chart --features std
 
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
+    StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::PrimitiveStyle;
 
 // Import the common abstraction
@@ -110,7 +115,7 @@ fn main() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("CPU", colors[0])?
         .add_line_entry("Memory", colors[1])?

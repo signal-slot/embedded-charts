@@ -5,6 +5,9 @@
 //!
 //! Run with: cargo run --example temperature_monitor --features std
 
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -23,7 +26,7 @@ fn main() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Temperature", Rgb565::new(220 >> 3, 20 >> 2, 60 >> 3))?
         .professional_style()

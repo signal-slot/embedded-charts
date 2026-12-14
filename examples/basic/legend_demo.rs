@@ -15,6 +15,10 @@
 //! Run with: cargo run --example legend_demo --features std,fonts
 
 use embedded_charts::legend::{types::SymbolShape, LegendMargins};
+use embedded_charts::legend::{
+    Legend, LegendAlignment, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
+    PositionCalculator, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -113,7 +117,7 @@ where
 {
     // Create top legend with line entries (horizontal orientation)
     let top_legend = StandardLegendBuilder::new()
-        .position(LegendPos::Top)
+        .position(LegendPosition::Top)
         .orientation(LegendOrientation::Horizontal)
         .add_line_entry("Temperature", colors[0])?
         .add_line_entry("Humidity", colors[1])?
@@ -126,7 +130,7 @@ where
         .with_alignment(LegendAlignment::Center);
 
     let legend_size = top_legend.calculate_size();
-    let legend_rect = calculator.calculate_legend_rect(LegendPos::Top, legend_size)?;
+    let legend_rect = calculator.calculate_legend_rect(LegendPosition::Top, legend_size)?;
 
     // Render the top legend
     let renderer = StandardLegendRenderer::new();
@@ -147,7 +151,7 @@ where
 {
     // Create bottom legend with bar entries (horizontal orientation)
     let bottom_legend = StandardLegendBuilder::new()
-        .position(LegendPos::Bottom)
+        .position(LegendPosition::Bottom)
         .orientation(LegendOrientation::Horizontal)
         .add_bar_entry("Pressure", colors[2])?
         .add_bar_entry("Wind Speed", colors[3])?
@@ -160,7 +164,7 @@ where
         .with_alignment(LegendAlignment::Center);
 
     let legend_size = bottom_legend.calculate_size();
-    let legend_rect = calculator.calculate_legend_rect(LegendPos::Bottom, legend_size)?;
+    let legend_rect = calculator.calculate_legend_rect(LegendPosition::Bottom, legend_size)?;
 
     // Render the bottom legend
     let renderer = StandardLegendRenderer::new();
@@ -181,7 +185,7 @@ where
 {
     // Create left legend with pie entries (vertical orientation)
     let left_legend = StandardLegendBuilder::new()
-        .position(LegendPos::Left)
+        .position(LegendPosition::Left)
         .orientation(LegendOrientation::Vertical)
         .add_pie_entry("Solar", colors[4])?
         .add_pie_entry("Wind", colors[5])?
@@ -195,7 +199,7 @@ where
         .with_alignment(LegendAlignment::Center);
 
     let legend_size = left_legend.calculate_size();
-    let legend_rect = calculator.calculate_legend_rect(LegendPos::Left, legend_size)?;
+    let legend_rect = calculator.calculate_legend_rect(LegendPosition::Left, legend_size)?;
 
     // Render the left legend
     let renderer = StandardLegendRenderer::new();
@@ -216,7 +220,7 @@ where
 {
     // Create right legend with custom entries (vertical orientation)
     let right_legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_custom_entry("CPU", colors[0], SymbolShape::Circle, 12)?
         .add_custom_entry("Memory", colors[1], SymbolShape::Square, 12)?
@@ -231,7 +235,7 @@ where
         .with_alignment(LegendAlignment::Center);
 
     let legend_size = right_legend.calculate_size();
-    let legend_rect = calculator.calculate_legend_rect(LegendPos::Right, legend_size)?;
+    let legend_rect = calculator.calculate_legend_rect(LegendPosition::Right, legend_size)?;
 
     // Render the right legend
     let renderer = StandardLegendRenderer::new();
@@ -262,10 +266,10 @@ mod tests {
 
         // Test all four positions
         for position in &[
-            LegendPos::Top,
-            LegendPos::Bottom,
-            LegendPos::Left,
-            LegendPos::Right,
+            LegendPosition::Top,
+            LegendPosition::Bottom,
+            LegendPosition::Left,
+            LegendPosition::Right,
         ] {
             let rect = calculator
                 .calculate_legend_rect(*position, legend_size)
@@ -284,7 +288,7 @@ mod tests {
         // Test that horizontal orientation is used for top/bottom
         // and vertical orientation is used for left/right
         let top_legend = StandardLegendBuilder::new()
-            .position(LegendPos::Top)
+            .position(LegendPosition::Top)
             .orientation(LegendOrientation::Horizontal)
             .add_line_entry("Test", Rgb565::RED)
             .unwrap()
@@ -294,7 +298,7 @@ mod tests {
         assert_eq!(top_legend.orientation(), LegendOrientation::Horizontal);
 
         let right_legend = StandardLegendBuilder::new()
-            .position(LegendPos::Right)
+            .position(LegendPosition::Right)
             .orientation(LegendOrientation::Vertical)
             .add_line_entry("Test", Rgb565::BLUE)
             .unwrap()

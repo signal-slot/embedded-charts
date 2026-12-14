@@ -6,9 +6,16 @@
 //! - Professional styling and legends
 //! - Real-world business data scenarios
 
+use embedded_charts::animation::{ChartAnimator, EasingFunction, Progress};
+use embedded_charts::chart::traits::AnimatedChart;
 use embedded_charts::heapless::Vec;
 use embedded_charts::legend::LegendMargins;
+use embedded_charts::legend::{
+    Legend, LegendAlignment, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
+    PositionCalculator, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
     primitives::PrimitiveStyle,
@@ -69,7 +76,7 @@ fn run_static_demo() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_bar_entry("Cloud Services", colors[0])?
         .add_bar_entry("Enterprise Software", colors[1])?
@@ -354,7 +361,7 @@ fn run_animated_demo() -> ChartResult<()> {
 
     // Pre-create legend (static, doesn't change)
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_bar_entry("Cloud Services", colors[0])?
         .add_bar_entry("Enterprise Software", colors[1])?

@@ -5,6 +5,10 @@
 //!
 //! Run with: cargo run --example multi_series_dashboard --features std
 
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
+    StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -46,7 +50,7 @@ fn main() -> ChartResult<()> {
 
     // Pre-create legend and layout objects outside the animation loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("CPU Usage", colors[0])?
         .add_line_entry("Memory Usage", colors[1])?

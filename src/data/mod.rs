@@ -109,6 +109,7 @@
 //! ```rust,no_run
 //! # #[cfg(feature = "animations")]
 //! # {
+//! use embedded_charts::data::SlidingWindowSeries;
 //! use embedded_charts::prelude::*;
 //!
 //! // Sliding window for real-time data (100 points)
@@ -145,7 +146,7 @@
 //! ### Specialized Points
 //! Different point types for specific use cases:
 //! ```rust
-//! use embedded_charts::prelude::*;
+//! use embedded_charts::data::{IntPoint, TimestampedPoint};
 //!
 //! // Integer points for memory efficiency
 //! let int_point = IntPoint::new(10, 25);

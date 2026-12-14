@@ -2,6 +2,7 @@
 //! This example creates a pie chart and saves it to a buffer.
 
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

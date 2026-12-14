@@ -6,7 +6,14 @@
 //! - Professional styling and legends
 //! - Real-world server metrics and energy transition scenarios
 
+use embedded_charts::animation::{ChartAnimator, EasingFunction, Progress};
+use embedded_charts::chart::traits::AnimatedChart;
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
+    StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 use embedded_graphics::{
     draw_target::DrawTarget,
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
@@ -93,7 +100,7 @@ fn run_static_demo() -> ChartResult<()> {
 
     // Pre-create legend and layout objects outside the animation loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Infrastructure", colors[0])?
         .add_line_entry("Applications", colors[1])?
@@ -314,7 +321,7 @@ fn run_animated_demo() -> ChartResult<()> {
 
     // Pre-create legend (static, doesn't change)
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Coal", colors[0])?
         .add_line_entry("Natural Gas", colors[1])?

@@ -5,7 +5,12 @@
 
 #![cfg(feature = "animations")]
 
+use embedded_charts::animation::{
+    ChartAnimator, EasingFunction, Interpolatable, MultiStateAnimator, StreamingAnimator,
+    TimeBasedProgress,
+};
 use embedded_charts::prelude::*;
+use embedded_charts::time::ManualTimeProvider;
 
 /// Test basic ChartAnimator functionality
 #[test]
@@ -212,6 +217,9 @@ fn test_data_series_interpolation() -> ChartResult<()> {
 #[test]
 #[cfg(feature = "line")]
 fn test_animated_chart_integration() -> ChartResult<()> {
+    use embedded_charts::chart::traits::AnimatedChart;
+    use embedded_charts::chart::AnimatedLineChart;
+
     // Create an animated line chart
     let chart = AnimatedLineChart::<Rgb565>::new();
 

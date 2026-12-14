@@ -21,6 +21,7 @@ use cortex_m_rt::{entry, exception};
 use cortex_m_semihosting::{debug, hprintln};
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
+use embedded_charts::grid::GridSystem;
 use embedded_charts::legend::{
     DefaultLegend, DefaultLegendRenderer, LegendEntryType, LegendPosition, LegendRenderer,
 };
