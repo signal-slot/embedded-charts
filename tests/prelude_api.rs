@@ -42,8 +42,6 @@ mod kept {
         AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
         AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData,
     };
-    #[cfg(feature = "animations")]
-    pub use embedded_charts::prelude::{AnimationError, AnimationResult};
     #[cfg(feature = "gauge")]
     pub use embedded_charts::prelude::{
         ArcStyle, CenterStyle, GaugeChart, GaugeChartBuilder, GaugeChartStyle, GaugeTickStyle,
