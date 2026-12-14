@@ -77,7 +77,7 @@ Scenarios on the FRDM (128x64 `BinaryColor`): `line` (32 points), `bar`
 (256 inputs each), `k_line` (16 segments), `k_rect` (8 rects).
 
 Scenarios on the M5 (320x240 `Rgb565`): `line` (48 points), `bar` (6 bars,
-`Fixed(12)`), `pie` (5 slices, radius 50), `k_sqrt`, `k_sin`, `k_cos`
+`Fixed(16)`), `pie` (5 slices, radius 50), `k_sqrt`, `k_sin`, `k_cos`
 (2048 inputs each), `k_line` (64 lines), `k_rect` (32 rects). The M5 charts
 differ in size from the FRDM ones: do not compare absolute numbers across boards,
 compare the gain of each switch.
