@@ -27,7 +27,17 @@ The crate contains:
 
 The host reference runs the same code with `NoProbe`. A board run is then
 checked by comparing its lines with the host's: `draw=`, and `fnv=`/`lit=`
-where the target keeps a frame. Run `cargo doc --manifest-path
+where the target keeps a frame. The `reference` example prints those lines
+for a board, and `hardware/run.sh check <board> <log>` compares a board log
+with them:
+
+```sh
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <frdm-mcxa153|m5stack-core-basic>
+```
+
+The `draw=` of this crate is not the `fnv=` that `hardware/camera-check/render`
+prints in its `REF` lines; that is a separate hash of drawn pixels and is not
+comparable with a board value. Run `cargo doc --manifest-path
 hardware/chart-bench/Cargo.toml --open` for the item-level documentation.
 
 ## What a firmware supplies
@@ -339,7 +349,8 @@ that used the same backend.
 ## Tests and builds
 
 Run the host tests (unit tests, plus `tests/protocol.rs` for the protocol,
-the `RUN`/`END` lines and the checksums):
+the `RUN`/`END` lines and the checksums, and `tests/line_format.rs` for the
+exact grammar of every line it prints):
 
 ```sh
 cargo test --manifest-path hardware/chart-bench/Cargo.toml
