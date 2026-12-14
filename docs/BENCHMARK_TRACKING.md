@@ -50,6 +50,7 @@ Actions tab.
 | `display_optimizations` | Full |
 | `simple_display_bench` | Full |
 | `platform_optimizations` | Full |
+| `chart_types_draw` | Full (declares `required-features` in `Cargo.toml`: `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars`; `--all-features` covers them) |
 
 `chart_benchmarks` needs the `pie` feature, so it is not part of the memory matrix.
 
@@ -64,6 +65,9 @@ cargo bench --all-features --bench simple_benchmarks
 
 # One memory feature set
 cargo bench --no-default-features --features "no_std,basic-charts,integer-math" --bench memory_benchmarks
+
+# One bench target (e.g. the per-chart-type draw cost)
+cargo bench --all-features --bench chart_types_draw -- --quick
 
 # Compile only
 cargo bench --all-features --no-run
@@ -89,9 +93,6 @@ cargo flamegraph --bench chart_benchmarks -- --bench
 cargo build --release --examples
 valgrind --tool=massif target/release/examples/line_chart
 ms_print massif.out.*
-
-# Embedded targets
-cargo bench --target thumbv7em-none-eabihf --bench platform_benchmarks
 ```
 
 ## Notes
