@@ -30,9 +30,10 @@ cargo run --release                     # flashes once and attaches RTT
 
 Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
 it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
-end each line with `\n`. Wait for the line `READY frdm-mcxa153`. At boot the
-firmware also runs the three chart scenarios once (RUN lines with `i=0`); these
-are not part of the protocol.
+end each line with `\n`. At boot the firmware prints the banner
+`READY board=frdm-mcxa153 backend=<backend>` and then `READY frdm-mcxa153`;
+wait for the second. Before them it also runs the three chart scenarios once
+(`RUN scn=... i=0` lines); these are not part of the protocol.
 
 **M5Stack Core Basic** (UART0 over the USB serial port, 115200 8N1):
 
@@ -44,25 +45,38 @@ cargo run --release                     # espflash, once
 
 Then open the serial port with any terminal that sends `\n` line ends
 (`\r\n` is accepted), for example `picocom -b 115200 /dev/ttyUSB0`. Wait for
-`READY m5stack-core-basic`. **Do not send a command while a `run` is in
+`READY board=m5stack-core-basic backend=<backend>` (`<backend>` is the math
+backend built in, `floating-point` by default; it is a build-time choice). **Do not send a command while a `run` is in
 progress**: the UART FIFO is 128 bytes and is not read until `END`.
 
-> **M5Stack:** the firmware in `hardware/m5stack-core-basic` now speaks the
-> chart-bench protocol (`list`, `std`, `run kind=...`, `READY board=...`; see
-> [README.md](README.md#m5stack-core-basic-commands-on-the-serial-port)). It
-> has no `scn`/`opt` commands and no kernel scenarios; the M5 parts of this
-> file describe the earlier firmware of commit `89a3f5f`.
+> **Both protocols.** Both firmwares also speak chart-bench's protocol
+> (`list`, `std [reps=<n>]`, `run kind=<line|bar|pie> [n=<n>] [radius=<r>]
+> [reps=<n>]`, `help`; one `RUN board=...` line per run, with `draw=`, then
+> `END`; see [chart-bench/README.md](chart-bench/README.md)). The commands in
+> this file are the switch protocol described below. On the M5 it lives in
+> `hardware/m5stack-core-basic/src/switches.rs`, on the FRDM in
+> `hardware/frdm-mcxa153/src/main.rs`; `help` and `list` print the lines of
+> both. If a firmware changes, rerun `list` and use what it prints.
 >
-> Note on sources: the FRDM firmware is read from the merged
-> `hardware/frdm-mcxa153/src/main.rs`. The M5Stack firmware is not merged
-> (its review is held for lack of an esp toolchain); the names below are from
-> commit `28b5bbbb` (`hardware/m5stack-core-basic/src/main.rs`). It has not
-> been built here. If the M5 firmware changes, rerun `list` and use what it
-> prints.
+> **Which `END`.** `scn` and `opt` answer with `OK ...` and then a bare `END`;
+> `run <n>` ends with `END n=<n>` (n = runs that printed a line). Every
+> non-empty command ends with a line starting with `END`, so wait for that,
+> not for a bare `END`. `hardware/run.sh` currently waits for a bare `END`,
+> so use it for `list` and `std`, not for `run <n>`, until it accepts
+> `END n=<n>`.
+>
+> **Checksums.** `fnv=` in the `RUN scn=...` lines is described below. The
+> `fnv=` printed by `hardware/camera-check/render` (`REF scn=... fnv=`) is a
+> different hash and is not comparable with any board value. To check a board
+> log against the host, use chart-bench's `draw=` (and, on the FRDM, `fnv=`
+> and `lit=`) with `hardware/run.sh check <board> <log>`, which compares it
+> with `cargo run -q --manifest-path hardware/chart-bench/Cargo.toml
+> --example reference -- <board>`.
 
 Common commands (both boards): `help`, `list`, `scn <name>`,
-`opt <name> <value>`, `run <n>` with n in 1..=1000. Bad input answers `ERR ...`.
-`run <n>` prints one `RUN ...` line per run, then `END n=<n>`.
+`opt <name> <value>`, `run <n>` with n in 1..=1000 (a bare number; `run kind=...`
+is chart-bench's). Bad input answers `ERR <reason>` and `END`. `run <n>`
+prints one `RUN scn=...` line per run, then `END n=<n>`.
 
 ## 2. What is compared with what
 
@@ -199,7 +213,9 @@ run 5
 ```
 
 RUN line: `RUN scn=<s> sqrt=<off|on> sin=<off|on> cos=<off|on> line=<off|on> rect=<off|on> i=<k> cycles=<n> stack=<bytes> fnv=<8 hex> lit=<pixels>`,
-then `END n=<n>`. For `k_sqrt`, `k_sin`, `k_cos`, fnv hashes the result bits.
+then `END n=<n>`. For `k_sqrt`, `k_sin`, `k_cos`, fnv hashes the result bits;
+for every other scenario it is FNV-1a over the 1024 bytes of the 128x64 frame
+(the same `fnv=` and `lit=` chart-bench prints for the standard scenarios).
 `cycles` is core clock cycles; the core clock was not measured, so report cycles.
 
 ### M5Stack Core Basic
@@ -257,7 +273,9 @@ run 5
 ```
 
 RUN line: `RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>`, then
-`END n=<n>`. The M5 prints no stack or `lit` field. After every run the
+`END n=<n>`. For `line`, `bar` and `pie`, `fnv` is chart-bench's draw-stream
+checksum of the chart's `DrawTarget` calls (the `draw=` of `run kind=<k>`); for
+the kernels it hashes result bits or pixels. The M5 prints no stack or `lit` field. After every run the
 firmware draws the label `<scn> <platform> <renderer> fnv=<8 hex>` in the top
 16 rows of the panel.
 

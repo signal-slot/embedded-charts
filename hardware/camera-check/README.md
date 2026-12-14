@@ -6,8 +6,9 @@ runs **on a node, before a camera capture**: attach the board's serial
 adapter, flash the command-driven image once, and put each scenario on the
 screen.
 
-The authoritative sources are `hardware/m5stack-core-basic/src/main.rs` (module
-doc and `handle`) and the `list` command of the flashed image. Another plan may
+The authoritative sources are `hardware/m5stack-core-basic/src/main.rs` and
+`switches.rs` (module docs), `hardware/chart-bench` and the `list` command of
+the flashed image. Another plan may
 change the scenarios; if `list` disagrees with this file, trust `list`.
 
 ## 1. Attach the serial adapter over USB/IP
@@ -62,25 +63,34 @@ picocom -b 115200 /dev/ttyUSB0      # replace with the tty from step 1; exit: Ct
 Press the board's reset button if you missed it, and wait for:
 
 ```
-READY m5stack-core-basic
+READY board=m5stack-core-basic backend=<backend>
 ```
 
-At boot the panel is black with the banner `line native none fnv=00000000` in
-the top 16 rows (y 0..16, the strip reserved for the camera).
+(`<backend>` is the math backend the image was built with, `floating-point` by
+default; it is a build-time choice, not a command.) At boot the panel is
+black and the top 16 rows (y 0..16, the strip reserved for the camera) are
+empty: the firmware draws no label until the first run. (`render` writes a
+`boot.png` with the label `line native none fnv=00000000` in the strip; the
+board does not draw it, which is why the compare commands ignore the strip.)
 
-Commands are case-sensitive. **Do not send a command while a `run` is in
+Commands are case-sensitive; every command ends with a line starting with
+`END`. **Do not send a command while a `run` is in
 progress** (the UART FIFO is 128 bytes and is not read until `END`).
 
 | Send | Reply |
 |---|---|
-| `help` | `CMD help \| list \| scn <name> \| opt <name> <value> \| run <n 1..=1000>` |
-| `list` | `SCN <name> <parameters>` per scenario, then `OPT <name> <values> default=<v> <description>` per switch |
-| `scn <name>` | `OK scn=<name>`, or `ERR unknown scenario` |
-| `opt <name> <value>` | `OK opt <name>=<value>`, or `ERR unknown option` / `ERR bad value for <name>` |
-| `run <n>` | `n` lines `RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>`, then `END n=<n>` |
+| `help` | `INFO commands: scn <name> \| opt <name> <value> \| run <n 1..1000>`, two more `INFO` lines for the switches, then chart-bench's `INFO` lines, then `END` |
+| `list` | `SCN <name> <parameters>` per switch scenario, `OPT <name> <values> default=<v> <description>` per switch, then chart-bench's `SCENARIO name=<name> kind=<k> n=<n> radius=<r>` lines, then `END` |
+| `scn <name>` | `OK scn=<name>`, `END`; or `ERR unknown scenario` |
+| `opt platform <native\|generic\|math>`, `opt renderer <none\|tft>` | `OK opt <name>=<value>`, `END`; or `ERR unknown option` / `ERR bad value for <name>` |
+| `run <n>` (a bare number) | `n` lines `RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>`, then `END n=<n>` |
+| `std [reps=<n>]` | chart-bench: one `RUN board=... name=... draw=<8 hex> ...` line per standard scenario, then `END` |
+| `run kind=<line\|bar\|pie> [n=<n>] [radius=<r>] [reps=<n>]` | chart-bench: one `RUN board=...` line, then `END` |
 
-Any other input answers `ERR unknown command`, `ERR bad arguments` or
-`ERR run count must be 1..=1000`; the firmware never panics on bad input.
+Bad input answers `ERR <reason>` and `END` (for example `ERR unknown command`,
+`ERR bad arguments`, `ERR run count must be 1..1000`, `ERR line too long`);
+the firmware never panics on bad input. The `RUN board=...` line is described
+in [../chart-bench/README.md](../chart-bench/README.md).
 
 First ask the image which scenarios it has:
 
@@ -109,15 +119,22 @@ produces:
 
 ```
 OK scn=line
+END
 RUN scn=line platform=native renderer=none i=0 us=<t> fnv=<8 hex>
 END n=1
 ```
 
+(the first two lines answer `scn line`, the last two `run 1`)
+
 After the run the strip is cleared and redrawn with the banner
 `<scn> <platform> <renderer> fnv=<8 hex>` (for example
 `line native none fnv=1a2b3c4d`). The `fnv` in the banner equals the one in the
-`RUN` line: write it down per scenario, it is the frame checksum from the
-real board and identifies which frame the camera saw. `us` is a timing, not
+`RUN` line: write it down per scenario, it identifies which frame the camera
+saw. For `line`, `bar` and `pie` it is chart-bench's draw-stream checksum, the
+`draw=` of `run kind=<k>`, which `hardware/run.sh check` compares with the host
+(see "Two checksums" below). After a chart-bench command (`std`,
+`run kind=...`) the strip shows `<name> us=<us> draw=<8 hex>` of its last
+`RUN` line instead. `us` is a timing, not
 needed here. Leave the platform and renderer switches at their defaults
 (`native`, `none`) for reference-comparable frames; `opt` is only needed for
 the timing measurements in `hardware/MEASURING.md`.
@@ -141,9 +158,11 @@ cargo run --release --locked -- --out "$TMPDIR/refs"
 
 This writes `boot.png`, `line.png`, `bar.png`, `pie.png` and the `k_*` frames
 into the directory and prints `REF scn=<name> fnv=<8 hex> file=<path>` per
-frame. For `line`, `bar` and `pie` the `fnv` must equal the one the board
-printed in its `RUN` line (and shows in its banner); a mismatch means the
-firmware and the renderer have diverged. See `render/README.md`.
+frame. This `fnv` is render's own picture hash (FNV-1a over x, y and the
+Rgb565 value of every pixel drawn, in draw order). It is **not** the checksum
+the board reports: the board's `fnv` for `line`, `bar` and `pie` is
+chart-bench's draw-stream checksum, so the two differ. Do not compare them;
+see "Two checksums" below.
 
 ### 2. Capture a still with tailvision-02
 
@@ -218,9 +237,28 @@ What the verdicts mean:
   not a verdict.
 
 The `fnv` in the board's banner and `RUN` line tells you which frame the
-camera saw: it must equal the `REF` fnv for `line`, `bar` and `pie`. For `k_*`
-a difference is expected (the renderer uses `GenericPlatform`), and those
+camera saw, but it is not comparable with the `REF` fnv (see below). The `k_*`
 frames draw nothing below the strip, so there is little to compare.
+
+### Two checksums
+
+| Where | Name | Definition | Compare with |
+|---|---|---|---|
+| Board, `std` / `run kind=...` (`RUN board=...`) | `draw=` | chart-bench's FNV-1a over every `DrawTarget` call the chart makes (`HashTarget`, see `../chart-bench/README.md`) | the host reference |
+| Board, `run <n>` (`RUN scn=...`) and the strip label | `fnv=` | for `line`, `bar`, `pie` the same value as `draw=`; for `k_*` a hash of the result bits or pixels | the host reference for `line`/`bar`/`pie` only |
+| `camera-check/render` (`REF scn=... fnv=`) | `fnv=` | its own hash of each drawn pixel (x, y, Rgb565) | nothing on the board; it only names the reference image |
+
+To check a board log, compare it with the host reference, not with `REF`:
+
+```sh
+hardware/run.sh m5stack-core-basic std > m5.log
+hardware/run.sh check m5stack-core-basic m5.log
+# the expected lines themselves:
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- m5stack-core-basic
+```
+
+(`check` runs that `reference` example itself unless you give it a reference
+file.) The camera compares pictures; `check` compares checksums.
 
 ### 4. Loop over all scenarios
 
