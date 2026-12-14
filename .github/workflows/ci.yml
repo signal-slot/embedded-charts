@@ -276,15 +276,23 @@ jobs:
       run: cargo +esp build -Zbuild-std=core --target xtensa-esp32-none-elf --no-default-features --features "no_std,line,bar,pie"
 
   no-alloc-link:
-    name: No-allocator Link
+    name: No-allocator Link (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - thumbv6m-none-eabi
+          - thumbv7em-none-eabihf
+          - thumbv8m.main-none-eabi
+          - riscv32imac-unknown-none-elf
     steps:
     - uses: actions/checkout@v4
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
-        targets: thumbv6m-none-eabi
+        targets: ${{ matrix.target }}
 
     - name: Cache cargo registry
       uses: actions/cache@v4
@@ -293,13 +301,13 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           tests/no-alloc-link/target
-        key: ${{ runner.os }}-cargo-no-alloc-link-${{ hashFiles('tests/no-alloc-link/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-no-alloc-link-${{ matrix.target }}-${{ hashFiles('tests/no-alloc-link/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-no-alloc-link-
+          ${{ runner.os }}-cargo-no-alloc-link-${{ matrix.target }}-
 
     - name: Link a binary without a global allocator
       working-directory: tests/no-alloc-link
-      run: cargo build --release
+      run: cargo build --release --target ${{ matrix.target }}
 
   stack-usage:
     name: Stack Usage (QEMU Cortex-M33)
