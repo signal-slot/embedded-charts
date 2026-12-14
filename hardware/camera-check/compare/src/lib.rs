@@ -25,7 +25,8 @@ camera-compare: coarse check of a camera photo of the M5Stack Core Basic's
 
 USAGE:
     camera-compare --capture <photo.(jpg|png)> --reference <ref.png>
-                   [--corners x0,y0,x1,y1,x2,y2,x3,y3 | --calibration <file.toml>]
+                   [--corners x0,y0,x1,y1,x2,y2,x3,y3 |
+                    --calibration <file.toml> [--screen <name>]]
                    [--save-warped <out.png>] [--save-diff <out.png>]
                    [--ignore x,y,w,h]... [threshold options]
 
@@ -39,6 +40,11 @@ OPTIONS:
     --reference <file>       320x240 reference PNG
     --corners <8 numbers>    panel corners, TL TR BR BL, as x,y pairs
     --calibration <file>     file with a `corners = [x0, y0, ..., y3]` line
+    --screen <name>          with --calibration: read the `corners` of the
+                             `[name]` section instead of the top-level ones
+                             (e.g. frdm-mcxa153); `rough_corners` is never
+                             read. Corners are in panel order (TL TR BR BL
+                             of the panel), also for a rotated screen.
     --save-warped <file>     write the straightened 320x240 capture
     --save-diff <file>       write a difference picture (red: missing,
                              blue: extra, grey: ignored)
@@ -66,7 +72,8 @@ EXIT STATUS: 0 PASS, 1 FAIL (including screen not found), 2 error.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Screen {
     Corners([Pt; 4]),
-    Calibration(PathBuf),
+    /// A calibration file and, with `--screen`, the section to read.
+    Calibration(PathBuf, Option<String>),
     Detect,
 }
 
@@ -112,24 +119,70 @@ pub fn parse_corners(s: &str) -> Result<[Pt; 4], String> {
 }
 
 /// Read the `corners = [x0, y0, x1, y1, x2, y2, x3, y3]` line of a
-/// calibration file (TOML syntax; other keys and `#` comments are ignored).
+/// calibration file (TOML syntax; other keys and `#` comments are ignored):
+/// the default screen's, i.e. the one before any `[section]` header.
 pub fn parse_calibration(text: &str) -> Result<[Pt; 4], String> {
+    parse_calibration_screen(text, None)
+}
+
+/// The corners of one screen of a calibration file. Lines before the first
+/// `[section]` header belong to the default screen (`screen` = None); a
+/// `[name]` header starts screen `name`. Only `corners` is read;
+/// `rough_corners` and every other key are ignored.
+pub fn parse_calibration_screen(text: &str, screen: Option<&str>) -> Result<[Pt; 4], String> {
+    let mut current: Option<String> = None;
+    let mut sections: Vec<String> = Vec::new();
+    let mut found: Option<&str> = None;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(h) = line.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            let name = h.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+            current = Some(name.to_string());
+            if !sections.iter().any(|s| s == name) {
+                sections.push(name.to_string());
+            }
+            continue;
+        }
         let Some(rest) = line.strip_prefix("corners") else {
             continue;
         };
         let Some(rest) = rest.trim_start().strip_prefix('=') else {
             continue;
         };
+        if current.as_deref() != screen {
+            continue;
+        }
         let inner = rest
             .trim()
             .strip_prefix('[')
             .and_then(|r| r.strip_suffix(']'))
             .ok_or("calibration: `corners` must be a one-line array [x0, y0, ..., y3]")?;
+        found = Some(inner);
+        break;
+    }
+    if let Some(inner) = found {
         return parse_corners(inner).map_err(|e| e.replace("--corners", "calibration corners"));
     }
-    Err("calibration: no `corners = [...]` line".into())
+    match screen {
+        None if sections.is_empty() => Err("calibration: no `corners = [...]` line".into()),
+        None => Err(format!(
+            "calibration: no top-level `corners = [...]` line (sections: {}); \
+             select one with --screen <name>",
+            sections.join(", ")
+        )),
+        Some(name) if sections.iter().any(|s| s == name) => Err(format!(
+            "calibration: section [{name}] has no `corners = [...]` line \
+             (`rough_corners` is not read: it is not a calibration)"
+        )),
+        Some(name) => Err(format!(
+            "calibration: no section [{name}] (found: {})",
+            if sections.is_empty() {
+                "none".to_string()
+            } else {
+                sections.join(", ")
+            }
+        )),
+    }
 }
 
 /// The calibration line for `corners`, rounded to 0.1 px.
@@ -148,6 +201,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
     let mut reference = None;
     let mut corners = None;
     let mut calibration = None;
+    let mut screen_name = None;
     let mut save_warped = None;
     let mut save_diff = None;
     let mut params = Params::default();
@@ -164,6 +218,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
             "--reference" => reference = Some(PathBuf::from(value()?)),
             "--corners" => corners = Some(parse_corners(&value()?)?),
             "--calibration" => calibration = Some(PathBuf::from(value()?)),
+            "--screen" => screen_name = Some(value()?),
             "--save-warped" => save_warped = Some(PathBuf::from(value()?)),
             "--save-diff" => save_diff = Some(PathBuf::from(value()?)),
             "--ignore" => {
@@ -183,10 +238,13 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
     if params.cell == 0 {
         return Err("--cell must be at least 1".into());
     }
+    if screen_name.is_some() && calibration.is_none() {
+        return Err("--screen needs --calibration <file>".into());
+    }
     let screen = match (corners, calibration) {
         (Some(_), Some(_)) => return Err("give --corners or --calibration, not both".into()),
         (Some(c), None) => Screen::Corners(c),
-        (None, Some(f)) => Screen::Calibration(f),
+        (None, Some(f)) => Screen::Calibration(f, screen_name),
         (None, None) => Screen::Detect,
     };
     Ok(Command::Run(Box::new(Args {
@@ -274,9 +332,16 @@ pub fn run(args: &Args) -> Result<i32, String> {
     let reference = Image::load(&args.reference)?;
     let corners = match &args.screen {
         Screen::Corners(c) => Some(*c),
-        Screen::Calibration(f) => {
+        Screen::Calibration(f, name) => {
             let text = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-            Some(parse_calibration(&text).map_err(|e| format!("{}: {e}", f.display()))?)
+            if let Some(n) = name {
+                // Not on the CAMCHECK line: other docs rely on its format.
+                eprintln!("camera-compare: screen section [{n}] of {}", f.display());
+            }
+            Some(
+                parse_calibration_screen(&text, name.as_deref())
+                    .map_err(|e| format!("{}: {e}", f.display()))?,
+            )
         }
         Screen::Detect => None,
     };

@@ -8,7 +8,7 @@ use std::process::Command;
 use camera_compare::compare::Params;
 use camera_compare::homography::{rect_corners, Homography, Pt};
 use camera_compare::img::{to_u8, Gray, Image};
-use camera_compare::{check, parse_args, parse_calibration, Verdict};
+use camera_compare::{check, parse_args, parse_calibration, parse_calibration_screen, Verdict};
 
 const ORANGE: [f32; 3] = [1.0, 0.647, 0.0];
 const SKY: [f32; 3] = [0.0, 0.749, 1.0];
@@ -391,13 +391,107 @@ fn parses_arguments_and_calibration() {
     assert!(args(&["--capture", "c"]).is_err());
     assert!(args(&["--bogus"]).is_err());
 
-    let text = "# tailvision-02\n[screen]\ncorners = [210.0, 170, 1060, 140, 1090, 790, 185, 805] # TL TR BR BL\n";
+    let text =
+        "# tailvision-02\ncorners = [210.0, 170, 1060, 140, 1090, 790, 185, 805] # TL TR BR BL\n";
     assert_eq!(parse_calibration(text).unwrap(), QUAD);
     assert!(parse_calibration("corner = 1").is_err());
     assert_eq!(
         parse_calibration(&camera_compare::calibration_line(&QUAD)).unwrap(),
         QUAD
     );
+}
+
+const ROUGH: &str = "rough_corners = [1, 2, 3, 4, 5, 6, 7, 8]";
+const OTHER: [Pt; 4] = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]];
+
+#[test]
+fn parses_calibration_sections() {
+    let sec = |t: &str, n: &str| parse_calibration_screen(t, Some(n));
+    // Default plus a section.
+    let both = "corners = [210, 170, 1060, 140, 1090, 790, 185, 805]\n\
+                # shield\n[frdm-mcxa153]\nname = \"x\"\ncorners = [1, 2, 3, 4, 5, 6, 7, 8] # c\n";
+    assert_eq!(parse_calibration(both).unwrap(), QUAD);
+    assert_eq!(sec(both, "frdm-mcxa153").unwrap(), OTHER);
+    // Section only: no default screen, and the error names the sections.
+    let only = "[frdm-mcxa153]\ncorners = [1, 2, 3, 4, 5, 6, 7, 8]\n";
+    assert_eq!(sec(only, "frdm-mcxa153").unwrap(), OTHER);
+    let e = parse_calibration(only).unwrap_err();
+    assert!(e.contains("frdm-mcxa153") && e.contains("--screen"), "{e}");
+    // Corners after a header never leak into the default screen.
+    let late = "[a]\ncorners = [1, 2, 3, 4, 5, 6, 7, 8]\n";
+    assert!(parse_calibration(late).is_err());
+    // Missing section.
+    let e = sec(both, "nope").unwrap_err();
+    assert!(e.contains("no section [nope]"), "{e}");
+    assert!(sec("", "nope").is_err());
+    // rough_corners only: not read, and the message says so.
+    let rough = format!("[frdm-mcxa153]\n{ROUGH}\n");
+    let e = sec(&rough, "frdm-mcxa153").unwrap_err();
+    assert!(
+        e.contains("no `corners") && e.contains("rough_corners"),
+        "{e}"
+    );
+    assert!(parse_calibration(&format!("{ROUGH}\n")).is_err());
+    // Comments and a commented-out corners line.
+    let c =
+        "# corners = [9, 9, 9, 9, 9, 9, 9, 9]\n[s] # shield\n  # x\ncorners=[1,2,3,4,5,6,7,8]\n";
+    assert_eq!(sec(c, "s").unwrap(), OTHER);
+    // Bad array.
+    assert!(sec("[s]\ncorners = [1, 2, 3]\n", "s").is_err());
+    // The committed calibration is unchanged: top-level corners, no sections.
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/tailvision-02.toml"),
+    )
+    .unwrap();
+    let c = parse_calibration(&text).unwrap();
+    assert_eq!(c[0], [891.8, 222.0]);
+    assert_eq!(c[3], [905.8, 339.0]);
+    assert!(sec(&text, "frdm-mcxa153").is_err());
+}
+
+#[test]
+fn screen_option_needs_calibration() {
+    let args = |v: &[&str]| parse_args(v.iter().map(|s| s.to_string()));
+    let base = ["--capture", "c", "--reference", "r"];
+    let with = |extra: &[&str]| args(&[&base[..], extra].concat());
+    assert!(with(&["--screen", "s"])
+        .unwrap_err()
+        .contains("--calibration"));
+    assert!(with(&["--screen", "s", "--corners", "1,2,3,4,5,6,7,8"]).is_err());
+    let camera_compare::Command::Run(a) =
+        with(&["--calibration", "f.toml", "--screen", "s"]).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        a.screen,
+        camera_compare::Screen::Calibration("f.toml".into(), Some("s".into()))
+    );
+}
+
+/// A panel that appears rotated by 180 degrees in the frame: corners given
+/// in panel order (panel TL is the bottom-right of the picture) straighten
+/// it; the same corners in picture order do not.
+#[test]
+fn rotated_panel_works_with_corners_in_panel_order() {
+    let rotated = Image {
+        width: 320,
+        height: 240,
+        pixels: {
+            let r = reference(FULL);
+            (0..320 * 240)
+                .map(|i| r.pixels[320 * 240 - 1 - i])
+                .collect()
+        },
+    };
+    let cap = film(&rotated, 0x5eed);
+    let want = reference(FULL);
+    let panel_order = [QUAD[2], QUAD[3], QUAD[0], QUAD[1]];
+    let v = run_check(&cap, &want, Some(panel_order));
+    assert!(v.pass(), "{}", line(&v));
+    assert!(line(&v).contains("screen=given"));
+    let v = run_check(&cap, &want, Some(QUAD));
+    assert!(!v.pass(), "{}", line(&v));
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -474,6 +568,48 @@ fn cli_end_to_end() {
     assert!(
         out.contains("screen=given") && out.contains("verdict=PASS"),
         "{out}"
+    );
+
+    // A section of a two-screen file; the default screen's corners are wrong
+    // on purpose, so a PASS proves the section was read.
+    std::fs::write(
+        &cal,
+        format!(
+            "corners = [1, 1, 2, 1, 2, 2, 1, 2]\n[other]\nrough_corners = [1, 2, 3, 4, 5, 6, 7, 8]\n\
+             [frdm-mcxa153]\n{corners_line}\n"
+        ),
+    )
+    .unwrap();
+    let sc = |extra: &[&str]| {
+        let mut a = vec!["--capture", &s(&cap), "--reference", &s(&good)]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        a.extend(["--calibration".into(), s(&cal)]);
+        a.extend(extra.iter().map(|x| x.to_string()));
+        let a: Vec<&str> = a.iter().map(|x| x.as_str()).collect();
+        cli(&a)
+    };
+    let (code, out) = sc(&["--screen", "frdm-mcxa153"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("screen=given") && out.contains("verdict=PASS"),
+        "{out}"
+    );
+    assert_eq!(sc(&[]).0, 1); // default screen: wrong corners, FAIL
+    assert_eq!(sc(&["--screen", "missing"]).0, 2);
+    assert_eq!(sc(&["--screen", "other"]).0, 2); // rough_corners only
+    assert_eq!(
+        cli(&[
+            "--capture",
+            &s(&cap),
+            "--reference",
+            &s(&good),
+            "--screen",
+            "x"
+        ])
+        .0,
+        2
     );
 
     // Given corners against the wrong reference: FAIL, exit 1.
