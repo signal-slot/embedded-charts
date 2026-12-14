@@ -12,6 +12,10 @@ cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"
 cortex-m-semihosting = "0.5"
 
+[features]
+# Builds the legend/axes/grid part scenarios instead of the default ones.
+parts = []
+
 # Standalone: not part of the main package or any workspace.
 [workspace]
 
