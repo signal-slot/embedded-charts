@@ -11,6 +11,8 @@
 
 use std::path::PathBuf;
 
+pub mod boot;
+
 use camera_compare::homography::{self, rect_corners, Homography, Pt};
 use camera_compare::img::{Gray, Image};
 
@@ -37,20 +39,34 @@ USAGE:
     camera-calibrate --capture <still.(jpg|png)> --reference <ref.png>
                      --corners x0,y0,x1,y1,x2,y2,x3,y3
                      [--ignore x,y,w,h]... [--save-warped <out.png>]
+    camera-calibrate --boot-pattern --capture <still.(jpg|png)>
+                     [--region x0,y0,x1,y1] [--reference <boot.png>
+                     [--ignore x,y,w,h]...] [--save-warped <out.png>]
 
 The corners are rough top-left, top-right, bottom-right and bottom-left
 outer corners of the visible panel area in capture pixels (panel order: TL
 is the corner of the panel's pixel (0,0), wherever it is in the still).
 The panel must show exactly the reference (normally 320x240).
 
+With --boot-pattern the rough corners come from the FRDM shield's boot
+calibration pattern (frdm-shield draw_boot: black panel, white border,
+12x12 squares in the corners, TL red, TR green, BR blue, BL yellow): the
+four squares are found by colour, and the homography of their centres
+gives the panel's outer corners, its rotation and whether it is mirrored.
+With --reference (a rendered boot pattern) the corners are then refined.
+
 OPTIONS:
     --capture <file>       camera still (PNG or JPEG)
+    --boot-pattern         find the corners from the boot pattern's squares
+    --region <x0,y0,x1,y1> with --boot-pattern: search only this capture-
+                           pixel box (end exclusive)
     --reference <file>     reference PNG of what the panel shows
     --corners <8 numbers>  rough panel corners, TL TR BR BL, as x,y pairs
     --ignore <x,y,w,h>     leave a reference-pixel rectangle out of the
                            correlation (repeatable)
     --save-warped <file>   write the capture straightened with the refined
-                           corners, at the reference's size
+                           corners, at the reference's size (320x240 for
+                           --boot-pattern without --reference)
     -h, --help             print this help
 
 OUTPUT:
@@ -58,17 +74,30 @@ OUTPUT:
     end correlation=<c> moves=<n> evaluations=<n>
     corners = [x0, y0, x1, y1, x2, y2, x3, y3]     (rounded to 0.1 px)
 
+  with --boot-pattern, before those (start/end only with --reference):
+    square <colour> centre=(x, y) pixels=<n> peak=<chroma>   (x4)
+    orientation rotation=<deg> quarter=<0|90|180|270> mirrored=<yes|no>
+    panel (0,0) is the <top-left|top-right|bottom-right|bottom-left> corner
+    boot corners=[...]                              (only with --reference)
+  The last line is always the `corners = [...]` line.
+
 EXIT STATUS: 0 done, 2 error (bad arguments, unreadable image, degenerate
-corners).
+corners, fewer than four boot squares found: the message names the missing
+colours).
 ";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Args {
     pub capture: PathBuf,
-    pub reference: PathBuf,
-    pub corners: [Pt; 4],
+    /// Required unless `boot_pattern`.
+    pub reference: Option<PathBuf>,
+    /// Required unless `boot_pattern` (then not allowed).
+    pub corners: Option<[Pt; 4]>,
     pub ignore: Vec<[usize; 4]>,
     pub save_warped: Option<PathBuf>,
+    pub boot_pattern: bool,
+    /// `[x0, y0, x1, y1]`, only with `boot_pattern`.
+    pub region: Option<[usize; 4]>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -104,6 +133,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
     let mut corners = None;
     let mut ignore = Vec::new();
     let mut save_warped = None;
+    let mut boot_pattern = false;
+    let mut region = None;
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(Command::Help);
@@ -114,6 +145,14 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
             "--reference" => reference = Some(PathBuf::from(value()?)),
             "--corners" => corners = Some(parse_corners(&value()?)?),
             "--save-warped" => save_warped = Some(PathBuf::from(value()?)),
+            "--boot-pattern" => boot_pattern = true,
+            "--region" => {
+                let v: Vec<usize> = numbers(&value()?, 4, "--region")?;
+                if v[2] <= v[0] || v[3] <= v[1] {
+                    return Err("--region: need x0 < x1 and y0 < y1".into());
+                }
+                region = Some([v[0], v[1], v[2], v[3]]);
+            }
             "--ignore" => {
                 let v: Vec<usize> = numbers(&value()?, 4, "--ignore")?;
                 ignore.push([v[0], v[1], v[2], v[3]]);
@@ -121,12 +160,33 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
             _ => return Err(format!("unknown argument `{a}`")),
         }
     }
+    let capture = capture.ok_or("--capture is required")?;
+    if boot_pattern {
+        if corners.is_some() {
+            return Err("--corners and --boot-pattern exclude each other".into());
+        }
+        if reference.is_none() && !ignore.is_empty() {
+            return Err("--ignore needs --reference".into());
+        }
+    } else {
+        if region.is_some() {
+            return Err("--region needs --boot-pattern".into());
+        }
+        if reference.is_none() {
+            return Err("--reference is required".into());
+        }
+        if corners.is_none() {
+            return Err("--corners is required".into());
+        }
+    }
     Ok(Command::Run(Box::new(Args {
-        capture: capture.ok_or("--capture is required")?,
-        reference: reference.ok_or("--reference is required")?,
-        corners: corners.ok_or("--corners is required")?,
+        capture,
+        reference,
+        corners,
         ignore,
         save_warped,
+        boot_pattern,
+        region,
     })))
 }
 
@@ -338,16 +398,56 @@ pub fn refine(capture: &Gray, target: &Target, start: &[Pt; 4]) -> Result<Refine
     })
 }
 
-/// Run the CLI: load, refine, print, optionally save the warped view.
+/// Run the CLI: load, (locate,) refine, print, optionally save the warped
+/// view.
 pub fn run(args: &Args) -> Result<(), String> {
     let capture = Image::load(&args.capture)?;
-    let reference = Image::load(&args.reference)?;
+    let start = if args.boot_pattern {
+        let l = boot::locate(&capture, args.region)?;
+        for b in &l.blobs {
+            println!(
+                "square {} centre=({:.1}, {:.1}) pixels={} peak={:.2}",
+                b.colour.name(),
+                b.centre[0],
+                b.centre[1],
+                b.pixels,
+                b.peak
+            );
+        }
+        let o = &l.orientation;
+        println!(
+            "orientation rotation={:.1} quarter={} mirrored={}",
+            o.rotation,
+            o.quarter,
+            if o.mirrored { "yes" } else { "no" }
+        );
+        println!("panel (0,0) is the {} corner", o.origin);
+        l.corners
+    } else {
+        args.corners.ok_or("--corners is required")?
+    };
+    let Some(reference) = &args.reference else {
+        println!("{}", corners_line(&start));
+        if let Some(p) = &args.save_warped {
+            homography::warp(&capture, &start, boot::PANEL_WIDTH, boot::PANEL_HEIGHT)
+                .ok_or("corners are degenerate")?
+                .save(p)?;
+        }
+        return Ok(());
+    };
+    if args.boot_pattern {
+        println!(
+            "boot {}",
+            corners_line(&start).replace("corners = ", "corners=")
+        );
+    }
+    let reference = Image::load(reference)?;
     let target = Target::new(&reference, &args.ignore)?;
-    let r = refine(&capture.luma(), &target, &args.corners)?;
+    let r = refine(&capture.luma(), &target, &start)?;
     println!(
         "start correlation={:.4} {}",
         r.start,
-        corners_line(&args.corners).replace("corners = ", "corners=")
+        corners_line(&start).replace("corners = ", "corners=")
     );
     println!(
         "end correlation={:.4} moves={} evaluations={}",
@@ -381,12 +481,51 @@ mod tests {
             c,
             Command::Run(Box::new(Args {
                 capture: "a.jpg".into(),
-                reference: "r.png".into(),
-                corners: [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.5]],
+                reference: Some("r.png".into()),
+                corners: Some([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.5]]),
                 ignore: vec![[0, 0, 320, 16], [1, 2, 3, 4]],
                 save_warped: Some("w.png".into()),
+                boot_pattern: false,
+                region: None,
             }))
         );
+    }
+
+    #[test]
+    fn parses_boot_pattern_command_lines() {
+        let c = parse_args(args(
+            "--boot-pattern --capture a.jpg --region 800,400,1200,800",
+        ))
+        .unwrap();
+        assert_eq!(
+            c,
+            Command::Run(Box::new(Args {
+                capture: "a.jpg".into(),
+                reference: None,
+                corners: None,
+                ignore: vec![],
+                save_warped: None,
+                boot_pattern: true,
+                region: Some([800, 400, 1200, 800]),
+            }))
+        );
+        let c = parse_args(args(
+            "--capture a.jpg --boot-pattern --reference boot.png --ignore 0,0,320,16",
+        ))
+        .unwrap();
+        let Command::Run(a) = c else { panic!() };
+        assert!(a.boot_pattern);
+        assert_eq!(a.reference, Some("boot.png".into()));
+        for bad in [
+            "--boot-pattern",
+            "--boot-pattern --capture a.jpg --corners 1,2,3,4,5,6,7,8",
+            "--boot-pattern --capture a.jpg --region 1,2,3",
+            "--boot-pattern --capture a.jpg --region 10,0,5,10",
+            "--boot-pattern --capture a.jpg --ignore 0,0,1,1",
+            "--capture a.jpg --reference r.png --corners 1,2,3,4,5,6,7,8 --region 0,0,9,9",
+        ] {
+            assert!(parse_args(args(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]
