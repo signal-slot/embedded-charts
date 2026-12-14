@@ -28,6 +28,7 @@ pub enum Kind {
 
 impl Kind {
     /// `line`, `bar` or `pie`.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Kind::Line => "line",
@@ -37,6 +38,7 @@ impl Kind {
     }
 
     /// Parses `line`, `bar` or `pie`.
+    #[must_use]
     pub fn from_bytes(s: &[u8]) -> Option<Self> {
         match s {
             b"line" => Some(Kind::Line),
@@ -78,6 +80,10 @@ const SLICES: [f32; 5] = [30.0, 25.0, 20.0, 15.0, 10.0];
 /// viewport. Builds the data and the chart and draws: what an application
 /// does for one frame. Out of line so that its stack is measured on its own.
 #[inline(never)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "n is at most a few hundred, exact in f32"
+)]
 pub fn draw_line<C, D>(profile: &Profile<C>, n: u32, target: &mut D) -> bool
 where
     C: PixelColor + From<Rgb565> + 'static,
@@ -101,6 +107,10 @@ where
     }
 }
 
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "n is at most a few hundred, exact in f32"
+)]
 /// Bar chart of `n` bars `(i, [30,50,20,60,40,55][i % 6])`.
 #[inline(never)]
 pub fn draw_bar<C, D>(profile: &Profile<C>, n: u32, target: &mut D) -> bool
@@ -130,6 +140,10 @@ where
 }
 
 /// Pie chart of `n` slices `(i + 1, [30,25,20,15,10][i % 5])`.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "n is at most a few hundred, exact in f32"
+)]
 #[inline(never)]
 pub fn draw_pie<C, D>(profile: &Profile<C>, n: u32, radius: u32, target: &mut D) -> bool
 where
