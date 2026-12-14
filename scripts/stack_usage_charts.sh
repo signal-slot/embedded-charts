@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "error: --frames needs a value" >&2; exit 2; }
             frames="$2"; shift 2 ;;
         --frames=*) frames="${1#--frames=}"; shift ;;
-        -h|--help) sed -n "2,26p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
