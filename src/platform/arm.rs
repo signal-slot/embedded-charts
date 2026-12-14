@@ -253,27 +253,6 @@ impl PlatformOptimized for CortexM4Platform {
     }
 }
 
-/// Helper functions for ARM-specific operations
-pub(crate) mod intrinsics {
-    /// Count leading zeros using ARM CLZ instruction
-    #[inline(always)]
-    pub fn clz(x: u32) -> u32 {
-        x.leading_zeros()
-    }
-
-    /// Saturating addition
-    #[inline(always)]
-    pub fn qadd(a: i32, b: i32) -> i32 {
-        a.saturating_add(b)
-    }
-
-    /// Saturating subtraction
-    #[inline(always)]
-    pub fn qsub(a: i32, b: i32) -> i32 {
-        a.saturating_sub(b)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,12 +285,5 @@ mod tests {
     fn platforms_work_on_host() {
         check::<CortexM0Platform>();
         check::<CortexM4Platform>();
-    }
-
-    #[test]
-    fn intrinsics_work() {
-        assert_eq!(intrinsics::clz(1), 31);
-        assert_eq!(intrinsics::qadd(i32::MAX, 1), i32::MAX);
-        assert_eq!(intrinsics::qsub(i32::MIN, 1), i32::MIN);
     }
 }
