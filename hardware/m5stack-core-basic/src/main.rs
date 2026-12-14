@@ -280,7 +280,10 @@ fn main() -> ! {
     let mut lines = LineBuffer::new();
     let mut switches = Switches::new();
     // An RX error (FIFO overflow, framing, glitch) spoils the line it hit.
+    // It only counts while a line is in progress: an error between lines
+    // (a glitch when the port opens) must not refuse the next command.
     let mut rx_error = false;
+    let mut pending = 0usize; // bytes pushed into the current line
     let mut chunk = [0u8; 16];
 
     // The host waits for this line: opening the port may reset the board.
@@ -293,12 +296,17 @@ fn main() -> ! {
         let got = match uart.read(&mut chunk) {
             Ok(got) => got,
             Err(_) => {
-                rx_error = true;
+                rx_error = pending > 0;
                 continue;
             }
         };
         for &b in &chunk[..got] {
-            match lines.push(b) {
+            pending = pending.saturating_add(1);
+            let pushed = lines.push(b);
+            if !matches!(pushed, Push::Pending) {
+                pending = 0;
+            }
+            match pushed {
                 Push::Pending => {}
                 Push::TooLong => {
                     rx_error = false;
