@@ -465,6 +465,8 @@ fn aggregate_large_dataset() -> ChartResult<()> {
 
 ### Embedded System Usage (no_std)
 
+The crate is `no_std` whenever the `std` feature is off, so you do not need the `no_std` feature to build for bare metal. `no_std` is only an alias that enables the `floating-point` (micromath) backend. Items that need `std` or `alloc` (the `std::error::Error` impls, `AxisScale::Custom`) are available only with `std` or `alloc`.
+
 No global allocator is required. With `default-features = false` and the `no_std` feature the crate never references the `alloc` crate, so a bare-metal binary links without `#[global_allocator]` (this was broken in 0.3.0, see [#50](https://github.com/signal-slot/embedded-charts/issues/50)). CI links an allocator-free binary for `thumbv6m-none-eabi` to guard this (see [`tests/no-alloc-link`](tests/no-alloc-link)).
 
 ```toml
@@ -591,6 +593,13 @@ The default features are `std` and `basic-charts`. `std` and `no_std` both enabl
 
 ```toml
 embedded-charts = { version = "0.4", default-features = false, features = ["line", "integer-math"] }
+```
+
+For an FPU-less MCU (for example Cortex-M0+ or M33 without FPU), use a non-float backend and leave `std` and `no_std` out. The crate is `no_std` whenever `std` is off, and every backend builds for bare-metal targets such as `thumbv6m-none-eabi`:
+
+```toml
+[dependencies]
+embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
 ```
 
 #### The `alloc` feature
