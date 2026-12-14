@@ -344,7 +344,6 @@
 //! - [`animation`] - Real-time animations and transitions (feature-gated)
 //! - [`render`] - Low-level rendering primitives
 //! - [`layout`] - Chart layout and positioning
-//! - [`memory`] - Memory management utilities
 //! - [`time`] - Time abstraction for animations
 //! - [`math`] - Mathematical operations abstraction
 //! - [`error`] - Error types and handling
@@ -390,14 +389,13 @@ pub mod axes;
 
 pub mod legend;
 
-// Memory management utilities
+// Fixed-capacity memory pools used internally. Hidden: not part of the
+// stable API (see docs/API_REVIEW.md, section 9).
+#[doc(hidden)]
 pub mod memory;
 
 // Platform-specific optimizations
 pub mod platform;
-
-// Heapless utilities for enhanced no_std support
-pub mod heapless_utils;
 
 // Dashboard layout system
 pub mod dashboard;
@@ -416,8 +414,8 @@ pub mod interaction;
 pub use embedded_graphics;
 pub use heapless;
 
-// Re-export math types for convenience
-pub use math::{Math, Number};
+// Re-export the math backend for convenience
+pub use math::Math;
 
 /// Current version of the library
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -505,18 +503,5 @@ pub mod config {
             feature = "integer-math"
         )))]
         return "default-floating-point";
-    }
-
-    /// Get the system configuration category based on the active math backend
-    pub const fn system_category() -> &'static str {
-        if has_integer_math() {
-            "minimal"
-        } else if has_fixed_point() {
-            "balanced"
-        } else if cfg!(feature = "floating-point") {
-            "full-featured"
-        } else {
-            "default"
-        }
     }
 }

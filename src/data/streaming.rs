@@ -5,7 +5,8 @@
 
 use crate::data::point::{DataPoint, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};
-use crate::memory::{ManagedSlidingWindow, MemoryStats};
+use crate::memory::ManagedSlidingWindow;
+pub use crate::memory::MemoryStats;
 use heapless::Vec;
 
 /// Configuration for streaming data behavior
