@@ -217,21 +217,6 @@ impl RiscVPlatform {
     }
 }
 
-/// RISC-V specific helper functions
-pub(crate) mod intrinsics {
-    /// Population count (number of set bits)
-    #[inline(always)]
-    pub fn popcount(x: u32) -> u32 {
-        x.count_ones()
-    }
-
-    /// Count trailing zeros
-    #[inline(always)]
-    pub fn ctz(x: u32) -> u32 {
-        x.trailing_zeros()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,11 +248,5 @@ mod tests {
     #[test]
     fn platforms_work_on_host() {
         check::<RiscVPlatform>();
-    }
-
-    #[test]
-    fn intrinsics_work() {
-        assert_eq!(intrinsics::popcount(0b1011), 3);
-        assert_eq!(intrinsics::ctz(8), 3);
     }
 }
