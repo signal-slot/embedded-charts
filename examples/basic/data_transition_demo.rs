@@ -12,7 +12,9 @@
 //!
 //! Run with: cargo run --example data_transition_demo --features "std,animations"
 
+use embedded_charts::animation::{ChartAnimator, EasingFunction, TimeBasedProgress};
 use embedded_charts::prelude::*;
+use embedded_charts::time::ManualTimeProvider;
 
 // Import the common abstraction
 #[path = "../common/mod.rs"]

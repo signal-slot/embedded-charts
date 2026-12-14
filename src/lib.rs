@@ -171,29 +171,30 @@
 //! # #[cfg(feature = "color-support")]
 //! # {
 //! use embedded_charts::prelude::*;
+//! use embedded_charts::style::rgb565_palettes;
 //!
 //! // Professional color palettes
-//! let colors = quick::professional_colors();
-//! let nature_colors = quick::nature_colors();
-//! let ocean_colors = quick::ocean_colors();
+//! let colors = rgb565_palettes::professional_palette();
+//! let nature_colors = rgb565_palettes::nature_palette();
+//! let ocean_colors = rgb565_palettes::ocean_palette();
 //!
 //! // Complete themes
-//! let light_theme = quick::light_theme();
-//! let dark_theme = quick::dark_theme();
-//! let cyberpunk_theme = quick::cyberpunk_theme();
+//! let light_theme: Theme<Rgb565> = Theme::light();
+//! let dark_theme: Theme<Rgb565> = Theme::dark();
+//! let cyberpunk_theme: Theme<Rgb565> = Theme::cyberpunk();
 //! # }
 //! ```
 //!
 //! ### Chart Configuration
 //! Fluent configuration with the `chart_config!` macro:
 //! ```rust
+//! use embedded_charts::chart_config;
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let config = chart_config! {
 //!     title: "Temperature Monitor",
 //!     background: Rgb565::WHITE,
-//!     margins: constants::DEFAULT_MARGINS,
+//!     margins: Margins::all(10),
 //!     grid: true,
 //! };
 //! ```
@@ -204,8 +205,8 @@
 //! ```rust,no_run
 //! # #[cfg(all(feature = "animations", feature = "line"))]
 //! # {
+//! use embedded_charts::data::SlidingWindowSeries;
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{prelude::*, pixelcolor::Rgb565};
 //!
 //! // Sliding window for real-time data
 //! let mut streaming_data: SlidingWindowSeries<Point2D, 100> =

@@ -1,16 +1,17 @@
-//! Convenience re-exports for common types and traits.
+//! The common chart API in one glob import.
 //!
-//! This module provides a comprehensive prelude that re-exports the most commonly used
-//! types, traits, and functions from the embedded-charts library. By importing this
-//! prelude, you get access to everything needed for typical chart creation and usage.
+//! `use embedded_charts::prelude::*;` brings in what a program needs to build
+//! a chart, feed it data and draw it: the chart types with their builders and
+//! styles, the data series, the style types builders take, [`ChartError`] /
+//! [`ChartResult`], and the embedded-graphics colour and geometry types.
+//! Everything else is public at its module path (see
+//! [Not in the prelude](#not-in-the-prelude)).
 //!
 //! # Usage
 //!
 //! ```rust
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
-//! // Now you have access to all common types and functions
 //! let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
 //! data.push(Point2D::new(0.0, 10.0))?;
 //!
@@ -23,48 +24,46 @@
 //!
 //! # What's Included
 //!
-//! The prelude holds the common chart API: what a program needs to build a
-//! chart, feed it data and draw it. Specialised items live in their modules
-//! and are imported by path (see [Not in the prelude](#not-in-the-prelude)).
+//! ## Core traits
+//! - [`Chart`] (for `.draw()`), [`ChartBuilder`] (for `.build()`),
+//!   [`ChartConfig`], [`Margins`]
 //!
-//! ## Core Chart Types
-//! - [`LineChart`], [`CurveChart`], [`BarChart`], [`PieChart`], `ScatterChart`, `GaugeChart`
-//! - Chart builders and style configurations
-//! - The core traits [`Chart`], [`ChartBuilder`], [`ChartConfig`], [`Margins`]
-//! - Animation support (feature-gated)
+//! ## Chart types (feature-gated)
+//! - `line`: [`LineChart`], [`CurveChart`], their builders and styles,
+//!   [`MarkerShape`], [`MarkerStyle`], [`InterpolationType`], [`InterpolationConfig`]
+//! - `bar`: [`BarChart`], its builder and style, [`BarOrientation`], [`BarWidth`]
+//! - `pie`: [`PieChart`], its builder and style
+//! - `scatter`, `gauge`, `stacked-charts`, `heatmap`, `box-plot`,
+//!   `error-bars`: each chart type with its builder, style and parameters
+//! - `interaction`: viewport zoom/pan, hit testing and highlights (for now,
+//!   see docs/API_REVIEW.md, D4)
 //!
-//! ## Data Management
-//! - [`Point2D`], [`StaticDataSeries`], [`MultiSeries`]
-//! - Data bounds calculation utilities
+//! ## Data
+//! - [`Point2D`], [`StaticDataSeries`], [`MultiSeries`], [`DataBounds`]
+//! - The [`DataSeries`] and [`DataPoint`] traits (for `.iter()`, `.len()`, `.x()`, `.y()`)
+//! - The [`data_points!`](crate::data_points) macro
 //!
-//! ## Axes, Grids and Legends
-//! - [`LinearAxis`] and its builder, [`AxisPosition`], [`AxisOrientation`]
-//! - [`LinearGrid`], [`GridSystem`], [`GridStyle`], [`GridSpacing`]
-//! - The standard legend ([`StandardLegend`], [`StandardLegendBuilder`],
-//!   [`StandardLegendRenderer`]) and [`PositionCalculator`] to place it
+//! ## Style
+//! - [`LineStyle`], [`LinePattern`], [`StrokeStyle`], [`FillStyle`],
+//!   [`BorderStyle`], [`ColorPalette`], [`Theme`]
 //!
-//! ## Styling, Themes and Layout
-//! - Color palettes and themes
-//! - Line styles, fill patterns, and borders
-//! - [`ChartLayout`], [`ComponentPositioning`], [`Viewport`]
+//! ## Grid
+//! - [`LinearGrid`], [`GridSpacing`], [`GridOrientation`] (for now, see
+//!   docs/API_REVIEW.md, D1)
 //!
-//! ## Errors, Time and Fluent API
-//! - [`ChartError`], [`DataError`], [`LayoutError`], [`RenderError`] and their `*Result` aliases
-//! - Time providers for animations ([`TimeProvider`], [`ManualTimeProvider`], ...)
-//! - [`FluentChart`] and [`ChartPreset`]
+//! ## Errors
+//! - [`ChartError`] and [`ChartResult`]. The other error types are in
+//!   [`crate::error`]; `?` converts them into [`ChartError`].
 //!
 //! ## embedded-graphics
-//! - [`Rgb565`], [`BinaryColor`], [`Circle`], [`Line`], [`Rectangle`] and the
-//!   `embedded_graphics::prelude::*` glob (`Point`, `Size`, `DrawTarget`, ...)
+//! - [`Rgb565`], [`BinaryColor`], [`PixelColor`], [`RgbColor`] and
+//!   [`WebColors`] (so `Rgb565::RED` and `Rgb565::CSS_*` resolve)
+//! - [`Point`], [`Size`], [`DrawTarget`], [`Drawable`]
+//! - [`Circle`], [`Line`], [`Rectangle`]
 //!
-//! ## Utility Modules
-//! - [`types`] - Common type aliases for convenience
-//! - [`constants`] - Predefined constants for margins, spacing, etc.
-//! - [`quick`] - Quick-start functions for common chart configurations
-//!
-//! ## Utility Macros
-//! - [`data_points!`] - Create data series from tuples
-//! - [`chart_config!`] - Fluent chart configuration syntax
+//! The prelude does not glob `embedded_graphics::prelude`. Code that draws
+//! its own primitives (`.into_styled(..)`, `.bounding_box()`, `.size()`,
+//! `Pixel`) adds `use embedded_graphics::prelude::*;` itself.
 //!
 //! # Not in the prelude
 //!
@@ -73,17 +72,28 @@
 //! | Items | Path |
 //! |---|---|
 //! | Math layer: `Math`, `Number`, `NumericConversion` | [`crate::math`] (`Math` and `Number` also at the crate root) |
-//! | Compact, custom and default legends, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle`, `BackgroundStyle` | [`crate::legend`] |
+//! | Legends: `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `LegendPosition` (was `LegendPos`), `LegendOrientation`, `LegendAlignment`, `PositionCalculator`, the `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry` traits, compact/custom legends and styles | [`crate::legend`] |
 //! | Legend entry types, `SymbolShape`, legend `MarkerShape`/`MarkerStyle` | [`crate::legend::types`] |
-//! | Axis internals (`AxisConfig`, `AxisStyle`, `TickGenerator`, `LinearTickGenerator`, ...), `presets` | [`crate::axes`], [`crate::axes::presets`] |
+//! | Axes: `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `TickGenerator`, ..., `presets` | [`crate::axes`] |
+//! | The `Axis` trait | [`crate::axes::traits`] |
 //! | Range helpers (`calculate_nice_range`, `RangeCalculationConfig`, ...) | [`crate::axes::range`] |
-//! | Grid builders, renderers, custom and tick-based grids | [`crate::grid`] |
+//! | `GridSystem`, `GridStyle`, the `Grid` trait, grid builders and renderers | [`crate::grid`] |
+//! | Chart traits `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`, `AnimatedChart`, `StreamingChart` | [`crate::chart::traits`] |
+//! | `AnimatedLineChart`, `AnimatedBarChart` and their builders (features `line`/`bar` + `animations`) | `crate::chart` |
+//! | Animation: `ChartAnimator`, `EasingFunction`, `Interpolatable`, `MultiStateAnimator`, `Progress`, `StreamingAnimator`, `TimeBasedProgress` (feature `animations`) | `crate::animation` |
+//! | Time: `TimeProvider`, `ManualTimeProvider`, `MonotonicTimeProvider`, `StdTimeProvider`, `Milliseconds`, `Microseconds` | [`crate::time`] |
+//! | Data helpers: `calculate_bounds`, `calculate_multi_series_bounds`, `FloatBounds`, `IntBounds`, `IntPoint`, `TimestampedPoint`, `SlidingWindowSeries` | [`crate::data`] |
 //! | Streaming manager, pipeline, buffers and configs (feature `animations`) | `crate::data::streaming` |
+//! | Style helpers: `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` | [`crate::style`] |
+//! | Layout: `ChartLayout`, `ComponentPositioning`, `Viewport` | [`crate::layout`] |
+//! | Errors: `DataError`, `DataResult`, `LayoutError`, `LayoutResult`, `RenderError`, `RenderResult` | [`crate::error`] |
+//! | Fluent API: `fluent::Chart`, `ChartPreset`, `fluent::quick` | [`crate::fluent`] |
 //! | Renderers (`ChartRenderer`, `PrimitiveRenderer`, `TextRenderer`, ...) | [`crate::render`], [`crate::render::text`] |
 //! | Memory managers (`ChartMemoryManager`, `LabelStorage`, ...) | [`crate::memory`] |
-//! | Fluent quick constructors | [`crate::fluent::quick`] |
+//! | The `chart_config!` macro | crate root |
 //! | `heapless::String`, `heapless::Vec` | [`crate::heapless`] |
 //! | Heapless utilities and the `heapless_string!`/`heapless_vec!` macros | [`crate::heapless_utils`], crate root |
+//! | The rest of `embedded_graphics::prelude` (`Primitive`, `Dimensions`, `OriginDimensions`, `Pixel`, ...) | `embedded_graphics::prelude` |
 //!
 //! The prelude does not re-export `String` or `Vec`, so a glob import of it
 //! leaves the standard (or `alloc`) types in scope.
@@ -110,12 +120,13 @@
 //! Legends:
 //!
 //! ```compile_fail,E0432
+//! use embedded_charts::prelude::StandardLegendBuilder;
+//! use embedded_charts::prelude::LegendPos;
 //! use embedded_charts::prelude::CompactLegend;
-//! use embedded_charts::prelude::SymbolStyle;
 //! ```
 //!
 //! ```rust
-//! use embedded_charts::legend::{CompactLegend, SymbolStyle};
+//! use embedded_charts::legend::{CompactLegend, LegendPosition, StandardLegendBuilder};
 //! ```
 //!
 //! Legend entry types:
@@ -129,15 +140,16 @@
 //! use embedded_charts::legend::types::{CompactLegendEntry, SymbolShape};
 //! ```
 //!
-//! Axis internals:
+//! Axes:
 //!
 //! ```compile_fail,E0432
+//! use embedded_charts::prelude::LinearAxis;
+//! use embedded_charts::prelude::Axis;
 //! use embedded_charts::prelude::AxisConfig;
-//! use embedded_charts::prelude::TickGenerator;
 //! ```
 //!
 //! ```rust
-//! use embedded_charts::axes::{AxisConfig, TickGenerator};
+//! use embedded_charts::axes::{traits::Axis, AxisConfig, LinearAxis};
 //! ```
 //!
 //! Range helpers:
@@ -151,15 +163,64 @@
 //! use embedded_charts::axes::range::{calculate_nice_range, RangeCalculationConfig};
 //! ```
 //!
-//! Grid builders and renderers:
+//! Grids:
 //!
 //! ```compile_fail,E0432
+//! use embedded_charts::prelude::GridSystem;
+//! use embedded_charts::prelude::Grid;
 //! use embedded_charts::prelude::CustomGrid;
-//! use embedded_charts::prelude::GridRenderer;
 //! ```
 //!
 //! ```rust
-//! use embedded_charts::grid::{CustomGrid, GridRenderer};
+//! use embedded_charts::grid::{CustomGrid, Grid, GridSystem};
+//! ```
+//!
+//! Chart traits:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::IncrementalChart;
+//! use embedded_charts::prelude::LegendChart;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::chart::traits::{IncrementalChart, LegendChart};
+//! ```
+//!
+//! Animation and animated charts (feature `animations`):
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::ChartAnimator;
+//! use embedded_charts::prelude::AnimatedLineChart;
+//! ```
+//!
+//! ```rust
+//! # #[cfg(all(feature = "animations", feature = "line"))]
+//! # {
+//! use embedded_charts::animation::{ChartAnimator, EasingFunction};
+//! use embedded_charts::chart::AnimatedLineChart;
+//! # }
+//! ```
+//!
+//! Time providers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::TimeProvider;
+//! use embedded_charts::prelude::ManualTimeProvider;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::time::{ManualTimeProvider, TimeProvider};
+//! ```
+//!
+//! Data helpers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::calculate_bounds;
+//! use embedded_charts::prelude::TimestampedPoint;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::data::{calculate_bounds, TimestampedPoint};
 //! ```
 //!
 //! Streaming (feature `animations`):
@@ -174,6 +235,63 @@
 //! # {
 //! use embedded_charts::data::streaming::{ErrorRecovery, StreamingChartManager};
 //! # }
+//! ```
+//!
+//! Style helpers:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::ColorUtils;
+//! use embedded_charts::prelude::LineCap;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::style::{ColorUtils, LineCap};
+//! ```
+//!
+//! Layout:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::Viewport;
+//! use embedded_charts::prelude::ChartLayout;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::layout::{ChartLayout, Viewport};
+//! ```
+//!
+//! Error sub-types:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::DataError;
+//! use embedded_charts::prelude::RenderResult;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::error::{DataError, RenderResult};
+//! ```
+//!
+//! Fluent API:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::FluentChart;
+//! use embedded_charts::prelude::ChartPreset;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::fluent::{Chart as FluentChart, ChartPreset};
+//! ```
+//!
+//! The removed inline modules and the `chart_config!` re-export:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::quick;
+//! use embedded_charts::prelude::constants;
+//! use embedded_charts::prelude::types;
+//! use embedded_charts::prelude::chart_config;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::chart_config;
 //! ```
 //!
 //! Renderers:
@@ -208,6 +326,17 @@
 //! use embedded_charts::memory::{ChartMemoryManager, LabelStorage};
 //! ```
 //!
+//! The embedded-graphics prelude is no longer globbed:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::Primitive;
+//! use embedded_charts::prelude::OriginDimensions;
+//! ```
+//!
+//! ```rust
+//! use embedded_graphics::prelude::{OriginDimensions, Primitive};
+//! ```
+//!
 //! # Quick Start Examples
 //!
 //! ## Simple Line Chart
@@ -216,31 +345,32 @@
 //! # {
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
-//! let chart = quick::line_chart().build()?;
+//! let chart: LineChart<Rgb565> = LineChart::builder().build()?;
 //! # Ok(())
 //! # }
 //! # }
 //! ```
 //!
-//! ## Professional Styled Chart
+//! ## Styled Chart
 //! ```rust
 //! # #[cfg(feature = "line")]
 //! # {
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
+//! use embedded_charts::chart_config;
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
-//! let chart = quick::professional_line_chart()
+//! let chart = LineChart::builder()
+//!     .line_color(Rgb565::CSS_STEEL_BLUE)
+//!     .line_width(2)
 //!     .with_markers(MarkerStyle::default())
 //!     .build()?;
 //!
 //! let config = chart_config! {
 //!     title: "Temperature Monitor",
 //!     background: Rgb565::WHITE,
-//!     margins: constants::DEFAULT_MARGINS,
+//!     margins: Margins::all(10),
 //!     grid: true,
 //! };
 //! # Ok(())
@@ -261,18 +391,6 @@
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
 //!
-//! # Feature-Gated Exports
-//!
-//! Some exports are only available when specific features are enabled:
-//!
-//! - **animations**: Animation and streaming chart support
-//! - **heatmap**: `HeatmapChart` with `ColorRamp` and `HeatmapData`
-//! - **box-plot**: `BoxPlotChart` with `BoxPlotData` and `BoxPlotStats`
-//! - **error-bars**: `ErrorBarRenderer` with `ErrorBarData` and `ErrorPoint`
-//! - **interaction**: `DataViewport` zoom/pan, `find_nearest_point` hit testing and `draw_highlight`
-//! - **color-support**: Extended color palette functions
-//! - **std**: Standard library time providers and error traits
-//!
 //! # Memory Efficiency
 //!
 //! All re-exported types are designed for embedded systems:
@@ -280,36 +398,16 @@
 //! - No heap usage in `no_std` environments
 //! - Configurable memory usage through type parameters
 
-// Core traits
-pub use crate::chart::traits::{
-    Chart, ChartBuilder, ChartConfig, IncrementalChart, Margins, StylableChart,
-};
-
-#[cfg(feature = "animations")]
-pub use crate::chart::traits::{AnimatedChart, StreamingChart};
-
-pub use crate::chart::traits::{AxisChart, LegendChart};
-
-// Legend types
-pub use crate::legend::{
-    Legend, LegendAlignment, LegendBuilder, LegendEntry, LegendEntryType, LegendOrientation,
-    LegendRenderer, LegendStyle, PositionCalculator, StandardLegend, StandardLegendBuilder,
-    StandardLegendRenderer,
-};
-
-pub use crate::legend::position::LegendPosition as LegendPos;
-
-// Axes types
-pub use crate::axes::{AxisOrientation, AxisPosition, LinearAxis, LinearAxisBuilder};
-
-pub use crate::axes::traits::Axis;
+// Core traits: `Chart::draw` and `ChartBuilder::build` are trait methods,
+// so both traits must be in scope.
+pub use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
 
 // Grid types
-pub use crate::grid::{GridSpacing, GridStyle, GridSystem, LinearGrid};
-
-// `GridOrientation` is DEFERRED: the doc-test of `LineChart::set_grid`
-// (src/chart/line.rs) takes it from the prelude. See docs/API_REVIEW.md 4.1.
-pub use crate::grid::traits::{Grid, GridOrientation};
+// `GridSpacing`, `LinearGrid` and `GridOrientation` are DEFERRED: the doc-test
+// of `LineChart::set_grid` (src/chart/line.rs) takes them from the prelude.
+// See docs/API_REVIEW.md section 11, D1.
+pub use crate::grid::traits::GridOrientation;
+pub use crate::grid::{GridSpacing, LinearGrid};
 
 // Chart types
 #[cfg(feature = "line")]
@@ -321,14 +419,8 @@ pub use crate::chart::{CurveChart, CurveChartBuilder};
 #[cfg(feature = "line")]
 pub use crate::math::interpolation::{InterpolationConfig, InterpolationType};
 
-#[cfg(all(feature = "line", feature = "animations"))]
-pub use crate::chart::{AnimatedLineChart, AnimatedLineChartBuilder};
-
 #[cfg(feature = "bar")]
 pub use crate::chart::{BarChart, BarChartBuilder, BarChartStyle, BarOrientation};
-
-#[cfg(all(feature = "bar", feature = "animations"))]
-pub use crate::chart::{AnimatedBarChart, AnimatedBarChartBuilder};
 
 #[cfg(feature = "bar")]
 pub use crate::chart::bar::BarWidth;
@@ -367,296 +459,34 @@ pub use crate::chart::{
     ErrorBarData, ErrorBarRenderer, ErrorBarRendererBuilder, ErrorBarStyle, ErrorPoint, ErrorValue,
 };
 
+// `interaction` stays for now: plan #707 still owns the module
+// (docs/API_REVIEW.md section 11, D4).
 #[cfg(feature = "interaction")]
 pub use crate::interaction::{
     draw_highlight, find_nearest_point, DataViewport, HighlightStyle, HitResult,
 };
 
 // Data types
-pub use crate::data::{
-    calculate_bounds, calculate_multi_series_bounds, DataBounds, DataPoint, DataSeries,
-    FloatBounds, IntBounds, IntPoint, MultiSeries, Point2D, StaticDataSeries, TimestampedPoint,
-};
-
-#[cfg(feature = "animations")]
-pub use crate::data::SlidingWindowSeries;
+pub use crate::data::{DataBounds, DataPoint, DataSeries, MultiSeries, Point2D, StaticDataSeries};
 
 // Style types
-pub use crate::style::{
-    BorderStyle, ColorInterpolation, ColorPalette, ColorUtils, FillPattern, FillStyle, LineCap,
-    LineJoin, LinePattern, LineStyle, StrokeStyle,
-};
+pub use crate::style::{BorderStyle, ColorPalette, FillStyle, LinePattern, LineStyle, StrokeStyle};
 
 // Theme types
 pub use crate::style::themes::Theme;
 
-#[cfg(feature = "color-support")]
-pub use crate::style::rgb565_palettes;
-
-// Layout types
-pub use crate::layout::{ChartLayout, ComponentPositioning, Viewport};
-
 // Error types
-pub use crate::error::{
-    ChartError, ChartResult, DataError, DataResult, LayoutError, LayoutResult, RenderError,
-    RenderResult,
-};
+pub use crate::error::{ChartError, ChartResult};
 
-// Animation types
-#[cfg(feature = "animations")]
-pub use crate::animation::{
-    ChartAnimator, EasingFunction, Interpolatable, MultiStateAnimator, Progress, StreamingAnimator,
-    TimeBasedProgress,
-};
-
-// Time abstraction types
-pub use crate::time::{
-    ManualTimeProvider, Microseconds, Milliseconds, MonotonicTimeProvider, TimeProvider,
-};
-
-#[cfg(feature = "std")]
-pub use crate::time::StdTimeProvider;
-
-// Fluent API for convenient chart creation
-pub use crate::fluent::{Chart as FluentChart, ChartPreset};
-
-// Re-export embedded-graphics types commonly used with charts
+// embedded-graphics types commonly used with charts. `RgbColor` and
+// `WebColors` bring `Rgb565::RED` and `Rgb565::CSS_*` into scope.
 pub use embedded_graphics::{
-    pixelcolor::{BinaryColor, Rgb565},
-    prelude::*,
+    draw_target::DrawTarget,
+    geometry::{Point, Size},
+    pixelcolor::{BinaryColor, PixelColor, Rgb565, RgbColor, WebColors},
     primitives::{Circle, Line, Rectangle},
+    Drawable,
 };
-
-/// Common type aliases for convenience
-pub mod types {
-    use super::*;
-
-    /// Standard RGB565 line chart
-    #[cfg(feature = "line")]
-    pub type Rgb565LineChart = LineChart<Rgb565>;
-
-    /// Standard RGB565 line chart builder
-    #[cfg(feature = "line")]
-    pub type Rgb565LineChartBuilder = LineChartBuilder<Rgb565>;
-
-    /// Standard RGB565 curve chart
-    #[cfg(feature = "line")]
-    pub type Rgb565CurveChart = CurveChart<Rgb565>;
-
-    /// Standard RGB565 curve chart builder
-    #[cfg(feature = "line")]
-    pub type Rgb565CurveChartBuilder = CurveChartBuilder<Rgb565>;
-
-    // Note: Animated chart types are not yet implemented
-    // /// Standard RGB565 animated line chart
-    // #[cfg(feature = "animations")]
-    // pub type Rgb565AnimatedLineChart = AnimatedLineChart<Rgb565>;
-
-    // /// Standard RGB565 animated line chart builder
-    // #[cfg(feature = "animations")]
-    // pub type Rgb565AnimatedLineChartBuilder = AnimatedLineChartBuilder<Rgb565>;
-
-    // /// Standard RGB565 animated bar chart
-    // #[cfg(all(feature = "bar", feature = "animations"))]
-    // pub type Rgb565AnimatedBarChart = AnimatedBarChart<Rgb565>;
-
-    // /// Standard RGB565 animated bar chart builder
-    // #[cfg(all(feature = "bar", feature = "animations"))]
-    // pub type Rgb565AnimatedBarChartBuilder = AnimatedBarChartBuilder<Rgb565>;
-
-    /// Standard floating point data series with 256 point capacity
-    pub type StandardDataSeries = StaticDataSeries<Point2D, 256>;
-
-    /// Standard multi-series container (8 series, 256 points each)
-    pub type StandardMultiSeries = MultiSeries<Point2D, 8, 256>;
-
-    /// Standard color palette with 8 colors
-    pub type StandardColorPalette = ColorPalette<Rgb565, 8>;
-
-    /// Standard sliding window for real-time data (100 points)
-    #[cfg(feature = "animations")]
-    pub type StandardSlidingWindow = SlidingWindowSeries<Point2D, 100>;
-}
-
-/// Commonly used constants
-pub mod constants {
-    use super::*;
-
-    /// Default chart margins
-    pub const DEFAULT_MARGINS: Margins = Margins {
-        top: 10,
-        right: 10,
-        bottom: 10,
-        left: 10,
-    };
-
-    /// Minimal margins for small displays
-    pub const MINIMAL_MARGINS: Margins = Margins {
-        top: 5,
-        right: 5,
-        bottom: 5,
-        left: 5,
-    };
-
-    /// Default grid spacing
-    pub const DEFAULT_GRID_SPACING: Size = Size::new(20, 20);
-
-    /// Fine grid spacing
-    pub const FINE_GRID_SPACING: Size = Size::new(10, 10);
-
-    /// Coarse grid spacing
-    pub const COARSE_GRID_SPACING: Size = Size::new(50, 50);
-}
-
-/// Quick start functions for common chart types
-pub mod quick {
-    use super::*;
-
-    /// Create a simple line chart with default styling
-    #[cfg(feature = "line")]
-    pub fn line_chart() -> LineChartBuilder<Rgb565> {
-        LineChart::builder()
-    }
-
-    /// Create a line chart with professional styling
-    #[cfg(feature = "line")]
-    pub fn professional_line_chart() -> LineChartBuilder<Rgb565> {
-        LineChart::builder()
-            .line_color(Rgb565::new(70 >> 3, 130 >> 2, 180 >> 3)) // Steel Blue
-            .line_width(2)
-    }
-
-    /// Create a simple smooth curve chart with default styling
-    #[cfg(feature = "line")]
-    pub fn curve_chart() -> CurveChartBuilder<Rgb565> {
-        CurveChart::builder()
-    }
-
-    /// Create a smooth curve chart with professional styling
-    #[cfg(feature = "line")]
-    pub fn professional_curve_chart() -> CurveChartBuilder<Rgb565> {
-        CurveChart::builder()
-            .line_color(Rgb565::new(70 >> 3, 130 >> 2, 180 >> 3)) // Steel Blue
-            .line_width(2)
-            .interpolation_type(InterpolationType::CubicSpline)
-            .subdivisions(12)
-    }
-
-    /// Create a simple data series from tuples
-    pub fn data_series_from_tuples(data: &[(f32, f32)]) -> ChartResult<types::StandardDataSeries> {
-        StaticDataSeries::from_tuples(data).map_err(ChartError::from)
-    }
-
-    /// Create a default color palette
-    #[cfg(feature = "color-support")]
-    pub fn default_colors() -> types::StandardColorPalette {
-        rgb565_palettes::default_palette()
-    }
-
-    /// Create a professional color palette
-    #[cfg(feature = "color-support")]
-    pub fn professional_colors() -> types::StandardColorPalette {
-        rgb565_palettes::professional_palette()
-    }
-
-    /// Create a pastel color palette
-    #[cfg(feature = "color-support")]
-    pub fn pastel_colors() -> types::StandardColorPalette {
-        rgb565_palettes::pastel_palette()
-    }
-
-    /// Create a vibrant color palette
-    #[cfg(feature = "color-support")]
-    pub fn vibrant_colors() -> types::StandardColorPalette {
-        rgb565_palettes::vibrant_palette()
-    }
-
-    /// Create a nature-inspired color palette
-    #[cfg(feature = "color-support")]
-    pub fn nature_colors() -> types::StandardColorPalette {
-        rgb565_palettes::nature_palette()
-    }
-
-    /// Create an ocean-inspired color palette
-    #[cfg(feature = "color-support")]
-    pub fn ocean_colors() -> types::StandardColorPalette {
-        rgb565_palettes::ocean_palette()
-    }
-
-    /// Create a sunset-inspired color palette
-    #[cfg(feature = "color-support")]
-    pub fn sunset_colors() -> types::StandardColorPalette {
-        rgb565_palettes::sunset_palette()
-    }
-
-    /// Create a cyberpunk-inspired color palette
-    #[cfg(feature = "color-support")]
-    pub fn cyberpunk_colors() -> types::StandardColorPalette {
-        rgb565_palettes::cyberpunk_palette()
-    }
-
-    /// Create a minimal color palette
-    #[cfg(feature = "color-support")]
-    pub fn minimal_colors() -> ColorPalette<Rgb565, 6> {
-        rgb565_palettes::minimal_palette()
-    }
-
-    /// Create a retro color palette
-    #[cfg(feature = "color-support")]
-    pub fn retro_colors() -> types::StandardColorPalette {
-        rgb565_palettes::retro_palette()
-    }
-
-    /// Create a light theme
-    pub fn light_theme() -> Theme<Rgb565> {
-        Theme::light()
-    }
-
-    /// Create a dark theme
-    pub fn dark_theme() -> Theme<Rgb565> {
-        Theme::dark()
-    }
-
-    /// Create a vibrant theme
-    pub fn vibrant_theme() -> Theme<Rgb565> {
-        Theme::vibrant()
-    }
-
-    /// Create a pastel theme
-    pub fn pastel_theme() -> Theme<Rgb565> {
-        Theme::pastel()
-    }
-
-    /// Create a nature theme
-    pub fn nature_theme() -> Theme<Rgb565> {
-        Theme::nature()
-    }
-
-    /// Create an ocean theme
-    pub fn ocean_theme() -> Theme<Rgb565> {
-        Theme::ocean()
-    }
-
-    /// Create a sunset theme
-    pub fn sunset_theme() -> Theme<Rgb565> {
-        Theme::sunset()
-    }
-
-    /// Create a cyberpunk theme
-    pub fn cyberpunk_theme() -> Theme<Rgb565> {
-        Theme::cyberpunk()
-    }
-
-    /// Create a minimal theme
-    pub fn minimal_theme() -> Theme<Rgb565> {
-        Theme::minimal()
-    }
-
-    /// Create a retro theme
-    pub fn retro_theme() -> Theme<Rgb565> {
-        Theme::retro()
-    }
-}
 
 /// Utility macros for common operations
 #[macro_export]
@@ -678,8 +508,8 @@ macro_rules! data_points {
 /// # Examples
 ///
 /// ```rust,no_run
+/// use embedded_charts::chart_config;
 /// use embedded_charts::prelude::*;
-/// use embedded_graphics::pixelcolor::Rgb565;
 ///
 /// let config = chart_config! {
 ///     title: "My Chart",
@@ -715,6 +545,5 @@ macro_rules! chart_config {
     };
 }
 
-pub use chart_config;
-/// Re-export the macros
+/// Re-export of the [`data_points!`](crate::data_points) macro.
 pub use data_points;

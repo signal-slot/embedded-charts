@@ -19,6 +19,10 @@
 use embedded_charts::data::streaming::{
     ChartInstanceConfig, ChartType, StreamingChartManager, StreamingConfig, UnifiedStreamingBuffer,
 };
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
+    StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -554,7 +558,7 @@ fn render_streaming_chart<const N: usize>(
 
     // Create legend for the streaming data
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry(title, Rgb565::BLUE)?
         .professional_style()

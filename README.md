@@ -249,6 +249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::legend::{LegendBuilder, LegendPosition, StandardLegendBuilder};
 
 fn create_dashboard() -> ChartResult<()> {
     // Create multiple data series
@@ -266,7 +267,7 @@ fn create_dashboard() -> ChartResult<()> {
 
     // Create legend
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::TopRight)
+        .position(LegendPosition::TopRight)
         .add_line_entry("Temperature", Rgb565::CSS_STEEL_BLUE)?
         .add_line_entry("Humidity", Rgb565::CSS_ORANGE)?
         .professional_style()
@@ -307,6 +308,7 @@ fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<(
 
 ```rust,no_run
 use embedded_charts::prelude::*;
+use embedded_charts::data::FloatBounds;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 fn handle_touch() {
@@ -645,6 +647,8 @@ Vehicle dashboard and infotainment:
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::animation::EasingFunction;
+use embedded_charts::data::SlidingWindowSeries;
 
 fn streaming_dashboard() -> ChartResult<()> {
     // Create sliding window for continuous data

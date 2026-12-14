@@ -17,7 +17,12 @@
 //! Run with: cargo run --example interactive_scatter_demo --features std
 
 use embedded_charts::legend::types::SymbolShape;
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
+    StandardLegend, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
+use embedded_graphics::prelude::*;
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
     pixelcolor::Rgb565,
@@ -474,7 +479,7 @@ fn main() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_custom_entry("Product Data", Rgb565::BLUE, SymbolShape::Circle, 6)?
         .professional_style()

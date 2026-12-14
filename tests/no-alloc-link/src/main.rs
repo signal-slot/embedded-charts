@@ -6,6 +6,11 @@
 
 use core::hint::black_box;
 use cortex_m_rt::entry;
+use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+use embedded_charts::grid::GridSystem;
+use embedded_charts::legend::{
+    LegendBuilder, LegendRenderer, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 use embedded_graphics::{
     draw_target::DrawTarget,
