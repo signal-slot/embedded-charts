@@ -59,6 +59,16 @@ grep -v 'name=pie5' "$log" >"$tmp/missing.log"
 } >"$tmp/noref.log"
 sed 's/ok=1 cycles=11122894/ok=0 cycles=11122894/' "$log" >"$tmp/notok.log"
 grep -v 'RUN board' "$log" >"$tmp/norun.log"
+# Legacy RUN lines and OK/SCN/OPT/INFO lines are not compared.
+{
+    echo 'RUN scn=line32 cycles=5 us=- stack=7'
+    echo 'OK scn line32'
+    echo 'SCN name=line32'
+    echo 'OPT reps=2'
+    echo 'INFO whatever'
+    cat "$log"
+    echo 'END n=3'
+} >"$tmp/legacy.log"
 # The reference itself is a valid log.
 cp "$ref" "$tmp/ref.log"
 
@@ -95,6 +105,10 @@ for a in "${awks[@]}"; do
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/noref.log" "$ref"
     expect "[$a] check: ok=0 on the board" 1 '^DIFF pie5 ok=0/1$' \
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/notok.log" "$ref"
+    expect "[$a] check: legacy RUN, OK, SCN, OPT, INFO and END n= lines ignored" 0 \
+        '^check frdm-mcxa153: 3 match, 0 bad' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/legacy.log" "$ref"
+    if grep -q 'NOREF' "$tmp/out"; then fail "[$a] legacy RUN line reported as NOREF"; fi
     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
 done
@@ -160,6 +174,7 @@ p='Terminal> '
 printf '%s' "$p"
 reply() { printf '\r\033[2K%s\r\n%s' "$1" "$p"; }
 line=
+endl=END
 while IFS= read -r -n1 -d '' c; do
     case $c in
     $'\r' | $'\n')
@@ -174,9 +189,20 @@ while IFS= read -r -n1 -d '' c; do
         list)
             reply 'SCENARIO name=line32 kind=line n=32 radius=-'
             ;;
+        'scn '*) reply 'OK scn line32' ;;
+        'opt '*) reply 'OK opt reps=2' ;;
+        'run '*)
+            reply 'RUN scn=line32 cycles=5 us=- stack=7'
+            reply 'RUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=- reps=1 ok=1 cycles=5 us=- stack=7 draw=00000001 fnv=- lit=-'
+            endl='END n=1'
+            ;;
+        boom)
+            reply 'PANIC at src/main.rs:1:1: boom'
+            ;;
         *) reply "ERR unknown command: $line" ;;
         esac
-        reply END
+        reply "$endl"
+        endl=END
         line=
         ;;
     *) line+=$c ;;
@@ -262,6 +288,45 @@ if command -v script >/dev/null; then
     fi
     expect "check on the run output" 0 '^check frdm-mcxa153: 3 match, 0 bad' \
         "$run" check frdm-mcxa153 "$tmp/session.out" "$ref"
+
+    # END n=<n>, OK/SCN/OPT answers and a legacy RUN line in one session.
+    rc=0
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" PROBE_RS="$tmp/probe-rs" RUN_ELF="$tmp/fake.elf" \
+        RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=20 RUN_NO_ATTACH=1 \
+        timeout 60 "$run" frdm-mcxa153 'scn line32; opt reps=2; run kind=line; list' \
+        >"$tmp/endn.out" 2>"$tmp/endn.err" || rc=$?
+    {
+        echo 'READY board=frdm-mcxa153 backend=micromath'
+        echo 'OK scn line32'
+        echo END
+        echo 'OK opt reps=2'
+        echo END
+        echo 'RUN scn=line32 cycles=5 us=- stack=7'
+        echo 'RUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=- reps=1 ok=1 cycles=5 us=- stack=7 draw=00000001 fnv=- lit=-'
+        echo 'END n=1'
+        echo 'SCENARIO name=line32 kind=line n=32 radius=-'
+        echo END
+    } >"$tmp/endn.want"
+    if [ "$rc" = 0 ] && cmp -s "$tmp/endn.out" "$tmp/endn.want"; then
+        pass "run: END n=<n> ends a command; OK and legacy RUN lines are printed"
+    else
+        fail "run: END n= session (exit $rc)"
+        diff "$tmp/endn.want" "$tmp/endn.out" | sed 's/^/     | /' || true
+        sed 's/^/     | /' "$tmp/endn.err"
+    fi
+
+    # A PANIC line ends the session with a non-zero exit and is printed.
+    rc=0
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" PROBE_RS="$tmp/probe-rs" RUN_ELF="$tmp/fake.elf" \
+        RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=20 RUN_NO_ATTACH=1 \
+        timeout 60 "$run" frdm-mcxa153 'boom; list' >"$tmp/panic.out" 2>"$tmp/panic.err" || rc=$?
+    if [ "$rc" != 0 ] && grep -q '^PANIC at src/main.rs:1:1: boom$' "$tmp/panic.out" &&
+        ! grep -q '^SCENARIO' "$tmp/panic.out"; then
+        pass "run: PANIC line printed, session ends non-zero"
+    else
+        fail "run: PANIC (exit $rc)"
+        sed 's/^/     | /' "$tmp/panic.out" "$tmp/panic.err"
+    fi
 
     # A session that never says READY times out and is cleaned up.
     cat >"$tmp/mute" <<'EOF'
