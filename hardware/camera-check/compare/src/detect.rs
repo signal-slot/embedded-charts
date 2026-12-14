@@ -33,7 +33,66 @@ pub struct Detection {
     pub panel_black: f32,
 }
 
+/// Options of the detector; the default is the behaviour without options.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DetectOptions {
+    /// Smallest lit area, as a fraction of the whole capture.
+    pub min_area: f64,
+    /// Only look inside this capture rectangle `[x0, y0, x1, y1]` (pixels,
+    /// clamped to the capture). The surroundings level is measured on its
+    /// border, so keep some dark margin around the screen.
+    pub search: Option<[f64; 4]>,
+}
+
+impl Default for DetectOptions {
+    fn default() -> Self {
+        Self {
+            min_area: MIN_AREA_FRACTION,
+            search: None,
+        }
+    }
+}
+
 pub fn detect(capture: &Image) -> Result<Detection, String> {
+    detect_with(capture, &DetectOptions::default())
+}
+
+/// The part of `capture` inside `rect` and the offset of its origin.
+fn crop(capture: &Image, rect: [f64; 4]) -> Result<(Image, usize, usize), String> {
+    let [x0, y0, x1, y1] = rect;
+    if !rect.iter().all(|v| v.is_finite()) || x1 <= x0 || y1 <= y0 {
+        return Err("search rectangle must have x1 > x0 and y1 > y0".into());
+    }
+    let cx0 = (x0.floor().max(0.0) as usize).min(capture.width);
+    let cy0 = (y0.floor().max(0.0) as usize).min(capture.height);
+    let cx1 = (x1.ceil().max(0.0) as usize).min(capture.width);
+    let cy1 = (y1.ceil().max(0.0) as usize).min(capture.height);
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return Err("search rectangle is outside the capture".into());
+    }
+    let (w, h) = (cx1 - cx0, cy1 - cy0);
+    let mut out = Image::new(w, h);
+    for y in 0..h {
+        let row = (cy0 + y) * capture.width + cx0;
+        out.pixels[y * w..(y + 1) * w].copy_from_slice(&capture.pixels[row..row + w]);
+    }
+    Ok((out, cx0, cy0))
+}
+
+pub fn detect_with(capture: &Image, opts: &DetectOptions) -> Result<Detection, String> {
+    let Some(rect) = opts.search else {
+        return detect_in(capture, opts.min_area, capture.width * capture.height);
+    };
+    let (sub, ox, oy) = crop(capture, rect)?;
+    let mut d = detect_in(&sub, opts.min_area, capture.width * capture.height)?;
+    for c in &mut d.corners {
+        c[0] += ox as f64;
+        c[1] += oy as f64;
+    }
+    Ok(d)
+}
+
+fn detect_in(capture: &Image, min_area: f64, frame_px: usize) -> Result<Detection, String> {
     let luma = capture.luma();
     let f = (capture.width.max(capture.height) / DETECT_LONG_SIDE).max(1);
     let small = luma.downscale(f);
@@ -63,7 +122,7 @@ pub fn detect(capture: &Image) -> Result<Detection, String> {
     let comp = fill_holes(&comp, w, h);
     let area_px = comp.iter().filter(|&&c| c).count();
     let area = area_px as f64 * (f * f) as f64;
-    if area < MIN_AREA_FRACTION * (capture.width * capture.height) as f64 {
+    if area < min_area * frame_px as f64 {
         return Err(format!("lit area too small ({area:.0} px)"));
     }
 
