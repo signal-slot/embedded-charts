@@ -17,7 +17,8 @@ only). No OpenCV, Python or SDL.
 ## Usage
 
     camera-compare --capture <photo.(jpg|png)> --reference <ref.png>
-                   [--corners x0,y0,x1,y1,x2,y2,x3,y3 | --calibration <file.toml>]
+                   [--corners x0,y0,x1,y1,x2,y2,x3,y3 |
+                    --calibration <file.toml> [--screen <name>]]
                    [--save-warped <out.png>] [--save-diff <out.png>]
                    [--ignore x,y,w,h]... [threshold options]
 
@@ -26,6 +27,12 @@ only). No OpenCV, Python or SDL.
   The corner of the panel's pixel (0,0) is TL, the far corner of pixel
   (319,239) is BR.
 * `--calibration`: a file holding the same corners (format below).
+* `--screen <name>`: with `--calibration`, use the corners of the `[name]`
+  section instead of the top-level ones (one file can describe several
+  screens). Errors (exit 2): no `--calibration`, no such section, a section
+  without `corners`. Without it the top-level corners are used as before. The
+  name is reported on stderr (`camera-compare: screen section [name] ...`),
+  not on the CAMCHECK line, whose format is unchanged.
 * Without either, the screen is detected (below) and the corners are printed
   first, as a `corners = [...]` line ready for a calibration file.
 * `--save-warped`: the straightened 320x240 capture (before gain matching).
@@ -61,12 +68,24 @@ means from `--corners` or `--calibration`.
 
 ## Calibration file
 
-TOML syntax; only the `corners` key is read, other keys, tables and `#`
-comments are ignored. The array must be on one line, TL TR BR BL as x,y pairs
-in capture pixels:
+TOML syntax; only the `corners` key is read, other keys and `#` comments are
+ignored. The array must be on one line, TL TR BR BL as x,y pairs in capture
+pixels. Lines before any `[section]` header are the default screen; a
+`[name]` header starts screen `name`, selected with `--screen name`:
 
-    # tailvision-02, 1280x960 stills, camera fixed since <date>
-    corners = [210.0, 170.0, 1060.0, 140.0, 1090.0, 790.0, 185.0, 805.0]
+    # tailvision-02, 2304x1296 stills, camera fixed since <date>
+    corners = [891.8, 222.0, 1045.0, 206.2, 1058.8, 321.5, 905.8, 339.0]
+
+    [frdm-mcxa153]
+    # the Waveshare ST7789 shield, in panel order (see below)
+    corners = [x0, y0, x1, y1, x2, y2, x3, y3]
+    # rough_corners = [...] is NOT read: only `corners` is a calibration.
+
+Corners are always in **panel order** (the panel's TL, TR, BR, BL), not
+picture order. A screen that appears rotated by 90 or 180 degrees (or
+mirrored by the mounting) needs no option: give the corners as they appear in
+the picture, starting at the panel's own top-left, and the straightened image
+has the reference's orientation (tested with a panel rotated by 180 degrees).
 
 The line printed by a detecting run can be pasted as is. A fixed camera
 should run from a calibration file: detection needs a lit panel and darker
