@@ -31,8 +31,8 @@ cargo run --release                     # flashes once and attaches RTT
 Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
 it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
 end each line with `\n`. Wait for the line `READY frdm-mcxa153`. At boot the
-firmware also runs the three chart scenarios once (RUN lines with `i=0`); these
-are not part of the protocol.
+firmware also prints a banner and runs the three chart scenarios once (RUN
+lines with `i=0`); these are not part of the protocol.
 
 **M5Stack Core Basic** (UART0 over the USB serial port, 115200 8N1):
 
@@ -44,21 +44,23 @@ cargo run --release                     # espflash, once
 
 Then open the serial port with any terminal that sends `\n` line ends
 (`\r\n` is accepted), for example `picocom -b 115200 /dev/ttyUSB0`. Wait for
-`READY m5stack-core-basic`. **Do not send a command while a `run` is in
+`READY board=m5stack-core-basic backend=floating-point`. **Do not send a command while a `run` is in
 progress**: the UART FIFO is 128 bytes and is not read until `END`.
 
-> **M5Stack:** the firmware in `hardware/m5stack-core-basic` now speaks the
-> chart-bench protocol (`list`, `std`, `run kind=...`, `READY board=...`; see
-> [README.md](README.md#m5stack-core-basic-commands-on-the-serial-port)). It
-> has no `scn`/`opt` commands and no kernel scenarios; the M5 parts of this
-> file describe the earlier firmware of commit `89a3f5f`.
+> **Core Basic and chart-bench:** besides the commands of this file, the
+> Core Basic firmware still accepts the chart-bench commands described in
+> [README.md](README.md#m5stack-core-basic-commands-on-the-serial-port)
+> (`std`, `run kind=<line|bar|pie> ...`). `help` also prints chart-bench's
+> `INFO` lines and `list` also prints its `SCENARIO` lines. Use them only for
+> the chart baselines of that protocol; the tables below use `scn`/`opt`/`run <n>`.
+> The FRDM firmware accepts the same chart-bench commands. Both firmwares are
+> merged on the tip and this file was matched to their sources
+> (`hardware/frdm-mcxa153/src/main.rs`, `hardware/m5stack-core-basic/src/main.rs`
+> and `switches.rs`). The M5 firmware has not been built here (no esp
+> toolchain). If a firmware changes, rerun `list` and use what it prints.
 >
-> Note on sources: the FRDM firmware is read from the merged
-> `hardware/frdm-mcxa153/src/main.rs`. The M5Stack firmware is not merged
-> (its review is held for lack of an esp toolchain); the names below are from
-> commit `28b5bbbb` (`hardware/m5stack-core-basic/src/main.rs`). It has not
-> been built here. If the M5 firmware changes, rerun `list` and use what it
-> prints.
+> **FRDM image size:** 27288 bytes text+data at link time (from the build
+> report of the firmware item; link-time size, not a flash measurement).
 
 Common commands (both boards): `help`, `list`, `scn <name>`,
 `opt <name> <value>`, `run <n>` with n in 1..=1000. Bad input answers `ERR ...`.
@@ -257,7 +259,9 @@ run 5
 ```
 
 RUN line: `RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>`, then
-`END n=<n>`. The M5 prints no stack or `lit` field. After every run the
+`END n=<n>`. For `line`, `bar`, `pie`, `fnv` is chart-bench's draw-call
+checksum (equal to the `draw=` of `run kind=<k>` and to the host reference),
+not a pixel hash; for `k_*` it is the pixel / result-bit hash. The M5 prints no stack or `lit` field. After every run the
 firmware draws the label `<scn> <platform> <renderer> fnv=<8 hex>` in the top
 16 rows of the panel.
 
