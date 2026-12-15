@@ -220,10 +220,10 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -235,11 +235,15 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
                 shape: _,
                 size,
             } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 Circle::with_center(center, symbol_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -330,4 +334,31 @@ where
 /// Clamp an `i64` coordinate into `i32` instead of wrapping or overflowing.
 pub(crate) fn clamp_i32(v: i64) -> i32 {
     v.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+/// Centre of `bounds`, clamped into `i32`.
+pub(crate) fn center_of(bounds: Rectangle) -> Point {
+    Point::new(
+        clamp_i32(bounds.top_left.x as i64 + (bounds.size.width / 2) as i64),
+        clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64),
+    )
+}
+
+/// Top-left of a `size` rectangle centred in `bounds`, clamped into `i32`.
+pub(crate) fn centered_origin(bounds: Rectangle, size: Size) -> Point {
+    let off = |outer: u32, inner: u32| (outer as i64 - inner as i64) / 2;
+    Point::new(
+        clamp_i32(bounds.top_left.x as i64 + off(bounds.size.width, size.width)),
+        clamp_i32(bounds.top_left.y as i64 + off(bounds.size.height, size.height)),
+    )
+}
+
+/// Upper bound for a custom legend symbol's diameter; larger values would
+/// overflow the `embedded-graphics` circle arithmetic and are never useful.
+pub(crate) const MAX_SYMBOL_SIZE: u32 = 256;
+
+/// `true` when `p` is close enough to the origin for circle arithmetic.
+pub(crate) fn is_drawable_coord(p: Point) -> bool {
+    const LIMIT: u32 = 1 << 28;
+    p.x.unsigned_abs() < LIMIT && p.y.unsigned_abs() < LIMIT
 }

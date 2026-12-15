@@ -620,10 +620,10 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 // Draw a small rectangle
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -631,11 +631,15 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 match shape {
                     SymbolShape::Circle => {
@@ -647,8 +651,8 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
                     SymbolShape::Square => {
                         let rect_size = Size::new(symbol_size, symbol_size);
                         let rect_pos = Point::new(
-                            center.x - symbol_size as i32 / 2,
-                            center.y - symbol_size as i32 / 2,
+                            crate::legend::clamp_i32(center.x as i64 - (symbol_size / 2) as i64),
+                            crate::legend::clamp_i32(center.y as i64 - (symbol_size / 2) as i64),
                         );
                         EgRectangle::new(rect_pos, rect_size)
                             .into_styled(PrimitiveStyle::with_fill(*color))
@@ -723,10 +727,10 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 // Draw a small rectangle
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -734,11 +738,15 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 match shape {
                     SymbolShape::Circle => {
@@ -750,8 +758,8 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
                     SymbolShape::Square => {
                         let rect_size = Size::new(symbol_size, symbol_size);
                         let rect_pos = Point::new(
-                            center.x - symbol_size as i32 / 2,
-                            center.y - symbol_size as i32 / 2,
+                            crate::legend::clamp_i32(center.x as i64 - (symbol_size / 2) as i64),
+                            crate::legend::clamp_i32(center.y as i64 - (symbol_size / 2) as i64),
                         );
                         EgRectangle::new(rect_pos, rect_size)
                             .into_styled(PrimitiveStyle::with_fill(*color))
@@ -924,10 +932,10 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -935,11 +943,15 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
                     .map_err(|_| ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 match shape {
                     SymbolShape::Circle => {
@@ -950,8 +962,10 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
                     }
                     SymbolShape::Square => {
                         let half_size = symbol_size / 2;
-                        let rect_pos =
-                            Point::new(center.x - half_size as i32, center.y - half_size as i32);
+                        let rect_pos = Point::new(
+                            crate::legend::clamp_i32(center.x as i64 - half_size as i64),
+                            crate::legend::clamp_i32(center.y as i64 - half_size as i64),
+                        );
                         EgRectangle::new(rect_pos, Size::new(symbol_size, symbol_size))
                             .into_styled(PrimitiveStyle::with_fill(*color))
                             .draw(target)
