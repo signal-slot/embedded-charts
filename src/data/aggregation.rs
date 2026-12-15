@@ -78,7 +78,10 @@
 use crate::data::{DataPoint, DataSeries, StaticDataSeries};
 use crate::error::{DataError, DataResult};
 
+// Needed on bare metal; unused when some dependency links `std`, which makes the
+// inherent `f32` methods visible (e.g. `--tests` with dev-dependencies).
 #[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
 use crate::math::f32ops::F32Ops;
 
 /// Strategy for aggregating multiple data points into a single representative point
