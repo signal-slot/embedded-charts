@@ -182,6 +182,10 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
 
     /// Push a new value into the ring buffer
     pub fn push(&mut self, value: T) -> ChartResult<()> {
+        // A zero-capacity buffer can store nothing (and `% N` would divide by zero).
+        if N == 0 {
+            return Err(ChartError::DataError(DataError::BufferFull));
+        }
         self.stats.total_writes += 1;
 
         if self.is_full() {
