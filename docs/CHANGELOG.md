@@ -116,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the outdated planning docs `docs/ADDING_GIF_CAPTURE.md` and `docs/GENERATE_RING_BUFFER_GIF.md` (use `scripts/capture_gifs.sh` and `examples/common/capture.rs`).
 - Removed `docs/EXAMPLES.md` (a stale Feature Guide written before the prelude and error-type changes) and its README link; the `examples/` link remains.
 - `docs/BENCHMARK_TRACKING.md` now lists the `chart_types_draw` benchmark and drops an unverified thumbv7em line; `benches/README.md` links its CI section.
+- README examples are compiled as doctests (`cargo test --doc`) and updated for the narrowed prelude; examples that use APIs the crate does not have are marked `ignore`.
 
 ## [0.4.0] - 2026-12-13
 
