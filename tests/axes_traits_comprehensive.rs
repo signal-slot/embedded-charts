@@ -245,13 +245,11 @@ fn test_axis_renderer_trait_usage() {
 
     // Test the renderer
     let renderer = SimpleRenderer;
-    let line_style = embedded_charts::style::LineStyle {
-        color: Rgb565::RED,
-        width: 1, // Use 1 pixel width to avoid edge issues
-        cap: embedded_charts::style::LineCap::Butt,
-        join: embedded_charts::style::LineJoin::Miter,
-        pattern: embedded_charts::style::LinePattern::Solid,
-    };
+    let line_style = embedded_charts::style::LineStyle::solid(Rgb565::RED)
+        .width(1) // Use 1 pixel width to avoid edge issues
+        .cap(embedded_charts::style::LineCap::Butt)
+        .join(embedded_charts::style::LineJoin::Miter)
+        .pattern(embedded_charts::style::LinePattern::Solid);
 
     // Test draw_axis_line - keep within display bounds
     renderer
