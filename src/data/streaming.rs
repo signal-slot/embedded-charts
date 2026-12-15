@@ -90,6 +90,10 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
     /// Add a new data point to the buffer with timestamp
     pub fn push_with_timestamp(&mut self, point: Point2D, timestamp: u32) -> ChartResult<()> {
+        // A zero-capacity window cannot hold a point (its push indexes `buffer[0]`).
+        if N == 0 {
+            return Err(ChartError::DataError(DataError::BufferFull));
+        }
         let start_time = self.get_current_time_us();
 
         // Check if we should prune old data
