@@ -5,3 +5,16 @@
 # Coverage output (cargo llvm-cov in CI writes lcov.info)
 /coverage_report/
 /lcov.info
+
+# scripts/run_benchmarks.sh writes benchmark_results/<date>/
+/benchmark_results/
+
+# Reports that CI jobs write into the repository root
+# (benchmarks.yml, security.yml, release.yml; reproduce them locally)
+/benchmark-results.md
+/memory-report.md
+/compile-time-report.md
+/audit-results.json
+/supply-chain-report.txt
+/licenses.json
+/release_notes.md
