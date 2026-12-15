@@ -105,6 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`aggregate` with `Median` no longer panics on NaN values.** The coordinates are sorted with a total order.
 - **`aggregate` no longer overflows with a huge `min_group_size`.** The group end index saturates.
 - **`aggregate` no longer divides by zero when `target_points` is 0.** The target is treated as 1.
+- **`ChartLayout` and `Margins` no longer overflow on extreme areas:** margins or reserved title, legend and axis sizes near `u32::MAX`, or an area at the edge of the `i32` range, panicked in debug builds in `ChartLayout::with_*` and `Margins::apply_to`/`horizontal`/`vertical`; the offsets now saturate.
 - **`GridLayout` and `SimpleDashboard` no longer panic on extreme grids:** a grid with 0 rows or columns, a spacing of up to `u32::MAX`, a position or span of up to 255 and a viewport at the edge of the `i32` range overflowed or divided by zero in `calculate_cell_viewport`; the arithmetic is now 64-bit and saturating.
 - **`GridBuilder::dashed()` now draws dashed grid lines.** It used to leave the output identical to a solid grid: `build()` never passed the dashed style to the horizontal and vertical grids, and `GridSystem::draw_with_axes` drew every line as a solid fill regardless of its pattern. Solid and dotted grids render exactly as before.
 - **`Point2D::distance_to` returns the Euclidean distance under the `libm-math` backend:** it now uses `libm::sqrtf`; it used to return the Manhattan distance `|dx| + |dy|`.
