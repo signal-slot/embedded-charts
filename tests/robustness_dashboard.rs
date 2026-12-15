@@ -85,7 +85,10 @@ fn regression_grid_spacing_overflow() {
 #[test]
 fn regression_grid_cell_position_overflow() {
     let g = GridLayout::new(255, 255);
-    let vp = Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(u32::MAX, u32::MAX));
+    let vp = Rectangle::new(
+        Point::new(i32::MAX, i32::MAX),
+        Size::new(u32::MAX, u32::MAX),
+    );
     let _ = g.calculate_cell_viewport(vp, GridPosition::with_span(255, 255, 255, 255), 1000);
 }
 
@@ -118,8 +121,20 @@ fn regression_distribute_overflow() {
 
 #[test]
 fn regression_center_huge_component() {
-    let c = Rectangle::new(Point::new(i32::MAX, i32::MIN), Size::new(u32::MAX, u32::MAX));
+    let c = Rectangle::new(
+        Point::new(i32::MAX, i32::MIN),
+        Size::new(u32::MAX, u32::MAX),
+    );
     let _ = ComponentPositioning::center_in_container(Size::new(u32::MAX, u32::MAX), c);
+}
+
+#[test]
+fn regression_viewport_visible_extreme() {
+    let vp = Viewport::new(Rectangle::new(
+        Point::new(i32::MAX, i32::MAX),
+        Size::new(u32::MAX, u32::MAX),
+    ));
+    let _ = vp.is_point_visible(Point::new(i32::MAX, i32::MAX));
 }
 
 #[test]
@@ -134,3 +149,164 @@ fn regression_viewport_transform_extreme() {
     let _ = vp.transform_point(Point::new(i32::MAX, i32::MAX), bounds);
 }
 
+// ---- properties ------------------------------------------------------------
+
+proptest! {
+    #[test]
+    fn grid_cell_viewport_never_panics(
+        rows in any_u8(), cols in any_u8(),
+        vp in adversarial_viewport(),
+        row in any_u8(), col in any_u8(), rs in any_u8(), cs in any_u8(),
+        spacing in any_u32(),
+    ) {
+        let g = grid(rows, cols);
+        let pos = GridPosition::with_span(row, col, rs, cs);
+        let _ = g.calculate_cell_viewport(vp, pos, spacing);
+        let _ = GridPosition { row, col, row_span: rs, col_span: cs };
+    }
+
+    #[test]
+    fn grid_viewports_never_panic(
+        rows in any_u8(), cols in any_u8(),
+        vp in adversarial_viewport(),
+        positions in proptest::collection::vec((any_u8(), any_u8(), any_u8(), any_u8()), 0..40),
+        spacing in any_u32(),
+    ) {
+        let g = grid(rows, cols);
+        let pos: Vec<GridPosition> = positions
+            .iter()
+            .map(|&(r, c, rs, cs)| GridPosition::with_span(r, c, rs, cs))
+            .collect();
+        let res = g.calculate_viewports::<16>(vp, &pos, spacing);
+        // Over capacity must be an Err, never a panic.
+        if pos.len() > 16 {
+            prop_assert!(res.is_err());
+        }
+    }
+
+    // Cells of a sane grid lie inside the viewport (exception: spacing wider
+    // than the viewport, where cells collapse to zero size but are still
+    // positioned by the spacing, so it is excluded).
+    #[test]
+    fn auto_cells_inside_viewport(
+        rows in 1u8..=8, cols in 1u8..=8,
+        vp in normal_viewport(),
+        spacing in 0u32..8,
+        n in 0usize..=64,
+    ) {
+        let d = SimpleDashboard::new(rows, cols, spacing);
+        let res = d.get_all_viewports::<64>(vp, n);
+        let cells = (rows as usize) * (cols as usize);
+        let v = res.unwrap();
+        prop_assert_eq!(v.len(), n.min(cells));
+        for r in v.iter() {
+            prop_assert!(contains(&vp, r), "{:?} not in {:?}", r, vp);
+        }
+    }
+
+    #[test]
+    fn simple_dashboard_never_panics(
+        rows in any_u8(), cols in any_u8(), spacing in any_u32(),
+        vp in adversarial_viewport(),
+        row in any_u8(), col in any_u8(), n in 0usize..40,
+    ) {
+        let d = SimpleDashboard::new(rows, cols, spacing);
+        let _ = d.get_viewport(GridPosition::new(row, col), vp);
+        let _ = d.get_all_viewports::<16>(vp, n);
+        let _ = d.get_all_viewports::<0>(vp, n);
+    }
+
+    #[test]
+    fn dashboard_layout_never_panics(
+        rows in any_u8(), cols in any_u8(), spacing in any_u32(),
+        vp in adversarial_viewport(), n in any::<usize>().prop_map(|n| n % 64),
+        preset in 0usize..8,
+    ) {
+        let p = [
+            LayoutPreset::Single, LayoutPreset::SideBySide, LayoutPreset::Stacked,
+            LayoutPreset::Quadrants, LayoutPreset::ThreeColumns, LayoutPreset::ThreeRows,
+            LayoutPreset::Grid3x3, LayoutPreset::Grid4x4,
+        ];
+        let layout = p.into_iter().nth(preset).unwrap().to_layout();
+        let r = layout.calculate_viewports(vp, n, spacing);
+        if n > 16 { prop_assert!(r.is_err() || r.unwrap().len() <= 16); }
+        let _ = DashboardLayout::Grid(grid(rows, cols)).calculate_viewports(vp, n, spacing);
+        let _ = DashboardLayout::Flexible.calculate_viewports(vp, n, spacing);
+    }
+
+    #[test]
+    fn chart_layout_never_panics(
+        area in adversarial_viewport(),
+        margins in any_margins(),
+        title in any_u32(), x_axis in any_u32(), y_axis in any_u32(),
+        legend_size in any_size(), pos in 0usize..4,
+    ) {
+        let position = [LegendPosition::Top, LegendPosition::Bottom,
+                        LegendPosition::Left, LegendPosition::Right][pos];
+        let l = ChartLayout::new(area).with_margins(margins);
+        let _ = l.chart_area();
+        let _ = l.validate();
+        let steps: [&dyn Fn(ChartLayout) -> Option<ChartLayout>; 4] = [
+            &|l| l.with_title(title).ok(),
+            &|l| l.with_legend(position, legend_size).ok(),
+            &|l| l.with_x_axis(x_axis).ok(),
+            &|l| l.with_y_axis(y_axis).ok(),
+        ];
+        let mut cur = Some(l);
+        for s in steps {
+            cur = cur.and_then(|c| s(c));
+        }
+        if let Some(c) = cur {
+            let _ = c.validate();
+        }
+    }
+
+    // Reserved areas of a layout built from sane numbers stay in the total area.
+    #[test]
+    fn chart_layout_areas_inside_total(
+        area in normal_viewport(),
+        m in 0u32..40, title in 0u32..60, axis in 0u32..60, legend in (0u32..80, 0u32..80),
+    ) {
+        let l = ChartLayout::new(area)
+            .with_margins(Margins::all(m))
+            .with_title(title).ok()
+            .and_then(|l| l.with_legend(LegendPosition::Right, Size::new(legend.0, legend.1)).ok())
+            .and_then(|l| l.with_x_axis(axis).ok())
+            .and_then(|l| l.with_y_axis(axis).ok());
+        if let Some(l) = l {
+            prop_assert!(contains(&area, &l.chart_area), "{:?} {:?}", l.chart_area, area);
+            for a in [l.title_area, l.x_axis_area, l.y_axis_area].into_iter().flatten() {
+                prop_assert!(contains(&area, &a));
+            }
+        }
+    }
+
+    #[test]
+    fn viewport_transform_never_panics(
+        area in adversarial_viewport(), bounds in adversarial_viewport(),
+        zoom in adversarial_f32(), offset in any_position(), p in any_position(),
+    ) {
+        let v = Viewport::new(area).with_zoom(zoom).with_offset(offset);
+        let _ = v.transform_point(p, bounds);
+        let _ = v.is_point_visible(p);
+        let _ = v.visible_data_bounds(bounds);
+    }
+
+    #[test]
+    fn component_positioning_never_panics(
+        c in adversarial_viewport(), size in any_size(), margin in any_u32(),
+        sizes in proptest::collection::vec(any_size(), 0..24), spacing in any_u32(),
+    ) {
+        let _ = ComponentPositioning::center_in_container(size, c);
+        let _ = ComponentPositioning::align_top_left(c, margin);
+        let _ = ComponentPositioning::align_top_right(size, c, margin);
+        let _ = ComponentPositioning::align_bottom_left(size, c, margin);
+        let _ = ComponentPositioning::align_bottom_right(size, c, margin);
+        let h = ComponentPositioning::distribute_horizontal(&sizes, c, spacing);
+        let v = ComponentPositioning::distribute_vertical(&sizes, c, spacing);
+        if sizes.is_empty() {
+            prop_assert!(h.unwrap().is_empty());
+            prop_assert!(v.unwrap().is_empty());
+        }
+    }
+}
