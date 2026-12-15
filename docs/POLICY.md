@@ -48,6 +48,15 @@ Removing or renaming a Cargo feature is a breaking change and is listed under "B
 - Adding `#[non_exhaustive]` to an existing enum or struct is a breaking change, because downstream `match` and struct-literal code stops compiling. It is listed under "Breaking changes".
 - Public structs with public fields that may grow are `#[non_exhaustive]`, or have private fields and constructors or builders.
 
+#### Convention for the v1.0.0 pass
+
+- New public enums are `#[non_exhaustive]`.
+- Config and output structs are `#[non_exhaustive]` and offer a constructor (`new`), a builder or `Default`, so downstream code can still create them. Fields stay readable and writable; only struct literals outside the crate are lost.
+- Plain value types (points, colors) may stay exhaustive. Users build them with struct literals and their shape is not expected to change. Keep a type exhaustive on purpose, not by omission.
+- Adding a field to a `#[non_exhaustive]` struct is not a breaking change, as for variants.
+- Marking an existing type `#[non_exhaustive]` is breaking and needs a bullet under "Breaking changes" in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
+- Any change to the prelude also updates `tests/prelude_api.rs`.
+
 ### Breaking changes
 
 These are breaking changes of the public API:
