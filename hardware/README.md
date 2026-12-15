@@ -258,7 +258,7 @@ region):
 (129152 B was measured one commit earlier; the earlier application image
 before the commands was about 114 KiB.)
 
-The math backend (`libm`, `micromath` or none) is a build time choice and
+The math backend (`floating-point` by default; see above) is a build time choice and
 changes these sizes; the numbers above use the default of each crate.
 
 ## Building the Core Basic firmware
