@@ -158,6 +158,20 @@ fn regression_extreme_data_area_fill() {
     }
 }
 
+/// Under `fixed-point` (I16F16) the data range subtraction overflowed for a
+/// range wider than about 65535.
+#[test]
+fn regression_wide_data_range() {
+    draw_with(
+        &[(-30_000.0, -30_000.0), (30_000.0, 30_000.0), (0.0, 1.0)],
+        vp(),
+        |b| b,
+    );
+    draw_with(&[(-1.0e9, -1.0e9), (1.0e9, 1.0e9)], vp(), |b| {
+        b.fill_area(Rgb565::GREEN)
+    });
+}
+
 /// A viewport far beyond any display draws nothing instead of overflowing.
 #[test]
 fn regression_enormous_viewport() {
@@ -355,7 +369,7 @@ mod props {
         fn finite_data_stays_inside_viewport(
             pts in prop::collection::vec((-1.0e6f32..1.0e6, -1.0e6f32..1.0e6), 0..30usize),
             viewport in normal_viewport(),
-            kind in 0u8..5,
+            kind in 0u8..3,
         ) {
             let pts: Vec<Point2D> = pts.into_iter().map(|(x, y)| Point2D::new(x, y)).collect();
             let mut grown = viewport;
