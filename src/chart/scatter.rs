@@ -722,6 +722,14 @@ where
             // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
             // for thick lines: skip segments too long for that, and thin the
             // stroke until the product fits.
+            // Thick-line stepping also overflows next to `i32::MAX`.
+            const LIMIT: u32 = (i32::MAX / 4) as u32;
+            if [p1.x, p1.y, p2.x, p2.y]
+                .iter()
+                .any(|c| c.unsigned_abs() > LIMIT)
+            {
+                return Ok(());
+            }
             let dx = p1.x as i64 - p2.x as i64;
             let dy = p1.y as i64 - p2.y as i64;
             let len2 = dx * dx + dy * dy;
