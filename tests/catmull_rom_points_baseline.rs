@@ -30,12 +30,10 @@ fn fnv_u32(hash: &mut u64, v: u32) {
 }
 
 fn config(subdivisions: u32) -> InterpolationConfig {
-    InterpolationConfig {
-        interpolation_type: InterpolationType::CatmullRom,
-        subdivisions,
-        tension: 0.5,
-        closed: false,
-    }
+    InterpolationConfig::new(InterpolationType::CatmullRom)
+        .with_subdivisions(subdivisions)
+        .with_tension(0.5)
+        .with_closed(false)
 }
 
 /// Input series by id (heap-free, fixed arrays).
