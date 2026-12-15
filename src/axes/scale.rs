@@ -7,8 +7,10 @@ use core::fmt::Debug;
 #[cfg(feature = "alloc")]
 use alloc::boxed::Box;
 
-// Import math traits based on feature flags
+// Import math traits based on feature flags. Unused in builds where the
+// inherent `f32` methods are already available (e.g. test builds).
 #[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
 use crate::math::f32ops::F32Ops;
 
 /// Trait for axis scale transformations
