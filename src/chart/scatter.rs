@@ -290,22 +290,23 @@ where
             0.5
         };
 
-        // Transform to screen coordinates (Y is flipped)
-        // Ensure we don't go outside the drawing area bounds
-        let screen_x = if draw_area.size.width > 0 {
-            let x = draw_area.top_left.x + (norm_x * (draw_area.size.width as f32 - 1.0)) as i32;
-            x.max(draw_area.top_left.x)
-                .min(draw_area.top_left.x + draw_area.size.width as i32 - 1)
+        // Transform to screen coordinates (Y is flipped), computed in `i64` so
+        // a drawing area at the edge of the `i32` range cannot overflow, and
+        // clamped to the drawing area.
+        let left = draw_area.top_left.x as i64;
+        let top = draw_area.top_left.y as i64;
+        let width = draw_area.size.width as i64;
+        let height = draw_area.size.height as i64;
+        let screen_x = if width > 0 {
+            let x = left + (norm_x * (width as f32 - 1.0)) as i64;
+            x.clamp(left, left + width - 1) as i32
         } else {
             draw_area.top_left.x
         };
 
-        let screen_y = if draw_area.size.height > 0 {
-            let y = draw_area.top_left.y + draw_area.size.height as i32
-                - 1
-                - (norm_y * (draw_area.size.height as f32 - 1.0)) as i32;
-            y.max(draw_area.top_left.y)
-                .min(draw_area.top_left.y + draw_area.size.height as i32 - 1)
+        let screen_y = if height > 0 {
+            let y = top + height - 1 - (norm_y * (height as f32 - 1.0)) as i64;
+            y.clamp(top, top + height - 1) as i32
         } else {
             draw_area.top_left.y
         };
