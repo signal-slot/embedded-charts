@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Box plot:** a viewport reaching past `i32::MAX` no longer panics with an overflow while drawing the background or boxes; rectangles are clipped before they are drawn.
 - **Box plot:** viewports at extreme `i32` coordinates (near `i32::MIN` or `i32::MAX`) no longer panic with an overflow; box, cap and whisker positions use saturating arithmetic.
 
+- **`calculate_bounds` skips points with a NaN coordinate:** a NaN first point used to make every min/max NaN; a series of only NaN points now returns `InsufficientData`.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.
