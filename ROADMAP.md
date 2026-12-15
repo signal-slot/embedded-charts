@@ -52,7 +52,13 @@ Status:
 
 ### v1.0.0: API stability
 
-- Review and narrow the public API (prelude, error types). The rules are in the [public API policy](docs/POLICY.md#public-api-policy).
+- Review and narrow the public API (prelude, error types). The rules are in the [public API policy](docs/POLICY.md#public-api-policy). The review is [docs/API_REVIEW.md](docs/API_REVIEW.md).
+  - Done: the review, the narrowed prelude pinned by `tests/prelude_api.rs`, the error enums marked `#[non_exhaustive]` with dead variants and types removed, and `data::streaming::ErrorRecovery` marked `#[non_exhaustive]`. The breaking changes are listed under Unreleased in the [changelog](docs/CHANGELOG.md).
+  - Open, waiting on chart code: `GridOrientation` leaving the prelude, and merging `ChartError::RenderingError`, `InsufficientData`, `MemoryFull` and `InvalidData`.
+  - Open: deciding which heatmap, box plot, error bar and interaction items belong in the prelude.
+  - Open: keeping or removing `src/platform` and the optimized renderers, which follows the measurements under v0.5.0.
+  - Open: deciding the future of `ErrorRecovery` and `PipelineConfig`, and whether the `memory` module stays `#[doc(hidden)]`.
+- Release 1.0.0 once the open items above are settled and the v0.5.0 measurements are done.
 - Define the MSRV policy and the policy for dependencies that appear in the public API (such as heapless). The policy is written in [docs/POLICY.md](docs/POLICY.md).
 
 ## Out of scope
