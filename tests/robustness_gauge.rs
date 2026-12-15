@@ -11,7 +11,7 @@
 mod robustness_support;
 
 use embedded_charts::prelude::*;
-use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::{draw_target::DrawTargetExt, pixelcolor::Rgb565};
 use robustness_support::*;
 
 /// A one-point gauge series holding `value`.
@@ -70,6 +70,54 @@ fn needle_and_hub_survive_centre_at_i32_limits() {
                 let viewport = Rectangle::new(corner, Size::new(size, size));
                 let mut t = RecordingTarget::<Rgb565>::new();
                 chart.draw(&data, chart.config(), viewport, &mut t).unwrap();
+            }
+        }
+    }
+}
+
+/// Regression: embedded-graphics' thick line squares `2 * width * length` in
+/// `i32`, so a needle of 800 px with width 30 (and any longer or wider one)
+/// overflowed. The stroke width is now limited to what the line's length
+/// allows, and the needle length to 16384 px.
+#[test]
+fn long_and_wide_needles_do_not_overflow() {
+    let window = Rectangle::new(Point::new(0, 0), Size::new(64, 64));
+    let viewport = Rectangle::new(Point::new(0, 0), Size::new(320, 240));
+    let draw = |radius: u32, width: u32, shape: NeedleShape, value: f32| {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(GaugeType::FullCircle)
+            .radius(radius)
+            .needle_style(shape, Rgb565::BLUE, 0.8, width)
+            .build()
+            .unwrap();
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(window);
+        chart
+            .draw(
+                &series(value),
+                chart.config(),
+                viewport,
+                &mut t.clipped(&window),
+            )
+            .unwrap();
+        t.assert_inside();
+    };
+
+    // The smallest realistic case that used to panic.
+    draw(1000, 30, NeedleShape::Line, 12.5);
+    // A zero-length needle is stroked as a 1 px line.
+    draw(0, 23_170, NeedleShape::Line, 0.0);
+    draw(0, u32::MAX, NeedleShape::Arrow, 0.0);
+    draw(u32::MAX, u32::MAX, NeedleShape::Arrow, 37.0);
+    draw(u32::MAX, 1, NeedleShape::Pointer, 37.0);
+
+    // Lengths and widths on both sides of the limit, in several directions.
+    let widths = [
+        0, 1, 2, 3, 5, 8, 13, 30, 100, 1000, 1820, 5000, 23_169, 23_170, 46_341,
+    ];
+    for radius in (1..=30_000u32).step_by(487) {
+        for width in widths {
+            for value in [0.0, 12.5, 37.0, 50.0, 87.5] {
+                draw(radius, width, NeedleShape::Arrow, value);
             }
         }
     }
