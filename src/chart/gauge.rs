@@ -525,10 +525,13 @@ where
         D: DrawTarget<Color = C>,
     {
         if let Some(bg_color) = config.background_color {
-            Rectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            // Only the part on the target: embedded-graphics adds a
+            // rectangle's size to its corner in i32.
+            if let Some(area) = clip_rect(viewport, target.bounding_box()) {
+                area.into_styled(PrimitiveStyle::with_fill(bg_color))
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
         }
 
         // The centre of the viewport inside the margins, in i64 and clamped:
@@ -770,6 +773,33 @@ const MAX_RING_RADIUS: u64 = 1 << 15;
 /// Longest needle in pixels (2^14): half the largest ring, so that the
 /// fixed-point backends' products stay in range.
 const MAX_NEEDLE_LENGTH: u32 = 1 << 14;
+
+/// The part of `area` inside `bounds`, computed in `i64`; `None` if empty.
+///
+/// The far edges are kept at or below `i32::MAX`, so the result's corner
+/// plus its size does not overflow.
+fn clip_rect(area: Rectangle, bounds: Rectangle) -> Option<Rectangle> {
+    let span = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        let lo = (a as i64).max(b as i64);
+        let hi = (a as i64 + a_len as i64)
+            .min(b as i64 + b_len as i64)
+            .min(i32::MAX as i64);
+        (lo < hi).then(|| (lo as i32, (hi - lo) as u32))
+    };
+    let (x, width) = span(
+        area.top_left.x,
+        area.size.width,
+        bounds.top_left.x,
+        bounds.size.width,
+    )?;
+    let (y, height) = span(
+        area.top_left.y,
+        area.size.height,
+        bounds.top_left.y,
+        bounds.size.height,
+    )?;
+    Some(Rectangle::new(Point::new(x, y), Size::new(width, height)))
+}
 
 /// Whether embedded-graphics can draw the needle and the hub around `center`.
 ///
