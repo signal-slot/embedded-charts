@@ -338,19 +338,23 @@ impl Margins {
 
     /// Get the total horizontal margin (left + right)
     pub const fn horizontal(&self) -> u32 {
-        self.left + self.right
+        self.left.saturating_add(self.right)
     }
 
     /// Get the total vertical margin (top + bottom)
     pub const fn vertical(&self) -> u32 {
-        self.top + self.bottom
+        self.top.saturating_add(self.bottom)
     }
 
     /// Apply margins to a rectangle, returning the inner area
     pub fn apply_to(&self, rect: Rectangle) -> Rectangle {
         let top_left = Point::new(
-            rect.top_left.x + self.left as i32,
-            rect.top_left.y + self.top as i32,
+            rect.top_left
+                .x
+                .saturating_add(self.left.min(i32::MAX as u32) as i32),
+            rect.top_left
+                .y
+                .saturating_add(self.top.min(i32::MAX as u32) as i32),
         );
         let size = Size::new(
             rect.size.width.saturating_sub(self.horizontal()),
