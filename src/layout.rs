@@ -340,50 +340,66 @@ pub struct ComponentPositioning;
 impl ComponentPositioning {
     /// Center a component within a container
     pub fn center_in_container(component_size: Size, container: Rectangle) -> Point {
-        let x =
-            container.top_left.x + (container.size.width as i32 - component_size.width as i32) / 2;
-        let y = container.top_left.y
-            + (container.size.height as i32 - component_size.height as i32) / 2;
+        let x = offset(
+            container.top_left.x,
+            (i64::from(container.size.width) - i64::from(component_size.width)) / 2,
+        );
+        let y = offset(
+            container.top_left.y,
+            (i64::from(container.size.height) - i64::from(component_size.height)) / 2,
+        );
         Point::new(x, y)
     }
 
     /// Align a component to the top-left of a container
     pub fn align_top_left(container: Rectangle, margin: u32) -> Point {
         Point::new(
-            container.top_left.x + margin as i32,
-            container.top_left.y + margin as i32,
+            offset(container.top_left.x, i64::from(margin)),
+            offset(container.top_left.y, i64::from(margin)),
         )
     }
 
     /// Align a component to the top-right of a container
     pub fn align_top_right(component_size: Size, container: Rectangle, margin: u32) -> Point {
         Point::new(
-            container.top_left.x + container.size.width as i32
-                - component_size.width as i32
-                - margin as i32,
-            container.top_left.y + margin as i32,
+            offset(
+                container.top_left.x,
+                i64::from(container.size.width)
+                    - i64::from(component_size.width)
+                    - i64::from(margin),
+            ),
+            offset(container.top_left.y, i64::from(margin)),
         )
     }
 
     /// Align a component to the bottom-left of a container
     pub fn align_bottom_left(component_size: Size, container: Rectangle, margin: u32) -> Point {
         Point::new(
-            container.top_left.x + margin as i32,
-            container.top_left.y + container.size.height as i32
-                - component_size.height as i32
-                - margin as i32,
+            offset(container.top_left.x, i64::from(margin)),
+            offset(
+                container.top_left.y,
+                i64::from(container.size.height)
+                    - i64::from(component_size.height)
+                    - i64::from(margin),
+            ),
         )
     }
 
     /// Align a component to the bottom-right of a container
     pub fn align_bottom_right(component_size: Size, container: Rectangle, margin: u32) -> Point {
         Point::new(
-            container.top_left.x + container.size.width as i32
-                - component_size.width as i32
-                - margin as i32,
-            container.top_left.y + container.size.height as i32
-                - component_size.height as i32
-                - margin as i32,
+            offset(
+                container.top_left.x,
+                i64::from(container.size.width)
+                    - i64::from(component_size.width)
+                    - i64::from(margin),
+            ),
+            offset(
+                container.top_left.y,
+                i64::from(container.size.height)
+                    - i64::from(component_size.height)
+                    - i64::from(margin),
+            ),
         )
     }
 
@@ -399,23 +415,28 @@ impl ComponentPositioning {
             return Ok(positions);
         }
 
-        let total_width: u32 = component_sizes.iter().map(|s| s.width).sum();
-        let total_spacing = spacing * (component_sizes.len() as u32).saturating_sub(1);
+        let total_width: u64 = component_sizes.iter().map(|s| u64::from(s.width)).sum();
+        let total_spacing = u64::from(spacing) * (component_sizes.len() as u64 - 1);
 
-        if total_width + total_spacing > container.size.width {
+        if total_width + total_spacing > u64::from(container.size.width) {
             return Err(LayoutError::InsufficientSpace);
         }
 
-        let start_x =
-            container.top_left.x + (container.size.width - total_width - total_spacing) as i32 / 2;
+        let start_x = offset(
+            container.top_left.x,
+            ((u64::from(container.size.width) - total_width - total_spacing) / 2) as i64,
+        );
         let mut current_x = start_x;
 
         for size in component_sizes {
-            let y = container.top_left.y + (container.size.height as i32 - size.height as i32) / 2;
+            let y = offset(
+                container.top_left.y,
+                (i64::from(container.size.height) - i64::from(size.height)) / 2,
+            );
             positions
                 .push(Point::new(current_x, y))
                 .map_err(|_| LayoutError::InsufficientSpace)?;
-            current_x += size.width as i32 + spacing as i32;
+            current_x = offset(current_x, i64::from(size.width) + i64::from(spacing));
         }
 
         Ok(positions)
@@ -433,23 +454,28 @@ impl ComponentPositioning {
             return Ok(positions);
         }
 
-        let total_height: u32 = component_sizes.iter().map(|s| s.height).sum();
-        let total_spacing = spacing * (component_sizes.len() as u32).saturating_sub(1);
+        let total_height: u64 = component_sizes.iter().map(|s| u64::from(s.height)).sum();
+        let total_spacing = u64::from(spacing) * (component_sizes.len() as u64 - 1);
 
-        if total_height + total_spacing > container.size.height {
+        if total_height + total_spacing > u64::from(container.size.height) {
             return Err(LayoutError::InsufficientSpace);
         }
 
-        let start_y = container.top_left.y
-            + (container.size.height - total_height - total_spacing) as i32 / 2;
+        let start_y = offset(
+            container.top_left.y,
+            ((u64::from(container.size.height) - total_height - total_spacing) / 2) as i64,
+        );
         let mut current_y = start_y;
 
         for size in component_sizes {
-            let x = container.top_left.x + (container.size.width as i32 - size.width as i32) / 2;
+            let x = offset(
+                container.top_left.x,
+                (i64::from(container.size.width) - i64::from(size.width)) / 2,
+            );
             positions
                 .push(Point::new(x, current_y))
                 .map_err(|_| LayoutError::InsufficientSpace)?;
-            current_y += size.height as i32 + spacing as i32;
+            current_y = offset(current_y, i64::from(size.height) + i64::from(spacing));
         }
 
         Ok(positions)

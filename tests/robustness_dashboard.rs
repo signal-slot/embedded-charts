@@ -109,6 +109,20 @@ fn regression_layout_title_extreme_origin() {
 }
 
 #[test]
+fn regression_distribute_overflow() {
+    let c = Rectangle::new(Point::zero(), Size::new(u32::MAX, u32::MAX));
+    let sizes = [Size::new(u32::MAX, u32::MAX), Size::new(u32::MAX, 1)];
+    let _ = ComponentPositioning::distribute_horizontal(&sizes, c, u32::MAX);
+    let _ = ComponentPositioning::distribute_vertical(&sizes, c, u32::MAX);
+}
+
+#[test]
+fn regression_center_huge_component() {
+    let c = Rectangle::new(Point::new(i32::MAX, i32::MIN), Size::new(u32::MAX, u32::MAX));
+    let _ = ComponentPositioning::center_in_container(Size::new(u32::MAX, u32::MAX), c);
+}
+
+#[test]
 fn regression_viewport_transform_extreme() {
     let vp = Viewport::new(Rectangle::new(
         Point::new(i32::MAX, i32::MAX),
