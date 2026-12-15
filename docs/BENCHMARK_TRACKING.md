@@ -44,9 +44,6 @@ Actions tab.
 | `simple_benchmarks` | Light (pull requests) |
 | `memory_benchmarks` | Light (pull requests), feature matrix |
 | `chart_benchmarks` | Full |
-| `platform_benchmarks` | Full |
-| `v0_4_0_performance` | Full |
-| `baseline_performance` | Full |
 | `display_optimizations` | Full |
 | `simple_display_bench` | Full |
 | `platform_optimizations` | Full |
@@ -95,8 +92,8 @@ valgrind --tool=massif target/release/examples/line_chart
 ms_print massif.out.*
 ```
 
-`platform_benchmarks` models embedded workloads (OLED, e-paper, TFT, Cortex-M style)
-but runs on the host like every other bench target. `cargo bench --target
+The platform scenarios in `chart_benchmarks` (OLED, e-paper, TFT profiles, streaming, dashboard)
+model embedded workloads but run on the host like every other bench target. `cargo bench --target
 thumbv7em-none-eabihf` cannot work: Criterion needs `std`, which that bare-metal
 target does not have. For on-target numbers see `hardware/README.md`.
 

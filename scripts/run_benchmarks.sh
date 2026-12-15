@@ -89,7 +89,6 @@ echo ""
 
 # Run benchmarks
 run_benchmark "chart_benchmarks" "Chart Rendering Benchmarks"
-run_benchmark "platform_benchmarks" "Platform-Specific Benchmarks"
 run_benchmark "memory_benchmarks" "Memory Usage Benchmarks"
 
 # Generate memory report
@@ -109,15 +108,12 @@ Branch: $(git branch --show-current)
 ### Chart Rendering Performance
 See chart_benchmarks.log for detailed results.
 
-### Platform-Specific Performance
-See platform_benchmarks.log for detailed results.
-
 ### Memory Usage Analysis
 See memory_benchmarks.log and memory_usage.txt for detailed results.
 
 ## Output Files
 
-- chart_benchmarks.log, platform_benchmarks.log, memory_benchmarks.log: criterion output
+- chart_benchmarks.log, memory_benchmarks.log: criterion output
 - memory_usage.txt: size_of report (only if the report built)
 
 ## Comparison with Baseline
