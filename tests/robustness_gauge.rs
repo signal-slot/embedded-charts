@@ -44,3 +44,33 @@ fn centre_does_not_overflow_for_huge_viewport_or_margins() {
     // No room is left inside the margins: the gauge sits at their corner.
     assert!(t.pixels() > 0);
 }
+
+/// Regression: the needle end was `center + offset` in `i32`, and
+/// embedded-graphics' `Line` and `Circle` double their coordinates in `i32`,
+/// so a centre at the `i32` limits overflowed. The arcs are still drawn
+/// there; the needle and the hub are left out.
+#[test]
+fn needle_and_hub_survive_centre_at_i32_limits() {
+    let data = series(50.0);
+    for shape in [NeedleShape::Line, NeedleShape::Arrow] {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .radius(20)
+            .needle_style(shape, Rgb565::BLUE, 0.8, 2)
+            .build()
+            .unwrap();
+        for corner in [
+            Point::new(i32::MAX - 5, i32::MAX - 5),
+            Point::new(i32::MAX, i32::MIN),
+            Point::new(i32::MIN, i32::MAX),
+            Point::new(i32::MIN, i32::MIN),
+            Point::new(i32::MAX / 2, i32::MAX / 2),
+            Point::new(i32::MAX / 4, i32::MAX / 4),
+        ] {
+            for size in [0, 1, 40] {
+                let viewport = Rectangle::new(corner, Size::new(size, size));
+                let mut t = RecordingTarget::<Rgb565>::new();
+                chart.draw(&data, chart.config(), viewport, &mut t).unwrap();
+            }
+        }
+    }
+}
