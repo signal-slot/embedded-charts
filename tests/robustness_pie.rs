@@ -13,9 +13,7 @@ use embedded_charts::{
     data::{point::Point2D, series::StaticDataSeries},
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
-#[allow(unused_imports)]
 use proptest::prelude::*;
-#[allow(unused_imports)]
 use robustness_support::*;
 
 type Data = StaticDataSeries<Point2D, 256>;
@@ -51,8 +49,14 @@ fn draw_chart(
 ) -> RecordingTarget<Rgb565> {
     let mut t = RecordingTarget::with_allowed(viewport);
     let cfg = ChartConfig::<Rgb565>::default();
-    let cx = viewport.top_left.x.saturating_add((viewport.size.width / 2) as i32);
-    let cy = viewport.top_left.y.saturating_add((viewport.size.height / 2) as i32);
+    let cx = viewport
+        .top_left
+        .x
+        .saturating_add((viewport.size.width / 2) as i32);
+    let cy = viewport
+        .top_left
+        .y
+        .saturating_add((viewport.size.height / 2) as i32);
     for origin in [
         Point::new(cx.saturating_sub(150), cy.saturating_sub(150)),
         Point::zero(),
@@ -68,12 +72,137 @@ fn draw_chart(
     }
     t
 }
+
+fn adversarial_u32() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        2 => Just(0u32),
+        2 => Just(1u32),
+        2 => Just(u32::MAX),
+        2 => Just(u32::MAX / 2),
+        2 => Just(i32::MAX as u32 + 1),
+        6 => 2u32..300,
+        2 => any::<u32>(),
+    ]
+}
+
+fn adversarial_center() -> impl Strategy<Value = Point> {
+    (
+        prop_oneof![Just(i32::MIN), Just(i32::MAX), -300i32..300, any::<i32>()],
+        prop_oneof![Just(i32::MIN), Just(i32::MAX), -300i32..300, any::<i32>()],
+    )
+        .prop_map(|(x, y)| Point::new(x, y))
+}
+
+proptest! {
+    #[test]
+    fn draw_adversarial_series(
+        pts in series_of(0..20),
+        vp in adversarial_viewport(),
+        radius in adversarial_u32(),
+        inner in proptest::option::of(adversarial_u32()),
+        pct in any::<u32>(),
+        angle in adversarial_f32(),
+        center in adversarial_center(),
+    ) {
+        let mut b = PieChart::<Rgb565>::builder().center(center).radius(radius).start_angle(angle);
+        b = match inner { Some(i) => b.donut(i), None => b.donut_percentage(pct) };
+        let chart = b.build().unwrap();
+        let _ = draw_chart(&chart, &data_from(&pts), vp);
+    }
+
+    #[test]
+    fn draw_all_equal(
+        pts in all_equal_series(0..40),
+        vp in normal_viewport(),
+        inner in 0u32..200,
+    ) {
+        let chart = PieChart::<Rgb565>::builder().radius(60).donut(inner).build().unwrap();
+        let _ = draw_chart(&chart, &data_from(&pts), vp);
+    }
+
+    #[test]
+    fn draw_full_capacity(v in adversarial_f32(), vp in normal_viewport()) {
+        let mut d = Data::new();
+        for i in 0..256 {
+            prop_assert!(d.push(Point2D::new(i as f32, v)).is_ok());
+        }
+        prop_assert!(d.push(Point2D::new(0.0, v)).is_err());
+        let chart = PieChart::<Rgb565>::builder().radius(50).build().unwrap();
+        let _ = draw_chart(&chart, &d, vp);
+    }
+
+    #[test]
+    fn draw_tiny_viewports(
+        pts in series_of(1..6),
+        w in 0u32..4, h in 0u32..4,
+        x in -3i32..3, y in -3i32..3,
+        inner in 0u32..100,
+    ) {
+        let vp = Rectangle::new(Point::new(x, y), Size::new(w, h));
+        let chart = PieChart::<Rgb565>::builder().radius(40).donut(inner).build().unwrap();
+        let _ = draw_chart(&chart, &data_from(&pts), vp);
+    }
+
+    /// Ordinary values with the radius fitted to the viewport stay inside it.
+    /// Exception: the title text is not drawn here (no title configured).
+    #[test]
+    fn draw_inside_viewport(
+        vals in proptest::collection::vec(0.0f32..1000.0, 1..12),
+        vp in normal_viewport(),
+        inner_pct in 0u32..120,
+        angle in -720.0f32..720.0,
+    ) {
+        let r = vp.size.width.min(vp.size.height) / 2 - 1;
+        let chart = PieChart::<Rgb565>::builder()
+            .center(vp.center()).radius(r).donut_percentage(inner_pct).start_angle(angle)
+            .build().unwrap();
+        let t = draw_chart(&chart, &values(&vals), vp);
+        prop_assert_eq!(t.outside(), 0, "first outside {:?}", t.first_outside());
+    }
+}
+
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+proptest! {
+    #[test]
+    fn draw_slice_values_adversarial(
+        vals in proptest::collection::vec(adversarial_f32(), 1..16),
+        vp in normal_viewport(),
+        inner in 0u32..200,
+    ) {
+        let chart = PieChart::<Rgb565>::builder().radius(60).donut(inner).build().unwrap();
+        let _ = draw_chart(&chart, &values(&vals), vp);
+    }
+}
+
+#[test]
+fn zero_negative_nan_values() {
+    let vp = Rectangle::new(Point::new(0, 0), Size::new(100, 100));
+    let chart = PieChart::<Rgb565>::builder().radius(40).build().unwrap();
+    for vals in [
+        &[0.0f32, 0.0][..],
+        &[-1.0, -2.0],
+        &[1.0],
+        &[1.0, -1.0, 2.0],
+        &[f32::MAX, f32::MAX, f32::MAX],
+        &[f32::INFINITY, 1.0],
+        &[f32::NAN, 1.0],
+    ] {
+        let _ = draw_chart(&chart, &values(vals), vp);
+    }
+}
+
 #[test]
 fn extreme_viewport_corner() {
     let chart = PieChart::<Rgb565>::builder().radius(40).build().unwrap();
     for vp in [
-        Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(u32::MAX, u32::MAX)),
-        Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX)),
+        Rectangle::new(
+            Point::new(i32::MAX, i32::MAX),
+            Size::new(u32::MAX, u32::MAX),
+        ),
+        Rectangle::new(
+            Point::new(i32::MIN, i32::MIN),
+            Size::new(u32::MAX, u32::MAX),
+        ),
         Rectangle::new(Point::new(i32::MAX, 0), Size::new(100, 100)),
     ] {
         let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
@@ -103,6 +232,37 @@ fn huge_donut_hole() {
             .build()
             .unwrap();
         let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+proptest! {
+    #[test]
+    fn draw_anti_aliased_adversarial(
+        pts in series_of(0..12),
+        vp in adversarial_viewport(),
+        radius in adversarial_u32(),
+        inner in adversarial_u32(),
+        angle in adversarial_f32(),
+    ) {
+        let chart = PieChart::<Rgb565>::builder()
+            .radius(radius).donut(inner).start_angle(angle).anti_alias(Rgb565::WHITE)
+            .build().unwrap();
+        let _ = draw_chart(&chart, &data_from(&pts), vp);
+    }
+
+    #[test]
+    fn draw_anti_aliased_inside_viewport(
+        vals in proptest::collection::vec(0.0f32..1000.0, 1..12),
+        vp in normal_viewport(),
+        inner_pct in 0u32..120,
+    ) {
+        let r = vp.size.width.min(vp.size.height) / 2 - 2;
+        let chart = PieChart::<Rgb565>::builder()
+            .radius(r).donut_percentage(inner_pct).anti_alias(Rgb565::WHITE)
+            .build().unwrap();
+        let t = draw_chart(&chart, &values(&vals), vp);
+        prop_assert_eq!(t.outside(), 0, "first outside {:?}", t.first_outside());
     }
 }
 
