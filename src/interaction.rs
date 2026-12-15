@@ -11,7 +11,7 @@
 //!
 //! All screen-space functions take the *plot area* rectangle, i.e. the chart
 //! viewport with its margins already removed (`margins.apply_to(viewport)`).
-//! The mapping is the same one [`LineChart`](crate::chart::LineChart) uses:
+//! The mapping is the same one `LineChart` uses:
 //! the visible minimum X lands on the left column, the visible maximum X on
 //! the right column, the visible minimum Y on the bottom row and the visible
 //! maximum Y on the top row, with fractional pixels truncated.
@@ -237,7 +237,7 @@ impl DataViewport {
 
     /// Map a data point to a screen pixel inside the plot area `screen`.
     ///
-    /// Uses the same mapping as [`LineChart`](crate::chart::LineChart), so a
+    /// Uses the same mapping as `LineChart`, so a
     /// line chart drawn over [`Self::visible`] in the same plot area puts the
     /// point on exactly this pixel. Points outside the visible window map
     /// outside `screen` (saturating at `i32` limits).
