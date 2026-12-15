@@ -28,6 +28,10 @@ cargo build --release --locked          # thumbv8m.main-none-eabi (set in .cargo
 cargo run --release                     # flashes once and attaches RTT
 ```
 
+Link-time size of the release image (`cargo build --release --locked`, then
+`size`): text 24036, data 0, bss 2192 bytes. This is a link-time figure, not
+an on-board measurement.
+
 Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
 it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
 end each line with `\n`. At boot the firmware prints the banner

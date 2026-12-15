@@ -14,8 +14,8 @@ lines can be checked against a host render, without a camera.
 | `m5stack-core-basic` | M5Stack Core Basic (ESP32, ILI9342C 320x240 on SPI) | Draws straight to the panel (no frame buffer); reports microseconds and the draw checksum on the serial port. Commands arrive on UART0 at 115200 |
 
 Also here: `run.sh` (host runner), `run-selftest.sh` (tests the runner without
-a board), [MEASURING.md](MEASURING.md) (the older kernel-level measurement
-protocol), [CAMERA.md](CAMERA.md).
+a board), [MEASURING.md](MEASURING.md) (the protocol for measuring the
+optimizations on both boards), [CAMERA.md](CAMERA.md).
 
 Both firmwares write to the board's flash. Back up a board whose firmware you
 want to keep first (for the Core Basic: `espflash read-flash 0 0x1000000
@@ -50,8 +50,8 @@ Standard scenarios: MCXA153 `line32`, `bar6`, `pie5r28`; Core Basic `line48`,
 `bar6`, `pie5r50`. The scenario data is fixed (see chart-bench's README), and
 each timed draw includes building the series and the chart.
 
-The MCXA153 firmware also keeps the MEASURING.md commands (`scn`, `opt`,
-`run <n>`); `help` and `list` print those lines first. The Core Basic does not.
+Both firmwares also keep the MEASURING.md commands (`scn <name>`, `opt <name>
+<value>`, `run <n>`); `help` and `list` print those lines first.
 A line the Core Basic receives while it draws waits in the 128-byte UART FIFO,
 so send the next command after `END`.
 
@@ -228,10 +228,9 @@ MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes):
 | Image | text | data | bss |
 |---|---|---|---|
 | before the command port (commit ca5e5e9) | 21516 | 0 | 2124 |
-| with chart-bench commands and the MEASURING.md commands | 56388 | 0 | 2196 |
+| with chart-bench commands and the MEASURING.md commands (link-time, tip) | 24036 | 0 | 2192 |
 
-The image grew by about 35 KiB. This is not reduced here; the break-down is
-not part of this README. Core Basic: not built in this change, so no new size.
+The image grew by about 2.5 KiB text over the first row. Core Basic: not built in this change, so no new size.
 The earlier application image (before the commands) was about 114 KiB.
 
 ## Building the Core Basic firmware
