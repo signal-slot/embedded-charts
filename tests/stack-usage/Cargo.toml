@@ -3,7 +3,7 @@ name = "stack-usage"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Host-checkable replica of the FRDM-MCXA153 board harness: measures the stack of the line, bar and pie scenarios on QEMU mps2-an505 (Cortex-M33)"
+description = "Host-checkable replica of the FRDM-MCXA153 board harness: measures the stack of the line, bar and pie scenarios and of the anti-aliased and smoothed paths on QEMU mps2-an505 (Cortex-M33)"
 
 [dependencies]
 embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
@@ -11,6 +11,11 @@ embedded-graphics = { version = "0.8", default-features = false }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"
 cortex-m-semihosting = "0.5"
+
+[features]
+# The anti-aliased and smoothed path scenarios (src/paths.rs). A separate
+# build: these chart features change the code of line32/bar6/pie5.
+paths = ["embedded-charts/anti-aliasing", "embedded-charts/scatter", "embedded-charts/donut"]
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
