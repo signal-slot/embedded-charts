@@ -15,7 +15,10 @@ use embedded_charts::data::{
     feature = "scatter",
     feature = "stacked-charts"
 ))]
-use embedded_charts::chart::traits::{Chart, ChartBuilder};
+use embedded_charts::chart::traits::Chart;
+
+#[cfg(any(feature = "line", feature = "bar", feature = "pie"))]
+use embedded_charts::chart::traits::ChartBuilder;
 
 #[cfg(feature = "line")]
 use embedded_charts::chart::line::LineChart;
@@ -47,7 +50,7 @@ use embedded_charts::chart::scatter::{
     LinePattern, PointShape, ScatterChart, SizeMapping, SizeScaling,
 };
 
-#[cfg(any(feature = "scatter", feature = "gauge"))]
+#[cfg(feature = "scatter")]
 use heapless::Vec;
 
 #[test]

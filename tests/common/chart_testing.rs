@@ -5,7 +5,7 @@
 #![allow(dead_code)] // Allow unused testing utilities - they're part of testing infrastructure
 
 use embedded_charts::{
-    chart::traits::{Chart, ChartBuilder, ChartConfig},
+    chart::traits::{Chart, ChartConfig},
     data::{point::Point2D, series::StaticDataSeries, DataSeries},
     error::{ChartError, ChartResult},
 };
@@ -189,6 +189,7 @@ impl ChartTestSuite {
 pub mod line_chart_testing {
     use super::*;
     use embedded_charts::chart::line::{LineChart, MarkerShape, MarkerStyle};
+    use embedded_charts::chart::traits::ChartBuilder;
 
     pub struct LineChartTester;
 
