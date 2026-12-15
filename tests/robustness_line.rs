@@ -174,3 +174,233 @@ fn regression_enormous_viewport() {
         });
     }
 }
+
+/// Property tests.
+///
+/// Intended exception to the "nothing outside the viewport" assertion: the
+/// line chart does not clip, so a stroke or marker centred on the plot-area
+/// edge extends past it; the check allows a slack of `MAX_STROKE` pixels and
+/// is only made for ordinary finite data and viewports.
+mod props {
+    use super::robustness_support::*;
+    use embedded_charts::{
+        axes::{AxisOrientation, AxisPosition, LinearAxis},
+        chart::{
+            line::{LineChart, MarkerShape, MarkerStyle},
+            traits::{Chart, ChartBuilder, Margins},
+        },
+        data::{point::Point2D, series::StaticDataSeries},
+        grid::{GridBuilder, GridSpacing},
+    };
+    use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+    use proptest::prelude::*;
+
+    const MAX_STROKE: i32 = 40;
+
+    fn series(pts: &[Point2D]) -> StaticDataSeries<Point2D, 256> {
+        let mut data = StaticDataSeries::<Point2D, 256>::new();
+        for p in pts {
+            let _ = data.push(*p);
+        }
+        data
+    }
+
+    /// Build one of several line chart configurations.
+    fn chart(kind: u8, width: u32, margins: Margins) -> LineChart<Rgb565> {
+        let mut b = LineChart::builder()
+            .line_color(Rgb565::BLUE)
+            .line_width(width)
+            .margins(margins);
+        let marker = MarkerStyle {
+            shape: MarkerShape::Circle,
+            size: 6,
+            color: Rgb565::RED,
+            visible: true,
+        };
+        match kind % 7 {
+            0 => {}
+            1 => b = b.with_markers(marker),
+            2 => b = b.fill_area(Rgb565::GREEN),
+            3 => b = b.smooth(true).smooth_subdivisions(4),
+            4 => {
+                b = b
+                    .smooth(true)
+                    .smooth_subdivisions(u32::MAX)
+                    .fill_area(Rgb565::GREEN)
+                    .with_markers(MarkerStyle {
+                        shape: MarkerShape::Triangle,
+                        ..marker
+                    })
+            }
+            5 => {
+                b = b
+                    .with_grid(
+                        GridBuilder::new()
+                            .horizontal_linear(GridSpacing::Pixels(20))
+                            .vertical_linear(GridSpacing::Auto)
+                            .build(),
+                    )
+                    .with_x_axis(LinearAxis::new(
+                        0.0,
+                        10.0,
+                        AxisOrientation::Horizontal,
+                        AxisPosition::Bottom,
+                    ))
+                    .with_y_axis(LinearAxis::new(
+                        0.0,
+                        10.0,
+                        AxisOrientation::Vertical,
+                        AxisPosition::Left,
+                    ))
+            }
+            _ => {
+                b = b
+                    .with_title("t")
+                    .background_color(Rgb565::WHITE)
+                    .with_markers(MarkerStyle {
+                        shape: MarkerShape::Diamond,
+                        ..marker
+                    })
+            }
+        }
+        b.build().unwrap()
+    }
+
+    fn draw_one(
+        pts: &[Point2D],
+        viewport: Rectangle,
+        kind: u8,
+        width: u32,
+        margins: Margins,
+    ) -> RecordingTarget<Rgb565> {
+        let data = series(pts);
+        let c = chart(kind, width, margins);
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = c.draw(&data, c.config(), viewport, &mut t);
+        t
+    }
+
+    fn margins_strategy() -> impl Strategy<Value = Margins> {
+        prop_oneof![
+            Just(Margins::all(10)),
+            Just(Margins::all(0)),
+            Just(Margins::all(u32::MAX)),
+            (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>())
+                .prop_map(|(a, b, c, d)| Margins::new(a, b, c, d)),
+        ]
+    }
+
+    fn width_strategy() -> impl Strategy<Value = u32> {
+        prop_oneof![Just(0u32), Just(1), 1u32..8, Just(u32::MAX), any::<u32>()]
+    }
+
+    proptest! {
+        #[test]
+        fn adversarial_data_and_viewport(
+            pts in series_of(0..20usize),
+            viewport in adversarial_viewport(),
+            kind in 0u8..7,
+            width in width_strategy(),
+            margins in margins_strategy(),
+        ) {
+            let _ = draw_one(&pts, viewport, kind, width, margins);
+        }
+
+        #[test]
+        fn adversarial_data_normal_viewport(
+            pts in series_of(0..20usize),
+            viewport in normal_viewport(),
+            kind in 0u8..7,
+            width in 1u32..6,
+        ) {
+            let _ = draw_one(&pts, viewport, kind, width, Margins::all(10));
+        }
+
+        #[test]
+        fn all_equal_values(
+            pts in all_equal_series(1..10usize),
+            viewport in adversarial_viewport(),
+            kind in 0u8..7,
+        ) {
+            let _ = draw_one(&pts, viewport, kind, 1, Margins::all(10));
+        }
+
+        #[test]
+        fn tiny_viewports(
+            pts in series_of(0..10usize),
+            x in -5i32..5, y in -5i32..5, w in 0u32..40, h in 0u32..40,
+            kind in 0u8..7,
+        ) {
+            let vp = Rectangle::new(Point::new(x, y), Size::new(w, h));
+            let _ = draw_one(&pts, vp, kind, 1, Margins::all(10));
+        }
+
+        #[test]
+        fn full_capacity_series(
+            pts in series_of(256..300usize),
+            viewport in normal_viewport(),
+            kind in 0u8..7,
+        ) {
+            let mut data = StaticDataSeries::<Point2D, 256>::new();
+            for (i, p) in pts.iter().enumerate() {
+                let r = data.push(*p);
+                prop_assert_eq!(r.is_ok(), i < 256);
+            }
+            let c = chart(kind, 1, Margins::all(10));
+            let mut t = RecordingTarget::<Rgb565>::new();
+            let _ = c.draw(&data, c.config(), viewport, &mut t);
+        }
+
+        #[test]
+        fn finite_data_stays_inside_viewport(
+            pts in prop::collection::vec((-1.0e6f32..1.0e6, -1.0e6f32..1.0e6), 0..30usize),
+            viewport in normal_viewport(),
+            kind in 0u8..5,
+        ) {
+            let pts: Vec<Point2D> = pts.into_iter().map(|(x, y)| Point2D::new(x, y)).collect();
+            let mut grown = viewport;
+            grown.top_left -= Point::new(MAX_STROKE, MAX_STROKE);
+            grown.size += Size::new(2 * MAX_STROKE as u32, 2 * MAX_STROKE as u32);
+            let data = series(&pts);
+            let c = chart(kind, 1, Margins::all(10));
+            let mut t = RecordingTarget::<Rgb565>::with_allowed(grown);
+            let _ = c.draw(&data, c.config(), viewport, &mut t);
+            t.assert_inside();
+        }
+    }
+
+    #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+    mod float_only {
+        use super::*;
+
+        #[test]
+        fn extreme_values_do_not_panic() {
+            let vp = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
+            for kind in 0..7 {
+                for pts in [
+                    vec![
+                        Point2D::new(f32::MIN, f32::MAX),
+                        Point2D::new(f32::MAX, f32::MIN),
+                    ],
+                    vec![
+                        Point2D::new(f32::NAN, 1.0),
+                        Point2D::new(1.0, f32::INFINITY),
+                    ],
+                    vec![Point2D::new(f32::NEG_INFINITY, f32::NAN)],
+                    vec![Point2D::new(1.0, 1.0), Point2D::new(1.0, 1.0)],
+                ] {
+                    let _ = draw_one(&pts, vp, kind, 1, Margins::all(10));
+                }
+            }
+        }
+    }
+
+    /// Regression: `Margins::apply_to` overflowed `i32` for a viewport at the
+    /// i32 limits.
+    #[test]
+    fn regression_viewport_at_i32_max_with_margins() {
+        let vp = Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(100, 100));
+        let pts = [Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)];
+        let _ = draw_one(&pts, vp, 0, 1, Margins::all(10));
+    }
+}
