@@ -20,6 +20,22 @@ here if it is intended to be one.
 | `simple_display_bench` | Small display rendering smoke benchmark | Full |
 | `platform_optimizations` | Platform optimisation paths | Full |
 | `chart_types_draw` | One draw of gauge (default, 3 zones), scatter, stacked bars/lines, curve, heatmap, box plot, error bars, line with legend+axes+grid and a 2-panel dashboard into a 320x240 `Rgb565` call-counting target and frame buffer; needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars` (`cargo bench --all-features --bench chart_types_draw -- --quick`) | Full |
+| `aa_smooth_draw` | One draw of an anti-aliased 32-point line, 5-slice pie, donut, 32 circle scatter markers and a 32-point smoothed line into an in-memory frame buffer, at 128x64 `BinaryColor` (`_bw`) and 320x240 `Rgb565` (`_565`); needs `std`, `line`, `pie`, `scatter`, `anti-aliasing` (`cargo bench --bench aa_smooth_draw --all-features`) | Full |
+
+`aa_smooth_draw` scenarios are `aa_line`, `aa_pie`, `aa_donut`, `aa_scatter` and
+`smooth_line`, each with the suffix `_bw` or `_565`. Host-only numbers (AMD Ryzen 9
+9955HX, Linux, release profile, `--warm-up-time 1 --measurement-time 2`; not
+representative of any MCU), Criterion's central estimate per draw:
+
+| Scenario | `_bw` (128x64) | `_565` (320x240) |
+|---|---|---|
+| `aa_line` | 32.4 µs | 143.9 µs |
+| `aa_pie` | 67.2 µs | 715.5 µs |
+| `aa_donut` | 45.5 µs | 488.2 µs |
+| `aa_scatter` | 19.5 µs | 18.2 µs |
+| `smooth_line` | 12.1 µs | 12.6 µs |
+
+Use them only to compare the same scenario before and after a change on one machine.
 
 Pull requests should run only the light subset (`simple_benchmarks`, plus
 `memory_benchmarks` for the memory matrix). The full set runs on push to main, on
