@@ -150,9 +150,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scatter connection lines no longer overflow** the visibility check when the target bounds are at the edge of the `i32` range.
 - **Scatter chart with an empty colour palette no longer panics** (`len() - 1` underflow and `index % 0`); the point colour is used instead.
 - **Scatter collision detection no longer overflows** with huge point sizes, huge `min_distance` or points far apart: the check compares squared integer distances in `u64`, and the `Offset` strategy saturates.
-- **Scatter connection lines with a huge stroke width or very long segments no longer overflow** inside embedded-graphics' thick-line code: the width is capped at 512 px, thinned until it fits and segments longer than about 16k px are skipped.
+- **Scatter connection lines with a huge stroke width or very long segments no longer overflow** inside embedded-graphics' thick-line code: the width is capped at 512 px, thinned until it fits and segments longer than 8192 px are skipped.
 - **Scatter connection lines whose endpoints are next to the edge of the `i32` range are skipped** instead of overflowing in embedded-graphics' line stepping.
 - **Scatter distance-based colour mapping no longer overflows under `fixed-point` and `integer-math`** for large coordinates (squares of `I16F16`/scaled `i32` values); non-finite values count as 0 and the values are scaled before squaring.
+- **Scatter connection lines no longer overflow in embedded-graphics' thick-line accumulator** for long segments; the segment length limit is tightened to 8192 px.
 
 ### Performance
 - **perf: streaming sources can be built inside the pipeline.** New `StreamingDataPipeline::add_source_with(id, config)` (and `source_mut(index)`) builds the `StreamingDataSource` in place instead of taking one by value; `with_config` of `UnifiedStreamingBuffer` and `StreamingDataSource` are `#[inline(always)]`. On QEMU Cortex-M33 the 256-point `pipeline` scenario peaks at 30208 B instead of 33416 B (-3208 B, one source copy). `StreamingDataPipeline` rustdoc now says it is large (8 inline sources) and belongs in a `static` or at a small `N`. Existing signatures and results are unchanged.
