@@ -42,7 +42,11 @@ impl Point2D {
         {
             micromath::F32Ext::sqrt(dx * dx + dy * dy)
         }
-        #[cfg(not(feature = "floating-point"))]
+        #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
+        {
+            libm::sqrtf(dx * dx + dy * dy)
+        }
+        #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
         {
             // Simple approximation for distance without sqrt
             let abs_dx = if dx < 0.0 { -dx } else { dx };
@@ -225,6 +229,18 @@ mod tests {
         let point: Point2D = (3.0, 4.0).into();
         assert_eq!(point.x(), 3.0);
         assert_eq!(point.y(), 4.0);
+    }
+
+    #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+    #[test]
+    fn test_distance_to_euclidean() {
+        let d = Point2D::new(0.0, 0.0).distance_to(&Point2D::new(3.0, 4.0));
+        // micromath's sqrt is an approximation; libm's is exact.
+        #[cfg(feature = "floating-point")]
+        let tolerance = 0.2;
+        #[cfg(not(feature = "floating-point"))]
+        let tolerance = 1e-4;
+        assert!((d - 5.0).abs() < tolerance);
     }
 
     #[test]
