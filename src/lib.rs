@@ -288,11 +288,12 @@
 //!
 //! ### no_std Usage
 //! Complete example for embedded systems:
-//! ```rust,ignore
-//! #![no_std]
-//!
+//! ```rust
+//! # #[cfg(all(feature = "line", feature = "floating-point"))]
+//! # fn main() {
+//! // In firmware the crate root would start with `#![no_std]`.
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
 //! fn render_sensor_chart() -> Result<(), embedded_charts::error::ChartError> {
 //!     // Create data series with static allocation
@@ -301,27 +302,30 @@
 //!     let _ = sensor_data.push(Point2D::new(1.0, 23.1));
 //!
 //!     // Create minimal chart for small displays
-//!     let chart = LineChart::builder()
+//!     let _chart = LineChart::builder()
 //!         .line_color(Rgb565::BLUE)
 //!         .build()?;
 //!
 //!     // Render to embedded display
-//!     let viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
-//!     // chart.draw(&sensor_data, chart.config(), viewport, &mut display)?;
+//!     let _viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
+//!     // chart.draw(&sensor_data, chart.config(), _viewport, &mut display)?;
 //!     Ok(())
 //! }
 //!
-//! fn main() {
-//!     let _ = render_sensor_chart();
-//! }
+//! assert!(render_sensor_chart().is_ok());
+//! # }
+//! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
+//! # fn main() {}
 //! ```
 //!
 //! ## Complete Example
 //!
 //! Professional multi-series chart:
-//! ```rust,ignore
+//! ```rust
+//! # #[cfg(all(feature = "line", feature = "floating-point"))]
+//! # fn main() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
 //! // Create sample data
 //! let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
@@ -343,7 +347,11 @@
 //! // Render to display
 //! let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
 //! // chart.draw(&multi_series, &config, viewport, &mut display)?;
-//! # Ok::<(), embedded_charts::error::ChartError>(())
+//! # let _ = (chart, config, viewport);
+//! # Ok(())
+//! # }
+//! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
+//! # fn main() {}
 //! ```
 //!
 //! ## Module Organization
