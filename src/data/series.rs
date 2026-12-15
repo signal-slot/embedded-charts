@@ -618,6 +618,9 @@ where
 
     /// Push a new data point (may overwrite old data)
     pub fn push(&mut self, point: T) {
+        if N == 0 {
+            return;
+        }
         self.buffer[self.head] = Some(point);
         self.head = (self.head + 1) % N;
 
