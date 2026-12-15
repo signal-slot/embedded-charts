@@ -276,7 +276,7 @@ jobs:
         backend: [libm-math, fixed-point, integer-math, cordic-math]
         target: [thumbv6m-none-eabi, thumbv8m.main-none-eabi]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -284,7 +284,7 @@ jobs:
         targets: ${{ matrix.target }}
 
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -311,13 +311,13 @@ jobs:
       matrix:
         backend: [libm-math, fixed-point, integer-math, cordic-math]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
 
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
