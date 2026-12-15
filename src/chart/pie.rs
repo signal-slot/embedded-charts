@@ -976,8 +976,15 @@ where
         let available_height = viewport.size.height.saturating_sub(title_height);
 
         // Center the pie chart in the available space
-        let center_x = viewport.top_left.x + (viewport.size.width as i32) / 2;
-        let center_y = viewport.top_left.y + title_height as i32 + (available_height as i32) / 2;
+        let center_x = viewport
+            .top_left
+            .x
+            .saturating_add((viewport.size.width / 2) as i32);
+        let center_y = viewport
+            .top_left
+            .y
+            .saturating_add(title_height as i32)
+            .saturating_add((available_height / 2) as i32);
         let actual_center = Point::new(center_x, center_y);
 
         // Calculate slices
@@ -1006,8 +1013,11 @@ where
             let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
             let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
 
-            let title_x = viewport.top_left.x + (viewport.size.width as i32) / 2;
-            let title_y = viewport.top_left.y + 15;
+            let title_x = viewport
+                .top_left
+                .x
+                .saturating_add((viewport.size.width / 2) as i32);
+            let title_y = viewport.top_left.y.saturating_add(15);
 
             Text::with_alignment(
                 title,
