@@ -20,7 +20,7 @@ QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 the `--frames` tooling are the same as for `scripts/stack_usage_charts.sh`.
 The script installs the `thumbv8m.main-none-eabi` target with rustup if it
 is missing. It exits non-zero if the firmware does not finish, a scenario
-reports `ok=false`, the number of scenarios is not the expected 28, or (with
+reports `ok=false`, the number of scenarios is not the expected 34, or (with
 `--max`) a scenario exceeds the limit.
 
 To build by hand: `cargo build --release --target thumbv8m.main-none-eabi`
@@ -69,6 +69,23 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `zoompan` | `DataViewport`: `with_zoom_limits`, `zoom`, `zoom_at_screen`, `pan`, `pan_screen`, 16 `data_to_screen`/`screen_to_data`/`contains`, a zoom clamped at the limit, `reset` |
 | `pool` | `MemoryPool<64, 32>`: 33 `allocate` (the last fails), 16 `deallocate`, `stats`, `fragmentation_percent`, `reset` |
 | `poolmanager` | `MemoryPoolManager<16, 8, 4, 2>`: 12 `allocate` over all four size classes (one too large), 6 `deallocate`, `all_stats`, `total_memory_usage`, `is_fragmentation_critical`, `defragment`, `reset_all` |
+| `streamnew16` | `StreamingDataSource<16>::new` (N = 16: the 256 pipeline is 27 KB by size alone), result through `black_box` |
+| `pipelineadd16` | `StreamingDataPipeline<Point2D, 16>::add_source`: one 8-point `StreamingDataSource<16>` moved in by value; the peak includes building it |
+| `managedclear` | `ManagedSlidingWindow<Point2D, 256>::clear` on a full window (the peak includes the window) |
+| `sortbyx256` | `StaticDataSeries<IntPoint, 256>::sort_by_x`, 256 points in descending X (the merge-sort path) |
+| `multiaddseries` | `MultiSeries<Point2D, 4, 256>::add_series`, three series built on the stack and added by value |
+| `multistateseries` | `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at` between series keyframes (clones both states, returns by value) |
+
+The last six rows are the per-candidate scenarios of the stack-outlier
+audit: they give the step-3 cuts a measured 'before' number. The other
+candidates already have a row: `ChartAnimator::value_at` / `value_into` on
+`StaticDataSeries<Point2D, 256>` (`animseries`, `animseriesinto`),
+`aggregate` / `downsample_lttb` / `downsample_uniform` (`aggmean`…`aggmin`,
+`lttb`, `uniform`), `RingBuffer::downsample` (`ringdownsample`) and
+`SlidingWindowSeries::iter` through `DataSeries` (`slidingseriesiter`).
+`MultiStateAnimator<Point2D, 8>::value_at` is in `animkeyframes`, but a
+`Point2D` state is tiny, so `multistateseries` is the row that shows the
+whole-series clones.
 
 The firmware also prints a `sizes` line with `size_of` of the main types
 (`series256` = `StaticDataSeries<Point2D, 256>`, `ring256`,
@@ -78,8 +95,10 @@ The firmware also prints a `sizes` line with `size_of` of the main types
 `ChartAnimator<heapless::Vec<f32, 256>>`, `seriesanimator256` =
 `ChartAnimator<StaticDataSeries<Point2D, 256>>`, `keyframes8` =
 `MultiStateAnimator<Point2D, 8>`, `viewport` = `DataViewport`,
-`poolmanager` = `MemoryPoolManager<16, 8, 4, 2>`); the script puts it in the
-table's heading.
+`poolmanager` = `MemoryPoolManager<16, 8, 4, 2>`, and the candidates'
+`streamsource16`, `pipeline16`, `intseries256`, `multiseries4x256`,
+`multistateseries3`, `chartanimatorf32`); the script prints it as a separate
+`size_of` table under the stack table (target sizes differ from the host's).
 
 The config structs are set up as `Default::default()` plus field
 assignments rather than struct literals, so the crate keeps building when
@@ -142,6 +161,12 @@ Measured on the commit that adds this crate (main at `c20ee8d`), rustc
 | zoompan | 304 | be43bcfd |
 | pool | 136 | 358e4a3d |
 | poolmanager | 720 | 68f2f44d |
+| streamnew16 | 832 | 4b95f515 |
+| pipelineadd16 | 792 | fb69b604 |
+| managedclear | 6256 | 9be17165 |
+| sortbyx256 | 4732 | f036567f |
+| multiaddseries | 12712 | ec005d15 |
+| multistateseries | 21024 | 67090e30 |
 
 `size_of`: `StaticDataSeries<Point2D, 256>` 2092, `RingBuffer<Point2D, 256>`
 2120, `SlidingWindowSeries<Point2D, 256>` 3124,
@@ -151,7 +176,15 @@ Measured on the commit that adds this crate (main at `c20ee8d`), rustc
 `ChartAnimator<heapless::Vec<f32, 256>>` 2060,
 `ChartAnimator<StaticDataSeries<Point2D, 256>>` 4188,
 `MultiStateAnimator<Point2D, 8>` 112, `DataViewport` 40,
-`MemoryPoolManager<16, 8, 4, 2>` 100.
+`MemoryPoolManager<16, 8, 4, 2>` 100, `StreamingDataSource<16>` 328,
+`StreamingDataPipeline<Point2D, 16>` 3904, `StaticDataSeries<IntPoint, 256>`
+2092, `MultiSeries<Point2D, 4, 256>` 8372,
+`MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>` 6300,
+`ChartAnimator<f32>` 12.
+
+The six candidate rows were added later (rustc 1.100.1, QEMU 8.2.2). Adding
+them moved `streambuffer` from 6416 to 6432 and `streamsource` from 6440 to
+6456 (LTO layout; the checks are unchanged).
 
 `aggmax` and `aggminmax` have the same check: both strategies pick the point
 with the largest Y in each group. `animvec`/`animvecinto` and
