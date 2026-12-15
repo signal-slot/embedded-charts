@@ -153,17 +153,17 @@ fn draw_theme_grid(
 #[cfg(feature = "std")]
 fn create_improved_cyberpunk_theme() -> Theme<embedded_graphics::pixelcolor::Rgb565> {
     // Improved cyberpunk theme with better color balance
-    Theme {
-        background: Rgb565::new(2, 3, 2),  // Very dark gray
-        primary: Rgb565::new(0, 63, 15),   // Spring green (changed from cyan)
-        secondary: Rgb565::new(31, 0, 31), // Magenta
-        text: Rgb565::new(0, 63, 31),      // Cyan (moved from primary)
-        grid: Rgb565::new(8, 16, 8),       // Dark gray
-        accent: Rgb565::new(31, 63, 0),    // Yellow
-        success: Rgb565::new(6, 51, 6),    // Lime green
-        warning: Rgb565::new(31, 41, 0),   // Orange
-        error: Rgb565::new(31, 17, 0),     // Red orange
-    }
+    Theme::new(
+        Rgb565::new(2, 3, 2),   // Very dark gray background
+        Rgb565::new(0, 63, 15), // Spring green primary (changed from cyan)
+        Rgb565::new(31, 0, 31), // Magenta secondary
+        Rgb565::new(0, 63, 31), // Cyan text (moved from primary)
+        Rgb565::new(8, 16, 8),  // Dark gray grid
+    )
+    .with_accent(Rgb565::new(31, 63, 0)) // Yellow
+    .with_success(Rgb565::new(6, 51, 6)) // Lime green
+    .with_warning(Rgb565::new(31, 41, 0)) // Orange
+    .with_error(Rgb565::new(31, 17, 0)) // Red orange
 }
 
 #[cfg(feature = "std")]

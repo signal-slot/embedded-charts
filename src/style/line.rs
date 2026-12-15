@@ -4,6 +4,7 @@ use embedded_graphics::prelude::*;
 
 /// Line style configuration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LineStyle<C: PixelColor> {
     /// Color of the line
     pub color: C,
@@ -19,6 +20,7 @@ pub struct LineStyle<C: PixelColor> {
 
 /// Line pattern types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LinePattern {
     /// Solid line
     Solid,
@@ -130,6 +132,7 @@ where
 
 /// Border style for chart elements
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BorderStyle<C: PixelColor> {
     /// Line style for the border
     pub line: LineStyle<C>,
@@ -182,6 +185,7 @@ where
 
 /// Stroke style for drawing operations
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StrokeStyle<C: PixelColor> {
     /// Color of the stroke
     pub color: C,
@@ -216,6 +220,7 @@ pub struct FillStyle<C: PixelColor> {
 
 /// Fill pattern types
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum FillPattern<C: PixelColor> {
     /// Solid fill with a single color
     Solid(C),

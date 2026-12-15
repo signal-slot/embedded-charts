@@ -4,6 +4,7 @@ use embedded_graphics::prelude::*;
 
 /// Font configuration for text rendering
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FontConfig<C: PixelColor> {
     /// Text color
     pub color: C,
