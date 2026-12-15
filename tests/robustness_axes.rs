@@ -96,3 +96,15 @@ fn regression_grid_extreme_viewport() {
         }
     }
 }
+
+/// A NaN lower bound with an infinite upper bound made the loop run for
+/// `i32::MAX` powers without ever finding a tick.
+#[test]
+fn regression_log_ticks_nan_min_inf_max() {
+    let g = LogTickGenerator::new();
+    assert!(g
+        .generate_ticks(f32::NAN, f32::INFINITY, usize::MAX)
+        .is_empty());
+    assert!(g.generate_ticks(1.0, f32::INFINITY, usize::MAX).is_empty());
+    assert!(g.generate_ticks(f32::NAN, f32::NAN, 10).is_empty());
+}

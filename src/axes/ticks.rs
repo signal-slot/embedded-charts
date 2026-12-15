@@ -436,8 +436,8 @@ impl TickGenerator<f32> for LogTickGenerator {
     fn generate_ticks(&self, min: f32, max: f32, max_ticks: usize) -> Vec<Tick<f32>, 32> {
         let mut ticks = Vec::new();
 
-        if min <= 0.0 || max <= 0.0 {
-            return ticks; // Logarithmic scale requires positive values
+        if !(min > 0.0 && max > 0.0) || !min.is_finite() || !max.is_finite() {
+            return ticks; // Logarithmic scale requires finite, positive values
         }
 
         let min_num = min.to_number();
@@ -450,8 +450,10 @@ impl TickGenerator<f32> for LogTickGenerator {
         let log_min = f32::from_number(Math::ln(min_num)) / ln_base;
         let log_max = f32::from_number(Math::ln(max_num)) / ln_base;
 
-        let start_power = floor_f32(log_min) as i32;
-        let end_power = -floor_f32(-log_max) as i32;
+        // A finite f32 spans fewer than 160 powers of any base >= 2; the clamp
+        // keeps the loop short whatever the math backend returns for the logs.
+        let start_power = (floor_f32(log_min) as i32).clamp(-160, 160);
+        let end_power = (-floor_f32(-log_max) as i32).clamp(-160, 160);
 
         for power in start_power..=end_power {
             if ticks.len() >= max_ticks.min(32) {
