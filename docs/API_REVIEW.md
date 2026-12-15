@@ -9,17 +9,17 @@ ROADMAP.md v1.0.0 asks to "review and narrow the public API (prelude, error type
 - **Part 1 (sections 1 to 6)** is the inventory and the first proposal, written against commits `0ba9011` to `2d06214`. Its inventories, usage counts and "still open" tags describe the code *before* the narrowing steps below. They are kept as the record of what was measured. **Where Part 1 and the status below differ, the status below and Part 2 are current.**
 - **Part 2 (sections 7 to 12)** is the decision table the narrowing steps followed. Each row carries its outcome. Section 13 gives the current result per type and the open follow-ups.
 
-**Status at `74178f1` (`main` HEAD; earlier status text was written at `f84237f`; `a95f67f`, the integration tip the narrowing was checked at, is its ancestor, and the commits since touch no file this review covers). The tip contains the narrowing commits `18436f7`, `26a53f5`, `b48a896` and `5fbf8c3` (checked with `grep` and `cargo build` against `src/`).**
+**Status at `cf901a7` (current `main` HEAD when sections 1.1, 2 and 3 were refreshed). The tip contains the narrowing commits `18436f7`, `26a53f5`, `b48a896` and `5fbf8c3`. Sections 1.1, 1.2, 1.3, 2 and 3 were re-read against `src/prelude.rs`, `src/lib.rs` and `src/error.rs` at that commit. Plans #713 and #715 are changing `src/error.rs`: section 3 must be revisited once they land.**
 
 - [x] **Inventory (api-inventory): done.** Sections 1 to 3 and 7 to 10.
-- [x] **Errors (errors-narrow): done.** Final commit on `main`: `74178f1`. `ChartError`, `DataError`, `LayoutError` and `RenderError` are `#[non_exhaustive]`. `ErrorContext`, `DataErrorKind` and `AnimationError` (with `AnimationResult`) are removed; redundant variants are removed or merged (section 13.1). Commits `18436f7` and `26a53f5`.
+- [x] **Errors (errors-narrow): done.** `ChartError`, `DataError`, `LayoutError` and `RenderError` are `#[non_exhaustive]`. `ErrorContext`, `DataErrorKind` and `AnimationError` (with `AnimationResult`) are removed; redundant variants are removed or merged (section 13.1). Commits `18436f7` and `26a53f5`.
 - [x] **Prelude (prelude-slim): done.** `src/prelude.rs` has 22 `pub use` lines (it had 53 in the section 8.1 baseline and 262 top-level names at `0ba9011`). `prelude::types`, `prelude::constants` and `prelude::quick` are gone. Pinned by `tests/prelude_api.rs`. Commit `b48a896`. Four groups stay on purpose (D1, D4): the three grid names `GridSpacing`, `LinearGrid`, `GridOrientation`, and `interaction::*`.
 - [x] **Crate-root internals (lib-internals): done.** `heapless_utils` (with `heapless_string!` and `heapless_vec!`), `embedded_charts::Number` and `config::system_category` are removed; `memory` is `#[doc(hidden)]`. Commit `5fbf8c3`.
 - [x] **Verify (api-verify): done.** Listings regenerated and diffed against the baseline; project checks green.
 - [ ] **Follow-ups owned by other plans, not done here:** D1, D2, D4 (plans #709 and #707), D3 (plan #711), D8 (`hardware/`). See section 13.2.
-- [x] **`ErrorRecovery` (D9): done in `74178f1`.** It is `#[non_exhaustive]`, out of the prelude, and its doc comment says the pipeline stores it and does not act on it. **Decided and done:** the move to `core::error::Error` (10.6). **Not decided:** the `chart::*` duplicate-path question (D5). `src/dashboard/panel.rs` (dead file, section 3.10) is being deleted by item dashboard-panel.
+- [x] **`ErrorRecovery` (D9): done on the tip.** `data::streaming::ErrorRecovery` is `#[non_exhaustive]` (`src/data/streaming.rs:277`). **Also done:** the move to `core::error::Error` (10.6). **Not decided:** the `chart::*` duplicate-path question (D5).
 
-**Snapshot of the inventories.** Sections 1 and 2 list `src/prelude.rs` and `src/lib.rs` at `2d06214`; section 3 lists `src/error.rs` at `32d879d` and `2d06214`. Those listings are the *before* state. For the current state read section 13, `src/prelude.rs`, `src/error.rs` and `src/lib.rs`. The usage counts were taken at `32d879d` and `5bf221a` and not re-run.
+**Snapshot of the inventories.** Sections 1.1, 1.2, 1.3, 2 and 3 list the *current* `src/prelude.rs`, `src/lib.rs` and `src/error.rs` (`cf901a7`); the removed names are in 1.6, 8.1 and 13.1. The rest of Part 1 (1.5 and sections 4 to 6) is the record of the state at `0ba9011` to `2d06214`. The usage counts were taken at `32d879d` and `5bf221a` and not re-run.
 
 **Summary of the outcome.**
 
@@ -50,7 +50,7 @@ Consumer columns:
 
 ## 1. Inventory of the prelude (`src/prelude.rs`)
 
-The groups and their order are those of the file at `2d06214`; every name in the tables below is exported by `src/prelude.rs` now, and 1.6 lists the names that `e2d427c` removed. "From" is the module the name is re-exported from, relative to the crate root. "Proposal" is explained in section 4. The usage counts are from `32d879d`.
+This section lists exactly what `src/prelude.rs` exports on the tip (checked against the file at `cf901a7`): 22 `pub use` lines (the `pub use data_points;` line is the macro), 102 names plus the `data_points!` macro, in the groups below. "From" is the module the name is re-exported from, relative to the crate root; `cfg` is the Cargo feature that gates the `pub use` line. The prelude has no glob re-export, no inline `pub mod` and no re-export of `heapless`. "Proposal" is explained in section 4. The usage counts are from `32d879d` and were not re-run; names that were already counted keep their numbers. The record of what the prelude held before the narrowing is 1.6 and section 8.1.
 
 ### 1.1 Top-level re-exports
 
@@ -61,52 +61,15 @@ The groups and their order are those of the file at `2d06214`; every name in the
 | `Chart` | `chart::traits` | – | 6 | · | 18 | · | 3 | · | · | · | 15 | keep |
 | `ChartBuilder` | `chart::traits` | – | 6 | · | 10 | · | 4 | · | · | · | · | keep |
 | `ChartConfig` | `chart::traits` | – | 16 | · | 16 | · | 7 | · | · | · | 3 | keep |
-| `IncrementalChart` | `chart::traits` | – | · | · | · | · | · | · | · | · | · | keep |
 | `Margins` | `chart::traits` | – | 13 | · | 8 | · | 1 | · | · | · | 6 | keep |
-| `StylableChart` | `chart::traits` | – | · | · | · | · | · | · | · | · | 1 | keep |
-| `AnimatedChart` | `chart::traits` | `animations` | · | · | · | · | · | · | · | · | 1 | keep |
-| `StreamingChart` | `chart::traits` | `animations` | · | · | · | · | · | · | · | · | 1 | keep |
-| `AxisChart` | `chart::traits` | – | · | · | 1 | · | · | · | · | · | 1 | keep |
-| `LegendChart` | `chart::traits` | – | · | · | · | · | · | · | · | · | 1 | keep |
-
-#### Legend types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `Legend` | `legend` | – | · | · | · | · | · | · | · | · | 10 | keep |
-| `LegendAlignment` | `legend` | – | 2 | · | · | · | · | · | · | · | · | keep |
-| `LegendBuilder` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
-| `LegendEntry` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
-| `LegendEntryType` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
-| `LegendOrientation` | `legend` | – | 15 | · | · | · | · | · | · | · | 1 | keep |
-| `LegendRenderer` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
-| `LegendStyle` | `legend` | – | · | · | · | · | · | · | · | · | · | keep |
-| `PositionCalculator` | `legend` | – | 7 | · | · | · | · | · | · | · | · | keep |
-| `StandardLegend` | `legend` | – | 2 | · | · | · | · | · | · | · | · | keep |
-| `StandardLegendBuilder` | `legend` | – | 15 | · | · | · | · | · | · | · | 1 | keep |
-| `StandardLegendRenderer` | `legend` | – | 16 | · | · | · | · | · | · | · | · | keep |
-| `LegendPos` | `legend::position` | – | 15 | · | · | · | · | · | · | · | 1 | keep |
-
-#### Axes types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `AxisOrientation` | `axes` | – | · | · | 8 | · | · | · | · | · | · | keep |
-| `AxisPosition` | `axes` | – | · | · | 7 | · | · | · | · | · | · | keep |
-| `LinearAxis` | `axes` | – | · | · | 7 | · | · | · | · | · | 3 | keep |
-| `LinearAxisBuilder` | `axes` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `Axis` | `axes::traits` | – | · | · | 3 | · | · | · | · | · | 7 | keep |
 
 #### Grid types
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `GridSpacing` | `grid` | – | 1 | · | 3 | · | · | · | · | · | 2 | keep |
-| `GridStyle` | `grid` | – | · | · | 3 | · | · | · | · | · | 1 | keep |
-| `GridSystem` | `grid` | – | 1 | · | 3 | · | · | · | · | · | 1 | keep |
-| `LinearGrid` | `grid` | – | · | · | 3 | · | · | · | · | · | 2 | keep |
-| `Grid` | `grid::traits` | – | · | · | 3 | · | · | · | · | · | 15 | keep |
 | `GridOrientation` | `grid::traits` | – | · | · | 3 | · | · | · | · | · | 1 | kept by `e2d427c`; move out, DEFERRED (#709) |
+| `GridSpacing` | `grid` | – | 1 | · | 3 | · | · | · | · | · | 2 | keep |
+| `LinearGrid` | `grid` | – | · | · | 3 | · | · | · | · | · | 2 | keep |
 
 #### Chart types
 
@@ -121,14 +84,10 @@ The groups and their order are those of the file at `2d06214`; every name in the
 | `CurveChartBuilder` | `chart` | `line` | · | · | 2 | · | · | · | · | · | · | keep |
 | `InterpolationConfig` | `math::interpolation` | `line` | · | · | 3 | · | 2 | · | · | · | · | keep |
 | `InterpolationType` | `math::interpolation` | `line` | 1 | · | 3 | · | 3 | · | · | · | 3 | keep |
-| `AnimatedLineChart` | `chart` | `line` + `animations` | · | · | 2 | · | · | · | · | · | · | keep |
-| `AnimatedLineChartBuilder` | `chart` | `line` + `animations` | · | · | · | · | · | · | · | · | · | keep |
 | `BarChart` | `chart` | `bar` | 4 | 2 | 6 | 1 | 4 | 1 | 1 | 2 | 6 | keep |
 | `BarChartBuilder` | `chart` | `bar` | · | · | · | · | · | · | · | · | · | keep |
 | `BarChartStyle` | `chart` | `bar` | · | · | 1 | · | · | · | · | · | 1 | keep |
 | `BarOrientation` | `chart` | `bar` | · | · | 2 | · | 1 | · | · | · | 4 | keep |
-| `AnimatedBarChart` | `chart` | `bar` + `animations` | · | · | 1 | · | · | · | · | · | · | keep |
-| `AnimatedBarChartBuilder` | `chart` | `bar` + `animations` | · | · | · | · | · | · | · | · | · | keep |
 | `BarWidth` | `chart::bar` | `bar` | 3 | · | 5 | 1 | 4 | 1 | 1 | 2 | 5 | keep |
 | `PieChart` | `chart` | `pie` | 4 | 2 | 6 | 1 | 3 | 1 | 1 | 2 | 5 | keep |
 | `PieChartBuilder` | `chart` | `pie` | · | · | · | · | · | · | · | · | · | keep |
@@ -153,7 +112,7 @@ The groups and their order are those of the file at `2d06214`; every name in the
 | `NeedleShape` | `chart` | `gauge` | 1 | · | 1 | · | · | · | · | · | 2 | keep |
 | `NeedleStyle` | `chart` | `gauge` | · | · | · | · | · | · | · | · | 1 | keep |
 | `ThresholdZone` | `chart` | `gauge` | · | · | · | · | · | · | · | · | 1 | keep |
-| `GaugeTickStyle` | `chart` | `gauge` | · | · | · | · | · | · | · | · | · | keep |
+| `GaugeTickStyle` | `chart` (`TickStyle as GaugeTickStyle`) | `gauge` | · | · | · | · | · | · | · | · | · | keep |
 | `ValueDisplayStyle` | `chart` | `gauge` | · | · | · | · | · | · | · | · | 1 | keep |
 | `ValueRange` | `chart` | `gauge` | · | · | · | · | · | · | · | · | 1 | keep |
 | `AnimatedStackedBarChart` | `chart::stacked` | `stacked-charts` | 2 | · | 1 | · | · | · | · | · | 1 | keep |
@@ -189,32 +148,20 @@ The groups and their order are those of the file at `2d06214`; every name in the
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `calculate_bounds` | `data` | – | · | · | 2 | · | · | · | · | · | · | keep |
-| `calculate_multi_series_bounds` | `data` | – | · | · | 1 | · | · | · | · | · | · | keep |
 | `DataBounds` | `data` | – | 3 | · | 1 | · | 2 | · | · | · | · | keep |
 | `DataPoint` | `data` | – | 1 | · | 3 | · | 1 | · | · | · | · | keep |
 | `DataSeries` | `data` | – | 2 | · | 8 | · | 1 | · | · | · | 3 | keep |
-| `FloatBounds` | `data` | – | · | · | 1 | 1 | · | · | · | · | 2 | keep |
-| `IntBounds` | `data` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `IntPoint` | `data` | – | · | · | 2 | · | · | · | · | · | 2 | keep |
 | `MultiSeries` | `data` | – | · | · | 1 | · | 1 | · | · | · | 6 | keep |
 | `Point2D` | `data` | – | 34 | 2 | 29 | 2 | 8 | 1 | 1 | 2 | 14 | keep |
 | `StaticDataSeries` | `data` | – | 34 | 2 | 24 | 2 | 7 | 1 | 1 | 2 | 13 | keep |
-| `TimestampedPoint` | `data` | – | · | · | · | · | · | · | · | · | 1 | keep |
-| `SlidingWindowSeries` | `data` | `animations` | · | · | 1 | · | 1 | · | · | · | 5 | keep |
 
 #### Style types
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | `BorderStyle` | `style` | – | 1 | · | 5 | · | · | · | · | · | 2 | keep |
-| `ColorInterpolation` | `style` | – | · | · | 1 | · | · | · | · | · | · | keep |
 | `ColorPalette` | `style` | – | · | · | 1 | · | · | · | · | · | 2 | keep |
-| `ColorUtils` | `style` | – | · | · | 1 | · | · | · | · | · | 1 | keep |
-| `FillPattern` | `style` | – | · | · | 1 | · | · | · | · | · | 1 | keep |
 | `FillStyle` | `style` | – | 2 | · | 4 | · | · | · | · | · | 1 | keep |
-| `LineCap` | `style` | – | · | · | 2 | · | · | · | · | · | 1 | keep |
-| `LineJoin` | `style` | – | · | · | 2 | · | · | · | · | · | 1 | keep |
 | `LinePattern` | `style` | – | · | · | 4 | · | · | · | · | · | 1 | keep |
 | `LineStyle` | `style` | – | 1 | · | 7 | · | · | · | · | · | 2 | keep |
 | `StrokeStyle` | `style` | – | · | · | 2 | · | · | · | · | · | · | keep |
@@ -224,15 +171,6 @@ The groups and their order are those of the file at `2d06214`; every name in the
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | `Theme` | `style::themes` | – | 1 | · | · | · | · | · | · | · | 3 | keep |
-| `rgb565_palettes` | `style` | `color-support` | · | · | 1 | · | · | · | · | · | · | keep |
-
-#### Layout types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `ChartLayout` | `layout` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `ComponentPositioning` | `layout` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `Viewport` | `layout` | – | · | · | 1 | · | · | · | · | · | 4 | keep |
 
 #### Error types
 
@@ -240,143 +178,42 @@ The groups and their order are those of the file at `2d06214`; every name in the
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | `ChartError` | `error` | – | 20 | · | 14 | · | · | · | · | · | 15 | keep |
 | `ChartResult` | `error` | – | 30 | · | 9 | · | · | · | · | · | 3 | keep |
-| `DataError` | `error` | – | · | · | 8 | · | · | · | · | · | 8 | keep |
-| `DataResult` | `error` | – | · | · | 2 | · | · | · | · | · | · | keep |
-| `LayoutError` | `error` | – | · | · | 2 | · | · | · | · | · | 1 | keep |
-| `LayoutResult` | `error` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `RenderError` | `error` | – | · | · | 1 | · | · | · | · | · | 2 | keep |
-| `RenderResult` | `error` | – | · | · | 1 | · | · | · | · | · | · | keep |
-| `AnimationError` | `error` | `animations` | · | · | 1 | · | · | · | · | · | 1 | keep |
-| `AnimationResult` | `error` | `animations` | · | · | 1 | · | · | · | · | · | · | keep |
-
-#### Animation types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `ChartAnimator` | `animation` | `animations` | 6 | · | 2 | · | · | · | · | · | 3 | keep |
-| `EasingFunction` | `animation` | `animations` | 6 | · | 2 | · | · | · | · | · | 2 | keep |
-| `Interpolatable` | `animation` | `animations` | · | · | 1 | · | · | · | · | · | · | keep |
-| `MultiStateAnimator` | `animation` | `animations` | · | · | 2 | · | · | · | · | · | · | keep |
-| `Progress` | `animation` | `animations` | 2 | · | 1 | · | · | · | · | · | 4 | keep |
-| `StreamingAnimator` | `animation` | `animations` | 2 | · | 2 | · | · | · | · | · | · | keep |
-| `TimeBasedProgress` | `animation` | `animations` | 3 | · | 2 | · | · | · | · | · | · | keep |
-
-#### Time abstraction types
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `ManualTimeProvider` | `time` | – | 2 | · | 2 | · | · | · | · | · | · | keep |
-| `Microseconds` | `time` | – | · | · | · | · | · | · | · | · | 1 | keep |
-| `Milliseconds` | `time` | – | · | · | · | · | · | · | · | · | · | keep |
-| `MonotonicTimeProvider` | `time` | – | 1 | · | · | · | · | · | · | · | 1 | keep |
-| `TimeProvider` | `time` | – | · | · | · | · | · | · | · | · | · | keep |
-| `StdTimeProvider` | `time` | `std` | 1 | · | · | · | · | · | · | · | · | keep |
-
-#### Fluent API
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `FluentChart` | `fluent` | – | · | · | · | · | · | · | · | · | · | keep |
-| `ChartPreset` | `fluent` | – | · | · | · | · | · | · | · | · | 1 | keep |
 
 #### embedded-graphics
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `BinaryColor` | `embedded_graphics` | – | 1 | 1 | 10 | 2 | 5 | 1 | · | 5 | 2 | keep |
-| `Rgb565` | `embedded_graphics` | – | 41 | 1 | 32 | · | 8 | · | 1 | 6 | 16 | keep |
-| `Circle` | `embedded_graphics` | – | 12 | · | 8 | · | 3 | · | · | · | 7 | keep |
-| `Line` | `embedded_graphics` | – | 5 | · | 2 | · | 1 | · | 1 | 5 | 18 | keep |
-| `Rectangle` | `embedded_graphics` | – | 30 | 2 | 32 | 2 | 6 | 1 | 1 | 5 | 10 | keep |
+| `DrawTarget` | `embedded_graphics::draw_target` | – | 8 | · | 11 | 2 | 1 | 1 | 1 | 5 | 4 | keep |
+| `Point` | `embedded_graphics::geometry` | – | 27 | 2 | 33 | 2 | 7 | 1 | 1 | 4 | 11 | keep |
+| `Size` | `embedded_graphics::geometry` | – | 28 | 2 | 32 | 2 | 6 | 1 | 1 | 4 | 16 | keep |
+| `BinaryColor` | `embedded_graphics::pixelcolor` | – | 1 | 1 | 10 | 2 | 5 | 1 | · | 5 | 2 | keep |
+| `PixelColor` | `embedded_graphics::pixelcolor` | – | 1 | · | 6 | · | 3 | · | · | 3 | 2 | keep |
+| `Rgb565` | `embedded_graphics::pixelcolor` | – | 41 | 1 | 32 | · | 8 | · | 1 | 6 | 16 | keep |
+| `RgbColor` | `embedded_graphics::pixelcolor` | – | · | · | 12 | · | · | · | · | 2 | · | keep |
+| `WebColors` | `embedded_graphics::pixelcolor` | – | · | · | · | · | · | · | · | 1 | · | keep |
+| `Circle` | `embedded_graphics::primitives` | – | 12 | · | 8 | · | 3 | · | · | · | 7 | keep |
+| `Line` | `embedded_graphics::primitives` | – | 5 | · | 2 | · | 1 | · | 1 | 5 | 18 | keep |
+| `Rectangle` | `embedded_graphics::primitives` | – | 30 | 2 | 32 | 2 | 6 | 1 | 1 | 5 | 10 | keep |
+| `Drawable` | `embedded_graphics` | – | 2 | · | · | · | · | · | · | · | · | keep |
 
 #### Macros
 
 | Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
 |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
 | `data_points!` | crate root (`#[macro_export]`) | – | · | · | 1 | · | · | · | · | · | 7 | keep |
-| `chart_config!` | crate root (`#[macro_export]`) | – | · | · | · | · | · | · | · | · | 4 | keep |
+| `chart_config!` | defined in `src/prelude.rs` (`#[macro_export]`), crate root only; no `pub use` in the prelude | – | · | · | · | · | · | · | · | · | 4 | keep at the crate root |
 
 ### 1.2 `embedded_graphics::prelude::*`
 
-`src/prelude.rs:307` also re-exports the whole embedded-graphics prelude as a glob. These are the names from it that some consumer uses; the others (`GrayColor`, `IntoStorage`, `PointsIter`, `ContainsPoint`, `Angle`, `AngleUnit`, `OffsetOutline`, `ImageDrawable`, `DrawTargetExt`, `StyledDrawable` and so on) are not named anywhere. Proposal: keep the glob (section 4.1).
-
-| Name | EX | BD | TS | NS | BN | FR | M5 | HW | DOC |
-|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| `Point` | 27 | 2 | 33 | 2 | 7 | 1 | 1 | 4 | 11 |
-| `Size` | 28 | 2 | 32 | 2 | 6 | 1 | 1 | 4 | 16 |
-| `Drawable` | 2 | · | · | · | · | · | · | · | · |
-| `DrawTarget` | 8 | · | 11 | 2 | 1 | 1 | 1 | 5 | 4 |
-| `Dimensions` | · | · | · | · | · | · | · | 2 | · |
-| `OriginDimensions` | · | · | 9 | 2 | 1 | 1 | 1 | 2 | · |
-| `Pixel` | · | · | 11 | 2 | 1 | 1 | 1 | 4 | 1 |
-| `PixelColor` | 1 | · | 6 | · | 3 | · | · | 3 | 2 |
-| `RgbColor` | · | · | 12 | · | · | · | · | 2 | · |
-| `WebColors` | · | · | · | · | · | · | · | 1 | · |
-| `RawData` | · | · | 1 | · | · | · | · | 1 | · |
-| `Primitive` | · | · | · | · | · | · | · | · | 1 |
-| `Transform` | · | · | · | · | · | · | · | · | 6 |
-| `Gray8` | · | · | 4 | · | 1 | · | · | · | · |
+On the tip `src/prelude.rs` has **no** glob of `embedded_graphics::prelude`. The embedded-graphics names it exports are the twelve rows of the "embedded-graphics" table in 1.1 (`DrawTarget`, `Point`, `Size`, `BinaryColor`, `PixelColor`, `Rgb565`, `RgbColor`, `WebColors`, `Circle`, `Line`, `Rectangle`, `Drawable`). Every other name that the glob used to bring in (`Dimensions`, `OriginDimensions`, `Pixel`, `Primitive`, `Transform`, `Gray8`, `RawData` and so on) is reached by its `embedded_graphics::…` path or by `use embedded_charts::embedded_graphics::prelude::*;`. The per-name usage counts of the old glob table are not kept in this file.
 
 ### 1.3 Submodules `types`, `constants`, `quick`
 
-`prelude::types`, `prelude::constants` and `prelude::quick` are public modules defined in `src/prelude.rs` (lines 314, 365, 395). No consumer names `prelude::types::` or `types::` from the prelude. `constants::` and `quick::` are used through the glob as shown.
-
-#### `prelude::types`
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `Rgb565LineChart` | `prelude::types` | `line` | · | · | · | · | · | · | · | · | · | keep |
-| `Rgb565LineChartBuilder` | `prelude::types` | `line` | · | · | · | · | · | · | · | · | · | keep |
-| `Rgb565CurveChart` | `prelude::types` | `line` | · | · | · | · | · | · | · | · | · | keep |
-| `Rgb565CurveChartBuilder` | `prelude::types` | `line` | · | · | · | · | · | · | · | · | · | keep |
-| `StandardDataSeries` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | keep |
-| `StandardMultiSeries` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | keep |
-| `StandardColorPalette` | `prelude::types` | – | · | · | · | · | · | · | · | · | · | keep |
-| `StandardSlidingWindow` | `prelude::types` | `animations` | · | · | · | · | · | · | · | · | · | keep |
-
-#### `prelude::constants`
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `DEFAULT_MARGINS` | `prelude::constants` | – | · | · | · | · | · | · | · | · | 2 | keep |
-| `MINIMAL_MARGINS` | `prelude::constants` | – | · | · | · | · | · | · | · | · | 1 | keep |
-| `DEFAULT_GRID_SPACING` | `prelude::constants` | – | · | · | · | · | · | · | · | · | · | keep |
-| `FINE_GRID_SPACING` | `prelude::constants` | – | · | · | · | · | · | · | · | · | · | keep |
-| `COARSE_GRID_SPACING` | `prelude::constants` | – | · | · | · | · | · | · | · | · | · | keep |
-
-#### `prelude::quick`
-
-| Name | From | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | DOC | Proposal |
-|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `line_chart` | `prelude::quick` | `line` | 1 | · | 2 | · | 1 | · | · | · | 5 | keep |
-| `professional_line_chart` | `prelude::quick` | `line` | 3 | · | · | · | · | · | · | · | 2 | keep |
-| `curve_chart` | `prelude::quick` | `line` | 1 | · | · | · | · | · | · | · | · | keep |
-| `professional_curve_chart` | `prelude::quick` | `line` | · | · | · | · | · | · | · | · | · | keep |
-| `data_series_from_tuples` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `light_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | 2 | keep |
-| `dark_theme` | `prelude::quick` | – | 1 | · | · | · | · | · | · | · | 4 | keep |
-| `vibrant_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | 1 | keep |
-| `pastel_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `nature_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `ocean_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `sunset_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `cyberpunk_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | 2 | keep |
-| `minimal_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `retro_theme` | `prelude::quick` | – | · | · | · | · | · | · | · | · | · | keep |
-| `default_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
-| `professional_colors` | `prelude::quick` | `color-support` | 5 | · | · | · | · | · | · | · | 3 | keep |
-| `pastel_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
-| `vibrant_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
-| `nature_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | 2 | keep |
-| `ocean_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | 2 | keep |
-| `sunset_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
-| `cyberpunk_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
-| `minimal_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
-| `retro_colors` | `prelude::quick` | `color-support` | · | · | · | · | · | · | · | · | · | keep |
+`src/prelude.rs` no longer defines a public submodule: `prelude::types`, `prelude::constants` and `prelude::quick` were removed by `b48a896` (section 8.2 has the per-name decisions and 13.1 the outcome). The tables that listed them are not kept; the proposal that moved their names is in section 4.1.
 
 ### 1.4 Macros
 
-`data_points!` and `chart_config!` (defined in `src/prelude.rs:546` and `:575`, re-exported at `:601` and `:603`) are `#[macro_export]`, so they live at the crate root (`embedded_charts::data_points!`) as well as in the prelude. `heapless_string!` and `heapless_vec!` (defined in `src/heapless_utils.rs`) are also `#[macro_export]`; since `e2d427c` the prelude no longer re-exports them (1.6). Their rows are in the "Macros" table of 1.1. `data_points!` unwraps on a full series (256 points); that is a behaviour question, not a naming one, and is left as it is.
+`data_points!` and `chart_config!` are defined in `src/prelude.rs` (`:488` and `:517`) with `#[macro_export]`, so both live at the crate root (`embedded_charts::data_points!`). Only `data_points!` is also re-exported from the prelude (`pub use data_points;`, `:544`); `chart_config!` is not (1.6). Their rows are in the "Macros" table of 1.1. `data_points!` unwraps on a full series (256 points); that is a behaviour question, not a naming one, and is left as it is.
 
 ### 1.5 What the numbers show
 
@@ -492,176 +329,129 @@ Commit `e2d427c` ("refactor!: narrow the prelude to the common chart api") carri
 
 ## 2. Inventory of the crate root (`src/lib.rs`)
 
-The cells count files that name the item through `embedded_charts::<item>` (in a `use` or a path).
+Exactly the `pub mod`, `pub use` and `pub const` items of `src/lib.rs` on the tip (checked at `cf901a7`). "Line" is the line in `src/lib.rs`. The cells count files that name the item through `embedded_charts::<item>` (in a `use` or a path); they are from `32d879d` and were not re-run, and "·" also stands for an item that has no count of its own. The Verdict column is the Part 1 text; section 9 and 13.1 give the decisions and outcome.
 
 | Item | Line | cfg | EX | BD | TS | NS | BN | FR | M5 | HW | Verdict |
 |---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|---|
-| `pub mod math` | 368 | – | 1 | · | 3 | · | 2 | · | · | · | Keep. `math::backends::*` is re-exported as a glob; trimming it waits for plan #716 (math backends), no change here. |
-| `pub mod chart` | 371 | children per chart feature | 13 | · | 19 | 1 | 6 | · | · | · | Keep. Every chart file is re-exported with `pub use x::*`, so each `pub` item in them is API. Reserved for #709 and #707: DEFERRED. |
-| `pub mod data` | 372 | `streaming` needs `animations` | 6 | · | 27 | 1 | 6 | · | · | · | Keep. `data::streaming::*` is also re-exported at `data::`; the documented path after the prelude change is `data::streaming::`. |
-| `pub mod fluent` | 373 | – | · | · | · | · | · | · | · | · | Keep. No consumer uses it; only its own doc-tests do. `FluentChart` and `ChartPreset` stay in the prelude, `fluent_quick` leaves it. |
-| `pub mod layout` | 374 | – | · | · | 1 | · | · | · | · | · | Keep. |
-| `pub mod render` | 375 | `aa` needs `anti-aliasing` | 1 | · | 4 | · | 2 | · | 1 | · | Keep `render::base` items by path, out of the prelude. `render::optimized` and its re-exports (`DisplayType`, `EPaperRenderer`, `OLEDRenderer`, `OptimizedRenderer`, `TFTRenderer`): removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
-| `pub mod style` | 376 | – | 1 | · | 10 | · | · | · | · | · | Keep. |
-| `pub mod grid` | 379 | – | · | · | 5 | · | · | · | · | · | Keep. Only the core names stay in the prelude. |
-| `pub mod animation` | 383 | `animations` | 2 | · | 2 | · | · | · | · | · | Keep. |
-| `pub mod time` | 386 | – | · | · | 1 | · | · | · | · | · | Keep. |
-| `pub mod axes` | 388 | – | 1 | · | 13 | · | · | · | · | · | Keep. Only the core names stay in the prelude. |
-| `pub mod legend` | 390 | – | · | · | · | · | · | · | · | · | Keep. Only the standard legend stays in the prelude. |
-| `pub mod memory` | 393 | – | · | · | 1 | · | · | · | · | · | Keep by path; out of the prelude since `e2d427c`. One test file is its only consumer. |
-| `pub mod platform` | 396 | children per target | 1 | · | 1 | · | 1 | · | 1 | · | Removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
-| `pub mod heapless_utils` | 399 | – | · | · | · | · | · | · | · | · | Keep by path; out of the prelude since `e2d427c`. No consumer. |
-| `pub mod dashboard` | 402 | – | 1 | · | 1 | · | · | · | · | · | Keep. Not in the prelude, which is right. `src/dashboard/panel.rs` is not in the module tree (section 3.10). |
-| `pub mod prelude` | 405 | – | 42 | 2 | 34 | 2 | 8 | 1 | 1 | 2 | Narrowed by `e2d427c` (section 4.1, done); `GridOrientation` is the remaining DEFERRED name. The counts are the files with `prelude::*`. |
-| `pub mod error` | 408 | – | 1 | · | 21 | · | · | · | · | · | Keep, narrow (section 4.2). |
-| `pub mod interaction` | 412 | `interaction` | 1 | · | · | 1 | · | · | · | · | Reserved for #707, no decision here. |
-| `pub use embedded_graphics` | 415 | – | · | · | · | · | · | · | · | · | Keep. POLICY.md tells users to prefer it. |
-| `pub use heapless` | 416 | – | · | · | · | · | · | · | 1 | · | Keep. POLICY.md tells users to prefer it. `hardware/m5stack-core-basic` uses `embedded_charts::heapless::String`. |
-| `pub use math::{Math, Number}` | 419 | – | · | · | · | · | · | · | 1 | · | Keep. `hardware/m5stack-core-basic` uses `embedded_charts::Math`. |
-| `pub const VERSION` | 422 | – | · | · | · | · | · | · | · | · | Keep. |
-| `pub mod config` | 425 | – | · | · | · | · | · | · | · | · | Keep. `has_std`, `has_floating_point`, `has_fixed_point`, `has_integer_math`, `has_animations`, `math_backend`, `system_category`, all `const fn`. No consumer, but the crate docs point to `config::math_backend`. |
+| `pub mod math` | 382 | – | 1 | · | 3 | · | 2 | · | · | · | Keep. `math::backends::*` is re-exported as a glob; trimming it waits for plan #716 (math backends), no change here. |
+| `pub mod chart` | 385 | children per chart feature | 13 | · | 19 | 1 | 6 | · | · | · | Keep. Every chart file is re-exported with `pub use x::*`, so each `pub` item in them is API. Reserved for #709 and #707: DEFERRED. |
+| `pub mod data` | 386 | `streaming` needs `animations` | 6 | · | 27 | 1 | 6 | · | · | · | Keep. `data::streaming::*` is also re-exported at `data::`; the documented path after the prelude change is `data::streaming::`. |
+| `pub mod fluent` | 387 | – | · | · | · | · | · | · | · | · | Keep. No consumer uses it; only its own doc-tests do. |
+| `pub mod layout` | 388 | – | · | · | 1 | · | · | · | · | · | Keep. |
+| `pub mod render` | 389 | `aa` needs `anti-aliasing` | 1 | · | 4 | · | 2 | · | 1 | · | Keep `render::base` items by path, out of the prelude. `render::optimized` and its re-exports (`DisplayType`, `EPaperRenderer`, `OLEDRenderer`, `OptimizedRenderer`, `TFTRenderer`): removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
+| `pub mod style` | 390 | – | 1 | · | 10 | · | · | · | · | · | Keep. |
+| `pub mod grid` | 393 | – | · | · | 5 | · | · | · | · | · | Keep. Only the core names stay in the prelude. |
+| `pub mod animation` | 397 | `animations` | 2 | · | 2 | · | · | · | · | · | Keep. |
+| `pub mod time` | 400 | – | · | · | 1 | · | · | · | · | · | Keep. |
+| `pub mod axes` | 402 | – | 1 | · | 13 | · | · | · | · | · | Keep. Only the core names stay in the prelude (none now, see 1.6). |
+| `pub mod legend` | 404 | – | · | · | · | · | · | · | · | · | Keep. |
+| `pub mod memory` | 409 | – | · | · | 1 | · | · | · | · | · | `#[doc(hidden)]` (`5fbf8c3`); one test file is its only consumer. |
+| `pub mod platform` | 412 | children per target | 1 | · | 1 | · | 1 | · | 1 | · | Removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
+| `pub mod dashboard` | 415 | – | 1 | · | 1 | · | · | · | · | · | Keep. Not in the prelude. `src/dashboard/panel.rs` is not in the module tree (section 3.10). |
+| `pub mod prelude` | 418 | – | 42 | 2 | 34 | 2 | 8 | 1 | 1 | 2 | Narrowed (section 4.1; inventory in 1.1). The counts are the files with `prelude::*`. |
+| `pub mod error` | 421 | – | 1 | · | 21 | · | · | · | · | · | Keep, narrowed (section 4.2; inventory in section 3). |
+| `pub mod interaction` | 425 | `interaction` | 1 | · | · | 1 | · | · | · | · | Reserved for #707, no decision here. |
+| `pub use embedded_graphics` | 428 | – | · | · | · | · | · | · | · | · | Keep. POLICY.md tells users to prefer it. |
+| `pub use heapless` | 429 | – | · | · | · | · | · | · | 1 | · | Keep. POLICY.md tells users to prefer it. |
+| `pub use math::Math` | 432 | – | · | · | · | · | · | · | 1 | · | Kept for now; second path to `math::Math` (D8, section 13.2). |
+| `pub const VERSION` | 435 | – | · | · | · | · | · | · | · | · | Keep. |
+| `pub mod config` | 438 | – | · | · | · | · | · | · | · | · | Keep. Six `pub const fn`: `has_std`, `has_floating_point`, `has_fixed_point`, `has_integer_math`, `has_animations`, `math_backend`. No consumer, but the crate docs point to `config::math_backend`. |
 
-Private items: `extern crate std` (line 360) and `extern crate alloc` (line 365). The crate-level attributes `#![deny(missing_docs)]` and `#![deny(unsafe_code)]` stay.
-
-The table above is the `0ba9011` snapshot (line numbers included). `src/lib.rs` has changed since then: `5fbf8c3` (lib-internals) removed `heapless_utils` (with `heapless_string!` and `heapless_vec!`), marked `memory` `#[doc(hidden)]`, narrowed `pub use math::{Math, Number}` to `pub use math::Math` (`Number` stays reachable as `math::Number`) and removed `config::system_category`; `32d879d` and `2ef94dc` made the crate `no_std` whenever `std` is off and `extern crate alloc` conditional on the `alloc` feature (so the "private items" line above, `extern crate std` and `extern crate alloc` unconditional, no longer holds). At `bba5136` it exports 23 items: 19 `pub mod` (`memory` is `#[doc(hidden)]`; `animation` and `interaction` are feature-gated; `config` is inline), `pub use embedded_graphics`, `pub use heapless`, `pub use math::Math`, `pub const VERSION`. The module list in its docs (lines 351 to 363) still does not mention `dashboard`, `platform` or `interaction`; that documentation gap is open (`heapless_utils` is gone, so it no longer applies).
+That is 23 items: 19 `pub mod` (18 plus the inline `config`), three `pub use` (`embedded_graphics`, `heapless`, `math::Math`) and `pub const VERSION`. The private items are `extern crate std` (feature `std`) and `extern crate alloc` (feature `alloc`); the crate-level attributes `#![deny(missing_docs)]` and `#![deny(unsafe_code)]` stay. The inventory for `heapless_utils`, `embedded_charts::Number` and `config::system_category` is gone: they were removed by `5fbf8c3` (13.1).
 
 ## 3. Error types
 
-`src/error.rs` defines `ErrorContext`, `ChartError`, `DataError`, `DataErrorKind`, `AnimationError` (feature `animations`), `LayoutError`, `RenderError`, five `*Result` aliases, five `From` impls, `Display` for the five enums and, with `std`, `std::error::Error` for them. `ErrorRecovery` was in `src/data/streaming.rs:274` (it is at `:278` at `bba5136`). The paragraph above and the tables in 3.1 to 3.8 describe `src/error.rs` at `0ba9011`/`32d879d` and are kept as the record of that state; **they are not current**. At `bba5136`: `ChartError`, `DataError`, `LayoutError` and `RenderError` are `#[non_exhaustive]` (`18436f7`); `ErrorContext`, `DataErrorKind`, `AnimationError` and `AnimationResult` are removed and redundant variants merged (`26a53f5`, section 13.1), so the file defines four enums, four `*Result` aliases, three `From` impls (`DataError`, `LayoutError`, `RenderError` into `ChartError`) and `Display` for the four enums; the `Error` impls are `core::error::Error` and no longer need `std` (`630d9f5`, core-error-trait). `ErrorRecovery` is still not `#[non_exhaustive]` (D9, plan #464). The line numbers in 3.1 to 3.8 do not match the current file. `ErrorRecovery` left the prelude in `e2d427c` (1.6).
+**This section describes `src/error.rs` as it is on the tip (checked at `cf901a7`) and must be revisited once plans #713 and #715 land: both change `src/error.rs`, so every variant, alias and impl below may move.** It lists exactly what the file defines: four `pub enum`s (`ChartError`, `DataError`, `LayoutError`, `RenderError`), all `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` and `#[non_exhaustive]`; four `pub type` aliases; three `From` impls into `ChartError`; `core::error::Error` and `core::fmt::Display` for each enum. The file has no other `pub` item. `ErrorRecovery` is in `src/data/streaming.rs:278`. The types and variants that the Part 1 inventory listed and the narrowing removed are listed in 13.1, not here. `ErrorRecovery` left the prelude in `e2d427c` (1.6).
 
-In the tables, "constructed" is every place that builds the value (including `map_err` closures), "matched" is every `match` arm, `matches!`, `if let` or comparison. Unit tests inside `src/` and doc comments are not listed as sites; they are counted in the last column. A plan number after a file means the file is reserved for that plan. The only `src/` matches are the `Display` and `Error::source` impls in `src/error.rs`: no code in the crate ever inspects an error it receives.
+In the tables, "src files" counts the files under `src/` other than `src/error.rs` that name the variant (`grep -l`), "tests" and "examples" count files under `tests/` and `examples/`. They were counted at `cf901a7` and are not per-site lists: no code in the crate inspects an error it receives, apart from the `Display` and `Error::source` impls in `src/error.rs`.
 
-### 3.1 `ChartError`
+### 3.1 `ChartError` (`src/error.rs:111`)
 
-| Variant | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `InsufficientData` | `src/chart/bar.rs:596` (#709); `src/chart/boxplot.rs:86,270` (#707); `src/chart/error_bar.rs:133,276` (#707); `src/chart/heatmap.rs:58` (#707); `src/chart/line.rs:858` (#709); `src/chart/pie.rs:158,775` (#709); `src/chart/scatter.rs:839` (#709); `src/math/interpolation.rs:73,381` | `src/error.rs:634` | src unit tests 4; tests 7 |
-| `InvalidRange` | `src/axes/scale.rs:64,84,148,152,207`; `src/chart/boxplot.rs:475` (#707); `src/chart/heatmap.rs:217,472` (#707); `src/math/interpolation.rs:298` | `src/error.rs:635` | src unit tests 1; tests 6 |
-| `InvalidData` | `src/axes/scale.rs:75,189,193`; `src/chart/boxplot.rs:63,74,91,109` (#707) | `src/error.rs:636` | src unit tests 1; tests 2; examples 2 |
-| `MemoryFull` | `src/chart/boxplot.rs:150` (#707); `src/chart/error_bar.rs:112` (#707); `src/chart/heatmap.rs:61,73,84` (#707); `src/chart/line.rs:630` (#709); `src/chart/pie.rs:183,214,371` (#709); `src/chart/scatter.rs:768,784` (#709); `src/chart/stacked.rs:49,51,52,55,115,120,355` (#709); `src/dashboard/grid.rs:105`; `src/dashboard/layout.rs:38`; `src/dashboard/simple.rs:50`; `src/math/interpolation.rs:96,105,111,132,151,170,175,205,228,233,266,280,285,328,337`; `src/style/gradient.rs:85,273` | `src/error.rs:637` | src unit tests 5; tests 5; examples 3 |
-| `RenderingError` | `src/axes/linear.rs:512,547,564,586`; `src/chart/bar.rs:546,557,604` (#709); `src/chart/boxplot.rs:381` (#707); `src/chart/error_bar.rs:289` (#707); `src/chart/gauge.rs:305,355,384,416,426,446,482` (#709); `src/chart/heatmap.rs:365,396` (#707); `src/chart/line.rs:593,672,681,695,708,786,870,938` (#709); `src/chart/pie.rs:236,307,358,783,835` (#709); `src/chart/scatter.rs:481,490,498,511,524,533,546,555,566,581,590,600,640,647,673,850` (#709); `src/error.rs:582`; `src/grid/mod.rs:192,220`; `src/grid/traits.rs:242,258,328,385,455,467`; `src/interaction.rs:528` (#707); `src/legend/mod.rs:184,196,212`; `src/legend/traits.rs:236,347,402,513`; `src/legend/types.rs:618,631,645,656,663,728,741,755,766,773,859,871,885,894,901` | `src/error.rs:638` | src unit tests 1; tests 5; examples 9 |
-| `InvalidConfiguration` | `src/axes/scale.rs:156,425`; `src/chart/bar.rs:539` (#709); `src/chart/boxplot.rs:310,480` (#707); `src/chart/heatmap.rs:379,466,468` (#707); `src/chart/pie.rs:207,340` (#709); `src/chart/scatter.rs:1100,1104` (#709); `src/error.rs:576`; `src/legend/types.rs:213,357`; `src/math/interpolation.rs:384`; `src/style/gradient.rs:71,259` | `src/error.rs:639` | src unit tests 2; tests 3 |
-| `ConfigurationError` | `src/axes/builder.rs:133,134,137,239,240,243`; `src/dashboard/layout.rs:47`; `src/legend/builder.rs:139,159,173,193,207,223,232,311`; `src/legend/mod.rs:64,74,136,234,242`; `src/legend/traits.rs:276,294,442,460`; `src/legend/types.rs:174,204,260,318,348,416,477,485,553,570,680,805` | `src/error.rs:640` | `tests/error_comprehensive.rs` |
-| `RenderError` | `src/chart/stacked.rs:485,793,882` (#709) | `src/error.rs:608,641` | `tests/error_comprehensive.rs` |
-| `LayoutError` | – | `src/error.rs:609,642` | `tests/error_comprehensive.rs` |
-| `DataError` | `src/animation.rs:248,252`; `src/chart/stacked.rs:95,135` (#709); `src/data/ring_buffer.rs:150,168`; `src/data/streaming.rs:101,328,334,464,469,669,682`; `src/error.rs:563` | `src/error.rs:607,643` | tests 3 |
-| `AnimationError` | `src/error.rs:570` | `src/error.rs:611,645` | `tests/error_comprehensive.rs` |
+| Variant | src files | tests | examples |
+|---|--:|--:|--:|
+| `InsufficientData` | 9 | 8 | 0 |
+| `InvalidRange` | 4 | 6 | 0 |
+| `InvalidData` | 2 | 2 | 2 |
+| `MemoryFull` | 12 | 5 | 3 |
+| `RenderingError` | 16 | 5 | 9 |
+| `InvalidConfiguration` | 15 | 3 | 0 |
+| `DataError(DataError)` | – | – | – |
 
-### 3.2 `DataError`
+`ChartError::DataError(_)` is built by `From<DataError>`; 7 files outside `src/error.rs` name it.
 
-| Variant | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `SeriesNotFound` | – | `src/error.rs:653` | `tests/error_comprehensive.rs` |
-| `IndexOutOfBounds` | – | `src/error.rs:660` | `tests/error_comprehensive.rs` |
-| `InvalidDataPoint` | – | `src/error.rs:670` | `tests/error_comprehensive.rs` |
-| `ScalingError` | – | `src/error.rs:677` | `tests/error_comprehensive.rs` |
-| `BufferFull` | – | `src/error.rs:684` | tests 3 |
-| `InsufficientData` | – | `src/error.rs:694` | tests 3 |
+### 3.2 `DataError` (`src/error.rs:180`)
+
+| Variant | src files | tests | examples |
+|---|--:|--:|--:|
+| `InvalidDataPoint` | 3 | 4 | 0 |
+| `BufferFull` | 8 | 6 | 0 |
+| `InsufficientData` | 3 | 4 | 0 |
+
+All three are unit variants. `DataError` has no helper function, associated constant or `From<&str>`.
 
 ### 3.3 `DataError` helpers and constants
 
-| Item | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `buffer_full()` | `src/data/series.rs:137,506`; `src/grid/types.rs:533`; `src/heapless_utils.rs:94,107,114,157,177,194,196`; `src/style/colors.rs:35` | – | `tests/colors_comprehensive.rs`; `tests/error_comprehensive.rs` |
-| `insufficient_data()` | `src/data/aggregation.rs:464,536,622`; `src/data/series.rs:543` | – | `tests/error_comprehensive.rs` |
-| `index_out_of_bounds()` | – | – | `tests/error_comprehensive.rs` |
-| `invalid_data_point()` | – | – | `tests/error_comprehensive.rs` |
-| `simple()` | `src/error.rs:557` | – | `tests/error_comprehensive.rs` |
-| `SERIES_NOT_FOUND` | – | – | `tests/error_comprehensive.rs` |
-| `INDEX_OUT_OF_BOUNDS` | – | – | `tests/error_comprehensive.rs` |
-| `INVALID_DATA_POINT` | `src/data/bounds.rs:32`; `src/data/streaming.rs:464,469`; `src/memory.rs:243` | – | tests 3 |
-| `SCALING_ERROR` | – | – | `tests/error_comprehensive.rs` |
-| `BUFFER_FULL` | `src/animation.rs:248,252`; `src/chart/stacked.rs:95,135` (#709); `src/data/ring_buffer.rs:150,168`; `src/data/streaming.rs:101,328,334,669,682`; `src/memory.rs:248` | – | tests 4 |
-| `INSUFFICIENT_DATA` | `src/data/bounds.rs:205,234` | – | `tests/data_bounds_comprehensive.rs`; `tests/error_comprehensive.rs` |
+None on the tip: `src/error.rs` defines no `impl DataError` block (13.1 lists what was removed).
 
 ### 3.4 `DataErrorKind`
 
-| Variant | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `SeriesNotFound` | – | `src/error.rs:335` | `tests/error_comprehensive.rs` |
-| `IndexOutOfBounds` | – | `src/error.rs:336` | `tests/error_comprehensive.rs` |
-| `InvalidDataPoint` | `src/error.rs:557` | `src/error.rs:337` | `tests/error_comprehensive.rs` |
-| `ScalingError` | – | `src/error.rs:338` | `tests/error_comprehensive.rs` |
-| `BufferFull` | – | `src/error.rs:339` | `tests/error_comprehensive.rs` |
-| `InsufficientData` | – | `src/error.rs:340` | `tests/error_comprehensive.rs` |
+Not in `src/error.rs` on the tip (removed, 13.1).
 
 ### 3.5 `AnimationError`
 
-| Variant | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `InvalidDuration` | – | `src/error.rs:712` | `tests/error_comprehensive.rs` |
-| `AnimationNotFound` | – | `src/error.rs:713` | `tests/error_comprehensive.rs` |
-| `SchedulerFull` | – | `src/error.rs:716` | `tests/error_comprehensive.rs` |
-| `InterpolationError` | – | `src/error.rs:717` | `tests/error_comprehensive.rs` |
-| `InvalidState` | – | `src/error.rs:718` | `tests/error_comprehensive.rs` |
+Not in `src/error.rs` on the tip (removed with `AnimationResult`, 13.1).
 
-### 3.6 `LayoutError`
+### 3.6 `LayoutError` (`src/error.rs:227`)
 
-| Variant | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `InsufficientSpace` | `src/layout.rs:46,74,97,120,139,164,190,221,386,397,420,431` | `src/error.rs:726` | `tests/error_comprehensive.rs`; `tests/layout_comprehensive.rs` |
-| `InvalidConfiguration` | – | `src/error.rs:727` | `tests/error_comprehensive.rs` |
-| `PositioningFailed` | – | `src/error.rs:728` | `tests/error_comprehensive.rs` |
+| Variant | src files | tests |
+|---|--:|--:|
+| `InsufficientSpace` | 1 | 3 |
 
-### 3.7 `RenderError`
+### 3.7 `RenderError` (`src/error.rs:266`)
 
-| Variant | Constructed in `src/` | Matched in `src/` | Outside `src/` (files) |
-|---|---|---|---|
-| `DrawingFailed` | `src/chart/stacked.rs:485,793,882` (#709); `src/render/base.rs:37,82,124,163,236,276,331,355,373,405,444,504,796,899,948,967` | `src/error.rs:736` | `tests/error_comprehensive.rs` |
-| `TextRenderingFailed` | `src/render/base.rs:633` | `src/error.rs:737` | `tests/error_comprehensive.rs` |
-| `ClippingFailed` | – | `src/error.rs:738` | `tests/error_comprehensive.rs` |
-| `ColorConversionFailed` | – | `src/error.rs:739` | `tests/error_comprehensive.rs` |
+| Variant | src files | tests |
+|---|--:|--:|
+| `DrawingFailed` | 1 | 2 |
+| `TextRenderingFailed` | 1 | 1 |
 
 ### 3.8 Aliases, conversions and other impls
 
 | Item | Line | Notes |
 |---|--:|---|
-| `ChartResult<T>` | 587 | In the prelude. Used by 30 example files and 9 test files. |
-| `DataResult<T>` | 590 | In the prelude. 2 test files. |
-| `AnimationResult<T>` | 594 | `animations`. In the prelude. 1 test file. |
-| `LayoutResult<T>` | 597 | In the prelude. 1 test file. |
-| `RenderResult<T>` | 600 | In the prelude. 1 test file. |
-| `From<&str> for DataError` | 553 | Discards the message and returns `InvalidDataPoint { context: None }`. Only user: `tests/error_comprehensive.rs:213`. |
-| `From<DataError> for ChartError` | 561 | Wraps: `ChartError::DataError(e)`. |
-| `From<AnimationError> for ChartError` | 568 | Wraps: `ChartError::AnimationError(e)`. |
-| `From<LayoutError> for ChartError` | 574 | **Discards** the error and returns `ChartError::InvalidConfiguration`, although `ChartError::LayoutError(LayoutError)` exists. |
-| `From<RenderError> for ChartError` | 580 | **Discards** the error and returns `ChartError::RenderingError`, although `ChartError::RenderError(RenderError)` exists. |
-| `std::error::Error for ChartError` (now `core::error::Error`, no `std` gate, `630d9f5`) | 604 | `source()` returns the wrapped `DataError`, `RenderError`, `LayoutError`, `AnimationError`. |
-| `ErrorContext` | 82 | `Copy` struct with three public fields (`operation`, `hint`, `numeric_context`) and two `const fn` constructors: `new` (called at `src/error.rs:325`) and `with_numeric` (`:284`, `:299`, `:314`). Read by `Display for DataError`. No struct literal outside `src/error.rs`; `tests/error_comprehensive.rs` calls the constructors. Not in the prelude. |
-| `DataErrorKind` | 368 | Not in the prelude. |
+| `ChartResult<T>` | 300 | `Result<T, ChartError>`. In the prelude. Used by 30 example files and 11 test files. |
+| `DataResult<T>` | 303 | `Result<T, DataError>`. Not in the prelude. 2 test files. |
+| `LayoutResult<T>` | 306 | `Result<T, LayoutError>`. Not in the prelude. 1 test file. |
+| `RenderResult<T>` | 309 | `Result<T, RenderError>`. Not in the prelude. 1 test file. |
+| `From<DataError> for ChartError` | 279 | Wraps: `ChartError::DataError(e)`. |
+| `From<LayoutError> for ChartError` | 286 | **Lossy**: every `LayoutError` becomes `ChartError::InvalidConfiguration`. Documented in the doc comment. |
+| `From<RenderError> for ChartError` | 293 | **Lossy**: every `RenderError` becomes `ChartError::RenderingError`. Documented in the doc comment. |
+| `core::error::Error for ChartError` | 312 | `source()` returns the wrapped `DataError` for `ChartError::DataError(_)` and `None` otherwise. No `std` feature needed. |
+| `core::error::Error for DataError` | 321 | Default `source()`. |
+| `core::error::Error for LayoutError` | 323 | Default `source()`. |
+| `core::error::Error for RenderError` | 325 | Default `source()`. |
+| `core::fmt::Display for ChartError` | 328 | A fixed message per variant; `DataError(e)` prints "Data error: {e}". |
+| `core::fmt::Display for DataError` | 342 | A fixed message per variant. |
+| `core::fmt::Display for LayoutError` | 352 | A fixed message. |
+| `core::fmt::Display for RenderError` | 360 | A fixed message per variant. |
+
+`ChartError` and `ChartResult<()>` are 1 byte; `DataError`, `LayoutError` and `RenderError` are at most one byte (stated in the module docs).
 
 ### 3.9 `ErrorRecovery`
 
-`pub enum ErrorRecovery { StopOnError, ContinueOnError, RetryOnError }` (`src/data/streaming.rs:274`, feature `animations`) is the type of the public field `PipelineConfig::error_recovery` (`:256`). The field is set once, in `PipelineConfig::default()` (`:303`), and **never read**: the pipeline behaves the same for every value. `StopOnError` and `RetryOnError` are never constructed. No example, test, bench or hardware crate names the type or the field. It was in the prelude; `e2d427c` removed it (reach it as `data::streaming::ErrorRecovery`).
+`pub enum ErrorRecovery { StopOnError, ContinueOnError, RetryOnError }` (`src/data/streaming.rs:278`, feature `animations`) is `#[non_exhaustive]` on the tip, and its doc comment says the pipeline stores the value and does not act on it yet. It is the type of the public field `PipelineConfig::error_recovery` (`:257`). The field is set once, in `PipelineConfig::default()` (`:307`), and **never read**. `StopOnError` and `RetryOnError` are never constructed. No example, test, bench or hardware crate names the type or the field. It left the prelude in `e2d427c` (reach it as `data::streaming::ErrorRecovery`).
 
 ### 3.10 Findings
 
-Unused:
+Findings at the tip, to be re-checked after #713 and #715:
 
-- `AnimationError` is never constructed by the crate, in any variant. Only its `Display`, the `From` impl and `tests/error_comprehensive.rs` touch it.
-- `DataError::SeriesNotFound`, `IndexOutOfBounds` and `ScalingError` are never produced: no site constructs them, and the helpers and constants that would (`index_out_of_bounds()`, `SERIES_NOT_FOUND`, `INDEX_OUT_OF_BOUNDS`, `SCALING_ERROR`) have no caller. `invalid_data_point()` has no caller either.
-- `LayoutError::InvalidConfiguration`, `LayoutError::PositioningFailed`, `RenderError::ClippingFailed` and `RenderError::ColorConversionFailed` are never constructed.
-- `ChartError::LayoutError(_)` is never constructed, because the `From` impl returns something else. `ChartError::RenderError(_)` is constructed only in `src/chart/stacked.rs` (3 sites).
-- `DataError::insufficient_data(_, _required, _)` and `index_out_of_bounds(_, _index, _)` take an argument they ignore.
+- `LayoutError::InsufficientSpace` is the only variant of its enum; `From<LayoutError> for ChartError` discards it and returns `ChartError::InvalidConfiguration`, and `From<RenderError> for ChartError` discards it and returns `ChartError::RenderingError`. Both are documented as lossy.
+- Overlap between `ChartError` and `DataError` remains: `ChartError::InsufficientData` and `DataError::InsufficientData`; `ChartError::MemoryFull` and `DataError::BufferFull` (a full fixed-capacity collection is reported as either, depending on the module); `ChartError::InvalidData` and `DataError::InvalidDataPoint`. D2 and D4 (13.2) decide these once plans #709 and #707 land.
 - `ErrorRecovery` has no effect (3.9).
-- `src/dashboard/panel.rs` is not declared in `src/dashboard/mod.rs`, so it is never compiled. It refers to `ChartError::NotImplemented` (line 112), which does not exist.
-
-Duplicate:
-
-- `DataErrorKind` repeats the six `DataError` variants one to one. Its only use is `DataError::simple(kind)`, and the six `DataError::*` constants give the same values. The crate uses the constants (18 sites) and calls `simple()` once, inside `From<&str>`.
-- `ChartError::InvalidConfiguration` and `ChartError::ConfigurationError` mean the same thing. Which one a module returns is an accident of when it was written: axes builders, legend and dashboard use `ConfigurationError`; charts, scales and gradients use `InvalidConfiguration`; `src/legend/types.rs` uses both.
-
-Overlapping:
-
-- `ChartError::RenderingError` (78 sites) and `ChartError::RenderError(RenderError)` (3 sites).
-- `ChartError::InvalidConfiguration`, `ChartError::LayoutError(LayoutError::InvalidConfiguration)` and the `From<LayoutError>` mapping.
-- `ChartError::InsufficientData` and `ChartError::DataError(DataError::InsufficientData { .. })`.
-- `ChartError::MemoryFull` and `ChartError::DataError(DataError::BufferFull { .. })`: a full fixed-capacity collection is reported as either, depending on the module.
-- `ChartError::InvalidData` and `ChartError::DataError(DataError::InvalidDataPoint { .. })`.
+- `src/dashboard/panel.rs` is not declared in `src/dashboard/mod.rs` (which has `grid`, `layout` and `simple`), so it is never compiled.
 
 ## 4. Proposal
 
-> **Outcome at `a95f67f`.** The proposals of 4.1 to 4.3 were carried out as Part 2 refined them (sections 8 to 10 and 13). Differences: the error enums lost `ErrorContext`, `DataErrorKind` and `AnimationError` outright (4.2 proposed keeping `DataError` with its context); `ChartError::MemoryFull` and `InvalidData` stay (D2, D4). The statements "still open" and "still a proposal" below describe `2d06214`. **Final state on `main` (`74178f1`):** the 4.2 rows carry a done or superseded status. Superseded rows: `DataErrorKind`, `ErrorContext`, `AnimationError`, `ChartError::LayoutError(_)`/`RenderError(_)` (removed, so `From<LayoutError>`/`From<RenderError>` keep returning `InvalidConfiguration`/`RenderingError` instead of wrapping variants) and the `DataError` constants and helpers. See `src/error.rs` and the `[Unreleased]` entries of CHANGELOG.md.
+> **Outcome at `a95f67f`.** The proposals of 4.1 to 4.3 were carried out as Part 2 refined them (sections 8 to 10 and 13). Differences: the error enums lost `ErrorContext`, `DataErrorKind` and `AnimationError` outright (4.2 proposed keeping `DataError` with its context); `ChartError::MemoryFull` and `InvalidData` stay (D2, D4). The statements "still open" and "still a proposal" below describe `2d06214`.
 
 **Status column.** Rows of 4.1 tagged NOW and carried out by `e2d427c` are marked *done in `e2d427c`*. Everything else in 4.2 to 4.5 is still a proposal.
 
@@ -708,22 +498,22 @@ Nothing is merged or renamed in the prelude, and nothing is added. After `e2d427
 
 | Item | Proposal | Tag | Reason |
 |---|---|---|---|
-| `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError` | mark `#[non_exhaustive]` (on the enum, not on the variants) | NOW, **done, `74178f1`, `18436f7`, `26a53f5`; superseded for two types:** `ChartError`, `DataError`, `LayoutError`, `RenderError` and `ErrorRecovery` are `#[non_exhaustive]`; `DataErrorKind` and `AnimationError` were removed instead of marked non_exhaustive | POLICY.md: error enums and error kinds are `#[non_exhaustive]`. It makes every later clean-up below a non-breaking or smaller change. Compiles with no caller change (section 4.6). |
-| `ErrorContext` | mark `#[non_exhaustive]`, keep the public fields | NOW, **superseded: `ErrorContext` removed instead of marked `#[non_exhaustive]`** (`26a53f5`); `DataError` is unit variants only | **Decision: yes.** POLICY.md: structs with public fields that may grow. The fields stay readable; construction goes through `ErrorContext::new` and `with_numeric`, which is already the only way anyone builds one. |
-| `ErrorRecovery` | mark `#[non_exhaustive]`, move out of the prelude, say in its doc comment that the pipeline does not act on it yet | NOW, **done, `74178f1`:** `ErrorRecovery` is `#[non_exhaustive]`, out of the prelude, and its doc comment says the pipeline does not act on it | **Decision: keep it, as a configuration enum under the policy.** It is inert today (3.9). Removing it would also remove the public field `PipelineConfig::error_recovery`, and `PipelineConfig` belongs to a streaming review that this plan does not do. |
+| `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError` | mark `#[non_exhaustive]` (on the enum, not on the variants) | NOW | POLICY.md: error enums and error kinds are `#[non_exhaustive]`. It makes every later clean-up below a non-breaking or smaller change. Compiles with no caller change (section 4.6). |
+| `ErrorContext` | mark `#[non_exhaustive]`, keep the public fields | NOW | **Decision: yes.** POLICY.md: structs with public fields that may grow. The fields stay readable; construction goes through `ErrorContext::new` and `with_numeric`, which is already the only way anyone builds one. |
+| `ErrorRecovery` | mark `#[non_exhaustive]`, move out of the prelude, say in its doc comment that the pipeline does not act on it yet | NOW | **Decision: keep it, as a configuration enum under the policy.** It is inert today (3.9). Removing it would also remove the public field `PipelineConfig::error_recovery`, and `PipelineConfig` belongs to a streaming review that this plan does not do. |
 | `ErrorRecovery` and `PipelineConfig::error_recovery` | remove or implement | DEFERRED (open question, see 4.4) | Not blocked by a reserved file, but out of this plan's scope. |
-| `ChartError::ConfigurationError` | merge into `ChartError::InvalidConfiguration` and remove | NOW, **done, `18436f7`/`26a53f5`** | Duplicate. All 36 sites are in `src/axes/builder.rs`, `src/dashboard/layout.rs` and `src/legend/{builder,mod,traits,types}.rs`, none reserved. |
-| `From<LayoutError> for ChartError` | return `ChartError::LayoutError(e)` | NOW, **superseded: `ChartError::LayoutError(_)` removed; `From<LayoutError>` still returns `InvalidConfiguration`, now documented as lossy** | Stops discarding the error; gives the unused variant its purpose. Only `tests/error_comprehensive.rs:86` observes the old mapping. |
-| `From<RenderError> for ChartError` | return `ChartError::RenderError(e)` | NOW, **superseded: `ChartError::RenderError(_)` removed; `From<RenderError>` still returns `RenderingError`, now documented as lossy** | Same. Only `tests/error_comprehensive.rs:91` observes the old mapping. |
+| `ChartError::ConfigurationError` | merge into `ChartError::InvalidConfiguration` and remove | NOW | Duplicate. All 36 sites are in `src/axes/builder.rs`, `src/dashboard/layout.rs` and `src/legend/{builder,mod,traits,types}.rs`, none reserved. |
+| `From<LayoutError> for ChartError` | return `ChartError::LayoutError(e)` | NOW | Stops discarding the error; gives the unused variant its purpose. Only `tests/error_comprehensive.rs:86` observes the old mapping. |
+| `From<RenderError> for ChartError` | return `ChartError::RenderError(e)` | NOW | Same. Only `tests/error_comprehensive.rs:91` observes the old mapping. |
 | `ChartError::RenderingError` | merge into `ChartError::RenderError(RenderError)` | DEFERRED (#709, #707) | 44 of the 78 sites are in reserved files. |
 | `ChartError::InsufficientData`, `MemoryFull`, `InvalidData` | merge with the `DataError` variants they overlap | DEFERRED (#709, #707) | Most sites are in `src/chart/**`. |
-| `DataError::SERIES_NOT_FOUND` and the other five constants | replace with `DataError::simple(kind)` or the helper functions, then remove | DEFERRED (#709), **superseded at the tip:** the six constants and the helper functions were removed instead (`DataError` has unit variants only). The `ChartError` overlaps stay deferred | `BUFFER_FULL` is used in `src/chart/stacked.rs:95,135`. Removing only the unused three would leave the set uneven. |
-| `DataErrorKind`, `DataError::simple` | keep | **superseded: `DataErrorKind` and `DataError::simple` were removed** (`26a53f5`) | Kept as the name of the kind. A `DataError::kind()` accessor would make it useful; that is an addition, free to make at any time. |
-| `DataError::index_out_of_bounds`, `invalid_data_point`; the ignored `_required` and `_index` parameters | keep | **superseded: the helpers were removed** (`26a53f5`) | Unused but harmless helpers; changing the signatures is a breaking change with no user asking for it. |
-| Never-constructed variants (`DataError::SeriesNotFound`, `IndexOutOfBounds`, `ScalingError`; `LayoutError::InvalidConfiguration`, `PositioningFailed`; `RenderError::ClippingFailed`, `ColorConversionFailed`; all of `AnimationError`) | keep | **done: all of them removed** (`26a53f5`; `AnimationError` removed whole) | Once the enums are `#[non_exhaustive]` an unused variant costs a line. Removing them is a breaking change that buys nothing. `AnimationError` is reviewed with the animation module, not here. |
-| `From<&str> for DataError` | remove | NOW, **done** (`26a53f5`) | It silently turns any string into `InvalidDataPoint`. One test uses it. |
-| `*Result` aliases, `Display` and `std::error::Error` impls, `From<DataError>`, `From<AnimationError>` | keep | **done where it applies:** the `AnimationError` impls are removed; the rest is kept | No change. |
-| `src/dashboard/panel.rs` | delete the file | NOW, **done by item dashboard-panel (in progress at this review's last edit): `src/dashboard/panel.rs` is being deleted** | Dead file that names a variant that does not exist. Not public API, so no changelog entry. |
+| `DataError::SERIES_NOT_FOUND` and the other five constants | replace with `DataError::simple(kind)` or the helper functions, then remove | DEFERRED (#709) | `BUFFER_FULL` is used in `src/chart/stacked.rs:95,135`. Removing only the unused three would leave the set uneven. |
+| `DataErrorKind`, `DataError::simple` | keep | – | Kept as the name of the kind. A `DataError::kind()` accessor would make it useful; that is an addition, free to make at any time. |
+| `DataError::index_out_of_bounds`, `invalid_data_point`; the ignored `_required` and `_index` parameters | keep | – | Unused but harmless helpers; changing the signatures is a breaking change with no user asking for it. |
+| Never-constructed variants (`DataError::SeriesNotFound`, `IndexOutOfBounds`, `ScalingError`; `LayoutError::InvalidConfiguration`, `PositioningFailed`; `RenderError::ClippingFailed`, `ColorConversionFailed`; all of `AnimationError`) | keep | – | Once the enums are `#[non_exhaustive]` an unused variant costs a line. Removing them is a breaking change that buys nothing. `AnimationError` is reviewed with the animation module, not here. |
+| `From<&str> for DataError` | remove | NOW | It silently turns any string into `InvalidDataPoint`. One test uses it. |
+| `*Result` aliases, `Display` and `std::error::Error` impls, `From<DataError>`, `From<AnimationError>` | keep | – | No change. |
+| `src/dashboard/panel.rs` | delete the file | NOW | Dead file that names a variant that does not exist. Not public API, so no changelog entry. |
 
 ### 4.3 Crate root
 
@@ -804,7 +594,7 @@ Files: `src/error.rs`, `src/data/streaming.rs` (`ErrorRecovery` only), `src/axes
 6. In `tests/error_comprehensive.rs`: drop `ConfigurationError` from the list at line 66, change the two assertions at lines 86 and 91 to the wrapping variants, and remove the `From<&str>` test at line 213. Add a `compile_fail` doc-test to the `ChartError` docs that matches on a `ChartError` without a wildcard arm, so that `#[non_exhaustive]` cannot be dropped unnoticed. Update the examples in the doc comments of `src/error.rs` if they match exhaustively.
 7. Do not touch `ChartError::RenderingError`, `InsufficientData`, `MemoryFull`, `InvalidData`, or the `DataError` constants: DEFERRED.
 
-Draft proposal for CHANGELOG, under `### Breaking changes`. **Superseded:** the entries that landed differ (the error types `DataErrorKind`, `AnimationError` and `ErrorContext` were removed, not marked, and `ChartError::LayoutError(_)`/`RenderError(_)` were removed, so `From<LayoutError>`/`From<RenderError>` did not change); read the real text under `[Unreleased]` in CHANGELOG.md. The draft as first proposed:
+CHANGELOG, under `### Breaking changes`:
 
 > - **Error types are now `#[non_exhaustive]`:** `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError`, the `ErrorContext` struct and `data::streaming::ErrorRecovery`. A `match` on one of the enums needs a wildcard arm, and `ErrorContext` is built with `ErrorContext::new` or `ErrorContext::with_numeric`, not with a struct literal.
 > - **`ChartError::ConfigurationError` is removed.** The axis builders, legends and dashboard layouts that returned it now return `ChartError::InvalidConfiguration`, which already meant the same.
@@ -869,7 +659,7 @@ pub use crate::grid::traits::{Grid, GridOrientation};
 5. Rewrite the module docs of `src/prelude.rs` ("What's Included", lines 24 to 53): drop "Memory management tools", "Rendering primitives and utilities" and "Streaming data support", and say where the moved groups are. Update the README or `docs/` if they show a moved name through the prelude.
 6. Build `hardware/frdm-mcxa153` for `thumbv8m.main-none-eabi` and the two board examples as a check; none of them should need an edit. If one does, the name stays in the prelude.
 
-Draft proposal for CHANGELOG, under `### Breaking changes`. **Superseded:** the entries that landed differ (the error types `DataErrorKind`, `AnimationError` and `ErrorContext` were removed, not marked, and `ChartError::LayoutError(_)`/`RenderError(_)` were removed, so `From<LayoutError>`/`From<RenderError>` did not change); read the real text under `[Unreleased]` in CHANGELOG.md. The draft as first proposed:
+CHANGELOG, under `### Breaking changes`:
 
 > - **The prelude is narrower.** `use embedded_charts::prelude::*` no longer brings in specialised items; import them by module path. Moved out: the math layer (`Math`, `Number`, `NumericConversion`; `Math` and `Number` are also at the crate root), the compact, custom and default legend types and the legend style parts (`embedded_charts::legend`, `legend::types`), axis internals, `presets` and the range helpers (`embedded_charts::axes`), grid builders, renderers and the custom and tick-based grids (`embedded_charts::grid`), all streaming types (`embedded_charts::data::streaming`), the renderers (`embedded_charts::render`), the memory managers (`embedded_charts::memory`), `fluent_quick` (`embedded_charts::fluent::quick`) and the heapless utilities with `heapless_string!` and `heapless_vec!` (`embedded_charts::heapless_utils`, crate root). docs/API_REVIEW.md section 5 lists every name with its new path.
 > - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
@@ -903,12 +693,12 @@ Refreshed at `2d06214`. Section 6.1 lists what the proposals that are still open
 | # | Proposal (section) | State | Who breaks | Where it shows in this repository |
 |---|---|---|---|---|
 | B0 | Prelude narrowed, 95 names + 2 aliases (4.1, 5b) | **done, `e2d427c`** | Any `use embedded_charts::prelude::*` file that names a moved item, and any file that relied on the glob's `String`/`Vec` being `heapless`'s | 6 examples (fixed in the commit); no hardware crate, board example, bench or test |
-| B1 | `#[non_exhaustive]` on `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError`, `ErrorContext`, `ErrorRecovery` (4.2) | **done, `74178f1`; `DataErrorKind`, `AnimationError`, `ErrorContext` removed instead** | A `match` on one of the enums without a wildcard arm; a struct literal of `ErrorContext` | `tests/error_comprehensive.rs`; none in examples, benches, hardware |
-| B2 | `ChartError::ConfigurationError` merged into `InvalidConfiguration` (4.2) | **done** | Code that names or matches `ConfigurationError` | `tests/error_comprehensive.rs:66` |
-| B3 | `From<LayoutError>` and `From<RenderError>` for `ChartError` keep the source (4.2) | **superseded:** `ChartError::LayoutError(_)`/`RenderError(_)` removed; the `From` impls are unchanged | Code that matched `InvalidConfiguration` or `RenderingError` after a `?` on those errors | `tests/error_comprehensive.rs:86,91` |
-| B4 | `From<&str> for DataError` removed (4.2) | **done** | Code that turned a `&str` into a `DataError` with `?` or `.into()` | `tests/error_comprehensive.rs:213` |
+| B1 | `#[non_exhaustive]` on `ChartError`, `DataError`, `DataErrorKind`, `AnimationError`, `LayoutError`, `RenderError`, `ErrorContext`, `ErrorRecovery` (4.2) | open | A `match` on one of the enums without a wildcard arm; a struct literal of `ErrorContext` | `tests/error_comprehensive.rs`; none in examples, benches, hardware |
+| B2 | `ChartError::ConfigurationError` merged into `InvalidConfiguration` (4.2) | open | Code that names or matches `ConfigurationError` | `tests/error_comprehensive.rs:66` |
+| B3 | `From<LayoutError>` and `From<RenderError>` for `ChartError` keep the source (4.2) | open | Code that matched `InvalidConfiguration` or `RenderingError` after a `?` on those errors | `tests/error_comprehensive.rs:86,91` |
+| B4 | `From<&str> for DataError` removed (4.2) | open | Code that turned a `&str` into a `DataError` with `?` or `.into()` | `tests/error_comprehensive.rs:213` |
 | B5 | `GridOrientation` out of the prelude (4.1, DEFERRED #709) | open, waits for #709 | Files that take it from the glob | doc-test of `LineChart::set_grid` (`src/chart/line.rs:403`); 3 test files |
-| B6 | `ErrorRecovery` and `PipelineConfig::error_recovery` removed or implemented (4.2, open question) | **superseded:** `ErrorRecovery` kept, `#[non_exhaustive]`, documented as inert (`74178f1`) | Code that sets the field | none in this repository |
+| B6 | `ErrorRecovery` and `PipelineConfig::error_recovery` removed or implemented (4.2, open question) | open | Code that sets the field | none in this repository |
 | B7 | `ChartError::RenderingError`, `InsufficientData`, `MemoryFull`, `InvalidData` merged with the `DataError`/`RenderError` variants; the `DataError` constants replaced (4.2, DEFERRED #709/#707) | open, waits | Matches and constructions of the merged variants | 44 of 78 `RenderingError` sites are in `src/chart/**`; tests 5 to 7 files |
 | B8 | `platform` and `render::optimized` removed or hidden (4.3) | **only if `hardware/MEASURING.md` shows no benefit** | Code that imports `platform::*`, `render::OptimizedRenderer` and the other four re-exports | `hardware/m5stack-core-basic`, `examples/platform_optimized_chart.rs` |
 
@@ -1210,7 +1000,7 @@ These are changes the decisions imply in files the plan #713 steps must not edit
 | D6 | #709 | `hardware/chart-bench`, `hardware/host-reference`, `hardware/frdm-mcxa153`, `hardware/m5stack-core-basic` (standalone crates outside the workspace; each has `use embedded_charts::prelude::*;`) | Everything they take from the prelude is kept: `LineChart`, `BarChart`, `BarWidth`, `PieChart`, `Point2D`, `StaticDataSeries`, the `Chart` and `ChartBuilder` traits (`.draw(..)`, `.config()`, `.build()`), and from the embedded-graphics names `Point`, `Size` (`chart-bench/src/profile.rs`, `host-reference`, `frdm-mcxa153` use them without their own import). None of them names an error type. | None expected: with the slim prelude of section 8, `chart-bench`, `host-reference` and `frdm-mcxa153` compile unchanged (section 8.3). `m5stack-core-basic` needs the esp toolchain and was not compiled; it has its own `embedded_graphics::prelude::*` and `embedded_charts::heapless::String` imports, and by name it needs nothing more from the prelude. If it fails on a board machine, add the missing import there. After prelude-slim, `host-reference` can write `String` instead of `std::string::String` (line 35): the heapless `String` no longer shadows it. |
 | D7 | #709 | `src/chart/{line,bar}.rs` doc comments `Ok::<(), embedded_charts::error::DataError>(())` (`line.rs:129`, `bar.rs:138`) | Still valid: `DataError` stays. | None. They only need to match on `DataError::BufferFull` without `{ .. }` if they ever pattern-match. |
 | D8 | #709 | `hardware/m5stack-core-basic/src/switches.rs:51` (`use embedded_charts::Math;`) | `pub use math::Math;` stays at the crate root (section 9). | Change the import to `use embedded_charts::math::Math;`, then remove the root re-export. That leaves `math::Math` as the one path. |
-| D9 | none (streaming review) | `src/data/streaming.rs:275` (`ErrorRecovery`), `docs/CHANGELOG.md` | `ErrorRecovery` is a public configuration enum without `#[non_exhaustive]`; the decision is to add it (reason in 13.1). | Add the attribute and one doc sentence, and the CHANGELOG line given in 13.2 D9. Source not changed by this document. | *(done in `74178f1`.)*
+| D9 | none (streaming review) | `src/data/streaming.rs:275` (`ErrorRecovery`), `docs/CHANGELOG.md` | `ErrorRecovery` was a public configuration enum without `#[non_exhaustive]` (now added on the tip, `src/data/streaming.rs:277`); the decision was to add it (reason in 13.1). | Add the attribute and one doc sentence, and the CHANGELOG line given in 13.2 D9. Source not changed by this document. |
 
 ## 12. Execution order
 
@@ -1290,7 +1080,7 @@ Everything here was re-checked at `a95f67f` with `grep` over `src/`, `tests/`, `
 | `RenderError` | kept, `#[non_exhaustive]`; `DrawingFailed`, `TextRenderingFailed`. Removed `ClippingFailed`, `ColorConversionFailed` (never built). | done |
 | `ChartResult`, `DataResult`, `LayoutResult`, `RenderResult` | kept. `AnimationResult` removed. | done |
 | `From<DataError>`, `From<LayoutError>`, `From<RenderError>` for `ChartError` | kept; the last two are lossy (documented). | done |
-| `ErrorRecovery` (`data::streaming`) | **Decision: keep, and make `#[non_exhaustive]`.** It is a public enum defined at `src/data/streaming.rs:275`, the type of the public field `PipelineConfig::error_recovery`, and a callable `match` target; POLICY.md asks for the attribute on public configuration enums so a strategy can be added without a breaking release. Its field is never read (3.9), so a strategy is likely to be added or removed before it does anything. Not hidden or removed: that would remove `PipelineConfig::error_recovery` too (streaming review, out of scope). Not yet applied at `f84237f` (see D9). | decided, source change open (D9) |
+| `ErrorRecovery` (`data::streaming`) | **Decision: keep, and make `#[non_exhaustive]`.** It is a public enum defined at `src/data/streaming.rs:278`, the type of the public field `PipelineConfig::error_recovery`, and a callable `match` target; POLICY.md asks for the attribute on public configuration enums so a strategy can be added without a breaking release. Its field is never read (3.9), so a strategy is likely to be added or removed before it does anything. Not hidden or removed: that would remove `PipelineConfig::error_recovery` too (streaming review, out of scope). Applied on the tip (`src/data/streaming.rs:277`). | done (D9) |
 | `ChartError::MemoryFull`, `ChartError::InvalidData` | kept because files of plans #709 and #707 build them. | deferred (D2, D4) |
 
 **Prelude (`src/prelude.rs`, 22 `pub use` lines).**
@@ -1325,7 +1115,7 @@ These are recorded here and in section 11. None is done by this plan; each waits
 - **D3 (plan #711).** Decide `src/platform` and `src/render/optimized.rs` (with the `render::` re-exports): hide or remove them if the board measurements show no benefit, and change the M5Stack firmware imports to match. The same decision clears the dead-code warnings that `cargo build --no-default-features --features integer-math,line --target thumbv6m-none-eabi` prints for `src/platform/arm.rs` (`clz`, `qadd`, `qsub` and others are never used); they are not seen on the host.
 - **D1, D2 (plan #709) and D4 (plan #707).** D1: add the grid import to the `LineChart::set_grid` doctest in `src/chart/line.rs`, then drop `GridSpacing`, `LinearGrid` and `GridOrientation` from the prelude. D2: replace `ChartError::MemoryFull` with `ChartError::DataError(DataError::BufferFull)` once every chart builder can change in one commit. D4: move `interaction::*` out of the prelude and fold `ChartError::InvalidData` into `DataError::InvalidDataPoint`; both wait for the heatmap, box-plot, error-bars and interaction modules to land.
 - **D5, D6, D7** are unchanged: D5 (one path per chart type) waits for #709 and #707; D6 and D7 need no change.
-- **D9 (`ErrorRecovery`): done in `74178f1`.** `#[non_exhaustive]`, doc comment says the pipeline does not act on it, out of the prelude; the CHANGELOG line is under `[Unreleased]` / `### Breaking changes`. Kept `PipelineConfig::error_recovery`; implementing or removing it is open (4.4).
+- **D9 (`ErrorRecovery`).** Decision: keep, `#[non_exhaustive]` (see the per-item table in 13.1 and section 11). **Done on the tip:** the attribute is on the enum at `src/data/streaming.rs:277` and its doc comment says the pipeline stores the value and does not act on it. It is breaking, so it needs this line under `[Unreleased]` / `### Breaking changes` in CHANGELOG.md: "`data::streaming::ErrorRecovery` is now `#[non_exhaustive]`: a `match` on it outside the crate needs a wildcard arm." No code in this repository matches on it.
 - `impl core::error::Error` replaced the `std`-gated impl (10.6, done).
 
 ### 13.3 CHANGELOG
