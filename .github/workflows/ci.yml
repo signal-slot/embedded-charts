@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main, develop ]
 
+# A newer push to the same pull request replaces the older run; runs for
+# pushes to main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -16,10 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        rust:
-          - stable
-          - beta
-          - 1.88.0  # MSRV (Minimum Supported Rust Version)
+        # beta only on pushes: pull requests run stable and the MSRV.
+        rust: ${{ fromJSON(github.event_name == 'pull_request' && '["stable", "1.88.0"]' || '["stable", "beta", "1.88.0"]') }}
     steps:
     - uses: actions/checkout@v7
     
@@ -99,6 +103,8 @@ jobs:
 
   feature-combinations:
     name: Feature Combinations
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -158,6 +164,8 @@ jobs:
 
   examples:
     name: Examples
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -259,6 +267,8 @@ jobs:
 
   no-std-backends:
     name: Math Backend ${{ matrix.backend }} (${{ matrix.target }})
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -293,6 +303,8 @@ jobs:
 
   backend-host-tests:
     name: Math Backend ${{ matrix.backend }} (host tests)
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -441,6 +453,8 @@ jobs:
 
   docs:
     name: Documentation
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -475,6 +489,8 @@ jobs:
 
   security:
     name: Security Audit
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -490,6 +506,8 @@ jobs:
 
   coverage:
     name: Code Coverage
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
