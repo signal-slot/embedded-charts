@@ -5,7 +5,16 @@
 //! byte-for-byte unchanged, so this test must pass both with and without
 //! `--all-features`.
 
-#![cfg(feature = "line")]
+#![cfg(all(
+    feature = "line",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    )
+))]
 
 use embedded_charts::{
     chart::{

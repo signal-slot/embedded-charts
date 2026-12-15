@@ -6,7 +6,16 @@
 //! cordic-math > integer-math. Regenerate with
 //! `PIN_PRINT=1 cargo test --no-default-features --features "<backend>,box-plot" --test boxplot_render_baseline -- --nocapture`.
 
-#![cfg(feature = "box-plot")]
+#![cfg(all(
+    feature = "box-plot",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    )
+))]
 
 use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 use embedded_charts::chart::traits::Margins;
