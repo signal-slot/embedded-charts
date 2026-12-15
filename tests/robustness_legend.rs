@@ -82,3 +82,48 @@ fn regression_entry_symbols_at_extreme_coordinates() {
         }
     }
 }
+
+#[test]
+fn regression_position_calculator_overflow() {
+    let extremes = [
+        Rectangle::new(
+            Point::new(i32::MIN, i32::MIN),
+            Size::new(u32::MAX, u32::MAX),
+        ),
+        Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(u32::MAX, 0)),
+        Rectangle::new(Point::new(i32::MAX - 1, i32::MIN), Size::new(1, 1)),
+    ];
+    let positions = [
+        LegendPosition::Top,
+        LegendPosition::Bottom,
+        LegendPosition::Left,
+        LegendPosition::Right,
+        LegendPosition::TopLeft,
+        LegendPosition::TopRight,
+        LegendPosition::BottomLeft,
+        LegendPosition::BottomRight,
+    ];
+    let m = LegendMargins::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX);
+    assert_eq!(m.horizontal(), u32::MAX);
+    assert_eq!(m.vertical(), u32::MAX);
+    for area in extremes {
+        for al in [
+            LegendAlignment::Start,
+            LegendAlignment::Center,
+            LegendAlignment::End,
+        ] {
+            for margins in [m, LegendMargins::all(8)] {
+                let calc = PositionCalculator::new(area, area)
+                    .with_margins(margins)
+                    .with_alignment(al);
+                for p in positions {
+                    for size in [Size::zero(), Size::new(u32::MAX, u32::MAX)] {
+                        let _ = calc.calculate_legend_rect(p, size).unwrap();
+                        let _ = calc.calculate_adjusted_plot_area(p, size).unwrap();
+                        let _ = calc.validate_legend_fit(p, size).unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
