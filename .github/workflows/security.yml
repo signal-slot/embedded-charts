@@ -8,6 +8,16 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, develop ]
+    # Only when the dependency set or its policy changes.
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'deny.toml'
+      - '.github/workflows/security.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
