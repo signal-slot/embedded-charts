@@ -244,3 +244,14 @@ fn regression_reversed_size_range() {
     draw(&chart, &pts, vp40(), None);
 }
 
+#[test]
+fn regression_marker_doubled_coordinates_overflow() {
+    // embedded-graphics' Circle doubles the coordinates: a centre beyond
+    // i32::MAX / 2 overflowed even with a small marker.
+    let chart = ScatterChart::<Rgb565>::new();
+    let vp = Rectangle::new(Point::new(i32::MAX / 2 + 100, 0), Size::new(50, 50));
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+    let vp = Rectangle::new(Point::new(i32::MIN + 5, i32::MIN + 5), Size::new(50, 50));
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+}
+

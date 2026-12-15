@@ -480,17 +480,15 @@ where
             // Point is outside the target bounds, skip drawing
             return Ok(());
         }
-        // embedded-graphics adds the marker extent to the coordinates without
-        // checking for overflow: skip markers whose extent would leave `i32`.
+        // embedded-graphics doubles coordinates (`Circle::center_2x`) and adds
+        // the marker extent without overflow checks: skip markers that are
+        // not well inside the `i32` range.
         let border_width = point_style
             .border
             .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
         let extent = size as i64 + 2 * border_width + 4;
-        if cx - extent < i32::MIN as i64
-            || cx + extent > i32::MAX as i64
-            || cy - extent < i32::MIN as i64
-            || cy + extent > i32::MAX as i64
-        {
+        const LIMIT: i64 = (i32::MAX / 4) as i64;
+        if cx.abs() + extent > LIMIT || cy.abs() + extent > LIMIT {
             return Ok(());
         }
 
