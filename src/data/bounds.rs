@@ -199,22 +199,27 @@ where
     P::Y: PartialOrd + Copy,
     I: Iterator<Item = P>,
 {
-    let mut points_iter = points;
-
-    // Get the first point to initialize bounds
-    let first_point = points_iter.next().ok_or(DataError::InsufficientData)?;
-
-    let mut bounds = DataBounds {
-        min_x: first_point.x(),
-        max_x: first_point.x(),
-        min_y: first_point.y(),
-        max_y: first_point.y(),
-    };
-
-    // Expand bounds to include all other points
-    for point in points_iter {
-        bounds.expand_to_include(&point);
+    // Points with a NaN coordinate are skipped: NaN compares false against
+    // everything, so it would otherwise poison min/max for the whole series.
+    let mut bounds: Option<DataBounds<P::X, P::Y>> = None;
+    for point in points {
+        #[allow(clippy::eq_op)]
+        if point.x() != point.x() || point.y() != point.y() {
+            continue;
+        }
+        match bounds.as_mut() {
+            Some(b) => b.expand_to_include(&point),
+            None => {
+                bounds = Some(DataBounds {
+                    min_x: point.x(),
+                    max_x: point.x(),
+                    min_y: point.y(),
+                    max_y: point.y(),
+                })
+            }
+        }
     }
+    let bounds = bounds.ok_or(DataError::InsufficientData)?;
 
     Ok(bounds)
 }
