@@ -58,6 +58,7 @@ impl<C: PixelColor> AntiAlias<C> {
 
     /// `fg` blended over `bg` with coverage `t` in `[0, 1]`, as the
     /// renderers in this module blend edge pixels.
+    #[cfg(feature = "pie")]
     pub(crate) fn mix(&self, bg: C, fg: C, t: f32) -> C {
         (self.from_rgb)(blend((self.to_rgb)(bg), (self.to_rgb)(fg), t))
     }
