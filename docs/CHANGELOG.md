@@ -99,6 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Anti-aliased pie: no overflow for a huge radius.** `radius(u32::MAX)` overflowed `reach * reach` in the anti-aliased fill; the products now saturate.
 - **Donut: no overflow for a huge inner radius or extreme centre.** The centre hole is skipped when its radius is 0, above 8192 px, or it would leave a quarter of the `i32` range, because embedded-graphics' `Circle` overflows there.
 - **Pie chart: no `i32` overflow at extreme viewports.** `PieChart::draw` added the viewport origin and half its size without saturating, so a viewport near `i32::MAX` or `i32::MIN` panicked in debug builds.
+- **`aggregate` with `Median` no longer panics on NaN values.** The coordinates are sorted with a total order.
 - **`aggregate` no longer overflows with a huge `min_group_size`.** The group end index saturates.
 - **`aggregate` no longer divides by zero when `target_points` is 0.** The target is treated as 1.
 - **`GridBuilder::dashed()` now draws dashed grid lines.** It used to leave the output identical to a solid grid: `build()` never passed the dashed style to the horizontal and vertical grids, and `GridSystem::draw_with_axes` drew every line as a solid fill regardless of its pattern. Solid and dotted grids render exactly as before.
