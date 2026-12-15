@@ -8,6 +8,9 @@ use embedded_graphics::{
     primitives::{Circle, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle},
 };
 
+// Needed on bare metal; unused when a std-linked build (tests, dev-deps) supplies
+// the inherent `f32` methods, which is why the lint cannot be gated by cfg alone.
+#[allow(unused_imports)]
 #[cfg(not(feature = "std"))]
 use crate::math::f32ops::F32Ops;
 
