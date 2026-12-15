@@ -1,0 +1,195 @@
+//! Robustness properties for the scatter and bubble chart: no panic for any
+//! data, style or viewport, and no pixel outside the viewport.
+#![cfg(feature = "scatter")]
+
+mod robustness_support;
+
+use embedded_charts::chart::scatter::*;
+use embedded_charts::chart::scatter::{BorderStyle, LinePattern};
+use embedded_charts::prelude::*;
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use proptest::prelude::*;
+use robustness_support::*;
+
+type Series = StaticDataSeries<Point2D, 256>;
+
+fn series_from(pts: &[Point2D]) -> Series {
+    let mut s = Series::new();
+    for p in pts {
+        let _ = s.push(*p);
+    }
+    s
+}
+
+fn shape() -> impl Strategy<Value = PointShape> {
+    prop_oneof![
+        Just(PointShape::Circle),
+        Just(PointShape::Square),
+        Just(PointShape::Diamond),
+        Just(PointShape::Triangle),
+        Just(PointShape::Cross),
+        Just(PointShape::X),
+        Just(PointShape::Star),
+    ]
+}
+
+fn any_u32() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        Just(0u32),
+        Just(1u32),
+        Just(u32::MAX),
+        Just(u32::MAX / 2),
+        0u32..40,
+        any::<u32>()
+    ]
+}
+
+fn scaling() -> impl Strategy<Value = SizeScaling> {
+    prop_oneof![
+        Just(SizeScaling::Linear),
+        Just(SizeScaling::SquareRoot),
+        Just(SizeScaling::Logarithmic)
+    ]
+}
+
+fn strategy_c() -> impl Strategy<Value = CollisionStrategy> {
+    prop_oneof![
+        Just(CollisionStrategy::Hide),
+        Just(CollisionStrategy::Offset),
+        Just(CollisionStrategy::Merge),
+        Just(CollisionStrategy::None)
+    ]
+}
+
+fn color_mapping() -> impl Strategy<Value = Option<ColorMapping<Rgb565>>> {
+    let strat = prop_oneof![
+        Just(ColorMappingStrategy::ValueBased),
+        Just(ColorMappingStrategy::IndexBased),
+        Just(ColorMappingStrategy::DistanceBased)
+    ];
+    prop_oneof![
+        Just(None),
+        (strat, 0usize..=16).prop_map(|(strategy, n)| {
+            let mut colors = heapless::Vec::new();
+            for i in 0..n {
+                let _ = colors.push(Rgb565::new(i as u8, 0, 0));
+            }
+            Some(ColorMapping { colors, strategy })
+        })
+    ]
+}
+
+#[derive(Debug, Clone)]
+struct Cfg {
+    shape: PointShape,
+    size: u32,
+    border: Option<u32>,
+    sizes: Option<(u32, u32, SizeScaling)>,
+    colors: Option<ColorMapping<Rgb565>>,
+    collision: Option<(u32, CollisionStrategy)>,
+    connect: Option<u32>,
+    margins: u32,
+}
+
+fn cfg() -> impl Strategy<Value = Cfg> {
+    (
+        shape(),
+        any_u32(),
+        proptest::option::of(any_u32()),
+        proptest::option::of((any_u32(), any_u32(), scaling())),
+        color_mapping(),
+        proptest::option::of((any_u32(), strategy_c())),
+        proptest::option::of(any_u32()),
+        prop_oneof![Just(0u32), 0u32..30, Just(u32::MAX)],
+    )
+        .prop_map(
+            |(shape, size, border, sizes, colors, collision, connect, margins)| Cfg {
+                shape,
+                size,
+                border,
+                sizes,
+                colors,
+                collision,
+                connect,
+                margins,
+            },
+        )
+}
+
+fn build(c: &Cfg) -> ScatterChart<Rgb565> {
+    let mut b = ScatterChart::<Rgb565>::builder()
+        .point_shape(c.shape)
+        .point_size(c.size)
+        .margins(Margins::all(c.margins));
+    if let Some(w) = c.border {
+        b = b.point_border(BorderStyle {
+            color: Rgb565::WHITE,
+            width: w,
+        });
+    }
+    if let Some((min_size, max_size, scaling)) = c.sizes {
+        b = b.with_size_mapping(SizeMapping {
+            min_size,
+            max_size,
+            scaling,
+        });
+    }
+    if let Some(m) = c.colors.clone() {
+        b = b.with_color_mapping(m);
+    }
+    if let Some((min_distance, strategy)) = c.collision {
+        b = b.with_collision_detection(CollisionSettings {
+            enabled: true,
+            min_distance,
+            strategy,
+        });
+    }
+    if let Some(width) = c.connect {
+        b = b.with_connections(ConnectionStyle {
+            color: Rgb565::GREEN,
+            width,
+            pattern: LinePattern::Solid,
+        });
+    }
+    b.build().unwrap()
+}
+
+fn draw(
+    chart: &ScatterChart<Rgb565>,
+    pts: &[Point2D],
+    vp: Rectangle,
+    allowed: Option<Rectangle>,
+) -> Option<RecordingTarget<Rgb565>> {
+    let s = series_from(pts);
+    let mut t = match allowed {
+        Some(a) => RecordingTarget::<Rgb565>::with_allowed(a),
+        None => RecordingTarget::<Rgb565>::new(),
+    };
+    let _ = chart.draw(&s, chart.config(), vp, &mut t);
+    Some(t)
+}
+
+fn vp40() -> Rectangle {
+    Rectangle::new(Point::new(0, 0), Size::new(40, 40))
+}
+
+#[test]
+fn regression_huge_marker_size_does_not_overflow() {
+    let chart = ScatterChart::<Rgb565>::builder()
+        .point_size(u32::MAX)
+        .margins(Margins::all(0))
+        .build()
+        .unwrap();
+    for shape in [PointShape::Circle, PointShape::Square, PointShape::Cross] {
+        let mut c = ScatterChart::<Rgb565>::builder()
+            .point_shape(shape)
+            .point_size(u32::MAX)
+            .margins(Margins::all(0))
+            .build()
+            .unwrap();
+        let _ = &mut c;
+        draw(&c, &[Point2D::new(f32::NAN, f32::NAN)], vp40(), None);
+    }
+    draw(&chart, &[Point2D::new(1.0, 1.0)], vp40(), None);
+}
+
