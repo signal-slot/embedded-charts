@@ -412,8 +412,16 @@ where
     {
         let angle = self.value_to_angle(value);
         let angle_rad = angle.to_radians();
-        let needle_length =
-            (self.style.arc_style.radius as f32 * self.style.needle_style.length) as u32;
+        // Clamped like the arcs, so the end point and the stroke stay in `i32`.
+        let needle_length = ((self.style.arc_style.radius as f32 * self.style.needle_style.length)
+            as u32)
+            .min(1 << 13);
+        // The thick-line code squares `2 * width * length`: keep the product
+        // within `i32`.
+        let needle_width = match self.style.needle_style.width {
+            0 => 0,
+            w => w.min((1 << 13) / needle_length.max(8)).max(1),
+        };
         let angle_num = angle_rad.to_number();
         let needle_length_num = (needle_length as f32).to_number();
 
@@ -425,7 +433,7 @@ where
         Line::new(center, Point::new(needle_end_x, needle_end_y))
             .into_styled(PrimitiveStyle::with_stroke(
                 self.style.needle_style.color,
-                self.style.needle_style.width,
+                needle_width,
             ))
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
@@ -457,7 +465,7 @@ where
             )
             .into_styled(PrimitiveStyle::with_stroke(
                 self.style.needle_style.color,
-                self.style.needle_style.width,
+                needle_width,
             ))
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
@@ -467,7 +475,7 @@ where
             )
             .into_styled(PrimitiveStyle::with_stroke(
                 self.style.needle_style.color,
-                self.style.needle_style.width,
+                needle_width,
             ))
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
@@ -481,12 +489,10 @@ where
         D: DrawTarget<Color = C>,
     {
         if self.style.center_style.visible {
+            let hub_radius = self.style.center_style.radius.min(1 << 13);
             Circle::new(
-                Point::new(
-                    center.x - self.style.center_style.radius as i32,
-                    center.y - self.style.center_style.radius as i32,
-                ),
-                self.style.center_style.radius * 2,
+                Point::new(center.x - hub_radius as i32, center.y - hub_radius as i32),
+                hub_radius * 2,
             )
             .into_styled(PrimitiveStyle::with_fill(self.style.center_style.color))
             .draw(target)
@@ -554,7 +560,7 @@ where
         self.draw_arcs(center, target)?;
         // A centre this far out is off every display, and the line and circle
         // primitives overflow `i32` arithmetic there: skip needle and hub.
-        if center.x.unsigned_abs() >= 1 << 30 || center.y.unsigned_abs() >= 1 << 30 {
+        if center.x.unsigned_abs() >= 1 << 24 || center.y.unsigned_abs() >= 1 << 24 {
             return Ok(());
         }
         let mut spans = SpanTarget::new(target);

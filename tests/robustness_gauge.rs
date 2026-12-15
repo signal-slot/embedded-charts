@@ -210,3 +210,25 @@ fn regression_viewport_at_i32_limits() {
         }
     }
 }
+
+#[test]
+fn regression_tall_viewport_and_huge_needle_sizes() {
+    // Centre at y = i32::MAX / 2: the needle and hub primitives overflow there.
+    let chart = GaugeChart::<Rgb565>::new();
+    let vp = Rectangle::new(Point::zero(), Size::new(0, i32::MAX as u32));
+    draw(&chart, &series(Some(50.0)), 0, vp);
+    // Huge needle width, length and hub radius.
+    let chart = build(
+        GaugeType::Semicircle,
+        0.0,
+        1.0,
+        u32::MAX,
+        NeedleShape::Arrow,
+        1.0,
+        u32::MAX,
+        &[],
+    );
+    let vp = Rectangle::new(Point::zero(), Size::new(64, 64));
+    let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+    let _ = chart.draw(&series(Some(0.5)), &ChartConfig::default(), vp, &mut t);
+}
