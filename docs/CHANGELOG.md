@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Axis ticks, labels and grid dashes no longer overflow under `fixed-point`, `integer-math` and `cordic-math`** (see the entry above; the saturating backends, a floor that does not depend on the backend and a decade-based nice step keep tick generation in range). Limits that remain: a tick step above about 32768 under these backends is taken as 10^4 (denser ticks than asked for, still capped at 32), and the integer backend's `sqrt` still ignores its x1000 scale.
 - **`RingBuffer<_, 0>::push` no longer panics.** A zero-capacity ring buffer divided by zero when pushing in `Overwrite` or `Callback` mode; it now returns `Err(DataError::BufferFull)`.
 - **`RingBuffer::downsample(0)` no longer panics.** A factor of 0 divided by zero; it now returns every point, like a factor of 1.
+- **`UnifiedStreamingBuffer<0>::push` no longer panics.** It indexed past the end of a zero-length window; it now returns `Err(DataError::BufferFull)`.
 
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.
