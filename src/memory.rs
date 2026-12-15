@@ -30,6 +30,7 @@ impl FixedCapacityCollections {
 
 /// Memory usage statistics for monitoring
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MemoryStats {
     /// Total memory allocated for chart data
     pub total_allocated: usize,
