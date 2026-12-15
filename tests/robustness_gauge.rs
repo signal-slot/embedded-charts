@@ -5,13 +5,19 @@
 //!
 //! The gauge takes `f32` values, ranges and angles under every math backend,
 //! so the NaN / infinity / `f32::MAX` cases run under all of them; no test
-//! here needs a float-only gate.
+//! here needs a float-only gate. `gauge` is not a default feature: under the
+//! default features this file is empty.
+//!
+//! Draws that could cover a huge area (a background over an adversarial
+//! viewport, a 32768 px ring) go through `clipped()` to a small window, as a
+//! display would clip them; the chart then sees that window as the target.
 #![cfg(feature = "gauge")]
 
 mod robustness_support;
 
 use embedded_charts::prelude::*;
 use embedded_graphics::{draw_target::DrawTargetExt, pixelcolor::Rgb565};
+use proptest::prelude::*;
 use robustness_support::*;
 
 /// A one-point gauge series holding `value`.
@@ -19,6 +25,258 @@ fn series(value: f32) -> StaticDataSeries<Point2D, 1> {
     let mut data = StaticDataSeries::new();
     let _ = data.push(Point2D::new(0.0, value));
     data
+}
+
+fn gauge_type() -> impl Strategy<Value = GaugeType> {
+    prop_oneof![
+        Just(GaugeType::Semicircle),
+        Just(GaugeType::ThreeQuarter),
+        Just(GaugeType::FullCircle),
+        (adversarial_f32(), adversarial_f32()).prop_map(|(start_angle, end_angle)| {
+            GaugeType::Custom {
+                start_angle,
+                end_angle,
+            }
+        }),
+        (-720.0f32..720.0, -720.0f32..720.0).prop_map(|(start_angle, end_angle)| {
+            GaugeType::Custom {
+                start_angle,
+                end_angle,
+            }
+        }),
+    ]
+}
+
+fn needle_shape() -> impl Strategy<Value = NeedleShape> {
+    prop_oneof![
+        Just(NeedleShape::Line),
+        Just(NeedleShape::Arrow),
+        Just(NeedleShape::Pointer),
+    ]
+}
+
+/// Any `u32`, weighted towards the edges.
+fn adversarial_u32() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        2 => Just(0u32),
+        2 => Just(1u32),
+        4 => 2u32..64,
+        3 => 64u32..40_000,
+        1 => Just(i32::MAX as u32),
+        1 => Just(i32::MAX as u32 + 1),
+        2 => Just(u32::MAX),
+        1 => any::<u32>(),
+    ]
+}
+
+/// A small window somewhere near the origin, to clip a draw to.
+fn window() -> impl Strategy<Value = Rectangle> {
+    (-40i32..200, -40i32..200, 0u32..=96, 0u32..=96)
+        .prop_map(|(x, y, w, h)| Rectangle::new(Point::new(x, y), Size::new(w, h)))
+}
+
+fn margins() -> impl Strategy<Value = Margins> {
+    (
+        adversarial_u32(),
+        adversarial_u32(),
+        adversarial_u32(),
+        adversarial_u32(),
+    )
+        .prop_map(|(t, r, b, l)| Margins::new(t, r, b, l))
+}
+
+proptest! {
+    /// I1-I4, I13: any value in any range on any gauge type.
+    #[test]
+    fn adversarial_value_range_and_angles_do_not_panic(
+        value in adversarial_f32(),
+        min in adversarial_f32(),
+        max in adversarial_f32(),
+        gauge_type in gauge_type(),
+        shape in needle_shape(),
+        radius in 0u32..=64,
+        viewport in normal_viewport(),
+    ) {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(gauge_type)
+            .value_range(min, max)
+            .radius(radius)
+            .needle_style(shape, Rgb565::BLUE, 0.8, 2)
+            .build()
+            .unwrap();
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = chart.draw(&series(value), chart.config(), viewport, &mut t);
+    }
+
+    /// I4: a zero range (`min == max`), with the value on, below and above it.
+    #[test]
+    fn zero_range_does_not_panic(
+        bound in adversarial_f32(),
+        value in adversarial_f32(),
+        gauge_type in gauge_type(),
+        viewport in normal_viewport(),
+    ) {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(gauge_type)
+            .value_range(bound, bound)
+            .radius(30)
+            .add_threshold_zone(bound, bound, Rgb565::RED)
+            .build()
+            .unwrap();
+        let mut t = RecordingTarget::<Rgb565>::new();
+        for v in [value, bound] {
+            let _ = chart.draw(&series(v), chart.config(), viewport, &mut t);
+        }
+    }
+
+    /// I5: an empty series draws the gauge at 0.
+    #[test]
+    fn empty_series_does_not_panic(
+        min in adversarial_f32(),
+        max in adversarial_f32(),
+        viewport in normal_viewport(),
+    ) {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .value_range(min, max)
+            .radius(30)
+            .build()
+            .unwrap();
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = chart.draw(&StaticDataSeries::new(), chart.config(), viewport, &mut t);
+    }
+
+    /// I8-I11: zero, one, huge and extreme-coordinate viewports, with any
+    /// margins.
+    #[test]
+    fn adversarial_viewport_and_margins_do_not_panic(
+        viewport in adversarial_viewport(),
+        margins in margins(),
+        default_margins in any::<bool>(),
+        value in -50.0f32..150.0,
+        gauge_type in gauge_type(),
+        shape in needle_shape(),
+        radius in 0u32..=48,
+    ) {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(gauge_type)
+            .radius(radius)
+            .needle_style(shape, Rgb565::BLUE, 0.8, 2)
+            .build()
+            .unwrap();
+        let mut config = chart.config().clone();
+        if !default_margins {
+            config.margins = margins;
+        }
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = chart.draw(&series(value), &config, viewport, &mut t);
+    }
+
+    /// I8-I11 with a background colour: the fill covers the viewport, so the
+    /// draw is clipped to a small window to keep the pixel count bounded.
+    #[test]
+    fn adversarial_viewport_with_background_does_not_panic(
+        viewport in adversarial_viewport(),
+        window in window(),
+        value in -50.0f32..150.0,
+        radius in 0u32..=48,
+    ) {
+        let chart = GaugeChart::<Rgb565>::builder().radius(radius).build().unwrap();
+        let mut config = chart.config().clone();
+        config.background_color = Some(Rgb565::WHITE);
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(window);
+        let _ = chart.draw(&series(value), &config, viewport, &mut t.clipped(&window));
+        t.assert_inside();
+    }
+
+    /// A zero or huge radius, needle width and needle length, and more
+    /// threshold zones than the style holds. Clipped to a small window: a
+    /// 32768 px ring is beyond any display.
+    #[test]
+    fn adversarial_radius_needle_and_zones_do_not_panic(
+        radius in adversarial_u32(),
+        width in adversarial_u32(),
+        length in adversarial_f32(),
+        shape in needle_shape(),
+        gauge_type in gauge_type(),
+        value in adversarial_f32(),
+        zones in proptest::collection::vec((adversarial_f32(), adversarial_f32()), 0..12),
+        viewport in normal_viewport(),
+        window in window(),
+    ) {
+        let mut builder = GaugeChart::<Rgb565>::builder()
+            .gauge_type(gauge_type)
+            .radius(radius)
+            .needle_style(shape, Rgb565::BLUE, length, width);
+        for (start, end) in zones {
+            builder = builder.add_threshold_zone(start, end, Rgb565::RED);
+        }
+        let chart = builder.build().unwrap();
+        prop_assert!(chart.style().threshold_zones.len() <= 8);
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(window);
+        let _ = chart.draw(&series(value), chart.config(), viewport, &mut t.clipped(&window));
+        t.assert_inside();
+    }
+
+    /// Radii and needle widths a real display can have, unclipped.
+    #[test]
+    fn display_sized_gauges_do_not_panic(
+        radius in 0u32..=400,
+        width in 0u32..=24,
+        length in 0.0f32..=1.0,
+        shape in needle_shape(),
+        gauge_type in gauge_type(),
+        value in adversarial_f32(),
+        viewport in normal_viewport(),
+    ) {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(gauge_type)
+            .radius(radius)
+            .needle_style(shape, Rgb565::BLUE, length, width)
+            .build()
+            .unwrap();
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = chart.draw(&series(value), chart.config(), viewport, &mut t);
+    }
+
+    /// R2: a gauge that fits its viewport draws nothing outside it, whatever
+    /// the value, range and gauge type.
+    #[test]
+    fn fitting_gauge_stays_inside_viewport(
+        value in adversarial_f32(),
+        min in adversarial_f32(),
+        max in adversarial_f32(),
+        gauge_type in gauge_type(),
+        shape in needle_shape(),
+        radius in 0u32..=60,
+        width in 0u32..=6,
+        length in adversarial_f32(),
+        origin in (-200i32..200, -200i32..200),
+        extra in (0u32..100, 0u32..100),
+        background in any::<bool>(),
+    ) {
+        // Ring half-width 4, arrow head 8 px, needle half-width and the
+        // fixed-point backend's needle error all fit in 16 px of slack; the
+        // default margins take 10 px a side.
+        let side = 2 * (radius + 16) + 20;
+        let viewport = Rectangle::new(
+            Point::new(origin.0, origin.1),
+            Size::new(side + extra.0, side + extra.1),
+        );
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(gauge_type)
+            .value_range(min, max)
+            .radius(radius)
+            .needle_style(shape, Rgb565::BLUE, length, width)
+            .build()
+            .unwrap();
+        let mut config = chart.config().clone();
+        if background {
+            config.background_color = Some(Rgb565::WHITE);
+        }
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(viewport);
+        let _ = chart.draw(&series(value), &config, viewport, &mut t);
+        t.assert_inside();
+    }
 }
 
 /// Regression: the centre was `top_left + margin + width as i32 / 2` in `i32`
