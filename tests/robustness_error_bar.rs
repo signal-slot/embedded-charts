@@ -102,6 +102,92 @@ fn renderer(
     bld.build()
 }
 
+proptest! {
+    #[test]
+    fn draw_never_panics(
+        pts in proptest::collection::vec(error_point(), 0..24),
+        vp in drawable_viewport(),
+        m in margins(),
+        line in stroke(),
+        cap in dim(),
+        b in proptest::option::of(bounds()),
+    ) {
+        let d = data::<32>(&pts);
+        let r = renderer(line, cap, m, b);
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = r.draw(&d, vp, &mut t);
+    }
+
+    #[test]
+    fn draw_with_bounds_never_panics(
+        pts in proptest::collection::vec(error_point(), 0..24),
+        vp in drawable_viewport(),
+        m in margins(),
+        cap in dim(),
+        b in bounds(),
+    ) {
+        let d = data::<32>(&pts);
+        let r = renderer(1, cap, m, None);
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = r.draw_with_bounds(&d, vp, &b, &mut t);
+    }
+
+    #[test]
+    fn bounds_never_panics(pts in proptest::collection::vec(error_point(), 0..24)) {
+        let d = data::<32>(&pts);
+        let _ = d.bounds();
+    }
+
+    #[test]
+    fn push_past_capacity_is_err(
+        pts in proptest::collection::vec(error_point(), 5..12),
+    ) {
+        let mut d = ErrorBarData::<4>::new();
+        for (i, p) in pts.iter().enumerate() {
+            let r = d.push(*p);
+            prop_assert_eq!(r.is_err(), i >= 4);
+        }
+        prop_assert_eq!(d.len(), 4);
+    }
+
+    #[test]
+    fn to_screen_never_panics(
+        x in adversarial_f32(), y in adversarial_f32(),
+        vp in adversarial_viewport(), m in margins(), b in bounds(),
+    ) {
+        let r = renderer(1, 5, m, None);
+        let _ = r.to_screen(x, y, vp, &b);
+    }
+
+    // Everything is clipped to the viewport (pixels of wide strokes may extend
+    // by half the line width, so the stroke is kept at 1 px here).
+    #[test]
+    fn nothing_outside_viewport(
+        pts in proptest::collection::vec(error_point(), 0..24),
+        vp in normal_viewport(),
+        m in margins(),
+        cap in dim(),
+        b in proptest::option::of(bounds()),
+    ) {
+        let d = data::<32>(&pts);
+        let r = renderer(1, cap, m, b);
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+        let _ = r.draw(&d, vp, &mut t);
+        t.assert_inside();
+    }
+
+    #[test]
+    fn all_equal_points_never_panic(
+        pt in adversarial_point(), e in error_value(), n in 0usize..8,
+        vp in drawable_viewport(),
+    ) {
+        let d = data::<8>(&vec![ErrorPoint::new(pt, e); n]);
+        let r = renderer(1, 5, Margins::all(10), None);
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = r.draw(&d, vp, &mut t);
+    }
+}
+
 // Regression: margins and viewports near the integer limits overflowed.
 #[test]
 fn extreme_margins_and_viewport_do_not_overflow() {
