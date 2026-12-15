@@ -177,8 +177,8 @@
 //! - [`StylableChart`] - Apply custom styling
 //! - [`AxisChart`] - Configure chart axes
 //! - [`LegendChart`] - Add legends
-//! - [`AnimatedChart`] - Animation support (feature-gated)
-//! - [`StreamingChart`] - Real-time data streaming (feature-gated)
+//! - `AnimatedChart` - Animation support (feature-gated)
+//! - `StreamingChart` - Real-time data streaming (feature-gated)
 //!
 //! ## Builder Pattern
 //!
