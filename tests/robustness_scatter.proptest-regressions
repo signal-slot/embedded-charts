@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 146e8bec2c248d7083ca98e4f0e68223117f668df188e78e4dd9541c9f559dd0 # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: Some((4294967295, 2147483647, Linear)), colors: None, collision: None, connect: None, margins: 0 }, pts = [Point2D { x: NaN, y: NaN }], vp = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 40, height: 40 } }
+cc dbb22a38caeee7e94006a0ab4da4072b023445a98f8a496227a65a1a992a875f # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: None, colors: None, collision: None, connect: Some(0), margins: 0 }, pts = [Point2D { x: NaN, y: NaN }, Point2D { x: NaN, y: NaN }], vp = Rectangle { top_left: Point { x: 0, y: -2147483648 }, size: Size { width: 0, height: 0 } }

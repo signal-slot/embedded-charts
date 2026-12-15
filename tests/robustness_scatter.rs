@@ -216,3 +216,17 @@ fn regression_marker_at_extreme_coordinates() {
     draw(&chart, &[Point2D::new(1.0, 2.0)], vp40(), None);
 }
 
+#[test]
+fn regression_drawing_area_at_i32_edge() {
+    let chart = ScatterChart::<Rgb565>::builder()
+        .margins(Margins::all(0))
+        .point_size(2)
+        .build()
+        .unwrap();
+    let pts = [Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)];
+    for (x, y) in [(i32::MAX - 3, i32::MAX - 3), (i32::MIN, i32::MIN), (i32::MAX, 0)] {
+        let vp = Rectangle::new(Point::new(x, y), Size::new(u32::MAX, u32::MAX));
+        draw(&chart, &pts, vp, None);
+    }
+}
+
