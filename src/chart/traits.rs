@@ -349,8 +349,12 @@ impl Margins {
     /// Apply margins to a rectangle, returning the inner area
     pub fn apply_to(&self, rect: Rectangle) -> Rectangle {
         let top_left = Point::new(
-            rect.top_left.x + self.left as i32,
-            rect.top_left.y + self.top as i32,
+            rect.top_left
+                .x
+                .saturating_add(self.left.min(i32::MAX as u32) as i32),
+            rect.top_left
+                .y
+                .saturating_add(self.top.min(i32::MAX as u32) as i32),
         );
         let size = Size::new(
             rect.size.width.saturating_sub(self.horizontal()),

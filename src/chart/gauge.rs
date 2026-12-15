@@ -531,8 +531,14 @@ where
 
         let draw_area = config.margins.apply_to(viewport);
         let center = Point::new(
-            draw_area.top_left.x + draw_area.size.width as i32 / 2,
-            draw_area.top_left.y + draw_area.size.height as i32 / 2,
+            draw_area
+                .top_left
+                .x
+                .saturating_add((draw_area.size.width / 2) as i32),
+            draw_area
+                .top_left
+                .y
+                .saturating_add((draw_area.size.height / 2) as i32),
         );
 
         let current_value = if let Some(point) = data.iter().next() {
@@ -546,6 +552,11 @@ where
         // the span wrapper turns its same-row runs into `fill_solid` calls.
         // Flush it before the hub so the hub still covers the needle.
         self.draw_arcs(center, target)?;
+        // A centre this far out is off every display, and the line and circle
+        // primitives overflow `i32` arithmetic there: skip needle and hub.
+        if center.x.unsigned_abs() >= 1 << 30 || center.y.unsigned_abs() >= 1 << 30 {
+            return Ok(());
+        }
         let mut spans = SpanTarget::new(target);
         self.draw_needle(center, current_value, &mut spans)?;
         spans.finish().map_err(|_| ChartError::RenderingError)?;
