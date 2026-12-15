@@ -14,6 +14,21 @@ use embedded_graphics::{
     primitives::{Line, PrimitiveStyle, Rectangle},
 };
 
+/// Last pixel coordinate of an extent starting at `origin`, saturated to `i32`.
+fn far_edge(origin: i32, size: u32) -> i32 {
+    (origin as i64 + size as i64 - 1).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+/// `u32` clamped into the `i32` range.
+fn u32_i32(v: u32) -> i32 {
+    v.min(i32::MAX as u32) as i32
+}
+
+/// Saturating `i64` to `i32` conversion.
+fn sat_i32(v: i64) -> i32 {
+    v.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
 /// Linear axis implementation with automatic tick generation
 #[derive(Debug, Clone)]
 pub struct LinearAxis<T, C: PixelColor> {
@@ -110,41 +125,41 @@ where
     fn calculate_axis_line(&self, viewport: Rectangle) -> (Point, Point) {
         match (self.config.orientation, self.config.position) {
             (AxisOrientation::Horizontal, AxisPosition::Bottom) => {
-                let y = viewport.top_left.y + viewport.size.height as i32 - 1;
+                let y = far_edge(viewport.top_left.y, viewport.size.height);
                 (
                     Point::new(viewport.top_left.x, y),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32 - 1, y),
+                    Point::new(far_edge(viewport.top_left.x, viewport.size.width), y),
                 )
             }
             (AxisOrientation::Horizontal, AxisPosition::Top) => {
                 let y = viewport.top_left.y;
                 (
                     Point::new(viewport.top_left.x, y),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32 - 1, y),
+                    Point::new(far_edge(viewport.top_left.x, viewport.size.width), y),
                 )
             }
             (AxisOrientation::Vertical, AxisPosition::Left) => {
                 let x = viewport.top_left.x;
                 (
                     Point::new(x, viewport.top_left.y),
-                    Point::new(x, viewport.top_left.y + viewport.size.height as i32 - 1),
+                    Point::new(x, far_edge(viewport.top_left.y, viewport.size.height)),
                 )
             }
             (AxisOrientation::Vertical, AxisPosition::Right) => {
-                let x = viewport.top_left.x + viewport.size.width as i32 - 1;
+                let x = far_edge(viewport.top_left.x, viewport.size.width);
                 (
                     Point::new(x, viewport.top_left.y),
-                    Point::new(x, viewport.top_left.y + viewport.size.height as i32 - 1),
+                    Point::new(x, far_edge(viewport.top_left.y, viewport.size.height)),
                 )
             }
             // Invalid combinations - treat as defaults
             (AxisOrientation::Horizontal, AxisPosition::Left)
             | (AxisOrientation::Horizontal, AxisPosition::Right) => {
                 // Default to bottom for horizontal axis
-                let y = viewport.top_left.y + viewport.size.height as i32 - 1;
+                let y = far_edge(viewport.top_left.y, viewport.size.height);
                 (
                     Point::new(viewport.top_left.x, y),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32 - 1, y),
+                    Point::new(far_edge(viewport.top_left.x, viewport.size.width), y),
                 )
             }
             (AxisOrientation::Vertical, AxisPosition::Bottom)
@@ -153,7 +168,7 @@ where
                 let x = viewport.top_left.x;
                 (
                     Point::new(x, viewport.top_left.y),
-                    Point::new(x, viewport.top_left.y + viewport.size.height as i32 - 1),
+                    Point::new(x, far_edge(viewport.top_left.y, viewport.size.height)),
                 )
             }
         }
@@ -166,7 +181,7 @@ where
         match (self.config.orientation, self.config.position) {
             (AxisOrientation::Horizontal, AxisPosition::Bottom) => Point::new(
                 screen_coord,
-                viewport.top_left.y + viewport.size.height as i32 - 1,
+                far_edge(viewport.top_left.y, viewport.size.height),
             ),
             (AxisOrientation::Horizontal, AxisPosition::Top) => {
                 Point::new(screen_coord, viewport.top_left.y)
@@ -175,7 +190,7 @@ where
                 Point::new(viewport.top_left.x, screen_coord)
             }
             (AxisOrientation::Vertical, AxisPosition::Right) => Point::new(
-                viewport.top_left.x + viewport.size.width as i32 - 1,
+                far_edge(viewport.top_left.x, viewport.size.width),
                 screen_coord,
             ),
             // Invalid combinations - treat as defaults
@@ -184,7 +199,7 @@ where
                 // Default to bottom for horizontal axis
                 Point::new(
                     screen_coord,
-                    viewport.top_left.y + viewport.size.height as i32 - 1,
+                    far_edge(viewport.top_left.y, viewport.size.height),
                 )
             }
             (AxisOrientation::Vertical, AxisPosition::Bottom)
@@ -211,7 +226,7 @@ where
                     Point::new(tick_pos.x, chart_area.top_left.y),
                     Point::new(
                         tick_pos.x,
-                        chart_area.top_left.y + chart_area.size.height as i32 - 1,
+                        far_edge(chart_area.top_left.y, chart_area.size.height),
                     ),
                 )
             }
@@ -220,7 +235,7 @@ where
                 (
                     Point::new(chart_area.top_left.x, tick_pos.y),
                     Point::new(
-                        chart_area.top_left.x + chart_area.size.width as i32 - 1,
+                        far_edge(chart_area.top_left.x, chart_area.size.width),
                         tick_pos.y,
                     ),
                 )
@@ -363,22 +378,28 @@ where
 
         if max_f32 <= min_f32 {
             return match self.config.orientation {
-                AxisOrientation::Horizontal => viewport.top_left.x + viewport.size.width as i32 / 2,
-                AxisOrientation::Vertical => viewport.top_left.y + viewport.size.height as i32 / 2,
+                AxisOrientation::Horizontal => {
+                    sat_i32(viewport.top_left.x as i64 + (viewport.size.width / 2) as i64)
+                }
+                AxisOrientation::Vertical => {
+                    sat_i32(viewport.top_left.y as i64 + (viewport.size.height / 2) as i64)
+                }
             };
         }
 
         let normalized = (value_f32 - min_f32) / (max_f32 - min_f32);
 
         match self.config.orientation {
-            AxisOrientation::Horizontal => {
-                viewport.top_left.x + (normalized * (viewport.size.width as f32 - 1.0)) as i32
-            }
+            AxisOrientation::Horizontal => sat_i32(
+                viewport.top_left.x as i64
+                    + (normalized * (viewport.size.width as f32 - 1.0)) as i32 as i64,
+            ),
             AxisOrientation::Vertical => {
                 // Y-axis is flipped (higher values at the top)
-                viewport.top_left.y + viewport.size.height as i32
-                    - 1
-                    - (normalized * (viewport.size.height as f32 - 1.0)) as i32
+                sat_i32(
+                    far_edge(viewport.top_left.y, viewport.size.height) as i64
+                        - (normalized * (viewport.size.height as f32 - 1.0)) as i32 as i64,
+                )
             }
         }
     }
@@ -389,11 +410,12 @@ where
 
         let normalized = match self.config.orientation {
             AxisOrientation::Horizontal => {
-                (coordinate - viewport.top_left.x) as f32 / (viewport.size.width as f32 - 1.0)
+                (coordinate as i64 - viewport.top_left.x as i64) as f32
+                    / (viewport.size.width as f32 - 1.0)
             }
             AxisOrientation::Vertical => {
                 // Y-axis is flipped
-                1.0 - ((coordinate - viewport.top_left.y) as f32
+                1.0 - ((coordinate as i64 - viewport.top_left.y as i64) as f32
                     / (viewport.size.height as f32 - 1.0))
             }
         };
@@ -466,28 +488,38 @@ where
     /// Calculate the position for a label
     fn calculate_label_position(&self, tick_pos: Point) -> Point {
         match (self.config.orientation, self.config.position) {
-            (AxisOrientation::Horizontal, AxisPosition::Bottom) => {
-                Point::new(tick_pos.x, tick_pos.y + self.style.label_offset as i32)
-            }
-            (AxisOrientation::Horizontal, AxisPosition::Top) => {
-                Point::new(tick_pos.x, tick_pos.y - self.style.label_offset as i32)
-            }
-            (AxisOrientation::Vertical, AxisPosition::Left) => {
-                Point::new(tick_pos.x - self.style.label_offset as i32, tick_pos.y)
-            }
-            (AxisOrientation::Vertical, AxisPosition::Right) => {
-                Point::new(tick_pos.x + self.style.label_offset as i32, tick_pos.y)
-            }
+            (AxisOrientation::Horizontal, AxisPosition::Bottom) => Point::new(
+                tick_pos.x,
+                tick_pos.y.saturating_add(u32_i32(self.style.label_offset)),
+            ),
+            (AxisOrientation::Horizontal, AxisPosition::Top) => Point::new(
+                tick_pos.x,
+                tick_pos.y.saturating_sub(u32_i32(self.style.label_offset)),
+            ),
+            (AxisOrientation::Vertical, AxisPosition::Left) => Point::new(
+                tick_pos.x.saturating_sub(u32_i32(self.style.label_offset)),
+                tick_pos.y,
+            ),
+            (AxisOrientation::Vertical, AxisPosition::Right) => Point::new(
+                tick_pos.x.saturating_add(u32_i32(self.style.label_offset)),
+                tick_pos.y,
+            ),
             // Invalid combinations - treat as defaults
             (AxisOrientation::Horizontal, AxisPosition::Left)
             | (AxisOrientation::Horizontal, AxisPosition::Right) => {
                 // Default to bottom for horizontal axis
-                Point::new(tick_pos.x, tick_pos.y + self.style.label_offset as i32)
+                Point::new(
+                    tick_pos.x,
+                    tick_pos.y.saturating_add(u32_i32(self.style.label_offset)),
+                )
             }
             (AxisOrientation::Vertical, AxisPosition::Bottom)
             | (AxisOrientation::Vertical, AxisPosition::Top) => {
                 // Default to left for vertical axis
-                Point::new(tick_pos.x - self.style.label_offset as i32, tick_pos.y)
+                Point::new(
+                    tick_pos.x.saturating_sub(u32_i32(self.style.label_offset)),
+                    tick_pos.y,
+                )
             }
         }
     }
@@ -551,14 +583,14 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
                 // Vertical tick mark - draw downward for bottom axis, upward for top axis
                 (
                     Point::new(position.x, position.y),
-                    Point::new(position.x, position.y + length as i32),
+                    Point::new(position.x, position.y.saturating_add(u32_i32(length))),
                 )
             }
             AxisOrientation::Vertical => {
                 // Horizontal tick mark - draw leftward for left axis
                 (
                     Point::new(position.x, position.y),
-                    Point::new(position.x - length as i32, position.y),
+                    Point::new(position.x.saturating_sub(u32_i32(length)), position.y),
                 )
             }
         };
@@ -588,6 +620,13 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
             mono_font::{ascii::FONT_6X10, MonoTextStyle},
             text::{Alignment, Text},
         };
+
+        // Text far outside any display cannot be seen, and embedded-graphics
+        // overflows while laying out glyphs near the i32 limits: skip it.
+        const LIMIT: i32 = 1 << 30;
+        if !(-LIMIT..=LIMIT).contains(&position.x) || !(-LIMIT..=LIMIT).contains(&position.y) {
+            return Ok(());
+        }
 
         // Try to convert Rgb565::BLACK to the target color type
         let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
