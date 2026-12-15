@@ -280,38 +280,47 @@ required-features = ["std", "interaction", "line"]
 [[bench]]
 name = "simple_benchmarks"
 harness = false
+required-features = ["std", "line", "bar"]
 
 [[bench]]
 name = "chart_benchmarks"
 harness = false
+required-features = ["std", "line", "bar", "pie"]
 
 [[bench]]
 name = "platform_benchmarks"
 harness = false
+required-features = ["std", "line", "bar", "pie"]
 
 [[bench]]
 name = "memory_benchmarks"
 harness = false
+required-features = ["std", "line", "bar", "pie"]
 
 [[bench]]
 name = "v0_4_0_performance"
 harness = false
+required-features = ["std", "line"]
 
 [[bench]]
 name = "baseline_performance"
 harness = false
+required-features = ["std", "line"]
 
 [[bench]]
 name = "display_optimizations"
 harness = false
+required-features = ["std", "line"]
 
 [[bench]]
 name = "simple_display_bench"
 harness = false
+required-features = ["std"]
 
 [[bench]]
 name = "platform_optimizations"
 harness = false
+required-features = ["std"]
 
 [[bench]]
 name = "chart_types_draw"
