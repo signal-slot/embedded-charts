@@ -9,7 +9,16 @@
 //! The renderer is drawn alone over the viewport a line chart would use (same
 //! margins and bounds); it needs no line chart to render.
 
-#![cfg(feature = "error-bars")]
+#![cfg(all(
+    feature = "error-bars",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    )
+))]
 
 use embedded_charts::chart::error_bar::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 use embedded_charts::chart::traits::Margins;

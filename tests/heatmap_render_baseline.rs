@@ -6,7 +6,16 @@
 //! cordic-math > integer-math. Regenerate with
 //! `PIN_PRINT=1 cargo test --no-default-features --features "<backend>,heatmap" --test heatmap_render_baseline -- --nocapture`.
 
-#![cfg(feature = "heatmap")]
+#![cfg(all(
+    feature = "heatmap",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    )
+))]
 
 use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_charts::chart::traits::Margins;
