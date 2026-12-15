@@ -236,3 +236,14 @@ fn regression_tall_viewport_and_huge_needle_sizes() {
     let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
     let _ = chart.draw(&series(Some(0.5)), &ChartConfig::default(), vp, &mut t);
 }
+
+#[test]
+fn regression_needle_end_scale_on_every_backend() {
+    // Under `integer-math` the needle end was computed 1000x too far out and
+    // overflowed the line primitive for any ordinary gauge.
+    let chart = GaugeChart::<Rgb565>::new();
+    let vp = Rectangle::new(Point::zero(), Size::new(200, 200));
+    draw(&chart, &series(Some(50.0)), 10, vp);
+    draw(&chart, &series(Some(0.0)), 10, vp);
+    draw(&chart, &series(Some(100.0)), 10, vp);
+}

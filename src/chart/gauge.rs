@@ -423,12 +423,15 @@ where
             w => w.min((1 << 13) / needle_length.max(8)).max(1),
         };
         let angle_num = angle_rad.to_number();
-        let needle_length_num = (needle_length as f32).to_number();
+        // Multiply after converting back to `f32`: under `integer-math` a
+        // `Number` is scaled by 1000, so a `Number * Number` product is off by
+        // that factor and overflows the line primitive.
+        let needle_length_f = needle_length as f32;
 
         let needle_end_x =
-            center.x + f32::from_number(needle_length_num * Math::cos(angle_num)) as i32;
+            center.x + (needle_length_f * f32::from_number(Math::cos(angle_num))) as i32;
         let needle_end_y =
-            center.y + f32::from_number(needle_length_num * Math::sin(angle_num)) as i32;
+            center.y + (needle_length_f * f32::from_number(Math::sin(angle_num))) as i32;
 
         Line::new(center, Point::new(needle_end_x, needle_end_y))
             .into_styled(PrimitiveStyle::with_stroke(
@@ -448,16 +451,16 @@ where
             let arrow_angle2 = angle_rad - arrow_angle;
             let arrow_angle1_num = arrow_angle1.to_number();
             let arrow_angle2_num = arrow_angle2.to_number();
-            let arrow_length_num = (arrow_length as f32).to_number();
+            let arrow_length_f = arrow_length as f32;
 
             let arrow_x1 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle1_num)) as i32;
+                - (arrow_length_f * f32::from_number(Math::cos(arrow_angle1_num))) as i32;
             let arrow_y1 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle1_num)) as i32;
+                - (arrow_length_f * f32::from_number(Math::sin(arrow_angle1_num))) as i32;
             let arrow_x2 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle2_num)) as i32;
+                - (arrow_length_f * f32::from_number(Math::cos(arrow_angle2_num))) as i32;
             let arrow_y2 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle2_num)) as i32;
+                - (arrow_length_f * f32::from_number(Math::sin(arrow_angle2_num))) as i32;
 
             Line::new(
                 Point::new(needle_end_x, needle_end_y),

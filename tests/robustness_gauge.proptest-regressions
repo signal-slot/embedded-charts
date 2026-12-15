@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e228b5625dd16506ecf71fd24204304a9bc01d9550fd15ac48fe7e84f0a681b6 # shrinks to gt = Semicircle, min = NaN, max = NaN, value = None, radius = 0, shape = Arrow, length = NaN, width = 3, zs = [], margins = 0, vp = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 0, height: 0 } }
+cc 5ed5ac40a977cee0bf6178bf1b7ca520318ed6a641e27382da07d5bcb9c0c998 # shrinks to vp = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 0, height: 0 } }, margins = 0
+cc f60a4f3cd526bb3166a54a01ab06924b5715e754e47e033eabe4c627b3aa1e04 # shrinks to gt = Semicircle, a = NaN, value = NaN, vp = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 40, height: 40 } }
+cc 3372a1c9e9c3449b328de5ce48c415668190503b9ac214de4d76f355633b8b5c # shrinks to gt = Semicircle, value = NaN, vp = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 50, height: 50 } }, zs = []
