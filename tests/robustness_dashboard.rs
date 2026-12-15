@@ -96,3 +96,15 @@ fn regression_grid_zero_rows_cols() {
     let _ = g.calculate_cell_viewport(vp, GridPosition::new(0, 0), 5);
 }
 
+#[test]
+fn regression_margins_extreme_origin() {
+    let area = Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(10, 10));
+    let _ = ChartLayout::new(area).with_margins(Margins::all(u32::MAX));
+}
+
+#[test]
+fn regression_layout_title_extreme_origin() {
+    let area = Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(100, 100));
+    let _ = ChartLayout::new(area).with_title(50);
+}
+
