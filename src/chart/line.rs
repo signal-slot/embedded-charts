@@ -486,11 +486,17 @@ where
         let norm_x_f32 = f32::from_number(norm_x);
         let norm_y_f32 = f32::from_number(norm_y);
 
-        let screen_x =
-            draw_area.top_left.x + (norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32;
-        let screen_y = draw_area.top_left.y + draw_area.size.height as i32
-            - 1
-            - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i32;
+        // Saturating: the viewport may sit at the `i32` limits.
+        let screen_x = draw_area
+            .top_left
+            .x
+            .saturating_add((norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32);
+        let screen_y = draw_area
+            .top_left
+            .y
+            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
+            .saturating_sub(1)
+            .saturating_sub((norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i32);
 
         Point::new(screen_x, screen_y)
     }
@@ -861,6 +867,19 @@ where
         // Calculate data bounds (through the slice: `data.bounds()` iterates
         // over a copy of the whole series)
         let data_bounds = crate::data::bounds::calculate_bounds(data.as_slice().iter().copied())?;
+
+        // A viewport reaching beyond +-2^30 is not a display: line and
+        // arithmetic in embedded-graphics overflow `i32` there. Draw nothing.
+        const LIMIT: i64 = 1 << 30;
+        let far_x = viewport.top_left.x as i64 + viewport.size.width as i64;
+        let far_y = viewport.top_left.y as i64 + viewport.size.height as i64;
+        if (viewport.top_left.x as i64) < -LIMIT
+            || (viewport.top_left.y as i64) < -LIMIT
+            || far_x > LIMIT
+            || far_y > LIMIT
+        {
+            return Ok(());
+        }
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
