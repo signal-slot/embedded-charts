@@ -35,8 +35,8 @@
 //! - `pie`: [`PieChart`], its builder and style
 //! - `scatter`, `gauge`, `stacked-charts`, `heatmap`, `box-plot`,
 //!   `error-bars`: each chart type with its builder, style and parameters
-//! - `interaction`: viewport zoom/pan, hit testing and highlights (for now,
-//!   see docs/API_REVIEW.md, D4)
+//! - `interaction` (viewport zoom/pan, hit testing, highlights) is not in the
+//!   prelude: import it from `embedded_charts::interaction`
 //!
 //! ## Data
 //! - [`Point2D`], [`StaticDataSeries`], [`MultiSeries`], [`DataBounds`]
@@ -125,6 +125,7 @@
 //! | [`embedded_charts::fluent`](crate::fluent) | `Chart` (was `FluentChart`), `ChartPreset`, `quick` (was `fluent_quick`) |
 //! | [`embedded_charts::render`](crate::render) | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`; with `animations`: `AnimationFrameRenderer` |
 //! | [`embedded_charts::render::text`](crate::render::text) | `TextRenderer` |
+//! | `embedded_charts::interaction` | with `interaction`: `draw_highlight`, `find_nearest_point`, `DataViewport`, `HighlightStyle`, `HitResult` |
 //! | `embedded_charts::memory` (hidden from the docs, not covered by semver) | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` |
 //! | crate root | the `chart_config!` macro |
 //! | [`embedded_charts::heapless`](crate::heapless) | `String`, `Vec` |
@@ -234,6 +235,27 @@
 //! # {
 //! use embedded_charts::animation::{ChartAnimator, EasingFunction};
 //! use embedded_charts::chart::AnimatedLineChart;
+//! # }
+//! ```
+//!
+//! Interaction (feature `interaction`). The first example turns the feature
+//! on, so it can only fail because the names are missing from the prelude:
+//!
+//! ```compile_fail,E0432
+//! # #![cfg(feature = "interaction")]
+//! use embedded_charts::prelude::DataViewport;
+//! use embedded_charts::prelude::HitResult;
+//! use embedded_charts::prelude::HighlightStyle;
+//! use embedded_charts::prelude::draw_highlight;
+//! use embedded_charts::prelude::find_nearest_point;
+//! ```
+//!
+//! ```rust
+//! # #[cfg(feature = "interaction")]
+//! # {
+//! use embedded_charts::interaction::{
+//!     draw_highlight, find_nearest_point, DataViewport, HighlightStyle, HitResult,
+//! };
 //! # }
 //! ```
 //!
@@ -489,13 +511,6 @@ pub use crate::chart::{
 #[cfg(feature = "error-bars")]
 pub use crate::chart::{
     ErrorBarData, ErrorBarRenderer, ErrorBarRendererBuilder, ErrorBarStyle, ErrorPoint, ErrorValue,
-};
-
-// `interaction` stays for now: plan #707 still owns the module
-// (docs/API_REVIEW.md section 11, D4).
-#[cfg(feature = "interaction")]
-pub use crate::interaction::{
-    draw_highlight, find_nearest_point, DataViewport, HighlightStyle, HitResult,
 };
 
 // Data types
