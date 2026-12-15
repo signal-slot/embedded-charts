@@ -248,8 +248,9 @@
 //! embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
 //! ```
 //!
-//! Items that need `std` or `alloc` (the `std::error::Error` impls, boxed custom
-//! scales) are available only with the `std` or `alloc` feature.
+//! Items that need `alloc` (boxed custom scales) are available only with the
+//! `alloc` or `std` feature. The error types implement `core::error::Error` without
+//! any feature.
 //!
 //! Choose the appropriate feature set for your target system's capabilities:
 //!
