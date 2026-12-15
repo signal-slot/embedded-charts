@@ -606,6 +606,20 @@ embedded-charts = { version = "0.4", default-features = false, features = ["basi
 
 `alloc` is optional and is enabled by `std`. It is needed only for heap-only APIs, namely custom scale transforms (`AxisScale::Custom` with a boxed `ScaleTransform`). Without it the crate never touches the `alloc` crate, so no global allocator is needed.
 
+#### All features
+
+| Group | Features |
+|-------|----------|
+| Defaults | `default = ["std", "basic-charts"]` |
+| Environment | `std` (implies `alloc`, `floating-point`, `animations`), `no_std` (alias for `floating-point`), `alloc` (optional, heap-only APIs) |
+| Chart types | `line`, `bar`, `pie` (implies `donut`), `donut`, `scatter`, `gauge`, `custom`, `heatmap`, `box-plot`, `error-bars`, `interaction`, `stacked-bars`, `stacked-lines` |
+| Chart bundles | `basic-charts` = `line`, `bar`, `pie`; `advanced-charts` = `scatter`, `gauge`, `custom`, `stacked-charts`, `line`; `stacked-charts` = `stacked-bars`, `stacked-lines` |
+| Math backends | `floating-point` (micromath), `libm-math`, `fixed-point`, `cordic-math`, `integer-math` |
+| Rendering | `color-support` (enables `basic-charts`), `animations`, `anti-aliasing` (implies `floating-point`), `smooth-curves` (implies `floating-point`), `capture` (implies `std`) |
+| Memory | `static-only`, `minimal-memory` (implies `static-only`) |
+
+`heatmap`, `box-plot`, `error-bars`, `interaction`, `custom`, `scatter` and `gauge` are opt-in and not part of the default features. `stacked-bars` and `stacked-lines` can each be used on their own, without `stacked-charts`.
+
 ### Memory Configuration Examples
 
 ```rust
