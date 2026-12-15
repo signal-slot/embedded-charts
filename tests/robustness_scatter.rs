@@ -290,3 +290,52 @@ fn regression_empty_color_palette() {
     }
 }
 
+#[test]
+fn regression_collision_distance_overflow() {
+    for strategy in [
+        CollisionStrategy::Hide,
+        CollisionStrategy::Offset,
+        CollisionStrategy::Merge,
+        CollisionStrategy::None,
+    ] {
+        let chart = ScatterChart::<Rgb565>::builder()
+            .point_size(u32::MAX)
+            .with_collision_detection(CollisionSettings {
+                enabled: true,
+                min_distance: u32::MAX,
+                strategy,
+            })
+            .margins(Margins::all(0))
+            .build()
+            .unwrap();
+        let pts = [Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)];
+        draw(&chart, &pts, vp40(), None);
+        // far apart on screen: the coordinate difference exceeds i32::MAX
+        let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX));
+        draw(&chart, &pts, vp, None);
+    }
+}
+
+#[test]
+fn collision_hide_still_hides_close_points() {
+    let chart = ScatterChart::<Rgb565>::builder()
+        .point_size(6)
+        .with_collision_detection(CollisionSettings {
+            enabled: true,
+            min_distance: 5,
+            strategy: CollisionStrategy::Hide,
+        })
+        .margins(Margins::all(0))
+        .build()
+        .unwrap();
+    let one = draw(&chart, &[Point2D::new(0.0, 0.0)], vp40(), None).unwrap();
+    let two = draw(
+        &chart,
+        &[Point2D::new(0.0, 0.0), Point2D::new(0.0, 0.0)],
+        vp40(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(one.pixels(), two.pixels());
+}
+
