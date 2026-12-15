@@ -1,5 +1,7 @@
 #!/bin/bash
 # Script to capture GIF animations from examples
+# GIF capture is implemented in examples/common/capture.rs and enabled with CAPTURE_GIF=1;
+# an example gains capture support by using that module.
 
 # Ensure docs/assets directory exists
 mkdir -p docs/assets
