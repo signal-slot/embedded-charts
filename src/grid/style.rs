@@ -5,6 +5,7 @@ use embedded_graphics::prelude::*;
 
 /// Overall grid style configuration
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GridStyle<C: PixelColor> {
     /// Major grid line style
     pub major: MajorGridStyle<C>,
@@ -18,6 +19,7 @@ pub struct GridStyle<C: PixelColor> {
 
 /// Style configuration for major grid lines
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MajorGridStyle<C: PixelColor> {
     /// Line style for major grid lines
     pub line: GridLineStyle<C>,
@@ -29,6 +31,7 @@ pub struct MajorGridStyle<C: PixelColor> {
 
 /// Style configuration for minor grid lines
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MinorGridStyle<C: PixelColor> {
     /// Line style for minor grid lines
     pub line: GridLineStyle<C>,
@@ -42,6 +45,7 @@ pub struct MinorGridStyle<C: PixelColor> {
 
 /// Line style specifically for grid lines
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GridLineStyle<C: PixelColor> {
     /// Base line style
     pub line_style: LineStyle<C>,
@@ -53,6 +57,7 @@ pub struct GridLineStyle<C: PixelColor> {
 
 /// Grid visibility configuration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GridVisibility {
     /// Whether horizontal grid lines are visible
     pub horizontal: bool,
@@ -65,6 +70,18 @@ pub struct GridVisibility {
 }
 
 impl<C: PixelColor> GridStyle<C> {
+    /// Set the major grid style
+    pub fn with_major(mut self, major: MajorGridStyle<C>) -> Self {
+        self.major = major;
+        self
+    }
+
+    /// Set the minor grid style
+    pub fn with_minor(mut self, minor: MinorGridStyle<C>) -> Self {
+        self.minor = minor;
+        self
+    }
+
     /// Create a new grid style with default settings
     pub fn new() -> Self
     where
@@ -228,6 +245,18 @@ where
 }
 
 impl<C: PixelColor> MajorGridStyle<C> {
+    /// Set the grid line style
+    pub fn with_line(mut self, line: GridLineStyle<C>) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Enable or disable major grid lines
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
     /// Create a new major grid style
     pub fn new(line_style: LineStyle<C>) -> Self {
         Self {
@@ -283,6 +312,18 @@ where
 }
 
 impl<C: PixelColor> MinorGridStyle<C> {
+    /// Set the grid line style
+    pub fn with_line(mut self, line: GridLineStyle<C>) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Enable or disable minor grid lines
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
     /// Create a new minor grid style
     pub fn new(line_style: LineStyle<C>) -> Self {
         Self {
@@ -345,6 +386,12 @@ where
 }
 
 impl<C: PixelColor> GridLineStyle<C> {
+    /// Set the base line style
+    pub fn with_line_style(mut self, line_style: LineStyle<C>) -> Self {
+        self.line_style = line_style;
+        self
+    }
+
     /// Create a new grid line style
     pub fn new(line_style: LineStyle<C>) -> Self {
         Self {
@@ -368,6 +415,40 @@ impl<C: PixelColor> GridLineStyle<C> {
 }
 
 impl GridVisibility {
+    /// Create visibility settings from all four flags
+    pub const fn new(horizontal: bool, vertical: bool, major: bool, minor: bool) -> Self {
+        Self {
+            horizontal,
+            vertical,
+            major,
+            minor,
+        }
+    }
+
+    /// Set whether horizontal grid lines are visible
+    pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
+        self.horizontal = horizontal;
+        self
+    }
+
+    /// Set whether vertical grid lines are visible
+    pub const fn with_vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
+    /// Set whether major grid lines are visible
+    pub const fn with_major(mut self, major: bool) -> Self {
+        self.major = major;
+        self
+    }
+
+    /// Set whether minor grid lines are visible
+    pub const fn with_minor(mut self, minor: bool) -> Self {
+        self.minor = minor;
+        self
+    }
+
     /// Create visibility settings with all grids enabled
     pub const fn all() -> Self {
         Self {

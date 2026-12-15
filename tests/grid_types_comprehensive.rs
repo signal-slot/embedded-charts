@@ -45,6 +45,7 @@ fn test_grid_type_enum() {
         GridType::Linear => {}
         GridType::TickBased => {}
         GridType::Custom => {}
+        _ => {}
     }
 }
 

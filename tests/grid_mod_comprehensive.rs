@@ -24,13 +24,13 @@ fn create_test_display<C: PixelColor>() -> MockDisplay<C> {
 #[test]
 fn test_grid_system_creation() {
     let grid_system: GridSystem<Rgb565> = GridSystem::new();
-    assert!(grid_system.enabled);
-    assert!(grid_system.horizontal.is_none());
-    assert!(grid_system.vertical.is_none());
+    assert!(grid_system.is_enabled());
+    assert!(grid_system.horizontal_grid().is_none());
+    assert!(grid_system.vertical_grid().is_none());
 
     // Test default trait
     let default_system: GridSystem<Rgb565> = GridSystem::default();
-    assert!(default_system.enabled);
+    assert!(default_system.is_enabled());
 }
 
 #[test]
@@ -59,12 +59,12 @@ fn test_grid_system_set_grids() {
     // Set horizontal grid
     let h_grid = LinearGrid::horizontal(GridSpacing::Pixels(20));
     grid_system.set_horizontal_grid(GridContainer::Linear(h_grid));
-    assert!(grid_system.horizontal.is_some());
+    assert!(grid_system.horizontal_grid().is_some());
 
     // Set vertical grid
     let v_grid = LinearGrid::vertical(GridSpacing::Pixels(25));
     grid_system.set_vertical_grid(GridContainer::Linear(v_grid));
-    assert!(grid_system.vertical.is_some());
+    assert!(grid_system.vertical_grid().is_some());
 }
 
 #[test]
@@ -247,11 +247,11 @@ fn test_grid_system_style() {
     let mut grid_system: GridSystem<Rgb565> = GridSystem::new();
 
     // Modify style
-    grid_system.style.major.enabled = false;
-    grid_system.style.visibility.major = false;
+    grid_system.style_mut().major.enabled = false;
+    grid_system.style_mut().visibility.major = false;
 
-    assert!(!grid_system.style.major.enabled);
-    assert!(!grid_system.style.visibility.major);
+    assert!(!grid_system.style().major.enabled);
+    assert!(!grid_system.style().visibility.major);
 }
 
 #[test]
@@ -354,7 +354,7 @@ fn test_grid_system_with_different_color_types() {
     grid_gray.set_horizontal_grid(GridContainer::Linear(LinearGrid::horizontal(
         GridSpacing::Auto,
     )));
-    assert!(grid_gray.horizontal.is_some());
+    assert!(grid_gray.horizontal_grid().is_some());
 }
 
 #[test]
