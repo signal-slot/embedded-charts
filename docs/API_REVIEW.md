@@ -1331,3 +1331,42 @@ These are recorded here and in section 11. None is done by this plan; each waits
 ### 13.3 CHANGELOG
 
 Every item marked done above appears under `[Unreleased]` / `### Breaking changes` in CHANGELOG.md: the prelude removals and their new paths, the `heapless` re-export removal, `prelude::types/constants/quick`, the four `#[non_exhaustive]` enums, `ErrorContext` and `DataErrorKind`, the removed `DataError` variants, constants, constructors and `From<&str>`, `ChartError::ConfigurationError`, `RenderError(_)`, `LayoutError(_)` and `AnimationError(_)`, `AnimationError`/`AnimationResult`, the unused `LayoutError` and `RenderError` variants, `heapless_utils` with its macros, hidden `memory`, `embedded_charts::Number` and `config::system_category`.
+
+## 14. Semver check against 0.4.0 (2026-12-15)
+
+Tool: `cargo-semver-checks 0.52.0`. Baseline: `embedded-charts 0.4.0` from crates.io. Covers commit `038dd9e` (main). Plan #464 was still narrowing the API when this ran; changes it lands after `038dd9e` are not covered, so rerun the check on the release commit.
+
+Commands (the current crate reports as 0.4.0, so the tool says "no change; assume minor"; the lint results are what matter):
+
+```
+cargo semver-checks check-release --baseline-version 0.4.0
+cargo semver-checks check-release --baseline-version 0.4.0 --all-features
+```
+
+Both runs gave the same result: 208 checks, 193 pass, 15 fail, 0 warn, 71 skip. The summary was "semver requires new major version: 15 major and 0 minor checks failed". The two runs report the same items, so no breaking change is visible only with a non-default feature. Items that need `animations` (streaming, animator and animated-chart types) are in the default set already.
+
+Failed lints. "In CHANGELOG" is checked against Unreleased / Breaking changes at `038dd9e`. "yes" means the item, or its group, is named there.
+
+| Lint | Item or path (count) | Feature set | In CHANGELOG |
+|---|---|---|---|
+| `struct_missing` (~100) | Prelude re-exports that left the prelude (legend, axis, grid, streaming, animator, time, layout, renderer, memory types), plus `error::ErrorContext`, `heapless_utils::{HeaplessConfig, HeaplessPool, CircularBuffer, CircularBufferIter}`. All of the prelude ones still exist at their module path. | default = all | yes |
+| `enum_missing` (27) | `prelude::{LegendAlignment, LegendMarkerShape, LegendPos, LegendOrientation, LegendEntryType, LineJoin, LineCap, FillPattern, SymbolShape, ChartPreset, GridType, GridContainer, ChartType, SourceState, SyncMode, MemoryStrategy, MonitoringLevel, ErrorRecovery, AxisPosition, AxisOrientation, EasingFunction, DataError, LayoutError, RenderError}`, `error::DataErrorKind`, `error::AnimationError`, `prelude::AnimationError` | default = all | yes |
+| `trait_missing` (22) | `prelude::{Legend, LegendBuilder, LegendRenderer, LegendEntry, LegendChart, IncrementalChart, StylableChart, AxisChart, AnimatedChart, StreamingChart, Axis, AxisValue, AxisRenderer, TickGenerator, Grid, GridRenderer, GridConfiguration, TickAlignedGrid, TimeProvider, Interpolatable, ColorInterpolation, NumericConversion}` | default = all | yes |
+| `trait_removed_supertrait` (3) | `AutoLegend: Legend`, `InteractiveLegend: Legend`, `TickAlignedGrid: Grid`. Only the supertrait's path `prelude::Legend` / `prelude::Grid` is gone; the traits are now `legend::Legend` and `grid::Grid`. | default = all | yes (as the prelude removal) |
+| `function_missing` (~70) | `prelude::quick::*`, `prelude::fluent_quick::*`, `prelude::presets::*`, `prelude::rgb565_palettes::*`, `prelude::{string,vec}::*`, `heapless_utils::{string,vec}::*`, `prelude::{calculate_bounds, calculate_multi_series_bounds, calculate_nice_range, calculate_nice_ranges_from_bounds, calculate_nice_ranges_separate_config}`, `config::system_category` | default = all | yes |
+| `module_missing` (21) | `prelude::{quick, fluent_quick, presets, rgb565_palettes, types, constants, sizes (+ small, medium, large, ultra), string, vec}`, `heapless_utils` (+ `sizes`, `string`, `vec`) | default = all | yes |
+| `declarative_macro_missing` (3) | `chart_config!` (path `prelude`; now `embedded_charts::chart_config!`), `heapless_string!`, `heapless_vec!` | default = all | yes |
+| `pub_module_level_const_missing` (5) | `prelude::{DEFAULT_MARGINS, MINIMAL_MARGINS, DEFAULT_GRID_SPACING, FINE_GRID_SPACING, COARSE_GRID_SPACING}` | default = all | yes (`prelude::constants` removed) |
+| `enum_variant_missing` (11) | `ChartError::{ConfigurationError, RenderError, LayoutError, AnimationError}`, `DataError::{SeriesNotFound, IndexOutOfBounds, ScalingError}`, `LayoutError::{InvalidConfiguration, PositioningFailed}`, `RenderError::{ClippingFailed, ColorConversionFailed}` | default = all | yes |
+| `enum_struct_variant_changed_kind` (3) | `DataError::{InvalidDataPoint, BufferFull, InsufficientData}` are unit variants now | default = all | yes |
+| `enum_marked_non_exhaustive` (5) | `ChartError`, `DataError`, `LayoutError`, `RenderError`, `data::streaming::ErrorRecovery` | default = all | yes |
+| `inherent_associated_pub_const_missing` (6) | `DataError::{SERIES_NOT_FOUND, INDEX_OUT_OF_BOUNDS, INVALID_DATA_POINT, SCALING_ERROR, BUFFER_FULL, INSUFFICIENT_DATA}` | default = all | yes |
+| `inherent_method_missing` (5) | `DataError::{simple, buffer_full, insufficient_data, index_out_of_bounds, invalid_data_point}` | default = all | yes |
+| `struct_now_doc_hidden` (10) | `memory::{ChartMemoryManager, FixedCapacityCollections, LabelStorage, ManagedSlidingWindow, MemoryStats}`, `memory::pool::{AllocationHandle, MemoryPool, MemoryPoolManager, MemoryUsage, PoolStats}` | default = all | yes (`memory` is `#[doc(hidden)]`; `memory::pool::*` named) |
+| `enum_now_doc_hidden` (1) | `memory::pool::PoolSize` | default = all | yes (as `memory::pool::*`) |
+
+Result: no row is "to add". Every reported item is in the CHANGELOG, individually or as part of a named group (`prelude::quick`, `presets`, `heapless_utils`, `memory::pool::*`).
+
+Changes the CHANGELOG lists that the tool does not report (no lint covers them, or the item stayed `pub` at its path): `embedded_charts::Number` removed from the crate root (it is reported only through the prelude path), `StaticDataSeries::iter()` return type change, `From<&str> for DataError` removed, `StreamingAnimator::update_with_delta` return type, `prelude::types::{StandardMemoryManager, StandardLabelStorage}`, the prelude no longer re-exporting `heapless::{String, Vec}` and the `embedded_graphics::prelude::*` glob.
+
+Lints that passed: 193 (for example no removed struct fields, no changed function signatures or trait items outside those listed). 71 were skipped by the tool (lints that do not apply to this crate's items, or need a rustdoc JSON feature not present in the baseline). The tool gives no information about behaviour changes (the CHANGELOG "Changed" and "Fixed" sections), the MSRV, feature removals or the `no_std` attribute change; the last two are in the CHANGELOG under "Changed".
