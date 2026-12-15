@@ -132,7 +132,7 @@ fn series(pts: &[(f32, f32)]) -> Series {
 
 /// Render and return (hash, lit, whether draw returned an error, and that
 /// error's variant name).
-fn render<C: Key + 'static>(
+fn render<C: Key + From<Rgb565> + 'static>(
     w: usize,
     h: usize,
     init: C,
