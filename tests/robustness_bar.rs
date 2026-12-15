@@ -168,3 +168,100 @@ fn regression_non_finite_values_skip_bar() {
         t.assert_inside();
     }
 }
+proptest! {
+    #[test]
+    fn adversarial_everything_does_not_panic(
+        pts in series_of(0..20usize),
+        viewport in adversarial_viewport(),
+        o in orientation(),
+        w in bar_width(),
+        sp in spacing(),
+        m in margins(),
+        stacked in any::<bool>(),
+        empty_colors in any::<bool>(),
+    ) {
+        let colors: &[Rgb565] = if empty_colors { &[] } else { &[Rgb565::RED, Rgb565::BLUE] };
+        let chart = build(o, w, sp, colors, stacked);
+        draw_it(&chart, &series(&pts), m, viewport);
+    }
+
+    #[test]
+    fn all_equal_does_not_panic(
+        pts in all_equal_series(0..20usize),
+        viewport in normal_viewport(),
+        o in orientation(),
+        w in bar_width(),
+    ) {
+        let chart = build(o, w, 2, &[Rgb565::RED], false);
+        draw_it(&chart, &series(&pts), Margins::all(10), viewport);
+    }
+
+    #[test]
+    fn single_point_does_not_panic(
+        p in adversarial_point(),
+        viewport in adversarial_viewport(),
+        o in orientation(),
+        w in bar_width(),
+    ) {
+        let chart = build(o, w, 2, &[Rgb565::RED], false);
+        draw_it(&chart, &series(&[p]), Margins::all(10), viewport);
+    }
+
+    #[test]
+    fn full_capacity_does_not_panic(
+        y in finite_f32(),
+        viewport in adversarial_viewport(),
+        o in orientation(),
+        w in bar_width(),
+    ) {
+        let mut data = StaticDataSeries::<Point2D, 256>::new();
+        for i in 0..256 {
+            data.push(Point2D::new(i as f32, y * (i % 7) as f32)).unwrap();
+        }
+        // A push past capacity must return Err, not panic.
+        prop_assert!(data.push(Point2D::new(0.0, 0.0)).is_err());
+        let chart = build(o, w, 1, &[Rgb565::RED], false);
+        draw_it(&chart, &data, Margins::all(10), viewport);
+    }
+
+    /// Finite data in a normal viewport with the default margins stays inside
+    /// the viewport (vertical bars, Auto width: the minimum bar width of 5
+    /// can overflow the right edge when there are very many bars, so the
+    /// count is small here).
+    #[test]
+    fn finite_data_stays_inside_viewport(
+        ys in proptest::collection::vec(-1000.0f32..1000.0, 1..10usize),
+        viewport in normal_viewport(),
+        o in orientation(),
+    ) {
+        let pts: Vec<Point2D> = ys.iter().enumerate()
+            .map(|(i, y)| Point2D::new(i as f32, *y)).collect();
+        let chart = build(o, BarWidth::Auto, 2, &[Rgb565::RED], false);
+        let mut config = chart.config().clone();
+        config.background_color = None;
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(viewport);
+        let _ = chart.draw(&series(&pts), &config, viewport, &mut t);
+        t.assert_inside();
+    }
+}
+
+#[cfg(feature = "animations")]
+proptest! {
+    /// `draw_animated` takes any progress; it must not panic.
+    #[test]
+    fn animated_bar_does_not_panic(
+        pts in series_of(0..10usize),
+        viewport in adversarial_viewport(),
+        progress in any::<u8>(),
+    ) {
+        use embedded_charts::chart::{traits::AnimatedChart, AnimatedBarChart};
+        let chart = AnimatedBarChart::<Rgb565>::builder()
+            .colors(&[Rgb565::RED])
+            .build()
+            .unwrap();
+        let data = series(&pts);
+        let mut rec = RecordingTarget::<Rgb565>::new();
+        let mut t = rec.clipped(&Rectangle::new(Point::zero(), Size::new(64, 64)));
+        let _ = chart.draw_animated(&data, chart.config(), viewport, &mut t, progress);
+    }
+}
