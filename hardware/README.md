@@ -223,28 +223,58 @@ the reference is given the same command (`... -- <board> <command>`).
 
 ## Image sizes
 
-MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes):
+MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes,
+commit 6c2e56d, which includes the image shrink and the RTT loop fix):
 
-| Image | text | data | bss |
-|---|---|---|---|
-| before the command port (commit ca5e5e9) | 21516 | 0 | 2124 |
-| with chart-bench commands and the MEASURING.md commands | 56388 | 0 | 2196 |
+| Image | rustc | text | data | bss |
+|---|---|---|---|---|
+| before the command port (commit ca5e5e9) | stable | 21516 | 0 | 2124 |
+| first command port (chart-bench and MEASURING.md commands) | stable | 56388 | 0 | 2196 |
+| current tip | stable 1.100.1 (20ddd0171 2026-11-25) | 24060 | 0 | 2256 |
+| current tip | 1.88.0 (873a06493 2025-05-10), see below | 36168 | 0 | 2256 |
 
-The image grew by about 35 KiB. This is not reduced here; the break-down is
-not part of this README. Core Basic: not built in this change, so no new size.
-The earlier application image (before the commands) was about 114 KiB.
+The first command port was about 35 KiB larger than the baseline; the shrink
+brings it back to about 2.5 KiB (12 %) above it. Earlier reports of 30144 and
+41284 bytes (stable and 1.88) were taken before the last shrink and loop fix.
+
+**1.88 caveat:** plain `cargo +1.88.0 build --release` produces an empty ELF
+(text 0) because that cargo drops the `rustflags` of `.cargo/config.toml`
+(`-Tlink.x`). The 1.88 number above was made with
+`RUSTFLAGS="-C link-arg=-Tlink.x -C llvm-args=-inline-threshold=75"`, which
+replaces the config flags. The 1.88 target had to be added first
+(`rustup target add --toolchain 1.88.0 thumbv8m.main-none-eabi`). Use stable
+for flashing; the 1.88 image is larger because LLVM inlines differently.
+
+Core Basic (ESP32, release, rustc `esp` 1.100.0-nightly (860c29730
+2026-11-16), `espflash save-image` app image size; `size` of the ELF at the
+tip: text 80805 / data 1748 / bss 194860, where most of bss is the `.stack`
+region):
+
+| Image | app image |
+|---|---|
+| before the shrink (corebasic-size-after, measured) | 137904 B |
+| after the shrink, tip including the rx_error fix | 129008 B |
+
+(129152 B was measured one commit earlier; the earlier application image
+before the commands was about 114 KiB.)
+
+The math backend (`libm`, `micromath` or none) is a build time choice and
+changes these sizes; the numbers above use the default of each crate.
 
 ## Building the Core Basic firmware
 
-**It was not built in this change**: the machine it was written on has no esp
-toolchain. It was written against esp-hal 1.2.3, mipidsi 0.10 and esp-println
-0.18 as pinned in its `Cargo.lock`. A person must check:
+**Built in the task image, never flashed or run here.** It builds with
+`cargo +esp build --release` (toolchain `esp` from espup, target
+`xtensa-esp32-none-elf`, build-std), against esp-hal 1.2.3, mipidsi 0.10 and
+esp-println 0.18 as pinned in its `Cargo.lock`; a clean build takes about 2
+minutes. Nothing was run on a board, so no board result exists. A person who
+flashes it must check:
 
 1. `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
    builds (espup, channel `esp`, target `xtensa-esp32-none-elf`, build-std).
-2. The image size against the earlier ~114 KiB (for example `espflash
-   save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin`, or `size -A`), and put the number in the
-   table above.
+2. The image size matches the table above (`espflash save-image --chip esp32
+   target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin`,
+   129008 B); note any difference.
 3. The esp-hal `unstable` feature stays on: the `read_buffered` call needs it.
 4. If reading the port blocks or the board does not answer: `read_buffered`
    must not be replaced by `read` (which blocks); nothing may call
