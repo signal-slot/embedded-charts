@@ -18,11 +18,9 @@
 //! use embedded_charts::data::aggregation::*;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 25.0), (2.0, 5.0), (3.0, 20.0)];
-//! let config = AggregationConfig {
-//!     strategy: AggregationStrategy::MinMax,
-//!     target_points: 2,
-//!     ..Default::default()
-//! };
+//! let config = AggregationConfig::new()
+//!     .with_strategy(AggregationStrategy::MinMax)
+//!     .with_target_points(2);
 //! let aggregated: StaticDataSeries<_, 8> = data.aggregate(&config)?;
 //! // Result preserves the minimum (5.0) and maximum (25.0) values
 //! # Ok::<(), embedded_charts::error::DataError>(())
@@ -35,11 +33,9 @@
 //! use embedded_charts::data::aggregation::*;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 30.0), (3.0, 40.0)];
-//! let config = AggregationConfig {
-//!     strategy: AggregationStrategy::Mean,
-//!     target_points: 2,
-//!     ..Default::default()
-//! };
+//! let config = AggregationConfig::new()
+//!     .with_strategy(AggregationStrategy::Mean)
+//!     .with_target_points(2);
 //! let mean_aggregated: StaticDataSeries<_, 8> = data.aggregate(&config)?;
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
@@ -53,10 +49,8 @@
 //! use embedded_charts::data::aggregation::*;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 25.0), (2.0, 5.0), (3.0, 20.0)];
-//! let config = DownsamplingConfig {
-//!     max_points: 50,
-//!     ..Default::default()
-//! };
+//! let config = DownsamplingConfig::new()
+//!     .with_max_points(50);
 //! let downsampled: StaticDataSeries<_, 8> = data.downsample_lttb(&config)?;
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
@@ -68,10 +62,8 @@
 //! use embedded_charts::data::aggregation::*;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 25.0), (2.0, 5.0), (3.0, 20.0)];
-//! let config = DownsamplingConfig {
-//!     max_points: 2,
-//!     ..Default::default()
-//! };
+//! let config = DownsamplingConfig::new()
+//!     .with_max_points(2);
 //! let downsampled: StaticDataSeries<_, 8> = data.downsample_uniform(&config)?;
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
@@ -91,6 +83,7 @@ use crate::math::f32ops::F32Ops;
 
 /// Strategy for aggregating multiple data points into a single representative point
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AggregationStrategy {
     /// Take the mean (average) of X and Y coordinates
     Mean,
@@ -110,6 +103,7 @@ pub enum AggregationStrategy {
 
 /// Configuration for data aggregation operations
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AggregationConfig {
     /// Strategy to use for combining data points
     pub strategy: AggregationStrategy,
@@ -119,6 +113,42 @@ pub struct AggregationConfig {
     pub preserve_endpoints: bool,
     /// Minimum number of source points required for aggregation
     pub min_group_size: usize,
+}
+
+impl AggregationConfig {
+    /// Creates a configuration with default values (same as [`Default::default`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets `strategy`.
+    #[must_use]
+    pub fn with_strategy(mut self, strategy: AggregationStrategy) -> Self {
+        self.strategy = strategy;
+        self
+    }
+
+    /// Sets `target_points`.
+    #[must_use]
+    pub fn with_target_points(mut self, target_points: usize) -> Self {
+        self.target_points = target_points;
+        self
+    }
+
+    /// Sets `preserve_endpoints`.
+    #[must_use]
+    pub fn with_preserve_endpoints(mut self, preserve_endpoints: bool) -> Self {
+        self.preserve_endpoints = preserve_endpoints;
+        self
+    }
+
+    /// Sets `min_group_size`.
+    #[must_use]
+    pub fn with_min_group_size(mut self, min_group_size: usize) -> Self {
+        self.min_group_size = min_group_size;
+        self
+    }
 }
 
 impl Default for AggregationConfig {
@@ -134,6 +164,7 @@ impl Default for AggregationConfig {
 
 /// Configuration for downsampling operations
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DownsamplingConfig {
     /// Maximum number of points in the output
     pub max_points: usize,
@@ -141,6 +172,35 @@ pub struct DownsamplingConfig {
     pub preserve_endpoints: bool,
     /// Threshold below which no downsampling is performed
     pub min_reduction_ratio: f32,
+}
+
+impl DownsamplingConfig {
+    /// Creates a configuration with default values (same as [`Default::default`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets `max_points`.
+    #[must_use]
+    pub fn with_max_points(mut self, max_points: usize) -> Self {
+        self.max_points = max_points;
+        self
+    }
+
+    /// Sets `preserve_endpoints`.
+    #[must_use]
+    pub fn with_preserve_endpoints(mut self, preserve_endpoints: bool) -> Self {
+        self.preserve_endpoints = preserve_endpoints;
+        self
+    }
+
+    /// Sets `min_reduction_ratio`.
+    #[must_use]
+    pub fn with_min_reduction_ratio(mut self, min_reduction_ratio: f32) -> Self {
+        self.min_reduction_ratio = min_reduction_ratio;
+        self
+    }
 }
 
 impl Default for DownsamplingConfig {
@@ -155,6 +215,7 @@ impl Default for DownsamplingConfig {
 
 /// Statistics calculated for a group of data points during aggregation
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GroupStats<T: DataPoint> {
     /// Number of points in the group
     pub count: usize,
@@ -701,12 +762,11 @@ mod tests {
         series.push(Point2D::new(2.0, 30.0)).unwrap();
         series.push(Point2D::new(3.0, 40.0)).unwrap();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 2,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(2)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 2);
@@ -731,11 +791,10 @@ mod tests {
                 .unwrap();
         }
 
-        let config = DownsamplingConfig {
-            max_points: 5,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(5)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> =
             series.downsample_uniform(&config).unwrap();
@@ -748,10 +807,7 @@ mod tests {
         series.push(Point2D::new(0.0, 10.0)).unwrap();
         series.push(Point2D::new(1.0, 20.0)).unwrap();
 
-        let config = AggregationConfig {
-            target_points: 5, // More than we have
-            ..Default::default()
-        };
+        let config = AggregationConfig::new().with_target_points(5); // More than we have
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 2); // Should be unchanged
