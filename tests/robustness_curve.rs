@@ -263,6 +263,16 @@ fn two_points() -> [Point2D; 3] {
     ]
 }
 
+/// Regression: markers of a curve in a viewport beyond `i32::MAX / 4` made the
+/// circle primitive overflow its `i32` arithmetic.
+#[test]
+fn marker_at_i32_limits_does_not_overflow() {
+    for x in [1_500_000_000, 2_000_000_000, -2_000_000_000] {
+        let vp = Rectangle::new(Point::new(x, 0), Size::new(100, 100));
+        draw_curve(InterpolationConfig::default(), &two_points(), vp, true);
+    }
+}
+
 /// Regression: `Margins::apply_to` added the margin to the top-left without
 /// saturating, so a viewport at `i32::MAX` overflowed (reached from the
 /// single-point path of `CurveChart::draw`).
