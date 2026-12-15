@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Measures the stack that the library's non-drawing paths use (ring buffer,
+# sliding windows, streaming ingestion, aggregation and downsampling, bounds,
+# animation, interaction hit testing and zoom/pan, memory pools), without a
+# board: builds tests/stack-usage-data for thumbv8m.main-none-eabi
+# (Cortex-M33 without FPU, release, opt-level "s", LTO) and runs it on QEMU
+# mps2-an505 (Cortex-M33). The firmware paints the free stack before each
+# scenario and scans it afterwards, and reports over semihosting.
+#
+# Usage: scripts/stack_usage_data.sh [--max <bytes>] [--frames <n>]
+#
+#   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
+#                  stack in total
+#   --frames <n>   also list the <n> largest stack frames of the firmware
+#                  (from the disassembly; needs `rustup component add
+#                  llvm-tools`, installed on demand)
+#
+# QEMU is taken from, in order: $QEMU_SYSTEM_ARM, `qemu-system-arm` on PATH,
+# or a copy unpacked from the distribution's .deb packages into the
+# dependency directory (no root needed; Debian/Ubuntu with apt-get only).
+# The dependency directory is $STACK_USAGE_DEPS_DIR, else
+# $CONNECTED_DEPS_DIR, else target/stack-usage-deps in the repository.
+#
+# See tests/stack-usage-data/README.md; the method is that of
+# tests/stack-usage-charts (scripts/stack_usage_charts.sh).
+set -euo pipefail
+
+EXPECTED_ROWS=28
+TARGET=thumbv8m.main-none-eabi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CRATE="$ROOT/tests/stack-usage-data"
+DEPS="${STACK_USAGE_DEPS_DIR:-${CONNECTED_DEPS_DIR:-$ROOT/target/stack-usage-deps}}"
+
+max=""
+frames=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --max)
+            [ $# -ge 2 ] || { echo "error: --max needs a value" >&2; exit 2; }
+            max="$2"; shift 2 ;;
+        --max=*) max="${1#--max=}"; shift ;;
+        --frames)
+            [ $# -ge 2 ] || { echo "error: --frames needs a value" >&2; exit 2; }
+            frames="$2"; shift 2 ;;
+        --frames=*) frames="${1#--frames=}"; shift ;;
+        -h|--help) sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "error: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+for v in "$max" "$frames"; do
+    if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+$ ]]; then
+        echo "error: expected a number of bytes/frames, got '$v'" >&2
+        exit 2
+    fi
+done
+
+log() { echo "$*" >&2; }
+
+# --- QEMU -------------------------------------------------------------------
+
+qemu_works() {
+    "$@" -machine help 2>/dev/null | grep -q '^mps2-an505 '
+}
+
+# Unpacks qemu-system-arm and the libraries it needs that are not installed
+# into $DEPS/qemu-debs/root, from the distribution's packages.
+install_qemu_debs() {
+    command -v apt-get >/dev/null && command -v dpkg >/dev/null || {
+        log "error: no usable qemu-system-arm (with mps2-an505) found, and no apt-get"
+        log "       to fetch one. Install QEMU >= 6 or set QEMU_SYSTEM_ARM."
+        exit 1
+    }
+    local dir="$DEPS/qemu-debs"
+    mkdir -p "$dir/debs" "$dir/root"
+    log "Fetching qemu-system-arm packages into $dir (no root needed)..."
+    local pkgs=(qemu-system-arm)
+    local p
+    while read -r p; do
+        case "$p" in
+            lib*)
+                if ! dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed'; then
+                    pkgs+=("$p")
+                fi ;;
+        esac
+    done < <(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
+        --no-breaks --no-replaces --no-enhances qemu-system-arm 2>/dev/null \
+        | grep -v '[<:]' | sort -u)
+    (cd "$dir/debs" && apt-get download "${pkgs[@]}" >&2)
+    local deb
+    for deb in "$dir"/debs/*.deb; do
+        dpkg -x "$deb" "$dir/root"
+    done
+}
+
+find_qemu() {
+    if [ -n "${QEMU_SYSTEM_ARM:-}" ]; then
+        QEMU=("$QEMU_SYSTEM_ARM")
+        qemu_works "${QEMU[@]}" || { log "error: $QEMU_SYSTEM_ARM has no mps2-an505 machine"; exit 1; }
+        return
+    fi
+    if command -v qemu-system-arm >/dev/null && qemu_works qemu-system-arm; then
+        QEMU=(qemu-system-arm)
+        return
+    fi
+    local root="$DEPS/qemu-debs/root"
+    local libs="$root/usr/lib/x86_64-linux-gnu:$root/lib/x86_64-linux-gnu:$root/usr/lib/$(uname -m)-linux-gnu"
+    QEMU=(env "LD_LIBRARY_PATH=$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$root/usr/bin/qemu-system-arm")
+    if [ -x "$root/usr/bin/qemu-system-arm" ] && qemu_works "${QEMU[@]}"; then
+        return
+    fi
+    install_qemu_debs
+    qemu_works "${QEMU[@]}" || {
+        log "error: the unpacked qemu-system-arm in $root does not run:"
+        "${QEMU[@]}" --version >&2 || true
+        exit 1
+    }
+}
+
+# --- Build ------------------------------------------------------------------
+
+if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx "$TARGET"; then
+    log "Installing the $TARGET target..."
+    rustup target add "$TARGET" >&2
+fi
+
+log "Building tests/stack-usage-data (release, $TARGET)..."
+# The crate has no .cargo/config.toml: the target is passed here and the
+# linker script (-Tlink.x) comes from its build.rs. Build from inside the
+# crate so its own Cargo.lock and [workspace] are used.
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" >&2)
+ELF="$CRATE/target/$TARGET/release/stack-usage-data"
+
+find_qemu
+log "Running on $("${QEMU[@]}" --version | head -1), machine mps2-an505..."
+set +e
+OUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+    -monitor none -serial none \
+    -semihosting-config enable=on,target=native -kernel "$ELF" 2>&1)"
+status=$?
+set -e
+if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$OUT"; then
+    log "error: the firmware did not finish (qemu exit status $status). Output:"
+    log "$OUT"
+    exit 1
+fi
+
+# --- Report -----------------------------------------------------------------
+
+describe() {
+    case "$1" in
+        ringpush) echo "RingBuffer<Point2D, 256>: 384 push_point, iter_chronological, bounds, moving_average, rate_of_change" ;;
+        ringdownsample) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample(4) -> heapless::Vec<Point2D, 256>" ;;
+        slidingwindow) echo "SlidingWindowSeries<Point2D, 256>: 384 push, iter_chronological, DataSeries::get" ;;
+        slidingseriesiter) echo "SlidingWindowSeries<Point2D, 256>: 384 push, DataSeries::iter (collects into a heapless::Vec)" ;;
+        managedwindow) echo "ManagedSlidingWindow<Point2D, 256>: 384 push, iter, memory_stats" ;;
+        streambuffer) echo "UnifiedStreamingBuffer<256>: 384 push_with_timestamp (threshold 101 %), data, bounds" ;;
+        streamsource) echo "StreamingDataSource<256>: 384 update (default config, stops at 80 %), data" ;;
+        pipeline) echo "StreamingDataPipeline<Point2D, 256>: 2 sources x 64 points added by value, 4 update, current_data" ;;
+        aggmean) echo "aggregate::<256>, Mean, 256 -> 64 points" ;;
+        aggmedian) echo "aggregate::<256>, Median, 256 -> 64 points" ;;
+        aggminmax) echo "aggregate::<256>, MinMax, 256 -> 64 points" ;;
+        aggfirst) echo "aggregate::<256>, First, 256 -> 64 points" ;;
+        agglast) echo "aggregate::<256>, Last, 256 -> 64 points" ;;
+        aggmax) echo "aggregate::<256>, Max, 256 -> 64 points" ;;
+        aggmin) echo "aggregate::<256>, Min, 256 -> 64 points" ;;
+        lttb) echo "downsample_lttb::<256>, 256 -> 64 points" ;;
+        uniform) echo "downsample_uniform::<256>, 256 -> 64 points" ;;
+        bounds256) echo "calculate_bounds, series bounds, multi-series bounds, merge, with_padding, nice_bounds over 256 points" ;;
+        animvec) echo "ChartAnimator<heapless::Vec<f32, 256>>::value_at" ;;
+        animvecinto) echo "ChartAnimator<heapless::Vec<f32, 256>>::value_into" ;;
+        animseries) echo "ChartAnimator<StaticDataSeries<Point2D, 256>>::value_at" ;;
+        animseriesinto) echo "ChartAnimator<StaticDataSeries<Point2D, 256>>::value_into" ;;
+        animkeyframes) echo "ChartAnimator of f32/i32/IntPoint, MultiStateAnimator<Point2D, 8> value_at/value_into" ;;
+        animstream) echo "StreamingAnimator<Point2D> (100-point window), 150 push_data; TimeBasedProgress" ;;
+        hittest256) echo "find_nearest_point over StaticDataSeries<Point2D, 256>, 16 queries, full and zoomed" ;;
+        zoompan) echo "DataViewport zoom, zoom_at_screen, pan, pan_screen, data_to_screen, screen_to_data, reset" ;;
+        pool) echo "MemoryPool<64, 32>: 33 allocate, 16 deallocate, stats, reset" ;;
+        poolmanager) echo "MemoryPoolManager<16, 8, 4, 2>: 12 allocate, 6 deallocate, all_stats, total_memory_usage" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+sizes="$(grep -m1 '^sizes ' <<<"$OUT" || true)"
+echo "Peak stack of the non-drawing paths, including the data each scenario"
+echo "builds on its own stack"
+echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes })"
+echo
+echo "| Scenario | Peak stack (bytes) | Check (FNV-1a) |"
+echo "|---|---:|---|"
+over=0
+failed=0
+rows=0
+while read -r name ok stack check; do
+    ok="${ok#ok=}"; stack="${stack#stack=}"; check="${check#check=}"
+    echo "| $name: $(describe "$name") | $stack | $check |"
+    rows=$((rows + 1))
+    [ "$ok" = "true" ] || { log "error: $name: the scenario's results were not as expected (ok=false)"; failed=1; }
+    if [ -n "$max" ] && [ "$stack" -gt "$max" ]; then
+        log "FAIL: $name uses $stack bytes, limit is $max"
+        over=1
+    fi
+done < <(grep -E '^[a-z0-9]+ ok=(true|false) stack=[0-9]+ check=[0-9a-f]+$' <<<"$OUT")
+[ "$rows" -eq "$EXPECTED_ROWS" ] || { log "error: expected $EXPECTED_ROWS scenarios, got $rows"; failed=1; }
+
+if [ -n "$frames" ]; then
+    sysroot="$(rustc --print sysroot)"
+    objdump="$(ls "$sysroot"/lib/rustlib/*/bin/llvm-objdump 2>/dev/null | head -1 || true)"
+    if [ -z "$objdump" ] && command -v rustup >/dev/null; then
+        rustup component add llvm-tools >&2
+        objdump="$(ls "$sysroot"/lib/rustlib/*/bin/llvm-objdump 2>/dev/null | head -1 || true)"
+    fi
+    if [ -z "$objdump" ]; then
+        log "error: --frames needs llvm-objdump (rustup component add llvm-tools)"
+        exit 1
+    fi
+    echo
+    echo "Largest stack frames (push + sub sp in each prologue; LTO inlines much"
+    echo "of the library into the scenario functions):"
+    echo
+    echo "| Frame (bytes) | Function |"
+    echo "|---:|---|"
+    "$objdump" -d --no-show-raw-insn -C "$ELF" | awk '
+        function hex(s,  i, v) { v = 0; s = tolower(s); for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
+        function flush() { if (fn != "") print frame "\t" fn }
+        /^[0-9a-f]+ </ { flush(); fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn); frame = 0; n = 0; next }
+        fn != "" && n < 12 {
+            n++
+            if ($0 ~ /\tpush(\.w)?\t\{/) { r = $0; sub(/.*\{/, "", r); sub(/\}.*/, "", r); frame += 4 * split(r, a, ",") }
+            else if ($0 ~ /\tstr(\.w)?\t[a-z0-9]+, \[sp, #-4\]!/) { frame += 4 }
+            else if ($0 ~ /\tsubw?(\.w)?\tsp, (sp, )?#0x/) { v = $0; sub(/.*#0x/, "", v); sub(/[^0-9a-fA-F].*/, "", v); frame += hex(v) }
+        }
+        END { flush() }' | sort -rn | head -n "$frames" \
+        | awk -F '\t' '{ f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
+fi
+
+[ "$failed" -eq 0 ] || exit 1
+[ "$over" -eq 0 ] || exit 1
