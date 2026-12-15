@@ -12,7 +12,21 @@ keywords = ["embedded", "graphics", "graph", "charts", "no_std"]
 categories = ["embedded", "graphics", "visualization"]
 readme = "README.md"
 # Keep generated reports and README images out of the published crate
-exclude = ["coverage_report/", "lcov.info", "docs/assets/", ".github/", "hardware/"]
+exclude = [
+    "coverage_report/",
+    "lcov.info",
+    "docs/assets/",
+    ".github/",
+    "hardware/",
+    "scripts/",
+    "docs/api/",
+    "docs/API_REVIEW.md",
+    "deny.toml",
+    "ROADMAP.md",
+]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 embedded-graphics = { version = "0.8", default-features = false }
