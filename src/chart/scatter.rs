@@ -27,6 +27,9 @@ pub struct ScatterChart<C: PixelColor> {
     y_axis: Option<crate::axes::LinearAxis<f32, C>>,
 }
 
+/// Largest marker size (diameter in pixels) that is drawn.
+const MAX_MARKER_SIZE: u32 = 512;
+
 /// Style configuration for scatter charts
 #[derive(Debug, Clone)]
 pub struct ScatterChartStyle<C: PixelColor> {
@@ -450,14 +453,21 @@ where
         // Get the target's bounding box to ensure we don't draw outside
         let target_bounds = target.bounding_box();
 
-        // Check if the point is within the target bounds (with some margin for the point size)
+        // Marker sizes are capped: a larger marker is never useful on an
+        // embedded display and would overflow the coordinate arithmetic.
+        let size = size.min(MAX_MARKER_SIZE);
         let radius = size / 2;
-        if center.x < target_bounds.top_left.x - radius as i32
-            || center.x
-                >= target_bounds.top_left.x + target_bounds.size.width as i32 + radius as i32
-            || center.y < target_bounds.top_left.y - radius as i32
-            || center.y
-                >= target_bounds.top_left.y + target_bounds.size.height as i32 + radius as i32
+
+        // Check if the point is within the target bounds (with some margin for the point size)
+        let (cx, cy, r) = (center.x as i64, center.y as i64, radius as i64);
+        let (bx, by) = (
+            target_bounds.top_left.x as i64,
+            target_bounds.top_left.y as i64,
+        );
+        if cx < bx - r
+            || cx >= bx + target_bounds.size.width as i64 + r
+            || cy < by - r
+            || cy >= by + target_bounds.size.height as i64 + r
         {
             // Point is outside the target bounds, skip drawing
             return Ok(());
