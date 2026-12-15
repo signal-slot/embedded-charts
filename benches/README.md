@@ -12,15 +12,14 @@ here if it is intended to be one.
 |---|---|---|
 | `simple_benchmarks` | Line/bar rendering, data series operations, cubic-spline interpolation (`smooth-curves`) | **Light (pull requests)** |
 | `memory_benchmarks` | Chart and series memory footprint, allocation patterns, per-feature overhead; the feature matrix target | **Light (pull requests)**, memory matrix |
-| `chart_benchmarks` | Line, curve, bar, pie, scatter and gauge rendering, animation updates, coordinate transforms, `MultiSeries`, sliding windows (`animations`), interpolation types and input scaling (`smooth-curves`) | Full |
-| `platform_benchmarks` | OLED, e-paper, TFT, Cortex-M0/M4 style workloads, streaming, dashboards | Full |
-| `v0_4_0_performance` | Display specific rendering, memory pools, rendering pipeline, data patterns | Full |
-| `baseline_performance` | Baseline line chart, allocation and transform numbers for regression tracking | Full |
+| `chart_benchmarks` | Line, curve, bar, pie, scatter and gauge rendering, OLED / e-paper / TFT display profiles, memory-constrained, ECG streaming and 3-chart dashboard scenarios (formerly `platform_benchmarks`), animation updates, coordinate transforms, `MultiSeries`, sliding windows (`animations`), interpolation types and input scaling (`smooth-curves`) | Full |
 | `display_optimizations` | Display-specific optimisation paths | Full |
 | `simple_display_bench` | Small display rendering smoke benchmark | Full |
 | `platform_optimizations` | Platform optimisation paths | Full |
 | `chart_types_draw` | One draw of gauge (default, 3 zones), scatter, stacked bars/lines, curve, heatmap, box plot, error bars, line with legend+axes+grid and a 2-panel dashboard into a 320x240 `Rgb565` call-counting target and frame buffer; needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars` (`cargo bench --all-features --bench chart_types_draw -- --quick`) | Full |
 | `aa_smooth_draw` | One draw of an anti-aliased 32-point line, 5-slice pie, donut, 32 circle scatter markers and a 32-point smoothed line into an in-memory frame buffer, at 128x64 `BinaryColor` (`_bw`) and 320x240 `Rgb565` (`_565`); needs `std`, `line`, `pie`, `scatter`, `anti-aliasing` (`cargo bench --bench aa_smooth_draw --all-features`) | Full |
+
+The former `platform_benchmarks` groups (`oled_display`, `epaper_display`, `tft_display`, `memory_constrained`, `streaming`, `dashboard`) keep their names inside `chart_benchmarks`, but criterion stores them under that target, so old baselines saved with `--save-baseline` against `platform_benchmarks` do not carry over.
 
 `aa_smooth_draw` scenarios are `aa_line`, `aa_pie`, `aa_donut`, `aa_scatter` and
 `smooth_line`, each with the suffix `_bw` or `_565`. Host-only numbers (AMD Ryzen 9

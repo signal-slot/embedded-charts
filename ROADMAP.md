@@ -33,6 +33,9 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 - Remove outdated planning documents under `docs/`.
 - Fix the Dependabot configuration (assignee and labels that do not exist).
 
+Status:
+- Done: the overlapping benches are merged. `v0_4_0_performance`, `baseline_performance` and `platform_benchmarks` are removed; the platform display and streaming scenarios that draw real charts moved into `chart_benchmarks`, and the cases that only simulated work without calling the library were dropped.
+
 ### v0.5.0: Proof on real hardware
 
 - Add examples that run on real boards (for example STM32 or ESP32 with SSD1306 / ST7789).
