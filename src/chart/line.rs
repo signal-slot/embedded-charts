@@ -495,16 +495,20 @@ where
 
         // Normalize to 0-1 range using math abstraction
         let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
-            let range_x = f32::from_number(max_x - min_x);
-            let offset_x = f32::from_number(data_x - min_x);
+            // Subtract in `f32`: the fixed-point `Number` overflows on a
+            // range wider than its integer part.
+            let range_x = f32::from_number(max_x) - f32::from_number(min_x);
+            let offset_x = f32::from_number(data_x) - f32::from_number(min_x);
             (offset_x / range_x).to_number()
         } else {
             0.5f32.to_number()
         };
 
         let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
-            let range_y = f32::from_number(max_y - min_y);
-            let offset_y = f32::from_number(data_y - min_y);
+            // Subtract in `f32`: the fixed-point `Number` overflows on a
+            // range wider than its integer part.
+            let range_y = f32::from_number(max_y) - f32::from_number(min_y);
+            let offset_y = f32::from_number(data_y) - f32::from_number(min_y);
             (offset_y / range_y).to_number()
         } else {
             0.5f32.to_number()
