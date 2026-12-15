@@ -472,6 +472,19 @@ where
             // Point is outside the target bounds, skip drawing
             return Ok(());
         }
+        // embedded-graphics adds the marker extent to the coordinates without
+        // checking for overflow: skip markers whose extent would leave `i32`.
+        let border_width = point_style
+            .border
+            .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
+        let extent = size as i64 + 2 * border_width + 4;
+        if cx - extent < i32::MIN as i64
+            || cx + extent > i32::MAX as i64
+            || cy - extent < i32::MIN as i64
+            || cy + extent > i32::MAX as i64
+        {
+            return Ok(());
+        }
 
         #[cfg(feature = "anti-aliasing")]
         if let (Some(aa), PointShape::Circle) = (&self.style.anti_alias, point_style.shape) {
@@ -579,7 +592,7 @@ where
 
         // Draw border if specified
         if let Some(border) = &point_style.border {
-            let border_style = PrimitiveStyle::with_stroke(border.color, border.width);
+            let border_style = PrimitiveStyle::with_stroke(border.color, border.width.min(MAX_MARKER_SIZE));
             match point_style.shape {
                 PointShape::Circle | PointShape::Star => {
                     Circle::new(

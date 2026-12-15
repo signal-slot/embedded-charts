@@ -201,3 +201,18 @@ fn regression_huge_margins_do_not_overflow() {
     assert_eq!(m.horizontal(), u32::MAX);
 }
 
+#[test]
+fn regression_marker_at_extreme_coordinates() {
+    // Huge margins push the drawing area to i32::MAX; the marker extent must
+    // not overflow inside embedded-graphics.
+    let chart = ScatterChart::<Rgb565>::builder()
+        .margins(Margins::all(u32::MAX))
+        .point_border(BorderStyle {
+            color: Rgb565::WHITE,
+            width: u32::MAX,
+        })
+        .build()
+        .unwrap();
+    draw(&chart, &[Point2D::new(1.0, 2.0)], vp40(), None);
+}
+
