@@ -171,12 +171,7 @@ fn entry<C: Px>(kind: usize, i: usize) -> LegendEntryType<C> {
                 color: c,
                 width: 1,
                 pattern: LinePattern::Solid,
-                marker: Some(MarkerStyle {
-                    shape: MarkerShape::Circle,
-                    color: c,
-                    size: 5,
-                    filled: true,
-                }),
+                marker: Some(MarkerStyle::new(MarkerShape::Circle, c, 5, true)),
             },
             1 => LegendEntryType::Bar {
                 color: c,

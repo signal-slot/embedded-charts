@@ -5,6 +5,7 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Legend position options
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum LegendPosition {
     /// Top of the chart
     Top,
@@ -43,6 +44,7 @@ pub enum LegendAlignment {
 
 /// Margins around the legend
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LegendMargins {
     /// Top margin
     pub top: u32,
@@ -340,6 +342,36 @@ impl LegendMargins {
     /// Get total vertical margins
     pub const fn vertical(&self) -> u32 {
         self.top + self.bottom
+    }
+}
+
+impl LegendMargins {
+    /// Set the top
+    #[must_use]
+    pub fn with_top(mut self, top: u32) -> Self {
+        self.top = top;
+        self
+    }
+
+    /// Set the right
+    #[must_use]
+    pub fn with_right(mut self, right: u32) -> Self {
+        self.right = right;
+        self
+    }
+
+    /// Set the bottom
+    #[must_use]
+    pub fn with_bottom(mut self, bottom: u32) -> Self {
+        self.bottom = bottom;
+        self
+    }
+
+    /// Set the left
+    #[must_use]
+    pub fn with_left(mut self, left: u32) -> Self {
+        self.left = left;
+        self
     }
 }
 
