@@ -719,6 +719,21 @@ where
                 && y < by + target_bounds.size.height as i64 + 10
         };
         if in_bounds(p1) || in_bounds(p2) {
+            // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
+            // for thick lines: skip segments too long for that, and thin the
+            // stroke until the product fits.
+            let dx = p1.x as i64 - p2.x as i64;
+            let dy = p1.y as i64 - p2.y as i64;
+            let len2 = dx * dx + dy * dy;
+            if len2 > 1 << 28 {
+                return Ok(());
+            }
+            let mut line_style = line_style;
+            while line_style.stroke_width > 1
+                && (2 * line_style.stroke_width as i64).pow(2) * len2 > i32::MAX as i64
+            {
+                line_style.stroke_width /= 2;
+            }
             Line::new(p1, p2)
                 .into_styled(line_style)
                 .draw(target)
@@ -735,7 +750,7 @@ where
         self.style
             .connection_style
             .as_ref()
-            .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width))
+            .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width.min(MAX_MARKER_SIZE)))
     }
 
     /// Streaming draw path (no collision detection): every data point is
