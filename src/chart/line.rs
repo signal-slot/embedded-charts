@@ -1134,6 +1134,345 @@ where
     }
 }
 
+impl<C: PixelColor + 'static> AxisChart<C> for LineChart<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    type XAxis = crate::axes::LinearAxis<f32, C>;
+    type YAxis = crate::axes::LinearAxis<f32, C>;
+
+    fn set_x_axis(&mut self, axis: crate::axes::LinearAxis<f32, C>) {
+        self.x_axis = Some(axis);
+    }
+
+    fn set_y_axis(&mut self, axis: crate::axes::LinearAxis<f32, C>) {
+        self.y_axis = Some(axis);
+    }
+
+    fn x_axis(&self) -> ChartResult<&crate::axes::LinearAxis<f32, C>> {
+        self.x_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
+    }
+
+    fn y_axis(&self) -> ChartResult<&crate::axes::LinearAxis<f32, C>> {
+        self.y_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
+    }
+}
+
+/// Animated line chart that extends LineChart with animation capabilities
+#[cfg(feature = "animations")]
+#[derive(Debug)]
+pub struct AnimatedLineChart<C: PixelColor> {
+    /// Base line chart
+    base_chart: LineChart<C>,
+    /// Current animated data (interpolated values)
+    current_data: Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>>,
+}
+
+#[cfg(feature = "animations")]
+impl<C: PixelColor + 'static> AnimatedLineChart<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    /// Create a new animated line chart
+    pub fn new() -> Self {
+        Self {
+            base_chart: LineChart::new(),
+            current_data: None,
+        }
+    }
+
+    /// Create a builder for configuring the animated line chart
+    pub fn builder() -> AnimatedLineChartBuilder<C> {
+        AnimatedLineChartBuilder::new()
+    }
+
+    /// Set the line style
+    pub fn set_style(&mut self, style: LineChartStyle<C>) {
+        self.base_chart.set_style(style);
+    }
+
+    /// Get the current line style
+    pub fn style(&self) -> &LineChartStyle<C> {
+        self.base_chart.style()
+    }
+
+    /// Set the chart configuration
+    pub fn set_config(&mut self, config: ChartConfig<C>) {
+        self.base_chart.set_config(config);
+    }
+
+    /// Get the chart configuration
+    pub fn config(&self) -> &ChartConfig<C> {
+        self.base_chart.config()
+    }
+
+    /// Set the grid system
+    pub fn set_grid(&mut self, grid: Option<crate::grid::GridSystem<C>>) {
+        self.base_chart.set_grid(grid);
+    }
+
+    /// Get the grid system
+    pub fn grid(&self) -> Option<&crate::grid::GridSystem<C>> {
+        self.base_chart.grid()
+    }
+
+    /// Set the current animated data for rendering
+    pub fn set_animated_data(
+        &mut self,
+        data: Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>>,
+    ) {
+        self.current_data = data;
+    }
+
+    /// Get the current animated data
+    pub fn animated_data(
+        &self,
+    ) -> Option<&crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
+        self.current_data.as_ref()
+    }
+
+    /// Get access to the base chart for configuration
+    pub fn base_chart(&self) -> &LineChart<C> {
+        &self.base_chart
+    }
+
+    /// Get mutable access to the base chart for configuration
+    pub fn base_chart_mut(&mut self) -> &mut LineChart<C> {
+        &mut self.base_chart
+    }
+
+    /// Interpolate between two data series using a ChartAnimator
+    pub fn interpolate_with_animator(
+        animator: &crate::animation::ChartAnimator<
+            crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
+        >,
+        progress: crate::animation::Progress,
+    ) -> Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
+        // Interpolate in place from the borrowed states: no copies of the two
+        // series are made on the stack.
+        let mut result = crate::data::series::StaticDataSeries::new();
+        if animator.value_into(progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(feature = "animations")]
+impl<C: PixelColor + 'static> Default for AnimatedLineChart<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(feature = "animations")]
+impl<C: PixelColor + 'static> Chart<C> for AnimatedLineChart<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    type Data = crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>;
+    type Config = ChartConfig<C>;
+
+    fn draw<D>(
+        &self,
+        data: &Self::Data,
+        config: &Self::Config,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+        Self::Data: crate::data::DataSeries,
+        <Self::Data as crate::data::DataSeries>::Item: crate::data::DataPoint,
+        <<Self::Data as crate::data::DataSeries>::Item as crate::data::DataPoint>::X:
+            Into<f32> + Copy + PartialOrd,
+        <<Self::Data as crate::data::DataSeries>::Item as crate::data::DataPoint>::Y:
+            Into<f32> + Copy + PartialOrd,
+    {
+        // Use animated data if available, otherwise use provided data
+        if let Some(ref animated_data) = self.current_data {
+            self.base_chart
+                .draw(animated_data, config, viewport, target)
+        } else {
+            self.base_chart.draw(data, config, viewport, target)
+        }
+    }
+}
+
+#[cfg(feature = "animations")]
+impl<C: PixelColor + 'static> crate::chart::traits::AnimatedChart<C> for AnimatedLineChart<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    type AnimatedData = crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>;
+
+    fn draw_animated<D>(
+        &self,
+        data: &Self::Data,
+        config: &Self::Config,
+        viewport: Rectangle,
+        target: &mut D,
+        _progress: crate::animation::Progress,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        // Use the provided data which should already be interpolated by the caller
+        self.base_chart.draw(data, config, viewport, target)
+    }
+
+    fn create_transition_animator(
+        &self,
+        from_data: Self::AnimatedData,
+        to_data: Self::AnimatedData,
+        easing: crate::animation::EasingFunction,
+    ) -> crate::animation::ChartAnimator<Self::AnimatedData> {
+        crate::animation::ChartAnimator::new(from_data, to_data, easing)
+    }
+
+    fn extract_animated_data(&self, data: &Self::Data) -> ChartResult<Self::AnimatedData> {
+        // Clone the data series for animation
+        Ok(data.clone())
+    }
+}
+
+/// Builder for animated line charts
+#[cfg(feature = "animations")]
+#[derive(Debug)]
+pub struct AnimatedLineChartBuilder<C: PixelColor> {
+    base_builder: LineChartBuilder<C>,
+    frame_rate: u32,
+}
+
+#[cfg(feature = "animations")]
+impl<C: PixelColor + 'static> AnimatedLineChartBuilder<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    /// Create a new animated line chart builder
+    pub fn new() -> Self {
+        Self {
+            base_builder: LineChartBuilder::new(),
+            frame_rate: 60,
+        }
+    }
+
+    /// Set the target frame rate
+    pub fn frame_rate(mut self, fps: u32) -> Self {
+        self.frame_rate = fps.clamp(1, 120);
+        self
+    }
+
+    /// Set the line color
+    pub fn line_color(mut self, color: C) -> Self {
+        self.base_builder = self.base_builder.line_color(color);
+        self
+    }
+
+    /// Draw the line anti-aliased, blended against `background` (the
+    /// color the chart line is drawn over). Requires the `anti-aliasing`
+    /// feature; see [`crate::render::aa::AntiAlias::over`].
+    #[cfg(feature = "anti-aliasing")]
+    pub fn anti_alias(mut self, background: C) -> Self
+    where
+        C: Into<embedded_graphics::pixelcolor::Rgb888>,
+        embedded_graphics::pixelcolor::Rgb888: Into<C>,
+    {
+        self.base_builder = self.base_builder.anti_alias(background);
+        self
+    }
+
+    /// Set the line width
+    pub fn line_width(mut self, width: u32) -> Self {
+        self.base_builder = self.base_builder.line_width(width);
+        self
+    }
+
+    /// Enable area fill with color
+    pub fn fill_area(mut self, color: C) -> Self {
+        self.base_builder = self.base_builder.fill_area(color);
+        self
+    }
+
+    /// Add markers to data points
+    pub fn with_markers(mut self, marker_style: MarkerStyle<C>) -> Self {
+        self.base_builder = self.base_builder.with_markers(marker_style);
+        self
+    }
+
+    /// Set the chart title
+    pub fn with_title(mut self, title: &str) -> Self {
+        self.base_builder = self.base_builder.with_title(title);
+        self
+    }
+
+    /// Set the background color
+    pub fn background_color(mut self, color: C) -> Self {
+        self.base_builder = self.base_builder.background_color(color);
+        self
+    }
+
+    /// Set chart margins
+    pub fn margins(mut self, margins: Margins) -> Self {
+        self.base_builder = self.base_builder.margins(margins);
+        self
+    }
+
+    /// Enable smooth lines
+    pub fn smooth(mut self, smooth: bool) -> Self {
+        self.base_builder = self.base_builder.smooth(smooth);
+        self
+    }
+
+    /// Set the number of subdivisions for smooth curves
+    pub fn smooth_subdivisions(mut self, subdivisions: u32) -> Self {
+        self.base_builder = self.base_builder.smooth_subdivisions(subdivisions);
+        self
+    }
+
+    /// Add grid system
+    pub fn with_grid(mut self, grid: crate::grid::GridSystem<C>) -> Self {
+        self.base_builder = self.base_builder.with_grid(grid);
+        self
+    }
+
+    /// Add X-axis
+    pub fn with_x_axis(mut self, axis: crate::axes::LinearAxis<f32, C>) -> Self {
+        self.base_builder = self.base_builder.with_x_axis(axis);
+        self
+    }
+
+    /// Add Y-axis
+    pub fn with_y_axis(mut self, axis: crate::axes::LinearAxis<f32, C>) -> Self {
+        self.base_builder = self.base_builder.with_y_axis(axis);
+        self
+    }
+
+    /// Build the animated line chart
+    pub fn build(self) -> ChartResult<AnimatedLineChart<C>> {
+        let base_chart = self.base_builder.build()?;
+
+        Ok(AnimatedLineChart {
+            base_chart,
+            current_data: None,
+        })
+    }
+}
+
+#[cfg(feature = "animations")]
+impl<C: PixelColor + 'static> Default for AnimatedLineChartBuilder<C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1714,344 +2053,5 @@ mod tests {
         // Since axes range from -50 to 50 and -100 to 100, origin should be centered
         assert_eq!(screen_point.x, 99); // Center X with margins
         assert_eq!(screen_point.y, 50); // Center Y with margins
-    }
-}
-
-impl<C: PixelColor + 'static> AxisChart<C> for LineChart<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    type XAxis = crate::axes::LinearAxis<f32, C>;
-    type YAxis = crate::axes::LinearAxis<f32, C>;
-
-    fn set_x_axis(&mut self, axis: crate::axes::LinearAxis<f32, C>) {
-        self.x_axis = Some(axis);
-    }
-
-    fn set_y_axis(&mut self, axis: crate::axes::LinearAxis<f32, C>) {
-        self.y_axis = Some(axis);
-    }
-
-    fn x_axis(&self) -> ChartResult<&crate::axes::LinearAxis<f32, C>> {
-        self.x_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
-    }
-
-    fn y_axis(&self) -> ChartResult<&crate::axes::LinearAxis<f32, C>> {
-        self.y_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
-    }
-}
-
-/// Animated line chart that extends LineChart with animation capabilities
-#[cfg(feature = "animations")]
-#[derive(Debug)]
-pub struct AnimatedLineChart<C: PixelColor> {
-    /// Base line chart
-    base_chart: LineChart<C>,
-    /// Current animated data (interpolated values)
-    current_data: Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>>,
-}
-
-#[cfg(feature = "animations")]
-impl<C: PixelColor + 'static> AnimatedLineChart<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    /// Create a new animated line chart
-    pub fn new() -> Self {
-        Self {
-            base_chart: LineChart::new(),
-            current_data: None,
-        }
-    }
-
-    /// Create a builder for configuring the animated line chart
-    pub fn builder() -> AnimatedLineChartBuilder<C> {
-        AnimatedLineChartBuilder::new()
-    }
-
-    /// Set the line style
-    pub fn set_style(&mut self, style: LineChartStyle<C>) {
-        self.base_chart.set_style(style);
-    }
-
-    /// Get the current line style
-    pub fn style(&self) -> &LineChartStyle<C> {
-        self.base_chart.style()
-    }
-
-    /// Set the chart configuration
-    pub fn set_config(&mut self, config: ChartConfig<C>) {
-        self.base_chart.set_config(config);
-    }
-
-    /// Get the chart configuration
-    pub fn config(&self) -> &ChartConfig<C> {
-        self.base_chart.config()
-    }
-
-    /// Set the grid system
-    pub fn set_grid(&mut self, grid: Option<crate::grid::GridSystem<C>>) {
-        self.base_chart.set_grid(grid);
-    }
-
-    /// Get the grid system
-    pub fn grid(&self) -> Option<&crate::grid::GridSystem<C>> {
-        self.base_chart.grid()
-    }
-
-    /// Set the current animated data for rendering
-    pub fn set_animated_data(
-        &mut self,
-        data: Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>>,
-    ) {
-        self.current_data = data;
-    }
-
-    /// Get the current animated data
-    pub fn animated_data(
-        &self,
-    ) -> Option<&crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
-        self.current_data.as_ref()
-    }
-
-    /// Get access to the base chart for configuration
-    pub fn base_chart(&self) -> &LineChart<C> {
-        &self.base_chart
-    }
-
-    /// Get mutable access to the base chart for configuration
-    pub fn base_chart_mut(&mut self) -> &mut LineChart<C> {
-        &mut self.base_chart
-    }
-
-    /// Interpolate between two data series using a ChartAnimator
-    pub fn interpolate_with_animator(
-        animator: &crate::animation::ChartAnimator<
-            crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
-        >,
-        progress: crate::animation::Progress,
-    ) -> Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
-        // Interpolate in place from the borrowed states: no copies of the two
-        // series are made on the stack.
-        let mut result = crate::data::series::StaticDataSeries::new();
-        if animator.value_into(progress, &mut result) {
-            Some(result)
-        } else {
-            None
-        }
-    }
-}
-
-#[cfg(feature = "animations")]
-impl<C: PixelColor + 'static> Default for AnimatedLineChart<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[cfg(feature = "animations")]
-impl<C: PixelColor + 'static> Chart<C> for AnimatedLineChart<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    type Data = crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>;
-    type Config = ChartConfig<C>;
-
-    fn draw<D>(
-        &self,
-        data: &Self::Data,
-        config: &Self::Config,
-        viewport: Rectangle,
-        target: &mut D,
-    ) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-        Self::Data: crate::data::DataSeries,
-        <Self::Data as crate::data::DataSeries>::Item: crate::data::DataPoint,
-        <<Self::Data as crate::data::DataSeries>::Item as crate::data::DataPoint>::X:
-            Into<f32> + Copy + PartialOrd,
-        <<Self::Data as crate::data::DataSeries>::Item as crate::data::DataPoint>::Y:
-            Into<f32> + Copy + PartialOrd,
-    {
-        // Use animated data if available, otherwise use provided data
-        if let Some(ref animated_data) = self.current_data {
-            self.base_chart
-                .draw(animated_data, config, viewport, target)
-        } else {
-            self.base_chart.draw(data, config, viewport, target)
-        }
-    }
-}
-
-#[cfg(feature = "animations")]
-impl<C: PixelColor + 'static> crate::chart::traits::AnimatedChart<C> for AnimatedLineChart<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    type AnimatedData = crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>;
-
-    fn draw_animated<D>(
-        &self,
-        data: &Self::Data,
-        config: &Self::Config,
-        viewport: Rectangle,
-        target: &mut D,
-        _progress: crate::animation::Progress,
-    ) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-    {
-        // Use the provided data which should already be interpolated by the caller
-        self.base_chart.draw(data, config, viewport, target)
-    }
-
-    fn create_transition_animator(
-        &self,
-        from_data: Self::AnimatedData,
-        to_data: Self::AnimatedData,
-        easing: crate::animation::EasingFunction,
-    ) -> crate::animation::ChartAnimator<Self::AnimatedData> {
-        crate::animation::ChartAnimator::new(from_data, to_data, easing)
-    }
-
-    fn extract_animated_data(&self, data: &Self::Data) -> ChartResult<Self::AnimatedData> {
-        // Clone the data series for animation
-        Ok(data.clone())
-    }
-}
-
-/// Builder for animated line charts
-#[cfg(feature = "animations")]
-#[derive(Debug)]
-pub struct AnimatedLineChartBuilder<C: PixelColor> {
-    base_builder: LineChartBuilder<C>,
-    frame_rate: u32,
-}
-
-#[cfg(feature = "animations")]
-impl<C: PixelColor + 'static> AnimatedLineChartBuilder<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    /// Create a new animated line chart builder
-    pub fn new() -> Self {
-        Self {
-            base_builder: LineChartBuilder::new(),
-            frame_rate: 60,
-        }
-    }
-
-    /// Set the target frame rate
-    pub fn frame_rate(mut self, fps: u32) -> Self {
-        self.frame_rate = fps.clamp(1, 120);
-        self
-    }
-
-    /// Set the line color
-    pub fn line_color(mut self, color: C) -> Self {
-        self.base_builder = self.base_builder.line_color(color);
-        self
-    }
-
-    /// Draw the line anti-aliased, blended against `background` (the
-    /// color the chart line is drawn over). Requires the `anti-aliasing`
-    /// feature; see [`crate::render::aa::AntiAlias::over`].
-    #[cfg(feature = "anti-aliasing")]
-    pub fn anti_alias(mut self, background: C) -> Self
-    where
-        C: Into<embedded_graphics::pixelcolor::Rgb888>,
-        embedded_graphics::pixelcolor::Rgb888: Into<C>,
-    {
-        self.base_builder = self.base_builder.anti_alias(background);
-        self
-    }
-
-    /// Set the line width
-    pub fn line_width(mut self, width: u32) -> Self {
-        self.base_builder = self.base_builder.line_width(width);
-        self
-    }
-
-    /// Enable area fill with color
-    pub fn fill_area(mut self, color: C) -> Self {
-        self.base_builder = self.base_builder.fill_area(color);
-        self
-    }
-
-    /// Add markers to data points
-    pub fn with_markers(mut self, marker_style: MarkerStyle<C>) -> Self {
-        self.base_builder = self.base_builder.with_markers(marker_style);
-        self
-    }
-
-    /// Set the chart title
-    pub fn with_title(mut self, title: &str) -> Self {
-        self.base_builder = self.base_builder.with_title(title);
-        self
-    }
-
-    /// Set the background color
-    pub fn background_color(mut self, color: C) -> Self {
-        self.base_builder = self.base_builder.background_color(color);
-        self
-    }
-
-    /// Set chart margins
-    pub fn margins(mut self, margins: Margins) -> Self {
-        self.base_builder = self.base_builder.margins(margins);
-        self
-    }
-
-    /// Enable smooth lines
-    pub fn smooth(mut self, smooth: bool) -> Self {
-        self.base_builder = self.base_builder.smooth(smooth);
-        self
-    }
-
-    /// Set the number of subdivisions for smooth curves
-    pub fn smooth_subdivisions(mut self, subdivisions: u32) -> Self {
-        self.base_builder = self.base_builder.smooth_subdivisions(subdivisions);
-        self
-    }
-
-    /// Add grid system
-    pub fn with_grid(mut self, grid: crate::grid::GridSystem<C>) -> Self {
-        self.base_builder = self.base_builder.with_grid(grid);
-        self
-    }
-
-    /// Add X-axis
-    pub fn with_x_axis(mut self, axis: crate::axes::LinearAxis<f32, C>) -> Self {
-        self.base_builder = self.base_builder.with_x_axis(axis);
-        self
-    }
-
-    /// Add Y-axis
-    pub fn with_y_axis(mut self, axis: crate::axes::LinearAxis<f32, C>) -> Self {
-        self.base_builder = self.base_builder.with_y_axis(axis);
-        self
-    }
-
-    /// Build the animated line chart
-    pub fn build(self) -> ChartResult<AnimatedLineChart<C>> {
-        let base_chart = self.base_builder.build()?;
-
-        Ok(AnimatedLineChart {
-            base_chart,
-            current_data: None,
-        })
-    }
-}
-
-#[cfg(feature = "animations")]
-impl<C: PixelColor + 'static> Default for AnimatedLineChartBuilder<C>
-where
-    C: From<embedded_graphics::pixelcolor::Rgb565>,
-{
-    fn default() -> Self {
-        Self::new()
     }
 }
