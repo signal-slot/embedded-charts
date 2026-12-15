@@ -254,7 +254,7 @@ proptest! {
         ];
         let mut cur = Some(l);
         for s in steps {
-            cur = cur.and_then(|c| s(c));
+            cur = cur.and_then(s);
         }
         if let Some(c) = cur {
             let _ = c.validate();
