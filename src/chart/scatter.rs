@@ -739,12 +739,12 @@ where
             let dx = p1.x as i64 - p2.x as i64;
             let dy = p1.y as i64 - p2.y as i64;
             let len2 = dx * dx + dy * dy;
-            if len2 > 1 << 28 {
+            if len2 > 1 << 26 {
                 return Ok(());
             }
             let mut line_style = line_style;
             while line_style.stroke_width > 1
-                && (2 * line_style.stroke_width as i64).pow(2) * len2 > i32::MAX as i64
+                && (2 * line_style.stroke_width as i64).pow(2) * len2 > 1 << 28
             {
                 line_style.stroke_width /= 2;
             }

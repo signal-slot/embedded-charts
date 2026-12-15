@@ -216,12 +216,7 @@ fn regression_huge_connection_width() {
         .margins(Margins::all(0))
         .build()
         .unwrap();
-    draw(
-        &chart,
-        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
-        vp40(),
-        None,
-    );
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp40(), None);
 }
 
 #[test]
@@ -236,19 +231,9 @@ fn regression_connection_next_to_i32_max() {
         .margins(Margins::all(u32::MAX))
         .build()
         .unwrap();
-    draw(
-        &chart,
-        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
-        vp40(),
-        None,
-    );
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp40(), None);
     let vp = Rectangle::new(Point::new(i32::MAX - 5, i32::MAX - 5), Size::new(5, 5));
-    draw(
-        &chart,
-        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
-        vp,
-        None,
-    );
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
 }
 
 #[test]
@@ -263,16 +248,8 @@ fn regression_connection_segment_length_overflow() {
         .margins(Margins::all(0))
         .build()
         .unwrap();
-    let vp = Rectangle::new(
-        Point::new(i32::MIN, i32::MIN),
-        Size::new(u32::MAX, u32::MAX),
-    );
-    draw(
-        &chart,
-        &[Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)],
-        vp,
-        None,
-    );
+    let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX));
+    draw(&chart, &[Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)], vp, None);
 }
 
 #[test]
@@ -297,12 +274,35 @@ fn regression_distance_color_mapping_large_values() {
 }
 
 #[test]
+fn regression_thick_connection_accumulator_overflow() {
+    // embedded-graphics squares an accumulator that grows with the segment
+    // length: long thick segments overflowed `i32` there.
+    for width in [1u32, 2, 3, 16, 512] {
+        let chart = ScatterChart::<Rgb565>::builder()
+            .with_connections(ConnectionStyle {
+                color: Rgb565::GREEN,
+                width,
+                pattern: LinePattern::Solid,
+            })
+            .point_size(0)
+            .margins(Margins::all(0))
+            .build()
+            .unwrap();
+        for side in [100u32, 2000, 8000, 8192, 9000, 16_000, 30_000] {
+            let vp = Rectangle::new(Point::new(0, 0), Size::new(side, side));
+            let pts = [Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)];
+            // the target is not clipped: keep the pixel count in check
+            if width <= 3 || side <= 2000 {
+                draw(&chart, &pts, vp, None);
+            }
+        }
+    }
+}
+
+#[test]
 fn regression_huge_margins_do_not_overflow() {
     let m = Margins::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX);
-    let r = m.apply_to(Rectangle::new(
-        Point::new(i32::MAX, i32::MIN),
-        Size::new(5, 5),
-    ));
+    let r = m.apply_to(Rectangle::new(Point::new(i32::MAX, i32::MIN), Size::new(5, 5)));
     assert_eq!(r.size, Size::zero());
     assert_eq!(m.horizontal(), u32::MAX);
 }
@@ -330,11 +330,7 @@ fn regression_drawing_area_at_i32_edge() {
         .build()
         .unwrap();
     let pts = [Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)];
-    for (x, y) in [
-        (i32::MAX - 3, i32::MAX - 3),
-        (i32::MIN, i32::MIN),
-        (i32::MAX, 0),
-    ] {
+    for (x, y) in [(i32::MAX - 3, i32::MAX - 3), (i32::MIN, i32::MIN), (i32::MAX, 0)] {
         let vp = Rectangle::new(Point::new(x, y), Size::new(u32::MAX, u32::MAX));
         draw(&chart, &pts, vp, None);
     }
@@ -360,19 +356,9 @@ fn regression_marker_doubled_coordinates_overflow() {
     // i32::MAX / 2 overflowed even with a small marker.
     let chart = ScatterChart::<Rgb565>::new();
     let vp = Rectangle::new(Point::new(i32::MAX / 2 + 100, 0), Size::new(50, 50));
-    draw(
-        &chart,
-        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
-        vp,
-        None,
-    );
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
     let vp = Rectangle::new(Point::new(i32::MIN + 5, i32::MIN + 5), Size::new(50, 50));
-    draw(
-        &chart,
-        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
-        vp,
-        None,
-    );
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
 }
 
 #[test]
@@ -386,16 +372,8 @@ fn regression_connection_segment_at_extreme_bounds() {
         .margins(Margins::all(0))
         .build()
         .unwrap();
-    let vp = Rectangle::new(
-        Point::new(i32::MAX - 20, i32::MAX - 20),
-        Size::new(100, 100),
-    );
-    draw(
-        &chart,
-        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
-        vp,
-        None,
-    );
+    let vp = Rectangle::new(Point::new(i32::MAX - 20, i32::MAX - 20), Size::new(100, 100));
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
 }
 
 #[test]
@@ -439,10 +417,7 @@ fn regression_collision_distance_overflow() {
         let pts = [Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)];
         draw(&chart, &pts, vp40(), None);
         // far apart on screen: the coordinate difference exceeds i32::MAX
-        let vp = Rectangle::new(
-            Point::new(i32::MIN, i32::MIN),
-            Size::new(u32::MAX, u32::MAX),
-        );
+        let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX));
         draw(&chart, &pts, vp, None);
     }
 }
@@ -469,3 +444,4 @@ fn collision_hide_still_hides_close_points() {
     .unwrap();
     assert_eq!(one.pixels(), two.pixels());
 }
+
