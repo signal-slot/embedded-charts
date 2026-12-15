@@ -138,6 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scatter collision detection no longer overflows** with huge point sizes, huge `min_distance` or points far apart: the check compares squared integer distances in `u64`, and the `Offset` strategy saturates.
 - **Scatter connection lines with a huge stroke width or very long segments no longer overflow** inside embedded-graphics' thick-line code: the width is capped at 512 px, thinned until it fits and segments longer than about 16k px are skipped.
 - **Scatter connection lines whose endpoints are next to the edge of the `i32` range are skipped** instead of overflowing in embedded-graphics' line stepping.
+- **Scatter distance-based colour mapping no longer overflows under `fixed-point` and `integer-math`** for large coordinates (squares of `I16F16`/scaled `i32` values); non-finite values count as 0 and the values are scaled before squaring.
 
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.

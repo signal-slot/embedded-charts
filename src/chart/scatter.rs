@@ -400,22 +400,28 @@ where
                 }
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
-                    let data_x: f32 = point.x().into();
-                    let data_y: f32 = point.y().into();
-                    let data_x_num = data_x.to_number();
-                    let data_y_num = data_y.to_number();
-                    let distance_squared = data_x_num * data_x_num + data_y_num * data_y_num;
-                    let distance = f32::from_number(Math::sqrt(distance_squared));
-
-                    // Normalize distance and map to color index
-                    let max_distance = {
-                        let max_x: f32 = data_bounds.max_x.into();
-                        let max_y: f32 = data_bounds.max_y.into();
-                        let max_x_num = max_x.to_number();
-                        let max_y_num = max_y.to_number();
-                        let max_distance_squared = max_x_num * max_x_num + max_y_num * max_y_num;
-                        f32::from_number(Math::sqrt(max_distance_squared))
+                    // Non-finite values count as 0. All four values are scaled
+                    // by one common factor so their squares fit the fixed-point
+                    // and integer `Number` types (integer-math scales by 1000); the ratio is
+                    // unchanged.
+                    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+                    let data_x = finite(point.x().into());
+                    let data_y = finite(point.y().into());
+                    let max_x = finite(data_bounds.max_x.into());
+                    let max_y = finite(data_bounds.max_y.into());
+                    let largest = data_x
+                        .abs()
+                        .max(data_y.abs())
+                        .max(max_x.abs())
+                        .max(max_y.abs());
+                    let k = if largest > 20.0 { 20.0 / largest } else { 1.0 };
+                    let norm = |x: f32, y: f32| {
+                        let x = (x * k).to_number();
+                        let y = (y * k).to_number();
+                        f32::from_number(Math::sqrt(x * x + y * y))
                     };
+                    let distance = norm(data_x, data_y);
+                    let max_distance = norm(max_x, max_y);
 
                     let norm_distance = if max_distance > 0.0 {
                         distance / max_distance
