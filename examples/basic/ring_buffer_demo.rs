@@ -39,12 +39,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _data_buffer: PointRingBuffer<100> = PointRingBuffer::new();
 
     // Configure ring buffer for real-time use
-    let config = RingBufferConfig {
-        overflow_mode: OverflowMode::Overwrite,
-        enable_events: true,
-        track_bounds: true,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new()
+        .with_overflow_mode(OverflowMode::Overwrite)
+        .with_enable_events(true)
+        .with_track_bounds(true);
     let mut streaming_buffer: RingBuffer<Point2D, 100> = RingBuffer::with_config(config);
 
     // Set up event handler
