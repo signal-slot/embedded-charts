@@ -129,7 +129,7 @@ mod fallback {
 
     impl F32Ops for f32 {
         fn floor(self) -> f32 {
-            if !(self.abs() < INT_LIMIT) {
+            if self.is_nan() || self.abs() >= INT_LIMIT {
                 return self;
             }
             let t = self as i32 as f32;
@@ -140,7 +140,7 @@ mod fallback {
             }
         }
         fn ceil(self) -> f32 {
-            if !(self.abs() < INT_LIMIT) {
+            if self.is_nan() || self.abs() >= INT_LIMIT {
                 return self;
             }
             let t = self as i32 as f32;
@@ -151,7 +151,7 @@ mod fallback {
             }
         }
         fn round(self) -> f32 {
-            if !(self.abs() < INT_LIMIT) {
+            if self.is_nan() || self.abs() >= INT_LIMIT {
                 return self;
             }
             if self >= 0.0 {
@@ -197,5 +197,36 @@ mod fallback {
             }
             exp(n * ln(self))
         }
+    }
+}
+
+#[cfg(all(test, not(any(feature = "floating-point", feature = "libm-math"))))]
+mod fallback_tests {
+    use super::F32Ops;
+
+    #[test]
+    fn non_finite_and_large_values_pass_through() {
+        for v in [
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            8_388_608.0,
+            -1.0e10,
+            3.0e38,
+        ] {
+            assert_eq!(F32Ops::floor(v), v);
+            assert_eq!(F32Ops::ceil(v), v);
+            assert_eq!(F32Ops::round(v), v);
+        }
+        assert!(F32Ops::floor(f32::NAN).is_nan());
+        assert!(F32Ops::ceil(f32::NAN).is_nan());
+        assert!(F32Ops::round(f32::NAN).is_nan());
+    }
+
+    #[test]
+    fn small_values_are_rounded() {
+        assert_eq!(F32Ops::floor(-1.5), -2.0);
+        assert_eq!(F32Ops::ceil(1.5), 2.0);
+        assert_eq!(F32Ops::round(2.5), 3.0);
+        assert_eq!(F32Ops::round(-2.5), -3.0);
     }
 }
