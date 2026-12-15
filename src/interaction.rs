@@ -276,12 +276,12 @@ impl DataViewport {
         let v = self.visible;
         let (span_x, span_y) = pixel_spans(screen);
         let norm_x = if span_x > 0 {
-            (at.x - screen.top_left.x) as f32 / span_x as f32
+            (at.x as i64 - screen.top_left.x as i64) as f32 / span_x as f32
         } else {
             0.5
         };
         let norm_y = if span_y > 0 {
-            (screen.top_left.y + span_y - at.y) as f32 / span_y as f32
+            (screen.top_left.y as i64 + span_y as i64 - at.y as i64) as f32 / span_y as f32
         } else {
             0.5
         };
