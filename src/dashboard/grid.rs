@@ -39,6 +39,14 @@ impl GridPosition {
     }
 }
 
+fn sat_i32(v: i64) -> i32 {
+    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn sat_u32(v: u64) -> u32 {
+    v.min(u64::from(u32::MAX)) as u32
+}
+
 /// Grid-based layout for arranging charts
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -65,28 +73,35 @@ impl GridLayout {
         position: GridPosition,
         spacing: u32,
     ) -> Rectangle {
-        let total_width = total_viewport.size.width;
-        let total_height = total_viewport.size.height;
+        // All arithmetic is done in 64 bits and saturated back, so any spacing,
+        // span, position or viewport origin is safe. `rows`/`cols` are public
+        // fields, so a zero is treated as one.
+        let rows = u64::from(self.rows.max(1));
+        let cols = u64::from(self.cols.max(1));
+        let spacing = u64::from(spacing);
 
-        // Calculate spacing requirements
-        let h_spacing = spacing * (self.cols as u32 - 1);
-        let v_spacing = spacing * (self.rows as u32 - 1);
+        let h_spacing = spacing * (cols - 1);
+        let v_spacing = spacing * (rows - 1);
 
         // Calculate cell dimensions
-        let cell_width = (total_width.saturating_sub(h_spacing)) / self.cols as u32;
-        let cell_height = (total_height.saturating_sub(v_spacing)) / self.rows as u32;
+        let cell_width = u64::from(total_viewport.size.width).saturating_sub(h_spacing) / cols;
+        let cell_height = u64::from(total_viewport.size.height).saturating_sub(v_spacing) / rows;
 
         // Calculate position
-        let x = total_viewport.top_left.x
-            + (position.col as i32 * (cell_width as i32 + spacing as i32));
-        let y = total_viewport.top_left.y
-            + (position.row as i32 * (cell_height as i32 + spacing as i32));
+        let x = sat_i32(
+            i64::from(total_viewport.top_left.x)
+                + i64::from(position.col) * (cell_width as i64 + spacing as i64),
+        );
+        let y = sat_i32(
+            i64::from(total_viewport.top_left.y)
+                + i64::from(position.row) * (cell_height as i64 + spacing as i64),
+        );
 
         // Calculate size with span
-        let width = (cell_width * position.col_span as u32)
-            + (spacing * position.col_span.saturating_sub(1) as u32);
-        let height = (cell_height * position.row_span as u32)
-            + (spacing * position.row_span.saturating_sub(1) as u32);
+        let col_span = u64::from(position.col_span);
+        let row_span = u64::from(position.row_span);
+        let width = sat_u32(cell_width * col_span + spacing * col_span.saturating_sub(1));
+        let height = sat_u32(cell_height * row_span + spacing * row_span.saturating_sub(1));
 
         Rectangle::new(Point::new(x, y), Size::new(width, height))
     }
