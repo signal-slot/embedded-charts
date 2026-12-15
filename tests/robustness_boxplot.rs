@@ -50,7 +50,7 @@ fn chart_with(
         .spacing(spacing)
         .margins(m)
         .background_color(Rgb565::WHITE);
-    b = if width % 2 == 0 {
+    b = if width & 1 == 0 {
         b.box_width_px(width as u32 * 1000)
     } else {
         b.box_width_fraction(frac)
