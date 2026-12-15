@@ -8,6 +8,15 @@ use super::gauge_spans::SpanTarget;
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
+#[cfg(not(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+)))]
 use crate::math::{Math, NumericConversion};
 use embedded_graphics::{
     draw_target::DrawTarget,
@@ -414,13 +423,9 @@ where
         let angle_rad = angle.to_radians();
         let needle_length =
             (self.style.arc_style.radius as f32 * self.style.needle_style.length) as u32;
-        let angle_num = angle_rad.to_number();
-        let needle_length_num = (needle_length as f32).to_number();
-
-        let needle_end_x =
-            center.x + f32::from_number(needle_length_num * Math::cos(angle_num)) as i32;
-        let needle_end_y =
-            center.y + f32::from_number(needle_length_num * Math::sin(angle_num)) as i32;
+        let (needle_dx, needle_dy) = polar(needle_length as f32, angle_rad);
+        let needle_end_x = center.x + needle_dx as i32;
+        let needle_end_y = center.y + needle_dy as i32;
 
         Line::new(center, Point::new(needle_end_x, needle_end_y))
             .into_styled(PrimitiveStyle::with_stroke(
@@ -438,18 +443,13 @@ where
             let arrow_angle = 0.5;
             let arrow_angle1 = angle_rad + arrow_angle;
             let arrow_angle2 = angle_rad - arrow_angle;
-            let arrow_angle1_num = arrow_angle1.to_number();
-            let arrow_angle2_num = arrow_angle2.to_number();
-            let arrow_length_num = (arrow_length as f32).to_number();
+            let (arrow_dx1, arrow_dy1) = polar(arrow_length as f32, arrow_angle1);
+            let (arrow_dx2, arrow_dy2) = polar(arrow_length as f32, arrow_angle2);
 
-            let arrow_x1 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle1_num)) as i32;
-            let arrow_y1 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle1_num)) as i32;
-            let arrow_x2 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle2_num)) as i32;
-            let arrow_y2 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle2_num)) as i32;
+            let arrow_x1 = needle_end_x - arrow_dx1 as i32;
+            let arrow_y1 = needle_end_y - arrow_dy1 as i32;
+            let arrow_x2 = needle_end_x - arrow_dx2 as i32;
+            let arrow_y2 = needle_end_y - arrow_dy2 as i32;
 
             Line::new(
                 Point::new(needle_end_x, needle_end_y),
@@ -837,7 +837,7 @@ impl<C: Copy> ArcBand<C> {
 /// [`DIRECTION_SCALE`] and rounded to integers.
 ///
 /// The angle is reduced to `[0, 45]` degrees by quadrant and octant symmetry
-/// before the [`Math`] backend's `cos`/`sin` are called, where every backend
+/// before the [`crate::math::Math`] backend's `cos`/`sin` are called, where every backend
 /// is accurate; an angle on an axis gives an exact axis vector.
 fn direction(degrees: f32) -> (i32, i32) {
     let mut a = degrees % 360.0;
@@ -850,11 +850,7 @@ fn direction(degrees: f32) -> (i32, i32) {
         if t <= 0.0 {
             return (1.0, 0.0);
         }
-        let t = t.to_radians().to_number();
-        (
-            f32::from_number(Math::cos(t)).clamp(-1.0, 1.0),
-            f32::from_number(Math::sin(t)).clamp(-1.0, 1.0),
-        )
+        octant_cos_sin(t)
     };
     let (c, s) = if rest <= 45.0 {
         cos_sin(rest)
@@ -872,6 +868,96 @@ fn direction(degrees: f32) -> (i32, i32) {
         round_i32(x * DIRECTION_SCALE),
         round_i32(y * DIRECTION_SCALE),
     )
+}
+
+/// Offset `(length * cos, length * sin)` of a point `length` pixels from the
+/// centre at `radians` (screen orientation, y down).
+///
+/// The `integer-math` backend cannot do this with [`crate::math::Math`]: its [`Number`](crate::math::Number)
+/// is an `i32` scaled by 1000, so the product of two `Number`s is scaled by
+/// 10^6 and `from_number` only removes 1000 of it (the needle ended about
+/// 1000 times too far out and overflowed), and its `sin`/`cos` are a
+/// piecewise-linear approximation (off by up to 0.21). That backend goes
+/// through [`direction`] instead. Every other backend keeps the `Number`
+/// multiply, so its output is unchanged.
+#[inline]
+fn polar(length: f32, radians: f32) -> (f32, f32) {
+    #[cfg(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    ))]
+    {
+        let (x, y) = direction(radians.to_degrees());
+        (
+            length * (x as f32 / DIRECTION_SCALE),
+            length * (y as f32 / DIRECTION_SCALE),
+        )
+    }
+
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))]
+    {
+        let a = radians.to_number();
+        let l = length.to_number();
+        (
+            f32::from_number(l * Math::cos(a)),
+            f32::from_number(l * Math::sin(a)),
+        )
+    }
+}
+
+/// `(cos, sin)` of `degrees` in `[0, 45]`.
+///
+/// Uses the [`crate::math::Math`] backend, except under `integer-math`, whose
+/// piecewise-linear `sin`/`cos` are too coarse for a gauge: there a Taylor
+/// polynomial in `f32` (error below 1e-6 on this range) is used instead.
+#[inline]
+fn octant_cos_sin(degrees: f32) -> (f32, f32) {
+    #[cfg(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    ))]
+    {
+        let t = degrees.to_radians();
+        let t2 = t * t;
+        let s = t * (1.0 - t2 / 6.0 * (1.0 - t2 / 20.0 * (1.0 - t2 / 42.0)));
+        let c = 1.0 - t2 / 2.0 * (1.0 - t2 / 12.0 * (1.0 - t2 / 30.0 * (1.0 - t2 / 56.0)));
+        (c.clamp(-1.0, 1.0), s.clamp(-1.0, 1.0))
+    }
+
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))]
+    {
+        let t = degrees.to_radians().to_number();
+        (
+            f32::from_number(Math::cos(t)).clamp(-1.0, 1.0),
+            f32::from_number(Math::sin(t)).clamp(-1.0, 1.0),
+        )
+    }
 }
 
 /// Round half away from zero (no `f32::round` in `core`).
@@ -1057,5 +1143,88 @@ mod tests {
         // The default zones cover 30%, 40% and 30% of the arc.
         assert!(zones.iter().all(|&n| n > 200), "{zones:?}");
         assert!(zones[0].abs_diff(zones[2]) < 20, "{zones:?}");
+    }
+
+    /// The needle tip matches an `f32` reference within 1 px (the
+    /// `integer-math` backend used to scale it by 1000 and panic).
+    ///
+    /// Not run under `fixed-point`, whose `I16F16` products are left as they
+    /// are here and miss the reference by up to 18 px at radius 300.
+    #[cfg(not(all(
+        feature = "fixed-point",
+        not(any(feature = "floating-point", feature = "libm-math"))
+    )))]
+    mod needle_end {
+        use super::*;
+
+        /// Records the farthest pixel from `centre` that was drawn.
+        struct FarthestPixel {
+            centre: Point,
+            best: Option<(i64, Point)>,
+        }
+
+        impl OriginDimensions for FarthestPixel {
+            fn size(&self) -> Size {
+                Size::new(1024, 1024)
+            }
+        }
+
+        impl DrawTarget for FarthestPixel {
+            type Color = Rgb565;
+            type Error = core::convert::Infallible;
+
+            fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+            where
+                I: IntoIterator<Item = Pixel<Rgb565>>,
+            {
+                for Pixel(p, _) in pixels {
+                    let d = p - self.centre;
+                    let d2 = d.x as i64 * d.x as i64 + d.y as i64 * d.y as i64;
+                    if self.best.is_none_or(|(b, _)| d2 > b) {
+                        self.best = Some((d2, p));
+                    }
+                }
+                Ok(())
+            }
+        }
+
+        /// The needle tip matches an `f32` reference within 1 px.
+        #[test]
+        fn test_needle_end_matches_f32_reference() {
+            const TOL: i32 = 1;
+            let centre = Point::new(512, 512);
+            for gauge_type in [
+                GaugeType::Semicircle,
+                GaugeType::ThreeQuarter,
+                GaugeType::FullCircle,
+            ] {
+                for radius in [20u32, 40, 100, 300] {
+                    let chart = GaugeChart::<Rgb565>::builder()
+                        .gauge_type(gauge_type)
+                        .radius(radius)
+                        .needle_style(NeedleShape::Line, Rgb565::BLUE, 0.8, 1)
+                        .build()
+                        .unwrap();
+                    for step in 0..=20 {
+                        let value = step as f32 * 5.0;
+                        let mut frame = FarthestPixel { centre, best: None };
+                        chart.draw_needle(centre, value, &mut frame).unwrap();
+                        let (_, tip) = frame.best.unwrap();
+
+                        let angle = chart.value_to_angle(value).to_radians();
+                        let length = (radius as f32 * 0.8) as u32 as f32;
+                        let want = Point::new(
+                            centre.x + (length * angle.cos()) as i32,
+                            centre.y + (length * angle.sin()) as i32,
+                        );
+                        let off = tip - want;
+                        assert!(
+                            off.x.abs() <= TOL && off.y.abs() <= TOL,
+                            "{gauge_type:?} r={radius} v={value}: tip {tip:?}, want {want:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
