@@ -25,7 +25,7 @@
 # tests/stack-usage-charts (scripts/stack_usage_charts.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=28
+EXPECTED_ROWS=34
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -177,6 +177,12 @@ describe() {
         zoompan) echo "DataViewport zoom, zoom_at_screen, pan, pan_screen, data_to_screen, screen_to_data, reset" ;;
         pool) echo "MemoryPool<64, 32>: 33 allocate, 16 deallocate, stats, reset" ;;
         poolmanager) echo "MemoryPoolManager<16, 8, 4, 2>: 12 allocate, 6 deallocate, all_stats, total_memory_usage" ;;
+        streamnew16) echo "StreamingDataSource<16>::new (by value)" ;;
+        pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one 16-point source moved in by value)" ;;
+        managedclear) echo "ManagedSlidingWindow<Point2D, 256>::clear on a full window" ;;
+        sortbyx256) echo "StaticDataSeries<IntPoint, 256>::sort_by_x, 256 points in descending order" ;;
+        multiaddseries) echo "MultiSeries<Point2D, 4, 256>::add_series, 3 series added by value" ;;
+        multistateseries) echo "MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at" ;;
         *) echo "$1" ;;
     esac
 }
@@ -184,7 +190,7 @@ describe() {
 sizes="$(grep -m1 '^sizes ' <<<"$OUT" || true)"
 echo "Peak stack of the non-drawing paths, including the data each scenario"
 echo "builds on its own stack"
-echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes })"
+echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO)"
 echo
 echo "| Scenario | Peak stack (bytes) | Check (FNV-1a) |"
 echo "|---|---:|---|"
@@ -201,6 +207,38 @@ while read -r name ok stack check; do
         over=1
     fi
 done < <(grep -E '^[a-z0-9]+ ok=(true|false) stack=[0-9]+ check=[0-9a-f]+$' <<<"$OUT")
+echo
+echo "size_of on the target ($TARGET):"
+echo
+echo "| Type | size_of (bytes) |"
+echo "|---|---:|"
+for kv in ${sizes#sizes }; do
+    key="${kv%%=*}"
+    case "$key" in
+        series256) t="StaticDataSeries<Point2D, 256>" ;;
+        ring256) t="RingBuffer<Point2D, 256>" ;;
+        slidingwindow256) t="SlidingWindowSeries<Point2D, 256>" ;;
+        managedwindow256) t="ManagedSlidingWindow<Point2D, 256>" ;;
+        streambuffer256) t="UnifiedStreamingBuffer<256>" ;;
+        streamsource256) t="StreamingDataSource<256>" ;;
+        pipeline256) t="StreamingDataPipeline<Point2D, 256>" ;;
+        streamanimator) t="StreamingAnimator<Point2D>" ;;
+        vecanimator256) t="ChartAnimator<heapless::Vec<f32, 256>>" ;;
+        seriesanimator256) t="ChartAnimator<StaticDataSeries<Point2D, 256>>" ;;
+        keyframes8) t="MultiStateAnimator<Point2D, 8>" ;;
+        viewport) t="DataViewport" ;;
+        poolmanager) t="MemoryPoolManager<16, 8, 4, 2>" ;;
+        streamsource16) t="StreamingDataSource<16>" ;;
+        pipeline16) t="StreamingDataPipeline<Point2D, 16>" ;;
+        intseries256) t="StaticDataSeries<IntPoint, 256>" ;;
+        multiseries4x256) t="MultiSeries<Point2D, 4, 256>" ;;
+        multistateseries3) t="MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>" ;;
+        chartanimatorf32) t="ChartAnimator<f32>" ;;
+        *) t="$key" ;;
+    esac
+    echo "| $t | ${kv#*=} |"
+done
+
 [ "$rows" -eq "$EXPECTED_ROWS" ] || { log "error: expected $EXPECTED_ROWS scenarios, got $rows"; failed=1; }
 
 if [ -n "$frames" ]; then

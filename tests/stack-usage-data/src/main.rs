@@ -32,7 +32,7 @@ use embedded_charts::data::aggregation::{
 };
 use embedded_charts::data::bounds::{calculate_bounds, calculate_multi_series_bounds, DataBounds};
 use embedded_charts::data::ring_buffer::PointRingBuffer;
-use embedded_charts::data::series::SlidingWindowSeries;
+use embedded_charts::data::series::{MultiSeries, SlidingWindowSeries};
 use embedded_charts::data::streaming::{
     StreamingConfig, StreamingDataPipeline, StreamingDataSource, UnifiedStreamingBuffer,
 };
@@ -60,6 +60,10 @@ const TARGET: usize = 64;
 
 type Series = StaticDataSeries<Point2D, N>;
 type Pipeline = StreamingDataPipeline<Point2D, N>;
+/// Capacity of the streaming-pipeline candidates: at 256 the pipeline is
+/// 27 KB by size alone (the `pipeline` row), so these use a small N.
+const SN: usize = 16;
+type SmallPipeline = StreamingDataPipeline<Point2D, SN>;
 type PoolManager = MemoryPoolManager<16, 8, 4, 2>;
 
 #[exception]
@@ -712,11 +716,123 @@ fn pool_manager(c: &mut Check) -> bool {
     ok && handles.len() == 11 && manager.total_memory_usage().total_allocated == 0
 }
 
+// --- Per-candidate scenarios (plan #522, step 3 'before' numbers) -----------
+
+/// `StreamingDataSource::<16>::new`, built by value and passed through
+/// `black_box` as an application does when it hands it on.
+#[inline(never)]
+fn stream_new16(c: &mut Check) -> bool {
+    let source = black_box(StreamingDataSource::<SN>::new(black_box(7)));
+    let n = source.data().count();
+    c.usize(n);
+    n == 0
+}
+
+/// `StreamingDataPipeline::<Point2D, 16>::add_source`: one source built on
+/// the stack and moved in by value (the peak includes building it).
+#[inline(never)]
+fn pipeline_add16(c: &mut Check) -> bool {
+    let mut pipeline = SmallPipeline::new(black_box(30));
+    let mut ok = true;
+    let mut source = StreamingDataSource::<SN>::new(black_box(1));
+    for i in 0..8 {
+        ok &= source.update(black_box(wave(i))).is_ok();
+    }
+    ok &= pipeline.add_source(black_box(source)).is_ok();
+    for p in pipeline.current_data() {
+        c.point(p);
+    }
+    c.usize(pipeline.source_count());
+    ok && pipeline.source_count() == 1
+}
+
+/// `ManagedSlidingWindow::clear` on a full window (the peak includes the
+/// window itself).
+#[inline(never)]
+fn managed_clear(c: &mut Check) -> bool {
+    let mut window = ManagedSlidingWindow::<Point2D, N>::new();
+    for i in 0..PUSHES {
+        window.push(black_box(wave(i)));
+    }
+    let full = window.is_full();
+    black_box(&mut window).clear();
+    c.usize(window.memory_stats().used);
+    c.usize(window.iter().count());
+    full && !window.is_full() && window.iter().next().is_none()
+}
+
+/// `StaticDataSeries<IntPoint, 256>::sort_by_x` on a series filled in
+/// descending X order (merge sort path, length > 16).
+#[inline(never)]
+fn sort_by_x256(c: &mut Check) -> bool {
+    let mut data = StaticDataSeries::<IntPoint, N>::new();
+    let mut ok = true;
+    for i in 0..N as i32 {
+        let x = black_box((N as i32 - 1 - i) * 3);
+        ok &= data.push(IntPoint::new(x, (i * 5) % 31)).is_ok();
+    }
+    black_box(&mut data).sort_by_x();
+    let mut prev = i32::MIN;
+    for p in data.iter() {
+        ok &= p.x >= prev;
+        prev = p.x;
+        c.u32(p.x as u32);
+        c.u32(p.y as u32);
+    }
+    ok && data.len() == N
+}
+
+/// `MultiSeries<Point2D, 4, 256>::add_series`: three 64-point series built
+/// on the stack and added by value.
+#[inline(never)]
+fn multi_add_series(c: &mut Check) -> bool {
+    let mut multi = MultiSeries::<Point2D, 4, N>::new();
+    let mut ok = true;
+    for k in 0..3u32 {
+        let mut s = Series::new();
+        ok &= fill(&mut s, 64 + k);
+        match multi.add_series(black_box(s)) {
+            Ok(i) => c.usize(i),
+            Err(_) => ok = false,
+        }
+    }
+    for i in 0..3 {
+        match multi.get_series(i) {
+            Some(s) => c.usize(s.len()),
+            None => ok = false,
+        }
+    }
+    ok
+}
+
+/// `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at`
+/// between series keyframes (clones both states, returns by value).
+#[inline(never)]
+fn multistate_series(c: &mut Check) -> bool {
+    let mut keyframes = MultiStateAnimator::<Series, 3>::new();
+    let mut ok = true;
+    for (k, scale) in [(0u8, 1.0f32), (50, 2.0), (100, 3.0)] {
+        ok &= keyframes
+            .add_keyframe(k, ramp_series(black_box(scale)), EasingFunction::Linear)
+            .is_ok();
+    }
+    match keyframes.value_at(black_box(25)) {
+        Some(v) => {
+            for p in v.iter() {
+                c.point(p);
+            }
+            ok &= v.len() == N;
+        }
+        None => ok = false,
+    }
+    ok
+}
+
 #[entry]
 fn main() -> ! {
     hprintln!("embedded-charts stack usage (data paths) on QEMU mps2-an505");
     hprintln!(
-        "sizes series256={} ring256={} slidingwindow256={} managedwindow256={} streambuffer256={} streamsource256={} pipeline256={} streamanimator={} vecanimator256={} seriesanimator256={} keyframes8={} viewport={} poolmanager={}",
+        "sizes series256={} ring256={} slidingwindow256={} managedwindow256={} streambuffer256={} streamsource256={} pipeline256={} streamanimator={} vecanimator256={} seriesanimator256={} keyframes8={} viewport={} poolmanager={} streamsource16={} pipeline16={} intseries256={} multiseries4x256={} multistateseries3={} chartanimatorf32={}",
         size_of::<Series>(),
         size_of::<PointRingBuffer<N>>(),
         size_of::<SlidingWindowSeries<Point2D, N>>(),
@@ -730,6 +846,12 @@ fn main() -> ! {
         size_of::<MultiStateAnimator<Point2D, 8>>(),
         size_of::<DataViewport>(),
         size_of::<PoolManager>(),
+        size_of::<StreamingDataSource<SN>>(),
+        size_of::<SmallPipeline>(),
+        size_of::<StaticDataSeries<IntPoint, N>>(),
+        size_of::<MultiSeries<Point2D, 4, N>>(),
+        size_of::<MultiStateAnimator<Series, 3>>(),
+        size_of::<ChartAnimator<f32>>(),
     );
 
     measure("ringpush", ring_push);
@@ -774,6 +896,12 @@ fn main() -> ! {
     measure("zoompan", zoom_pan);
     measure("pool", pool);
     measure("poolmanager", pool_manager);
+    measure("streamnew16", stream_new16);
+    measure("pipelineadd16", pipeline_add16);
+    measure("managedclear", managed_clear);
+    measure("sortbyx256", sort_by_x256);
+    measure("multiaddseries", multi_add_series);
+    measure("multistateseries", multistate_series);
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);
