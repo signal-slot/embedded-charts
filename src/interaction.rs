@@ -237,7 +237,7 @@ impl DataViewport {
 
     /// Map a data point to a screen pixel inside the plot area `screen`.
     ///
-    /// Uses the same mapping as [`LineChart`](crate::chart::LineChart), so a
+    /// Uses the same mapping as `LineChart`, so a
     /// line chart drawn over [`Self::visible`] in the same plot area puts the
     /// point on exactly this pixel. Points outside the visible window map
     /// outside `screen` (saturating at `i32` limits).
