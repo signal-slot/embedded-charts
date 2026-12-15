@@ -28,6 +28,7 @@ pub trait ScaleTransform: Debug {
 
 /// Configuration for axis scales
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct ScaleConfig {
     /// Minimum value of the scale domain
     pub min: f32,
@@ -47,6 +48,31 @@ impl Default for ScaleConfig {
             include_zero: false,
             nice_bounds: true,
         }
+    }
+}
+
+impl ScaleConfig {
+    /// Create a scale configuration for the domain `min..max`
+    ///
+    /// `include_zero` is `false` and `nice_bounds` is `true`, as in `Default`.
+    pub fn new(min: f32, max: f32) -> Self {
+        Self {
+            min,
+            max,
+            ..Self::default()
+        }
+    }
+
+    /// Set whether to include zero in the scale
+    pub fn with_include_zero(mut self, include_zero: bool) -> Self {
+        self.include_zero = include_zero;
+        self
+    }
+
+    /// Set whether to round the scale bounds to nice values
+    pub fn with_nice_bounds(mut self, nice_bounds: bool) -> Self {
+        self.nice_bounds = nice_bounds;
+        self
     }
 }
 
@@ -384,6 +410,7 @@ where
 
 /// Enumeration of available scale types
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum AxisScaleType {
     /// Linear scale (default)
     #[default]
@@ -400,6 +427,7 @@ pub enum AxisScaleType {
 
 /// Main axis scale container
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AxisScale {
     /// Linear scale transformation
     Linear(LinearScale),
