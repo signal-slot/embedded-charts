@@ -3,7 +3,9 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::stacked::{AnimatedStackedBarChart, StackedBarWidth, StackedData};
+use embedded_charts::chart::stacked::{
+    AnimatedStackedBarChart, AnimatedStackedLineChart, StackedBarWidth, StackedData,
+};
 use embedded_charts::chart::traits::{Chart, ChartConfig, Margins};
 use embedded_charts::data::{series::StaticDataSeries, Point2D};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
@@ -96,6 +98,27 @@ fn bars_extreme_viewports_and_margins() {
                     &mut t,
                 );
             }
+        }
+    }
+}
+
+// Regression: a negative or NaN cumulative stack gave an `i32::MIN` y and the
+// area fill scanned billions of rows; a zero-sized draw area gave x = -1.
+#[test]
+fn lines_negative_stack_and_empty_area() {
+    let d = one_point_layers(&[-1e-45, 0.0]);
+    let layers = vec![vec![Point2D::new(0.0, -1.0), Point2D::new(1.0, f32::MIN)]; 2];
+    let d2 = build(&layers);
+    for data in [&d, &d2] {
+        for size in [Size::new(0, 0), Size::new(1, 1), Size::new(40, 40)] {
+            let vp = Rectangle::new(Point::zero(), size);
+            let mut config = ChartConfig::<Rgb565>::default();
+            config.margins = Margins::all(10);
+            let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+            AnimatedStackedLineChart::<Rgb565>::new()
+                .draw(data, &config, vp, &mut t)
+                .unwrap();
+            t.assert_inside();
         }
     }
 }
