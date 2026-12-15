@@ -96,10 +96,7 @@ proptest! {
     }
 
     /// One default LineChart with adversarial data and viewport must not panic.
-    // Known panic, left for the `robust-line` item: `Margins::apply_to`
-    // (src/chart/traits.rs:353) overflows i32 for a viewport at the i32 limits.
     #[test]
-    #[ignore = "known panic: Margins::apply_to add overflow (src/chart/traits.rs:353); robust-line"]
     fn line_chart_adversarial_does_not_panic(
         pts in series_of(0..20usize),
         viewport in adversarial_viewport(),
