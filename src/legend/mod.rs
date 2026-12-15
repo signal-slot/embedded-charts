@@ -140,30 +140,35 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
             return Size::zero();
         }
 
+        let sp = &self.style.spacing;
+        let n = entry_count as u32;
         match self.orientation {
             LegendOrientation::Vertical => {
-                let width = self.style.spacing.symbol_width
-                    + self.style.spacing.symbol_text_gap
-                    + self.style.text.max_text_width;
-                let height = entry_count as u32 * self.style.text.line_height
-                    + (entry_count.saturating_sub(1)) as u32 * self.style.spacing.entry_spacing;
+                let width = sp
+                    .symbol_width
+                    .saturating_add(sp.symbol_text_gap)
+                    .saturating_add(self.style.text.max_text_width);
+                let height = n
+                    .saturating_mul(self.style.text.line_height)
+                    .saturating_add((n - 1).saturating_mul(sp.entry_spacing));
                 Size::new(width, height)
             }
             LegendOrientation::Horizontal => {
                 let height = self.style.text.line_height;
-                let total_width: u32 = self
+                let total_width = self
                     .entries
                     .iter()
                     .filter(|e| e.visible)
                     .map(|e| {
-                        self.style.spacing.symbol_width
-                            + self.style.spacing.symbol_text_gap
-                            + e.label.len() as u32 * self.style.text.char_width
+                        sp.symbol_width
+                            .saturating_add(sp.symbol_text_gap)
+                            .saturating_add(
+                                (e.label.len() as u32).saturating_mul(self.style.text.char_width),
+                            )
                     })
-                    .sum();
-                let spacing_width =
-                    (entry_count.saturating_sub(1)) as u32 * self.style.spacing.entry_spacing;
-                Size::new(total_width + spacing_width, height)
+                    .fold(0u32, |a, w| a.saturating_add(w));
+                let spacing_width = (n - 1).saturating_mul(sp.entry_spacing);
+                Size::new(total_width.saturating_add(spacing_width), height)
             }
         }
     }
@@ -197,8 +202,12 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
         Size::new(total_width, style.text.line_height)
     }
 
@@ -361,4 +370,12 @@ pub(crate) const MAX_SYMBOL_SIZE: u32 = 256;
 pub(crate) fn is_drawable_coord(p: Point) -> bool {
     const LIMIT: u32 = 1 << 28;
     p.x.unsigned_abs() < LIMIT && p.y.unsigned_abs() < LIMIT
+}
+
+/// `true` when `r` can be handed to `embedded-graphics` without its corner
+/// arithmetic overflowing `i32`.
+pub(crate) fn rect_fits_i32(r: Rectangle) -> bool {
+    let end = |p: i32, len: u32| p as i64 + len as i64;
+    end(r.top_left.x, r.size.width) < i32::MAX as i64
+        && end(r.top_left.y, r.size.height) < i32::MAX as i64
 }

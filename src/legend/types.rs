@@ -235,12 +235,14 @@ where
         // Simple size calculation for compact legend
         let entry_count = self.entries.len() as u32;
         match self.orientation {
-            LegendOrientation::Vertical => {
-                embedded_graphics::prelude::Size::new(80, entry_count * 16 + 8)
-            }
-            LegendOrientation::Horizontal => {
-                embedded_graphics::prelude::Size::new(entry_count * 60 + 8, 20)
-            }
+            LegendOrientation::Vertical => embedded_graphics::prelude::Size::new(
+                80,
+                entry_count.saturating_mul(16).saturating_add(8),
+            ),
+            LegendOrientation::Horizontal => embedded_graphics::prelude::Size::new(
+                entry_count.saturating_mul(60).saturating_add(8),
+                20,
+            ),
         }
     }
 }
@@ -384,13 +386,17 @@ where
 
         match self.orientation {
             LegendOrientation::Vertical => {
-                let width = symbol_size + 100; // Symbol + text space
-                let height = entry_count * (symbol_size + entry_spacing) + 16;
+                let width = symbol_size.saturating_add(100); // Symbol + text space
+                let height = entry_count
+                    .saturating_mul(symbol_size.saturating_add(entry_spacing))
+                    .saturating_add(16);
                 embedded_graphics::prelude::Size::new(width, height)
             }
             LegendOrientation::Horizontal => {
-                let width = entry_count * (symbol_size + 80 + entry_spacing) + 16;
-                let height = symbol_size + 16;
+                let width = entry_count
+                    .saturating_mul(symbol_size.saturating_add(80).saturating_add(entry_spacing))
+                    .saturating_add(16);
+                let height = symbol_size.saturating_add(16);
                 embedded_graphics::prelude::Size::new(width, height)
             }
         }
@@ -531,17 +537,21 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
                     .unwrap_or(0);
                 let total_height = visible_entries()
                     .map(|e| e.calculate_size(&self.style).height)
-                    .sum::<u32>()
-                    + (visible_entries().count().saturating_sub(1) as u32
-                        * self.style.spacing.entry_spacing);
+                    .fold(0u32, |a, h| a.saturating_add(h))
+                    .saturating_add(
+                        (visible_entries().count().saturating_sub(1) as u32)
+                            .saturating_mul(self.style.spacing.entry_spacing),
+                    );
                 Size::new(max_width, total_height)
             }
             LegendOrientation::Horizontal => {
                 let total_width = visible_entries()
                     .map(|e| e.calculate_size(&self.style).width)
-                    .sum::<u32>()
-                    + (visible_entries().count().saturating_sub(1) as u32
-                        * self.style.spacing.entry_spacing);
+                    .fold(0u32, |a, h| a.saturating_add(h))
+                    .saturating_add(
+                        (visible_entries().count().saturating_sub(1) as u32)
+                            .saturating_mul(self.style.spacing.entry_spacing),
+                    );
                 let max_height = visible_entries()
                     .map(|e| e.calculate_size(&self.style).height)
                     .max()
@@ -595,8 +605,12 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
         Size::new(total_width, style.text.line_height)
     }
 
@@ -702,8 +716,12 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
         Size::new(total_width, style.text.line_height)
     }
 
@@ -903,8 +921,12 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
 
         // Use size override if available
         if let Some(size_override) = self.size_override {

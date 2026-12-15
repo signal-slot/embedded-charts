@@ -127,3 +127,59 @@ fn regression_position_calculator_overflow() {
         }
     }
 }
+
+#[test]
+fn regression_legend_layout_and_size_overflow() {
+    use embedded_charts::legend::types::CustomLayoutParams;
+    let mut st = LegendStyle::<Rgb565>::default();
+    st.text.line_height = u32::MAX;
+    st.text.char_width = u32::MAX;
+    st.spacing.symbol_width = u32::MAX;
+    st.spacing.entry_spacing = u32::MAX;
+    st.background.color = Some(Rgb565::YELLOW);
+    let bar = LegendEntryType::Bar {
+        color: Rgb565::RED,
+        border_color: None,
+        border_width: 0,
+    };
+    for o in [LegendOrientation::Vertical, LegendOrientation::Horizontal] {
+        let mut legend = StandardLegend::<Rgb565>::new(LegendPosition::Top);
+        legend.set_style(st.clone());
+        legend.set_orientation(o);
+        for _ in 0..16 {
+            legend
+                .add_entry(StandardLegendEntry::new("label", bar.clone()).unwrap())
+                .unwrap();
+        }
+        // 17th entry past capacity is an error, not a panic.
+        assert!(legend
+            .add_entry(StandardLegendEntry::new("x", bar.clone()).unwrap())
+            .is_err());
+        let _ = legend.calculate_size();
+        let r = StandardLegendRenderer::<Rgb565>::new();
+        for vp in [
+            Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(10, 10)),
+            Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(10, 10)),
+            Rectangle::new(Point::new(i32::MAX - 5, 0), Size::new(u32::MAX, 20)),
+        ] {
+            let _ = r.calculate_layout(&legend, vp);
+            let mut t = RecordingTarget::<Rgb565>::new();
+            let _ = r.render(&legend, vp, &mut t);
+        }
+
+        let mut c = CompactLegend::<Rgb565>::new(LegendPosition::Top);
+        c.set_orientation(o);
+        let mut cu = CustomLegend::<Rgb565>::new(LegendPosition::Top);
+        cu.set_orientation(o);
+        let mut params = CustomLayoutParams::default();
+        params.entry_spacing = u32::MAX;
+        params.symbol_size = u32::MAX;
+        cu.set_layout_params(params);
+        for _ in 0..8 {
+            let _ = c.add_entry(CompactLegendEntry::new("a", bar.clone()).unwrap());
+            let _ = cu.add_entry(CustomLegendEntry::new("a", bar.clone()).unwrap());
+        }
+        let _ = c.calculate_size();
+        let _ = cu.calculate_size();
+    }
+}
