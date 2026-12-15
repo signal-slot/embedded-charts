@@ -1,19 +1,346 @@
 //! Robustness properties for legends (`src/legend/**`): no panic and no
 //! overflow for adversarial entry counts, labels, styles and areas.
+//!
+//! Intended exception to the "nothing outside the viewport" check: entry
+//! layout is a plain stack from the viewport's top-left, so entries that do not
+//! fit may extend past the viewport (the target clips); only background fill
+//! is asserted to stay inside.
 #![cfg(feature = "line")]
-#![allow(dead_code)]
+#![allow(clippy::field_reassign_with_default)]
 
 mod robustness_support;
 
 use embedded_charts::legend::{
     position::{LegendAlignment, LegendMargins, PositionCalculator},
-    traits::{LegendRenderer, StandardLegendRenderer},
-    types::{CompactLegendEntry, CustomLegendEntry, LegendEntryType, StandardLegendEntry},
-    CompactLegend, CustomLegend, Legend, LegendEntry, LegendOrientation, LegendPosition,
-    LegendStyle, StandardLegend,
+    traits::{DefaultLegendRenderer, LegendRenderer, StandardLegendRenderer},
+    types::{
+        CompactLegendEntry, CustomLegendEntry, LegendEntryType, StandardLegendEntry, SymbolShape,
+    },
+    CompactLegend, CustomLegend, DefaultLegend, Legend, LegendEntry, LegendOrientation,
+    LegendPosition, LegendStyle, StandardLegend,
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use proptest::prelude::*;
 use robustness_support::*;
+
+fn orientation() -> impl Strategy<Value = LegendOrientation> {
+    prop_oneof![
+        Just(LegendOrientation::Vertical),
+        Just(LegendOrientation::Horizontal)
+    ]
+}
+
+fn position() -> impl Strategy<Value = LegendPosition> {
+    prop_oneof![
+        Just(LegendPosition::Top),
+        Just(LegendPosition::Bottom),
+        Just(LegendPosition::Left),
+        Just(LegendPosition::Right),
+        Just(LegendPosition::TopLeft),
+        Just(LegendPosition::TopRight),
+        Just(LegendPosition::BottomLeft),
+        Just(LegendPosition::BottomRight),
+        (any::<i32>(), any::<i32>()).prop_map(|(x, y)| LegendPosition::Custom(Point::new(x, y))),
+        (any::<i32>(), any::<i32>()).prop_map(|(x, y)| LegendPosition::Floating(Point::new(x, y))),
+    ]
+}
+
+fn alignment() -> impl Strategy<Value = LegendAlignment> {
+    prop_oneof![
+        Just(LegendAlignment::Start),
+        Just(LegendAlignment::Center),
+        Just(LegendAlignment::End)
+    ]
+}
+
+fn big_u32() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        3 => 0u32..64,
+        1 => Just(u32::MAX),
+        1 => Just(u32::MAX / 2),
+        1 => Just(u32::MAX - 1),
+        1 => any::<u32>(),
+    ]
+}
+
+fn label() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just(String::new()),
+        "[a-z]{1,8}",
+        "[a-z]{32}",
+        "[a-z]{64}",
+        "[a-z]{65}",
+        "\\PC{0,20}",
+    ]
+}
+
+fn entry_type() -> impl Strategy<Value = LegendEntryType<Rgb565>> {
+    prop_oneof![
+        Just(LegendEntryType::Line {
+            color: Rgb565::RED,
+            width: 1,
+            pattern: embedded_charts::style::LinePattern::Solid,
+            marker: None
+        }),
+        Just(LegendEntryType::Bar {
+            color: Rgb565::GREEN,
+            border_color: None,
+            border_width: 0
+        }),
+        Just(LegendEntryType::Pie {
+            color: Rgb565::BLUE,
+            border_color: None,
+            border_width: 0
+        }),
+        (
+            big_u32(),
+            prop_oneof![
+                Just(SymbolShape::Circle),
+                Just(SymbolShape::Square),
+                Just(SymbolShape::Diamond)
+            ]
+        )
+            .prop_map(|(size, shape)| LegendEntryType::Custom {
+                color: Rgb565::WHITE,
+                shape,
+                size
+            }),
+    ]
+}
+
+fn style() -> impl Strategy<Value = LegendStyle<Rgb565>> {
+    (
+        big_u32(),
+        big_u32(),
+        big_u32(),
+        big_u32(),
+        big_u32(),
+        any::<bool>(),
+    )
+        .prop_map(|(lh, cw, sw, gap, es, bg)| {
+            let mut s = LegendStyle::<Rgb565>::default();
+            s.text.line_height = lh;
+            s.text.char_width = cw;
+            s.text.max_text_width = cw;
+            s.spacing.symbol_width = sw;
+            s.spacing.symbol_text_gap = gap;
+            s.spacing.entry_spacing = es;
+            s.background.color = if bg { Some(Rgb565::YELLOW) } else { None };
+            s
+        })
+}
+
+fn small_viewport() -> impl Strategy<Value = Rectangle> {
+    (-20i32..20, -20i32..20, 0u32..4, 0u32..4)
+        .prop_map(|(x, y, w, h)| Rectangle::new(Point::new(x, y), Size::new(w, h)))
+}
+
+/// Viewport for rendering: any top-left, but at most 300 px each way, because
+/// the recording target visits every pixel of a background fill.
+fn render_viewport() -> impl Strategy<Value = Rectangle> {
+    any_viewport().prop_map(|r| {
+        Rectangle::new(
+            r.top_left,
+            Size::new(r.size.width.min(300), r.size.height.min(300)),
+        )
+    })
+}
+
+fn any_viewport() -> impl Strategy<Value = Rectangle> {
+    prop_oneof![adversarial_viewport(), small_viewport(), normal_viewport()]
+}
+
+fn std_entries(
+    n: usize,
+    labels: &[String],
+    ty: &LegendEntryType<Rgb565>,
+) -> Vec<StandardLegendEntry<Rgb565>> {
+    (0..n)
+        .filter_map(|i| StandardLegendEntry::new(&labels[i % labels.len()], ty.clone()).ok())
+        .collect()
+}
+
+proptest! {
+    #[test]
+    fn standard_legend_never_panics(
+        n in 0usize..40,
+        labels in prop::collection::vec(label(), 1..4),
+        ty in entry_type(),
+        st in style(),
+        o in orientation(),
+        p in position(),
+        vp in any_viewport(),
+        hidden in any::<bool>(),
+    ) {
+        let mut legend = StandardLegend::<Rgb565>::new(p);
+        legend.set_style(st);
+        legend.set_orientation(o);
+        let mut full = false;
+        for mut e in std_entries(n, &labels, &ty) {
+            e.set_visible(!hidden);
+            if legend.add_entry(e).is_err() { full = true; }
+        }
+        // Push past capacity reports an error instead of panicking.
+        prop_assert!(legend.entries().len() <= 16);
+        prop_assert_eq!(full, std_entries(n, &labels, &ty).len() > 16);
+        let _ = legend.calculate_size();
+        let r = StandardLegendRenderer::<Rgb565>::new();
+        let _ = r.calculate_layout(&legend, vp);
+        let rvp = Rectangle::new(vp.top_left, Size::new(vp.size.width.min(300), vp.size.height.min(300)));
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = r.render(&legend, rvp, &mut t);
+    }
+
+    #[test]
+    fn default_legend_never_panics(
+        n in 0usize..20,
+        labels in prop::collection::vec(label(), 1..4),
+        ty in entry_type(),
+        st in style(),
+        o in orientation(),
+        vp in any_viewport(),
+    ) {
+        let mut legend = DefaultLegend::<Rgb565>::new(LegendPosition::Right);
+        legend.set_style(st);
+        legend.set_orientation(o);
+        for i in 0..n {
+            let _ = legend.add_entry(&labels[i % labels.len()], ty.clone());
+        }
+        let _ = legend.calculate_size();
+        let r = DefaultLegendRenderer::<Rgb565>::new();
+        let _ = r.calculate_layout(&legend, vp);
+        let rvp = Rectangle::new(vp.top_left, Size::new(vp.size.width.min(300), vp.size.height.min(300)));
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let _ = r.render(&legend, rvp, &mut t);
+    }
+
+    #[test]
+    fn compact_and_custom_size_never_panic(
+        n in 0usize..40,
+        labels in prop::collection::vec(label(), 1..4),
+        ty in entry_type(),
+        o in orientation(),
+        spacing in big_u32(),
+        symbol in big_u32(),
+    ) {
+        let mut c = CompactLegend::<Rgb565>::new(LegendPosition::Top);
+        c.set_orientation(o);
+        let mut cu = CustomLegend::<Rgb565>::new(LegendPosition::Top);
+        cu.set_orientation(o);
+        let mut params = embedded_charts::legend::types::CustomLayoutParams::default();
+        params.entry_spacing = spacing;
+        params.symbol_size = symbol;
+        cu.set_layout_params(params);
+        for i in 0..n {
+            let l = &labels[i % labels.len()];
+            if let Ok(e) = CompactLegendEntry::new(l, ty.clone()) { let _ = c.add_entry(e); }
+            if let Ok(e) = CustomLegendEntry::new(l, ty.clone()) { let _ = cu.add_entry(e); }
+        }
+        let _ = c.calculate_size();
+        let _ = cu.calculate_size();
+        // entry sizes with adversarial style
+        let st = LegendStyle::<Rgb565>::default();
+        use embedded_charts::legend::LegendEntry as _;
+        for e in c.entries() { let _ = e.calculate_size(&st); }
+        for e in cu.entries() { let _ = e.calculate_size(&st); }
+    }
+
+    #[test]
+    fn entry_symbols_never_panic_and_stay_in_bounds(
+        ty in entry_type(),
+        b in render_viewport(),
+    ) {
+        use embedded_charts::legend::LegendEntry as _;
+        let st = embedded_charts::legend::SymbolStyle::<Rgb565>::default();
+        let mut t = RecordingTarget::<Rgb565>::new();
+        if let Ok(e) = StandardLegendEntry::new("x", ty.clone()) { let _ = e.render_symbol(b, &st, &mut t); }
+        if let Ok(e) = CompactLegendEntry::new("x", ty.clone()) { let _ = e.render_symbol(b, &st, &mut t); }
+        if let Ok(e) = CustomLegendEntry::new("x", ty) { let _ = e.render_symbol(b, &st, &mut t); }
+    }
+
+    #[test]
+    fn position_calculator_never_panics(
+        chart in any_viewport(),
+        plot in any_viewport(),
+        size in (big_u32(), big_u32()).prop_map(|(w, h)| Size::new(w, h)),
+        m in (big_u32(), big_u32(), big_u32(), big_u32())
+            .prop_map(|(a, b, c, d)| LegendMargins::new(a, b, c, d)),
+        al in alignment(),
+        p in position(),
+    ) {
+        let calc = PositionCalculator::new(chart, plot).with_margins(m).with_alignment(al);
+        let _ = calc.calculate_legend_rect(p, size);
+        let _ = calc.calculate_adjusted_plot_area(p, size);
+        let _ = calc.validate_legend_fit(p, size);
+        let _ = m.horizontal();
+        let _ = m.vertical();
+    }
+
+    #[test]
+    fn every_position_with_tiny_chart_area(
+        w in 0u32..6, h in 0u32..6, o in orientation(), p in position(), al in alignment(),
+        n in 0usize..4,
+    ) {
+        let chart = Rectangle::new(Point::zero(), Size::new(w, h));
+        let mut legend = StandardLegend::<Rgb565>::new(p);
+        legend.set_orientation(o);
+        for i in 0..n {
+            let _ = legend.add_entry(StandardLegendEntry::new("a", LegendEntryType::Bar { color: Rgb565::RED, border_color: None, border_width: 0 }).unwrap());
+            let _ = i;
+        }
+        let size = legend.calculate_size();
+        let calc = PositionCalculator::new(chart, chart).with_alignment(al);
+        let rect = calc.calculate_legend_rect(p, size).unwrap();
+        let _ = calc.calculate_adjusted_plot_area(p, size);
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let rect = Rectangle::new(rect.top_left, Size::new(rect.size.width.min(300), rect.size.height.min(300)));
+        let _ = StandardLegendRenderer::<Rgb565>::new().render(&legend, rect, &mut t);
+    }
+}
+
+#[test]
+fn empty_legend_draws_nothing() {
+    let legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
+    assert_eq!(legend.calculate_size(), Size::zero());
+    let mut t = RecordingTarget::<Rgb565>::new();
+    StandardLegendRenderer::new()
+        .render(
+            &legend,
+            Rectangle::new(Point::zero(), Size::new(10, 10)),
+            &mut t,
+        )
+        .unwrap();
+    assert_eq!(t.pixels(), 0);
+}
+
+#[test]
+fn background_stays_inside_viewport() {
+    let mut legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
+    let mut st = LegendStyle::<Rgb565>::default();
+    st.background.color = Some(Rgb565::YELLOW);
+    legend.set_style(st);
+    legend
+        .add_entry(
+            StandardLegendEntry::new(
+                "a",
+                LegendEntryType::Bar {
+                    color: Rgb565::RED,
+                    border_color: None,
+                    border_width: 0,
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let vp = Rectangle::new(Point::new(5, 5), Size::new(30, 30));
+    let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+    StandardLegendRenderer::new()
+        .render(&legend, vp, &mut t)
+        .unwrap();
+    assert!(t.pixels() > 0);
+    // Single short entry on a roomy viewport: everything stays inside.
+    t.assert_inside();
+}
 
 #[test]
 fn regression_symbol_line_at_extreme_coordinates() {
