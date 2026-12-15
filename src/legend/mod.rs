@@ -27,17 +27,18 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 #[derive(Debug, Clone)]
 pub struct DefaultLegend<C: PixelColor> {
     /// Legend entries
-    pub entries: heapless::Vec<DefaultLegendEntry<C>, 8>,
+    entries: heapless::Vec<DefaultLegendEntry<C>, 8>,
     /// Legend position
-    pub position: LegendPosition,
+    position: LegendPosition,
     /// Legend orientation
-    pub orientation: LegendOrientation,
+    orientation: LegendOrientation,
     /// Legend style
-    pub style: LegendStyle<C>,
+    style: LegendStyle<C>,
 }
 
 /// Default legend entry implementation
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DefaultLegendEntry<C: PixelColor> {
     /// Label text
     pub label: heapless::String<32>,
@@ -45,6 +46,48 @@ pub struct DefaultLegendEntry<C: PixelColor> {
     pub entry_type: LegendEntryType<C>,
     /// Whether this entry is visible
     pub visible: bool,
+}
+
+impl<C: PixelColor> DefaultLegendEntry<C> {
+    /// Create a new visible legend entry
+    pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
+        let label = heapless::String::try_from(label)
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
+        Ok(Self {
+            label,
+            entry_type,
+            visible: true,
+        })
+    }
+
+    /// Set whether the entry is visible
+    #[must_use]
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
+
+impl<C: PixelColor> DefaultLegend<C> {
+    /// Legend entries
+    pub fn entries(&self) -> &[DefaultLegendEntry<C>] {
+        &self.entries
+    }
+
+    /// Legend position
+    pub fn position(&self) -> LegendPosition {
+        self.position
+    }
+
+    /// Legend orientation
+    pub fn orientation(&self) -> LegendOrientation {
+        self.orientation
+    }
+
+    /// Legend style
+    pub fn style(&self) -> &LegendStyle<C> {
+        &self.style
+    }
 }
 
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<C> {
