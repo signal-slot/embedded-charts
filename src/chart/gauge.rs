@@ -424,16 +424,19 @@ where
         }
         let angle = self.value_to_angle(value);
         let angle_rad = angle.to_radians();
-        let needle_length =
-            (self.style.arc_style.radius as f32 * self.style.needle_style.length) as u32;
+        let needle_length = ((self.style.arc_style.radius as f32 * self.style.needle_style.length)
+            as u32)
+            .min(MAX_NEEDLE_LENGTH);
         let (needle_dx, needle_dy) = polar(needle_length as f32, angle_rad);
         let needle_end_x = center.x + needle_dx as i32;
         let needle_end_y = center.y + needle_dy as i32;
 
-        Line::new(center, Point::new(needle_end_x, needle_end_y))
+        let needle_end = Point::new(needle_end_x, needle_end_y);
+        let width = self.style.needle_style.width;
+        Line::new(center, needle_end)
             .into_styled(PrimitiveStyle::with_stroke(
                 self.style.needle_style.color,
-                self.style.needle_style.width,
+                stroke_width(width, center, needle_end),
             ))
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
@@ -454,26 +457,22 @@ where
             let arrow_x2 = needle_end_x - arrow_dx2 as i32;
             let arrow_y2 = needle_end_y - arrow_dy2 as i32;
 
-            Line::new(
-                Point::new(needle_end_x, needle_end_y),
-                Point::new(arrow_x1, arrow_y1),
-            )
-            .into_styled(PrimitiveStyle::with_stroke(
-                self.style.needle_style.color,
-                self.style.needle_style.width,
-            ))
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)?;
-            Line::new(
-                Point::new(needle_end_x, needle_end_y),
-                Point::new(arrow_x2, arrow_y2),
-            )
-            .into_styled(PrimitiveStyle::with_stroke(
-                self.style.needle_style.color,
-                self.style.needle_style.width,
-            ))
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)?;
+            let arrow_end1 = Point::new(arrow_x1, arrow_y1);
+            let arrow_end2 = Point::new(arrow_x2, arrow_y2);
+            Line::new(needle_end, arrow_end1)
+                .into_styled(PrimitiveStyle::with_stroke(
+                    self.style.needle_style.color,
+                    stroke_width(width, needle_end, arrow_end1),
+                ))
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
+            Line::new(needle_end, arrow_end2)
+                .into_styled(PrimitiveStyle::with_stroke(
+                    self.style.needle_style.color,
+                    stroke_width(width, needle_end, arrow_end2),
+                ))
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
         }
         Ok(())
     }
@@ -768,6 +767,10 @@ const DIRECTION_SCALE: f32 = (1u32 << 20) as f32;
 /// distances within `u32`.
 const MAX_RING_RADIUS: u64 = 1 << 15;
 
+/// Longest needle in pixels (2^14): half the largest ring, so that the
+/// fixed-point backends' products stay in range.
+const MAX_NEEDLE_LENGTH: u32 = 1 << 14;
+
 /// Whether embedded-graphics can draw the needle and the hub around `center`.
 ///
 /// Its `Line` and `Circle` double and offset their coordinates in `i32`, so
@@ -776,6 +779,18 @@ const MAX_RING_RADIUS: u64 = 1 << 15;
 fn drawable_center(center: Point) -> bool {
     const LIMIT: u32 = i32::MAX as u32 / 4;
     center.x.unsigned_abs() <= LIMIT && center.y.unsigned_abs() <= LIMIT
+}
+
+/// `width`, limited to what embedded-graphics can stroke from `start` to
+/// `end`: its thick line squares up to `2 * (width + 1) * length` in `i32`.
+///
+/// 0 (nothing is drawn) for a line longer than about 11,500 px.
+fn stroke_width(width: u32, start: Point, end: Point) -> u32 {
+    let dx = end.x as i64 - start.x as i64;
+    let dy = end.y as i64 - start.y as i64;
+    // A zero-length line is stroked as a line of length 1.
+    let length2 = ((dx * dx + dy * dy) as u64).max(1);
+    width.min((isqrt(i32::MAX as u64 / 4 / length2) as u32).saturating_sub(1))
 }
 
 /// One ring section for the span fill: its radial limits and its edges as
