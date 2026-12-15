@@ -35,12 +35,10 @@ fn test_curve_chart_default() {
 fn test_curve_chart_interpolation_config_setters() {
     let mut chart: CurveChart<Rgb565> = CurveChart::new();
 
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::CatmullRom,
-        subdivisions: 16,
-        tension: 0.7,
-        closed: true,
-    };
+    let config = InterpolationConfig::new(InterpolationType::CatmullRom)
+        .with_subdivisions(16)
+        .with_tension(0.7)
+        .with_closed(true);
 
     chart.set_interpolation_config(config.clone());
 
