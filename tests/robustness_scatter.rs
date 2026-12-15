@@ -255,3 +255,18 @@ fn regression_marker_doubled_coordinates_overflow() {
     draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
 }
 
+#[test]
+fn regression_connection_segment_at_extreme_bounds() {
+    let chart = ScatterChart::<Rgb565>::builder()
+        .with_connections(ConnectionStyle {
+            color: Rgb565::GREEN,
+            width: 1,
+            pattern: LinePattern::Solid,
+        })
+        .margins(Margins::all(0))
+        .build()
+        .unwrap();
+    let vp = Rectangle::new(Point::new(i32::MAX - 20, i32::MAX - 20), Size::new(100, 100));
+    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+}
+

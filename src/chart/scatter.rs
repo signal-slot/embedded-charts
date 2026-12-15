@@ -690,10 +690,15 @@ where
         D: DrawTarget<Color = C>,
     {
         let in_bounds = |p: Point| {
-            p.x >= target_bounds.top_left.x - 10
-                && p.x < target_bounds.top_left.x + target_bounds.size.width as i32 + 10
-                && p.y >= target_bounds.top_left.y - 10
-                && p.y < target_bounds.top_left.y + target_bounds.size.height as i32 + 10
+            let (x, y) = (p.x as i64, p.y as i64);
+            let (bx, by) = (
+                target_bounds.top_left.x as i64,
+                target_bounds.top_left.y as i64,
+            );
+            x >= bx - 10
+                && x < bx + target_bounds.size.width as i64 + 10
+                && y >= by - 10
+                && y < by + target_bounds.size.height as i64 + 10
         };
         if in_bounds(p1) || in_bounds(p2) {
             Line::new(p1, p2)
