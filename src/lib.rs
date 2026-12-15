@@ -355,7 +355,7 @@
 //! - [`axes`] - Axis configuration and rendering
 //! - [`grid`] - Grid system for chart backgrounds
 //! - [`legend`] - Legend positioning and styling
-//! - [`animation`] - Real-time animations and transitions (feature-gated)
+//! - `animation` - Real-time animations and transitions (feature-gated)
 //! - [`render`] - Low-level rendering primitives
 //! - [`layout`] - Chart layout and positioning
 //! - [`time`] - Time abstraction for animations
