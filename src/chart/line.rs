@@ -401,6 +401,7 @@ where
     /// # Examples
     ///
     /// ```rust
+    /// use embedded_charts::grid::{GridOrientation, GridSpacing, LinearGrid};
     /// use embedded_charts::prelude::*;
     /// use embedded_graphics::pixelcolor::Rgb565;
     ///

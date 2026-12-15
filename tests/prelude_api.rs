@@ -59,8 +59,6 @@ mod kept {
         ErrorBarData, ErrorBarRenderer, ErrorBarRendererBuilder, ErrorBarStyle, ErrorPoint,
         ErrorValue,
     };
-    // Deferred (docs/API_REVIEW.md section 11, D1).
-    pub use embedded_charts::prelude::{GridOrientation, GridSpacing, LinearGrid};
     #[cfg(feature = "line")]
     pub use embedded_charts::prelude::{InterpolationConfig, InterpolationType};
     #[cfg(feature = "line")]
@@ -94,7 +92,6 @@ fn prelude_names_resolve_through_the_glob() {
     let _: Option<Line> = None;
     let _: Option<Rectangle> = None;
     let _: Option<Theme<Rgb565>> = None;
-    let _: Option<LinearGrid<Rgb565>> = None;
     let _ = core::mem::size_of::<StaticDataSeries<Point2D, 4>>();
     let _ = core::mem::size_of::<MultiSeries<Point2D, 2, 4>>();
     // `RgbColor` and `WebColors` are in scope for the colour constants.

@@ -22,7 +22,7 @@ use cortex_m_semihosting::{debug, hprintln};
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 #[cfg(not(feature = "parts"))]
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
-use embedded_charts::grid::GridSystem;
+use embedded_charts::grid::{GridSpacing, GridSystem};
 use embedded_charts::legend::{
     DefaultLegend, DefaultLegendRenderer, LegendEntryType, LegendPosition, LegendRenderer,
 };

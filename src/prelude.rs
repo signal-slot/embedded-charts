@@ -47,10 +47,6 @@
 //! - [`LineStyle`], [`LinePattern`], [`StrokeStyle`], [`FillStyle`],
 //!   [`BorderStyle`], [`ColorPalette`], [`Theme`]
 //!
-//! ## Grid
-//! - [`LinearGrid`], [`GridSpacing`], [`GridOrientation`] (for now, see
-//!   docs/API_REVIEW.md, D1)
-//!
 //! ## Errors
 //! - [`ChartError`] and [`ChartResult`]. The other error types are in
 //!   [`crate::error`]; `?` converts them into [`ChartError`].
@@ -77,7 +73,7 @@
 //! | Axes: `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `TickGenerator`, ..., `presets` | [`crate::axes`] |
 //! | The `Axis` trait | [`crate::axes::traits`] |
 //! | Range helpers (`calculate_nice_range`, `RangeCalculationConfig`, ...) | [`crate::axes::range`] |
-//! | `GridSystem`, `GridStyle`, the `Grid` trait, grid builders and renderers | [`crate::grid`] |
+//! | `GridSystem`, `GridStyle`, `GridSpacing`, `LinearGrid`, `GridOrientation`, the `Grid` trait, grid builders and renderers | [`crate::grid`] |
 //! | Chart traits `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`, `AnimatedChart`, `StreamingChart` | [`crate::chart::traits`] |
 //! | `AnimatedLineChart`, `AnimatedBarChart` and their builders (features `line`/`bar` + `animations`) | `crate::chart` |
 //! | Animation: `ChartAnimator`, `EasingFunction`, `Interpolatable`, `MultiStateAnimator`, `Progress`, `StreamingAnimator`, `TimeBasedProgress` (feature `animations`) | `crate::animation` |
@@ -112,7 +108,7 @@
 //! | [`embedded_charts::axes`](crate::axes) | `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `AxisStyle`, `AxisValue`, `AxisRenderer`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `Tick`, `TickGenerator`, `TickStyle`, `presets` |
 //! | [`embedded_charts::axes::traits`](crate::axes::traits) | `Axis` |
 //! | [`embedded_charts::axes::range`](crate::axes::range) | `calculate_nice_range`, `calculate_nice_ranges_from_bounds`, `calculate_nice_ranges_separate_config`, `RangeCalculationConfig` |
-//! | [`embedded_charts::grid`](crate::grid) | `GridSystem`, `GridStyle`, `Grid`, `GridBuilder`, `GridConfiguration`, `GridContainer`, `GridLineStyle`, `GridRenderer`, `DefaultGridRenderer`, `GridType`, `GridVisibility`, `LinearGridBuilder`, `MajorGridStyle`, `MinorGridStyle`, `CustomGrid`, `CustomGridBuilder`, `TickBasedGrid`, `TickBasedGridBuilder`, `TickAlignedGrid` |
+//! | [`embedded_charts::grid`](crate::grid) | `GridSystem`, `GridStyle`, `Grid`, `GridBuilder`, `GridConfiguration`, `GridContainer`, `GridLineStyle`, `GridRenderer`, `DefaultGridRenderer`, `GridType`, `GridVisibility`, `LinearGridBuilder`, `MajorGridStyle`, `MinorGridStyle`, `CustomGrid`, `CustomGridBuilder`, `TickBasedGrid`, `TickBasedGridBuilder`, `TickAlignedGrid`, `GridSpacing`, `LinearGrid`, `GridOrientation` |
 //! | [`embedded_charts::chart::traits`](crate::chart::traits) | `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`; with `animations`: `AnimatedChart`, `StreamingChart` |
 //! | `embedded_charts::chart` | with `animations` and `line`/`bar`: `AnimatedLineChart`, `AnimatedLineChartBuilder`, `AnimatedBarChart`, `AnimatedBarChartBuilder` |
 //! | `embedded_charts::animation` | with `animations`: `ChartAnimator`, `EasingFunction`, `Interpolatable`, `MultiStateAnimator`, `Progress`, `StreamingAnimator`, `TimeBasedProgress` |
@@ -151,6 +147,18 @@
 //!
 //! ```rust
 //! use embedded_charts::math::{Math, NumericConversion};
+//! ```
+//!
+//! Grid:
+//!
+//! ```compile_fail,E0432
+//! use embedded_charts::prelude::GridSpacing;
+//! use embedded_charts::prelude::LinearGrid;
+//! use embedded_charts::prelude::GridOrientation;
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::grid::{GridOrientation, GridSpacing, LinearGrid};
 //! ```
 //!
 //! Legends:
@@ -433,13 +441,6 @@
 // Core traits: `Chart::draw` and `ChartBuilder::build` are trait methods,
 // so both traits must be in scope.
 pub use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
-
-// Grid types
-// `GridSpacing`, `LinearGrid` and `GridOrientation` are DEFERRED: the doc-test
-// of `LineChart::set_grid` (src/chart/line.rs) takes them from the prelude.
-// See docs/API_REVIEW.md section 11, D1.
-pub use crate::grid::traits::GridOrientation;
-pub use crate::grid::{GridSpacing, LinearGrid};
 
 // Chart types
 #[cfg(feature = "line")]

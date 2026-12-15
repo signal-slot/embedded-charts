@@ -5,7 +5,7 @@
 //!
 //! Run with: cargo run --example production_ready_demo --features std
 
-use embedded_charts::grid::GridSystem;
+use embedded_charts::grid::{GridSpacing, GridSystem};
 use embedded_charts::prelude::*;
 use std::time::{Duration, Instant};
 
