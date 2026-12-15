@@ -273,12 +273,18 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    let y = bounds.top_left.y + bounds.size.height as i32 / 2;
-    let a = bounds.top_left.x + 2;
-    let b = bounds.top_left.x + bounds.size.width as i32 - 2;
+    let y = clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+    let a = clamp_i32(bounds.top_left.x as i64 + 2);
+    let b = clamp_i32(bounds.top_left.x as i64 + bounds.size.width as i64 - 2);
     let (left, right) = if a <= b { (a, b) } else { (b, a) };
+    let width = (right as i64 - left as i64 + 1).min(u32::MAX as i64) as u32;
     target.fill_solid(
-        &Rectangle::new(Point::new(left, y), Size::new((right - left + 1) as u32, 1)),
+        &Rectangle::new(Point::new(left, y), Size::new(width, 1)),
         color,
     )
+}
+
+/// Clamp an `i64` coordinate into `i32` instead of wrapping or overflowing.
+pub(crate) fn clamp_i32(v: i64) -> i32 {
+    v.clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
