@@ -8,7 +8,9 @@
 //!
 //! ### Line Charts (feature: "line")
 //! Multi-series line charts with markers, area filling, and smooth curves:
-//! ```rust,ignore
+//! ```rust
+//! # #[cfg(feature = "line")]
+//! # fn main() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
 //! use embedded_graphics::pixelcolor::Rgb565;
 //!
@@ -22,7 +24,11 @@
 //!         visible: true,
 //!     })
 //!     .build()?;
-//! # Ok::<(), embedded_charts::error::ChartError>(())
+//! # let _ = chart;
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "line"))]
+//! # fn main() {}
 //! ```
 //!
 //! ### Bar Charts (feature: "bar")
