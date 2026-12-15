@@ -286,13 +286,15 @@ impl Viewport {
     pub fn transform_point(&self, data_point: Point, data_bounds: Rectangle) -> Point {
         // Normalize to 0-1 range
         let norm_x = if data_bounds.size.width > 0 {
-            (data_point.x - data_bounds.top_left.x) as f32 / data_bounds.size.width as f32
+            (i64::from(data_point.x) - i64::from(data_bounds.top_left.x)) as f32
+                / data_bounds.size.width as f32
         } else {
             0.5
         };
 
         let norm_y = if data_bounds.size.height > 0 {
-            (data_point.y - data_bounds.top_left.y) as f32 / data_bounds.size.height as f32
+            (i64::from(data_point.y) - i64::from(data_bounds.top_left.y)) as f32
+                / data_bounds.size.height as f32
         } else {
             0.5
         };
@@ -301,21 +303,27 @@ impl Viewport {
         let zoomed_x = norm_x * self.zoom;
         let zoomed_y = norm_y * self.zoom;
 
-        // Transform to screen coordinates
-        let screen_x =
-            self.area.top_left.x + (zoomed_x * self.area.size.width as f32) as i32 + self.offset.x;
-        let screen_y =
-            self.area.top_left.y + (zoomed_y * self.area.size.height as f32) as i32 + self.offset.y;
+        // Transform to screen coordinates (float-to-int casts saturate)
+        let screen_x = offset(
+            self.area.top_left.x,
+            i64::from((zoomed_x * self.area.size.width as f32) as i32) + i64::from(self.offset.x),
+        );
+        let screen_y = offset(
+            self.area.top_left.y,
+            i64::from((zoomed_y * self.area.size.height as f32) as i32) + i64::from(self.offset.y),
+        );
 
         Point::new(screen_x, screen_y)
     }
 
     /// Check if a point is visible in the viewport
     pub fn is_point_visible(&self, point: Point) -> bool {
+        let right = i64::from(self.area.top_left.x) + i64::from(self.area.size.width);
+        let bottom = i64::from(self.area.top_left.y) + i64::from(self.area.size.height);
         point.x >= self.area.top_left.x
-            && point.x < self.area.top_left.x + self.area.size.width as i32
+            && i64::from(point.x) < right
             && point.y >= self.area.top_left.y
-            && point.y < self.area.top_left.y + self.area.size.height as i32
+            && i64::from(point.y) < bottom
     }
 
     /// Get the visible data bounds for the current viewport
