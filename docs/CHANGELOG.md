@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scatter chart point placement no longer overflows** when the viewport (plus margins) reaches the edge of the `i32` range; the transform is computed in `i64` and clamped to the drawing area.
 - **Bubble size mapping with `min_size > max_size` no longer panics** (subtraction overflow in debug builds); the range is read swapped and the result stays within it.
 - **Scatter markers more than a quarter of the `i32` range away from the origin are skipped**, because embedded-graphics doubles circle coordinates and overflowed (debug panic) for a viewport at extreme coordinates.
+- **Scatter connection lines no longer overflow** the visibility check when the target bounds are at the edge of the `i32` range.
 
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.
