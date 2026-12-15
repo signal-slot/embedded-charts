@@ -350,8 +350,15 @@ where
                 }
             };
 
-            let size_range = size_mapping.max_size - size_mapping.min_size;
-            size_mapping.min_size + (scaled_value * size_range as f32) as u32
+            // A reversed range (min > max) is read as the same range swapped.
+            let (lo, hi) = if size_mapping.min_size <= size_mapping.max_size {
+                (size_mapping.min_size, size_mapping.max_size)
+            } else {
+                (size_mapping.max_size, size_mapping.min_size)
+            };
+            let scaled_value = scaled_value.clamp(0.0, 1.0);
+            lo.saturating_add((scaled_value * (hi - lo) as f32) as u32)
+                .min(hi)
         } else {
             self.style.point_style.size
         }

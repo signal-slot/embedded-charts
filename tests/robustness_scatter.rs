@@ -230,3 +230,17 @@ fn regression_drawing_area_at_i32_edge() {
     }
 }
 
+#[test]
+fn regression_reversed_size_range() {
+    let chart = ScatterChart::<Rgb565>::builder()
+        .with_size_mapping(SizeMapping {
+            min_size: 20,
+            max_size: 4,
+            scaling: SizeScaling::Linear,
+        })
+        .build()
+        .unwrap();
+    let pts = [Point2D::new(0.0, 0.0), Point2D::new(1.0, 5.0)];
+    draw(&chart, &pts, vp40(), None);
+}
+
