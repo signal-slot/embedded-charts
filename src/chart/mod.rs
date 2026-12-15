@@ -214,7 +214,7 @@ pub mod gauge;
 #[cfg(feature = "gauge")]
 mod gauge_spans;
 
-#[cfg(feature = "stacked-charts")]
+#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
 pub mod stacked;
 
 #[cfg(feature = "custom")]
@@ -249,7 +249,7 @@ pub use scatter::*;
 #[cfg(feature = "gauge")]
 pub use gauge::*;
 
-#[cfg(feature = "stacked-charts")]
+#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
 pub use stacked::*;
 
 #[cfg(feature = "custom")]
