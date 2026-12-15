@@ -5,10 +5,12 @@
 //! BinaryColor and 320x240 Rgb565 `line32` scenarios as
 //! `smoothed_line_backends_baseline.rs`.
 //!
-//! The expected numbers are those of the smoothed path BEFORE the streaming
-//! rewrite (Catmull-Rom points built into an array, then drawn). A rewrite
-//! that keeps the pixels identical may change the call split; update the
-//! numbers then, deliberately.
+//! The smoothed path streams its Catmull-Rom points through
+//! `InterpolationIter` (no interpolated point array). The counts are the
+//! same as before that rewrite, when the points were first collected into an
+//! array: the stroke and the area fill draw the same segments in the same
+//! order, so the call split did not change. A later rewrite that keeps the
+//! pixels identical may change it; update the numbers then, deliberately.
 
 #![cfg(all(feature = "line", feature = "floating-point"))]
 
@@ -129,7 +131,7 @@ where
     t.counts()
 }
 
-// Numbers before the streaming rewrite:
+// Numbers before and after the streaming rewrite (unchanged):
 // [draw_iter, draw_iter pixels, fill_contiguous, fill_contiguous pixels,
 //  fill_solid, fill_solid pixels]
 
