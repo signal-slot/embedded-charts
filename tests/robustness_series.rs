@@ -60,8 +60,8 @@ proptest! {
     fn bounds_of_adversarial_series(pts in series_of(0..9)) {
         let mut s = Series8::new();
         s.extend(pts.iter().copied()).unwrap();
-        match s.bounds() {
-            Ok(b) => {
+        if let Ok(b) = s.bounds() {
+            {
                 // NaN is skipped, so the result is ordered
                 prop_assert!(b.min_x <= b.max_x);
                 prop_assert!(b.min_y <= b.max_y);
@@ -69,7 +69,6 @@ proptest! {
                 let _ = b.nice_bounds();
                 let _ = b.merge(&b);
             }
-            Err(_) => {}
         }
     }
 
