@@ -8,7 +8,7 @@ use core::fmt::Debug;
 use alloc::boxed::Box;
 
 // Import math traits based on feature flags
-#[cfg(not(feature = "std"))]
+#[cfg(all(not(feature = "std"), not(test)))]
 use crate::math::f32ops::F32Ops;
 
 /// Trait for axis scale transformations
