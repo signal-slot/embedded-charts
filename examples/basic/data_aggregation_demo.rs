@@ -108,12 +108,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chart.draw(&truncated, &config, chart_areas[0], &mut display)?;
 
         // Chart 2: Mean aggregation
-        let mean_config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 50,
-            preserve_endpoints: true,
-            ..Default::default()
-        };
+        let mean_config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(50)
+            .with_preserve_endpoints(true);
 
         let mean_aggregated: StaticDataSeries<Point2D, 256> =
             original_data.aggregate(&mean_config)?;
@@ -128,12 +126,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chart.draw(&mean_aggregated, &config, chart_areas[1], &mut display)?;
 
         // Chart 3: MinMax aggregation (preserves extremes)
-        let minmax_config = AggregationConfig {
-            strategy: AggregationStrategy::MinMax,
-            target_points: 50,
-            preserve_endpoints: true,
-            ..Default::default()
-        };
+        let minmax_config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::MinMax)
+            .with_target_points(50)
+            .with_preserve_endpoints(true);
 
         let minmax_aggregated: StaticDataSeries<Point2D, 256> =
             original_data.aggregate(&minmax_config)?;
@@ -148,11 +144,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chart.draw(&minmax_aggregated, &config, chart_areas[2], &mut display)?;
 
         // Chart 4: LTTB downsampling (preserves visual characteristics)
-        let lttb_config = DownsamplingConfig {
-            max_points: 50,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let lttb_config = DownsamplingConfig::new()
+            .with_max_points(50)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let lttb_downsampled: StaticDataSeries<Point2D, 256> =
             original_data.downsample_lttb(&lttb_config)?;
@@ -183,11 +178,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chart.draw(&sensor_data, &config, chart_areas[4], &mut display)?;
 
         // Chart 6: Uniform downsampling
-        let uniform_config = DownsamplingConfig {
-            max_points: 40,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let uniform_config = DownsamplingConfig::new()
+            .with_max_points(40)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let uniform_downsampled: StaticDataSeries<Point2D, 256> =
             sensor_data.downsample_uniform(&uniform_config)?;

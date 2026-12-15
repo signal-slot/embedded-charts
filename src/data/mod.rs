@@ -16,19 +16,15 @@
 //! // ... populate with data ...
 //!
 //! // Aggregate using different strategies
-//! let config = AggregationConfig {
-//!     strategy: AggregationStrategy::Mean,
-//!     target_points: 100,
-//!     preserve_endpoints: true,
-//!     ..Default::default()
-//! };
+//! let config = AggregationConfig::new()
+//!     .with_strategy(AggregationStrategy::Mean)
+//!     .with_target_points(100)
+//!     .with_preserve_endpoints(true);
 //! let aggregated: StaticDataSeries<Point2D, 256> = large_dataset.aggregate(&config)?;
 //!
 //! // Downsample using LTTB algorithm
-//! let downsample_config = DownsamplingConfig {
-//!     max_points: 50,
-//!     ..Default::default()
-//! };
+//! let downsample_config = DownsamplingConfig::new()
+//!     .with_max_points(50);
 //! let downsampled: StaticDataSeries<Point2D, 256> = large_dataset.downsample_lttb(&downsample_config)?;
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
