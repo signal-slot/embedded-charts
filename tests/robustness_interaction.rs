@@ -233,7 +233,12 @@ mod chart {
         /// nothing outside the viewport.
         #[test]
         fn zoomed_line_chart_draws_inside_viewport(
-            bounds in ordered_bounds(),
+            // Moderate bounds: the line chart's own handling of huge data
+            // (fixed-point overflow) is covered by robustness_line.
+            bounds in (-1000.0f32..1000.0, -1000.0f32..1000.0, -1000.0f32..1000.0, -1000.0f32..1000.0)
+                .prop_map(|(a, b, c, d)| FloatBounds {
+                    min_x: a.min(b), max_x: a.max(b), min_y: c.min(d), max_y: c.max(d),
+                }),
             ops in proptest::collection::vec(op(), 0..8),
             viewport in normal_viewport(),
             pts in series_of(0..16),
