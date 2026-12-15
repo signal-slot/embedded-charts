@@ -33,7 +33,9 @@ impl Sink for Out {
 fn main() -> ! {
     let Ok(stdout) = hio::hstdout() else {
         debug::exit(debug::EXIT_FAILURE);
-        loop {}
+        loop {
+            core::hint::spin_loop();
+        }
     };
     let mut out = Out(stdout);
     let mut fb = FrameBuffer::new();
@@ -45,7 +47,9 @@ fn main() -> ! {
         run_command(cmd, &FRDM_MCXA153, &mut fb, &mut NoProbe, &mut out);
     }
     debug::exit(debug::EXIT_SUCCESS);
-    loop {}
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 #[panic_handler]
