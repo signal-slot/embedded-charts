@@ -79,8 +79,10 @@ fn draw(
     margins: u32,
     vp: Rectangle,
 ) -> RecordingTarget<Rgb565> {
-    let mut cfg = ChartConfig::<Rgb565>::default();
-    cfg.margins = Margins::all(margins);
+    let cfg = ChartConfig::<Rgb565> {
+        margins: Margins::all(margins),
+        ..Default::default()
+    };
     let mut t = RecordingTarget::<Rgb565>::new();
     let _ = chart.draw(data, &cfg, vp, &mut t);
     t
@@ -153,8 +155,10 @@ proptest! {
         // `radius + 12`; margins 10.
         let radius = (vp.size.width.min(vp.size.height) / 2).saturating_sub(10 + 14);
         let chart = build(gt, 0.0, 100.0, radius, NeedleShape::Arrow, 1.0, 2, &zs);
-        let mut cfg = ChartConfig::<Rgb565>::default();
-        cfg.margins = Margins::all(10);
+        let cfg = ChartConfig::<Rgb565> {
+            margins: Margins::all(10),
+            ..Default::default()
+        };
         let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
         let _ = chart.draw(&series(Some(value)), &cfg, vp, &mut t);
         t.assert_inside();
