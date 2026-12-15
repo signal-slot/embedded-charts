@@ -457,6 +457,8 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Downsample data by taking every nth point
     pub fn downsample(&self, factor: usize) -> heapless::Vec<Point2D, N> {
         let mut result = heapless::Vec::new();
+        // Factor 0 means "no downsampling" (and `% 0` would panic).
+        let factor = factor.max(1);
 
         for (i, point) in self.iter().enumerate() {
             if i % factor == 0 {
