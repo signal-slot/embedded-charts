@@ -356,7 +356,7 @@
 //!
 //! ## Module Organization
 //!
-//! - [`chart`] - Chart implementations (line, bar, pie, gauge, scatter)
+//! - [`chart`] - Chart implementations (line, curve, bar, stacked, pie, gauge, scatter, heatmap, box plot, error bars)
 //! - [`data`] - Data series and point management
 //! - [`fluent`] - Fluent API for easy chart creation
 //! - [`style`] - Styling, themes, and color palettes
@@ -366,12 +366,16 @@
 //! - `animation` - Real-time animations and transitions (feature-gated)
 //! - [`render`] - Low-level rendering primitives
 //! - [`layout`] - Chart layout and positioning
+//! - [`dashboard`] - Dashboard layouts that combine several charts
+//! - [`platform`] - Platform-specific optimizations
+//! - `interaction` - Viewport zoom/pan and nearest-point hit testing (feature `interaction`)
 //! - [`time`] - Time abstraction for animations
 //! - [`math`] - Mathematical operations abstraction
 //! - [`error`] - Error types and handling
 //! - [`prelude`] - Convenient re-exports for common usage
 //!
-//! For complete API documentation, see the [API Documentation](API_DOCUMENTATION.md).
+//! The [`prelude`] lists the commonly used items; the full API reference is on
+//! [docs.rs](https://docs.rs/embedded-charts).
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(missing_docs)]
