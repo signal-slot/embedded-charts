@@ -347,7 +347,7 @@ where
 
         // Process groups
         while i < points.len() {
-            let mut end = (i + group_size).min(points.len());
+            let mut end = i.saturating_add(group_size).min(points.len());
 
             // Skip last group if preserving endpoints and this is the final point
             if config.preserve_endpoints && end == points.len() && i + 1 < points.len() {
