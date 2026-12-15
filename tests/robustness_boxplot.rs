@@ -227,3 +227,28 @@ fn regression_background_fill_reaching_i32_max() {
     let vp = Rectangle::new(Point::new(i32::MAX - 3, 0), Size::new(600, 600));
     draw_all::<4>(&plain_chart(Margins::all(0)), &[s], vp, false);
 }
+
+#[test]
+fn regression_viewport_at_i32_min() {
+    // `cx - cap/2`, `bottom - offset` and friends overflowed near i32::MIN.
+    let s = BoxPlotStats {
+        min: 0.0,
+        q1: 1.0,
+        median: 2.0,
+        q3: 3.0,
+        max: 4.0,
+    };
+    for (x, y) in [
+        (i32::MIN, i32::MIN),
+        (i32::MAX, i32::MAX),
+        (i32::MIN, i32::MAX),
+    ] {
+        let vp = Rectangle::new(Point::new(x, y), Size::new(1, 1));
+        let c = BoxPlotChart::<Rgb565>::builder()
+            .margins(Margins::all(0))
+            .cap_width(2)
+            .build()
+            .unwrap();
+        draw_all::<4>(&c, &[s; 2], vp, false);
+    }
+}
