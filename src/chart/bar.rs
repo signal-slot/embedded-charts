@@ -462,7 +462,10 @@ where
                     BarOrientation::Vertical => draw_area.size.width,
                     BarOrientation::Horizontal => draw_area.size.height,
                 };
-                let total_spacing = self.style.spacing * (data_count as u32).saturating_sub(1);
+                let total_spacing = self
+                    .style
+                    .spacing
+                    .saturating_mul((data_count as u32).saturating_sub(1));
                 let calculated_width =
                     (available_width.saturating_sub(total_spacing)) / data_count as u32;
                 // Ensure minimum bar width for visibility
@@ -470,56 +473,99 @@ where
             }
         };
 
-        // Calculate positions and sizes for each bar
-        let mut current_pos = 0;
+        // Nothing to draw in an empty draw area (viewport smaller than margins)
+        if draw_area.size.width == 0 || draw_area.size.height == 0 {
+            return Ok(());
+        }
+
+        let min_y: f32 = data_bounds.min_y;
+        let max_y: f32 = data_bounds.max_y;
+
+        // Calculate positions and sizes for each bar. Positions are kept in i64
+        // and every bar is clipped to the draw area, so no coordinate overflows.
+        let area_left = draw_area.top_left.x as i64;
+        let area_top = draw_area.top_left.y as i64;
+        // Sizes above i32::MAX cannot be converted to a Point by embedded-graphics
+        let area_right =
+            (area_left + draw_area.size.width.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+        let area_bottom =
+            (area_top + draw_area.size.height.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+        if area_right <= area_left || area_bottom <= area_top {
+            return Ok(());
+        }
+        let mut current_pos: i64 = 0;
         for (index, point) in data.iter().enumerate() {
-            let bar_rect = match self.orientation {
-                BarOrientation::Vertical => {
-                    let x = draw_area.top_left.x + current_pos as i32;
-                    let data_y: f32 = point.y();
-                    let min_y: f32 = data_bounds.min_y;
-                    let max_y: f32 = data_bounds.max_y;
-
-                    // Normalize Y value (0.0 to 1.0)
-                    let norm_y = if max_y > min_y {
-                        (data_y - min_y) / (max_y - min_y)
-                    } else {
-                        0.5
-                    };
-
-                    // Ensure minimum bar height for visibility
-                    let bar_height = ((norm_y * draw_area.size.height as f32) as u32).max(1);
-                    let y = draw_area.top_left.y + draw_area.size.height as i32 - bar_height as i32;
-
-                    Rectangle::new(Point::new(x, y), Size::new(bar_width, bar_height))
-                }
-                BarOrientation::Horizontal => {
-                    let y = draw_area.top_left.y + current_pos as i32;
-                    let data_y: f32 = point.y();
-                    let min_y: f32 = data_bounds.min_y;
-                    let max_y: f32 = data_bounds.max_y;
-
-                    // Normalize Y value (0.0 to 1.0)
-                    let norm_y = if max_y > min_y {
-                        (data_y - min_y) / (max_y - min_y)
-                    } else {
-                        0.5
-                    };
-
-                    // Ensure minimum bar width for visibility
-                    let bar_width_horizontal =
-                        ((norm_y * draw_area.size.width as f32) as u32).max(1);
-                    let x = draw_area.top_left.x;
-
-                    Rectangle::new(Point::new(x, y), Size::new(bar_width_horizontal, bar_width))
+            let data_y: f32 = point.y();
+            // Normalize Y value (0.0 to 1.0); skip the bar for NaN/inf values
+            let norm_y = match Self::normalize(data_y, min_y, max_y) {
+                Some(n) => n,
+                None => {
+                    current_pos += bar_width as i64 + self.style.spacing as i64;
+                    continue;
                 }
             };
 
+            let (left, top, right, bottom) = match self.orientation {
+                BarOrientation::Vertical => {
+                    let x = area_left + current_pos;
+                    // Ensure minimum bar height for visibility
+                    let bar_height = ((norm_y * draw_area.size.height as f32) as i64).max(1);
+                    (
+                        x,
+                        area_bottom - bar_height,
+                        x + bar_width as i64,
+                        area_bottom,
+                    )
+                }
+                BarOrientation::Horizontal => {
+                    let y = area_top + current_pos;
+                    // Ensure minimum bar width for visibility
+                    let bar_length = ((norm_y * draw_area.size.width as f32) as i64).max(1);
+                    (area_left, y, area_left + bar_length, y + bar_width as i64)
+                }
+            };
+
+            // Bars past the draw area are all clipped away: stop
+            if left >= area_right && top >= area_bottom {
+                break;
+            }
+            let left = left.clamp(area_left, area_right);
+            let right = right.clamp(area_left, area_right);
+            let top = top.clamp(area_top, area_bottom);
+            let bottom = bottom.clamp(area_top, area_bottom);
+            let bar_rect = Rectangle::new(
+                Point::new(left as i32, top as i32),
+                Size::new((right - left) as u32, (bottom - top) as u32),
+            );
+
             self.draw_bar(bar_rect, index, target)?;
-            current_pos += bar_width + self.style.spacing;
+            current_pos += bar_width as i64 + self.style.spacing as i64;
         }
 
         Ok(())
+    }
+
+    /// Normalise `y` to `0.0..=1.0` between `min_y` and `max_y`; `None` if `y`
+    /// is not finite. A zero range (all values equal) gives `0.5`.
+    fn normalize(y: f32, min_y: f32, max_y: f32) -> Option<f32> {
+        if !y.is_finite() {
+            return None;
+        }
+        if max_y.partial_cmp(&min_y) != Some(core::cmp::Ordering::Greater) {
+            return Some(0.5);
+        }
+        let range = max_y - min_y;
+        let norm = if range.is_finite() {
+            (y - min_y) / range
+        } else {
+            // f32::MIN..f32::MAX overflows: halve every term first
+            (y * 0.5 - min_y * 0.5) / (max_y * 0.5 - min_y * 0.5)
+        };
+        if norm.is_nan() {
+            None
+        } else {
+            Some(norm.clamp(0.0, 1.0))
+        }
     }
 
     /// Draw a single bar
@@ -598,10 +644,22 @@ where
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
-            Rectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            // Clip to what an i32 coordinate can reach: a viewport whose far
+            // edge is past i32::MAX would overflow inside embedded-graphics.
+            let max_w =
+                (i32::MAX as i64 - viewport.top_left.x as i64).clamp(0, i32::MAX as i64) as u32;
+            let max_h =
+                (i32::MAX as i64 - viewport.top_left.y as i64).clamp(0, i32::MAX as i64) as u32;
+            Rectangle::new(
+                viewport.top_left,
+                Size::new(
+                    viewport.size.width.min(max_w),
+                    viewport.size.height.min(max_h),
+                ),
+            )
+            .into_styled(PrimitiveStyle::with_fill(bg_color))
+            .draw(target)
+            .map_err(|_| ChartError::RenderingError)?;
         }
 
         // Calculate data bounds

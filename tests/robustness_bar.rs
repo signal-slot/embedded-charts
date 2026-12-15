@@ -114,3 +114,57 @@ fn regression_margins_apply_to_extreme_top_left() {
         draw_it(&chart, &data, Margins::all(u32::MAX), vp);
     }
 }
+/// Regression: bar rectangles (`x + current_pos`, `y + height - bar_height`) and
+/// the background fill overflowed `i32` inside embedded-graphics for a viewport
+/// at the `i32` limits or wider than `i32::MAX`.
+#[test]
+fn regression_extreme_viewport_bars_and_background() {
+    let data = series(&[Point2D::new(0.0, 1.0), Point2D::new(1.0, 5.0)]);
+    for o in [BarOrientation::Vertical, BarOrientation::Horizontal] {
+        for w in [
+            BarWidth::Auto,
+            BarWidth::Fixed(u32::MAX),
+            BarWidth::Percentage(1.0),
+        ] {
+            let chart = build(o, w, u32::MAX, &[Rgb565::RED], false);
+            let chart2 = build(o, w, 0, &[Rgb565::RED], false);
+            for vp in [
+                Rectangle::new(Point::new(i32::MAX - 3, i32::MAX - 3), Size::new(21, 21)),
+                Rectangle::new(Point::new(i32::MIN, i32::MAX), Size::new(21, 21)),
+                Rectangle::new(
+                    Point::new(i32::MIN, i32::MIN),
+                    Size::new(u32::MAX, u32::MAX),
+                ),
+                Rectangle::new(Point::new(-1, 0), Size::new(u32::MAX / 2 + 5, 64)),
+            ] {
+                draw_it(&chart, &data, Margins::all(10), vp);
+                draw_it(&chart2, &data, Margins::all(0), vp);
+            }
+        }
+    }
+}
+
+/// Regression: NaN, infinite and `f32::MAX`/`MIN` values neither panic nor leave
+/// the viewport; a non-finite bar is skipped.
+#[test]
+fn regression_non_finite_values_skip_bar() {
+    let vp = Rectangle::new(Point::new(0, 0), Size::new(100, 100));
+    let chart = build(
+        BarOrientation::Vertical,
+        BarWidth::Fixed(10),
+        2,
+        &[Rgb565::RED],
+        false,
+    );
+    let mut config = chart.config().clone();
+    config.background_color = None;
+    for pts in [
+        vec![Point2D::new(0.0, f32::NAN)],
+        vec![Point2D::new(0.0, f32::INFINITY), Point2D::new(1.0, 1.0)],
+        vec![Point2D::new(0.0, f32::MAX), Point2D::new(1.0, f32::MIN)],
+    ] {
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+        let _ = chart.draw(&series(&pts), &config, vp, &mut t);
+        t.assert_inside();
+    }
+}
