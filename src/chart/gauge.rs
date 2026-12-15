@@ -419,6 +419,9 @@ where
     where
         D: DrawTarget<Color = C>,
     {
+        if !drawable_center(center) {
+            return Ok(());
+        }
         let angle = self.value_to_angle(value);
         let angle_rad = angle.to_radians();
         let needle_length =
@@ -480,7 +483,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        if self.style.center_style.visible {
+        if self.style.center_style.visible && drawable_center(center) {
             Circle::new(
                 Point::new(
                     center.x - self.style.center_style.radius as i32,
@@ -764,6 +767,16 @@ const DIRECTION_SCALE: f32 = (1u32 << 20) as f32;
 /// Largest ring radius in pixels (2^15), beyond any display; keeps squared
 /// distances within `u32`.
 const MAX_RING_RADIUS: u64 = 1 << 15;
+
+/// Whether embedded-graphics can draw the needle and the hub around `center`.
+///
+/// Its `Line` and `Circle` double and offset their coordinates in `i32`, so
+/// both are left out when the centre is beyond a quarter of the `i32` range,
+/// far from any display.
+fn drawable_center(center: Point) -> bool {
+    const LIMIT: u32 = i32::MAX as u32 / 4;
+    center.x.unsigned_abs() <= LIMIT && center.y.unsigned_abs() <= LIMIT
+}
 
 /// One ring section for the span fill: its radial limits and its edges as
 /// integer direction vectors (screen orientation: y down, angles clockwise).
