@@ -23,3 +23,12 @@ fn zero_target_points_does_not_divide_by_zero() {
     let cfg = AggregationConfig::new().with_target_points(0);
     let _ = s.aggregate::<CAP>(&cfg);
 }
+#[test]
+fn huge_min_group_size_does_not_overflow() {
+    let pts: Vec<Point2D> = (0..10).map(|i| Point2D::new(i as f32, i as f32)).collect();
+    let s = build(&pts);
+    let cfg = AggregationConfig::new()
+        .with_target_points(2)
+        .with_min_group_size(usize::MAX);
+    let _ = s.aggregate::<CAP>(&cfg);
+}
