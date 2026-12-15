@@ -95,31 +95,22 @@
 //! use embedded_charts::style::{LineCap, LineJoin};
 //!
 //! // Solid line style
-//! let solid_line = LineStyle {
-//!     color: Rgb565::BLUE,
-//!     pattern: LinePattern::Solid,
-//!     cap: LineCap::Round,
-//!     join: LineJoin::Round,
-//!     width: 2,
-//! };
+//! let solid_line = LineStyle::solid(Rgb565::BLUE)
+//!     .width(2)
+//!     .cap(LineCap::Round)
+//!     .join(LineJoin::Round);
 //!
 //! // Dashed line style
-//! let dashed_line = LineStyle {
-//!     color: Rgb565::RED,
-//!     pattern: LinePattern::Dashed,
-//!     cap: LineCap::Square,
-//!     join: LineJoin::Miter,
-//!     width: 1,
-//! };
+//! let dashed_line = LineStyle::dashed(Rgb565::RED)
+//!     .width(1)
+//!     .cap(LineCap::Square)
+//!     .join(LineJoin::Miter);
 //!
 //! // Dotted line style
-//! let dotted_line = LineStyle {
-//!     color: Rgb565::GREEN,
-//!     pattern: LinePattern::Dotted,
-//!     cap: LineCap::Round,
-//!     join: LineJoin::Round,
-//!     width: 1,
-//! };
+//! let dotted_line = LineStyle::dotted(Rgb565::GREEN)
+//!     .width(1)
+//!     .cap(LineCap::Round)
+//!     .join(LineJoin::Round);
 //! ```
 //!
 //! ### Line Patterns

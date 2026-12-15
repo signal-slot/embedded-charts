@@ -4,6 +4,7 @@ use embedded_graphics::prelude::*;
 
 /// A color theme for charts
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Theme<C: PixelColor> {
     /// Background color
     pub background: C,
@@ -23,6 +24,50 @@ pub struct Theme<C: PixelColor> {
     pub warning: C,
     /// Error/danger color
     pub error: C,
+}
+
+impl<C: PixelColor> Theme<C> {
+    /// Create a custom theme from its five base colors.
+    ///
+    /// `accent` and `success` start as `primary`; `warning` and `error`
+    /// start as `secondary`. Override them with the `with_*` methods.
+    pub const fn new(background: C, primary: C, secondary: C, text: C, grid: C) -> Self {
+        Self {
+            background,
+            primary,
+            secondary,
+            text,
+            grid,
+            accent: primary,
+            success: primary,
+            warning: secondary,
+            error: secondary,
+        }
+    }
+
+    /// Set the accent color
+    pub const fn with_accent(mut self, color: C) -> Self {
+        self.accent = color;
+        self
+    }
+
+    /// Set the success/positive color
+    pub const fn with_success(mut self, color: C) -> Self {
+        self.success = color;
+        self
+    }
+
+    /// Set the warning color
+    pub const fn with_warning(mut self, color: C) -> Self {
+        self.warning = color;
+        self
+    }
+
+    /// Set the error/danger color
+    pub const fn with_error(mut self, color: C) -> Self {
+        self.error = color;
+        self
+    }
 }
 
 impl<C: PixelColor> Theme<C>
