@@ -108,3 +108,15 @@ fn regression_layout_title_extreme_origin() {
     let _ = ChartLayout::new(area).with_title(50);
 }
 
+#[test]
+fn regression_viewport_transform_extreme() {
+    let vp = Viewport::new(Rectangle::new(
+        Point::new(i32::MAX, i32::MAX),
+        Size::new(u32::MAX, u32::MAX),
+    ))
+    .with_offset(Point::new(i32::MAX, i32::MAX));
+    let bounds = Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(10, 10));
+    let _ = vp.transform_point(Point::new(i32::MIN, i32::MIN), bounds);
+    let _ = vp.transform_point(Point::new(i32::MAX, i32::MAX), bounds);
+}
+
