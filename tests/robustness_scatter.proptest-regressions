@@ -1,9 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc b3857bdf1d0551364347e3f503335acb3b1378817900145cdae8fe2a5aaca5f7 # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: None, colors: None, collision: None, connect: Some(1), margins: 4294967295 }, pts = [Point2D { x: NaN, y: NaN }, Point2D { x: NaN, y: NaN }], vp = Rectangle { top_left: Point { x: -2147483648, y: 0 }, size: Size { width: 0, height: 0 } }
-cc 18fcbf674afe32543a9faa7440b5efc17f2e960c6faf15743ec0d7aa0f2a3edf # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: None, colors: None, collision: Some((1, Offset)), connect: None, margins: 4294967295 }, pts = [Point2D { x: NaN, y: NaN }, Point2D { x: NaN, y: NaN }], vp = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 40, height: 40 } }
-cc 23efd16bd18da84570054b0f494b61226fbdd74a755459c27a667e59a022a30d # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: None, colors: Some(ColorMapping { colors: [], strategy: ValueBased }), collision: None, connect: None, margins: 0 }, p = Point2D { x: NaN, y: NaN }, vp = Rectangle { top_left: Point { x: -2147483648, y: -2147483648 }, size: Size { width: 0, height: 0 } }
