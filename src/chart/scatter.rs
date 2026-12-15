@@ -440,17 +440,28 @@ where
             return false;
         }
 
-        let dx = (p1.x - p2.x).unsigned_abs();
-        let dy = (p1.y - p2.y).unsigned_abs();
-        let dx_f32 = dx as f32;
-        let dy_f32 = dy as f32;
-        let dx_num = dx_f32.to_number();
-        let dy_num = dy_f32.to_number();
-        let distance_squared = dx_num * dx_num + dy_num * dy_num;
-        let distance = f32::from_number(Math::sqrt(distance_squared)) as u32;
-        let min_distance = (size1 + size2) / 2 + self.style.collision_detection.min_distance;
+        let dx = p1.x.abs_diff(p2.x);
+        let dy = p1.y.abs_diff(p2.y);
+        let min_distance = ((size1 as u64 + size2 as u64) / 2
+            + self.style.collision_detection.min_distance as u64)
+            .min(1 << 30);
 
-        distance < min_distance
+        // Close points use the `Number` backend (its results are pinned by
+        // `tests/scatter_collision_baseline.rs`); 20 keeps the squares inside
+        // every backend (`integer-math` scales by 1000). Further apart,
+        // compare squared distances in `u64`, which cannot overflow.
+        if dx <= 20 && dy <= 20 {
+            let dx_num = (dx as f32).to_number();
+            let dy_num = (dy as f32).to_number();
+            let distance_squared = dx_num * dx_num + dy_num * dy_num;
+            let distance = f32::from_number(Math::sqrt(distance_squared)) as u32;
+            (distance as u64) < min_distance
+        } else {
+            let (dx, dy) = (dx as u64, dy as u64);
+            dx < min_distance
+                && dy < min_distance
+                && dx * dx + dy * dy < min_distance * min_distance
+        }
     }
 
     /// Draw a single point with the specified style
@@ -604,7 +615,8 @@ where
 
         // Draw border if specified
         if let Some(border) = &point_style.border {
-            let border_style = PrimitiveStyle::with_stroke(border.color, border.width.min(MAX_MARKER_SIZE));
+            let border_style =
+                PrimitiveStyle::with_stroke(border.color, border.width.min(MAX_MARKER_SIZE));
             match point_style.shape {
                 PointShape::Circle | PointShape::Star => {
                     Circle::new(
@@ -799,9 +811,15 @@ where
                             break;
                         }
                         CollisionStrategy::Offset => {
-                            let offset = self.style.collision_detection.min_distance as i32;
-                            let screen_point =
-                                Point::new(screen_point.x + offset, screen_point.y + offset);
+                            let offset =
+                                self.style
+                                    .collision_detection
+                                    .min_distance
+                                    .min(i32::MAX as u32) as i32;
+                            let screen_point = Point::new(
+                                screen_point.x.saturating_add(offset),
+                                screen_point.y.saturating_add(offset),
+                            );
                             point_data
                                 .push((screen_point, point_size, index as u32))
                                 .map_err(|_| ChartError::MemoryFull)?;
