@@ -330,7 +330,8 @@ where
 
         // Calculate group size
         #[allow(clippy::manual_div_ceil)] // div_ceil requires Rust 1.73+
-        let group_size = (self.len() + config.target_points - 1) / config.target_points;
+        let group_size =
+            (self.len() + config.target_points.max(1) - 1) / config.target_points.max(1);
         let group_size = group_size.max(config.min_group_size);
 
         let mut i = 0;
