@@ -161,3 +161,24 @@ fn empty_and_single_point() {
     )]);
     let _ = r.draw(&d, vp, &mut t);
 }
+
+// Regression: inverted bounds put the whisker end beyond the viewport on the
+// wrong side; the whisker was drawn billions of pixels long.
+#[test]
+fn inverted_bounds_whiskers_stay_inside_viewport() {
+    let vp = Rectangle::new(Point::new(0, 0), Size::new(100, 100));
+    let b = DataBounds {
+        min_x: 10.0,
+        max_x: 0.0,
+        min_y: 10.0,
+        max_y: 0.0,
+    };
+    let d = data::<2>(&[ErrorPoint::new(
+        Point2D::new(5.0, 5.0),
+        ErrorValue::symmetric(1.0e9).with_x(1.0e9),
+    )]);
+    let r = renderer(1, 5, Margins::all(0), None);
+    let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+    let _ = r.draw_with_bounds(&d, vp, &b, &mut t);
+    t.assert_inside();
+}

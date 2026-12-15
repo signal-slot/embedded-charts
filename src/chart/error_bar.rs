@@ -320,17 +320,17 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             // y whisker (screen y grows downwards)
             let top = self.to_screen(p.point.x, p.point.y + p.error.y_plus, viewport, bounds);
             let bot = self.to_screen(p.point.x, p.point.y - p.error.y_minus, viewport, bounds);
-            let (ty, by) = (top.y.max(vy0), bot.y.min(vy1));
+            let (ty, by) = (top.y.max(vy0).min(vy1), bot.y.min(vy1).max(vy0));
             line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
             if cap {
-                if top.y >= vy0 {
+                if top.y >= vy0 && top.y <= vy1 {
                     line(
                         Point::new(c.x.saturating_sub(half).max(vx0), top.y),
                         Point::new(c.x.saturating_add(half).min(vx1), top.y),
                         target,
                     )?;
                 }
-                if bot.y <= vy1 {
+                if bot.y <= vy1 && bot.y >= vy0 {
                     line(
                         Point::new(c.x.saturating_sub(half).max(vx0), bot.y),
                         Point::new(c.x.saturating_add(half).min(vx1), bot.y),
@@ -341,17 +341,17 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             if let Some((xl, xh)) = p.error.x {
                 let l = self.to_screen(p.point.x - xl, p.point.y, viewport, bounds);
                 let r = self.to_screen(p.point.x + xh, p.point.y, viewport, bounds);
-                let (lx, rx) = (l.x.max(vx0), r.x.min(vx1));
+                let (lx, rx) = (l.x.max(vx0).min(vx1), r.x.min(vx1).max(vx0));
                 line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
                 if cap {
-                    if l.x >= vx0 {
+                    if l.x >= vx0 && l.x <= vx1 {
                         line(
                             Point::new(l.x, c.y.saturating_sub(half).max(vy0)),
                             Point::new(l.x, c.y.saturating_add(half).min(vy1)),
                             target,
                         )?;
                     }
-                    if r.x <= vx1 {
+                    if r.x <= vx1 && r.x >= vx0 {
                         line(
                             Point::new(r.x, c.y.saturating_sub(half).max(vy0)),
                             Point::new(r.x, c.y.saturating_add(half).min(vy1)),
