@@ -122,3 +122,47 @@ fn long_and_wide_needles_do_not_overflow() {
         }
     }
 }
+
+/// Regression: the background was filled as the whole viewport rectangle,
+/// and embedded-graphics adds a rectangle's size to its corner in `i32`, so
+/// a viewport reaching past `i32::MAX` overflowed. Only the part on the
+/// target is filled now.
+#[test]
+fn background_fill_survives_extreme_viewports() {
+    let chart = GaugeChart::<Rgb565>::builder().radius(20).build().unwrap();
+    let mut config = chart.config().clone();
+    config.background_color = Some(Rgb565::WHITE);
+    let data = series(50.0);
+    let window = Rectangle::new(Point::new(10, 20), Size::new(30, 40));
+    let window_pixels = 30 * 40;
+
+    // (viewport, whether it covers the window)
+    let cases = [
+        (Point::new(i32::MAX, i32::MAX), Size::new(3, 3), false),
+        (Point::new(i32::MAX - 5, 0), Size::new(100, 100), false),
+        (Point::new(0, 0), Size::new(u32::MAX, u32::MAX), true),
+        (
+            Point::new(i32::MIN, i32::MIN),
+            Size::new(u32::MAX, u32::MAX),
+            true,
+        ),
+        (Point::new(i32::MIN, i32::MIN), Size::new(1, 1), false),
+        (
+            Point::new(-5, -5),
+            Size::new(i32::MAX as u32 + 10, 100),
+            true,
+        ),
+        (Point::new(0, 0), Size::new(0, 0), false),
+    ];
+    for (top_left, size, covers) in cases {
+        let viewport = Rectangle::new(top_left, size);
+        let mut t = RecordingTarget::<Rgb565>::with_allowed(window);
+        chart
+            .draw(&data, &config, viewport, &mut t.clipped(&window))
+            .unwrap();
+        t.assert_inside();
+        if covers {
+            assert!(t.pixels() >= window_pixels, "{viewport:?}");
+        }
+    }
+}
