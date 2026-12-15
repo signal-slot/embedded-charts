@@ -105,3 +105,17 @@ fn huge_donut_hole() {
         let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
     }
 }
+
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn anti_aliased_huge_radius() {
+    let vp = Rectangle::new(Point::new(0, 0), Size::new(100, 100));
+    for radius in [u32::MAX, u32::MAX / 2, i32::MAX as u32] {
+        let chart = PieChart::<Rgb565>::builder()
+            .radius(radius)
+            .anti_alias(Rgb565::WHITE)
+            .build()
+            .unwrap();
+        let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
+    }
+}

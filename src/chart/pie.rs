@@ -514,7 +514,7 @@ where
         // Rows and columns within `radius + 1` of the centre (coverage is
         // zero from `radius + 0.5`), clipped to the target.
         let reach = self.radius as i64 + 1;
-        let limit = reach * reach;
+        let limit = reach.saturating_mul(reach);
         let bounds = target.bounding_box();
         let (x_lo, y_lo) = (bounds.top_left.x as i64, bounds.top_left.y as i64);
         let x_hi = x_lo + bounds.size.width as i64 - 1;
@@ -522,7 +522,7 @@ where
         let err = |_| ChartError::RenderingError;
         for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
             let dy = y - cy;
-            let half = isqrt((limit - dy * dy).max(0) as u64) as i64;
+            let half = isqrt(limit.saturating_sub(dy.saturating_mul(dy)).max(0) as u64) as i64;
             let x_start = (cx - half).max(x_lo);
             let x_end = (cx + half).min(x_hi);
             if x_start > x_end {
