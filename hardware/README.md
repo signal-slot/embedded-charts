@@ -228,7 +228,7 @@ MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes):
 | Image | text | data | bss |
 |---|---|---|---|
 | before the command port (commit ca5e5e9) | 21516 | 0 | 2124 |
-| with chart-bench commands and the MEASURING.md commands (link-time, tip) | 24036 | 0 | 2192 |
+| with chart-bench commands and the MEASURING.md commands (link-time, host build at 038dd9e) | 24060 | 0 | 2256 |
 
 The image grew by about 2.5 KiB text over the first row. Core Basic: not built in this change, so no new size.
 The earlier application image (before the commands) was about 114 KiB.
