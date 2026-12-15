@@ -1,0 +1,233 @@
+//! Shared support for the `tests/robustness_*.rs` property tests.
+//!
+//! Conventions:
+//! - Use the default `ProptestConfig` (`proptest! { ... }` without a config) so
+//!   the `PROPTEST_CASES` environment variable raises the case count.
+//! - Add a plain `#[test]` regression case for every bug a property finds.
+//! - Gate each file with `#![cfg(feature = "...")]` for the chart it needs, and
+//!   on the math backend where float values are required.
+//! - Tests run in debug, so an integer overflow counts as a panic.
+//! - Draw only into [`RecordingTarget`]; never open an SDL window.
+//!
+//! Include it from a test file with `mod robustness_support;`.
+#![allow(dead_code)]
+
+use embedded_charts::data::Point2D;
+use embedded_graphics::{
+    draw_target::DrawTarget,
+    geometry::{Dimensions, OriginDimensions, Point, Size},
+    pixelcolor::PixelColor,
+    primitives::Rectangle,
+    Pixel,
+};
+use proptest::prelude::*;
+
+/// Edge length reported by [`RecordingTarget`]'s `bounding_box`: `u32::MAX / 2`
+/// wide and high, anchored at the origin, so that charts never clip early.
+pub const TARGET_SIZE: u32 = u32::MAX / 2;
+
+/// In-memory `DrawTarget` that only counts pixels. It never panics, whatever
+/// coordinate it is given (including `i32::MIN`/`i32::MAX`).
+#[derive(Debug, Clone)]
+pub struct RecordingTarget<C: PixelColor> {
+    allowed: Option<Rectangle>,
+    pixels: u64,
+    outside: u64,
+    first_outside: Option<Point>,
+    last_color: Option<C>,
+}
+
+impl<C: PixelColor> RecordingTarget<C> {
+    /// Target that counts every pixel and treats none as outside.
+    pub fn new() -> Self {
+        Self {
+            allowed: None,
+            pixels: 0,
+            outside: 0,
+            first_outside: None,
+            last_color: None,
+        }
+    }
+
+    /// Target that also counts pixels falling outside `allowed`.
+    pub fn with_allowed(allowed: Rectangle) -> Self {
+        Self {
+            allowed: Some(allowed),
+            ..Self::new()
+        }
+    }
+
+    /// Total number of pixels drawn.
+    pub fn pixels(&self) -> u64 {
+        self.pixels
+    }
+
+    /// Number of pixels drawn outside the allowed rectangle (0 if none was set).
+    pub fn outside(&self) -> u64 {
+        self.outside
+    }
+
+    /// First pixel found outside the allowed rectangle, if any.
+    pub fn first_outside(&self) -> Option<Point> {
+        self.first_outside
+    }
+
+    /// Colour of the most recently drawn pixel.
+    pub fn last_color(&self) -> Option<C> {
+        self.last_color
+    }
+
+    /// Panics if any pixel was drawn outside the allowed rectangle.
+    pub fn assert_inside(&self) {
+        assert_eq!(
+            self.outside, 0,
+            "{} pixel(s) drawn outside {:?}, first at {:?}",
+            self.outside, self.allowed, self.first_outside
+        );
+    }
+}
+
+impl<C: PixelColor> Default for RecordingTarget<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Overflow-safe containment test.
+fn contains(r: &Rectangle, p: Point) -> bool {
+    let x0 = r.top_left.x as i64;
+    let y0 = r.top_left.y as i64;
+    let (px, py) = (p.x as i64, p.y as i64);
+    px >= x0 && py >= y0 && px < x0 + r.size.width as i64 && py < y0 + r.size.height as i64
+}
+
+impl<C: PixelColor> OriginDimensions for RecordingTarget<C> {
+    fn size(&self) -> Size {
+        Size::new(TARGET_SIZE, TARGET_SIZE)
+    }
+}
+
+impl<C: PixelColor> DrawTarget for RecordingTarget<C> {
+    type Color = C;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<C>>,
+    {
+        for Pixel(p, c) in pixels {
+            self.pixels += 1;
+            self.last_color = Some(c);
+            if let Some(a) = &self.allowed {
+                if !contains(a, p) {
+                    self.outside += 1;
+                    self.first_outside.get_or_insert(p);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+// Keep `Dimensions` in scope for callers that want `bounding_box()`.
+#[allow(unused)]
+fn _bounding_box_available<C: PixelColor>(t: &RecordingTarget<C>) -> Rectangle {
+    t.bounding_box()
+}
+
+/// Any f32: NaN, ±inf, MAX, MIN, MIN_POSITIVE, ±0.0, subnormals, small/large
+/// normal values and ordinary ranges.
+pub fn adversarial_f32() -> impl Strategy<Value = f32> {
+    prop_oneof![
+        3 => Just(f32::NAN),
+        3 => Just(f32::INFINITY),
+        3 => Just(f32::NEG_INFINITY),
+        3 => Just(f32::MAX),
+        3 => Just(f32::MIN),
+        2 => Just(f32::MIN_POSITIVE),
+        2 => Just(-f32::MIN_POSITIVE),
+        2 => Just(0.0f32),
+        2 => Just(-0.0f32),
+        2 => Just(f32::EPSILON),
+        2 => (1u32..0x0080_0000).prop_map(f32::from_bits), // positive subnormals
+        1 => (0x8000_0001u32..0x8080_0000).prop_map(f32::from_bits), // negative subnormals
+        3 => -1.0e-6f32..1.0e-6,
+        3 => -1.0e12f32..1.0e12,
+        12 => -1000.0f32..1000.0,
+        2 => any::<f32>(),
+    ]
+}
+
+/// Finite f32 only (never NaN or ±inf), still including extremes.
+pub fn finite_f32() -> impl Strategy<Value = f32> {
+    adversarial_f32().prop_map(|v| if v.is_finite() { v } else { 0.0 })
+}
+
+/// Point with adversarial coordinates.
+pub fn adversarial_point() -> impl Strategy<Value = Point2D> {
+    (adversarial_f32(), adversarial_f32()).prop_map(|(x, y)| Point2D::new(x, y))
+}
+
+/// Vector of adversarial values with a length drawn from `len`.
+pub fn series_of(
+    len: impl Into<proptest::collection::SizeRange>,
+) -> impl Strategy<Value = Vec<Point2D>> {
+    proptest::collection::vec(adversarial_point(), len)
+}
+
+/// `n` points that all share one adversarial value for x and one for y
+/// (zero range), `n` taken from `len`.
+pub fn all_equal_series(
+    len: impl Into<proptest::collection::SizeRange>,
+) -> impl Strategy<Value = Vec<Point2D>> {
+    (
+        adversarial_f32(),
+        adversarial_f32(),
+        proptest::collection::vec(Just(()), len),
+    )
+        .prop_map(|(x, y, v)| v.iter().map(|_| Point2D::new(x, y)).collect())
+}
+
+fn extreme_i32() -> impl Strategy<Value = i32> {
+    prop_oneof![
+        2 => Just(i32::MIN),
+        2 => Just(i32::MAX),
+        1 => (0i32..64).prop_map(|d| i32::MIN + d),
+        1 => (0i32..64).prop_map(|d| i32::MAX - d),
+        2 => -64i32..64,
+        3 => -100_000i32..100_000,
+        2 => any::<i32>(),
+    ]
+}
+
+fn adversarial_size() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        2 => Just(0u32),
+        3 => Just(1u32),
+        2 => Just(2u32),
+        4 => 3u32..16,
+        4 => 16u32..64,
+        4 => 64u32..2048,
+        2 => Just(u32::MAX / 2),
+        2 => Just(u32::MAX / 2 - 1),
+        1 => Just(u32::MAX),
+        1 => (u32::MAX / 4)..=(u32::MAX / 2),
+    ]
+}
+
+/// Viewport anywhere in i32 space, with sizes from 0 up to ~`u32::MAX`.
+pub fn adversarial_viewport() -> impl Strategy<Value = Rectangle> {
+    (
+        extreme_i32(),
+        extreme_i32(),
+        adversarial_size(),
+        adversarial_size(),
+    )
+        .prop_map(|(x, y, w, h)| Rectangle::new(Point::new(x, y), Size::new(w, h)))
+}
+
+/// Ordinary viewport: near the origin, 40..=600 px each way.
+pub fn normal_viewport() -> impl Strategy<Value = Rectangle> {
+    (-50i32..200, -50i32..200, 40u32..=600, 40u32..=600)
+        .prop_map(|(x, y, w, h)| Rectangle::new(Point::new(x, y), Size::new(w, h)))
+}

@@ -28,6 +28,7 @@ cordic = { version = "0.1", optional = true, default-features = false }
 embedded-graphics-simulator = { version = "0.7", features = ["with-sdl"] }
 image = "0.25"
 criterion = { version = "0.6", features = ["html_reports"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [features]
 default = ["std", "basic-charts"]
