@@ -615,10 +615,14 @@ where
 
                 // Simple sorting for small arrays
                 x_coords.sort_unstable_by(|a, b| {
-                    a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal)
+                    // total_cmp: NaN must not break the total order the sort requires
+                    let (a, b): (f32, f32) = ((*a).into(), (*b).into());
+                    a.total_cmp(&b)
                 });
                 y_coords.sort_unstable_by(|a, b| {
-                    a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal)
+                    // total_cmp: NaN must not break the total order the sort requires
+                    let (a, b): (f32, f32) = ((*a).into(), (*b).into());
+                    a.total_cmp(&b)
                 });
 
                 let median_x = if x_coords.len() % 2 == 0 {

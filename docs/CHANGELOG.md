@@ -85,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Where the stack went:** line, bar, scatter, pie, curve and stacked charts, axes and grids, and animation interpolation no longer build screen-point, rectangle, tick-position or interpolated-point buffers (for example `Vec<Point, 512>` in the line chart, `Vec<Rectangle, 256>` in the bar chart, a 4 KiB interpolation result in `CurveChart`, 16 KiB of nested point buffers in stacked charts); they draw while iterating. `StaticDataSeries::iter()` and `bounds()` no longer copy the whole series (about 2 KiB for 256 points) on every call. Not measured: anti-aliased paths and smoothed lines, which the board scenarios do not use (the `draw_smoothed` frame is still about 12 KiB).
 
 ### Fixed
+- **`aggregate` with `Median` no longer panics on NaN values.** The coordinates are sorted with a total order.
 - **`aggregate` no longer overflows with a huge `min_group_size`.** The group end index saturates.
 - **`aggregate` no longer divides by zero when `target_points` is 0.** The target is treated as 1.
 - **`GridBuilder::dashed()` now draws dashed grid lines.** It used to leave the output identical to a solid grid: `build()` never passed the dashed style to the horizontal and vertical grids, and `GridSystem::draw_with_axes` drew every line as a solid fill regardless of its pattern. Solid and dotted grids render exactly as before.
