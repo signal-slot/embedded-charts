@@ -376,7 +376,13 @@ where
         P::X: Into<f32> + Copy,
         P::Y: Into<f32> + Copy,
     {
-        if let Some(color_mapping) = &self.style.color_mapping {
+        // An empty palette has nothing to map to: use the point colour.
+        if let Some(color_mapping) = self
+            .style
+            .color_mapping
+            .as_ref()
+            .filter(|m| !m.colors.is_empty())
+        {
             let color_index = match color_mapping.strategy {
                 ColorMappingStrategy::ValueBased => {
                     let data_y: f32 = point.y().into();

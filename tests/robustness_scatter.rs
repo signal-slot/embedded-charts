@@ -270,3 +270,23 @@ fn regression_connection_segment_at_extreme_bounds() {
     draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
 }
 
+#[test]
+fn regression_empty_color_palette() {
+    for strategy in [
+        ColorMappingStrategy::ValueBased,
+        ColorMappingStrategy::IndexBased,
+        ColorMappingStrategy::DistanceBased,
+    ] {
+        let chart = ScatterChart::<Rgb565>::builder()
+            .with_color_mapping(ColorMapping {
+                colors: heapless::Vec::new(),
+                strategy,
+            })
+            .build()
+            .unwrap();
+        let pts = [Point2D::new(1.0, 1.0), Point2D::new(2.0, 3.0)];
+        let t = draw(&chart, &pts, vp40(), None).unwrap();
+        assert!(t.pixels() > 0);
+    }
+}
+
