@@ -81,6 +81,33 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 - Consider memory usage and performance implications
 - Add comprehensive tests and documentation
 
+### Feature combinations
+
+- Every chart, rendering and memory feature must build alone with `--no-default-features`.
+- Every chart feature must build and pass its tests with each math backend alone
+  (`floating-point`, `libm-math`, `fixed-point`, `integer-math`, `cordic-math`).
+  Backends can be enabled together; the highest wins, by the precedence
+  `floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`
+  (see `Cargo.toml`).
+- Tests that need floating point are gated on the `floating-point` feature.
+- No feature except `alloc`, `std` and `capture` adds a use of alloc.
+
+Run the sweep before sending a change that touches features or `cfg` gates:
+
+```bash
+scripts/feature_sweep.sh                # everything
+scripts/feature_sweep.sh --host --quick # host builds only, reduced set
+scripts/feature_sweep.sh --thumb        # thumbv6m-none-eabi and thumbv8m.main-none-eabi
+```
+
+- `--host` runs the host builds only; `--thumb` runs the two thumb targets only
+  (`rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabi` first).
+- `--no-test` skips `cargo test` and only checks; `--quick` runs a reduced set.
+- `-k` keeps going after a failure instead of stopping at the first one.
+- It prints a summary table of the failing combinations and exits nonzero on any
+  failure. Logs are written under `target/feature-sweep/`.
+- The `features.yml` workflow runs it on every push and pull request.
+
 ## 🔧 Project Structure
 
 ```
