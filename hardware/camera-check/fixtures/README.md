@@ -57,8 +57,8 @@ about 3 px here, more near the edges because of the uncorrected lens.
 | bottom-left  | (0, 240)     | (454, 172)             | (907, 343)            |
 
 The M5Stack's whole front face (bezel and buttons) covers about x 440..545,
-y 85..200 in the committed image. The FRDM-MCXA153's TFT shield (lit, blank,
-light grey) is the tilted rectangle below it, around x 410..570,
+y 85..200 in the committed image. The FRDM-MCXA153's TFT shield (backlit glass with nothing drawn, mean
+luma about 0.18) is the tilted rectangle below it, around x 410..570,
 y 225..390.
 
 ## tailvision-02-2026-12-13-dark.jpg

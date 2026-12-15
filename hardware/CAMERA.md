@@ -20,6 +20,10 @@ see can be checked too. The reference renderer and the compare tool live under
     area), in the upper middle of the frame, rotated about 5.5 deg.
   - the **Waveshare 2.8" TFT shield on the FRDM-MCXA153** (ST7789,
     320x240), below it and tilted more.
+    The firmware can now draw on it (cargo feature `shield` of
+    `frdm-mcxa153`, see [frdm-mcxa153/SHIELD.md](frdm-mcxa153/SHIELD.md)),
+    but this has not run on a board yet. When the stills were taken the
+    shield was not drawing anything.
 - Its USB-C goes to a serial adapter, not to either board. The tailvision
   touch and keyboard tools reach **neither** screen. The camera can only
   watch.
@@ -90,6 +94,14 @@ belong in this file.
   (about 0.49 camera px per panel px), so the camera does not resolve single
   panel pixels. The 6x10 font can be seen as a line of text but not read. A
   compare must be coarse: regions, colours, layout.
+- The FRDM shield's 320x240 panel is larger in the frame: about **0.78
+  camera px per panel px** (about 240 px along the long edge, 192 px along the
+  short one, tilted about 28-30 degrees), roughly 1.6x the M5Stack's scale.
+  The camera resolves this panel better; the coarse cell grid is usable once
+  the panel is lit and its corners are known. The still was taken with the
+  shield dark, so this is read by eye, not measured on content. The
+  fixtures README gives the numbers. It sees the glass as dark with a faint
+  glow (mean luma about 0.18), not fully black.
 - Capture latency, measured from this task machine (a full ssh round trip,
   which itself costs about 0.9 s): **4.4 to 5.8 s per still**. About
   4.4-4.8 s with fixed exposure, 5.3-5.8 s with automatic. Most of it is
@@ -201,6 +213,38 @@ inside the bottom edge, as in the reference.
    the M5Stack's face is (lens-corrected coordinates, so only roughly the
    same as `cvi-still`'s).
 
+### Calibration of the FRDM shield (not done yet)
+
+Only rough corners exist, in the `[frdm-mcxa153]` section of
+`camera-check/fixtures/tailvision-02.toml` under the key `rough_corners` (full
+resolution capture pixels, camera order, good to about +-20 px):
+(992, 658), (1162, 748), (1005, 935), (850, 838). Details and the still
+(`frdm-mcxa153-shield-2026-12-14.jpg`) are in
+[camera-check/fixtures/README.md](camera-check/fixtures/README.md). The key is
+named `rough_corners` so that no tool reads it as a calibration. The
+shield is not lit in that still, so the exact corners and which corner is the
+panel's (0,0) are unknown. Automatic detection does not find it either (a
+0.5 % panel in the frame, dark).
+
+**The exact calibration waits for a person to flash the board.** The shield
+image shows a boot pattern (white border, corner squares TL red, TR green,
+BR blue, BL yellow); a person captures it and runs the tools, as in
+[camera-check/README.md](camera-check/README.md) "FRDM-MCXA153 with the
+Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
+
+- [`camera-check/calibrate`](camera-check/calibrate/README.md)
+  (`camera-calibrate --boot-pattern`) finds the corners and the orientation
+  from the squares, then refines against the rendered reference
+  (`camera-ref --screen frdm-mcxa153`); a chart frame is used for a second
+  fit.
+- The result is a `corners = [...]` line under `[frdm-mcxa153]`, in panel
+  order, with the date. Then `camera-compare --calibration ... --screen
+  frdm-mcxa153` and [`camera-check/check.sh`](camera-check/check.sh) work for
+  the shield. `check-selftest.sh` tests the script without hardware.
+- The camera moved by about (+50, +175) px between the M5Stack's calibration
+  and the shield stills, so the M5Stack `corners` also need a refit with the
+  procedure above before the next M5Stack check.
+
 ## Compare results
 
 What the panel showed during the whole session: the **old `0fa795b`
@@ -262,5 +306,5 @@ layout 0.799, colour 0.923, present 5/5, PASS. `tests/fixture.rs` in the
 compare crate pins the committed stills.
 
 The full run procedure for a person on a node (attach the board, flash once,
-show each scenario, capture, compare) is in
-[camera-check/README.md](camera-check/README.md).
+show each scenario, capture, compare), for both the M5Stack and the FRDM
+shield, is in [camera-check/README.md](camera-check/README.md).
