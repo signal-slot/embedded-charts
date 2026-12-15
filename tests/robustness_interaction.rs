@@ -4,7 +4,9 @@
 mod robustness_support;
 
 use embedded_charts::data::{DataSeries, FloatBounds, Point2D, StaticDataSeries};
-use embedded_charts::interaction::{find_nearest_point, DataViewport};
+use embedded_charts::interaction::{
+    draw_highlight, find_nearest_point, highlight_bounds, DataViewport, HighlightStyle,
+};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
 use robustness_support::*;
@@ -169,6 +171,41 @@ proptest! {
         let _ = find_nearest_point(&[&data[..]], &vp, screen, at, u32::MAX);
     }
 
+    #[test]
+    fn highlight_does_not_panic(
+        bounds in any_bounds(),
+        screen in adversarial_viewport(),
+        a in series_of(1..4),
+        size in prop_oneof![0u32..64, Just(u32::MAX), Just(u32::MAX / 2), any::<u32>()],
+        square in any::<bool>(),
+    ) {
+        let vp = DataViewport::new(bounds);
+        let at = screen.top_left;
+        // Highlight any point, even one the hit test would not return.
+        for p in &a {
+            let hit = embedded_charts::interaction::HitResult {
+                series_index: 0,
+                point_index: 0,
+                point: *p,
+                screen_point: vp.data_to_screen(*p, screen),
+                distance_sq: 0,
+            };
+            let _ = at;
+            let style = if square {
+                HighlightStyle::square(Rgb565::RED, size)
+            } else {
+                HighlightStyle::crosshair(Rgb565::RED, size)
+            };
+            let mut t = RecordingTarget::<Rgb565>::new();
+            // Huge markers only get the bounds computed: drawing them would
+            // fill billions of pixels into the recording target.
+            if size <= 64 {
+                draw_highlight(&hit, &style, &mut t).unwrap();
+            }
+            let _ = highlight_bounds(&hit, &style);
+        }
+    }
+
     /// A viewport window never leaves the full bounds and stays finite.
     #[test]
     fn window_stays_inside_full_bounds(
@@ -229,4 +266,29 @@ fn screen_to_data_extreme_coordinates_do_not_overflow() {
     let _ = vp.screen_to_data(Point::new(i32::MIN, i32::MIN), screen);
     let screen = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(100, 100));
     let _ = vp.screen_to_data(Point::new(i32::MAX, i32::MAX), screen);
+}
+
+#[test]
+fn highlight_at_extreme_pixels_does_not_overflow() {
+    use embedded_charts::interaction::HitResult;
+    for c in [
+        Point::new(i32::MIN, i32::MIN),
+        Point::new(i32::MAX, i32::MAX),
+    ] {
+        let hit = HitResult {
+            series_index: 0,
+            point_index: 0,
+            point: Point2D::new(0.0, 0.0),
+            screen_point: c,
+            distance_sq: 0,
+        };
+        for style in [
+            HighlightStyle::crosshair(Rgb565::RED, 4),
+            HighlightStyle::square(Rgb565::RED, 4),
+        ] {
+            let mut t = RecordingTarget::<Rgb565>::new();
+            draw_highlight(&hit, &style, &mut t).unwrap();
+            let _ = highlight_bounds(&hit, &style);
+        }
+    }
 }

@@ -513,18 +513,22 @@ where
         target.fill_solid(&Rectangle::new(origin, size), color)
     };
     let result = match style.shape {
-        HighlightShape::Crosshair => spans(Point::new(c.x - s, c.y), Size::new(len, 1))
-            .and_then(|_| spans(Point::new(c.x, c.y - s), Size::new(1, arm)))
-            .and_then(|_| spans(Point::new(c.x, c.y + 1), Size::new(1, arm))),
+        HighlightShape::Crosshair => {
+            spans(Point::new(c.x.saturating_sub(s), c.y), Size::new(len, 1))
+                .and_then(|_| spans(Point::new(c.x, c.y.saturating_sub(s)), Size::new(1, arm)))
+                .and_then(|_| spans(Point::new(c.x, c.y.saturating_add(1)), Size::new(1, arm)))
+        }
         HighlightShape::Square => {
             if s == 0 {
                 spans(c, Size::new(1, 1))
             } else {
                 let side = Size::new(1, arm * 2 - 1);
-                spans(Point::new(c.x - s, c.y - s), Size::new(len, 1))
-                    .and_then(|_| spans(Point::new(c.x - s, c.y + s), Size::new(len, 1)))
-                    .and_then(|_| spans(Point::new(c.x - s, c.y - s + 1), side))
-                    .and_then(|_| spans(Point::new(c.x + s, c.y - s + 1), side))
+                let (left, right) = (c.x.saturating_sub(s), c.x.saturating_add(s));
+                let (top, bottom) = (c.y.saturating_sub(s), c.y.saturating_add(s));
+                spans(Point::new(left, top), Size::new(len, 1))
+                    .and_then(|_| spans(Point::new(left, bottom), Size::new(len, 1)))
+                    .and_then(|_| spans(Point::new(left, top.saturating_add(1)), side))
+                    .and_then(|_| spans(Point::new(right, top.saturating_add(1)), side))
             }
         }
     };
@@ -535,7 +539,10 @@ where
 pub fn highlight_bounds<C: PixelColor>(hit: &HitResult, style: &HighlightStyle<C>) -> Rectangle {
     let s = style.size.min(i32::MAX as u32 / 2);
     Rectangle::new(
-        Point::new(hit.screen_point.x - s as i32, hit.screen_point.y - s as i32),
+        Point::new(
+            hit.screen_point.x.saturating_sub(s as i32),
+            hit.screen_point.y.saturating_sub(s as i32),
+        ),
         Size::new(2 * s + 1, 2 * s + 1),
     )
 }
