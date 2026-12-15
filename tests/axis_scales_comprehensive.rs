@@ -3,13 +3,15 @@
 #![cfg(feature = "floating-point")]
 
 use embedded_charts::{
-    axes::scale::{
-        AxisScale, AxisScaleType, LinearScale, LogarithmicScale, ScaleConfig, ScaleTransform,
-    },
-    error::{ChartError, ChartResult},
+    axes::scale::{AxisScale, AxisScaleType, LinearScale, ScaleConfig, ScaleTransform},
+    error::ChartError,
 };
 
+#[cfg(feature = "std")]
+use embedded_charts::{axes::scale::LogarithmicScale, error::ChartResult};
+
 // Helper to check approximate equality
+#[cfg(feature = "std")]
 fn approx_eq(a: f32, b: f32, epsilon: f32) -> bool {
     (a - b).abs() < epsilon
 }
