@@ -213,3 +213,17 @@ fn regression_unordered_quartiles_do_not_wrap_box_height() {
     let vp = Rectangle::new(Point::new(0, 0), Size::new(60, 60));
     draw_all::<4>(&plain_chart(Margins::all(0)), &[s], vp, true);
 }
+
+#[test]
+fn regression_background_fill_reaching_i32_max() {
+    // A viewport whose right edge passes i32::MAX overflowed inside embedded-graphics.
+    let s = BoxPlotStats {
+        min: 0.0,
+        q1: 1.0,
+        median: 2.0,
+        q3: 3.0,
+        max: 4.0,
+    };
+    let vp = Rectangle::new(Point::new(i32::MAX - 3, 0), Size::new(600, 600));
+    draw_all::<4>(&plain_chart(Margins::all(0)), &[s], vp, false);
+}
