@@ -148,6 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bubble size mapping with `min_size > max_size` no longer panics** (subtraction overflow in debug builds); the range is read swapped and the result stays within it.
 - **Scatter markers more than a quarter of the `i32` range away from the origin are skipped**, because embedded-graphics doubles circle coordinates and overflowed (debug panic) for a viewport at extreme coordinates.
 - **Scatter connection lines no longer overflow** the visibility check when the target bounds are at the edge of the `i32` range.
+- **Scatter chart with an empty colour palette no longer panics** (`len() - 1` underflow and `index % 0`); the point colour is used instead.
 
 ### Performance
 - **perf: streaming sources can be built inside the pipeline.** New `StreamingDataPipeline::add_source_with(id, config)` (and `source_mut(index)`) builds the `StreamingDataSource` in place instead of taking one by value; `with_config` of `UnifiedStreamingBuffer` and `StreamingDataSource` are `#[inline(always)]`. On QEMU Cortex-M33 the 256-point `pipeline` scenario peaks at 30208 B instead of 33416 B (-3208 B, one source copy). `StreamingDataPipeline` rustdoc now says it is large (8 inline sources) and belongs in a `static` or at a small `N`. Existing signatures and results are unchanged.
