@@ -62,7 +62,7 @@
 //! - No heap allocation for error messages
 //! - All error enums are `#[non_exhaustive]`: a `match` on one needs a wildcard arm
 //! - Implement `core::fmt::Display` instead of `std::fmt::Display`
-//! - Optional `std::error::Error` implementation when `std` feature is enabled
+//! - Implement `core::error::Error` (the same trait as `std::error::Error`), so no `std` feature is needed
 //!
 //! # Memory Efficiency
 //!
@@ -308,10 +308,9 @@ pub type LayoutResult<T> = Result<T, LayoutError>;
 /// Result type for rendering operations
 pub type RenderResult<T> = Result<T, RenderError>;
 
-// Implement std::error::Error trait for error types when std is available
-#[cfg(feature = "std")]
-impl std::error::Error for ChartError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+// Implement core::error::Error for the error types (stable since Rust 1.81, no std needed)
+impl core::error::Error for ChartError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             ChartError::DataError(err) => Some(err),
             _ => None,
@@ -319,14 +318,11 @@ impl std::error::Error for ChartError {
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for DataError {}
+impl core::error::Error for DataError {}
 
-#[cfg(feature = "std")]
-impl std::error::Error for LayoutError {}
+impl core::error::Error for LayoutError {}
 
-#[cfg(feature = "std")]
-impl std::error::Error for RenderError {}
+impl core::error::Error for RenderError {}
 
 // Implement Display trait for error types
 impl core::fmt::Display for ChartError {

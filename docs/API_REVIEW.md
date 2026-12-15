@@ -17,7 +17,7 @@ ROADMAP.md v1.0.0 asks to "review and narrow the public API (prelude, error type
 - [x] **Crate-root internals (lib-internals): done.** `heapless_utils` (with `heapless_string!` and `heapless_vec!`), `embedded_charts::Number` and `config::system_category` are removed; `memory` is `#[doc(hidden)]`. Commit `5fbf8c3`.
 - [x] **Verify (api-verify): done.** Listings regenerated and diffed against the baseline; project checks green.
 - [ ] **Follow-ups owned by other plans, not done here:** D1, D2, D4 (plans #709 and #707), D3 (plan #711), D8 (`hardware/`). See section 13.2.
-- [ ] **Decided, source change open:** `ErrorRecovery` (`data::streaming`, feature `animations`) should be `#[non_exhaustive]` (section 11, D9); `src/data/streaming.rs:275` has no attribute at `f84237f`. **Not decided:** the move to `core::error::Error` (10.6); the `chart::*` duplicate-path question (D5).
+- [ ] **Decided, source change open:** `ErrorRecovery` (`data::streaming`, feature `animations`) should be `#[non_exhaustive]` (section 11, D9); `src/data/streaming.rs:275` has no attribute at `f84237f`. **Decided and done:** the move to `core::error::Error` (10.6). **Not decided:** the `chart::*` duplicate-path question (D5).
 
 **Snapshot of the inventories.** Sections 1 and 2 list `src/prelude.rs` and `src/lib.rs` at `2d06214`; section 3 lists `src/error.rs` at `32d879d` and `2d06214`. Those listings are the *before* state. For the current state read section 13, `src/prelude.rs`, `src/error.rs` and `src/lib.rs`. The usage counts were taken at `32d879d` and `5bf221a` and not re-run.
 
@@ -1189,7 +1189,7 @@ The prelude of sections 8.1 and 8.2 was applied to a scratch worktree of `5bf221
 | `impl From<AnimationError> for ChartError` (`animations`) | 568 | remove **(done)** | Its type is removed. |
 | `impl From<LayoutError> for ChartError` | 574 | keep (maps to `InvalidConfiguration`) **(done)** | Behaviour unchanged. Its doc should say it is lossy. |
 | `impl From<RenderError> for ChartError` | 580 | keep (maps to `RenderingError`) **(done)** | Same as above. |
-| `impl std::error::Error` for `ChartError` / `DataError` / `LayoutError` / `RenderError` (`std`) | 603-628 | keep. `ChartError::source()` keeps only the `DataError` arm. **(done)** | Moving to `core::error::Error` (stable since 1.81, MSRV is 1.88) would be additive, not a narrowing, so it is not part of this step. It is listed for the planner in the report. |
+| `impl core::error::Error` for `ChartError` / `DataError` / `LayoutError` / `RenderError` (was `std::error::Error` under `std`) | 603-628 | keep. `ChartError::source()` keeps only the `DataError` arm. **(done)** | **Decided: adopt, done (core-error-trait).** The impls are `core::error::Error` and no longer gated on `std`; additive, not breaking (stable since 1.81, MSRV is 1.88). |
 | `impl std::error::Error for AnimationError` | 620-622 | remove **(done)** | Its type is removed. |
 | `impl Display` for the five enums | 631-742 | keep for the four kept types, drop removed arms and the `AnimationError` impl **(done)** | Messages of kept variants are unchanged, except that `DataError` loses the context text. |
 | `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` on all | - | keep **(done)** | `Copy` is cheaper still without `ErrorContext`. |
@@ -1326,7 +1326,7 @@ These are recorded here and in section 11. None is done by this plan; each waits
 - **D1, D2 (plan #709) and D4 (plan #707).** D1: add the grid import to the `LineChart::set_grid` doctest in `src/chart/line.rs`, then drop `GridSpacing`, `LinearGrid` and `GridOrientation` from the prelude. D2: replace `ChartError::MemoryFull` with `ChartError::DataError(DataError::BufferFull)` once every chart builder can change in one commit. D4: move `interaction::*` out of the prelude and fold `ChartError::InvalidData` into `DataError::InvalidDataPoint`; both wait for the heatmap, box-plot, error-bars and interaction modules to land.
 - **D5, D6, D7** are unchanged: D5 (one path per chart type) waits for #709 and #707; D6 and D7 need no change.
 - **D9 (`ErrorRecovery`).** Decision: keep, `#[non_exhaustive]` (see the per-item table in 13.1 and section 11). The source is unchanged at `f84237f`. The change is one attribute on the enum at `src/data/streaming.rs:275` and one sentence in its doc comment (the pipeline stores the value and does not act on it). It is breaking, so it needs this line under `[Unreleased]` / `### Breaking changes` in CHANGELOG.md: "`data::streaming::ErrorRecovery` is now `#[non_exhaustive]`: a `match` on it outside the crate needs a wildcard arm." No code in this repository matches on it. The pending errors-narrow commit `a83c33d` (plan #464) already makes this change; if it lands, D9 is done.
-- **Not in the decisions, for the v1.0.0 planner:** `impl std::error::Error` could become `core::error::Error` (additive, MSRV 1.88 allows it).
+- `impl core::error::Error` replaced the `std`-gated impl (10.6, done).
 
 ### 13.3 CHANGELOG
 
