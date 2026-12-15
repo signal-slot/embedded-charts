@@ -216,7 +216,12 @@ fn regression_huge_connection_width() {
         .margins(Margins::all(0))
         .build()
         .unwrap();
-    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp40(), None);
+    draw(
+        &chart,
+        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
+        vp40(),
+        None,
+    );
 }
 
 #[test]
@@ -231,9 +236,19 @@ fn regression_connection_next_to_i32_max() {
         .margins(Margins::all(u32::MAX))
         .build()
         .unwrap();
-    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp40(), None);
+    draw(
+        &chart,
+        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
+        vp40(),
+        None,
+    );
     let vp = Rectangle::new(Point::new(i32::MAX - 5, i32::MAX - 5), Size::new(5, 5));
-    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+    draw(
+        &chart,
+        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
+        vp,
+        None,
+    );
 }
 
 #[test]
@@ -248,8 +263,16 @@ fn regression_connection_segment_length_overflow() {
         .margins(Margins::all(0))
         .build()
         .unwrap();
-    let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX));
-    draw(&chart, &[Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)], vp, None);
+    let vp = Rectangle::new(
+        Point::new(i32::MIN, i32::MIN),
+        Size::new(u32::MAX, u32::MAX),
+    );
+    draw(
+        &chart,
+        &[Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)],
+        vp,
+        None,
+    );
 }
 
 #[test]
@@ -302,7 +325,10 @@ fn regression_thick_connection_accumulator_overflow() {
 #[test]
 fn regression_huge_margins_do_not_overflow() {
     let m = Margins::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX);
-    let r = m.apply_to(Rectangle::new(Point::new(i32::MAX, i32::MIN), Size::new(5, 5)));
+    let r = m.apply_to(Rectangle::new(
+        Point::new(i32::MAX, i32::MIN),
+        Size::new(5, 5),
+    ));
     assert_eq!(r.size, Size::zero());
     assert_eq!(m.horizontal(), u32::MAX);
 }
@@ -330,7 +356,11 @@ fn regression_drawing_area_at_i32_edge() {
         .build()
         .unwrap();
     let pts = [Point2D::new(0.0, 0.0), Point2D::new(1.0, 1.0)];
-    for (x, y) in [(i32::MAX - 3, i32::MAX - 3), (i32::MIN, i32::MIN), (i32::MAX, 0)] {
+    for (x, y) in [
+        (i32::MAX - 3, i32::MAX - 3),
+        (i32::MIN, i32::MIN),
+        (i32::MAX, 0),
+    ] {
         let vp = Rectangle::new(Point::new(x, y), Size::new(u32::MAX, u32::MAX));
         draw(&chart, &pts, vp, None);
     }
@@ -356,9 +386,19 @@ fn regression_marker_doubled_coordinates_overflow() {
     // i32::MAX / 2 overflowed even with a small marker.
     let chart = ScatterChart::<Rgb565>::new();
     let vp = Rectangle::new(Point::new(i32::MAX / 2 + 100, 0), Size::new(50, 50));
-    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+    draw(
+        &chart,
+        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
+        vp,
+        None,
+    );
     let vp = Rectangle::new(Point::new(i32::MIN + 5, i32::MIN + 5), Size::new(50, 50));
-    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+    draw(
+        &chart,
+        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
+        vp,
+        None,
+    );
 }
 
 #[test]
@@ -372,8 +412,16 @@ fn regression_connection_segment_at_extreme_bounds() {
         .margins(Margins::all(0))
         .build()
         .unwrap();
-    let vp = Rectangle::new(Point::new(i32::MAX - 20, i32::MAX - 20), Size::new(100, 100));
-    draw(&chart, &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)], vp, None);
+    let vp = Rectangle::new(
+        Point::new(i32::MAX - 20, i32::MAX - 20),
+        Size::new(100, 100),
+    );
+    draw(
+        &chart,
+        &[Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)],
+        vp,
+        None,
+    );
 }
 
 #[test]
@@ -417,7 +465,10 @@ fn regression_collision_distance_overflow() {
         let pts = [Point2D::new(1.0, 1.0), Point2D::new(2.0, 2.0)];
         draw(&chart, &pts, vp40(), None);
         // far apart on screen: the coordinate difference exceeds i32::MAX
-        let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(u32::MAX, u32::MAX));
+        let vp = Rectangle::new(
+            Point::new(i32::MIN, i32::MIN),
+            Size::new(u32::MAX, u32::MAX),
+        );
         draw(&chart, &pts, vp, None);
     }
 }
@@ -445,3 +496,86 @@ fn collision_hide_still_hides_close_points() {
     assert_eq!(one.pixels(), two.pixels());
 }
 
+proptest! {
+    #[test]
+    fn adversarial_everything(c in cfg(), pts in series_of(0..40), vp in adversarial_viewport()) {
+        draw(&build(&c), &pts, vp, None);
+    }
+
+    #[test]
+    fn adversarial_viewport_only(pts in series_of(1..20), vp in adversarial_viewport()) {
+        draw(&ScatterChart::<Rgb565>::new(), &pts, vp, None);
+    }
+
+    #[test]
+    fn all_equal_points(c in cfg().prop_map(bounded), pts in all_equal_series(1..60), vp in normal_viewport()) {
+        draw(&build(&c), &pts, vp, None);
+    }
+
+    #[test]
+    fn single_point_and_empty(c in cfg(), p in adversarial_point(), vp in adversarial_viewport()) {
+        let chart = build(&c);
+        draw(&chart, &[], vp, None);
+        draw(&chart, &[p], vp, None);
+    }
+
+    #[test]
+    fn identical_clustered_points_full_capacity(c in cfg().prop_map(bounded), p in adversarial_point(), vp in normal_viewport()) {
+        let pts = [p; 256];
+        draw(&build(&c), &pts, vp, None);
+    }
+
+    #[test]
+    fn push_past_capacity_is_err(p in adversarial_point()) {
+        let mut s = Series::new();
+        for _ in 0..256 {
+            prop_assert!(s.push(p).is_ok());
+        }
+        prop_assert!(s.push(p).is_err());
+    }
+
+    // Exception: connection lines and anti-aliasing are not clipped to the
+    // viewport by the chart itself, and the point markers may overhang the
+    // viewport edge by half their size, so this property pins the default
+    // style (no connections, no border, small markers, finite data).
+    #[test]
+    fn default_style_stays_inside_viewport(
+        pts in proptest::collection::vec((-1.0e6f32..1.0e6, -1.0e6f32..1.0e6), 1..40),
+        vp in normal_viewport(),
+        size in 0u32..8,
+    ) {
+        let pts: Vec<Point2D> = pts.into_iter().map(|(x, y)| Point2D::new(x, y)).collect();
+        let chart = ScatterChart::<Rgb565>::builder()
+            .point_size(size)
+            .margins(Margins::all(0))
+            .build()
+            .unwrap();
+        // markers are centred inside the viewport and extend by `size`
+        let pad = size as i32 + 1;
+        let allowed = Rectangle::new(
+            vp.top_left - Point::new(pad, pad),
+            Size::new(vp.size.width + 2 * pad as u32, vp.size.height + 2 * pad as u32),
+        );
+        let t = draw(&chart, &pts, vp, Some(allowed)).unwrap();
+        t.assert_inside();
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+proptest! {
+    #[test]
+    fn anti_aliased_markers(
+        size in any_u32(),
+        border in proptest::option::of(any_u32()),
+        pts in series_of(0..20),
+        vp in adversarial_viewport(),
+    ) {
+        let mut b = ScatterChart::<Rgb565>::builder()
+            .anti_alias(Rgb565::BLACK)
+            .point_size(size);
+        if let Some(w) = border {
+            b = b.point_border(BorderStyle { color: Rgb565::WHITE, width: w });
+        }
+        draw(&b.build().unwrap(), &pts, vp, None);
+    }
+}
