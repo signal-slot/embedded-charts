@@ -299,13 +299,28 @@ where
                 .background_color
                 .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into());
 
+            // embedded-graphics' Circle squares and doubles its diameter and
+            // coordinates in i32, so cap the hole at 8192 px and keep the whole
+            // disc within a quarter of the i32 range; an empty or
+            // out-of-range hole draws nothing.
+            const LIMIT: i64 = (i32::MAX / 4) as i64;
+            const MAX_HOLE: i64 = 8192;
+            let r = inner_radius as i64;
+            let (cx, cy) = (center.x as i64, center.y as i64);
+            if r == 0
+                || r > MAX_HOLE
+                || (cx - r).abs() > LIMIT
+                || (cx + r).abs() > LIMIT
+                || (cy - r).abs() > LIMIT
+                || (cy + r).abs() > LIMIT
+            {
+                return Ok(());
+            }
+
             let fill_style = PrimitiveStyle::with_fill(center_color);
             Circle::new(
-                Point::new(
-                    center.x - inner_radius as i32,
-                    center.y - inner_radius as i32,
-                ),
-                inner_radius * 2,
+                Point::new((cx - r) as i32, (cy - r) as i32),
+                (r * 2) as u32,
             )
             .into_styled(fill_style)
             .draw(target)

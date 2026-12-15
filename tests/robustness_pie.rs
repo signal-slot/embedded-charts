@@ -79,3 +79,29 @@ fn extreme_viewport_corner() {
         let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
     }
 }
+
+#[test]
+fn extreme_center_zero_viewport() {
+    let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(0, 0));
+    let chart = PieChart::<Rgb565>::builder()
+        .center(vp.top_left)
+        .radius(0)
+        .donut_percentage(0)
+        .start_angle(f32::NAN)
+        .build()
+        .unwrap();
+    let _ = draw_chart(&chart, &values(&[526.4876]), vp);
+}
+
+#[test]
+fn huge_donut_hole() {
+    let vp = Rectangle::new(Point::new(0, 0), Size::new(100, 100));
+    for inner in [16385u32, u32::MAX, u32::MAX / 2] {
+        let chart = PieChart::<Rgb565>::builder()
+            .radius(40)
+            .donut(inner)
+            .build()
+            .unwrap();
+        let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
+    }
+}
