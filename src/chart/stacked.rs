@@ -18,6 +18,37 @@ use embedded_graphics::{
     primitives::{Line, PrimitiveStyle, Rectangle},
 };
 
+/// Drawing area inside `margins`, computed without overflow: margins that
+/// exceed the viewport give an empty area, and the area never extends past
+/// `i32::MAX`, so the draw paths can add sizes to coordinates safely.
+fn draw_area_of(margins: Margins, viewport: Rectangle) -> Rectangle {
+    let x = (viewport.top_left.x as i64 + margins.left as i64).min(i32::MAX as i64) as i32;
+    let y = (viewport.top_left.y as i64 + margins.top as i64).min(i32::MAX as i64) as i32;
+    let horizontal = margins.left.saturating_add(margins.right);
+    let vertical = margins.top.saturating_add(margins.bottom);
+    let width = viewport
+        .size
+        .width
+        .saturating_sub(horizontal)
+        .min((i32::MAX as i64 - x as i64) as u32);
+    let height = viewport
+        .size
+        .height
+        .saturating_sub(vertical)
+        .min((i32::MAX as i64 - y as i64) as u32);
+    // Beyond this bound embedded-graphics' own thick-line geometry overflows
+    // `i32`; no display is that large, so such an area is treated as empty.
+    const LIMIT: i64 = 1 << 30;
+    if (x as i64).abs() > LIMIT
+        || (y as i64).abs() > LIMIT
+        || x as i64 + width as i64 > LIMIT
+        || y as i64 + height as i64 > LIMIT
+    {
+        return Rectangle::new(Point::new(x, y), Size::zero());
+    }
+    Rectangle::new(Point::new(x, y), Size::new(width, height))
+}
+
 /// Multi-layer data structure for stacked charts
 #[derive(Debug, Clone)]
 pub struct StackedData<T: Copy + Clone + DataPoint, const N: usize> {
@@ -334,7 +365,7 @@ where
                 // Simple auto-sizing without spacing
                 available_width / (bar_count as u32).max(1)
             }
-            StackedBarWidth::Fixed(width) => width,
+            StackedBarWidth::Fixed(width) => width.min(available_width),
             StackedBarWidth::Percentage(pct) => {
                 ((available_width as f32) * pct.clamp(0.0, 1.0)) as u32
             }
@@ -445,7 +476,7 @@ where
         }
 
         // Calculate drawing area with margins
-        let draw_area = config.margins.apply_to(viewport);
+        let draw_area = draw_area_of(config.margins, viewport);
 
         // Get the first layer to determine the number of data points
         let first_layer = data.layer(0).unwrap();
@@ -462,20 +493,36 @@ where
         // Find the maximum total value for scaling
         let max_total = data.max_total(data_point_count);
 
+        if draw_area.size.width == 0 || draw_area.size.height == 0 {
+            return Ok(());
+        }
+
         // Calculate bar dimensions
         let bar_width = self.calculate_bar_width(draw_area.size.width, data_point_count);
-        let total_bar_space = bar_width * data_point_count as u32;
-        let total_spacing = self.spacing * (data_point_count.saturating_sub(1) as u32);
+        let total_bar_space = bar_width.saturating_mul(data_point_count as u32);
+        let total_spacing = self
+            .spacing
+            .saturating_mul(data_point_count.saturating_sub(1) as u32);
         let start_x = draw_area.top_left.x
-            + ((draw_area
+            + (draw_area
                 .size
                 .width
-                .saturating_sub(total_bar_space + total_spacing))
+                .saturating_sub(total_bar_space.saturating_add(total_spacing))
                 / 2) as i32;
+        let right_edge = draw_area.top_left.x + draw_area.size.width as i32;
+        let max_scaled = draw_area.size.height as i32;
 
         // Draw stacked bars for each data point
         for point_idx in 0..data_point_count {
-            let bar_x = start_x + (point_idx as u32 * (bar_width + self.spacing)) as i32;
+            let offset = (point_idx as u64 * (bar_width as u64 + self.spacing as u64))
+                .min(i32::MAX as u64) as i64;
+            let bar_x = (start_x as i64 + offset).min(i32::MAX as i64) as i32;
+            // Bars that start past the draw area are not drawn, and the last
+            // visible one is clipped to its right edge.
+            if bar_x >= right_edge {
+                break;
+            }
+            let this_width = bar_width.min((right_edge - bar_x) as u32);
             let base_y = draw_area.top_left.y + draw_area.size.height as i32;
 
             // Draw segments from bottom to top
@@ -489,16 +536,18 @@ where
                 if let Some(point) = layer.get(point_idx) {
                     cumulative_f32 += point.y();
 
-                    // Calculate segment height
-                    let segment_top_y = base_y
-                        - ((cumulative_f32 / max_total) * (draw_area.size.height as f32 - 1.0))
-                            as i32;
+                    // Segment height clamped into the draw area: non-finite
+                    // ratios give 0, negative stacks the baseline.
+                    let scaled = ((cumulative_f32 / max_total)
+                        * (draw_area.size.height as f32 - 1.0))
+                        as i32;
+                    let segment_top_y = base_y - scaled.clamp(0, max_scaled);
 
                     // Only draw if there's a visible height
                     if current_bottom > segment_top_y {
                         let segment_rect = Rectangle::new(
                             Point::new(bar_x, segment_top_y),
-                            Size::new(bar_width, (current_bottom - segment_top_y) as u32),
+                            Size::new(this_width, (current_bottom - segment_top_y) as u32),
                         );
 
                         let color = data.color(layer_idx).unwrap_or(Rgb565::BLUE);
@@ -743,7 +792,7 @@ where
         }
 
         // Calculate drawing area with margins
-        let draw_area = config.margins.apply_to(viewport);
+        let draw_area = draw_area_of(config.margins, viewport);
 
         // Get the first layer to determine the number of data points
         let first_layer = data.layer(0).unwrap();
