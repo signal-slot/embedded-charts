@@ -1,0 +1,64 @@
+name: Robustness
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  PROPTEST_CASES: 1024
+
+jobs:
+  robustness:
+    name: Robustness (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [default, all-features, libm-math, fixed-point, integer-math, cordic-math]
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-robustness-${{ matrix.variant }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-robustness-${{ matrix.variant }}-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    # Same feature set as scripts/robustness_matrix.sh; --release keeps the
+    # raised case count fast.
+    - name: Run robustness tests
+      run: |
+        set -euo pipefail
+        FEATURES="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction"
+        tests=()
+        for f in tests/robustness_*.rs; do
+          f=${f##*/}
+          tests+=(--test "${f%.rs}")
+        done
+        case "${{ matrix.variant }}" in
+          default)      cargo test --release "${tests[@]}" ;;
+          all-features) cargo test --release --all-features "${tests[@]}" ;;
+          *)            cargo test --release --no-default-features --features "$FEATURES,${{ matrix.variant }}" "${tests[@]}" ;;
+        esac
