@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 53e5763e311c5cb6801dbda788baa30705d0c6f35f33c10c168aa03e15aad10b # shrinks to pts = [Point2D { x: NaN, y: 1.1754944e-38 }], vp = Rectangle { top_left: Point { x: -2147483648, y: -2147483648 }, size: Size { width: 0, height: 0 } }, radius = 4294967295, inner = 0, angle = NaN
