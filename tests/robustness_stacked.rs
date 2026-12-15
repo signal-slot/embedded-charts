@@ -75,8 +75,10 @@ fn draw_both(
     spacing: u32,
     line_width: u32,
 ) {
-    let mut config = ChartConfig::<Rgb565>::default();
-    config.margins = margins;
+    let config = ChartConfig::<Rgb565> {
+        margins,
+        ..Default::default()
+    };
     let mut bars = AnimatedStackedBarChart::<Rgb565>::new();
     bars.set_bar_width(width);
     bars.set_spacing(spacing);
@@ -186,8 +188,10 @@ fn empty_and_zero_viewports() {
 /// Allowed rectangle is the viewport itself: bars and the 1 px outline stay in
 /// it. Exception: none expected; see the property below for the area fill.
 fn drawn_outside(data: &Data, vp: Rectangle, lines: bool) -> u64 {
-    let mut config = ChartConfig::<Rgb565>::default();
-    config.margins = Margins::all(10);
+    let config = ChartConfig::<Rgb565> {
+        margins: Margins::all(10),
+        ..Default::default()
+    };
     let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
     if lines {
         let mut c = AnimatedStackedLineChart::<Rgb565>::new();
@@ -316,4 +320,24 @@ fn lines_negative_stack_and_empty_area() {
             assert_eq!(drawn_outside(data, vp, true), 0);
         }
     }
+}
+
+// Regression: the area fill rounded the scan-line crossing through the math
+// backend, which overflows the fixed-point types for coordinates this large.
+#[test]
+fn lines_far_from_origin_fill() {
+    let d = build(&vec![
+        vec![
+            Point2D::new(0.0, 1.0),
+            Point2D::new(1.0, 5.0),
+            Point2D::new(2.0, 2.0)
+        ];
+        3
+    ]);
+    let vp = Rectangle::new(Point::new(500_000_000, -500_000_000), Size::new(60, 60));
+    let mut t = RecordingTarget::<Rgb565>::with_allowed(vp);
+    AnimatedStackedLineChart::<Rgb565>::new()
+        .draw(&d, &ChartConfig::default(), vp, &mut t)
+        .unwrap();
+    t.assert_inside();
 }

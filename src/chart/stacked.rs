@@ -10,7 +10,6 @@ use crate::chart::traits::AnimatedChart;
 use crate::chart::traits::{Chart, ChartConfig, Margins};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
-use crate::math::{Math, NumericConversion};
 use embedded_graphics::{
     draw_target::DrawTarget,
     pixelcolor::Rgb565,
@@ -969,13 +968,16 @@ where
         }
 
         if (start.y <= y && y <= end.y) || (end.y <= y && y <= start.y) {
-            // Linear interpolation
-            let t = (y - start.y) as f32 / (end.y - start.y) as f32;
-            let x = start.x as f32 + t * (end.x - start.x) as f32;
-            let x_num = x.to_number();
-            let half = 0.5f32.to_number();
-            let rounded = Math::floor(x_num + half);
-            Some(f32::from_number(rounded) as i32)
+            // Linear interpolation in integers, rounded half up: the
+            // fixed-point backends cannot hold coordinates this large.
+            let mut num = (y as i64 - start.y as i64) * (end.x as i64 - start.x as i64);
+            let mut den = end.y as i64 - start.y as i64;
+            if den < 0 {
+                num = -num;
+                den = -den;
+            }
+            let offset = (2 * num + den).div_euclid(2 * den);
+            Some((start.x as i64 + offset) as i32)
         } else {
             None
         }
