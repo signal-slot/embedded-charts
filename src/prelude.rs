@@ -97,6 +97,43 @@
 //! The prelude does not re-export `String` or `Vec`, so a glob import of it
 //! leaves the standard (or `alloc`) types in scope.
 //!
+//! # Where the removed names live now
+//!
+//! The prelude keeps the chart-user essentials listed above; everything that
+//! left it is still public. This is the full path of each moved name (see
+//! the `Breaking changes` list in `docs/CHANGELOG.md` for the history).
+//! Paths that need a feature are code spans only.
+//!
+//! | Module | Names |
+//! |---|---|
+//! | [`embedded_charts::math`](crate::math) | `Number`, `Math`, `NumericConversion` (`Math` is also at the crate root) |
+//! | [`embedded_charts::legend`](crate::legend) | `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry`, `LegendEntryType`, `LegendStyle`, `LegendOrientation`, `LegendAlignment`, `LegendPosition` (was `LegendPos`), `PositionCalculator`, `CompactLegend`, `CompactLegendBuilder`, `CustomLegend`, `CustomLegendBuilder`, `DefaultLegend`, `DefaultLegendEntry`, `DefaultLegendRenderer`, `BackgroundStyle`, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle` |
+//! | [`embedded_charts::legend::types`](crate::legend::types) | `CompactLegendEntry`, `CustomLayoutParams`, `CustomLegendEntry`, `StandardLegendEntry`, `SymbolShape`, `MarkerShape`, `MarkerStyle` (were `LegendMarkerShape`, `LegendMarkerStyle`) |
+//! | [`embedded_charts::axes`](crate::axes) | `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `AxisStyle`, `AxisValue`, `AxisRenderer`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `Tick`, `TickGenerator`, `TickStyle`, `presets` |
+//! | [`embedded_charts::axes::traits`](crate::axes::traits) | `Axis` |
+//! | [`embedded_charts::axes::range`](crate::axes::range) | `calculate_nice_range`, `calculate_nice_ranges_from_bounds`, `calculate_nice_ranges_separate_config`, `RangeCalculationConfig` |
+//! | [`embedded_charts::grid`](crate::grid) | `GridSystem`, `GridStyle`, `Grid`, `GridBuilder`, `GridConfiguration`, `GridContainer`, `GridLineStyle`, `GridRenderer`, `DefaultGridRenderer`, `GridType`, `GridVisibility`, `LinearGridBuilder`, `MajorGridStyle`, `MinorGridStyle`, `CustomGrid`, `CustomGridBuilder`, `TickBasedGrid`, `TickBasedGridBuilder`, `TickAlignedGrid` |
+//! | [`embedded_charts::chart::traits`](crate::chart::traits) | `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`; with `animations`: `AnimatedChart`, `StreamingChart` |
+//! | `embedded_charts::chart` | with `animations` and `line`/`bar`: `AnimatedLineChart`, `AnimatedLineChartBuilder`, `AnimatedBarChart`, `AnimatedBarChartBuilder` |
+//! | `embedded_charts::animation` | with `animations`: `ChartAnimator`, `EasingFunction`, `Interpolatable`, `MultiStateAnimator`, `Progress`, `StreamingAnimator`, `TimeBasedProgress` |
+//! | [`embedded_charts::time`](crate::time) | `TimeProvider`, `ManualTimeProvider`, `MonotonicTimeProvider`, `Milliseconds`, `Microseconds`; with `std`: `StdTimeProvider` |
+//! | [`embedded_charts::data`](crate::data) | `calculate_bounds`, `calculate_multi_series_bounds`, `FloatBounds`, `IntBounds`, `IntPoint`, `TimestampedPoint`; with `animations`: `SlidingWindowSeries` |
+//! | `embedded_charts::data::streaming` | with `animations`: `ErrorRecovery`, `ChartInstance`, `ChartInstanceConfig`, `ChartType`, `ManagerConfig`, `ManagerMetrics`, `MemoryStats`, `MemoryStrategy`, `MonitoringLevel`, `PipelineConfig`, `PipelineMetrics`, `SourceConfig`, `SourceState`, `StreamingChartManager`, `StreamingConfig`, `StreamingDataPipeline`, `StreamingDataSource`, `StreamingMetrics`, `SyncMode`, `SyncState`, `UnifiedStreamingBuffer` |
+//! | [`embedded_charts::style`](crate::style) | `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` (feature `color-support`) |
+//! | [`embedded_charts::layout`](crate::layout) | `ChartLayout`, `ComponentPositioning`, `Viewport` |
+//! | [`embedded_charts::error`](crate::error) | `DataError`, `DataResult`, `LayoutError`, `LayoutResult`, `RenderError`, `RenderResult` |
+//! | [`embedded_charts::fluent`](crate::fluent) | `Chart` (was `FluentChart`), `ChartPreset`, `quick` (was `fluent_quick`) |
+//! | [`embedded_charts::render`](crate::render) | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`; with `animations`: `AnimationFrameRenderer` |
+//! | [`embedded_charts::render::text`](crate::render::text) | `TextRenderer` |
+//! | `embedded_charts::memory` (hidden from the docs, not covered by semver) | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` |
+//! | crate root | the `chart_config!` macro |
+//! | [`embedded_charts::heapless`](crate::heapless) | `String`, `Vec` |
+//!
+//! Removed outright, with no replacement in the prelude: the `heapless_utils`
+//! module (`sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`,
+//! `HeaplessPool`, `heapless_string!`, `heapless_vec!`), and the
+//! `prelude::types`, `prelude::constants` and `prelude::quick` modules.
+//!
 //! # Pinned by doctests
 //!
 //! `tests/prelude_api.rs` pins every name the prelude keeps. The examples
