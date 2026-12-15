@@ -839,6 +839,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 - 🎯 [Examples Collection](examples/) - 20+ working examples
 - 🔄 [Changelog](docs/CHANGELOG.md) - Version history and updates
 - 🤝 [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
+- 🛡️ [Robustness inventory](docs/ROBUSTNESS.md) - Entry points, adversarial inputs and how they are tested
 
 ### Example Categories
 - **Basic Charts**: Simple chart creation and styling
