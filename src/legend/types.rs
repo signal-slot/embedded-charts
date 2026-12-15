@@ -8,6 +8,7 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Legend orientation options
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum LegendOrientation {
     /// Vertical layout (entries stacked vertically)
     #[default]
@@ -18,6 +19,7 @@ pub enum LegendOrientation {
 
 /// Types of legend entries
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum LegendEntryType<C: PixelColor> {
     /// Line entry for line charts
     Line {
@@ -61,6 +63,7 @@ pub enum LegendEntryType<C: PixelColor> {
 
 /// Marker styles for line entries
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MarkerStyle<C: PixelColor> {
     /// Marker shape
     pub shape: MarkerShape,
@@ -74,6 +77,7 @@ pub struct MarkerStyle<C: PixelColor> {
 
 /// Available marker shapes
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MarkerShape {
     /// Circle marker
     Circle,
@@ -91,6 +95,7 @@ pub enum MarkerShape {
 
 /// Available symbol shapes for custom entries
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SymbolShape {
     /// Circle symbol
     Circle,
@@ -242,6 +247,7 @@ where
 
 /// Compact legend entry with shorter labels
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CompactLegendEntry<C: PixelColor> {
     /// Entry label (shorter for compact display)
     pub label: heapless::String<16>,
@@ -426,6 +432,7 @@ impl<C: PixelColor> CustomLegendEntry<C> {
 
 /// Custom layout parameters
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CustomLayoutParams {
     /// Custom entry spacing
     pub entry_spacing: u32,
@@ -768,6 +775,85 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
 
 // Similar implementations for CompactLegend and CustomLegend would follow the same pattern
 // but with their respective constraints and features
+
+impl<C: PixelColor> MarkerStyle<C> {
+    /// Create a new marker style
+    pub fn new(shape: MarkerShape, color: C, size: u32, filled: bool) -> Self {
+        Self {
+            shape,
+            color,
+            size,
+            filled,
+        }
+    }
+
+    /// Set the shape
+    #[must_use]
+    pub fn with_shape(mut self, shape: MarkerShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// Set the color
+    #[must_use]
+    pub fn with_color(mut self, color: C) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set the size
+    #[must_use]
+    pub fn with_size(mut self, size: u32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Set the filled
+    #[must_use]
+    pub fn with_filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+}
+
+impl CustomLayoutParams {
+    /// Set the entry spacing
+    #[must_use]
+    pub fn with_entry_spacing(mut self, entry_spacing: u32) -> Self {
+        self.entry_spacing = entry_spacing;
+        self
+    }
+
+    /// Set the symbol size
+    #[must_use]
+    pub fn with_symbol_size(mut self, symbol_size: u32) -> Self {
+        self.symbol_size = symbol_size;
+        self
+    }
+
+    /// Set the text offset
+    #[must_use]
+    pub fn with_text_offset(mut self, text_offset: Point) -> Self {
+        self.text_offset = text_offset;
+        self
+    }
+
+    /// Set the auto layout
+    #[must_use]
+    pub fn with_auto_layout(mut self, auto_layout: bool) -> Self {
+        self.auto_layout = auto_layout;
+        self
+    }
+}
+
+impl<C: PixelColor> CompactLegendEntry<C> {
+    /// Set whether the entry is visible
+    #[must_use]
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
 
 impl Default for CustomLayoutParams {
     fn default() -> Self {

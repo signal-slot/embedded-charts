@@ -4,6 +4,7 @@ use embedded_graphics::prelude::*;
 
 /// Complete legend styling configuration
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LegendStyle<C: PixelColor> {
     /// Text styling
     pub text: TextStyle<C>,
@@ -17,6 +18,7 @@ pub struct LegendStyle<C: PixelColor> {
 
 /// Text styling for legend labels
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TextStyle<C: PixelColor> {
     /// Text color
     pub color: C,
@@ -34,6 +36,7 @@ pub struct TextStyle<C: PixelColor> {
 
 /// Symbol styling for legend entries
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SymbolStyle<C: PixelColor> {
     /// Default symbol size
     pub size: u32,
@@ -47,6 +50,7 @@ pub struct SymbolStyle<C: PixelColor> {
 
 /// Background styling for the legend
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BackgroundStyle<C: PixelColor> {
     /// Background color (None for transparent)
     pub color: Option<C>,
@@ -62,6 +66,7 @@ pub struct BackgroundStyle<C: PixelColor> {
 
 /// Spacing configuration for legend layout
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SpacingStyle {
     /// Width allocated for symbols
     pub symbol_width: u32,
@@ -89,6 +94,7 @@ pub enum TextAlignment {
 
 /// Symbol rendering quality options
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SymbolQuality {
     /// Fast rendering with basic shapes
     Fast,
@@ -479,6 +485,184 @@ impl Margins {
 }
 
 // Default implementations
+impl<C: PixelColor> LegendStyle<C> {
+    /// Set the text
+    #[must_use]
+    pub fn with_text(mut self, text: TextStyle<C>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Set the symbol
+    #[must_use]
+    pub fn with_symbol(mut self, symbol: SymbolStyle<C>) -> Self {
+        self.symbol = symbol;
+        self
+    }
+
+    /// Set the background
+    #[must_use]
+    pub fn with_background(mut self, background: BackgroundStyle<C>) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Set the spacing
+    #[must_use]
+    pub fn with_spacing(mut self, spacing: SpacingStyle) -> Self {
+        self.spacing = spacing;
+        self
+    }
+}
+
+impl<C: PixelColor> TextStyle<C> {
+    /// Set the color
+    #[must_use]
+    pub fn with_color(mut self, color: C) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set the font size
+    #[must_use]
+    pub fn with_font_size(mut self, font_size: u32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Set the line height
+    #[must_use]
+    pub fn with_line_height(mut self, line_height: u32) -> Self {
+        self.line_height = line_height;
+        self
+    }
+
+    /// Set the char width
+    #[must_use]
+    pub fn with_char_width(mut self, char_width: u32) -> Self {
+        self.char_width = char_width;
+        self
+    }
+
+    /// Set the max text width
+    #[must_use]
+    pub fn with_max_text_width(mut self, max_text_width: u32) -> Self {
+        self.max_text_width = max_text_width;
+        self
+    }
+
+    /// Set the alignment
+    #[must_use]
+    pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+}
+
+impl<C: PixelColor> SymbolStyle<C> {
+    /// Set the size
+    #[must_use]
+    pub fn with_size(mut self, size: u32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Set the border width
+    #[must_use]
+    pub fn with_border_width(mut self, border_width: u32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Set the default color
+    #[must_use]
+    pub fn with_default_color(mut self, default_color: C) -> Self {
+        self.default_color = default_color;
+        self
+    }
+
+    /// Set the quality
+    #[must_use]
+    pub fn with_quality(mut self, quality: SymbolQuality) -> Self {
+        self.quality = quality;
+        self
+    }
+}
+
+impl<C: PixelColor> BackgroundStyle<C> {
+    /// Set the color
+    #[must_use]
+    pub fn with_color(mut self, color: Option<C>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set the border color
+    #[must_use]
+    pub fn with_border_color(mut self, border_color: Option<C>) -> Self {
+        self.border_color = border_color;
+        self
+    }
+
+    /// Set the border width
+    #[must_use]
+    pub fn with_border_width(mut self, border_width: u32) -> Self {
+        self.border_width = border_width;
+        self
+    }
+
+    /// Set the corner radius
+    #[must_use]
+    pub fn with_corner_radius(mut self, corner_radius: u32) -> Self {
+        self.corner_radius = corner_radius;
+        self
+    }
+
+    /// Set the opacity
+    #[must_use]
+    pub fn with_opacity(mut self, opacity: u8) -> Self {
+        self.opacity = opacity;
+        self
+    }
+}
+
+impl SpacingStyle {
+    /// Set the symbol width
+    #[must_use]
+    pub fn with_symbol_width(mut self, symbol_width: u32) -> Self {
+        self.symbol_width = symbol_width;
+        self
+    }
+
+    /// Set the symbol text gap
+    #[must_use]
+    pub fn with_symbol_text_gap(mut self, symbol_text_gap: u32) -> Self {
+        self.symbol_text_gap = symbol_text_gap;
+        self
+    }
+
+    /// Set the entry spacing
+    #[must_use]
+    pub fn with_entry_spacing(mut self, entry_spacing: u32) -> Self {
+        self.entry_spacing = entry_spacing;
+        self
+    }
+
+    /// Set the padding
+    #[must_use]
+    pub fn with_padding(mut self, padding: Padding) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// Set the margins
+    #[must_use]
+    pub fn with_margins(mut self, margins: Margins) -> Self {
+        self.margins = margins;
+        self
+    }
+}
+
 impl<C: PixelColor> Default for LegendStyle<C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
