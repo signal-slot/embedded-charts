@@ -529,10 +529,27 @@ where
                 .map_err(|_| ChartError::RenderingError)?;
         }
 
-        let draw_area = config.margins.apply_to(viewport);
+        // The centre of the viewport inside the margins, in i64 and clamped:
+        // the viewport may sit at the i32 limits and a margin is any u32.
+        let margins = &config.margins;
+        let middle = |origin: i32, size: u32, before: u32, after: u32| {
+            let inner = (size as i64 - before as i64 - after as i64).max(0);
+            (origin as i64 + before as i64 + inner / 2).clamp(i32::MIN as i64, i32::MAX as i64)
+                as i32
+        };
         let center = Point::new(
-            draw_area.top_left.x + draw_area.size.width as i32 / 2,
-            draw_area.top_left.y + draw_area.size.height as i32 / 2,
+            middle(
+                viewport.top_left.x,
+                viewport.size.width,
+                margins.left,
+                margins.right,
+            ),
+            middle(
+                viewport.top_left.y,
+                viewport.size.height,
+                margins.top,
+                margins.bottom,
+            ),
         );
 
         let current_value = if let Some(point) = data.iter().next() {
