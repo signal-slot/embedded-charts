@@ -303,3 +303,241 @@ program holding it; run the loop from the repository root.) Take the scenario
 names from `list`. The `k_*` scenarios and the boot frame (`boot.png`: black
 panel with the banner) can be added to the loop the same way, but `k_*` only
 confirm that the panel shows the strip and stays dark below it.
+
+## FRDM-MCXA153 with the Waveshare 2.8" ST7789 shield
+
+The second screen in the camera's frame. Same method as the M5Stack steps
+above, with a different board, firmware feature and calibration section. The
+shield output is an optional cargo feature (`shield`) of
+`hardware/frdm-mcxa153`; the default measurement image has no shield code.
+**Nothing here has run on a board yet**: the screen's exact corners are still
+unknown, so until a person has done the first-time calibration below, the
+shield compare cannot run (`--screen frdm-mcxa153` finds no `corners`).
+
+Pins, jumpers (SB1-SB3 must be bridged), the 5 V check, image sizes and what
+the boot pattern should look like are in
+[`../frdm-mcxa153/SHIELD.md`](../frdm-mcxa153/SHIELD.md); they are not
+repeated here. The panel layout is in [`../frdm-shield`](../frdm-shield/README.md):
+a 16-row strip (y 0..16) with `<name> fnv=<hex> lit=<n>`, below it the
+128x64 chart-bench frame at 2x, at (32,64).
+
+### Shield 1. Attach the adapter, flash the shield image once
+
+The adapter is `frdm-mcxa153-console` (bus id `1-1`):
+
+```sh
+sudo usbip attach -r frdm-mcxa153-console -b 1-1
+usbip port                  # note the port number for the detach
+```
+
+Flash the image built with the shield feature, once. USB/IP moves about
+21 KiB in 208 s, and the shield image is 4.7 KiB larger than the default one
+(28.2 KiB), so expect a flash of about four minutes. From the repository
+root:
+
+```sh
+RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
+```
+
+`run.sh` attaches the adapter itself if it is not attached, builds
+`hardware/frdm-mcxa153` with `--features shield` for `thumbv8m.main-none-eabi`
+(use `RUN_FW_FEATURES`, not `RUN_FEATURES`: the latter also goes to
+chart-bench, which has no `shield` feature), flashes only what changed,
+waits for `READY`, sends the commands and prints the protocol lines. To go
+back to the measurement image, run it without `RUN_FW_FEATURES`. By hand:
+`cd hardware/frdm-mcxa153 && cargo run --release --locked --features shield`
+(see SHIELD.md "Building and flashing").
+
+At boot, after `READY board=frdm-mcxa153 ...`, the panel shows the **boot
+pattern**: black, a 2-px white border, 12x12 corner squares (top-left red,
+top-right green, bottom-right blue, bottom-left yellow) and the text
+`frdm-mcxa153 shield ready` near the top. That is `frdm_shield::draw_boot`,
+and it is the frame the first-time calibration needs.
+
+### Shield 2. The RTT console and the scenarios
+
+The firmware takes the same commands as the M5Stack image (`list`, `scn
+<name>`, `run <n>`, `std`, `run kind=...`) over RTT down channel 0. The simple
+way is `run.sh`, which sends `;`-separated commands in one session and
+prints the replies:
+
+```sh
+RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 list
+RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
+```
+
+(`run.sh` stops probe-rs and detaches at the end; the panel keeps the last
+frame while the board has power.) Interactively, `cargo run --release
+--locked --features shield` in `hardware/frdm-mcxa153` opens probe-rs's RTT
+terminal; type one line at a time and wait for `END` before the next. The
+scenarios are chart-bench's; ask `list` and trust it over this file. For each
+chart scenario send:
+
+```
+scn line
+run 1
+```
+
+The `RUN scn=line ... fnv=<h> lit=<n>` line answers `run 1`; after it the
+firmware draws the frame on the panel (about 0.2 s at 6 MHz SPI). Use
+`run 1`, so the frame stays up for the camera; `scn`, `opt`, `help` and
+`list` leave the panel as it was. The `k_sqrt`, `k_sin` and `k_cos` kernels
+draw nothing, so the panel shows only the strip over black.
+
+### Shield 3. The strip and the checksums
+
+The strip reads `<name> fnv=<hex> lit=<n>`. Its `fnv` and `lit` are the
+`fnv=` and `lit=` of the board's `RUN` line for `line`, `bar`, `pie`,
+`k_line` and `k_rect` (not for `k_sqrt`, `k_sin`, `k_cos`, whose `RUN` line
+prints a result hash). They are also the **`fb=` and `lit=` of the `REF`
+line** that `render --screen frdm-mcxa153` prints. Compare the strip with
+`fb=`, **not** with the `REF` line's `fnv=`: that one is the hash of the
+reference frame's draw stream (strip and chart as the shield draws them), as
+in "Two checksums" above, and names the reference image only. Read `REF`
+lines as `key=value`: only the shield's chart lines have `fb` and `lit`.
+This is how you know which frame the camera saw.
+
+### Shield 4. Render the references, capture, compare
+
+Render the shield's references (320x240 landscape, the same orientation as
+the firmware; logical RGB565 colours, so the panel's colour order and
+inversion are not applied):
+
+```sh
+cd hardware/camera-check/render
+cargo run --release --locked -- --screen frdm-mcxa153 --out "$TMPDIR/refs-frdm"
+```
+
+This writes `boot.png`, `line.png`, `bar.png`, `pie.png` (and the `k_*`
+frames) and prints `REF scn=<name> fnv=<h> file=<path>`, with `fb=<h> lit=<n>` added for the chart scenarios.
+
+Capture a still with the same fixed-exposure `cvi-still` command as for the
+M5Stack ("Capture and compare", step 2), while the scenario is on the panel
+and before the next `scn`:
+
+```sh
+ssh root@tailvision-02 -- \
+  'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
+  > "$TMPDIR/frdm-line.jpg"
+```
+
+Compare it with the scenario's reference, taking the corners from the
+`[frdm-mcxa153]` section of the calibration file and leaving out the strip:
+
+```sh
+cd hardware/camera-check/compare
+cargo run --release --locked -- \
+  --capture "$TMPDIR/frdm-line.jpg" --reference "$TMPDIR/refs-frdm/line.png" \
+  --calibration ../fixtures/tailvision-02.toml --screen frdm-mcxa153 \
+  --ignore 0,0,320,16 \
+  --save-warped "$TMPDIR/frdm-warped.png" --save-diff "$TMPDIR/frdm-diff.png"
+```
+
+The verdict line and its fields are as for the M5Stack above. Corners in
+`[frdm-mcxa153]` are in **panel order** (TL, TR, BR, BL of the panel's
+pixel grid), even though the shield appears rotated about 28-30 degrees in the
+frame. `rough_corners` in that section is never read as a calibration.
+
+Reading the shield's verdicts: the shield is about 0.78 camera px per panel
+px, so the camera resolves the 2x chart's regions better than the M5Stack's.
+`present=0/n` with `screen=given` means a dark panel or a wrong scenario;
+low `layout` with a good picture in `warped.png` means the corners need
+refitting (re-run the calibration below); low `colour` with good layout
+points at the panel's colour order or inversion (SHIELD.md has the table),
+or at exposure. Remember that the boot pattern is **not** a scenario:
+compare `boot.png` only against a still taken before any `run`.
+
+If you want automatic detection instead of corners (for example to get
+first corners without the boot-pattern tool), the small screen needs
+`--min-area 0.004` and a `search = [x0, y0, x1, y1]` line in the section (or
+`--search x0,y0,x1,y1`) around the rough position, plus a lit panel; see
+[`compare/README.md`](compare/README.md) "Small screens in a wide frame".
+The `search` rectangle is not committed. Prefer the calibration below.
+
+### Shield 5. The loop: `check.sh`
+
+[`check.sh`](check.sh) does render, show, capture and compare for every
+scenario, for either screen, and prints a `CAMCHECK` line per scenario and a
+final `CAMCHECK-SUMMARY screen=<s> pass=<k> fail=<n>`:
+
+```sh
+hardware/camera-check/check.sh --screen frdm-mcxa153 line bar pie
+hardware/camera-check/check.sh --screen frdm-mcxa153 --no-show line   # panel already shows it
+hardware/camera-check/check.sh --help
+```
+
+For the frdm screen it shows each scenario with `RUN_FW_FEATURES=shield
+hardware/run.sh frdm-mcxa153 'scn <s>; run 1'` (so it flashes the shield
+image when needed), waits `CHECK_SETTLE` seconds (2), captures over ssh and
+compares with `--screen frdm-mcxa153 --ignore 0,0,320,16`. The default
+calibration is `fixtures/tailvision-02.toml`. Exit status 0: all pass; 1: a
+scenario failed; 2: a usage or tool error, for example no `corners` under
+`[frdm-mcxa153]` yet. [`check-selftest.sh`](check-selftest.sh) tests the
+script with fake tools and needs no board or camera.
+
+### Shield 6. First-time calibration (a person, once, after flashing)
+
+The committed `[frdm-mcxa153]` section holds only `rough_corners`, from a
+still taken while the shield was dark. The exact corners and which camera
+corner is the panel's (0,0) need known content on the lit panel, so they wait
+for a person to flash the board. Until `corners` is in that section, the
+shield compare and `check.sh --screen frdm-mcxa153` cannot run. Do not
+copy the M5Stack's corners; the camera also moved by about (+50, +175) px
+since the M5Stack calibration, so those need a refit (see
+[`../CAMERA.md`](../CAMERA.md) "Calibration").
+
+1. Flash and boot the shield image (Shield 1). Do not send `run` yet, and
+   take the still while the boot pattern is on the panel:
+
+   ```sh
+   ssh root@tailvision-02 -- \
+     'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
+     > "$TMPDIR/frdm-boot.jpg"
+   ```
+
+   Use fixed exposure: with automatic exposure the squares blow out to white.
+
+2. Render the references (Shield 4), then find the corners and the orientation
+   from the four coloured squares. `--region` is the capture-pixel box
+   `x0,y0,x1,y1` around the shield: the bounding box of `rough_corners`
+   (x 850..1162, y 658..935) plus a margin:
+
+   ```sh
+   cd hardware/camera-check/calibrate
+   cargo run --release --locked -- --boot-pattern \
+     --capture "$TMPDIR/frdm-boot.jpg" --region 800,610,1220,985 \
+     --reference "$TMPDIR/refs-frdm/boot.png" --ignore 0,0,320,16 \
+     --save-warped "$TMPDIR/frdm-boot-warped.png"
+   ```
+
+   It prints the four squares, `orientation rotation=... mirrored=...`,
+   which corner is the panel's (0,0), and, because of `--reference`, refined
+   corners. A mirrored result means the panel's MADCTL is wrong
+   (SHIELD.md has the fix table), not that the calibration is wrong. Look at
+   `frdm-boot-warped.png` next to `boot.png`.
+
+3. Refine against a chart frame, which has more structure than the boot
+   pattern. Show one (`scn bar`, `run 1`), capture a still, and run, with
+   the corners line from step 2 (panel order, comma-separated):
+
+   ```sh
+   cargo run --release --locked -- \
+     --capture "$TMPDIR/frdm-bar.jpg" --reference "$TMPDIR/refs-frdm/bar.png" \
+     --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
+     --save-warped "$TMPDIR/frdm-bar-warped.png"
+   ```
+
+   Check that the two fits agree to a pixel or two. See
+   [`calibrate/README.md`](calibrate/README.md) for what the numbers mean
+   (a correlation near 0.8 is a good fit for this rig; the search climbs
+   uphill only and starts that are far off, over about 7 px, are untested).
+
+4. Paste the last `corners = [...]` line under `[frdm-mcxa153]` in
+   `fixtures/tailvision-02.toml`, with a comment giving the date, the still and
+   the frames fitted. Keep `rough_corners`. Run the compare of Shield 4 on the
+   boot still and on a second scenario, then commit the still as a fixture.
+   When `corners` appears, the committed test that pins the section as
+   not yet calibrated (`calibration_screen_has_no_corners_yet` in the compare
+   crate) fails by design: replace it with a PASS test on the new fixture.
+
+Redo it when the camera, the shield or the board moves.
