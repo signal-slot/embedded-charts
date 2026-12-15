@@ -802,6 +802,10 @@ where
             return Ok(());
         }
 
+        if draw_area.size.width == 0 || draw_area.size.height == 0 {
+            return Ok(());
+        }
+
         // Cumulative values and screen points are computed on the fly while
         // drawing; only the layer lengths are validated up front. No
         // per-point buffer lives on the stack.
@@ -821,9 +825,11 @@ where
         // Screen point of a layer's cumulative top edge at `point_idx`.
         let layer_point = |layer_idx: usize, point_idx: usize| -> Point {
             let cumulative_f32 = data.cumulative_at(layer_idx, point_idx);
-            let y = draw_area.top_left.y + draw_area.size.height as i32
-                - 1
-                - ((cumulative_f32 / max_total) * height_f32) as i32;
+            // Clamped into the draw area: non-finite ratios give 0, negative
+            // stacks the baseline.
+            let scaled = (((cumulative_f32 / max_total) * height_f32) as i32)
+                .clamp(0, draw_area.size.height as i32 - 1);
+            let y = draw_area.top_left.y + draw_area.size.height as i32 - 1 - scaled;
             Point::new(screen_x(point_idx), y)
         };
 
