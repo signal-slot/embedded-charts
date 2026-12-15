@@ -4,6 +4,11 @@ use crate::chart::traits::Margins;
 use crate::error::{LayoutError, LayoutResult};
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
+/// `base + delta` saturated to the `i32` coordinate range.
+fn offset(base: i32, delta: i64) -> i32 {
+    (i64::from(base) + delta).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 /// Layout manager for chart components
 #[derive(Debug, Clone)]
 pub struct ChartLayout {
@@ -55,7 +60,7 @@ impl ChartLayout {
         self.chart_area = Rectangle::new(
             Point::new(
                 self.chart_area.top_left.x,
-                self.chart_area.top_left.y + height as i32,
+                offset(self.chart_area.top_left.y, i64::from(height)),
             ),
             Size::new(
                 self.chart_area.size.width,
@@ -76,8 +81,10 @@ impl ChartLayout {
 
                 self.legend_area = Some(Rectangle::new(
                     Point::new(
-                        self.chart_area.top_left.x + self.chart_area.size.width as i32
-                            - size.width as i32,
+                        offset(
+                            self.chart_area.top_left.x,
+                            i64::from(self.chart_area.size.width) - i64::from(size.width),
+                        ),
                         self.chart_area.top_left.y,
                     ),
                     size,
@@ -100,8 +107,10 @@ impl ChartLayout {
                 self.legend_area = Some(Rectangle::new(
                     Point::new(
                         self.chart_area.top_left.x,
-                        self.chart_area.top_left.y + self.chart_area.size.height as i32
-                            - size.height as i32,
+                        offset(
+                            self.chart_area.top_left.y,
+                            i64::from(self.chart_area.size.height) - i64::from(size.height),
+                        ),
                     ),
                     size,
                 ));
@@ -126,7 +135,7 @@ impl ChartLayout {
                 self.chart_area = Rectangle::new(
                     Point::new(
                         self.chart_area.top_left.x,
-                        self.chart_area.top_left.y + size.height as i32,
+                        offset(self.chart_area.top_left.y, i64::from(size.height)),
                     ),
                     Size::new(
                         self.chart_area.size.width,
@@ -144,7 +153,7 @@ impl ChartLayout {
                 // Adjust chart area
                 self.chart_area = Rectangle::new(
                     Point::new(
-                        self.chart_area.top_left.x + size.width as i32,
+                        offset(self.chart_area.top_left.x, i64::from(size.width)),
                         self.chart_area.top_left.y,
                     ),
                     Size::new(
@@ -167,7 +176,10 @@ impl ChartLayout {
         self.x_axis_area = Some(Rectangle::new(
             Point::new(
                 self.chart_area.top_left.x,
-                self.chart_area.top_left.y + self.chart_area.size.height as i32 - height as i32,
+                offset(
+                    self.chart_area.top_left.y,
+                    i64::from(self.chart_area.size.height) - i64::from(height),
+                ),
             ),
             Size::new(self.chart_area.size.width, height),
         ));
@@ -198,7 +210,7 @@ impl ChartLayout {
         // Adjust chart area
         self.chart_area = Rectangle::new(
             Point::new(
-                self.chart_area.top_left.x + width as i32,
+                offset(self.chart_area.top_left.x, i64::from(width)),
                 self.chart_area.top_left.y,
             ),
             Size::new(
