@@ -350,12 +350,17 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 fill(target, Point::new(x, y_max), Size::new(cap_w, 1), wc)?;
                 fill(target, Point::new(x, y_min), Size::new(cap_w, 1), wc)?;
             }
-            // Box and median
+            // Box and median (unordered quartiles still give a positive height)
             let bx = cx - (box_w / 2) as i32;
+            let (box_top, box_bottom) = if y_q3 <= y_q1 {
+                (y_q3, y_q1)
+            } else {
+                (y_q1, y_q3)
+            };
             fill(
                 target,
-                Point::new(bx, y_q3),
-                Size::new(box_w, (y_q1 - y_q3 + 1) as u32),
+                Point::new(bx, box_top),
+                Size::new(box_w, (box_bottom - box_top + 1) as u32),
                 self.style.box_color,
             )?;
             fill(
