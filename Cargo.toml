@@ -317,3 +317,8 @@ harness = false
 name = "chart_types_draw"
 harness = false
 required-features = ["std", "line", "gauge", "scatter", "stacked-charts", "heatmap", "box-plot", "error-bars"]
+
+[[bench]]
+name = "aa_smooth_draw"
+harness = false
+required-features = ["std", "line", "pie", "scatter", "anti-aliasing"]
