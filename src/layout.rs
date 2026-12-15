@@ -6,6 +6,7 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Layout manager for chart components
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ChartLayout {
     /// Total available area
     pub total_area: Rectangle,
@@ -226,6 +227,7 @@ impl ChartLayout {
 
 /// Legend position options
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LegendPosition {
     /// Legend on the top
     Top,
@@ -239,6 +241,7 @@ pub enum LegendPosition {
 
 /// Viewport management for chart rendering
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Viewport {
     /// The visible area
     pub area: Rectangle,
