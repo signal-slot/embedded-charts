@@ -16,6 +16,7 @@ use crate::time::{Milliseconds, TimeProvider};
 pub type Progress = u8;
 
 /// Animation easing functions for smooth transitions.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EasingFunction {
     /// Linear interpolation (no easing).
