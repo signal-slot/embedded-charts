@@ -142,6 +142,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`UnifiedStreamingBuffer<0>::push` no longer panics.** It indexed past the end of a zero-length window; it now returns `Err(DataError::BufferFull)`.
 - **Streaming clocks no longer overflow.** `StreamingChartManager::update` and `UnifiedStreamingBuffer::push` multiplied a `u32` millisecond counter by 1000 and subtracted timestamps without wrapping, which panicked in debug builds after about 4.3 million calls; the arithmetic now wraps and the latency averages saturate.
 
+- **`calculate_bounds` skips points with a NaN coordinate:** a NaN first point used to make every min/max NaN; a series of only NaN points now returns `InsufficientData`.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 ### Performance
 - **perf: streaming sources can be built inside the pipeline.** New `StreamingDataPipeline::add_source_with(id, config)` (and `source_mut(index)`) builds the `StreamingDataSource` in place instead of taking one by value; `with_config` of `UnifiedStreamingBuffer` and `StreamingDataSource` are `#[inline(always)]`. On QEMU Cortex-M33 the 256-point `pipeline` scenario peaks at 30208 B instead of 33416 B (-3208 B, one source copy). `StreamingDataPipeline` rustdoc now says it is large (8 inline sources) and belongs in a `static` or at a small `N`. Existing signatures and results are unchanged.
