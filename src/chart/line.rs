@@ -272,6 +272,33 @@ pub enum MarkerShape {
     Triangle,
 }
 
+/// Widest stroke drawn; wider values are clamped.
+const MAX_STROKE_WIDTH: u32 = 255;
+
+/// Stroke width to draw the segment `a`-`b` with, or `None` if it is too long.
+///
+/// embedded-graphics computes `(2 * width)^2 * length^2` in `i32` when it
+/// strokes a line. The width is reduced (down to 1) until that fits, and the
+/// segment is skipped when even width 1 does not (longer than any display).
+fn stroke_width_for(a: Point, b: Point, width: u32) -> Option<u32> {
+    // Headroom: the iterator also squares a value one step past the threshold.
+    const MAX: i64 = 1 << 28;
+    let dx = (a.x as i64 - b.x as i64).abs();
+    let dy = (a.y as i64 - b.y as i64).abs();
+    if dx > 30_000 || dy > 30_000 {
+        return None;
+    }
+    let len2 = (dx * dx + dy * dy).max(1);
+    let mut w = width.min(MAX_STROKE_WIDTH) as i64;
+    while w > 1 && 4 * w * w * len2 > MAX {
+        w -= 1;
+    }
+    if 4 * w.max(1) * w.max(1) * len2 > MAX {
+        return None;
+    }
+    Some(w as u32)
+}
+
 impl<C: PixelColor> LineChart<C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
@@ -499,7 +526,24 @@ where
             .saturating_sub(1)
             .saturating_sub((norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i32);
 
-        Point::new(screen_x, screen_y)
+        // Keep far-away or non-finite data within a bounded distance of the
+        // plot area so that line arithmetic cannot overflow `i32`.
+        const SLACK: i32 = 1 << 16;
+        let span = |len: u32| i32::try_from(len).unwrap_or(i32::MAX).min(1 << 20);
+        let x_lo = draw_area.top_left.x.saturating_sub(SLACK);
+        let x_hi = draw_area
+            .top_left
+            .x
+            .saturating_add(span(draw_area.size.width))
+            .saturating_add(SLACK);
+        let y_lo = draw_area.top_left.y.saturating_sub(SLACK);
+        let y_hi = draw_area
+            .top_left
+            .y
+            .saturating_add(span(draw_area.size.height))
+            .saturating_add(SLACK);
+
+        Point::new(screen_x.clamp(x_lo, x_hi), screen_y.clamp(y_lo, y_hi))
     }
 
     /// [`Self::transform_point`] without the final rounding, for
@@ -588,16 +632,18 @@ where
         D: DrawTarget<Color = C>,
         I: IntoIterator<Item = Point>,
     {
-        let line_style = PrimitiveStyle::with_stroke(self.style.line_color, self.style.line_width);
         let mut points = points.into_iter();
         let Some(mut p1) = points.next() else {
             return Ok(());
         };
         for p2 in points {
-            Line::new(p1, p2)
-                .into_styled(line_style)
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            if let Some(w) = stroke_width_for(p1, p2, self.style.line_width) {
+                let line_style = PrimitiveStyle::with_stroke(self.style.line_color, w);
+                Line::new(p1, p2)
+                    .into_styled(line_style)
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
             p1 = p2;
         }
         Ok(())
@@ -678,14 +724,16 @@ where
     where
         D: DrawTarget<Color = C>,
     {
+        // Bounded so marker arithmetic cannot overflow `i32`.
+        let size = marker_style.size.min(1 << 12);
         let style = PrimitiveStyle::with_fill(marker_style.color);
-        let radius = marker_style.size / 2;
+        let radius = size / 2;
 
         match marker_style.shape {
             MarkerShape::Circle => {
                 Circle::new(
                     Point::new(center.x - radius as i32, center.y - radius as i32),
-                    marker_style.size,
+                    size,
                 )
                 .into_styled(style)
                 .draw(target)
@@ -694,7 +742,7 @@ where
             MarkerShape::Square => {
                 Rectangle::new(
                     Point::new(center.x - radius as i32, center.y - radius as i32),
-                    Size::new(marker_style.size, marker_style.size),
+                    Size::new(size, size),
                 )
                 .into_styled(style)
                 .draw(target)
@@ -705,21 +753,15 @@ where
                 use crate::style::FillStyle;
 
                 let fill_style = FillStyle::solid(marker_style.color);
-                PrimitiveRenderer::draw_diamond(
-                    center,
-                    marker_style.size,
-                    None,
-                    Some(&fill_style),
-                    target,
-                )
-                .map_err(|_| ChartError::RenderingError)?;
+                PrimitiveRenderer::draw_diamond(center, size, None, Some(&fill_style), target)
+                    .map_err(|_| ChartError::RenderingError)?;
             }
             MarkerShape::Triangle => {
                 use crate::render::PrimitiveRenderer;
                 use crate::style::FillStyle;
 
                 let fill_style = FillStyle::solid(marker_style.color);
-                let half_size = marker_style.size as i32 / 2;
+                let half_size = size as i32 / 2;
                 let p1 = Point::new(center.x, center.y - half_size);
                 let p2 = Point::new(center.x - half_size, center.y + half_size);
                 let p3 = Point::new(center.x + half_size, center.y + half_size);
@@ -769,15 +811,23 @@ where
 
         // Get the chart area (with margins applied)
         let chart_area = self.config.margins.apply_to(viewport);
-        let baseline_y = chart_area.top_left.y + chart_area.size.height as i32 - 1;
+        if chart_area.size.width == 0 || chart_area.size.height == 0 {
+            return Ok(());
+        }
+        // The area is within the viewport, which `draw` bounds, so these
+        // fit `i32`; saturate anyway.
+        let area_left = chart_area.top_left.x;
+        let area_right =
+            area_left.saturating_add(i32::try_from(chart_area.size.width - 1).unwrap_or(i32::MAX));
+        let area_top = chart_area.top_left.y;
+        let baseline_y =
+            area_top.saturating_add(i32::try_from(chart_area.size.height - 1).unwrap_or(i32::MAX));
         let line_style = PrimitiveStyle::with_stroke(fill_color, 1);
 
         // Fill column `x` from the curve, as found on segment `p1`-`p2`
         // (or the baseline when no segment spans it), to the baseline.
         let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
-            if x < chart_area.top_left.x
-                || x >= chart_area.top_left.x + chart_area.size.width as i32
-            {
+            if x < area_left || x > area_right {
                 return Ok(());
             }
 
@@ -793,13 +843,12 @@ where
             }
 
             // Clip curve_y to chart area
-            curve_y = curve_y.clamp(
-                chart_area.top_left.y,
-                chart_area.top_left.y + chart_area.size.height as i32 - 1,
-            );
+            curve_y = curve_y.clamp(area_top, baseline_y);
 
             // Draw vertical line from curve to baseline
-            if curve_y <= baseline_y {
+            if curve_y <= baseline_y
+                && stroke_width_for(Point::new(x, curve_y), Point::new(x, baseline_y), 1).is_some()
+            {
                 Line::new(Point::new(x, curve_y), Point::new(x, baseline_y))
                     .into_styled(line_style)
                     .draw(target)
@@ -812,11 +861,13 @@ where
             // Segments arrive left to right: each column belongs to the
             // first segment reaching it, so walk them once.
             let mut points = screen_points();
-            let (Some(mut p1), mut next_x) = (points.next(), min_x) else {
+            let (Some(mut p1), mut next_x) = (points.next(), min_x.max(area_left)) else {
                 return Ok(());
             };
             for p2 in points {
-                while next_x <= p2.x {
+                // Columns outside the chart area are never drawn: stop at
+                // its right edge (also keeps `next_x + 1` from overflowing).
+                while next_x <= p2.x && next_x <= area_right {
                     fill_column(next_x, Some((p1, p2)))?;
                     next_x += 1;
                 }
@@ -824,7 +875,7 @@ where
             }
         } else {
             // Arbitrary order: search the segments for every column.
-            for x in min_x..=max_x {
+            for x in min_x.max(area_left)..=max_x.min(area_right) {
                 let mut segment = None;
                 let mut points = screen_points();
                 if let Some(mut p1) = points.next() {
@@ -882,9 +933,9 @@ where
         // over a copy of the whole series)
         let data_bounds = crate::data::bounds::calculate_bounds(data.as_slice().iter().copied())?;
 
-        // A viewport reaching beyond +-2^30 is not a display: line and
+        // A viewport reaching beyond +-2^20 is not a display: line and
         // arithmetic in embedded-graphics overflow `i32` there. Draw nothing.
-        const LIMIT: i64 = 1 << 30;
+        const LIMIT: i64 = 1 << 20;
         let far_x = viewport.top_left.x as i64 + viewport.size.width as i64;
         let far_y = viewport.top_left.y as i64 + viewport.size.height as i64;
         if (viewport.top_left.x as i64) < -LIMIT
@@ -901,6 +952,12 @@ where
                 .into_styled(PrimitiveStyle::with_fill(bg_color))
                 .draw(target)
                 .map_err(|_| ChartError::RenderingError)?;
+        }
+
+        // Margins that leave no plot area: nothing more to draw.
+        let plot = self.config.margins.apply_to(viewport);
+        if plot.size.width == 0 || plot.size.height == 0 {
+            return Ok(());
         }
 
         // First, draw grid lines from axes (background layer)
