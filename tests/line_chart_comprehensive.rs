@@ -503,11 +503,13 @@ fn test_zero_height_viewport() {
 
 // f32::MIN..f32::MAX is outside the range of the integer and fixed-point backends;
 // LineChart::transform_point (src/chart/line.rs) overflows there instead of saturating.
+// Backend precedence is floating-point > libm-math > fixed-point > cordic-math > integer-math,
+// so cordic-math only runs this test when fixed-point is not also enabled.
 #[test]
 #[cfg(any(
     feature = "floating-point",
     feature = "libm-math",
-    feature = "cordic-math"
+    all(feature = "cordic-math", not(feature = "fixed-point"))
 ))]
 fn test_data_at_numeric_limits() {
     let mut display = create_test_display();
