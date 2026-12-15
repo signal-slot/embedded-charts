@@ -29,10 +29,10 @@
 //!   [`ChartConfig`], [`Margins`]
 //!
 //! ## Chart types (feature-gated)
-//! - `line`: [`LineChart`], [`CurveChart`], their builders and styles,
-//!   [`MarkerShape`], [`MarkerStyle`], [`InterpolationType`], [`InterpolationConfig`]
-//! - `bar`: [`BarChart`], its builder and style, [`BarOrientation`], [`BarWidth`]
-//! - `pie`: [`PieChart`], its builder and style
+//! - `line`: `LineChart`, `CurveChart`, their builders and styles,
+//!   `MarkerShape`, `MarkerStyle`, `InterpolationType`, `InterpolationConfig`
+//! - `bar`: `BarChart`, its builder and style, `BarOrientation`, `BarWidth`
+//! - `pie`: `PieChart`, its builder and style
 //! - `scatter`, `gauge`, `stacked-charts`, `heatmap`, `box-plot`,
 //!   `error-bars`: each chart type with its builder, style and parameters
 //! - `interaction`: viewport zoom/pan, hit testing and highlights (for now,
