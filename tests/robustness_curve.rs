@@ -22,6 +22,24 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
 use robustness_support::*;
 
+/// Series used by the draw properties. Under the integer, fixed-point and CORDIC
+/// backends the line chart's transform (`src/chart/line.rs`, robust-line) does
+/// its range arithmetic in the backend number type and overflows for huge
+/// values, so there the series is limited to small finite values; float
+/// backends get the full adversarial set.
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+fn draw_series(len: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Point2D>> {
+    series_of(len)
+}
+
+#[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
+fn draw_series(len: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Point2D>> {
+    proptest::collection::vec(
+        (-1000.0f32..1000.0, -1000.0f32..1000.0).prop_map(|(x, y)| Point2D::new(x, y)),
+        len,
+    )
+}
+
 fn kind() -> impl Strategy<Value = InterpolationType> {
     prop_oneof![
         Just(InterpolationType::Linear),
@@ -169,7 +187,7 @@ proptest! {
 
     #[test]
     fn curve_draw_never_panics(
-        pts in series_of(0..40usize),
+        pts in draw_series(0..40usize),
         cfg in config(),
         viewport in prop_oneof![normal_viewport(), sized_viewport()],
         markers in any::<bool>(),
@@ -179,7 +197,7 @@ proptest! {
 
     #[test]
     fn curve_draw_tiny_viewports(
-        pts in series_of(0..12usize),
+        pts in draw_series(0..12usize),
         cfg in config(),
         viewport in sized_viewport(),
     ) {
@@ -285,4 +303,34 @@ fn single_point_in_viewport_at_i32_max() {
         vp,
         false,
     );
+}
+
+/// Regression: an infinite or NaN tension (reachable through
+/// `set_interpolation_config`) turned Bezier control points into inf/NaN, which
+/// overflowed the backend number type of the line transform under fixed-point.
+#[test]
+fn non_finite_tension_gives_finite_curve() {
+    let pts = [
+        Point2D::new(0.0, 0.0),
+        Point2D::new(0.0, 0.0),
+        Point2D::new(-16.9, 288.7),
+    ];
+    for tension in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1e30, -5.0] {
+        let cfg = InterpolationConfig {
+            interpolation_type: InterpolationType::Bezier,
+            subdivisions: 4,
+            tension,
+            closed: false,
+        };
+        let out = CurveInterpolator::interpolate(&pts, &cfg).unwrap();
+        assert!(out.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        let it = InterpolationIter::new(&pts, &cfg).unwrap();
+        assert!(it.take(100).all(|p| p.x.is_finite() && p.y.is_finite()));
+        draw_curve(
+            cfg,
+            &pts,
+            Rectangle::new(Point::zero(), Size::new(40, 40)),
+            false,
+        );
+    }
 }

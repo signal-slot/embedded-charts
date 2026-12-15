@@ -42,6 +42,17 @@ pub struct InterpolationConfig {
     pub closed: bool,
 }
 
+impl InterpolationConfig {
+    /// Tension limited to `0.0..=1.0`; NaN counts as `0.0`.
+    fn clamped_tension(&self) -> f32 {
+        if self.tension.is_nan() {
+            0.0
+        } else {
+            self.tension.clamp(0.0, 1.0)
+        }
+    }
+}
+
 impl Default for InterpolationConfig {
     fn default() -> Self {
         Self {
@@ -258,8 +269,8 @@ impl CurveInterpolator {
             let mid_y = (p0.y + p2.y) * 0.5;
 
             // Add some curvature based on tension
-            let offset_x = (p2.y - p0.y) * config.tension * 0.2;
-            let offset_y = (p0.x - p2.x) * config.tension * 0.2;
+            let offset_x = (p2.y - p0.y) * config.clamped_tension() * 0.2;
+            let offset_y = (p0.x - p2.x) * config.clamped_tension() * 0.2;
 
             let p1 = Point2D::new(mid_x + offset_x, mid_y + offset_y);
 
@@ -390,7 +401,7 @@ impl<'a> InterpolationIter<'a> {
             points,
             method,
             subdivisions: config.subdivisions,
-            tension: config.tension,
+            tension: config.clamped_tension(),
             seg: 0,
             j: 0,
             finished: false,
