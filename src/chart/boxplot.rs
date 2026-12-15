@@ -380,6 +380,15 @@ fn fill<C: PixelColor, D: DrawTarget<Color = C>>(
     size: Size,
     color: C,
 ) -> ChartResult<()> {
+    // embedded-graphics adds `top_left + size` unchecked; clip so it cannot overflow.
+    let room = |p: i32| (i32::MAX as i64 - p as i64).clamp(0, u32::MAX as i64) as u32;
+    let size = Size::new(
+        size.width.min(room(top_left.x)),
+        size.height.min(room(top_left.y)),
+    );
+    if size.width == 0 || size.height == 0 {
+        return Ok(());
+    }
     Rectangle::new(top_left, size)
         .into_styled(PrimitiveStyle::with_fill(color))
         .draw(target)
