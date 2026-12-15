@@ -62,12 +62,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bounds = data.bounds().unwrap();
 
         // Create logarithmic scale for Y-axis
-        let y_scale_config = ScaleConfig {
-            min: bounds.min_y,
-            max: bounds.max_y,
-            include_zero: false,
-            nice_bounds: true,
-        };
+        let y_scale_config = ScaleConfig::new(bounds.min_y, bounds.max_y)
+            .with_include_zero(false)
+            .with_nice_bounds(true);
         let y_scale = AxisScale::new(AxisScaleType::Log10, y_scale_config)?;
 
         // Create chart with logarithmic Y-axis
@@ -108,12 +105,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bounds = data.bounds().unwrap();
 
         // Create logarithmic scale for X-axis (frequency)
-        let x_scale_config = ScaleConfig {
-            min: bounds.min_x,
-            max: bounds.max_x,
-            include_zero: false,
-            nice_bounds: true,
-        };
+        let x_scale_config = ScaleConfig::new(bounds.min_x, bounds.max_x)
+            .with_include_zero(false)
+            .with_nice_bounds(true);
         let x_scale = AxisScale::new(AxisScaleType::Log10, x_scale_config)?;
 
         // Create chart
