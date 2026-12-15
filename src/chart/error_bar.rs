@@ -2,7 +2,7 @@
 //!
 //! Draws `value ± error` whiskers (with optional end caps) in y and,
 //! optionally, in x. The renderer is standalone: it is meant to be drawn on
-//! top of a [`LineChart`](crate::chart::line::LineChart) or scatter chart
+//! top of a `LineChart` or scatter chart
 //! that uses the same data bounds, viewport and margins. It maps data to the
 //! screen exactly like `LineChart` does, so the bar centres coincide with the
 //! line vertices.
