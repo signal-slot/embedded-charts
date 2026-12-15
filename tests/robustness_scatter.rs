@@ -193,3 +193,11 @@ fn regression_huge_marker_size_does_not_overflow() {
     draw(&chart, &[Point2D::new(1.0, 1.0)], vp40(), None);
 }
 
+#[test]
+fn regression_huge_margins_do_not_overflow() {
+    let m = Margins::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX);
+    let r = m.apply_to(Rectangle::new(Point::new(i32::MAX, i32::MIN), Size::new(5, 5)));
+    assert_eq!(r.size, Size::zero());
+    assert_eq!(m.horizontal(), u32::MAX);
+}
+
