@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`GaugeChart` no longer overflows for a viewport at the `i32` limits:** the centre is computed with saturating arithmetic, `Margins::apply_to` saturates its offset, and the needle and hub are skipped when the centre is off every display.
+- **`GaugeChart` no longer overflows for huge needle, hub or radius values:** needle length and width and the hub radius are clamped before they reach the line and circle primitives, and a centre beyond 2^24 pixels skips needle and hub.
 - **`GridBuilder::dashed()` now draws dashed grid lines.** It used to leave the output identical to a solid grid: `build()` never passed the dashed style to the horizontal and vertical grids, and `GridSystem::draw_with_axes` drew every line as a solid fill regardless of its pattern. Solid and dotted grids render exactly as before.
 - **Legends with more than 8 entries failed to render:** `StandardLegendRenderer` and `DefaultLegendRenderer` laid out entries in an 8-element buffer, so rendering a `StandardLegend` of 9 to 16 entries returned `ConfigurationError` and drew nothing. Entry bounds are now computed on the fly with no buffer, so every entry is drawn; pixels for legends of 8 entries or fewer are unchanged. `LegendRenderer::calculate_layout` still returns at most 8 rectangles.
 - **The crate did not compile for Xtensa (ESP32) targets:** an unused `unsafe` helper in `platform::esp32` violated the crate's `#![deny(unsafe_code)]`. It is removed.
