@@ -5,6 +5,7 @@
 
 /// Size categories for memory pools
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PoolSize {
     /// Small allocations (16 bytes)
     Small,
@@ -178,6 +179,7 @@ impl<const SIZE: usize, const COUNT: usize> Default for MemoryPool<SIZE, COUNT> 
 
 /// Statistics for a memory pool
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct PoolStats {
     /// Size of each block in bytes
     pub size: usize,
@@ -349,6 +351,7 @@ impl<
 
 /// Total memory usage across all pools
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct MemoryUsage {
     /// Total capacity in bytes
     pub total_capacity: usize,
