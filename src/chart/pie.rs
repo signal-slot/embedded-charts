@@ -318,13 +318,10 @@ where
             }
 
             let fill_style = PrimitiveStyle::with_fill(center_color);
-            Circle::new(
-                Point::new((cx - r) as i32, (cy - r) as i32),
-                (r * 2) as u32,
-            )
-            .into_styled(fill_style)
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)?;
+            Circle::new(Point::new((cx - r) as i32, (cy - r) as i32), (r * 2) as u32)
+                .into_styled(fill_style)
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
         }
 
         Ok(())
