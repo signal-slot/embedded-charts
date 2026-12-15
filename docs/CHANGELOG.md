@@ -107,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Line chart no longer panics or hangs on extreme data, strokes or markers:** screen points are kept within a bounded distance of the plot area (non-finite and out-of-axis-range data), stroke widths and segments are reduced or skipped when embedded-graphics would overflow `i32` squaring them, markers are limited to 4096 px, and the area fill only walks the columns of the plot area and returns early when margins leave no plot area.
 - **Line chart no longer overflows the fixed-point `Number` on a wide data range:** the normalisation subtracts in `f32` instead of `I16F16`.
 
+- **`calculate_bounds` skips points with a NaN coordinate:** a NaN first point used to make every min/max NaN; a series of only NaN points now returns `InsufficientData`.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.
