@@ -379,6 +379,17 @@ extern crate std;
 extern crate alloc;
 
 // Math abstraction layer - always available
+//
+/// The math backend lives only at `embedded_charts::math::Math`; the crate
+/// root no longer re-exports it.
+///
+/// ```compile_fail,E0432
+/// use embedded_charts::Math;
+/// ```
+///
+/// ```
+/// use embedded_charts::math::Math;
+/// ```
 pub mod math;
 
 // Core modules
@@ -427,9 +438,6 @@ pub mod interaction;
 // Re-export commonly used types
 pub use embedded_graphics;
 pub use heapless;
-
-// Re-export the math backend for convenience
-pub use math::Math;
 
 /// Current version of the library
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
