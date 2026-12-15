@@ -40,3 +40,45 @@ fn regression_symbol_line_at_extreme_coordinates() {
         let _ = e.render_symbol(b, &st, &mut t);
     }
 }
+
+#[test]
+fn regression_entry_symbols_at_extreme_coordinates() {
+    let st = embedded_charts::legend::SymbolStyle::<Rgb565>::default();
+    let bar = LegendEntryType::Bar {
+        color: Rgb565::RED,
+        border_color: None,
+        border_width: 0,
+    };
+    let custom = |shape| LegendEntryType::Custom {
+        color: Rgb565::RED,
+        shape,
+        size: u32::MAX,
+    };
+    use embedded_charts::legend::types::SymbolShape;
+    for b in [
+        Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::zero()),
+        Rectangle::new(
+            Point::new(i32::MAX, i32::MAX),
+            Size::new(u32::MAX, u32::MAX),
+        ),
+        Rectangle::new(Point::new(i32::MIN, i32::MAX), Size::new(u32::MAX, 1)),
+    ] {
+        for ty in [
+            bar.clone(),
+            custom(SymbolShape::Circle),
+            custom(SymbolShape::Square),
+            custom(SymbolShape::Diamond),
+        ] {
+            let mut t = RecordingTarget::<Rgb565>::new();
+            let _ = StandardLegendEntry::new("x", ty.clone())
+                .unwrap()
+                .render_symbol(b, &st, &mut t);
+            let _ = CompactLegendEntry::new("x", ty.clone())
+                .unwrap()
+                .render_symbol(b, &st, &mut t);
+            let _ = CustomLegendEntry::new("x", ty)
+                .unwrap()
+                .render_symbol(b, &st, &mut t);
+        }
+    }
+}
