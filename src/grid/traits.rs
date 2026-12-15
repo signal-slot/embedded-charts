@@ -233,6 +233,15 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
 
         let primitive_style = PrimitiveStyle::with_stroke(style.color, style.width);
 
+        // embedded-graphics overflows while rasterising primitives near the
+        // i32 limits. Patterned lines that far out are not visible on any
+        // display, so they are skipped (solid lines use a clipped fill below).
+        const LIMIT: i32 = 1 << 30;
+        let far = |p: Point| !(-LIMIT..=LIMIT).contains(&p.x) || !(-LIMIT..=LIMIT).contains(&p.y);
+        if style.pattern != crate::style::LinePattern::Solid && (far(start) || far(end)) {
+            return Ok(());
+        }
+
         // For dashed/dotted lines, we need to implement pattern drawing
         match style.pattern {
             crate::style::LinePattern::Solid => {
@@ -317,12 +326,12 @@ impl DefaultGridRenderer {
 
             if drawing {
                 let seg_start = Point::new(
-                    start.x + (current_pos * unit_x) as i32,
-                    start.y + (current_pos * unit_y) as i32,
+                    start.x.saturating_add((current_pos * unit_x) as i32),
+                    start.y.saturating_add((current_pos * unit_y) as i32),
                 );
                 let seg_end = Point::new(
-                    start.x + (next_pos * unit_x) as i32,
-                    start.y + (next_pos * unit_y) as i32,
+                    start.x.saturating_add((next_pos * unit_x) as i32),
+                    start.y.saturating_add((next_pos * unit_y) as i32),
                 );
 
                 Line::new(seg_start, seg_end)
@@ -371,14 +380,20 @@ impl DefaultGridRenderer {
 
         while current_pos <= length {
             let dot_center = Point::new(
-                start.x + (current_pos * unit_x) as i32,
-                start.y + (current_pos * unit_y) as i32,
+                start.x.saturating_add((current_pos * unit_x) as i32),
+                start.y.saturating_add((current_pos * unit_y) as i32),
             );
 
-            Circle::new(Point::new(dot_center.x - 1, dot_center.y - 1), 2)
-                .into_styled(primitive_style)
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            Circle::new(
+                Point::new(
+                    dot_center.x.saturating_sub(1),
+                    dot_center.y.saturating_sub(1),
+                ),
+                2,
+            )
+            .into_styled(primitive_style)
+            .draw(target)
+            .map_err(|_| ChartError::RenderingError)?;
 
             current_pos += dot_spacing as f32;
         }
@@ -430,12 +445,12 @@ impl DefaultGridRenderer {
                 0 => {
                     // Draw dash
                     let seg_start = Point::new(
-                        start.x + (current_pos * unit_x) as i32,
-                        start.y + (current_pos * unit_y) as i32,
+                        start.x.saturating_add((current_pos * unit_x) as i32),
+                        start.y.saturating_add((current_pos * unit_y) as i32),
                     );
                     let seg_end = Point::new(
-                        start.x + (next_pos * unit_x) as i32,
-                        start.y + (next_pos * unit_y) as i32,
+                        start.x.saturating_add((next_pos * unit_x) as i32),
+                        start.y.saturating_add((next_pos * unit_y) as i32),
                     );
 
                     Line::new(seg_start, seg_end)
@@ -446,14 +461,20 @@ impl DefaultGridRenderer {
                 2 => {
                     // Draw dot
                     let dot_center = Point::new(
-                        start.x + (current_pos * unit_x) as i32,
-                        start.y + (current_pos * unit_y) as i32,
+                        start.x.saturating_add((current_pos * unit_x) as i32),
+                        start.y.saturating_add((current_pos * unit_y) as i32),
                     );
 
-                    Circle::new(Point::new(dot_center.x - 1, dot_center.y - 1), 2)
-                        .into_styled(dot_style)
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+                    Circle::new(
+                        Point::new(
+                            dot_center.x.saturating_sub(1),
+                            dot_center.y.saturating_sub(1),
+                        ),
+                        2,
+                    )
+                    .into_styled(dot_style)
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
                 }
                 _ => {
                     // Gap - do nothing

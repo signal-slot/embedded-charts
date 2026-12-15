@@ -124,11 +124,11 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(far_end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, far_end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
@@ -295,11 +295,11 @@ where
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(far_end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, far_end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
@@ -382,11 +382,11 @@ where
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(far_end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, far_end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
@@ -436,6 +436,11 @@ where
     }
 }
 
+/// `origin + size`, saturated to the `i32` range.
+fn far_end(origin: i32, size: u32) -> i32 {
+    origin.saturating_add(size.min(i32::MAX as u32) as i32)
+}
+
 /// Evenly spaced grid line positions inside a viewport, produced lazily.
 ///
 /// Yields the same positions, in the same order, as the `calculate_positions`
@@ -457,10 +462,11 @@ impl SpacedPositions {
             GridOrientation::Horizontal => (viewport.top_left.y, viewport.size.height),
             GridOrientation::Vertical => (viewport.top_left.x, viewport.size.width),
         };
+        let step = spacing.min(i32::MAX as u32) as i32;
         Self {
-            next: start + spacing as i32,
-            end: start + extent as i32,
-            step: spacing as i32,
+            next: start.saturating_add(step),
+            end: far_end(start, extent),
+            step,
             remaining: Self::MAX_POSITIONS,
         }
     }
@@ -475,7 +481,7 @@ impl Iterator for SpacedPositions {
         }
         let pos = self.next;
         self.remaining -= 1;
-        self.next += self.step;
+        self.next = self.next.saturating_add(self.step);
         Some(pos)
     }
 }
@@ -571,11 +577,11 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(far_end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, far_end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
