@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats`: `embedded_charts::memory::<Name>`.
   - `fluent_quick`: `embedded_charts::fluent::quick`.
   - `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool` and the macros `heapless_string!`, `heapless_vec!`: removed together with the `heapless_utils` module (see below).
+- **`interaction` is out of the prelude.** `draw_highlight`, `find_nearest_point`, `DataViewport`, `HighlightStyle` and `HitResult` (feature `interaction`) are now imported from `embedded_charts::interaction::<Name>`. The heatmap, box-plot and error-bar names (chart, builder, style and data types) stay in the prelude.
 - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `embedded_charts::memory::ChartMemoryManager<4096>` and `embedded_charts::memory::LabelStorage<16, 32>`.
 - **The error enums are now `#[non_exhaustive]`:** `ChartError`, `DataError`, `LayoutError` and `RenderError`. A `match` on one of them outside the crate needs a wildcard (`_ =>`) arm.
