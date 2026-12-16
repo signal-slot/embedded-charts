@@ -127,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Box plot:** stats whose quartiles are out of order (`q1` above `q3`) no longer wrap the box height and panic or draw a huge rectangle.
 - **Box plot:** a viewport reaching past `i32::MAX` no longer panics with an overflow while drawing the background or boxes; rectangles are clipped before they are drawn.
 - **Box plot:** viewports at extreme `i32` coordinates (near `i32::MIN` or `i32::MAX`) no longer panic with an overflow; box, cap and whisker positions use saturating arithmetic.
+- **`RingBuffer<_, 0>::push` no longer panics.** A zero-capacity ring buffer divided by zero when pushing in `Overwrite` or `Callback` mode; it now returns `Err(DataError::BufferFull)`.
+- **`RingBuffer::downsample(0)` no longer panics.** A factor of 0 divided by zero; it now returns every point, like a factor of 1.
+- **`UnifiedStreamingBuffer<0>::push` no longer panics.** It indexed past the end of a zero-length window; it now returns `Err(DataError::BufferFull)`.
+- **Streaming clocks no longer overflow.** `StreamingChartManager::update` and `UnifiedStreamingBuffer::push` multiplied a `u32` millisecond counter by 1000 and subtracted timestamps without wrapping, which panicked in debug builds after about 4.3 million calls; the arithmetic now wraps and the latency averages saturate.
 
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.

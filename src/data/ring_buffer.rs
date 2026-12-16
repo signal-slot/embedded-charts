@@ -182,6 +182,10 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
 
     /// Push a new value into the ring buffer
     pub fn push(&mut self, value: T) -> ChartResult<()> {
+        // A zero-capacity buffer can store nothing (and `% N` would divide by zero).
+        if N == 0 {
+            return Err(ChartError::DataError(DataError::BufferFull));
+        }
         self.stats.total_writes += 1;
 
         if self.is_full() {
@@ -453,6 +457,8 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Downsample data by taking every nth point
     pub fn downsample(&self, factor: usize) -> heapless::Vec<Point2D, N> {
         let mut result = heapless::Vec::new();
+        // Factor 0 means "no downsampling" (and `% 0` would panic).
+        let factor = factor.max(1);
 
         for (i, point) in self.iter().enumerate() {
             if i % factor == 0 {
