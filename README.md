@@ -118,20 +118,23 @@ A production-ready, high-performance chart library for embedded systems and reso
 
 The library includes a high-performance ring buffer implementation for efficient real-time data streaming:
 
-```rust
+```rust,no_run
 use embedded_charts::prelude::*;
 use embedded_charts::data::{PointRingBuffer, RingBuffer, RingBufferConfig};
+# use embedded_charts::data::{OverflowMode, RingBufferEvent};
+# fn read_sensor() -> f32 { 0.0 }
+# fn display_average(_avg: Point2D) {}
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let timestamp = 0.0;
 
 // Create ring buffer with 100-point capacity
 let mut data_buffer: PointRingBuffer<100> = PointRingBuffer::new();
 
 // Configure for real-time streaming
-let config = RingBufferConfig {
-    overflow_mode: OverflowMode::Overwrite,  // Overwrite oldest data
-    enable_events: true,                      // Event notifications
-    track_bounds: true,                       // Auto bounds tracking
-    ..Default::default()
-};
+let mut config = RingBufferConfig::default();
+config.overflow_mode = OverflowMode::Overwrite;  // Overwrite oldest data
+config.enable_events = true;                      // Event notifications
+config.track_bounds = true;                       // Auto bounds tracking
 
 let mut streaming_buffer: RingBuffer<Point2D, 100> = RingBuffer::with_config(config);
 
@@ -158,6 +161,7 @@ loop {
         display_average(avg);
     }
 }
+# }
 ```
 
 **Key Features:**
@@ -185,8 +189,11 @@ embedded-graphics = "0.8"
 ```rust
 use embedded_charts::prelude::*;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+# use embedded_graphics::mock_display::MockDisplay;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    # let mut display = MockDisplay::<Rgb565>::new();
+    # display.set_allow_out_of_bounds_drawing(true);
     // Create sample data
     let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0), (3.0, 25.0)];
 
@@ -212,8 +219,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 use embedded_charts::prelude::*;
 use embedded_charts::chart::CurveChart;
 use embedded_charts::math::interpolation::InterpolationType;
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+# use embedded_graphics::mock_display::MockDisplay;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    # let mut display = MockDisplay::<Rgb565>::new();
+    # display.set_allow_out_of_bounds_drawing(true);
     // Temperature data over 24 hours
     let data = data_points![
         (0.0, 20.0), (3.0, 15.0), (6.0, 25.0), (9.0, 35.0), 
@@ -249,9 +260,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 use embedded_charts::prelude::*;
-use embedded_charts::legend::{LegendBuilder, LegendPosition, StandardLegendBuilder};
+use embedded_charts::legend::{LegendBuilder, LegendPosition, LegendRenderer, StandardLegendBuilder};
+# use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 fn create_dashboard() -> ChartResult<()> {
+    # let mut display = MockDisplay::<Rgb565>::new();
+    # display.set_allow_out_of_bounds_drawing(true);
+    # let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
+    # let legend_area = Rectangle::new(Point::zero(), Size::new(100, 40));
+    # let mut legend_renderer = embedded_charts::legend::StandardLegendRenderer::new();
     // Create multiple data series
     let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
     let humidity_data = data_points![(0.0, 65.0), (1.0, 68.0), (2.0, 72.0), (3.0, 70.0)];
@@ -260,7 +277,7 @@ fn create_dashboard() -> ChartResult<()> {
     let chart = LineChart::builder()
         .line_color(Rgb565::CSS_STEEL_BLUE)
         .line_width(2)
-        .with_markers(MarkerStyle::circle(4, Rgb565::CSS_CRIMSON))
+        .with_markers(MarkerStyle { shape: MarkerShape::Circle, size: 4, color: Rgb565::CSS_CRIMSON, visible: true })
         .with_title("Environmental Monitoring")
         .background_color(Rgb565::WHITE)
         .build()?;
@@ -287,6 +304,7 @@ fn create_dashboard() -> ChartResult<()> {
 use embedded_charts::prelude::*;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
+# #[cfg(feature = "heatmap")]
 fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // 3 columns x 2 rows, row-major
     let data = HeatmapData::<3, 2>::from_rows([[0.0, 5.0, 10.0], [10.0, 5.0, 0.0]]);
@@ -312,6 +330,7 @@ use embedded_charts::data::FloatBounds;
 use embedded_charts::interaction::{find_nearest_point, DataViewport};
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
+# #[cfg(feature = "interaction")]
 fn handle_touch() {
     let full = FloatBounds::new(0.0, 10.0, 0.0, 10.0).unwrap();
     let mut viewport = DataViewport::new(full);
@@ -331,7 +350,7 @@ fn handle_touch() {
 
 ### Gradient Fills Example
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 use embedded_charts::style::{LinearGradient, GradientDirection, PatternFill, PatternType};
 
@@ -363,7 +382,7 @@ fn gradient_chart() -> ChartResult<()> {
 
 ### Chart Animations Example
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 use embedded_charts::animation::{ChartAnimator, EasingFunction};
 
@@ -400,7 +419,7 @@ fn animated_transitions() -> ChartResult<()> {
 
 ### Dashboard Layout Example
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 use embedded_charts::dashboard::{DashboardLayout, GridPosition};
 
@@ -435,7 +454,7 @@ fn create_dashboard_layout() -> ChartResult<()> {
 
 ### Data Aggregation Example
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 use embedded_charts::data::{DataAggregator, AggregationStrategy};
 
@@ -476,7 +495,7 @@ embedded-charts = { version = "0.4", default-features = false, features = ["no_s
 embedded-graphics = "0.8"
 ```
 
-```rust
+```rust,ignore
 #![no_std]
 #![no_main]
 
@@ -624,6 +643,7 @@ embedded-charts = { version = "0.4", default-features = false, features = ["basi
 ### Memory Configuration Examples
 
 ```rust
+# use embedded_charts::prelude::*;
 // Ultra-constrained: 32 data points, minimal features
 type SmallSeries = StaticDataSeries<Point2D, 32>;
 
@@ -669,7 +689,7 @@ Vehicle dashboard and infotainment:
 
 ### Real-time Data Streaming
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 use embedded_charts::animation::EasingFunction;
 use embedded_charts::data::SlidingWindowSeries;
@@ -709,7 +729,7 @@ fn streaming_dashboard() -> ChartResult<()> {
 
 ### Multi-Chart Dashboard
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 
 fn create_multi_chart_dashboard() -> ChartResult<()> {
@@ -742,7 +762,7 @@ fn create_multi_chart_dashboard() -> ChartResult<()> {
 
 ### Custom Styling and Themes
 
-```rust
+```rust,ignore
 use embedded_charts::prelude::*;
 
 fn themed_charts() -> ChartResult<()> {
@@ -781,6 +801,7 @@ The library provides comprehensive error handling:
 
 ```rust
 use embedded_charts::prelude::*;
+# fn create_chart() -> ChartResult<()> { Ok(()) }
 
 fn robust_chart_creation() {
     match create_chart() {

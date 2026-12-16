@@ -531,3 +531,8 @@ pub mod config {
         return "default-floating-point";
     }
 }
+
+/// Compiles the Rust examples of `README.md` as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
