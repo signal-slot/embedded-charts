@@ -131,12 +131,10 @@ use embedded_charts::data::{PointRingBuffer, RingBuffer, RingBufferConfig};
 let mut data_buffer: PointRingBuffer<100> = PointRingBuffer::new();
 
 // Configure for real-time streaming
-let config = RingBufferConfig {
-    overflow_mode: OverflowMode::Overwrite,  // Overwrite oldest data
-    enable_events: true,                      // Event notifications
-    track_bounds: true,                       // Auto bounds tracking
-    ..Default::default()
-};
+let mut config = RingBufferConfig::default();
+config.overflow_mode = OverflowMode::Overwrite;  // Overwrite oldest data
+config.enable_events = true;                      // Event notifications
+config.track_bounds = true;                       // Auto bounds tracking
 
 let mut streaming_buffer: RingBuffer<Point2D, 100> = RingBuffer::with_config(config);
 
