@@ -80,6 +80,7 @@ use heapless::String;
 
 /// Chart presets for common styling patterns
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChartPreset {
     /// Clean, minimal styling suitable for dashboards
     Professional,
