@@ -298,19 +298,23 @@ fn anti_aliased_pie_fills_interior_spans() {
     // Radius 50 on 320x240 Rgb565, plain and as a donut. Drawn as rings
     // and seam sectors through a per-pixel atan2 filter this took 2211
     // draw_iter calls (8432 pixels, with overdraw) for the pie and 4587
-    // calls (8260 pixels) for the donut; now 573 and 615 calls.
+    // calls (8260 pixels) for the donut; then 573 and 615 calls as solid
+    // runs and blended stretches; now one fill_contiguous per row (101).
     let disc = disc_pixels(50) + 1; // the centre pixel is drawn too
     for (name, donut) in [("pie r50 aa", false), ("donut r50/20 aa", true)] {
         let c = pie_r50_aa(donut);
         report(name, &c);
-        // Interior runs (slice and hole) are spans; only edge pixels are
-        // blended, in one draw_iter call per stretch between spans.
-        assert!(c.fill_solid_pixels > 7000, "{name}: {c:?}");
+        // Each row's drawn pixels (slice, hole and blended edges) are one
+        // span; no pixel goes through draw_iter.
+        assert!(
+            c.fill_solid_pixels + c.fill_contiguous_pixels > 7000,
+            "{name}: {c:?}"
+        );
         assert!(c.draw_iter_pixels < 800, "{name}: {c:?}");
-        assert!(c.total_calls() <= 800, "{name}: {c:?}");
+        assert!(c.total_calls() <= 101, "{name}: {c:?}");
         // Each pixel is written at most once (no overdraw between passes);
         // a few pixels right at r + 0.5 get no coverage.
-        let drawn = c.fill_solid_pixels + c.draw_iter_pixels;
+        let drawn = c.fill_solid_pixels + c.fill_contiguous_pixels + c.draw_iter_pixels;
         assert!(
             drawn <= disc && drawn + 32 >= disc,
             "{name}: {drawn} of {disc}"

@@ -1,7 +1,10 @@
 //! Draw-call counts of the anti-aliased pie, donut and scatter scenarios.
 //!
-//! These are the "before" numbers of `PieChart::draw_slices_anti_aliased` and
-//! `draw_circle_anti_aliased`; later items that cut draw calls update them.
+//! The pie and donut counts are those of `PieChart::draw_slices_anti_aliased`
+//! after it sends each row's span of drawn pixels as one `fill_contiguous`
+//! (one call per row instead of `fill_solid` runs plus `draw_iter` groups);
+//! the scatter counts are still the "before" numbers of
+//! `draw_circle_anti_aliased`. Items that cut draw calls update them.
 //! Scenarios match `tests/aa_chart_baseline.rs`, where the pixel output is
 //! pinned. `anti-aliasing` implies `floating-point`, the only backend these
 //! paths run under. `BinaryColor` satisfies `AntiAlias::over`, so the 128x64
@@ -203,20 +206,26 @@ fn aa_scatter_565(border: bool) -> Counts {
     })
 }
 
-/// "Before" counts, in order: aa_pie_bw, aa_pie_565, aa_donut_bw,
-/// aa_donut_565, aa_scatter_bw, aa_scatter_565, aa_scatter_noborder_565.
-const BEFORE: [Counts; 7] = [
-    (186, 320, 0, 0, 129, 2241),
-    (679, 1145, 0, 0, 478, 30580),
-    (200, 341, 0, 0, 143, 2220),
-    (734, 1226, 0, 0, 533, 30499),
+/// Counts, in order: aa_pie_bw, aa_pie_565, aa_donut_bw, aa_donut_565,
+/// aa_scatter_bw, aa_scatter_565, aa_scatter_noborder_565.
+///
+/// Before the pie rows were drawn as one span each, the pie and donut
+/// counts were (186, 320, 0, 0, 129, 2241), (679, 1145, 0, 0, 478, 30580),
+/// (200, 341, 0, 0, 143, 2220) and (734, 1226, 0, 0, 533, 30499): 315,
+/// 1157, 343 and 1267 calls for the same 2561, 31725, 2561 and 31725
+/// pixels.
+const EXPECTED: [Counts; 7] = [
+    (0, 0, 57, 2561, 0, 0),
+    (0, 0, 201, 31725, 0, 0),
+    (0, 0, 57, 2561, 0, 0),
+    (0, 0, 201, 31725, 0, 0),
     (512, 896, 0, 0, 192, 640),
     (512, 896, 0, 0, 192, 640),
     (320, 512, 0, 0, 128, 512),
 ];
 
 #[test]
-fn aa_pie_scatter_draw_calls_before() {
+fn aa_pie_scatter_draw_calls() {
     let got = [
         aa_pie_bw(None),
         aa_pie_565(None),
@@ -226,5 +235,5 @@ fn aa_pie_scatter_draw_calls_before() {
         aa_scatter_565(true),
         aa_scatter_565(false),
     ];
-    assert_eq!(got, BEFORE, "observed: {got:?}");
+    assert_eq!(got, EXPECTED, "observed: {got:?}");
 }
