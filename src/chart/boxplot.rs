@@ -298,11 +298,14 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         }
 
         let h = area.size.height;
-        let bottom = area.top_left.y + h as i32 - 1;
+        let bottom = area
+            .top_left
+            .y
+            .saturating_add(h.min(i32::MAX as u32) as i32 - 1);
         let span = (h - 1) as f32;
         let map_y = |v: f32| -> i32 {
             let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-            bottom - (t * span + 0.5) as i32
+            bottom.saturating_sub((t * span + 0.5) as i32)
         };
 
         let slot_w = area.size.width / data.len() as u32;
@@ -318,7 +321,10 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let cap_w = self.style.cap_width;
 
         for (i, s) in data.iter().enumerate() {
-            let cx = area.top_left.x + (i as u32 * slot_w + slot_w / 2) as i32;
+            let cx = area
+                .top_left
+                .x
+                .saturating_add((i as u32 * slot_w + slot_w / 2).min(i32::MAX as u32) as i32);
             let (y_max, y_q3, y_med, y_q1, y_min) = (
                 map_y(s.max),
                 map_y(s.q3),
@@ -339,23 +345,28 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             if y_min > y_q1 {
                 fill(
                     target,
-                    Point::new(cx, y_q1 + 1),
+                    Point::new(cx, y_q1.saturating_add(1)),
                     Size::new(1, (y_min - y_q1) as u32),
                     wc,
                 )?;
             }
             // Caps
             if cap_w > 0 {
-                let x = cx - (cap_w / 2) as i32;
+                let x = cx.saturating_sub((cap_w / 2).min(i32::MAX as u32) as i32);
                 fill(target, Point::new(x, y_max), Size::new(cap_w, 1), wc)?;
                 fill(target, Point::new(x, y_min), Size::new(cap_w, 1), wc)?;
             }
-            // Box and median
-            let bx = cx - (box_w / 2) as i32;
+            // Box and median (unordered quartiles still give a positive height)
+            let bx = cx.saturating_sub((box_w / 2).min(i32::MAX as u32) as i32);
+            let (box_top, box_bottom) = if y_q3 <= y_q1 {
+                (y_q3, y_q1)
+            } else {
+                (y_q1, y_q3)
+            };
             fill(
                 target,
-                Point::new(bx, y_q3),
-                Size::new(box_w, (y_q1 - y_q3 + 1) as u32),
+                Point::new(bx, box_top),
+                Size::new(box_w, (box_bottom - box_top + 1) as u32),
                 self.style.box_color,
             )?;
             fill(
@@ -375,6 +386,15 @@ fn fill<C: PixelColor, D: DrawTarget<Color = C>>(
     size: Size,
     color: C,
 ) -> ChartResult<()> {
+    // embedded-graphics adds `top_left + size` unchecked; clip so it cannot overflow.
+    let room = |p: i32| (i32::MAX as i64 - p as i64).clamp(0, u32::MAX as i64) as u32;
+    let size = Size::new(
+        size.width.min(room(top_left.x)),
+        size.height.min(room(top_left.y)),
+    );
+    if size.width == 0 || size.height == 0 {
+        return Ok(());
+    }
     Rectangle::new(top_left, size)
         .into_styled(PrimitiveStyle::with_fill(color))
         .draw(target)
