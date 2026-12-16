@@ -5,16 +5,13 @@
 //!
 //! Run with: cargo run --example platform_optimized_chart --features "std,line"
 
-#[cfg(all(feature = "std", feature = "line"))]
 use embedded_charts::prelude::*;
-#[cfg(all(feature = "std", feature = "line"))]
 use embedded_graphics::prelude::*;
 
 // Import the common abstraction
 #[path = "common/mod.rs"]
 mod common;
 
-#[cfg(all(feature = "std", feature = "line"))]
 use common::{window, WindowConfig};
 
 #[cfg(not(all(feature = "std", feature = "line")))]
