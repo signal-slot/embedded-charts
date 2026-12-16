@@ -163,16 +163,19 @@ that line, so the driver sends SWRESET.
 
 ## Image sizes
 
-`size` of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
-(rustc as installed on the build machine; `./shield-image-check.sh` rebuilds
-both and prints these numbers):
+Link-time size (GNU `size`) of
+`target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`, built with
+`cargo build --release --locked --target thumbv8m.main-none-eabi` (plus
+`--features shield` for the second row). These are not on-board measurements;
+nothing was flashed. `./shield-image-check.sh` rebuilds both and prints these
+numbers:
 
 | Build | text | data | bss |
 |---|---|---|---|
-| default features (no `shield`), before and after wiring `frdm-shield` | 24036 | 0 | 2192 |
-| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 28884 | 0 | 2192 |
+| default features (no `shield`), before and after wiring `frdm-shield` | 24344 | 0 | 2256 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 29220 | 0 | 2256 |
 
-The shield image is 4848 bytes (4.7 KiB) larger, with no extra static RAM. The
+The shield image is 4876 bytes (4.8 KiB) larger, with no extra static RAM. The
 default image has no `shield`, `frdm_shield` or `St7789` symbols and is the
 same size with the optional dependency in Cargo.lock. (The absolute numbers
 differ from earlier ones, 30144/31924, because they come from another rustc.)
