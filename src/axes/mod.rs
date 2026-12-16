@@ -4,6 +4,90 @@
 //! automatic tick generation, and configurable styling. The axis system
 //! integrates seamlessly with existing chart types while maintaining
 //! no_std compatibility and memory efficiency.
+//!
+//! # Stability
+//!
+//! The axis configuration structs and the scale enums are
+//! `#[non_exhaustive]`, so fields and variants can be added in a minor
+//! release. Outside this crate, build structs through their constructors and
+//! `with_*` methods, and give `match` expressions a wildcard arm.
+//!
+//! A struct literal does not compile:
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::axes::ScaleConfig;
+//!
+//! let _config = ScaleConfig {
+//!     min: 0.0,
+//!     max: 10.0,
+//!     include_zero: false,
+//!     nice_bounds: true,
+//! };
+//! ```
+//!
+//! The constructor and `with_*` methods do:
+//!
+//! ```
+//! use embedded_charts::axes::ScaleConfig;
+//!
+//! let config = ScaleConfig::new(0.0, 10.0)
+//!     .with_include_zero(false);
+//! assert_eq!(config.max, 10.0);
+//! ```
+//!
+//! The same holds for `RangeCalculationConfig`:
+//!
+//! ```compile_fail
+//! use embedded_charts::axes::RangeCalculationConfig;
+//!
+//! let _config = RangeCalculationConfig {
+//!     target_tick_count: 5,
+//!     zero_threshold: 0.3,
+//!     negative_margin: 1.1,
+//!     far_from_zero_margin: 0.9,
+//! };
+//! ```
+//!
+//! ```
+//! use embedded_charts::axes::RangeCalculationConfig;
+//!
+//! let config = RangeCalculationConfig::new().with_target_tick_count(7);
+//! assert_eq!(config.target_tick_count, 7);
+//! ```
+//!
+//! An exhaustive `match` on a `#[non_exhaustive]` enum does not compile:
+//!
+//! ```compile_fail
+//! use embedded_charts::axes::AxisScaleType;
+//!
+//! fn name(scale: AxisScaleType) -> &'static str {
+//!     match scale {
+//!         AxisScaleType::Linear => "linear",
+//!         AxisScaleType::Log10 => "log10",
+//!         AxisScaleType::LogE => "loge",
+//!         AxisScaleType::LogBase(_) => "log",
+//!         AxisScaleType::Custom => "custom",
+//!     }
+//! }
+//! ```
+//!
+//! With a wildcard arm it does:
+//!
+//! ```
+//! use embedded_charts::axes::AxisScaleType;
+//!
+//! fn name(scale: AxisScaleType) -> &'static str {
+//!     match scale {
+//!         AxisScaleType::Linear => "linear",
+//!         AxisScaleType::Log10 => "log10",
+//!         AxisScaleType::LogE => "loge",
+//!         AxisScaleType::LogBase(_) => "log",
+//!         AxisScaleType::Custom => "custom",
+//!         _ => "other",
+//!     }
+//! }
+//! assert_eq!(name(AxisScaleType::Linear), "linear");
+//! ```
 
 pub mod builder;
 pub mod linear;
