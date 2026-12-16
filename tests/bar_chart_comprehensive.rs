@@ -18,7 +18,7 @@
 
 use embedded_charts::{
     chart::{
-        bar::{BarChart, BarChartStyle, BarOrientation, BarWidth},
+        bar::{BarChart, BarOrientation, BarWidth},
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
     },
     data::{point::Point2D, series::StaticDataSeries},
@@ -862,7 +862,7 @@ fn test_animated_bar_chart_methods() {
     let mut chart = AnimatedBarChart::<Rgb565>::new();
 
     // Test style setter/getter
-    let style = BarChartStyle::<Rgb565> {
+    let style = embedded_charts::chart::bar::BarChartStyle::<Rgb565> {
         bar_width: BarWidth::Fixed(25),
         ..Default::default()
     };

@@ -11,7 +11,7 @@
 //!
 //! All screen-space functions take the *plot area* rectangle, i.e. the chart
 //! viewport with its margins already removed (`margins.apply_to(viewport)`).
-//! The mapping is the same one [`LineChart`](crate::chart::LineChart) uses:
+//! The mapping is the same one `LineChart` uses:
 //! the visible minimum X lands on the left column, the visible maximum X on
 //! the right column, the visible minimum Y on the bottom row and the visible
 //! maximum Y on the top row, with fractional pixels truncated.
@@ -46,7 +46,6 @@
 use embedded_graphics::{
     prelude::{DrawTarget, PixelColor, Point, Size},
     primitives::Rectangle,
-    Pixel,
 };
 
 use crate::data::bounds::FloatBounds;
@@ -238,7 +237,7 @@ impl DataViewport {
 
     /// Map a data point to a screen pixel inside the plot area `screen`.
     ///
-    /// Uses the same mapping as [`LineChart`](crate::chart::LineChart), so a
+    /// Uses the same mapping as `LineChart`, so a
     /// line chart drawn over [`Self::visible`] in the same plot area puts the
     /// point on exactly this pixel. Points outside the visible window map
     /// outside `screen` (saturating at `i32` limits).
@@ -505,23 +504,27 @@ where
     let c = hit.screen_point;
     let s = style.size.min(i32::MAX as u32 / 2) as i32;
     let color = style.color;
-    let result = match style.shape {
-        HighlightShape::Crosshair => {
-            let horizontal = (-s..=s).map(move |dx| Pixel(Point::new(c.x + dx, c.y), color));
-            let vertical = (-s..=s)
-                .filter(|dy| *dy != 0)
-                .map(move |dy| Pixel(Point::new(c.x, c.y + dy), color));
-            target.draw_iter(horizontal.chain(vertical))
+    let len = 2 * s as u32 + 1;
+    let arm = s as u32;
+    let mut spans = |origin: Point, size: Size| {
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
         }
+        target.fill_solid(&Rectangle::new(origin, size), color)
+    };
+    let result = match style.shape {
+        HighlightShape::Crosshair => spans(Point::new(c.x - s, c.y), Size::new(len, 1))
+            .and_then(|_| spans(Point::new(c.x, c.y - s), Size::new(1, arm)))
+            .and_then(|_| spans(Point::new(c.x, c.y + 1), Size::new(1, arm))),
         HighlightShape::Square => {
             if s == 0 {
-                target.draw_iter(core::iter::once(Pixel(c, color)))
+                spans(c, Size::new(1, 1))
             } else {
-                let top = (-s..=s).map(move |dx| Pixel(Point::new(c.x + dx, c.y - s), color));
-                let bottom = (-s..=s).map(move |dx| Pixel(Point::new(c.x + dx, c.y + s), color));
-                let left = (1 - s..s).map(move |dy| Pixel(Point::new(c.x - s, c.y + dy), color));
-                let right = (1 - s..s).map(move |dy| Pixel(Point::new(c.x + s, c.y + dy), color));
-                target.draw_iter(top.chain(bottom).chain(left).chain(right))
+                let side = Size::new(1, arm * 2 - 1);
+                spans(Point::new(c.x - s, c.y - s), Size::new(len, 1))
+                    .and_then(|_| spans(Point::new(c.x - s, c.y + s), Size::new(len, 1)))
+                    .and_then(|_| spans(Point::new(c.x - s, c.y - s + 1), side))
+                    .and_then(|_| spans(Point::new(c.x + s, c.y - s + 1), side))
             }
         }
     };

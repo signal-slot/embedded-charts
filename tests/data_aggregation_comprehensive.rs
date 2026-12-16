@@ -57,12 +57,11 @@ mod aggregation_config_tests {
 
     #[test]
     fn test_aggregation_config_custom() {
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Max,
-            target_points: 50,
-            preserve_endpoints: false,
-            min_group_size: 2,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Max)
+            .with_target_points(50)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(2);
 
         assert_eq!(config.strategy, AggregationStrategy::Max);
         assert_eq!(config.target_points, 50);
@@ -84,11 +83,10 @@ mod downsampling_config_tests {
 
     #[test]
     fn test_downsampling_config_custom() {
-        let config = DownsamplingConfig {
-            max_points: 200,
-            preserve_endpoints: false,
-            min_reduction_ratio: 2.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(200)
+            .with_preserve_endpoints(false)
+            .with_min_reduction_ratio(2.0);
 
         assert_eq!(config.max_points, 200);
         assert!(!config.preserve_endpoints);
@@ -142,7 +140,7 @@ mod group_stats_tests {
     fn test_group_stats_empty_error() {
         let series = create_test_data();
         let result = series.calculate_group_stats(&[]);
-        assert!(matches!(result, Err(DataError::InsufficientData { .. })));
+        assert!(matches!(result, Err(DataError::InsufficientData)));
     }
 }
 
@@ -153,12 +151,11 @@ mod mean_aggregation_tests {
     fn test_mean_aggregation_basic() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 4,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(4)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 4);
@@ -179,12 +176,11 @@ mod mean_aggregation_tests {
     fn test_mean_aggregation_with_endpoints() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 4,
-            preserve_endpoints: true,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(4)
+            .with_preserve_endpoints(true)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
 
@@ -202,12 +198,11 @@ mod mean_aggregation_tests {
     fn test_mean_aggregation_no_reduction_needed() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 20, // More than we have
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(20) // More than we have
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), series.len()); // Should be unchanged
@@ -229,12 +224,11 @@ mod other_aggregation_strategies_tests {
     fn test_first_aggregation() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::First,
-            target_points: 4,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::First)
+            .with_target_points(4)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 4);
@@ -253,12 +247,11 @@ mod other_aggregation_strategies_tests {
     fn test_last_aggregation() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Last,
-            target_points: 4,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Last)
+            .with_target_points(4)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 4);
@@ -273,12 +266,11 @@ mod other_aggregation_strategies_tests {
     fn test_max_aggregation() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Max,
-            target_points: 4,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Max)
+            .with_target_points(4)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 4);
@@ -298,12 +290,11 @@ mod other_aggregation_strategies_tests {
     fn test_min_aggregation() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Min,
-            target_points: 4,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Min)
+            .with_target_points(4)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 4);
@@ -323,12 +314,11 @@ mod other_aggregation_strategies_tests {
     fn test_minmax_aggregation() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::MinMax,
-            target_points: 4,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::MinMax)
+            .with_target_points(4)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 4);
@@ -347,12 +337,11 @@ mod other_aggregation_strategies_tests {
         series.push(Point2D::new(2.0, 30.0)).unwrap();
         series.push(Point2D::new(3.0, 40.0)).unwrap();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Median,
-            target_points: 2,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Median)
+            .with_target_points(2)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 2);
@@ -376,11 +365,10 @@ mod lttb_downsampling_tests {
     fn test_lttb_basic() {
         let series = create_large_test_data();
 
-        let config = DownsamplingConfig {
-            max_points: 20,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(20)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> = series.downsample_lttb(&config).unwrap();
         assert_eq!(downsampled.len(), 20);
@@ -401,11 +389,10 @@ mod lttb_downsampling_tests {
     fn test_lttb_no_reduction_needed() {
         let series = create_test_data(); // 8 points
 
-        let config = DownsamplingConfig {
-            max_points: 20, // More than we have
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(20) // More than we have
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> = series.downsample_lttb(&config).unwrap();
         assert_eq!(downsampled.len(), series.len()); // Should be unchanged
@@ -415,11 +402,10 @@ mod lttb_downsampling_tests {
     fn test_lttb_insufficient_reduction() {
         let series = create_test_data(); // 8 points
 
-        let config = DownsamplingConfig {
-            max_points: 6,
-            preserve_endpoints: true,
-            min_reduction_ratio: 2.0, // Require 2x reduction, but 8->6 is only 1.33x
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(6)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(2.0); // Require 2x reduction, but 8->6 is only 1.33x
 
         let downsampled: StaticDataSeries<Point2D, 256> = series.downsample_lttb(&config).unwrap();
         assert_eq!(downsampled.len(), series.len()); // Should be unchanged due to ratio check
@@ -429,11 +415,10 @@ mod lttb_downsampling_tests {
     fn test_lttb_minimal_points() {
         let series = create_test_data();
 
-        let config = DownsamplingConfig {
-            max_points: 2,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(2)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> = series.downsample_lttb(&config).unwrap();
         assert_eq!(downsampled.len(), 2);
@@ -450,11 +435,10 @@ mod lttb_downsampling_tests {
     fn test_lttb_single_point() {
         let series = create_test_data();
 
-        let config = DownsamplingConfig {
-            max_points: 1,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(1)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> = series.downsample_lttb(&config).unwrap();
         assert_eq!(downsampled.len(), 1);
@@ -473,11 +457,10 @@ mod uniform_downsampling_tests {
     fn test_uniform_basic() {
         let series = create_test_data(); // 8 points
 
-        let config = DownsamplingConfig {
-            max_points: 4,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(4)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> =
             series.downsample_uniform(&config).unwrap();
@@ -500,11 +483,10 @@ mod uniform_downsampling_tests {
     fn test_uniform_no_reduction_needed() {
         let series = create_test_data(); // 8 points
 
-        let config = DownsamplingConfig {
-            max_points: 20, // More than we have
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(20) // More than we have
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> =
             series.downsample_uniform(&config).unwrap();
@@ -515,11 +497,10 @@ mod uniform_downsampling_tests {
     fn test_uniform_single_point() {
         let series = create_test_data();
 
-        let config = DownsamplingConfig {
-            max_points: 1,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let config = DownsamplingConfig::new()
+            .with_max_points(1)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> =
             series.downsample_uniform(&config).unwrap();
@@ -580,12 +561,11 @@ mod edge_cases_tests {
     fn test_large_group_size() {
         let series = create_test_data();
 
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 1,
-            preserve_endpoints: false,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(1)
+            .with_preserve_endpoints(false)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         assert_eq!(aggregated.len(), 1);
@@ -612,23 +592,21 @@ mod performance_tests {
         }
 
         // Test aggregation performance
-        let config = AggregationConfig {
-            strategy: AggregationStrategy::Mean,
-            target_points: 100,
-            preserve_endpoints: true,
-            min_group_size: 1,
-        };
+        let config = AggregationConfig::new()
+            .with_strategy(AggregationStrategy::Mean)
+            .with_target_points(100)
+            .with_preserve_endpoints(true)
+            .with_min_group_size(1);
 
         let aggregated: StaticDataSeries<Point2D, 256> = series.aggregate(&config).unwrap();
         // With endpoint preservation, we may get slightly more than target_points
         assert!(aggregated.len() >= 100 && aggregated.len() <= 102);
 
         // Test LTTB performance
-        let lttb_config = DownsamplingConfig {
-            max_points: 100,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        };
+        let lttb_config = DownsamplingConfig::new()
+            .with_max_points(100)
+            .with_preserve_endpoints(true)
+            .with_min_reduction_ratio(1.0);
 
         let downsampled: StaticDataSeries<Point2D, 256> =
             series.downsample_lttb(&lttb_config).unwrap();

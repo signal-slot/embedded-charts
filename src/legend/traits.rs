@@ -223,8 +223,6 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             return Ok(());
         }
 
-        let entry_bounds = self.calculate_layout(legend, viewport)?;
-
         // Render background if configured
         if let Some(bg_color) = legend.style.background.color {
             use embedded_graphics::primitives::PrimitiveStyle;
@@ -237,13 +235,18 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         }
 
         // Render each visible entry
-        for (entry, bounds) in legend
-            .entries
-            .iter()
-            .filter(|e| e.visible)
-            .zip(entry_bounds.iter())
-        {
-            self.render_entry(entry, *bounds, target)?;
+        let bounds_iter = layout_iter(
+            legend.orientation,
+            &legend.style,
+            viewport,
+            legend
+                .entries
+                .iter()
+                .filter(|e| e.visible)
+                .map(|e| e.label.len()),
+        );
+        for (entry, bounds) in legend.entries.iter().filter(|e| e.visible).zip(bounds_iter) {
+            self.render_entry(entry, bounds, target)?;
         }
 
         Ok(())
@@ -255,50 +258,16 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         viewport: Rectangle,
     ) -> ChartResult<heapless::Vec<Rectangle, 8>> {
         let mut layouts = heapless::Vec::new();
-        let visible_entries = || legend.entries.iter().filter(|e| e.visible);
-
-        if visible_entries().next().is_none() {
-            return Ok(layouts);
-        }
-
-        match legend.orientation {
-            crate::legend::types::LegendOrientation::Vertical => {
-                let entry_height = legend.style.text.line_height;
-                let spacing = legend.style.spacing.entry_spacing;
-
-                for (i, _) in visible_entries().enumerate() {
-                    let y_offset = i as u32 * (entry_height + spacing);
-                    let bounds = Rectangle::new(
-                        Point::new(viewport.top_left.x, viewport.top_left.y + y_offset as i32),
-                        Size::new(viewport.size.width, entry_height),
-                    );
-                    if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
-                    }
-                }
-            }
-            crate::legend::types::LegendOrientation::Horizontal => {
-                let mut x_offset = 0u32;
-                let entry_height = legend.style.text.line_height;
-
-                for entry in visible_entries() {
-                    let entry_width = legend.style.spacing.symbol_width
-                        + legend.style.spacing.symbol_text_gap
-                        + entry.label.len() as u32 * legend.style.text.char_width;
-
-                    let bounds = Rectangle::new(
-                        Point::new(viewport.top_left.x + x_offset as i32, viewport.top_left.y),
-                        Size::new(entry_width, entry_height),
-                    );
-                    if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
-                    }
-
-                    x_offset += entry_width + legend.style.spacing.entry_spacing;
-                }
+        let label_lens = legend
+            .entries
+            .iter()
+            .filter(|e| e.visible)
+            .map(|e| e.label.len());
+        for bounds in layout_iter(legend.orientation, &legend.style, viewport, label_lens) {
+            if layouts.push(bounds).is_err() {
+                return Err(crate::error::ChartError::InvalidConfiguration);
             }
         }
-
         Ok(layouts)
     }
 
@@ -389,8 +358,6 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             return Ok(());
         }
 
-        let entry_bounds = self.calculate_layout(legend, viewport)?;
-
         // Render background if configured
         if let Some(bg_color) = legend.style().background.color {
             use embedded_graphics::primitives::PrimitiveStyle;
@@ -403,13 +370,23 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         }
 
         // Render each visible entry
+        let bounds_iter = layout_iter(
+            legend.orientation(),
+            legend.style(),
+            viewport,
+            legend
+                .entries()
+                .iter()
+                .filter(|e| e.is_visible())
+                .map(|e| e.label().len()),
+        );
         for (entry, bounds) in legend
             .entries()
             .iter()
             .filter(|e| e.is_visible())
-            .zip(entry_bounds.iter())
+            .zip(bounds_iter)
         {
-            self.render_entry(entry, *bounds, target)?;
+            self.render_entry(entry, bounds, target)?;
         }
 
         Ok(())
@@ -421,50 +398,16 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         viewport: Rectangle,
     ) -> ChartResult<heapless::Vec<Rectangle, 8>> {
         let mut layouts = heapless::Vec::new();
-        let visible_entries = || legend.entries().iter().filter(|e| e.is_visible());
-
-        if visible_entries().next().is_none() {
-            return Ok(layouts);
-        }
-
-        match legend.orientation() {
-            crate::legend::types::LegendOrientation::Vertical => {
-                let entry_height = legend.style().text.line_height;
-                let spacing = legend.style().spacing.entry_spacing;
-
-                for (i, _) in visible_entries().enumerate() {
-                    let y_offset = i as u32 * (entry_height + spacing);
-                    let bounds = Rectangle::new(
-                        Point::new(viewport.top_left.x, viewport.top_left.y + y_offset as i32),
-                        Size::new(viewport.size.width, entry_height),
-                    );
-                    if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
-                    }
-                }
-            }
-            crate::legend::types::LegendOrientation::Horizontal => {
-                let mut x_offset = 0u32;
-                let entry_height = legend.style().text.line_height;
-
-                for entry in visible_entries() {
-                    let entry_width = legend.style().spacing.symbol_width
-                        + legend.style().spacing.symbol_text_gap
-                        + entry.label().len() as u32 * legend.style().text.char_width;
-
-                    let bounds = Rectangle::new(
-                        Point::new(viewport.top_left.x + x_offset as i32, viewport.top_left.y),
-                        Size::new(entry_width, entry_height),
-                    );
-                    if layouts.push(bounds).is_err() {
-                        return Err(crate::error::ChartError::ConfigurationError);
-                    }
-
-                    x_offset += entry_width + legend.style().spacing.entry_spacing;
-                }
+        let label_lens = legend
+            .entries()
+            .iter()
+            .filter(|e| e.is_visible())
+            .map(|e| e.label().len());
+        for bounds in layout_iter(legend.orientation(), legend.style(), viewport, label_lens) {
+            if layouts.push(bounds).is_err() {
+                return Err(crate::error::ChartError::InvalidConfiguration);
             }
         }
-
         Ok(layouts)
     }
 
@@ -514,4 +457,130 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
 
         Ok(())
     }
+}
+
+/// Entry bounds computed on the fly (no fixed-capacity buffer), so a legend
+/// of any length is laid out. `calculate_layout` collects them (up to 8).
+fn layout_iter<'a>(
+    orientation: crate::legend::types::LegendOrientation,
+    style: &'a crate::legend::style::LegendStyle<impl PixelColor + 'a>,
+    viewport: Rectangle,
+    label_lens: impl Iterator<Item = usize> + 'a,
+) -> impl Iterator<Item = Rectangle> + 'a {
+    let mut x_offset = 0u32;
+    label_lens.enumerate().map(move |(i, len)| {
+        let entry_height = style.text.line_height;
+        match orientation {
+            crate::legend::types::LegendOrientation::Vertical => {
+                let y_offset = i as u32 * (entry_height + style.spacing.entry_spacing);
+                Rectangle::new(
+                    Point::new(viewport.top_left.x, viewport.top_left.y + y_offset as i32),
+                    Size::new(viewport.size.width, entry_height),
+                )
+            }
+            crate::legend::types::LegendOrientation::Horizontal => {
+                let entry_width = style.spacing.symbol_width
+                    + style.spacing.symbol_text_gap
+                    + len as u32 * style.text.char_width;
+                let r = Rectangle::new(
+                    Point::new(viewport.top_left.x + x_offset as i32, viewport.top_left.y),
+                    Size::new(entry_width, entry_height),
+                );
+                x_offset += entry_width + style.spacing.entry_spacing;
+                r
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod entry_cap_tests {
+    use super::*;
+    use crate::legend::types::{LegendEntryType, StandardLegend, StandardLegendEntry};
+    use crate::legend::{LegendOrientation, LegendPosition};
+    use embedded_graphics::pixelcolor::Rgb565;
+
+    const W: usize = 200;
+    const H: usize = 320;
+
+    struct Fb([u16; W * H]);
+
+    impl OriginDimensions for Fb {
+        fn size(&self) -> Size {
+            Size::new(W as u32, H as u32)
+        }
+    }
+
+    impl DrawTarget for Fb {
+        type Color = Rgb565;
+        type Error = core::convert::Infallible;
+        fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
+            &mut self,
+            pixels: I,
+        ) -> Result<(), Self::Error> {
+            for Pixel(p, c) in pixels {
+                if p.x >= 0 && p.y >= 0 && (p.x as usize) < W && (p.y as usize) < H {
+                    self.0[p.y as usize * W + p.x as usize] = c.into_storage();
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn render(n: usize, orientation: LegendOrientation) -> (Fb, StandardLegend<Rgb565>) {
+        let mut legend = StandardLegend::<Rgb565>::new(LegendPosition::TopRight);
+        legend.set_orientation(orientation);
+        for i in 0..n {
+            let mut label = heapless::String::<8>::new();
+            let _ = core::fmt::Write::write_fmt(&mut label, format_args!("L{i}"));
+            let e = StandardLegendEntry::new(
+                &label,
+                LegendEntryType::Bar {
+                    color: Rgb565::new(31, (i as u8) * 3, 0),
+                    border_color: None,
+                    border_width: 0,
+                },
+            )
+            .unwrap();
+            legend.add_entry(e).unwrap();
+        }
+        let mut fb = Fb([0xFFFF; W * H]);
+        StandardLegendRenderer::<Rgb565>::new()
+            .render(
+                &legend,
+                Rectangle::new(Point::new(2, 2), Size::new(150, 300)),
+                &mut fb,
+            )
+            .unwrap();
+        (fb, legend)
+    }
+
+    fn fnv(fb: &Fb) -> u64 {
+        fb.0.iter().fold(0xcbf29ce484222325u64, |h, &v| {
+            (h ^ v as u64).wrapping_mul(0x100000001b3)
+        })
+    }
+
+    #[test]
+    fn sixteen_entries_all_drawn_vertical() {
+        let (fb, legend) = render(16, LegendOrientation::Vertical);
+        let h = legend.style().text.line_height as usize;
+        let step = h + legend.style().spacing.entry_spacing as usize;
+        for i in 0..16 {
+            let y0 = 2 + i * step;
+            let drawn = (y0..y0 + h).any(|y| (2..152).any(|x| fb.0[y * W + x] != 0xFFFF));
+            assert!(drawn, "entry {i} has no pixels");
+        }
+    }
+
+    #[test]
+    fn eight_entry_pixels_unchanged() {
+        let (fb, _) = render(8, LegendOrientation::Vertical);
+        assert_eq!(fnv(&fb), PIN_V8, "vertical 8-entry hash {:#x}", fnv(&fb));
+        let (fb, _) = render(8, LegendOrientation::Horizontal);
+        assert_eq!(fnv(&fb), PIN_H8, "horizontal 8-entry hash {:#x}", fnv(&fb));
+    }
+
+    const PIN_V8: u64 = 0x3eb695af8a636044;
+    const PIN_H8: u64 = 0xf81290e2e15aa02a;
 }

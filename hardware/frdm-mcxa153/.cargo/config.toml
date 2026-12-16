@@ -3,4 +3,9 @@ target = "thumbv8m.main-none-eabi"
 
 [target."thumbv8m.main-none-eabi"]
 runner = "probe-rs run --chip MCXA153"
-rustflags = ["-C", "link-arg=-Tlink.x"]
+# inline-threshold=75: with LTO, inlining the chart builders into chart-bench's
+# draw functions lets LLVM drop the axis, grid and smoothing code the
+# scenarios never configure. The release image shrinks from about 32 KiB to
+# about 27 KiB (opt-level "z" alone inlines too little to see it). Keep the
+# image within 28 KiB: a USB/IP flash runs at about 21 KiB in 208 s.
+rustflags = ["-C", "link-arg=-Tlink.x", "-C", "llvm-args=-inline-threshold=75"]

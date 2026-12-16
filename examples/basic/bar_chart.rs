@@ -5,6 +5,9 @@
 //!
 //! Run with: cargo run --example bar_chart_visual --features std
 
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -44,7 +47,7 @@ fn main() -> ChartResult<()> {
     // Create legend and related objects outside the render loop
     let colors = configs::standard_colors();
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_bar_entry("Product 1", colors[0])?
         .add_bar_entry("Product 2", colors[1])?

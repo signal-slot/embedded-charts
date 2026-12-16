@@ -249,6 +249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::legend::{LegendBuilder, LegendPosition, StandardLegendBuilder};
 
 fn create_dashboard() -> ChartResult<()> {
     // Create multiple data series
@@ -266,7 +267,7 @@ fn create_dashboard() -> ChartResult<()> {
 
     // Create legend
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::TopRight)
+        .position(LegendPosition::TopRight)
         .add_line_entry("Temperature", Rgb565::CSS_STEEL_BLUE)?
         .add_line_entry("Humidity", Rgb565::CSS_ORANGE)?
         .professional_style()
@@ -277,6 +278,53 @@ fn create_dashboard() -> ChartResult<()> {
     legend_renderer.render(&legend, legend_area, &mut display)?;
     
     Ok(())
+}
+```
+
+### Heatmap (opt-in `heatmap` feature)
+
+```rust,no_run
+use embedded_charts::prelude::*;
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+
+fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    // 3 columns x 2 rows, row-major
+    let data = HeatmapData::<3, 2>::from_rows([[0.0, 5.0, 10.0], [10.0, 5.0, 0.0]]);
+
+    // Blue -> green -> red ramp
+    let ramp = ColorRamp::<Rgb565, 8>::from_colors(&[Rgb565::BLUE, Rgb565::GREEN, Rgb565::RED])?;
+    let chart = HeatmapChart::<Rgb565, 8>::builder()
+        .ramp(ramp)
+        .value_range(0.0, 10.0)
+        .cell_gap(1)
+        .build()?;
+
+    let viewport = Rectangle::new(Point::zero(), Size::new(120, 80));
+    chart.draw(&data, viewport, display)
+}
+```
+
+### Zoom, Pan and Hit Testing (opt-in `interaction` feature)
+
+```rust,no_run
+use embedded_charts::prelude::*;
+use embedded_charts::data::FloatBounds;
+use embedded_graphics::{prelude::*, primitives::Rectangle};
+
+fn handle_touch() {
+    let full = FloatBounds::new(0.0, 10.0, 0.0, 10.0).unwrap();
+    let mut viewport = DataViewport::new(full);
+    let plot = Rectangle::new(Point::zero(), Size::new(101, 101));
+
+    // Translate your own input events into viewport calls
+    viewport.zoom_at_screen(2.0, Point::new(50, 50), plot);
+    viewport.pan_screen(-10, 0, plot);
+
+    // Which data point is under the finger (within 8 px)?
+    let data = [Point2D::new(5.0, 5.0), Point2D::new(6.0, 6.0)];
+    if let Some(hit) = find_nearest_point(&[&data[..]], &viewport, plot, Point::new(38, 50), 8) {
+        let _ = (hit.series_index, hit.point_index);
+    }
 }
 ```
 
@@ -417,6 +465,8 @@ fn aggregate_large_dataset() -> ChartResult<()> {
 
 ### Embedded System Usage (no_std)
 
+The crate is `no_std` whenever the `std` feature is off, so you do not need the `no_std` feature to build for bare metal. `no_std` is only an alias that enables the `floating-point` (micromath) backend. Items that need `std` or `alloc` (the `std::error::Error` impls, `AxisScale::Custom`) are available only with `std` or `alloc`.
+
 No global allocator is required. With `default-features = false` and the `no_std` feature the crate never references the `alloc` crate, so a bare-metal binary links without `#[global_allocator]` (this was broken in 0.3.0, see [#50](https://github.com/signal-slot/embedded-charts/issues/50)). CI links an allocator-free binary for `thumbv6m-none-eabi` to guard this (see [`tests/no-alloc-link`](tests/no-alloc-link)).
 
 ```toml
@@ -473,6 +523,9 @@ fn main() -> ! {
 | **Donut Charts** | ✅ | Percentage-based sizing, helper methods, center content |
 | **Gauge Charts** | ✅ | Semicircle/full, threshold zones, needle animations |
 | **Scatter Charts** | ✅ | Bubble charts, collision detection, clustering |
+| **Heatmaps** | ✅ | Opt-in `heatmap` feature: grid of cells coloured through a value-to-colour ramp |
+| **Box Plots** | ✅ | Opt-in `box-plot` feature: min/quartiles/median/max per category |
+| **Error Bars** | ✅ | Opt-in `error-bars` feature: value ± error whiskers to overlay on line/scatter charts |
 
 | System Feature | Status | Description |
 |----------------|--------|-------------|
@@ -486,6 +539,7 @@ fn main() -> ! {
 | **Memory Management** | ✅ | Static allocation, configurable capacity, zero heap (no allocator needed without the `alloc` feature) |
 | **no_std Support** | ✅ | Full embedded compatibility, no global allocator required, minimal dependencies |
 | **Math Backends** | ✅ | Float (micromath/libm), fixed-point, integer-only, CORDIC; one is active, chosen by precedence |
+| **Zoom/Pan & Hit Testing** | ✅ | Opt-in `interaction` feature: input-device-independent viewport zoom/pan and nearest-point lookup |
 | **Display Compatibility** | ✅ | OLED, TFT, E-Paper, custom displays |
 
 ## 🛠️ Configuration Guide
@@ -509,6 +563,10 @@ embedded-charts = {
         "pie",                    # Pie and donut charts
         "scatter",                # Scatter and bubble charts
         "gauge",                  # Gauge and dial charts
+        # "heatmap",              # Heatmap: grid of cells coloured through a value-to-colour ramp
+        # "box-plot",             # Box plot: min/quartiles/median/max per category
+        # "error-bars",           # Error bars: value +/- error whiskers, overlay on line/scatter
+        # "interaction",          # Viewport zoom/pan and nearest-point hit testing
         
         # Math backend (see "Math backend selection" below)
         "floating-point",         # Full floating-point via micromath (recommended)
@@ -537,9 +595,30 @@ The default features are `std` and `basic-charts`. `std` and `no_std` both enabl
 embedded-charts = { version = "0.4", default-features = false, features = ["line", "integer-math"] }
 ```
 
+For an FPU-less MCU (for example Cortex-M0+ or M33 without FPU), use a non-float backend and leave `std` and `no_std` out. The crate is `no_std` whenever `std` is off, and every backend builds for bare-metal targets such as `thumbv6m-none-eabi`:
+
+```toml
+[dependencies]
+embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
+```
+
 #### The `alloc` feature
 
 `alloc` is optional and is enabled by `std`. It is needed only for heap-only APIs, namely custom scale transforms (`AxisScale::Custom` with a boxed `ScaleTransform`). Without it the crate never touches the `alloc` crate, so no global allocator is needed.
+
+#### All features
+
+| Group | Features |
+|-------|----------|
+| Defaults | `default = ["std", "basic-charts"]` |
+| Environment | `std` (implies `alloc`, `floating-point`, `animations`), `no_std` (alias for `floating-point`), `alloc` (optional, heap-only APIs) |
+| Chart types | `line`, `bar`, `pie` (implies `donut`), `donut`, `scatter`, `gauge`, `custom`, `heatmap`, `box-plot`, `error-bars`, `interaction`, `stacked-bars`, `stacked-lines` |
+| Chart bundles | `basic-charts` = `line`, `bar`, `pie`; `advanced-charts` = `scatter`, `gauge`, `custom`, `stacked-charts`, `line`; `stacked-charts` = `stacked-bars`, `stacked-lines` |
+| Math backends | `floating-point` (micromath), `libm-math`, `fixed-point`, `cordic-math`, `integer-math` |
+| Rendering | `color-support` (enables `basic-charts`), `animations`, `anti-aliasing` (implies `floating-point`), `smooth-curves` (implies `floating-point`), `capture` (implies `std`) |
+| Memory | `static-only`, `minimal-memory` (implies `static-only`) |
+
+`heatmap`, `box-plot`, `error-bars`, `interaction`, `custom`, `scatter` and `gauge` are opt-in and not part of the default features. `stacked-bars` and `stacked-lines` can each be used on their own, without `stacked-charts`.
 
 ### Memory Configuration Examples
 
@@ -591,6 +670,8 @@ Vehicle dashboard and infotainment:
 
 ```rust
 use embedded_charts::prelude::*;
+use embedded_charts::animation::EasingFunction;
+use embedded_charts::data::SlidingWindowSeries;
 
 fn streaming_dashboard() -> ChartResult<()> {
     // Create sliding window for continuous data
@@ -735,6 +816,21 @@ fn robust_chart_creation() {
 | **Standard** (256 points, floating-point) | ~8KB | Typical embedded systems |
 | **Professional** (1024 points, all features) | ~32KB | High-end embedded systems |
 
+### Link-time size on bare-metal targets
+
+These are **link-time sizes** per target, opt-level and feature set, read from the linked ELF of each `examples/boards/*/` crate (no allocator, `default-features = false`). They are **not on-board measurements**: nothing here was flashed or run on a device.
+
+- flash = `.text` + `.rodata`; static RAM = `.data` + `.bss`. `.vector_table` and `.boot2` are listed separately and not counted in flash.
+- Static RAM does not include stack or heap use at runtime.
+- On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
+- The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
+- Regenerate the table with `scripts/board_sizes.sh`. Toolchain: `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+
+| example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
+|---|---|---|---|---|---:|---:|---:|
+| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 12944 | 4 | 448 |
+| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 16984 | 4 | 408 |
+
 ### Performance Optimization Tips
 
 1. **Choose appropriate math backend**:
@@ -755,9 +851,9 @@ fn robust_chart_creation() {
 
 - 📖 [API Documentation](https://docs.rs/embedded-charts) - Complete API reference
 - 🎯 [Examples Collection](examples/) - 20+ working examples
-- 📋 [Feature Guide](docs/EXAMPLES.md) - Comprehensive feature documentation
 - 🔄 [Changelog](docs/CHANGELOG.md) - Version history and updates
 - 🤝 [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
+- 🛡️ [Robustness inventory](docs/ROBUSTNESS.md) - Entry points, adversarial inputs and how they are tested
 
 ### Example Categories
 - **Basic Charts**: Simple chart creation and styling

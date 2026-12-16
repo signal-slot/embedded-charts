@@ -46,6 +46,7 @@ pub enum AxisPosition {
 
 /// Common axis configuration
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AxisConfig<T> {
     /// Minimum value of the axis
     pub min: T,
@@ -81,6 +82,30 @@ where
             show_labels: true,
             show_grid: false,
         }
+    }
+
+    /// Set whether to show the axis line
+    pub fn with_show_line(mut self, show: bool) -> Self {
+        self.show_line = show;
+        self
+    }
+
+    /// Set whether to show tick marks
+    pub fn with_show_ticks(mut self, show: bool) -> Self {
+        self.show_ticks = show;
+        self
+    }
+
+    /// Set whether to show labels
+    pub fn with_show_labels(mut self, show: bool) -> Self {
+        self.show_labels = show;
+        self
+    }
+
+    /// Set whether to show grid lines
+    pub fn with_show_grid(mut self, show: bool) -> Self {
+        self.show_grid = show;
+        self
     }
 
     /// Get the range of the axis

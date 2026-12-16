@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# Self-test of hardware/run.sh without a board:
+#   - --help names both boards and adapters,
+#   - check mode passes on a log equal to the reference and fails with DIFF,
+#     MISSING or NOREF lines otherwise (with every awk found on the machine),
+#   - run mode drives a fake probe-rs under the pseudo-terminal, with a fake
+#     usbip: attach, READY, two commands up to END, stop, detach.
+#
+#   hardware/run-selftest.sh
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+run=$here/run.sh
+fix=$here/runner-tests
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/run-selftest.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+fails=0
+pass() { printf 'ok   %s\n' "$1"; }
+fail() {
+    printf 'FAIL %s\n' "$1"
+    fails=$((fails + 1))
+}
+
+# expect <name> <wanted exit code> <grep pattern or ''> <command...>
+expect() {
+    local name=$1 want=$2 pattern=$3 rc=0
+    shift 3
+    "$@" >"$tmp/out" 2>"$tmp/err" || rc=$?
+    if [ "$rc" != "$want" ]; then
+        fail "$name: exit $rc, wanted $want"
+        sed 's/^/     | /' "$tmp/out" "$tmp/err"
+    elif [ -n "$pattern" ] && ! grep -qE -- "$pattern" "$tmp/out"; then
+        fail "$name: no line matching '$pattern'"
+        sed 's/^/     | /' "$tmp/out"
+    else
+        pass "$name"
+    fi
+}
+
+# ------------------------------------------------------------------- --help
+expect "--help" 0 'frdm-mcxa153 +frdm-mcxa153-console' "$run" --help
+if grep -qE 'm5stack-core-basic +m5stack-core-basic-console' "$tmp/out"; then
+    pass "--help names m5stack-core-basic-console"
+else
+    fail "--help does not name m5stack-core-basic-console"
+fi
+expect "no arguments" 2 '' "$run"
+expect "unknown board" 2 '' "$run" check no-such-board "$fix/frdm-mcxa153.log" "$fix/frdm-mcxa153.ref"
+
+# --------------------------------------------------------------- check mode
+log=$fix/frdm-mcxa153.log
+ref=$fix/frdm-mcxa153.ref
+sed 's/draw=5e6f7081/draw=5e6f7082/' "$log" >"$tmp/draw.log"
+grep -v 'name=pie5' "$log" >"$tmp/missing.log"
+{
+    cat "$log"
+    echo 'RUN board=frdm-mcxa153 name=pie9 kind=pie n=9 radius=40 reps=1 ok=1 cycles=1 us=- stack=1 draw=00000000 fnv=- lit=-'
+} >"$tmp/noref.log"
+sed 's/ok=1 cycles=11122894/ok=0 cycles=11122894/' "$log" >"$tmp/notok.log"
+grep -v 'RUN board' "$log" >"$tmp/norun.log"
+# Legacy RUN lines and OK/SCN/OPT/INFO lines are not compared.
+{
+    echo 'RUN scn=line32 cycles=5 us=- stack=7'
+    echo 'OK scn line32'
+    echo 'SCN name=line32'
+    echo 'OPT reps=2'
+    echo 'INFO whatever'
+    cat "$log"
+    echo 'END n=3'
+} >"$tmp/legacy.log"
+# The reference itself is a valid log.
+cp "$ref" "$tmp/ref.log"
+
+# Every awk on the machine, through an `awk` early in PATH.
+awks=()
+for a in awk gawk mawk nawk original-awk "busybox awk"; do
+    read -r -a word <<<"$a"
+    path=$(command -v "${word[0]}") || continue
+    "$path" "${word[@]:1}" 'BEGIN { exit 0 }' </dev/null 2>/dev/null || continue
+    word[0]=$path
+    awks+=("${word[*]}")
+done
+
+for a in "${awks[@]}"; do
+    # The absolute path: the wrapper must not run itself.
+    mkdir -p "$tmp/awkbin"
+    printf '#!/bin/sh\nexec %s "$@"\n' "$a" >"$tmp/awkbin/awk"
+    chmod +x "$tmp/awkbin/awk"
+    p=$tmp/awkbin:$PATH
+    expect "[$a] check: log equal to the reference" 0 '^check frdm-mcxa153: 3 match, 0 bad' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$log" "$ref"
+    if [ "$(grep -c '^MATCH ' "$tmp/out")" = 3 ]; then
+        pass "[$a] three MATCH lines"
+    else
+        fail "[$a] wanted three MATCH lines"
+    fi
+    expect "[$a] check: reference against itself" 0 '' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/ref.log" "$ref"
+    expect "[$a] check: one draw= differs" 1 '^DIFF bar6 draw=5e6f7082/5e6f7081$' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/draw.log" "$ref"
+    expect "[$a] check: a line is missing" 1 '^MISSING pie5$' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/missing.log" "$ref"
+    expect "[$a] check: a line without reference" 1 '^NOREF pie9$' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/noref.log" "$ref"
+    expect "[$a] check: ok=0 on the board" 1 '^DIFF pie5 ok=0/1$' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/notok.log" "$ref"
+    expect "[$a] check: legacy RUN, OK, SCN, OPT, INFO and END n= lines ignored" 0 \
+        '^check frdm-mcxa153: 3 match, 0 bad' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/legacy.log" "$ref"
+    if grep -q 'NOREF' "$tmp/out"; then fail "[$a] legacy RUN line reported as NOREF"; fi
+    expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
+done
+# Core Basic: a serial log with boot noise and real microsecond timings.
+cbfix_log=$fix/m5stack-core-basic.log
+cbfix_ref=$fix/m5stack-core-basic.ref
+sed 's/draw=65148d25/draw=65148d26/' "$cbfix_log" >"$tmp/cb-draw.log"
+expect "check: Core Basic log (boot noise, us timings)" 0 '^check m5stack-core-basic: 3 match, 0 bad' \
+    "$run" check m5stack-core-basic "$cbfix_log" "$cbfix_ref"
+expect "check: Core Basic one draw= differs" 1 '^DIFF bar6 draw=65148d26/65148d25$' \
+    "$run" check m5stack-core-basic "$tmp/cb-draw.log" "$cbfix_ref"
+expect "check: unreadable log" 2 '' "$run" check frdm-mcxa153 "$tmp/none.log" "$ref"
+
+# --------------------------------------------------- RUN_FW_FEATURES
+# A fake cargo records its arguments: a build fails after recording, a
+# reference run prints the reference file.
+cat >"$tmp/cargo" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_DIR/cargo.$1"
+[ "$1" = build ] && exit 1
+cat "$FAKE_REF"
+EOF
+chmod +x "$tmp/cargo"
+# fwfeat <name> <wanted build args> <wanted reference args> <VAR=value...>
+fwfeat() {
+    local name=$1 wantb=$2 wantr=$3
+    shift 3
+    rm -f "$tmp/cargo.build" "$tmp/cargo.run"
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
+        "$run" frdm-mcxa153 std >/dev/null 2>&1 || true
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
+        "$run" check frdm-mcxa153 "$log" >/dev/null 2>&1 || true
+    if [ "$(cat "$tmp/cargo.build" 2>/dev/null)" = "$wantb" ] &&
+        [ "$(sed 's/.*--example reference //' "$tmp/cargo.run" 2>/dev/null)" = "$wantr" ]; then
+        pass "$name"
+    else
+        fail "$name: build '$(cat "$tmp/cargo.build" 2>/dev/null)', reference '$(cat "$tmp/cargo.run" 2>/dev/null)'"
+    fi
+}
+fwfeat "features unset" "build --release" "-- frdm-mcxa153" RUN_FEATURES= RUN_FW_FEATURES=
+fwfeat "RUN_FEATURES only" "build --release --features micromath" \
+    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath
+fwfeat "RUN_FW_FEATURES only" "build --release --features shield" \
+    "-- frdm-mcxa153" RUN_FW_FEATURES=shield
+fwfeat "RUN_FEATURES and RUN_FW_FEATURES" "build --release --features micromath,shield" \
+    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath RUN_FW_FEATURES=shield
+expect "--help documents RUN_FW_FEATURES" 0 'RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153' "$run" --help
+
+# ----------------------------------------------------------------- run mode
+# A fake probe-rs: like the real one, it reads input for the RTT down channel
+# only when stdin and stdout are terminals, and never exits on its own.
+cat >"$tmp/probe-rs" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "probe-rs 0.32.0 (fake)"; exit 0; fi
+echo "$$" >"$FAKE_DIR/probe-rs.pid"
+echo "$*" >"$FAKE_DIR/probe-rs.args"
+if ! [ -t 0 ] || ! [ -t 1 ]; then echo "no terminal: output only"; exec sleep 600; fi
+trap 'echo "Received SIGTERM, exiting"; echo stopped >"$FAKE_DIR/probe-rs.stopped"; exit 0' TERM
+stty raw -echo
+printf '      Erasing [###      ] 30%%\r      Erasing [#########] 100%%\r\n'
+printf 'READY board=frdm-mcxa153 backend=micromath\r\n'
+p='Terminal> '
+printf '%s' "$p"
+reply() { printf '\r\033[2K%s\r\n%s' "$1" "$p"; }
+line=
+endl=END
+while IFS= read -r -n1 -d '' c; do
+    case $c in
+    $'\r' | $'\n')
+        printf '\r\033[2K%s%s\r\n' "$p" "$line"
+        case $line in
+        std)
+            reply 'INFO std scenarios=3'
+            while IFS= read -r l; do
+                case $l in RUN*) reply "${l/cycles=- us=- stack=-/cycles=123 us=- stack=4567}" ;; esac
+            done <"$FAKE_REF"
+            ;;
+        list)
+            reply 'SCENARIO name=line32 kind=line n=32 radius=-'
+            ;;
+        'scn '*) reply 'OK scn line32' ;;
+        'opt '*) reply 'OK opt reps=2' ;;
+        'run '*)
+            reply 'RUN scn=line32 cycles=5 us=- stack=7'
+            reply 'RUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=- reps=1 ok=1 cycles=5 us=- stack=7 draw=00000001 fnv=- lit=-'
+            endl='END n=1'
+            ;;
+        boom)
+            reply 'PANIC at src/main.rs:1:1: boom'
+            ;;
+        *) reply "ERR unknown command: $line" ;;
+        esac
+        reply "$endl"
+        endl=END
+        line=
+        ;;
+    *) line+=$c ;;
+    esac
+done
+sleep 600
+EOF
+# A fake usbip and sudo: attach records the device, port lists it.
+cat >"$tmp/usbip" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+attach) echo "$3" >"$FAKE_DIR/attached"; echo "attach $*" >>"$FAKE_DIR/usbip.log" ;;
+detach) rm -f "$FAKE_DIR/attached"; echo "detach $*" >>"$FAKE_DIR/usbip.log" ;;
+port)
+    echo "Imported USB devices"
+    echo "===================="
+    if [ -f "$FAKE_DIR/attached" ]; then
+        echo "Port 00: <Port in Use> at Full Speed(12Mbps)"
+        echo "       unknown vendor : unknown product (1234:5678)"
+        echo "       9-9 -> usbip://other-console:3240/1-1"
+        echo "           -> remote bus/dev 001/002"
+        echo "Port 03: <Port in Use> at High Speed(480Mbps)"
+        echo "       NXP Semiconductors : unknown product (1fc9:0143)"
+        echo "       $FAKE_BUSID -> usbip://$(cat "$FAKE_DIR/attached"):3240/1-1"
+        echo "           -> remote bus/dev 001/003"
+    fi
+    ;;
+esac
+EOF
+printf '#!/bin/sh\nexec "$@"\n' >"$tmp/sudo"
+chmod +x "$tmp/probe-rs" "$tmp/usbip" "$tmp/sudo"
+: >"$tmp/fake.elf"
+
+# attach waits for /sys/bus/usb/devices/<local bus id>: use one that exists.
+busid=$(find /sys/bus/usb/devices/ -mindepth 1 -maxdepth 1 -name '[0-9]*' -printf '%f\n' 2>/dev/null | head -n 1 || true)
+attach_env=(RUN_NO_ATTACH=1)
+if [ -n "$busid" ]; then
+    attach_env=(USBIP="$tmp/usbip" SUDO="$tmp/sudo" FAKE_BUSID="$busid")
+fi
+
+if command -v script >/dev/null; then
+    rc=0
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" PROBE_RS="$tmp/probe-rs" RUN_ELF="$tmp/fake.elf" \
+        RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=20 "${attach_env[@]}" \
+        timeout 60 "$run" frdm-mcxa153 'std ;  list; bogus' >"$tmp/session.out" 2>"$tmp/session.err" || rc=$?
+    {
+        echo 'READY board=frdm-mcxa153 backend=micromath'
+        echo 'INFO std scenarios=3'
+        grep '^RUN' "$ref" | sed 's/cycles=- us=- stack=-/cycles=123 us=- stack=4567/'
+        echo END
+        echo 'SCENARIO name=line32 kind=line n=32 radius=-'
+        echo END
+        echo 'ERR unknown command: bogus'
+        echo END
+    } >"$tmp/session.want"
+    if [ "$rc" = 0 ] && cmp -s "$tmp/session.out" "$tmp/session.want"; then
+        pass "run: READY, three commands, lines up to each END"
+    else
+        fail "run: exit $rc or unexpected output"
+        diff "$tmp/session.want" "$tmp/session.out" | sed 's/^/     | /' || true
+        sed 's/^/     | /' "$tmp/session.err"
+    fi
+    if grep -q -- '^run --chip MCXA153 --preverify .*fake.elf$' "$tmp/probe-rs.args"; then
+        pass "run: probe-rs run --chip MCXA153 --preverify <elf>"
+    else
+        fail "run: probe-rs arguments: $(cat "$tmp/probe-rs.args")"
+    fi
+    if [ -f "$tmp/probe-rs.stopped" ] && ! kill -0 "$(cat "$tmp/probe-rs.pid")" 2>/dev/null; then
+        pass "run: probe-rs stopped"
+    else
+        fail "run: probe-rs still running or not stopped by SIGTERM"
+        kill -KILL "$(cat "$tmp/probe-rs.pid")" 2>/dev/null || true
+    fi
+    if [ -n "$busid" ]; then
+        if grep -qx 'attach attach -r frdm-mcxa153-console -b 1-1' "$tmp/usbip.log" &&
+            grep -qx 'detach detach -p 3' "$tmp/usbip.log"; then
+            pass "run: attached frdm-mcxa153-console and detached port 3"
+        else
+            fail "run: usbip calls: $(tr '\n' ';' <"$tmp/usbip.log")"
+        fi
+    else
+        printf 'skip run: attach/detach (no /sys/bus/usb/devices here)\n'
+    fi
+    expect "check on the run output" 0 '^check frdm-mcxa153: 3 match, 0 bad' \
+        "$run" check frdm-mcxa153 "$tmp/session.out" "$ref"
+
+    # END n=<n>, OK/SCN/OPT answers and a legacy RUN line in one session.
+    rc=0
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" PROBE_RS="$tmp/probe-rs" RUN_ELF="$tmp/fake.elf" \
+        RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=20 RUN_NO_ATTACH=1 \
+        timeout 60 "$run" frdm-mcxa153 'scn line32; opt reps=2; run kind=line; list' \
+        >"$tmp/endn.out" 2>"$tmp/endn.err" || rc=$?
+    {
+        echo 'READY board=frdm-mcxa153 backend=micromath'
+        echo 'OK scn line32'
+        echo END
+        echo 'OK opt reps=2'
+        echo END
+        echo 'RUN scn=line32 cycles=5 us=- stack=7'
+        echo 'RUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=- reps=1 ok=1 cycles=5 us=- stack=7 draw=00000001 fnv=- lit=-'
+        echo 'END n=1'
+        echo 'SCENARIO name=line32 kind=line n=32 radius=-'
+        echo END
+    } >"$tmp/endn.want"
+    if [ "$rc" = 0 ] && cmp -s "$tmp/endn.out" "$tmp/endn.want"; then
+        pass "run: END n=<n> ends a command; OK and legacy RUN lines are printed"
+    else
+        fail "run: END n= session (exit $rc)"
+        diff "$tmp/endn.want" "$tmp/endn.out" | sed 's/^/     | /' || true
+        sed 's/^/     | /' "$tmp/endn.err"
+    fi
+
+    # A PANIC line ends the session with a non-zero exit and is printed.
+    rc=0
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" PROBE_RS="$tmp/probe-rs" RUN_ELF="$tmp/fake.elf" \
+        RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=20 RUN_NO_ATTACH=1 \
+        timeout 60 "$run" frdm-mcxa153 'boom; list' >"$tmp/panic.out" 2>"$tmp/panic.err" || rc=$?
+    if [ "$rc" != 0 ] && grep -q '^PANIC at src/main.rs:1:1: boom$' "$tmp/panic.out" &&
+        ! grep -q '^SCENARIO' "$tmp/panic.out"; then
+        pass "run: PANIC line printed, session ends non-zero"
+    else
+        fail "run: PANIC (exit $rc)"
+        sed 's/^/     | /' "$tmp/panic.out" "$tmp/panic.err"
+    fi
+
+    # A session that never says READY times out and is cleaned up.
+    cat >"$tmp/mute" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = --version ] && exit 0
+echo $$ >"$FAKE_DIR/mute.pid"
+exec sleep 600
+EOF
+    chmod +x "$tmp/mute"
+    rc=0
+    env FAKE_DIR="$tmp" PROBE_RS="$tmp/mute" RUN_ELF="$tmp/fake.elf" RUN_NO_ATTACH=1 \
+        RUN_READY_TIMEOUT=2 timeout 30 "$run" frdm-mcxa153 std >/dev/null 2>"$tmp/mute.err" || rc=$?
+    if [ "$rc" = 2 ] && grep -q 'no READY within 2s' "$tmp/mute.err" &&
+        ! kill -0 "$(cat "$tmp/mute.pid")" 2>/dev/null; then
+        pass "run: READY timeout stops the session"
+    else
+        fail "run: READY timeout (exit $rc)"
+        sed 's/^/     | /' "$tmp/mute.err"
+        kill -KILL "$(cat "$tmp/mute.pid" 2>/dev/null)" 2>/dev/null || true
+    fi
+else
+    printf 'skip run mode (no util-linux script)\n'
+fi
+
+if [ "$fails" = 0 ]; then
+    echo "run-selftest: all passed"
+else
+    echo "run-selftest: $fails failed"
+    exit 1
+fi

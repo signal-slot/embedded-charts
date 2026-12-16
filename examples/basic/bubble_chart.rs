@@ -1,5 +1,9 @@
 //! Bubble chart example demonstrating size mapping for data visualization.
 
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
+    StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 use heapless::Vec;
 
@@ -78,7 +82,7 @@ fn main() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Bubble Size", Rgb565::BLUE)?
         .add_line_entry("Value Range", Rgb565::CSS_MEDIUM_BLUE)?

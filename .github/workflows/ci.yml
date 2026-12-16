@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main, develop ]
 
+# A newer push to the same pull request replaces the older run; runs for
+# pushes to main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -16,12 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        rust:
-          - stable
-          - beta
-          - 1.88.0  # MSRV (Minimum Supported Rust Version)
+        # beta only on pushes: pull requests run stable and the MSRV.
+        rust: ${{ fromJSON(github.event_name == 'pull_request' && '["stable", "1.88.0"]' || '["stable", "beta", "1.88.0"]') }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@master
@@ -30,7 +34,7 @@ jobs:
         components: rustfmt, clippy
     
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -56,7 +60,7 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -64,7 +68,7 @@ jobs:
         components: clippy
     
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -87,7 +91,7 @@ jobs:
     name: Rustfmt
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -99,6 +103,8 @@ jobs:
 
   feature-combinations:
     name: Feature Combinations
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -128,13 +134,13 @@ jobs:
           - "std,pie"                        # Pie and donut chart functionality
           - "no_std,pie,fixed-point"         # Embedded pie/donut charts
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
     
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -158,15 +164,17 @@ jobs:
 
   examples:
     name: Examples
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
     
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -224,16 +232,17 @@ jobs:
           - thumbv7em-none-eabihf  # ARM Cortex-M4/M7
           - thumbv6m-none-eabi     # ARM Cortex-M0/M0+
           - riscv32imac-unknown-none-elf  # RISC-V
+          - thumbv8m.main-none-eabi  # ARM Cortex-M33 without FPU
     steps:
-    - uses: actions/checkout@v4
-    
+    - uses: actions/checkout@v7
+
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: ${{ matrix.target }}
-    
+
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -243,7 +252,10 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-cargo-${{ matrix.target }}-
           ${{ runner.os }}-cargo-
-    
+
+    - name: Build line, bar and pie for no-std target
+      run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,line,bar,pie"
+
     - name: Build for no-std target
       run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,basic-charts"
     
@@ -253,16 +265,23 @@ jobs:
     - name: Build with static-only features
       run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,static-only"
 
-  no-alloc-link:
-    name: No-allocator Link
+  no-std-backends:
+    name: Math Backend ${{ matrix.backend }} (${{ matrix.target }})
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [libm-math, fixed-point, integer-math, cordic-math]
+        target: [thumbv6m-none-eabi, thumbv8m.main-none-eabi]
     steps:
     - uses: actions/checkout@v4
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
-        targets: thumbv6m-none-eabi
+        targets: ${{ matrix.target }}
 
     - name: Cache cargo registry
       uses: actions/cache@v4
@@ -270,20 +289,201 @@ jobs:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          tests/no-alloc-link/target
-        key: ${{ runner.os }}-cargo-no-alloc-link-${{ hashFiles('tests/no-alloc-link/Cargo.lock') }}
+          target
+        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-no-alloc-link-
+          ${{ runner.os }}-cargo-${{ matrix.target }}-${{ matrix.backend }}-
+          ${{ runner.os }}-cargo-
+
+    - name: Build basic-charts with ${{ matrix.backend }}
+      run: cargo build --target ${{ matrix.target }} --no-default-features --features "basic-charts,${{ matrix.backend }}"
+
+    - name: Build advanced-charts with ${{ matrix.backend }}
+      run: cargo build --target ${{ matrix.target }} --no-default-features --features "advanced-charts,${{ matrix.backend }}"
+
+  backend-host-tests:
+    name: Math Backend ${{ matrix.backend }} (host tests)
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [libm-math, fixed-point, integer-math, cordic-math]
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-backend-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-backend-${{ matrix.backend }}-
+          ${{ runner.os }}-cargo-
+
+    - name: Test with ${{ matrix.backend }}
+      run: cargo test --no-default-features --features "basic-charts,${{ matrix.backend }}"
+
+  backend-standalone-check:
+    name: Standalone ${{ matrix.backend }} (${{ matrix.runtime }}, lib + tests)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [fixed-point, integer-math, cordic-math, libm-math]
+        runtime: [std, no_std]
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-standalone-${{ matrix.runtime }}-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-standalone-${{ matrix.runtime }}-${{ matrix.backend }}-
+          ${{ runner.os }}-cargo-
+
+    - name: Check lib and tests with only ${{ matrix.backend }}
+      run: cargo check --lib --tests --no-default-features --features "${{ matrix.runtime }},${{ matrix.backend }}"
+
+  rustdoc:
+    name: Rustdoc (strict)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-rustdoc-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-rustdoc-
+          ${{ runner.os }}-cargo-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsdl2-dev
+
+    - name: Build docs with warnings denied
+      env:
+        RUSTDOCFLAGS: -D warnings
+      run: cargo doc --no-deps --all-features
+
+  xtensa-build:
+    name: Xtensa (ESP32) Build
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Xtensa Rust toolchain
+      uses: esp-rs/xtensa-toolchain@v1.5
+      with:
+        default: true
+        buildtargets: esp32
+        ldproxy: false
+
+    - name: Build line, bar and pie for xtensa-esp32-none-elf
+      run: cargo +esp build -Zbuild-std=core --target xtensa-esp32-none-elf --no-default-features --features "no_std,line,bar,pie"
+
+  no-alloc-link:
+    name: No-allocator Link (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - thumbv6m-none-eabi
+          - thumbv7em-none-eabihf
+          - thumbv8m.main-none-eabi
+          - riscv32imac-unknown-none-elf
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.target }}
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          tests/no-alloc-link/target
+        key: ${{ runner.os }}-cargo-no-alloc-link-${{ matrix.target }}-${{ hashFiles('tests/no-alloc-link/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-no-alloc-link-${{ matrix.target }}-
 
     - name: Link a binary without a global allocator
       working-directory: tests/no-alloc-link
-      run: cargo build --release
+      run: cargo build --release --target ${{ matrix.target }}
+
+  stack-usage:
+    name: Stack Usage (QEMU Cortex-M33)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+        components: llvm-tools  # llvm-objdump for --frames
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          tests/stack-usage/target
+        key: ${{ runner.os }}-cargo-stack-usage-${{ hashFiles('tests/stack-usage/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-stack-usage-
+
+    - name: Install QEMU
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends qemu-system-arm
+
+    # Builds tests/stack-usage (the line, bar and pie scenarios of the
+    # FRDM-MCXA153 board, see tests/stack-usage/README.md), runs it on QEMU
+    # mps2-an505 with stack painting, and fails if a scenario needs more than
+    # --max bytes of stack beyond its 2092-byte data series.
+    - name: Check stack usage of the board scenarios
+      run: scripts/stack_usage.sh --max 4096 --frames 10
 
   board-examples:
     name: Board Examples
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -292,7 +492,7 @@ jobs:
         targets: thumbv6m-none-eabi, thumbv7em-none-eabihf
 
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -313,15 +513,17 @@ jobs:
 
   docs:
     name: Documentation
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
     
     - name: Cache cargo registry
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -347,9 +549,11 @@ jobs:
 
   security:
     name: Security Audit
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -362,9 +566,11 @@ jobs:
 
   coverage:
     name: Code Coverage
+    # Pull requests skip this; it runs on pushes to main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable

@@ -793,6 +793,7 @@ fn test_performance_characteristics() {
 }
 
 // Simple pseudo-random coordinate generator for testing
+#[cfg(feature = "std")]
 fn rand_coord() -> i32 {
     static mut SEED: u32 = 12345;
     unsafe {

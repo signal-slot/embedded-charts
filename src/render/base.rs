@@ -8,8 +8,11 @@ use embedded_graphics::{
     primitives::{Circle, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle},
 };
 
-#[cfg(all(not(feature = "std"), feature = "floating-point"))]
-use micromath::F32Ext;
+// Needed on bare metal; unused when a std-linked build (tests, dev-deps) supplies
+// the inherent `f32` methods, which is why the lint cannot be gated by cfg alone.
+#[allow(unused_imports)]
+#[cfg(not(feature = "std"))]
+use crate::math::f32ops::F32Ops;
 
 /// Main renderer for chart components
 pub struct ChartRenderer;
@@ -228,13 +231,11 @@ impl ChartRenderer {
                     let t = x as f32 / (rect.size.width - 1) as f32;
                     if let Some(color) = gradient.color_at(t) {
                         let line_start = Point::new(rect.top_left.x + x as i32, rect.top_left.y);
-                        let line_end = Point::new(
-                            rect.top_left.x + x as i32,
-                            rect.top_left.y + rect.size.height as i32 - 1,
-                        );
-                        Line::new(line_start, line_end)
-                            .into_styled(PrimitiveStyle::with_stroke(color, 1))
-                            .draw(target)
+                        target
+                            .fill_solid(
+                                &Rectangle::new(line_start, Size::new(1, rect.size.height)),
+                                color,
+                            )
                             .map_err(|_| RenderError::DrawingFailed)?;
                     }
                 }
@@ -313,22 +314,24 @@ impl ChartRenderer {
             (max_dx * max_dx + max_dy * max_dy).sqrt()
         };
 
-        // Draw each pixel with color based on distance from center
+        // One fill_contiguous call per row; the colours match the per-pixel loop.
+        // `is_valid()` guarantees `color_at_distance` returns `Some`.
         for y in 0..rect.size.height {
-            for x in 0..rect.size.width {
-                let px = rect.top_left.x + x as i32;
-                let py = rect.top_left.y + y as i32;
-                let dx = (px - center_x) as f32;
-                let dy = (py - center_y) as f32;
+            let py = rect.top_left.y + y as i32;
+            let dy = (py - center_y) as f32;
+            let colors = (0..rect.size.width).filter_map(|x| {
+                let dx = (rect.top_left.x + x as i32 - center_x) as f32;
                 let dist = (dx * dx + dy * dy).sqrt();
                 let t = (dist / max_dist).clamp(0.0, 1.0);
-
-                if let Some(color) = gradient.color_at_distance(t) {
-                    Pixel(Point::new(px, py), color)
-                        .draw(target)
-                        .map_err(|_| RenderError::DrawingFailed)?;
-                }
-            }
+                gradient.color_at_distance(t)
+            });
+            let row = Rectangle::new(
+                Point::new(rect.top_left.x, py),
+                Size::new(rect.size.width, 1),
+            );
+            target
+                .fill_contiguous(&row, colors)
+                .map_err(|_| RenderError::DrawingFailed)?;
         }
         Ok(())
     }
@@ -343,17 +346,16 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        // Draw each pixel with pattern color
+        // One fill_contiguous call per row.
         for y in 0..rect.size.height {
-            for x in 0..rect.size.width {
-                let color = pattern.color_at(x as i32, y as i32);
-                Pixel(
-                    Point::new(rect.top_left.x + x as i32, rect.top_left.y + y as i32),
-                    color,
-                )
-                .draw(target)
+            let colors = (0..rect.size.width).map(|x| pattern.color_at(x as i32, y as i32));
+            let row = Rectangle::new(
+                Point::new(rect.top_left.x, rect.top_left.y + y as i32),
+                Size::new(rect.size.width, 1),
+            );
+            target
+                .fill_contiguous(&row, colors)
                 .map_err(|_| RenderError::DrawingFailed)?;
-            }
         }
         Ok(())
     }
@@ -369,9 +371,8 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        Line::new(start, Point::new(start.x + width as i32 - 1, start.y))
-            .into_styled(PrimitiveStyle::with_stroke(color, 1))
-            .draw(target)
+        target
+            .fill_solid(&Rectangle::new(start, Size::new(width, 1)), color)
             .map_err(|_| RenderError::DrawingFailed)?;
         Ok(())
     }
@@ -399,13 +400,11 @@ impl ChartRenderer {
                     let t = x as f32 / (rect.size.width - 1) as f32;
                     if let Some(color) = gradient.interpolated_color_at(t) {
                         let line_start = Point::new(rect.top_left.x + x as i32, rect.top_left.y);
-                        let line_end = Point::new(
-                            rect.top_left.x + x as i32,
-                            rect.top_left.y + rect.size.height as i32 - 1,
-                        );
-                        Line::new(line_start, line_end)
-                            .into_styled(PrimitiveStyle::with_stroke(color, 1))
-                            .draw(target)
+                        target
+                            .fill_solid(
+                                &Rectangle::new(line_start, Size::new(1, rect.size.height)),
+                                color,
+                            )
                             .map_err(|_| RenderError::DrawingFailed)?;
                     }
                 }
@@ -791,19 +790,13 @@ impl PrimitiveRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        if x1 == x2 {
-            // Single pixel
-            target
-                .draw_iter(core::iter::once(Pixel(Point::new(x1, y), color)))
-                .map_err(|_| RenderError::DrawingFailed)?;
-        } else {
-            // Horizontal line
-            let line_style = PrimitiveStyle::with_stroke(color, 1);
-            Line::new(Point::new(x1, y), Point::new(x2, y))
-                .into_styled(line_style)
-                .draw(target)
-                .map_err(|_| RenderError::DrawingFailed)?;
-        }
+        let (lo, hi) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
+        target
+            .fill_solid(
+                &Rectangle::new(Point::new(lo, y), Size::new((hi - lo) as u32 + 1, 1)),
+                color,
+            )
+            .map_err(|_| RenderError::DrawingFailed)?;
         Ok(())
     }
 

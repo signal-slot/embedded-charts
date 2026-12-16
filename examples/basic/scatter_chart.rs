@@ -11,6 +11,9 @@
 //! - Press 'ESC' to exit
 
 use embedded_charts::chart::scatter::{CollisionSettings, CollisionStrategy};
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 use heapless::Vec;
 use std::time::Instant;
@@ -181,7 +184,7 @@ fn render_basic_mode(
 
     // Create a legend for the scatter plot data
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Data Points", Rgb565::BLUE)?
         .professional_style()
@@ -245,7 +248,7 @@ fn render_clustered_mode(
 
     // Create a legend for the clustered data
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("High Perf, Low Cost", Rgb565::CSS_DARK_GREEN)?
         .add_line_entry("Medium Perf, Med Cost", Rgb565::CSS_ORANGE)?

@@ -1,32 +1,261 @@
 # embedded-charts on real boards
 
-Two standalone crates (not part of the main package) that run the library on
-hardware, without an allocator.
+Standalone crates (not part of the published package) that run the library on
+hardware, without an allocator. One flash serves many measurements: the
+firmware takes commands at run time, prints one parseable line per run, and the
+lines can be checked against a host render, without a camera.
+
+## Overview
 
 | Crate | Board | What it does |
 |---|---|---|
-| `frdm-mcxa153` | NXP FRDM-MCXA153 (Cortex-M33 without FPU, 128 KiB flash, 24 KiB RAM) | Draws a line, a bar and a pie chart into a 128x64 one-bit frame buffer and reports cycles, stack use and a frame checksum over RTT |
-| `m5stack-core-basic` | M5Stack Core Basic (ESP32, ILI9342C 320x240 on SPI) | Draws the three charts straight to the panel (no frame buffer) and prints the draw times on the serial port |
+| `chart-bench` | none (`no_std` library, with a host example) | Shared command protocol, scenarios, board profiles, draw-stream checksum, 128x64 one-bit frame buffer and the host reference (`--example reference`). See [chart-bench/README.md](chart-bench/README.md) |
+| `frdm-mcxa153` | NXP FRDM-MCXA153 (Cortex-M33 without FPU, 128 KiB flash, 24 KiB RAM) | Draws into a 128x64 one-bit frame buffer; reports cycles, stack use, the draw checksum, and the frame checksum and lit pixels over RTT. Commands arrive on RTT down channel 0 |
+| `m5stack-core-basic` | M5Stack Core Basic (ESP32, ILI9342C 320x240 on SPI) | Draws straight to the panel (no frame buffer); reports microseconds and the draw checksum on the serial port. Commands arrive on UART0 at 115200 |
 
-## Running
+Also here: `run.sh` (host runner), `run-selftest.sh` (tests the runner without
+a board), [MEASURING.md](MEASURING.md) (the protocol for measuring the
+optimizations on both boards), [CAMERA.md](CAMERA.md).
 
-```sh
-# FRDM-MCXA153: the on-board MCU-Link, with probe-rs
-cd hardware/frdm-mcxa153
-cargo run --release
+Both firmwares write to the board's flash. Back up a board whose firmware you
+want to keep first (for the Core Basic: `espflash read-flash 0 0x1000000
+backup.bin`).
 
-# M5Stack Core Basic: the esp toolchain (espup) and espflash
-cd hardware/m5stack-core-basic
-. ~/export-esp.sh
-cargo run --release
+## Commands
+
+Send one command per line (`\n`; `\r` is dropped; at most 80 bytes; commands
+and keys are lowercase). The firmware prints `READY board=<board>
+backend=<backend>` at boot (the MCXA153 prints a second line `READY
+frdm-mcxa153` after it), and **every non-empty command ends with the line
+`END`**. An empty line gives no output. A bad command gives `ERR <reason>`
+and then `END`.
+
+| Command | Output |
+|---|---|
+| `list` | one `SCENARIO name=<name> kind=<k> n=<n> radius=<r>` line per standard scenario |
+| `std [reps=<n>]` | one `RUN` line per standard scenario |
+| `run kind=<line\|bar\|pie> [n=<count>] [radius=<r>] [reps=<n>]` | one `RUN` line |
+| `help` | `INFO` lines |
+
+Keys may come in any order, each at most once. Defaults and limits:
+
+| Parameter | Default | Limits |
+|---|---|---|
+| `kind` | required for `run` | `line`, `bar`, `pie` |
+| `n` | that kind's standard scenario | line, bar: 1..256; pie: 1..16 |
+| `radius` (pie only; line and bar print `radius=0`) | that kind's standard scenario | 1..32 on the MCXA153, 1..54 on the Core Basic (half the smaller side of the pie viewport) |
+| `reps` | 1 | 1..1000 |
+
+Standard scenarios: MCXA153 `line32`, `bar6`, `pie5r28`; Core Basic `line48`,
+`bar6`, `pie5r50`. The scenario data is fixed (see chart-bench's README), and
+each timed draw includes building the series and the chart.
+
+Both firmwares also keep the MEASURING.md commands (`scn <name>`, `opt <name>
+<value>`, `run <n>`); `help` and `list` print those lines first.
+A line the Core Basic receives while it draws waits in the 128-byte UART FIFO,
+so send the next command after `END`.
+
+Example session on the MCXA153 (RTT; `<n>` is a measured number):
+
+```text
+> run kind=line n=32
+RUN board=frdm-mcxa153 name=line32 kind=line n=32 radius=0 reps=1 ok=1 cycles=<n> us=- stack=<n> draw=144dd561 fnv=0072c9ca lit=371
+END
+> run kind=pie radius=40
+ERR radius out of range
+END
 ```
 
-Both write to the board's flash. Back up a board whose firmware you want to
-keep first (`espflash read-flash 0 0x1000000 backup.bin`).
+Example session on the Core Basic (serial port, 115200):
 
-The probe may also be reached over USB/IP (`usbip attach -r <host> -b 1-1`),
-for example through a serial-over-tailnet adapter; flashing is then slow, so
-keep the image small.
+```text
+READY board=m5stack-core-basic backend=floating-point
+> run kind=bar
+RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=<n> stack=- draw=65148d25 fnv=- lit=-
+END
+```
+
+The `draw=` (and `fnv=`, `lit=`) values above are what the host reference
+printed for the given scenario and backend `floating-point`; cycles, `us` and
+`stack` are left for a person to fill in from a run. The Core Basic shows the
+top 16 panel rows as `<name> us=<us> draw=<hex>` of the last `RUN` line.
+
+## Line format
+
+```text
+RUN board=<b> name=<name> kind=<k> n=<n> radius=<r> reps=<reps> ok=<0|1> cycles=<n|-> us=<n|-> stack=<n|-> draw=<8 hex> fnv=<8 hex|-> lit=<n|->
+```
+
+Every field is always present, in this order. A field that is not measured is
+`-`.
+
+| Field | Meaning | MCXA153 | Core Basic |
+|---|---|---|---|
+| `board` | profile name | yes | yes |
+| `name`, `kind`, `n`, `radius`, `reps` | the scenario as run (`radius=0` for line and bar); the line can be sent back as a command | yes | yes |
+| `ok` | 1 if every draw built its chart and drew without error | yes | yes |
+| `cycles` | mean core clock cycles of `reps` timed draws (DWT cycle counter; SysTick if the core has no DWT) | measured, `us=-` | `-` |
+| `us` | mean microseconds of `reps` timed draws (esp-hal system timer, 40 MHz SPI) | `-` | measured |
+| `stack` | largest stack use in bytes over the reps, from painting the free stack | measured | `-` |
+| `draw` | draw-stream checksum, see below | yes | yes |
+| `fnv` | FNV-1a of the 1024 frame bytes | yes | `-` (no frame) |
+| `lit` | number of set pixels in the frame | yes | `-` |
+
+Before each timed draw the target is prepared (frame buffer cleared, or the
+panel viewport filled black) outside the timing. `draw`, `fnv` and `lit` come
+from one extra untimed draw. Other lines: `SCENARIO`, `INFO`, `ERR`, `END`. The
+formatting is done by hand, without `core::fmt`.
+
+## Checksums
+
+**`draw`: the draw-stream checksum**, defined by chart-bench's `HashTarget` and
+the same on both boards. It is FNV-1a (32 bit, offset basis `0x811C9DC5`,
+prime `0x01000193`, per byte `h = (h ^ byte) * prime`) over a record for each
+call the chart makes on its draw target, in call order. Integers are little
+endian; positions are `i32`, sizes `u32`, colours `u32`:
+
+| Call | Record |
+|---|---|
+| `draw_iter` | per pixel: `P`, x, y, colour |
+| `fill_contiguous` | `C`, x, y, width, height, then each colour |
+| `fill_solid` | `S`, x, y, width, height, colour |
+| `clear` | `K`, colour |
+
+The colour is the raw storage zero-extended: 0 or 1 for `BinaryColor`, the
+16-bit RGB565 value for `Rgb565`. Nothing is clipped or expanded, so `draw`
+depends only on the profile, the scenario and the math backend, not on what
+the target does with the calls. On the Core Basic the hash is taken by a
+wrapper around the panel that also clips and consumes whole iterators, so it
+equals the host's value for the same scenario.
+
+**`fnv` and `lit`: the frame** (MCXA153 only). The frame is 128x64, one bit
+per pixel, row-major in the SSD1306 layout (pixel `i = y*128 + x` is bit
+`i % 8` of byte `i / 8`). `fnv` is FNV-1a over the 1024 bytes and `lit` the
+count of set bits.
+
+## Math backend
+
+The math backend of embedded-charts is a **build-time choice**; no command
+changes it. The `READY board=... backend=<backend>` line says which was built.
+Both firmwares default to `floating-point` (through micromath), the only
+backend that builds embedded-charts as `no_std` for these targets. To try
+another one, build the firmware with a different `chart-bench` feature
+(`floating-point`, `libm-math`, `fixed-point`, `cordic-math`, `integer-math`;
+`frdm-mcxa153` exposes `floating-point` as its feature; for the others edit
+the `chart-bench` dependency in the firmware's `Cargo.toml`). With
+`hardware/run.sh`, `RUN_FEATURES=<feature>` is passed to the firmware build and
+to the host reference. Backends can give different `draw=` values, so compare
+a run only with a reference of the same backend. Build the reference and the
+firmware from the same commit.
+
+## Running over USB/IP with hardware/run.sh
+
+The boards are reached through serial-over-tailnet adapters over USB/IP:
+
+| Board | Adapter | Attach |
+|---|---|---|
+| `frdm-mcxa153` | `frdm-mcxa153-console` | `sudo usbip attach -r frdm-mcxa153-console -b 1-1` |
+| `m5stack-core-basic` | `m5stack-core-basic-console` | `sudo usbip attach -r m5stack-core-basic-console -b 1-1` |
+
+`hardware/run.sh <board> <command>[; <command>...]` does the whole session:
+attach (an adapter that is already attached is reused and left attached),
+build the release image, flash only what changed, wait for `READY`, send the
+commands, print the protocol lines (`READY`, `SCENARIO`, `RUN`, `INFO`,
+`ERR`) up to each `END` on stdout, stop `probe-rs run` (it never exits on its
+own) or close the serial port, and detach, also on errors and Ctrl-C.
+Progress goes to stderr.
+
+- **MCXA153:** `probe-rs run --chip MCXA153 --preverify <elf>` (needs
+  probe-rs-tools >= 0.32.0). `--preverify` skips the flash when the image
+  already on the chip matches. The first flash over the link is slow (about
+  208 s for 21 KiB; the image is now larger, so expect longer, not measured
+  here); later runs with an unchanged image only verify. probe-rs sends input
+  to RTT down channel 0 only from its interactive prompt, so the runner runs it
+  under util-linux `script` (a pseudo-terminal) and writes each `<cmd>\n` to
+  it. The firmware must create down channel 0 before `READY`.
+- **Core Basic:** `espflash flash --chip esp32 --port <tty> <elf>` skips
+  unchanged regions; the runner then opens the port raw at 115200 8N1, waits
+  for `READY` (up to 15 s, then sends anyway) and sends `<cmd>\n`. The esp
+  toolchain must be set up (`. ~/export-esp.sh`).
+
+```sh
+hardware/run.sh --help
+hardware/run.sh frdm-mcxa153 std > mcxa.log
+hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=40 reps=3'
+. ~/export-esp.sh; hardware/run.sh m5stack-core-basic std reps=2 > core.log
+hardware/run-selftest.sh          # tests the runner; needs no board
+```
+
+Environment: `RUN_READY_TIMEOUT` (seconds until `READY`, flash included, 900),
+`RUN_CMD_TIMEOUT` (per command until `END`, 300), `RUN_BOOT_WAIT` (Core Basic,
+15), `RUN_FEATURES`, `RUN_ADAPTER`, `RUN_BUSID`, `RUN_PORT`, `RUN_NO_ATTACH=1`
+(probe or port is local), `RUN_KEEP_ATTACHED=1`, `RUN_ELF`, `RUN_RAWLOG`. Without
+the script, in the crate directory: `cargo run --release` (MCXA153, via the
+`probe-rs run` runner, opens RTT) or `. ~/export-esp.sh; cargo run --release`
+(Core Basic).
+
+## Checking a run without a camera
+
+```sh
+hardware/run.sh check frdm-mcxa153 mcxa.log
+hardware/run.sh check m5stack-core-basic core.log
+```
+
+`check <board> <log> [<reference-file>]` takes every `RUN` line of the log and
+compares it with the host reference line of the same name on `name kind n
+radius ok draw fnv lit`. It prints `MATCH <name>`, `DIFF <name>
+<field>=<board>/<ref>`, `MISSING <name>` or `NOREF <name>` per line and a
+summary, and exits 0 only if all match. `cycles`, `us` and `stack` are not
+compared. The reference is made by
+
+```sh
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <board> [--features <backend>]
+```
+
+which prints the READY line, the standard `RUN` lines (`cycles=- us=- stack=-`;
+`fnv`/`lit` for the MCXA153, `-` for the Core Basic) and `END`. It needs no
+board. No golden values are committed: build the reference from the same
+commit and backend as the firmware image. If a `draw` or `fnv` differs,
+suspect the backend first (the MCXA153 uses soft-float, the ESP32 a
+single-precision FPU; both are IEEE-754 for `+ - * /`), then the commit. A
+`run kind=...` command with other parameters can be checked the same way if
+the reference is given the same command (`... -- <board> <command>`).
+
+## Image sizes
+
+MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes):
+
+| Image | text | data | bss |
+|---|---|---|---|
+| before the command port (commit ca5e5e9) | 21516 | 0 | 2124 |
+| with chart-bench commands and the MEASURING.md commands (link-time, host build at 038dd9e) | 24060 | 0 | 2256 |
+
+The image grew by about 2.5 KiB text over the first row. Core Basic: not built in this change, so no new size.
+The earlier application image (before the commands) was about 114 KiB.
+
+## Building the Core Basic firmware
+
+**It was not built in this change**: the machine it was written on has no esp
+toolchain. It was written against esp-hal 1.2.3, mipidsi 0.10 and esp-println
+0.18 as pinned in its `Cargo.lock`. A person must check:
+
+1. `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
+   builds (espup, channel `esp`, target `xtensa-esp32-none-elf`, build-std).
+2. The image size against the earlier ~114 KiB (for example `espflash
+   save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin`, or `size -A`), and put the number in the
+   table above.
+3. The esp-hal `unstable` feature stays on: the `read_buffered` call needs it.
+4. If reading the port blocks or the board does not answer: `read_buffered`
+   must not be replaced by `read` (which blocks); nothing may call
+   `apply_config`; `Uart::new` (whose set-up resets the TX FIFO that
+   esp-println writes to) must stay before the first print, otherwise `READY`
+   is missing or garbled; no `with_tx` may claim GPIO1.
+5. Spots likely to fail to compile: the `let Ok(..) = .. else { fail(..) }`
+   patterns; the generic `Panel<D>` over the mipidsi `Display` (colour type
+   `Rgb565` for `ILI9342CRgb565`); `Instant`/`Duration::as_micros`.
+6. Then run `hardware/run.sh m5stack-core-basic std` and `hardware/run.sh
+   check m5stack-core-basic core.log`; its `draw=` values must equal the host's.
+   No board results exist yet.
 
 ## First measurements (2026-12-13, version 0.4.0)
 

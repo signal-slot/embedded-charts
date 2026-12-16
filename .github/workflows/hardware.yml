@@ -1,0 +1,149 @@
+name: Hardware
+
+# Builds and tests the standalone real-board measurement crates under
+# hardware/. Each of them is its own workspace with its own Cargo.lock, so
+# they are built with --manifest-path (or from their directory) and keep
+# their build output in their own target/ directory.
+#
+# hardware/m5stack-core-basic is deliberately NOT built here: it targets the
+# ESP32 (xtensa) and needs the esp toolchain installed with espup, which the
+# GitHub-hosted runners do not provide.
+#
+# Nothing in this workflow flashes or talks to a board.
+
+on:
+  push:
+    paths:
+      - 'hardware/**'
+      - '.github/workflows/hardware.yml'
+  pull_request:
+    paths:
+      - 'hardware/**'
+      - '.github/workflows/hardware.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  chart-bench:
+    name: chart-bench (host tests, thumbv6m build)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv6m-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          hardware/chart-bench/target
+        key: ${{ runner.os }}-cargo-hw-chart-bench-${{ hashFiles('hardware/chart-bench/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-hw-chart-bench-
+
+    - name: Run host tests
+      run: cargo test --manifest-path hardware/chart-bench/Cargo.toml
+
+    - name: Build for thumbv6m-none-eabi
+      run: cargo build --manifest-path hardware/chart-bench/Cargo.toml --target thumbv6m-none-eabi
+
+  frdm-mcxa153:
+    name: frdm-mcxa153 (release build, image size)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hardware/frdm-mcxa153
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          hardware/frdm-mcxa153/target
+        key: ${{ runner.os }}-cargo-hw-frdm-mcxa153-${{ hashFiles('hardware/frdm-mcxa153/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-hw-frdm-mcxa153-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y binutils-arm-none-eabi
+
+    # The crate's .cargo/config.toml selects thumbv8m.main-none-eabi and the
+    # cortex-m-rt linker script; its runner (probe-rs) is not used by build.
+    - name: Build release image
+      run: cargo build --release
+
+    - name: Report image size
+      run: |
+        elf=target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure
+        arm-none-eabi-size "$elf"
+        {
+          echo "## frdm-mcxa153 release image size"
+          echo
+          echo '```'
+          arm-none-eabi-size "$elf"
+          echo
+          arm-none-eabi-size -A -d "$elf" | grep -E '^(section|\.vector_table|\.text|\.rodata|\.data|\.bss|\.uninit) '
+          echo '```'
+          echo
+          echo 'Flash use is text + data; RAM use is data + bss.'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  host-checks:
+    name: run.sh checks (shellcheck, mock test, QEMU M33)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+
+    - name: Install qemu-system-arm and shellcheck
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y qemu-system-arm shellcheck
+
+    - name: shellcheck hardware/run.sh
+      run: shellcheck hardware/run.sh
+
+    # The mock test refuses to run without TMPDIR (scratch files never go
+    # to /tmp), so point it at the runner's temp directory.
+    - name: run.sh mock test (fake usbip, probe-rs, espflash)
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/tests/run_sh_mock.sh
+
+    # Runs the standard scenarios on QEMU mps2-an505 (Cortex-M33) and
+    # compares them with the host reference.
+    - name: QEMU Cortex-M33 check
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/qemu-an505/check.sh

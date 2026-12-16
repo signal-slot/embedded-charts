@@ -13,6 +13,7 @@ use crate::data::DataBounds;
 
 /// Configuration for axis range calculation
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct RangeCalculationConfig {
     /// Target number of major ticks (default: 5)
     pub target_tick_count: usize,
@@ -33,6 +34,37 @@ impl Default for RangeCalculationConfig {
             negative_margin: 1.1,
             far_from_zero_margin: 0.9,
         }
+    }
+}
+
+impl RangeCalculationConfig {
+    /// Create a configuration with the default values
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the target number of major ticks
+    pub fn with_target_tick_count(mut self, count: usize) -> Self {
+        self.target_tick_count = count;
+        self
+    }
+
+    /// Set the threshold for starting from zero
+    pub fn with_zero_threshold(mut self, threshold: f32) -> Self {
+        self.zero_threshold = threshold;
+        self
+    }
+
+    /// Set the margin factor for negative data
+    pub fn with_negative_margin(mut self, margin: f32) -> Self {
+        self.negative_margin = margin;
+        self
+    }
+
+    /// Set the margin factor for data far from zero
+    pub fn with_far_from_zero_margin(mut self, margin: f32) -> Self {
+        self.far_from_zero_margin = margin;
+        self
     }
 }
 

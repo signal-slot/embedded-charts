@@ -117,9 +117,10 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
             return Ok(());
         }
 
-        let positions = self.calculate_positions(viewport);
+        // Iterate the positions instead of collecting them into a Vec
+        let spacing = self.calculate_pixel_spacing(viewport);
 
-        for &pos in positions.iter() {
+        for pos in SpacedPositions::new(viewport, self.orientation, spacing) {
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
@@ -166,27 +167,8 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
     }
 
     fn calculate_positions(&self, viewport: Rectangle) -> heapless::Vec<i32, 64> {
-        let mut positions = heapless::Vec::new();
         let spacing = self.calculate_pixel_spacing(viewport);
-
-        match self.orientation {
-            GridOrientation::Horizontal => {
-                let mut y = viewport.top_left.y + spacing as i32;
-                while y < viewport.top_left.y + viewport.size.height as i32 {
-                    let _ = positions.push(y);
-                    y += spacing as i32;
-                }
-            }
-            GridOrientation::Vertical => {
-                let mut x = viewport.top_left.x + spacing as i32;
-                while x < viewport.top_left.x + viewport.size.width as i32 {
-                    let _ = positions.push(x);
-                    x += spacing as i32;
-                }
-            }
-        }
-
-        positions
+        SpacedPositions::new(viewport, self.orientation, spacing).collect()
     }
 
     fn spacing(&self) -> f32 {
@@ -280,6 +262,14 @@ where
         self.major_ticks_only
     }
 
+    /// Spacing in pixels used when drawing without an axis
+    fn pixel_spacing(&self, viewport: Rectangle) -> u32 {
+        match self.orientation {
+            GridOrientation::Horizontal => viewport.size.height / 8,
+            GridOrientation::Vertical => viewport.size.width / 8,
+        }
+    }
+
     /// Set whether to show grid lines for major ticks only
     pub fn set_major_ticks_only(&mut self, major_only: bool) {
         self.major_ticks_only = major_only;
@@ -299,10 +289,9 @@ where
             return Ok(());
         }
 
-        // For basic grid drawing without axis, fall back to linear spacing
-        let positions = self.calculate_positions(viewport);
-
-        for &pos in positions.iter() {
+        // For basic grid drawing without axis, fall back to linear spacing.
+        // Iterate the positions instead of collecting them into a Vec.
+        for pos in SpacedPositions::new(viewport, self.orientation, self.pixel_spacing(viewport)) {
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
@@ -349,30 +338,7 @@ where
     }
 
     fn calculate_positions(&self, viewport: Rectangle) -> heapless::Vec<i32, 64> {
-        let mut positions = heapless::Vec::new();
-        let spacing = match self.orientation {
-            GridOrientation::Horizontal => viewport.size.height / 8,
-            GridOrientation::Vertical => viewport.size.width / 8,
-        };
-
-        match self.orientation {
-            GridOrientation::Horizontal => {
-                let mut y = viewport.top_left.y + spacing as i32;
-                while y < viewport.top_left.y + viewport.size.height as i32 {
-                    let _ = positions.push(y);
-                    y += spacing as i32;
-                }
-            }
-            GridOrientation::Vertical => {
-                let mut x = viewport.top_left.x + spacing as i32;
-                while x < viewport.top_left.x + viewport.size.width as i32 {
-                    let _ = positions.push(x);
-                    x += spacing as i32;
-                }
-            }
-        }
-
-        positions
+        SpacedPositions::new(viewport, self.orientation, self.pixel_spacing(viewport)).collect()
     }
 
     fn spacing(&self) -> f32 {
@@ -402,9 +368,17 @@ where
             return Ok(());
         }
 
-        let positions = self.calculate_tick_positions(viewport, axis);
+        // Iterate the axis ticks directly instead of collecting their
+        // screen positions into a second Vec
+        let ticks = axis
+            .tick_generator()
+            .generate_ticks(axis.min(), axis.max(), 16);
 
-        for &pos in positions.iter() {
+        for tick in ticks.iter() {
+            if self.major_ticks_only && !tick.is_major {
+                continue;
+            }
+            let pos = axis.transform_value(tick.value, viewport);
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
@@ -462,6 +436,50 @@ where
     }
 }
 
+/// Evenly spaced grid line positions inside a viewport, produced lazily.
+///
+/// Yields the same positions, in the same order, as the `calculate_positions`
+/// of [`LinearGrid`] and [`TickBasedGrid`] collect (at most 64), so the draw
+/// paths do not need a `heapless::Vec<i32, 64>` on the stack.
+struct SpacedPositions {
+    next: i32,
+    end: i32,
+    step: i32,
+    remaining: u8,
+}
+
+impl SpacedPositions {
+    /// Capacity of the position Vec returned by `calculate_positions`
+    const MAX_POSITIONS: u8 = 64;
+
+    fn new(viewport: Rectangle, orientation: GridOrientation, spacing: u32) -> Self {
+        let (start, extent) = match orientation {
+            GridOrientation::Horizontal => (viewport.top_left.y, viewport.size.height),
+            GridOrientation::Vertical => (viewport.top_left.x, viewport.size.width),
+        };
+        Self {
+            next: start + spacing as i32,
+            end: start + extent as i32,
+            step: spacing as i32,
+            remaining: Self::MAX_POSITIONS,
+        }
+    }
+}
+
+impl Iterator for SpacedPositions {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.remaining == 0 || self.next >= self.end {
+            return None;
+        }
+        let pos = self.next;
+        self.remaining -= 1;
+        self.next += self.step;
+        Some(pos)
+    }
+}
+
 /// Custom grid with user-defined positions
 #[derive(Debug, Clone)]
 pub struct CustomGrid<C: PixelColor> {
@@ -512,7 +530,7 @@ impl<C: PixelColor> CustomGrid<C> {
     pub fn add_line(&mut self, position: i32) -> Result<(), crate::error::DataError> {
         self.positions
             .push(position)
-            .map_err(|_| crate::error::DataError::buffer_full("add grid line", 32))
+            .map_err(|_| crate::error::DataError::BufferFull)
     }
 
     /// Add multiple grid lines

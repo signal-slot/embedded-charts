@@ -8,7 +8,8 @@ stack painting, built the same way, but run on QEMU.
 
 ```sh
 scripts/stack_usage.sh                # build, run, print the table
-scripts/stack_usage.sh --max 4096     # also fail if a scenario needs > 4096 B beyond its series
+scripts/stack_usage.sh --max 4096     # also fail if line32/bar6/pie5 need > 4096 B beyond the series
+scripts/stack_usage.sh --max-paths 4096  # the same for the anti-aliased and smoothed paths
 scripts/stack_usage.sh --frames 10    # also list the 10 largest stack frames
 ```
 
@@ -96,6 +97,25 @@ heapless 0.9.4, embedded-graphics 0.8.2, QEMU 8.2.2 (Ubuntu
 `LineChart<BinaryColor>` 1008, `BarChart<BinaryColor>` 148,
 `PieChart<BinaryColor>` 160.
 
+### After
+
+Measured with `scripts/stack_usage.sh` on commit `e529bba` (main with the
+stack and span changes), rustc 1.100.1 (20ddd0171 2026-11-25), QEMU 8.2.2 (Ubuntu
+1:8.2.2+ds-0ubuntu1.20), on 2026-12-15:
+
+| Scenario | Peak stack, before (bytes) | Peak stack, after (bytes) | Beyond the series, before | Beyond the series, after | Frame FNV-1a (after) | Lit pixels (after) |
+|---|---:|---:|---:|---:|---|---:|
+| line32: line chart, 32 points | 17740 | 3628 | 15648 | 1536 | 0072c9ca | 371 |
+| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | 18716 | 2360 | 16624 | 268 | 20baa026 | 1788 |
+| pie5: pie chart, 5 slices, radius 28 | 11148 | 3672 | 9056 | 1580 | 1d158da2 | 1521 |
+
+All three are under 4096 bytes beyond the series. The pie hash and lit
+count changed from the baseline (`56d98751`, 1498) because the pie is now
+filled as spans and the disc is exactly the pixels within radius + 0.5
+(see the changelog); line and bar are pixel-identical. The "Board" column
+of the baseline table holds the numbers measured on the board at 0.4.0;
+no board was measured after the changes.
+
 ### Where it goes (baseline)
 
 Frames from `--frames`, and the call chain that sets each peak. The frames
@@ -127,3 +147,118 @@ the known temporaries in `src/chart/line.rs` (`Vec<Point, 512>`,
 `data.clone()`, the anti-aliasing `Vec<(f32, f32), 256>`), `src/chart/bar.rs`
 (`Vec<Rectangle, 256>`) and `src/chart/pie.rs` (`self.clone()` of the chart,
 `iter()` copies of the series).
+
+## Anti-aliased and smoothed paths (before)
+
+Scenarios for the draw paths the three board scenarios do not take: the
+anti-aliased renderers in `src/render/aa.rs` (line, pie, donut, scatter
+markers through `anti_alias(background)`) and `LineChart::draw_smoothed`.
+Each runs in two frames: `_bw` is the 128x64 `BinaryColor` frame of the
+base scenarios, `_565` a 320x240 `Rgb565` frame (one `u16` per pixel;
+`fnv` hashes each pixel as two little-endian bytes, `lit` counts the
+pixels that are not black). Each builds its own
+`StaticDataSeries<Point2D, 256>`, as the base scenarios do.
+
+| Scenario | Chart |
+|---|---|
+| `aa_line` | line32 data, `line_width(2)`, `.anti_alias(background)`, not smoothed |
+| `aa_pie` | pie5 data, `radius(28)` (`_bw`) / `radius(100)` (`_565`), `.anti_alias(background)` |
+| `aa_donut` | the same with `.donut(14)` / `.donut(50)` |
+| `aa_scatter` | line32 points, `PointShape::Circle`, `point_size(6)`, a 1-pixel `point_border`, `.anti_alias(background)` |
+| `smooth_line` | line32 data, `.smooth(true)`, default 8 subdivisions, not anti-aliased |
+
+The background is black: `BinaryColor::Off` and `Rgb565::BLACK`, the
+cleared frame. `BinaryColor` satisfies `AntiAlias::over`'s bounds in
+embedded-graphics 0.8 (`From<BinaryColor> for Rgb888` maps Off/On to
+black/white, `From<Rgb888> for BinaryColor` thresholds luma at 128), so
+the `_bw` scenarios use `BinaryColor` itself. The `_bw` pie uses the
+pie5 colors (On/Off alternating); no `background_color` is set, as in
+pie5, so the donut hole is the library's default white fill, which is why
+`aa_pie_565` and `aa_donut_565` light the same number of pixels.
+
+How they are built and run:
+
+- They live in `src/paths.rs`, compiled only with the crate's `paths`
+  feature, which turns on embedded-charts' `anti-aliasing`, `scatter` and
+  `donut`. That build runs only these ten. `anti-aliasing` adds a field
+  to `LineChart` and `PieChart` (1008 → 1020 and 160 → 172 bytes) and a
+  branch to their draw, which moved line32 from 3628 to 3924 bytes and
+  pie5 from 3672 to 4248 when tried in one build; line32/bar6/pie5 are
+  therefore still measured by the build without the feature, unchanged.
+  `scripts/stack_usage.sh` builds both (the `paths` one into
+  `target/paths`), runs both and prints one table of 13 rows. `--max`
+  still limits line32/bar6/pie5 only (CI runs `--max 4096`, which
+  `smooth_line` and `aa_scatter` exceed today); `--max-paths <bytes>`
+  limits the ten new rows. `--frames` lists the frames of each build.
+- The 150 KiB `Rgb565` frame does not fit in the 64 KiB RAM region. It is
+  a `.framebuffer` NOLOAD section in a `FBRAM` region at 0x38200000 (the
+  next SSRAM of the mps2-an505, QEMU's `ssram-2`; see `memory.x`), zeroed
+  by the firmware. RAM, the stack at its top and the painted region from
+  `__sheap` up are as before.
+
+Measured with `scripts/stack_usage.sh --frames` on commit `735cdf9` (main)
+plus these scenarios, with the toolchain and QEMU of the baseline (rustc
+1.100.1, cortex-m-rt 0.7.7, heapless 0.9.4, embedded-graphics 0.8.2, QEMU
+8.2.2), on 2026-12-15:
+
+| Scenario | Peak stack (bytes) | Beyond the 2092-byte series (bytes) | Frame FNV-1a | Lit pixels |
+|---|---:|---:|---|---:|
+| aa_line_bw | 3560 | 1468 | 278fc259 | 764 |
+| aa_pie_bw | 4232 | 2140 | 81ade125 | 1481 |
+| aa_donut_bw | 4232 | 2140 | e131f11a | 1718 |
+| aa_scatter_bw | 7492 | 5400 | 86b455ad | 1024 |
+| smooth_line_bw | 17124 | 15032 | bc2e3c8d | 403 |
+| aa_line_565 | 3640 | 1548 | 634f33ac | 5681 |
+| aa_pie_565 | 4256 | 2164 | 1ef6a096 | 31707 |
+| aa_donut_565 | 4256 | 2164 | 439c716f | 31707 |
+| aa_scatter_565 | 7572 | 5480 | faa2f9c5 | 1024 |
+| smooth_line_565 | 17212 | 15120 | 50f4b05d | 2000 |
+
+In the same run line32/bar6/pie5 measured 3628/2360/3672 bytes with
+fnv 0072c9ca/20baa026/1d158da2 and lit 371/1788/1521, as on `735cdf9`
+without these changes. (The "After" table above has 3700/2352/3424 for
+`c94d042`; the library changed since. The hashes and lit counts are the
+same.)
+
+### Where it goes (before)
+
+Frames from `--frames` of the `paths` build (`_bw`; the `_565` frames are
+within 80 bytes) and the call chain that sets each peak. A scenario
+function's frame holds the series (2092), the chart and whatever of
+`draw` LTO inlined into it.
+
+| Function | Frame (bytes) |
+|---|---:|
+| `LineChart::draw_smoothed` | 8368 |
+| `draw_aa_scatter` (series + `ScatterChart` (1076) + inlined `ScatterChart::draw`) | 5368 |
+| `CurveInterpolator::interpolate` | 5248 |
+| `CurveInterpolator::linear_interpolation` (not on these chains) | 4192 |
+| `draw_aa_pie` (series + `PieChart` + inlined `PieChart::draw` and `draw_slices_anti_aliased`) | 4056 |
+| `draw_aa_line`, `draw_smooth_line` (series + `LineChart` (1020)) | 3168 |
+| `<StaticDataSeries<Point2D, 256> as DataSeries>::iter` | 2088 |
+| `<LineChart as Chart>::draw` (with `draw_aa_polyline_iter` inlined) | 304 |
+
+- `smooth_line`: `draw_smooth_line` 3168 → `Chart::draw` 304 →
+  `draw_smoothed` 8368 → `CurveInterpolator::interpolate` 5248 → copy
+  36 = 17124. Almost all of it is the smoothing: `interpolate` builds a
+  `heapless::Vec<Point2D, MAX_INTERPOLATED_POINTS>` (512 points, 4 KiB)
+  in its own frame and returns it, and `draw_smoothed`'s frame holds the
+  returned `ChartResult<Vec<..>>` and, apparently, the vector taken out of it while it
+  draws (about 4 KiB each); together about 13.6 KiB of the 15 KiB beyond
+  the series. Drawing while iterating the Catmull-Rom
+  points would remove both.
+- `aa_scatter`: `draw_aa_scatter` 5368 → `DataSeries::iter` 2088 → copy
+  36 = 7492. The marker loop in `ScatterChart::draw_streaming` is generic
+  over `S: DataSeries` and calls the trait's `iter()`, which for
+  `StaticDataSeries` clones the whole 2 KiB point vector
+  (`src/data/series.rs`), the copy line and pie no longer make. The rest
+  is about 2.2 KiB of inlined draw temporaries in the scenario frame.
+- `aa_pie` / `aa_donut`: `draw_aa_pie` 4056 → the span closure of
+  `draw_slices_anti_aliased` 128 → the target's `fill_solid` 32 and a
+  leaf = 4232. The scenario frame holds about 1.8 KiB beyond the series
+  and the 172-byte chart: the inlined draw's temporaries, among them the
+  `Vec<Wedge<C>, 16>` and the slice list. The donut costs nothing extra. pie5 (not anti-aliased) is 3672.
+- `aa_line`: `draw_aa_line` 3168 → `Chart::draw` 304 → the per-pixel
+  `coverage`/`blend` helpers and float routines 88 = 3560, less than
+  line32 (3628). The anti-aliased polyline is streamed from the series
+  and needs no buffer; its cost is draw calls, not stack.

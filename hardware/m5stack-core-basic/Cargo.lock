@@ -98,6 +98,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "chart-bench"
+version = "0.0.0"
+dependencies = [
+ "embedded-charts",
+ "embedded-graphics",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -589,7 +597,6 @@ dependencies = [
  "esp-metadata-generated",
  "esp-sync",
  "log",
- "portable-atomic",
 ]
 
 [[package]]
@@ -965,6 +972,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "m5stack-core-basic-demo"
 version = "0.0.0"
 dependencies = [
+ "chart-bench",
  "embedded-charts",
  "embedded-graphics",
  "embedded-hal-bus",

@@ -8,6 +8,7 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Legend orientation options
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum LegendOrientation {
     /// Vertical layout (entries stacked vertically)
     #[default]
@@ -18,6 +19,7 @@ pub enum LegendOrientation {
 
 /// Types of legend entries
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum LegendEntryType<C: PixelColor> {
     /// Line entry for line charts
     Line {
@@ -61,6 +63,7 @@ pub enum LegendEntryType<C: PixelColor> {
 
 /// Marker styles for line entries
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MarkerStyle<C: PixelColor> {
     /// Marker shape
     pub shape: MarkerShape,
@@ -74,6 +77,7 @@ pub struct MarkerStyle<C: PixelColor> {
 
 /// Available marker shapes
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MarkerShape {
     /// Circle marker
     Circle,
@@ -91,6 +95,7 @@ pub enum MarkerShape {
 
 /// Available symbol shapes for custom entries
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SymbolShape {
     /// Circle symbol
     Circle,
@@ -171,7 +176,7 @@ where
     pub fn add_entry(&mut self, entry: CompactLegendEntry<C>) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 }
@@ -201,7 +206,7 @@ where
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -242,6 +247,7 @@ where
 
 /// Compact legend entry with shorter labels
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CompactLegendEntry<C: PixelColor> {
     /// Entry label (shorter for compact display)
     pub label: heapless::String<16>,
@@ -257,7 +263,7 @@ impl<C: PixelColor> CompactLegendEntry<C> {
         let mut label_string = heapless::String::new();
         label_string
             .push_str(label)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(Self {
             label: label_string,
             entry_type,
@@ -315,7 +321,7 @@ where
     pub fn add_entry(&mut self, entry: CustomLegendEntry<C>) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 }
@@ -345,7 +351,7 @@ where
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -413,7 +419,7 @@ impl<C: PixelColor> CustomLegendEntry<C> {
         let mut label_string = heapless::String::new();
         label_string
             .push_str(label)
-            .map_err(|_| ChartError::ConfigurationError)?;
+            .map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(Self {
             label: label_string,
             entry_type,
@@ -426,6 +432,7 @@ impl<C: PixelColor> CustomLegendEntry<C> {
 
 /// Custom layout parameters
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CustomLayoutParams {
     /// Custom entry spacing
     pub entry_spacing: u32,
@@ -474,7 +481,7 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)
     }
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
@@ -482,7 +489,7 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
             self.entries.remove(index);
             Ok(())
         } else {
-            Err(crate::error::ChartError::ConfigurationError)
+            Err(crate::error::ChartError::InvalidConfiguration)
         }
     }
 
@@ -550,7 +557,7 @@ impl<C: PixelColor> StandardLegendEntry<C> {
     /// Create a new standard legend entry
     pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
         let label_string = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
 
         Ok(Self {
             label: label_string,
@@ -567,7 +574,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -607,14 +614,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
                 // Draw a small line segment
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                use embedded_graphics::primitives::Line;
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
@@ -677,7 +677,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -717,14 +717,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
                 // Draw a small line segment
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                use embedded_graphics::primitives::Line;
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
@@ -783,6 +776,85 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
 // Similar implementations for CompactLegend and CustomLegend would follow the same pattern
 // but with their respective constraints and features
 
+impl<C: PixelColor> MarkerStyle<C> {
+    /// Create a new marker style
+    pub fn new(shape: MarkerShape, color: C, size: u32, filled: bool) -> Self {
+        Self {
+            shape,
+            color,
+            size,
+            filled,
+        }
+    }
+
+    /// Set the shape
+    #[must_use]
+    pub fn with_shape(mut self, shape: MarkerShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// Set the color
+    #[must_use]
+    pub fn with_color(mut self, color: C) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set the size
+    #[must_use]
+    pub fn with_size(mut self, size: u32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Set the filled
+    #[must_use]
+    pub fn with_filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+}
+
+impl CustomLayoutParams {
+    /// Set the entry spacing
+    #[must_use]
+    pub fn with_entry_spacing(mut self, entry_spacing: u32) -> Self {
+        self.entry_spacing = entry_spacing;
+        self
+    }
+
+    /// Set the symbol size
+    #[must_use]
+    pub fn with_symbol_size(mut self, symbol_size: u32) -> Self {
+        self.symbol_size = symbol_size;
+        self
+    }
+
+    /// Set the text offset
+    #[must_use]
+    pub fn with_text_offset(mut self, text_offset: Point) -> Self {
+        self.text_offset = text_offset;
+        self
+    }
+
+    /// Set the auto layout
+    #[must_use]
+    pub fn with_auto_layout(mut self, auto_layout: bool) -> Self {
+        self.auto_layout = auto_layout;
+        self
+    }
+}
+
+impl<C: PixelColor> CompactLegendEntry<C> {
+    /// Set whether the entry is visible
+    #[must_use]
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
+
 impl Default for CustomLayoutParams {
     fn default() -> Self {
         Self {
@@ -802,7 +874,7 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label =
-            heapless::String::try_from(label).map_err(|_| ChartError::ConfigurationError)?;
+            heapless::String::try_from(label).map_err(|_| ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -843,19 +915,11 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{
-            Circle, Line, PrimitiveStyle, Rectangle as EgRectangle,
-        };
+        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {

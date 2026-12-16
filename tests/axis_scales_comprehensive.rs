@@ -3,13 +3,15 @@
 #![cfg(feature = "floating-point")]
 
 use embedded_charts::{
-    axes::scale::{
-        AxisScale, AxisScaleType, LinearScale, LogarithmicScale, ScaleConfig, ScaleTransform,
-    },
-    error::{ChartError, ChartResult},
+    axes::scale::{AxisScale, AxisScaleType, LinearScale, ScaleConfig, ScaleTransform},
+    error::ChartError,
 };
 
+#[cfg(feature = "std")]
+use embedded_charts::{axes::scale::LogarithmicScale, error::ChartResult};
+
 // Helper to check approximate equality
+#[cfg(feature = "std")]
 fn approx_eq(a: f32, b: f32, epsilon: f32) -> bool {
     (a - b).abs() < epsilon
 }
@@ -19,11 +21,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_creation() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = LinearScale::new(config).unwrap();
         assert!(scale.transform(0.0).is_ok());
@@ -32,11 +30,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_invalid_range() {
-        let config = ScaleConfig {
-            min: 100.0,
-            max: 0.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(100.0, 0.0);
 
         assert!(matches!(
             LinearScale::new(config),
@@ -46,11 +40,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_transform() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = LinearScale::new(config).unwrap();
 
@@ -66,11 +56,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_inverse() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = LinearScale::new(config).unwrap();
 
@@ -85,11 +71,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_negative_range() {
-        let config = ScaleConfig {
-            min: -50.0,
-            max: 50.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(-50.0, 50.0);
 
         let scale = LinearScale::new(config).unwrap();
 
@@ -100,11 +82,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_ticks() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = LinearScale::new(config).unwrap();
 
@@ -138,11 +116,7 @@ mod linear_scale_tests {
 
     #[test]
     fn test_linear_scale_nan_and_inf() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = LinearScale::new(config).unwrap();
 
@@ -167,11 +141,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_log_scale_creation() {
-        let config = ScaleConfig {
-            min: 1.0,
-            max: 1000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, 1000.0);
 
         // Test base 10
         let scale = LogarithmicScale::base10(config).unwrap();
@@ -192,27 +162,15 @@ mod logarithmic_scale_tests {
     #[test]
     fn test_log_scale_invalid_range() {
         // Test negative values
-        let config = ScaleConfig {
-            min: -1.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(-1.0, 100.0);
         assert!(LogarithmicScale::base10(config).is_err());
 
         // Test zero min
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
         assert!(LogarithmicScale::base10(config).is_err());
 
         // Test invalid base
-        let config = ScaleConfig {
-            min: 1.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, 100.0);
         assert!(LogarithmicScale::new(config, 1.0).is_err());
         assert!(LogarithmicScale::new(config, 0.0).is_err());
         assert!(LogarithmicScale::new(config, -2.0).is_err());
@@ -220,11 +178,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_log10_scale_transform() {
-        let config = ScaleConfig {
-            min: 1.0,
-            max: 1000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, 1000.0);
 
         let scale = LogarithmicScale::base10(config).unwrap();
 
@@ -243,11 +197,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_log_scale_invalid_values() {
-        let config = ScaleConfig {
-            min: 1.0,
-            max: 1000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, 1000.0);
 
         let scale = LogarithmicScale::base10(config).unwrap();
 
@@ -262,11 +212,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_log_scale_inverse() {
-        let config = ScaleConfig {
-            min: 1.0,
-            max: 1000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, 1000.0);
 
         let scale = LogarithmicScale::base10(config).unwrap();
 
@@ -284,11 +230,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_log_scale_ticks() {
-        let config = ScaleConfig {
-            min: 1.0,
-            max: 1000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, 1000.0);
 
         let scale = LogarithmicScale::base10(config).unwrap();
         let ticks = scale.get_ticks(10).unwrap();
@@ -313,11 +255,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_log_scale_format_value() {
-        let config = ScaleConfig {
-            min: 0.001,
-            max: 1000000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.001, 1000000.0);
 
         let scale = LogarithmicScale::base10(config).unwrap();
 
@@ -335,11 +273,7 @@ mod logarithmic_scale_tests {
 
     #[test]
     fn test_natural_log_scale() {
-        let config = ScaleConfig {
-            min: 1.0,
-            max: core::f32::consts::E.powi(3), // e^3
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(1.0, core::f32::consts::E.powi(3)); // e^3
 
         let scale = LogarithmicScale::natural(config).unwrap();
 
@@ -368,11 +302,7 @@ mod axis_scale_enum_tests {
 
     #[test]
     fn test_axis_scale_creation() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         // Test linear scale
         let scale = AxisScale::new(AxisScaleType::Linear, config).unwrap();
@@ -381,11 +311,7 @@ mod axis_scale_enum_tests {
         // Test log scales (only if std feature is enabled)
         #[cfg(feature = "std")]
         {
-            let config = ScaleConfig {
-                min: 1.0,
-                max: 1000.0,
-                ..Default::default()
-            };
+            let config = ScaleConfig::new(1.0, 1000.0);
 
             let scale = AxisScale::new(AxisScaleType::Log10, config).unwrap();
             assert!(matches!(scale, AxisScale::Logarithmic(_)));
@@ -406,11 +332,7 @@ mod axis_scale_enum_tests {
 
     #[test]
     fn test_axis_scale_transform() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = AxisScale::new(AxisScaleType::Linear, config).unwrap();
 
@@ -421,11 +343,7 @@ mod axis_scale_enum_tests {
 
     #[test]
     fn test_axis_scale_inverse() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = AxisScale::new(AxisScaleType::Linear, config).unwrap();
 
@@ -436,11 +354,7 @@ mod axis_scale_enum_tests {
 
     #[test]
     fn test_axis_scale_ticks() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = AxisScale::new(AxisScaleType::Linear, config).unwrap();
         let ticks = scale.get_ticks(5).unwrap();
@@ -452,11 +366,7 @@ mod axis_scale_enum_tests {
 
     #[test]
     fn test_axis_scale_format() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 10000.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 10000.0);
 
         let scale = AxisScale::new(AxisScaleType::Linear, config).unwrap();
 
@@ -481,12 +391,9 @@ mod scale_config_tests {
 
     #[test]
     fn test_scale_config_custom() {
-        let config = ScaleConfig {
-            min: -50.0,
-            max: 50.0,
-            include_zero: true,
-            nice_bounds: false,
-        };
+        let config = ScaleConfig::new(-50.0, 50.0)
+            .with_include_zero(true)
+            .with_nice_bounds(false);
 
         assert_eq!(config.min, -50.0);
         assert_eq!(config.max, 50.0);
@@ -502,11 +409,7 @@ mod custom_scale_tests {
 
     #[test]
     fn test_custom_scale_sqrt() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         // Create a square root scale
         let scale = CustomScale::new(
@@ -540,11 +443,7 @@ mod custom_scale_tests {
 
     #[test]
     fn test_custom_scale_ticks() {
-        let config = ScaleConfig {
-            min: 0.0,
-            max: 100.0,
-            ..Default::default()
-        };
+        let config = ScaleConfig::new(0.0, 100.0);
 
         let scale = CustomScale::new(
             config,

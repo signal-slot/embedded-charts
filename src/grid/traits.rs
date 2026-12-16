@@ -236,10 +236,20 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
         // For dashed/dotted lines, we need to implement pattern drawing
         match style.pattern {
             crate::style::LinePattern::Solid => {
-                Line::new(start, end)
-                    .into_styled(primitive_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                if style.width == 0 {
+                    // A zero-width stroke draws nothing.
+                } else if let Some(rect) =
+                    crate::chart::axis_line::axis_line_rect(start, end, style.width)
+                {
+                    target
+                        .fill_solid(&rect, style.color)
+                        .map_err(|_| ChartError::RenderingError)?;
+                } else {
+                    Line::new(start, end)
+                        .into_styled(primitive_style)
+                        .draw(target)
+                        .map_err(|_| ChartError::RenderingError)?;
+                }
             }
             crate::style::LinePattern::Dashed => {
                 self.draw_dashed_line(start, end, style, target)?;
@@ -283,18 +293,11 @@ impl DefaultGridRenderer {
         let dash_length = 8;
         let gap_length = 4;
 
-        let dx = end.x - start.x;
-        let dy = end.y - start.y;
-        let dx_f32 = dx as f32;
-        let dy_f32 = dy as f32;
-        let dx_num = dx_f32.to_number();
-        let dy_num = dy_f32.to_number();
-        let length_squared = dx_num * dx_num + dy_num * dy_num;
-        let length_num = Math::sqrt(length_squared);
-        let length = f32::from_number(length_num);
+        let dx = end.x.saturating_sub(start.x);
+        let dy = end.y.saturating_sub(start.y);
+        let length = segment_length(dx, dy);
 
-        let one = 1.0f32.to_number();
-        if length_num < one {
+        if length < 1.0 {
             return Ok(());
         }
 
@@ -353,18 +356,11 @@ impl DefaultGridRenderer {
         let primitive_style = PrimitiveStyle::with_fill(style.color);
         let dot_spacing = 6;
 
-        let dx = end.x - start.x;
-        let dy = end.y - start.y;
-        let dx_f32 = dx as f32;
-        let dy_f32 = dy as f32;
-        let dx_num = dx_f32.to_number();
-        let dy_num = dy_f32.to_number();
-        let length_squared = dx_num * dx_num + dy_num * dy_num;
-        let length_num = Math::sqrt(length_squared);
-        let length = f32::from_number(length_num);
+        let dx = end.x.saturating_sub(start.x);
+        let dy = end.y.saturating_sub(start.y);
+        let length = segment_length(dx, dy);
 
-        let one = 1.0f32.to_number();
-        if length_num < one {
+        if length < 1.0 {
             return Ok(());
         }
 
@@ -411,18 +407,11 @@ impl DefaultGridRenderer {
         let gap_length = 3;
         let dot_gap = 3;
 
-        let dx = end.x - start.x;
-        let dy = end.y - start.y;
-        let dx_f32 = dx as f32;
-        let dy_f32 = dy as f32;
-        let dx_num = dx_f32.to_number();
-        let dy_num = dy_f32.to_number();
-        let length_squared = dx_num * dx_num + dy_num * dy_num;
-        let length_num = Math::sqrt(length_squared);
-        let length = f32::from_number(length_num);
+        let dx = end.x.saturating_sub(start.x);
+        let dy = end.y.saturating_sub(start.y);
+        let length = segment_length(dx, dy);
 
-        let one = 1.0f32.to_number();
-        if length_num < one {
+        if length < 1.0 {
             return Ok(());
         }
 
@@ -479,6 +468,39 @@ impl DefaultGridRenderer {
     }
 }
 
+/// Length of the segment `(dx, dy)` in pixels, computed through the math backend.
+///
+/// With an `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`
+/// as before. The fixed-point (`I16F16`, about ±32768) and integer (`i32`
+/// scaled by 1000) backends cannot hold `dx²` for screen-sized segments, so
+/// there the components are halved until they fit, and the result is scaled
+/// back up.
+fn segment_length(dx: i32, dy: i32) -> f32 {
+    #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+    {
+        let dx_num = (dx as f32).to_number();
+        let dy_num = (dy as f32).to_number();
+        f32::from_number(Math::sqrt(dx_num * dx_num + dy_num * dy_num))
+    }
+
+    #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
+    {
+        // 32² + 32² = 2048 fits I16F16, and (32 * 1000)² * 2 fits i32.
+        const LIMIT: f32 = 32.0;
+        let mut sx = dx as f32;
+        let mut sy = dy as f32;
+        let mut scale = 1.0f32;
+        while sx > LIMIT || sx < -LIMIT || sy > LIMIT || sy < -LIMIT {
+            sx *= 0.5;
+            sy *= 0.5;
+            scale *= 2.0;
+        }
+        let dx_num = sx.to_number();
+        let dy_num = sy.to_number();
+        f32::from_number(Math::sqrt(dx_num * dx_num + dy_num * dy_num)) * scale
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,5 +516,70 @@ mod tests {
         let renderer = DefaultGridRenderer;
         // Basic instantiation test
         assert_eq!(core::mem::size_of_val(&renderer), 0); // Zero-sized type
+    }
+
+    #[test]
+    fn test_segment_length() {
+        // Short, long and off-screen segments on every backend; the fixed and
+        // integer backends cannot square these lengths directly.
+        for &(dx, dy, expected) in &[
+            (3, 4, 5.0f32),
+            (0, 0, 0.0),
+            (-300, 400, 500.0),
+            (1200, 0, 1200.0),
+            (0, -30000, 30000.0),
+            (100_000, 100_000, 141_421.36),
+        ] {
+            let length = segment_length(dx, dy);
+            // micromath's sqrt (floating-point) is a fast approximation.
+            assert!(
+                (length - expected).abs() <= expected * 0.05 + 0.05,
+                "segment_length({dx}, {dy}) = {length}, expected {expected}"
+            );
+        }
+    }
+
+    /// Counts drawn pixels; no buffer, so it works without alloc.
+    struct CountingTarget(u32);
+
+    impl OriginDimensions for CountingTarget {
+        fn size(&self) -> Size {
+            Size::new(2000, 2000)
+        }
+    }
+
+    impl DrawTarget for CountingTarget {
+        type Color = embedded_graphics::pixelcolor::Rgb565;
+        type Error = core::convert::Infallible;
+
+        fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Self::Color>>,
+        {
+            self.0 += pixels.into_iter().count() as u32;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_patterned_lines_across_large_spans() {
+        use crate::style::{LinePattern, LineStyle};
+        use embedded_graphics::pixelcolor::Rgb565;
+
+        let renderer = DefaultGridRenderer;
+        for pattern in [
+            LinePattern::Dashed,
+            LinePattern::Dotted,
+            LinePattern::DashDot,
+        ] {
+            let style = LineStyle::solid(Rgb565::WHITE).pattern(pattern);
+            let mut target = CountingTarget(0);
+            renderer
+                .draw_grid_line(Point::new(0, 10), Point::new(1500, 10), &style, &mut target)
+                .unwrap();
+            // The pattern must cover the whole 1500 px span, not stop where
+            // the backend's number range ran out.
+            assert!(target.0 > 500, "{pattern:?} drew only {} px", target.0);
+        }
     }
 }

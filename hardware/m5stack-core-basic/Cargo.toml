@@ -8,19 +8,32 @@ rust-version = "1.97"
 description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 320x240 over SPI) without an allocator or a frame buffer"
 
 [dependencies]
-embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+# Command protocol, scenarios and the draw-stream checksum, shared with the
+# FRDM-MCXA153 firmware and the host reference. The math backend of
+# embedded-charts is a build-time choice made here: only `floating-point`
+# builds the library as no_std (see hardware/chart-bench/Cargo.toml).
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+# Already in the graph through chart-bench (same path, features unified there):
+# the `scn`/`opt` switches call `platform`, `render::TFTRenderer` and `Math`
+# directly.
+embedded-charts = { path = "../..", default-features = false }
 embedded-graphics = { version = "0.8", default-features = false }
 esp-hal = { version = "1", features = ["esp32", "unstable"] }
 esp-bootloader-esp-idf = { version = "*", features = ["esp32"] }
-esp-println = { version = "*", features = ["esp32"] }
+# UART printer only (what `auto` picks on the ESP32 anyway), no log colours.
+esp-println = { version = "*", default-features = false, features = ["esp32", "uart", "critical-section"] }
 mipidsi = "0.10"
 embedded-hal-bus = "0.3"
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
 
+# Small image for slow flashing: "s" came out smaller than "z" here
+# (134,416 vs 136,208 B app image). The ELF keeps no debug info; espflash
+# needs none.
 [profile.release]
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
-debug = 2
+debug = false
+panic = "abort"

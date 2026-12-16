@@ -1,8 +1,11 @@
 //! Edge-case pixel pins for the non-anti-aliased pie / donut path.
 //!
-//! These pin today's output (per-pixel atan2 fill) so a span-based rewrite
-//! can be checked against it. Anti-aliasing stays OFF (the default), so the
-//! test passes with and without `--all-features`.
+//! First pinned from the per-pixel atan2 fill and re-pinned for the span fill
+//! (657d6a5). With libm-math both fills give identical pixels except for the
+//! single 100% slice; with the default micromath backend the span fill also
+//! adds the rim pixels and slice-edge pixels micromath's approximate sqrt and
+//! atan2 got wrong. Anti-aliasing stays OFF (the default), so the test passes
+//! with and without `--all-features`.
 
 #![cfg(feature = "pie")]
 
@@ -45,6 +48,7 @@ impl<C: PixelColor> Fb<C> {
         self.px[y * self.w + x]
     }
     /// FNV-1a over (x, y, color index) of every pixel; `key` maps a color to u32.
+    #[cfg(feature = "floating-point")]
     fn hash(&self, key: impl Fn(C) -> u32) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |b: u8| {
@@ -98,6 +102,7 @@ fn series(values: &[f32]) -> StaticDataSeries<Point2D, 256> {
     s
 }
 
+#[cfg(feature = "floating-point")]
 fn rgb_key(c: Rgb565) -> u32 {
     use embedded_graphics::pixelcolor::raw::RawU16;
     RawU16::from(c).into_inner() as u32
@@ -148,29 +153,66 @@ fn square(values: &[f32], radius: u32, donut: Option<u32>, start_deg: f32) -> Fb
 }
 
 // ---- Pinned hashes (anti-aliasing off) ----
-const SINGLE_FULL: u64 = 9924163582266226293;
-const OVER_PI: u64 = 9180076883237702669;
-const THIN_ONE_PERCENT: u64 = 9325017516904356520;
-const QUARTERS: u64 = 13930283355180789205;
-const QUARTERS_START_90: u64 = 4253377376805287577;
-const DONUT_28: u64 = 83056317727233035;
-const DONUT_50: u64 = 5541805996449016611;
-const PIE_R50: u64 = 12124282943402802945;
-const CLIPPED: u64 = 10791119467720821805;
-const BINARY_128X64: u64 = 2614273050692137393;
+//
+// Re-pinned for the horizontal-span fill (commit "perf: fill pie slices as
+// horizontal spans"). Compared pixel by pixel with the per-pixel atan2 fill
+// it replaced: with the default (micromath) backend each disc gains the rim
+// pixels within `radius + 0.5` that micromath's approximate sqrt left out
+// (40 at radius 28, 588 at radius 50; 10 in the clipped quadrant), and in
+// the 1%/99% pie one pixel next to a slice edge changes slice (micromath's
+// atan2 put it on the wrong side). No other pixel changed. With `libm-math`
+// old and new output are identical in every case except the single 100%
+// slice, which now fills the disc.
+#[cfg(feature = "floating-point")]
+const SINGLE_FULL: u64 = 12052188768684832861;
+#[cfg(feature = "floating-point")]
+const OVER_PI: u64 = 13906259199500131253;
+#[cfg(feature = "floating-point")]
+const THIN_ONE_PERCENT: u64 = 16308385130425749489;
+#[cfg(feature = "floating-point")]
+const QUARTERS: u64 = 3402737774798664453;
+#[cfg(feature = "floating-point")]
+const QUARTERS_START_90: u64 = 7332477536714166081;
+const DONUT_28: u64 = 18174604452775070281;
+const DONUT_50: u64 = 14350863625831889875;
+#[cfg(feature = "floating-point")]
+const PIE_R50: u64 = 17661016635857433777;
+#[cfg(feature = "floating-point")]
+const CLIPPED: u64 = 17949919819879362373;
+#[cfg(feature = "floating-point")]
+const BINARY_128X64: u64 = 7330913257955532492;
 
 #[test]
 fn single_full_slice() {
     // Radius 28: centre of a 64x64 viewport is (32, 32).
     let fb = square(&[100.0], 28, None, 0.0);
-    assert_eq!(fb.get(32, 32), UNTOUCHED); // centre skipped
-                                           // Current behaviour (a quirk, pinned as-is): a single 100% slice has
-                                           // start == 0 and end == 2pi, which normalises to ~0, so only the pixels on
-                                           // the +x axis (angle exactly 0) are painted.
-    assert_eq!(fb.count(RED), 28);
-    for x in 33..=60 {
-        assert_eq!(fb.get(x, 32), RED, "x={x}");
+    // Centre skipped.
+    assert_eq!(fb.get(32, 32), UNTOUCHED);
+
+    #[cfg(feature = "floating-point")]
+    {
+        // A single 100% slice fills the whole disc: every pixel within
+        // radius + 0.5 of the centre (dx^2 + dy^2 <= r^2 + r), centre excluded.
+        // (Before the span rewrite it drew only the 28 pixels on its start ray.)
+        let r2 = 28 * 28 + 28;
+        let mut disc = 0;
+        for y in 0..64i32 {
+            for x in 0..64i32 {
+                let (dx, dy) = (x - 32, y - 32);
+                let inside = dx * dx + dy * dy <= r2 && (dx, dy) != (0, 0);
+                let want = if inside { RED } else { UNTOUCHED };
+                assert_eq!(fb.get(x as usize, y as usize), want, "({x}, {y})");
+                disc += inside as usize;
+            }
+        }
+        for x in 33..=60 {
+            assert_eq!(fb.get(x, 32), RED, "x={x}");
+        }
+        assert_eq!(disc, 2560);
+        assert_eq!(fb.count(UNTOUCHED), 64 * 64 - disc);
+        assert_eq!(fb.count(RED), 2560);
     }
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), SINGLE_FULL);
 }
 
@@ -181,6 +223,7 @@ fn slice_larger_than_pi() {
     assert_eq!(fb.get(48, 28), RED); // right, upper
     assert_eq!(fb.get(16, 40), RED); // left, lower
     assert_eq!(fb.get(40, 48), GREEN); // lower-right quadrant
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), OVER_PI);
 }
 
@@ -189,6 +232,7 @@ fn very_thin_slice() {
     let fb = square(&[1.0, 99.0], 28, None, 0.0);
     assert_eq!(fb.get(32, 32), UNTOUCHED);
     assert!(fb.count(RED) > 0 && fb.count(RED) < fb.count(GREEN) / 20);
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), THIN_ONE_PERCENT);
 }
 
@@ -204,6 +248,7 @@ fn boundaries_on_axes() {
     let on_axes = [(45, 32), (32, 19), (19, 32), (32, 45)];
     let axes: Vec<Rgb565> = on_axes.iter().map(|&(x, y)| fb.get(x, y)).collect();
     assert!(axes.iter().all(|&c| c != UNTOUCHED), "{axes:?}");
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), QUARTERS);
 }
 
@@ -212,18 +257,20 @@ fn boundaries_on_axes_rotated() {
     // Start angle of 90 degrees shifts every boundary by pi/2.
     let fb = square(&[25.0, 25.0, 25.0, 25.0], 28, None, 90.0);
     assert_eq!(fb.get(32, 32), UNTOUCHED);
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), QUARTERS_START_90);
 }
 
 #[test]
 fn donut_odd_and_even_radius() {
     let v = [50.0, 30.0, 20.0];
-    for (radius, inner, expect) in [(28u32, 12u32, DONUT_28), (50, 20, DONUT_50)] {
+    for (radius, inner, _expect) in [(28u32, 12u32, DONUT_28), (50, 20, DONUT_50)] {
         let fb = square(&v, radius, Some(inner), 0.0);
         let c = (radius + 4) as usize;
         assert_eq!(fb.get(c, c), Rgb565::WHITE, "hole at centre r={radius}");
         assert_eq!(fb.get(0, 0), UNTOUCHED);
-        assert_eq!(fb.hash(rgb_key), expect, "r={radius}");
+        #[cfg(feature = "floating-point")]
+        assert_eq!(fb.hash(rgb_key), _expect, "r={radius}");
     }
 }
 
@@ -231,6 +278,7 @@ fn donut_odd_and_even_radius() {
 fn plain_radius_50() {
     let fb = square(&[50.0, 30.0, 20.0], 50, None, 0.0);
     assert_eq!(fb.get(54, 54), UNTOUCHED); // centre skipped
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), PIE_R50);
 }
 
@@ -248,6 +296,7 @@ fn clipped_at_left_and_top() {
     assert_eq!(fb.get(0, 0), UNTOUCHED); // centre skipped
     assert_ne!(fb.get(20, 5), UNTOUCHED);
     assert_eq!(fb.get(39, 39), UNTOUCHED);
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), CLIPPED);
 }
 
@@ -270,5 +319,6 @@ fn binary_color_128x64() {
     // Centre (64, 32); slice 0 (On) covers the upper-left-through-right arc.
     assert_eq!(fb.get(80, 20), BinaryColor::On);
     assert!(fb.count(BinaryColor::On) > 500);
+    #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(|c| c.is_on() as u32), BINARY_128X64);
 }

@@ -1,5 +1,17 @@
 [build]
 target = "thumbv6m-none-eabi"
 
+# build.rs writes the matching memory.x into OUT_DIR; cortex-m-rt and riscv-rt
+# both provide link.x.
 [target.thumbv6m-none-eabi]
 rustflags = ["-C", "link-arg=-Tlink.x"]
+
+[target.thumbv7em-none-eabihf]
+rustflags = ["-C", "link-arg=-Tlink.x"]
+
+[target."thumbv8m.main-none-eabi"]
+rustflags = ["-C", "link-arg=-Tlink.x"]
+
+# riscv-rt does not include memory.x itself: pass it before link.x.
+[target.riscv32imac-unknown-none-elf]
+rustflags = ["-C", "link-arg=-Tmemory.x", "-C", "link-arg=-Tlink.x"]

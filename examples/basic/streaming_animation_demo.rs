@@ -11,6 +11,7 @@
 //!
 //! Run with: cargo run --example streaming_animation_demo --features "std,animations"
 
+use embedded_charts::animation::StreamingAnimator;
 use embedded_charts::prelude::*;
 
 // Import the common abstraction

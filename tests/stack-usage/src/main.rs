@@ -1,5 +1,8 @@
 //! Host-checkable replica of `hardware/frdm-mcxa153`: measures the stack of
-//! the three board scenarios on QEMU `mps2-an505` (Cortex-M33).
+//! the three board scenarios on QEMU `mps2-an505` (Cortex-M33). Built with
+//! the `paths` feature it measures the anti-aliased and smoothed draw paths
+//! instead (`aa_*`, `smooth_line`; see `paths.rs`): their chart features
+//! change the base scenarios' code, so the two sets are separate builds.
 //!
 //! The scenarios (`draw_line`, `draw_bars`, `draw_pie`), the frame buffer and
 //! the stack painting are copied from the board harness so that the numbers
@@ -25,6 +28,9 @@
 //! table.
 #![no_std]
 #![no_main]
+
+#[cfg(feature = "paths")]
+mod paths;
 
 use core::hint::black_box;
 use cortex_m_rt::{entry, exception};
@@ -60,12 +66,19 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     }
 }
 
+/// What `measure` needs of a frame buffer.
+trait Frame: DrawTarget {
+    fn clear(&mut self);
+    fn fnv(&self) -> u32;
+    fn lit(&self) -> u32;
+}
+
 /// One bit per pixel, row-major, as an SSD1306 driver keeps it.
 struct FrameBuffer {
     bits: [u8; W * H / 8],
 }
 
-impl FrameBuffer {
+impl Frame for FrameBuffer {
     fn clear(&mut self) {
         self.bits = [0; W * H / 8];
     }
@@ -150,8 +163,8 @@ fn stack_used(top: u32) -> u32 {
     top.saturating_sub(p as u32)
 }
 
-fn measure(name: &str, fb: &mut FrameBuffer, draw: impl FnOnce(&mut FrameBuffer) -> bool) {
-    fb.clear();
+fn measure<F: Frame>(name: &str, fb: &mut F, draw: impl FnOnce(&mut F) -> bool) {
+    Frame::clear(fb);
     paint_stack();
     let top = cortex_m::register::msp::read();
     let ok = draw(black_box(fb));
@@ -170,6 +183,7 @@ type Series = StaticDataSeries<Point2D, 256>;
 
 /// Builds the data and the chart and draws it: what an application does for
 /// one frame. Kept out of line so that its stack is measured on its own.
+#[cfg(not(feature = "paths"))]
 #[inline(never)]
 fn draw_line(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -186,6 +200,7 @@ fn draw_line(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "paths"))]
 #[inline(never)]
 fn draw_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -204,6 +219,7 @@ fn draw_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
+#[cfg(not(feature = "paths"))]
 #[inline(never)]
 fn draw_pie(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -244,9 +260,17 @@ fn main() -> ! {
         core::mem::size_of::<PieChart<BinaryColor>>(),
     );
 
-    measure("line32", fb, |fb| draw_line(fb, viewport));
-    measure("bar6", fb, |fb| draw_bars(fb, viewport));
-    measure("pie5", fb, |fb| draw_pie(fb, viewport));
+    // The base scenarios run in the build without the `paths` feature
+    // only: `anti-aliasing` adds fields and branches to the line and pie
+    // charts, which changes their stack.
+    #[cfg(not(feature = "paths"))]
+    {
+        measure("line32", fb, |fb| draw_line(fb, viewport));
+        measure("bar6", fb, |fb| draw_bars(fb, viewport));
+        measure("pie5", fb, |fb| draw_pie(fb, viewport));
+    }
+    #[cfg(feature = "paths")]
+    paths::run(fb, viewport);
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);

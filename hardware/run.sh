@@ -1,0 +1,572 @@
+#!/usr/bin/env bash
+# Host runner for the real-board measurement crates under hardware/.
+#
+#   hardware/run.sh <board> <command> [; <command>...]
+#   hardware/run.sh check <board> <logfile> [<reference-file>]
+#   hardware/run.sh --help
+#
+# Run hardware/run.sh --help for the details.
+set -euo pipefail
+
+prog=run.sh
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd "$here/.." && pwd)
+
+# Tools, overridable (the self-test uses fakes).
+CARGO=${CARGO:-cargo}
+PROBE_RS=${PROBE_RS:-probe-rs}
+ESPFLASH=${ESPFLASH:-espflash}
+USBIP=${USBIP:-usbip}
+SUDO=${SUDO:-sudo}
+SCRIPT=${SCRIPT:-script}
+
+# Timeouts in seconds.
+RUN_READY_TIMEOUT=${RUN_READY_TIMEOUT:-900}
+RUN_CMD_TIMEOUT=${RUN_CMD_TIMEOUT:-300}
+RUN_BOOT_WAIT=${RUN_BOOT_WAIT:-15}
+RUN_BUSID=${RUN_BUSID:-1-1}
+RUN_SYSFS=${RUN_SYSFS:-/sys}
+
+usage() {
+    cat <<'EOF'
+Usage:
+  hardware/run.sh <board> <command> [; <command>...]
+  hardware/run.sh check <board> <logfile> [<reference-file>]
+  hardware/run.sh --help
+
+Boards (board name -> USB/IP adapter, crate, chip):
+  frdm-mcxa153        frdm-mcxa153-console        hardware/frdm-mcxa153        MCXA153 (probe-rs, RTT)
+  m5stack-core-basic  m5stack-core-basic-console  hardware/m5stack-core-basic  ESP32 (espflash, UART0 115200 8N1)
+
+Run mode (<board> <command...>):
+  1. Attaches the board's adapter: sudo usbip attach -r <adapter> -b 1-1
+     (skipped when the adapter's device is already attached; then it is also
+     left attached at the end).
+  2. Builds the release image (cargo build --release in the crate directory).
+  3. Flashes only what changed and starts the firmware:
+       frdm-mcxa153:       probe-rs run --chip MCXA153 --preverify <elf>
+                           (needs probe-rs-tools >= 0.32.0; it runs under a
+                           pseudo-terminal made by util-linux `script`, because
+                           probe-rs only sends input to RTT down channel 0 from
+                           its interactive prompt)
+       m5stack-core-basic: espflash flash --chip esp32 --port <tty> <elf>
+                           (espflash skips unchanged regions); the serial port
+                           is then opened raw at 115200.
+  4. Waits for the boot banner "READY board=<b> backend=<x>".
+  5. Sends each command (commands separated by ';' run one after the other in
+     the same session) and prints the READY line and the protocol lines
+     (SCENARIO, RUN, INFO, ERR, OK, SCN, OPT) up to and including each end marker
+     ("END" or "END n=<n>") on stdout. A line starting with PANIC is printed
+     and ends the session with a non-zero exit.
+  6. Stops probe-rs (it never exits on its own) or closes the serial port, and
+     detaches the adapter (sudo usbip detach -p <port>). This also happens on
+     errors and Ctrl-C.
+  Progress and errors go to stderr, so `run.sh <board> std > board.log` keeps
+  only the protocol lines.
+
+Firmware commands (one line each):
+  list
+  std [reps=<n>]
+  run kind=<line|bar|pie> [n=<n>] [radius=<r>] [reps=<n>]
+  help
+
+Check mode (check <board> <logfile> [<reference-file>]):
+  Compares every RUN line of <logfile> that carries the chart-bench fields
+  (RUN board=...) with the reference line of the same
+  name, on the fields name kind n radius ok draw fnv lit. The reference comes
+  from <reference-file> or, without it, from
+    cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
+        --example reference -- <board> [--features $RUN_FEATURES]
+  Prints "MATCH <name>", "DIFF <name> <field>=<board>/<ref>...",
+  "MISSING <name>" (a reference line absent from the log) or "NOREF <name>" (a
+  log line without a reference line), then a summary. Exits 0 when all lines
+  match, 1 on any DIFF, MISSING or NOREF (or no RUN line at all), 2 on usage
+  errors. Legacy RUN lines (no board= field) and OK, SCN, OPT, INFO lines are
+  ignored. Needs no board; only bash, coreutils and awk (and cargo without a
+  reference file).
+
+Environment:
+  RUN_READY_TIMEOUT  seconds from the start of flashing until READY (900; a full
+                     flash of the MCXA153 over USB/IP takes about 4 minutes)
+  RUN_CMD_TIMEOUT    seconds per command until END (300)
+  RUN_BOOT_WAIT      m5stack-core-basic: seconds to wait for READY after the
+                     port opened before sending anyway (15)
+  RUN_FEATURES       cargo features for the firmware build (the math backend is
+                     a build-time choice) and for the reference
+  RUN_FW_FEATURES    cargo features for the firmware build only, appended to
+                     RUN_FEATURES there and never passed to the reference
+                     (features chart-bench does not know), e.g.
+                     RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
+  RUN_ADAPTER        adapter host instead of the board's default
+  RUN_BUSID          bus id exported by the adapter (1-1)
+  RUN_PORT           m5stack-core-basic: serial device instead of the one the
+                     attach created
+  RUN_NO_ATTACH=1    do not attach or detach (the probe or port is local)
+  RUN_KEEP_ATTACHED=1  leave the adapter attached at the end
+  RUN_ELF            use this image instead of building one
+  RUN_RAWLOG         also keep the raw probe-rs/serial output in this file
+  RUN_SYSFS          TEST ONLY: sysfs root instead of /sys (a fake tree for the mock test)
+  CARGO PROBE_RS ESPFLASH USBIP SUDO SCRIPT  commands to use
+
+Examples:
+  hardware/run.sh frdm-mcxa153 std > mcxa.log
+  hardware/run.sh check frdm-mcxa153 mcxa.log
+  hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=40 reps=3'
+  hardware/run.sh m5stack-core-basic std reps=2
+EOF
+}
+
+say() { printf '%s: %s\n' "$prog" "$*" >&2; }
+die() { say "$*"; exit 2; }
+
+# Board table: sets adapter, crate, triple, bin, chip.
+board_info() {
+    case $1 in
+    frdm-mcxa153)
+        adapter=frdm-mcxa153-console
+        crate=$here/frdm-mcxa153
+        triple=thumbv8m.main-none-eabi
+        bin=frdm-mcxa153-measure
+        chip=MCXA153
+        ;;
+    m5stack-core-basic)
+        adapter=m5stack-core-basic-console
+        crate=$here/m5stack-core-basic
+        triple=xtensa-esp32-none-elf
+        bin=m5stack-core-basic-demo
+        chip=esp32
+        ;;
+    *)
+        die "unknown board '$1' (frdm-mcxa153 or m5stack-core-basic)"
+        ;;
+    esac
+    adapter=${RUN_ADAPTER:-$adapter}
+}
+
+# Reads raw output (probe-rs under a pseudo-terminal, or a serial port) and
+# prints only the protocol lines: escape sequences and carriage returns are
+# dropped, and every piece of a line that starts with a protocol keyword
+# (possibly after a prompt "name> " or a timestamp) becomes its own line.
+clean() {
+    awk '
+    {
+        gsub(/\033\[[0-9;?]*[A-Za-z@~]/, "")
+        gsub(/\033\][^\007]*\007/, "")
+        gsub(/\033[()][A-Za-z0-9]/, "")
+        gsub(/\033[=>78]/, "")
+        n = split($0, part, "\r")
+        for (i = 1; i <= n; i++) {
+            s = part[i]
+            if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END)( |$)/) ||
+                match(s, /(^|> )(OK|SCN|OPT|PANIC)( |$)/)) {
+                s = substr(s, RSTART)
+                sub(/^[ >]/, "", s)
+                sub(/[ \t]+$/, "", s)
+                print s
+            }
+        }
+    }'
+}
+
+# ---------------------------------------------------------------- check mode
+
+check_mode() {
+    if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+        die "usage: $prog check <board> <logfile> [<reference-file>]"
+    fi
+    local board=$1 log=$2 ref=${3:-}
+    board_info "$board"
+    [ -r "$log" ] || die "cannot read log '$log'"
+
+    local tmp
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/run-check.XXXXXX")
+    # shellcheck disable=SC2064 # expand $tmp now
+    trap "rm -rf '$tmp'" EXIT
+
+    if [ -n "$ref" ]; then
+        [ -r "$ref" ] || die "cannot read reference '$ref'"
+        clean <"$ref" >"$tmp/ref"
+    else
+        local -a args=(-- "$board")
+        [ -n "${RUN_FEATURES:-}" ] && args+=(--features "$RUN_FEATURES")
+        say "reference: cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference ${args[*]}"
+        (cd "$repo" && "$CARGO" run -q --manifest-path hardware/chart-bench/Cargo.toml \
+            --example reference "${args[@]}") | clean >"$tmp/ref" ||
+            die "the host reference failed"
+    fi
+    clean <"$log" >"$tmp/log"
+
+    awk -v board="$board" '
+    function parse(line, f,    i, n, kv, eq) {
+        delete f
+        n = split(line, kv, " ")
+        for (i = 2; i <= n; i++) {
+            eq = index(kv[i], "=")
+            if (eq > 1) f[substr(kv[i], 1, eq - 1)] = substr(kv[i], eq + 1)
+        }
+    }
+    BEGIN { nf = split("name kind n radius ok draw fnv lit", field, " ") }
+    FNR == NR {
+        if ($1 == "RUN") {
+            parse($0, r)
+            if (!("name" in r) || !("board" in r)) next
+            nm = r["name"]
+            if (!(nm in have)) { order[++nref] = nm; have[nm] = 1 }
+            for (i = 1; i <= nf; i++)
+                ref[nm, field[i]] = (field[i] in r) ? r[field[i]] : "(none)"
+        }
+        next
+    }
+    $1 == "RUN" {
+        parse($0, b)
+        if (!("board" in b)) next   # legacy RUN line without chart-bench fields
+        nm = ("name" in b) ? b["name"] : "(none)"
+        nlog++
+        if (("board" in b) && b["board"] != board)
+            printf "WARN %s board=%s (checking against %s)\n", nm, b["board"], board
+        if (!(nm in have)) { print "NOREF " nm; bad++; next }
+        seen[nm] = 1
+        out = ""
+        for (i = 1; i <= nf; i++) {
+            v = (field[i] in b) ? b[field[i]] : "(none)"
+            if (v != ref[nm, field[i]]) out = out " " field[i] "=" v "/" ref[nm, field[i]]
+        }
+        if (out == "") { print "MATCH " nm; good++ }
+        else { print "DIFF " nm out; bad++ }
+    }
+    END {
+        if (nref == 0) { print "ERROR the reference has no RUN line"; exit 1 }
+        for (i = 1; i <= nref; i++)
+            if (!(order[i] in seen)) { print "MISSING " order[i]; bad++; missing++ }
+        if (nlog == 0) print "ERROR the log has no RUN line"
+        printf "check %s: %d match, %d bad (%d missing)\n", board, good, bad, missing
+        exit (bad > 0 || nlog == 0) ? 1 : 0
+    }' "$tmp/ref" "$tmp/log"
+}
+
+# ------------------------------------------------------------------ run mode
+
+attached_here=0
+usbip_port=
+session_pid=
+reader_pid=
+work=
+
+cleanup() {
+    local rc=$?
+    trap - EXIT INT TERM
+    stop_session
+    if [ -n "$reader_pid" ]; then
+        kill "$reader_pid" 2>/dev/null || true
+        wait "$reader_pid" 2>/dev/null || true
+    fi
+    exec 3>&- 4>&-
+    if [ -n "$work" ] && [ -n "${RUN_RAWLOG:-}" ] && [ -f "$work/raw" ]; then
+        cp "$work/raw" "$RUN_RAWLOG" || true
+    fi
+    if [ "$attached_here" = 1 ] && [ "${RUN_KEEP_ATTACHED:-0}" != 1 ]; then
+        detach || true
+    fi
+    [ -n "$work" ] && rm -rf "$work"
+    exit "$rc"
+}
+
+# Stops `probe-rs run` (through `script`, which passes the signal on).
+stop_session() {
+    [ -n "$session_pid" ] || return 0
+    local pid=$session_pid _
+    session_pid=
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 50); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        say "probe-rs did not stop, killing it"
+        pkill -KILL -P "$pid" 2>/dev/null || true
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+    wait "$pid" 2>/dev/null || true
+}
+
+# Prints "<vhci port> <local bus id>" of the adapter's device, if attached.
+usbip_lookup() {
+    local out
+    out=$("$USBIP" port 2>/dev/null) || out=$("$SUDO" "$USBIP" port 2>/dev/null) || return 0
+    awk -v a="usbip://$adapter:" -v b="/$RUN_BUSID" '
+        /^Port [0-9]+:/ { p = $2; sub(/:$/, "", p); p += 0 }
+        index($0, a) && substr($0, length($0) - length(b) + 1) == b { print p, $1; exit }
+    ' <<<"$out"
+}
+
+attach() {
+    local found _
+    found=$(usbip_lookup)
+    if [ -n "$found" ]; then
+        usbip_port=${found%% *}
+        busid=${found#* }
+        say "$adapter already attached (port $usbip_port, bus $busid)"
+        return
+    fi
+    say "attaching $adapter: $SUDO $USBIP attach -r $adapter -b $RUN_BUSID"
+    "$SUDO" "$USBIP" attach -r "$adapter" -b "$RUN_BUSID" || die "usbip attach failed"
+    attached_here=1
+    for _ in $(seq 100); do
+        found=$(usbip_lookup)
+        [ -n "$found" ] && [ -e "$RUN_SYSFS/bus/usb/devices/${found#* }" ] && break
+        found=
+        sleep 0.2
+    done
+    [ -n "$found" ] || die "the device of $adapter did not appear (see: usbip port)"
+    usbip_port=${found%% *}
+    busid=${found#* }
+    say "attached on port $usbip_port, bus $busid"
+}
+
+detach() {
+    if [ -z "$usbip_port" ]; then
+        local found
+        found=$(usbip_lookup)
+        usbip_port=${found%% *}
+    fi
+    [ -n "$usbip_port" ] || return 0
+    say "detaching: $SUDO $USBIP detach -p $usbip_port"
+    "$SUDO" "$USBIP" detach -p "$usbip_port" >/dev/null
+}
+
+# The serial device the attach created.
+find_tty() {
+    if [ -n "${RUN_PORT:-}" ]; then
+        tty=$RUN_PORT
+        return
+    fi
+    [ -n "${busid:-}" ] || die "set RUN_PORT to the serial device of the board"
+    local _ dev
+    for _ in $(seq 100); do
+        dev=$(find "$RUN_SYSFS/bus/usb/devices/$busid/" -maxdepth 3 \
+            \( -name 'ttyUSB*' -o -name 'ttyACM*' \) 2>/dev/null | head -n 1)
+        if [ -n "$dev" ] && [ -e "/dev/${dev##*/}" ]; then
+            tty=/dev/${dev##*/}
+            return
+        fi
+        sleep 0.2
+    done
+    die "no ttyUSB/ttyACM under $RUN_SYSFS/bus/usb/devices/$busid (set RUN_PORT)"
+}
+
+build() {
+    if [ -n "${RUN_ELF:-}" ]; then
+        elf=$RUN_ELF
+        return
+    fi
+    local -a args=(build --release)
+    local feats=${RUN_FEATURES:-}
+    if [ -n "${RUN_FW_FEATURES:-}" ]; then
+        feats=${feats:+$feats,}$RUN_FW_FEATURES
+    fi
+    [ -n "$feats" ] && args+=(--features "$feats")
+    say "building: (cd ${crate#"$repo"/} && $CARGO ${args[*]})"
+    # The crate's .cargo/config.toml (target, runner) applies only from inside it.
+    (cd "$crate" && "$CARGO" "${args[@]}") || die "build failed"
+    elf=$crate/target/$triple/release/$bin
+    [ -f "$elf" ] || die "no image at $elf"
+}
+
+session_alive() {
+    if [ -n "$session_pid" ]; then
+        kill -0 "$session_pid" 2>/dev/null
+    else
+        kill -0 "$reader_pid" 2>/dev/null
+    fi
+}
+
+show_raw_tail() {
+    say "last output:"
+    tail -n 20 "$work/raw" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' >&2 || true
+}
+
+# Waits until the clean output has a READY line; returns 1 on timeout.
+wait_ready() {
+    local limit=$1 start=$SECONDS
+    while :; do
+        clean <"$work/raw" >"$work/clean"
+        grep -q '^READY' "$work/clean" && return 0
+        if grep -q '^PANIC' "$work/clean"; then
+            grep '^PANIC' "$work/clean"
+            die "the firmware panicked before READY"
+        fi
+        session_alive || { show_raw_tail; die "the session ended before READY"; }
+        [ $((SECONDS - start)) -lt "$limit" ] || return 1
+        sleep 0.2
+    done
+}
+
+# A board that resets when its port opens prints READY again: wait until no new
+# READY line came for a moment.
+settle_ready() {
+    local count last=-1
+    while :; do
+        clean <"$work/raw" >"$work/clean"
+        count=$(grep -c '^READY' "$work/clean" || true)
+        [ "$count" = "$last" ] && break
+        last=$count
+        sleep 1
+    done
+}
+
+send_line() {
+    if [ "$board" = frdm-mcxa153 ]; then
+        # The probe-rs prompt runs its terminal in raw mode: Enter is CR.
+        printf '%s\r' "$1" >&3
+    else
+        printf '%s\n' "$1" >&4
+    fi
+}
+
+# Sends one command and prints its lines up to and including END.
+run_command() {
+    local cmd=$1 before start end panic
+    before=$(wc -l <"$work/clean")
+    say "> $cmd"
+    send_line "$cmd"
+    start=$SECONDS
+    while :; do
+        clean <"$work/raw" >"$work/clean"
+        end=$(awk -v from="$before" 'NR > from && /^END( |$)/ { print NR; exit }' "$work/clean")
+        panic=$(awk -v from="$before" 'NR > from && /^PANIC/ { print NR; exit }' "$work/clean")
+        if [ -n "$panic" ] && { [ -z "$end" ] || [ "$panic" -lt "$end" ]; }; then
+            sed -n "$((before + 1)),${panic}p" "$work/clean"
+            die "the firmware panicked: $(sed -n "${panic}p" "$work/clean")"
+        fi
+        if [ -n "$end" ]; then
+            sed -n "$((before + 1)),${end}p" "$work/clean"
+            return 0
+        fi
+        if ! session_alive; then
+            sed -n "$((before + 1)),\$p" "$work/clean"
+            show_raw_tail
+            die "the session ended before END"
+        fi
+        if [ $((SECONDS - start)) -ge "$RUN_CMD_TIMEOUT" ]; then
+            sed -n "$((before + 1)),\$p" "$work/clean"
+            die "no END within ${RUN_CMD_TIMEOUT}s (RUN_CMD_TIMEOUT)"
+        fi
+        sleep 0.2
+    done
+}
+
+start_mcxa() {
+    local version
+    version=$("$PROBE_RS" --version 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+/) { print $i; exit } }') || true
+    case $version in
+    0.[0-9].* | 0.[12][0-9].* | 0.3[01].*)
+        say "warning: probe-rs $version cannot write RTT down channels; install probe-rs-tools >= 0.32.0"
+        ;;
+    esac
+    command -v "$SCRIPT" >/dev/null || die "'$SCRIPT' (util-linux) is needed for the probe-rs prompt"
+
+    mkfifo "$work/in"
+    # Held open read-write: the pseudo-terminal never sees end of input.
+    exec 3<>"$work/in"
+    local cmd
+    printf -v cmd '%q ' "$PROBE_RS" run --chip "$chip" --preverify --non-interactive --disable-progressbars \
+        --no-timestamps --no-location "$elf"
+    say "starting: probe-rs run --chip $chip --preverify $elf"
+    say "(flashes only changed sectors; a full flash over USB/IP takes about 4 minutes)"
+    # probe-rs sends input to the RTT down channel only from its prompt, which
+    # needs a terminal on stdin and stdout: give it one with script(1). A wide
+    # terminal keeps the prompt from wrapping lines.
+    "$SCRIPT" -q -e -f -c "stty cols 4096 rows 50 -echo 2>/dev/null; exec $cmd" /dev/null \
+        <&3 >"$work/raw" 2>&1 &
+    session_pid=$!
+    wait_ready "$RUN_READY_TIMEOUT" ||
+        { show_raw_tail; die "no READY within ${RUN_READY_TIMEOUT}s (RUN_READY_TIMEOUT)"; }
+    # Let the prompt for the down channel come up.
+    sleep 1
+}
+
+start_corebasic() {
+    find_tty
+    say "flashing: $ESPFLASH flash --chip $chip --port $tty $elf (skips unchanged regions)"
+    "$ESPFLASH" flash --chip "$chip" --port "$tty" "$elf" >&2 || die "espflash failed"
+    # espflash resets the board at the end: open the port at once to see READY.
+    exec 4<>"$tty"
+    stty 115200 cs8 -cstopb -parenb -crtscts clocal raw -echo <&4 ||
+        die "stty on $tty failed"
+    cat <&4 >"$work/raw" &
+    reader_pid=$!
+    if ! wait_ready "$RUN_BOOT_WAIT"; then
+        say "no READY within ${RUN_BOOT_WAIT}s (the board may have booted before the port opened); sending anyway"
+        return
+    fi
+    settle_ready
+}
+
+run_mode() {
+    board=$1
+    shift
+    [ $# -gt 0 ] || die "no command (try: $prog $board std)"
+    board_info "$board"
+
+    local -a cmds=()
+    local all=$* part
+    IFS=';' read -r -a parts <<<"$all"
+    for part in "${parts[@]}"; do
+        part=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<<"$part")
+        [ -n "$part" ] && cmds+=("$part")
+    done
+    [ ${#cmds[@]} -gt 0 ] || die "no command"
+
+    work=$(mktemp -d "${TMPDIR:-/tmp}/run-board.XXXXXX")
+    : >"$work/raw"
+    : >"$work/clean"
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    build
+    if [ "${RUN_NO_ATTACH:-0}" != 1 ]; then
+        attach
+    fi
+    if [ "$board" = frdm-mcxa153 ]; then
+        start_mcxa
+    else
+        start_corebasic
+    fi
+
+    local ready
+    ready=$(grep '^READY' "$work/clean" | tail -n 1 || true)
+    if [ -n "$ready" ]; then
+        printf '%s\n' "$ready"
+        case " $ready " in
+        *" board=$board "*) ;;
+        *) say "warning: the firmware reports another board: $ready" ;;
+        esac
+    fi
+    local c
+    for c in "${cmds[@]}"; do
+        run_command "$c"
+    done
+}
+
+# ---------------------------------------------------------------------- main
+
+case ${1:-} in
+-h | --help | help)
+    usage
+    ;;
+check)
+    shift
+    check_mode "$@"
+    ;;
+frdm-mcxa153 | m5stack-core-basic)
+    run_mode "$@"
+    ;;
+'')
+    usage >&2
+    exit 2
+    ;;
+*)
+    die "unknown board or mode '$1' (try --help)"
+    ;;
+esac

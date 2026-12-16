@@ -3,6 +3,10 @@
 //! This example demonstrates how to create a basic gauge chart that users can actually see
 //! in a window using the embedded-graphics-simulator.
 
+use embedded_charts::legend::{
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
+    StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -38,7 +42,7 @@ fn main() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_line_entry("Safe Zone", Rgb565::GREEN)?
         .add_line_entry("Warning Zone", Rgb565::YELLOW)?

@@ -1,60 +1,36 @@
 //! Links embedded-charts for a bare-metal target with NO global allocator.
 //! If the library ever references `alloc` again this fails at link time
 //! ("no global memory allocator found but one is required"). See issue #50.
+//!
+//! Layout: `src/main.rs` and each `src/bin/*.rs` are separate binaries that
+//! include `src/common.rs` (framebuffer, Rgb565 checksum target, panic handler,
+//! entry convention). All opt-in features except `std`/`alloc`/`capture` are
+//! enabled. CI builds `cargo build --release --target T` for thumbv6m-none-eabi,
+//! thumbv7em-none-eabihf, thumbv8m.main-none-eabi and riscv32imac-unknown-none-elf;
+//! `build.rs` writes the per-target memory.x.
 #![no_std]
 #![no_main]
 
+mod common;
+
 use core::hint::black_box;
-use cortex_m_rt::entry;
+use common::{FrameBuffer, H, W};
+use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+use embedded_charts::grid::GridSystem;
+use embedded_charts::legend::{
+    LegendBuilder, LegendRenderer, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 use embedded_graphics::{
-    draw_target::DrawTarget,
-    geometry::{OriginDimensions, Size},
-    pixelcolor::BinaryColor,
+    geometry::Size,
+    pixelcolor::{BinaryColor, Rgb565},
     primitives::Rectangle,
-    Pixel,
 };
 
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-
-const W: u32 = 64;
-const H: u32 = 48;
-
-struct FrameBuffer {
-    pixels: [BinaryColor; (W * H) as usize],
-}
-
-impl OriginDimensions for FrameBuffer {
-    fn size(&self) -> Size {
-        Size::new(W, H)
-    }
-}
-
-impl DrawTarget for FrameBuffer {
-    type Color = BinaryColor;
-    type Error = core::convert::Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        for Pixel(p, c) in pixels {
-            if p.x >= 0 && p.y >= 0 && (p.x as u32) < W && (p.y as u32) < H {
-                self.pixels[(p.y as u32 * W + p.x as u32) as usize] = c;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[entry]
+#[cfg_attr(target_arch = "arm", cortex_m_rt::entry)]
+#[cfg_attr(target_arch = "riscv32", riscv_rt::entry)]
 fn main() -> ! {
-    let mut fb = FrameBuffer {
-        pixels: [BinaryColor::Off; (W * H) as usize],
-    };
+    let mut fb = FrameBuffer::new();
 
     let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
     for i in 0..8u8 {
@@ -163,9 +139,127 @@ fn main() -> ! {
             }
         }
     }
+    // Gauge with threshold zones.
+    {
+        let mut gdata: StaticDataSeries<Point2D, 1> = StaticDataSeries::new();
+        let _ = gdata.push(Point2D::new(0.0, 75.0));
+        if let Ok(gauge) = GaugeChart::<BinaryColor>::builder()
+            .gauge_type(GaugeType::Semicircle)
+            .value_range(0.0, 100.0)
+            .radius(20)
+            .needle_style(NeedleShape::Arrow, BinaryColor::On, 0.8, 1)
+            .add_threshold_zone(0.0, 30.0, BinaryColor::On)
+            .add_threshold_zone(30.0, 70.0, BinaryColor::Off)
+            .add_threshold_zone(70.0, 100.0, BinaryColor::On)
+            .build()
+        {
+            let _ = gauge.draw(
+                black_box(&gdata),
+                gauge.config(),
+                viewport,
+                black_box(&mut fb),
+            );
+        }
+    }
+    black_box(&fb);
+
+    // Scatter chart.
+    if let Ok(chart) = ScatterChart::<BinaryColor>::builder().build() {
+        let _ = chart.draw(
+            black_box(&data),
+            chart.config(),
+            viewport,
+            black_box(&mut fb),
+        );
+    }
+    black_box(&fb);
+
+    // Stacked bars and stacked lines (two layers).
+    {
+        let mut stacked: StackedData<Point2D, 256> = StackedData::new();
+        for layer in 0..2u8 {
+            let mut s: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+            for i in 0..4u8 {
+                let _ = s.push(Point2D::new(f32::from(i), f32::from(i + layer + 1)));
+            }
+            let _ = stacked.add_layer(s, "L", Rgb565::new(10, 20, 10));
+        }
+        let bars = AnimatedStackedBarChart::<BinaryColor>::new();
+        let _ = bars.draw(
+            black_box(&stacked),
+            &ChartConfig::default(),
+            viewport,
+            black_box(&mut fb),
+        );
+        let lines = AnimatedStackedLineChart::<BinaryColor>::new();
+        let _ = lines.draw(
+            black_box(&stacked),
+            &ChartConfig::default(),
+            viewport,
+            black_box(&mut fb),
+        );
+    }
+    black_box(&fb);
+
+    // Curve chart.
+    if let Ok(chart) = CurveChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .build()
+    {
+        let _ = chart.draw(
+            black_box(&data),
+            chart.config(),
+            viewport,
+            black_box(&mut fb),
+        );
+    }
+    black_box(&fb);
+
+    // Line chart with axes and grid, plus a legend.
+    {
+        let x_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            8.0,
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+        );
+        let y_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            64.0,
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        );
+        let mut grid = GridSystem::<BinaryColor>::new();
+        grid.set_enabled(true);
+        if let Ok(chart) = LineChart::<BinaryColor>::builder()
+            .line_color(BinaryColor::On)
+            .with_x_axis(x_axis)
+            .with_y_axis(y_axis)
+            .with_grid(grid)
+            .build()
+        {
+            let _ = chart.draw(
+                black_box(&data),
+                chart.config(),
+                viewport,
+                black_box(&mut fb),
+            );
+        }
+        if let Ok(builder) =
+            StandardLegendBuilder::<BinaryColor>::new().add_line_entry("A", BinaryColor::On)
+        {
+            if let Ok(legend) = builder.build() {
+                let _ = StandardLegendRenderer::new().render(
+                    black_box(&legend),
+                    Rectangle::new(Point::new(2, 2), Size::new(40, 12)),
+                    black_box(&mut fb),
+                );
+            }
+        }
+    }
     black_box(&fb);
 
     loop {
-        cortex_m::asm::nop();
+        core::hint::spin_loop();
     }
 }

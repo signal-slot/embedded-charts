@@ -16,6 +16,7 @@
 use crate::math::{Math, NumericConversion};
 use embedded_graphics::pixelcolor::Rgb888;
 use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::Pixel;
 
 /// Blending configuration for anti-aliased rendering.
@@ -53,6 +54,13 @@ impl<C: PixelColor> AntiAlias<C> {
     /// slice: blend against that slice's color instead.
     pub fn with_background(self, background: C) -> Self {
         Self { background, ..self }
+    }
+
+    /// `fg` blended over `bg` with coverage `t` in `[0, 1]`, as the
+    /// renderers in this module blend edge pixels.
+    #[cfg(feature = "pie")]
+    pub(crate) fn mix(&self, bg: C, fg: C, t: f32) -> C {
+        (self.from_rgb)(blend((self.to_rgb)(bg), (self.to_rgb)(fg), t))
     }
 }
 
@@ -251,18 +259,79 @@ where
     let y1 = ((center.1 + pad) as i32 + 1).min(clip_y1);
 
     for py in y0..=y1 {
-        for px in x0..=x1 {
-            let c = cov(px as f32 - center.0, py as f32 - center.1);
-            if c <= 0.0 {
-                continue;
-            }
-            let c = if c >= 1.0 {
-                color
-            } else {
-                (aa.from_rgb)(blend(bg, fg, c))
-            };
-            target.draw_iter(core::iter::once(Pixel(Point::new(px, py), c)))?;
+        let dy = py as f32 - center.1;
+        fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
+            cov(px as f32 - center.0, dy)
+        })?;
+    }
+    Ok(())
+}
+
+/// Draw one pixel row `y`, columns `x0..=x1` (already clipped), from the
+/// per-pixel coverage `cov(x)`.
+///
+/// Pixels with coverage `<= 0` are skipped. Each run of fully covered
+/// pixels (coverage `>= 1`) is sent as a single `fill_solid` of a
+/// one-pixel-high rectangle in `color`. Partially covered pixels are
+/// blended from `bg` towards `fg` (the RGB forms of the background and of
+/// `color`) and sent through `draw_iter`, one call for each stretch of the
+/// row between full runs. Each pixel is written at most once, with the
+/// same color a per-pixel loop would give.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fill_coverage_row<C, D, F>(
+    y: i32,
+    x0: i32,
+    x1: i32,
+    color: C,
+    bg: Rgb888,
+    fg: Rgb888,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+    mut cov: F,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    F: FnMut(i32) -> f32,
+{
+    let from_rgb = aa.from_rgb;
+    let mut px = x0;
+    while px <= x1 {
+        let c = cov(px);
+        if c <= 0.0 {
+            px += 1;
+            continue;
         }
+        if c >= 1.0 {
+            let start = px;
+            px += 1;
+            while px <= x1 && cov(px) >= 1.0 {
+                px += 1;
+            }
+            let run = Rectangle::new(Point::new(start, y), Size::new((px - start) as u32, 1));
+            target.fill_solid(&run, color)?;
+            continue;
+        }
+        // A partial pixel: batch it with the following partial (or empty)
+        // pixels up to the next fully covered one, which is left for the
+        // outer loop (its coverage is evaluated again there).
+        let first = Pixel(Point::new(px, y), from_rgb(blend(bg, fg, c)));
+        px += 1;
+        let rest = core::iter::from_fn(|| {
+            while px <= x1 {
+                let c = cov(px);
+                if c >= 1.0 {
+                    return None;
+                }
+                let x = px;
+                px += 1;
+                if c > 0.0 {
+                    return Some(Pixel(Point::new(x, y), from_rgb(blend(bg, fg, c))));
+                }
+            }
+            None
+        });
+        target.draw_iter(core::iter::once(first).chain(rest))?;
     }
     Ok(())
 }
@@ -681,5 +750,82 @@ mod tests {
         assert!((c.g() as i32 - 128).abs() <= 2, "{c:?}");
         // Interior is still exactly the color.
         assert_eq!(at(&d, 32, 32), Some(FG));
+    }
+
+    /// The former per-pixel loop of `fill_coverage`: one `draw_iter` call
+    /// per covered pixel of the clipped box.
+    fn per_pixel_reference<F: Fn(f32, f32) -> f32>(
+        center: (f32, f32),
+        reach: f32,
+        color: Rgb888,
+        aa: &AntiAlias<Rgb888>,
+        target: &mut MockDisplay<Rgb888>,
+        cov: F,
+    ) {
+        let (bg, fg) = ((aa.to_rgb)(aa.background), (aa.to_rgb)(color));
+        let pad = reach + 1.0;
+        let x0 = ((center.0 - pad) as i32).max(0);
+        let x1 = ((center.0 + pad) as i32 + 1).min(63);
+        let y0 = ((center.1 - pad) as i32).max(0);
+        let y1 = ((center.1 + pad) as i32 + 1).min(63);
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let c = cov(px as f32 - center.0, py as f32 - center.1);
+                if c <= 0.0 {
+                    continue;
+                }
+                let c = if c >= 1.0 {
+                    color
+                } else {
+                    (aa.from_rgb)(blend(bg, fg, c))
+                };
+                target
+                    .draw_iter(core::iter::once(Pixel(Point::new(px, py), c)))
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn row_spans_match_per_pixel_loop() {
+        let color = Rgb888::new(200, 90, 30);
+        let aa = AntiAlias::over(Rgb888::new(10, 20, 250));
+        // (center, outer radius, inner radius, start angle, end angle)
+        type Case = ((f32, f32), f32, f32, f32, f32);
+        let cases: [Case; 5] = [
+            ((31.3, 30.6), 20.2, 0.0, 0.0, TAU),
+            ((32.0, 32.0), 25.0, 11.5, 0.0, TAU),
+            ((30.5, 33.2), 22.0, 0.0, 0.4, 2.1),
+            ((33.0, 29.0), 24.0, 8.0, 1.0, 1.0 + 1.3 * PI),
+            ((3.0, 60.0), 18.0, 0.0, 0.0, TAU), // clipped
+        ];
+        for (center, outer, inner, start, end) in cases {
+            let mut spans = display();
+            fill_aa_sector(center, outer, inner, start, end, color, &aa, &mut spans).unwrap();
+
+            let mut sweep = end - start;
+            if sweep < 0.0 {
+                sweep += TAU;
+            }
+            let (sx, sy) = screen_direction(start);
+            let (ex, ey) = screen_direction(start + sweep);
+            let mut reference = display();
+            per_pixel_reference(center, outer, color, &aa, &mut reference, |dx, dy| {
+                let d = sqrt(dx * dx + dy * dy);
+                let radial = outer_coverage(d, outer).min(inner_coverage(d, inner));
+                if sweep >= TAU || radial <= 0.0 {
+                    return radial;
+                }
+                let c_start = (dx * sy - dy * sx + 0.5).clamp(0.0, 1.0);
+                let c_end = (dy * ex - dx * ey + 0.5).clamp(0.0, 1.0);
+                let angular = if sweep > PI {
+                    c_start.max(c_end)
+                } else {
+                    c_start.min(c_end)
+                };
+                radial.min(angular)
+            });
+            spans.assert_eq(&reference);
+        }
     }
 }

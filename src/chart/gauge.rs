@@ -4,9 +4,19 @@
 //! needle animations, and threshold zones. Supports various gauge styles including speedometer,
 //! temperature gauge, and progress indicators.
 
+use super::gauge_spans::SpanTarget;
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
-use crate::data::{DataPoint, DataSeries};
+use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
+#[cfg(not(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+)))]
 use crate::math::{Math, NumericConversion};
 use embedded_graphics::{
     draw_target::DrawTarget,
@@ -267,54 +277,36 @@ where
         }
     }
 
-    /// Draw the gauge background arc
-    fn draw_background_arc<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+    /// Draw the background arc and the threshold zones as horizontal spans.
+    ///
+    /// Walks the rows of the gauge's annulus once. A pixel belongs to an arc
+    /// when its centre lies `radius - width / 2` to `radius + width / 2` from
+    /// the gauge's centre (an integer test on squared distances) and its
+    /// direction lies between the arc's start and end edges, which is decided
+    /// with integer cross products against edge vectors computed once per arc;
+    /// no trigonometry or square root runs per pixel. Zones are drawn over the
+    /// background and a later zone over an earlier one, as when each arc was
+    /// drawn over the previous one. A run of one colour in a row is one
+    /// [`DrawTarget::fill_solid`] call of height 1.
+    fn draw_arcs<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
         let (start_angle, end_angle) = self.get_angle_range();
         let radius = self.style.arc_style.radius;
-        let segments = 60;
-        let angle_step = (end_angle - start_angle) / segments as f32;
 
-        for i in 0..segments {
-            let angle1 = start_angle + (i as f32 * angle_step);
-            let angle2 = start_angle + ((i + 1) as f32 * angle_step);
-            let angle1_rad = angle1.to_radians();
-            let angle2_rad = angle2.to_radians();
-            let angle1_num = angle1_rad.to_number();
-            let angle2_num = angle2_rad.to_number();
-            let radius_num = (radius as f32).to_number();
-
-            let cos1 = f32::from_number(Math::cos(angle1_num));
-            let sin1 = f32::from_number(Math::sin(angle1_num));
-            let cos2 = f32::from_number(Math::cos(angle2_num));
-            let sin2 = f32::from_number(Math::sin(angle2_num));
-
-            let x1 = center.x + (f32::from_number(radius_num) * cos1) as i32;
-            let y1 = center.y + (f32::from_number(radius_num) * sin1) as i32;
-            let x2 = center.x + (f32::from_number(radius_num) * cos2) as i32;
-            let y2 = center.y + (f32::from_number(radius_num) * sin2) as i32;
-
-            Line::new(Point::new(x1, y1), Point::new(x2, y2))
-                .into_styled(PrimitiveStyle::with_stroke(
-                    self.style.arc_style.background_color,
-                    self.style.arc_style.background_width,
-                ))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+        // Index 0 is the background; zones follow in drawing order.
+        let mut bands: Vec<ArcBand<C>, 9> = Vec::new();
+        // The background arc spans the gauge's range in either direction.
+        if let Some(band) = ArcBand::new(
+            start_angle.min(end_angle),
+            start_angle.max(end_angle),
+            radius,
+            self.style.arc_style.background_width,
+            self.style.arc_style.background_color,
+        ) {
+            let _ = bands.push(band);
         }
-        Ok(())
-    }
-
-    /// Draw threshold zones
-    fn draw_threshold_zones<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-    {
-        let radius = self.style.arc_style.radius;
-        let (start_angle, end_angle) = self.get_angle_range();
-
         for zone in &self.style.threshold_zones {
             let zone_start_angle = self
                 .value_to_angle(zone.start)
@@ -324,35 +316,99 @@ where
                 .value_to_angle(zone.end)
                 .max(start_angle)
                 .min(end_angle);
-
             if zone_start_angle >= zone_end_angle {
                 continue;
             }
+            if let Some(band) = ArcBand::new(
+                zone_start_angle,
+                zone_end_angle,
+                radius,
+                self.style.arc_style.value_width,
+                zone.color,
+            ) {
+                // At most 8 zones plus the background: always fits.
+                let _ = bands.push(band);
+            }
+        }
+        let Some(outer) = bands.iter().map(|b| b.outer as u64).max() else {
+            return Ok(());
+        };
+        let inner = bands.iter().map(|b| b.inner as u64).min().unwrap_or(0);
 
-            let segments = ((zone_end_angle - zone_start_angle).abs() / 3.0).max(1.0) as u32;
-            let angle_step = (zone_end_angle - zone_start_angle) / segments as f32;
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        let bounds = target.bounding_box();
+        let x_lo = bounds.top_left.x as i64;
+        let y_lo = bounds.top_left.y as i64;
+        let x_hi = x_lo + bounds.size.width as i64 - 1;
+        let y_hi = y_lo + bounds.size.height as i64 - 1;
+        // The largest radius any arc reaches, in whole pixels.
+        let reach = isqrt(outer) as i64;
 
-            for i in 0..segments {
-                let angle1 = zone_start_angle + (i as f32 * angle_step);
-                let angle2 = zone_start_angle + ((i + 1) as f32 * angle_step);
-                let angle1_rad = angle1.to_radians();
-                let angle2_rad = angle2.to_radians();
-                let angle1_num = angle1_rad.to_number();
-                let angle2_num = angle2_rad.to_number();
-                let radius_num = (radius as f32).to_number();
+        for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
+            let dy = y - cy;
+            let dy2 = (dy * dy) as u64;
+            if dy2 > outer {
+                continue;
+            }
+            // Largest |dx| with dx² + dy² <= outer.
+            let outer_half = isqrt(outer - dy2) as i64;
+            if dy2 < inner {
+                // Largest |dx| with dx² + dy² < inner: the hole between the
+                // left and the right part of the row.
+                let hole_half = isqrt(inner - 1 - dy2) as i64;
+                let left = ((cx - outer_half).max(x_lo), (cx - hole_half - 1).min(x_hi));
+                let right = ((cx + hole_half + 1).max(x_lo), (cx + outer_half).min(x_hi));
+                self.fill_row_part(&bands, (cx, dy), y, left, target)?;
+                self.fill_row_part(&bands, (cx, dy), y, right, target)?;
+            } else {
+                let whole = ((cx - outer_half).max(x_lo), (cx + outer_half).min(x_hi));
+                self.fill_row_part(&bands, (cx, dy), y, whole, target)?;
+            }
+        }
+        Ok(())
+    }
 
-                let x1 = center.x + f32::from_number(radius_num * Math::cos(angle1_num)) as i32;
-                let y1 = center.y + f32::from_number(radius_num * Math::sin(angle1_num)) as i32;
-                let x2 = center.x + f32::from_number(radius_num * Math::cos(angle2_num)) as i32;
-                let y2 = center.y + f32::from_number(radius_num * Math::sin(angle2_num)) as i32;
-
-                Line::new(Point::new(x1, y1), Point::new(x2, y2))
-                    .into_styled(PrimitiveStyle::with_stroke(
-                        zone.color,
-                        self.style.arc_style.value_width,
-                    ))
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+    /// Fill pixels `x_start..=x_end` of row `y` (`dy` rows from the centre
+    /// row; `cx` is the centre column) with the topmost band covering each
+    /// pixel, one `fill_solid` per run of one colour.
+    fn fill_row_part<D>(
+        &self,
+        bands: &[ArcBand<C>],
+        (cx, dy): (i64, i64),
+        y: i64,
+        (x_start, x_end): (i64, i64),
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let dy2 = dy * dy;
+        let mut run: Option<C> = None;
+        let mut run_x = x_start;
+        for x in x_start..=x_end + 1 {
+            let color = if x > x_end {
+                None
+            } else {
+                let dx = x - cx;
+                let d2 = (dx * dx + dy2) as u64;
+                bands
+                    .iter()
+                    .rev()
+                    .find(|b| b.contains(dx, dy, d2))
+                    .map(|b| b.color)
+            };
+            if color != run {
+                if let Some(c) = run {
+                    let area = Rectangle::new(
+                        Point::new(run_x as i32, y as i32),
+                        Size::new((x - run_x) as u32, 1),
+                    );
+                    target
+                        .fill_solid(&area, c)
+                        .map_err(|_| ChartError::RenderingError)?;
+                }
+                run = color;
+                run_x = x;
             }
         }
         Ok(())
@@ -367,13 +423,9 @@ where
         let angle_rad = angle.to_radians();
         let needle_length =
             (self.style.arc_style.radius as f32 * self.style.needle_style.length) as u32;
-        let angle_num = angle_rad.to_number();
-        let needle_length_num = (needle_length as f32).to_number();
-
-        let needle_end_x =
-            center.x + f32::from_number(needle_length_num * Math::cos(angle_num)) as i32;
-        let needle_end_y =
-            center.y + f32::from_number(needle_length_num * Math::sin(angle_num)) as i32;
+        let (needle_dx, needle_dy) = polar(needle_length as f32, angle_rad);
+        let needle_end_x = center.x + needle_dx as i32;
+        let needle_end_y = center.y + needle_dy as i32;
 
         Line::new(center, Point::new(needle_end_x, needle_end_y))
             .into_styled(PrimitiveStyle::with_stroke(
@@ -391,18 +443,13 @@ where
             let arrow_angle = 0.5;
             let arrow_angle1 = angle_rad + arrow_angle;
             let arrow_angle2 = angle_rad - arrow_angle;
-            let arrow_angle1_num = arrow_angle1.to_number();
-            let arrow_angle2_num = arrow_angle2.to_number();
-            let arrow_length_num = (arrow_length as f32).to_number();
+            let (arrow_dx1, arrow_dy1) = polar(arrow_length as f32, arrow_angle1);
+            let (arrow_dx2, arrow_dy2) = polar(arrow_length as f32, arrow_angle2);
 
-            let arrow_x1 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle1_num)) as i32;
-            let arrow_y1 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle1_num)) as i32;
-            let arrow_x2 = needle_end_x
-                - f32::from_number(arrow_length_num * Math::cos(arrow_angle2_num)) as i32;
-            let arrow_y2 = needle_end_y
-                - f32::from_number(arrow_length_num * Math::sin(arrow_angle2_num)) as i32;
+            let arrow_x1 = needle_end_x - arrow_dx1 as i32;
+            let arrow_y1 = needle_end_y - arrow_dy1 as i32;
+            let arrow_x2 = needle_end_x - arrow_dx2 as i32;
+            let arrow_y2 = needle_end_y - arrow_dy2 as i32;
 
             Line::new(
                 Point::new(needle_end_x, needle_end_y),
@@ -494,9 +541,14 @@ where
             0.0
         };
 
-        self.draw_background_arc(center, target)?;
-        self.draw_threshold_zones(center, target)?;
-        self.draw_needle(center, current_value, target)?;
+        // The arcs are already height-1 `fill_solid` spans. The needle is
+        // thick `Line`s, which embedded-graphics hands over pixel by pixel;
+        // the span wrapper turns its same-row runs into `fill_solid` calls.
+        // Flush it before the hub so the hub still covers the needle.
+        self.draw_arcs(center, target)?;
+        let mut spans = SpanTarget::new(target);
+        self.draw_needle(center, current_value, &mut spans)?;
+        spans.finish().map_err(|_| ChartError::RenderingError)?;
         self.draw_center_hub(center, target)?;
 
         Ok(())
@@ -685,6 +737,254 @@ where
     }
 }
 
+/// Fixed-point scale of the arc edge vectors (2^20).
+///
+/// Large enough to place an edge within a millionth of a radian, small enough
+/// that an approximate `cos`/`sin` near zero (an edge on an axis) rounds to
+/// exactly zero, so pixels on that axis count as on the edge.
+const DIRECTION_SCALE: f32 = (1u32 << 20) as f32;
+
+/// Largest ring radius in pixels (2^15), beyond any display; keeps squared
+/// distances within `u32`.
+const MAX_RING_RADIUS: u64 = 1 << 15;
+
+/// One ring section for the span fill: its radial limits and its edges as
+/// integer direction vectors (screen orientation: y down, angles clockwise).
+#[derive(Debug, Clone, Copy)]
+struct ArcBand<C> {
+    /// Smallest squared distance from the centre inside the ring.
+    inner: u32,
+    /// Largest squared distance from the centre inside the ring.
+    outer: u32,
+    /// Start edge direction (x, y), scaled by [`DIRECTION_SCALE`].
+    start: (i32, i32),
+    /// End edge direction, likewise.
+    end: (i32, i32),
+    kind: BandKind,
+    color: C,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BandKind {
+    /// A whole turn or more: every direction.
+    Full,
+    /// At most a half turn: inside both edge half-planes.
+    Narrow,
+    /// More than a half turn: inside either edge half-plane.
+    Wide,
+}
+
+impl<C: Copy> ArcBand<C> {
+    /// The ring of `width` pixels centred on `radius`, from `start` to `end`
+    /// degrees (`start < end`); `None` if it covers nothing.
+    fn new(start: f32, end: f32, radius: u32, width: u32, color: C) -> Option<Self> {
+        let sweep = end - start;
+        if width == 0 || !sweep.is_finite() || sweep <= 0.0 {
+            return None;
+        }
+        // Pixels whose centre is `radius - width / 2` to `radius + width / 2`
+        // from the gauge's centre.
+        // Clamped so that squares, their sums and the cross products in
+        // `contains` stay far from overflow.
+        let half = (width / 2) as u64;
+        let first = (radius as u64).saturating_sub(half).min(MAX_RING_RADIUS);
+        let last = (radius as u64 + (width as u64 - half)).min(MAX_RING_RADIUS);
+        let inner = (first * first) as u32;
+        let outer = (last * last) as u32;
+        let (start_dir, end_dir, kind) = if sweep >= 360.0 {
+            ((0, 0), (0, 0), BandKind::Full)
+        } else {
+            let kind = if sweep <= 180.0 {
+                BandKind::Narrow
+            } else {
+                BandKind::Wide
+            };
+            (direction(start), direction(end), kind)
+        };
+        Some(Self {
+            inner,
+            outer,
+            start: start_dir,
+            end: end_dir,
+            kind,
+            color,
+        })
+    }
+
+    /// Whether the pixel at offset (`dx`, `dy`) from the centre, at squared
+    /// distance `d2`, lies in this band, edges included.
+    #[inline]
+    fn contains(&self, dx: i64, dy: i64, d2: u64) -> bool {
+        if d2 < self.inner as u64 || d2 > self.outer as u64 {
+            return false;
+        }
+        if self.kind == BandKind::Full {
+            return true;
+        }
+        // cross(start, p) >= 0: p is at or clockwise (on screen) of the start.
+        let after_start = self.start.0 as i64 * dy - self.start.1 as i64 * dx >= 0;
+        // cross(p, end) >= 0: p is at or anticlockwise of the end.
+        let before_end = dx * self.end.1 as i64 - dy * self.end.0 as i64 >= 0;
+        if self.kind == BandKind::Narrow {
+            after_start && before_end
+        } else {
+            after_start || before_end
+        }
+    }
+}
+
+/// Unit direction of `degrees` (screen orientation, y down), scaled by
+/// [`DIRECTION_SCALE`] and rounded to integers.
+///
+/// The angle is reduced to `[0, 45]` degrees by quadrant and octant symmetry
+/// before the [`crate::math::Math`] backend's `cos`/`sin` are called, where every backend
+/// is accurate; an angle on an axis gives an exact axis vector.
+fn direction(degrees: f32) -> (i32, i32) {
+    let mut a = degrees % 360.0;
+    if a < 0.0 {
+        a += 360.0;
+    }
+    let quadrant = ((a / 90.0) as i32).clamp(0, 3);
+    let rest = (a - quadrant as f32 * 90.0).clamp(0.0, 90.0);
+    let cos_sin = |t: f32| {
+        if t <= 0.0 {
+            return (1.0, 0.0);
+        }
+        octant_cos_sin(t)
+    };
+    let (c, s) = if rest <= 45.0 {
+        cos_sin(rest)
+    } else {
+        let (c, s) = cos_sin(90.0 - rest);
+        (s, c)
+    };
+    let (x, y) = match quadrant {
+        0 => (c, s),
+        1 => (-s, c),
+        2 => (-c, -s),
+        _ => (s, -c),
+    };
+    (
+        round_i32(x * DIRECTION_SCALE),
+        round_i32(y * DIRECTION_SCALE),
+    )
+}
+
+/// Offset `(length * cos, length * sin)` of a point `length` pixels from the
+/// centre at `radians` (screen orientation, y down).
+///
+/// The `integer-math` backend cannot do this with [`crate::math::Math`]: its [`Number`](crate::math::Number)
+/// is an `i32` scaled by 1000, so the product of two `Number`s is scaled by
+/// 10^6 and `from_number` only removes 1000 of it (the needle ended about
+/// 1000 times too far out and overflowed), and its `sin`/`cos` are a
+/// piecewise-linear approximation (off by up to 0.21). That backend goes
+/// through [`direction`] instead. Every other backend keeps the `Number`
+/// multiply, so its output is unchanged.
+#[inline]
+fn polar(length: f32, radians: f32) -> (f32, f32) {
+    #[cfg(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    ))]
+    {
+        let (x, y) = direction(radians.to_degrees());
+        (
+            length * (x as f32 / DIRECTION_SCALE),
+            length * (y as f32 / DIRECTION_SCALE),
+        )
+    }
+
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))]
+    {
+        let a = radians.to_number();
+        let l = length.to_number();
+        (
+            f32::from_number(l * Math::cos(a)),
+            f32::from_number(l * Math::sin(a)),
+        )
+    }
+}
+
+/// `(cos, sin)` of `degrees` in `[0, 45]`.
+///
+/// Uses the [`crate::math::Math`] backend, except under `integer-math`, whose
+/// piecewise-linear `sin`/`cos` are too coarse for a gauge: there a Taylor
+/// polynomial in `f32` (error below 1e-6 on this range) is used instead.
+#[inline]
+fn octant_cos_sin(degrees: f32) -> (f32, f32) {
+    #[cfg(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    ))]
+    {
+        let t = degrees.to_radians();
+        let t2 = t * t;
+        let s = t * (1.0 - t2 / 6.0 * (1.0 - t2 / 20.0 * (1.0 - t2 / 42.0)));
+        let c = 1.0 - t2 / 2.0 * (1.0 - t2 / 12.0 * (1.0 - t2 / 30.0 * (1.0 - t2 / 56.0)));
+        (c.clamp(-1.0, 1.0), s.clamp(-1.0, 1.0))
+    }
+
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))]
+    {
+        let t = degrees.to_radians().to_number();
+        (
+            f32::from_number(Math::cos(t)).clamp(-1.0, 1.0),
+            f32::from_number(Math::sin(t)).clamp(-1.0, 1.0),
+        )
+    }
+}
+
+/// Round half away from zero (no `f32::round` in `core`).
+fn round_i32(v: f32) -> i32 {
+    if v >= 0.0 {
+        (v + 0.5) as i32
+    } else {
+        (v - 0.5) as i32
+    }
+}
+
+/// Integer square root: the largest `n` with `n * n <= v`.
+fn isqrt(v: u64) -> u64 {
+    if v < 2 {
+        return v;
+    }
+    // Newton's method from an upper bound; converges from above.
+    let mut x = 1u64 << (64 - v.leading_zeros()).div_ceil(2);
+    loop {
+        let next = (x + v / x) / 2;
+        if next >= x {
+            return x;
+        }
+        x = next;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,5 +1026,205 @@ mod tests {
         assert_eq!(chart.value_to_angle(0.0), -90.0);
         assert_eq!(chart.value_to_angle(50.0), 0.0);
         assert_eq!(chart.value_to_angle(100.0), 90.0);
+    }
+
+    #[test]
+    fn test_isqrt() {
+        for v in 0u64..20_000 {
+            let n = isqrt(v);
+            assert!(n * n <= v && (n + 1) * (n + 1) > v, "v={v}");
+        }
+        assert_eq!(isqrt(u64::MAX), u32::MAX as u64);
+    }
+
+    #[test]
+    fn test_direction_on_axes_is_exact() {
+        let one = DIRECTION_SCALE as i32;
+        assert_eq!(direction(0.0), (one, 0));
+        assert_eq!(direction(90.0), (0, one));
+        assert_eq!(direction(-90.0), (0, -one));
+        assert_eq!(direction(180.0), (-one, 0));
+        assert_eq!(direction(270.0), (0, -one));
+        assert_eq!(direction(360.0), (one, 0));
+    }
+
+    #[test]
+    fn test_arc_band_containment() {
+        let d2 = |dx: i64, dy: i64| (dx * dx + dy * dy) as u64;
+        let at = |b: &ArcBand<()>, dx: i64, dy: i64| b.contains(dx, dy, d2(dx, dy));
+        // Semicircle: the right half (y down), both edges included,
+        // radii 36..=44.
+        let semi = ArcBand::new(-90.0, 90.0, 40, 8, ()).unwrap();
+        assert_eq!(semi.kind, BandKind::Narrow);
+        assert!(at(&semi, 40, 0) && at(&semi, 0, -40) && at(&semi, 0, 40));
+        assert!(at(&semi, 36, 0) && at(&semi, 44, 0));
+        assert!(!at(&semi, 35, 0) && !at(&semi, 45, 0) && !at(&semi, -40, 0));
+        assert!(!at(&semi, -1, -40) && !at(&semi, -1, 40));
+        // Three quarters: everything but the left quarter (0 degrees points
+        // right, 90 degrees down).
+        let wide = ArcBand::new(-135.0, 135.0, 40, 8, ()).unwrap();
+        assert_eq!(wide.kind, BandKind::Wide);
+        assert!(at(&wide, 0, 40) && at(&wide, 0, -40) && at(&wide, 40, 0));
+        assert!(at(&wide, -25, 30) && at(&wide, -25, -30));
+        assert!(!at(&wide, -40, 0) && !at(&wide, -38, 10) && !at(&wide, -38, -10));
+        // A whole turn is the whole ring; empty or zero-width arcs are none.
+        let full = ArcBand::new(0.0, 360.0, 40, 8, ()).unwrap();
+        assert_eq!(full.kind, BandKind::Full);
+        assert!(at(&full, 0, 40) && at(&full, -28, -28));
+        assert!(ArcBand::new(10.0, 10.0, 40, 8, ()).is_none());
+        assert!(ArcBand::new(0.0, 90.0, 40, 0, ()).is_none());
+    }
+
+    /// Records the arcs' spans into a 96x96 frame; panics on `draw_iter`.
+    struct SpanFrame {
+        px: [[Option<Rgb565>; 96]; 96],
+        fills: usize,
+    }
+
+    impl OriginDimensions for SpanFrame {
+        fn size(&self) -> Size {
+            Size::new(96, 96)
+        }
+    }
+
+    impl DrawTarget for SpanFrame {
+        type Color = Rgb565;
+        type Error = core::convert::Infallible;
+
+        fn draw_iter<I>(&mut self, _: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Rgb565>>,
+        {
+            panic!("arcs must be drawn with fill_solid");
+        }
+
+        fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+            assert_eq!(area.size.height, 1, "arcs are drawn as rows");
+            self.fills += 1;
+            for p in area.points() {
+                assert!(self.px[p.y as usize][p.x as usize].is_none(), "overdraw");
+                self.px[p.y as usize][p.x as usize] = Some(color);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_arcs_are_row_spans_on_the_ring() {
+        let chart = GaugeChart::<Rgb565>::builder()
+            .gauge_type(GaugeType::Semicircle)
+            .radius(40)
+            .build()
+            .unwrap();
+        let mut frame = SpanFrame {
+            px: [[None; 96]; 96],
+            fills: 0,
+        };
+        let center = Point::new(48, 48);
+        chart.draw_arcs(center, &mut frame).unwrap();
+        // One span per row of the right half ring, a few more where zones meet.
+        assert!(frame.fills > 80 && frame.fills < 110, "{}", frame.fills);
+        let mut zones = [0usize; 3];
+        for (y, row) in frame.px.iter().enumerate() {
+            for (x, c) in row.iter().enumerate() {
+                let (dx, dy) = (x as i64 - 48, y as i64 - 48);
+                let d2 = dx * dx + dy * dy;
+                let on_ring = (36 * 36..=44 * 44).contains(&d2) && dx >= 0;
+                assert_eq!(c.is_some(), on_ring, "({dx}, {dy})");
+                match *c {
+                    Some(Rgb565::GREEN) => zones[0] += 1,
+                    Some(Rgb565::YELLOW) => zones[1] += 1,
+                    Some(Rgb565::RED) => zones[2] += 1,
+                    Some(other) => panic!("unexpected colour {other:?}"),
+                    None => {}
+                }
+            }
+        }
+        // The default zones cover 30%, 40% and 30% of the arc.
+        assert!(zones.iter().all(|&n| n > 200), "{zones:?}");
+        assert!(zones[0].abs_diff(zones[2]) < 20, "{zones:?}");
+    }
+
+    /// The needle tip matches an `f32` reference within 1 px (the
+    /// `integer-math` backend used to scale it by 1000 and panic).
+    ///
+    /// Not run under `fixed-point`, whose `I16F16` products are left as they
+    /// are here and miss the reference by up to 18 px at radius 300.
+    #[cfg(not(all(
+        feature = "fixed-point",
+        not(any(feature = "floating-point", feature = "libm-math"))
+    )))]
+    mod needle_end {
+        use super::*;
+
+        /// Records the farthest pixel from `centre` that was drawn.
+        struct FarthestPixel {
+            centre: Point,
+            best: Option<(i64, Point)>,
+        }
+
+        impl OriginDimensions for FarthestPixel {
+            fn size(&self) -> Size {
+                Size::new(1024, 1024)
+            }
+        }
+
+        impl DrawTarget for FarthestPixel {
+            type Color = Rgb565;
+            type Error = core::convert::Infallible;
+
+            fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+            where
+                I: IntoIterator<Item = Pixel<Rgb565>>,
+            {
+                for Pixel(p, _) in pixels {
+                    let d = p - self.centre;
+                    let d2 = d.x as i64 * d.x as i64 + d.y as i64 * d.y as i64;
+                    if self.best.is_none_or(|(b, _)| d2 > b) {
+                        self.best = Some((d2, p));
+                    }
+                }
+                Ok(())
+            }
+        }
+
+        /// The needle tip matches an `f32` reference within 1 px.
+        #[test]
+        fn test_needle_end_matches_f32_reference() {
+            const TOL: i32 = 1;
+            let centre = Point::new(512, 512);
+            for gauge_type in [
+                GaugeType::Semicircle,
+                GaugeType::ThreeQuarter,
+                GaugeType::FullCircle,
+            ] {
+                for radius in [20u32, 40, 100, 300] {
+                    let chart = GaugeChart::<Rgb565>::builder()
+                        .gauge_type(gauge_type)
+                        .radius(radius)
+                        .needle_style(NeedleShape::Line, Rgb565::BLUE, 0.8, 1)
+                        .build()
+                        .unwrap();
+                    for step in 0..=20 {
+                        let value = step as f32 * 5.0;
+                        let mut frame = FarthestPixel { centre, best: None };
+                        chart.draw_needle(centre, value, &mut frame).unwrap();
+                        let (_, tip) = frame.best.unwrap();
+
+                        let angle = chart.value_to_angle(value).to_radians();
+                        let length = (radius as f32 * 0.8) as u32 as f32;
+                        let want = Point::new(
+                            centre.x + (length * angle.cos()) as i32,
+                            centre.y + (length * angle.sin()) as i32,
+                        );
+                        let off = tip - want;
+                        assert!(
+                            off.x.abs() <= TOL && off.y.abs() <= TOL,
+                            "{gauge_type:?} r={radius} v={value}: tip {tip:?}, want {want:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

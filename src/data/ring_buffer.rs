@@ -13,6 +13,7 @@ use heapless::Vec as HeaplessVec;
 
 /// Configuration for ring buffer behavior
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct RingBufferConfig {
     /// Behavior when buffer is full
     pub overflow_mode: OverflowMode,
@@ -26,6 +27,7 @@ pub struct RingBufferConfig {
 
 /// Overflow behavior when buffer is full
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OverflowMode {
     /// Overwrite oldest data (default)
     Overwrite,
@@ -37,6 +39,7 @@ pub enum OverflowMode {
 
 /// Event types for ring buffer notifications
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RingBufferEvent {
     /// New data added
     DataAdded,
@@ -77,6 +80,7 @@ struct DataBounds {
 
 /// Performance statistics for the ring buffer
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct RingBufferStats {
     /// Total writes
     pub total_writes: u64,
@@ -86,6 +90,42 @@ pub struct RingBufferStats {
     pub overflow_count: u64,
     /// Peak usage
     pub peak_usage: usize,
+}
+
+impl RingBufferConfig {
+    /// Creates a configuration with default values (same as [`Default::default`]).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets `overflow_mode`.
+    #[must_use]
+    pub fn with_overflow_mode(mut self, overflow_mode: OverflowMode) -> Self {
+        self.overflow_mode = overflow_mode;
+        self
+    }
+
+    /// Sets `enable_events`.
+    #[must_use]
+    pub fn with_enable_events(mut self, enable_events: bool) -> Self {
+        self.enable_events = enable_events;
+        self
+    }
+
+    /// Sets `preallocate`.
+    #[must_use]
+    pub fn with_preallocate(mut self, preallocate: bool) -> Self {
+        self.preallocate = preallocate;
+        self
+    }
+
+    /// Sets `track_bounds`.
+    #[must_use]
+    pub fn with_track_bounds(mut self, track_bounds: bool) -> Self {
+        self.track_bounds = track_bounds;
+        self
+    }
 }
 
 impl Default for RingBufferConfig {
@@ -147,7 +187,7 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         if self.is_full() {
             match self.config.overflow_mode {
                 OverflowMode::Reject => {
-                    return Err(ChartError::DataError(DataError::BUFFER_FULL));
+                    return Err(ChartError::DataError(DataError::BufferFull));
                 }
                 OverflowMode::Callback => {
                     self.trigger_event(RingBufferEvent::DataOverwritten);
@@ -165,7 +205,7 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
             // Buffer not full, just push
             self.data
                 .push(value)
-                .map_err(|_| ChartError::DataError(DataError::BUFFER_FULL))?;
+                .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
         } else {
             // Buffer full, overwrite oldest
             let oldest_idx = self.write_pos % self.data.len();
@@ -492,10 +532,7 @@ mod tests {
 
     #[test]
     fn test_ring_buffer_overflow() {
-        let config = RingBufferConfig {
-            overflow_mode: OverflowMode::Overwrite,
-            ..Default::default()
-        };
+        let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Overwrite);
         let mut buffer: RingBuffer<Point2D, 3> = RingBuffer::with_config(config);
 
         // Fill the buffer
@@ -515,10 +552,7 @@ mod tests {
 
     #[test]
     fn test_ring_buffer_reject_mode() {
-        let config = RingBufferConfig {
-            overflow_mode: OverflowMode::Reject,
-            ..Default::default()
-        };
+        let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
         let mut buffer: RingBuffer<Point2D, 2> = RingBuffer::with_config(config);
 
         // Fill the buffer

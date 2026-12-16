@@ -2,7 +2,7 @@
 //!
 //! Draws `value ± error` whiskers (with optional end caps) in y and,
 //! optionally, in x. The renderer is standalone: it is meant to be drawn on
-//! top of a [`LineChart`](crate::chart::line::LineChart) or scatter chart
+//! top of a `LineChart` or scatter chart
 //! that uses the same data bounds, viewport and margins. It maps data to the
 //! screen exactly like `LineChart` does, so the bar centres coincide with the
 //! line vertices.
@@ -22,6 +22,7 @@
 //! # let _ = (&data, &renderer, Rectangle::new(Point::zero(), Size::new(10, 10)));
 //! ```
 
+use crate::chart::axis_line::axis_line_rect;
 use crate::chart::traits::Margins;
 use crate::data::{DataBounds, Point2D};
 use crate::error::{ChartError, ChartResult};
@@ -282,7 +283,19 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         let half = (self.style.cap_width / 2) as i32;
         let cap = self.style.cap_width > 0;
 
+        let width = self.style.line_width;
+        // Axis-aligned lines are drawn as one `fill_solid` rectangle (a single
+        // window set-up) instead of one pixel at a time; width 0 draws nothing
+        // and anything else keeps the styled `Line`.
         let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
+            if width == 0 {
+                return Ok(());
+            }
+            if let Some(rect) = axis_line_rect(a, b, width) {
+                return target
+                    .fill_solid(&rect, self.style.color)
+                    .map_err(|_| ChartError::RenderingError);
+            }
             Line::new(a, b)
                 .into_styled(stroke)
                 .draw(target)

@@ -27,17 +27,18 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 #[derive(Debug, Clone)]
 pub struct DefaultLegend<C: PixelColor> {
     /// Legend entries
-    pub entries: heapless::Vec<DefaultLegendEntry<C>, 8>,
+    entries: heapless::Vec<DefaultLegendEntry<C>, 8>,
     /// Legend position
-    pub position: LegendPosition,
+    position: LegendPosition,
     /// Legend orientation
-    pub orientation: LegendOrientation,
+    orientation: LegendOrientation,
     /// Legend style
-    pub style: LegendStyle<C>,
+    style: LegendStyle<C>,
 }
 
 /// Default legend entry implementation
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DefaultLegendEntry<C: PixelColor> {
     /// Label text
     pub label: heapless::String<32>,
@@ -45,6 +46,48 @@ pub struct DefaultLegendEntry<C: PixelColor> {
     pub entry_type: LegendEntryType<C>,
     /// Whether this entry is visible
     pub visible: bool,
+}
+
+impl<C: PixelColor> DefaultLegendEntry<C> {
+    /// Create a new visible legend entry
+    pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
+        let label = heapless::String::try_from(label)
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
+        Ok(Self {
+            label,
+            entry_type,
+            visible: true,
+        })
+    }
+
+    /// Set whether the entry is visible
+    #[must_use]
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
+
+impl<C: PixelColor> DefaultLegend<C> {
+    /// Legend entries
+    pub fn entries(&self) -> &[DefaultLegendEntry<C>] {
+        &self.entries
+    }
+
+    /// Legend position
+    pub fn position(&self) -> LegendPosition {
+        self.position
+    }
+
+    /// Legend orientation
+    pub fn orientation(&self) -> LegendOrientation {
+        self.orientation
+    }
+
+    /// Legend style
+    pub fn style(&self) -> &LegendStyle<C> {
+        &self.style
+    }
 }
 
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<C> {
@@ -61,7 +104,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
     /// Add an entry to the legend
     pub fn add_entry(&mut self, label: &str, entry_type: LegendEntryType<C>) -> ChartResult<()> {
         let label_string = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
 
         let entry = DefaultLegendEntry {
             label: label_string,
@@ -71,7 +114,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
 
         self.entries
             .push(entry)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
 
         Ok(())
     }
@@ -133,7 +176,7 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
 
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)?;
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
         Ok(())
     }
 
@@ -168,19 +211,11 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{
-            Circle, Line, PrimitiveStyle, Rectangle as EgRectangle,
-        };
+        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
-                let line_y = bounds.top_left.y + bounds.size.height as i32 / 2;
-                let line_start = Point::new(bounds.top_left.x + 2, line_y);
-                let line_end = Point::new(bounds.top_left.x + bounds.size.width as i32 - 2, line_y);
-
-                Line::new(line_start, line_end)
-                    .into_styled(PrimitiveStyle::with_stroke(*color, 1))
-                    .draw(target)
+                crate::legend::draw_symbol_line(bounds, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
@@ -231,7 +266,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
-            .map_err(|_| crate::error::ChartError::ConfigurationError)
+            .map_err(|_| crate::error::ChartError::InvalidConfiguration)
     }
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
@@ -239,7 +274,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
             self.entries.remove(index);
             Ok(())
         } else {
-            Err(crate::error::ChartError::ConfigurationError)
+            Err(crate::error::ChartError::InvalidConfiguration)
         }
     }
 
@@ -266,4 +301,27 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
     fn calculate_size(&self) -> Size {
         DefaultLegend::calculate_size(self)
     }
+}
+
+/// Draws the 1-px horizontal legend symbol line as one `fill_solid` span.
+///
+/// Covers exactly the pixels of a 1-px stroked `Line` from `(x + 2, y)` to
+/// `(x + width - 2, y)`, where `y` is the vertical centre of `bounds`.
+pub(crate) fn draw_symbol_line<C, D>(
+    bounds: Rectangle,
+    color: C,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let y = bounds.top_left.y + bounds.size.height as i32 / 2;
+    let a = bounds.top_left.x + 2;
+    let b = bounds.top_left.x + bounds.size.width as i32 - 2;
+    let (left, right) = if a <= b { (a, b) } else { (b, a) };
+    target.fill_solid(
+        &Rectangle::new(Point::new(left, y), Size::new((right - left + 1) as u32, 1)),
+        color,
+    )
 }

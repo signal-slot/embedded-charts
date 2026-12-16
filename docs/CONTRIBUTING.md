@@ -6,7 +6,7 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 
 ### Prerequisites
 
-- Rust 1.70.0 or later
+- Rust 1.88.0 or later (the MSRV, `rust-version` in `Cargo.toml`)
 - Git
 - Basic understanding of embedded systems and graphics programming
 
@@ -23,12 +23,35 @@ Thank you for your interest in contributing to embedded-charts! This document pr
    cargo build
    ```
 
-3. **Run tests:**
+3. **Install the cross targets and the MSRV toolchain:**
+   ```bash
+   rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf
+   rustup toolchain install 1.88.0   # MSRV check
+   ```
+   `thumbv6m-none-eabi` is the no_std gate, `thumbv8m.main-none-eabi` is the
+   Cortex-M33 board and the stack-usage harness, and `riscv32imac-unknown-none-elf`
+   covers the RISC-V platform module.
+
+   *Optional:* building for Xtensa (`xtensa-esp32-none-elf`, ESP32) needs the esp
+   toolchain, installed with [espup](https://github.com/esp-rs/espup)
+   (`cargo install espup && espup install`). It is not required for normal development.
+
+4. **Run tests:**
    ```bash
    cargo test
    ```
 
-4. **Run examples:**
+5. **Review commands** (run these before sending a change):
+   ```bash
+   cargo fmt --check
+   cargo clippy --all-targets --all-features -- -D warnings
+   cargo test
+   cargo test --all-features
+   cargo +1.88.0 check --all-features
+   cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts
+   ```
+
+6. **Run examples:**
    ```bash
    cargo run --example line_chart
    cargo run --example bar_chart
@@ -39,7 +62,7 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 ### Code Quality Standards
 
 - **Formatting:** Use `cargo fmt` before committing
-- **Linting:** Ensure `cargo clippy -- -D warnings` passes
+- **Linting:** Ensure `cargo clippy --all-targets --all-features -- -D warnings` passes
 - **Testing:** Add tests for new functionality
 - **Documentation:** Document all public APIs with examples
 
@@ -58,6 +81,33 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 - Consider memory usage and performance implications
 - Add comprehensive tests and documentation
 
+### Feature combinations
+
+- Every chart, rendering and memory feature must build alone with `--no-default-features`.
+- Every chart feature must build and pass its tests with each math backend alone
+  (`floating-point`, `libm-math`, `fixed-point`, `integer-math`, `cordic-math`).
+  Backends can be enabled together; the highest wins, by the precedence
+  `floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`
+  (see `Cargo.toml`).
+- Tests that need floating point are gated on the `floating-point` feature.
+- No feature except `alloc`, `std` and `capture` adds a use of alloc.
+
+Run the sweep before sending a change that touches features or `cfg` gates:
+
+```bash
+scripts/feature_sweep.sh                # everything
+scripts/feature_sweep.sh --host --quick # host builds only, reduced set
+scripts/feature_sweep.sh --thumb        # thumbv6m-none-eabi and thumbv8m.main-none-eabi
+```
+
+- `--host` runs the host builds only; `--thumb` runs the two thumb targets only
+  (`rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabi` first).
+- `--no-test` skips `cargo test` and only checks; `--quick` runs a reduced set.
+- `-k` keeps going after a failure instead of stopping at the first one.
+- It prints a summary table of the failing combinations and exits nonzero on any
+  failure. Logs are written under `target/feature-sweep/`.
+- The `features.yml` workflow runs it on every push and pull request.
+
 ## 🔧 Project Structure
 
 ```
@@ -70,7 +120,9 @@ embedded-charts/
 │   ├── grid/           # Grid system
 │   ├── legend/         # Legend system
 │   ├── render/         # Rendering primitives
-│   ├── animation/      # Animation system
+│   ├── animation.rs    # Animation system
+│   ├── dashboard/      # Dashboard layouts
+│   ├── platform/       # Platform-specific modules
 │   ├── math/           # Math abstraction layer
 │   └── prelude.rs      # Convenient re-exports
 ├── examples/           # Example applications
@@ -104,11 +156,8 @@ embedded-charts/
 2. **Make your changes** following the coding guidelines
 3. **Add tests** for new functionality
 4. **Update documentation** as needed
-5. **Run the full test suite:**
+5. **Run the review commands** listed under Development Setup, plus the docs build:
    ```bash
-   cargo test
-   cargo clippy -- -D warnings
-   cargo fmt --check
    cargo doc --no-deps
    ```
 6. **Submit a pull request** with a clear description
@@ -151,8 +200,8 @@ cargo test
 # Run tests for specific features
 cargo test --features "line,bar,pie"
 
-# Run tests without default features
-cargo test --no-default-features
+# Check the crate builds without default features
+cargo build --no-default-features
 
 # Run integration tests
 cargo test --test integration_tests
@@ -189,7 +238,7 @@ Releases follow semantic versioning:
 - **Minor (0.x.0):** New features, non-breaking changes
 - **Major (x.0.0):** Breaking changes
 
-See [RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) for the complete release process.
+See [release.yml](../.github/workflows/release.yml) for the complete release process.
 
 ## 📄 License
 

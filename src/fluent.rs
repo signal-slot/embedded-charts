@@ -32,7 +32,7 @@
 //! # #[cfg(feature = "line")]
 //! # {
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
-//! use embedded_charts::fluent::Chart;
+//! use embedded_charts::fluent::{Chart, ChartPreset};
 //! use embedded_charts::prelude::*;
 //! use embedded_graphics::pixelcolor::Rgb565;
 //!

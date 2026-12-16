@@ -1,10 +1,10 @@
 #!/bin/bash
-# Run comprehensive benchmarks for embedded-charts v0.4.0
+# Run comprehensive benchmarks for embedded-charts
 
 set -e
 
 echo "====================================="
-echo "Embedded Charts v0.4.0 Benchmark Suite"
+echo "Embedded Charts Benchmark Suite"
 echo "====================================="
 echo ""
 
@@ -81,12 +81,6 @@ EOF
     echo ""
 }
 
-# Check if criterion is installed
-if ! cargo bench --help | grep -q criterion; then
-    echo -e "${RED}Error: criterion not found. Please ensure it's in dev-dependencies${NC}"
-    exit 1
-fi
-
 # Build release version first for accurate benchmarks
 echo -e "${YELLOW}Building release version...${NC}"
 cargo build --release --all-features
@@ -95,7 +89,6 @@ echo ""
 
 # Run benchmarks
 run_benchmark "chart_benchmarks" "Chart Rendering Benchmarks"
-run_benchmark "platform_benchmarks" "Platform-Specific Benchmarks"
 run_benchmark "memory_benchmarks" "Memory Usage Benchmarks"
 
 # Generate memory report
@@ -115,17 +108,13 @@ Branch: $(git branch --show-current)
 ### Chart Rendering Performance
 See chart_benchmarks.log for detailed results.
 
-### Platform-Specific Performance
-See platform_benchmarks.log for detailed results.
-
 ### Memory Usage Analysis
 See memory_benchmarks.log and memory_usage.txt for detailed results.
 
-## Key Metrics
+## Output Files
 
-- Line Chart (1000 points): Check chart_benchmarks.log
-- Memory footprint: See memory_usage.txt
-- Platform optimizations: See platform_benchmarks.log
+- chart_benchmarks.log, memory_benchmarks.log: criterion output
+- memory_usage.txt: size_of report (only if the report built)
 
 ## Comparison with Baseline
 
@@ -154,7 +143,7 @@ echo "  target/criterion/*/report/index.html"
 echo ""
 
 # Optional: Open the criterion HTML report
-if command -v xdg-open &> /dev/null; then
+if [ -t 0 ] && command -v xdg-open &> /dev/null; then
     read -p "Open benchmark reports in browser? (y/n) " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then

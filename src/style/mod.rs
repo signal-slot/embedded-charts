@@ -10,18 +10,20 @@
 //! Pre-defined color palettes optimized for different display types:
 //! ```rust
 //! use embedded_charts::prelude::*;
+//! #[cfg(feature = "color-support")]
+//! use embedded_charts::style::rgb565_palettes;
 //!
 //! // Professional color palette (when color-support feature is enabled)
 //! #[cfg(feature = "color-support")]
-//! let colors = quick::professional_colors();
+//! let colors = rgb565_palettes::professional_palette();
 //!
 //! // Nature-inspired palette
 //! #[cfg(feature = "color-support")]
-//! let nature_colors = quick::nature_colors();
+//! let nature_colors = rgb565_palettes::nature_palette();
 //!
 //! // Ocean-themed palette
 //! #[cfg(feature = "color-support")]
-//! let ocean_colors = quick::ocean_colors();
+//! let ocean_colors = rgb565_palettes::ocean_palette();
 //!
 //! // Custom palette
 //! let mut custom_palette: ColorPalette<Rgb565, 8> = ColorPalette::new();
@@ -35,7 +37,7 @@
 //! Advanced color manipulation and interpolation:
 //! ```rust
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
+//! use embedded_charts::style::{ColorInterpolation, ColorUtils};
 //!
 //! // Color interpolation for gradients (if color-support feature enabled)
 //! let start_color = Rgb565::BLUE;
@@ -55,16 +57,16 @@
 //! use embedded_charts::prelude::*;
 //!
 //! // Light theme for bright displays
-//! let light_theme = quick::light_theme();
+//! let light_theme: Theme<Rgb565> = Theme::light();
 //!
 //! // Dark theme for OLED displays
-//! let dark_theme = quick::dark_theme();
+//! let dark_theme: Theme<Rgb565> = Theme::dark();
 //!
 //! // Vibrant theme for colorful displays
-//! let vibrant_theme = quick::vibrant_theme();
+//! let vibrant_theme: Theme<Rgb565> = Theme::vibrant();
 //!
 //! // Cyberpunk theme for modern aesthetics
-//! let cyberpunk_theme = quick::cyberpunk_theme();
+//! let cyberpunk_theme: Theme<Rgb565> = Theme::cyberpunk();
 //!
 //! // Theme provides colors for chart styling
 //! let bg_color = dark_theme.background;
@@ -90,7 +92,7 @@
 //! Comprehensive line styling options:
 //! ```rust
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
+//! use embedded_charts::style::{LineCap, LineJoin};
 //!
 //! // Solid line style
 //! let solid_line = LineStyle {
@@ -140,7 +142,7 @@
 //! Area filling options for charts:
 //! ```rust
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
+//! use embedded_charts::style::FillPattern;
 //!
 //! // Solid fill using convenience method
 //! let solid_fill = FillStyle::solid(Rgb565::BLUE);

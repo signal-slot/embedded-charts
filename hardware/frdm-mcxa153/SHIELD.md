@@ -1,0 +1,277 @@
+# Waveshare 2.8" TFT Touch Shield on the FRDM-MCXA153
+
+The firmware can drive the Waveshare **2.8inch TFT Touch Shield, Rev2.1**
+(ST7789V, 320x240, SPI) on the FRDM-MCXA153's Arduino header. The driver is
+in [`src/shield/`](src/shield) and is built only with the cargo feature
+`shield`. It is off by default, so the measurement image stays the same size
+(flashing over USB/IP runs at about 21 KiB in 208 s).
+
+> **Status:** this has not run on a board. Nothing here could be flashed:
+> both boards are away, and USB/IP is not forwarded. The pins, registers and
+> the init sequence come from the sources listed below. Until a person has
+> looked at the panel, treat the colour order, inversion and rotation
+> settings as best guesses. [What to check](#what-the-test-frame-should-look-like)
+> says how to judge them.
+
+## What it does
+
+With `--features shield`, the firmware boots as usual: the info lines and the
+three `RUN scn=... i=0` lines. Then, before `READY board=...` and
+`READY frdm-mcxa153`, it:
+
+1. turns on the FRO_12M clock to the peripherals and enables the clock gates
+   and resets of PORT2/3, GPIO2/3 and LPSPI1. LPSPI1's functional clock is
+   FRO_12M divided by 1.
+2. muxes the pins (table below). The chip selects go high and the backlight
+   stays off.
+3. sets up LPSPI1 as an SPI master in mode 0 (CPOL = CPHA = 0, MSB first,
+   8-bit frames). SCK runs at 12 MHz / 2 = **6 MHz**, and receive is masked.
+4. sends the ST7789 sequence: SWRESET (150 ms), SLPOUT (120 ms), COLMOD 0x55
+   (RGB565), MADCTL, then Waveshare's panel tuning (porch, VCOM, power,
+   gamma), INVOFF or INVON, and NORON. It then clears the RAM to black and
+   sends DISPON.
+5. turns on the backlight (D9 high).
+6. draws the [boot pattern](#what-the-test-frame-should-look-like) with `frdm_shield::draw_boot`.
+
+This adds about 0.6 s to the boot: two full-screen fills at 6 MHz, plus the
+reset waits. The RTT protocol, the command loop and every output line stay
+the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
+and `draw_boot` at boot, and one `shield::after_command` call after each
+`dispatch`, all under `#[cfg(feature = "shield")]`.
+
+After every command line that ran a scenario, the firmware calls
+`frdm_shield::draw_frame(panel, fb, name)` (layout in
+[`../frdm-shield`](../frdm-shield/README.md)). The drawing comes after the
+timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
+output line are the same as in the default image. `name` is the current `scn`
+entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
+`run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
+bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
+MHz, drawn while the next command waits in the RTT down buffer.
+
+| Command | The panel shows |
+|---|---|
+| `scn line` / `scn bar` / `scn pie`, `run 1` | strip `line fnv=<h> lit=<n>` (or `bar`, `pie`) and the chart, 2x, deep sky blue on black. `<h>` and `<n>` equal the `fnv=` and `lit=` of the `RUN` line. |
+| `scn k_sqrt`, `k_sin`, `k_cos`, `run 1` | strip with the kernel name; the frame is black and `lit=0`, because these kernels draw nothing. The strip's fnv is the empty buffer's. The `RUN` line prints the kernel result hash instead, so the two fnv values differ here. |
+| `scn k_line` / `k_rect`, `run 1` | strip with the kernel name and its pixels; `fnv=` and `lit=` equal the `RUN` line's. |
+| `run kind=line` / `bar` / `pie` (chart-bench) | strip `<kind> fnv=<h> lit=<n>` with the buffer of that run; its `fnv=` and `lit=` match the chart-bench `RUN` line's. |
+
+
+The drawing interface is `shield::St7789`. It implements
+embedded-graphics 0.8 `DrawTarget<Color = Rgb565, Error = Infallible>` and
+`OriginDimensions`, with a size of 320x240.
+
+- `fill_solid` and `fill_contiguous` set one CASET/RASET window and stream
+  RAMWR data. If the area is partly off the panel, they clip it.
+- `draw_iter` sets a one-pixel window for each pixel.
+
+The firmware has no allocator and does not use `core::fmt`.
+
+## Pins
+
+| Arduino | FRDM header pin | MCXA153 pin | Function here | Shield signal |
+|---|---|---|---|---|
+| D13 | J2-12 | P2_12 | LPSPI1_SCK (ALT2) | SCLK (through SB2) |
+| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB3) |
+| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB1) |
+| D10 | J2-6 | P2_6 | GPIO2[6] output, active low | LCD_CS |
+| D9 | J2-4 * | P3_14 | GPIO3[14] output, high = on | LCD_BL (NPN Q2 to the LED cathodes) |
+| D8 | J2-2 * | P3_15 | not used | (passes through, unused on the shield) |
+| D7 | J1-16 * | P3_1 | GPIO3[1] output, low = command | LCD_DC |
+| D5 | J1-12 * | P3_12 | GPIO3[12], held high | SD_CS (deselected). This pin is also the FRDM's red LED, which is active low, so the LED stays off. |
+| D4 | J1-10 * | P2_5 | GPIO2[5], held high | TP_CS (XPT2046 deselected) |
+| D3 | | P3_0 | not used | TP_IRQ |
+| RESET | | RESET_B | | LCD RESET (with a 10 k pull-up on the shield) |
+
+\* Only J2-6, J2-8, J2-10 and J2-12 are confirmed, from the SDK example
+readme. The other connector numbers follow the usual FRDM Arduino layout
+(J1 even pins = D0 to D7, J2 even pins = D8 to D15) and have not been checked
+against the board schematic. Plug the shield in by its Arduino outline, and
+the connector numbers do not matter.
+
+The firmware drives LCD_CS as a GPIO rather than as LPSPI1_PCS1, which the
+Zephyr pin mux uses for D10. The D/CX line has to change between a command
+byte and its parameters while CS stays low, and that is simplest when the
+firmware controls both lines. The shield ties the panel's RESET to the
+Arduino RESET line, not to a GPIO. A probe-rs reset does not always pulse
+that line, so the driver sends SWRESET.
+
+### Sources
+
+- **Arduino pin to MCXA153 pin:** Zephyr
+  `boards/nxp/frdm_mcxa153/frdm_mcxa153.dts`, node `arduino_header`
+  (`gpio-map`) and `arduino_spi: &lpspi1`. Also
+  `frdm_mcxa153-pinctrl.dtsi`, `pinmux_lpspi1`:
+  `LPSPI1_SDO_P2_13`, `LPSPI1_SCK_P2_12`, `LPSPI1_SDI_P2_16`,
+  `LPSPI1_PCS1_P2_6`. Read at zephyr commit `96ee0bafac0c` (2026-10-30),
+  <https://github.com/zephyrproject-rtos/zephyr/tree/main/boards/nxp/frdm_mcxa153>.
+- **LPSPI1 on J2 and the ALT2 mux:** MCUXpresso SDK examples,
+  <https://github.com/nxp-mcuxpresso/mcuxsdk-examples>, commit `cc8974f843f4`.
+  See `_boards/frdmmcxa153/driver_examples/lpspi/polling_b2b_transfer/master/pin_mux.c`
+  (P2_12/P2_13/P2_16/P2_6 as LPSPI1 ALT2, fast slew, low drive) and the
+  slave's `example_board_readme.md` (LPSPI1 SCK J2-12, SOUT J2-8, SIN J2-10,
+  PCS1 J2-6). `hardware_init.c` shows `kFRO12M_to_LPSPI0`, divider 1.
+- **Registers:** MCUXpresso SDK device files,
+  <https://github.com/nxp-mcuxpresso/mcux-devices-mcx>, commit
+  `82f9b7f2602c`. The base addresses come from `MCXA/MCXA153/MCXA153_COMMON.h`
+  (MRCC0/SYSCON 0x40091000, SCG0 0x4008F000, PORT2 0x400BE000,
+  PORT3 0x400BF000, GPIO2 0x40104000, GPIO3 0x40105000, LPSPI1 0x4009D000).
+  The register layouts come from `MCXA/periph/PERI_{MRCC,SYSCON,SCG,PORT,GPIO,LPSPI}.h`.
+  The gate, reset and clock-select encodings and their sequences come from
+  `MCXA/MCXA153/drivers/fsl_clock.{h,c}` and `fsl_reset.{h,c}`.
+- **Shield:** the Waveshare wiki,
+  <https://www.waveshare.com/wiki/2.8inch_TFT_Touch_Shield> (page revision
+  oldid=104256). It covers the interface table and the SB1/SB2/SB3 note. Its
+  FAQ says Rev2.1 uses an ST7789V IPS panel and earlier revisions an HX8347,
+  and gives "30 MHz writing" for Rev2.1.
+  - Schematic: `2.8inch_TFT_Touch_Shield_Schematic_update.pdf`, Rev 2.1.
+    CN7 pins 2 to 6 are LCD_BL, LCD_CS, MOSI, MISO and SCLK (D9 to D13).
+    MOSI, MISO and SCLK pass through R35/R36/R34, which are the SB1/SB3/SB2
+    pads. CN8 pins 4 to 6 and 8 are TP_IRQ, TP_CS, SD_CS and LCD_DC (D3, D4,
+    D5, D7). The 6-pin ICSP header CN6 carries MISO, SCLK, MOSI and RESET.
+    The panel's RESET goes to the RESET net. A 74HC245 at 3.3 V buffers the
+    inputs, and an RT9193 regulator makes 3.3 V from the 5 V pin.
+  - Demo code: `2inch8_TFT_Touch_Shield_code.zip`. In `Arduino/lib/LCD/LCD.h`,
+    `LCD_DC_PIN 7`, `LCD_BKL_PIN 9` and `LCD_CS_PIN 10`. `LCD.cpp` has
+    `lcd_init`, with the ST7789 tuning table copied into `src/shield/st7789.rs`,
+    and `setRotation`, with MADCTL 0x00/0xA0/0xC0/0x60. The STM32 demo's
+    `spi.c` uses CPOL low and CPHA first edge (mode 0).
+- Not used: the NXP FRDM-MCXA153 board user manual and schematic, which are
+  on nxp.com behind a login and could not be fetched from here. A person with
+  access should check the starred connector numbers and the 5 V pin (below)
+  against them.
+
+## Jumpers and wiring
+
+- **SB1, SB2 and SB3 on the shield must be bridged** (0 Ω or a solder blob).
+  The Waveshare wiki says: "When using the Arduino board without an ICSP
+  interface, the jumpers SB1, SB2, and SB3 on the module should be connected
+  with a 0R resistor". The FRDM-MCXA153 has no 6-pin ICSP header. With the
+  pads open, SPI reaches the panel only through CN6, so the panel stays blank
+  even though the backlight is on. If you cannot solder, run three wires on
+  the shield from CN6 to D11/D12/D13 instead: CN6-4 MOSI to D11, CN6-1 MISO
+  to D12, CN6-3 SCLK to D13.
+- **Power:** the shield's regulator runs from the Arduino **5V** pin. Check
+  that the FRDM supplies 5 V there when it is powered over USB. (Not checked
+  here: see the user-manual note under Sources.)
+- **Old revisions:** shields before Rev2.1 carry an HX8347 controller. This
+  driver does not support them. Waveshare's demo tells the two apart by
+  reading register 0xDC.
+- **Touch and SD:** the firmware only holds TP_CS (D4) and SD_CS (D5) high so
+  that neither chip drives MISO. It does not support the touch controller or
+  the SD card. D5 is also the FRDM's red LED, so the LED stays off.
+
+## Image sizes
+
+`size` of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
+(rustc as installed on the build machine; `./shield-image-check.sh` rebuilds
+both and prints these numbers):
+
+| Build | text | data | bss |
+|---|---|---|---|
+| default features (no `shield`), before and after wiring `frdm-shield` | 24036 | 0 | 2192 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 28884 | 0 | 2192 |
+
+The shield image is 4848 bytes (4.7 KiB) larger, with no extra static RAM. The
+default image has no `shield`, `frdm_shield` or `St7789` symbols and is the
+same size with the optional dependency in Cargo.lock. (The absolute numbers
+differ from earlier ones, 30144/31924, because they come from another rustc.)
+
+## Building and flashing (for a person at the board)
+
+The image is built for `thumbv8m.main-none-eabi`, which
+`.cargo/config.toml` sets.
+
+```sh
+cd hardware/frdm-mcxa153
+cargo build --release --locked --features shield
+```
+
+**By hand with probe-rs**, the flow in [MEASURING.md](../MEASURING.md). Attach
+the board's USB/IP adapter, flash and open the RTT terminal:
+
+```sh
+sudo usbip attach -r frdm-mcxa153-console -b 1-1
+cd hardware/frdm-mcxa153
+cargo run --release --locked --features shield
+# equivalent: probe-rs run --chip MCXA153 target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure
+```
+
+Wait for `READY frdm-mcxa153`. By then the boot pattern is on the panel.
+Then type, one line at a time, in the RTT terminal (or pass them to `run.sh` as above):
+
+```
+scn line
+run 1
+scn bar
+run 1
+scn pie
+run 1
+scn k_line
+run 1
+scn k_sqrt
+run 1
+```
+
+After each `run 1` the panel changes to the chart with its strip. Compare the
+strip's `fnv=` and `lit=` with the `RUN` line; they are equal except for
+`k_sqrt`, `k_sin` and `k_cos`.
+
+**With `hardware/run.sh`** (see `hardware/run.sh --help`), from the
+repository root. Either hand it the shield image you built:
+
+```sh
+(cd hardware/frdm-mcxa153 && cargo build --release --locked --features shield)
+RUN_ELF=$PWD/hardware/frdm-mcxa153/target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure \
+    hardware/run.sh frdm-mcxa153 list
+```
+
+or let it build the firmware with the shield feature (firmware only):
+
+```sh
+RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
+```
+
+Do not use `RUN_FEATURES=shield`: it also goes to chart-bench's reference
+build, which has no `shield` feature.
+
+The shield image is 4.7 KiB larger than the measurement image. probe-rs
+`--preverify` (run.sh) rewrites only the flash sectors that changed. To go
+back to the measurement image, build and flash without `--features shield`.
+
+## What the test frame should look like
+
+Hold the board so that the panel's long side is horizontal. The firmware's
+coordinate system is 320 wide by 240 high, with (0, 0) at its top-left. Which
+long edge is "up" with MADCTL `0xA0` is not known yet. The sources give the
+value, but not how it relates to the shield's silkscreen. So a frame turned by
+180° only means the other landscape would be the upright one, and you can
+choose it. A mirrored frame is always wrong. The test frame shows:
+
+- a black background
+- a 2-px white border around the whole panel
+- 12x12 filled squares in the outermost corner pixels, drawn over the border:
+  - top-left **red**
+  - top-right **green**
+  - bottom-right **blue**
+  - bottom-left **yellow**
+
+This is `frdm_shield::draw_boot`, which also writes `frdm-mcxa153 shield ready` in white from x = 16, near the top.
+
+If something looks wrong, compare it with the list below and change the
+named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
+
+| You see | Cause | Fix |
+|---|---|---|
+| Blue top-left and red bottom-right, with green top-right as expected and the yellow square cyan | panel wired BGR | `BGR = true` |
+| White background, black border, and corners in cyan, magenta, yellow and blue: every colour inverted | inversion off | `INVERT = true` |
+| Red bottom-right, green bottom-left, blue top-left, yellow top-right (turned 180°) | the other landscape | `MADCTL = 0x60`, if you want that edge up |
+| Red top-right and green top-left (mirrored left to right) | column order | toggle MX: `MADCTL ^ 0x40` |
+| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MY: `MADCTL ^ 0x80` |
+| Border cut off or doubled on one side, or the corner squares only partly visible | not a 320x240 window (portrait MADCTL) | keep MV (0x20) set |
+| Backlight on, but the panel is white or blank | no SPI reaches the panel | bridge SB1, SB2 and SB3 (see [above](#jumpers-and-wiring)); check the SB pads, and probe D13/D11 for clocks |
+| Backlight off | D9 not driven, or no 5 V | check `READY` came, and check the 5V pin |
+| Garbage, or colours shifted by a byte | wrong SPI mode or byte order | the driver sends MSB first, mode 0, and RGB565 big-endian |
+
+The camera check (hardware/CAMERA.md) will later find the panel's exact
+corners from these coloured squares.

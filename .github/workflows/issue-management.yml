@@ -2,9 +2,9 @@ name: Issue Management
 
 on:
   issues:
-    types: [opened, labeled, unlabeled]
+    types: [opened]
   pull_request:
-    types: [opened, labeled, unlabeled, closed]
+    types: [opened]
   schedule:
     # Run daily at 1 AM UTC to check for stale issues
     - cron: '0 1 * * *'

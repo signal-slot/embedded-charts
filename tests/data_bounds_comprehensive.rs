@@ -20,11 +20,11 @@ fn test_data_bounds_creation() {
     // Invalid bounds - min > max
     let result = DataBounds::new(10.0f32, 0.0, 0.0, 20.0);
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INVALID_DATA_POINT);
+    assert_eq!(result.unwrap_err(), DataError::InvalidDataPoint);
 
     let result = DataBounds::new(0.0f32, 10.0, 20.0, 0.0);
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INVALID_DATA_POINT);
+    assert_eq!(result.unwrap_err(), DataError::InvalidDataPoint);
 
     // Equal bounds (valid)
     let bounds = DataBounds::new(5.0f32, 5.0, 10.0, 10.0).unwrap();
@@ -166,11 +166,14 @@ fn test_float_bounds_nice_bounds() {
     assert_eq!(nice_zero.min_y, 0.0);
     assert_eq!(nice_zero.max_y, 0.0);
 
-    // Very small range
-    let small_bounds: FloatBounds = DataBounds::new(0.0001, 0.0003, 0.0, 0.0001).unwrap();
-    let nice_small = small_bounds.nice_bounds();
-    assert!(nice_small.width() > 0.0);
-    assert!(nice_small.height() >= 0.0);
+    // Very small range: below the resolution of the integer and fixed-point backends
+    #[cfg(feature = "floating-point")]
+    {
+        let small_bounds: FloatBounds = DataBounds::new(0.0001, 0.0003, 0.0, 0.0001).unwrap();
+        let nice_small = small_bounds.nice_bounds();
+        assert!(nice_small.width() > 0.0);
+        assert!(nice_small.height() >= 0.0);
+    }
 
     // Large numbers
     let large_bounds: FloatBounds = DataBounds::new(1000.0, 2500.0, 5000.0, 15000.0).unwrap();
@@ -217,7 +220,7 @@ fn test_calculate_bounds_empty() {
     let points = Vec::<Point2D, 8>::new();
     let result = calculate_bounds(points.into_iter());
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INSUFFICIENT_DATA);
+    assert_eq!(result.unwrap_err(), DataError::InsufficientData);
 }
 
 #[test]
@@ -268,7 +271,7 @@ fn test_calculate_multi_series_bounds_empty() {
     let series: Vec<Vec<Point2D, 4>, 2> = Vec::new();
     let result = calculate_multi_series_bounds(series.into_iter().map(|s| s.into_iter()));
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err(), DataError::INSUFFICIENT_DATA);
+    assert_eq!(result.unwrap_err(), DataError::InsufficientData);
 }
 
 #[test]
@@ -349,18 +352,22 @@ fn test_nice_bounds_edge_cases() {
     assert!(nice.min_y <= bounds.min_y);
     assert!(nice.max_y >= bounds.max_y);
 
-    // Test with very large range
-    let large_bounds: FloatBounds = DataBounds::new(0.0, 1e6, 0.0, 1e9).unwrap();
-    let nice_large = large_bounds.nice_bounds();
-    assert!(nice_large.width() >= large_bounds.width());
-    assert!(nice_large.height() >= large_bounds.height());
+    // 1e9 and 1e-10 are outside the range of the integer, fixed-point and CORDIC backends
+    #[cfg(feature = "floating-point")]
+    {
+        // Test with very large range
+        let large_bounds: FloatBounds = DataBounds::new(0.0, 1e6, 0.0, 1e9).unwrap();
+        let nice_large = large_bounds.nice_bounds();
+        assert!(nice_large.width() >= large_bounds.width());
+        assert!(nice_large.height() >= large_bounds.height());
 
-    // Test with very small non-zero values
-    let tiny_bounds: FloatBounds = DataBounds::new(1e-10, 2e-10, 1e-10, 2e-10).unwrap();
-    let nice_tiny = tiny_bounds.nice_bounds();
-    // Nice bounds should expand tiny ranges to something reasonable
-    assert!(nice_tiny.width() > 0.0);
-    assert!(nice_tiny.height() > 0.0);
+        // Test with very small non-zero values
+        let tiny_bounds: FloatBounds = DataBounds::new(1e-10, 2e-10, 1e-10, 2e-10).unwrap();
+        let nice_tiny = tiny_bounds.nice_bounds();
+        // Nice bounds should expand tiny ranges to something reasonable
+        assert!(nice_tiny.width() > 0.0);
+        assert!(nice_tiny.height() > 0.0);
+    }
 }
 
 #[test]

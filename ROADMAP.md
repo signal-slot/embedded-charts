@@ -33,21 +33,35 @@ See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
 - Remove outdated planning documents under `docs/`.
 - Fix the Dependabot configuration (assignee and labels that do not exist).
 
+Status:
+- Done: the overlapping benches are merged. `v0_4_0_performance`, `baseline_performance` and `platform_benchmarks` are removed; the platform display and streaming scenarios that draw real charts moved into `chart_benchmarks`, and the cases that only simulated work without calling the library were dropped.
+
 ### v0.5.0: Proof on real hardware
 
 - Add examples that run on real boards (for example STM32 or ESP32 with SSD1306 / ST7789).
 - Measure flash and RAM usage on those boards and publish the numbers in the README.
 - Extend anti-aliasing from line charts to bar, pie, and scatter charts.
 - Validate the platform and display-specific optimizations by measurement; remove the ones that show no benefit.
+- Apply the board-run lesson (stack use too large for small MCUs, pie far slower; see `hardware/README.md`) on the host to the other chart types (gauge, scatter, stacked, curve, heatmap, box plot, error bars, legends, dashboard). Numbers are in `docs/STACK_AND_DRAW_CALLS.md`; stack use is measured with the QEMU harness `tests/stack-usage-charts`.
+
+Status:
+- Done (no device needed): board examples under `examples/boards/` (STM32F4 + SSD1306, RP2040 + ST7789), a CI job that builds them, link-time sizes in the README (`scripts/board_sizes.sh`), and the [policy document](docs/POLICY.md).
+- Open: running the examples on boards, on-board runtime RAM, stack depth and frame timings, and keeping or removing platform/display optimizations based on measurement.
 
 ### v0.6.0: Focused feature additions
 
-- New chart types with clear embedded use cases: heatmap, box plot, error bars.
-- Minimal, input-device-independent interactivity: viewport zoom / pan and data point hit testing.
+- New chart types with clear embedded use cases: heatmap, box plot, error bars. **Implemented** (on main, unreleased) as the opt-in features `heatmap`, `box-plot` and `error-bars`.
+- Minimal, input-device-independent interactivity: viewport zoom / pan and data point hit testing. **Implemented** (on main, unreleased) as the opt-in feature `interaction`.
 
 ### v1.0.0: API stability
 
-- Review and narrow the public API (prelude, error types).
+- Review and narrow the public API (prelude, error types). The rules are in the [public API policy](docs/POLICY.md#public-api-policy). The review is [docs/API_REVIEW.md](docs/API_REVIEW.md).
+  - Done: the review, the narrowed prelude pinned by `tests/prelude_api.rs`, the error enums marked `#[non_exhaustive]` with dead variants and types removed, and `data::streaming::ErrorRecovery` marked `#[non_exhaustive]`. The breaking changes are listed under Unreleased in the [changelog](docs/CHANGELOG.md).
+  - Open, waiting on chart code: `GridOrientation` leaving the prelude, and merging `ChartError::RenderingError`, `InsufficientData`, `MemoryFull` and `InvalidData`.
+  - Open: deciding which heatmap, box plot, error bar and interaction items belong in the prelude.
+  - Open: keeping or removing `src/platform` and the optimized renderers, which follows the measurements under v0.5.0.
+  - Open: deciding the future of `ErrorRecovery` and `PipelineConfig`, and whether the `memory` module stays `#[doc(hidden)]`.
+- Release 1.0.0 once the open items above are settled and the v0.5.0 measurements are done.
 - Define the MSRV policy and the policy for dependencies that appear in the public API (such as heapless). The policy is written in [docs/POLICY.md](docs/POLICY.md).
 
 ## Out of scope
@@ -76,4 +90,4 @@ Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for 
 This project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, minor releases may contain breaking changes.
 
 ---
-*Last updated: December 12, 2026*
+*Last updated: December 13, 2026*

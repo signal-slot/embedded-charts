@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Measures the stack the three FRDM-MCXA153 board scenarios (line, bar, pie)
-# use, without a board: builds tests/stack-usage for thumbv8m.main-none-eabi
-# (Cortex-M33 without FPU, release, opt-level "s", LTO) and runs it on QEMU
-# mps2-an505 (Cortex-M33). The firmware paints the free stack before each
-# scenario and scans it afterwards, and reports over semihosting.
+# and the anti-aliased and smoothed draw paths (aa_*, smooth_line) use,
+# without a board: builds tests/stack-usage for thumbv8m.main-none-eabi
+# (Cortex-M33 without FPU, release, opt-level "s", LTO) twice, without and
+# with its `paths` feature, and runs both on QEMU mps2-an505 (Cortex-M33).
+# The firmware paints the free stack before each scenario and scans it
+# afterwards, and reports over semihosting.
 #
-# Usage: scripts/stack_usage.sh [--max <bytes>] [--frames <n>]
+# Usage: scripts/stack_usage.sh [--max <bytes>] [--max-paths <bytes>] [--frames <n>]
 #
-#   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
-#                  stack beyond its 2092-byte StaticDataSeries<Point2D, 256>
-#   --frames <n>   also list the <n> largest stack frames of the firmware
+#   --max <bytes>  exit non-zero when line32, bar6 or pie5 uses more than
+#                  <bytes> of stack beyond its 2092-byte
+#                  StaticDataSeries<Point2D, 256>
+#   --max-paths <bytes>
+#                  the same limit for the aa_* and smooth_line scenarios
+#   --frames <n>   also list the <n> largest stack frames of each firmware
 #                  (from the disassembly; needs `rustup component add
 #                  llvm-tools`, installed on demand)
 #
@@ -30,6 +35,7 @@ CRATE="$ROOT/tests/stack-usage"
 DEPS="${STACK_USAGE_DEPS_DIR:-${CONNECTED_DEPS_DIR:-$ROOT/target/stack-usage-deps}}"
 
 max=""
+max_paths=""
 frames=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -37,15 +43,19 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "error: --max needs a value" >&2; exit 2; }
             max="$2"; shift 2 ;;
         --max=*) max="${1#--max=}"; shift ;;
+        --max-paths)
+            [ $# -ge 2 ] || { echo "error: --max-paths needs a value" >&2; exit 2; }
+            max_paths="$2"; shift 2 ;;
+        --max-paths=*) max_paths="${1#--max-paths=}"; shift ;;
         --frames)
             [ $# -ge 2 ] || { echo "error: --frames needs a value" >&2; exit 2; }
             frames="$2"; shift 2 ;;
         --frames=*) frames="${1#--frames=}"; shift ;;
-        -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
-for v in "$max" "$frames"; do
+for v in "$max" "$max_paths" "$frames"; do
     if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+$ ]]; then
         echo "error: expected a number of bytes/frames, got '$v'" >&2
         exit 2
@@ -121,25 +131,38 @@ if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx "
     rustup target add "$TARGET" >&2
 fi
 
-log "Building tests/stack-usage (release, $TARGET)..."
-# The crate's .cargo/config.toml (target, linker script) is found from the
+# Two builds: the base scenarios (line32, bar6, pie5) with the board's chart
+# features, and the anti-aliased/smoothed paths with the `paths` feature,
+# whose extra chart features would change the base scenarios' code. The
+# crate's .cargo/config.toml (target, linker script) is found from the
 # working directory, so build from inside the crate.
+log "Building tests/stack-usage (release, $TARGET)..."
 (cd "$CRATE" && cargo build --release --locked --quiet >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage"
+log "Building tests/stack-usage --features paths (release, $TARGET)..."
+(cd "$CRATE" && cargo build --release --locked --quiet --features paths \
+    --target-dir target/paths >&2)
+ELF_PATHS="$CRATE/target/paths/$TARGET/release/stack-usage"
 
 find_qemu
 log "Running on $("${QEMU[@]}" --version | head -1), machine mps2-an505..."
-set +e
-OUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
-    -monitor none -serial none \
-    -semihosting-config enable=on,target=native -kernel "$ELF" 2>&1)"
-status=$?
-set -e
-if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$OUT"; then
-    log "error: the firmware did not finish (qemu exit status $status). Output:"
-    log "$OUT"
-    exit 1
-fi
+run_firmware() {
+    local out status
+    set +e
+    out="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+        -monitor none -serial none \
+        -semihosting-config enable=on,target=native -kernel "$1" 2>&1)"
+    status=$?
+    set -e
+    if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$out"; then
+        log "error: the firmware $1 did not finish (qemu exit status $status). Output:"
+        log "$out"
+        exit 1
+    fi
+    printf '%s\n' "$out"
+}
+OUT="$(run_firmware "$ELF")"
+OUT_PATHS="$(run_firmware "$ELF_PATHS")"
 
 # --- Report -----------------------------------------------------------------
 
@@ -148,13 +171,23 @@ describe() {
         line32) echo "line chart, 32 points" ;;
         bar6) echo "bar chart, 6 bars, BarWidth::Fixed(12)" ;;
         pie5) echo "pie chart, 5 slices, radius 28" ;;
+        aa_line_*) echo "line32, line width 2, anti-aliased" ;;
+        aa_pie_bw) echo "pie5, radius 28, anti-aliased" ;;
+        aa_pie_565) echo "pie5, radius 100, anti-aliased" ;;
+        aa_donut_bw) echo "pie5, radius 28, donut 14, anti-aliased" ;;
+        aa_donut_565) echo "pie5, radius 100, donut 50, anti-aliased" ;;
+        aa_scatter_*) echo "32 circle markers, size 6, 1-px border, anti-aliased" ;;
+        smooth_line_*) echo "line32, smooth, 8 subdivisions" ;;
         *) echo "$1" ;;
     esac
 }
 
 sizes="$(grep '^sizes ' <<<"$OUT" || true)"
-echo "Stack used by one draw into a 128x64 BinaryColor frame buffer"
-echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes })"
+paths_sizes="$(grep '^paths sizes ' <<<"$OUT_PATHS" || true)"
+echo "Stack used by one draw into a 128x64 BinaryColor frame buffer, and for"
+echo "the *_565 scenarios a 320x240 Rgb565 one"
+echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes };"
+echo "paths build: ${paths_sizes#paths sizes })"
 echo
 echo "| Scenario | Peak stack (bytes) | Beyond the ${SERIES_BYTES}-byte series (bytes) | Frame FNV-1a | Lit pixels |"
 echo "|---|---:|---:|---|---:|"
@@ -167,12 +200,16 @@ while read -r name ok stack fnv lit; do
     echo "| $name: $(describe "$name") | $stack | $beyond | $fnv | $lit |"
     rows=$((rows + 1))
     [ "$ok" = "true" ] || { log "error: $name: draw returned an error"; failed=1; }
-    if [ -n "$max" ] && [ "$beyond" -gt "$max" ]; then
-        log "FAIL: $name uses $beyond bytes beyond the series, limit is $max"
+    case "$name" in
+        aa_*|smooth_line_*) limit="$max_paths" ;;
+        *) limit="$max" ;;
+    esac
+    if [ -n "$limit" ] && [ "$beyond" -gt "$limit" ]; then
+        log "FAIL: $name uses $beyond bytes beyond the series, limit is $limit"
         over=1
     fi
-done < <(grep -E '^[a-z0-9]+ ok=(true|false) stack=[0-9]+ ' <<<"$OUT")
-[ "$rows" -eq 3 ] || { log "error: expected 3 scenarios, got $rows"; failed=1; }
+done < <(grep -hE '^[a-z0-9_]+ ok=(true|false) stack=[0-9]+ ' <<<"$OUT"$'\n'"$OUT_PATHS")
+[ "$rows" -eq 13 ] || { log "error: expected 13 scenarios, got $rows"; failed=1; }
 
 if [ -n "$frames" ]; then
     sysroot="$(rustc --print sysroot)"
@@ -185,13 +222,8 @@ if [ -n "$frames" ]; then
         log "error: --frames needs llvm-objdump (rustup component add llvm-tools)"
         exit 1
     fi
-    echo
-    echo "Largest stack frames (push + sub sp in each prologue; LTO inlines the"
-    echo "chart's draw into the scenario functions draw_line/draw_bars/draw_pie):"
-    echo
-    echo "| Frame (bytes) | Function |"
-    echo "|---:|---|"
-    "$objdump" -d --no-show-raw-insn -C "$ELF" | awk '
+    list_frames() {
+    "$objdump" -d --no-show-raw-insn -C "$1" | awk '
         function hex(s,  i, v) { v = 0; s = tolower(s); for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
         function flush() { if (fn != "") print frame "\t" fn }
         /^[0-9a-f]+ </ { flush(); fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn); frame = 0; n = 0; next }
@@ -203,6 +235,22 @@ if [ -n "$frames" ]; then
         }
         END { flush() }' | sort -rn | head -n "$frames" \
         | awk -F '\t' '{ f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
+    }
+    echo
+    echo "Largest stack frames (push + sub sp in each prologue; LTO inlines the"
+    echo "chart's draw into the scenario functions draw_line/draw_bars/draw_pie):"
+    echo
+    echo "| Frame (bytes) | Function |"
+    echo "|---:|---|"
+    list_frames "$ELF"
+    echo
+    echo "Largest stack frames of the paths build (the scenario functions are"
+    echo "draw_aa_line/draw_aa_pie/draw_aa_scatter/draw_smooth_line, one per"
+    echo "color type):"
+    echo
+    echo "| Frame (bytes) | Function |"
+    echo "|---:|---|"
+    list_frames "$ELF_PATHS"
 fi
 
 [ "$failed" -eq 0 ] || exit 1

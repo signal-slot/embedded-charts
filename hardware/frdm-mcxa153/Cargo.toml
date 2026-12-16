@@ -11,15 +11,43 @@ embedded-graphics = { version = "0.8", default-features = false }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 # The boot ROM enters the application with its own stack pointer and vector
 # table: set both from the image.
-cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor"] }
+# "device": the firmware provides a one-entry device interrupt table (see
+# `__INTERRUPTS` in src/main.rs) instead of the generic 480-entry one, which
+# saves 1.9 KiB of flash; main first masks every NVIC line, so none is taken.
+cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor", "device"] }
 rtt-target = "0.6"
+# Command protocol, scenarios, draw checksum and frame buffer shared with the
+# M5Stack firmware and the host reference.
+chart-bench = { path = "../chart-bench", default-features = false }
+# Shield frame layout, shared with the camera-check renderer (feature `shield`).
+frdm-shield = { path = "../frdm-shield", optional = true }
+
+[features]
+default = ["floating-point"]
+# Math backend of embedded-charts: a build-time choice, printed in the
+# `READY board=... backend=...` banner. Only `floating-point` builds for this
+# bare-metal target: chart-bench's other backends build the library with std.
+floating-point = ["chart-bench/floating-point"]
+
+# Optional output on the Waveshare 2.8" TFT Touch Shield (ST7789, 320x240) on
+# the Arduino header: src/shield/, see SHIELD.md. Off by default so the
+# measurement image (flashed over slow USB/IP) does not grow.
+shield = ["dep:frdm-shield"]
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
 
 [profile.release]
 panic = "abort"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 debug = 2
+
+# RTT output and cortex-m helpers sit outside the timed draws (the cycle
+# counter read is one volatile load either way): compile them for size.
+[profile.release.package.rtt-target]
+opt-level = "z"
+
+[profile.release.package.cortex-m]
+opt-level = "z"

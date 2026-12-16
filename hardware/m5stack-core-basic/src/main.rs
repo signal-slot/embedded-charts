@@ -1,11 +1,46 @@
 //! embedded-charts on an M5Stack Core Basic: ESP32, ILI9342C 320x240 on SPI.
 //!
+//! Measurement firmware: one flash serves many measurements. It speaks two
+//! command sets on UART0 (the USB serial port, 115200 8N1, RX = GPIO3):
+//!
+//! - the chart-bench protocol of hardware/chart-bench (profile
+//!   `m5stack-core-basic`: standard set line48, bar6, pie5r50): `list`,
+//!   `std [reps=<n>]`, `run kind=<line|bar|pie> ...`, `help`; see
+//!   hardware/README.md for its `RUN` line;
+//! - the optimization switches shared with the FRDM-MCXA153 firmware
+//!   (hardware/MEASURING.md), handled in [`switches`]:
+//!   `scn <k_sqrt|k_sin|k_cos|k_line|k_rect|line|bar|pie>`,
+//!   `opt platform <native|generic|math>`, `opt renderer <none|tft>` and
+//!   `run <1..1000>` (a bare number), which prints per run
+//!   `RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>`.
+//!
+//! `help` and `list` print the lines of both sets. After boot it prints
+//! `READY board=m5stack-core-basic backend=<backend>`. All output goes
+//! through esp-println, which writes UART0 TX itself; the `Uart` here only
+//! receives. Every non-empty command ends with a line starting with `END`
+//! (`END n=<runs>` after `run <n>`).
+//!
+//! Send one command (at most 80 bytes) at a time and wait for `END`: bytes
+//! that arrive during a draw wait in the 128-byte hardware RX FIFO.
+//!
 //! The charts are drawn straight to the panel through `mipidsi`: there is no
-//! frame buffer and no allocator. Draw times are printed on the serial port.
+//! frame buffer and no allocator, and no `core::fmt`. In the chart-bench set
+//! `us` is the mean of `reps` timed draws; `draw` is the FNV-1a checksum of
+//! the calls the chart made on its target (chart-bench's `HashTarget`), taken
+//! on one extra, untimed draw, and equals the host reference (`NullTarget`)
+//! for the same scenario. `stack`, `fnv` and `lit` are `-`: the panel keeps
+//! no frame and the stack is not measured.
+//!
+//! The top 16 rows (y 0..16) are a strip no chart draws in. It shows a label
+//! of the scenario and its checksum for the camera: `<name> us=<us>
+//! draw=<hex>` after a chart-bench command that printed a `RUN` line, and
+//! `<scn> <platform> <renderer> fnv=<hex>` after every run of `run <n>`.
 #![no_std]
 #![no_main]
 
-use embedded_charts::prelude::*;
+use chart_bench::{
+    write_banner, write_line_too_long, LineBuffer, Probe, Push, Sink, TimeUnit, M5STACK_CORE_BASIC,
+};
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
     pixelcolor::Rgb565,
@@ -23,8 +58,9 @@ use esp_hal::{
         Mode,
     },
     time::{Instant, Rate},
+    uart::{Config as UartConfig, Uart},
 };
-use esp_println::println;
+use esp_println::Printer;
 use mipidsi::{
     interface::SpiInterface,
     models::ILI9342CRgb565,
@@ -32,20 +68,174 @@ use mipidsi::{
     Builder,
 };
 
+mod switches;
+
+use switches::{Handled, Switches};
+
 esp_bootloader_esp_idf::esp_app_desc!();
 
+const BOARD: &str = "m5stack-core-basic";
+const STRIP: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(320, 16));
+
+// The one draw target (charts, checksum and label) and the command runner
+// that draws through it.
+mod bench;
+mod panel;
+
+use panel::Panel;
+
+/// `PANIC <file>:<line>` without `core::fmt`.
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    println!("PANIC {}", info);
+    Printer::write_bytes(b"PANIC ");
+    if let Some(loc) = info.location() {
+        Printer::write_bytes(loc.file().as_bytes());
+        Printer::write_bytes(b":");
+        let mut digits = [0u8; 10];
+        let mut i = digits.len();
+        let mut v = loc.line();
+        loop {
+            i -= 1;
+            digits[i] = b'0' + (v % 10) as u8;
+            v /= 10;
+            if v == 0 {
+                break;
+            }
+        }
+        Printer::write_bytes(&digits[i..]);
+    }
+    Printer::write_bytes(b"\n");
     loop {}
 }
 
-type Series = StaticDataSeries<Point2D, 256>;
+// ------------------------------------------------------------------ output
 
-fn label<D: DrawTarget<Color = Rgb565>>(display: &mut D, at: Point, text: &str) {
-    let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
-    let _ = Text::new(text, at, style).draw(display);
+/// Collects output into lines and writes each whole line through
+/// esp-println; keeps a copy of the last `RUN` line for the screen label.
+struct Out {
+    line: [u8; 192],
+    len: usize,
+    last_run: [u8; 192],
+    last_run_len: usize,
 }
+
+impl Out {
+    const fn new() -> Self {
+        Self {
+            line: [0; 192],
+            len: 0,
+            last_run: [0; 192],
+            last_run_len: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.len == 0 {
+            return;
+        }
+        Printer::write_bytes(&self.line[..self.len]);
+        if self.line[..self.len].starts_with(b"RUN ") {
+            self.last_run[..self.len].copy_from_slice(&self.line[..self.len]);
+            self.last_run_len = self.len;
+        }
+        self.len = 0;
+    }
+
+    /// Value of ` <key>=` in the last `RUN` line, or an empty slice.
+    fn run_field(&self, key: &[u8]) -> &[u8] {
+        let line = &self.last_run[..self.last_run_len];
+        for tok in line.split(|&b| b == b' ' || b == b'\n') {
+            if tok.len() > key.len() && tok.starts_with(key) && tok[key.len()] == b'=' {
+                return &tok[key.len() + 1..];
+            }
+        }
+        &[]
+    }
+
+    /// Forgets the last `RUN` line (before each command).
+    fn forget_run(&mut self) {
+        self.last_run_len = 0;
+    }
+}
+
+impl Sink for Out {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            if self.len == self.line.len() {
+                // Longer than any line chart-bench writes; never splits a
+                // RUN line in practice.
+                self.flush();
+            }
+            self.line[self.len] = b;
+            self.len += 1;
+            if b == b'\n' {
+                self.flush();
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- panel
+
+impl<D: DrawTarget<Color = Rgb565>> Panel<D> {
+    /// Clears the top strip and writes the concatenated `parts` into it
+    /// (cut at the 53 columns that fit; only ASCII reaches here).
+    fn label(&mut self, parts: &[&[u8]]) {
+        let _ = self.display.fill_solid(&STRIP, Rgb565::BLACK);
+        let mut text = [0u8; 53]; // 320 / 6 columns
+        let mut n = 0;
+        for part in parts {
+            for &b in *part {
+                if n < text.len() {
+                    text[n] = b;
+                    n += 1;
+                }
+            }
+        }
+        if let Ok(s) = core::str::from_utf8(&text[..n]) {
+            let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
+            let _ = Text::new(s, Point::new(4, 11), style).draw(self);
+        }
+    }
+
+    /// `<name> us=<us> draw=<hex>` of the last chart-bench `RUN` line.
+    fn label_last_run(&mut self, out: &Out) {
+        self.label(&[
+            out.run_field(b"name"),
+            b" us=",
+            out.run_field(b"us"),
+            b" draw=",
+            out.run_field(b"draw"),
+        ]);
+    }
+}
+
+// ------------------------------------------------------------------- probe
+
+/// Microseconds from the esp-hal system timer; the stack is not measured.
+struct Clock {
+    t0: Instant,
+}
+
+impl Probe for Clock {
+    const TIME: TimeUnit = TimeUnit::Micros;
+
+    fn start(&mut self) {
+        self.t0 = Instant::now();
+    }
+
+    fn stop(&mut self) -> u64 {
+        self.t0.elapsed().as_micros()
+    }
+
+    fn stack_begin(&mut self) {}
+
+    fn stack_end(&mut self) -> Option<u32> {
+        None
+    }
+}
+
+// -------------------------------------------------------------------- main
 
 #[main]
 fn main() -> ! {
@@ -76,91 +266,70 @@ fn main() -> ! {
         .invert_colors(ColorInversion::Inverted)
         .init(&mut delay)
         .unwrap();
+    display.clear(Rgb565::BLACK).unwrap();
 
-    println!("embedded-charts on M5Stack Core Basic, 320x240 RGB565");
-    let bg = Rgb565::BLACK;
-    display.clear(bg).unwrap();
+    // UART0 receive only (default config: 115200 8N1); esp-println keeps
+    // writing the transmit side. The config is never changed afterwards.
+    let mut uart = Uart::new(p.UART0, UartConfig::default())
+        .unwrap()
+        .with_rx(p.GPIO3);
 
-    // Line chart: top half.
-    let mut line = Series::new();
-    for i in 0..48u8 {
-        let x = f32::from(i);
-        let y = f32::from((i * 7) % 23) + x * 0.5;
-        let _ = line.push(Point2D::new(x, y));
-    }
-    let t = Instant::now();
-    let ok = match LineChart::builder().line_color(Rgb565::CSS_ORANGE).build() {
-        Ok(chart) => chart
-            .draw(
-                &line,
-                chart.config(),
-                Rectangle::new(Point::new(8, 16), Size::new(304, 96)),
-                &mut display,
-            )
-            .is_ok(),
-        Err(_) => false,
-    };
-    println!("line48 ok={} us={}", ok, t.elapsed().as_micros());
-    label(
-        &mut display,
-        Point::new(8, 10),
-        "embedded-charts 0.4.0  line / bar / pie",
-    );
+    let mut panel = Panel::new(display);
+    let mut clock = Clock { t0: Instant::now() };
+    let mut out = Out::new();
+    let mut lines = LineBuffer::new();
+    let mut switches = Switches::new();
+    // An RX error (FIFO overflow, framing, glitch) spoils the line it hit.
+    // It only counts while a line is in progress: an error between lines
+    // (a glitch when the port opens) must not refuse the next command.
+    let mut rx_error = false;
+    let mut pending = 0usize; // bytes pushed into the current line
+    let mut chunk = [0u8; 16];
 
-    // Bar chart: bottom left.
-    let mut bars = Series::new();
-    for (i, v) in [30.0f32, 50.0, 20.0, 60.0, 40.0, 55.0].iter().enumerate() {
-        let _ = bars.push(Point2D::new(i as f32, *v));
-    }
-    let t = Instant::now();
-    let ok = match BarChart::builder()
-        .bar_width(BarWidth::Fixed(16))
-        .colors(&[Rgb565::CSS_DEEP_SKY_BLUE])
-        .build()
-    {
-        Ok(chart) => chart
-            .draw(
-                &bars,
-                chart.config(),
-                Rectangle::new(Point::new(8, 124), Size::new(148, 108)),
-                &mut display,
-            )
-            .is_ok(),
-        Err(_) => false,
-    };
-    println!("bar6 ok={} us={}", ok, t.elapsed().as_micros());
-
-    // Pie chart: bottom right.
-    let mut slices = Series::new();
-    for (i, v) in [30.0f32, 25.0, 20.0, 15.0, 10.0].iter().enumerate() {
-        let _ = slices.push(Point2D::new(i as f32 + 1.0, *v));
-    }
-    let t = Instant::now();
-    let ok = match PieChart::builder()
-        .radius(50)
-        .colors(&[
-            Rgb565::CSS_TOMATO,
-            Rgb565::CSS_GOLD,
-            Rgb565::CSS_LIME_GREEN,
-            Rgb565::CSS_DEEP_SKY_BLUE,
-            Rgb565::CSS_ORCHID,
-        ])
-        .build()
-    {
-        Ok(chart) => chart
-            .draw(
-                &slices,
-                chart.config(),
-                Rectangle::new(Point::new(164, 124), Size::new(148, 108)),
-                &mut display,
-            )
-            .is_ok(),
-        Err(_) => false,
-    };
-    println!("pie5 ok={} us={}", ok, t.elapsed().as_micros());
-    println!("DONE");
+    // The host waits for this line: opening the port may reset the board.
+    write_banner(BOARD, &mut out);
 
     loop {
-        delay.delay_millis(1000);
+        if !uart.read_ready() {
+            continue;
+        }
+        let got = match uart.read(&mut chunk) {
+            Ok(got) => got,
+            Err(_) => {
+                rx_error = pending > 0;
+                continue;
+            }
+        };
+        for &b in &chunk[..got] {
+            pending = pending.saturating_add(1);
+            let pushed = lines.push(b);
+            if !matches!(pushed, Push::Pending) {
+                pending = 0;
+            }
+            match pushed {
+                Push::Pending => {}
+                Push::TooLong => {
+                    rx_error = false;
+                    write_line_too_long(&mut out);
+                }
+                Push::Line(_) if rx_error => {
+                    rx_error = false;
+                    out.write(b"ERR uart rx error\nEND\n");
+                }
+                Push::Line(line) => {
+                    out.forget_run();
+                    // `scn`, `opt` and `run <n>` are answered here; `help`
+                    // and `list` print their switch lines here and then the
+                    // chart-bench lines; everything else is chart-bench's.
+                    if switches.handle(line, &mut panel, &mut out) == Handled::Done {
+                        continue;
+                    }
+                    bench::run_command(line, &M5STACK_CORE_BASIC, &mut panel, &mut clock, &mut out);
+                    if out.last_run_len > 0 {
+                        panel.label_last_run(&out);
+                    }
+                }
+            }
+        }
     }
 }

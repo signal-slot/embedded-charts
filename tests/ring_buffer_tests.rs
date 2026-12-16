@@ -39,10 +39,7 @@ fn test_ring_buffer_push_and_pop() {
 
 #[test]
 fn test_ring_buffer_overflow_overwrite() {
-    let config = RingBufferConfig {
-        overflow_mode: OverflowMode::Overwrite,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Overwrite);
     let mut buffer: RingBuffer<Point2D, 3> = RingBuffer::with_config(config);
 
     // Fill buffer beyond capacity
@@ -61,10 +58,7 @@ fn test_ring_buffer_overflow_overwrite() {
 
 #[test]
 fn test_ring_buffer_overflow_reject() {
-    let config = RingBufferConfig {
-        overflow_mode: OverflowMode::Reject,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
     let mut buffer: RingBuffer<Point2D, 2> = RingBuffer::with_config(config);
 
     // Fill buffer to capacity
@@ -77,7 +71,7 @@ fn test_ring_buffer_overflow_reject() {
     let result = buffer.push(Point2D::new(3.0, 3.0));
     assert!(matches!(
         result,
-        Err(ChartError::DataError(DataError::BUFFER_FULL))
+        Err(ChartError::DataError(DataError::BufferFull))
     ));
 
     // Buffer should remain unchanged
@@ -166,10 +160,7 @@ fn test_ring_buffer_clear() {
 
 #[test]
 fn test_ring_buffer_bounds_tracking() {
-    let config = RingBufferConfig {
-        track_bounds: true,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new().with_track_bounds(true);
     let mut buffer: RingBuffer<Point2D, 10> = RingBuffer::with_config(config);
 
     // Initially no bounds
@@ -307,12 +298,10 @@ fn test_ring_buffer_events() {
         });
     }
 
-    let config = RingBufferConfig {
-        enable_events: true,
-        overflow_mode: OverflowMode::Callback, // Use Callback to get DataOverwritten events
-        track_bounds: true,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new()
+        .with_enable_events(true)
+        .with_overflow_mode(OverflowMode::Callback) // Use Callback to get DataOverwritten events
+        .with_track_bounds(true);
 
     let mut buffer: RingBuffer<Point2D, 2> = RingBuffer::with_config(config);
     buffer.set_event_handler(event_handler);
@@ -434,11 +423,9 @@ fn test_ring_buffer_with_overflow_callback() {
         }
     }
 
-    let config = RingBufferConfig {
-        overflow_mode: OverflowMode::Callback,
-        enable_events: true,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new()
+        .with_overflow_mode(OverflowMode::Callback)
+        .with_enable_events(true);
 
     let mut buffer: RingBuffer<Point2D, 2> = RingBuffer::with_config(config);
     buffer.set_event_handler(overflow_handler);
@@ -470,10 +457,7 @@ fn test_ring_buffer_memory_efficiency() {
     assert!(size_of_buffer < expected_min_size * 2);
 
     // Test with preallocate
-    let config = RingBufferConfig {
-        preallocate: true,
-        ..Default::default()
-    };
+    let config = RingBufferConfig::new().with_preallocate(true);
     let _preallocated: RingBuffer<Point2D, 1000> = RingBuffer::with_config(config);
 }
 

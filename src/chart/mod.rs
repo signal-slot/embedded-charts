@@ -8,7 +8,9 @@
 //!
 //! ### Line Charts (feature: "line")
 //! Multi-series line charts with markers, area filling, and smooth curves:
-//! ```rust,ignore
+//! ```rust
+//! # #[cfg(feature = "line")]
+//! # fn main() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
 //! use embedded_graphics::pixelcolor::Rgb565;
 //!
@@ -22,7 +24,11 @@
 //!         visible: true,
 //!     })
 //!     .build()?;
-//! # Ok::<(), embedded_charts::error::ChartError>(())
+//! # let _ = chart;
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "line"))]
+//! # fn main() {}
 //! ```
 //!
 //! ### Bar Charts (feature: "bar")
@@ -177,8 +183,8 @@
 //! - [`StylableChart`] - Apply custom styling
 //! - [`AxisChart`] - Configure chart axes
 //! - [`LegendChart`] - Add legends
-//! - [`AnimatedChart`] - Animation support (feature-gated)
-//! - [`StreamingChart`] - Real-time data streaming (feature-gated)
+//! - `AnimatedChart` - Animation support (feature-gated)
+//! - `StreamingChart` - Real-time data streaming (feature-gated)
 //!
 //! ## Builder Pattern
 //!
@@ -211,6 +217,9 @@ pub mod scatter;
 #[cfg(feature = "gauge")]
 pub mod gauge;
 
+#[cfg(feature = "gauge")]
+mod gauge_spans;
+
 #[cfg(feature = "stacked-charts")]
 pub mod stacked;
 
@@ -225,6 +234,9 @@ pub mod boxplot;
 
 #[cfg(feature = "error-bars")]
 pub mod error_bar;
+
+// Crate-internal helper; callers are added by the chart, axes and grid fixes.
+pub(crate) mod axis_line;
 
 #[cfg(feature = "line")]
 pub mod curve;

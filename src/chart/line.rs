@@ -599,8 +599,16 @@ where
     /// Smoothed rendering: area fill, and the line unless it is drawn
     /// anti-aliased, through a Catmull-Rom interpolation of `data`.
     ///
-    /// Kept out of line so that the interpolation buffer is only on the
-    /// stack while smoothing.
+    /// The interpolated points are streamed with [`InterpolationIter`]
+    /// (bit-identical to [`CurveInterpolator::interpolate`]) instead of being
+    /// collected into an array; each pass over the curve restarts a clone of
+    /// the iterator.
+    ///
+    /// Kept out of line so that its temporaries are not added to the frame
+    /// of the unsmoothed draw path.
+    ///
+    /// [`InterpolationIter`]: crate::math::interpolation::InterpolationIter
+    /// [`CurveInterpolator::interpolate`]: crate::math::interpolation::CurveInterpolator::interpolate
     #[inline(never)]
     fn draw_smoothed<D>(
         &self,
@@ -614,28 +622,33 @@ where
         D: DrawTarget<Color = C>,
     {
         use crate::math::interpolation::{
-            CurveInterpolator, InterpolationConfig, InterpolationType,
+            InterpolationConfig, InterpolationIter, InterpolationType,
         };
 
+        let subdivisions = self.style.smooth_subdivisions;
         let interpolation_config = InterpolationConfig {
             interpolation_type: InterpolationType::CatmullRom,
-            subdivisions: self.style.smooth_subdivisions,
+            subdivisions,
             tension: 0.5,
             closed: false,
         };
-        let interpolated = CurveInterpolator::interpolate(data, &interpolation_config)?;
+        // Fewer than two points: `InsufficientData`, as before.
+        let curve = InterpolationIter::new(data, &interpolation_config)?;
         // The smoothed curve is limited to the capacity of the chart's
-        // data series, as it always was.
-        if interpolated.len() > 256 {
+        // data series, as it always was: (n - 1) segments of
+        // max(subdivisions, 1) points each, plus the last point.
+        let segments = (data.len() - 1) as u64;
+        let curve_points = segments * u64::from(subdivisions.max(1)) + 1;
+        if curve_points > 256 {
             return Err(ChartError::MemoryFull);
         }
 
         let to_screen =
-            |p: &crate::data::point::Point2D| self.transform_point(p, data_bounds, viewport);
+            |p: crate::data::point::Point2D| self.transform_point(&p, data_bounds, viewport);
         if self.style.fill_area {
             if let Some(fill_color) = self.style.fill_color {
                 self.draw_area_fill(
-                    || interpolated.iter().map(to_screen),
+                    || curve.clone().map(to_screen),
                     fill_color,
                     viewport,
                     target,
@@ -643,7 +656,7 @@ where
             }
         }
         if draw_line {
-            self.draw_polyline(interpolated.iter().map(to_screen), target)?;
+            self.draw_polyline(curve.map(to_screen), target)?;
         }
         Ok(())
     }
@@ -1831,7 +1844,14 @@ where
         >,
         progress: crate::animation::Progress,
     ) -> Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
-        animator.value_at(progress)
+        // Interpolate in place from the borrowed states: no copies of the two
+        // series are made on the stack.
+        let mut result = crate::data::series::StaticDataSeries::new();
+        if animator.value_into(progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
     }
 }
 

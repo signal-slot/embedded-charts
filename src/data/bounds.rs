@@ -29,7 +29,7 @@ where
     /// Create new data bounds
     pub fn new(min_x: X, max_x: X, min_y: Y, max_y: Y) -> DataResult<Self> {
         if min_x > max_x || min_y > max_y {
-            return Err(DataError::INVALID_DATA_POINT);
+            return Err(DataError::InvalidDataPoint);
         }
 
         Ok(Self {
@@ -202,7 +202,7 @@ where
     let mut points_iter = points;
 
     // Get the first point to initialize bounds
-    let first_point = points_iter.next().ok_or(DataError::INSUFFICIENT_DATA)?;
+    let first_point = points_iter.next().ok_or(DataError::InsufficientData)?;
 
     let mut bounds = DataBounds {
         min_x: first_point.x(),
@@ -231,7 +231,7 @@ where
     let mut series_iter = series;
 
     // Calculate bounds for the first series
-    let first_series = series_iter.next().ok_or(DataError::INSUFFICIENT_DATA)?;
+    let first_series = series_iter.next().ok_or(DataError::InsufficientData)?;
     let mut combined_bounds = calculate_bounds(first_series)?;
 
     // Merge bounds from all other series

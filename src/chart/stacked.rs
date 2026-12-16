@@ -92,7 +92,7 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
         // Verify all layers have the same length
         for layer in &self.layers {
             if layer.len() != data_length {
-                return Err(ChartError::DataError(crate::error::DataError::BUFFER_FULL));
+                return Err(ChartError::DataError(crate::error::DataError::BufferFull));
             }
         }
 
@@ -124,6 +124,44 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     }
 }
 
+/// Draw-path helpers that compute cumulative values on the fly, so the draw
+/// paths need no `N * layers` sized temporaries on the stack.
+impl<const N: usize> StackedData<crate::data::point::Point2D, N> {
+    /// Check that every layer has the same number of points, rejecting
+    /// mismatches with the same error as [`Self::calculate_cumulative`].
+    fn check_equal_layer_lengths(&self) -> ChartResult<()> {
+        let data_length = self.layers.first().map(|layer| layer.len()).unwrap_or(0);
+        if self.layers.iter().any(|layer| layer.len() != data_length) {
+            return Err(ChartError::DataError(crate::error::DataError::BufferFull));
+        }
+        Ok(())
+    }
+
+    /// Cumulative value of `layer_idx` at `point_idx`: the sum of the y values
+    /// of layers `0..=layer_idx`, added bottom-up in the same order (starting
+    /// from `0.0`) as [`Self::calculate_cumulative`], so results are bit-identical.
+    fn cumulative_at(&self, layer_idx: usize, point_idx: usize) -> f32 {
+        let mut cumulative_y = 0.0f32;
+        for layer in self.layers.iter().take(layer_idx + 1) {
+            if let Some(point) = layer.get(point_idx) {
+                cumulative_y += point.y();
+            }
+        }
+        cumulative_y
+    }
+
+    /// Largest cumulative value of the top layer (at least `0.0`), the
+    /// scaling reference of both stacked draw paths.
+    fn max_total(&self, point_count: usize) -> f32 {
+        match self.layers.len().checked_sub(1) {
+            Some(top) => (0..point_count).fold(0.0f32, |acc, point_idx| {
+                acc.max(self.cumulative_at(top, point_idx))
+            }),
+            None => 1.0,
+        }
+    }
+}
+
 impl<T: Copy + Clone + DataPoint, const N: usize> Default for StackedData<T, N> {
     fn default() -> Self {
         Self::new()
@@ -137,35 +175,59 @@ where
 {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         let mut result = StackedData::new();
+        if self.interpolate_into(&other, progress, &mut result) {
+            Some(result)
+        } else {
+            None
+        }
+    }
 
-        // Interpolate each layer
+    fn interpolate_into(&self, other: &Self, progress: f32, out: &mut Self) -> bool {
+        // Interpolate each layer, reusing the layer buffers already in `out`
+        // so no layer series is built on the stack and moved.
         let layer_count = self.layer_count().min(other.layer_count());
-        for layer_idx in 0..layer_count {
-            if let (Some(from_layer), Some(to_layer)) =
-                (self.layer(layer_idx), other.layer(layer_idx))
+        out.layers.truncate(layer_count);
+        out.labels.clear();
+        out.colors.clear();
+
+        for (layer_idx, (from_layer, to_layer)) in
+            self.layers.iter().zip(other.layers.iter()).enumerate()
+        {
+            if layer_idx == out.layers.len()
+                && out
+                    .layers
+                    .push(crate::data::series::StaticDataSeries::new())
+                    .is_err()
             {
-                let mut interpolated_layer = crate::data::series::StaticDataSeries::new();
+                return false;
+            }
+            let interpolated_layer = &mut out.layers[layer_idx];
+            // Each layer is a fresh, unlabelled series, as `interpolate` builds.
+            if interpolated_layer.label().is_some() {
+                *interpolated_layer = crate::data::series::StaticDataSeries::new();
+            } else {
+                interpolated_layer.clear();
+            }
 
-                // Interpolate each point in the layer
-                let point_count = from_layer.len().min(to_layer.len());
-                for point_idx in 0..point_count {
-                    if let (Some(from_point), Some(to_point)) =
-                        (from_layer.get(point_idx), to_layer.get(point_idx))
-                    {
-                        if let Some(interpolated) = from_point.interpolate(to_point, progress) {
-                            let _ = interpolated_layer.push(interpolated);
-                        }
-                    }
+            // Interpolate each point in the layer
+            for (from_point, to_point) in from_layer.as_slice().iter().zip(to_layer.as_slice()) {
+                if let Some(interpolated) = from_point.interpolate(*to_point, progress) {
+                    let _ = interpolated_layer.push(interpolated);
                 }
+            }
 
-                // Copy layer metadata
-                let label = self.label(layer_idx).unwrap_or("Layer");
-                let color = self.color(layer_idx).unwrap_or(Rgb565::BLUE);
-                let _ = result.add_layer(interpolated_layer, label, color);
+            // Copy layer metadata
+            let label = self.label(layer_idx).unwrap_or("Layer");
+            let color = self.color(layer_idx).unwrap_or(Rgb565::BLUE);
+            let Ok(label) = heapless::String::try_from(label) else {
+                return false;
+            };
+            if out.labels.push(label).is_err() || out.colors.push(color).is_err() {
+                return false;
             }
         }
 
-        Some(result)
+        true
     }
 }
 
@@ -195,7 +257,7 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
         // Return iterator over the first layer for compatibility
         self.layers
             .first()
-            .map(|layer| layer.iter())
+            .map(DataSeries::iter)
             .into_iter()
             .flatten()
     }
@@ -327,11 +389,6 @@ where
 
         Ok(result)
     }
-
-    /// Get the current render data
-    fn get_render_data(&self) -> StackedData<crate::data::point::Point2D, 256> {
-        self.current_data.clone().unwrap_or_default()
-    }
 }
 
 impl<C: PixelColor> Default for AnimatedStackedBarChart<C>
@@ -360,14 +417,11 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use animated data if available, otherwise use provided data
-        let render_data = if self.current_data.is_some() {
-            self.get_render_data()
-        } else {
-            data.clone()
-        };
+        // Use animated data if available, otherwise use provided data.
+        // Borrowed, not cloned: a StackedData<Point2D, 256> is ~17 KiB.
+        let render_data = self.current_data.as_ref().unwrap_or(data);
 
-        self.draw_stacked_bars(&render_data, config, viewport, target)
+        self.draw_stacked_bars(render_data, config, viewport, target)
     }
 }
 
@@ -401,14 +455,12 @@ where
             return Ok(());
         }
 
-        // Calculate cumulative values for stacking
-        let cumulative_values = data.calculate_cumulative()?;
+        // Cumulative values are computed per point while drawing; only the
+        // layer lengths are validated up front.
+        data.check_equal_layer_lengths()?;
 
         // Find the maximum total value for scaling
-        let max_total = cumulative_values
-            .last()
-            .map(|last_layer| last_layer.iter().fold(0.0f32, |acc, &val| acc.max(val)))
-            .unwrap_or(1.0);
+        let max_total = data.max_total(data_point_count);
 
         // Calculate bar dimensions
         let bar_width = self.calculate_bar_width(draw_area.size.width, data_point_count);
@@ -429,35 +481,33 @@ where
             // Draw segments from bottom to top
             let mut current_bottom = base_y;
 
-            for layer_idx in 0..data.layer_count() {
-                if let Some(cumulative_layer) = cumulative_values.get(layer_idx) {
-                    if let Some(&cumulative_value) = cumulative_layer.get(point_idx) {
-                        let cumulative_f32: f32 = cumulative_value;
+            // Running bottom-up sum: the same additions, in the same order,
+            // as `StackedData::calculate_cumulative`.
+            let mut cumulative_f32 = 0.0f32;
 
-                        // Calculate segment height
-                        let segment_top_y = base_y
-                            - ((cumulative_f32 / max_total) * (draw_area.size.height as f32 - 1.0))
-                                as i32;
+            for (layer_idx, layer) in data.layers.iter().enumerate() {
+                if let Some(point) = layer.get(point_idx) {
+                    cumulative_f32 += point.y();
 
-                        // Only draw if there's a visible height
-                        if current_bottom > segment_top_y {
-                            let segment_rect = Rectangle::new(
-                                Point::new(bar_x, segment_top_y),
-                                Size::new(bar_width, (current_bottom - segment_top_y) as u32),
-                            );
+                    // Calculate segment height
+                    let segment_top_y = base_y
+                        - ((cumulative_f32 / max_total) * (draw_area.size.height as f32 - 1.0))
+                            as i32;
 
-                            let color = data.color(layer_idx).unwrap_or(Rgb565::BLUE);
-                            segment_rect
-                                .into_styled(PrimitiveStyle::with_fill(C::from(color)))
-                                .draw(target)
-                                .map_err(|_| {
-                                    ChartError::RenderError(
-                                        crate::error::RenderError::DrawingFailed,
-                                    )
-                                })?;
+                    // Only draw if there's a visible height
+                    if current_bottom > segment_top_y {
+                        let segment_rect = Rectangle::new(
+                            Point::new(bar_x, segment_top_y),
+                            Size::new(bar_width, (current_bottom - segment_top_y) as u32),
+                        );
 
-                            current_bottom = segment_top_y;
-                        }
+                        let color = data.color(layer_idx).unwrap_or(Rgb565::BLUE);
+                        segment_rect
+                            .into_styled(PrimitiveStyle::with_fill(C::from(color)))
+                            .draw(target)
+                            .map_err(|_| ChartError::RenderingError)?;
+
+                        current_bottom = segment_top_y;
                     }
                 }
             }
@@ -637,11 +687,6 @@ where
     pub fn frame_rate(&self) -> u32 {
         self.frame_rate
     }
-
-    /// Get the current render data
-    fn get_render_data(&self) -> StackedData<crate::data::point::Point2D, 256> {
-        self.current_data.clone().unwrap_or_default()
-    }
 }
 
 impl<C: PixelColor> Default for AnimatedStackedLineChart<C>
@@ -670,14 +715,11 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use animated data if available, otherwise use provided data
-        let render_data = if self.current_data.is_some() {
-            self.get_render_data()
-        } else {
-            data.clone()
-        };
+        // Use animated data if available, otherwise use provided data.
+        // Borrowed, not cloned: a StackedData<Point2D, 256> is ~17 KiB.
+        let render_data = self.current_data.as_ref().unwrap_or(data);
 
-        self.draw_stacked_areas(&render_data, config, viewport, target)
+        self.draw_stacked_areas(render_data, config, viewport, target)
     }
 }
 
@@ -711,117 +753,67 @@ where
             return Ok(());
         }
 
-        // Calculate cumulative values for stacking
-        let cumulative_values = data.calculate_cumulative()?;
+        // Cumulative values and screen points are computed on the fly while
+        // drawing; only the layer lengths are validated up front. No
+        // per-point buffer lives on the stack.
+        data.check_equal_layer_lengths()?;
 
         // Find the maximum total value for scaling
-        let max_total = cumulative_values
-            .last()
-            .map(|last_layer| last_layer.iter().fold(0.0f32, |acc, &val| acc.max(val)))
-            .unwrap_or(1.0);
+        let max_total = data.max_total(data_point_count);
 
-        // Convert cumulative data to screen coordinates for each layer
-        let mut screen_points = heapless::Vec::<heapless::Vec<Point, 256>, 8>::new();
+        let x_span = (data_point_count - 1).max(1) as f32;
+        let width_f32 = draw_area.size.width as f32 - 1.0;
+        let height_f32 = draw_area.size.height as f32 - 1.0;
+        let bottom_y = draw_area.top_left.y + draw_area.size.height as i32;
 
-        for layer_idx in 0..data.layer_count() {
-            if let Some(cumulative_layer) = cumulative_values.get(layer_idx) {
-                let mut layer_points = heapless::Vec::new();
-
-                for (point_idx, &cumulative_value) in cumulative_layer.iter().enumerate() {
-                    let cumulative_f32: f32 = cumulative_value;
-
-                    // Calculate screen coordinates
-                    let x = draw_area.top_left.x
-                        + ((point_idx as f32 / (data_point_count - 1).max(1) as f32)
-                            * (draw_area.size.width as f32 - 1.0)) as i32;
-                    let y = draw_area.top_left.y + draw_area.size.height as i32
-                        - 1
-                        - ((cumulative_f32 / max_total) * (draw_area.size.height as f32 - 1.0))
-                            as i32;
-
-                    layer_points
-                        .push(Point::new(x, y))
-                        .map_err(|_| ChartError::MemoryFull)?;
-                }
-
-                screen_points
-                    .push(layer_points)
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-        }
+        let screen_x = |point_idx: usize| -> i32 {
+            draw_area.top_left.x + ((point_idx as f32 / x_span) * width_f32) as i32
+        };
+        // Screen point of a layer's cumulative top edge at `point_idx`.
+        let layer_point = |layer_idx: usize, point_idx: usize| -> Point {
+            let cumulative_f32 = data.cumulative_at(layer_idx, point_idx);
+            let y = draw_area.top_left.y + draw_area.size.height as i32
+                - 1
+                - ((cumulative_f32 / max_total) * height_f32) as i32;
+            Point::new(screen_x(point_idx), y)
+        };
 
         // Draw stacked areas from top to bottom
         for layer_idx in (0..data.layer_count()).rev() {
-            if let Some(current_layer_points) = screen_points.get(layer_idx) {
-                let color = data.color(layer_idx).unwrap_or(Rgb565::BLUE);
+            let color = C::from(data.color(layer_idx).unwrap_or(Rgb565::BLUE));
 
-                // Get the bottom boundary (previous layer or baseline)
+            // Bottom boundary: the layer below, or the chart baseline.
+            let bottom_point = |point_idx: usize| -> Point {
                 if layer_idx > 0 {
-                    if let Some(bottom_layer_points) = screen_points.get(layer_idx - 1) {
-                        // Draw the area between current layer and bottom layer
-                        self.draw_area_between_curves(
-                            current_layer_points,
-                            bottom_layer_points,
-                            C::from(color),
-                            target,
-                        )?;
-
-                        // Draw the outline for this layer
-                        self.draw_layer_outline(current_layer_points, C::from(color), target)?;
-                    }
+                    layer_point(layer_idx - 1, point_idx)
                 } else {
-                    // Create baseline points at the bottom of the chart
-                    let mut baseline: heapless::Vec<Point, 256> = heapless::Vec::new();
-                    for point in current_layer_points {
-                        baseline
-                            .push(Point::new(
-                                point.x,
-                                draw_area.top_left.y + draw_area.size.height as i32,
-                            ))
-                            .map_err(|_| ChartError::MemoryFull)?;
-                    }
-
-                    // Draw the area between current layer and baseline
-                    self.draw_area_between_curves(
-                        current_layer_points,
-                        &baseline,
-                        C::from(color),
-                        target,
-                    )?;
-
-                    // Draw the outline for this layer
-                    self.draw_layer_outline(current_layer_points, C::from(color), target)?;
+                    Point::new(screen_x(point_idx), bottom_y)
                 }
+            };
+
+            // Fill the area between this layer and its bottom boundary, one
+            // quadrilateral per segment.
+            let mut top_start = layer_point(layer_idx, 0);
+            let mut bottom_start = bottom_point(0);
+            for point_idx in 1..data_point_count {
+                let top_end = layer_point(layer_idx, point_idx);
+                let bottom_end = bottom_point(point_idx);
+                self.draw_filled_quad(top_start, top_end, bottom_end, bottom_start, color, target)?;
+                top_start = top_end;
+                bottom_start = bottom_end;
             }
-        }
 
-        Ok(())
-    }
-
-    /// Draw area between two curves using scan-line filling
-    fn draw_area_between_curves<D>(
-        &self,
-        top_curve: &[Point],
-        bottom_curve: &[Point],
-        color: C,
-        target: &mut D,
-    ) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-    {
-        if top_curve.len() != bottom_curve.len() || top_curve.is_empty() {
-            return Ok(());
-        }
-
-        // For each segment between consecutive points
-        for i in 0..top_curve.len() - 1 {
-            let top_start = top_curve[i];
-            let top_end = top_curve[i + 1];
-            let bottom_start = bottom_curve[i];
-            let bottom_end = bottom_curve[i + 1];
-
-            // Draw filled quadrilateral using scan lines
-            self.draw_filled_quad(top_start, top_end, bottom_end, bottom_start, color, target)?;
+            // Draw the outline for this layer
+            let line_style = PrimitiveStyle::with_stroke(color, self.line_width);
+            let mut start = layer_point(layer_idx, 0);
+            for point_idx in 1..data_point_count {
+                let end = layer_point(layer_idx, point_idx);
+                Line::new(start, end)
+                    .into_styled(line_style)
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
+                start = end;
+            }
         }
 
         Ok(())
@@ -906,9 +898,7 @@ where
                     );
                     rect.into_styled(PrimitiveStyle::with_fill(color))
                         .draw(target)
-                        .map_err(|_| {
-                            ChartError::RenderError(crate::error::RenderError::DrawingFailed)
-                        })?;
+                        .map_err(|_| ChartError::RenderingError)?;
                 }
             }
         }
@@ -934,23 +924,6 @@ where
         } else {
             None
         }
-    }
-
-    /// Draw the outline for a layer
-    fn draw_layer_outline<D>(&self, points: &[Point], color: C, target: &mut D) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-    {
-        let line_style = PrimitiveStyle::with_stroke(color, self.line_width);
-
-        for i in 0..points.len() - 1 {
-            let line = Line::new(points[i], points[i + 1]);
-            line.into_styled(line_style)
-                .draw(target)
-                .map_err(|_| ChartError::RenderError(crate::error::RenderError::DrawingFailed))?;
-        }
-
-        Ok(())
     }
 }
 

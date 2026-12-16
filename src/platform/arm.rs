@@ -132,24 +132,8 @@ impl PlatformOptimized for CortexM0Platform {
 pub struct CortexM4Platform;
 
 impl PlatformOptimized for CortexM4Platform {
-    #[cfg(target_feature = "fpu")]
     fn fast_sqrt(x: f32) -> f32 {
-        // Use hardware FPU square root if available
-        unsafe {
-            let result: f32;
-            core::arch::asm!(
-                "vsqrt.f32 {}, {}",
-                out(vreg) result,
-                in(vreg) x,
-                options(pure, nomem, nostack)
-            );
-            result
-        }
-    }
-
-    #[cfg(not(target_feature = "fpu"))]
-    fn fast_sqrt(x: f32) -> f32 {
-        // Fall back to fast approximation
+        // Same approximation on every core (no FPU instruction is assumed)
         CortexM0Platform::fast_sqrt(x)
     }
 
@@ -269,24 +253,37 @@ impl PlatformOptimized for CortexM4Platform {
     }
 }
 
-/// Helper functions for ARM-specific operations
-#[cfg(target_arch = "arm")]
-pub(crate) mod intrinsics {
-    /// Count leading zeros using ARM CLZ instruction
-    #[inline(always)]
-    pub fn clz(x: u32) -> u32 {
-        x.leading_zeros()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::PlatformOptimized;
+
+    fn line_points<P: PlatformOptimized>(a: (f32, f32), b: (f32, f32)) -> usize {
+        let mut n = 0;
+        let mut last = (i32::MIN, i32::MIN);
+        P::draw_line_optimized(Point2D::new(a.0, a.1), Point2D::new(b.0, b.1), |x, y| {
+            n += 1;
+            last = (x, y);
+        });
+        assert_eq!(last, (b.0 as i32, b.1 as i32));
+        n
     }
 
-    /// Saturating addition
-    #[inline(always)]
-    pub fn qadd(a: i32, b: i32) -> i32 {
-        a.saturating_add(b)
+    fn check<P: PlatformOptimized>() {
+        assert!((P::fast_sqrt(16.0) - 4.0).abs() < 0.2);
+        assert!(P::fast_sin(0.0).abs() < 0.01);
+        assert!(P::fast_sin(1.0).is_finite() && P::fast_cos(1.0).is_finite());
+        assert!(line_points::<P>((0.0, 0.0), (10.0, 3.0)) >= 11);
+        assert!(line_points::<P>((0.0, 0.0), (3.0, 10.0)) >= 11);
+        assert!(line_points::<P>((5.0, 5.0), (0.0, 0.0)) >= 6);
+        let mut n = 0;
+        P::fill_rect_optimized(Point2D::new(2.0, 3.0), 4, 5, |_, _| n += 1);
+        assert_eq!(n, 20);
     }
 
-    /// Saturating subtraction
-    #[inline(always)]
-    pub fn qsub(a: i32, b: i32) -> i32 {
-        a.saturating_sub(b)
+    #[test]
+    fn platforms_work_on_host() {
+        check::<CortexM0Platform>();
+        check::<CortexM4Platform>();
     }
 }

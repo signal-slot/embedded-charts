@@ -1,0 +1,19 @@
+[package]
+name = "camera-ref"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Host render of the M5Stack Core Basic and FRDM-MCXA153 shield screen frames as PNG reference images for the camera check"
+
+[dependencies]
+embedded-charts = { path = "../../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+png = "0.17"
+# FRDM-MCXA153 shield screen: the board's chart scenarios into chart-bench's
+# 128x64 frame buffer, laid out on the 320x240 panel by frdm-shield. The
+# `floating-point` backend is the one the FRDM firmware builds.
+chart-bench = { path = "../../chart-bench", default-features = false, features = ["floating-point"] }
+frdm-shield = { path = "../../frdm-shield" }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]

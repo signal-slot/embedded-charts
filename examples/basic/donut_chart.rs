@@ -13,6 +13,10 @@
 //!
 //! Run with: cargo run --example donut_chart --features "std,pie"
 
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, StandardLegendBuilder,
+    StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -94,7 +98,7 @@ fn main() -> ChartResult<()> {
 
     // Create a shared legend for all charts
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Bottom)
+        .position(LegendPosition::Bottom)
         .orientation(LegendOrientation::Horizontal)
         .add_pie_entry("Documents", colors[0])?
         .add_pie_entry("Photos", colors[1])?

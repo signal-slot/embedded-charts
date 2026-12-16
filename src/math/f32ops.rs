@@ -1,0 +1,232 @@
+//! Private `f32` helpers that work without `std`.
+//!
+//! `f32::floor`, `sqrt`, `log` and friends are inherent methods of `std` only.
+//! This trait provides them on bare-metal targets for every math backend:
+//! micromath with `floating-point`, libm with `libm-math`, and a small
+//! core-only approximation otherwise. With `std` the inherent methods win.
+
+#![allow(dead_code)]
+
+/// `f32` operations that `core` does not provide.
+pub(crate) trait F32Ops: Sized {
+    fn floor(self) -> Self;
+    fn ceil(self) -> Self;
+    fn round(self) -> Self;
+    fn sqrt(self) -> Self;
+    fn log(self, base: Self) -> Self;
+    fn log10(self) -> Self;
+    fn powf(self, n: Self) -> Self;
+}
+
+#[cfg(feature = "floating-point")]
+impl F32Ops for f32 {
+    fn floor(self) -> f32 {
+        micromath::F32Ext::floor(self)
+    }
+    fn ceil(self) -> f32 {
+        micromath::F32Ext::ceil(self)
+    }
+    fn round(self) -> f32 {
+        micromath::F32Ext::round(self)
+    }
+    fn sqrt(self) -> f32 {
+        micromath::F32Ext::sqrt(self)
+    }
+    fn log(self, base: f32) -> f32 {
+        micromath::F32Ext::log(self, base)
+    }
+    fn log10(self) -> f32 {
+        micromath::F32Ext::log10(self)
+    }
+    fn powf(self, n: f32) -> f32 {
+        micromath::F32Ext::powf(self, n)
+    }
+}
+
+#[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+impl F32Ops for f32 {
+    fn floor(self) -> f32 {
+        libm::floorf(self)
+    }
+    fn ceil(self) -> f32 {
+        libm::ceilf(self)
+    }
+    fn round(self) -> f32 {
+        libm::roundf(self)
+    }
+    fn sqrt(self) -> f32 {
+        libm::sqrtf(self)
+    }
+    fn log(self, base: f32) -> f32 {
+        libm::logf(self) / libm::logf(base)
+    }
+    fn log10(self) -> f32 {
+        libm::log10f(self)
+    }
+    fn powf(self, n: f32) -> f32 {
+        libm::powf(self, n)
+    }
+}
+
+#[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
+mod fallback {
+    use super::F32Ops;
+
+    const LN_2: f32 = core::f32::consts::LN_2;
+    // Beyond 2^23 every f32 is already an integer.
+    const INT_LIMIT: f32 = 8_388_608.0;
+
+    fn ln(x: f32) -> f32 {
+        if x.is_nan() || x < 0.0 {
+            return f32::NAN;
+        }
+        if x == 0.0 {
+            return f32::NEG_INFINITY;
+        }
+        if x.is_infinite() {
+            return x;
+        }
+        // x = m * 2^e with m in [sqrt(0.5), sqrt(2))
+        let bits = x.to_bits();
+        let mut e = ((bits >> 23) & 0xff) as i32 - 127;
+        if e == -127 {
+            // subnormal: scale up
+            return ln(x * 16_777_216.0) - 24.0 * LN_2;
+        }
+        let mut m = f32::from_bits((bits & 0x007f_ffff) | 0x3f80_0000);
+        if m > core::f32::consts::SQRT_2 {
+            m *= 0.5;
+            e += 1;
+        }
+        // ln(m) = 2 atanh(s), s = (m-1)/(m+1)
+        let s = (m - 1.0) / (m + 1.0);
+        let s2 = s * s;
+        let series = 2.0 * s * (1.0 + s2 * (1.0 / 3.0 + s2 * (0.2 + s2 * (1.0 / 7.0 + s2 / 9.0))));
+        series + e as f32 * LN_2
+    }
+
+    fn exp(x: f32) -> f32 {
+        if x.is_nan() {
+            return x;
+        }
+        if x > 88.0 {
+            return f32::INFINITY;
+        }
+        if x < -87.0 {
+            return 0.0;
+        }
+        let k = F32Ops::round(x / LN_2);
+        let r = x - k * LN_2;
+        let p = 1.0
+            + r * (1.0
+                + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r / 720.0)))));
+        let ki = k as i32 + 127;
+        if ki <= 0 || ki >= 255 {
+            return p * if k > 0.0 { f32::INFINITY } else { 0.0 };
+        }
+        p * f32::from_bits((ki as u32) << 23)
+    }
+
+    impl F32Ops for f32 {
+        fn floor(self) -> f32 {
+            if self.is_nan() || self.abs() >= INT_LIMIT {
+                return self;
+            }
+            let t = self as i32 as f32;
+            if t > self {
+                t - 1.0
+            } else {
+                t
+            }
+        }
+        fn ceil(self) -> f32 {
+            if self.is_nan() || self.abs() >= INT_LIMIT {
+                return self;
+            }
+            let t = self as i32 as f32;
+            if t < self {
+                t + 1.0
+            } else {
+                t
+            }
+        }
+        fn round(self) -> f32 {
+            if self.is_nan() || self.abs() >= INT_LIMIT {
+                return self;
+            }
+            if self >= 0.0 {
+                F32Ops::floor(self + 0.5)
+            } else {
+                F32Ops::ceil(self - 0.5)
+            }
+        }
+        fn sqrt(self) -> f32 {
+            if self.is_nan() || self < 0.0 {
+                return f32::NAN;
+            }
+            if self == 0.0 || self.is_infinite() {
+                return self;
+            }
+            // Bit-trick initial guess, then Newton iterations.
+            let mut y = f32::from_bits((self.to_bits() >> 1) + 0x1fbd_1df5);
+            for _ in 0..4 {
+                y = 0.5 * (y + self / y);
+            }
+            y
+        }
+        fn log(self, base: f32) -> f32 {
+            ln(self) / ln(base)
+        }
+        fn log10(self) -> f32 {
+            ln(self) / core::f32::consts::LN_10
+        }
+        fn powf(self, n: f32) -> f32 {
+            if n == 0.0 {
+                return 1.0;
+            }
+            if self == 0.0 {
+                return if n > 0.0 { 0.0 } else { f32::INFINITY };
+            }
+            if self < 0.0 {
+                // Only integral exponents are defined for negative bases.
+                if n != F32Ops::floor(n) || n.abs() >= INT_LIMIT {
+                    return f32::NAN;
+                }
+                let mag = exp(n * ln(-self));
+                return if (n as i32) % 2 != 0 { -mag } else { mag };
+            }
+            exp(n * ln(self))
+        }
+    }
+}
+
+#[cfg(all(test, not(any(feature = "floating-point", feature = "libm-math"))))]
+mod fallback_tests {
+    use super::F32Ops;
+
+    #[test]
+    fn non_finite_and_large_values_pass_through() {
+        for v in [
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            8_388_608.0,
+            -1.0e10,
+            3.0e38,
+        ] {
+            assert_eq!(F32Ops::floor(v), v);
+            assert_eq!(F32Ops::ceil(v), v);
+            assert_eq!(F32Ops::round(v), v);
+        }
+        assert!(F32Ops::floor(f32::NAN).is_nan());
+        assert!(F32Ops::ceil(f32::NAN).is_nan());
+        assert!(F32Ops::round(f32::NAN).is_nan());
+    }
+
+    #[test]
+    fn small_values_are_rounded() {
+        assert_eq!(F32Ops::floor(-1.5), -2.0);
+        assert_eq!(F32Ops::ceil(1.5), 2.0);
+        assert_eq!(F32Ops::round(2.5), 3.0);
+        assert_eq!(F32Ops::round(-2.5), -3.0);
+    }
+}

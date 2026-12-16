@@ -187,124 +187,99 @@ where
         Ok(slices)
     }
 
-    /// Draw a pie slice using a custom implementation to avoid pixel overlap
-    fn draw_slice<D>(&self, slice: &PieSlice, color_index: usize, target: &mut D) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-    {
-        // Get slice color
-        let slice_color = if !self.style.colors.is_empty() {
-            self.style.colors[color_index % self.style.colors.len()]
-        } else {
-            return Err(ChartError::InvalidConfiguration);
-        };
-
-        // Custom pie slice drawing to avoid embedded-graphics Sector overlap issues
-        self.draw_pie_slice_custom(slice, slice_color, target)?;
-
-        Ok(())
-    }
-
-    /// Custom pie slice drawing implementation that avoids pixel overlap
-    fn draw_pie_slice_custom<D>(
+    /// Draw all slices without anti-aliasing, as horizontal spans.
+    ///
+    /// Walks the rows of the disc; each row's x extent comes from integer
+    /// math (`dx² + dy² <= r² + r`, i.e. distance at most `r + 0.5`, the
+    /// exact centre pixel left out). The slice of a pixel is decided with
+    /// integer cross products against each slice's start and end direction
+    /// vectors, computed once per slice; no trigonometry or square root runs
+    /// per pixel. A run of pixels of one colour is emitted as one
+    /// [`DrawTarget::fill_solid`] call of height 1.
+    ///
+    /// Slice bounds are inclusive at both ends and, where slices touch, the
+    /// later slice wins, as when each slice was drawn over the previous one.
+    fn draw_slices_plain<D>(
         &self,
-        slice: &PieSlice,
-        color: C,
+        center: Point,
+        slices: &[PieSlice],
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::Drawable;
-        use embedded_graphics::Pixel;
+        if self.style.colors.is_empty() {
+            return Err(ChartError::InvalidConfiguration);
+        }
+        let colors = &self.style.colors;
 
-        let center_x = self.center.x;
-        let center_y = self.center.y;
-        let radius_num = (self.radius as i32).to_number();
+        let mut wedges: Vec<Wedge<C>, 16> = Vec::new();
+        for (index, slice) in slices.iter().enumerate() {
+            if let Some(wedge) = Wedge::new(slice, colors[index % colors.len()]) {
+                wedges.push(wedge).map_err(|_| ChartError::MemoryFull)?;
+            }
+        }
+        if wedges.is_empty() {
+            return Ok(());
+        }
 
-        // Fill the slice by checking each pixel in the bounding box
-        let min_x = (center_x - self.radius as i32).max(0);
-        let max_x = center_x + self.radius as i32;
-        let min_y = (center_y - self.radius as i32).max(0);
-        let max_y = center_y + self.radius as i32;
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        let r = self.radius as i64;
+        // Pixels whose centre is within `r + 0.5` of the centre.
+        let limit = r.saturating_mul(r).saturating_add(r);
 
-        // Constants using Number type
-        let zero = 0i32.to_number();
-        let pi = core::f32::consts::PI.to_number();
-        let two_pi = pi + pi;
+        // Rows and columns inside the target (and, as before, never at
+        // negative coordinates).
+        let bounds = target.bounding_box();
+        let (x_lo, y_lo) = (
+            (bounds.top_left.x as i64).max(0),
+            (bounds.top_left.y as i64).max(0),
+        );
+        let x_hi = bounds.top_left.x as i64 + bounds.size.width as i64 - 1;
+        let y_hi = bounds.top_left.y as i64 + bounds.size.height as i64 - 1;
 
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                let dx_num = (x - center_x).to_number();
-                let dy_num = (y - center_y).to_number();
-                let distance_squared = dx_num * dx_num + dy_num * dy_num;
-                let distance = Math::sqrt(distance_squared);
+        let err = |_| ChartError::RenderingError;
+        let y_start = (cy - r).max(y_lo);
+        let y_end = (cy + r).min(y_hi);
+        for y in y_start..=y_end {
+            let dy = y - cy;
+            let half = isqrt(limit.saturating_sub(dy.saturating_mul(dy)).max(0) as u64) as i64;
+            let x_start = (cx - half).max(x_lo);
+            let x_end = (cx + half).min(x_hi);
+            if x_start > x_end {
+                continue;
+            }
+            // Mathematical orientation: y grows upwards.
+            let py = -dy;
 
-                // Skip pixels outside the circle or at the exact center (to avoid overlap)
-                // Add small tolerance for better boundary handling
-                let tolerance = 0.5f32.to_number();
-                if distance > radius_num + tolerance || distance < tolerance {
-                    continue;
-                }
-
-                // Calculate angle from center to this pixel using proper atan2
-                // Note: Screen coordinates have y-axis flipped, so we negate dy for proper mathematical angles
-                let angle = Math::atan2(-dy_num, dx_num);
-
-                // Normalize angle to [0, 2π] using modulo operations
-                let normalized_angle = {
-                    let mut a = angle;
-                    if a < zero {
-                        a += two_pi;
-                    }
-                    // Use a simple normalization since we don't have modulo for Number type
-                    while a >= two_pi {
-                        a -= two_pi;
-                    }
-                    while a < zero {
-                        a += two_pi;
-                    }
-                    a
-                };
-
-                // Check if this pixel is within the slice
-                let start_angle_num = slice.start_angle.to_number();
-                let end_angle_num = slice.end_angle.to_number();
-
-                // Normalize slice angles to [0, 2π] using modulo operations
-                let start_norm = {
-                    let mut a = start_angle_num;
-                    while a >= two_pi {
-                        a -= two_pi;
-                    }
-                    while a < zero {
-                        a += two_pi;
-                    }
-                    a
-                };
-                let end_norm = {
-                    let mut a = end_angle_num;
-                    while a >= two_pi {
-                        a -= two_pi;
-                    }
-                    while a < zero {
-                        a += two_pi;
-                    }
-                    a
-                };
-
-                let in_slice = if start_norm <= end_norm {
-                    normalized_angle >= start_norm && normalized_angle <= end_norm
+            // Current run: its colour (None = nothing drawn) and first x.
+            let mut run: Option<C> = None;
+            let mut run_x = x_start;
+            for x in x_start..=x_end + 1 {
+                let color = if x > x_end {
+                    None
                 } else {
-                    // Handle wrap-around case
-                    normalized_angle >= start_norm || normalized_angle <= end_norm
+                    let px = x - cx;
+                    if px == 0 && py == 0 {
+                        None
+                    } else {
+                        wedges
+                            .iter()
+                            .rev()
+                            .find(|w| w.contains(px, py))
+                            .map(|w| w.color)
+                    }
                 };
-
-                if in_slice {
-                    let point = Point::new(x, y);
-                    Pixel(point, color)
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+                if color != run {
+                    if let Some(c) = run {
+                        let area = Rectangle::new(
+                            Point::new(run_x as i32, y as i32),
+                            Size::new((x - run_x) as u32, 1),
+                        );
+                        target.fill_solid(&area, c).map_err(err)?;
+                    }
+                    run = color;
+                    run_x = x;
                 }
             }
         }
@@ -313,7 +288,7 @@ where
     }
 
     /// Draw the center circle for donut charts
-    fn draw_donut_center<D>(&self, target: &mut D) -> ChartResult<()>
+    fn draw_donut_center<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
@@ -327,8 +302,8 @@ where
             let fill_style = PrimitiveStyle::with_fill(center_color);
             Circle::new(
                 Point::new(
-                    self.center.x - inner_radius as i32,
-                    self.center.y - inner_radius as i32,
+                    center.x - inner_radius as i32,
+                    center.y - inner_radius as i32,
                 ),
                 inner_radius * 2,
             )
@@ -344,24 +319,35 @@ where
     /// [`PieChartStyle::anti_alias`] is set. Returns `false` (drawing
     /// nothing) when it is not.
     ///
-    /// Three passes, all centred on `self.center` (the drawing centre):
+    /// One pass over the rows of the disc, centred on `center`,
+    /// decides the final color of each pixel, so every pixel is written
+    /// once:
     ///
-    /// 1. Each slice is drawn as a ring through a crisp angular filter, so
-    ///    every pixel belongs to exactly one slice and only the radial
-    ///    coverage (outer arc against the background, hole edge against
-    ///    the hole color) is blended.
-    /// 2. The donut hole interior is filled with the hole color.
-    /// 3. The seam at the start of each slice is redrawn as a sector
-    ///    blended against the preceding slice's color, restricted to
-    ///    pixels next to that seam and clear of the arc and hole edges.
+    /// - inside the donut hole: the hole color;
+    /// - next to a seam (the start ray of a slice, within a pixel of its
+    ///   line and clear of the arc and hole edges): the slice color blended
+    ///   against the preceding slice's color, with coverage from the signed
+    ///   distances to the slice's edge lines;
+    /// - otherwise the color of the slice the pixel lies in (the integer
+    ///   edge-function test of the plain path) with radial coverage: blended
+    ///   against the background at the outer arc and against the hole color
+    ///   at the hole edge.
+    ///
+    /// No trigonometry runs per pixel, and a square root only for pixels
+    /// in the bands at the arc and hole edges and next to seams. Each run
+    /// of fully covered pixels of one color in a row is sent as one
+    /// [`DrawTarget::fill_solid`] of height 1; the blended pixels between
+    /// two runs as one `draw_iter` call.
     #[cfg(feature = "anti-aliasing")]
-    fn draw_slices_anti_aliased<D>(&self, slices: &[PieSlice], target: &mut D) -> ChartResult<bool>
+    fn draw_slices_anti_aliased<D>(
+        &self,
+        center: Point,
+        slices: &[PieSlice],
+        target: &mut D,
+    ) -> ChartResult<bool>
     where
         D: DrawTarget<Color = C>,
     {
-        use crate::render::aa::{draw_aa_ring, fill_aa_circle, fill_aa_sector};
-        use core::f32::consts::TAU;
-
         let aa = match self.style.anti_alias {
             Some(aa) => aa,
             None => return Ok(false),
@@ -372,151 +358,164 @@ where
         let colors = &self.style.colors;
         let color_of = |i: usize| colors[i % colors.len()];
 
-        let (cx, cy) = (self.center.x, self.center.y);
-        let center = (cx as f32, cy as f32);
         let radius = self.radius as f32;
         let inner = self.style.donut_inner_radius.unwrap_or(0) as f32;
         let hole_color = self
             .config
             .background_color
             .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into());
-        let offset = move |p: Point| ((p.x - cx) as f32, (p.y - cy) as f32);
-        let dist_sq = move |p: Point| {
-            let (dx, dy) = offset(p);
-            dx * dx + dy * dy
+
+        // The slice each pixel lies in, as in the plain path.
+        let mut wedges: Vec<Wedge<C>, 16> = Vec::new();
+        for (index, slice) in slices.iter().enumerate() {
+            if let Some(wedge) = Wedge::new(slice, color_of(index)) {
+                wedges.push(wedge).map_err(|_| ChartError::MemoryFull)?;
+            }
+        }
+
+        // Seams, blended between two slice colors where the radial
+        // coverage is full: from `lo` to `hi` from the centre (the exact
+        // centre pixel left alone), with at least two visible slices.
+        let visible = |s: &PieSlice| {
+            let sweep = s.end_angle - s.start_angle;
+            sweep.is_finite() && sweep > 0.0
         };
-        let err = |_| ChartError::RenderingError;
-
-        // Normalised start angle and sweep of each slice.
-        let mut spans: Vec<(f32, f32), 16> = Vec::new();
-        for slice in slices {
-            let sweep = slice.end_angle - slice.start_angle;
-            let sweep = if sweep.is_finite() {
-                sweep.max(0.0)
-            } else {
-                0.0
-            };
-            spans
-                .push((normalize_angle(slice.start_angle), sweep))
-                .map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        // Pass 1: radially anti-aliased slices with crisp angular bounds.
-        for (i, &(start, sweep)) in spans.iter().enumerate() {
-            if sweep <= 0.0 {
-                continue;
-            }
-            let color = color_of(i);
-            let in_slice = move |p: Point| {
-                if sweep >= TAU - 1e-4 {
-                    return true;
-                }
-                let (dx, dy) = offset(p);
-                let angle = f32::from_number(Math::atan2((-dy).to_number(), dx.to_number()));
-                normalize_angle(angle - start) < sweep
-            };
-            if inner > 0.0 {
-                // Split at mid-band: the outer arc blends against the
-                // background, the hole edge against the hole color.
-                let mid = (radius + inner) * 0.5;
-                let mid_sq = mid * mid;
-                draw_aa_ring(
-                    center,
-                    radius,
-                    inner,
-                    color,
-                    &aa,
-                    &mut PixelFilter::new(target, |p| dist_sq(p) >= mid_sq && in_slice(p)),
-                )
-                .map_err(err)?;
-                draw_aa_ring(
-                    center,
-                    radius,
-                    inner,
-                    color,
-                    &aa.with_background(hole_color),
-                    &mut PixelFilter::new(target, |p| dist_sq(p) < mid_sq && in_slice(p)),
-                )
-                .map_err(err)?;
-            } else {
-                draw_aa_ring(
-                    center,
-                    radius,
-                    0.0,
-                    color,
-                    &aa,
-                    &mut PixelFilter::new(target, in_slice),
-                )
-                .map_err(err)?;
-            }
-        }
-
-        // Pass 2: the hole interior. A disc of radius `inner - 1` covers
-        // exactly the pixels the rings left untouched (distance below
-        // `inner - 0.5`); blending hole against hole keeps them solid.
-        if inner > 0.0 {
-            fill_aa_circle(
-                center,
-                inner - 1.0,
-                hole_color,
-                &aa.with_background(hole_color),
-                target,
-            )
-            .map_err(err)?;
-        }
-
-        // Pass 3: blend each seam between the two slice colors.
-        let visible = spans.iter().filter(|s| s.1 > 0.0).count();
-        if visible < 2 {
-            return Ok(true);
-        }
-        // Only where radial coverage is full, so the arc and hole edges
-        // from pass 1 are kept; the exact center pixel is left alone.
         let lo = if inner > 0.0 { inner + 0.5 } else { 1.0 };
         let hi = radius - 0.5;
-        if hi < lo {
-            return Ok(true);
-        }
         let (lo_sq, hi_sq) = (lo * lo, hi * hi);
-        let n = spans.len();
-        for (i, &(_, sweep)) in spans.iter().enumerate() {
-            if sweep <= 0.0 {
+        let mut seams: Vec<Seam<C>, 16> = Vec::new();
+        if hi >= lo && slices.iter().filter(|s| visible(s)).count() >= 2 {
+            let n = slices.len();
+            for (i, slice) in slices.iter().enumerate() {
+                if !visible(slice) {
+                    continue;
+                }
+                // The nearest preceding visible slice borders this one.
+                let mut prev = i;
+                loop {
+                    prev = (prev + n - 1) % n;
+                    if visible(&slices[prev]) {
+                        break;
+                    }
+                }
+                seams
+                    .push(Seam::new(slice, color_of(i), color_of(prev)))
+                    .map_err(|_| ChartError::MemoryFull)?;
+            }
+        }
+
+        // Squared distances (exact for integer offsets) inside which the
+        // coverage is certain, so no square root is needed: full radial
+        // coverage between `solid_in_sq` and `solid_out_sq`, the hole
+        // below `hole_solid_sq`. The hole is the disc of radius
+        // `inner - 1` drawn with coverage, i.e. distance below
+        // `inner - 0.5`.
+        let solid_out_sq = if radius >= 1.0 {
+            (radius - 1.0) * (radius - 1.0)
+        } else {
+            -1.0
+        };
+        let solid_in_sq = if inner > 0.0 {
+            (inner + 1.0) * (inner + 1.0)
+        } else {
+            0.0
+        };
+        let hole_radius = inner - 1.0;
+        let hole_solid_sq = if hole_radius >= 1.0 {
+            (hole_radius - 1.0) * (hole_radius - 1.0)
+        } else {
+            -1.0
+        };
+        // Inside `mid` the hole edge blends against the hole color, beyond
+        // it the arc against the background.
+        let mid = (radius + inner) * 0.5;
+        let mid_sq = mid * mid;
+
+        // Final color of the pixel at screen offset (dx, dy) from the centre.
+        let classify = |dx: i32, dy: i32| -> AaPixel<C> {
+            let (fx, fy) = (dx as f32, dy as f32);
+            let d2 = fx * fx + fy * fy;
+            if d2 < hole_solid_sq {
+                return AaPixel::Solid(hole_color);
+            }
+            let mut dist: Option<f32> = None;
+            let radial = if d2 <= solid_out_sq && d2 >= solid_in_sq {
+                1.0
+            } else {
+                let d = aa_sqrt(d2);
+                dist = Some(d);
+                if hole_radius > 0.0 && hole_radius + 0.5 - d > 0.0 {
+                    return AaPixel::Solid(hole_color);
+                }
+                radial_coverage(d, radius, inner)
+            };
+
+            // The last seam that covers the pixel wins, as when the seams
+            // were drawn one over the other in slice order.
+            if !seams.is_empty() && d2 >= lo_sq && d2 <= hi_sq {
+                let mut hit = None;
+                for seam in seams.iter() {
+                    // Ahead along the start ray, within a pixel of its line.
+                    let along = fx * seam.near.0 + fy * seam.near.1;
+                    let across = fx * seam.near.1 - fy * seam.near.0;
+                    if along > 0.0 && (-1.0..=1.0).contains(&across) {
+                        let d = *dist.get_or_insert_with(|| aa_sqrt(d2));
+                        let coverage = seam.coverage(fx, fy, d, radius, inner);
+                        if coverage > 0.0 {
+                            hit = Some(AaPixel::over(seam.prev, seam.color, coverage));
+                        }
+                    }
+                }
+                if let Some(pixel) = hit {
+                    return pixel;
+                }
+            }
+
+            if radial <= 0.0 {
+                return AaPixel::Empty;
+            }
+            // Mathematical orientation (y up). The centre pixel goes with
+            // the direction just clockwise of angle 0 (the slice that ends
+            // at angle 0 or spans it), as `atan2(-0, 0)` placed it before.
+            let (px, py) = if dx == 0 && dy == 0 {
+                (1 << 30, -1)
+            } else {
+                (dx as i64, -(dy as i64))
+            };
+            match wedges.iter().rev().find(|w| w.contains_half_open(px, py)) {
+                None => AaPixel::Empty,
+                Some(w) => {
+                    let background = if inner > 0.0 && d2 < mid_sq {
+                        hole_color
+                    } else {
+                        aa.background
+                    };
+                    AaPixel::over(background, w.color, radial)
+                }
+            }
+        };
+
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        // Rows and columns within `radius + 1` of the centre (coverage is
+        // zero from `radius + 0.5`), clipped to the target.
+        let reach = self.radius as i64 + 1;
+        let limit = reach * reach;
+        let bounds = target.bounding_box();
+        let (x_lo, y_lo) = (bounds.top_left.x as i64, bounds.top_left.y as i64);
+        let x_hi = x_lo + bounds.size.width as i64 - 1;
+        let y_hi = y_lo + bounds.size.height as i64 - 1;
+        let err = |_| ChartError::RenderingError;
+        for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
+            let dy = y - cy;
+            let half = isqrt((limit - dy * dy).max(0) as u64) as i64;
+            let x_start = (cx - half).max(x_lo);
+            let x_end = (cx + half).min(x_hi);
+            if x_start > x_end {
                 continue;
             }
-            // The nearest preceding visible slice borders this one.
-            let mut prev = i;
-            loop {
-                prev = (prev + n - 1) % n;
-                if spans[prev].1 > 0.0 {
-                    break;
-                }
-            }
-            let slice = &slices[i];
-            let (sx, sy) = (
-                f32::from_number(Math::cos(slice.start_angle.to_number())),
-                -f32::from_number(Math::sin(slice.start_angle.to_number())),
-            );
-            let near_seam = move |p: Point| {
-                let d2 = dist_sq(p);
-                if d2 < lo_sq || d2 > hi_sq {
-                    return false;
-                }
-                let (dx, dy) = offset(p);
-                // Ahead along the start ray, within a pixel of its line.
-                let along = dx * sx + dy * sy;
-                let across = dx * sy - dy * sx;
-                along > 0.0 && (-1.0..=1.0).contains(&across)
-            };
-            fill_aa_sector(
-                center,
-                radius,
-                inner,
-                slice.start_angle,
-                slice.end_angle,
-                color_of(i),
-                &aa.with_background(color_of(prev)),
-                &mut PixelFilter::new(target, near_seam),
-            )
+            draw_aa_row(y as i32, x_start as i32, x_end as i32, &aa, target, |x| {
+                classify((x as i64 - cx) as i32, dy as i32)
+            })
             .map_err(err)?;
         }
 
@@ -524,9 +523,125 @@ where
     }
 }
 
-/// Normalise an angle in radians to `[0, 2π)` (bounded, for garbage input).
-#[cfg(feature = "anti-aliasing")]
-fn normalize_angle(angle: f32) -> f32 {
+/// Fixed-point scale of the slice direction vectors (2^20).
+///
+/// Large enough to place a slice edge within a millionth of a radian, small
+/// enough that an approximate `cos`/`sin` result near zero (for an edge on an
+/// axis) rounds to exactly zero, so pixels on that axis count as on the edge.
+const DIRECTION_SCALE: f32 = (1u32 << 20) as f32;
+
+/// Edge angles closer than this (radians) to an axis lie on the axis.
+const AXIS_SNAP: f32 = 2e-6;
+
+/// One slice for the span fill: its edges as integer direction vectors.
+#[derive(Debug, Clone, Copy)]
+struct Wedge<C> {
+    /// Start direction (x, y), y up, scaled by [`DIRECTION_SCALE`].
+    start: (i64, i64),
+    /// End direction, likewise.
+    end: (i64, i64),
+    kind: WedgeKind,
+    /// The ray at angle 0 (`py == 0`, `px > 0`) is outside the wedge even
+    /// where an edge lies on it: the slice's angle range neither starts at 0
+    /// nor wraps past it (for example a last slice whose end, summed in
+    /// floating point, falls just short of 2π). This keeps that ray with
+    /// the first slice, as the angle comparison of earlier versions did.
+    skips_zero_ray: bool,
+    color: C,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WedgeKind {
+    /// The whole disc (a single slice of 100%).
+    Full,
+    /// At most a half turn: inside both edge half-planes.
+    Narrow,
+    /// More than a half turn: inside either edge half-plane.
+    Wide,
+}
+
+impl<C: Copy> Wedge<C> {
+    /// Build the wedge of `slice`; `None` if it covers nothing.
+    fn new(slice: &PieSlice, color: C) -> Option<Self> {
+        use core::f32::consts::TAU;
+        let sweep = slice.end_angle - slice.start_angle;
+        if !sweep.is_finite() || sweep <= 0.0 {
+            return None;
+        }
+        if sweep >= TAU - 1e-4 {
+            return Some(Self {
+                start: (0, 0),
+                end: (0, 0),
+                kind: WedgeKind::Full,
+                skips_zero_ray: false,
+                color,
+            });
+        }
+        let start = wrap_angle(slice.start_angle);
+        let end = wrap_angle(slice.end_angle);
+        let turn = if start <= end {
+            end - start
+        } else {
+            end - start + TAU
+        };
+        if turn <= 0.0 {
+            return None;
+        }
+        let kind = if turn <= core::f32::consts::PI {
+            WedgeKind::Narrow
+        } else {
+            WedgeKind::Wide
+        };
+        Some(Self {
+            start: direction(start),
+            end: direction(end),
+            kind,
+            skips_zero_ray: start <= end && start > 0.0,
+            color,
+        })
+    }
+
+    /// Whether the pixel at offset (`px`, `py`) from the centre (y up) lies
+    /// in this wedge, edges included.
+    #[inline]
+    fn contains(&self, px: i64, py: i64) -> bool {
+        if self.kind == WedgeKind::Full {
+            return true;
+        }
+        if self.skips_zero_ray && py == 0 && px > 0 {
+            return false;
+        }
+        // cross(start, p) >= 0: p is at or counter-clockwise of the start.
+        let after_start = self.start.0 * py - self.start.1 * px >= 0;
+        // cross(p, end) >= 0: p is at or clockwise of the end.
+        let before_end = px * self.end.1 - py * self.end.0 >= 0;
+        if self.kind == WedgeKind::Narrow {
+            after_start && before_end
+        } else {
+            after_start || before_end
+        }
+    }
+
+    /// Like [`contains`](Self::contains), but with the end ray left out
+    /// (unless it is also the start ray): the angle range `[start, end)`.
+    /// A pixel on the edge between two slices goes to the later one, and
+    /// one on the ray where the last slice ends to the first.
+    #[cfg(feature = "anti-aliasing")]
+    #[inline]
+    fn contains_half_open(&self, px: i64, py: i64) -> bool {
+        if !self.contains(px, py) {
+            return false;
+        }
+        if self.kind == WedgeKind::Full {
+            return true;
+        }
+        let on_ray = |d: (i64, i64)| d.0 * py - d.1 * px == 0 && d.0 * px + d.1 * py > 0;
+        !on_ray(self.end) || on_ray(self.start)
+    }
+}
+
+/// Wrap an angle in radians into `[0, 2π)` (bounded, for garbage input).
+fn wrap_angle(angle: f32) -> f32 {
     use core::f32::consts::TAU;
     if !angle.is_finite() {
         return 0.0;
@@ -548,41 +663,273 @@ fn normalize_angle(angle: f32) -> f32 {
     }
 }
 
-/// A draw target that forwards only the pixels `keep` accepts.
-#[cfg(feature = "anti-aliasing")]
-struct PixelFilter<'a, D, F> {
-    target: &'a mut D,
-    keep: F,
+/// Unit direction of `angle` (radians in `[0, 2π)`, y up), scaled by
+/// [`DIRECTION_SCALE`] and rounded to integers.
+///
+/// The angle is reduced to `[0, π/4]` by quadrant and octant symmetry before
+/// the [`Math`] backend's `cos`/`sin` are called, where every backend is
+/// accurate; an angle on an axis gives an exact axis vector.
+fn direction(angle: f32) -> (i64, i64) {
+    use core::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    let quadrant = ((angle / FRAC_PI_2) as i32).clamp(0, 4);
+    let rest = (angle - quadrant as f32 * FRAC_PI_2).clamp(0.0, FRAC_PI_2);
+    let cos_sin = |t: f32| {
+        // On an axis (up to f32 rounding of the slice angles): exact, as
+        // some backends give sin(0) a little above 0.
+        if t < AXIS_SNAP {
+            return (1.0, 0.0);
+        }
+        let t = t.to_number();
+        (
+            f32::from_number(Math::cos(t)).clamp(-1.0, 1.0),
+            f32::from_number(Math::sin(t)).clamp(-1.0, 1.0),
+        )
+    };
+    // (cos, sin) of `rest`.
+    let (c, s) = if rest <= FRAC_PI_4 {
+        cos_sin(rest)
+    } else {
+        let (c, s) = cos_sin(FRAC_PI_2 - rest);
+        (s, c)
+    };
+    let (x, y) = match quadrant % 4 {
+        0 => (c, s),
+        1 => (-s, c),
+        2 => (-c, -s),
+        _ => (s, -c),
+    };
+    (
+        round_i64(x * DIRECTION_SCALE),
+        round_i64(y * DIRECTION_SCALE),
+    )
 }
 
-#[cfg(feature = "anti-aliasing")]
-impl<'a, D, F> PixelFilter<'a, D, F> {
-    fn new(target: &'a mut D, keep: F) -> Self {
-        Self { target, keep }
+/// Round half away from zero (no `f32::round` in `core`).
+fn round_i64(v: f32) -> i64 {
+    if v >= 0.0 {
+        (v + 0.5) as i64
+    } else {
+        (v - 0.5) as i64
     }
 }
 
-#[cfg(feature = "anti-aliasing")]
-impl<D: DrawTarget, F> Dimensions for PixelFilter<'_, D, F> {
-    fn bounding_box(&self) -> Rectangle {
-        self.target.bounding_box()
+/// Integer square root: the largest `n` with `n * n <= v`.
+fn isqrt(v: u64) -> u64 {
+    if v < 2 {
+        return v;
+    }
+    // Newton's method from an upper bound; converges from above.
+    let mut x = 1u64 << ((64 - v.leading_zeros()).div_ceil(2));
+    loop {
+        let next = (x + v / x) / 2;
+        if next >= x {
+            return x;
+        }
+        x = next;
     }
 }
 
+/// The final color of one pixel of the anti-aliased pie.
 #[cfg(feature = "anti-aliasing")]
-impl<D: DrawTarget, F: Fn(Point) -> bool> DrawTarget for PixelFilter<'_, D, F> {
-    type Color = D::Color;
-    type Error = D::Error;
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum AaPixel<C> {
+    /// Not drawn.
+    Empty,
+    /// Fully covered: drawn in this color.
+    Solid(C),
+    /// `fg` blended over `bg` with `coverage` in `(0, 1)`.
+    Blend { bg: C, fg: C, coverage: f32 },
+}
 
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        let keep = &self.keep;
-        self.target
-            .draw_iter(pixels.into_iter().filter(|Pixel(p, _)| keep(*p)))
+#[cfg(feature = "anti-aliasing")]
+impl<C: PixelColor> AaPixel<C> {
+    /// `fg` over `bg` with `coverage`: empty, solid or blended.
+    fn over(bg: C, fg: C, coverage: f32) -> Self {
+        if coverage <= 0.0 {
+            Self::Empty
+        } else if coverage >= 1.0 {
+            Self::Solid(fg)
+        } else {
+            Self::Blend { bg, fg, coverage }
+        }
     }
 }
+
+/// The seam at the start of one visible slice of the anti-aliased pie.
+#[cfg(feature = "anti-aliasing")]
+#[derive(Debug, Clone, Copy)]
+struct Seam<C> {
+    /// Start direction (cos, -sin), screen y down, for the test of which
+    /// pixels are next to the seam.
+    near: (f32, f32),
+    /// The slice's edge lines; `None` for a full turn (no angular edge).
+    edges: Option<SectorEdges>,
+    /// This slice's color.
+    color: C,
+    /// The preceding visible slice's color, blended against.
+    prev: C,
+}
+
+/// Unit edge directions of a slice (screen y down).
+#[cfg(feature = "anti-aliasing")]
+#[derive(Debug, Clone, Copy)]
+struct SectorEdges {
+    start: (f32, f32),
+    end: (f32, f32),
+    /// More than a half turn: the union of the two edge half-planes.
+    union: bool,
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<C: PixelColor> Seam<C> {
+    /// The seam of a visible slice (`end_angle > start_angle`).
+    fn new(slice: &PieSlice, color: C, prev: C) -> Self {
+        use core::f32::consts::{PI, TAU};
+        let start = slice.start_angle;
+        let sweep = slice.end_angle - start;
+        let edges = if sweep >= TAU {
+            None
+        } else {
+            Some(SectorEdges {
+                start: screen_direction(start),
+                end: screen_direction(start + sweep),
+                union: sweep > PI,
+            })
+        };
+        Self {
+            near: (
+                f32::from_number(Math::cos(start.to_number())),
+                -f32::from_number(Math::sin(start.to_number())),
+            ),
+            edges,
+            color,
+            prev,
+        }
+    }
+
+    /// Coverage by this slice of the pixel at screen offset (`dx`, `dy`)
+    /// and distance `dist` from the centre: the radial coverage, limited
+    /// by the angular coverage `(s + 0.5).clamp(0, 1)` from the signed
+    /// distance `s` to each edge line (positive on the slice side;
+    /// intersected for sweeps up to a half turn, united beyond).
+    fn coverage(&self, dx: f32, dy: f32, dist: f32, radius: f32, inner: f32) -> f32 {
+        let radial = radial_coverage(dist, radius, inner);
+        if radial <= 0.0 {
+            return 0.0;
+        }
+        let Some(e) = self.edges else {
+            return radial;
+        };
+        let s_start = dx * e.start.1 - dy * e.start.0;
+        let s_end = dy * e.end.0 - dx * e.end.1;
+        let c_start = (s_start + 0.5).clamp(0.0, 1.0);
+        let c_end = (s_end + 0.5).clamp(0.0, 1.0);
+        let angular = if e.union {
+            c_start.max(c_end)
+        } else {
+            c_start.min(c_end)
+        };
+        radial.min(angular)
+    }
+}
+
+/// Coverage of a pixel at `dist` from the centre by the ring between
+/// `inner` (no hole if not positive) and `radius`: unit-slope ramps across
+/// both edges, as in [`crate::render::aa::draw_aa_ring`].
+#[cfg(feature = "anti-aliasing")]
+fn radial_coverage(dist: f32, radius: f32, inner: f32) -> f32 {
+    let outer = (radius + 0.5 - dist).clamp(0.0, 1.0);
+    if inner <= 0.0 {
+        outer
+    } else {
+        outer.min((dist - inner + 0.5).clamp(0.0, 1.0))
+    }
+}
+
+/// Square root as the anti-aliasing renderer takes it: the [`Math`]
+/// backend's estimate refined by one Newton-Raphson step.
+#[cfg(feature = "anti-aliasing")]
+fn aa_sqrt(x: f32) -> f32 {
+    let estimate = f32::from_number(Math::sqrt(x.to_number()));
+    if estimate <= f32::EPSILON {
+        return 0.0;
+    }
+    0.5 * (estimate + x / estimate)
+}
+
+/// Unit direction of `angle` on screen (y down), renormalised as the
+/// approximate backends are a little off unit length.
+#[cfg(feature = "anti-aliasing")]
+fn screen_direction(angle: f32) -> (f32, f32) {
+    let x = f32::from_number(Math::cos(angle.to_number()));
+    let y = -f32::from_number(Math::sin(angle.to_number()));
+    let len = aa_sqrt(x * x + y * y);
+    if len <= f32::EPSILON {
+        (1.0, 0.0)
+    } else {
+        (x / len, y / len)
+    }
+}
+
+/// Draw row `y`, columns `x0..=x1` (already clipped), from the color
+/// `pixel(x)` of each pixel.
+///
+/// Each run of solid pixels of one color is one `fill_solid` of height 1;
+/// the blended pixels up to the next solid one go out in one `draw_iter`
+/// call. Empty pixels are skipped.
+#[cfg(feature = "anti-aliasing")]
+fn draw_aa_row<C, D, F>(
+    y: i32,
+    x0: i32,
+    x1: i32,
+    aa: &crate::render::aa::AntiAlias<C>,
+    target: &mut D,
+    pixel: F,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    F: Fn(i32) -> AaPixel<C>,
+{
+    let mut x = x0;
+    while x <= x1 {
+        match pixel(x) {
+            AaPixel::Empty => x += 1,
+            AaPixel::Solid(color) => {
+                let start = x;
+                x += 1;
+                while x <= x1 && pixel(x) == AaPixel::Solid(color) {
+                    x += 1;
+                }
+                let run = Rectangle::new(Point::new(start, y), Size::new((x - start) as u32, 1));
+                target.fill_solid(&run, color)?;
+            }
+            AaPixel::Blend { bg, fg, coverage } => {
+                let first = Pixel(Point::new(x, y), aa.mix(bg, fg, coverage));
+                x += 1;
+                // The blended (and skipped empty) pixels up to the next
+                // solid one, which is left for the outer loop.
+                let rest = core::iter::from_fn(|| {
+                    while x <= x1 {
+                        match pixel(x) {
+                            AaPixel::Solid(_) => return None,
+                            AaPixel::Empty => x += 1,
+                            AaPixel::Blend { bg, fg, coverage } => {
+                                let p = Pixel(Point::new(x, y), aa.mix(bg, fg, coverage));
+                                x += 1;
+                                return Some(p);
+                            }
+                        }
+                    }
+                    None
+                });
+                target.draw_iter(core::iter::once(first).chain(rest))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<C: PixelColor> Default for PieChart<C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
@@ -633,27 +980,20 @@ where
         let center_y = viewport.top_left.y + title_height as i32 + (available_height as i32) / 2;
         let actual_center = Point::new(center_x, center_y);
 
-        // Create a temporary pie chart with the calculated center for drawing
-        let mut chart_for_drawing = self.clone();
-        chart_for_drawing.center = actual_center;
-
         // Calculate slices
-        let slices = chart_for_drawing.calculate_slices(data)?;
+        let slices = self.calculate_slices(data)?;
 
         // Anti-aliased path (feature-gated); draws slices and donut hole.
         #[cfg(feature = "anti-aliasing")]
-        let drew_anti_aliased = chart_for_drawing.draw_slices_anti_aliased(&slices, target)?;
+        let drew_anti_aliased = self.draw_slices_anti_aliased(actual_center, &slices, target)?;
         #[cfg(not(feature = "anti-aliasing"))]
         let drew_anti_aliased = false;
 
         if !drew_anti_aliased {
-            // Draw each slice using the chart with correct center
-            for (index, slice) in slices.iter().enumerate() {
-                chart_for_drawing.draw_slice(slice, index, target)?;
-            }
+            self.draw_slices_plain(actual_center, &slices, target)?;
 
             // Draw donut center if applicable
-            chart_for_drawing.draw_donut_center(target)?;
+            self.draw_donut_center(actual_center, target)?;
         }
 
         // Draw title if present
@@ -1027,6 +1367,92 @@ mod tests {
             .unwrap();
 
         assert_eq!(chart.style().donut_inner_radius, Some(45));
+    }
+
+    #[test]
+    fn test_isqrt() {
+        for v in 0u64..20_000 {
+            let n = isqrt(v);
+            assert!(n * n <= v && (n + 1) * (n + 1) > v, "v={v}");
+        }
+        assert_eq!(isqrt(u64::MAX), u32::MAX as u64);
+    }
+
+    #[test]
+    fn test_direction_on_axes_is_exact() {
+        use core::f32::consts::{FRAC_PI_2, PI};
+        let one = DIRECTION_SCALE as i64;
+        assert_eq!(direction(0.0), (one, 0));
+        assert_eq!(direction(FRAC_PI_2), (0, one));
+        assert_eq!(direction(PI), (-one, 0));
+        assert_eq!(direction(3.0 * FRAC_PI_2), (0, -one));
+    }
+
+    fn slice(start: f32, end: f32) -> PieSlice {
+        PieSlice {
+            start_angle: start,
+            end_angle: end,
+            value: 1.0,
+            percentage: 0.0,
+        }
+    }
+
+    #[cfg(feature = "anti-aliasing")]
+    #[test]
+    fn test_wedge_half_open() {
+        use core::f32::consts::{FRAC_PI_2, PI, TAU};
+        // Quarter 0..π/2: start ray in, end ray out, centre direction in.
+        let q = Wedge::new(&slice(0.0, FRAC_PI_2), ()).unwrap();
+        assert!(q.contains_half_open(5, 0) && q.contains_half_open(5, 5));
+        assert!(q.contains(0, 5) && !q.contains_half_open(0, 5));
+        // Last slice ending at 2π leaves the zero ray to the first slice.
+        let last = Wedge::new(&slice(PI, TAU), ()).unwrap();
+        assert!(last.contains_half_open(-5, 0) && !last.contains_half_open(5, 0));
+        assert!(last.contains_half_open(1 << 30, -1));
+        // A full turn has no edges.
+        let full = Wedge::new(&slice(0.0, TAU), ()).unwrap();
+        assert!(full.contains_half_open(5, 0));
+    }
+
+    #[cfg(feature = "anti-aliasing")]
+    #[test]
+    fn test_aa_mix_blends_like_renderer() {
+        use crate::render::aa::AntiAlias;
+        use embedded_graphics::pixelcolor::Rgb888;
+        let aa = AntiAlias::over(Rgb888::BLACK);
+        // blend() in render::aa: bg + (fg - bg) * t, rounded.
+        let mix = |t: f32| (255.0 * t + 0.5) as u8;
+        for t in [1e-3, 0.1, 0.25, 0.3, 0.5, 0.5001, 0.75, 0.999] {
+            let c = aa.mix(Rgb888::BLACK, Rgb888::WHITE, t);
+            let want = mix(t);
+            for ch in [c.r(), c.g(), c.b()] {
+                assert!(ch.abs_diff(want) <= 1, "t={t}: {c:?}, want {want}");
+            }
+        }
+        // Against another background.
+        let c = aa.mix(Rgb888::new(0, 0, 200), Rgb888::new(200, 0, 0), 0.5);
+        assert_eq!(c, Rgb888::new(100, 0, 100));
+    }
+
+    #[test]
+    fn test_wedge_containment() {
+        use core::f32::consts::{FRAC_PI_2, PI, TAU};
+        // Quarter: 0..π/2, edges included.
+        let q = Wedge::new(&slice(0.0, FRAC_PI_2), ()).unwrap();
+        assert!(q.contains(5, 5) && q.contains(5, 0) && q.contains(0, 5));
+        assert!(!q.contains(-5, 5) && !q.contains(5, -1) && !q.contains(-5, -5));
+        // More than a half turn: 0..3π/2 (everything but the lower right).
+        let w = Wedge::new(&slice(0.0, 3.0 * FRAC_PI_2), ()).unwrap();
+        assert_eq!(w.kind, WedgeKind::Wide);
+        assert!(w.contains(5, 5) && w.contains(-5, 5) && w.contains(-5, -5));
+        assert!(w.contains(0, -5) && !w.contains(5, -5));
+        // Wrapping past angle 0: 3π/2..2π+π/4.
+        let r = Wedge::new(&slice(3.0 * FRAC_PI_2, TAU + PI / 4.0), ()).unwrap();
+        assert!(r.contains(5, 0) && r.contains(5, -5) && r.contains(5, 4));
+        assert!(!r.contains(-5, 5) && !r.contains(-5, -5));
+        // A full turn is the whole disc; an empty slice is nothing.
+        assert!(Wedge::new(&slice(0.0, TAU), ()).unwrap().contains(-3, 7));
+        assert!(Wedge::new(&slice(1.0, 1.0), ()).is_none());
     }
 
     #[test]

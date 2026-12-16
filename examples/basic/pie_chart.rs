@@ -5,6 +5,9 @@
 //!
 //! Run with: cargo run --example pie_chart_visual --features std
 
+use embedded_charts::legend::{
+    LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
+};
 use embedded_charts::prelude::*;
 
 // Import the common abstraction
@@ -67,7 +70,7 @@ fn main() -> ChartResult<()> {
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
-        .position(LegendPos::Right)
+        .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
         .add_pie_entry("Company A", colors[0])?
         .add_pie_entry("Company B", colors[1])?

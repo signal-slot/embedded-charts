@@ -6,8 +6,6 @@ name: Performance Benchmarks
 on:
   push:
     branches: [ main ]
-  pull_request:
-    branches: [ main ]
   schedule:
     # Run benchmarks weekly on Sunday at 3 AM UTC
     - cron: '0 3 * * 0'
@@ -17,6 +15,11 @@ on:
         description: 'Branch/tag to compare performance against'
         required: false
         default: 'main'
+
+# Benchmarks only matter for the newest commit of main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always

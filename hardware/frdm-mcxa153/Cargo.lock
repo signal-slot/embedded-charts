@@ -36,6 +36,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
+name = "chart-bench"
+version = "0.0.0"
+dependencies = [
+ "embedded-charts",
+ "embedded-graphics",
+]
+
+[[package]]
 name = "cortex-m"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -148,11 +156,21 @@ dependencies = [
 name = "frdm-mcxa153-measure"
 version = "0.0.0"
 dependencies = [
+ "chart-bench",
  "cortex-m",
  "cortex-m-rt",
  "embedded-charts",
  "embedded-graphics",
+ "frdm-shield",
  "rtt-target",
+]
+
+[[package]]
+name = "frdm-shield"
+version = "0.0.0"
+dependencies = [
+ "chart-bench",
+ "embedded-graphics",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@ use embedded_graphics::prelude::*;
 
 /// Style configuration for an axis
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AxisStyle<C: PixelColor> {
     /// Style for the main axis line
     pub axis_line: LineStyle<C>,
@@ -22,6 +23,7 @@ pub struct AxisStyle<C: PixelColor> {
 
 /// Style configuration for tick marks
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TickStyle<C: PixelColor> {
     /// Line style for the tick mark
     pub line: LineStyle<C>,
@@ -33,6 +35,7 @@ pub struct TickStyle<C: PixelColor> {
 
 /// Style configuration for axis labels
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LabelStyle<C: PixelColor> {
     /// Text color
     pub color: C,
@@ -157,6 +160,12 @@ impl<C: PixelColor> TickStyle<C> {
             length,
             visible: true,
         }
+    }
+
+    /// Set the complete line style of the tick mark
+    pub fn with_line(mut self, line: LineStyle<C>) -> Self {
+        self.line = line;
+        self
     }
 
     /// Set the tick color

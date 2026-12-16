@@ -313,16 +313,8 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         clamp01((value - min) / span)
     }
 
-    /// Ramp colour for `value` given the data's own range.
-    fn color_for<const COLS: usize, const ROWS: usize>(
-        &self,
-        data: &HeatmapData<COLS, ROWS>,
-        value: f32,
-    ) -> Option<C> {
-        let (lo, hi) = match self.range {
-            Some(r) => r,
-            None => (data.min()?, data.max()?),
-        };
+    /// Ramp colour for `value` over the already resolved range `(lo, hi)`.
+    fn color_in_range(&self, value: f32, (lo, hi): (f32, f32)) -> Option<C> {
         self.ramp.color_at(Self::normalize(value, lo, hi))
     }
 
@@ -373,9 +365,18 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 self.style.margins.top as i32,
             );
         let gap = self.style.cell_gap as i32;
+        // Resolve the value range once: scanning the grid per cell would make
+        // a draw quadratic in the number of cells.
+        let range = match self.range {
+            Some(r) => r,
+            None => match (data.min(), data.max()) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => return Err(ChartError::InvalidConfiguration),
+            },
+        };
         for (row, cells) in data.cells.iter().enumerate() {
             for (col, &value) in cells.iter().enumerate() {
-                let Some(color) = self.color_for(data, value) else {
+                let Some(color) = self.color_in_range(value, range) else {
                     return Err(ChartError::InvalidConfiguration);
                 };
                 let pos = origin

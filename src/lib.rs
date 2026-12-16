@@ -171,29 +171,30 @@
 //! # #[cfg(feature = "color-support")]
 //! # {
 //! use embedded_charts::prelude::*;
+//! use embedded_charts::style::rgb565_palettes;
 //!
 //! // Professional color palettes
-//! let colors = quick::professional_colors();
-//! let nature_colors = quick::nature_colors();
-//! let ocean_colors = quick::ocean_colors();
+//! let colors = rgb565_palettes::professional_palette();
+//! let nature_colors = rgb565_palettes::nature_palette();
+//! let ocean_colors = rgb565_palettes::ocean_palette();
 //!
 //! // Complete themes
-//! let light_theme = quick::light_theme();
-//! let dark_theme = quick::dark_theme();
-//! let cyberpunk_theme = quick::cyberpunk_theme();
+//! let light_theme: Theme<Rgb565> = Theme::light();
+//! let dark_theme: Theme<Rgb565> = Theme::dark();
+//! let cyberpunk_theme: Theme<Rgb565> = Theme::cyberpunk();
 //! # }
 //! ```
 //!
 //! ### Chart Configuration
 //! Fluent configuration with the `chart_config!` macro:
 //! ```rust
+//! use embedded_charts::chart_config;
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let config = chart_config! {
 //!     title: "Temperature Monitor",
 //!     background: Rgb565::WHITE,
-//!     margins: constants::DEFAULT_MARGINS,
+//!     margins: Margins::all(10),
 //!     grid: true,
 //! };
 //! ```
@@ -204,8 +205,8 @@
 //! ```rust,no_run
 //! # #[cfg(all(feature = "animations", feature = "line"))]
 //! # {
+//! use embedded_charts::data::SlidingWindowSeries;
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{prelude::*, pixelcolor::Rgb565};
 //!
 //! // Sliding window for real-time data
 //! let mut streaming_data: SlidingWindowSeries<Point2D, 100> =
@@ -236,6 +237,20 @@
 //! The `std` and `no_std` features enable `floating-point`, so to use another backend
 //! disable default features and don't enable `std`/`no_std`. With no backend enabled,
 //! a plain `f32` fallback is used. See [`config::math_backend`] for the active one.
+//!
+//! The crate is `no_std` whenever the `std` feature is off, so every backend builds
+//! for bare-metal targets. The `no_std` feature is only an alias that enables
+//! `floating-point`; it is not needed to get a `no_std` build. On an FPU-less MCU,
+//! pick a non-default backend like this (do not enable `std` or `no_std`):
+//!
+//! ```toml
+//! [dependencies]
+//! embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
+//! ```
+//!
+//! Items that need `alloc` (boxed custom scales) are available only with the
+//! `alloc` or `std` feature. The error types implement `core::error::Error` without
+//! any feature.
 //!
 //! Choose the appropriate feature set for your target system's capabilities:
 //!
@@ -273,11 +288,12 @@
 //!
 //! ### no_std Usage
 //! Complete example for embedded systems:
-//! ```rust,ignore
-//! #![no_std]
-//!
+//! ```rust
+//! # #[cfg(all(feature = "line", feature = "floating-point"))]
+//! # fn main() {
+//! // In firmware the crate root would start with `#![no_std]`.
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
 //! fn render_sensor_chart() -> Result<(), embedded_charts::error::ChartError> {
 //!     // Create data series with static allocation
@@ -286,27 +302,30 @@
 //!     let _ = sensor_data.push(Point2D::new(1.0, 23.1));
 //!
 //!     // Create minimal chart for small displays
-//!     let chart = LineChart::builder()
+//!     let _chart = LineChart::builder()
 //!         .line_color(Rgb565::BLUE)
 //!         .build()?;
 //!
 //!     // Render to embedded display
-//!     let viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
-//!     // chart.draw(&sensor_data, chart.config(), viewport, &mut display)?;
+//!     let _viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
+//!     // chart.draw(&sensor_data, chart.config(), _viewport, &mut display)?;
 //!     Ok(())
 //! }
 //!
-//! fn main() {
-//!     let _ = render_sensor_chart();
-//! }
+//! assert!(render_sensor_chart().is_ok());
+//! # }
+//! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
+//! # fn main() {}
 //! ```
 //!
 //! ## Complete Example
 //!
 //! Professional multi-series chart:
-//! ```rust,ignore
+//! ```rust
+//! # #[cfg(all(feature = "line", feature = "floating-point"))]
+//! # fn main() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
 //! // Create sample data
 //! let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
@@ -328,7 +347,11 @@
 //! // Render to display
 //! let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
 //! // chart.draw(&multi_series, &config, viewport, &mut display)?;
-//! # Ok::<(), embedded_charts::error::ChartError>(())
+//! # let _ = (chart, config, viewport);
+//! # Ok(())
+//! # }
+//! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
+//! # fn main() {}
 //! ```
 //!
 //! ## Module Organization
@@ -340,10 +363,9 @@
 //! - [`axes`] - Axis configuration and rendering
 //! - [`grid`] - Grid system for chart backgrounds
 //! - [`legend`] - Legend positioning and styling
-//! - [`animation`] - Real-time animations and transitions (feature-gated)
+//! - `animation` - Real-time animations and transitions (feature-gated)
 //! - [`render`] - Low-level rendering primitives
 //! - [`layout`] - Chart layout and positioning
-//! - [`memory`] - Memory management utilities
 //! - [`time`] - Time abstraction for animations
 //! - [`math`] - Mathematical operations abstraction
 //! - [`error`] - Error types and handling
@@ -351,7 +373,7 @@
 //!
 //! For complete API documentation, see the [API Documentation](API_DOCUMENTATION.md).
 
-#![cfg_attr(feature = "no_std", no_std)]
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 
@@ -389,14 +411,13 @@ pub mod axes;
 
 pub mod legend;
 
-// Memory management utilities
+// Fixed-capacity memory pools used internally. Hidden: not part of the
+// stable API (see docs/API_REVIEW.md, section 9).
+#[doc(hidden)]
 pub mod memory;
 
 // Platform-specific optimizations
 pub mod platform;
-
-// Heapless utilities for enhanced no_std support
-pub mod heapless_utils;
 
 // Dashboard layout system
 pub mod dashboard;
@@ -415,8 +436,8 @@ pub mod interaction;
 pub use embedded_graphics;
 pub use heapless;
 
-// Re-export math types for convenience
-pub use math::{Math, Number};
+// Re-export the math backend for convenience
+pub use math::Math;
 
 /// Current version of the library
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -504,18 +525,5 @@ pub mod config {
             feature = "integer-math"
         )))]
         return "default-floating-point";
-    }
-
-    /// Get the system configuration category based on the active math backend
-    pub const fn system_category() -> &'static str {
-        if has_integer_math() {
-            "minimal"
-        } else if has_fixed_point() {
-            "balanced"
-        } else if cfg!(feature = "floating-point") {
-            "full-featured"
-        } else {
-            "default"
-        }
     }
 }
