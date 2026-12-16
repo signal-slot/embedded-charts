@@ -327,12 +327,20 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
             return None;
         }
         let m = self.style.margins;
-        let w = viewport.size.width.saturating_sub(m.left + m.right);
-        let h = viewport.size.height.saturating_sub(m.top + m.bottom);
-        let gx = self.style.cell_gap * (COLS as u32 - 1);
-        let gy = self.style.cell_gap * (ROWS as u32 - 1);
-        let cw = w.saturating_sub(gx) / COLS as u32;
-        let ch = h.saturating_sub(gy) / ROWS as u32;
+        let w = viewport
+            .size
+            .width
+            .saturating_sub(m.left.saturating_add(m.right));
+        let h = viewport
+            .size
+            .height
+            .saturating_sub(m.top.saturating_add(m.bottom));
+        let cols = u32::try_from(COLS).unwrap_or(u32::MAX);
+        let rows = u32::try_from(ROWS).unwrap_or(u32::MAX);
+        let gx = self.style.cell_gap.saturating_mul(cols - 1);
+        let gy = self.style.cell_gap.saturating_mul(rows - 1);
+        let cw = w.saturating_sub(gx) / cols;
+        let ch = h.saturating_sub(gy) / rows;
         if cw == 0 || ch == 0 {
             None
         } else {
@@ -350,7 +358,9 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     where
         D: DrawTarget<Color = C>,
     {
-        if let Some(bg) = self.style.background {
+        let vp_fits = (viewport.top_left.x as i64 + viewport.size.width as i64) <= i32::MAX as i64
+            && (viewport.top_left.y as i64 + viewport.size.height as i64) <= i32::MAX as i64;
+        if let (Some(bg), true) = (self.style.background, vp_fits) {
             viewport
                 .into_styled(PrimitiveStyleBuilder::new().fill_color(bg).build())
                 .draw(target)
@@ -359,12 +369,10 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         let Some(cell) = self.cell_size::<COLS, ROWS>(viewport) else {
             return Ok(());
         };
-        let origin = viewport.top_left
-            + Point::new(
-                self.style.margins.left as i32,
-                self.style.margins.top as i32,
-            );
-        let gap = self.style.cell_gap as i32;
+        let ox = viewport.top_left.x as i64 + self.style.margins.left as i64;
+        let oy = viewport.top_left.y as i64 + self.style.margins.top as i64;
+        let step_x = cell.width as i64 + self.style.cell_gap as i64;
+        let step_y = cell.height as i64 + self.style.cell_gap as i64;
         // Resolve the value range once: scanning the grid per cell would make
         // a draw quadratic in the number of cells.
         let range = match self.range {
@@ -379,11 +387,15 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 let Some(color) = self.color_in_range(value, range) else {
                     return Err(ChartError::InvalidConfiguration);
                 };
-                let pos = origin
-                    + Point::new(
-                        col as i32 * (cell.width as i32 + gap),
-                        row as i32 * (cell.height as i32 + gap),
-                    );
+                // i64 position; skip cells that do not fit the i32 plane.
+                let x = ox + col as i64 * step_x;
+                let y = oy + row as i64 * step_y;
+                let fits =
+                    |v: i64, len: u32| v >= i32::MIN as i64 && v + len as i64 <= i32::MAX as i64;
+                if !fits(x, cell.width) || !fits(y, cell.height) {
+                    continue;
+                }
+                let pos = Point::new(x as i32, y as i32);
                 let mut style = PrimitiveStyleBuilder::new().fill_color(color);
                 if let Some((bc, bw)) = self.style.border {
                     style = style
