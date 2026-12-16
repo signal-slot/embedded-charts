@@ -141,6 +141,10 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
     /// Add a new data point to the buffer with timestamp
     pub fn push_with_timestamp(&mut self, point: Point2D, timestamp: u32) -> ChartResult<()> {
+        // A zero-capacity window cannot hold a point (its push indexes `buffer[0]`).
+        if N == 0 {
+            return Err(ChartError::DataError(DataError::BufferFull));
+        }
         let start_time = self.get_current_time_us();
 
         // Check if we should prune old data
@@ -164,7 +168,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
         // Update performance metrics
         let end_time = self.get_current_time_us();
-        self.update_latency_metrics(end_time - start_time);
+        self.update_latency_metrics(end_time.wrapping_sub(start_time));
         self.update_memory_metrics();
 
         self.last_update = timestamp;
@@ -253,7 +257,12 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         if self.metrics.avg_latency_us == 0 {
             self.metrics.avg_latency_us = latency_us;
         } else {
-            self.metrics.avg_latency_us = (self.metrics.avg_latency_us * 7 + latency_us) / 8;
+            self.metrics.avg_latency_us = (self
+                .metrics
+                .avg_latency_us
+                .saturating_mul(7)
+                .saturating_add(latency_us))
+                / 8;
         }
     }
 
@@ -275,7 +284,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     /// Get current time in microseconds (placeholder implementation)
     fn get_current_time_us(&self) -> u32 {
         // In a real embedded system, this would use a high-resolution timer
-        self.get_current_time_ms() * 1000
+        self.get_current_time_ms().wrapping_mul(1000)
     }
 }
 
@@ -442,7 +451,7 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
         // Update metrics if monitoring is enabled
         if self.config.monitoring_enabled {
             let end_time = self.get_current_time_us();
-            self.update_pipeline_metrics(end_time - start_time);
+            self.update_pipeline_metrics(end_time.wrapping_sub(start_time));
         }
 
         Ok(updated)
@@ -469,8 +478,12 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
         if self.metrics.avg_pipeline_latency_us == 0 {
             self.metrics.avg_pipeline_latency_us = latency_us;
         } else {
-            self.metrics.avg_pipeline_latency_us =
-                (self.metrics.avg_pipeline_latency_us * 7 + latency_us) / 8;
+            self.metrics.avg_pipeline_latency_us = (self
+                .metrics
+                .avg_pipeline_latency_us
+                .saturating_mul(7)
+                .saturating_add(latency_us))
+                / 8;
         }
     }
 
@@ -940,7 +953,7 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         // Update performance metrics if monitoring is enabled
         if self.config.monitoring_level != MonitoringLevel::None {
             let end_time = self.get_current_time_us();
-            self.update_manager_metrics(end_time - start_time);
+            self.update_manager_metrics(end_time.wrapping_sub(start_time));
         }
 
         Ok(())
@@ -974,8 +987,12 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         if self.metrics.avg_update_latency_us == 0 {
             self.metrics.avg_update_latency_us = latency_us;
         } else {
-            self.metrics.avg_update_latency_us =
-                (self.metrics.avg_update_latency_us * 7 + latency_us) / 8;
+            self.metrics.avg_update_latency_us = (self
+                .metrics
+                .avg_update_latency_us
+                .saturating_mul(7)
+                .saturating_add(latency_us))
+                / 8;
         }
     }
 
@@ -986,7 +1003,7 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
 
     /// Get current time in microseconds (placeholder)
     fn get_current_time_us(&self) -> u32 {
-        self.get_current_time_ms() * 1000
+        self.get_current_time_ms().wrapping_mul(1000)
     }
 }
 
