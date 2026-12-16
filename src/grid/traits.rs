@@ -286,10 +286,6 @@ impl DefaultGridRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        use crate::error::ChartError;
-        use embedded_graphics::primitives::{Line, PrimitiveStyle};
-
-        let primitive_style = PrimitiveStyle::with_stroke(style.color, style.width);
         let dash_length = 8;
         let gap_length = 4;
 
@@ -325,10 +321,7 @@ impl DefaultGridRenderer {
                     start.y + (next_pos * unit_y) as i32,
                 );
 
-                Line::new(seg_start, seg_end)
-                    .into_styled(primitive_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                draw_dash(seg_start, seg_end, style, target)?;
             }
 
             current_pos = next_pos;
@@ -399,9 +392,8 @@ impl DefaultGridRenderer {
         D: DrawTarget<Color = C>,
     {
         use crate::error::ChartError;
-        use embedded_graphics::primitives::{Circle, Line, PrimitiveStyle};
+        use embedded_graphics::primitives::{Circle, PrimitiveStyle};
 
-        let line_style = PrimitiveStyle::with_stroke(style.color, style.width);
         let dot_style = PrimitiveStyle::with_fill(style.color);
         let dash_length = 8;
         let gap_length = 3;
@@ -438,10 +430,7 @@ impl DefaultGridRenderer {
                         start.y + (next_pos * unit_y) as i32,
                     );
 
-                    Line::new(seg_start, seg_end)
-                        .into_styled(line_style)
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+                    draw_dash(seg_start, seg_end, style, target)?;
                 }
                 2 => {
                     // Draw dot
@@ -465,6 +454,33 @@ impl DefaultGridRenderer {
         }
 
         Ok(())
+    }
+}
+
+/// Draw one dash. Horizontal and vertical dashes are a single `fill_solid`
+/// rectangle (same pixels as the styled `Line`); others use the `Line`.
+fn draw_dash<C, D>(
+    start: Point,
+    end: Point,
+    style: &crate::style::LineStyle<C>,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    use crate::error::ChartError;
+    use embedded_graphics::primitives::{Line, PrimitiveStyle};
+
+    if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
+        target
+            .fill_solid(&rect, style.color)
+            .map_err(|_| ChartError::RenderingError)
+    } else {
+        Line::new(start, end)
+            .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
+            .draw(target)
+            .map_err(|_| ChartError::RenderingError)
     }
 }
 
