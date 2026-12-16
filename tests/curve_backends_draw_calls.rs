@@ -1,13 +1,23 @@
 //! Draw-call counts of curve chart renders, pinned for every math backend.
 //!
 //! Counts `draw_iter` pixels, `fill_contiguous` calls and `fill_solid` calls
-//! of two curve chart renders (cubic spline at 1 px and Catmull-Rom at 2 px).
-//! Each backend feature asserts its own exact counts; the pins are chosen by
-//! the same precedence as the crate (`floating-point` > `libm-math` >
+//! of three curve chart renders (cubic spline at 1 px and Catmull-Rom at 2 px
+//! on 128x64, and Catmull-Rom with 4 subdivisions at 2 px on 128x96). Each
+//! backend feature asserts its own exact counts; the pins are chosen by the
+//! same precedence as the crate (`floating-point` > `libm-math` >
 //! `fixed-point` > `cordic-math` > `integer-math`), so under `--all-features`
 //! the floating-point pins apply. Run with `--nocapture` for the numbers.
 
-#![cfg(feature = "line")]
+#![cfg(all(
+    feature = "line",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math",
+        feature = "integer-math"
+    )
+))]
 #![allow(dead_code, unused_imports)]
 
 use embedded_charts::{
@@ -227,5 +237,77 @@ fn curve_catmull_rom_draw_calls() {
         "curve catmull-rom 2px 128x64",
         &render(InterpolationType::CatmullRom, 2),
         CATMULL_PINS,
+    );
+}
+
+// ---------------------------------------------------------------- 128x96
+// A third scenario on a taller viewport with fewer subdivisions: Catmull-Rom
+// at 4 subdivisions and a 2 px line, 8 points at x = 0..=7.
+
+/// Viewport of the 4-subdivision render.
+const SUBDIV4_W: u32 = 128;
+const SUBDIV4_H: u32 = 96;
+
+/// Eight deterministic sample points for the 4-subdivision render, identical
+/// for every backend.
+fn data_subdiv4() -> StaticDataSeries<Point2D, 256> {
+    let ys = [10.0f32, 40.0, 25.0, 60.0, 35.0, 80.0, 55.0, 70.0];
+    let mut s = StaticDataSeries::new();
+    for (i, y) in ys.iter().enumerate() {
+        s.push(Point2D::new(i as f32, *y)).unwrap();
+    }
+    s
+}
+
+fn render_subdiv4() -> Counts {
+    let chart = CurveChart::<Rgb565>::builder()
+        .line_color(Rgb565::RED)
+        .line_width(2)
+        .interpolation_type(InterpolationType::CatmullRom)
+        .subdivisions(4)
+        .build()
+        .unwrap();
+    let mut t = CountingTarget::<Rgb565>::new(SUBDIV4_W, SUBDIV4_H);
+    chart
+        .draw(
+            &data_subdiv4(),
+            &ChartConfig::default(),
+            full(SUBDIV4_W, SUBDIV4_H),
+            &mut t,
+        )
+        .unwrap();
+    t.counts
+}
+
+// integer-math alone rounds one interpolated point differently: one pixel
+// less. Every other active backend (floating-point, and floating-point again
+// under `--all-features`) draws 473.
+#[cfg(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+))]
+const SUBDIV4_PINS: Pins = (28, 472, 0, 0, 0, 0);
+#[cfg(not(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+)))]
+const SUBDIV4_PINS: Pins = (28, 473, 0, 0, 0, 0);
+
+#[test]
+fn curve_catmull_rom_subdiv4_draw_calls() {
+    check(
+        "curve catmull-rom 4-subdiv 2px 128x96",
+        &render_subdiv4(),
+        SUBDIV4_PINS,
     );
 }
