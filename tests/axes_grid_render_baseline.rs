@@ -108,10 +108,10 @@ fn viewport() -> Rectangle {
 /// shows up here. `GridBuilder::style` is not forwarded to the grids either,
 /// so the style goes through `LinearGrid::with_style`.
 fn grid(width: u32) -> GridSystem<Rgb565> {
-    let style = || GridStyle {
-        major: MajorGridStyle::new(LineStyle::solid(MAJOR).width(width)),
-        minor: MinorGridStyle::new(LineStyle::solid(MINOR).width(width)),
-        ..GridStyle::new()
+    let style = || {
+        GridStyle::new()
+            .with_major(MajorGridStyle::new(LineStyle::solid(MAJOR).width(width)))
+            .with_minor(MinorGridStyle::new(LineStyle::solid(MINOR).width(width)))
     };
     let mut g = GridSystem::new();
     g.set_horizontal_grid(GridContainer::Linear(

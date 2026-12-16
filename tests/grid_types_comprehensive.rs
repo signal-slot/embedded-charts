@@ -40,11 +40,12 @@ fn test_grid_type_enum() {
     assert_ne!(GridType::Linear, GridType::TickBased);
     assert_ne!(GridType::TickBased, GridType::Custom);
 
-    // Test exhaustiveness
+    // GridType is #[non_exhaustive]: downstream matches need a wildcard arm
     match GridType::Linear {
         GridType::Linear => {}
         GridType::TickBased => {}
         GridType::Custom => {}
+        _ => {}
     }
 }
 
