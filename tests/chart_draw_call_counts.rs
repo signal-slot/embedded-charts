@@ -485,7 +485,8 @@ fn line_axes_grid_legend_draw_calls() {
         )
         .unwrap();
     report("  (line+axes+grid without legend)", &chart_only);
-    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 6408);
+    // Measured: 1078 draw_iter pixels (88 calls). Bound is the measurement plus ~2%.
+    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 1100);
 }
 
 // ------------------------------------------------------------ dashboard
