@@ -238,7 +238,7 @@ mod gauge;
 #[cfg(feature = "gauge")]
 mod gauge_spans;
 
-#[cfg(feature = "stacked-charts")]
+#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
 mod stacked;
 
 #[cfg(feature = "custom")]
@@ -288,7 +288,7 @@ pub use gauge::{
     ValueRange,
 };
 
-#[cfg(feature = "stacked-charts")]
+#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
 pub use stacked::{
     AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
     AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData,
