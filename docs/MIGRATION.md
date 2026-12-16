@@ -1,7 +1,7 @@
 # Migrating from 0.4.0 to the next release
 
 This guide covers the breaking API changes since 0.4.0 that concern the
-prelude and the error types. The full list is under `[Unreleased]` in
+prelude, the error types and the `#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend and memory modules. The full list is under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md); the reasoning is in [API_REVIEW.md](API_REVIEW.md).
 Other breaking changes (MSRV 1.88, heapless 0.9, default features, math backend
 precedence) are only listed in the changelog.
@@ -187,7 +187,155 @@ if let ChartError::DataError(DataError::BufferFull) = err { /* ... */ }
 `ChartError::source()` now only returns the wrapped `DataError`. `ChartError`
 and `ChartResult` shrink from 56 to 1 byte on x86-64.
 
-## 3. Smaller changes that can break callers
+## 3. Axes, aggregation, ring-buffer, legend and memory types are `#[non_exhaustive]`
+
+Outside this crate, a `#[non_exhaustive]` struct cannot be built with a struct
+literal or `..Default::default()` (error E0639) or destructured without `..`.
+A `#[non_exhaustive]` enum needs a wildcard arm in every `match`. Fields stay
+public for reading. Use `new()` or `Default` and the `with_*` methods instead.
+
+| Module | Structs | Enums |
+|---|---|---|
+| `axes` | `AxisConfig`, `RangeCalculationConfig`, `ScaleConfig`, `AxisStyle`, `TickStyle`, `LabelStyle` | `AxisScaleType`, `AxisScale` |
+| `data::aggregation` | `AggregationConfig`, `DownsamplingConfig`, `GroupStats` | `AggregationStrategy` |
+| `data::ring_buffer` | `RingBufferConfig`, `RingBufferStats` | `OverflowMode`, `RingBufferEvent` |
+| `legend` | `DefaultLegendEntry`, `LegendMargins`, `LegendStyle`, `TextStyle`, `SymbolStyle`, `BackgroundStyle`, `SpacingStyle` | `LegendPosition`, `SymbolQuality`, `LegendOrientation` |
+| `legend::types` | `MarkerStyle`, `CompactLegendEntry`, `CustomLayoutParams` | `LegendEntryType`, `MarkerShape`, `SymbolShape` |
+| `memory` (hidden) | `MemoryStats` | |
+| `memory::pool` (hidden) | `PoolStats`, `MemoryUsage` | `PoolSize` |
+
+`LegendAlignment`, `TextAlignment`, `Padding` and `Margins` stay plain data.
+`GroupStats`, `RingBufferStats`, `PoolStats` and `MemoryUsage` are output-only
+(you read them, the crate builds them), so they have no constructor.
+
+### Match on an enum: add a wildcard arm
+
+Applies to every enum in the table (`AxisScaleType`, `AxisScale`,
+`AggregationStrategy`, `OverflowMode`, `RingBufferEvent`, `LegendPosition`,
+`SymbolQuality`, `LegendOrientation`, `LegendEntryType`, `MarkerShape`,
+`SymbolShape`, `PoolSize`).
+
+Before:
+
+```rust,ignore
+let name = match mode {
+    OverflowMode::Overwrite => "overwrite",
+    OverflowMode::Reject => "reject",
+};
+```
+
+After:
+
+```rust,ignore
+let name = match mode {
+    OverflowMode::Overwrite => "overwrite",
+    OverflowMode::Reject => "reject",
+    _ => "other",
+};
+```
+
+### Axes
+
+| Before | After |
+|---|---|
+| `AxisConfig { show_grid: true, ..AxisConfig::new(min, max, o, p) }` | `AxisConfig::new(min, max, o, p).with_show_grid(true)`; also `with_show_line`, `with_show_ticks`, `with_show_labels` |
+| `RangeCalculationConfig { target_tick_count: 6, ..Default::default() }` | `RangeCalculationConfig::new().with_target_tick_count(6)`; also `with_zero_threshold`, `with_negative_margin`, `with_far_from_zero_margin` |
+| `ScaleConfig { min: 0.0, max: 100.0, include_zero: true, ..Default::default() }` | `ScaleConfig::new(0.0, 100.0).with_include_zero(true)`; also `with_nice_bounds` |
+| `AxisStyle { .. }`, `LabelStyle { .. }` | `AxisStyle::new()` with `with_axis_line`, `with_major_ticks`, `with_minor_ticks`, `with_grid_lines`, `with_labels`, `with_label_offset`; `LabelStyle::new(color)` with `with_color`, `with_font_size`, `with_alignment`, `with_rotation` |
+| `TickStyle { .. }` | `TickStyle::new(color, length)` with `with_line` (new), `with_color`, `with_width`, `with_length` |
+
+```rust
+use embedded_charts::axes::{AxisConfig, AxisOrientation, AxisPosition, RangeCalculationConfig, ScaleConfig};
+
+let axis = AxisConfig::<f32>::new(0.0, 10.0, AxisOrientation::Horizontal, AxisPosition::Bottom)
+    .with_show_grid(true)
+    .with_show_labels(false);
+let range = RangeCalculationConfig::new().with_target_tick_count(6);
+let scale = ScaleConfig::new(0.0, 100.0).with_include_zero(true).with_nice_bounds(false);
+```
+
+### Aggregation and ring buffer
+
+| Before | After |
+|---|---|
+| `AggregationConfig { strategy, target_points: 50, ..Default::default() }` | `AggregationConfig::new().with_strategy(strategy).with_target_points(50)`; also `with_preserve_endpoints`, `with_min_group_size` |
+| `DownsamplingConfig { max_points: 50, ..Default::default() }` | `DownsamplingConfig::new().with_max_points(50)`; also `with_preserve_endpoints`, `with_min_reduction_ratio` |
+| `RingBufferConfig { overflow_mode: OverflowMode::Reject, ..Default::default() }` | `RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject)`; also `with_enable_events`, `with_preallocate`, `with_track_bounds` |
+
+`GroupStats` and `RingBufferStats` are returned by the crate; read their
+fields, do not construct them.
+
+```rust
+use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy, DownsamplingConfig};
+use embedded_charts::data::ring_buffer::{OverflowMode, RingBufferConfig};
+
+let agg = AggregationConfig::new()
+    .with_strategy(AggregationStrategy::MinMax)
+    .with_target_points(50);
+let down = DownsamplingConfig::new().with_max_points(50);
+let ring = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
+```
+
+### Legend
+
+| Before | After |
+|---|---|
+| `LegendStyle { text, ..Default::default() }` | `LegendStyle::new().with_text(text)`; also `with_symbol`, `with_background`, `with_spacing` |
+| `TextStyle { font_size: 8, ..Default::default() }` | `TextStyle::new().with_font_size(8)`; also `with_color`, `with_line_height`, `with_char_width`, `with_max_text_width`, `with_alignment` |
+| `SymbolStyle { size: 10, ..Default::default() }` | `SymbolStyle::new().with_size(10)`; also `with_border_width`, `with_default_color`, `with_quality` |
+| `BackgroundStyle { opacity: 200, ..Default::default() }` | `BackgroundStyle::new().with_opacity(200)`; also `with_color`, `with_border_color`, `with_border_width`, `with_corner_radius` |
+| `SpacingStyle { entry_spacing: 4, ..Default::default() }` | `SpacingStyle::new().with_entry_spacing(4)`; also `with_symbol_width`, `with_symbol_text_gap`, `with_padding`, `with_margins` |
+| `LegendMargins { top: 2, ..Default::default() }` | `LegendMargins::default().with_top(2)`; also `with_right`, `with_bottom`, `with_left` |
+| `MarkerStyle { shape, color, size, filled }` | `MarkerStyle::new(shape, color, size, filled)`; also `with_shape`, `with_color`, `with_size`, `with_filled` |
+| `CustomLayoutParams { auto_layout: false, ..Default::default() }` | `CustomLayoutParams::default().with_auto_layout(false)`; also `with_entry_spacing`, `with_symbol_size`, `with_text_offset` |
+| `DefaultLegendEntry { label, entry_type, visible }`, `CompactLegendEntry { .. }` | `DefaultLegendEntry::new(label, entry_type)?` / `CompactLegendEntry::new(label, entry_type)?` (they return `ChartResult`, and fail when the label does not fit), then `.with_visible(false)` |
+| `legend.entries`, `.position`, `.orientation`, `.style` (public fields of `DefaultLegend`) | `legend.entries()`, `.position()`, `.orientation()`, `.style()`; change with `add_entry`, `set_orientation`, `set_style` |
+
+```rust
+use embedded_charts::legend::types::{CompactLegendEntry, MarkerShape, MarkerStyle};
+use embedded_charts::legend::{
+    BackgroundStyle, DefaultLegend, DefaultLegendEntry, LegendEntryType, LegendPosition,
+    LegendStyle, TextStyle,
+};
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+
+# fn demo() -> embedded_charts::prelude::ChartResult<()> {
+let entry_type = LegendEntryType::Bar {
+    color: Rgb565::RED,
+    border_color: None,
+    border_width: 0,
+};
+let entry = DefaultLegendEntry::new("Temp", entry_type.clone())?.with_visible(false);
+let compact = CompactLegendEntry::new("T", entry_type)?;
+let style = LegendStyle::<Rgb565>::new()
+    .with_text(TextStyle::new().with_font_size(8).with_color(Rgb565::BLACK))
+    .with_background(BackgroundStyle::new().with_opacity(200));
+let marker = MarkerStyle::new(MarkerShape::Circle, Rgb565::RED, 6, true);
+
+let legend = DefaultLegend::<Rgb565>::new(LegendPosition::TopRight);
+let count = legend.entries().len();
+# let _ = (entry, compact, style, marker, count);
+# Ok(())
+# }
+```
+
+### Memory (`#[doc(hidden)]`)
+
+The `memory` paths may change in any release. `PoolSize` needs a wildcard arm.
+`MemoryStats`, `PoolStats` and `MemoryUsage` cannot be built with a struct
+literal or destructured without `..`; their public fields can still be read.
+
+| Before | After |
+|---|---|
+| `MemoryStats { total_allocated: n, used: 0, available: n, peak_usage: 0 }` | `MemoryStats::new(n)` (then `update_usage(used)` to record usage) |
+| `let PoolStats { size, capacity, allocated, available, total_allocations, total_deallocations } = stats;` | `let PoolStats { size, capacity, .. } = stats;` (or read `stats.size`) |
+| `let MemoryUsage { total_capacity, total_allocated, total_available, utilization_percent } = usage;` | `let MemoryUsage { total_capacity, .. } = usage;` |
+
+`PoolStats` and `MemoryUsage` have no constructor; only `MemoryPoolManager`
+returns them.
+
+## 4. Smaller changes that can break callers
 
 - `StaticDataSeries::iter()` is an inherent method returning
   `core::iter::Copied<core::slice::Iter<'_, T>>` instead of
