@@ -279,13 +279,10 @@ const PINNED: [(&str, usize, u64); 12] = [
 
 /// Same under `integer-math`.
 ///
-/// Re-pinned by the gauge integer-math fix (`fix: correct gauge integer-math
-/// scaling`). Before it the needle end was scaled by 1000 twice over
-/// (`Number * Number` of two x1000 values, unscaled once), so every scenario
-/// panicked in `embedded-graphics` drawing a needle tens of thousands of
-/// pixels long, and the zone edges used the backend's piecewise-linear
-/// `sin`/`cos`. The gauge now takes its directions from an `f32` polynomial
-/// under this backend, and every frame equals the `libm-math` one.
+/// Every frame equals the `libm-math` one: the gauge takes its directions
+/// from an `f32` polynomial under this backend, and the needle end is scaled
+/// once. (Earlier the needle end was scaled by 1000 twice, which panicked in
+/// `embedded-graphics`; fixed by 0c09897, 368605d and 7744db8.)
 #[cfg(all(
     feature = "integer-math",
     not(any(
