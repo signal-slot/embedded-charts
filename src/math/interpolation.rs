@@ -18,6 +18,7 @@ pub const MAX_INTERPOLATED_POINTS: usize = 512;
 
 /// Type of curve interpolation to use
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InterpolationType {
     /// Linear interpolation - straight lines between points
     Linear,
@@ -30,7 +31,11 @@ pub enum InterpolationType {
 }
 
 /// Configuration for curve interpolation
+///
+/// This struct is `#[non_exhaustive]`: build it with [`InterpolationConfig::new`]
+/// or [`Default`] and the `with_*` methods.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct InterpolationConfig {
     /// Type of interpolation to use
     pub interpolation_type: InterpolationType,
@@ -40,6 +45,47 @@ pub struct InterpolationConfig {
     pub tension: f32,
     /// Whether to create a closed curve (connect last point to first)
     pub closed: bool,
+}
+
+impl InterpolationConfig {
+    /// Create a configuration for `interpolation_type` with default
+    /// subdivisions (8), tension (0.5) and an open curve
+    pub const fn new(interpolation_type: InterpolationType) -> Self {
+        Self {
+            interpolation_type,
+            subdivisions: 8,
+            tension: 0.5,
+            closed: false,
+        }
+    }
+
+    /// Set the interpolation type
+    #[must_use]
+    pub const fn with_interpolation_type(mut self, interpolation_type: InterpolationType) -> Self {
+        self.interpolation_type = interpolation_type;
+        self
+    }
+
+    /// Set the number of points generated between each pair of data points
+    #[must_use]
+    pub const fn with_subdivisions(mut self, subdivisions: u32) -> Self {
+        self.subdivisions = subdivisions;
+        self
+    }
+
+    /// Set the spline tension (0.0 = loose, 1.0 = tight)
+    #[must_use]
+    pub const fn with_tension(mut self, tension: f32) -> Self {
+        self.tension = tension;
+        self
+    }
+
+    /// Set whether the curve is closed (last point connects to the first)
+    #[must_use]
+    pub const fn with_closed(mut self, closed: bool) -> Self {
+        self.closed = closed;
+        self
+    }
 }
 
 impl Default for InterpolationConfig {

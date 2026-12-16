@@ -423,12 +423,10 @@ mod interp {
 
         // Linear interpolation
         group.bench_function("linear", |b| {
-            let config = InterpolationConfig {
-                interpolation_type: InterpolationType::Linear,
-                subdivisions: 10,
-                tension: 0.5,
-                closed: false,
-            };
+            let config = InterpolationConfig::new(InterpolationType::Linear)
+                .with_subdivisions(10)
+                .with_tension(0.5)
+                .with_closed(false);
 
             b.iter(|| {
                 let interpolated = CurveInterpolator::interpolate(&points, &config).unwrap();
@@ -438,12 +436,10 @@ mod interp {
 
         // Cubic spline interpolation
         group.bench_function("cubic_spline", |b| {
-            let config = InterpolationConfig {
-                interpolation_type: InterpolationType::CubicSpline,
-                subdivisions: 10,
-                tension: 0.5,
-                closed: false,
-            };
+            let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+                .with_subdivisions(10)
+                .with_tension(0.5)
+                .with_closed(false);
 
             b.iter(|| {
                 let interpolated = CurveInterpolator::interpolate(&points, &config).unwrap();
@@ -453,12 +449,10 @@ mod interp {
 
         // Catmull-Rom interpolation
         group.bench_function("catmull_rom", |b| {
-            let config = InterpolationConfig {
-                interpolation_type: InterpolationType::CatmullRom,
-                subdivisions: 10,
-                tension: 0.5,
-                closed: false,
-            };
+            let config = InterpolationConfig::new(InterpolationType::CatmullRom)
+                .with_subdivisions(10)
+                .with_tension(0.5)
+                .with_closed(false);
 
             b.iter(|| {
                 let interpolated = CurveInterpolator::interpolate(&points, &config).unwrap();
@@ -468,12 +462,10 @@ mod interp {
 
         // Bezier interpolation
         group.bench_function("bezier", |b| {
-            let config = InterpolationConfig {
-                interpolation_type: InterpolationType::Bezier,
-                subdivisions: 10,
-                tension: 0.5,
-                closed: false,
-            };
+            let config = InterpolationConfig::new(InterpolationType::Bezier)
+                .with_subdivisions(10)
+                .with_tension(0.5)
+                .with_closed(false);
 
             b.iter(|| {
                 let interpolated = CurveInterpolator::interpolate(&points, &config).unwrap();
@@ -487,12 +479,10 @@ mod interp {
     /// Benchmark scaling with input size
     pub fn bench_input_size_scaling(c: &mut Criterion) {
         let mut group = c.benchmark_group("input_size_scaling");
-        let config = InterpolationConfig {
-            interpolation_type: InterpolationType::CubicSpline,
-            subdivisions: 10,
-            tension: 0.5,
-            closed: false,
-        };
+        let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+            .with_subdivisions(10)
+            .with_tension(0.5)
+            .with_closed(false);
 
         for size in [5, 10, 20, 50] {
             group.throughput(Throughput::Elements(size as u64));

@@ -396,12 +396,10 @@ mod curve_tests {
     fn test_interpolation_config_mutation() -> ChartResult<()> {
         let mut chart: CurveChart<Rgb565> = CurveChart::new();
 
-        let new_config = InterpolationConfig {
-            interpolation_type: InterpolationType::Bezier,
-            subdivisions: 16,
-            tension: 0.8,
-            closed: true,
-        };
+        let new_config = InterpolationConfig::new(InterpolationType::Bezier)
+            .with_subdivisions(16)
+            .with_tension(0.8)
+            .with_closed(true);
 
         chart.set_interpolation_config(new_config.clone());
 

@@ -155,12 +155,10 @@ fn bench_interpolation(c: &mut Criterion) {
             Point2D::new(4.0, 15.0),
         ];
 
-        let config = InterpolationConfig {
-            interpolation_type: InterpolationType::CubicSpline,
-            subdivisions: 10,
-            tension: 0.5,
-            closed: false,
-        };
+        let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+            .with_subdivisions(10)
+            .with_tension(0.5)
+            .with_closed(false);
 
         b.iter(|| {
             let interpolated = CurveInterpolator::interpolate(&points, &config).unwrap();

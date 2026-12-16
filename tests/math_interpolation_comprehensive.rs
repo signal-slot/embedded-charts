@@ -65,12 +65,10 @@ fn test_insufficient_data_handling() {
 
 #[test]
 fn test_linear_interpolation_edge_cases() {
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::Linear,
-        subdivisions: 10,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::Linear)
+        .with_subdivisions(10)
+        .with_tension(0.5)
+        .with_closed(false);
 
     // Test with exactly two points
     let points = create_points(&[(0.0, 0.0), (10.0, 10.0)]);
@@ -108,12 +106,10 @@ fn test_linear_interpolation_edge_cases() {
 
 #[test]
 fn test_cubic_spline_interpolation_comprehensive() {
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::CubicSpline,
-        subdivisions: 8,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+        .with_subdivisions(8)
+        .with_tension(0.5)
+        .with_closed(false);
 
     // Test with smooth curve data
     let points = create_points(&[(0.0, 0.0), (1.0, 1.0), (2.0, 4.0), (3.0, 9.0), (4.0, 16.0)]);
@@ -157,12 +153,10 @@ fn test_cubic_spline_interpolation_comprehensive() {
 fn test_catmull_rom_interpolation_comprehensive() {
     // Test with different tension values
     for &tension in &[0.0, 0.25, 0.5, 0.75, 1.0] {
-        let config = InterpolationConfig {
-            interpolation_type: InterpolationType::CatmullRom,
-            subdivisions: 6,
-            tension,
-            closed: false,
-        };
+        let config = InterpolationConfig::new(InterpolationType::CatmullRom)
+            .with_subdivisions(6)
+            .with_tension(tension)
+            .with_closed(false);
 
         let points = create_points(&[(0.0, 0.0), (1.0, 2.0), (2.0, 1.0), (3.0, 3.0), (4.0, 0.0)]);
 
@@ -180,12 +174,10 @@ fn test_catmull_rom_interpolation_comprehensive() {
     }
 
     // Test with different subdivision counts
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::CatmullRom,
-        subdivisions: 16,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::CatmullRom)
+        .with_subdivisions(16)
+        .with_tension(0.5)
+        .with_closed(false);
 
     let points = create_points(&[(0.0, 0.0), (1.0, 2.0), (2.0, 1.0), (3.0, 3.0)]);
 
@@ -197,12 +189,10 @@ fn test_catmull_rom_interpolation_comprehensive() {
 
 #[test]
 fn test_bezier_interpolation_comprehensive() {
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::Bezier,
-        subdivisions: 10,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::Bezier)
+        .with_subdivisions(10)
+        .with_tension(0.5)
+        .with_closed(false);
 
     // Test with control points forming a simple curve
     let points = create_points(&[(0.0, 0.0), (1.0, 3.0), (3.0, 3.0), (4.0, 0.0)]);
@@ -238,22 +228,18 @@ fn test_subdivision_limits() {
     let points = create_points(&[(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)]);
 
     // Test minimum subdivisions
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::CubicSpline,
-        subdivisions: 1,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+        .with_subdivisions(1)
+        .with_tension(0.5)
+        .with_closed(false);
     let result = CurveInterpolator::interpolate(&points, &config).unwrap();
     assert!(result.len() >= points.len());
 
     // Test maximum reasonable subdivisions
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::CubicSpline,
-        subdivisions: 50,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+        .with_subdivisions(50)
+        .with_tension(0.5)
+        .with_closed(false);
     let result = CurveInterpolator::interpolate(&points, &config).unwrap();
     assert!(result.len() <= MAX_INTERPOLATED_POINTS);
 }
@@ -268,12 +254,10 @@ fn test_memory_boundary_conditions() {
         points.push(Point2D::new(x, y)).unwrap();
     }
 
-    let config = InterpolationConfig {
-        interpolation_type: InterpolationType::CubicSpline,
-        subdivisions: 4,
-        tension: 0.5,
-        closed: false,
-    };
+    let config = InterpolationConfig::new(InterpolationType::CubicSpline)
+        .with_subdivisions(4)
+        .with_tension(0.5)
+        .with_closed(false);
 
     let result = CurveInterpolator::interpolate(&points, &config);
     assert!(result.is_ok() || matches!(result, Err(ChartError::MemoryFull)));
@@ -372,12 +356,10 @@ fn test_interpolation_accuracy() {
         InterpolationType::CubicSpline,
         InterpolationType::CatmullRom,
     ] {
-        let config = InterpolationConfig {
-            interpolation_type: *interpolation_type,
-            subdivisions: 8,
-            tension: 0.5,
-            closed: false,
-        };
+        let config = InterpolationConfig::new(*interpolation_type)
+            .with_subdivisions(8)
+            .with_tension(0.5)
+            .with_closed(false);
 
         let result = CurveInterpolator::interpolate(&points, &config).unwrap();
 
@@ -413,12 +395,10 @@ fn test_edge_preservation() {
         InterpolationType::CatmullRom,
         InterpolationType::Bezier,
     ] {
-        let config = InterpolationConfig {
-            interpolation_type: *interpolation_type,
-            subdivisions: 4,
-            tension: 0.5,
-            closed: false,
-        };
+        let config = InterpolationConfig::new(*interpolation_type)
+            .with_subdivisions(4)
+            .with_tension(0.5)
+            .with_closed(false);
 
         let result = CurveInterpolator::interpolate(&points, &config).unwrap();
 
@@ -458,12 +438,10 @@ fn test_performance_characteristics() {
             InterpolationType::CatmullRom,
             InterpolationType::Bezier,
         ] {
-            let config = InterpolationConfig {
-                interpolation_type: *interpolation_type,
-                subdivisions: 4,
-                tension: 0.5,
-                closed: false,
-            };
+            let config = InterpolationConfig::new(*interpolation_type)
+                .with_subdivisions(4)
+                .with_tension(0.5)
+                .with_closed(false);
 
             let start = Instant::now();
             let result = CurveInterpolator::interpolate(&points, &config).unwrap();
