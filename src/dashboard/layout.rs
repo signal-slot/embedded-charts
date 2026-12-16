@@ -7,6 +7,7 @@ use heapless::Vec;
 
 /// Layout strategy for arranging charts in a dashboard
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DashboardLayout {
     /// Grid-based layout with fixed rows and columns
     Grid(GridLayout),
@@ -36,6 +37,7 @@ impl DashboardLayout {
 }
 
 /// Layout presets for common dashboard configurations
+#[non_exhaustive]
 pub enum LayoutPreset {
     /// Single chart (1x1)
     Single,
