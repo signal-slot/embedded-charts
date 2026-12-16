@@ -40,6 +40,7 @@ impl GridPosition {
 
 /// Grid-based layout for arranging charts
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GridLayout {
     /// Number of rows in the grid
     pub rows: u8,
