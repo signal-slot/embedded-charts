@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! Exact-behaviour pins for `src/data/ring_buffer.rs`.
 //!
 //! These tests complement `ring_buffer_tests.rs` by asserting exact values
@@ -32,12 +33,12 @@ fn take(log: &Mutex<Vec<RingBufferEvent>>) -> Vec<RingBufferEvent> {
 }
 
 fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
-    RingBufferConfig {
-        overflow_mode: mode,
-        enable_events: events,
-        preallocate: false,
-        track_bounds: true,
-    }
+    let mut c = RingBufferConfig::default();
+    c.overflow_mode = mode;
+    c.enable_events = events;
+    c.preallocate = false;
+    c.track_bounds = true;
+    c
 }
 
 fn p(i: usize) -> Point2D {

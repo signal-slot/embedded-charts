@@ -224,7 +224,12 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         }
 
         // Render background if configured
-        if let Some(bg_color) = legend.style.background.color {
+        if let Some(bg_color) = legend
+            .style
+            .background
+            .color
+            .filter(|_| crate::legend::rect_fits_i32(viewport))
+        {
             use embedded_graphics::primitives::PrimitiveStyle;
             use embedded_graphics::primitives::Rectangle as EgRectangle;
 
@@ -292,8 +297,12 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         )?;
 
         // Render text label
-        let text_x = bounds.top_left.x + 25; // Symbol width + gap
-        let text_y = bounds.top_left.y + (bounds.size.height as i32 / 2);
+        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
+        let text_y =
+            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
+            return Ok(());
+        }
 
         // Use embedded-graphics text rendering
         use embedded_graphics::{
@@ -359,7 +368,12 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         }
 
         // Render background if configured
-        if let Some(bg_color) = legend.style().background.color {
+        if let Some(bg_color) = legend
+            .style()
+            .background
+            .color
+            .filter(|_| crate::legend::rect_fits_i32(viewport))
+        {
             use embedded_graphics::primitives::PrimitiveStyle;
             use embedded_graphics::primitives::Rectangle as EgRectangle;
 
@@ -432,8 +446,12 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
         )?;
 
         // Render text label
-        let text_x = bounds.top_left.x + 25; // Symbol width + gap
-        let text_y = bounds.top_left.y + (bounds.size.height as i32 / 2);
+        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
+        let text_y =
+            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
+            return Ok(());
+        }
 
         // Use embedded-graphics text rendering
         use embedded_graphics::{
@@ -467,26 +485,41 @@ fn layout_iter<'a>(
     viewport: Rectangle,
     label_lens: impl Iterator<Item = usize> + 'a,
 ) -> impl Iterator<Item = Rectangle> + 'a {
-    let mut x_offset = 0u32;
+    use crate::legend::clamp_i32;
+    let mut x_offset = 0u64;
     label_lens.enumerate().map(move |(i, len)| {
         let entry_height = style.text.line_height;
         match orientation {
             crate::legend::types::LegendOrientation::Vertical => {
-                let y_offset = i as u32 * (entry_height + style.spacing.entry_spacing);
+                let step = entry_height as u64 + style.spacing.entry_spacing as u64;
+                let y_offset = i as u64 * step;
                 Rectangle::new(
-                    Point::new(viewport.top_left.x, viewport.top_left.y + y_offset as i32),
+                    Point::new(
+                        viewport.top_left.x,
+                        clamp_i32(
+                            viewport.top_left.y as i64 + y_offset.min(i64::MAX as u64) as i64,
+                        ),
+                    ),
                     Size::new(viewport.size.width, entry_height),
                 )
             }
             crate::legend::types::LegendOrientation::Horizontal => {
-                let entry_width = style.spacing.symbol_width
-                    + style.spacing.symbol_text_gap
-                    + len as u32 * style.text.char_width;
+                let entry_width = style
+                    .spacing
+                    .symbol_width
+                    .saturating_add(style.spacing.symbol_text_gap)
+                    .saturating_add((len as u32).saturating_mul(style.text.char_width));
                 let r = Rectangle::new(
-                    Point::new(viewport.top_left.x + x_offset as i32, viewport.top_left.y),
+                    Point::new(
+                        clamp_i32(
+                            viewport.top_left.x as i64 + x_offset.min(i64::MAX as u64) as i64,
+                        ),
+                        viewport.top_left.y,
+                    ),
                     Size::new(entry_width, entry_height),
                 );
-                x_offset += entry_width + style.spacing.entry_spacing;
+                x_offset = x_offset
+                    .saturating_add(entry_width as u64 + style.spacing.entry_spacing as u64);
                 r
             }
         }
