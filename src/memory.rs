@@ -1,4 +1,57 @@
 //! Memory management utilities for embedded environments.
+//!
+//! # Stability
+//!
+//! [`MemoryStats`] and [`PoolSize`] are `#[non_exhaustive]`: code outside the
+//! crate cannot build `MemoryStats` with a struct literal, nor match `PoolSize`
+//! without a wildcard arm.
+//!
+//! ```compile_fail
+//! use embedded_charts::memory::MemoryStats;
+//!
+//! let _ = MemoryStats {
+//!     total_allocated: 1,
+//!     used: 0,
+//!     available: 1,
+//!     peak_usage: 0,
+//! };
+//! ```
+//!
+//! Use the constructor instead:
+//!
+//! ```
+//! use embedded_charts::memory::MemoryStats;
+//!
+//! let stats = MemoryStats::new(1024);
+//! assert_eq!(stats.total_allocated, 1024);
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::memory::PoolSize;
+//!
+//! fn name(size: PoolSize) -> &'static str {
+//!     match size {
+//!         PoolSize::Small => "small",
+//!         PoolSize::Medium => "medium",
+//!         PoolSize::Large => "large",
+//!         PoolSize::ExtraLarge => "extra large",
+//!     }
+//! }
+//! ```
+//!
+//! Add a `_ =>` arm instead:
+//!
+//! ```
+//! use embedded_charts::memory::PoolSize;
+//!
+//! fn name(size: PoolSize) -> &'static str {
+//!     match size {
+//!         PoolSize::Small => "small",
+//!         _ => "other",
+//!     }
+//! }
+//! assert_eq!(name(PoolSize::Small), "small");
+//! ```
 
 use crate::data::DataPoint;
 use crate::error::{DataError, DataResult};
