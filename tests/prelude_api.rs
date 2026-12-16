@@ -15,10 +15,6 @@ mod kept {
     #[cfg(feature = "bar")]
     pub use embedded_charts::prelude::BarWidth;
     pub use embedded_charts::prelude::Theme;
-    #[cfg(feature = "interaction")]
-    pub use embedded_charts::prelude::{
-        draw_highlight, find_nearest_point, DataViewport, HighlightStyle, HitResult,
-    };
     #[cfg(feature = "stacked-charts")]
     pub use embedded_charts::prelude::{
         AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
