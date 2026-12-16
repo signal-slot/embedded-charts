@@ -254,11 +254,246 @@ where
     let y0 = ((center.1 - pad) as i32).max(clip_y0);
     let y1 = ((center.1 + pad) as i32 + 1).min(clip_y1);
 
-    for py in y0..=y1 {
-        let dy = py as f32 - center.1;
-        fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
-            cov(px as f32 - center.0, dy)
-        })?;
+    // A non-finite center or reach can give NaN coverage, which the span
+    // emitter treats differently from the run emitter; keep the run
+    // emitter's output for that degenerate input.
+    if !(center.0.is_finite() && center.1.is_finite() && reach.is_finite()) {
+        for py in y0..=y1 {
+            let dy = py as f32 - center.1;
+            fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
+                cov(px as f32 - center.0, dy)
+            })?;
+        }
+        return Ok(());
+    }
+
+    let at = |px: i32, py: i32| cov(px as f32 - center.0, py as f32 - center.1);
+    // Consecutive rows whose covered pixels are the same single stretch
+    // `start..end` form a rectangle that is drawn in one call; a small disc
+    // (a scatter marker) takes a few. A row scanned ahead that does not
+    // continue the rectangle is kept for the next round.
+    let mut ahead: Option<RowShape> = None;
+    let mut py = y0;
+    while py <= y1 {
+        let shape = ahead
+            .take()
+            .unwrap_or_else(|| row_shape(x0, x1, |px| at(px, py)));
+        match shape {
+            RowShape::Empty => py += 1,
+            RowShape::Several => {
+                // One call per stretch, unless the run emitter needs fewer
+                // (a ring row of partial pixels only is one `draw_iter`
+                // across the hole).
+                let (runs, stretches) = row_calls(x0, x1, |px| at(px, py));
+                if stretches < runs {
+                    fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, |px| at(px, py))?;
+                } else {
+                    fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| at(px, py))?;
+                }
+                py += 1;
+            }
+            RowShape::One {
+                start,
+                end,
+                mut partial,
+            } => {
+                let top = py;
+                py += 1;
+                while py <= y1 {
+                    match row_shape(x0, x1, |px| at(px, py)) {
+                        RowShape::One {
+                            start: s,
+                            end: e,
+                            partial: p,
+                        } if s == start && e == end => {
+                            partial |= p;
+                            py += 1;
+                        }
+                        other => {
+                            ahead = Some(other);
+                            break;
+                        }
+                    }
+                }
+                let area = Rectangle::new(
+                    Point::new(start, top),
+                    Size::new((end - start) as u32, (py - top) as u32),
+                );
+                if partial {
+                    let colors = (top..py).flat_map(|y| {
+                        (start..end).map(move |x| {
+                            let c = at(x, y);
+                            if c >= 1.0 {
+                                color
+                            } else {
+                                (aa.from_rgb)(blend(bg, fg, c))
+                            }
+                        })
+                    });
+                    target.fill_contiguous(&area, colors)?;
+                } else {
+                    target.fill_solid(&area, color)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where the covered pixels (coverage `> 0`) of a row lie.
+#[derive(Clone, Copy)]
+enum RowShape {
+    /// No covered pixel.
+    Empty,
+    /// One stretch of covered pixels, columns `start..end`; `partial` when
+    /// any of them is not fully covered.
+    One { start: i32, end: i32, partial: bool },
+    /// Two or more stretches separated by uncovered pixels.
+    Several,
+}
+
+/// Classify the row `x0..=x1` from its per-pixel coverage `cov(x)`
+/// (never NaN).
+fn row_shape<F: FnMut(i32) -> f32>(x0: i32, x1: i32, mut cov: F) -> RowShape {
+    let mut px = x0;
+    while px <= x1 && cov(px) <= 0.0 {
+        px += 1;
+    }
+    if px > x1 {
+        return RowShape::Empty;
+    }
+    let start = px;
+    let mut partial = false;
+    while px <= x1 {
+        let c = cov(px);
+        if c <= 0.0 {
+            break;
+        }
+        partial |= c < 1.0;
+        px += 1;
+    }
+    let end = px;
+    while px <= x1 {
+        if cov(px) > 0.0 {
+            return RowShape::Several;
+        }
+        px += 1;
+    }
+    RowShape::One {
+        start,
+        end,
+        partial,
+    }
+}
+
+/// The calls [`fill_coverage_row`] and [`fill_coverage_spans`] make for
+/// the row `x0..=x1` with per-pixel coverage `cov(x)` (never NaN), in
+/// that order.
+fn row_calls<F: FnMut(i32) -> f32>(x0: i32, x1: i32, mut cov: F) -> (usize, usize) {
+    let (mut runs, mut stretches) = (0, 0);
+    // `prev` is the coverage class of the previous pixel: 0 uncovered,
+    // 1 partial, 2 full. A partial batch of the run emitter only ends at a
+    // full pixel, so it reaches over uncovered gaps.
+    let mut prev = 0u8;
+    let mut in_batch = false;
+    for px in x0..=x1 {
+        let c = cov(px);
+        let class = if c <= 0.0 {
+            0
+        } else if c >= 1.0 {
+            2
+        } else {
+            1
+        };
+        if class != 0 && prev == 0 {
+            stretches += 1;
+        }
+        match class {
+            2 => {
+                if prev != 2 {
+                    runs += 1;
+                }
+                in_batch = false;
+            }
+            1 if !in_batch => {
+                runs += 1;
+                in_batch = true;
+            }
+            _ => {}
+        }
+        prev = class;
+    }
+    (runs, stretches)
+}
+
+/// Draw one pixel row `y`, columns `x0..=x1` (already clipped), from the
+/// per-pixel coverage `cov(x)`, with one call per stretch of covered
+/// pixels.
+///
+/// Pixels with coverage `<= 0` are skipped and split the row into
+/// stretches of covered pixels (one per row for a disc, at most two for a
+/// ring or a sector). A stretch of only fully covered pixels is sent as
+/// one `fill_solid` in `color`; any other stretch as one `fill_contiguous`
+/// of a one-pixel-high rectangle, fully covered pixels in `color` and
+/// partially covered ones blended from `bg` towards `fg`. That is the
+/// color [`fill_coverage_row`] gives each pixel, in at most as many calls:
+/// an anti-aliased disc row such as partial, full run, partial becomes
+/// one call instead of three. The coverage of each pixel of a mixed
+/// stretch is evaluated twice (to find the stretch, then for its colors),
+/// so no buffer is needed. Expects `cov` never to be NaN.
+#[allow(clippy::too_many_arguments)]
+fn fill_coverage_spans<C, D, F>(
+    y: i32,
+    x0: i32,
+    x1: i32,
+    color: C,
+    bg: Rgb888,
+    fg: Rgb888,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+    mut cov: F,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    F: FnMut(i32) -> f32,
+{
+    let from_rgb = aa.from_rgb;
+    let mut px = x0;
+    while px <= x1 {
+        let c = cov(px);
+        if c <= 0.0 {
+            px += 1;
+            continue;
+        }
+        let start = px;
+        let mut partial = c < 1.0;
+        px += 1;
+        while px <= x1 {
+            let c = cov(px);
+            if c <= 0.0 {
+                break;
+            }
+            partial |= c < 1.0;
+            px += 1;
+        }
+        // `px` is one past the stretch: an uncovered pixel (skipped below)
+        // or past `x1`.
+        let span = Rectangle::new(Point::new(start, y), Size::new((px - start) as u32, 1));
+        if partial {
+            let colors = (start..px).map(|x| {
+                let c = cov(x);
+                if c >= 1.0 {
+                    color
+                } else {
+                    from_rgb(blend(bg, fg, c))
+                }
+            });
+            target.fill_contiguous(&span, colors)?;
+        } else {
+            target.fill_solid(&span, color)?;
+        }
+        px += 1;
     }
     Ok(())
 }
@@ -822,6 +1057,37 @@ mod tests {
                 radial.min(angular)
             });
             spans.assert_eq(&reference);
+        }
+    }
+
+    /// Small discs and rings (scatter markers and their borders), whose
+    /// rows merge into rectangles, at whole, half and arbitrary centres,
+    /// and clipped at every edge, match the former per-pixel loop.
+    #[test]
+    fn small_marker_rectangles_match_per_pixel_loop() {
+        let color = Rgb888::new(200, 90, 30);
+        let aa = AntiAlias::over(Rgb888::new(10, 20, 250));
+        let centres = [
+            (20.0, 20.0),
+            (19.5, 19.5),
+            (21.3, 18.7),
+            (0.5, 30.0),
+            (63.0, 1.5),
+            (30.2, 63.4),
+        ];
+        for center in centres {
+            for outer in [0.5f32, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0] {
+                for inner in [0.0f32, outer - 1.0, outer * 0.5] {
+                    let mut spans = display();
+                    draw_aa_ring(center, outer, inner, color, &aa, &mut spans).unwrap();
+                    let mut reference = display();
+                    per_pixel_reference(center, outer, color, &aa, &mut reference, |dx, dy| {
+                        let d = sqrt(dx * dx + dy * dy);
+                        outer_coverage(d, outer).min(inner_coverage(d, inner))
+                    });
+                    spans.assert_eq(&reference);
+                }
+            }
         }
     }
 }

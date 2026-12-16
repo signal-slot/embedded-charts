@@ -1,9 +1,12 @@
 //! Draw-call counts of the anti-aliased disc, ring and sector fills.
 //!
 //! On an SPI panel every draw call costs a window setup, so the fills
-//! send each row's fully covered run as one `fill_solid` and only the
-//! blended edge pixels through `draw_iter`. These tests count the calls on
-//! a wrapping `DrawTarget` and check the pixels against an independent
+//! send each row's stretch of covered pixels as one `fill_contiguous`
+//! (blended edges and solid interior together), merge consecutive rows
+//! with the same stretch into one rectangle, and fall back to a
+//! `fill_solid` run plus `draw_iter` edge batches only where a row with
+//! gaps needs fewer calls that way. These tests count the calls on a
+//! wrapping `DrawTarget` and check the pixels against an independent
 //! per-pixel reference.
 
 #![cfg(feature = "anti-aliasing")]
@@ -25,6 +28,7 @@ struct Counting {
     draw_iter: usize,
     draw_iter_pixels: usize,
     fill_contiguous: usize,
+    fill_contiguous_pixels: usize,
     fill_solid: usize,
     fill_solid_pixels: usize,
 }
@@ -36,6 +40,7 @@ impl Counting {
             draw_iter: 0,
             draw_iter_pixels: 0,
             fill_contiguous: 0,
+            fill_contiguous_pixels: 0,
             fill_solid: 0,
             fill_solid_pixels: 0,
         }
@@ -72,7 +77,12 @@ impl DrawTarget for Counting {
         I: IntoIterator<Item = Self::Color>,
     {
         self.fill_contiguous += 1;
-        self.inner.fill_contiguous(area, colors)
+        let mut n = 0;
+        let r = self
+            .inner
+            .fill_contiguous(area, colors.into_iter().inspect(|_| n += 1));
+        self.fill_contiguous_pixels += n;
+        r
     }
 
     fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
@@ -105,19 +115,15 @@ fn radius_20_circle_uses_row_spans() {
     let mut t = Counting::new();
     fill_aa_circle((30.0, 30.0), 20.0, FG, &aa, &mut t).unwrap();
 
-    // 41 rows with a solid interior run and at most two edge batches each,
-    // plus the partial-only rows at the top and bottom: about 130 calls,
-    // against the ~1300 one call per pixel would take.
-    assert!(t.calls() <= 200, "{} draw calls", t.calls());
-    assert_eq!(t.fill_contiguous, 0);
-    assert!(t.fill_solid >= 35, "{} fill_solid calls", t.fill_solid);
-    // The interior is drawn through fill_solid, only edges per pixel.
-    assert!(
-        t.fill_solid_pixels > 4 * t.draw_iter_pixels,
-        "solid {} vs per-pixel {}",
-        t.fill_solid_pixels,
-        t.draw_iter_pixels
-    );
+    // At most one call per row (43 rows), fewer where consecutive rows
+    // share their stretch: 25 `fill_contiguous` calls. Before rows were
+    // merged it took 119 (39 `fill_solid` runs of 1201 pixels and 80
+    // `draw_iter` edge batches of 112 pixels), against the ~1300 one call
+    // per pixel would take.
+    assert_eq!(t.calls(), 25);
+    assert_eq!(t.draw_iter, 0);
+    assert_eq!(t.fill_solid, 0);
+    assert_eq!(t.fill_contiguous_pixels, 1201 + 112);
 }
 
 #[test]
@@ -161,7 +167,8 @@ fn clipped_circle_spans_stay_inside_target() {
     let mut t = Counting::new();
     fill_aa_circle((2.0, 60.0), 20.0, FG, &aa, &mut t).unwrap();
     assert!(t.calls() > 0);
-    assert!(t.calls() <= 200, "{} draw calls", t.calls());
+    // 13 calls; 47 (23 fill_solid, 24 draw_iter) before rows were merged.
+    assert!(t.calls() <= 13, "{} draw calls", t.calls());
 }
 
 #[test]
@@ -170,9 +177,15 @@ fn ring_and_sector_use_row_spans() {
 
     let mut ring = Counting::new();
     draw_aa_ring((30.0, 30.0), 20.0, 10.0, FG, &aa, &mut ring).unwrap();
-    // Up to two solid runs and three edge batches per row.
-    assert!(ring.calls() <= 250, "ring: {} draw calls", ring.calls());
-    assert!(ring.fill_solid_pixels > ring.draw_iter_pixels);
+    // One call per stretch of the row (two across the hole), fewer where
+    // rows merge: 58 calls. Before, up to two solid runs and three edge
+    // batches per row: 161 calls (60 fill_solid of 852 pixels, 101
+    // draw_iter of 168 pixels).
+    assert_eq!(ring.calls(), 58, "ring: {} draw calls", ring.calls());
+    assert_eq!(
+        ring.fill_contiguous_pixels + ring.fill_solid_pixels + ring.draw_iter_pixels,
+        852 + 168
+    );
     assert_eq!(ring.inner.get_pixel(Point::new(30, 30)), None);
 
     let mut sector = Counting::new();
@@ -187,10 +200,11 @@ fn ring_and_sector_use_row_spans() {
         &mut sector,
     )
     .unwrap();
-    assert!(
-        sector.calls() <= 250,
-        "sector: {} draw calls",
-        sector.calls()
+    // 26 calls; 119 (39 fill_solid of 881 pixels, 80 draw_iter of 124
+    // pixels) before rows were merged.
+    assert_eq!(sector.calls(), 26, "sector: {} draw calls", sector.calls());
+    assert_eq!(
+        sector.fill_contiguous_pixels + sector.fill_solid_pixels + sector.draw_iter_pixels,
+        881 + 124
     );
-    assert!(sector.fill_solid_pixels > sector.draw_iter_pixels);
 }
