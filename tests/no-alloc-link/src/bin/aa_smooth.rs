@@ -99,12 +99,7 @@ fn main() -> ! {
                 black_box(&mut target),
             );
         }
-        let cfg = InterpolationConfig {
-            interpolation_type: black_box(kind),
-            subdivisions: black_box(4),
-            tension: black_box(0.5),
-            closed: black_box(true),
-        };
+        let cfg = InterpolationConfig::new(black_box(kind)).with_subdivisions(black_box(4)).with_tension(black_box(0.5)).with_closed(black_box(true));
         let pts = [
             Point2D::new(black_box(0.0), 0.0),
             Point2D::new(1.0, black_box(2.0)),
