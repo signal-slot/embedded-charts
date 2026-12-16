@@ -196,23 +196,31 @@ fn rgb565(size: u32, border: bool) -> Result5 {
 #[test]
 fn binary_128x64_counts() {
     // 128x64 BinaryColor, 32 circle markers size 6, no border.
-    assert_eq!(binary(6, false), (4271174500571147173, 320, 512, 128, 0));
+    // Before rows were merged into rectangles: 320, 512, 128, 0.
+    assert_eq!(binary(6, false), (4271174500571147173, 0, 0, 0, 96));
     // 128x64 BinaryColor, size 6, with border.
-    assert_eq!(binary(6, true), (4271174500571147173, 384, 640, 128, 0));
+    // Before: 384, 640, 128, 0.
+    assert_eq!(binary(6, true), (4271174500571147173, 0, 0, 0, 128));
     // 128x64 BinaryColor, size 12, no border.
-    assert_eq!(binary(12, false), (10721673102701660453, 704, 1152, 320, 0));
+    // Before: 704, 1152, 320, 0.
+    assert_eq!(binary(12, false), (10721673102701660453, 0, 0, 0, 160));
     // 128x64 BinaryColor, size 12, with border.
-    assert_eq!(binary(12, true), (10721673102701660453, 1152, 2048, 512, 0));
+    // Before: 1152, 2048, 512, 0.
+    assert_eq!(binary(12, true), (10721673102701660453, 0, 0, 0, 256));
 }
 
 #[test]
 fn rgb565_320x240_counts() {
     // 320x240 Rgb565, size 6, no border.
-    assert_eq!(rgb565(6, false), (3273162071770396333, 320, 512, 128, 0));
+    // Before rows were merged into rectangles: 320, 512, 128, 0.
+    assert_eq!(rgb565(6, false), (3273162071770396333, 0, 0, 0, 96));
     // 320x240 Rgb565, size 6, with border.
-    assert_eq!(rgb565(6, true), (5203742810414865509, 384, 640, 128, 0));
+    // Before: 384, 640, 128, 0.
+    assert_eq!(rgb565(6, true), (5203742810414865509, 0, 0, 0, 128));
     // 320x240 Rgb565, size 12, no border.
-    assert_eq!(rgb565(12, false), (3146537561963499417, 704, 1152, 320, 0));
+    // Before: 704, 1152, 320, 0.
+    assert_eq!(rgb565(12, false), (3146537561963499417, 0, 0, 0, 160));
     // 320x240 Rgb565, size 12, with border.
-    assert_eq!(rgb565(12, true), (1317638501553688001, 1152, 2048, 512, 0));
+    // Before: 1152, 2048, 512, 0.
+    assert_eq!(rgb565(12, true), (1317638501553688001, 0, 0, 0, 256));
 }
