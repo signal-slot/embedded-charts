@@ -127,6 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Box plot:** stats whose quartiles are out of order (`q1` above `q3`) no longer wrap the box height and panic or draw a huge rectangle.
 - **Box plot:** a viewport reaching past `i32::MAX` no longer panics with an overflow while drawing the background or boxes; rectangles are clipped before they are drawn.
 - **Box plot:** viewports at extreme `i32` coordinates (near `i32::MIN` or `i32::MAX`) no longer panic with an overflow; box, cap and whisker positions use saturating arithmetic.
+- **Error bars no longer overflow for viewports or margins near the `i32`/`u32` limits** (`ErrorBarRenderer::to_screen`/`draw`, `Margins::apply_to`, axis-aligned line rectangles): coordinates now saturate instead of panicking in debug builds.
+- **Error bar whiskers and caps are clipped to the viewport when the data bounds are inverted (`min > max`) or the error is huge:** a whisker used to be drawn billions of pixels long, far outside the viewport.
 
 ### Performance
 - **Axis lines and ticks are drawn as `fill_solid`:** the default axis renderer drew the axis line, the major and minor ticks and its grid lines as styled `Line`s, which go through per-pixel `draw_iter`. Axis-aligned ones are now one `fill_solid` each (other angles keep the `Line` path). Output is pixel-identical. A bottom+left axes pair on 128x96 drops from 771 `draw_iter` pixels to 0, and a line chart with axes, grid and legend from 1785 to 1134, and with the grid lines as fills to 576.

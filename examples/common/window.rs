@@ -473,7 +473,6 @@ impl WindowManager {
 }
 
 #[cfg(not(feature = "std"))]
-#[allow(dead_code)]
 pub fn run<F>(_window_config: WindowConfig, _animation_fn: F) -> ChartResult<()>
 where
     F: FnMut(
