@@ -6,7 +6,16 @@
 //! span wrapper, which writes each run of pixels along a row or column as one
 //! `fill_solid`, so nothing uses `draw_iter`.
 
-#![cfg(all(feature = "gauge", feature = "floating-point"))]
+#![cfg(all(
+    feature = "gauge",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    )
+))]
 
 use embedded_charts::{
     chart::{
@@ -173,7 +182,67 @@ fn count(s: &Scenario) -> Counts {
     t.counts
 }
 
+/// Pinned counts. The fixed-point and CORDIC backends round the needle and arc
+/// geometry slightly differently, so each has its own table; floating-point,
+/// libm-math and integer-math agree. The active backend follows the crate's
+/// precedence (floating-point > libm-math > fixed-point > cordic-math).
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+#[cfg(all(
+    feature = "fixed-point",
+    not(feature = "floating-point"),
+    not(feature = "libm-math")
+))]
+const PINNED: [(&str, [usize; 6]); 12] = [
+    ("semi_min", [0, 0, 0, 0, 187, 1199]),
+    ("semi_mid", [0, 0, 0, 0, 141, 1199]),
+    ("semi_max", [0, 0, 0, 0, 145, 1199]),
+    ("semi_mid_bg", [0, 0, 0, 0, 142, 13487]),
+    ("semi_mid_extra_zone", [0, 0, 0, 0, 146, 1199]),
+    ("semi_mid_line_needle", [0, 0, 0, 0, 109, 1167]),
+    ("threeq_min", [0, 0, 0, 0, 186, 1678]),
+    ("threeq_mid", [0, 0, 0, 0, 165, 1697]),
+    ("threeq_max_bg_extra", [0, 0, 0, 0, 201, 13966]),
+    ("full_min", [0, 0, 0, 0, 218, 2204]),
+    ("full_mid", [0, 0, 0, 0, 264, 2204]),
+    ("full_max_bg", [0, 0, 0, 0, 219, 14492]),
+];
+
+/// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+#[cfg(all(
+    feature = "cordic-math",
+    not(feature = "floating-point"),
+    not(feature = "libm-math"),
+    not(feature = "fixed-point")
+))]
+const PINNED: [(&str, [usize; 6]); 12] = [
+    ("semi_min", [0, 0, 0, 0, 187, 1199]),
+    ("semi_mid", [0, 0, 0, 0, 141, 1199]),
+    ("semi_max", [0, 0, 0, 0, 141, 1199]),
+    ("semi_mid_bg", [0, 0, 0, 0, 142, 13487]),
+    ("semi_mid_extra_zone", [0, 0, 0, 0, 146, 1199]),
+    ("semi_mid_line_needle", [0, 0, 0, 0, 109, 1167]),
+    ("threeq_min", [0, 0, 0, 0, 188, 1678]),
+    ("threeq_mid", [0, 0, 0, 0, 165, 1697]),
+    ("threeq_max_bg_extra", [0, 0, 0, 0, 203, 13966]),
+    ("full_min", [0, 0, 0, 0, 218, 2204]),
+    ("full_mid", [0, 0, 0, 0, 264, 2204]),
+    ("full_max_bg", [0, 0, 0, 0, 219, 14492]),
+];
+
+/// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+#[cfg(not(any(
+    all(
+        feature = "fixed-point",
+        not(feature = "floating-point"),
+        not(feature = "libm-math")
+    ),
+    all(
+        feature = "cordic-math",
+        not(feature = "floating-point"),
+        not(feature = "libm-math"),
+        not(feature = "fixed-point")
+    )
+)))]
 const PINNED: [(&str, [usize; 6]); 12] = [
     ("semi_min", [0, 0, 0, 0, 189, 1201]),
     ("semi_mid", [0, 0, 0, 0, 141, 1201]),
