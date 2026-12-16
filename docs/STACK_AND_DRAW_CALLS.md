@@ -85,8 +85,15 @@ and the `thumbv6m` `no_std` build, and must not add alloc use.
 ## Results
 
 All numbers were taken on the host with the commands under "Tools", at
-commit 67e36b0 (QEMU 8.2.2, `qemu-system-arm` from the
-machine). "Before" is the commit before the fix of that chart (the stack
+commit 6531b89 (QEMU 8.2.2, `qemu-system-arm` from the
+machine). That commit includes every fix of this work: gauge arcs, zones
+and needle as spans, the gauge integer-math scale fix, error-bar fills, the
+heatmap range, dashboard viewports, axis and grid fills, and
+`GridBuilder::dashed()`. An earlier edition of this document was measured
+at 67e36b0; the ten chart scenarios and every draw-call count are the same
+at both commits, and the two values that moved are named where they
+appear (the grid parts scenarios and the `LineChart::draw_smoothed`
+frame). "Before" is the commit before the fix of that chart (the stack
 column was measured by building that commit's chart source into the same
 scenario crate; the call columns come from the fix commit's message where
 the test did not exist yet). Charts that are only measured have the same
@@ -103,12 +110,14 @@ unrelated code), so read differences under about 50 bytes as noise.
 
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
+"Peak after" is the value measured at 6531b89.
+
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
 | gauge (semicircle, 3 zones) | 1620 | 2036 | 1544 | before = Line-segment arcs and `draw_iter` needle (before b1b188a); 1940 with span arcs and the old needle. The span fixes trade ~400 B of stack for calls (see below). The 128x64 frame differs: 677 lit pixels before, 718 after (arcs are no longer Line segments) |
 | scatter (32 points) | 7532 | 7532 | 6468 | measured only by this plan. The collision buffer was shrunk by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG); the peak of the scenario is the same 7532 B, and the `draw_with_collisions` frame is 6320 B now against 10424 B in the earlier measurement |
-| stacked bars (3x6) | 36420 | 36420 | 19368 | measured only |
-| stacked lines/area (3x16) | 53724 | 53724 | 36672 | measured only |
+| stacked bars (3x6) | 36420 | 36420 | 19368 | measured only; over the 24 KiB RAM model (see below) |
+| stacked lines/area (3x16) | 53724 | 53724 | 36672 | measured only; over the 24 KiB RAM model (see below) |
 | curve (16 points) | 7108 | 7108 | 6088 | measured only |
 | heatmap (8x4) | 616 | 576 | 464 | min/max resolved once per draw (52aa059); -40 B |
 | box plot (5 categories) | 464 | 464 | 340 | already optimal |
@@ -116,23 +125,60 @@ unrelated code), so read differences under about 50 bytes as noise.
 | line + axes + grid + 3-entry legend | 4820 | 4712 | 2620 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); -108 B |
 | dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 7780 | n/a | `SimpleDashboard` itself is about 184 B |
 
-The same run also reports four parts scenarios (line chart of 32 points
-alone 3812 B; plus legend only 4428 B; plus axes only 4024 B; plus grid
-only 5376 B; all together 5504 B) so the cost of each part can be read
-separately.
+The same run also reports the parts scenarios from a second image, so the
+cost of each part can be read separately:
 
-Largest frames of the firmware (`--frames 12`, push + `sub sp` of the
+| Parts scenario (line chart of 32 points) | peak at 67e36b0 | peak at 6531b89 |
+|---|---:|---:|
+| line chart alone | 3812 | 3812 |
+| plus legend only | 4428 | 4428 |
+| plus axes only | 4024 | 4024 |
+| plus grid only | 5376 | 5704 |
+| axes, grid and legend together | 5504 | 5760 |
+
+The two grid rows rose by 328 B and 256 B. The grid change between the
+two commits is 4793f71 (`GridBuilder::dashed()` is honoured), which is
+the likely cause; it was not broken down further here. The combined scenario of the main image (line + axes + grid
++ legend, 4712 B) did not move.
+
+#### Outliers that remain against the 24 KiB RAM model
+
+Two scenarios need more stack than the whole RAM of the 24 KiB
+(24576 B) model, and run here only because the QEMU machine has 64 KiB:
+
+| Scenario | peak | data it holds | beyond data |
+|---|---:|---:|---:|
+| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 53724 | 17052 | 36672 |
+| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36420 | 17052 | 19368 |
+
+Most of it is the data they hold: the 17052 B stacked data set is built
+on the scenario's stack, inside the frames of `draw_stacked_lines`
+(34472 B) and `draw_stacked_bars` (17168 B), and `stacked_data`, which
+builds it, has a 19216 B frame of its own. What the frames hold beyond
+the data set was not broken down here. `stacked.rs` belongs to #709,
+so this plan measures these two and does not change them. Every other
+scenario stays under 8 KiB; the next largest are the dashboard (7780 B),
+scatter (7532 B) and curve (7108 B).
+
+Largest frames of the firmware (`--frames 14`, push + `sub sp` of the
 prologue; LTO inlines chart draws into the scenario functions): 34472
 `draw_stacked_lines`, 19216 `stacked_data`, 17168 `draw_stacked_bars`,
-12464 `LineChart::draw_smoothed`, 6320 `ScatterChart::draw_with_collisions`
-(10424 before c34eb98), 4192 `CurveInterpolator::linear_interpolation`, 3832
+6320 `ScatterChart::draw_with_collisions` (10424 before c34eb98), 3832
 `draw_legend_axes_grid`, 3728 `draw_error_bars`, 3440 `draw_dashboard`, 3232
-`curve::draw_curve`.
+`curve::draw_curve`, 3192 `draw_scatter`, 3152 `draw_curve` (the scenario
+function), 2216 `ScatterChart::draw`, 2088 `StaticDataSeries::iter`, 1088
+`draw_gauge`, 1080 `main`. `LineChart::draw_smoothed` was 12464 B and
+`CurveInterpolator::linear_interpolation` 4192 B at 67e36b0; after 6531b89
+(another plan; the smoothed line is streamed instead of buffered)
+`draw_smoothed` is 264 B and `linear_interpolation` is no longer a frame
+of the firmware. No scenario peak changed with it: the scenarios here do
+not draw a smoothed `LineChart`.
 
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
 `iter` = calls / pixels through `draw_iter`; `fill` = `fill_solid` calls /
-pixels filled. Every `single_px_calls` count is 0.
+pixels filled. Every `single_px_calls` count is 0. The "after" columns are
+the output of the test at 6531b89 with `--all-features` (13 tests pass).
 
 | Chart | calls before | calls after | draw_iter px before | draw_iter px after | fill after |
 |---|---:|---:|---:|---:|---|
@@ -193,10 +239,17 @@ Sources of the "before" figures:
 
 - **Gauge.** After the span fix there is no `draw_iter` pixel left on a
   target with `fill_solid`. Static frames of `gauge.rs` and `error_bar.rs`
-  together are about 1.1 KiB (`audit-stack-fixed`); the 340 B + 116 B
-  `Styled<Line>` path is the part a later change should shrink. The added
-  state of the span needle is the `SpanTarget` (target reference, clip
-  rectangle, one pending run).
+  together are about 1.1 KiB (`audit-stack-fixed`, thumbv6m); the 340 B +
+  116 B `Styled<Line>` path is the part a later change should shrink. In
+  the thumbv8m image measured here the gauge frames are 1088 B
+  `draw_gauge` (scenario function, with the chart inlined), 448 B
+  `GaugeChart::draw`, 112 B `fill_row_part` and 48 B `ArcBand::new`, and
+  the two `Styled<Line>` draw frames of the image are 216 B and 168 B.
+  The added state of the span needle is the `SpanTarget` (target
+  reference, clip rectangle, one pending run). Under `integer-math` the
+  gauge used to compute needle ends in the wrong scale and panic; that is
+  fixed (0c09897, CHANGELOG), and the pinned gauge frames match
+  `libm-math` pixel for pixel.
 - **Scatter.** Measured only by this plan. 160 `fill_solid` calls for 32
   circles, no `draw_iter`. Its stack outlier was the 9216-byte collision
   buffer; c34eb98 (another plan) shrank it to 4096 B and the
@@ -208,7 +261,7 @@ Sources of the "before" figures:
   per row) and 15 `draw_iter` calls with 1823 pixels (the lines).
 - **Curve.** Measured only. 56 `draw_iter` calls for 171 pixels at 128x64
   (the curve is drawn through `draw_iter`); static frames: `draw_curve` 3232 B (about
-  3.3 KiB).
+  3.3 KiB), the largest library frame on the curve path.
 - **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
   per-pixel path.
 - **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
@@ -217,11 +270,14 @@ Sources of the "before" figures:
   same draw is 72 calls, 25 of them `fill_solid` (5313 px), and 904
   `draw_iter` pixels in 47 calls; with the legend 88 calls and 1078
   pixels. Both commits pin pixel-identical output (CHANGELOG). The rest
-  is the line itself, text glyphs and dashed or dotted grid lines.
+  is the line itself, text glyphs and the legend (174 `draw_iter` pixels,
+  the same as the legend alone); it was not split further here. `GridBuilder::dashed()` now draws dashed grid lines
+  (4793f71, CHANGELOG); it used to leave the output identical to a solid
+  grid. Solid and dotted grids render as before.
 
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
-Run from the repository root; every line printed `ok` at this commit.
+Run from the repository root; every line printed `ok` at 6531b89.
 `no_std` selects the micromath backend; there is no `std` or `alloc`.
 
 ```sh
@@ -248,30 +304,34 @@ These were found while measuring and are not changed by this plan.
   buffer (frame 10424 B); it is now 4096 B (frame 6320 B, c34eb98), so what
   remains is whether 256 entries is the right capacity. Both files belong
   to #709.
-- **Curve and line frames (#709).** `LineChart::draw_smoothed` has a frame of
-  about 12.5 KiB (12464 B) and `CurveInterpolator::linear_interpolation` a
-  4 KiB interpolation `Vec` (4192 B frame) in `line.rs`'s path. These are the
-  real stack outliers. `draw_curve` itself is only 3232 B.
-- **Math-backend overflow sites.** The integer-math gauge computes in the
-  wrong scale (a x1000 error at `gauge.rs` angle sites; the item
-  `gauge-integer-scale` was in review and has no CHANGELOG line at this
-  commit) and panics. The CHANGELOG records that tick and axis computation
-  and patterned grid lines no longer panic under the fixed-point, cordic and
-  integer backends; the scatter and line paths were not re-checked here.
-  Math-backend work owns what remains.
+- **Stacked data on the stack (#709).** `stackedline3x16` (53724 B) and
+  `stackedbar3x6` (36420 B) are the two scenarios over the 24 KiB RAM
+  model, mostly the data they hold (see "Outliers that remain" above).
+- **Curve and line frames (#709).** The two frames named here before are
+  gone: `LineChart::draw_smoothed` went from 12464 B to 264 B and the
+  4192 B `CurveInterpolator::linear_interpolation` frame no longer exists
+  (6531b89). What is left on the curve path is `draw_curve` at 3232 B, in
+  `curve.rs`.
+- **Math-backend overflow sites.** The integer-math gauge scale error (a
+  x1000 error at the needle and arrow-head ends, which panicked) is fixed
+  by `gauge-integer-scale` (0c09897) and has its CHANGELOG line. The
+  CHANGELOG also records that tick and axis computation and patterned grid
+  lines no longer panic under the fixed-point, cordic and integer backends;
+  the scatter and line paths were not re-checked here. Math-backend work
+  owns what remains.
 - **The `no_std` feature forces the floating-point backend (#713, #715).**
   `no_std` enables `floating-point`, which wins by precedence, so on thumb
   the other backends are never built through that feature. A real thumbv6m
   build of another backend needs `--no-default-features` with no `no_std`
   and a separate `no_std` gate in `src/lib.rs`, which belongs to #713/#715.
-- **The `pie5_frame` re-pin (#709).** The `pie5_frame` host checksum
-  (board scenario) is stale against the current pie output (found by
-  `diagnose-pie5-frame`; the re-pin item `repin-pie5-frame` was not part of
-  this tree when the doc was written), and any further pie change needs a
-  re-pin. `pie.rs` belongs to #709.
-- **Unused dashboard panel wrapper.** `study-dashboard` found the dashboard panel
-  wrapper adds no draw call of its own and is unused on the measured path;
-  it can be removed or documented in an API review.
+- **The `pie5_frame` checksum (#709).** The `pie5_frame` host checksum
+  (board scenario, `tests/board_scenarios.rs`) was stale against the pie
+  span fill (found by `diagnose-pie5-frame`). It has been re-pinned on
+  main (10cfc9f) and the test passes at 6531b89. Any further pie change
+  needs another re-pin; `pie.rs` belongs to #709.
+- **Dashboard panel wrapper.** `study-dashboard` found the dashboard panel
+  files were not compiled and not used on the measured path. They have
+  been removed (2aff5b5, cd28c61).
 - **Axes and grid (`study-axes-grid`).** The 6217 per-pixel draws (before the fixes) came from
   styled `Line`s for axis lines, ticks and grid lines. `axis_line_rect` is
   the fix helper; sites of the study, in order: `grid/traits.rs` (239, 255), `axes/linear.rs`
@@ -279,7 +339,8 @@ These were found while measuring and are not changed by this plan.
   text glyphs (`linear.rs` 584) and dotted circles (`grid/traits.rs` 382,
   464); the dashed segments (`traits.rs` 325, 452) need their own check of
   truncated endpoints. Solid axis-aligned lines are fixed (see Line + axes
-  + grid above); the dashed and dotted code was left alone. `GridSystemBuilder::dashed()` has no visible effect
-  (`study-grid-dashed`; separate item `fix-grid-dashed`, not yet done).
+  + grid above). `GridBuilder::dashed()` used to have no visible effect
+  (`study-grid-dashed`); `fix-grid-dashed` is merged (4793f71) and it now
+  draws dashed grid lines.
 - **Out of scope but noted.** The legend's `calculate_layout` still returns
   at most 8 rectangles, and `prelude_api` needed fixes from #713.
