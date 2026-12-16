@@ -495,7 +495,7 @@ pub use crate::chart::{
     NeedleStyle, ThresholdZone, TickStyle as GaugeTickStyle, ValueDisplayStyle, ValueRange,
 };
 
-#[cfg(feature = "stacked-charts")]
+#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
 pub use crate::chart::stacked::{
     AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
     AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData,
