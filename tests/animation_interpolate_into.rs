@@ -215,7 +215,7 @@ mod series {
     }
 }
 
-#[cfg(feature = "stacked-charts")]
+#[cfg(all(feature = "line", feature = "stacked-charts"))]
 mod stacked {
     use super::series::{assert_series, series};
     use super::*;
@@ -480,7 +480,7 @@ mod in_place {
         }
     }
 
-    #[cfg(feature = "stacked-charts")]
+    #[cfg(all(feature = "line", feature = "stacked-charts"))]
     mod stacked {
         use super::super::series::series;
         use super::super::stacked::{stacked, Stacked};
