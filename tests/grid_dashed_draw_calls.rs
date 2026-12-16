@@ -220,6 +220,13 @@ fn dashed_grid_pixels_and_draw_calls() {
             c.fill_solid_calls,
             c.fill_solid_pixels
         );
+        assert_eq!(c.draw_iter_calls, 0, "{name}: draw_iter still used");
+        assert_eq!(c.draw_iter_pixels, 0, "{name}: draw_iter still used");
+        assert!(c.fill_solid_calls > 0, "{name}: no fills");
+        #[cfg(feature = "floating-point")]
+        let _ = hash_other;
+        #[cfg(not(feature = "floating-point"))]
+        let _ = hash_fp;
         #[cfg(feature = "floating-point")]
         assert_eq!(t.hash(), hash_fp, "{name}: pixels changed");
         #[cfg(not(feature = "floating-point"))]
