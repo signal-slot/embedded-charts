@@ -32,12 +32,12 @@ fn take(log: &Mutex<Vec<RingBufferEvent>>) -> Vec<RingBufferEvent> {
 }
 
 fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
-    RingBufferConfig {
-        overflow_mode: mode,
-        enable_events: events,
-        preallocate: false,
-        track_bounds: true,
-    }
+    let mut config = RingBufferConfig::default();
+    config.overflow_mode = mode;
+    config.enable_events = events;
+    config.preallocate = false;
+    config.track_bounds = true;
+    config
 }
 
 fn p(i: usize) -> Point2D {
