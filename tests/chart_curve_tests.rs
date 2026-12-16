@@ -366,16 +366,10 @@ fn test_curve_chart_different_interpolation_types() {
     }
 }
 
-// Gated: LineChart::transform_point (src/chart/line.rs, owned by plan #709) overflows
-// the backend number type under integer-math and fixed-point for this data range.
-// Backend precedence is floating-point > libm-math > fixed-point > cordic-math >
-// integer-math, so cordic-math only wins when fixed-point is not enabled too.
+// Runs on every backend: with the 10..30 data range it passes under each backend alone
+// and with cordic-math + fixed-point together. (An earlier gate excluded integer-math and
+// fixed-point for an overflow in LineChart::transform_point, since fixed in line.rs.)
 #[test]
-#[cfg(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    all(feature = "cordic-math", not(feature = "fixed-point"))
-))]
 fn test_curve_chart_closed_curve() {
     let chart: CurveChart<Rgb565> = CurveChart::builder()
         .interpolation_type(InterpolationType::CubicSpline)
