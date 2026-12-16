@@ -32,17 +32,17 @@ pub(crate) fn axis_line_rect(a: Point, b: Point, width: u32) -> Option<Rectangle
     if a.y == b.y {
         let before = if a.x <= b.x { before_fwd } else { before_rev };
         let x0 = a.x.min(b.x);
-        let len = a.x.abs_diff(b.x) + 1;
+        let len = a.x.abs_diff(b.x).saturating_add(1);
         Some(Rectangle::new(
-            Point::new(x0, a.y - before),
+            Point::new(x0, a.y.saturating_sub(before)),
             Size::new(len, w as u32),
         ))
     } else if a.x == b.x {
         let before = if a.y < b.y { before_rev } else { before_fwd };
         let y0 = a.y.min(b.y);
-        let len = a.y.abs_diff(b.y) + 1;
+        let len = a.y.abs_diff(b.y).saturating_add(1);
         Some(Rectangle::new(
-            Point::new(a.x - before, y0),
+            Point::new(a.x.saturating_sub(before), y0),
             Size::new(w as u32, len),
         ))
     } else {
