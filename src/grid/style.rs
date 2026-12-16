@@ -5,6 +5,7 @@ use embedded_graphics::prelude::*;
 
 /// Overall grid style configuration
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GridStyle<C: PixelColor> {
     /// Major grid line style
     pub major: MajorGridStyle<C>,
@@ -18,6 +19,7 @@ pub struct GridStyle<C: PixelColor> {
 
 /// Style configuration for major grid lines
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MajorGridStyle<C: PixelColor> {
     /// Line style for major grid lines
     pub line: GridLineStyle<C>,
@@ -29,6 +31,7 @@ pub struct MajorGridStyle<C: PixelColor> {
 
 /// Style configuration for minor grid lines
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MinorGridStyle<C: PixelColor> {
     /// Line style for minor grid lines
     pub line: GridLineStyle<C>,
@@ -42,6 +45,7 @@ pub struct MinorGridStyle<C: PixelColor> {
 
 /// Line style specifically for grid lines
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GridLineStyle<C: PixelColor> {
     /// Base line style
     pub line_style: LineStyle<C>,
@@ -53,6 +57,7 @@ pub struct GridLineStyle<C: PixelColor> {
 
 /// Grid visibility configuration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GridVisibility {
     /// Whether horizontal grid lines are visible
     pub horizontal: bool,
@@ -65,6 +70,19 @@ pub struct GridVisibility {
 }
 
 impl<C: PixelColor> GridStyle<C> {
+    /// Create a grid style from explicit major and minor line styles.
+    ///
+    /// Visibility defaults to [`GridVisibility::default`] and opacity to `1.0`.
+    /// Unlike [`GridStyle::new`], this works for any colour type.
+    pub fn from_parts(major: MajorGridStyle<C>, minor: MinorGridStyle<C>) -> Self {
+        Self {
+            major,
+            minor,
+            visibility: GridVisibility::default(),
+            opacity: 1.0,
+        }
+    }
+
     /// Create a new grid style with default settings
     pub fn new() -> Self
     where
@@ -216,6 +234,18 @@ impl<C: PixelColor> GridStyle<C> {
         self.minor.spacing = spacing;
         self
     }
+
+    /// Replace the major grid line style
+    pub fn with_major(mut self, major: MajorGridStyle<C>) -> Self {
+        self.major = major;
+        self
+    }
+
+    /// Replace the minor grid line style
+    pub fn with_minor(mut self, minor: MinorGridStyle<C>) -> Self {
+        self.minor = minor;
+        self
+    }
 }
 
 impl<C: PixelColor> Default for GridStyle<C>
@@ -268,6 +298,18 @@ impl<C: PixelColor> MajorGridStyle<C> {
     /// Set the spacing
     pub fn with_spacing(mut self, spacing: f32) -> Self {
         self.spacing = spacing;
+        self
+    }
+
+    /// Enable or disable these grid lines
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Replace the whole grid line style
+    pub fn with_line(mut self, line: GridLineStyle<C>) -> Self {
+        self.line = line;
         self
     }
 }
@@ -327,6 +369,18 @@ impl<C: PixelColor> MinorGridStyle<C> {
         self
     }
 
+    /// Enable or disable these grid lines
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Replace the whole grid line style
+    pub fn with_line(mut self, line: GridLineStyle<C>) -> Self {
+        self.line = line;
+        self
+    }
+
     /// Set the number of subdivisions
     pub fn with_subdivisions(mut self, subdivisions: u32) -> Self {
         self.subdivisions = subdivisions;
@@ -360,6 +414,12 @@ impl<C: PixelColor> GridLineStyle<C> {
         self
     }
 
+    /// Replace the base line style
+    pub fn with_line_style(mut self, line_style: LineStyle<C>) -> Self {
+        self.line_style = line_style;
+        self
+    }
+
     /// Set the opacity
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity.clamp(0.0, 1.0);
@@ -368,6 +428,40 @@ impl<C: PixelColor> GridLineStyle<C> {
 }
 
 impl GridVisibility {
+    /// Create visibility settings from explicit flags
+    pub const fn new(horizontal: bool, vertical: bool, major: bool, minor: bool) -> Self {
+        Self {
+            horizontal,
+            vertical,
+            major,
+            minor,
+        }
+    }
+
+    /// Set whether horizontal grid lines are visible
+    pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
+        self.horizontal = horizontal;
+        self
+    }
+
+    /// Set whether vertical grid lines are visible
+    pub const fn with_vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
+    /// Set whether major grid lines are visible
+    pub const fn with_major(mut self, major: bool) -> Self {
+        self.major = major;
+        self
+    }
+
+    /// Set whether minor grid lines are visible
+    pub const fn with_minor(mut self, minor: bool) -> Self {
+        self.minor = minor;
+        self
+    }
+
     /// Create visibility settings with all grids enabled
     pub const fn all() -> Self {
         Self {

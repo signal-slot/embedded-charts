@@ -10,6 +10,7 @@ use crate::grid::traits::TickAlignedGrid;
 
 /// Grid spacing configuration
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum GridSpacing {
     /// Fixed spacing in pixels
     Pixels(u32),
@@ -21,6 +22,7 @@ pub enum GridSpacing {
 
 /// Grid type enumeration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GridType {
     /// Linear grid with evenly spaced lines
     Linear,

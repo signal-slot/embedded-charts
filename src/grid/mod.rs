@@ -24,19 +24,20 @@ use embedded_graphics::{prelude::*, primitives::Rectangle};
 #[derive(Debug)]
 pub struct GridSystem<C: PixelColor> {
     /// Horizontal grid configuration
-    pub horizontal: Option<GridContainer<C>>,
+    horizontal: Option<GridContainer<C>>,
     /// Vertical grid configuration
-    pub vertical: Option<GridContainer<C>>,
+    vertical: Option<GridContainer<C>>,
     /// Overall grid style
-    pub style: GridStyle<C>,
+    style: GridStyle<C>,
     /// Whether the grid is enabled
-    pub enabled: bool,
+    enabled: bool,
 }
 
 /// Container for different grid types
 #[derive(Debug)]
 // CustomGrid is stored inline: boxing would require a global allocator on no_std.
 #[allow(clippy::large_enum_variant)]
+#[non_exhaustive]
 pub enum GridContainer<C: PixelColor> {
     /// Linear grid
     Linear(LinearGrid<C>),
@@ -90,6 +91,28 @@ impl<C: PixelColor + 'static> GridContainer<C> {
             GridContainer::TickBasedI32(grid) => grid.is_visible(),
             GridContainer::Custom(grid) => grid.is_visible(),
         }
+    }
+}
+
+impl<C: PixelColor> GridSystem<C> {
+    /// Get the horizontal grid, if one is set
+    pub fn horizontal_grid(&self) -> Option<&GridContainer<C>> {
+        self.horizontal.as_ref()
+    }
+
+    /// Get the vertical grid, if one is set
+    pub fn vertical_grid(&self) -> Option<&GridContainer<C>> {
+        self.vertical.as_ref()
+    }
+
+    /// Get the overall grid style
+    pub fn style(&self) -> &GridStyle<C> {
+        &self.style
+    }
+
+    /// Replace the overall grid style
+    pub fn set_style(&mut self, style: GridStyle<C>) {
+        self.style = style;
     }
 }
 
