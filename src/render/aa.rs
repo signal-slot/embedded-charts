@@ -172,32 +172,28 @@ where
         let y1 = ((a.1.max(b.1) + pad) as i32 + 1).min(clip_y1);
 
         for py in y0..=y1 {
-            for px in x0..=x1 {
+            fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
                 let p = (px as f32, py as f32);
                 let cov = coverage(p, a, b, half);
                 if cov <= 0.0 {
-                    continue;
+                    return 0.0;
                 }
                 // A pixel in reach of two consecutive segments is drawn
                 // once, by the segment covering it most (ties go to the
-                // later segment, consistently on both sides).
+                // later segment, consistently on both sides). A pixel
+                // another segment owns counts as uncovered here.
                 if let Some(prev) = prev {
                     if coverage(p, prev, a, half) > cov {
-                        continue;
+                        return 0.0;
                     }
                 }
                 if let Some(next) = next {
                     if coverage(p, b, next, half) >= cov {
-                        continue;
+                        return 0.0;
                     }
                 }
-                let c = if cov >= 1.0 {
-                    color
-                } else {
-                    (aa.from_rgb)(blend(bg, fg, cov))
-                };
-                target.draw_iter(core::iter::once(Pixel(Point::new(px, py), c)))?;
-            }
+                cov
+            })?;
         }
 
         let Some(n) = next else {
