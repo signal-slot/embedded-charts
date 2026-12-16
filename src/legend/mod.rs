@@ -2,6 +2,110 @@
 //!
 //! This module provides a comprehensive legend system for embedded graphics charts,
 //! supporting multiple legend types, flexible positioning, and customizable styling.
+//!
+//! # Stability
+//!
+//! The legend's public structs and enums are `#[non_exhaustive]`: downstream
+//! crates cannot build them with struct literals or match them exhaustively, so
+//! fields and variants can be added without a breaking release. Use the
+//! constructors and `with_*` methods, and keep a wildcard arm when matching.
+//!
+//! Struct literals do not compile outside the crate:
+//!
+//! ```compile_fail
+//! use embedded_charts::legend::LegendMargins;
+//!
+//! let _ = LegendMargins { top: 1, right: 2, bottom: 3, left: 4 };
+//! ```
+//!
+//! Use a constructor or `with_*` methods instead:
+//!
+//! ```
+//! use embedded_charts::legend::LegendMargins;
+//!
+//! let margins = LegendMargins::all(4).with_top(1);
+//! assert_eq!(margins.top, 1);
+//! assert_eq!(margins.left, 4);
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::legend::style::SpacingStyle;
+//!
+//! let base = SpacingStyle::new();
+//! let _ = SpacingStyle {
+//!     symbol_width: 1,
+//!     symbol_text_gap: 1,
+//!     entry_spacing: 1,
+//!     padding: base.padding,
+//!     margins: base.margins,
+//! };
+//! ```
+//!
+//! ```
+//! use embedded_charts::legend::style::SpacingStyle;
+//!
+//! let spacing = SpacingStyle::new().with_symbol_width(12);
+//! assert_eq!(spacing.symbol_width, 12);
+//! ```
+//!
+//! An exhaustive `match` without a wildcard arm does not compile either:
+//!
+//! ```compile_fail
+//! use embedded_charts::legend::LegendPosition;
+//!
+//! fn name(p: LegendPosition) -> &'static str {
+//!     match p {
+//!         LegendPosition::Top => "top",
+//!         LegendPosition::Bottom => "bottom",
+//!         LegendPosition::Left => "left",
+//!         LegendPosition::Right => "right",
+//!         LegendPosition::TopLeft => "top-left",
+//!         LegendPosition::TopRight => "top-right",
+//!         LegendPosition::BottomLeft => "bottom-left",
+//!         LegendPosition::BottomRight => "bottom-right",
+//!         LegendPosition::Custom(_) => "custom",
+//!         LegendPosition::Floating(_) => "floating",
+//!     }
+//! }
+//! ```
+//!
+//! Add a `_ =>` arm:
+//!
+//! ```
+//! use embedded_charts::legend::LegendPosition;
+//!
+//! fn name(p: LegendPosition) -> &'static str {
+//!     match p {
+//!         LegendPosition::Top => "top",
+//!         _ => "other",
+//!     }
+//! }
+//! assert_eq!(name(LegendPosition::Top), "top");
+//! assert_eq!(name(LegendPosition::Left), "other");
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::legend::LegendOrientation;
+//!
+//! fn vertical(o: LegendOrientation) -> bool {
+//!     match o {
+//!         LegendOrientation::Vertical => true,
+//!         LegendOrientation::Horizontal => false,
+//!     }
+//! }
+//! ```
+//!
+//! ```
+//! use embedded_charts::legend::LegendOrientation;
+//!
+//! fn vertical(o: LegendOrientation) -> bool {
+//!     match o {
+//!         LegendOrientation::Vertical => true,
+//!         _ => false,
+//!     }
+//! }
+//! assert!(vertical(LegendOrientation::Vertical));
+//! ```
 
 pub mod builder;
 pub mod position;
