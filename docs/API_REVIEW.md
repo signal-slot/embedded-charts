@@ -220,7 +220,7 @@ On the tip `src/prelude.rs` has **no** glob of `embedded_graphics::prelude`. The
 These observations were made before `e2d427c`; the groups they mention as having no consumer are the ones it removed (1.6).
 
 - 131 of the 262 top-level names are not named by any consumer (EX to HW). Most are builders and style structs that are reached through `X::builder()` and never spelled out, so "not named" is not "not needed"; it is a reason to look, not a verdict.
-- Whole groups with no consumer outside one test file or one example: the streaming manager types (20 names, 1 example), `memory` (5 names, 1 test file), `render` (6 names, 1 example and 3 test files), `heapless_utils` (6 names, none), the compact, custom and default legend variants (none), `prelude::types` (none).
+- Whole groups with no consumer outside one test file or one example: the streaming manager types (20 names, 1 example), `memory` (5 names, 1 test file), `render` (6 names, 1 example and 3 test files), `heapless_utils` (6 names, none; since removed), the compact, custom and default legend variants (none), `prelude::types` (none).
 - `String` and `Vec` are `heapless::String` and `heapless::Vec`. A glob import replaces the standard `String` and `Vec` with them in the importing file. Only `examples/basic/stacked_bar_chart.rs` relies on this (section 4.6); every other file that uses heapless collections imports them by path.
 - `TextStyle` (legend) has the same name as `embedded_graphics::text::TextStyle`. `LegendMarkerShape`, `LegendMarkerStyle`, `LegendPos` and `GaugeTickStyle` exist only as prelude aliases, because their real names (`MarkerShape`, `MarkerStyle`, `LegendPosition`, `TickStyle`) collide with other prelude names.
 - `fluent_quick` (an alias of `fluent::quick`) and `prelude::quick` are two different "quick start" modules. Nothing uses `fluent_quick`.
@@ -318,14 +318,14 @@ Commit `e2d427c` ("refactor!: narrow the prelude to the common chart api") carri
 | `fluent_quick` | Fluent API | `embedded_charts::fluent::quick` |
 | `String` | heapless | `embedded_charts::heapless` |
 | `Vec` | heapless | `embedded_charts::heapless` |
-| `sizes` | heapless utilities | `embedded_charts::heapless_utils` |
-| `string` | heapless utilities | `embedded_charts::heapless_utils` |
-| `vec` | heapless utilities | `embedded_charts::heapless_utils` |
-| `CircularBuffer` | heapless utilities | `embedded_charts::heapless_utils` |
-| `HeaplessConfig` | heapless utilities | `embedded_charts::heapless_utils` |
-| `HeaplessPool` | heapless utilities | `embedded_charts::heapless_utils` |
-| `heapless_string!` | Macros | `embedded_charts::heapless_string!` (crate root) |
-| `heapless_vec!` | Macros | `embedded_charts::heapless_vec!` (crate root) |
+| `sizes` | heapless utilities | removed (`5fbf8c3`, 13.1); no path |
+| `string` | heapless utilities | removed (`5fbf8c3`, 13.1); no path |
+| `vec` | heapless utilities | removed (`5fbf8c3`, 13.1); no path |
+| `CircularBuffer` | heapless utilities | removed (`5fbf8c3`, 13.1); no path |
+| `HeaplessConfig` | heapless utilities | removed (`5fbf8c3`, 13.1); no path |
+| `HeaplessPool` | heapless utilities | removed (`5fbf8c3`, 13.1); no path |
+| `heapless_string!` | Macros | removed (`5fbf8c3`); no path |
+| `heapless_vec!` | Macros | removed (`5fbf8c3`); no path |
 
 ## 2. Inventory of the crate root (`src/lib.rs`)
 
@@ -521,9 +521,9 @@ No change to `src/lib.rs` items (section 2). `platform` and `render::optimized` 
 
 ### 4.4 Not covered, left open
 
-- **Other public enums and structs.** `src/` has 61 public enums; none is `#[non_exhaustive]`. POLICY.md asks for it on configuration enums and on public-field structs that may grow. This review covers only the error types and `ErrorRecovery`, as the plan asks. A second pass (styles, `ChartConfig`, `Margins`, the streaming config structs) is needed before 1.0 and overlaps #707 and #709.
+- **Other public enums and structs.** `src/` had 61 public enums, none `#[non_exhaustive]`, when this was written; 13.4 records what the later pass marked and what it left exhaustive. POLICY.md asks for it on configuration enums and on public-field structs that may grow. This review covers only the error types and `ErrorRecovery`, as the plan asks. A second pass (styles, `ChartConfig`, `Margins`, the streaming config structs) is needed before 1.0 and overlaps #707 and #709.
 - **`ErrorRecovery`: remove or implement.** See 4.2.
-- **`fluent`, `memory`, `heapless_utils`.** No consumer in this repository uses them (one test file for `memory`). They stay public by path here. Whether they stay in 1.0 at all is a larger decision than narrowing the prelude.
+- **`fluent`, `memory`.** No consumer in this repository uses them (one test file for `memory`). They stay public by path here (`memory` is `#[doc(hidden)]`); `heapless_utils` is gone (`5fbf8c3`). Whether they stay in 1.0 at all is a larger decision than narrowing the prelude.
 - **Glob re-exports** (`chart::*`, `axes::*`, `data::*`, `style::*`, `math::backends::*`) make every `pub` item of the underlying files API. Listing them needs `cargo public-api` or rustdoc JSON on the tip that #707, #709 and #711 leave behind.
 
 ### 4.5 Names the hardware and board crates need
@@ -626,8 +626,8 @@ Files: `src/prelude.rs`, `src/lib.rs` (docs only, if at all), and the 6 example 
 | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`, `MemoryStats` | `embedded_charts::memory::<Name>` |
 | `fluent_quick` | `embedded_charts::fluent::quick` |
 | `String`, `Vec` | `embedded_charts::heapless::{String, Vec}` |
-| `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool` | `embedded_charts::heapless_utils::<name>` |
-| `heapless_string!`, `heapless_vec!` | `embedded_charts::heapless_string!`, `embedded_charts::heapless_vec!` |
+| `sizes`, `string`, `vec`, `CircularBuffer`, `HeaplessConfig`, `HeaplessPool` | removed (`5fbf8c3`); no path |
+| `heapless_string!`, `heapless_vec!` | removed (`5fbf8c3`); no path |
 
 2. Remove the aliases `prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage`. Their replacements are `embedded_charts::memory::ChartMemoryManager<4096>` and `embedded_charts::memory::LabelStorage<16, 32>`.
 3. Keep `GridOrientation` in the prelude (DEFERRED), and keep everything else. What remains of the legend, axes and grid lines:
@@ -661,7 +661,7 @@ pub use crate::grid::traits::{Grid, GridOrientation};
 
 CHANGELOG, under `### Breaking changes`:
 
-> - **The prelude is narrower.** `use embedded_charts::prelude::*` no longer brings in specialised items; import them by module path. Moved out: the math layer (`Math`, `Number`, `NumericConversion`; `Math` and `Number` are also at the crate root), the compact, custom and default legend types and the legend style parts (`embedded_charts::legend`, `legend::types`), axis internals, `presets` and the range helpers (`embedded_charts::axes`), grid builders, renderers and the custom and tick-based grids (`embedded_charts::grid`), all streaming types (`embedded_charts::data::streaming`), the renderers (`embedded_charts::render`), the memory managers (`embedded_charts::memory`), `fluent_quick` (`embedded_charts::fluent::quick`) and the heapless utilities with `heapless_string!` and `heapless_vec!` (`embedded_charts::heapless_utils`, crate root). docs/API_REVIEW.md section 5 lists every name with its new path.
+> - **The prelude is narrower.** `use embedded_charts::prelude::*` no longer brings in specialised items; import them by module path. Moved out: the math layer (`Math`, `Number`, `NumericConversion`; `Math` and `Number` are also at the crate root), the compact, custom and default legend types and the legend style parts (`embedded_charts::legend`, `legend::types`), axis internals, `presets` and the range helpers (`embedded_charts::axes`), grid builders, renderers and the custom and tick-based grids (`embedded_charts::grid`), all streaming types (`embedded_charts::data::streaming`), the renderers (`embedded_charts::render`), the memory managers (`embedded_charts::memory`), `fluent_quick` (`embedded_charts::fluent::quick`) and the heapless utilities with `heapless_string!` and `heapless_vec!` (removed later with the `heapless_utils` module, `5fbf8c3`). docs/API_REVIEW.md section 5 lists every name with its new path.
 > - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 > - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `memory::ChartMemoryManager<4096>` and `memory::LabelStorage<16, 32>`.
 
@@ -1121,6 +1121,29 @@ These are recorded here and in section 11. None is done by this plan; each waits
 ### 13.3 CHANGELOG
 
 Every item marked done above appears under `[Unreleased]` / `### Breaking changes` in CHANGELOG.md: the prelude removals and their new paths, the `heapless` re-export removal, `prelude::types/constants/quick`, the four `#[non_exhaustive]` enums, `ErrorContext` and `DataErrorKind`, the removed `DataError` variants, constants, constructors and `From<&str>`, `ChartError::ConfigurationError`, `RenderError(_)`, `LayoutError(_)` and `AnimationError(_)`, `AnimationError`/`AnimationResult`, the unused `LayoutError` and `RenderError` variants, `heapless_utils` with its macros, hidden `memory`, `embedded_charts::Number` and `config::system_category`.
+
+### 13.4 The `#[non_exhaustive]` pass after the error types
+
+Four items of the pass are merged on the tip. Each is breaking and has its line under `[Unreleased]` / `### Breaking changes` in CHANGELOG.md. Outside the crate a struct literal or `..Default::default()` on a marked struct no longer compiles, and a `match` on a marked enum needs a wildcard arm.
+
+| Module | Marked `#[non_exhaustive]` | Added for construction | Status |
+|---|---|---|---|
+| `axes` (`7c2efef`) | structs `AxisConfig`, `RangeCalculationConfig`, `ScaleConfig`, `AxisStyle`, `TickStyle`, `LabelStyle`; enums `AxisScaleType`, `AxisScale` | `AxisConfig::new` with `with_show_line`, `with_show_ticks`, `with_show_labels`, `with_show_grid`; `RangeCalculationConfig::new` with `with_target_tick_count`, `with_zero_threshold`, `with_negative_margin`, `with_far_from_zero_margin`; `ScaleConfig::new(min, max)` with `with_include_zero`, `with_nice_bounds`; `TickStyle::with_line` (new) next to the existing `with_*` builders of `AxisStyle`, `TickStyle` and `LabelStyle` | done |
+| `data` aggregation and ring buffer (`3b84c71`) | `AggregationStrategy`, `AggregationConfig`, `DownsamplingConfig`, `GroupStats`, `OverflowMode`, `RingBufferEvent`, `RingBufferConfig`, `RingBufferStats` | `AggregationConfig::new` (`with_strategy`, `with_target_points`, `with_preserve_endpoints`, `with_min_group_size`); `DownsamplingConfig::new` (`with_max_points`, `with_preserve_endpoints`, `with_min_reduction_ratio`); `RingBufferConfig::new` (`with_overflow_mode`, `with_enable_events`, `with_preallocate`, `with_track_bounds`). `GroupStats` and `RingBufferStats` are output-only. | done |
+| `legend` (`3fc9806`) | structs `DefaultLegendEntry`, `LegendMargins`, `LegendStyle`, `TextStyle`, `SymbolStyle`, `BackgroundStyle`, `SpacingStyle`, `types::MarkerStyle`, `CompactLegendEntry`, `CustomLayoutParams`; enums `LegendPosition`, `SymbolQuality`, `LegendOrientation`, `LegendEntryType`, `types::MarkerShape`, `SymbolShape`. `DefaultLegend`'s fields are private. | `DefaultLegendEntry::new(label, entry_type)` with `with_visible`; `MarkerStyle::new(shape, color, size, filled)` with `with_shape/color/size/filled`; `with_*` on `LegendStyle`, `TextStyle`, `SymbolStyle`, `BackgroundStyle`, `SpacingStyle`, `LegendMargins` (`with_top/right/bottom/left`), `CompactLegendEntry` and `CustomLayoutParams`. `LegendAlignment`, `TextAlignment`, `Padding` and `Margins` stay plain data. | done |
+| `memory` (`8218eac`) | `MemoryStats`, `pool::PoolSize`, `pool::PoolStats`, `pool::MemoryUsage` | `MemoryStats::new(total)`. `PoolStats` and `MemoryUsage` have no constructor: only `MemoryPoolManager` returns them. `memory` is `#[doc(hidden)]`. | done |
+
+The rows for `style`, `math` (interpolation), `grid`, `data::streaming`, `animation`, `fluent`, `layout` and `dashboard` are not here: those items are still in review.
+
+### 13.5 Modules checked and left exhaustive on purpose
+
+These were looked at in the same pass and need no attribute. The reason is recorded so a later review does not repeat the check.
+
+| Module | Why it stays exhaustive |
+|---|---|
+| `time` (`src/time.rs`) | It has no public enums; the public types are plain value types and traits. |
+| `math` backends (`src/math/`) | The backends are unit structs and traits; there is nothing to add a variant or field to. |
+| core data types (`Point2D`, the series types, `DataBounds`) | Plain data with public fields that callers build with literals. `DataBounds` could be marked only together with a `DataBounds::new` constructor and caller changes, among them `src/chart/error_bar.rs`, which belongs to plan #707. It is left exhaustive until #707 lands. |
 
 ## 14. Semver check against 0.4.0 (2026-12-15)
 
