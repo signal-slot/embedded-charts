@@ -581,10 +581,12 @@ const AXIS_SNAP: f32 = 2e-6;
 /// One slice for the span fill: its edges as integer direction vectors.
 #[derive(Debug, Clone, Copy)]
 struct Wedge<C> {
-    /// Start direction (x, y), y up, scaled by [`DIRECTION_SCALE`].
-    start: (i64, i64),
+    /// Start direction (x, y), y up, scaled by [`DIRECTION_SCALE`]. Each
+    /// component is at most 2^20 in magnitude, so `i32` holds it exactly;
+    /// the edge tests widen it to `i64`.
+    start: (i32, i32),
     /// End direction, likewise.
-    end: (i64, i64),
+    end: (i32, i32),
     kind: WedgeKind,
     /// The ray at angle 0 (`py == 0`, `px > 0`) is outside the wedge even
     /// where an edge lies on it: the slice's angle range neither starts at 0
@@ -638,8 +640,8 @@ impl<C: Copy> Wedge<C> {
             WedgeKind::Wide
         };
         Some(Self {
-            start: direction(start),
-            end: direction(end),
+            start: narrow(direction(start)),
+            end: narrow(direction(end)),
             kind,
             skips_zero_ray: start <= end && start > 0.0,
             color,
@@ -657,9 +659,10 @@ impl<C: Copy> Wedge<C> {
             return false;
         }
         // cross(start, p) >= 0: p is at or counter-clockwise of the start.
-        let after_start = self.start.0 * py - self.start.1 * px >= 0;
+        let (start, end) = (wide(self.start), wide(self.end));
+        let after_start = start.0 * py - start.1 * px >= 0;
         // cross(p, end) >= 0: p is at or clockwise of the end.
-        let before_end = px * self.end.1 - py * self.end.0 >= 0;
+        let before_end = px * end.1 - py * end.0 >= 0;
         if self.kind == WedgeKind::Narrow {
             after_start && before_end
         } else {
@@ -681,7 +684,7 @@ impl<C: Copy> Wedge<C> {
             return true;
         }
         let on_ray = |d: (i64, i64)| d.0 * py - d.1 * px == 0 && d.0 * px + d.1 * py > 0;
-        !on_ray(self.end) || on_ray(self.start)
+        !on_ray(wide(self.end)) || on_ray(wide(self.start))
     }
 }
 
@@ -747,6 +750,19 @@ fn direction(angle: f32) -> (i64, i64) {
         round_i64(x * DIRECTION_SCALE),
         round_i64(y * DIRECTION_SCALE),
     )
+}
+
+/// A direction from [`direction`] as stored in a [`Wedge`]: its components
+/// are within `±DIRECTION_SCALE` (2^20), so the conversion is exact.
+fn narrow(d: (i64, i64)) -> (i32, i32) {
+    debug_assert!(d.0.abs() <= 1 << 20 && d.1.abs() <= 1 << 20);
+    (d.0 as i32, d.1 as i32)
+}
+
+/// A stored direction widened back for the edge cross products.
+#[inline]
+fn wide(d: (i32, i32)) -> (i64, i64) {
+    (i64::from(d.0), i64::from(d.1))
 }
 
 /// Round half away from zero (no `f32::round` in `core`).
