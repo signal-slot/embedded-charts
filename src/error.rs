@@ -70,6 +70,124 @@
 //! - All error types are `Copy` and carry no context data
 //! - No dynamic string allocation
 //! - `DataError`, `LayoutError` and `RenderError` are at most one byte
+//!
+//! # Stability
+//!
+//! Every public error enum is `#[non_exhaustive]`, so new variants can be added in a minor
+//! release. The doctests below pin that policy (see `docs/POLICY.md`): each `compile_fail`
+//! block is an exhaustive `match` without a wildcard arm, which cannot compile outside this
+//! crate while the attribute is present. The passing block next to it is the same `match`
+//! plus a `_ =>` arm, so the failure can only come from the missing wildcard.
+//!
+//! `ChartError`, without a wildcard arm:
+//! ```compile_fail
+//! use embedded_charts::error::{ChartError};
+//! fn name(e: ChartError) -> &'static str {
+//!     match e {
+//!         ChartError::InsufficientData => "InsufficientData",
+//!         ChartError::InvalidRange => "InvalidRange",
+//!         ChartError::InvalidData => "InvalidData",
+//!         ChartError::MemoryFull => "MemoryFull",
+//!         ChartError::RenderingError => "RenderingError",
+//!         ChartError::InvalidConfiguration => "InvalidConfiguration",
+//!         ChartError::DataError(_) => "DataError",
+//!     }
+//! }
+//! assert!(!name(ChartError::InsufficientData).is_empty());
+//! ```
+//!
+//! `ChartError`, with a wildcard arm:
+//! ```rust
+//! use embedded_charts::error::{ChartError};
+//! fn name(e: ChartError) -> &'static str {
+//!     match e {
+//!         ChartError::InsufficientData => "InsufficientData",
+//!         ChartError::InvalidRange => "InvalidRange",
+//!         ChartError::InvalidData => "InvalidData",
+//!         ChartError::MemoryFull => "MemoryFull",
+//!         ChartError::RenderingError => "RenderingError",
+//!         ChartError::InvalidConfiguration => "InvalidConfiguration",
+//!         ChartError::DataError(_) => "DataError",
+//!         _ => "other",
+//!     }
+//! }
+//! assert!(!name(ChartError::InsufficientData).is_empty());
+//! ```
+//!
+//! `DataError`, without a wildcard arm:
+//! ```compile_fail
+//! use embedded_charts::error::{DataError};
+//! fn name(e: DataError) -> &'static str {
+//!     match e {
+//!         DataError::InvalidDataPoint => "InvalidDataPoint",
+//!         DataError::BufferFull => "BufferFull",
+//!         DataError::InsufficientData => "InsufficientData",
+//!     }
+//! }
+//! assert!(!name(DataError::InvalidDataPoint).is_empty());
+//! ```
+//!
+//! `DataError`, with a wildcard arm:
+//! ```rust
+//! use embedded_charts::error::{DataError};
+//! fn name(e: DataError) -> &'static str {
+//!     match e {
+//!         DataError::InvalidDataPoint => "InvalidDataPoint",
+//!         DataError::BufferFull => "BufferFull",
+//!         DataError::InsufficientData => "InsufficientData",
+//!         _ => "other",
+//!     }
+//! }
+//! assert!(!name(DataError::InvalidDataPoint).is_empty());
+//! ```
+//!
+//! `LayoutError`, without a wildcard arm:
+//! ```compile_fail
+//! use embedded_charts::error::{LayoutError};
+//! fn name(e: LayoutError) -> &'static str {
+//!     match e {
+//!         LayoutError::InsufficientSpace => "InsufficientSpace",
+//!     }
+//! }
+//! assert!(!name(LayoutError::InsufficientSpace).is_empty());
+//! ```
+//!
+//! `LayoutError`, with a wildcard arm:
+//! ```rust
+//! use embedded_charts::error::{LayoutError};
+//! fn name(e: LayoutError) -> &'static str {
+//!     match e {
+//!         LayoutError::InsufficientSpace => "InsufficientSpace",
+//!         _ => "other",
+//!     }
+//! }
+//! assert!(!name(LayoutError::InsufficientSpace).is_empty());
+//! ```
+//!
+//! `RenderError`, without a wildcard arm:
+//! ```compile_fail
+//! use embedded_charts::error::{RenderError};
+//! fn name(e: RenderError) -> &'static str {
+//!     match e {
+//!         RenderError::DrawingFailed => "DrawingFailed",
+//!         RenderError::TextRenderingFailed => "TextRenderingFailed",
+//!     }
+//! }
+//! assert!(!name(RenderError::DrawingFailed).is_empty());
+//! ```
+//!
+//! `RenderError`, with a wildcard arm:
+//! ```rust
+//! use embedded_charts::error::{RenderError};
+//! fn name(e: RenderError) -> &'static str {
+//!     match e {
+//!         RenderError::DrawingFailed => "DrawingFailed",
+//!         RenderError::TextRenderingFailed => "TextRenderingFailed",
+//!         _ => "other",
+//!     }
+//! }
+//! assert!(!name(RenderError::DrawingFailed).is_empty());
+//! ```
 
 #[cfg(feature = "std")]
 extern crate std;
