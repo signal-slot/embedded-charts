@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6f36d55a19ec27d0dcc6d4eb3261c8c3f20e19386bf1e7f705e247b8db0a795e # shrinks to n = 1, labels = [""], ty = Line { color: Rgb565(r: 31, g: 0, b: 0), width: 1, pattern: Solid, marker: None }, st = LegendStyle { text: TextStyle { color: Rgb565(r: 0, g: 0, b: 0), font_size: 12, line_height: 0, char_width: 0, max_text_width: 0, alignment: Left }, symbol: SymbolStyle { size: 16, border_width: 1, default_color: Rgb565(r: 0, g: 0, b: 31), quality: Standard }, background: BackgroundStyle { color: Some(Rgb565(r: 31, g: 63, b: 0)), border_color: None, border_width: 0, corner_radius: 0, opacity: 255 }, spacing: SpacingStyle { symbol_width: 0, symbol_text_gap: 0, entry_spacing: 0, padding: Padding { top: 8, right: 8, bottom: 8, left: 8 }, margins: Margins { top: 4, right: 4, bottom: 4, left: 4 } } }, o = Vertical, p = Top, vp = Rectangle { top_left: Point { x: 2147483647, y: -2147483648 }, size: Size { width: 3, height: 0 } }, hidden = false
