@@ -172,6 +172,8 @@ fn smoothed_fill_anti_aliased_binary_128x64() {
 const EXPECT_BIN: (usize, usize, usize, usize) = (196, 2724, 0, 0);
 const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_RGB: (usize, usize, usize, usize) = (2244, 35826, 0, 0);
+// Before the row-span polyline: (2244, 35826, 0, 0).
+const EXPECT_AA_RGB: (usize, usize, usize, usize) = (1244, 35825, 1, 0);
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_BIN: (usize, usize, usize, usize) = (533, 2862, 0, 0);
+// Before the row-span polyline: (533, 2862, 0, 0).
+const EXPECT_AA_BIN: (usize, usize, usize, usize) = (305, 2861, 1, 0);

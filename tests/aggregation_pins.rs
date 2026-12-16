@@ -75,28 +75,47 @@ enum Op {
     Uniform(usize),
 }
 
+fn agg_cfg(
+    strategy: AggregationStrategy,
+    target_points: usize,
+    preserve_endpoints: bool,
+    min_group_size: usize,
+) -> AggregationConfig {
+    let mut c = AggregationConfig::default();
+    c.strategy = strategy;
+    c.target_points = target_points;
+    c.preserve_endpoints = preserve_endpoints;
+    c.min_group_size = min_group_size;
+    c
+}
+
+fn ds_cfg(
+    max_points: usize,
+    preserve_endpoints: bool,
+    min_reduction_ratio: f32,
+) -> DownsamplingConfig {
+    let mut c = DownsamplingConfig::default();
+    c.max_points = max_points;
+    c.preserve_endpoints = preserve_endpoints;
+    c.min_reduction_ratio = min_reduction_ratio;
+    c
+}
+
+fn ds_cfg_pts(max_points: usize) -> DownsamplingConfig {
+    let mut c = DownsamplingConfig::default();
+    c.max_points = max_points;
+    c
+}
+
 fn run(s: &Series, op: Op) -> Result<Series, DataError> {
     match op {
-        Op::Agg(strategy, target_points, preserve_endpoints, min_group_size) => {
-            s.aggregate::<256>(&AggregationConfig {
-                strategy,
-                target_points,
-                preserve_endpoints,
-                min_group_size,
-            })
-        }
+        Op::Agg(strategy, target_points, preserve_endpoints, min_group_size) => s.aggregate::<256>(
+            &agg_cfg(strategy, target_points, preserve_endpoints, min_group_size),
+        ),
         Op::Lttb(max_points, preserve_endpoints, min_reduction_ratio) => {
-            s.downsample_lttb::<256>(&DownsamplingConfig {
-                max_points,
-                preserve_endpoints,
-                min_reduction_ratio,
-            })
+            s.downsample_lttb::<256>(&ds_cfg(max_points, preserve_endpoints, min_reduction_ratio))
         }
-        Op::Uniform(max_points) => s.downsample_uniform::<256>(&DownsamplingConfig {
-            max_points,
-            preserve_endpoints: true,
-            min_reduction_ratio: 1.0,
-        }),
+        Op::Uniform(max_points) => s.downsample_uniform::<256>(&ds_cfg(max_points, true, 1.0)),
     }
 }
 
@@ -3241,22 +3260,11 @@ fn uniform_literals() {
 #[test]
 fn output_capacity_errors() {
     let s = build(Shape::Sine, 16);
-    let cfg = AggregationConfig {
-        strategy: AggregationStrategy::Mean,
-        target_points: 8,
-        preserve_endpoints: true,
-        min_group_size: 1,
-    };
+    let cfg = agg_cfg(AggregationStrategy::Mean, 8, true, 1);
     assert_eq!(s.aggregate::<4>(&cfg).err(), Some(DataError::BufferFull));
-    let pass = AggregationConfig {
-        target_points: 16,
-        ..cfg
-    };
+    let pass = agg_cfg(AggregationStrategy::Mean, 16, true, 1);
     assert_eq!(s.aggregate::<4>(&pass).err(), Some(DataError::BufferFull));
-    let d = DownsamplingConfig {
-        max_points: 8,
-        ..Default::default()
-    };
+    let d = ds_cfg_pts(8);
     assert_eq!(
         s.downsample_lttb::<4>(&d).err(),
         Some(DataError::BufferFull)
@@ -3265,10 +3273,7 @@ fn output_capacity_errors() {
         s.downsample_uniform::<4>(&d).err(),
         Some(DataError::BufferFull)
     );
-    let big = DownsamplingConfig {
-        max_points: 20,
-        ..Default::default()
-    };
+    let big = ds_cfg_pts(20);
     assert_eq!(
         s.downsample_uniform::<4>(&big).err(),
         Some(DataError::BufferFull)
