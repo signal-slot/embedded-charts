@@ -32,12 +32,12 @@ fn take(log: &Mutex<Vec<RingBufferEvent>>) -> Vec<RingBufferEvent> {
 }
 
 fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
-    RingBufferConfig {
-        overflow_mode: mode,
-        enable_events: events,
-        preallocate: false,
-        track_bounds: true,
-    }
+    let mut c = RingBufferConfig::default();
+    c.overflow_mode = mode;
+    c.enable_events = events;
+    c.preallocate = false;
+    c.track_bounds = true;
+    c
 }
 
 fn p(i: usize) -> Point2D {
@@ -785,11 +785,12 @@ fn downsample_empty_is_empty() {
 }
 
 #[test]
-#[should_panic(expected = "divisor of zero")]
-fn downsample_factor_zero_panics_when_non_empty() {
+fn downsample_factor_zero_acts_like_one() {
+    // Factor 0 used to divide by zero; it now keeps every point.
     let mut b: PointRingBuffer<16> = RingBuffer::new();
     b.push_point(p(0)).unwrap();
-    let _ = b.downsample(0);
+    b.push_point(p(1)).unwrap();
+    assert_eq!(b.downsample(0).len(), 2);
 }
 
 #[test]
