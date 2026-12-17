@@ -6,6 +6,54 @@
 //! - Configurable overflow behavior
 //! - Event notifications for data changes
 //! - Memory-efficient storage with compile-time bounds
+//!
+//! # Stability
+//!
+//! [`RingBufferConfig`] and [`OverflowMode`] are `#[non_exhaustive]`, so
+//! downstream crates cannot build the config with a struct literal or match the
+//! enum without a wildcard arm. Use the constructors and add a `_ =>` arm:
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::data::ring_buffer::{OverflowMode, RingBufferConfig};
+//!
+//! let _config = RingBufferConfig {
+//!     overflow_mode: OverflowMode::Overwrite,
+//!     enable_events: false,
+//!     preallocate: false,
+//!     track_bounds: false,
+//! };
+//! ```
+//!
+//! ```
+//! use embedded_charts::data::ring_buffer::{OverflowMode, RingBufferConfig};
+//!
+//! let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
+//! assert_eq!(config.overflow_mode, OverflowMode::Reject);
+//! ```
+//!
+//! ```compile_fail,E0004
+//! use embedded_charts::data::ring_buffer::OverflowMode;
+//!
+//! fn name(m: OverflowMode) -> &'static str {
+//!     match m {
+//!         OverflowMode::Overwrite => "overwrite",
+//!         OverflowMode::Reject => "reject",
+//!         OverflowMode::Callback => "callback",
+//!     }
+//! }
+//! ```
+//!
+//! ```
+//! use embedded_charts::data::ring_buffer::OverflowMode;
+//!
+//! fn name(m: OverflowMode) -> &'static str {
+//!     match m {
+//!         OverflowMode::Overwrite => "overwrite",
+//!         _ => "other",
+//!     }
+//! }
+//! assert_eq!(name(OverflowMode::Overwrite), "overwrite");
+//! ```
 
 use crate::data::{DataPoint, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};
