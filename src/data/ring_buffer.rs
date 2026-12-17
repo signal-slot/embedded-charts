@@ -6,6 +6,66 @@
 //! - Configurable overflow behavior
 //! - Event notifications for data changes
 //! - Memory-efficient storage with compile-time bounds
+//!
+//! # Stability
+//!
+//! [`RingBufferConfig`], [`RingBufferStats`] and the [`OverflowMode`] /
+//! [`RingBufferEvent`] enums are `#[non_exhaustive]` (see `docs/POLICY.md`):
+//! outside this crate they cannot be built with struct literals, and matching
+//! an enum without a wildcard arm does not compile. The `new()` / `with_*`
+//! constructors and wildcard match arms are the supported paths. The
+//! `compile_fail` doctests below pin that contract; the final doctest shows
+//! the supported paths still work.
+//!
+//! ```compile_fail
+//! use embedded_charts::data::ring_buffer::{OverflowMode, RingBufferConfig};
+//! let _config = RingBufferConfig {
+//!     overflow_mode: OverflowMode::Overwrite,
+//!     enable_events: false,
+//!     preallocate: false,
+//!     track_bounds: true,
+//! };
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::data::ring_buffer::RingBufferStats;
+//! let _stats = RingBufferStats {
+//!     total_writes: 0,
+//!     total_reads: 0,
+//!     overflow_count: 0,
+//!     peak_usage: 0,
+//! };
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::data::ring_buffer::OverflowMode;
+//! fn name(mode: OverflowMode) -> u8 {
+//!     match mode {
+//!         OverflowMode::Overwrite => 0,
+//!         OverflowMode::Reject => 1,
+//!         OverflowMode::Callback => 2,
+//!     }
+//! }
+//! ```
+//!
+//! Supported paths (constructors and a wildcard arm):
+//!
+//! ```
+//! use embedded_charts::data::ring_buffer::{
+//!     OverflowMode, RingBufferConfig, RingBufferStats,
+//! };
+//! let _config = RingBufferConfig::new()
+//!     .with_overflow_mode(OverflowMode::Reject)
+//!     .with_enable_events(true);
+//! let _stats = RingBufferStats::default();
+//! fn name(mode: OverflowMode) -> u8 {
+//!     match mode {
+//!         OverflowMode::Overwrite => 0,
+//!         _ => 255,
+//!     }
+//! }
+//! assert_eq!(name(OverflowMode::Reject), 255);
+//! ```
 
 use crate::data::{DataPoint, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};

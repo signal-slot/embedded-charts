@@ -74,6 +74,69 @@
 //! - Static allocation for intermediate calculations
 //! - Configurable output capacity
 //! - No heap allocation in no_std environments
+//!
+//! # Stability
+//!
+//! The configuration types and the strategy enum in this module are
+//! `#[non_exhaustive]` (see `docs/POLICY.md`): outside this crate they cannot
+//! be built with struct literals, and matching [`AggregationStrategy`]
+//! without a wildcard arm does not compile. The `new()` / `with_*`
+//! constructors and wildcard match arms are the supported paths. The
+//! `compile_fail` doctests below pin that contract; the final doctest shows
+//! the supported paths still work.
+//!
+//! ```compile_fail
+//! use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy};
+//! let _config = AggregationConfig {
+//!     strategy: AggregationStrategy::Mean,
+//!     target_points: 8,
+//!     preserve_endpoints: true,
+//!     min_group_size: 1,
+//! };
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::data::aggregation::DownsamplingConfig;
+//! let _config = DownsamplingConfig {
+//!     max_points: 50,
+//!     preserve_endpoints: true,
+//!     min_reduction_ratio: 1.5,
+//! };
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::data::aggregation::AggregationStrategy;
+//! fn tag(strategy: AggregationStrategy) -> u8 {
+//!     match strategy {
+//!         AggregationStrategy::Mean => 0,
+//!         AggregationStrategy::Median => 1,
+//!         AggregationStrategy::MinMax => 2,
+//!         AggregationStrategy::First => 3,
+//!         AggregationStrategy::Last => 4,
+//!         AggregationStrategy::Max => 5,
+//!         AggregationStrategy::Min => 6,
+//!     }
+//! }
+//! ```
+//!
+//! Supported paths (constructors and a wildcard arm):
+//!
+//! ```
+//! use embedded_charts::data::aggregation::{
+//!     AggregationConfig, AggregationStrategy, DownsamplingConfig,
+//! };
+//! let _config = AggregationConfig::new()
+//!     .with_strategy(AggregationStrategy::Mean)
+//!     .with_target_points(8);
+//! let _downsample = DownsamplingConfig::new().with_max_points(50);
+//! fn tag(strategy: AggregationStrategy) -> u8 {
+//!     match strategy {
+//!         AggregationStrategy::Mean => 0,
+//!         _ => 255,
+//!     }
+//! }
+//! assert_eq!(tag(AggregationStrategy::Mean), 0);
+//! ```
 
 use crate::data::{DataPoint, DataSeries, StaticDataSeries};
 use crate::error::{DataError, DataResult};
