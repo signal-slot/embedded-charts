@@ -1,0 +1,2 @@
+cargo:rustc-link-search=/home/orion/connected-work/task/target-c2thumb-nolink/thumbv6m-none-eabi/release/build/no-alloc-link/f17a2d152a8910ba/out
+cargo:rerun-if-changed=build.rs

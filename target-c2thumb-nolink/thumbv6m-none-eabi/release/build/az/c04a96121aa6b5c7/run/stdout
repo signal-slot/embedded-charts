@@ -1,0 +1,6 @@
+$ mkdir -p "/home/orion/connected-work/task/target-c2thumb-nolink/thumbv6m-none-eabi/release/build/az/c04a96121aa6b5c7/out/try_track_caller"
+$ cd "/home/orion/connected-work/task/target-c2thumb-nolink/thumbv6m-none-eabi/release/build/az/c04a96121aa6b5c7/out/try_track_caller"
+$ printf '%s' "// try_tra"... > "/home/orion/connected-work/task/target-c2thumb-nolink/thumbv6m-none-eabi/release/build/az/c04a96121aa6b5c7/out/try_track_caller/try_track_caller.rs"
+$ cd "/home/orion/connected-work/task/target-c2thumb-nolink/thumbv6m-none-eabi/release/build/az/c04a96121aa6b5c7/out/try_track_caller" && "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc" "try_track_caller.rs" "--emit=dep-info,metadata" >& /dev/null
+cargo:rustc-cfg=track_caller
+$ rm -r "/home/orion/connected-work/task/target-c2thumb-nolink/thumbv6m-none-eabi/release/build/az/c04a96121aa6b5c7/out/try_track_caller"

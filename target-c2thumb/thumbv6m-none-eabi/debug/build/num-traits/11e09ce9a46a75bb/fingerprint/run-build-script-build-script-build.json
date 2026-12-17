@@ -1,0 +1,1 @@
+{"rustc":11801783704926852642,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[5157631553186200874,"build_script_build",false,9745296216489158054]],"local":[{"RerunIfChanged":{"output":"thumbv6m-none-eabi/debug/build/num-traits/11e09ce9a46a75bb/run/stdout","paths":["build.rs"]}}],"rustflags":["-D","warnings"],"config":0,"compile_kind":0}

@@ -1,0 +1,10 @@
+/home/orion/connected-work/task/target-c2thumb/thumbv6m-none-eabi/debug/build/cordic/f3de366d9e0cee9c/out/cordic-f3de366d9e0cee9c.d: /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table
+
+/home/orion/connected-work/task/target-c2thumb/thumbv6m-none-eabi/debug/build/cordic/f3de366d9e0cee9c/out/libcordic-f3de366d9e0cee9c.rlib: /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table
+
+/home/orion/connected-work/task/target-c2thumb/thumbv6m-none-eabi/debug/build/cordic/f3de366d9e0cee9c/out/libcordic-f3de366d9e0cee9c.rmeta: /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table
+
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs:
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs:
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table:
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table:
