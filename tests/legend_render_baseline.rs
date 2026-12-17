@@ -292,12 +292,11 @@ const ORIENTATIONS: [LegendOrientation; 2] =
 /// 5 kinds x 2 orientations x 3 backgrounds, 10 positions x 2 orientations,
 /// then line chart without and with legend.
 ///
-/// The line chart cases need float-style tick maths: with the fixed-point,
-/// cordic-math and integer-math backends the axis tick generator panics with
-/// an arithmetic overflow (`Math::pow` in `LinearTickGenerator::calculate_nice_step`),
-/// so those cases only run when `floating-point` or `libm-math` is active.
-const LINE_CHART: bool = cfg!(any(feature = "floating-point", feature = "libm-math"));
-const CASES: usize = KINDS * 2 * 3 + POSITIONS.len() * 2 + if LINE_CHART { 2 } else { 0 };
+/// The line chart cases run on every math backend: the arithmetic overflow in
+/// `LinearTickGenerator::calculate_nice_step` that once made them panic under
+/// the fixed-point, cordic-math and integer-math backends is fixed, and each
+/// backend now pins them with its own hashes.
+const CASES: usize = KINDS * 2 * 3 + POSITIONS.len() * 2 + 2;
 
 fn run<C: Px>(w: usize, h: usize) -> [(u64, u32); CASES] {
     let mut out = [(0, 0); CASES];
@@ -327,7 +326,7 @@ fn run<C: Px>(w: usize, h: usize) -> [(u64, u32); CASES] {
             push(fb);
         }
     }
-    for with_legend in [false, true].into_iter().filter(|_| LINE_CHART) {
+    for with_legend in [false, true] {
         let mut fb = Fb::new(w, h);
         line_chart(w, h, with_legend, &mut fb);
         push(fb);
@@ -662,6 +661,8 @@ mod pins {
         (0x0d5d904d099483ae, 1759),
         (0xa81c61a9e9de555d, 2816),
         (0xa6d4aa39eb1335d1, 1606),
+        (0x795b932fcfba294e, 749),
+        (0x05322fd336a1e3be, 785),
     ];
     pub const RGB565_320X240: [(u64, u32); CASES] = [
         (0x6b8242ac11b9ad3a, 251),
@@ -714,6 +715,8 @@ mod pins {
         (0x4943f9392e1cf072, 2816),
         (0xae841a61ebcf973a, 3248),
         (0x1743d83a92aed292, 2816),
+        (0xbca514e50810b9bc, 2777),
+        (0xa66d366ba33a516f, 3028),
     ];
 }
 
@@ -776,6 +779,8 @@ mod pins {
         (0x0d5d904d099483ae, 1759),
         (0xa81c61a9e9de555d, 2816),
         (0xa6d4aa39eb1335d1, 1606),
+        (0x795b932fcfba294e, 749),
+        (0x05322fd336a1e3be, 785),
     ];
     pub const RGB565_320X240: [(u64, u32); CASES] = [
         (0x6b8242ac11b9ad3a, 251),
@@ -828,6 +833,8 @@ mod pins {
         (0x4943f9392e1cf072, 2816),
         (0xae841a61ebcf973a, 3248),
         (0x1743d83a92aed292, 2816),
+        (0xbca514e50810b9bc, 2777),
+        (0xa66d366ba33a516f, 3028),
     ];
 }
 
@@ -890,6 +897,8 @@ mod pins {
         (0x0d5d904d099483ae, 1759),
         (0xa81c61a9e9de555d, 2816),
         (0xa6d4aa39eb1335d1, 1606),
+        (0x795b932fcfba294e, 749),
+        (0x05322fd336a1e3be, 785),
     ];
     pub const RGB565_320X240: [(u64, u32); CASES] = [
         (0x6b8242ac11b9ad3a, 251),
@@ -942,5 +951,7 @@ mod pins {
         (0x4943f9392e1cf072, 2816),
         (0xae841a61ebcf973a, 3248),
         (0x1743d83a92aed292, 2816),
+        (0xbca514e50810b9bc, 2777),
+        (0xa66d366ba33a516f, 3028),
     ];
 }
