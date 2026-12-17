@@ -485,7 +485,7 @@ fn segment_length(dx: i32, dy: i32) -> f32 {
 
     #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
     {
-        // 32² + 32² = 2048 fits I16F16, and (32 * 1000)² * 2 fits i32.
+        // 32² + 32² = 2048 fits I16F16 and, scaled by 1000, the integer i32.
         const LIMIT: f32 = 32.0;
         let mut sx = dx as f32;
         let mut sy = dy as f32;
@@ -495,9 +495,9 @@ fn segment_length(dx: i32, dy: i32) -> f32 {
             sy *= 0.5;
             scale *= 2.0;
         }
-        let dx_num = sx.to_number();
-        let dy_num = sy.to_number();
-        f32::from_number(Math::sqrt(dx_num * dx_num + dy_num * dy_num)) * scale
+        // Square in f32: the integer backend's `i32 * i32` is not rescaled.
+        let squared = (sx * sx + sy * sy).to_number();
+        f32::from_number(Math::sqrt(squared)) * scale
     }
 }
 

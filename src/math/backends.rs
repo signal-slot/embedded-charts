@@ -449,7 +449,11 @@ fn saturate_bits_i32(bits: i64) -> i32 {
 }
 
 /// Integer square root: the largest `r` with `r * r <= n`.
-#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 fn isqrt_u64(n: u64) -> u64 {
     if n < 2 {
         return n;
@@ -522,26 +526,10 @@ impl MathBackend<i32> for IntegerBackend {
             return 0;
         }
 
-        // Integer square root using binary search
-        let mut left = 0i32;
-        let mut right = x;
-        let mut result = 0i32;
-
-        while left <= right {
-            let mid = left + (right - left) / 2;
-            let mid_squared = mid.saturating_mul(mid);
-
-            if mid_squared == x {
-                return mid;
-            } else if mid_squared < x {
-                left = mid + 1;
-                result = mid;
-            } else {
-                right = mid - 1;
-            }
-        }
-
-        result
+        // x is scaled by 1000, so sqrt(x / 1000) * 1000 = sqrt(x * 1000).
+        // At most sqrt(i32::MAX * 1000) < 1.5e6, so the result fits an i32.
+        let scaled = x as u64 * INTEGER_SCALE as u64;
+        isqrt_u64(scaled).min(i32::MAX as u64) as i32
     }
 
     #[inline]

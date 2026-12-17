@@ -1,5 +1,5 @@
 //! Robustness properties for stacked bars and stacked lines/areas.
-#![cfg(all(feature = "stacked-bars", feature = "stacked-lines"))]
+#![cfg(feature = "stacked-charts")]
 
 mod robustness_support;
 
