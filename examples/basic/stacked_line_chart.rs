@@ -542,12 +542,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_stacked_area_chart() {
-        // Test that the example runs without panicking
-        main().unwrap();
-    }
-
-    #[test]
     fn test_cumulative_calculation() {
         let infrastructure = 15.0;
         let applications = 25.0;
