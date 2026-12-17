@@ -6,6 +6,101 @@
 //! - Configurable overflow behavior
 //! - Event notifications for data changes
 //! - Memory-efficient storage with compile-time bounds
+//!
+//! # Stability
+//!
+//! [`RingBufferConfig`], [`RingBufferStats`], [`OverflowMode`] and
+//! [`RingBufferEvent`] are marked `#[non_exhaustive]` (see
+//! [POLICY.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/POLICY.md)):
+//! more fields and more variants may be added without a breaking change. Code
+//! outside this crate builds the config types with their constructors or
+//! `Default` and matches the event and overflow enums with a wildcard arm. The
+//! `compile_fail` examples below pin that; the example after each one shows the
+//! path that still works.
+//!
+//! A struct literal of a non-exhaustive struct is rejected with `E0639`:
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::data::ring_buffer::{OverflowMode, RingBufferConfig};
+//!
+//! let _config = RingBufferConfig {
+//!     overflow_mode: OverflowMode::Overwrite,
+//!     enable_events: true,
+//!     preallocate: true,
+//!     track_bounds: false,
+//! };
+//! ```
+//!
+//! Build it with [`RingBufferConfig::new`] and the `with_*` setters instead:
+//!
+//! ```rust
+//! use embedded_charts::data::ring_buffer::{OverflowMode, RingBufferConfig};
+//!
+//! let _config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
+//! ```
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::data::ring_buffer::RingBufferStats;
+//!
+//! let _stats = RingBufferStats {
+//!     total_writes: 0,
+//!     total_reads: 0,
+//!     overflow_count: 0,
+//!     peak_usage: 0,
+//! };
+//! ```
+//!
+//! Read the counters from a buffer, or take [`Default::default`]:
+//!
+//! ```rust
+//! use embedded_charts::data::ring_buffer::RingBufferStats;
+//!
+//! let _stats = RingBufferStats::default();
+//! ```
+//!
+//! An exhaustive `match` on a non-exhaustive enum is rejected with `E0004`:
+//!
+//! ```compile_fail,E0004
+//! use embedded_charts::data::ring_buffer::OverflowMode;
+//!
+//! let _mode = match OverflowMode::Overwrite {
+//!     OverflowMode::Overwrite => "overwrite",
+//!     OverflowMode::Reject => "reject",
+//!     OverflowMode::Callback => "callback",
+//! };
+//! ```
+//!
+//! Add a `_` arm so the code keeps compiling when a variant is added:
+//!
+//! ```rust
+//! use embedded_charts::data::ring_buffer::OverflowMode;
+//!
+//! let _mode = match OverflowMode::Overwrite {
+//!     OverflowMode::Reject => "reject",
+//!     _ => "other",
+//! };
+//! ```
+//!
+//! ```compile_fail,E0004
+//! use embedded_charts::data::ring_buffer::RingBufferEvent;
+//!
+//! let _event = match RingBufferEvent::DataAdded {
+//!     RingBufferEvent::DataAdded => "added",
+//!     RingBufferEvent::DataOverwritten => "overwritten",
+//!     RingBufferEvent::BufferFull => "full",
+//!     RingBufferEvent::BufferEmpty => "empty",
+//!     RingBufferEvent::BoundsChanged => "bounds",
+//! };
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::data::ring_buffer::RingBufferEvent;
+//!
+//! let _event = match RingBufferEvent::DataAdded {
+//!     RingBufferEvent::DataAdded => "added",
+//!     _ => "other",
+//! };
+//! ```
 
 use crate::data::{DataPoint, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};

@@ -74,6 +74,79 @@
 //! - Static allocation for intermediate calculations
 //! - Configurable output capacity
 //! - No heap allocation in no_std environments
+//!
+//! # Stability
+//!
+//! [`AggregationConfig`], [`DownsamplingConfig`] and [`AggregationStrategy`] are
+//! marked `#[non_exhaustive]` (see [POLICY.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/POLICY.md)):
+//! more fields and more variants may be added without a breaking change. Code
+//! outside this crate builds them with the constructors and matches them with a
+//! wildcard arm. The `compile_fail` examples below pin that; the example after
+//! each one shows the path that still works.
+//!
+//! A struct literal of a non-exhaustive struct is rejected with `E0639`:
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy};
+//!
+//! let _config = AggregationConfig {
+//!     strategy: AggregationStrategy::Mean,
+//!     target_points: 10,
+//!     preserve_endpoints: true,
+//!     min_group_size: 1,
+//! };
+//! ```
+//!
+//! Build it with [`AggregationConfig::new`] and the `with_*` setters instead:
+//!
+//! ```rust
+//! use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy};
+//!
+//! let _config = AggregationConfig::new().with_strategy(AggregationStrategy::Mean);
+//! ```
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::data::aggregation::DownsamplingConfig;
+//!
+//! let _config = DownsamplingConfig {
+//!     max_points: 100,
+//!     preserve_endpoints: true,
+//!     min_reduction_ratio: 1.5,
+//! };
+//! ```
+//!
+//! ```rust
+//! use embedded_charts::data::aggregation::DownsamplingConfig;
+//!
+//! let _config = DownsamplingConfig::new().with_max_points(100);
+//! ```
+//!
+//! An exhaustive `match` on a non-exhaustive enum is rejected with `E0004`:
+//!
+//! ```compile_fail,E0004
+//! use embedded_charts::data::aggregation::AggregationStrategy;
+//!
+//! let _name = match AggregationStrategy::MinMax {
+//!     AggregationStrategy::Mean => "mean",
+//!     AggregationStrategy::Median => "median",
+//!     AggregationStrategy::MinMax => "min-max",
+//!     AggregationStrategy::First => "first",
+//!     AggregationStrategy::Last => "last",
+//!     AggregationStrategy::Max => "max",
+//!     AggregationStrategy::Min => "min",
+//! };
+//! ```
+//!
+//! Add a `_` arm so the code keeps compiling when a variant is added:
+//!
+//! ```rust
+//! use embedded_charts::data::aggregation::AggregationStrategy;
+//!
+//! let _name = match AggregationStrategy::MinMax {
+//!     AggregationStrategy::MinMax => "min-max",
+//!     _ => "other",
+//! };
+//! ```
 
 use crate::data::{DataPoint, DataSeries, StaticDataSeries};
 use crate::error::{DataError, DataResult};
