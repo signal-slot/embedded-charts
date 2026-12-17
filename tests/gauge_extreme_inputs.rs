@@ -6,11 +6,11 @@
 //!
 //! Cases that still panic are `#[ignore]`d with the panic site, so the suite
 //! stays green while the bug stays visible; they are library bugs for plan
-//! #500 (`src/chart/gauge.rs`), not test bugs. Measured while writing this
-//! file: the `exponentiate with overflow` panic starts at radius 8277, and at
-//! the same threshold under `floating-point` and `integer-math`, so it lives in
-//! shared gauge code rather than in a math backend. Radii and widths up to 4000
-//! are covered by the *running* tests below.
+//! #500 (`src/chart/gauge.rs`), not test bugs. Measured under `floating-point`
+//! and `integer-math` (identical results, so the bugs live in shared gauge code
+//! rather than in a math backend): the `exponentiate with overflow` panic
+//! starts at radius 8277, and a thick needle overflows from width 290. The
+//! *running* tests below cover radii up to 4000 and needle widths 0 and 3.
 
 #![cfg(all(
     feature = "gauge",
@@ -190,7 +190,7 @@ macro_rules! width {
 }
 width!(needle_width_0, 0);
 width!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics thick_points.rs:96 (thick needle line)"]
+    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics thick_points.rs:96 (thick needle line); first failing width is 290"]
     needle_width_4000,
     4000
 );
