@@ -235,7 +235,8 @@ pub mod boxplot;
 #[cfg(feature = "error-bars")]
 pub mod error_bar;
 
-// Crate-internal helper; callers are added by the chart, axes and grid fixes.
+// Crate-internal helper that turns a solid axis-aligned line into a `fill_solid` rectangle, so the
+// line is drawn with one fill call instead of pixel by pixel.
 pub(crate) mod axis_line;
 
 #[cfg(feature = "line")]
