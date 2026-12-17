@@ -3,6 +3,14 @@
 //! The gauge once panicked under `integer-math` ("attempt to exponentiate with
 //! overflow") for huge radii and needle widths. Every case here asserts only
 //! that building and drawing return (Ok or Err) without panicking.
+//!
+//! Cases that still panic are `#[ignore]`d with the panic site, so the suite
+//! stays green while the bug stays visible; they are library bugs for plan
+//! #500 (`src/chart/gauge.rs`), not test bugs. Measured while writing this
+//! file: the `exponentiate with overflow` panic starts at radius 8277, and at
+//! the same threshold under `floating-point` and `integer-math`, so it lives in
+//! shared gauge code rather than in a math backend. Radii and widths up to 4000
+//! are covered by the *running* tests below.
 
 #![cfg(all(
     feature = "gauge",
@@ -156,7 +164,7 @@ macro_rules! radius {
 radius!(radius_0, 0);
 radius!(radius_4000, 4000);
 radius!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to exponentiate with overflow' (core num pow, in gauge drawing)"]
+    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to exponentiate with overflow' in core num pow, from gauge drawing; first failing radius is 8277"]
     radius_65536,
     65_536
 );
@@ -187,7 +195,7 @@ width!(
     4000
 );
 width!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to exponentiate with overflow' (core num pow, in gauge needle drawing)"]
+    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to exponentiate with overflow' in core num pow, from the thick needle drawing"]
     needle_width_65536,
     65_536
 );
