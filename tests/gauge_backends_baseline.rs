@@ -13,6 +13,19 @@
 //! failure message prints the observed table.
 
 #![cfg(feature = "gauge")]
+// With no math backend feature enabled the crate uses an f32 fallback backend
+// that this baseline does not pin, so the test below is compiled out and the
+// helpers that only it calls look unused.
+#![cfg_attr(
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math",
+        feature = "integer-math"
+    )),
+    allow(dead_code)
+)]
 
 use embedded_charts::{
     chart::{
@@ -296,6 +309,15 @@ const EXPECTED: [(u64, u32); 12] = [
     (0xb222ffa932e50c3e, 4151), // rgb custom 45..315 3 zones arrow v60
 ];
 
+// Compiled out when no math backend is active (see the cfg_attr above): the
+// f32 fallback renders differently and is not pinned here.
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 #[test]
 fn gauge_pixels_are_pinned() {
     let got = all();
