@@ -9,7 +9,18 @@
 //! To regenerate a backend's values, run the test with that backend; the
 //! failure message prints the observed table.
 
-#![cfg(feature = "line")]
+// Needs the chart feature and at least one math backend: the expected tables
+// below exist only per backend, so a build with no backend has nothing to compare.
+#![cfg(all(
+    feature = "line",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    )
+))]
 
 use embedded_charts::{
     data::point::Point2D,
