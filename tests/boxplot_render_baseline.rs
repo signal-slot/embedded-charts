@@ -347,7 +347,10 @@ mod main_baseline {
     //! lit (non-background) pixels and the call counts. The hashes must stay the
     //! same when the draw path changes; the counts are expected to change only
     //! deliberately. Run with `--nocapture` to print the recorded values.
-    #![cfg(all(feature = "box-plot", feature = "floating-point"))]
+    //!
+    //! The rendered output is identical under every math backend (verified for
+    //! each backend alone and fixed-point + cordic-math), so one set of values
+    //! serves them all and the module is gated only by the file-level cfg.
 
     use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
     use embedded_charts::chart::traits::Margins;
