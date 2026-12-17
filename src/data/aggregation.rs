@@ -74,6 +74,60 @@
 //! - Static allocation for intermediate calculations
 //! - Configurable output capacity
 //! - No heap allocation in no_std environments
+//!
+//! # Stability
+//!
+//! [`AggregationConfig`] and [`AggregationStrategy`] are `#[non_exhaustive]`, so
+//! downstream crates cannot build the config with a struct literal or match the
+//! enum without a wildcard arm. Use the constructors and add a `_ =>` arm:
+//!
+//! ```compile_fail,E0639
+//! use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy};
+//!
+//! let _config = AggregationConfig {
+//!     strategy: AggregationStrategy::Mean,
+//!     target_points: 10,
+//!     preserve_endpoints: true,
+//!     min_group_size: 2,
+//! };
+//! ```
+//!
+//! ```
+//! use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy};
+//!
+//! let config = AggregationConfig::new()
+//!     .with_strategy(AggregationStrategy::Mean)
+//!     .with_target_points(10);
+//! assert_eq!(config.target_points, 10);
+//! ```
+//!
+//! ```compile_fail,E0004
+//! use embedded_charts::data::aggregation::AggregationStrategy;
+//!
+//! fn name(s: AggregationStrategy) -> &'static str {
+//!     match s {
+//!         AggregationStrategy::Mean => "mean",
+//!         AggregationStrategy::Median => "median",
+//!         AggregationStrategy::MinMax => "minmax",
+//!         AggregationStrategy::First => "first",
+//!         AggregationStrategy::Last => "last",
+//!         AggregationStrategy::Max => "max",
+//!         AggregationStrategy::Min => "min",
+//!     }
+//! }
+//! ```
+//!
+//! ```
+//! use embedded_charts::data::aggregation::AggregationStrategy;
+//!
+//! fn name(s: AggregationStrategy) -> &'static str {
+//!     match s {
+//!         AggregationStrategy::Mean => "mean",
+//!         _ => "other",
+//!     }
+//! }
+//! assert_eq!(name(AggregationStrategy::Mean), "mean");
+//! ```
 
 use crate::data::{DataPoint, DataSeries, StaticDataSeries};
 use crate::error::{DataError, DataResult};
