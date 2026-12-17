@@ -32,13 +32,12 @@ fn take(log: &Mutex<Vec<RingBufferEvent>>) -> Vec<RingBufferEvent> {
 }
 
 fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
-    // `RingBufferConfig` is `#[non_exhaustive]`, so build it from `Default`.
-    let mut config = RingBufferConfig::default();
-    config.overflow_mode = mode;
-    config.enable_events = events;
-    config.preallocate = false;
-    config.track_bounds = true;
-    config
+    // `RingBufferConfig` is `#[non_exhaustive]`, so an external crate cannot
+    // build it with a struct literal. The builder leaves `preallocate` false
+    // and `track_bounds` true (the defaults), as before.
+    RingBufferConfig::new()
+        .with_overflow_mode(mode)
+        .with_enable_events(events)
 }
 
 fn p(i: usize) -> Point2D {
