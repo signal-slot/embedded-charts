@@ -11,6 +11,7 @@ use heapless::Vec;
 
 /// Configuration for streaming data behavior
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct StreamingConfig {
     /// Buffer capacity for data points
     pub buffer_capacity: usize,
@@ -24,6 +25,55 @@ pub struct StreamingConfig {
     pub auto_scale: bool,
     /// Memory usage threshold for warnings (percentage)
     pub memory_threshold: f32,
+}
+
+impl StreamingConfig {
+    /// Create a configuration with default values.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `buffer_capacity`.
+    #[must_use]
+    pub fn with_buffer_capacity(mut self, buffer_capacity: usize) -> Self {
+        self.buffer_capacity = buffer_capacity;
+        self
+    }
+
+    /// Set `update_interval`.
+    #[must_use]
+    pub fn with_update_interval(mut self, update_interval: u32) -> Self {
+        self.update_interval = update_interval;
+        self
+    }
+
+    /// Set `auto_prune`.
+    #[must_use]
+    pub fn with_auto_prune(mut self, auto_prune: bool) -> Self {
+        self.auto_prune = auto_prune;
+        self
+    }
+
+    /// Set `max_data_age`.
+    #[must_use]
+    pub fn with_max_data_age(mut self, max_data_age: u32) -> Self {
+        self.max_data_age = max_data_age;
+        self
+    }
+
+    /// Set `auto_scale`.
+    #[must_use]
+    pub fn with_auto_scale(mut self, auto_scale: bool) -> Self {
+        self.auto_scale = auto_scale;
+        self
+    }
+
+    /// Set `memory_threshold`.
+    #[must_use]
+    pub fn with_memory_threshold(mut self, memory_threshold: f32) -> Self {
+        self.memory_threshold = memory_threshold;
+        self
+    }
 }
 
 impl Default for StreamingConfig {
@@ -56,6 +106,7 @@ pub struct UnifiedStreamingBuffer<const N: usize> {
 
 /// Performance metrics for streaming operations
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct StreamingMetrics {
     /// Total number of data points processed
     pub total_points: u64,
@@ -248,6 +299,7 @@ pub struct StreamingDataPipeline<T: Copy + Clone + DataPoint, const N: usize> {
 
 /// Configuration for the streaming data pipeline
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct PipelineConfig {
     /// Maximum number of data sources
     pub max_sources: usize,
@@ -261,6 +313,7 @@ pub struct PipelineConfig {
 
 /// Synchronization mode for multiple data sources
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum SyncMode {
     /// No synchronization - sources update independently
     Independent,
@@ -286,6 +339,7 @@ pub enum ErrorRecovery {
 
 /// Pipeline performance metrics
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct PipelineMetrics {
     /// Total data points processed across all sources
     pub total_processed: u64,
@@ -297,6 +351,41 @@ pub struct PipelineMetrics {
     pub avg_pipeline_latency_us: u32,
     /// Current throughput (points per second)
     pub throughput_pps: f32,
+}
+
+impl PipelineConfig {
+    /// Create a configuration with default values.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `max_sources`.
+    #[must_use]
+    pub fn with_max_sources(mut self, max_sources: usize) -> Self {
+        self.max_sources = max_sources;
+        self
+    }
+
+    /// Set `sync_mode`.
+    #[must_use]
+    pub fn with_sync_mode(mut self, sync_mode: SyncMode) -> Self {
+        self.sync_mode = sync_mode;
+        self
+    }
+
+    /// Set `error_recovery`.
+    #[must_use]
+    pub fn with_error_recovery(mut self, error_recovery: ErrorRecovery) -> Self {
+        self.error_recovery = error_recovery;
+        self
+    }
+
+    /// Set `monitoring_enabled`.
+    #[must_use]
+    pub fn with_monitoring_enabled(mut self, monitoring_enabled: bool) -> Self {
+        self.monitoring_enabled = monitoring_enabled;
+        self
+    }
 }
 
 impl Default for PipelineConfig {
@@ -406,6 +495,7 @@ pub struct StreamingDataSource<const N: usize> {
 
 /// Configuration for a streaming data source
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct SourceConfig {
     /// Update interval in milliseconds
     pub update_interval: u32,
@@ -419,6 +509,7 @@ pub struct SourceConfig {
 
 /// State of a streaming data source
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum SourceState {
     /// Source is active and receiving data
     Active,
@@ -428,6 +519,41 @@ pub enum SourceState {
     Error,
     /// Source is disabled
     Disabled,
+}
+
+impl SourceConfig {
+    /// Create a configuration with default values.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `update_interval`.
+    #[must_use]
+    pub fn with_update_interval(mut self, update_interval: u32) -> Self {
+        self.update_interval = update_interval;
+        self
+    }
+
+    /// Set `priority`.
+    #[must_use]
+    pub fn with_priority(mut self, priority: u8) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Set `validate_data`.
+    #[must_use]
+    pub fn with_validate_data(mut self, validate_data: bool) -> Self {
+        self.validate_data = validate_data;
+        self
+    }
+
+    /// Set `max_errors`.
+    #[must_use]
+    pub fn with_max_errors(mut self, max_errors: u32) -> Self {
+        self.max_errors = max_errors;
+        self
+    }
 }
 
 impl Default for SourceConfig {
@@ -527,6 +653,7 @@ pub struct StreamingChartManager<const MAX_CHARTS: usize> {
 
 /// Configuration for the streaming chart manager
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct ManagerConfig {
     /// Global update rate in Hz
     pub global_update_rate: u32,
@@ -540,6 +667,7 @@ pub struct ManagerConfig {
 
 /// Memory management strategy
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum MemoryStrategy {
     /// Conservative - prioritize memory efficiency
     Conservative,
@@ -551,6 +679,7 @@ pub enum MemoryStrategy {
 
 /// Performance monitoring level
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum MonitoringLevel {
     /// No monitoring
     None,
@@ -564,17 +693,18 @@ pub enum MonitoringLevel {
 #[derive(Debug)]
 pub struct ChartInstance {
     /// Chart identifier
-    pub id: u32,
+    id: u32,
     /// Chart type identifier
-    pub chart_type: ChartType,
+    chart_type: ChartType,
     /// Associated data pipeline
-    pub pipeline_id: u32,
+    pipeline_id: u32,
     /// Chart-specific configuration
-    pub config: ChartInstanceConfig,
+    config: ChartInstanceConfig,
 }
 
 /// Type of chart
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum ChartType {
     /// Line chart type
     Line,
@@ -590,6 +720,7 @@ pub enum ChartType {
 
 /// Configuration for a chart instance
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct ChartInstanceConfig {
     /// Update priority
     pub priority: u8,
@@ -601,6 +732,7 @@ pub struct ChartInstanceConfig {
 
 /// Manager performance metrics
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct ManagerMetrics {
     /// Total charts managed
     pub total_charts: u32,
@@ -618,11 +750,85 @@ pub struct ManagerMetrics {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SyncState {
     /// Last global sync timestamp
-    pub last_sync_time: u32,
+    last_sync_time: u32,
     /// Number of charts waiting for sync
-    pub pending_sync_count: u32,
+    pending_sync_count: u32,
     /// Sync drift in microseconds
-    pub sync_drift_us: i32,
+    sync_drift_us: i32,
+}
+
+impl ManagerConfig {
+    /// Create a configuration with default values.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `global_update_rate`.
+    #[must_use]
+    pub fn with_global_update_rate(mut self, global_update_rate: u32) -> Self {
+        self.global_update_rate = global_update_rate;
+        self
+    }
+
+    /// Set `enable_sync`.
+    #[must_use]
+    pub fn with_enable_sync(mut self, enable_sync: bool) -> Self {
+        self.enable_sync = enable_sync;
+        self
+    }
+
+    /// Set `memory_strategy`.
+    #[must_use]
+    pub fn with_memory_strategy(mut self, memory_strategy: MemoryStrategy) -> Self {
+        self.memory_strategy = memory_strategy;
+        self
+    }
+
+    /// Set `monitoring_level`.
+    #[must_use]
+    pub fn with_monitoring_level(mut self, monitoring_level: MonitoringLevel) -> Self {
+        self.monitoring_level = monitoring_level;
+        self
+    }
+}
+
+impl ChartInstance {
+    /// Chart identifier.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// Chart type.
+    pub fn chart_type(&self) -> ChartType {
+        self.chart_type
+    }
+
+    /// Associated data pipeline identifier.
+    pub fn pipeline_id(&self) -> u32 {
+        self.pipeline_id
+    }
+
+    /// Chart-specific configuration.
+    pub fn config(&self) -> &ChartInstanceConfig {
+        &self.config
+    }
+}
+
+impl SyncState {
+    /// Last global sync timestamp.
+    pub fn last_sync_time(&self) -> u32 {
+        self.last_sync_time
+    }
+
+    /// Number of charts waiting for sync.
+    pub fn pending_sync_count(&self) -> u32 {
+        self.pending_sync_count
+    }
+
+    /// Sync drift in microseconds.
+    pub fn sync_drift_us(&self) -> i32 {
+        self.sync_drift_us
+    }
 }
 
 impl Default for ManagerConfig {
@@ -633,6 +839,34 @@ impl Default for ManagerConfig {
             memory_strategy: MemoryStrategy::Balanced,
             monitoring_level: MonitoringLevel::Basic,
         }
+    }
+}
+
+impl ChartInstanceConfig {
+    /// Create a configuration with default values.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `priority`.
+    #[must_use]
+    pub fn with_priority(mut self, priority: u8) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Set `animations_enabled`.
+    #[must_use]
+    pub fn with_animations_enabled(mut self, animations_enabled: bool) -> Self {
+        self.animations_enabled = animations_enabled;
+        self
+    }
+
+    /// Set `memory_limit_bytes`.
+    #[must_use]
+    pub fn with_memory_limit_bytes(mut self, memory_limit_bytes: usize) -> Self {
+        self.memory_limit_bytes = memory_limit_bytes;
+        self
     }
 }
 
