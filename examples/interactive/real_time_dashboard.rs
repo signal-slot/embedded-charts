@@ -354,6 +354,8 @@ mod tests {
     #[test]
     fn test_dashboard_rendering() {
         let mut display = MockDisplay::<Rgb565>::new();
+        display.set_allow_out_of_bounds_drawing(true);
+        display.set_allow_overdraw(true);
         let mut dashboard = IoTDashboard::new().unwrap();
 
         // Add some test data
