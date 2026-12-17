@@ -115,7 +115,8 @@ fn multi_state_vec() {
     assert_bits_eq(&animator.value_at(100).unwrap(), &[0.0, 8.0]);
 }
 
-#[cfg(feature = "line")]
+// The series helpers below use only `embedded_charts::data`, which is always
+// available, so they are not tied to the `line` chart feature.
 mod series {
     use super::*;
     use embedded_charts::data::{DataSeries, Point2D, StaticDataSeries};
