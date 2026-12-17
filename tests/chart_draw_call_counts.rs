@@ -485,7 +485,9 @@ fn line_axes_grid_legend_draw_calls() {
         )
         .unwrap();
     report("  (line+axes+grid without legend)", &chart_only);
-    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 6408);
+    // draw_iter pixels measured at 1078 (identical with default and all
+    // features); bound is that value plus ~5% headroom.
+    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 1131);
 }
 
 // ------------------------------------------------------------ dashboard
