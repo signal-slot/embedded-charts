@@ -34,7 +34,24 @@ impl Point2D {
         Self { x, y }
     }
 
-    /// Get the distance from this point to another point
+    /// Get the distance from this point to another point.
+    ///
+    /// The accuracy of the result depends on which math backend is active
+    /// (selected by the precedence `floating-point > libm-math > fixed-point >
+    /// cordic-math > integer-math`; see the crate documentation):
+    ///
+    /// - `floating-point` (the backend enabled by `std` and `no_std`): the
+    ///   Euclidean distance via micromath's `sqrt`, which is an *approximation*.
+    ///   Measured error is about 2.5% (e.g. the points `(0, 0)` and `(3, 4)`
+    ///   give about `5.12` instead of `5.0`).
+    /// - `libm-math` (only when `floating-point` is not active): the exact
+    ///   Euclidean distance via `libm::sqrtf`, which is correctly rounded.
+    /// - `fixed-point`, `cordic-math` and `integer-math` (and any build with
+    ///   no math backend): no square root is computed at all. The result is
+    ///   the Manhattan (taxicab) distance `|dx| + |dy|`, an *upper bound* on
+    ///   the Euclidean distance. It is exact only when one of the deltas is
+    ///   zero and overestimates by up to a factor of `sqrt(2)` (~41%) when
+    ///   `|dx| == |dy|`.
     pub fn distance_to(&self, other: &Self) -> f32 {
         let dx = self.x - other.x;
         let dy = self.y - other.y;
