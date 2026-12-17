@@ -268,7 +268,7 @@ fn scatter_draw_calls() {
 
 // -------------------------------------------------------------- stacked
 
-#[cfg(any(feature = "stacked-bars", feature = "stacked-lines"))]
+#[cfg(feature = "stacked-charts")]
 fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> {
     use embedded_charts::chart::stacked::StackedData;
     let mut data = StackedData::<Point2D, 256>::new();
@@ -288,7 +288,7 @@ fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> 
     data
 }
 
-#[cfg(feature = "stacked-bars")]
+#[cfg(feature = "stacked-charts")]
 #[test]
 fn stacked_bars_draw_calls() {
     use embedded_charts::chart::stacked::AnimatedStackedBarChart;
@@ -305,7 +305,7 @@ fn stacked_bars_draw_calls() {
     check("stacked bars 3 layers x 6 320x240 Rgb565", &t.counts, 18, 0);
 }
 
-#[cfg(feature = "stacked-lines")]
+#[cfg(feature = "stacked-charts")]
 #[test]
 fn stacked_lines_draw_calls() {
     use embedded_charts::chart::stacked::AnimatedStackedLineChart;
