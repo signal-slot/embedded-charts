@@ -10,11 +10,10 @@
 //! floating-point > libm-math > fixed-point > cordic-math > integer-math).
 //!
 //! * Grid-only scenarios run, and are pinned, on every backend.
-//! * Axis scenarios (and the line chart scenario, which draws axes) are gated
-//!   on `floating-point` and `libm-math`. Known backend bugs: the tick-step
-//!   `pow` in `LinearTickGenerator::calculate_nice_step` overflows under
-//!   `fixed-point` and `cordic-math`, and `integer-math` overflows in
-//!   `src/axes/ticks.rs`. Un-gate them when those are fixed.
+//! * Axis scenarios (and the line chart scenario, which draws axes) also run
+//!   on every backend; the earlier tick-generator overflows they used to hit
+//!   are fixed. The pins are identical on every backend except the line-chart
+//!   scenario under `fixed-point`, which has its own pin.
 //!
 //! Run per backend with
 //! `cargo test --no-default-features --features <backend>,line --test axes_grid_render_baseline`.
@@ -166,10 +165,16 @@ const GRID_W2: Pin = (0xd10016dd4c541a71, 1308);
 const GRID_W3: Pin = (0x0dbfbd830587254a, 1935);
 
 // ---------------------------------------------------------------------------
-// Axes and line chart: only where the tick generator runs (see module docs).
+// Axes and line chart: run on every math backend (see module docs).
 // ---------------------------------------------------------------------------
 
-#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 mod with_axes {
     use super::*;
     use embedded_charts::{
@@ -268,8 +273,10 @@ mod with_axes {
         check("line+legend+axes+grid", &chart_fb(), CHART);
     }
 
-    // Pinned per backend. floating-point (micromath) and libm-math differ
-    // only if a backend function differs on these inputs; both are listed.
+    // Pins per active backend, following the `Cargo.toml` precedence
+    // floating-point > libm-math > fixed-point > cordic-math > integer-math.
+    // All backends produce identical output except the line-chart scenario
+    // under fixed-point, which has its own pin.
     #[cfg(feature = "floating-point")]
     const AXES_W1: Pin = (0xb3e619977ef4dbad, 880);
     #[cfg(feature = "floating-point")]
@@ -282,5 +289,50 @@ mod with_axes {
     #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
     const AXES_W3: Pin = (0x69d41ef2fd338e88, 1095);
     #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+    const CHART: Pin = (0x5adecb188d431161, 1396);
+
+    #[cfg(all(
+        feature = "fixed-point",
+        not(any(feature = "floating-point", feature = "libm-math"))
+    ))]
+    const AXES_W1: Pin = (0xb3e619977ef4dbad, 880);
+    #[cfg(all(
+        feature = "fixed-point",
+        not(any(feature = "floating-point", feature = "libm-math"))
+    ))]
+    const AXES_W3: Pin = (0x69d41ef2fd338e88, 1095);
+    #[cfg(all(
+        feature = "fixed-point",
+        not(any(feature = "floating-point", feature = "libm-math"))
+    ))]
+    // Differs from the floating-point pin under fixed-point.
+    const CHART: Pin = (0x2b3f5970a2bb3c2a, 1399);
+
+    #[cfg(all(
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point"
+        )),
+        any(feature = "cordic-math", feature = "integer-math")
+    ))]
+    const AXES_W1: Pin = (0xb3e619977ef4dbad, 880);
+    #[cfg(all(
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point"
+        )),
+        any(feature = "cordic-math", feature = "integer-math")
+    ))]
+    const AXES_W3: Pin = (0x69d41ef2fd338e88, 1095);
+    #[cfg(all(
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point"
+        )),
+        any(feature = "cordic-math", feature = "integer-math")
+    ))]
     const CHART: Pin = (0x5adecb188d431161, 1396);
 }
