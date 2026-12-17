@@ -223,23 +223,21 @@ fn main() -> ChartResult<()> {
     let mut perf_monitor = PerformanceMonitor::new();
 
     // Create unified streaming buffers with different configurations
-    let temp_config = StreamingConfig {
-        buffer_capacity: 100,
-        update_interval: 100, // 10 Hz
-        auto_prune: true,
-        max_data_age: 10000, // 10 seconds
-        auto_scale: true,
-        memory_threshold: 80.0,
-    };
+    let temp_config = StreamingConfig::new()
+        .with_buffer_capacity(100)
+        .with_update_interval(100)
+        .with_auto_prune(true)
+        .with_max_data_age(10000)
+        .with_auto_scale(true)
+        .with_memory_threshold(80.0);
 
-    let system_config = StreamingConfig {
-        buffer_capacity: 150,
-        update_interval: 50, // 20 Hz
-        auto_prune: true,
-        max_data_age: 5000, // 5 seconds
-        auto_scale: true,
-        memory_threshold: 85.0,
-    };
+    let system_config = StreamingConfig::new()
+        .with_buffer_capacity(150)
+        .with_update_interval(50)
+        .with_auto_prune(true)
+        .with_max_data_age(5000)
+        .with_auto_scale(true)
+        .with_memory_threshold(85.0);
 
     let mut temp_buffer: UnifiedStreamingBuffer<100> =
         UnifiedStreamingBuffer::with_config(temp_config);
@@ -262,61 +260,55 @@ fn main() -> ChartResult<()> {
     let _temp_chart_id = chart_manager.add_chart(
         ChartType::Line,
         1,
-        ChartInstanceConfig {
-            priority: 2,
-            animations_enabled: true,
-            memory_limit_bytes: 2048,
-        },
+        ChartInstanceConfig::new()
+            .with_priority(2)
+            .with_animations_enabled(true)
+            .with_memory_limit_bytes(2048),
     )?;
 
     let _pressure_chart_id = chart_manager.add_chart(
         ChartType::Line,
         2,
-        ChartInstanceConfig {
-            priority: 2,
-            animations_enabled: true,
-            memory_limit_bytes: 2048,
-        },
+        ChartInstanceConfig::new()
+            .with_priority(2)
+            .with_animations_enabled(true)
+            .with_memory_limit_bytes(2048),
     )?;
 
     let _humidity_chart_id = chart_manager.add_chart(
         ChartType::Line,
         3,
-        ChartInstanceConfig {
-            priority: 2,
-            animations_enabled: true,
-            memory_limit_bytes: 2048,
-        },
+        ChartInstanceConfig::new()
+            .with_priority(2)
+            .with_animations_enabled(true)
+            .with_memory_limit_bytes(2048),
     )?;
 
     let _cpu_chart_id = chart_manager.add_chart(
         ChartType::Bar,
         4,
-        ChartInstanceConfig {
-            priority: 1,
-            animations_enabled: true,
-            memory_limit_bytes: 1024,
-        },
+        ChartInstanceConfig::new()
+            .with_priority(1)
+            .with_animations_enabled(true)
+            .with_memory_limit_bytes(1024),
     )?;
 
     let _memory_chart_id = chart_manager.add_chart(
         ChartType::Bar,
         5,
-        ChartInstanceConfig {
-            priority: 1,
-            animations_enabled: true,
-            memory_limit_bytes: 1024,
-        },
+        ChartInstanceConfig::new()
+            .with_priority(1)
+            .with_animations_enabled(true)
+            .with_memory_limit_bytes(1024),
     )?;
 
     let _network_chart_id = chart_manager.add_chart(
         ChartType::Line,
         6,
-        ChartInstanceConfig {
-            priority: 3,
-            animations_enabled: true,
-            memory_limit_bytes: 1536,
-        },
+        ChartInstanceConfig::new()
+            .with_priority(3)
+            .with_animations_enabled(true)
+            .with_memory_limit_bytes(1536),
     )?;
 
     // Create charts for visualization
