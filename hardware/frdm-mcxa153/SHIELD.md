@@ -163,19 +163,25 @@ that line, so the driver sends SWRESET.
 
 ## Image sizes
 
-`size` of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
-(rustc as installed on the build machine; `./shield-image-check.sh` rebuilds
-both and prints these numbers):
+Link-time image size, from `llvm-size` on
+`target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure` after
+`cargo build --release --locked` (rustc 1.100.1, main at 9285ea3;
+`./shield-image-check.sh` rebuilds both and prints these numbers). These are
+figures of the ELF on the host, **not** measurements taken on a board:
 
 | Build | text | data | bss |
 |---|---|---|---|
-| default features (no `shield`), before and after wiring `frdm-shield` | 24036 | 0 | 2192 |
-| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 28884 | 0 | 2192 |
+| default features (no `shield`), before and after wiring `frdm-shield` | 24344 | 0 | 2256 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 29220 | 0 | 2256 |
 
-The shield image is 4848 bytes (4.7 KiB) larger, with no extra static RAM. The
+The shield image is 4876 bytes (4.8 KiB) larger, with no extra static RAM. The
 default image has no `shield`, `frdm_shield` or `St7789` symbols and is the
 same size with the optional dependency in Cargo.lock. (The absolute numbers
-differ from earlier ones, 30144/31924, because they come from another rustc.)
+differ from other notes: `hardware/README.md` and `hardware/MEASURING.md`
+quote 24060/0/2256, measured with another rustc, and this table's earlier
+30144/31924 came from a third. The link-time text+data of 24344 bytes leaves
+4328 bytes under the 28 KiB (28672-byte) flash budget set in
+`.cargo/config.toml`; the shield image, 29220 bytes, does not.)
 
 ## Building and flashing (for a person at the board)
 
@@ -235,7 +241,7 @@ RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
 Do not use `RUN_FEATURES=shield`: it also goes to chart-bench's reference
 build, which has no `shield` feature.
 
-The shield image is 4.7 KiB larger than the measurement image. probe-rs
+The shield image is 4.8 KiB larger than the measurement image. probe-rs
 `--preverify` (run.sh) rewrites only the flash sectors that changed. To go
 back to the measurement image, build and flash without `--features shield`.
 
