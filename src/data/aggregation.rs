@@ -369,65 +369,8 @@ where
         &self,
         config: &AggregationConfig,
     ) -> DataResult<StaticDataSeries<T, N>> {
-        if self.is_empty() {
-            return Ok(StaticDataSeries::new());
-        }
-
-        if self.len() <= config.target_points {
-            // No aggregation needed
-            let mut result = StaticDataSeries::new();
-            for point in self.iter() {
-                result.push(point)?;
-            }
-            return Ok(result);
-        }
-
         let mut result = StaticDataSeries::new();
-        let points = self.as_slice();
-
-        // Calculate group size
-        #[allow(clippy::manual_div_ceil)] // div_ceil requires Rust 1.73+
-        let group_size =
-            (self.len() + config.target_points.max(1) - 1) / config.target_points.max(1);
-        let group_size = group_size.max(config.min_group_size);
-
-        let mut i = 0;
-
-        // Handle first point specially if preserving endpoints
-        if config.preserve_endpoints && !points.is_empty() {
-            result.push(points[0])?;
-            i = 1;
-        }
-
-        // Process groups
-        while i < points.len() {
-            let mut end = i.saturating_add(group_size).min(points.len());
-
-            // Skip last group if preserving endpoints and this is the final point
-            if config.preserve_endpoints && end == points.len() && i + 1 < points.len() {
-                end = points.len() - 1;
-            }
-
-            if i < end {
-                let group = &points[i..end];
-                if !group.is_empty() {
-                    let aggregated_point = self.aggregate_group(group, config.strategy)?;
-                    result.push(aggregated_point)?;
-                }
-            }
-
-            i = end;
-        }
-
-        // Handle last point specially if preserving endpoints
-        if config.preserve_endpoints && points.len() > 1 {
-            let last_point = points[points.len() - 1];
-            // Only add if it's different from the last added point
-            if result.is_empty() || result.as_slice()[result.len() - 1].x() != last_point.x() {
-                result.push(last_point)?;
-            }
-        }
-
+        self.aggregate_into(config, &mut result)?;
         Ok(result)
     }
 
@@ -435,109 +378,8 @@ where
         &self,
         config: &DownsamplingConfig,
     ) -> DataResult<StaticDataSeries<T, N>> {
-        if self.is_empty() {
-            return Ok(StaticDataSeries::new());
-        }
-
-        let data_len = self.len();
-
-        // Check if downsampling is needed
-        if data_len <= config.max_points {
-            let mut result = StaticDataSeries::new();
-            for point in self.iter() {
-                result.push(point)?;
-            }
-            return Ok(result);
-        }
-
-        // Check reduction ratio
-        let reduction_ratio = data_len as f32 / config.max_points as f32;
-        if reduction_ratio < config.min_reduction_ratio {
-            let mut result = StaticDataSeries::new();
-            for point in self.iter() {
-                result.push(point)?;
-            }
-            return Ok(result);
-        }
-
         let mut result = StaticDataSeries::new();
-        let points = self.as_slice();
-
-        // Always include first point
-        result.push(points[0])?;
-
-        if config.max_points <= 2 {
-            // Include last point if we have room
-            if config.max_points == 2 && points.len() > 1 {
-                result.push(points[points.len() - 1])?;
-            }
-            return Ok(result);
-        }
-
-        // Calculate bucket size for intermediate points
-        let bucket_size = (data_len - 2) as f32 / (config.max_points - 2) as f32;
-        let mut bucket_start = 1.0;
-
-        // Process each bucket
-        for _i in 1..(config.max_points - 1) {
-            let bucket_end = bucket_start + bucket_size;
-            #[cfg(feature = "std")]
-            let start_idx = bucket_start.floor() as usize;
-            #[cfg(not(feature = "std"))]
-            let start_idx = bucket_start.floor() as usize;
-            #[cfg(feature = "std")]
-            let end_idx = (bucket_end.ceil() as usize).min(data_len - 1);
-            #[cfg(not(feature = "std"))]
-            let end_idx = (bucket_end.ceil() as usize).min(data_len - 1);
-
-            if start_idx >= end_idx {
-                continue;
-            }
-
-            // Calculate average point of next bucket for triangle area calculation
-            let next_bucket_start = bucket_end;
-            let next_bucket_end = next_bucket_start + bucket_size;
-            #[cfg(feature = "std")]
-            let next_start_idx = next_bucket_start.floor() as usize;
-            #[cfg(not(feature = "std"))]
-            let next_start_idx = next_bucket_start.floor() as usize;
-            #[cfg(feature = "std")]
-            let next_end_idx = (next_bucket_end.ceil() as usize).min(data_len);
-            #[cfg(not(feature = "std"))]
-            let next_end_idx = (next_bucket_end.ceil() as usize).min(data_len);
-
-            let avg_next = if next_start_idx < next_end_idx && next_end_idx <= data_len {
-                self.calculate_average_point(&points[next_start_idx..next_end_idx])?
-            } else {
-                points[data_len - 1] // Use last point if no next bucket
-            };
-
-            // Find point in current bucket that forms largest triangle
-            let mut max_area = -1.0;
-            let mut selected_idx = start_idx;
-
-            for (j_offset, j) in (start_idx..end_idx).enumerate() {
-                let area = self.calculate_triangle_area(
-                    &result.as_slice()[result.len() - 1], // Previous selected point
-                    &points[j],                           // Current candidate
-                    &avg_next,                            // Average of next bucket
-                );
-
-                if area > max_area {
-                    max_area = area;
-                    selected_idx = start_idx + j_offset;
-                }
-            }
-
-            result.push(points[selected_idx])?;
-            bucket_start = bucket_end;
-        }
-
-        // Always include last point if preserving endpoints
-        if config.preserve_endpoints && points.len() > 1 {
-            result.push(points[points.len() - 1])?;
-        }
-
+        self.downsample_lttb_into(config, &mut result)?;
         Ok(result)
     }
 
@@ -545,36 +387,8 @@ where
         &self,
         config: &DownsamplingConfig,
     ) -> DataResult<StaticDataSeries<T, N>> {
-        if self.is_empty() {
-            return Ok(StaticDataSeries::new());
-        }
-
-        let data_len = self.len();
-
-        if data_len <= config.max_points {
-            let mut result = StaticDataSeries::new();
-            for point in self.iter() {
-                result.push(point)?;
-            }
-            return Ok(result);
-        }
-
         let mut result = StaticDataSeries::new();
-        let points = self.as_slice();
-
-        // Calculate step size
-        let step = data_len as f32 / config.max_points as f32;
-        let mut current: f32 = 0.0;
-
-        for _ in 0..config.max_points {
-            #[cfg(feature = "std")]
-            let idx = (current.round() as usize).min(data_len - 1);
-            #[cfg(not(feature = "std"))]
-            let idx = (current.round() as usize).min(data_len - 1);
-            result.push(points[idx])?;
-            current += step;
-        }
-
+        self.downsample_uniform_into(config, &mut result)?;
         Ok(result)
     }
 
@@ -649,6 +463,220 @@ where
         + Into<f32>
         + From<f32>,
 {
+    /// Aggregate into a caller-owned series; `out` is cleared first.
+    ///
+    /// Same result as [`DataAggregation::aggregate`] without a by-value return.
+    /// On error `out` holds the points written so far.
+    pub fn aggregate_into<const N: usize>(
+        &self,
+        config: &AggregationConfig,
+        out: &mut StaticDataSeries<T, N>,
+    ) -> DataResult<()> {
+        out.clear();
+        if self.is_empty() {
+            return Ok(());
+        }
+
+        if self.len() <= config.target_points {
+            // No aggregation needed
+            return self.copy_into(out);
+        }
+
+        let points = self.as_slice();
+
+        // Calculate group size
+        #[allow(clippy::manual_div_ceil)] // div_ceil requires Rust 1.73+
+        let group_size =
+            (self.len() + config.target_points.max(1) - 1) / config.target_points.max(1);
+        let group_size = group_size.max(config.min_group_size);
+
+        let mut i = 0;
+
+        // Handle first point specially if preserving endpoints
+        if config.preserve_endpoints && !points.is_empty() {
+            out.push(points[0])?;
+            i = 1;
+        }
+
+        // Process groups
+        while i < points.len() {
+            let mut end = i.saturating_add(group_size).min(points.len());
+
+            // Skip last group if preserving endpoints and this is the final point
+            if config.preserve_endpoints && end == points.len() && i + 1 < points.len() {
+                end = points.len() - 1;
+            }
+
+            if i < end {
+                let group = &points[i..end];
+                if !group.is_empty() {
+                    let aggregated_point = self.aggregate_group(group, config.strategy)?;
+                    out.push(aggregated_point)?;
+                }
+            }
+
+            i = end;
+        }
+
+        // Handle last point specially if preserving endpoints
+        if config.preserve_endpoints && points.len() > 1 {
+            let last_point = points[points.len() - 1];
+            // Only add if it's different from the last added point
+            if out.is_empty() || out.as_slice()[out.len() - 1].x() != last_point.x() {
+                out.push(last_point)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// LTTB downsampling into a caller-owned series; `out` is cleared first.
+    pub fn downsample_lttb_into<const N: usize>(
+        &self,
+        config: &DownsamplingConfig,
+        out: &mut StaticDataSeries<T, N>,
+    ) -> DataResult<()> {
+        out.clear();
+        if self.is_empty() {
+            return Ok(());
+        }
+
+        let data_len = self.len();
+
+        // Check if downsampling is needed
+        if data_len <= config.max_points {
+            return self.copy_into(out);
+        }
+
+        // Check reduction ratio
+        let reduction_ratio = data_len as f32 / config.max_points as f32;
+        if reduction_ratio < config.min_reduction_ratio {
+            return self.copy_into(out);
+        }
+
+        let points = self.as_slice();
+
+        // Always include first point
+        out.push(points[0])?;
+
+        if config.max_points <= 2 {
+            // Include last point if we have room
+            if config.max_points == 2 && points.len() > 1 {
+                out.push(points[points.len() - 1])?;
+            }
+            return Ok(());
+        }
+
+        // Calculate bucket size for intermediate points
+        let bucket_size = (data_len - 2) as f32 / (config.max_points - 2) as f32;
+        let mut bucket_start = 1.0;
+
+        // Process each bucket
+        for _i in 1..(config.max_points - 1) {
+            let bucket_end = bucket_start + bucket_size;
+            #[cfg(feature = "std")]
+            let start_idx = bucket_start.floor() as usize;
+            #[cfg(not(feature = "std"))]
+            let start_idx = bucket_start.floor() as usize;
+            #[cfg(feature = "std")]
+            let end_idx = (bucket_end.ceil() as usize).min(data_len - 1);
+            #[cfg(not(feature = "std"))]
+            let end_idx = (bucket_end.ceil() as usize).min(data_len - 1);
+
+            if start_idx >= end_idx {
+                continue;
+            }
+
+            // Calculate average point of next bucket for triangle area calculation
+            let next_bucket_start = bucket_end;
+            let next_bucket_end = next_bucket_start + bucket_size;
+            #[cfg(feature = "std")]
+            let next_start_idx = next_bucket_start.floor() as usize;
+            #[cfg(not(feature = "std"))]
+            let next_start_idx = next_bucket_start.floor() as usize;
+            #[cfg(feature = "std")]
+            let next_end_idx = (next_bucket_end.ceil() as usize).min(data_len);
+            #[cfg(not(feature = "std"))]
+            let next_end_idx = (next_bucket_end.ceil() as usize).min(data_len);
+
+            let avg_next = if next_start_idx < next_end_idx && next_end_idx <= data_len {
+                self.calculate_average_point(&points[next_start_idx..next_end_idx])?
+            } else {
+                points[data_len - 1] // Use last point if no next bucket
+            };
+
+            // Find point in current bucket that forms largest triangle
+            let mut max_area = -1.0;
+            let mut selected_idx = start_idx;
+
+            for (j_offset, j) in (start_idx..end_idx).enumerate() {
+                let area = self.calculate_triangle_area(
+                    &out.as_slice()[out.len() - 1], // Previous selected point
+                    &points[j],                     // Current candidate
+                    &avg_next,                      // Average of next bucket
+                );
+
+                if area > max_area {
+                    max_area = area;
+                    selected_idx = start_idx + j_offset;
+                }
+            }
+
+            out.push(points[selected_idx])?;
+            bucket_start = bucket_end;
+        }
+
+        // Always include last point if preserving endpoints
+        if config.preserve_endpoints && points.len() > 1 {
+            out.push(points[points.len() - 1])?;
+        }
+
+        Ok(())
+    }
+
+    /// Uniform downsampling into a caller-owned series; `out` is cleared first.
+    pub fn downsample_uniform_into<const N: usize>(
+        &self,
+        config: &DownsamplingConfig,
+        out: &mut StaticDataSeries<T, N>,
+    ) -> DataResult<()> {
+        out.clear();
+        if self.is_empty() {
+            return Ok(());
+        }
+
+        let data_len = self.len();
+
+        if data_len <= config.max_points {
+            return self.copy_into(out);
+        }
+
+        let points = self.as_slice();
+
+        // Calculate step size
+        let step = data_len as f32 / config.max_points as f32;
+        let mut current: f32 = 0.0;
+
+        for _ in 0..config.max_points {
+            #[cfg(feature = "std")]
+            let idx = (current.round() as usize).min(data_len - 1);
+            #[cfg(not(feature = "std"))]
+            let idx = (current.round() as usize).min(data_len - 1);
+            out.push(points[idx])?;
+            current += step;
+        }
+
+        Ok(())
+    }
+
+    /// Copy every point into `out` (used when no reduction is needed).
+    fn copy_into<const N: usize>(&self, out: &mut StaticDataSeries<T, N>) -> DataResult<()> {
+        for point in self.iter() {
+            out.push(point)?;
+        }
+        Ok(())
+    }
+
     /// Aggregate a group of points using the specified strategy
     fn aggregate_group(&self, points: &[T], strategy: AggregationStrategy) -> DataResult<T> {
         if points.is_empty() {
