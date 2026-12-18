@@ -212,6 +212,13 @@ const CUBIC_PINS: Pins = (56, 180, 0, 0, 0, 0);
 ))]
 const CATMULL_PINS: Pins = (56, 316, 0, 0, 0, 0);
 
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 #[test]
 fn curve_cubic_spline_draw_calls() {
     check(
@@ -221,6 +228,13 @@ fn curve_cubic_spline_draw_calls() {
     );
 }
 
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 #[test]
 fn curve_catmull_rom_draw_calls() {
     check(
