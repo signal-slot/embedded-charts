@@ -3257,7 +3257,12 @@ fn output_capacity_errors() {
     let cfg = agg_cfg(AggregationStrategy::Mean, 8, true, 1);
     assert_eq!(s.aggregate::<4>(&cfg).err(), Some(DataError::BufferFull));
 <<<<<<< HEAD
+<<<<<<< HEAD
     let pass = agg_cfg(AggregationStrategy::Mean, 16, true, 1);
+=======
+    let mut pass = cfg;
+    pass.target_points = 16;
+>>>>>>> 2372c87 (test: build non-exhaustive configs without struct literals in pin tests)
 =======
     let mut pass = cfg;
     pass.target_points = 16;
