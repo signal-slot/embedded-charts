@@ -28,6 +28,7 @@ impl<C: PixelColor> GradientStop<C> {
 
 /// Direction of a linear gradient
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GradientDirection {
     /// Horizontal gradient (left to right)
     Horizontal,
@@ -335,6 +336,7 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
 
 /// Pattern fill types for advanced styling
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PatternType {
     /// Horizontal lines
     HorizontalLines {
@@ -380,6 +382,7 @@ pub enum PatternType {
 
 /// Pattern fill definition
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct PatternFill<C: PixelColor> {
     /// Foreground color (pattern color)
     pub foreground: C,
