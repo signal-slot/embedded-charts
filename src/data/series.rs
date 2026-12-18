@@ -163,6 +163,13 @@ where
         self.data.clear();
     }
 
+    /// Clear the data and the label in place (same state as `new()`)
+    #[cfg(feature = "animations")]
+    pub(crate) fn reset(&mut self) {
+        self.data.clear();
+        self.label = None;
+    }
+
     /// Get the capacity of this series
     pub fn capacity(&self) -> usize {
         N

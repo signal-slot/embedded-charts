@@ -115,11 +115,7 @@ impl Interpolatable for crate::data::series::StaticDataSeries<crate::data::point
 
     fn interpolate_into(&self, other: &Self, progress: f32, out: &mut Self) -> bool {
         // The result is a fresh, unlabelled series, as `interpolate` returns.
-        if out.label().is_some() {
-            *out = crate::data::series::StaticDataSeries::new();
-        } else {
-            out.clear();
-        }
+        out.reset();
 
         // Handle different data sizes by taking the minimum
         for (from_point, to_point) in self.as_slice().iter().zip(other.as_slice()) {
@@ -198,9 +194,18 @@ impl<T: Interpolatable> ChartAnimator<T> {
     pub fn value_at(&self, progress: Progress) -> Option<T> {
         let linear_progress = (progress as f32) / 100.0;
         let eased_progress = self.easing.apply(linear_progress);
-        self.from_state
-            .clone()
-            .interpolate(self.to_state.clone(), eased_progress)
+        // One clone of `from_state` as the output; the values are then
+        // written in place, so the two whole-state copies and the by-value
+        // hop of `interpolate` are avoided.
+        let mut out = self.from_state.clone();
+        if self
+            .from_state
+            .interpolate_into(&self.to_state, eased_progress, &mut out)
+        {
+            Some(out)
+        } else {
+            None
+        }
     }
 
     /// Write the interpolated value at the given progress into `out`.
@@ -332,9 +337,14 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
     pub fn value_at(&self, progress: Progress) -> Option<T> {
         match self.segment_at(progress)? {
             Segment::State(state) => Some(state.clone()),
-            Segment::Between(from_state, to_state, eased_progress) => from_state
-                .clone()
-                .interpolate(to_state.clone(), eased_progress),
+            Segment::Between(from_state, to_state, eased_progress) => {
+                let mut out = from_state.clone();
+                if from_state.interpolate_into(to_state, eased_progress, &mut out) {
+                    Some(out)
+                } else {
+                    None
+                }
+            }
         }
     }
 
