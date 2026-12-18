@@ -13,8 +13,8 @@
 
 mod common;
 
-use core::hint::black_box;
 use common::{FrameBuffer, H, W};
+use core::hint::black_box;
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::grid::GridSystem;
 use embedded_charts::legend::{
