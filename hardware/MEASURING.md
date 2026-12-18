@@ -29,9 +29,9 @@ cargo run --release                     # flashes once and attaches RTT
 ```
 
 Link-time size of the release image (`cargo build --release --locked`, then
-`size`): text 24060, data 0, bss 2256 bytes at commit 038dd9e (host build,
-text+data 24060 bytes, 4612 bytes under the 28672-byte limit). This is a
-link-time figure, not an on-board measurement.
+`size`): text 24380, data 0, bss 2256 bytes (rustc 1.100.1; text+data
+24380 bytes, 4292 bytes under the 28672-byte limit). This is a link-time
+figure, not an on-board measurement, and it moves with the compiler version.
 
 Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
 it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
