@@ -6,13 +6,23 @@ publish = false
 description = "Stack-usage scenarios for the chart types the board harness does not cover (gauge, scatter, stacked, curve, heatmap, box plot, error bars, legend, dashboard), on QEMU mps2-an505 (Cortex-M33)"
 
 [dependencies]
-embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "gauge", "scatter", "stacked-charts", "heatmap", "box-plot", "error-bars"] }
+embedded-charts = { path = "../..", default-features = false, features = ["line", "gauge", "scatter", "stacked-charts", "heatmap", "box-plot", "error-bars"] }
 embedded-graphics = { version = "0.8", default-features = false }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"
 cortex-m-semihosting = "0.5"
 
 [features]
+# Math backend of the library; exactly one should be enabled. Selected by
+# `scripts/stack_usage_charts.sh --backend <name>`. The default is the
+# floating-point (micromath) backend, as `no_std` selects.
+default = ["floating-point"]
+floating-point = ["embedded-charts/floating-point"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+libm-math = ["embedded-charts/libm-math"]
+
 # Builds the legend/axes/grid part scenarios instead of the default ones.
 parts = []
 
