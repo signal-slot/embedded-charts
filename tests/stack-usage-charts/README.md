@@ -24,9 +24,12 @@ the `--frames` tooling are the same as for `scripts/stack_usage.sh`.
 
 ## Scenarios
 
-Each scenario builds its data on its own stack (in an `#[inline(never)]`
-function), builds the chart with its builder and draws once into a 128x64
-one-bit frame buffer with `BinaryColor`. Output per scenario:
+Each scenario builds its data on its own stack, builds the chart with its
+builder and draws once into a 128x64 one-bit frame buffer with `BinaryColor`.
+The data-building, chart-building and legend parts of the scenarios are
+scoped in inner blocks, so values whose use is over (builder temporaries, the
+data series, the legend) are dropped before the next part runs and do not all
+share one stack frame. Output per scenario:
 `<name> ok=<bool> stack=<bytes> fnv=<hex> lit=<pixels>`; the script fails if
 any scenario has `ok=false`. Peak stack includes the data built on the stack.
 
