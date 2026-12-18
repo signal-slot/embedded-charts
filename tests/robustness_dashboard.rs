@@ -162,7 +162,10 @@ proptest! {
         let g = grid(rows, cols);
         let pos = GridPosition::with_span(row, col, rs, cs);
         let _ = g.calculate_cell_viewport(vp, pos, spacing);
-        let _ = GridPosition { row, col, row_span: rs, col_span: cs };
+        // `GridPosition` is `#[non_exhaustive]`, so it cannot be built with a
+        // struct expression outside the crate (E0639); read its public fields
+        // of the constructed position instead.
+        let _ = (pos.row, pos.col, pos.row_span, pos.col_span);
     }
 
     #[test]
