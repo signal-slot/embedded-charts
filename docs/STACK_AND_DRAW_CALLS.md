@@ -36,7 +36,13 @@ Stack use (QEMU, Cortex-M, one scenario per chart type):
 scripts/stack_usage_charts.sh
 scripts/stack_usage_charts.sh --max 4096   # fail if a scenario needs more
 scripts/stack_usage_charts.sh --frames 10  # list the largest stack frames
+scripts/stack_usage_charts.sh --backend integer-math  # build with one math backend
 ```
+
+`--backend` picks the library's math backend for the build:
+`floating-point` (the default), `fixed-point`, `integer-math`, `cordic-math`
+or `libm-math`. The per-backend results are under "Stack use under the other
+math backends" below.
 
 It follows [tests/stack-usage/README.md](../tests/stack-usage/README.md): a
 standalone `no_std` crate (`tests/stack-usage-charts`) built for
@@ -99,6 +105,17 @@ scenario crate; the call columns come from the fix commit's message where
 the test did not exist yet). Charts that are only measured have the same
 value in both columns. Nothing here was run on a board.
 
+The two stacked rows and the per-backend section were re-measured at
+c3317c5 (the tip these corrections were made on): three stacked
+clamp/overflow fixes merged since 6531b89 (086bc36, ddeb398, bcfd372, from
+the #709 backend-overflow work) changed the stacked draw output, and the
+stacked-lines peak dropped by 17144 B, exactly the shrink of its
+`draw_stacked_lines` frame. Every other non-grid row was re-checked at
+c3317c5 and stayed at or near the noise band (gauge 2044 against 2036,
+curve 7076 against 7108, box plot 496 against 464, error bars 4396 against
+4452); those rows are left at their 6531b89 values. The grid parts
+scenarios were not re-checked here.
+
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
 own stack. "Beyond data" subtracts that data (series256=2092,
@@ -110,14 +127,15 @@ unrelated code), so read differences under about 50 bytes as noise.
 
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
-"Peak after" is the value measured at 6531b89.
+"Peak after" is the value measured at 6531b89, except the two stacked rows,
+re-measured at c3317c5 after the stacked clamp/overflow fixes.
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
 | gauge (semicircle, 3 zones) | 1620 | 2036 | 1544 | before = Line-segment arcs and `draw_iter` needle (before b1b188a); 1940 with span arcs and the old needle. The span fixes trade ~400 B of stack for calls (see below). The 128x64 frame differs: 677 lit pixels before, 718 after (arcs are no longer Line segments) |
 | scatter (32 points) | 7532 | 7532 | 6468 | measured only by this plan. The collision buffer was shrunk by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG); the peak of the scenario is the same 7532 B, and the `draw_with_collisions` frame is 6320 B now against 10424 B in the earlier measurement |
-| stacked bars (3x6) | 36420 | 36420 | 19368 | measured only; over the 24 KiB RAM model (see below) |
-| stacked lines/area (3x16) | 53724 | 53724 | 36672 | measured only; over the 24 KiB RAM model (see below) |
+| stacked bars (3x6) | 36420 | 36556 | 19504 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
+| stacked lines/area (3x16) | 53724 | 36580 | 19528 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
 | curve (16 points) | 7108 | 7108 | 6088 | measured only |
 | heatmap (8x4) | 616 | 576 | 464 | min/max resolved once per draw (52aa059); -40 B |
 | box plot (5 categories) | 464 | 464 | 340 | already optimal |
@@ -148,45 +166,92 @@ Two scenarios need more stack than the whole RAM of the 24 KiB
 
 | Scenario | peak | data it holds | beyond data |
 |---|---:|---:|---:|
-| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 53724 | 17052 | 36672 |
-| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36420 | 17052 | 19368 |
+| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 36580 (53724 at 6531b89) | 17052 | 19528 |
+| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36556 (36420 at 6531b89) | 17052 | 19504 |
 
 Most of it is the data they hold: the 17052 B stacked data set is built
-on the scenario's stack, inside the frames of `draw_stacked_lines`
-(34472 B) and `draw_stacked_bars` (17168 B), and `stacked_data`, which
-builds it, has a 19216 B frame of its own. What the frames hold beyond
-the data set was not broken down here. `stacked.rs` belongs to #709,
-so this plan measures these two and does not change them. Every other
-scenario stays under 8 KiB; the next largest are the dashboard (7780 B),
-scatter (7532 B) and curve (7108 B).
+on the scenario's stack by `stacked_data` (19216 B frame), and the draw
+frames add 17328 B (`draw_stacked_lines`, was 34472 B at 6531b89) and
+17304 B (`draw_stacked_bars`) at c3317c5. The stacked clamp/overflow fixes
+shrank `draw_stacked_lines` by exactly the 17144 B the scenario peak
+dropped. What the frames hold beyond the data set was not broken down
+here. `stacked.rs` belongs to #709, so this plan measures these two and
+does not change them. Every other scenario stays under 8 KiB; the next
+largest are the dashboard (7780 B), scatter (7532 B) and curve (7108 B).
 
 Largest frames of the firmware (`--frames 14`, push + `sub sp` of the
-prologue; LTO inlines chart draws into the scenario functions): 34472
-`draw_stacked_lines`, 19216 `stacked_data`, 17168 `draw_stacked_bars`,
-6320 `ScatterChart::draw_with_collisions` (10424 before c34eb98), 3832
+prologue; LTO inlines chart draws into the scenario functions), re-run at
+c3317c5: 19216 `stacked_data`, 17328 `draw_stacked_lines` (34472 at
+6531b89), 17304 `draw_stacked_bars` (17168), 6320
+`ScatterChart::draw_with_collisions` (10424 before c34eb98), 3832
 `draw_legend_axes_grid`, 3728 `draw_error_bars`, 3440 `draw_dashboard`, 3232
-`curve::draw_curve`, 3192 `draw_scatter`, 3152 `draw_curve` (the scenario
+`curve::draw_curve`, 3192 `draw_scatter`, 3176 `draw_curve` (the scenario
 function), 2216 `ScatterChart::draw`, 2088 `StaticDataSeries::iter`, 1088
-`draw_gauge`, 1080 `main`. `LineChart::draw_smoothed` was 12464 B and
+`draw_gauge`, 1088 `main`. `LineChart::draw_smoothed` was 12464 B and
 `CurveInterpolator::linear_interpolation` 4192 B at 67e36b0; after 6531b89
 (another plan; the smoothed line is streamed instead of buffered)
 `draw_smoothed` is 264 B and `linear_interpolation` is no longer a frame
 of the firmware. No scenario peak changed with it: the scenarios here do
 not draw a smoothed `LineChart`.
 
+#### Stack use under the other math backends
+
+`scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
+with one math backend. All five backends were run at c3317c5 on the same
+QEMU machine and firmware; no run failed. Peak stack per scenario (bytes;
+the parts rows come from the second, "parts" image of the same run):
+
+| Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
+|---|---:|---:|---:|---:|---:|
+| gauge (semicircle, 3 zones) | 2044 | 2044 | 2044 | 2044 | 2044 |
+| scatter (32 points) | 7532 | 7532 | 7532 | 7532 | 7532 |
+| stacked bars (3x6) | 36556 | 36556 | 36556 | 36556 | 36556 |
+| stacked lines/area (3x16) | 36580 | 36580 | 36580 | 36580 | 36580 |
+| curve (16 points) | 7076 | 7216 | 7076 | 7076 | 7076 |
+| heatmap (8x4) | 576 | 576 | 576 | 576 | 576 |
+| box plot (5 categories) | 496 | 496 | 496 | 496 | 496 |
+| error bars (8 points) | 4396 | 4536 | 4396 | 4396 | 4396 |
+| line + axes + grid + legend | 4656 | 4680 | 4696 | 4760 | 4648 |
+| dashboard 2x2 | 7780 | 7780 | 7780 | 7780 | 7780 |
+| parts: line chart alone | 3772 | 3960 | 3772 | 3772 | 3772 |
+| parts: line + legend only | 4372 | 4560 | 4372 | 4372 | 4372 |
+| parts: line + axes only | 3984 | 4008 | 3984 | 4088 | 3976 |
+| parts: line + grid only | 5704 | 5704 | 5704 | 5704 | 5704 |
+| parts: line + axes + grid + legend | 5760 | 5760 | 5760 | 5760 | 5760 |
+
+The backends differ by at most a few hundred bytes. `integer-math` and
+`libm-math` match `floating-point` on every scenario except the combined
+line + axes + grid + legend one (`integer-math` +40 B, `libm-math` -8 B).
+`cordic-math` adds at most +104 B (the combined scenario +2.2%, parts
+axes-only +2.6%). `fixed-point` adds at most +188 B: +140 B on the curve
+(+2.0%) and error bars (+3.2%) scenarios of the main image, and +188 B on
+the parts line-alone and line+legend scenarios (+5.0% and +4.3%). So no
+non-float backend exceeds floating-point by more than about 3.2% on a
+main-image scenario, or about 5% anywhere including the parts image. The
+fixed-point peaks were reproduced by a second run. The frame hashes tell
+the same story: `cordic-math` and `libm-math` render every scenario
+pixel-identically to `floating-point`; the gauge is identical on all five
+(`d1096b08`, it bypasses the backend trig); the curve and dashboard frames
+differ under `fixed-point` and `integer-math`, and `integer-math` also
+renders the line-based parts and combined scenarios with its own rounding.
+
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
 `iter` = calls / pixels through `draw_iter`; `fill` = `fill_solid` calls /
 pixels filled. Every `single_px_calls` count is 0. The "after" columns are
-the output of the test at 6531b89 with `--all-features` (13 tests pass).
+the output of the test at 6531b89 with `--all-features` (13 tests pass),
+except the stacked bars row, re-measured at c3317c5: the stacked
+clamp/overflow fixes (086bc36, ddeb398, bcfd372) changed its filled pixel
+count from 53715 to 51525, now pinned per backend by
+`tests/stacked_bar_backends_draw_calls.rs`.
 
 | Chart | calls before | calls after | draw_iter px before | draw_iter px after | fill after |
 |---|---:|---:|---:|---:|---|
 | gauge, default r100 | 133 | 330 | 6292 | 0 | 330 / 2779 |
 | gauge, 3 threshold zones r100 | 193 | 327 | 9352 | 0 | 327 / 2779 |
 | scatter, 32 circles | 160 | 160 | 0 | 0 | 160 / 672 (measured only) |
-| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 53715 (measured only) |
-| stacked lines 3x6 | 1937 | 1937 | 1823 | 1823 | 1922 / 58038, iter 15 calls (measured only) |
+| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 51525 (pinned per backend) |
+| stacked lines 3x6 | 1937 | 1937 | 1823 | 1823 | 1922 / 58038, iter 15 calls (pinned per backend) |
 | curve, 8 points, 128x64 BinaryColor | 56 | 56 | 171 | 171 | 0 (measured only; 56 `draw_iter` calls) |
 | heatmap 8x4 | 32 | 32 | 0 | 0 | 32 / 76800 |
 | box plot, 5 categories | 30 | 30 | 0 | 0 | 30 / 9984 |
@@ -235,6 +300,55 @@ Sources of the "before" figures:
   temporary position list, a stack-temporary fix; draw calls are not
   affected). Dashboard panels are not a draw-call outlier.
 
+#### Per-backend draw-call and baseline pin tests
+
+The draw-call table above is measured under one backend. The files below
+pin the same charts under every math backend (each picks the active backend
+by the crate's precedence `floating-point` > `libm-math` > `fixed-point` >
+`cordic-math` > `integer-math`, so `--all-features` checks the
+floating-point table and each single-backend build checks its own):
+
+- `tests/gauge_backends_draw_calls.rs` — 12 gauge fixtures at two radii,
+  with and without threshold zones and a background fill: nothing may reach
+  `draw_iter` or `fill_contiguous`, and the per-call/per-pixel counts are
+  pinned per backend. The `floating-point`, `libm-math` and `integer-math`
+  tables are identical (`gauge.rs` bypasses the backend trig under
+  `integer-math`); `fixed-point` and `cordic-math` differ by a few spans
+  (e.g. `semi_min_r40`: 189 calls / 1201 px against 187 / 1199).
+- `tests/heatmap_backends_draw_calls.rs` — upper bounds equal to the
+  measured counts (0 `draw_iter` px; at most 32 and 192 `fill_solid` calls
+  for the 8x4 and 16x12 renders); not backend-gated, so the same bounds
+  must hold under every backend.
+- `tests/scatter_backends_draw_calls.rs` — circles `[0, 0, 80, 0]` and
+  squares `[0, 0, 16, 0]` (`draw_iter` calls / px, `fill_solid` calls,
+  `fill_contiguous` calls); identical under every backend.
+- `tests/boxplot_errorbar_backends_draw_calls.rs` — box plot at most
+  `(0, 30, 0)` and error bars at most `(0, 24, 0)` on the same columns,
+  with error bars required to keep 0 `draw_iter` px; the same bounds under
+  every backend.
+- `tests/curve_backends_draw_calls.rs` — cubic spline: 56 `draw_iter`
+  calls / 180 px; Catmull-Rom: 56 / 319 px, except `integer-math`, which
+  pins 316 px; identical across the other backends.
+- `tests/stacked_bar_backends_draw_calls.rs` — 18 `fill_solid` calls /
+  51525 px, 0 `draw_iter`; identical on all five backends (fixed-point and
+  CORDIC rounding may move a segment edge but must not push segments onto
+  the per-pixel path).
+- `tests/stacked_line_backends_draw_calls.rs` — 15 `draw_iter` calls /
+  1823 px and 1922 `fill_solid` / 58038 px; identical on all five backends
+  (the stacked path rounds to integer pixels and does not go through the
+  backend trig).
+- `tests/dashboard_backends_render_baseline.rs` — pixel baseline (FNV-1a
+  over x, y and colour, plus the lit-pixel count) of a 128x96 dashboard
+  with line and gauge panels; the hash is identical for `floating-point`,
+  `libm-math` and `integer-math` (`0x1a713c2c4f23780c`, 11844 lit px), and
+  `fixed-point` and `cordic-math` pin their own hashes.
+
+Where the counts are identical across backends, one table serves all five;
+where a backend rounds geometry differently (the gauge under fixed-point
+and CORDIC, the curve under integer-math, the dashboard pixels), each
+backend pins its own values, so a per-pixel fallback cannot hide in any of
+them.
+
 ### Per-chart notes
 
 - **Gauge.** After the span fix there is no `draw_iter` pixel left on a
@@ -255,10 +369,14 @@ Sources of the "before" figures:
   buffer; c34eb98 (another plan) shrank it to 4096 B and the
   `draw_with_collisions` frame went from 10424 B to 6320 B. What is left is
   the 4 KiB buffer itself.
-- **Stacked bars.** Measured only. 18 calls, no per-pixel work. The stack
-  figure is dominated by the 17 KiB data the scenario holds.
+- **Stacked bars.** Measured only. 18 `fill_solid` calls / 51525 px, no
+  per-pixel work (pinned per backend by
+  `tests/stacked_bar_backends_draw_calls.rs`). The stack figure is
+  dominated by the 17 KiB data the scenario holds.
 - **Stacked lines.** Measured only. 1937 calls: 1922 `fill_solid` (area fills
-  per row) and 15 `draw_iter` calls with 1823 pixels (the lines).
+  per row) and 15 `draw_iter` calls with 1823 pixels (the lines); pinned per
+  backend by `tests/stacked_line_backends_draw_calls.rs`, identical on all
+  five backends.
 - **Curve.** Measured only. 56 `draw_iter` calls for 171 pixels at 128x64
   (the curve is drawn through `draw_iter`); static frames: `draw_curve` 3232 B (about
   3.3 KiB), the largest library frame on the curve path.
@@ -304,9 +422,10 @@ These were found while measuring and are not changed by this plan.
   buffer (frame 10424 B); it is now 4096 B (frame 6320 B, c34eb98), so what
   remains is whether 256 entries is the right capacity. Both files belong
   to #709.
-- **Stacked data on the stack (#709).** `stackedline3x16` (53724 B) and
-  `stackedbar3x6` (36420 B) are the two scenarios over the 24 KiB RAM
-  model, mostly the data they hold (see "Outliers that remain" above).
+- **Stacked data on the stack (#709).** `stackedline3x16` (36580 B at
+  c3317c5, 53724 B at 6531b89) and `stackedbar3x6` (36556 B) are the two
+  scenarios over the 24 KiB RAM model, mostly the data they hold (see
+  "Outliers that remain" above).
 - **Curve and line frames (#709).** The two frames named here before are
   gone: `LineChart::draw_smoothed` went from 12464 B to 264 B and the
   4192 B `CurveInterpolator::linear_interpolation` frame no longer exists
