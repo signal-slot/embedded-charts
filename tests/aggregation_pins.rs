@@ -75,27 +75,41 @@ enum Op {
     Uniform(usize),
 }
 
+fn agg_cfg(
+    strategy: AggregationStrategy,
+    target_points: usize,
+    preserve_endpoints: bool,
+    min_group_size: usize,
+) -> AggregationConfig {
+    let mut c = AggregationConfig::default();
+    c.strategy = strategy;
+    c.target_points = target_points;
+    c.preserve_endpoints = preserve_endpoints;
+    c.min_group_size = min_group_size;
+    c
+}
+
+fn down_cfg(
+    max_points: usize,
+    preserve_endpoints: bool,
+    min_reduction_ratio: f32,
+) -> DownsamplingConfig {
+    let mut c = DownsamplingConfig::default();
+    c.max_points = max_points;
+    c.preserve_endpoints = preserve_endpoints;
+    c.min_reduction_ratio = min_reduction_ratio;
+    c
+}
+
 fn run(s: &Series, op: Op) -> Result<Series, DataError> {
     match op {
         Op::Agg(strategy, target_points, preserve_endpoints, min_group_size) => s.aggregate::<256>(
-            &AggregationConfig::new()
-                .with_strategy(strategy)
-                .with_target_points(target_points)
-                .with_preserve_endpoints(preserve_endpoints)
-                .with_min_group_size(min_group_size),
+            &agg_cfg(strategy, target_points, preserve_endpoints, min_group_size),
         ),
         Op::Lttb(max_points, preserve_endpoints, min_reduction_ratio) => s.downsample_lttb::<256>(
-            &DownsamplingConfig::new()
-                .with_max_points(max_points)
-                .with_preserve_endpoints(preserve_endpoints)
-                .with_min_reduction_ratio(min_reduction_ratio),
+            &down_cfg(max_points, preserve_endpoints, min_reduction_ratio),
         ),
-        Op::Uniform(max_points) => s.downsample_uniform::<256>(
-            &DownsamplingConfig::new()
-                .with_max_points(max_points)
-                .with_preserve_endpoints(true)
-                .with_min_reduction_ratio(1.0),
-        ),
+        Op::Uniform(max_points) => s.downsample_uniform::<256>(&down_cfg(max_points, true, 1.0)),
     }
 }
 
@@ -3240,15 +3254,13 @@ fn uniform_literals() {
 #[test]
 fn output_capacity_errors() {
     let s = build(Shape::Sine, 16);
-    let cfg = AggregationConfig::new()
-        .with_strategy(AggregationStrategy::Mean)
-        .with_target_points(8)
-        .with_preserve_endpoints(true)
-        .with_min_group_size(1);
+    let cfg = agg_cfg(AggregationStrategy::Mean, 8, true, 1);
     assert_eq!(s.aggregate::<4>(&cfg).err(), Some(DataError::BufferFull));
-    let pass = cfg.with_target_points(16);
+    let mut pass = cfg;
+    pass.target_points = 16;
     assert_eq!(s.aggregate::<4>(&pass).err(), Some(DataError::BufferFull));
-    let d = DownsamplingConfig::new().with_max_points(8);
+    let mut d = DownsamplingConfig::default();
+    d.max_points = 8;
     assert_eq!(
         s.downsample_lttb::<4>(&d).err(),
         Some(DataError::BufferFull)
@@ -3257,7 +3269,8 @@ fn output_capacity_errors() {
         s.downsample_uniform::<4>(&d).err(),
         Some(DataError::BufferFull)
     );
-    let big = DownsamplingConfig::new().with_max_points(20);
+    let mut big = DownsamplingConfig::default();
+    big.max_points = 20;
     assert_eq!(
         s.downsample_uniform::<4>(&big).err(),
         Some(DataError::BufferFull)
