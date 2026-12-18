@@ -4,8 +4,7 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::scatter::*;
-use embedded_charts::chart::scatter::{BorderStyle, LinePattern};
+use embedded_charts::chart::{BorderStyle, LinePattern, *};
 use embedded_charts::prelude::*;
 use embedded_graphics::{pixelcolor::Rgb565, primitives::Rectangle};
 use proptest::prelude::*;
