@@ -503,18 +503,40 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     }
 
     /// Downsample data by taking every nth point
+    ///
+    /// Returns the result by value; see [`downsample_into`](Self::downsample_into)
+    /// to fill a caller-owned buffer instead.
+    ///
+    /// A factor of 0 means "no downsampling" (and would be `% 0`); it behaves
+    /// like a factor of 1.
     pub fn downsample(&self, factor: usize) -> heapless::Vec<Point2D, N> {
         let mut result = heapless::Vec::new();
+        self.downsample_into(factor, &mut result);
+        result
+    }
+
+    /// Downsample into a caller-owned buffer, which is cleared first
+    ///
+    /// Same points and order as [`downsample`](Self::downsample), without
+    /// returning a capacity-sized `Vec` by value. A factor of 0 means "no
+    /// downsampling" and behaves like a factor of 1.
+    pub fn downsample_into(&self, factor: usize, out: &mut heapless::Vec<Point2D, N>) {
+        out.clear();
+        for point in self.downsample_iter(factor) {
+            let _ = out.push(point);
+        }
+    }
+
+    /// Iterate over every nth point (storage order) without materialising it
+    ///
+    /// A factor of 0 means "no downsampling" and behaves like a factor of 1.
+    pub fn downsample_iter(&self, factor: usize) -> impl Iterator<Item = Point2D> + '_ {
         // Factor 0 means "no downsampling" (and `% 0` would panic).
         let factor = factor.max(1);
-
-        for (i, point) in self.iter().enumerate() {
-            if i % factor == 0 {
-                let _ = result.push(*point);
-            }
-        }
-
-        result
+        self.iter()
+            .enumerate()
+            .filter(move |(i, _)| i % factor == 0)
+            .map(|(_, p)| *p)
     }
 
     /// Get the rate of change between the newest and oldest points
