@@ -505,6 +505,27 @@ where
         Ok(index)
     }
 
+    /// Add an empty series in place and return a mutable reference to it.
+    ///
+    /// Same state, index and [`DataError::BufferFull`] behaviour as
+    /// [`add_series`](Self::add_series) with an empty series, but the series
+    /// is never built on the caller's stack and moved in. Its index is
+    /// `series_count() - 1` after the call.
+    pub fn push_series(&mut self, label: &str) -> DataResult<&mut StaticDataSeries<T, POINTS>> {
+        if self.series.is_full() {
+            return Err(DataError::BufferFull);
+        }
+        let mut series = StaticDataSeries::new();
+        if !label.is_empty() {
+            series.set_label(label);
+        }
+        self.series
+            .push(series)
+            .map_err(|_| DataError::BufferFull)?;
+        let last = self.series.len() - 1;
+        Ok(&mut self.series[last])
+    }
+
     /// Get a reference to a series by index
     pub fn get_series(&self, index: usize) -> Option<&StaticDataSeries<T, POINTS>> {
         self.series.get(index)
@@ -648,7 +669,7 @@ where
 
     /// Clear all data
     pub fn clear(&mut self) {
-        self.buffer = [None; N];
+        self.buffer.fill(None);
         self.head = 0;
         self.count = 0;
         self.full = false;
