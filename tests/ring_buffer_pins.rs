@@ -32,32 +32,11 @@ fn take(log: &Mutex<Vec<RingBufferEvent>>) -> Vec<RingBufferEvent> {
 }
 
 fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-    let mut c = RingBufferConfig::default();
-    c.overflow_mode = mode;
-    c.enable_events = events;
-    c.preallocate = false;
-    c.track_bounds = true;
-    c
-=======
-=======
->>>>>>> 2372c87 (test: build non-exhaustive configs without struct literals in pin tests)
-=======
->>>>>>> 2372c87 (test: build non-exhaustive configs without struct literals in pin tests)
     RingBufferConfig::new()
         .with_overflow_mode(mode)
         .with_enable_events(events)
         .with_preallocate(false)
         .with_track_bounds(true)
-<<<<<<< HEAD
-<<<<<<< HEAD
->>>>>>> 2372c87 (test: build non-exhaustive configs without struct literals in pin tests)
-=======
->>>>>>> 2372c87 (test: build non-exhaustive configs without struct literals in pin tests)
-=======
->>>>>>> 2372c87 (test: build non-exhaustive configs without struct literals in pin tests)
 }
 
 fn p(i: usize) -> Point2D {
