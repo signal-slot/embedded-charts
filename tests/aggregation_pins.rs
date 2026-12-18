@@ -81,12 +81,11 @@ fn agg_cfg(
     preserve_endpoints: bool,
     min_group_size: usize,
 ) -> AggregationConfig {
-    let mut c = AggregationConfig::default();
-    c.strategy = strategy;
-    c.target_points = target_points;
-    c.preserve_endpoints = preserve_endpoints;
-    c.min_group_size = min_group_size;
-    c
+    AggregationConfig::new()
+        .with_strategy(strategy)
+        .with_target_points(target_points)
+        .with_preserve_endpoints(preserve_endpoints)
+        .with_min_group_size(min_group_size)
 }
 
 fn down_cfg(
@@ -94,11 +93,10 @@ fn down_cfg(
     preserve_endpoints: bool,
     min_reduction_ratio: f32,
 ) -> DownsamplingConfig {
-    let mut c = DownsamplingConfig::default();
-    c.max_points = max_points;
-    c.preserve_endpoints = preserve_endpoints;
-    c.min_reduction_ratio = min_reduction_ratio;
-    c
+    DownsamplingConfig::new()
+        .with_max_points(max_points)
+        .with_preserve_endpoints(preserve_endpoints)
+        .with_min_reduction_ratio(min_reduction_ratio)
 }
 
 fn run(s: &Series, op: Op) -> Result<Series, DataError> {
@@ -3254,12 +3252,19 @@ fn uniform_literals() {
 #[test]
 fn output_capacity_errors() {
     let s = build(Shape::Sine, 16);
-    let cfg = agg_cfg(AggregationStrategy::Mean, 8, true, 1);
+    let cfg = AggregationConfig::new()
+        .with_strategy(AggregationStrategy::Mean)
+        .with_target_points(8)
+        .with_preserve_endpoints(true)
+        .with_min_group_size(1);
     assert_eq!(s.aggregate::<4>(&cfg).err(), Some(DataError::BufferFull));
-    let pass = agg_cfg(AggregationStrategy::Mean, 16, true, 1);
+    let pass = AggregationConfig::new()
+        .with_strategy(AggregationStrategy::Mean)
+        .with_target_points(16)
+        .with_preserve_endpoints(true)
+        .with_min_group_size(1);
     assert_eq!(s.aggregate::<4>(&pass).err(), Some(DataError::BufferFull));
-    let mut d = DownsamplingConfig::default();
-    d.max_points = 8;
+    let d = DownsamplingConfig::new().with_max_points(8);
     assert_eq!(
         s.downsample_lttb::<4>(&d).err(),
         Some(DataError::BufferFull)
@@ -3268,8 +3273,7 @@ fn output_capacity_errors() {
         s.downsample_uniform::<4>(&d).err(),
         Some(DataError::BufferFull)
     );
-    let mut big = DownsamplingConfig::default();
-    big.max_points = 20;
+    let big = DownsamplingConfig::new().with_max_points(20);
     assert_eq!(
         s.downsample_uniform::<4>(&big).err(),
         Some(DataError::BufferFull)
