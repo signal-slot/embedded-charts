@@ -229,9 +229,10 @@ MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes):
 | Image | text | data | bss |
 |---|---|---|---|
 | before the command port (commit ca5e5e9) | 21516 | 0 | 2124 |
-| with chart-bench commands and the MEASURING.md commands (link-time, host build at 038dd9e) | 24060 | 0 | 2256 |
+| with chart-bench commands and the MEASURING.md commands (link-time, rustc 1.100.1) | 24380 | 0 | 2256 |
 
 The image grew by about 2.5 KiB text over the first row. Core Basic: not built in this change, so no new size.
+The sizes are link-time figures from `cargo build --release --locked`, not on-board measurements, and they move with the compiler version. The 24380-byte text+data leaves 4292 bytes under the 28672-byte (28 KiB) budget.
 The earlier application image (before the commands) was about 114 KiB.
 
 ## Building the Core Basic firmware
