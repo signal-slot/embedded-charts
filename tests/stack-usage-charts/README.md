@@ -11,7 +11,12 @@ of plan #717.
 scripts/stack_usage_charts.sh              # build, run, print the table
 scripts/stack_usage_charts.sh --max 8192   # also fail if a scenario needs > 8192 B
 scripts/stack_usage_charts.sh --frames 15  # also list the 15 largest stack frames
+scripts/stack_usage_charts.sh --backend integer-math  # another math backend
 ```
+
+`--backend` takes `floating-point` (the default), `fixed-point`, `integer-math`,
+`cordic-math` or `libm-math`; it builds the crate with the matching crate
+feature, which forwards to the library feature of the same name.
 
 QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 `$STACK_USAGE_DEPS_DIR`/`$CONNECTED_DEPS_DIR`/`target/stack-usage-deps`) and

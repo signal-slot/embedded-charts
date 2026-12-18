@@ -32,6 +32,7 @@ fn take(log: &Mutex<Vec<RingBufferEvent>>) -> Vec<RingBufferEvent> {
 }
 
 fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
+<<<<<<< HEAD
     // `RingBufferConfig` is `#[non_exhaustive]`, so build it from `Default`.
     let mut config = RingBufferConfig::default();
     config.overflow_mode = mode;
@@ -39,6 +40,14 @@ fn cfg(mode: OverflowMode, events: bool) -> RingBufferConfig {
     config.preallocate = false;
     config.track_bounds = true;
     config
+=======
+    let mut c = RingBufferConfig::default();
+    c.overflow_mode = mode;
+    c.enable_events = events;
+    c.preallocate = false;
+    c.track_bounds = true;
+    c
+>>>>>>> 973f851 (chore: select math backend in stack_usage_charts.sh)
 }
 
 fn p(i: usize) -> Point2D {

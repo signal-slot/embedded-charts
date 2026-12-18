@@ -8,7 +8,10 @@
 # scenario and scans it afterwards, and reports over semihosting.
 #
 # Usage: scripts/stack_usage_charts.sh [--max <bytes>] [--frames <n>]
+#                                      [--backend <name>]
 #
+#   --backend <name>  math backend of the library: floating-point (default),
+#                  fixed-point, integer-math, cordic-math or libm-math
 #   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
 #                  stack in total
 #   --frames <n>   also list the <n> largest stack frames of the firmware
@@ -34,6 +37,7 @@ DEPS="${STACK_USAGE_DEPS_DIR:-${CONNECTED_DEPS_DIR:-$ROOT/target/stack-usage-dep
 
 max=""
 frames=""
+backend="floating-point"
 while [ $# -gt 0 ]; do
     case "$1" in
         --max)
@@ -44,10 +48,18 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "error: --frames needs a value" >&2; exit 2; }
             frames="$2"; shift 2 ;;
         --frames=*) frames="${1#--frames=}"; shift ;;
-        -h|--help) sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --backend)
+            [ $# -ge 2 ] || { echo "error: --backend needs a value" >&2; exit 2; }
+            backend="$2"; shift 2 ;;
+        --backend=*) backend="${1#--backend=}"; shift ;;
+        -h|--help) sed -n "2,28p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+case "$backend" in
+    floating-point|fixed-point|integer-math|cordic-math|libm-math) ;;
+    *) echo "error: unknown backend '$backend' (floating-point, fixed-point, integer-math, cordic-math, libm-math)" >&2; exit 2 ;;
+esac
 for v in "$max" "$frames"; do
     if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+$ ]]; then
         echo "error: expected a number of bytes/frames, got '$v'" >&2
@@ -127,14 +139,14 @@ fi
 log "Building tests/stack-usage-charts (release, $TARGET)..."
 # The crate's .cargo/config.toml (target, linker script) is found from the
 # working directory, so build from inside the crate.
-(cd "$CRATE" && cargo build --release --locked --quiet >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend" >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage-charts"
 # The legend/axes/grid part scenarios are a second image (feature "parts"):
 # in the same image they would share one LineChart::draw with the combined
 # scenario and change how LTO inlines it, moving the existing numbers.
 PARTS_ELF="$CRATE/target/$TARGET/release/stack-usage-charts-parts"
 cp "$ELF" "$ELF.main"
-(cd "$CRATE" && cargo build --release --locked --quiet --features parts >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend,parts" >&2)
 cp "$ELF" "$PARTS_ELF"
 mv "$ELF.main" "$ELF"
 
@@ -193,7 +205,7 @@ describe() {
 sizes="$(grep -m1 '^sizes ' <<<"$OUT" || true)"
 echo "Stack used by one draw into a 128x64 BinaryColor frame buffer, including the"
 echo "data each scenario builds on its own stack"
-echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes })"
+echo "(QEMU mps2-an505, $TARGET, math backend $backend, opt-level \"s\", LTO; ${sizes#sizes })"
 echo
 echo "| Scenario | Peak stack (bytes) | Frame FNV-1a | Lit pixels |"
 echo "|---|---:|---|---:|"
