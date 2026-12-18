@@ -171,33 +171,34 @@ where
         let y0 = ((a.1.min(b.1) - pad) as i32).max(clip_y0);
         let y1 = ((a.1.max(b.1) + pad) as i32 + 1).min(clip_y1);
 
+        // Row-wise emission, as [`fill_coverage_row`] does it for the disc
+        // paths: runs of fully covered pixels go out as one `fill_solid` of
+        // a one-pixel-high rectangle, the blended pixels between them as one
+        // `draw_iter` call each. The ownership rule is folded into the
+        // per-pixel coverage: a pixel another segment owns counts as
+        // uncovered here.
         for py in y0..=y1 {
-            for px in x0..=x1 {
+            fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
                 let p = (px as f32, py as f32);
                 let cov = coverage(p, a, b, half);
                 if cov <= 0.0 {
-                    continue;
+                    return 0.0;
                 }
                 // A pixel in reach of two consecutive segments is drawn
                 // once, by the segment covering it most (ties go to the
                 // later segment, consistently on both sides).
                 if let Some(prev) = prev {
                     if coverage(p, prev, a, half) > cov {
-                        continue;
+                        return 0.0;
                     }
                 }
                 if let Some(next) = next {
                     if coverage(p, b, next, half) >= cov {
-                        continue;
+                        return 0.0;
                     }
                 }
-                let c = if cov >= 1.0 {
-                    color
-                } else {
-                    (aa.from_rgb)(blend(bg, fg, cov))
-                };
-                target.draw_iter(core::iter::once(Pixel(Point::new(px, py), c)))?;
-            }
+                cov
+            })?;
         }
 
         let Some(n) = next else {
@@ -549,10 +550,9 @@ where
         }
         // A partial pixel: batch it with the following partial (or empty)
         // pixels up to the next fully covered one, which is left for the
-        // outer loop (its coverage is evaluated again there).
-        let first = Pixel(Point::new(px, y), from_rgb(blend(bg, fg, c)));
-        px += 1;
-        let rest = core::iter::from_fn(|| {
+        // outer loop. Coverage is evaluated again inside the iterator, so
+        // the batch carries no pixel of its own.
+        target.draw_iter(core::iter::from_fn(|| {
             while px <= x1 {
                 let c = cov(px);
                 if c >= 1.0 {
@@ -565,8 +565,7 @@ where
                 }
             }
             None
-        });
-        target.draw_iter(core::iter::once(first).chain(rest))?;
+        }))?;
     }
     Ok(())
 }
