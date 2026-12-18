@@ -2,8 +2,8 @@
 //!
 //! Press 'ESC' to exit.
 
-use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_charts::prelude::*;
 
 #[path = "../common/mod.rs"]

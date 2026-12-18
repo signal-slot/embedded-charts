@@ -38,7 +38,7 @@ fn main() -> ChartResult<()> {
     let colors = configs::standard_colors();
     let chart = BarChart::builder()
         .colors(&colors[0..5])
-        .bar_width(embedded_charts::chart::bar::BarWidth::Auto)
+        .bar_width(embedded_charts::chart::BarWidth::Auto)
         .spacing(5) // More spacing for better visibility
         .with_title("Product Sales")
         .background_color(Rgb565::WHITE)

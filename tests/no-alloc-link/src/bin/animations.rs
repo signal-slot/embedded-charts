@@ -19,13 +19,11 @@ use embedded_charts::animation::{
     ChartAnimator, EasingFunction, Interpolatable, MultiStateAnimator, StreamingAnimator,
     TimeBasedProgress,
 };
-use embedded_charts::chart::bar::AnimatedBarChart;
-use embedded_charts::chart::line::AnimatedLineChart;
-use embedded_charts::chart::stacked::{
-    AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData,
-};
 use embedded_charts::chart::traits::AnimatedChart;
 use embedded_charts::chart::traits::ChartConfig;
+use embedded_charts::chart::AnimatedBarChart;
+use embedded_charts::chart::AnimatedLineChart;
+use embedded_charts::chart::{AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData};
 use embedded_charts::data::point::{IntPoint, Point2D};
 use embedded_charts::data::series::StaticDataSeries;
 use embedded_charts::heapless;

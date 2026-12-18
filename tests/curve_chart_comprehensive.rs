@@ -14,9 +14,8 @@ mod common;
 mod curve_tests {
     use embedded_charts::{
         chart::{
-            curve::{CurveChart, CurveChartBuilder},
-            line::{MarkerShape, MarkerStyle},
             traits::{Chart, ChartConfig, Margins},
+            CurveChart, CurveChartBuilder, MarkerShape, MarkerStyle,
         },
         data::{point::Point2D, series::StaticDataSeries},
         error::{ChartError, ChartResult},
@@ -423,7 +422,7 @@ mod curve_tests {
         let mut chart: CurveChart<Rgb565> = CurveChart::new();
 
         // Test style mutation
-        let new_style = embedded_charts::chart::line::LineChartStyle {
+        let new_style = embedded_charts::chart::LineChartStyle {
             line_color: TestColors::SECONDARY,
             line_width: 4,
             fill_area: true,
@@ -478,7 +477,7 @@ mod curve_tests {
 
         // Test mutable access
         let base_chart_mut = chart.base_chart_mut();
-        let new_style = embedded_charts::chart::line::LineChartStyle {
+        let new_style = embedded_charts::chart::LineChartStyle {
             line_color: TestColors::PRIMARY,
             line_width: 5,
             fill_area: false,

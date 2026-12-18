@@ -18,8 +18,8 @@
 
 use embedded_charts::{
     chart::{
-        bar::{BarChart, BarOrientation, BarWidth},
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
+        BarChart, BarOrientation, BarWidth,
     },
     data::{point::Point2D, series::StaticDataSeries},
     style::{BorderStyle, LineStyle},
@@ -509,7 +509,7 @@ fn test_large_dataset() {
 #[test]
 #[cfg(feature = "animations")]
 fn test_animated_bar_chart() {
-    use embedded_charts::chart::bar::AnimatedBarChart;
+    use embedded_charts::chart::AnimatedBarChart;
 
     let _chart = AnimatedBarChart::<Rgb565>::new();
     // Just verify it can be created
@@ -518,7 +518,7 @@ fn test_animated_bar_chart() {
 #[test]
 #[cfg(feature = "animations")]
 fn test_animated_bar_chart_builder() {
-    use embedded_charts::chart::bar::AnimatedBarChart;
+    use embedded_charts::chart::AnimatedBarChart;
 
     let chart = AnimatedBarChart::<Rgb565>::builder()
         .bar_width(BarWidth::Fixed(15))
@@ -857,12 +857,12 @@ fn test_large_spacing_with_auto_width() {
 #[test]
 #[cfg(feature = "animations")]
 fn test_animated_bar_chart_methods() {
-    use embedded_charts::chart::bar::AnimatedBarChart;
+    use embedded_charts::chart::AnimatedBarChart;
 
     let mut chart = AnimatedBarChart::<Rgb565>::new();
 
     // Test style setter/getter
-    let style = embedded_charts::chart::bar::BarChartStyle::<Rgb565> {
+    let style = embedded_charts::chart::BarChartStyle::<Rgb565> {
         bar_width: BarWidth::Fixed(25),
         ..Default::default()
     };
@@ -888,7 +888,7 @@ fn test_animated_bar_chart_methods() {
 #[test]
 #[cfg(feature = "animations")]
 fn test_animated_bar_chart_draw() {
-    use embedded_charts::chart::bar::AnimatedBarChart;
+    use embedded_charts::chart::AnimatedBarChart;
 
     let mut display = create_test_display();
     let data = create_test_series(&[(0.0, 10.0), (1.0, 20.0)]);

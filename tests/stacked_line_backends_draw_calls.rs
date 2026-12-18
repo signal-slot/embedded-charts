@@ -142,8 +142,8 @@ fn full(w: u32, h: u32) -> Rectangle {
 /// `tests/chart_draw_call_counts.rs`, built identically (the `sin` here is
 /// the host `f32::sin`, the same in every backend run; only the chart's own
 /// math changes with the backend).
-fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> {
-    use embedded_charts::chart::stacked::StackedData;
+fn stacked_data() -> embedded_charts::chart::StackedData<Point2D, 256> {
+    use embedded_charts::chart::StackedData;
     let mut data = StackedData::<Point2D, 256>::new();
     let mk = |f: &dyn Fn(f32) -> f32| {
         let mut s = StaticDataSeries::<Point2D, 256>::new();
@@ -164,7 +164,7 @@ fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> 
 const NAME: &str = "stacked lines 3 layers x 6 320x240 Rgb565";
 
 fn scenario_counts() -> Counts {
-    use embedded_charts::chart::stacked::AnimatedStackedLineChart;
+    use embedded_charts::chart::AnimatedStackedLineChart;
     let chart = AnimatedStackedLineChart::<Rgb565>::new();
     let mut t = CountingTarget::<Rgb565>::new(320, 240);
     chart

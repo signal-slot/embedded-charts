@@ -163,7 +163,7 @@ fn wave(n: usize) -> StaticDataSeries<Point2D, 256> {
 
 #[cfg(feature = "gauge")]
 fn gauge_counts(zones: bool) -> Counts {
-    use embedded_charts::chart::gauge::GaugeChart;
+    use embedded_charts::chart::GaugeChart;
     let mut b = GaugeChart::<Rgb565>::builder()
         .value_range(0.0, 100.0)
         .radius(100);
@@ -235,7 +235,7 @@ fn gauge_three_zones_draw_calls() {
 
 #[cfg(feature = "scatter")]
 fn scatter_counts() -> Counts {
-    use embedded_charts::chart::scatter::{PointShape, ScatterChart};
+    use embedded_charts::chart::{PointShape, ScatterChart};
     let chart = ScatterChart::<Rgb565>::builder()
         .point_shape(PointShape::Circle)
         .point_size(5)
@@ -269,8 +269,8 @@ fn scatter_draw_calls() {
 // -------------------------------------------------------------- stacked
 
 #[cfg(feature = "stacked-charts")]
-fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> {
-    use embedded_charts::chart::stacked::StackedData;
+fn stacked_data() -> embedded_charts::chart::StackedData<Point2D, 256> {
+    use embedded_charts::chart::StackedData;
     let mut data = StackedData::<Point2D, 256>::new();
     let mk = |f: &dyn Fn(f32) -> f32| {
         let mut s = StaticDataSeries::<Point2D, 256>::new();
@@ -291,7 +291,7 @@ fn stacked_data() -> embedded_charts::chart::stacked::StackedData<Point2D, 256> 
 #[cfg(feature = "stacked-charts")]
 #[test]
 fn stacked_bars_draw_calls() {
-    use embedded_charts::chart::stacked::AnimatedStackedBarChart;
+    use embedded_charts::chart::AnimatedStackedBarChart;
     let chart = AnimatedStackedBarChart::<Rgb565>::new();
     let mut t = CountingTarget::<Rgb565>::new(320, 240);
     chart
@@ -308,7 +308,7 @@ fn stacked_bars_draw_calls() {
 #[cfg(feature = "stacked-charts")]
 #[test]
 fn stacked_lines_draw_calls() {
-    use embedded_charts::chart::stacked::AnimatedStackedLineChart;
+    use embedded_charts::chart::AnimatedStackedLineChart;
     let chart = AnimatedStackedLineChart::<Rgb565>::new();
     let mut t = CountingTarget::<Rgb565>::new(320, 240);
     chart
@@ -332,7 +332,7 @@ fn stacked_lines_draw_calls() {
 #[cfg(feature = "line")]
 #[test]
 fn curve_draw_calls() {
-    use embedded_charts::chart::curve::CurveChart;
+    use embedded_charts::chart::CurveChart;
     let chart = CurveChart::<BinaryColor>::builder()
         .line_color(BinaryColor::On)
         .build()
@@ -349,7 +349,7 @@ fn curve_draw_calls() {
 #[cfg(feature = "heatmap")]
 #[test]
 fn heatmap_draw_calls() {
-    use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+    use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
     let ramp =
         ColorRamp::<Rgb565, 8>::from_colors(&[Rgb565::BLUE, Rgb565::GREEN, Rgb565::RED]).unwrap();
     let chart = HeatmapChart::<Rgb565, 8>::builder()
@@ -372,7 +372,7 @@ fn heatmap_draw_calls() {
 #[cfg(feature = "box-plot")]
 #[test]
 fn box_plot_draw_calls() {
-    use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+    use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
     let chart = BoxPlotChart::<Rgb565>::builder().build().unwrap();
     let mut data = BoxPlotData::<8>::default();
     for i in 0..5 {
@@ -390,9 +390,7 @@ fn box_plot_draw_calls() {
 #[cfg(feature = "error-bars")]
 #[test]
 fn error_bars_draw_calls() {
-    use embedded_charts::chart::error_bar::{
-        ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
-    };
+    use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
     let renderer = ErrorBarRenderer::<Rgb565>::builder()
         .color(Rgb565::WHITE)
         .build();
@@ -446,7 +444,7 @@ fn legend_draw_calls() {
 fn line_axes_grid_legend_draw_calls() {
     use embedded_charts::{
         axes::{AxisOrientation, AxisPosition, LinearAxis},
-        chart::line::LineChart,
+        chart::LineChart,
         grid::GridSystem,
         legend::{LegendRenderer, StandardLegendRenderer},
     };
@@ -501,7 +499,7 @@ fn line_axes_grid_legend_draw_calls() {
 #[test]
 fn dashboard_two_panels_draw_calls() {
     use embedded_charts::{
-        chart::{bar::BarChart, line::LineChart},
+        chart::{BarChart, LineChart},
         dashboard::{GridPosition, SimpleDashboard},
     };
     let dash = SimpleDashboard::new(1, 2, 8);
@@ -547,10 +545,8 @@ fn dashboard_two_panels_draw_calls() {
 fn dashboard_panels_add_no_draw_calls() {
     use embedded_charts::{
         chart::{
-            bar::BarChart,
-            error_bar::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue},
-            gauge::GaugeChart,
-            heatmap::{ColorRamp, HeatmapChart, HeatmapData},
+            BarChart, ColorRamp, ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
+            GaugeChart, HeatmapChart, HeatmapData,
         },
         dashboard::{GridPosition, SimpleDashboard},
     };

@@ -8,7 +8,7 @@
 #![cfg(feature = "heatmap")]
 #![allow(dead_code, unused_imports)]
 
-use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 /// Counts calls; draws nothing.

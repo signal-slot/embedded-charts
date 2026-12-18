@@ -20,10 +20,7 @@
 #![cfg(all(feature = "anti-aliasing", feature = "scatter"))]
 
 use embedded_charts::{
-    chart::{
-        scatter::{BorderStyle, PointShape, ScatterChart},
-        traits::Chart,
-    },
+    chart::{traits::Chart, BorderStyle, PointShape, ScatterChart},
     data::{point::Point2D, series::StaticDataSeries},
     render::aa::{draw_aa_ring, fill_aa_circle, AntiAlias},
 };

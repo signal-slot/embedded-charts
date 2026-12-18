@@ -180,8 +180,8 @@ mod with_axes {
     use embedded_charts::{
         axes::{linear::LinearAxis, style::AxisStyle, traits::Axis, AxisOrientation, AxisPosition},
         chart::{
-            line::LineChart,
             traits::{Chart, ChartBuilder, ChartConfig},
+            LineChart,
         },
         data::{point::Point2D, series::StaticDataSeries},
         legend::{

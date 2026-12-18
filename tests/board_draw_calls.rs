@@ -19,9 +19,8 @@
 
 use embedded_charts::{
     chart::{
-        bar::{BarChart, BarWidth},
-        line::LineChart,
         traits::{Chart, ChartBuilder, ChartConfig},
+        BarChart, BarWidth, LineChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

@@ -18,10 +18,8 @@
 use embedded_charts::{
     animation::Interpolatable,
     chart::{
-        stacked::{
-            AnimatedStackedBarChart, AnimatedStackedLineChart, StackedBarWidth, StackedData,
-        },
         traits::{Chart, ChartConfig, Margins},
+        AnimatedStackedBarChart, AnimatedStackedLineChart, StackedBarWidth, StackedData,
     },
     data::{
         point::Point2D,

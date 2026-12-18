@@ -5,7 +5,7 @@
 //! every math backend.
 //!
 //! ```
-//! use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+//! use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 //! use embedded_graphics::{pixelcolor::BinaryColor, prelude::*, primitives::Rectangle};
 //!
 //! let ramp = ColorRamp::<BinaryColor, 4>::from_colors(&[BinaryColor::Off, BinaryColor::On])

@@ -2,7 +2,7 @@
 //!
 //! Press 'ESC' to exit.
 
-use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 use embedded_charts::prelude::*;
 
 #[path = "../common/mod.rs"]

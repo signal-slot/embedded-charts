@@ -32,9 +32,8 @@
 
 use embedded_charts::{
     chart::{
-        gauge::{GaugeChart, GaugeType, NeedleShape},
         traits::{Chart, ChartBuilder, ChartConfig},
-        LineChart,
+        GaugeChart, GaugeType, LineChart, NeedleShape,
     },
     dashboard::{DashboardLayout, SimpleDashboard},
     data::{Point2D, StaticDataSeries},

@@ -52,7 +52,7 @@ fn viewport() -> Rectangle {
 #[cfg(feature = "heatmap")]
 #[test]
 fn heatmap_draws() {
-    use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+    use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 
     let mut data = HeatmapData::<4, 3>::new();
     for r in 0..3 {
@@ -76,7 +76,7 @@ fn heatmap_draws() {
 #[cfg(feature = "box-plot")]
 #[test]
 fn box_plot_draws() {
-    use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+    use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 
     let mut data = BoxPlotData::<4>::new();
     for (a, b, c, e, f) in [
@@ -101,9 +101,7 @@ fn box_plot_draws() {
 #[cfg(feature = "error-bars")]
 #[test]
 fn error_bars_draw() {
-    use embedded_charts::chart::error_bar::{
-        ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
-    };
+    use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
     use embedded_charts::data::point::Point2D;
 
     let mut data = ErrorBarData::<4>::new();

@@ -172,6 +172,22 @@
 //! # }
 //! ```
 //!
+//! ## One path per chart type
+//!
+//! Every chart type, builder and style lives at the flat path
+//! `embedded_charts::chart::<Name>` (for example `chart::LineChart` or `chart::GaugeChart`).
+//! The per-type modules (`line`, `bar`, `pie`, `scatter`, `gauge`, `stacked`, `custom`,
+//! `heatmap`, `boxplot`, `error_bar`, `curve`) are private, so the submodule path does not
+//! compile:
+//!
+//! ```compile_fail
+//! use embedded_charts::chart::line::LineChart;
+//! ```
+//!
+//! ```compile_fail
+//! use embedded_charts::chart::bar::BarWidth;
+//! ```
+//!
 //! ## Chart Traits
 //!
 //! All charts implement the core [`Chart`] trait, which provides:
@@ -203,73 +219,96 @@
 //! # }
 //! ```
 
+// The per-type modules are private: every chart type has one public path, the flat
+// `embedded_charts::chart::<Name>` re-export below (API review D5).
 #[cfg(feature = "bar")]
-pub mod bar;
+mod bar;
 #[cfg(feature = "line")]
-pub mod line;
+mod line;
 #[cfg(feature = "pie")]
-pub mod pie;
+mod pie;
 pub mod traits;
 
 #[cfg(feature = "scatter")]
-pub mod scatter;
+mod scatter;
 
 #[cfg(feature = "gauge")]
-pub mod gauge;
+mod gauge;
 
 #[cfg(feature = "gauge")]
 mod gauge_spans;
 
 #[cfg(feature = "stacked-charts")]
-pub mod stacked;
+mod stacked;
 
 #[cfg(feature = "custom")]
-pub mod custom;
+mod custom;
 
 #[cfg(feature = "heatmap")]
-pub mod heatmap;
+mod heatmap;
 
 #[cfg(feature = "box-plot")]
-pub mod boxplot;
+mod boxplot;
 
 #[cfg(feature = "error-bars")]
-pub mod error_bar;
+mod error_bar;
 
 // Crate-internal helper that turns a solid axis-aligned line into a `fill_solid` rectangle, so the
 // line is drawn with one fill call instead of pixel by pixel.
 pub(crate) mod axis_line;
 
 #[cfg(feature = "line")]
-pub mod curve;
+mod curve;
 
+#[cfg(all(feature = "bar", feature = "animations"))]
+pub use bar::{AnimatedBarChart, AnimatedBarChartBuilder};
 #[cfg(feature = "bar")]
-pub use bar::*;
+pub use bar::{BarChart, BarChartBuilder, BarChartStyle, BarOrientation, BarWidth};
+
+#[cfg(all(feature = "line", feature = "animations"))]
+pub use line::{AnimatedLineChart, AnimatedLineChartBuilder};
 #[cfg(feature = "line")]
-pub use line::*;
+pub use line::{LineChart, LineChartBuilder, LineChartStyle, MarkerShape, MarkerStyle};
+
 #[cfg(feature = "pie")]
-pub use pie::*;
+pub use pie::{LabelStyle, PieChart, PieChartBuilder, PieChartStyle, PieSlice};
 pub use traits::*;
 
 #[cfg(feature = "scatter")]
-pub use scatter::*;
+pub use scatter::{
+    BorderStyle, CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy,
+    ConnectionStyle, LinePattern, PointShape, PointStyle, ScatterChart, ScatterChartBuilder,
+    ScatterChartStyle, SizeMapping, SizeScaling,
+};
 
 #[cfg(feature = "gauge")]
-pub use gauge::*;
+pub use gauge::{
+    ArcStyle, CenterStyle, GaugeChart, GaugeChartBuilder, GaugeChartStyle, GaugeType, NeedleShape,
+    NeedleStyle, ThresholdZone, TickStyle, ValueDisplayPosition, ValueDisplayStyle, ValueFormat,
+    ValueRange,
+};
 
 #[cfg(feature = "stacked-charts")]
-pub use stacked::*;
+pub use stacked::{
+    AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
+    AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData,
+};
 
 #[cfg(feature = "custom")]
-pub use custom::*;
+pub use custom::{CustomChart, CustomChartBuilder};
 
 #[cfg(feature = "heatmap")]
-pub use heatmap::*;
+pub use heatmap::{ColorRamp, HeatmapChart, HeatmapChartBuilder, HeatmapData, HeatmapStyle};
 
 #[cfg(feature = "box-plot")]
-pub use boxplot::*;
+pub use boxplot::{
+    BoxPlotChart, BoxPlotChartBuilder, BoxPlotData, BoxPlotStats, BoxPlotStyle, BoxWidth,
+};
 
 #[cfg(feature = "error-bars")]
-pub use error_bar::*;
+pub use error_bar::{
+    ErrorBarData, ErrorBarRenderer, ErrorBarRendererBuilder, ErrorBarStyle, ErrorPoint, ErrorValue,
+};
 
 #[cfg(feature = "line")]
-pub use curve::*;
+pub use curve::{CurveChart, CurveChartBuilder};

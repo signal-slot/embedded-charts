@@ -6,8 +6,8 @@
 //! not expected to match these constants.
 #![cfg(all(feature = "scatter", not(feature = "anti-aliasing")))]
 
-use embedded_charts::chart::scatter::{BorderStyle, PointShape, PointStyle, ScatterChart};
 use embedded_charts::chart::traits::Chart;
+use embedded_charts::chart::{BorderStyle, PointShape, PointStyle, ScatterChart};
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{
     draw_target::DrawTarget,

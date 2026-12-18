@@ -478,7 +478,7 @@ pub use crate::math::interpolation::{InterpolationConfig, InterpolationType};
 pub use crate::chart::{BarChart, BarChartBuilder, BarChartStyle, BarOrientation};
 
 #[cfg(feature = "bar")]
-pub use crate::chart::bar::BarWidth;
+pub use crate::chart::BarWidth;
 
 #[cfg(feature = "pie")]
 pub use crate::chart::{PieChart, PieChartBuilder, PieChartStyle};
@@ -496,7 +496,7 @@ pub use crate::chart::{
 };
 
 #[cfg(feature = "stacked-charts")]
-pub use crate::chart::stacked::{
+pub use crate::chart::{
     AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart,
     AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData,
 };

@@ -5,8 +5,8 @@
 
 use embedded_charts::{
     chart::{
-        line::{LineChart, MarkerShape, MarkerStyle},
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
+        LineChart, MarkerShape, MarkerStyle,
     },
     data::{
         OverflowMode, Point2D, PointRingBuffer, RingBuffer, RingBufferConfig, RingBufferEvent,

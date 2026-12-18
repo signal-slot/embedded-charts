@@ -69,8 +69,8 @@ fn series(
 mod line {
     use super::*;
     use embedded_charts::chart::{
-        line::LineChart,
         traits::{Chart, ChartBuilder},
+        LineChart,
     };
 
     #[test]
@@ -91,8 +91,8 @@ mod line {
 mod bar {
     use super::*;
     use embedded_charts::chart::{
-        bar::BarChart,
         traits::{Chart, ChartBuilder},
+        BarChart,
     };
 
     #[test]
@@ -113,8 +113,8 @@ mod bar {
 mod pie {
     use super::*;
     use embedded_charts::chart::{
-        pie::PieChart,
         traits::{Chart, ChartBuilder},
+        PieChart,
     };
 
     #[test]
@@ -137,8 +137,8 @@ mod pie {
 mod donut {
     use super::*;
     use embedded_charts::chart::{
-        pie::PieChart,
         traits::{Chart, ChartBuilder},
+        PieChart,
     };
 
     #[test]
@@ -162,8 +162,8 @@ mod donut {
 mod scatter {
     use super::*;
     use embedded_charts::chart::{
-        scatter::{PointShape, ScatterChart},
         traits::{Chart, ChartBuilder},
+        PointShape, ScatterChart,
     };
 
     #[test]
@@ -186,8 +186,8 @@ mod scatter {
 mod gauge {
     use super::*;
     use embedded_charts::chart::{
-        gauge::{GaugeChart, GaugeType},
         traits::{Chart, ChartBuilder},
+        GaugeChart, GaugeType,
     };
     use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 
@@ -226,7 +226,7 @@ mod gauge {
 #[cfg(feature = "custom")]
 mod custom {
     use super::*;
-    use embedded_charts::chart::custom::CustomChart;
+    use embedded_charts::chart::CustomChart;
 
     /// `CustomChart` has no draw path; building it is the smallest entry point.
     #[test]
@@ -238,7 +238,7 @@ mod custom {
 #[cfg(feature = "heatmap")]
 mod heatmap {
     use super::*;
-    use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+    use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 
     #[test]
     fn draws() {
@@ -260,7 +260,7 @@ mod heatmap {
 #[cfg(feature = "box-plot")]
 mod box_plot {
     use super::*;
-    use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+    use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 
     #[test]
     fn draws() {
@@ -284,9 +284,7 @@ mod box_plot {
 #[cfg(feature = "error-bars")]
 mod error_bars {
     use super::*;
-    use embedded_charts::chart::error_bar::{
-        ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
-    };
+    use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
     use embedded_charts::data::{bounds::DataBounds, point::Point2D};
 
     #[test]
@@ -342,8 +340,8 @@ mod interaction {
 mod stacked_bars {
     use super::*;
     use embedded_charts::chart::{
-        stacked::{AnimatedStackedBarChart, StackedData},
         traits::{Chart, ChartConfig},
+        AnimatedStackedBarChart, StackedData,
     };
     use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 
@@ -372,8 +370,8 @@ mod stacked_bars {
 mod stacked_lines {
     use super::*;
     use embedded_charts::chart::{
-        stacked::{AnimatedStackedLineChart, StackedData},
         traits::{Chart, ChartConfig},
+        AnimatedStackedLineChart, StackedData,
     };
     use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 

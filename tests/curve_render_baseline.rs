@@ -18,8 +18,8 @@
 
 use embedded_charts::{
     chart::{
-        curve::CurveChart,
         traits::{Chart, ChartConfig},
+        CurveChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
     math::interpolation::InterpolationType,

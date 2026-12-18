@@ -8,8 +8,8 @@
 
 use embedded_charts::{
     chart::{
-        scatter::{PointShape, ScatterChart},
         traits::{Chart, ChartConfig},
+        PointShape, ScatterChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

@@ -18,15 +18,10 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use embedded_charts::{
     axes::{AxisOrientation, AxisPosition, LinearAxis},
     chart::{
-        boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats},
-        curve::CurveChart,
-        error_bar::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue},
-        gauge::GaugeChart,
-        heatmap::{ColorRamp, HeatmapChart, HeatmapData},
-        line::LineChart,
-        scatter::ScatterChart,
-        stacked::{AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData},
         traits::{Chart, ChartBuilder},
+        AnimatedStackedBarChart, AnimatedStackedLineChart, BoxPlotChart, BoxPlotData, BoxPlotStats,
+        ColorRamp, CurveChart, ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue, GaugeChart,
+        HeatmapChart, HeatmapData, LineChart, ScatterChart, StackedData,
     },
     dashboard::{GridPosition, SimpleDashboard},
     data::{point::Point2D, series::StaticDataSeries},

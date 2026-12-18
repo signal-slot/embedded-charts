@@ -11,8 +11,8 @@ mod common;
 
 use common::{NullTarget, H, W};
 use core::hint::black_box;
-use embedded_charts::chart::line::LineChart;
 use embedded_charts::chart::traits::{Chart, ChartBuilder};
+use embedded_charts::chart::LineChart;
 use embedded_charts::data::{Point2D, StaticDataSeries};
 use embedded_charts::memory::pool::{MemoryPoolManager, PoolSize};
 use embedded_charts::memory::{

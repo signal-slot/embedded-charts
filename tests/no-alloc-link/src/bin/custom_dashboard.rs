@@ -10,9 +10,9 @@ mod common;
 
 use common::{NullTarget, H, W};
 use core::hint::black_box;
-use embedded_charts::chart::custom::CustomChart;
-use embedded_charts::chart::line::LineChart;
 use embedded_charts::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
+use embedded_charts::chart::CustomChart;
+use embedded_charts::chart::LineChart;
 use embedded_charts::dashboard::{
     DashboardLayout, GridLayout, GridPosition, LayoutPreset, SimpleDashboard,
 };

@@ -4,8 +4,8 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
 use robustness_support::*;

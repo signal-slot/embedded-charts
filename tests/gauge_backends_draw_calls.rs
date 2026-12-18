@@ -20,8 +20,8 @@
 
 use embedded_charts::{
     chart::{
-        gauge::{GaugeChart, GaugeType, NeedleShape},
         traits::{Chart, ChartConfig},
+        GaugeChart, GaugeType, NeedleShape,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

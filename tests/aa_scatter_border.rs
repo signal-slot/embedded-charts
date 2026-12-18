@@ -9,8 +9,8 @@
 
 #![cfg(all(feature = "anti-aliasing", feature = "scatter"))]
 
-use embedded_charts::chart::scatter::{BorderStyle, ScatterChart};
 use embedded_charts::chart::traits::{Chart, ChartConfig};
+use embedded_charts::chart::{BorderStyle, ScatterChart};
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{
     pixelcolor::{BinaryColor, Rgb565, Rgb888, RgbColor},

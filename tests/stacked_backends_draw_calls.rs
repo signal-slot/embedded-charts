@@ -9,8 +9,8 @@
 
 use embedded_charts::{
     chart::{
-        stacked::{AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData},
         traits::{Chart, ChartConfig},
+        AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

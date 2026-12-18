@@ -21,13 +21,13 @@ use embedded_charts::chart::traits::Chart;
 use embedded_charts::chart::traits::ChartBuilder;
 
 #[cfg(feature = "line")]
-use embedded_charts::chart::line::LineChart;
+use embedded_charts::chart::LineChart;
 
 #[cfg(feature = "bar")]
-use embedded_charts::chart::bar::BarChart;
+use embedded_charts::chart::BarChart;
 
 #[cfg(feature = "pie")]
-use embedded_charts::chart::pie::PieChart;
+use embedded_charts::chart::PieChart;
 
 #[cfg(any(
     feature = "line",
@@ -42,10 +42,10 @@ use embedded_graphics::{
 };
 
 #[cfg(feature = "gauge")]
-use embedded_charts::chart::gauge::{GaugeChart, GaugeType, NeedleShape};
+use embedded_charts::chart::{GaugeChart, GaugeType, NeedleShape};
 
 #[cfg(feature = "scatter")]
-use embedded_charts::chart::scatter::{
+use embedded_charts::chart::{
     CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy, ConnectionStyle,
     LinePattern, PointShape, ScatterChart, SizeMapping, SizeScaling,
 };

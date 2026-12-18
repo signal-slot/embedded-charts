@@ -5,8 +5,8 @@
 mod common;
 use common::aa_pixels::*;
 
-use embedded_charts::chart::scatter::{BorderStyle, PointShape, ScatterChart};
 use embedded_charts::chart::traits::{Chart, ChartConfig};
+use embedded_charts::chart::{BorderStyle, PointShape, ScatterChart};
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{
     mock_display::MockDisplay,
