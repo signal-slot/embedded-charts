@@ -65,25 +65,28 @@ fn sliding_window_and_streaming_types() {
 
     assert_eq!(size_of::<StreamingConfig>(), 24);
     assert_eq!(size_of::<StreamingMetrics>(), 40);
-    // N x 8-byte points plus a fixed ~80-byte header (config, metrics, window state).
-    assert_eq!(size_of::<UnifiedStreamingBuffer<16>>(), 336);
-    assert_eq!(size_of::<UnifiedStreamingBuffer<64>>(), 912);
-    assert_eq!(size_of::<UnifiedStreamingBuffer<256>>(), 3216);
+    // `ManagedSlidingWindow` stores a `heapless::Vec<T, N>` (8 bytes per
+    // point, no `Option` tag: it was 12 bytes per point), so these shrank by
+    // 4 bytes per N. N x 8-byte points plus a fixed ~80-byte header.
+    assert_eq!(size_of::<UnifiedStreamingBuffer<16>>(), 272);
+    assert_eq!(size_of::<UnifiedStreamingBuffer<64>>(), 656);
+    assert_eq!(size_of::<UnifiedStreamingBuffer<256>>(), 2192);
 
     assert_eq!(size_of::<PipelineConfig>(), 16);
     assert_eq!(size_of::<SyncMode>(), 1);
     assert_eq!(size_of::<ErrorRecovery>(), 1);
     assert_eq!(size_of::<PipelineMetrics>(), 32);
-    // Large: grows ~104 bytes per N (several N-sized buffers) plus fixed state.
-    assert_eq!(size_of::<StreamingDataPipeline<Point2D, 16>>(), 4200);
-    assert_eq!(size_of::<StreamingDataPipeline<Point2D, 64>>(), 8808);
-    assert_eq!(size_of::<StreamingDataPipeline<Point2D, 256>>(), 27240);
+    // Large (each embedded `StreamingDataSource` shrank 4 bytes per N with the
+    // `ManagedSlidingWindow` storage change): grows ~72 bytes per N (several N-sized buffers) plus fixed state.
+    assert_eq!(size_of::<StreamingDataPipeline<Point2D, 16>>(), 3288);
+    assert_eq!(size_of::<StreamingDataPipeline<Point2D, 64>>(), 6360);
+    assert_eq!(size_of::<StreamingDataPipeline<Point2D, 256>>(), 18648);
 
     assert_eq!(size_of::<SourceConfig>(), 12);
     assert_eq!(size_of::<SourceState>(), 1);
-    assert_eq!(size_of::<StreamingDataSource<16>>(), 360);
-    assert_eq!(size_of::<StreamingDataSource<64>>(), 936);
-    assert_eq!(size_of::<StreamingDataSource<256>>(), 3240);
+    assert_eq!(size_of::<StreamingDataSource<16>>(), 296);
+    assert_eq!(size_of::<StreamingDataSource<64>>(), 680);
+    assert_eq!(size_of::<StreamingDataSource<256>>(), 2216);
 
     assert_eq!(size_of::<ManagerConfig>(), 8);
     assert_eq!(size_of::<MemoryStrategy>(), 1);
@@ -120,6 +123,7 @@ fn animation_types() {
     assert_eq!(size_of::<MultiStateAnimator<f32, 16>>(), 160);
     assert_eq!(size_of::<MultiStateAnimator<Point2D, 4>>(), 72);
     assert_eq!(size_of::<MultiStateAnimator<Point2D, 16>>(), 224);
-    assert_eq!(size_of::<StreamingAnimator<f32>>(), 864);
-    assert_eq!(size_of::<StreamingAnimator<Point2D>>(), 1264);
+    // Holds a `ManagedSlidingWindow<T, 100>` (no `Option` per slot): was 864 / 1264.
+    assert_eq!(size_of::<StreamingAnimator<f32>>(), 464);
+    assert_eq!(size_of::<StreamingAnimator<Point2D>>(), 864);
 }
