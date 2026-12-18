@@ -4,8 +4,8 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::error_bar::*;
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 use embedded_charts::data::{DataBounds, Point2D};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
