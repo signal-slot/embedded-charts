@@ -27,6 +27,9 @@ pub struct ScatterChart<C: PixelColor> {
     y_axis: Option<crate::axes::LinearAxis<f32, C>>,
 }
 
+/// Largest marker size (diameter in pixels) that is drawn.
+const MAX_MARKER_SIZE: u32 = 512;
+
 /// Style configuration for scatter charts
 #[derive(Debug, Clone)]
 pub struct ScatterChartStyle<C: PixelColor> {
@@ -287,22 +290,23 @@ where
             0.5
         };
 
-        // Transform to screen coordinates (Y is flipped)
-        // Ensure we don't go outside the drawing area bounds
-        let screen_x = if draw_area.size.width > 0 {
-            let x = draw_area.top_left.x + (norm_x * (draw_area.size.width as f32 - 1.0)) as i32;
-            x.max(draw_area.top_left.x)
-                .min(draw_area.top_left.x + draw_area.size.width as i32 - 1)
+        // Transform to screen coordinates (Y is flipped), computed in `i64` so
+        // a drawing area at the edge of the `i32` range cannot overflow, and
+        // clamped to the drawing area.
+        let left = draw_area.top_left.x as i64;
+        let top = draw_area.top_left.y as i64;
+        let width = draw_area.size.width as i64;
+        let height = draw_area.size.height as i64;
+        let screen_x = if width > 0 {
+            let x = left + (norm_x * (width as f32 - 1.0)) as i64;
+            x.clamp(left, left + width - 1) as i32
         } else {
             draw_area.top_left.x
         };
 
-        let screen_y = if draw_area.size.height > 0 {
-            let y = draw_area.top_left.y + draw_area.size.height as i32
-                - 1
-                - (norm_y * (draw_area.size.height as f32 - 1.0)) as i32;
-            y.max(draw_area.top_left.y)
-                .min(draw_area.top_left.y + draw_area.size.height as i32 - 1)
+        let screen_y = if height > 0 {
+            let y = top + height - 1 - (norm_y * (height as f32 - 1.0)) as i64;
+            y.clamp(top, top + height - 1) as i32
         } else {
             draw_area.top_left.y
         };
@@ -346,8 +350,15 @@ where
                 }
             };
 
-            let size_range = size_mapping.max_size - size_mapping.min_size;
-            size_mapping.min_size + (scaled_value * size_range as f32) as u32
+            // A reversed range (min > max) is read as the same range swapped.
+            let (lo, hi) = if size_mapping.min_size <= size_mapping.max_size {
+                (size_mapping.min_size, size_mapping.max_size)
+            } else {
+                (size_mapping.max_size, size_mapping.min_size)
+            };
+            let scaled_value = scaled_value.clamp(0.0, 1.0);
+            lo.saturating_add((scaled_value * (hi - lo) as f32) as u32)
+                .min(hi)
         } else {
             self.style.point_style.size
         }
@@ -365,7 +376,13 @@ where
         P::X: Into<f32> + Copy,
         P::Y: Into<f32> + Copy,
     {
-        if let Some(color_mapping) = &self.style.color_mapping {
+        // An empty palette has nothing to map to: use the point colour.
+        if let Some(color_mapping) = self
+            .style
+            .color_mapping
+            .as_ref()
+            .filter(|m| !m.colors.is_empty())
+        {
             let color_index = match color_mapping.strategy {
                 ColorMappingStrategy::ValueBased => {
                     let data_y: f32 = point.y().into();
@@ -383,22 +400,28 @@ where
                 }
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
-                    let data_x: f32 = point.x().into();
-                    let data_y: f32 = point.y().into();
-                    let data_x_num = data_x.to_number();
-                    let data_y_num = data_y.to_number();
-                    let distance_squared = data_x_num * data_x_num + data_y_num * data_y_num;
-                    let distance = f32::from_number(Math::sqrt(distance_squared));
-
-                    // Normalize distance and map to color index
-                    let max_distance = {
-                        let max_x: f32 = data_bounds.max_x.into();
-                        let max_y: f32 = data_bounds.max_y.into();
-                        let max_x_num = max_x.to_number();
-                        let max_y_num = max_y.to_number();
-                        let max_distance_squared = max_x_num * max_x_num + max_y_num * max_y_num;
-                        f32::from_number(Math::sqrt(max_distance_squared))
+                    // Non-finite values count as 0. All four values are scaled
+                    // by one common factor so their squares fit the fixed-point
+                    // and integer `Number` types (integer-math scales by 1000); the ratio is
+                    // unchanged.
+                    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+                    let data_x = finite(point.x().into());
+                    let data_y = finite(point.y().into());
+                    let max_x = finite(data_bounds.max_x.into());
+                    let max_y = finite(data_bounds.max_y.into());
+                    let largest = data_x
+                        .abs()
+                        .max(data_y.abs())
+                        .max(max_x.abs())
+                        .max(max_y.abs());
+                    let k = if largest > 20.0 { 20.0 / largest } else { 1.0 };
+                    let norm = |x: f32, y: f32| {
+                        let x = (x * k).to_number();
+                        let y = (y * k).to_number();
+                        f32::from_number(Math::sqrt(x * x + y * y))
                     };
+                    let distance = norm(data_x, data_y);
+                    let max_distance = norm(max_x, max_y);
 
                     let norm_distance = if max_distance > 0.0 {
                         distance / max_distance
@@ -423,17 +446,28 @@ where
             return false;
         }
 
-        let dx = (p1.x - p2.x).unsigned_abs();
-        let dy = (p1.y - p2.y).unsigned_abs();
-        let dx_f32 = dx as f32;
-        let dy_f32 = dy as f32;
-        let dx_num = dx_f32.to_number();
-        let dy_num = dy_f32.to_number();
-        let distance_squared = dx_num * dx_num + dy_num * dy_num;
-        let distance = f32::from_number(Math::sqrt(distance_squared)) as u32;
-        let min_distance = (size1 + size2) / 2 + self.style.collision_detection.min_distance;
+        let dx = p1.x.abs_diff(p2.x);
+        let dy = p1.y.abs_diff(p2.y);
+        let min_distance = ((size1 as u64 + size2 as u64) / 2
+            + self.style.collision_detection.min_distance as u64)
+            .min(1 << 30);
 
-        distance < min_distance
+        // Close points use the `Number` backend (its results are pinned by
+        // `tests/scatter_collision_baseline.rs`); 20 keeps the squares inside
+        // every backend (`integer-math` scales by 1000). Further apart,
+        // compare squared distances in `u64`, which cannot overflow.
+        if dx <= 20 && dy <= 20 {
+            let dx_num = (dx as f32).to_number();
+            let dy_num = (dy as f32).to_number();
+            let distance_squared = dx_num * dx_num + dy_num * dy_num;
+            let distance = f32::from_number(Math::sqrt(distance_squared)) as u32;
+            (distance as u64) < min_distance
+        } else {
+            let (dx, dy) = (dx as u64, dy as u64);
+            dx < min_distance
+                && dy < min_distance
+                && dx * dx + dy * dy < min_distance * min_distance
+        }
     }
 
     /// Draw a single point with the specified style
@@ -450,16 +484,34 @@ where
         // Get the target's bounding box to ensure we don't draw outside
         let target_bounds = target.bounding_box();
 
-        // Check if the point is within the target bounds (with some margin for the point size)
+        // Marker sizes are capped: a larger marker is never useful on an
+        // embedded display and would overflow the coordinate arithmetic.
+        let size = size.min(MAX_MARKER_SIZE);
         let radius = size / 2;
-        if center.x < target_bounds.top_left.x - radius as i32
-            || center.x
-                >= target_bounds.top_left.x + target_bounds.size.width as i32 + radius as i32
-            || center.y < target_bounds.top_left.y - radius as i32
-            || center.y
-                >= target_bounds.top_left.y + target_bounds.size.height as i32 + radius as i32
+
+        // Check if the point is within the target bounds (with some margin for the point size)
+        let (cx, cy, r) = (center.x as i64, center.y as i64, radius as i64);
+        let (bx, by) = (
+            target_bounds.top_left.x as i64,
+            target_bounds.top_left.y as i64,
+        );
+        if cx < bx - r
+            || cx >= bx + target_bounds.size.width as i64 + r
+            || cy < by - r
+            || cy >= by + target_bounds.size.height as i64 + r
         {
             // Point is outside the target bounds, skip drawing
+            return Ok(());
+        }
+        // embedded-graphics doubles coordinates (`Circle::center_2x`) and adds
+        // the marker extent without overflow checks: skip markers that are
+        // not well inside the `i32` range.
+        let border_width = point_style
+            .border
+            .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
+        let extent = size as i64 + 2 * border_width + 4;
+        const LIMIT: i64 = (i32::MAX / 4) as i64;
+        if cx.abs() + extent > LIMIT || cy.abs() + extent > LIMIT {
             return Ok(());
         }
 
@@ -569,7 +621,8 @@ where
 
         // Draw border if specified
         if let Some(border) = &point_style.border {
-            let border_style = PrimitiveStyle::with_stroke(border.color, border.width);
+            let border_style =
+                PrimitiveStyle::with_stroke(border.color, border.width.min(MAX_MARKER_SIZE));
             match point_style.shape {
                 PointShape::Circle | PointShape::Star => {
                     Circle::new(
@@ -661,12 +714,40 @@ where
         D: DrawTarget<Color = C>,
     {
         let in_bounds = |p: Point| {
-            p.x >= target_bounds.top_left.x - 10
-                && p.x < target_bounds.top_left.x + target_bounds.size.width as i32 + 10
-                && p.y >= target_bounds.top_left.y - 10
-                && p.y < target_bounds.top_left.y + target_bounds.size.height as i32 + 10
+            let (x, y) = (p.x as i64, p.y as i64);
+            let (bx, by) = (
+                target_bounds.top_left.x as i64,
+                target_bounds.top_left.y as i64,
+            );
+            x >= bx - 10
+                && x < bx + target_bounds.size.width as i64 + 10
+                && y >= by - 10
+                && y < by + target_bounds.size.height as i64 + 10
         };
         if in_bounds(p1) || in_bounds(p2) {
+            // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
+            // for thick lines: skip segments too long for that, and thin the
+            // stroke until the product fits.
+            // Thick-line stepping also overflows next to `i32::MAX`.
+            const LIMIT: u32 = (i32::MAX / 4) as u32;
+            if [p1.x, p1.y, p2.x, p2.y]
+                .iter()
+                .any(|c| c.unsigned_abs() > LIMIT)
+            {
+                return Ok(());
+            }
+            let dx = p1.x as i64 - p2.x as i64;
+            let dy = p1.y as i64 - p2.y as i64;
+            let len2 = dx * dx + dy * dy;
+            if len2 > 1 << 26 {
+                return Ok(());
+            }
+            let mut line_style = line_style;
+            while line_style.stroke_width > 1
+                && (2 * line_style.stroke_width as i64).pow(2) * len2 > 1 << 28
+            {
+                line_style.stroke_width /= 2;
+            }
             Line::new(p1, p2)
                 .into_styled(line_style)
                 .draw(target)
@@ -683,7 +764,7 @@ where
         self.style
             .connection_style
             .as_ref()
-            .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width))
+            .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width.min(MAX_MARKER_SIZE)))
     }
 
     /// Streaming draw path (no collision detection): every data point is
@@ -759,9 +840,15 @@ where
                             break;
                         }
                         CollisionStrategy::Offset => {
-                            let offset = self.style.collision_detection.min_distance as i32;
-                            let screen_point =
-                                Point::new(screen_point.x + offset, screen_point.y + offset);
+                            let offset =
+                                self.style
+                                    .collision_detection
+                                    .min_distance
+                                    .min(i32::MAX as u32) as i32;
+                            let screen_point = Point::new(
+                                screen_point.x.saturating_add(offset),
+                                screen_point.y.saturating_add(offset),
+                            );
                             point_data
                                 .push((screen_point, point_size, index as u32))
                                 .map_err(|_| ChartError::MemoryFull)?;

@@ -154,6 +154,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 - **Error bars no longer overflow for viewports or margins near the `i32`/`u32` limits** (`ErrorBarRenderer::to_screen`/`draw` and axis-aligned line rectangles): coordinates now saturate instead of panicking in debug builds.
 - **Error bar whiskers and caps are clipped to the viewport when the data bounds are inverted (`min > max`) or the error is huge:** a whisker used to be drawn billions of pixels long, far outside the viewport.
+- **Scatter and bubble charts no longer overflow on huge marker sizes.** `ScatterChart` caps the drawn marker diameter at 512 px and does the bounds check in `i64`, so a point size such as `u32::MAX` no longer panics in debug builds.
+- **`Margins` arithmetic saturates.** `Margins::horizontal`, `vertical` and `apply_to` no longer overflow for huge margins or a rectangle at the edge of the `i32` range.
+- **Scatter markers near the edge of the `i32` range are skipped** instead of overflowing inside embedded-graphics, and point borders are capped at 512 px.
+- **Scatter chart point placement no longer overflows** when the viewport (plus margins) reaches the edge of the `i32` range; the transform is computed in `i64` and clamped to the drawing area.
+- **Bubble size mapping with `min_size > max_size` no longer panics** (subtraction overflow in debug builds); the range is read swapped and the result stays within it.
+- **Scatter markers more than a quarter of the `i32` range away from the origin are skipped**, because embedded-graphics doubles circle coordinates and overflowed (debug panic) for a viewport at extreme coordinates.
+- **Scatter connection lines no longer overflow** the visibility check when the target bounds are at the edge of the `i32` range.
+- **Scatter chart with an empty colour palette no longer panics** (`len() - 1` underflow and `index % 0`); the point colour is used instead.
+- **Scatter collision detection no longer overflows** with huge point sizes, huge `min_distance` or points far apart: the check compares squared integer distances in `u64`, and the `Offset` strategy saturates.
+- **Scatter connection lines with a huge stroke width or very long segments no longer overflow** inside embedded-graphics' thick-line code: the width is capped at 512 px, thinned until it fits and segments longer than 8192 px are skipped.
+- **Scatter connection lines whose endpoints are next to the edge of the `i32` range are skipped** instead of overflowing in embedded-graphics' line stepping.
+- **Scatter distance-based colour mapping no longer overflows under `fixed-point` and `integer-math`** for large coordinates (squares of `I16F16`/scaled `i32` values); non-finite values count as 0 and the values are scaled before squaring.
+- **Scatter connection lines no longer overflow in embedded-graphics' thick-line accumulator** for long segments; the segment length limit is tightened to 8192 px.
 
 ### Performance
 - **Smoothed line: 17.1 KiB -> 4.2 KiB of stack.** `LineChart::draw_smoothed` streams the Catmull-Rom points through `InterpolationIter` instead of building a 512-point interpolated array, so its frame went from 8368 to 264 bytes and `CurveInterpolator::interpolate` and `linear_interpolation` are no longer linked into it. QEMU `mps2-an505` (`scripts/stack_usage.sh`, scenarios `smooth_line_bw` / `smooth_line_565`): 17,124 / 17,212 B -> 4,204 / 4,284 B. Pixels and draw calls are identical (248 `draw_iter` calls, 653 pixels on 128x64). The 256-point limit is now an explicit `MemoryFull` check.
