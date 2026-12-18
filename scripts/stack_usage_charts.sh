@@ -235,13 +235,14 @@ if [ -n "$frames" ]; then
         log "error: --frames needs llvm-objdump (rustup component add llvm-tools)"
         exit 1
     fi
-    echo
-    echo "Largest stack frames (push + sub sp in each prologue; LTO inlines the"
-    echo "chart's draw into the scenario functions draw_* scenario):"
-    echo
-    echo "| Frame (bytes) | Function |"
-    echo "|---:|---|"
-    "$objdump" -d --no-show-raw-insn -C "$ELF" | awk '
+    list_frames() {
+        local title="$1" elf="$2"
+        echo
+        echo "$title"
+        echo
+        echo "| Frame (bytes) | Function |"
+        echo "|---:|---|"
+        "$objdump" -d --no-show-raw-insn -C "$elf" | awk '
         function hex(s,  i, v) { v = 0; s = tolower(s); for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
         function flush() { if (fn != "") print frame "\t" fn }
         /^[0-9a-f]+ </ { flush(); fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn); frame = 0; n = 0; next }
@@ -253,6 +254,10 @@ if [ -n "$frames" ]; then
         }
         END { flush() }' | sort -rn | head -n "$frames" \
         | awk -F '\t' '{ f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
+    }
+    list_frames "Largest stack frames of the main image (push + sub sp in each prologue; LTO inlines the
+chart's draw into the scenario functions draw_* scenario):" "$ELF"
+    list_frames "Largest stack frames of the parts image (stack-usage-charts-parts: the grid/line parts scenarios):" "$PARTS_ELF"
 fi
 
 [ "$failed" -eq 0 ] || exit 1
