@@ -4,8 +4,8 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_charts::error::ChartError;
 use embedded_graphics::{
     draw_target::DrawTarget,
