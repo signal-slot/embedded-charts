@@ -198,11 +198,14 @@ where
         let norm_x_f32 = f32::from_number(norm_x);
         let norm_y_f32 = f32::from_number(norm_y);
 
-        let screen_x =
-            draw_area.top_left.x + (norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32;
-        let screen_y = draw_area.top_left.y + draw_area.size.height as i32
+        let screen_x = draw_area
+            .top_left
+            .x
+            .saturating_add((norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32);
+        let screen_y = (draw_area.top_left.y as i64 + draw_area.size.height as i64
             - 1
-            - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i32;
+            - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i64)
+            .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
 
         embedded_graphics::prelude::Point::new(screen_x, screen_y)
     }
@@ -272,6 +275,16 @@ where
                     // Transform original data point to screen coordinates
                     let screen_point =
                         self.transform_curve_point(&point_2d, &data_bounds, viewport);
+
+                    // A marker whose circle could overflow the i32 geometry of
+                    // the target (extreme viewport or size) is skipped.
+                    const LIMIT: i32 = i32::MAX / 4;
+                    if screen_point.x.unsigned_abs() > LIMIT as u32
+                        || screen_point.y.unsigned_abs() > LIMIT as u32
+                        || marker_style.size > LIMIT as u32
+                    {
+                        continue;
+                    }
 
                     // Draw marker
                     let marker_primitive_style = PrimitiveStyle::with_fill(marker_style.color);
