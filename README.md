@@ -327,6 +327,7 @@ fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<(
 ```rust,no_run
 use embedded_charts::prelude::*;
 use embedded_charts::data::FloatBounds;
+#[cfg(feature = "interaction")]
 use embedded_charts::interaction::{find_nearest_point, DataViewport};
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
