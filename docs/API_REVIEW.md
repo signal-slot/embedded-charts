@@ -1159,9 +1159,9 @@ These were looked at in the same pass and need no attribute. The reason is recor
 | `math` backends (`src/math/`) | The backends are unit structs and traits; there is nothing to add a variant or field to. |
 | core data types (`Point2D`, the series types, `DataBounds`) | Plain data with public fields that callers build with literals. `DataBounds` could be marked only together with a `DataBounds::new` constructor and caller changes, among them `src/chart/error_bar.rs`, which belongs to plan #707. It is left exhaustive until #707 lands. |
 
-## 14. Semver check against 0.4.0 (2026-12-17)
+## 14. Semver check against 0.4.0 (2026-12-18)
 
-Tool: `cargo-semver-checks 0.52.0`. Baseline: the published `embedded-charts 0.4.0` from crates.io. Covers commit `9285ea3` (main). This refreshes the 2026-12-15 run, which covered `038dd9e` and reported 15 failures; the run below reports 18. Plan #464 is still narrowing the API, so the types it marks `#[non_exhaustive]` or removes can still change and this section may need a refresh at release: rerun the commands on the release commit.
+Tool: `cargo-semver-checks 0.52.0`. Baseline: the published `embedded-charts 0.4.0` from crates.io. Covers commit `4f25d43` (main), rerun on 2026-12-18 after main moved on from `9285ea3`: the totals and the failing lints are the same, so nothing between the two commits changed the public API. This refreshes the 2026-12-15 run, which covered `038dd9e` and reported 15 failures; the run below reports 18. Plan #464 is still narrowing the API, so the types it marks `#[non_exhaustive]` or removes can still change and this section may need a refresh at release: rerun the commands on the release commit.
 
 Commands (the current crate reports as 0.4.0, so the tool says "no change; assume minor"; the lint results are what matter):
 
@@ -1172,7 +1172,7 @@ cargo semver-checks check-release --baseline-version 0.4.0 --all-features
 
 Both runs gave the same result: 208 checks, 190 pass, 18 fail, 0 warn, 71 skip. The summary was "semver requires new major version: 18 major and 0 minor checks failed". The two runs report the same items, so no breaking change is visible only with a non-default feature. Items that need `animations` (streaming, animator and animated-chart types) are in the default set already.
 
-Failed lints. "In CHANGELOG" is checked against Unreleased / Breaking changes at `9285ea3`. "yes" means the item, or its group, is named there.
+Failed lints. "In CHANGELOG" is checked against Unreleased / Breaking changes at `4f25d43`. "yes" means the item, or its group, is named there.
 
 | Lint | Item or path (count) | Feature set | In CHANGELOG |
 |---|---|---|---|
@@ -1195,7 +1195,7 @@ Failed lints. "In CHANGELOG" is checked against Unreleased / Breaking changes at
 | `struct_now_doc_hidden` (10) | `memory::{ChartMemoryManager, FixedCapacityCollections, LabelStorage, ManagedSlidingWindow, MemoryStats}`, `memory::pool::{AllocationHandle, MemoryPool, MemoryPoolManager, MemoryUsage, PoolStats}` | default = all | yes (`memory` is `#[doc(hidden)]`; `memory::pool::*` named) |
 | `enum_now_doc_hidden` (1) | `memory::pool::PoolSize` | default = all | yes (as `memory::pool::*`) |
 
-Result: no row is "to add". Every reported item is in the CHANGELOG's Unreleased / Breaking changes at `9285ea3`, individually or as part of a named group (`prelude::quick`, `presets`, `heapless_utils`, `memory::pool::*`). The three lints that are new since the 2026-12-15 run are covered by existing bullets: `struct_marked_non_exhaustive` by the aggregation and ring-buffer, legend-types and axes-config `#[non_exhaustive]` bullets, and `struct_pub_field_missing` / `struct_pub_field_now_doc_hidden` by the legend-types bullet, which names `DefaultLegend`'s private fields and their `entries()`, `position()`, `orientation()` and `style()` accessors. The count changes in the older lints are covered too: `enum_missing` gained `GridOrientation` and `GridSpacing` (left the prelude; the grid bullet names them) and `enum_marked_non_exhaustive` gained the eleven legend, aggregation, ring-buffer and axis enums (each named by the `#[non_exhaustive]` bullets).
+Result: no row is "to add". Every reported item is in the CHANGELOG's Unreleased / Breaking changes at `4f25d43`, individually or as part of a named group (`prelude::quick`, `presets`, `heapless_utils`, `memory::pool::*`). The three lints that are new since the 2026-12-15 run are covered by existing bullets: `struct_marked_non_exhaustive` by the aggregation and ring-buffer, legend-types and axes-config `#[non_exhaustive]` bullets, and `struct_pub_field_missing` / `struct_pub_field_now_doc_hidden` by the legend-types bullet, which names `DefaultLegend`'s private fields and their `entries()`, `position()`, `orientation()` and `style()` accessors. The count changes in the older lints are covered too: `enum_missing` gained `GridOrientation` and `GridSpacing` (left the prelude; the grid bullet names them) and `enum_marked_non_exhaustive` gained the eleven legend, aggregation, ring-buffer and axis enums (each named by the `#[non_exhaustive]` bullets).
 
 Changes the CHANGELOG lists that the tool does not report (no lint covers them, or the item stayed `pub` at its path): `embedded_charts::Number` removed from the crate root (not reported by any lint), `StaticDataSeries::iter()` return type change, `From<&str> for DataError` removed, `StreamingAnimator::update_with_delta` return type, `prelude::types::{StandardMemoryManager, StandardLabelStorage}`, the prelude no longer re-exporting `heapless::{String, Vec}` and the `embedded_graphics::prelude::*` glob.
 
