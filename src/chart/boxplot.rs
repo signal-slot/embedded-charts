@@ -19,7 +19,7 @@
 //! # Example
 //!
 //! ```
-//! use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+//! use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 //! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let mut data = BoxPlotData::<8>::new();

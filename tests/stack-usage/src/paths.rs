@@ -11,7 +11,7 @@ use crate::{measure, Frame, FrameBuffer, Series};
 use core::hint::black_box;
 use core::mem::MaybeUninit;
 use cortex_m_semihosting::hprintln;
-use embedded_charts::chart::scatter::BorderStyle as MarkerBorder;
+use embedded_charts::chart::BorderStyle as MarkerBorder;
 use embedded_charts::prelude::*;
 use embedded_graphics::{
     draw_target::DrawTarget,

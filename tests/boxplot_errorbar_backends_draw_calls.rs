@@ -156,7 +156,7 @@ fn full(w: u32, h: u32) -> Rectangle {
 #[cfg(feature = "box-plot")]
 #[test]
 fn box_plot_backend_draw_calls() {
-    use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+    use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
     let chart = BoxPlotChart::<Rgb565>::builder().build().unwrap();
     let mut data = BoxPlotData::<8>::default();
     for i in 0..5 {
@@ -172,9 +172,7 @@ fn box_plot_backend_draw_calls() {
 #[cfg(feature = "error-bars")]
 #[test]
 fn error_bars_backend_draw_calls() {
-    use embedded_charts::chart::error_bar::{
-        ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
-    };
+    use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
     let renderer = ErrorBarRenderer::<Rgb565>::builder()
         .color(Rgb565::WHITE)
         .build();

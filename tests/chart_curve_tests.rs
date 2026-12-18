@@ -3,9 +3,9 @@
 #![cfg(feature = "line")]
 
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
-use embedded_charts::chart::curve::{CurveChart, CurveChartBuilder};
-use embedded_charts::chart::line::{LineChartStyle, MarkerStyle};
 use embedded_charts::chart::traits::{Chart, ChartConfig, Margins};
+use embedded_charts::chart::{CurveChart, CurveChartBuilder};
+use embedded_charts::chart::{LineChartStyle, MarkerStyle};
 use embedded_charts::data::series::StaticDataSeries;
 use embedded_charts::data::Point2D;
 use embedded_charts::error::ChartError;
@@ -62,7 +62,7 @@ fn test_curve_chart_style_setters() {
             visible: true,
             color: Rgb565::YELLOW,
             size: 8,
-            shape: embedded_charts::chart::line::MarkerShape::Circle,
+            shape: embedded_charts::chart::MarkerShape::Circle,
         }),
         fill_area: true,
         fill_color: Some(Rgb565::BLUE),
@@ -159,7 +159,7 @@ fn test_curve_chart_builder_all_options() {
             visible: true,
             color: Rgb565::RED,
             size: 6,
-            shape: embedded_charts::chart::line::MarkerShape::Square,
+            shape: embedded_charts::chart::MarkerShape::Square,
         })
         .with_title("Curve Test")
         .background_color(Rgb565::BLACK)
@@ -287,7 +287,7 @@ fn test_curve_chart_draw_with_markers() {
             visible: true,
             color: Rgb565::YELLOW,
             size: 4,
-            shape: embedded_charts::chart::line::MarkerShape::Circle,
+            shape: embedded_charts::chart::MarkerShape::Circle,
         })
         .build()
         .unwrap();

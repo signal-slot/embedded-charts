@@ -11,8 +11,8 @@
 
 use embedded_charts::{
     chart::{
-        line::LineChart,
         traits::{Chart, ChartBuilder, ChartConfig},
+        LineChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

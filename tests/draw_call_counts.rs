@@ -10,10 +10,8 @@
 
 use embedded_charts::{
     chart::{
-        bar::BarWidth,
-        line::LineChart,
-        pie::PieChart,
         traits::{Chart, ChartBuilder, ChartConfig},
+        BarWidth, LineChart, PieChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };
@@ -190,7 +188,7 @@ fn line_32() -> Counts {
 }
 
 fn bar_6() -> Counts {
-    use embedded_charts::chart::bar::BarChart;
+    use embedded_charts::chart::BarChart;
     let chart = BarChart::builder()
         .bar_width(BarWidth::Fixed(12))
         .colors(&[BinaryColor::On])

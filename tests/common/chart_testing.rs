@@ -188,8 +188,8 @@ impl ChartTestSuite {
 #[cfg(feature = "line")]
 pub mod line_chart_testing {
     use super::*;
-    use embedded_charts::chart::line::{LineChart, MarkerShape, MarkerStyle};
     use embedded_charts::chart::traits::ChartBuilder;
+    use embedded_charts::chart::{LineChart, MarkerShape, MarkerStyle};
 
     pub struct LineChartTester;
 
@@ -348,7 +348,7 @@ mod tests {
     #[cfg(feature = "line")]
     #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_chart_test_suite() {
-        use embedded_charts::chart::line::LineChart;
+        use embedded_charts::chart::LineChart;
 
         let chart = LineChart::new();
         let data = data_generators::generate_test_data(super::super::TestDataPattern::Linear, 10);

@@ -5,9 +5,8 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use embedded_charts::{
     chart::{
-        bar::{BarChart, BarOrientation, BarWidth},
-        line::LineChart,
         traits::{Chart, ChartBuilder, ChartConfig},
+        BarChart, BarOrientation, BarWidth, LineChart,
     },
     data::{point::Point2D, series::StaticDataSeries, DataPoint},
 };

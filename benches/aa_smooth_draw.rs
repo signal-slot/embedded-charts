@@ -19,10 +19,8 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use embedded_charts::{
     chart::{
-        line::LineChart,
-        pie::PieChart,
-        scatter::{PointShape, ScatterChart},
         traits::{Chart, ChartBuilder, ChartConfig},
+        LineChart, PieChart, PointShape, ScatterChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

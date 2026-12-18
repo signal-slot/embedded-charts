@@ -284,7 +284,7 @@ mod tests {
     #[cfg(feature = "line")]
     #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_performance_benchmark() {
-        use embedded_charts::chart::line::LineChart;
+        use embedded_charts::chart::LineChart;
 
         let chart = LineChart::new();
         let data = data_generators::generate_test_data(super::super::TestDataPattern::Linear, 10);

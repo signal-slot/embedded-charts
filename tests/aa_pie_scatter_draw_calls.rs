@@ -14,9 +14,8 @@
 
 use embedded_charts::{
     chart::{
-        pie::PieChart,
-        scatter::{BorderStyle, PointShape, ScatterChart},
         traits::{Chart, ChartBuilder},
+        BorderStyle, PieChart, PointShape, ScatterChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

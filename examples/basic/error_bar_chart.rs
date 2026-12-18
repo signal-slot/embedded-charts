@@ -3,7 +3,7 @@
 //! Run with: cargo run --example error_bar_chart --features error-bars
 
 #[cfg(all(feature = "std", feature = "line"))]
-use embedded_charts::chart::error_bar::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
+use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 #[cfg(all(feature = "std", feature = "line"))]
 use embedded_charts::prelude::*;
 

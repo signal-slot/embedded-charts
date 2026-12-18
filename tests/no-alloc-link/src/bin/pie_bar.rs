@@ -9,9 +9,8 @@ mod common;
 use common::{NullTarget, H, W};
 use core::hint::black_box;
 use embedded_charts::chart::{
-    bar::{AnimatedBarChart, BarChart, BarOrientation, BarWidth},
-    pie::PieChart,
     traits::{AnimatedChart, Chart, ChartBuilder},
+    AnimatedBarChart, BarChart, BarOrientation, BarWidth, PieChart,
 };
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{

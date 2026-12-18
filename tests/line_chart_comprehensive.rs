@@ -17,8 +17,8 @@
 use embedded_charts::{
     axes::{AxisOrientation, AxisPosition, LinearAxis},
     chart::{
-        line::{LineChart, LineChartStyle, MarkerShape, MarkerStyle},
         traits::{AxisChart, Chart, ChartBuilder, ChartConfig, Margins},
+        LineChart, LineChartStyle, MarkerShape, MarkerStyle,
     },
     data::{point::Point2D, series::StaticDataSeries},
     grid::GridSystem,
@@ -530,7 +530,7 @@ fn test_data_at_numeric_limits() {
 #[test]
 #[cfg(feature = "animations")]
 fn test_animated_line_chart() {
-    use embedded_charts::chart::line::AnimatedLineChart;
+    use embedded_charts::chart::AnimatedLineChart;
 
     let _chart = AnimatedLineChart::<Rgb565>::new();
     // Just verify it can be created
@@ -539,7 +539,7 @@ fn test_animated_line_chart() {
 #[test]
 #[cfg(feature = "animations")]
 fn test_animated_line_chart_builder() {
-    use embedded_charts::chart::line::AnimatedLineChart;
+    use embedded_charts::chart::AnimatedLineChart;
 
     let chart = AnimatedLineChart::<Rgb565>::builder()
         .line_color(Rgb565::BLUE)

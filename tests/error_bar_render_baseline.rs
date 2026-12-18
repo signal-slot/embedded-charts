@@ -20,8 +20,8 @@
     )
 ))]
 
-use embedded_charts::chart::error_bar::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 use embedded_charts::data::{bounds::DataBounds, point::Point2D};
 use embedded_graphics::{
     pixelcolor::{raw::RawU16, BinaryColor, Rgb565},
@@ -310,9 +310,7 @@ mod main_baseline {
     //! target pins how many draw calls it takes to produce it.
     #![cfg(feature = "error-bars")]
 
-    use embedded_charts::chart::error_bar::{
-        ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
-    };
+    use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
     use embedded_charts::data::{DataBounds, Point2D};
     use embedded_graphics::{pixelcolor::BinaryColor, prelude::*, primitives::Rectangle};
 

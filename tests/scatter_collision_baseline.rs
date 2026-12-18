@@ -4,11 +4,11 @@
 //! down; the draw path must keep producing identical pixels.
 #![cfg(all(feature = "scatter", feature = "floating-point"))]
 
-use embedded_charts::chart::scatter::{
+use embedded_charts::chart::traits::Chart;
+use embedded_charts::chart::{
     BorderStyle, CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy,
     ConnectionStyle, LinePattern, PointShape, PointStyle, ScatterChart, SizeMapping, SizeScaling,
 };
-use embedded_charts::chart::traits::Chart;
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{
     draw_target::DrawTarget,

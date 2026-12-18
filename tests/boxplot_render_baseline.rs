@@ -17,8 +17,8 @@
     )
 ))]
 
-use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
 use embedded_graphics::{
     pixelcolor::{raw::RawU16, BinaryColor, Rgb565},
     prelude::*,
@@ -352,8 +352,8 @@ mod main_baseline {
     //! each backend alone and fixed-point + cordic-math), so one set of values
     //! serves them all and the module is gated only by the file-level cfg.
 
-    use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
     use embedded_charts::chart::traits::Margins;
+    use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
     use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
     const W: u32 = 64;

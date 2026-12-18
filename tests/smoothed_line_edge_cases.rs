@@ -26,8 +26,8 @@
 
 use embedded_charts::{
     chart::{
-        line::{LineChart, MarkerShape, MarkerStyle},
         traits::{Chart, ChartBuilder, ChartConfig},
+        LineChart, MarkerShape, MarkerStyle,
     },
     data::{point::Point2D, series::StaticDataSeries},
     error::ChartError,

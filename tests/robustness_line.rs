@@ -6,8 +6,8 @@ mod robustness_support;
 use embedded_charts::{
     axes::{AxisOrientation, AxisPosition, LinearAxis},
     chart::{
-        line::LineChart,
         traits::{Chart, ChartBuilder, Margins},
+        LineChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };
@@ -41,8 +41,8 @@ fn draw_with(
     pts: &[(f32, f32)],
     viewport: Rectangle,
     f: impl FnOnce(
-        embedded_charts::chart::line::LineChartBuilder<Rgb565>,
-    ) -> embedded_charts::chart::line::LineChartBuilder<Rgb565>,
+        embedded_charts::chart::LineChartBuilder<Rgb565>,
+    ) -> embedded_charts::chart::LineChartBuilder<Rgb565>,
 ) {
     let mut data = StaticDataSeries::<Point2D, 256>::new();
     for (x, y) in pts {
@@ -85,7 +85,7 @@ fn regression_huge_line_width() {
 /// Marker sizes near `u32::MAX` overflowed the marker corner arithmetic.
 #[test]
 fn regression_huge_marker() {
-    use embedded_charts::chart::line::{MarkerShape, MarkerStyle};
+    use embedded_charts::chart::{MarkerShape, MarkerStyle};
     for shape in [
         MarkerShape::Circle,
         MarkerShape::Square,
@@ -200,8 +200,8 @@ mod props {
     use embedded_charts::{
         axes::{AxisOrientation, AxisPosition, LinearAxis},
         chart::{
-            line::{LineChart, MarkerShape, MarkerStyle},
             traits::{Chart, ChartBuilder, Margins},
+            LineChart, MarkerShape, MarkerStyle,
         },
         data::{point::Point2D, series::StaticDataSeries},
         grid::{GridBuilder, GridSpacing},

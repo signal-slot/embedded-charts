@@ -181,8 +181,8 @@ fn line_axes_grid_legend_draw_calls() {
     use embedded_charts::{
         axes::{linear::LinearAxis, AxisOrientation, AxisPosition},
         chart::{
-            line::LineChart,
             traits::{Chart, ChartBuilder, ChartConfig},
+            LineChart,
         },
         data::{point::Point2D, series::StaticDataSeries},
         legend::{LegendBuilder, LegendRenderer, StandardLegendBuilder, StandardLegendRenderer},

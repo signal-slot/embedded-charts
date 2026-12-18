@@ -52,7 +52,7 @@ fn main() -> ! {
 
     // Heatmap: 4x3 grid through a 2-stop ramp.
     {
-        use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
+        use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
         let mut grid: HeatmapData<4, 3> = HeatmapData::new();
         for r in 0..3usize {
             for c in 0..4usize {
@@ -70,7 +70,7 @@ fn main() -> ! {
 
     // Box plot: 2 categories.
     {
-        use embedded_charts::chart::boxplot::{BoxPlotChart, BoxPlotData, BoxPlotStats};
+        use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
         let mut bp: BoxPlotData<2> = BoxPlotData::new();
         if let Ok(s) = BoxPlotStats::new(1.0, 2.0, 3.0, 4.0, 5.0) {
             let _ = bp.push(s);
@@ -90,9 +90,7 @@ fn main() -> ! {
 
     // Error bars over a few points.
     {
-        use embedded_charts::chart::error_bar::{
-            ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue,
-        };
+        use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
         let mut eb: ErrorBarData<4> = ErrorBarData::new();
         for i in 0..3u8 {
             let _ = eb.push(ErrorPoint::new(

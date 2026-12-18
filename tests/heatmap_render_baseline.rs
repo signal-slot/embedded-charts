@@ -17,8 +17,8 @@
     )
 ))]
 
-use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_charts::chart::traits::Margins;
+use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
 use embedded_graphics::{
     pixelcolor::{raw::RawU16, BinaryColor, Rgb565},
     prelude::*,
@@ -402,8 +402,8 @@ mod main_baseline {
 
     #![cfg(feature = "heatmap")]
 
-    use embedded_charts::chart::heatmap::{ColorRamp, HeatmapChart, HeatmapData};
     use embedded_charts::chart::traits::Margins;
+    use embedded_charts::chart::{ColorRamp, HeatmapChart, HeatmapData};
     use embedded_graphics::{
         pixelcolor::{raw::RawU16, Rgb565},
         prelude::*,
@@ -482,7 +482,7 @@ mod main_baseline {
         ColorRamp::from_colors(&[BLACK, RED, GREEN, BLUE]).unwrap()
     }
 
-    fn builder() -> embedded_charts::chart::heatmap::HeatmapChartBuilder<Rgb565, 4> {
+    fn builder() -> embedded_charts::chart::HeatmapChartBuilder<Rgb565, 4> {
         HeatmapChart::builder().ramp(ramp())
     }
 

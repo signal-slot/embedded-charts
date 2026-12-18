@@ -366,7 +366,7 @@ where
         }
 
         if let Some(width) = self.bar_width {
-            builder = builder.bar_width(crate::chart::bar::BarWidth::Fixed(width));
+            builder = builder.bar_width(crate::chart::BarWidth::Fixed(width));
         }
 
         builder.build()

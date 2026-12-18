@@ -11,8 +11,8 @@
 
 use embedded_charts::{
     chart::{
-        pie::PieChart,
         traits::{Chart, ChartBuilder, ChartConfig},
+        PieChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
 };

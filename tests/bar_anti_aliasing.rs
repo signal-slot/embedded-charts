@@ -5,8 +5,8 @@
 
 use embedded_charts::{
     chart::{
-        bar::{BarChart, BarOrientation, BarWidth},
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
+        BarChart, BarOrientation, BarWidth,
     },
     data::{point::Point2D, series::StaticDataSeries},
     style::{BorderStyle, LineStyle},

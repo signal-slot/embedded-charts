@@ -11,7 +11,7 @@
 //! module behaves the same for every math backend.
 //!
 //! ```
-//! use embedded_charts::chart::error_bar::*;
+//! use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 //! use embedded_charts::data::Point2D;
 //! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!

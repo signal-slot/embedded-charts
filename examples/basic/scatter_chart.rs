@@ -10,7 +10,7 @@
 //! - The demo automatically cycles between Basic and Clustered modes every 5 seconds
 //! - Press 'ESC' to exit
 
-use embedded_charts::chart::scatter::{CollisionSettings, CollisionStrategy};
+use embedded_charts::chart::{CollisionSettings, CollisionStrategy};
 use embedded_charts::legend::{
     LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
 };

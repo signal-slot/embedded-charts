@@ -3,10 +3,10 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::stacked::{
+use embedded_charts::chart::traits::{Chart, ChartConfig, Margins};
+use embedded_charts::chart::{
     AnimatedStackedBarChart, AnimatedStackedLineChart, StackedBarWidth, StackedData,
 };
-use embedded_charts::chart::traits::{Chart, ChartConfig, Margins};
 use embedded_charts::data::{series::StaticDataSeries, Point2D};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
