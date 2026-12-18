@@ -75,12 +75,10 @@ fn tension() -> impl Strategy<Value = f32> {
 
 fn config() -> impl Strategy<Value = InterpolationConfig> {
     (kind(), subdivisions(), tension(), any::<bool>()).prop_map(|(k, s, t, c)| {
-        InterpolationConfig {
-            interpolation_type: k,
-            subdivisions: s,
-            tension: t,
-            closed: c,
-        }
+        InterpolationConfig::new(k)
+            .with_subdivisions(s)
+            .with_tension(t)
+            .with_closed(c)
     })
 }
 
@@ -316,12 +314,9 @@ fn non_finite_tension_gives_finite_curve() {
         Point2D::new(-16.9, 288.7),
     ];
     for tension in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1e30, -5.0] {
-        let cfg = InterpolationConfig {
-            interpolation_type: InterpolationType::Bezier,
-            subdivisions: 4,
-            tension,
-            closed: false,
-        };
+        let cfg = InterpolationConfig::new(InterpolationType::Bezier)
+            .with_subdivisions(4)
+            .with_tension(tension);
         let out = CurveInterpolator::interpolate(&pts, &cfg).unwrap();
         assert!(out.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
         let it = InterpolationIter::new(&pts, &cfg).unwrap();
