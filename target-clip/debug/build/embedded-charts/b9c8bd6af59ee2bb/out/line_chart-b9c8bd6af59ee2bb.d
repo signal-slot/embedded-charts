@@ -1,0 +1,11 @@
+/home/orion/connected-work/task/target-clip/debug/build/embedded-charts/b9c8bd6af59ee2bb/out/line_chart-b9c8bd6af59ee2bb.d: examples/basic/line_chart.rs examples/basic/../common/mod.rs examples/basic/../common/window.rs Cargo.toml
+
+/home/orion/connected-work/task/target-clip/debug/build/embedded-charts/b9c8bd6af59ee2bb/out/libline_chart-b9c8bd6af59ee2bb.rmeta: examples/basic/line_chart.rs examples/basic/../common/mod.rs examples/basic/../common/window.rs Cargo.toml
+
+examples/basic/line_chart.rs:
+examples/basic/../common/mod.rs:
+examples/basic/../common/window.rs:
+Cargo.toml:
+
+# env-dep:CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__
+# env-dep:CLIPPY_CONF_DIR

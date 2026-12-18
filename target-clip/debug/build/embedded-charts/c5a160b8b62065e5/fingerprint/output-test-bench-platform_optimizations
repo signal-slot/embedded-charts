@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["embedded_graphics","embedded_graphics_simulator","fixed","heapless","image","micromath","proptest"]}
