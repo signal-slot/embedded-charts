@@ -143,6 +143,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`RingBuffer::downsample(0)` no longer panics.** A factor of 0 divided by zero; it now returns every point, like a factor of 1.
 - **`UnifiedStreamingBuffer<0>::push` no longer panics.** It indexed past the end of a zero-length window; it now returns `Err(DataError::BufferFull)`.
 - **Streaming clocks no longer overflow.** `StreamingChartManager::update` and `UnifiedStreamingBuffer::push` multiplied a `u32` millisecond counter by 1000 and subtracted timestamps without wrapping, which panicked in debug builds after about 4.3 million calls; the arithmetic now wraps and the latency averages saturate.
+- **Scatter and bubble charts no longer overflow on huge marker sizes.** `ScatterChart` caps the drawn marker diameter at 512 px and does the bounds check in `i64`, so a point size such as `u32::MAX` no longer panics in debug builds.
+- **`Margins` arithmetic saturates.** `Margins::horizontal`, `vertical` and `apply_to` no longer overflow for huge margins or a rectangle at the edge of the `i32` range.
+- **Scatter markers near the edge of the `i32` range are skipped** instead of overflowing inside embedded-graphics, and point borders are capped at 512 px.
+- **Scatter chart point placement no longer overflows** when the viewport (plus margins) reaches the edge of the `i32` range; the transform is computed in `i64` and clamped to the drawing area.
+- **Bubble size mapping with `min_size > max_size` no longer panics** (subtraction overflow in debug builds); the range is read swapped and the result stays within it.
+- **Scatter markers more than a quarter of the `i32` range away from the origin are skipped**, because embedded-graphics doubles circle coordinates and overflowed (debug panic) for a viewport at extreme coordinates.
+- **Scatter connection lines no longer overflow** the visibility check when the target bounds are at the edge of the `i32` range.
+- **Scatter chart with an empty colour palette no longer panics** (`len() - 1` underflow and `index % 0`); the point colour is used instead.
+- **Scatter collision detection no longer overflows** with huge point sizes, huge `min_distance` or points far apart: the check compares squared integer distances in `u64`, and the `Offset` strategy saturates.
+- **Scatter connection lines with a huge stroke width or very long segments no longer overflow** inside embedded-graphics' thick-line code: the width is capped at 512 px, thinned until it fits and segments longer than 8192 px are skipped.
+- **Scatter connection lines whose endpoints are next to the edge of the `i32` range are skipped** instead of overflowing in embedded-graphics' line stepping.
+- **Scatter distance-based colour mapping no longer overflows under `fixed-point` and `integer-math`** for large coordinates (squares of `I16F16`/scaled `i32` values); non-finite values count as 0 and the values are scaled before squaring.
+- **Scatter connection lines no longer overflow in embedded-graphics' thick-line accumulator** for long segments; the segment length limit is tightened to 8192 px.
 
 - **`calculate_bounds` skips points with a NaN coordinate:** a NaN first point used to make every min/max NaN; a series of only NaN points now returns `InsufficientData`.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
