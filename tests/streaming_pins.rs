@@ -79,14 +79,13 @@ fn buffer_new_state() {
 
 #[test]
 fn buffer_with_config_and_update_config() {
-    let cfg = StreamingConfig {
-        buffer_capacity: 7,
-        update_interval: 33,
-        auto_prune: false,
-        max_data_age: 500,
-        auto_scale: false,
-        memory_threshold: 50.0,
-    };
+    let cfg = StreamingConfig::new()
+        .with_buffer_capacity(7)
+        .with_update_interval(33)
+        .with_auto_prune(false)
+        .with_max_data_age(500)
+        .with_auto_scale(false)
+        .with_memory_threshold(50.0);
     let mut b: UnifiedStreamingBuffer<8> = UnifiedStreamingBuffer::with_config(cfg);
     assert_eq!(b.config().buffer_capacity, 7);
     assert_eq!(b.config().update_interval, 33);
@@ -151,10 +150,7 @@ fn push_default_threshold_n256() {
 /// With the threshold at 100 % the window fills and then wraps, dropping the
 /// oldest points (without counting them as dropped).
 fn wrap_past_capacity<const N: usize>() {
-    let cfg = StreamingConfig {
-        memory_threshold: 100.0,
-        ..Default::default()
-    };
+    let cfg = StreamingConfig::new().with_memory_threshold(100.0);
     let mut b: UnifiedStreamingBuffer<N> = UnifiedStreamingBuffer::with_config(cfg);
     let total = N + N / 2 + 3;
     for i in 0..total {
@@ -217,11 +213,9 @@ fn push_with_timestamp_does_not_change_results() {
 #[test]
 fn max_data_age_with_auto_prune_keeps_all_points() {
     // Pruning is a placeholder: nothing is removed and no counter moves.
-    let cfg = StreamingConfig {
-        max_data_age: 10,
-        auto_prune: true,
-        ..Default::default()
-    };
+    let cfg = StreamingConfig::new()
+        .with_max_data_age(10)
+        .with_auto_prune(true);
     let mut b: UnifiedStreamingBuffer<64> = UnifiedStreamingBuffer::with_config(cfg);
     for i in 0..20 {
         b.push_with_timestamp(pt(i), (i as u32) * 1000).unwrap();
@@ -256,10 +250,7 @@ fn bounds_follow_data_and_auto_scale_flag() {
         })
     );
 
-    let cfg = StreamingConfig {
-        auto_scale: false,
-        ..Default::default()
-    };
+    let cfg = StreamingConfig::new().with_auto_scale(false);
     let mut n: UnifiedStreamingBuffer<64> = UnifiedStreamingBuffer::with_config(cfg);
     n.push(Point2D::new(1.0, 1.0)).unwrap();
     assert!(n.bounds().is_none());
@@ -280,10 +271,7 @@ fn bounds_follow_data_and_auto_scale_flag() {
 
 #[test]
 fn bounds_track_window_after_wrap() {
-    let cfg = StreamingConfig {
-        memory_threshold: 100.0,
-        ..Default::default()
-    };
+    let cfg = StreamingConfig::new().with_memory_threshold(100.0);
     let mut b: UnifiedStreamingBuffer<8> = UnifiedStreamingBuffer::with_config(cfg);
     // A large early point falls out of the window and out of the bounds.
     b.push(Point2D::new(1000.0, 1000.0)).unwrap();
@@ -336,20 +324,15 @@ fn threshold_change_takes_effect_immediately() {
         b.push(pt(i)).unwrap();
     }
     assert_eq!(b.push(pt(7)), Err(BUFFER_FULL));
-    b.update_config(StreamingConfig {
-        memory_threshold: 95.0,
-        ..Default::default()
-    });
+    b.update_config(StreamingConfig::new().with_memory_threshold(95.0));
     assert_eq!(b.push(pt(7)), Ok(()));
     assert_eq!(b.len(), 8);
     // Now 100 % > 95 %: rejected again.
     assert_eq!(b.push(pt(8)), Err(BUFFER_FULL));
     assert_eq!(collect(&b), (0..8).map(pt).collect::<Vec<_>>());
     // Threshold 0 rejects as soon as one point is stored.
-    let mut z: UnifiedStreamingBuffer<8> = UnifiedStreamingBuffer::with_config(StreamingConfig {
-        memory_threshold: 0.0,
-        ..Default::default()
-    });
+    let mut z: UnifiedStreamingBuffer<8> =
+        UnifiedStreamingBuffer::with_config(StreamingConfig::new().with_memory_threshold(0.0));
     assert_eq!(z.push(pt(0)), Ok(()));
     assert_eq!(z.push(pt(1)), Err(BUFFER_FULL));
     assert_eq!(z.len(), 1);
@@ -394,10 +377,7 @@ fn pipeline_add_source_indices_and_limit() {
 
 #[test]
 fn pipeline_max_sources_config_limits_and_vec_cap() {
-    let cfg = PipelineConfig {
-        max_sources: 2,
-        ..Default::default()
-    };
+    let cfg = PipelineConfig::new().with_max_sources(2);
     let mut p: StreamingDataPipeline<Point2D, 64> = StreamingDataPipeline::with_config(60, cfg);
     assert_eq!(p.add_source(StreamingDataSource::new(1)), Ok(0));
     assert_eq!(p.add_source(StreamingDataSource::new(2)), Ok(1));
@@ -405,10 +385,7 @@ fn pipeline_max_sources_config_limits_and_vec_cap() {
     assert_eq!(p.source_count(), 2);
 
     // max_sources above the internal capacity of 8 is still capped at 8.
-    let cfg = PipelineConfig {
-        max_sources: 100,
-        ..Default::default()
-    };
+    let cfg = PipelineConfig::new().with_max_sources(100);
     let mut q: StreamingDataPipeline<Point2D, 8> = StreamingDataPipeline::with_config(60, cfg);
     for i in 0..8 {
         assert_eq!(q.add_source(StreamingDataSource::new(i)), Ok(i as usize));
@@ -416,10 +393,7 @@ fn pipeline_max_sources_config_limits_and_vec_cap() {
     assert_eq!(q.add_source(StreamingDataSource::new(8)), Err(BUFFER_FULL));
 
     // max_sources of 0 rejects the first source.
-    let cfg = PipelineConfig {
-        max_sources: 0,
-        ..Default::default()
-    };
+    let cfg = PipelineConfig::new().with_max_sources(0);
     let mut z: StreamingDataPipeline<Point2D, 8> = StreamingDataPipeline::with_config(60, cfg);
     assert_eq!(z.add_source(StreamingDataSource::new(0)), Err(BUFFER_FULL));
     assert_eq!(z.source_count(), 0);
@@ -440,12 +414,11 @@ fn pipeline_update_all_sync_and_recovery_modes() {
     for &sync_mode in &modes {
         for &error_recovery in &recoveries {
             for monitoring_enabled in [true, false] {
-                let cfg = PipelineConfig {
-                    max_sources: 4,
-                    sync_mode,
-                    error_recovery,
-                    monitoring_enabled,
-                };
+                let cfg = PipelineConfig::new()
+                    .with_max_sources(4)
+                    .with_sync_mode(sync_mode)
+                    .with_error_recovery(error_recovery)
+                    .with_monitoring_enabled(monitoring_enabled);
                 let mut p: StreamingDataPipeline<Point2D, 8> =
                     StreamingDataPipeline::with_config(10, cfg);
                 p.add_source(StreamingDataSource::new(1)).unwrap();
@@ -505,12 +478,11 @@ fn source_config_defaults_and_construction() {
     assert_eq!(s.data().count(), 0);
     assert_eq!(s.metrics().total_points, 0);
 
-    let cfg = SourceConfig {
-        update_interval: 20,
-        priority: 9,
-        validate_data: false,
-        max_errors: 1,
-    };
+    let cfg = SourceConfig::new()
+        .with_update_interval(20)
+        .with_priority(9)
+        .with_validate_data(false)
+        .with_max_errors(1);
     let s: StreamingDataSource<8> = StreamingDataSource::with_config(7, cfg);
     assert_eq!(s.id(), 7);
     assert_eq!(s.state(), SourceState::Active);
@@ -558,10 +530,7 @@ fn source_validation_rejects_non_finite() {
     assert_eq!(s.update(Point2D::new(f32::MAX, f32::MIN)), Ok(()));
     assert_eq!(s.data().count(), 1);
 
-    let cfg = SourceConfig {
-        validate_data: false,
-        ..Default::default()
-    };
+    let cfg = SourceConfig::new().with_validate_data(false);
     let mut u: StreamingDataSource<64> = StreamingDataSource::with_config(2, cfg);
     assert_eq!(u.update(Point2D::new(f32::INFINITY, 0.0)), Ok(()));
     assert_eq!(u.data().count(), 1);
@@ -611,9 +580,9 @@ fn manager_config_defaults() {
     assert_eq!(m.avg_update_latency_us, 0);
     assert_eq!(m.total_memory_usage, 0);
     let s = SyncState::default();
-    assert_eq!(s.last_sync_time, 0);
-    assert_eq!(s.pending_sync_count, 0);
-    assert_eq!(s.sync_drift_us, 0);
+    assert_eq!(s.last_sync_time(), 0);
+    assert_eq!(s.pending_sync_count(), 0);
+    assert_eq!(s.sync_drift_us(), 0);
 }
 
 #[test]
@@ -659,11 +628,10 @@ fn manager_zero_capacity_and_large_capacity() {
 
     let mut m: StreamingChartManager<64> = StreamingChartManager::new();
     for i in 0..64u32 {
-        let cfg = ChartInstanceConfig {
-            priority: (i % 256) as u8,
-            animations_enabled: i % 2 == 0,
-            memory_limit_bytes: 100 * i as usize,
-        };
+        let cfg = ChartInstanceConfig::new()
+            .with_priority((i % 256) as u8)
+            .with_animations_enabled(i % 2 == 0)
+            .with_memory_limit_bytes(100 * i as usize);
         assert_eq!(m.add_chart(ChartType::Bar, i, cfg), Ok(i));
     }
     assert_eq!(m.active_chart_count(), 64);
@@ -682,11 +650,11 @@ fn manager_update_metrics_and_sync_state() {
         assert_eq!(m.update(16), Ok(()));
         assert_eq!(m.metrics().total_updates, n + 1);
         // last_sync_time is the update counter before this update.
-        assert_eq!(m.sync_state().last_sync_time, n as u32);
+        assert_eq!(m.sync_state().last_sync_time(), n as u32);
         assert_eq!(m.metrics().avg_update_latency_us, 1000);
     }
-    assert_eq!(m.sync_state().pending_sync_count, 0);
-    assert_eq!(m.sync_state().sync_drift_us, 0);
+    assert_eq!(m.sync_state().pending_sync_count(), 0);
+    assert_eq!(m.sync_state().sync_drift_us(), 0);
     assert_eq!(m.metrics().total_charts, 1);
     assert_eq!(m.metrics().active_charts, 1);
     assert_eq!(m.metrics().total_memory_usage, 0);
@@ -694,11 +662,12 @@ fn manager_update_metrics_and_sync_state() {
 
 #[test]
 fn manager_sync_and_monitoring_flags() {
-    let mk = |enable_sync, monitoring_level| ManagerConfig {
-        global_update_rate: 60,
-        enable_sync,
-        memory_strategy: MemoryStrategy::Conservative,
-        monitoring_level,
+    let mk = |enable_sync, monitoring_level| {
+        ManagerConfig::new()
+            .with_global_update_rate(60)
+            .with_enable_sync(enable_sync)
+            .with_memory_strategy(MemoryStrategy::Conservative)
+            .with_monitoring_level(monitoring_level)
     };
     for level in [
         MonitoringLevel::None,
@@ -712,7 +681,7 @@ fn manager_sync_and_monitoring_flags() {
                 m.update(0).unwrap();
             }
             assert_eq!(m.metrics().total_updates, 4);
-            assert_eq!(m.sync_state().last_sync_time, if sync { 3 } else { 0 });
+            assert_eq!(m.sync_state().last_sync_time(), if sync { 3 } else { 0 });
             let lat = if level == MonitoringLevel::None {
                 0
             } else {
@@ -726,10 +695,7 @@ fn manager_sync_and_monitoring_flags() {
         MemoryStrategy::Balanced,
         MemoryStrategy::Performance,
     ] {
-        let cfg = ManagerConfig {
-            memory_strategy: strat,
-            ..Default::default()
-        };
+        let cfg = ManagerConfig::new().with_memory_strategy(strat);
         let mut m: StreamingChartManager<2> = StreamingChartManager::with_config(cfg);
         assert_eq!(
             m.add_chart(ChartType::Gauge, 0, ChartInstanceConfig::default()),
