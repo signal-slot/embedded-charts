@@ -785,11 +785,12 @@ fn downsample_empty_is_empty() {
 }
 
 #[test]
-#[should_panic(expected = "divisor of zero")]
-fn downsample_factor_zero_panics_when_non_empty() {
+fn downsample_factor_zero_keeps_all_points_when_non_empty() {
+    // Factor 0 is treated as 1 (no downsampling) instead of dividing by zero.
     let mut b: PointRingBuffer<16> = RingBuffer::new();
     b.push_point(p(0)).unwrap();
-    let _ = b.downsample(0);
+    b.push_point(p(1)).unwrap();
+    assert_eq!(b.downsample(0).len(), 2);
 }
 
 #[test]
