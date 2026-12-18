@@ -171,7 +171,14 @@ fn smoothed_fill_anti_aliased_binary_128x64() {
 // (draw_iter calls, draw_iter pixels, fill_solid, fill_contiguous), current code.
 const EXPECT_BIN: (usize, usize, usize, usize) = (196, 2724, 0, 0);
 const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
+// The anti-aliased counts moved when `draw_aa_polyline_iter` switched to row
+// spans (see `src/render/aa.rs`): the blended pixels between full runs are
+// batched into fewer `draw_iter` calls, and the fully covered runs go out as
+// `fill_solid` (here one run of one pixel per scenario, which leaves the
+// `draw_iter` pixel count). The pixels themselves are pinned unchanged by
+// `tests/smoothed_fill_baseline.rs`.
+// Before row spans: AA_RGB (2244, 35826, 0, 0), AA_BIN (533, 2862, 0, 0).
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_RGB: (usize, usize, usize, usize) = (2244, 35826, 0, 0);
+const EXPECT_AA_RGB: (usize, usize, usize, usize) = (1244, 35825, 1, 0);
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_BIN: (usize, usize, usize, usize) = (533, 2862, 0, 0);
+const EXPECT_AA_BIN: (usize, usize, usize, usize) = (305, 2861, 1, 0);

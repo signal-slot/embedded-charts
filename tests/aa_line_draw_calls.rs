@@ -1,8 +1,9 @@
 //! Draw-call counts of the anti-aliased line scenarios.
 //!
-//! These are the "before" numbers of `draw_aa_polyline_iter` (one `draw_iter`
-//! call per pixel run, see `src/render/aa.rs`). A later item that draws row
-//! spans updates them. Scenarios match `tests/aa_chart_baseline.rs`, where
+//! Row-span numbers of `draw_aa_polyline_iter` (see `src/render/aa.rs`):
+//! runs of fully covered pixels go out as `fill_solid` of a one-pixel-high
+//! rectangle, the blended pixels between them as batched `draw_iter` calls.
+//! Scenarios match `tests/aa_chart_baseline.rs`, where
 //! the pixel output is pinned. `anti-aliasing` implies `floating-point`, the
 //! only backend these paths run under. `BinaryColor` satisfies
 //! `AntiAlias::over`, so the 128x64 scenario is real monochrome.
@@ -147,16 +148,23 @@ fn aa_line_565(width: u32) -> Counts {
     render(320, 240, |fb, vp| c.draw(&line32(), c.config(), vp, fb))
 }
 
-/// "Before" counts (one draw_iter call per pixel), in order: aa_line_bw, aa_line_565 (width 2),
+/// Counts of row-span drawing, in order: aa_line_bw, aa_line_565 (width 2),
 /// aa_line_w1_565.
-const BEFORE: [Counts; 3] = [
-    (1114, 1114, 0, 0, 0, 0),
-    (5736, 5736, 0, 0, 0, 0),
-    (3881, 3881, 0, 0, 0, 0),
+///
+/// Before (one draw_iter call per pixel): aa_line_bw (1114, 1114, 0, 0, 0, 0),
+/// aa_line_565 (5736, 5736, 0, 0, 0, 0), aa_line_w1_565 (3881, 3881, 0, 0, 0, 0).
+const EXPECTED: [Counts; 3] = [
+    (669, 724, 0, 0, 377, 390),
+    (3714, 3785, 0, 0, 1937, 1951),
+    (1981, 3880, 0, 0, 1, 1),
 ];
 
 #[test]
-fn aa_line_draw_calls_before() {
+fn aa_line_draw_calls_spans() {
     let got = [aa_line_bw(), aa_line_565(2), aa_line_565(1)];
-    assert_eq!(got, BEFORE, "observed: {got:?}");
+    assert_eq!(got, EXPECTED, "observed: {got:?}");
+    // Total pixels written are unchanged by the span rewrite.
+    for (g, before) in got.iter().zip([1114, 5736, 3881]) {
+        assert_eq!(g.1 + g.3 + g.5, before);
+    }
 }
