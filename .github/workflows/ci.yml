@@ -396,6 +396,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -D warnings
+      # espup queries the GitHub API for the latest Xtensa Rust release;
+      # unauthenticated requests from shared runners hit the rate limit.
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
     - uses: actions/checkout@v7
 
