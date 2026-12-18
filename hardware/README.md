@@ -15,7 +15,8 @@ lines can be checked against a host render, without a camera.
 
 Also here: `run.sh` (host runner), `run-selftest.sh` (tests the runner without
 a board), [MEASURING.md](MEASURING.md) (the protocol for measuring the
-optimizations on both boards), [CAMERA.md](CAMERA.md).
+optimizations on both boards), [CAMERA.md](CAMERA.md),
+[../docs/STACK_DATA_PATHS.md](../docs/STACK_DATA_PATHS.md) (stack use and code size of the data, animation, interaction and memory paths, measured in QEMU).
 
 Both firmwares write to the board's flash. Back up a board whose firmware you
 want to keep first (for the Core Basic: `espflash read-flash 0 0x1000000

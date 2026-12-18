@@ -1,0 +1,261 @@
+# Stack use and code size of the non-drawing paths
+
+## Purpose and background
+
+[ROADMAP.md](../ROADMAP.md) (v0.5.0) and [hardware/README.md](../hardware/README.md)
+record the lesson of the first board run: the stack use was too large for
+24 KiB MCUs. [STACK_AND_DRAW_CALLS.md](STACK_AND_DRAW_CALLS.md) applied that
+to the chart draw paths. This document applies it to the paths that do not
+draw: the data pipeline in `src/data/` (ring buffer, series, sliding windows,
+streaming, aggregation and downsampling, bounds), `src/animation.rs`,
+`src/interaction.rs` and `src/memory.rs` with `src/memory/pool.rs`. It is the
+"before" record for the cut items of plan #522; each outlier has an id
+(O1, O2, ...) that those items refer to.
+
+**Nothing here was measured on a board.** All numbers come from QEMU
+`mps2-an505` (Cortex-M33) and from the disassembly of the firmware. Board
+numbers can be a few dozen bytes higher; they say nothing about time.
+
+## Method and how to reproduce
+
+The harness is the standalone crate `tests/stack-usage-data` (modelled on
+`tests/stack-usage-charts`). Each scenario is an `#[inline(never)]` function
+that builds its data on its own stack, runs one path and folds the output
+into an FNV-1a checksum. The free stack is painted before the run and the
+touched depth is read afterwards, so the peak **includes the data the
+scenario builds on its stack**. Scenario definitions are in
+[tests/stack-usage-data/README.md](../tests/stack-usage-data/README.md).
+All containers use N = 256 (the capacity the library documents); the ring
+buffer and windows get 384 points so they wrap.
+
+Build: `thumbv8m.main-none-eabi`, release, opt-level `s`, LTO, floating-point
+backend. Toolchain: rustc 1.100.1, `llvm-tools` component.
+
+```sh
+scripts/stack_usage_data.sh               # table of peak stack per scenario
+scripts/stack_usage_data.sh --max 8192    # fail if a scenario needs more
+scripts/stack_usage_data.sh --frames 40   # also list the largest stack frames
+cargo test --test data_type_sizes         # host size_of pins
+```
+
+The static tables come from the firmware ELF
+(`tests/stack-usage-data/target/thumbv8m.main-none-eabi/release/stack-usage-data`),
+with `S=$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin`:
+
+```sh
+# code size per function (bytes)
+$S/llvm-nm -S -C --radix=d $ELF | grep -E 'embedded_charts::(data|animation|interaction|memory)'
+# stack frame per function: push + sub sp in the prologue, as --frames does
+$S/llvm-objdump -d --no-show-raw-insn -C $ELF | awk ...   # the awk of scripts/stack_usage_data.sh
+```
+
+## Peak stack per scenario (dynamic)
+
+Run of `scripts/stack_usage_data.sh` on this commit; all 34 scenarios `ok`.
+The check column is the output fingerprint: a cut that keeps behaviour
+unchanged keeps the check and lowers the stack.
+
+| Scenario | Path | Peak stack (bytes) | Check |
+|---|---|---:|---|
+| ringpush | `RingBuffer<Point2D,256>`: 384 push_point, iter_chronological, bounds, moving_average, rate_of_change | 2256 | 55dd57b4 |
+| ringdownsample | the same ring, `downsample(4)` returning `heapless::Vec<Point2D,256>` | 6328 | 804a62db |
+| slidingwindow | `SlidingWindowSeries<Point2D,256>`: 384 push, iter_chronological, get | 6304 | c3855fb7 |
+| slidingseriesiter | the same, read through `DataSeries::iter` | 8328 | 5d334d42 |
+| managedwindow | `ManagedSlidingWindow<Point2D,256>`: 384 push, iter, memory_stats | 6264 | aef8f9ba |
+| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 4261ebc7 |
+| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 689d3cd7 |
+| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points added by value, 4 update | 33416 | 56a42fa7 |
+| aggmean | `aggregate::<256>` Mean, 256 -> 64 | 6568 | 1a693a80 |
+| aggmedian | Median | 6568 | 9420d82b |
+| aggminmax | MinMax | 6568 | 87772324 |
+| aggfirst | First | 6568 | d9e5f6b5 |
+| agglast | Last | 6568 | f78bcc00 |
+| aggmax | Max | 6568 | 87772324 |
+| aggmin | Min | 6568 | 48ec5996 |
+| lttb | `downsample_lttb::<256>`, 256 -> 64 | 6472 | dca0a463 |
+| uniform | `downsample_uniform::<256>`, 256 -> 64 | 6416 | 2668a1de |
+| bounds256 | calculate_bounds, series/multi-series bounds, merge, with_padding, nice_bounds over 256 points | 2448 | d892db70 |
+| animvec | `ChartAnimator<heapless::Vec<f32,256>>::value_at` | 7308 | 57ee004e |
+| animvecinto | the same through `value_into` | 4228 | 57ee004e |
+| animseries | `ChartAnimator<StaticDataSeries<Point2D,256>>::value_at` | 18888 | e94ef573 |
+| animseriesinto | the same through `value_into` | 8512 | e94ef573 |
+| animkeyframes | ChartAnimator of f32/i32/IntPoint, `MultiStateAnimator<Point2D,8>` | 320 | 0568ed27 |
+| animstream | `StreamingAnimator<Point2D>` (100-point window), 150 push_data | 2600 | 57a22431 |
+| hittest256 | `find_nearest_point` over 256 points, 16 queries | 2464 | f1e84b3a |
+| zoompan | `DataViewport` zoom, zoom_at_screen, pan, conversions, reset | 304 | be43bcfd |
+| pool | `MemoryPool<64,32>`: 33 allocate, 16 deallocate | 136 | 358e4a3d |
+| poolmanager | `MemoryPoolManager<16,8,4,2>`: 12 allocate, 6 deallocate, stats | 720 | 68f2f44d |
+| streamnew16 | `StreamingDataSource<16>::new` by value | 832 | 4b95f515 |
+| pipelineadd16 | `StreamingDataPipeline<Point2D,16>::add_source`, one 16-point source by value | 792 | fb69b604 |
+| managedclear | `ManagedSlidingWindow<Point2D,256>::clear` on a full window | 6256 | 9be17165 |
+| sortbyx256 | `StaticDataSeries<IntPoint,256>::sort_by_x`, 256 descending points | 4732 | f036567f |
+| multiaddseries | `MultiSeries<Point2D,4,256>::add_series`, 3 series by value | 12712 | ec005d15 |
+| multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 67090e30 |
+
+For scale: a 24 KiB MCU has 24576 bytes of RAM in total. `pipeline` (33416)
+and `multistateseries` (21024) do not fit or leave almost nothing, and
+`animseries` (18888) and `multiaddseries` (12712) take most of it.
+
+### size_of on the target
+
+Printed by the harness (`thumbv8m.main-none-eabi`); the host pin is
+`tests/data_type_sizes.rs`.
+
+| Type | size_of (bytes) |
+|---|---:|
+| `StaticDataSeries<Point2D,256>` | 2092 |
+| `StaticDataSeries<IntPoint,256>` | 2092 |
+| `RingBuffer<Point2D,256>` | 2120 |
+| `SlidingWindowSeries<Point2D,256>` | 3124 |
+| `ManagedSlidingWindow<Point2D,256>` | 3100 |
+| `UnifiedStreamingBuffer<256>` | 3184 |
+| `StreamingDataSource<256>` | 3208 |
+| `StreamingDataSource<16>` | 328 |
+| `StreamingDataPipeline<Point2D,256>` | 26944 |
+| `StreamingDataPipeline<Point2D,16>` | 3904 |
+| `StreamingAnimator<Point2D>` | 1232 |
+| `ChartAnimator<heapless::Vec<f32,256>>` | 2060 |
+| `ChartAnimator<StaticDataSeries<Point2D,256>>` | 4188 |
+| `ChartAnimator<f32>` | 12 |
+| `MultiStateAnimator<Point2D,8>` | 112 |
+| `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>` | 6300 |
+| `MultiSeries<Point2D,4,256>` | 8372 |
+| `DataViewport` | 40 |
+| `MemoryPoolManager<16,8,4,2>` | 100 |
+
+## Static sizes (per function)
+
+LTO inlines most of the library into the scenario functions, so a library
+function appears here only where it stayed a separate symbol. All
+non-scenario functions of the target modules in the binary are listed
+(generic and sort helpers included). Frame = pushed
+registers + `sub sp`; it does not include callees.
+
+### Library functions (frame, code size)
+
+| Frame (B) | Code (B) | Function |
+|---:|---:|---|
+| 240 | 3132 | `core::slice::sort::unstable::quicksort::<f32, ..>` (median sort in `StaticDataSeries<Point2D,256>::aggregate_group`) |
+| 152 | 136 | `MemoryPoolManager<16,8,4,2>::total_memory_usage` |
+| 96 | 240 | `MemoryPoolManager<16,8,4,2>::all_stats` |
+| 88 | 388 | `UnifiedStreamingBuffer<256>::push_with_timestamp` |
+| 72 | 256 | `DataViewport::zoom` |
+| 64 | 418 | `DataViewport::data_to_screen` |
+| 64 | 506 | `StaticDataSeries<IntPoint,256>::merge_sort_recursive` |
+| 56 | 146 | `DataViewport::apply_window` |
+| 56 | 136 | `StaticDataSeries<Point2D,256> as Interpolatable>::interpolate_into` |
+| 48 | 120 | `heapless::Vec<f32,256> as Interpolatable>::interpolate_into` |
+| 48 | 164 | `DataViewport::set_zoom_limits` |
+| 48 | 204 | `DataViewport::screen_to_data` |
+| 48 | 278 | `MultiStateAnimator<Point2D,8>::segment_at` |
+| 40 | 130 | `DataViewport::pan` |
+| 40 | 364 | `RingBuffer<Point2D,256>::push_point` |
+| 32 | 92 | `interaction::clamp_size` |
+| 32 | 120 | `interaction::clamp_axis` |
+| 32 | 156 | `sort::shared::pivot::median3_rec::<f32, ..>` |
+| 32 | 108 | `StaticDataSeries<IntPoint,256>::insertion_sort_by_x` |
+| 32 | 78 | `Point2D as Interpolatable>::interpolate` |
+| 32 | 544 | `DataBounds<f32,f32>::nice_bounds::nice_number` |
+| 24 | 156 | `sort::unstable::ipnsort::<f32, ..>` |
+| 24 | 148 | `sort::unstable::heapsort::<f32, ..>` |
+| 24 | 104 | `sort::shared::smallsort::insertion_sort_shift_left::<f32, ..>` |
+| 24 | 80 | `DataViewport::zoom_level` |
+| 24 | 78 | `RingBuffer<Point2D,256>::rate_of_change` |
+| 16 | 46 | `MemoryStats::utilization_percent` |
+| 16 | 108 | `EasingFunction::apply` |
+| 8 | 266 | `MemoryPoolManager<16,8,4,2>::allocate` |
+| 8 | 122 | `ManagedSlidingWindow<Point2D,256>::push` |
+| 8 | 62 | `StreamingDataSource<256>::update` |
+| 0 | 58-60 | `MemoryPool<N,M>::fragmentation_percent` (4 instances) |
+| 0 | 82 | `SlidingWindowSeries<Point2D,256>::push` |
+
+Reading: no separate library function has a frame over 240 B and none is
+over 3.2 KiB of code (the f32 sort, a core generic). The stack cost is
+therefore not in these frames but in the scenario functions below, where the
+library code was inlined and the const-capacity temporaries live.
+
+### Scenario functions (library code inlined; frame, code size)
+
+| Frame (B) | Code (B) | Function |
+|---:|---:|---|
+| 33288 | 496 | `pipeline` |
+| 18840 | 1462 | `multistate_series` |
+| 16704 | 634 | `anim_series` |
+| 12616 | 266 | `multi_add_series` |
+| 8280 | 376 | `sliding_series_iter` |
+| 6472 | 1310 | `aggregate` (all seven strategies) |
+| 6376 | 1376 | `downsample_lttb` |
+| 6328 | 472 | `stream_source` |
+| 6328 | 224 | `anim_series_into` |
+| 6320 | 644 | `downsample_uniform` |
+| 6304 | 438 | `stream_buffer` |
+| 6264 | 350 | `ring_downsample` |
+| 6256 | 400 | `sliding_window` |
+| 6216 | 332 | `managed_window` |
+| 6208 | 338 | `managed_clear` |
+| 6208 | 322 | `anim_vec` |
+| 4184 | 310 | `sort_by_x256` |
+| 3124 | 188 | `anim_vec_into` |
+| 2512 | 884 | `anim_stream` |
+| 2352 | 1632 | `bounds256` |
+| 2280 | 782 | `hit_test` |
+| 2192 | 552 | `ring_push` |
+| 760 | 238 | `stream_new16` |
+| 744 | 706 | `pipeline_add16` |
+| 440 | 776 | `pool_manager` |
+| 232 | 1064 | `anim_keyframes` |
+| 120 | 860 | `zoom_pan` |
+| 96 | 364 | `pool` |
+
+The scenario frame is within about 200 B of the measured peak for every
+scenario of 2 KiB and more (`pool_manager` and `anim_keyframes` are small and
+use callees), so the static table confirms the dynamic one: the big numbers
+are frames of the scenario functions, not callees. The code column is the size of the library paths
+inlined into that scenario plus the harness code; `bounds256`, `aggregate`
+and `downsample_lttb` are the largest.
+
+## Outliers
+
+Ordered by measured bytes. "Extra" is the peak minus what the data itself
+must occupy (the scenario's inputs and outputs counted once), or the
+difference to the in-place variant of the same path. Locations are the
+functions the audit named.
+
+| Id | Peak | Extra | Where | What |
+|---|---:|---:|---|---|
+| O2 | 33416 (`pipeline`) | ~6.4 KiB over the 26944 B pipeline | `src/data/streaming.rs`: `StreamingDataPipeline` holds up to 8 `StreamingDataSource<N>` inline; `add_source(source)` takes by value | The type alone is 26944 B at N = 256 (13x a point buffer, 3208 B per source); each by-value source (3208 B) is also on the caller's frame: 2 sources add ~6.4 KiB. Does not fit 24 KiB at all |
+| O1 | 21024 (`multistateseries`), 18888 (`animseries`), 7308 (`animvec`) | 14.7 KiB (`MultiStateAnimator<..,3>`, 6300 B), 10.4 KiB (`animseries` vs `animseriesinto` 8512), 3.1 KiB (`animvec` vs 4228) | `src/animation.rs`: `ChartAnimator::value_at`, `MultiStateAnimator::value_at` | `value_at` clones both 2 KiB series (`from`/`to`) and returns the interpolated series by value. `value_into` already avoids two of the copies and halves the peak |
+| O8 | 12712 (`multiaddseries`) | ~4.3 KiB over the 8372 B `MultiSeries<Point2D,4,256>` | `src/data/series.rs`: `MultiSeries::add_series(series)` | Each 2092 B series is built by the caller, passed by value (moved into the frame) and then moved into the container. Three adds put two extra copies live |
+| O6 | 6328 (`ringdownsample`) | ~4.1 KiB over `ringpush` (2256) | `src/data/ring_buffer.rs`: `RingBuffer::downsample` | Returns a `heapless::Vec<Point2D,256>` (2 KiB) by value; the result plus the temporary build exceed the buffer's own 2120 B. A `downsample_into(&mut out)` would remove it |
+| O3 | 6568 (aggregate), 6472 (lttb), 6416 (uniform) | ~2.4 KiB over input + output (2 x 2092) | `src/data/aggregation.rs`: `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>` | The output `StaticDataSeries<Point2D,N>` is built and returned by value; the same for all seven strategies. `aggregate` also keeps a per-group `f32` buffer and, for Median, the unstable sort (frame 240 B, 3.1 KiB code, not a stack outlier) |
+| O5 | 4732 (`sortbyx256`) | ~2.6 KiB over the 2092 B series | `src/data/series.rs`: `StaticDataSeries::sort_by_x` (`merge_sort_recursive`) | Merge sort needs a full-capacity scratch `Vec`; the recursion itself is only 64 B per level |
+| O2b | 8328 (`slidingseriesiter`) | 2.0 KiB over `slidingwindow` (6304) | `src/data/series.rs`: `DataSeries::iter` for `SlidingWindowSeries` | Collects the window into a `heapless::Vec<Point2D,N>` to give a slice iterator. The same code on `StaticDataSeries` is 528 B (`StaticDataSeriesIter<Point2D,64>`: the iterator owns its buffer) |
+| O2c | `size_of` 3124 / 3100 | 12 B per point instead of 8 | `src/data/series.rs` `SlidingWindowSeries`, `src/memory.rs` `ManagedSlidingWindow` | `[Option<Point2D>; N]` storage: 3.1 KiB at N = 256 against 2.0 KiB for `StaticDataSeries`. This is the storage part of O2 (the by-value construction is `streamnew16`: 832 B peak for a 328 B source) |
+| O9 | 2600 (`animstream`), `size_of` 1232 | 864 B (f32) to 1264 B (Point2D) fixed | `src/animation.rs`: `StreamingAnimator` | No const generic: the capacity is fixed inside the type. Not large by itself, but not tunable |
+| O7 | 6256 (`managedclear`) | **none** | `src/memory.rs` `ManagedSlidingWindow::clear`, `src/data/series.rs` | The `[None; N]` temporaries show no cost: `managedclear` (6256) is 8 B under `managedwindow` (6264), so LLVM builds the array in place or elides the copy. No cut is justified by this measurement; the same applies to the `[None; N]` in `SlidingWindowSeries::new` which is only the storage already counted in O2c |
+
+Candidates with no measured cost:
+
+- **O7** (see table): the `[None; N]` temporaries in `memory.rs` and
+  `series.rs` are elided.
+- **`stream_new16` / `pipeline_add16`**: a 16-point source is small
+  (328 B; 832 B and 792 B peaks), so the by-value hop only matters at
+  N = 256, where it is O2.
+- **`bounds256` (2448), `hittest256` (2464), `zoompan` (304), `pool` (136),
+  `poolmanager` (720), `animkeyframes` (320)**: close to the data they
+  touch; nothing to cut. `bounds256` and `hittest256` are the input series
+  (2092 B) plus a few hundred bytes. `RingBuffer` itself (`ringpush`, 2256)
+  is only 136 B over its own size.
+
+Id note: O4 was not used by the audit list handed to this item; it is left
+unassigned so the ids of the audit stay stable. New outliers found from the
+numbers are O2b, O2c and O9.
+
+## What comes next
+
+Plan #522 cuts the outliers one by one (animation, sliding window,
+streaming, aggregation, ring `downsample`, series sort and misc); a later
+item records the before/after numbers here. Still open after that:
+on-board runs once the boards are back, keeping or removing platform
+optimizations by measurement (#462), and the v1.0.0 API review
+(#463/#464).
