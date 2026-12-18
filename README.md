@@ -190,7 +190,9 @@ embedded-graphics = "0.8"
 use embedded_charts::prelude::*;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 # use embedded_graphics::mock_display::MockDisplay;
+# #[cfg(not(feature = "line"))] fn main() {}
 
+# #[cfg(feature = "line")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     # let mut display = MockDisplay::<Rgb565>::new();
     # display.set_allow_out_of_bounds_drawing(true);
@@ -217,11 +219,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```rust
 use embedded_charts::prelude::*;
+# #[cfg(feature = "line")]
 use embedded_charts::chart::CurveChart;
 use embedded_charts::math::interpolation::InterpolationType;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 # use embedded_graphics::mock_display::MockDisplay;
+# #[cfg(not(feature = "line"))] fn main() {}
 
+# #[cfg(feature = "line")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     # let mut display = MockDisplay::<Rgb565>::new();
     # display.set_allow_out_of_bounds_drawing(true);
@@ -263,6 +268,7 @@ use embedded_charts::prelude::*;
 use embedded_charts::legend::{LegendBuilder, LegendPosition, LegendRenderer, StandardLegendBuilder};
 # use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
+# #[cfg(feature = "line")]
 fn create_dashboard() -> ChartResult<()> {
     # let mut display = MockDisplay::<Rgb565>::new();
     # display.set_allow_out_of_bounds_drawing(true);
