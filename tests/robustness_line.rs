@@ -3,8 +3,9 @@
 
 mod robustness_support;
 
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::{
-    axes::{AxisOrientation, AxisPosition, LinearAxis},
     chart::{
         traits::{Chart, ChartBuilder, Margins},
         LineChart,
