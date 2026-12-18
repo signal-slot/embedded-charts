@@ -11,14 +11,76 @@ mod robustness_support;
 
 use embedded_charts::chart::traits::Chart;
 use embedded_charts::chart::{ChartConfig, MarkerShape, MarkerStyle};
-use embedded_charts::chart::CurveChart;
+use embedded_charts::chart::{CurveChart, CurveChartBuilder};
 use embedded_charts::data::series::StaticDataSeries;
 use embedded_charts::data::Point2D;
 use embedded_charts::math::interpolation::{
     CurveInterpolator, InterpolationConfig, InterpolationIter, InterpolationType,
+    MAX_INTERPOLATED_POINTS,
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use proptest::prelude::*;
 use robustness_support::*;
+
+/// Series used by the draw properties. Under the integer, fixed-point and CORDIC
+/// backends the line chart's transform (`src/chart/line.rs`, robust-line) does
+/// its range arithmetic in the backend number type and overflows for huge
+/// values, so there the series is limited to small finite values; float
+/// backends get the full adversarial set.
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+fn draw_series(len: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Point2D>> {
+    series_of(len)
+}
+
+#[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
+fn draw_series(len: std::ops::Range<usize>) -> impl Strategy<Value = Vec<Point2D>> {
+    proptest::collection::vec(
+        (-1000.0f32..1000.0, -1000.0f32..1000.0).prop_map(|(x, y)| Point2D::new(x, y)),
+        len,
+    )
+}
+
+fn kind() -> impl Strategy<Value = InterpolationType> {
+    prop_oneof![
+        Just(InterpolationType::Linear),
+        Just(InterpolationType::CubicSpline),
+        Just(InterpolationType::CatmullRom),
+        Just(InterpolationType::Bezier),
+    ]
+}
+
+fn subdivisions() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        Just(0u32),
+        Just(1u32),
+        Just(2u32),
+        3u32..40,
+        Just(1000u32),
+        Just(u32::MAX),
+        any::<u32>(),
+    ]
+}
+
+fn tension() -> impl Strategy<Value = f32> {
+    prop_oneof![
+        Just(f32::NAN),
+        Just(-1.0f32),
+        Just(2.0f32),
+        Just(f32::INFINITY),
+        Just(f32::MAX),
+        adversarial_f32(),
+        0.0f32..=1.0,
+    ]
+}
+
+fn config() -> impl Strategy<Value = InterpolationConfig> {
+    (kind(), subdivisions(), tension(), any::<bool>()).prop_map(|(k, s, t, c)| {
+        InterpolationConfig::new(k)
+            .with_subdivisions(s)
+            .with_tension(t)
+            .with_closed(c)
+    })
+}
 
 fn fill(points: &[Point2D]) -> StaticDataSeries<Point2D, 256> {
     let mut s = StaticDataSeries::<Point2D, 256>::new();
@@ -28,6 +90,22 @@ fn fill(points: &[Point2D]) -> StaticDataSeries<Point2D, 256> {
         }
     }
     s
+}
+
+/// Adversarial sizes (0, 1, smaller than the margins) with the top-left kept
+/// away from the `i32` limits and the size capped at 4096. Drawing the interpolated line at
+/// the `i32` limits or at sizes near `u32::MAX` fails inside `LineChart::draw` (`src/chart/line.rs`, owned
+/// by the `robust-line` item); see `curve_draw_i32_extreme_viewports`.
+fn sized_viewport() -> impl Strategy<Value = Rectangle> {
+    adversarial_viewport().prop_map(|r| {
+        Rectangle::new(
+            Point::new(
+                r.top_left.x.clamp(-1 << 20, 1 << 20),
+                r.top_left.y.clamp(-1 << 20, 1 << 20),
+            ),
+            Size::new(r.size.width.min(4096), r.size.height.min(4096)),
+        )
+    })
 }
 
 fn draw_curve(cfg: InterpolationConfig, points: &[Point2D], viewport: Rectangle, markers: bool) {
@@ -46,6 +124,166 @@ fn draw_curve(cfg: InterpolationConfig, points: &[Point2D], viewport: Rectangle,
     let data = fill(points);
     let mut target = RecordingTarget::<Rgb565>::new();
     let _ = chart.draw(&data, &ChartConfig::default(), viewport, &mut target);
+}
+
+proptest! {
+    #[test]
+    fn interpolate_never_panics(
+        pts in series_of(0..300usize),
+        cfg in config(),
+    ) {
+        if let Ok(out) = CurveInterpolator::interpolate(&pts, &cfg) {
+            prop_assert!(out.len() <= MAX_INTERPOLATED_POINTS);
+        }
+    }
+
+    #[test]
+    fn interpolate_degenerate_series(
+        pts in all_equal_series(0..40usize),
+        cfg in config(),
+    ) {
+        let _ = CurveInterpolator::interpolate(&pts, &cfg);
+    }
+
+    #[test]
+    fn interpolate_unsorted_and_duplicate_x(
+        xs in proptest::collection::vec(prop_oneof![Just(0.0f32), Just(1.0), -5.0f32..5.0], 0..40usize),
+        ys in proptest::collection::vec(adversarial_f32(), 40usize),
+        cfg in config(),
+    ) {
+        let pts: Vec<Point2D> = xs.iter().zip(ys.iter()).map(|(x, y)| Point2D::new(*x, *y)).collect();
+        let _ = CurveInterpolator::interpolate(&pts, &cfg);
+    }
+
+    #[test]
+    fn iterator_is_safe(
+        pts in series_of(0..40usize),
+        cfg in config(),
+    ) {
+        if let Ok(it) = InterpolationIter::new(&pts, &cfg) {
+            // `u32::MAX` subdivisions make the iterator very long; bound it.
+            for _ in it.take(5000) {}
+        }
+        if let Ok(it) = InterpolationIter::catmull_rom(&pts, cfg.subdivisions) {
+            for _ in it.take(5000) {}
+        }
+        if let Ok(it) = InterpolationIter::linear(&pts, cfg.subdivisions) {
+            for _ in it.take(5000) {}
+        }
+    }
+
+    #[test]
+    fn smoothing_never_panics(
+        pts in series_of(0..300usize),
+        idx in any::<usize>(),
+        factor in adversarial_f32(),
+        iterations in 0u32..4,
+    ) {
+        let _ = CurveInterpolator::smooth_point(&pts, idx, factor);
+        let _ = CurveInterpolator::smooth_series(&pts, factor, iterations);
+    }
+
+    #[test]
+    fn curve_draw_never_panics(
+        pts in draw_series(0..40usize),
+        cfg in config(),
+        viewport in prop_oneof![normal_viewport(), sized_viewport()],
+        markers in any::<bool>(),
+    ) {
+        draw_curve(cfg, &pts, viewport, markers);
+    }
+
+    #[test]
+    fn curve_draw_tiny_viewports(
+        pts in draw_series(0..12usize),
+        cfg in config(),
+        viewport in sized_viewport(),
+    ) {
+        draw_curve(cfg, &pts, viewport, true);
+    }
+
+    #[test]
+    fn curve_draw_all_equal(
+        pts in all_equal_series(0..12usize),
+        cfg in config(),
+        viewport in normal_viewport(),
+    ) {
+        draw_curve(cfg, &pts, viewport, true);
+    }
+
+    #[test]
+    fn curve_draw_full_capacity(
+        cfg in config(),
+        viewport in normal_viewport(),
+        y in adversarial_f32(),
+    ) {
+        let mut data = StaticDataSeries::<Point2D, 256>::new();
+        for i in 0..256 {
+            prop_assert!(data.push(Point2D::new(i as f32, y)).is_ok());
+        }
+        // One past capacity is an error, not a panic.
+        prop_assert!(data.push(Point2D::new(0.0, 0.0)).is_err());
+        let mut chart = CurveChart::<Rgb565>::new();
+        chart.set_interpolation_config(cfg);
+        let mut target = RecordingTarget::<Rgb565>::new();
+        let _ = chart.draw(&data, &ChartConfig::default(), viewport, &mut target);
+    }
+
+    #[test]
+    fn builder_clamps(
+        k in kind(),
+        s in subdivisions(),
+        t in tension(),
+        closed in any::<bool>(),
+        width in any::<u32>(),
+    ) {
+        let chart = CurveChartBuilder::<Rgb565>::new()
+            .interpolation_type(k)
+            .subdivisions(s)
+            .tension(t)
+            .closed(closed)
+            .line_width(width)
+            .build();
+        if let Ok(chart) = chart {
+            let c = chart.interpolation_config();
+            prop_assert!((2..=32).contains(&c.subdivisions));
+            prop_assert!(c.tension >= 0.0 && c.tension <= 1.0 || c.tension.is_nan());
+        }
+    }
+}
+
+/// Top-left near `i32::MIN`/`i32::MAX`. `CurveChart::draw` itself is safe there
+/// (see `marker_at_i32_limits_does_not_overflow`), but the line chart it
+/// delegates to still overflows in its own transform (`line.rs`), which the
+/// `robust-line` item fixes; enable once that has landed.
+#[test]
+#[ignore = "blocked on LineChart::draw overflow at i32 extremes (robust-line)"]
+fn curve_draw_i32_extreme_viewports() {
+    let mut runner = proptest::test_runner::TestRunner::default();
+    runner
+        .run(
+            &(series_of(0..12usize), config(), adversarial_viewport()),
+            |(pts, cfg, vp)| {
+                draw_curve(cfg, &pts, vp, true);
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+/// Regression: `Margins::apply_to` added the margin to the top-left without
+/// saturating, so a viewport at `i32::MAX` overflowed (reached from the
+/// single-point path of `CurveChart::draw`). The fix is already on main; this
+/// keeps it from coming back.
+#[test]
+fn single_point_in_viewport_at_i32_max() {
+    let vp = Rectangle::new(Point::new(i32::MAX, i32::MAX), Size::new(0, 0));
+    draw_curve(
+        InterpolationConfig::default(),
+        &[Point2D::new(1.0, 1.0)],
+        vp,
+        false,
+    );
 }
 
 fn two_points() -> [Point2D; 3] {
