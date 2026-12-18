@@ -215,77 +215,14 @@ where
         }
     }
 
-    /// Merge sort by X coordinate (efficient for larger arrays)
+    /// Stable in-place merge sort by X coordinate (no scratch buffer)
     fn merge_sort_by_x(&mut self)
     where
         T::X: Ord,
         T: Clone,
     {
         let len = self.data.len();
-        if len <= 1 {
-            return;
-        }
-
-        // Use a temporary buffer for merging
-        let mut temp = heapless::Vec::<T, N>::new();
-        for _ in 0..len {
-            if temp.push(self.data[0]).is_err() {
-                // If we can't allocate temp buffer, fall back to insertion sort
-                self.insertion_sort_by_x();
-                return;
-            }
-        }
-
-        self.merge_sort_recursive(0, len, &mut temp);
-    }
-
-    /// Recursive merge sort helper
-    fn merge_sort_recursive(&mut self, start: usize, end: usize, temp: &mut heapless::Vec<T, N>)
-    where
-        T::X: Ord,
-        T: Clone,
-    {
-        if end - start <= 1 {
-            return;
-        }
-
-        let mid = start + (end - start) / 2;
-        self.merge_sort_recursive(start, mid, temp);
-        self.merge_sort_recursive(mid, end, temp);
-
-        // Merge the two sorted halves
-        let mut i = start;
-        let mut j = mid;
-        let mut k = start;
-
-        // Copy data to temp buffer for merging
-        for idx in start..end {
-            temp[idx] = self.data[idx];
-        }
-
-        while i < mid && j < end {
-            if temp[i].x() <= temp[j].x() {
-                self.data[k] = temp[i];
-                i += 1;
-            } else {
-                self.data[k] = temp[j];
-                j += 1;
-            }
-            k += 1;
-        }
-
-        // Copy remaining elements
-        while i < mid {
-            self.data[k] = temp[i];
-            i += 1;
-            k += 1;
-        }
-
-        while j < end {
-            self.data[k] = temp[j];
-            j += 1;
-            k += 1;
-        }
+        merge_sort_in_place(&mut self.data[..len], &|p: &T| p.x());
     }
 
     /// Sort the data points by Y coordinate
@@ -320,82 +257,59 @@ where
         }
     }
 
-    /// Merge sort by Y coordinate (efficient for larger arrays)
+    /// Stable in-place merge sort by Y coordinate (no scratch buffer)
     fn merge_sort_by_y(&mut self)
     where
         T::Y: Ord,
         T: Clone,
     {
         let len = self.data.len();
-        if len <= 1 {
-            return;
-        }
-
-        // Use a temporary buffer for merging
-        let mut temp = heapless::Vec::<T, N>::new();
-        for _ in 0..len {
-            if temp.push(self.data[0]).is_err() {
-                // If we can't allocate temp buffer, fall back to insertion sort
-                self.insertion_sort_by_y();
-                return;
-            }
-        }
-
-        self.merge_sort_by_y_recursive(0, len, &mut temp);
+        merge_sort_in_place(&mut self.data[..len], &|p: &T| p.y());
     }
+}
 
-    /// Recursive merge sort helper for Y coordinate
-    fn merge_sort_by_y_recursive(
-        &mut self,
-        start: usize,
-        end: usize,
-        temp: &mut heapless::Vec<T, N>,
-    ) where
-        T::Y: Ord,
-        T: Clone,
-    {
-        if end - start <= 1 {
-            return;
-        }
-
-        let mid = start + (end - start) / 2;
-        self.merge_sort_by_y_recursive(start, mid, temp);
-        self.merge_sort_by_y_recursive(mid, end, temp);
-
-        // Merge the two sorted halves
-        let mut i = start;
-        let mut j = mid;
-        let mut k = start;
-
-        // Copy data to temp buffer for merging
-        for idx in start..end {
-            temp[idx] = self.data[idx];
-        }
-
-        while i < mid && j < end {
-            if temp[i].y() <= temp[j].y() {
-                self.data[k] = temp[i];
-                i += 1;
-            } else {
-                self.data[k] = temp[j];
-                j += 1;
-            }
-            k += 1;
-        }
-
-        // Copy remaining elements
-        while i < mid {
-            self.data[k] = temp[i];
-            i += 1;
-            k += 1;
-        }
-
-        while j < end {
-            self.data[k] = temp[j];
-            j += 1;
-            k += 1;
-        }
+/// Stable merge sort that needs no scratch buffer: halves are sorted
+/// recursively and merged by binary-search + rotation (O(n log² n) moves,
+/// O(log n) stack).
+fn merge_sort_in_place<T, K: Ord>(data: &mut [T], key: &impl Fn(&T) -> K) {
+    let len = data.len();
+    if len <= 1 {
+        return;
     }
+    let mid = len / 2;
+    merge_sort_in_place(&mut data[..mid], key);
+    merge_sort_in_place(&mut data[mid..], key);
+    merge_in_place(data, mid, key);
+}
+
+/// Merge the sorted runs `data[..mid]` and `data[mid..]` stably in place.
+fn merge_in_place<T, K: Ord>(data: &mut [T], mid: usize, key: &impl Fn(&T) -> K) {
+    let len = data.len();
+    if mid == 0 || mid == len {
+        return;
+    }
+    if len == 2 {
+        if key(&data[1]) < key(&data[0]) {
+            data.swap(0, 1);
+        }
+        return;
+    }
+    let (cut1, cut2);
+    if mid > len - mid {
+        cut1 = mid / 2;
+        let pivot = key(&data[cut1]);
+        // first right element with key >= pivot (equal right elements stay after)
+        cut2 = mid + data[mid..].partition_point(|e| key(e) < pivot);
+    } else {
+        cut2 = mid + (len - mid) / 2;
+        let pivot = key(&data[cut2]);
+        // first left element with key > pivot (equal left elements stay before)
+        cut1 = data[..mid].partition_point(|e| key(e) <= pivot);
+    }
+    data[cut1..cut2].rotate_left(mid - cut1);
+    let new_mid = cut1 + (cut2 - mid);
+    merge_in_place(&mut data[..new_mid], cut1, key);
+    merge_in_place(&mut data[new_mid..], cut2 - new_mid, key);
 }
 
 impl<T, const N: usize> Default for StaticDataSeries<T, N>
