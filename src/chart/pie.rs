@@ -334,10 +334,9 @@ where
     ///   at the hole edge.
     ///
     /// No trigonometry runs per pixel, and a square root only for pixels
-    /// in the bands at the arc and hole edges and next to seams. Each run
-    /// of fully covered pixels of one color in a row is sent as one
-    /// [`DrawTarget::fill_solid`] of height 1; the blended pixels between
-    /// two runs as one `draw_iter` call.
+    /// in the bands at the arc and hole edges and next to seams. Each span
+    /// of drawn pixels in a row is sent as one call of height 1, a
+    /// [`DrawTarget::fill_contiguous`] with the per-pixel colors.
     #[cfg(feature = "anti-aliasing")]
     fn draw_slices_anti_aliased<D>(
         &self,
@@ -431,23 +430,40 @@ where
         let mid = (radius + inner) * 0.5;
         let mid_sq = mid * mid;
 
+        // Radial part at squared distance `d2`: `None` inside the hole
+        // (solid hole color), else the distance if it was taken and the
+        // radial coverage.
+        let radial_at = |d2: f32| -> Option<(Option<f32>, f32)> {
+            if d2 < hole_solid_sq {
+                return None;
+            }
+            if d2 <= solid_out_sq && d2 >= solid_in_sq {
+                return Some((None, 1.0));
+            }
+            let d = aa_sqrt(d2);
+            if hole_radius > 0.0 && hole_radius + 0.5 - d > 0.0 {
+                return None;
+            }
+            Some((Some(d), radial_coverage(d, radius, inner)))
+        };
+        // Offset (dx, dy) in mathematical orientation (y up) for the wedge
+        // test. The centre pixel goes with the direction just clockwise of
+        // angle 0 (the slice that ends at angle 0 or spans it), as
+        // `atan2(-0, 0)` placed it before.
+        let wedge_point = |dx: i32, dy: i32| -> (i64, i64) {
+            if dx == 0 && dy == 0 {
+                (1 << 30, -1)
+            } else {
+                (dx as i64, -(dy as i64))
+            }
+        };
+
         // Final color of the pixel at screen offset (dx, dy) from the centre.
         let classify = |dx: i32, dy: i32| -> AaPixel<C> {
             let (fx, fy) = (dx as f32, dy as f32);
             let d2 = fx * fx + fy * fy;
-            if d2 < hole_solid_sq {
+            let Some((mut dist, radial)) = radial_at(d2) else {
                 return AaPixel::Solid(hole_color);
-            }
-            let mut dist: Option<f32> = None;
-            let radial = if d2 <= solid_out_sq && d2 >= solid_in_sq {
-                1.0
-            } else {
-                let d = aa_sqrt(d2);
-                dist = Some(d);
-                if hole_radius > 0.0 && hole_radius + 0.5 - d > 0.0 {
-                    return AaPixel::Solid(hole_color);
-                }
-                radial_coverage(d, radius, inner)
             };
 
             // The last seam that covers the pixel wins, as when the seams
@@ -474,14 +490,7 @@ where
             if radial <= 0.0 {
                 return AaPixel::Empty;
             }
-            // Mathematical orientation (y up). The centre pixel goes with
-            // the direction just clockwise of angle 0 (the slice that ends
-            // at angle 0 or spans it), as `atan2(-0, 0)` placed it before.
-            let (px, py) = if dx == 0 && dy == 0 {
-                (1 << 30, -1)
-            } else {
-                (dx as i64, -(dy as i64))
-            };
+            let (px, py) = wedge_point(dx, dy);
             match wedges.iter().rev().find(|w| w.contains_half_open(px, py)) {
                 None => AaPixel::Empty,
                 Some(w) => {
@@ -493,6 +502,35 @@ where
                     AaPixel::over(background, w.color, radial)
                 }
             }
+        };
+
+        // Whether `classify` certainly draws the pixel (gives no `Empty`),
+        // without the seam test: in the hole, or with radial coverage in a
+        // slice, whatever the seams give. Most pixels are; for the others
+        // `draw_aa_row` asks `classify`. The wedge that held the last such
+        // pixel is tried first, as the next pixel of the row is mostly in
+        // it too.
+        let last_wedge = core::cell::Cell::new(0usize);
+        let surely_drawn = |dx: i32, dy: i32| -> bool {
+            let (fx, fy) = (dx as f32, dy as f32);
+            let Some((_, radial)) = radial_at(fx * fx + fy * fy) else {
+                return true;
+            };
+            if radial > 0.0 {
+                let (px, py) = wedge_point(dx, dy);
+                let hint = last_wedge.get();
+                if wedges
+                    .get(hint)
+                    .is_some_and(|w| w.contains_half_open(px, py))
+                {
+                    return true;
+                }
+                if let Some(i) = wedges.iter().position(|w| w.contains_half_open(px, py)) {
+                    last_wedge.set(i);
+                    return true;
+                }
+            }
+            false
         };
 
         let (cx, cy) = (center.x as i64, center.y as i64);
@@ -513,9 +551,16 @@ where
             if x_start > x_end {
                 continue;
             }
-            draw_aa_row(y as i32, x_start as i32, x_end as i32, &aa, target, |x| {
-                classify((x as i64 - cx) as i32, dy as i32)
-            })
+            let dx = |x: i32| (x as i64 - cx) as i32;
+            draw_aa_row(
+                y as i32,
+                x_start as i32,
+                x_end as i32,
+                &aa,
+                target,
+                |x| surely_drawn(dx(x), dy as i32),
+                |x| classify(dx(x), dy as i32),
+            )
             .map_err(err)?;
         }
 
@@ -536,10 +581,12 @@ const AXIS_SNAP: f32 = 2e-6;
 /// One slice for the span fill: its edges as integer direction vectors.
 #[derive(Debug, Clone, Copy)]
 struct Wedge<C> {
-    /// Start direction (x, y), y up, scaled by [`DIRECTION_SCALE`].
-    start: (i64, i64),
+    /// Start direction (x, y), y up, scaled by [`DIRECTION_SCALE`]. Each
+    /// component is at most 2^20 in magnitude, so `i32` holds it exactly;
+    /// the edge tests widen it to `i64`.
+    start: (i32, i32),
     /// End direction, likewise.
-    end: (i64, i64),
+    end: (i32, i32),
     kind: WedgeKind,
     /// The ray at angle 0 (`py == 0`, `px > 0`) is outside the wedge even
     /// where an edge lies on it: the slice's angle range neither starts at 0
@@ -593,8 +640,8 @@ impl<C: Copy> Wedge<C> {
             WedgeKind::Wide
         };
         Some(Self {
-            start: direction(start),
-            end: direction(end),
+            start: narrow(direction(start)),
+            end: narrow(direction(end)),
             kind,
             skips_zero_ray: start <= end && start > 0.0,
             color,
@@ -612,9 +659,10 @@ impl<C: Copy> Wedge<C> {
             return false;
         }
         // cross(start, p) >= 0: p is at or counter-clockwise of the start.
-        let after_start = self.start.0 * py - self.start.1 * px >= 0;
+        let (start, end) = (wide(self.start), wide(self.end));
+        let after_start = start.0 * py - start.1 * px >= 0;
         // cross(p, end) >= 0: p is at or clockwise of the end.
-        let before_end = px * self.end.1 - py * self.end.0 >= 0;
+        let before_end = px * end.1 - py * end.0 >= 0;
         if self.kind == WedgeKind::Narrow {
             after_start && before_end
         } else {
@@ -636,7 +684,7 @@ impl<C: Copy> Wedge<C> {
             return true;
         }
         let on_ray = |d: (i64, i64)| d.0 * py - d.1 * px == 0 && d.0 * px + d.1 * py > 0;
-        !on_ray(self.end) || on_ray(self.start)
+        !on_ray(wide(self.end)) || on_ray(wide(self.start))
     }
 }
 
@@ -702,6 +750,19 @@ fn direction(angle: f32) -> (i64, i64) {
         round_i64(x * DIRECTION_SCALE),
         round_i64(y * DIRECTION_SCALE),
     )
+}
+
+/// A direction from [`direction`] as stored in a [`Wedge`]: its components
+/// are within `±DIRECTION_SCALE` (2^20), so the conversion is exact.
+fn narrow(d: (i64, i64)) -> (i32, i32) {
+    debug_assert!(d.0.abs() <= 1 << 20 && d.1.abs() <= 1 << 20);
+    (d.0 as i32, d.1 as i32)
+}
+
+/// A stored direction widened back for the edge cross products.
+#[inline]
+fn wide(d: (i32, i32)) -> (i64, i64) {
+    (i64::from(d.0), i64::from(d.1))
 }
 
 /// Round half away from zero (no `f32::round` in `core`).
@@ -872,60 +933,62 @@ fn screen_direction(angle: f32) -> (f32, f32) {
 }
 
 /// Draw row `y`, columns `x0..=x1` (already clipped), from the color
-/// `pixel(x)` of each pixel.
+/// `pixel(x)` of each pixel. `surely_drawn(x)` is a cheaper test that may
+/// only be true where `pixel(x)` is not [`AaPixel::Empty`].
 ///
-/// Each run of solid pixels of one color is one `fill_solid` of height 1;
-/// the blended pixels up to the next solid one go out in one `draw_iter`
-/// call. Empty pixels are skipped.
+/// Each span of drawn pixels in the row is one `fill_contiguous` of height
+/// 1 whose color iterator yields each pixel's solid or blended color;
+/// empty pixels are skipped and end a span. The span's extent is found
+/// first, as the call needs it, by `surely_drawn` or else `pixel`; `pixel`
+/// then runs once more per drawn pixel for its color. No row buffer is
+/// kept.
 #[cfg(feature = "anti-aliasing")]
-fn draw_aa_row<C, D, F>(
+fn draw_aa_row<C, D, G, F>(
     y: i32,
     x0: i32,
     x1: i32,
     aa: &crate::render::aa::AntiAlias<C>,
     target: &mut D,
+    surely_drawn: G,
     pixel: F,
 ) -> Result<(), D::Error>
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
+    G: Fn(i32) -> bool,
     F: Fn(i32) -> AaPixel<C>,
 {
-    let mut x = x0;
-    while x <= x1 {
-        match pixel(x) {
-            AaPixel::Empty => x += 1,
-            AaPixel::Solid(color) => {
-                let start = x;
-                x += 1;
-                while x <= x1 && pixel(x) == AaPixel::Solid(color) {
-                    x += 1;
+    // One span, `start..end`, as one call.
+    let mut fill = |start: i32, end: i32| {
+        let span = Rectangle::new(Point::new(start, y), Size::new((end - start) as u32, 1));
+        target.fill_contiguous(
+            &span,
+            (start..end).map(|px| match pixel(px) {
+                AaPixel::Solid(color) => color,
+                AaPixel::Blend { bg, fg, coverage } => aa.mix(bg, fg, coverage),
+                // Not reached: the span has no empty pixel.
+                AaPixel::Empty => {
+                    debug_assert!(false, "empty pixel in a span");
+                    aa.background
                 }
-                let run = Rectangle::new(Point::new(start, y), Size::new((x - start) as u32, 1));
-                target.fill_solid(&run, color)?;
+            }),
+        )
+    };
+    // The start of the span the pixels so far belong to, if any.
+    let mut start = None;
+    for x in x0..=x1 {
+        let drawn = surely_drawn(x) || pixel(x) != AaPixel::Empty;
+        match (drawn, start) {
+            (true, None) => start = Some(x),
+            (false, Some(s)) => {
+                fill(s, x)?;
+                start = None;
             }
-            AaPixel::Blend { bg, fg, coverage } => {
-                let first = Pixel(Point::new(x, y), aa.mix(bg, fg, coverage));
-                x += 1;
-                // The blended (and skipped empty) pixels up to the next
-                // solid one, which is left for the outer loop.
-                let rest = core::iter::from_fn(|| {
-                    while x <= x1 {
-                        match pixel(x) {
-                            AaPixel::Solid(_) => return None,
-                            AaPixel::Empty => x += 1,
-                            AaPixel::Blend { bg, fg, coverage } => {
-                                let p = Pixel(Point::new(x, y), aa.mix(bg, fg, coverage));
-                                x += 1;
-                                return Some(p);
-                            }
-                        }
-                    }
-                    None
-                });
-                target.draw_iter(core::iter::once(first).chain(rest))?;
-            }
+            _ => {}
         }
+    }
+    if let Some(s) = start {
+        fill(s, x1 + 1)?;
     }
     Ok(())
 }
