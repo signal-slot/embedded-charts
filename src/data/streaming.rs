@@ -129,6 +129,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     }
 
     /// Create a new unified streaming buffer with custom configuration
+    #[inline(always)]
     pub fn with_config(config: StreamingConfig) -> Self {
         Self {
             buffer: ManagedSlidingWindow::new(),
@@ -294,7 +295,16 @@ impl<const N: usize> Default for UnifiedStreamingBuffer<N> {
     }
 }
 
-/// Streaming data pipeline that connects data sources to animated charts
+/// Streaming data pipeline that connects data sources to animated charts.
+///
+/// # Size
+///
+/// The pipeline holds up to 8 [`StreamingDataSource<N>`] **inline**, so it is
+/// large: about 27 KB at `N = 256` (3208 B per source) and about 3.9 KB at
+/// `N = 16`. Do not build it as a local on a small stack: put it in a
+/// `static` (for example behind a mutex) or use a small `N`. Prefer
+/// [`add_source_with`](Self::add_source_with) to [`add_source`](Self::add_source)
+/// so a source is never built on the caller's frame and moved in.
 pub struct StreamingDataPipeline<T: Copy + Clone + DataPoint, const N: usize> {
     /// Data sources feeding the pipeline
     sources: Vec<StreamingDataSource<N>, 8>,
@@ -436,6 +446,33 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
             .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
 
         Ok(index)
+    }
+
+    /// Add a data source built directly inside the pipeline.
+    ///
+    /// Equivalent to `add_source(StreamingDataSource::with_config(id, config))`
+    /// (same index, same error when the pipeline is full) but the source is
+    /// constructed in the pipeline's storage, so the caller's frame does not
+    /// hold a `StreamingDataSource<N>` (3208 B at `N = 256`) and the source is
+    /// not moved from hop to hop. The source is not built at all when the
+    /// pipeline is already full.
+    pub fn add_source_with(&mut self, id: u32, config: SourceConfig) -> ChartResult<usize> {
+        if self.sources.len() >= self.config.max_sources {
+            return Err(ChartError::DataError(DataError::BufferFull));
+        }
+
+        let index = self.sources.len();
+        self.sources
+            .push(StreamingDataSource::with_config(id, config))
+            .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
+
+        Ok(index)
+    }
+
+    /// Mutable access to the source at `index`, for feeding a source that was
+    /// added with [`add_source_with`](Self::add_source_with).
+    pub fn source_mut(&mut self, index: usize) -> Option<&mut StreamingDataSource<N>> {
+        self.sources.get_mut(index)
     }
 
     /// Update the pipeline with new data
@@ -587,14 +624,13 @@ impl<const N: usize> StreamingDataSource<N> {
     }
 
     /// Create a new streaming data source with custom configuration
+    #[inline(always)]
     pub fn with_config(id: u32, config: SourceConfig) -> Self {
-        let streaming_config = StreamingConfig {
-            update_interval: config.update_interval,
-            ..Default::default()
-        };
-
         Self {
-            buffer: UnifiedStreamingBuffer::with_config(streaming_config),
+            buffer: UnifiedStreamingBuffer::with_config(StreamingConfig {
+                update_interval: config.update_interval,
+                ..StreamingConfig::new()
+            }),
             id,
             config,
             state: SourceState::Active,
