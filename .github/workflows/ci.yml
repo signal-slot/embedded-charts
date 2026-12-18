@@ -446,6 +446,12 @@ jobs:
       working-directory: tests/no-alloc-link
       run: cargo build --release --target ${{ matrix.target }}
 
+    # Fails if LTO dropped the symbols of a required module, i.e. a guard
+    # binary no longer draws that path (binutils nm is preinstalled).
+    - name: Check symbol coverage of the guard binaries
+      working-directory: tests/no-alloc-link
+      run: bash ./check-coverage.sh ${{ matrix.target }}
+
   stack-usage:
     name: Stack Usage (QEMU Cortex-M33)
     runs-on: ubuntu-latest

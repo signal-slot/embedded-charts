@@ -19,6 +19,8 @@ REQUIRED_MODULES=(
     animation
     render::aa
     chart::curve
+    math::interpolation
+    memory
 )
 
 DEFAULT_TARGETS="thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf"
