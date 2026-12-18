@@ -373,6 +373,11 @@ fn interpolate_into<const N: usize>(
     if n < 2 {
         return Err(ChartError::InsufficientData);
     }
+    let tension = if config.tension.is_nan() {
+        0.0
+    } else {
+        config.tension.clamp(0.0, 1.0)
+    };
 
     // Two points always fall back to linear interpolation.
     let kind = if n < 3 {
@@ -463,8 +468,8 @@ fn interpolate_into<const N: usize>(
                 let mid_y = (p0.y + p2.y) * 0.5;
 
                 // Curvature based on tension
-                let offset_x = (p2.y - p0.y) * config.tension * 0.2;
-                let offset_y = (p0.x - p2.x) * config.tension * 0.2;
+                let offset_x = (p2.y - p0.y) * tension * 0.2;
+                let offset_y = (p0.x - p2.x) * tension * 0.2;
 
                 let p1 = Point2D::new(mid_x + offset_x, mid_y + offset_y);
 
