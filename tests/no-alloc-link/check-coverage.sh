@@ -13,7 +13,8 @@ set -eu
 REQUIRED_MODULES=(
     chart::pie
     chart::bar
-    chart::custom
+    # chart::custom has no symbols of its own after LTO (zero-sized/inlined);
+    # CustomChart is covered by custom_dashboard compiling and linking.
     dashboard
     animation
     render::aa
