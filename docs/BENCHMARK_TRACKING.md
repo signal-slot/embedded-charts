@@ -61,7 +61,7 @@ cargo bench --all-features
 cargo bench --all-features --bench simple_benchmarks
 
 # One memory feature set
-cargo bench --no-default-features --features "no_std,basic-charts,integer-math" --bench memory_benchmarks
+cargo bench --no-default-features --features "std,basic-charts,integer-math" --bench memory_benchmarks
 
 # One bench target (e.g. the per-chart-type draw cost)
 cargo bench --all-features --bench chart_types_draw -- --quick
