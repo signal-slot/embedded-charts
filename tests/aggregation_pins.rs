@@ -3254,7 +3254,8 @@ fn output_capacity_errors() {
     let s = build(Shape::Sine, 16);
     let cfg = agg_cfg(AggregationStrategy::Mean, 8, true, 1);
     assert_eq!(s.aggregate::<4>(&cfg).err(), Some(DataError::BufferFull));
-    let pass = agg_cfg(AggregationStrategy::Mean, 16, true, 1);
+    let mut pass = cfg;
+    pass.target_points = 16;
     assert_eq!(s.aggregate::<4>(&pass).err(), Some(DataError::BufferFull));
     let d = DownsamplingConfig::new().with_max_points(8);
     assert_eq!(
