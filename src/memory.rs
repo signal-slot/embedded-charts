@@ -186,9 +186,10 @@ impl<const POOL_SIZE: usize> ChartMemoryManager<POOL_SIZE> {
 /// Sliding window buffer for real-time data with memory management
 #[derive(Debug, Clone)]
 pub struct ManagedSlidingWindow<T: Copy, const N: usize> {
-    buffer: [Option<T>; N],
+    /// Occupied slots only; `len()` is the item count. Once full, `head`
+    /// is the next slot to overwrite (and the oldest item).
+    buffer: Vec<T, N>,
     head: usize,
-    count: usize,
     full: bool,
     memory_stats: MemoryStats,
 }
@@ -197,9 +198,8 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
     /// Create a new managed sliding window
     pub fn new() -> Self {
         Self {
-            buffer: [None; N],
+            buffer: Vec::new(),
             head: 0,
-            count: 0,
             full: false,
             memory_stats: MemoryStats::new(N * core::mem::size_of::<T>()),
         }
@@ -207,14 +207,15 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
 
     /// Push a new item into the window
     pub fn push(&mut self, item: T) {
-        self.buffer[self.head] = Some(item);
-        self.head = (self.head + 1) % N;
-
         if self.full {
             // Overwriting old data, memory usage stays the same
+            self.buffer[self.head] = item;
+            self.head = (self.head + 1) % N;
         } else {
-            self.count += 1;
-            if self.count == N {
+            // Not full implies buffer.len() < N, so this cannot fail.
+            let _ = self.buffer.push(item);
+            self.head = (self.head + 1) % N;
+            if self.buffer.len() == N {
                 self.full = true;
             }
             self.update_memory_stats();
@@ -223,12 +224,12 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
 
     /// Get the current number of items
     pub fn len(&self) -> usize {
-        self.count
+        self.buffer.len()
     }
 
     /// Check if the window is empty
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.buffer.is_empty()
     }
 
     /// Check if the window is full
@@ -243,9 +244,8 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
 
     /// Clear all data
     pub fn clear(&mut self) {
-        self.buffer = [None; N];
+        self.buffer.clear();
         self.head = 0;
-        self.count = 0;
         self.full = false;
         self.update_memory_stats();
     }
@@ -253,17 +253,14 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
     /// Get an iterator over the current items
     pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
         let start_idx = if self.full { self.head } else { 0 };
-        let len = if self.full { N } else { self.count };
+        let len = self.buffer.len();
 
-        (0..len).filter_map(move |i| {
-            let idx = (start_idx + i) % N;
-            self.buffer[idx]
-        })
+        (0..len).map(move |i| self.buffer[(start_idx + i) % N])
     }
 
     /// Update memory statistics
     fn update_memory_stats(&mut self) {
-        let used = self.count * core::mem::size_of::<T>();
+        let used = self.buffer.len() * core::mem::size_of::<T>();
         self.memory_stats.update_usage(used);
     }
 }
