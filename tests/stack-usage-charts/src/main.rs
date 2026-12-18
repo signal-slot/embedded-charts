@@ -328,105 +328,137 @@ fn draw_error_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let Ok(bounds) = data.bounds() else {
         return false;
     };
-    let renderer = ErrorBarRenderer::<BinaryColor>::builder()
-        .color(BinaryColor::On)
-        .build();
-    let line = match LineChart::builder().line_color(BinaryColor::On).build() {
-        Ok(c) => c,
-        Err(_) => return false,
+    // The two renderers are built and drawn in their own blocks so their
+    // builder temporaries are dropped before the next draw runs.
+    let a = {
+        let line = match LineChart::builder().line_color(BinaryColor::On).build() {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
+        line.draw(black_box(&series), line.config(), viewport, fb)
+            .is_ok()
     };
-    let a = line.draw(black_box(&series), line.config(), viewport, fb);
-    let b = renderer.draw_with_bounds(black_box(&data), viewport, &bounds, fb);
-    a.is_ok() && b.is_ok()
+    let b = {
+        let renderer = ErrorBarRenderer::<BinaryColor>::builder()
+            .color(BinaryColor::On)
+            .build();
+        renderer
+            .draw_with_bounds(black_box(&data), viewport, &bounds, fb)
+            .is_ok()
+    };
+    a && b
 }
 
 #[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
-    let mut data = Series::new();
-    fill(&mut data, 32);
-    let grid = GridSystem::<BinaryColor>::builder()
-        .horizontal_linear(GridSpacing::Pixels(16))
-        .vertical_linear(GridSpacing::Pixels(16))
-        .build();
-    let x_axis = LinearAxis::<f32, BinaryColor>::new(
-        0.0,
-        32.0,
-        AxisOrientation::Horizontal,
-        AxisPosition::Bottom,
-    );
-    let y_axis = LinearAxis::<f32, BinaryColor>::new(
-        0.0,
-        40.0,
-        AxisOrientation::Vertical,
-        AxisPosition::Left,
-    );
-    let chart = match LineChart::builder()
-        .line_color(BinaryColor::On)
-        .with_grid(grid)
-        .with_x_axis(x_axis)
-        .with_y_axis(y_axis)
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
+    // The chart is built in its own block so the grid, axis and builder
+    // temporaries are dropped before the draw call, and the data in a block
+    // of its own so it is dropped before the legend is built.
+    let chart = {
+        let grid = GridSystem::<BinaryColor>::builder()
+            .horizontal_linear(GridSpacing::Pixels(16))
+            .vertical_linear(GridSpacing::Pixels(16))
+            .build();
+        let x_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            32.0,
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+        );
+        let y_axis = LinearAxis::<f32, BinaryColor>::new(
+            0.0,
+            40.0,
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        );
+        match LineChart::builder()
+            .line_color(BinaryColor::On)
+            .with_grid(grid)
+            .with_x_axis(x_axis)
+            .with_y_axis(y_axis)
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return false,
+        }
     };
-    let mut ok = chart
-        .draw(black_box(&data), chart.config(), viewport, fb)
-        .is_ok();
-    let mut legend = DefaultLegend::<BinaryColor>::new(LegendPosition::TopRight);
-    for label in ["a", "b", "c"] {
-        ok &= legend
-            .add_entry(
-                label,
-                LegendEntryType::Line {
-                    color: BinaryColor::On,
-                    width: 1,
-                    pattern: LinePattern::Solid,
-                    marker: None,
-                },
-            )
-            .is_ok();
-    }
-    let renderer = DefaultLegendRenderer::<BinaryColor>::new();
-    ok & renderer.render(&legend, viewport, fb).is_ok()
+    let mut ok = {
+        let mut data = Series::new();
+        fill(&mut data, 32);
+        chart
+            .draw(black_box(&data), chart.config(), viewport, fb)
+            .is_ok()
+    };
+    ok &= {
+        let mut legend = DefaultLegend::<BinaryColor>::new(LegendPosition::TopRight);
+        let mut ok = true;
+        for label in ["a", "b", "c"] {
+            ok &= legend
+                .add_entry(
+                    label,
+                    LegendEntryType::Line {
+                        color: BinaryColor::On,
+                        width: 1,
+                        pattern: LinePattern::Solid,
+                        marker: None,
+                    },
+                )
+                .is_ok();
+        }
+        let renderer = DefaultLegendRenderer::<BinaryColor>::new();
+        ok & renderer.render(&legend, viewport, fb).is_ok()
+    };
+    ok
 }
 
 #[cfg(not(feature = "parts"))]
 #[inline(never)]
 fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    // Each quadrant builds its chart and data in its own block, so the
+    // builder and per-quadrant data temporaries are dropped before the next
+    // quadrant runs and only the line/scatter data stays live across both.
     let dash = SimpleDashboard::new(2, 2, 2);
+    let mut ok = true;
     let mut data = Series::new();
     fill(&mut data, 16);
-    let mut ok = true;
-    if let Ok(chart) = LineChart::builder().line_color(BinaryColor::On).build() {
-        let vp = dash.get_viewport(GridPosition::new(0, 0), viewport);
-        ok &= chart.draw(black_box(&data), chart.config(), vp, fb).is_ok();
-    }
-    if let Ok(chart) = ScatterChart::builder().point_color(BinaryColor::On).build() {
-        let vp = dash.get_viewport(GridPosition::new(0, 1), viewport);
-        ok &= chart.draw(black_box(&data), chart.config(), vp, fb).is_ok();
-    }
-    let mut g = StaticDataSeries::<Point2D, 1>::new();
-    let _ = g.push(Point2D::new(0.0, 40.0));
-    if let Ok(chart) = GaugeChart::builder()
-        .value_range(0.0, 100.0)
-        .radius(12)
-        .build()
     {
-        let vp = dash.get_viewport(GridPosition::new(1, 0), viewport);
-        ok &= chart.draw(black_box(&g), chart.config(), vp, fb).is_ok();
+        if let Ok(chart) = LineChart::builder().line_color(BinaryColor::On).build() {
+            let vp = dash.get_viewport(GridPosition::new(0, 0), viewport);
+            ok &= chart.draw(black_box(&data), chart.config(), vp, fb).is_ok();
+        }
     }
-    let mut h = HeatmapData::<4, 2>::new();
-    for c in 0..4 {
-        let _ = h.set(c, 0, c as f32);
-        let _ = h.set(c, 1, (3 - c) as f32);
-    }
-    if let Ok(ramp) = ColorRamp::<BinaryColor, 8>::from_colors(&[BinaryColor::Off, BinaryColor::On])
     {
-        if let Ok(chart) = HeatmapChart::<BinaryColor>::builder().ramp(ramp).build() {
-            let vp = dash.get_viewport(GridPosition::new(1, 1), viewport);
-            ok &= chart.draw(&h, vp, fb).is_ok();
+        if let Ok(chart) = ScatterChart::builder().point_color(BinaryColor::On).build() {
+            let vp = dash.get_viewport(GridPosition::new(0, 1), viewport);
+            ok &= chart.draw(black_box(&data), chart.config(), vp, fb).is_ok();
+        }
+    }
+    {
+        let mut g = StaticDataSeries::<Point2D, 1>::new();
+        let _ = g.push(Point2D::new(0.0, 40.0));
+        if let Ok(chart) = GaugeChart::builder()
+            .value_range(0.0, 100.0)
+            .radius(12)
+            .build()
+        {
+            let vp = dash.get_viewport(GridPosition::new(1, 0), viewport);
+            ok &= chart.draw(black_box(&g), chart.config(), vp, fb).is_ok();
+        }
+    }
+    {
+        let mut h = HeatmapData::<4, 2>::new();
+        for c in 0..4 {
+            let _ = h.set(c, 0, c as f32);
+            let _ = h.set(c, 1, (3 - c) as f32);
+        }
+        if let Ok(ramp) =
+            ColorRamp::<BinaryColor, 8>::from_colors(&[BinaryColor::Off, BinaryColor::On])
+        {
+            if let Ok(chart) = HeatmapChart::<BinaryColor>::builder().ramp(ramp).build() {
+                let vp = dash.get_viewport(GridPosition::new(1, 1), viewport);
+                ok &= chart.draw(&h, vp, fb).is_ok();
+            }
         }
     }
     ok
@@ -490,56 +522,67 @@ fn draw_line_parts<const LEGEND: bool, const AXES: bool, const GRID: bool>(
     fb: &mut FrameBuffer,
     viewport: Rectangle,
 ) -> bool {
-    let mut data = Series::new();
-    fill(&mut data, 32);
-    let mut builder = LineChart::builder().line_color(BinaryColor::On);
-    if GRID {
-        builder = builder.with_grid(
-            GridSystem::<BinaryColor>::builder()
-                .horizontal_linear(GridSpacing::Pixels(16))
-                .vertical_linear(GridSpacing::Pixels(16))
-                .build(),
-        );
-    }
-    if AXES {
-        builder = builder
-            .with_x_axis(LinearAxis::<f32, BinaryColor>::new(
-                0.0,
-                32.0,
-                AxisOrientation::Horizontal,
-                AxisPosition::Bottom,
-            ))
-            .with_y_axis(LinearAxis::<f32, BinaryColor>::new(
-                0.0,
-                40.0,
-                AxisOrientation::Vertical,
-                AxisPosition::Left,
-            ));
-    }
-    let chart = match builder.build() {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-    let mut ok = chart
-        .draw(black_box(&data), chart.config(), viewport, fb)
-        .is_ok();
-    if LEGEND {
-        let mut legend = DefaultLegend::<BinaryColor>::new(LegendPosition::TopRight);
-        for label in ["a", "b", "c"] {
-            ok &= legend
-                .add_entry(
-                    label,
-                    LegendEntryType::Line {
-                        color: BinaryColor::On,
-                        width: 1,
-                        pattern: LinePattern::Solid,
-                        marker: None,
-                    },
-                )
-                .is_ok();
+    // The chart is built in its own block so the grid, axis and builder
+    // temporaries are dropped before the draw call, the data in a block of
+    // its own so it is dropped before the legend is built, and the legend in
+    // a block of its own so it does not share the frame with the chart.
+    let chart = {
+        let mut builder = LineChart::builder().line_color(BinaryColor::On);
+        if GRID {
+            builder = builder.with_grid(
+                GridSystem::<BinaryColor>::builder()
+                    .horizontal_linear(GridSpacing::Pixels(16))
+                    .vertical_linear(GridSpacing::Pixels(16))
+                    .build(),
+            );
         }
-        let renderer = DefaultLegendRenderer::<BinaryColor>::new();
-        ok &= renderer.render(&legend, viewport, fb).is_ok();
+        if AXES {
+            builder = builder
+                .with_x_axis(LinearAxis::<f32, BinaryColor>::new(
+                    0.0,
+                    32.0,
+                    AxisOrientation::Horizontal,
+                    AxisPosition::Bottom,
+                ))
+                .with_y_axis(LinearAxis::<f32, BinaryColor>::new(
+                    0.0,
+                    40.0,
+                    AxisOrientation::Vertical,
+                    AxisPosition::Left,
+                ));
+        }
+        match builder.build() {
+            Ok(c) => c,
+            Err(_) => return false,
+        }
+    };
+    let mut ok = {
+        let mut data = Series::new();
+        fill(&mut data, 32);
+        chart
+            .draw(black_box(&data), chart.config(), viewport, fb)
+            .is_ok()
+    };
+    if LEGEND {
+        ok &= {
+            let mut legend = DefaultLegend::<BinaryColor>::new(LegendPosition::TopRight);
+            let mut ok = true;
+            for label in ["a", "b", "c"] {
+                ok &= legend
+                    .add_entry(
+                        label,
+                        LegendEntryType::Line {
+                            color: BinaryColor::On,
+                            width: 1,
+                            pattern: LinePattern::Solid,
+                            marker: None,
+                        },
+                    )
+                    .is_ok();
+            }
+            let renderer = DefaultLegendRenderer::<BinaryColor>::new();
+            ok & renderer.render(&legend, viewport, fb).is_ok()
+        };
     }
     ok
 }
