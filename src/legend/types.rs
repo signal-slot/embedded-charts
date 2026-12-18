@@ -235,12 +235,14 @@ where
         // Simple size calculation for compact legend
         let entry_count = self.entries.len() as u32;
         match self.orientation {
-            LegendOrientation::Vertical => {
-                embedded_graphics::prelude::Size::new(80, entry_count * 16 + 8)
-            }
-            LegendOrientation::Horizontal => {
-                embedded_graphics::prelude::Size::new(entry_count * 60 + 8, 20)
-            }
+            LegendOrientation::Vertical => embedded_graphics::prelude::Size::new(
+                80,
+                entry_count.saturating_mul(16).saturating_add(8),
+            ),
+            LegendOrientation::Horizontal => embedded_graphics::prelude::Size::new(
+                entry_count.saturating_mul(60).saturating_add(8),
+                20,
+            ),
         }
     }
 }
@@ -384,13 +386,17 @@ where
 
         match self.orientation {
             LegendOrientation::Vertical => {
-                let width = symbol_size + 100; // Symbol + text space
-                let height = entry_count * (symbol_size + entry_spacing) + 16;
+                let width = symbol_size.saturating_add(100); // Symbol + text space
+                let height = entry_count
+                    .saturating_mul(symbol_size.saturating_add(entry_spacing))
+                    .saturating_add(16);
                 embedded_graphics::prelude::Size::new(width, height)
             }
             LegendOrientation::Horizontal => {
-                let width = entry_count * (symbol_size + 80 + entry_spacing) + 16;
-                let height = symbol_size + 16;
+                let width = entry_count
+                    .saturating_mul(symbol_size.saturating_add(80).saturating_add(entry_spacing))
+                    .saturating_add(16);
+                let height = symbol_size.saturating_add(16);
                 embedded_graphics::prelude::Size::new(width, height)
             }
         }
@@ -531,17 +537,21 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
                     .unwrap_or(0);
                 let total_height = visible_entries()
                     .map(|e| e.calculate_size(&self.style).height)
-                    .sum::<u32>()
-                    + (visible_entries().count().saturating_sub(1) as u32
-                        * self.style.spacing.entry_spacing);
+                    .fold(0u32, |a, h| a.saturating_add(h))
+                    .saturating_add(
+                        (visible_entries().count().saturating_sub(1) as u32)
+                            .saturating_mul(self.style.spacing.entry_spacing),
+                    );
                 Size::new(max_width, total_height)
             }
             LegendOrientation::Horizontal => {
                 let total_width = visible_entries()
                     .map(|e| e.calculate_size(&self.style).width)
-                    .sum::<u32>()
-                    + (visible_entries().count().saturating_sub(1) as u32
-                        * self.style.spacing.entry_spacing);
+                    .fold(0u32, |a, h| a.saturating_add(h))
+                    .saturating_add(
+                        (visible_entries().count().saturating_sub(1) as u32)
+                            .saturating_mul(self.style.spacing.entry_spacing),
+                    );
                 let max_height = visible_entries()
                     .map(|e| e.calculate_size(&self.style).height)
                     .max()
@@ -595,8 +605,12 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
         Size::new(total_width, style.text.line_height)
     }
 
@@ -620,10 +634,10 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 // Draw a small rectangle
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -631,11 +645,15 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 match shape {
                     SymbolShape::Circle => {
@@ -647,8 +665,8 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
                     SymbolShape::Square => {
                         let rect_size = Size::new(symbol_size, symbol_size);
                         let rect_pos = Point::new(
-                            center.x - symbol_size as i32 / 2,
-                            center.y - symbol_size as i32 / 2,
+                            crate::legend::clamp_i32(center.x as i64 - (symbol_size / 2) as i64),
+                            crate::legend::clamp_i32(center.y as i64 - (symbol_size / 2) as i64),
                         );
                         EgRectangle::new(rect_pos, rect_size)
                             .into_styled(PrimitiveStyle::with_fill(*color))
@@ -698,8 +716,12 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
         Size::new(total_width, style.text.line_height)
     }
 
@@ -723,10 +745,10 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 // Draw a small rectangle
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -734,11 +756,15 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 match shape {
                     SymbolShape::Circle => {
@@ -750,8 +776,8 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
                     SymbolShape::Square => {
                         let rect_size = Size::new(symbol_size, symbol_size);
                         let rect_pos = Point::new(
-                            center.x - symbol_size as i32 / 2,
-                            center.y - symbol_size as i32 / 2,
+                            crate::legend::clamp_i32(center.x as i64 - (symbol_size / 2) as i64),
+                            crate::legend::clamp_i32(center.y as i64 - (symbol_size / 2) as i64),
                         );
                         EgRectangle::new(rect_pos, rect_size)
                             .into_styled(PrimitiveStyle::with_fill(*color))
@@ -895,8 +921,12 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = self.label.len() as u32 * style.text.char_width;
-        let total_width = style.spacing.symbol_width + style.spacing.symbol_text_gap + text_width;
+        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let total_width = style
+            .spacing
+            .symbol_width
+            .saturating_add(style.spacing.symbol_text_gap)
+            .saturating_add(text_width);
 
         // Use size override if available
         if let Some(size_override) = self.size_override {
@@ -924,10 +954,10 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
             }
             LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
                 let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = Point::new(
-                    bounds.top_left.x + (bounds.size.width as i32 - rect_size.width as i32) / 2,
-                    bounds.top_left.y + (bounds.size.height as i32 - rect_size.height as i32) / 2,
-                );
+                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
+                if !crate::legend::is_drawable_coord(rect_pos) {
+                    return Ok(());
+                }
 
                 EgRectangle::new(rect_pos, rect_size)
                     .into_styled(PrimitiveStyle::with_fill(*color))
@@ -935,11 +965,15 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
                     .map_err(|_| ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
-                let symbol_size = (*size).min(bounds.size.width).min(bounds.size.height);
-                let center = Point::new(
-                    bounds.top_left.x + bounds.size.width as i32 / 2,
-                    bounds.top_left.y + bounds.size.height as i32 / 2,
-                );
+                let symbol_size = (*size)
+                    .min(bounds.size.width)
+                    .min(bounds.size.height)
+                    .min(crate::legend::MAX_SYMBOL_SIZE);
+                let center = crate::legend::center_of(bounds);
+                if !crate::legend::is_drawable_coord(center) {
+                    // embedded-graphics circles overflow `i32` this far out.
+                    return Ok(());
+                }
 
                 match shape {
                     SymbolShape::Circle => {
@@ -950,8 +984,10 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
                     }
                     SymbolShape::Square => {
                         let half_size = symbol_size / 2;
-                        let rect_pos =
-                            Point::new(center.x - half_size as i32, center.y - half_size as i32);
+                        let rect_pos = Point::new(
+                            crate::legend::clamp_i32(center.x as i64 - half_size as i64),
+                            crate::legend::clamp_i32(center.y as i64 - half_size as i64),
+                        );
                         EgRectangle::new(rect_pos, Size::new(symbol_size, symbol_size))
                             .into_styled(PrimitiveStyle::with_fill(*color))
                             .draw(target)
