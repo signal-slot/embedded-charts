@@ -9,9 +9,9 @@
 
 mod robustness_support;
 
-use embedded_charts::chart::curve::{CurveChart, CurveChartBuilder};
 use embedded_charts::chart::traits::Chart;
 use embedded_charts::chart::{ChartConfig, MarkerShape, MarkerStyle};
+use embedded_charts::chart::{CurveChart, CurveChartBuilder};
 use embedded_charts::data::series::StaticDataSeries;
 use embedded_charts::data::Point2D;
 use embedded_charts::math::interpolation::{
