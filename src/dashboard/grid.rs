@@ -5,6 +5,7 @@ use heapless::Vec;
 
 /// Position in a grid layout
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GridPosition {
     /// Row index (0-based)
     pub row: u8,
@@ -40,6 +41,7 @@ impl GridPosition {
 
 /// Grid-based layout for arranging charts
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GridLayout {
     /// Number of rows in the grid
     pub rows: u8,
