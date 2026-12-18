@@ -305,7 +305,7 @@ required-features = ["std", "line", "bar", "pie"]
 [[bench]]
 name = "memory_benchmarks"
 harness = false
-required-features = ["std", "line", "bar", "pie"]
+required-features = ["line", "bar"]
 
 [[bench]]
 name = "display_optimizations"
