@@ -13,13 +13,16 @@
 //! failure message prints the observed table.
 
 #![cfg(feature = "gauge")]
-// With `integer-math` alone the test is compiled out, leaving helpers unused.
+// With no math backend feature enabled the crate falls back to `f32`, a backend
+// this baseline does not pin, so the test below is compiled out and the helpers
+// only it calls look unused.
 #![cfg_attr(
     not(any(
         feature = "floating-point",
         feature = "libm-math",
         feature = "fixed-point",
-        feature = "cordic-math"
+        feature = "cordic-math",
+        feature = "integer-math"
     )),
     allow(dead_code)
 )]
@@ -210,10 +213,6 @@ fn all() -> [(u64, u32); 12] {
 }
 
 // ---- Pinned values, one table per active math backend ----
-//
-// `integer-math` is not pinned: with that backend alone the gauge panics in
-// debug builds ("attempt to exponentiate with overflow" in the trig code), so
-// the test is compiled out for it.
 
 #[cfg(feature = "floating-point")]
 const EXPECTED: [(u64, u32); 12] = [
@@ -288,11 +287,36 @@ const EXPECTED: [(u64, u32); 12] = [
     (0xf021564e751f383e, 4145), // rgb custom 45..315 3 zones arrow v60
 ];
 
+#[cfg(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+))]
+const EXPECTED: [(u64, u32); 12] = [
+    (0x1eb226b2f27910c4, 531),  // mono semicircle default v50
+    (0x750f3e895342b30d, 530),  // mono semicircle v0
+    (0x632e525330313d2c, 531),  // mono semicircle v100
+    (0x1a2bec71e7ed4e15, 1006), // mono full circle v50
+    (0x067bbea14b73ea9c, 779),  // mono three-quarter pointer v50
+    (0xbf9e53e79857093a, 2859), // rgb semicircle default v50
+    (0x5a908bbdd6ff3496, 2856), // rgb semicircle v0
+    (0xa1a28ba024c717ca, 2859), // rgb semicircle v100
+    (0xf38246c8e267c95c, 5341), // rgb full circle v50
+    (0xde58d5c213dc4ded, 2850), // rgb semicircle 3 zones v75
+    (0xb843558aeb18dfba, 4104), // rgb three-quarter 3 zones line v30
+    (0xb222ffa932e50c3e, 4151), // rgb custom 45..315 3 zones arrow v60
+];
+
 #[cfg(any(
     feature = "floating-point",
     feature = "libm-math",
     feature = "fixed-point",
-    feature = "cordic-math"
+    feature = "cordic-math",
+    feature = "integer-math"
 ))]
 #[test]
 fn gauge_pixels_are_pinned() {
