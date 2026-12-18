@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1ec99f12982c8b20b30e58f8620b4a367d83be7987867c2b00de3b1d8a99841a # shrinks to bounds = DataBounds { min_x: -3.4028235e38, max_x: 3.4028235e38, min_y: -3.4028235e38, max_y: 1.1754944e-38 }, ops = [], viewport = Rectangle { top_left: Point { x: 0, y: 0 }, size: Size { width: 40, height: 40 } }, pts = [Point2D { x: 3.4028235e38, y: -3.4028235e38 }, Point2D { x: 3.4028235e38, y: 1.1754944e-38 }]

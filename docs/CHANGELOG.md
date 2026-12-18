@@ -143,6 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`RingBuffer::downsample(0)` no longer panics.** A factor of 0 divided by zero; it now returns every point, like a factor of 1.
 - **`UnifiedStreamingBuffer<0>::push` no longer panics.** It indexed past the end of a zero-length window; it now returns `Err(DataError::BufferFull)`.
 - **Streaming clocks no longer overflow.** `StreamingChartManager::update` and `UnifiedStreamingBuffer::push` multiplied a `u32` millisecond counter by 1000 and subtracted timestamps without wrapping, which panicked in debug builds after about 4.3 million calls; the arithmetic now wraps and the latency averages saturate.
+- **`interaction`: no overflow panic in `screen_to_data` / `zoom_at_screen`.** A plot area or pixel near `i32::MIN`/`i32::MAX` overflowed the pixel offset arithmetic in debug builds; it is now computed in `i64`.
+- **`interaction`: no overflow panic in `draw_highlight` / `highlight_bounds`.** A hit whose screen point lies within the marker size of `i32::MIN`/`i32::MAX` overflowed the marker coordinates in debug builds; they now saturate.
 
 - **`calculate_bounds` skips points with a NaN coordinate:** a NaN first point used to make every min/max NaN; a series of only NaN points now returns `InsufficientData`.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
