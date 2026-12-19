@@ -440,8 +440,17 @@ pub mod interaction;
 pub use embedded_graphics;
 pub use heapless;
 
-// Re-export the math backend for convenience
-pub use math::Math;
+/// The math backend lives only at `embedded_charts::math::Math`; the crate
+/// root no longer re-exports it.
+///
+/// ```compile_fail,E0432
+/// use embedded_charts::Math;
+/// ```
+///
+/// ```
+/// use embedded_charts::math::Math;
+/// ```
+const _ROOT_MATH_REEXPORT_REMOVED: () = ();
 
 /// Current version of the library
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
