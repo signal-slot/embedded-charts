@@ -99,7 +99,10 @@ heatmap range, dashboard viewports, axis and grid fills, and
 at 67e36b0; the ten chart scenarios and every draw-call count are the same
 at both commits, and the two values that moved are named where they
 appear (the grid parts scenarios and the `LineChart::draw_smoothed`
-frame). "Before" is the commit before the fix of that chart (the stack
+frame). The grid rows were re-measured at 7ed242d (the dashed-grid fill
+commit): the line + axes + grid draw-call rows are unchanged there, and
+the grid stack rows are updated below with their before/after and the
+cause of their move. "Before" is the commit before the fix of that chart (the stack
 column was measured by building that commit's chart source into the same
 scenario crate; the call columns come from the fix commit's message where
 the test did not exist yet). Charts that are only measured have the same
@@ -128,7 +131,9 @@ unrelated code), so read differences under about 50 bytes as noise.
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
 "Peak after" is the value measured at 6531b89, except the two stacked rows,
-re-measured at c3317c5 after the stacked clamp/overflow fixes.
+re-measured at c3317c5 after the stacked clamp/overflow fixes, and the
+line + axes + grid + legend row, re-measured at 7ed242d after the harness
+scoping f763699.
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
@@ -140,24 +145,33 @@ re-measured at c3317c5 after the stacked clamp/overflow fixes.
 | heatmap (8x4) | 616 | 576 | 464 | min/max resolved once per draw (52aa059); -40 B |
 | box plot (5 categories) | 464 | 464 | 340 | already optimal |
 | error bars (8 points over a line) | 4444 | 4452 | 4404 | before = e052dd3^; +8 B is noise; the chart's own frames are small (below) |
-| line + axes + grid + 3-entry legend | 4820 | 4712 | 2620 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); -108 B |
+| line + axes + grid + 3-entry legend | 4820 | 4112 | 2020 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); 4112 measured at 7ed242d. The -600 B against 4712 is the harness scoping f763699 (the scenario's data, chart and legend temporaries moved into inner blocks; no library code and no scenario draw changed), not the dashed-grid fill 7ed242d, which leaves this scenario's peak and frame hash (cd32200d) unchanged: 4664 B at e15fc90 just before the scoping, 4112 B both at eba775b just before the fill and at 7ed242d |
 | dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 7780 | n/a | `SimpleDashboard` itself is about 184 B |
 
 The same run also reports the parts scenarios from a second image, so the
 cost of each part can be read separately:
 
-| Parts scenario (line chart of 32 points) | peak at 67e36b0 | peak at 6531b89 |
-|---|---:|---:|
-| line chart alone | 3812 | 3812 |
-| plus legend only | 4428 | 4428 |
-| plus axes only | 4024 | 4024 |
-| plus grid only | 5376 | 5704 |
-| axes, grid and legend together | 5504 | 5760 |
+| Parts scenario (line chart of 32 points) | peak at 67e36b0 | peak at 6531b89 | peak at 7ed242d |
+|---|---:|---:|---:|
+| line chart alone | 3812 | 3812 | — |
+| plus legend only | 4428 | 4428 | — |
+| plus axes only | 4024 | 4024 | — |
+| plus grid only | 5376 | 5704 | 5008 |
+| axes, grid and legend together | 5504 | 5760 | 5048 |
 
-The two grid rows rose by 328 B and 256 B. The grid change between the
-two commits is 4793f71 (`GridBuilder::dashed()` is honoured), which is
-the likely cause; it was not broken down further here. The combined scenario of the main image (line + axes + grid
-+ legend, 4712 B) did not move.
+The two grid rows rose by 328 B and 256 B between 67e36b0 and 6531b89.
+The grid change between the two commits is 4793f71
+(`GridBuilder::dashed()` is honoured), which is the likely cause; it was
+not broken down further here. The 7ed242d column re-measures the two grid
+rows after the dashed-grid fill: 5008 B and 5048 B, frame hashes b13a8d9a
+and cd32200d, identical to the run at eba775b just before the fill, so
+the fill changes neither the peak nor the pixels of these scenarios (they
+draw solid grid lines). The drops of 696 B and 712 B against the 6531b89
+column are the harness scoping f763699: the same scenarios measured
+5704 B and 5760 B at e15fc90, the commit just before the scoping. The
+three non-grid rows were not re-measured for this update. The combined
+scenario of the main image (line + axes + grid + legend) moved
+4712 B -> 4112 B for the same reason (see the main table above).
 
 #### Outliers that remain against the 24 KiB RAM model
 
@@ -199,7 +213,12 @@ not draw a smoothed `LineChart`.
 `scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
 with one math backend. All five backends were run at c3317c5 on the same
 QEMU machine and firmware; no run failed. Peak stack per scenario (bytes;
-the parts rows come from the second, "parts" image of the same run):
+the parts rows come from the second, "parts" image of the same run). The
+combined line + axes + grid + legend row and the two grid parts rows
+predate the harness scoping f763699; their scoped floating-point values
+are 4112 B, 5008 B and 5048 B under "Stack" above, and the dashed-grid
+fill 7ed242d does not move them: those scenarios draw solid grid lines
+and their frame hashes are identical before and after the fill.
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
 |---|---:|---:|---:|---:|---:|
@@ -243,7 +262,14 @@ the output of the test at 6531b89 with `--all-features` (13 tests pass),
 except the stacked bars row, re-measured at c3317c5: the stacked
 clamp/overflow fixes (086bc36, ddeb398, bcfd372) changed its filled pixel
 count from 53715 to 51525, now pinned per backend by
-`tests/stacked_bar_backends_draw_calls.rs`.
+`tests/stacked_bar_backends_draw_calls.rs`. The two line + axes + grid
+rows were re-run with `--all-features` at 7ed242d after the dashed-grid
+fill and are unchanged (47 `draw_iter` calls / 904 pixels, and 60 /
+1078), because their fixtures draw solid grid lines. The dashed, dotted
+and dash-dot grid fixtures are pinned by `tests/grid_dashed_draw_calls.rs`,
+which after 7ed242d requires 0 `draw_iter` calls on every axis-aligned
+grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
+`draw_iter` calls / 516 pixels to 0, with 60 `fill_solid` / 510 pixels).
 
 | Chart | calls before | calls after | draw_iter px before | draw_iter px after | fill after |
 |---|---:|---:|---:|---:|---|
@@ -391,7 +417,18 @@ them.
   is the line itself, text glyphs and the legend (174 `draw_iter` pixels,
   the same as the legend alone); it was not split further here. `GridBuilder::dashed()` now draws dashed grid lines
   (4793f71, CHANGELOG); it used to leave the output identical to a solid
-  grid. Solid and dotted grids render as before.
+  grid. Its axis-aligned dashes and the dash-dot segments went through
+  per-pixel `draw_iter` until 7ed242d (CHANGELOG), which draws each as one
+  `fill_solid` of the axis-line rectangle covering exactly the pixels the
+  styled `Line` covered; diagonal segments and width 0 keep the `Line`
+  path, and dots were already fills. The pixels are identical — the pinned
+  hashes of `tests/grid_dashed_draw_calls.rs` are unchanged on every math
+  backend — and no axis-aligned grid fixture uses `draw_iter` any more
+  (dashed h+v width 1: 60 calls / 516 pixels -> 0, with 60 `fill_solid` /
+  510 pixels; under `integer-math` the dashed and dash-dot fixtures fell
+  from 24-57 `draw_iter` calls to 0). Solid and dotted grids render as
+  before, and the solid-grid fixtures of the table above (47 and 60
+  `draw_iter` calls, 904 and 1078 pixels) are unchanged by the fill.
 
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
@@ -456,9 +493,10 @@ These were found while measuring and are not changed by this plan.
   the fix helper; sites of the study, in order: `grid/traits.rs` (239, 255), `axes/linear.rs`
   (509, 544, 561), `grid/mod.rs` (186, 214). Not replaceable by rectangles:
   text glyphs (`linear.rs` 584) and dotted circles (`grid/traits.rs` 382,
-  464); the dashed segments (`traits.rs` 325, 452) need their own check of
-  truncated endpoints. Solid axis-aligned lines are fixed (see Line + axes
-  + grid above). `GridBuilder::dashed()` used to have no visible effect
+  464). Solid axis-aligned lines are fixed (see Line + axes
+  + grid above), and the dashed segments (`traits.rs` 325, 452) are drawn
+  as fills too (7ed242d), with the truncated endpoints covered by the
+  pinned hashes of `tests/grid_dashed_draw_calls.rs`. `GridBuilder::dashed()` used to have no visible effect
   (`study-grid-dashed`); `fix-grid-dashed` is merged (4793f71) and it now
   draws dashed grid lines.
 - **Out of scope but noted.** The legend's `calculate_layout` still returns
