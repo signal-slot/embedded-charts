@@ -48,7 +48,7 @@ use embedded_charts::data::Point2D;
 use embedded_charts::platform::esp32::ESP32Platform;
 use embedded_charts::platform::{GenericPlatform, PlatformOptimized};
 use embedded_charts::render::{OptimizedRenderer, TFTRenderer};
-use embedded_charts::Math;
+use embedded_charts::math::Math;
 use embedded_graphics::{
     pixelcolor::{raw::RawU16, Rgb565},
     prelude::*,
