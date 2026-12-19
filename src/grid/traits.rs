@@ -460,7 +460,7 @@ impl DefaultGridRenderer {
 /// Draw one dash of a patterned grid line.
 ///
 /// Horizontal and vertical dashes are a single `fill_solid` rectangle: for
-/// those, [`axis_line_rect`] covers exactly the pixels the styled `Line`
+/// those, [`axis_line_rect`](crate::chart::axis_line::axis_line_rect) covers exactly the pixels the styled `Line`
 /// draws through per-pixel `draw_iter` (same truncation of the endpoints, so
 /// the output is pixel-identical). Other orientations and widths 0 keep the
 /// styled `Line`.
