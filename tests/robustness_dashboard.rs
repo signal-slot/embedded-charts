@@ -162,7 +162,12 @@ proptest! {
         let g = grid(rows, cols);
         let pos = GridPosition::with_span(row, col, rs, cs);
         let _ = g.calculate_cell_viewport(vp, pos, spacing);
-        let _ = GridPosition { row, col, row_span: rs, col_span: cs };
+        // `GridPosition` is `#[non_exhaustive]`; its fields are still public,
+        // so set raw (possibly zero) spans directly.
+        let mut raw = GridPosition::new(row, col);
+        raw.row_span = rs;
+        raw.col_span = cs;
+        let _ = g.calculate_cell_viewport(vp, raw, spacing);
     }
 
     #[test]
