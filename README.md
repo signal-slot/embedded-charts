@@ -357,135 +357,133 @@ fn handle_touch() {
 
 ### Gradient Fills Example
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_charts::style::{LinearGradient, GradientDirection, PatternFill, PatternType};
+# #[cfg(feature = "color-support")]
+use embedded_charts::style::{GradientDirection, LinearGradient, PatternFill, PatternType};
 
+# #[cfg(feature = "color-support")]
 fn gradient_chart() -> ChartResult<()> {
-    // Create a beautiful gradient background
-    let gradient = LinearGradient::simple(
-        Rgb565::new(0, 32, 64),   // Dark blue
-        Rgb565::new(0, 128, 255), // Bright blue
+    // Create a beautiful gradient
+    let gradient: LinearGradient<Rgb565, 2> = LinearGradient::simple(
+        Rgb565::new(0, 8, 16),   // Dark blue
+        Rgb565::new(0, 32, 31),  // Bright blue
         GradientDirection::Vertical,
     )?;
-    
+
     // Create pattern fill for bars
     let pattern = PatternFill::new(
         Rgb565::YELLOW,
-        Rgb565::new(255, 200, 0), // Orange
+        Rgb565::new(31, 50, 0), // Orange
         PatternType::Checkerboard { size: 4 },
     );
-    
-    // Apply gradient to chart background
-    let chart = BarChart::builder()
+
+    // Sample the gradient to colour the chart background
+    let background = gradient.color_at(0.5).unwrap_or(Rgb565::BLACK);
+
+    // Per-pixel pattern lookup: pick the colour to draw at (x, y)
+    let _bar_pixel = if pattern.is_foreground(2, 2) {
+        pattern.foreground
+    } else {
+        pattern.background
+    };
+
+    let _chart: BarChart<Rgb565> = BarChart::builder()
         .bar_width(BarWidth::Fixed(40))
-        .background_gradient(gradient)
-        .bar_pattern(pattern)
+        .colors(&[pattern.foreground])
+        .background_color(background)
         .build()?;
-    
+
     Ok(())
 }
 ```
 
 ### Chart Animations Example
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
+# #[cfg(feature = "animations")]
 use embedded_charts::animation::{ChartAnimator, EasingFunction};
 
-fn animated_transitions() -> ChartResult<()> {
-    // Create animator for smooth transitions
-    let mut animator = ChartAnimator::<Point2D, 100>::new();
-    
-    // Set up animation with easing
-    animator.configure(AnimationConfig {
-        duration_ms: 1000,
-        easing: EasingFunction::EaseInOutCubic,
-        loop_animation: false,
-    });
-    
-    // Animate between data states
+# #[cfg(all(feature = "animations", feature = "line"))]
+fn animated_transitions<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    let chart: LineChart<Rgb565> = LineChart::builder().build()?;
+    let viewport = Rectangle::new(Point::zero(), Size::new(240, 160));
+
+    // Animate between data states with easing
     let initial_data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
     let target_data = data_points![(0.0, 25.0), (1.0, 15.0), (2.0, 30.0)];
-    
-    animator.transition(&initial_data, &target_data)?;
-    
-    // Render animation frames
-    loop {
-        let progress = animator.update(16); // 60 FPS
-        let interpolated = animator.get_interpolated_data(progress)?;
-        
-        chart.draw(&interpolated, config, viewport, &mut display)?;
-        
-        if animator.is_complete() { break; }
+    let animator = ChartAnimator::new(initial_data, target_data, EasingFunction::EaseInOut);
+
+    // Render animation frames; progress runs from 0 to 100
+    for progress in (0..=100u8).step_by(5) {
+        if let Some(frame) = animator.value_at(progress) {
+            chart.draw(&frame, chart.config(), viewport, display)?;
+        }
+        // wait for your frame timer here (about 16 ms for 60 FPS)
     }
-    
+
     Ok(())
 }
 ```
 
 ### Dashboard Layout Example
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_charts::dashboard::{DashboardLayout, GridPosition};
+use embedded_charts::dashboard::SimpleDashboard;
 
-fn create_dashboard_layout() -> ChartResult<()> {
-    // Create 2x2 grid dashboard
-    let mut dashboard = DashboardLayout::new(2, 2);
-    
-    // Add charts to grid positions
-    dashboard.add_chart(
-        GridPosition::new(0, 0),
-        create_temperature_chart()?,
-    );
-    
-    dashboard.add_chart(
-        GridPosition::new(1, 0),
-        create_humidity_chart()?,
-    );
-    
-    // Add wide chart spanning 2 columns
-    dashboard.add_chart_with_span(
-        GridPosition::new(0, 1),
-        2, 1, // span 2 columns, 1 row
-        create_trend_chart()?,
-    );
-    
-    // Render complete dashboard
-    dashboard.render(&mut display)?;
-    
+# #[cfg(all(feature = "line", feature = "bar"))]
+fn create_dashboard_layout<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    // 2x2 grid with 4 px spacing, filling a 240x160 display
+    let dashboard = SimpleDashboard::new(2, 2, 4);
+    let area = Rectangle::new(Point::zero(), Size::new(240, 160));
+    let viewports = dashboard.get_all_viewports::<4>(area, 3)?;
+
+    let temperature: LineChart<Rgb565> = LineChart::builder().build()?;
+    let humidity: BarChart<Rgb565> = BarChart::builder().build()?;
+    let temp_data = data_points![(0.0, 21.0), (1.0, 22.5), (2.0, 22.0)];
+    let humidity_data = data_points![(0.0, 40.0), (1.0, 45.0), (2.0, 43.0)];
+
+    // Draw one chart per grid cell
+    temperature.draw(&temp_data, temperature.config(), viewports[0], display)?;
+    humidity.draw(&humidity_data, humidity.config(), viewports[1], display)?;
+
     Ok(())
 }
 ```
 
 ### Data Aggregation Example
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_charts::data::{DataAggregator, AggregationStrategy};
+use embedded_charts::data::{
+    AggregationConfig, AggregationStrategy, DataAggregation, DownsamplingConfig,
+};
 
-fn aggregate_large_dataset() -> ChartResult<()> {
-    // Large dataset with 10,000 points
-    let large_data = generate_sensor_data(10_000);
-    
-    // Downsample to 200 points using LTTB algorithm
-    let aggregator = DataAggregator::new()
-        .strategy(AggregationStrategy::LTTB)
-        .target_points(200);
-    
-    let downsampled = aggregator.process(&large_data)?;
-    
-    // Alternative: Statistical aggregation
-    let stats_aggregator = DataAggregator::new()
-        .strategy(AggregationStrategy::Mean)
-        .group_size(50); // Average every 50 points
-    
-    let averaged = stats_aggregator.process(&large_data)?;
-    
-    // Render efficiently with downsampled data
-    chart.draw(&downsampled, config, viewport, &mut display)?;
-    
+# #[cfg(feature = "line")]
+fn aggregate_large_dataset<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    // Large dataset with 1,000 points
+    let mut large_data = StaticDataSeries::<Point2D, 1024>::new();
+    for i in 0..1000 {
+        large_data.push(Point2D::new(i as f32, (i % 50) as f32))?;
+    }
+
+    // Downsample to 200 points using LTTB
+    let lttb = DownsamplingConfig::new().with_max_points(200);
+    let downsampled: StaticDataSeries<Point2D, 256> = large_data.downsample_lttb(&lttb)?;
+
+    // Alternative: statistical aggregation, averaging groups of points
+    let stats = AggregationConfig::new()
+        .with_strategy(AggregationStrategy::Mean)
+        .with_target_points(200);
+    let _averaged: StaticDataSeries<Point2D, 256> = large_data.aggregate(&stats)?;
+
+    // Render efficiently with the downsampled data
+    let chart: LineChart<Rgb565> = LineChart::builder().build()?;
+    let viewport = Rectangle::new(Point::zero(), Size::new(240, 160));
+    chart.draw(&downsampled, chart.config(), viewport, display)?;
+
     Ok(())
 }
 ```
@@ -502,20 +500,19 @@ embedded-charts = { version = "0.4", default-features = false, features = ["no_s
 embedded-graphics = "0.8"
 ```
 
-```rust,ignore
-#![no_std]
-#![no_main]
-
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-fn main() -> ! {
-    // Initialize your embedded display
-    let mut display = init_display();
-    
+// Call this from your `#![no_std]` / `#![no_main]` firmware with your own
+// display driver (any `DrawTarget<Color = Rgb565>`).
+# #[cfg(feature = "line")]
+fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
+    display: &mut D,
+    mut read_temperature_sensor: impl FnMut() -> f32,
+) -> ChartResult<()> {
     // Create data series with static allocation
-    let mut sensor_data: StaticDataSeries<Point2D, 64> = StaticDataSeries::new();
-    
+    let mut sensor_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+
     // Collect sensor readings
     for i in 0..32 {
         let reading = read_temperature_sensor();
@@ -523,19 +520,14 @@ fn main() -> ! {
     }
 
     // Create minimal chart optimized for small displays
-    let chart = LineChart::builder()
+    let chart: LineChart<Rgb565> = LineChart::builder()
         .line_color(Rgb565::GREEN)
         .line_width(1)
-        .build()
-        .unwrap();
+        .build()?;
 
     // Render to 128x64 OLED display
     let viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
-    chart.draw(&sensor_data, chart.config(), viewport, &mut display).unwrap();
-    
-    loop {
-        // Update display periodically
-    }
+    chart.draw(&sensor_data, chart.config(), viewport, display)
 }
 ```
 
@@ -696,108 +688,107 @@ Vehicle dashboard and infotainment:
 
 ### Real-time Data Streaming
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_charts::animation::EasingFunction;
+# #[cfg(feature = "animations")]
 use embedded_charts::data::SlidingWindowSeries;
 
-fn streaming_dashboard() -> ChartResult<()> {
-    // Create sliding window for continuous data
+# #[cfg(all(feature = "animations", feature = "line"))]
+fn streaming_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    // Sliding window for continuous data: old points drop out automatically
     let mut stream = SlidingWindowSeries::<Point2D, 100>::new();
-    
-    // Set up animated chart
-    let chart = LineChart::builder()
+
+    let chart: LineChart<Rgb565> = LineChart::builder()
         .line_color(Rgb565::CSS_LIME_GREEN)
         .line_width(2)
-        .fill_area(Rgb565::new(0, 8, 0)) // Semi-transparent fill
-        .with_animation(AnimationConfig {
-            duration: 500,
-            easing: EasingFunction::EaseInOut,
-        })
+        .fill_area(Rgb565::new(0, 8, 0))
         .build()?;
+    let viewport = Rectangle::new(Point::zero(), Size::new(240, 160));
 
     // Simulation loop
     for i in 0..1000 {
         // Add new data point
         let timestamp = i as f32 * 0.1;
-        let value = 50.0 + 20.0 * (timestamp * 0.5).sin();
-        stream.push(Point2D::new(timestamp, value))?;
-        
-        // Render with smooth animation
-        chart.draw(&stream, chart.config(), viewport, &mut display)?;
-        
-        // Update every 100ms
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        let value = 50.0 + (i % 40) as f32;
+        stream.push(Point2D::new(timestamp, value));
+
+        // Copy the window (oldest first) into a series the chart can draw
+        let mut frame = StaticDataSeries::<Point2D, 256>::new();
+        for point in stream.iter_chronological() {
+            frame.push(point)?;
+        }
+        chart.draw(&frame, chart.config(), viewport, display)?;
+
+        // Wait for your timer here, e.g. 100 ms between samples
     }
-    
+
     Ok(())
 }
 ```
 
 ### Multi-Chart Dashboard
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
 
-fn create_multi_chart_dashboard() -> ChartResult<()> {
-    // Divide display into quadrants
-    let display_size = Size::new(480, 320);
+# #[cfg(all(feature = "line", feature = "bar", feature = "pie"))]
+fn create_multi_chart_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    // Divide a 480x320 display into quadrants
     let chart_size = Size::new(240, 160);
-    
-    // Create different chart types
-    let line_chart = create_temperature_chart()?;
-    let bar_chart = create_usage_chart()?;
-    let pie_chart = create_distribution_chart()?;
-    let gauge_chart = create_status_gauge()?;
-    
-    // Render in grid layout
     let viewports = [
         Rectangle::new(Point::new(0, 0), chart_size),     // Top-left
-        Rectangle::new(Point::new(240, 0), chart_size),   // Top-right  
+        Rectangle::new(Point::new(240, 0), chart_size),   // Top-right
         Rectangle::new(Point::new(0, 160), chart_size),   // Bottom-left
-        Rectangle::new(Point::new(240, 160), chart_size), // Bottom-right
     ];
-    
-    line_chart.draw(&temp_data, line_chart.config(), viewports[0], &mut display)?;
-    bar_chart.draw(&usage_data, bar_chart.config(), viewports[1], &mut display)?;
-    pie_chart.draw(&dist_data, pie_chart.config(), viewports[2], &mut display)?;
-    gauge_chart.draw(&status_data, gauge_chart.config(), viewports[3], &mut display)?;
-    
+
+    // Create different chart types
+    let line_chart: LineChart<Rgb565> = LineChart::builder().build()?;
+    let bar_chart: BarChart<Rgb565> = BarChart::builder().build()?;
+    let pie_chart: PieChart<Rgb565> = PieChart::builder().radius(60).build()?;
+
+    let temp_data = data_points![(0.0, 21.0), (1.0, 22.5), (2.0, 22.0)];
+    let usage_data = data_points![(0.0, 40.0), (1.0, 65.0), (2.0, 30.0)];
+    let dist_data = data_points![(0.0, 50.0), (1.0, 30.0), (2.0, 20.0)];
+
+    line_chart.draw(&temp_data, line_chart.config(), viewports[0], display)?;
+    bar_chart.draw(&usage_data, bar_chart.config(), viewports[1], display)?;
+    pie_chart.draw(&dist_data, pie_chart.config(), viewports[2], display)?;
+
     Ok(())
 }
 ```
 
 ### Custom Styling and Themes
 
-```rust,ignore
+```rust,no_run
 use embedded_charts::prelude::*;
 
+# #[cfg(feature = "line")]
 fn themed_charts() -> ChartResult<()> {
-    // Dark theme for OLED displays
-    let dark_theme = ChartTheme {
-        background: Rgb565::BLACK,
-        primary: Rgb565::CSS_CYAN,
-        secondary: Rgb565::CSS_ORANGE,
-        text: Rgb565::WHITE,
-        grid: Rgb565::new(8, 8, 8),
-    };
-    
-    // Professional theme for TFT displays  
-    let professional_theme = ChartTheme {
+    // Built-in dark theme for OLED displays
+    let dark_theme = Theme::<Rgb565>::dark();
+
+    // Or build your own, e.g. a professional theme for TFT displays
+    let professional_theme = Theme {
         background: Rgb565::WHITE,
         primary: Rgb565::CSS_STEEL_BLUE,
         secondary: Rgb565::CSS_CRIMSON,
         text: Rgb565::BLACK,
         grid: Rgb565::new(20, 20, 20),
+        ..Theme::<Rgb565>::light()
     };
-    
-    // Apply theme to chart
-    let chart = LineChart::builder()
-        .theme(dark_theme)
+
+    // Apply a theme to a chart
+    let _dark_chart: LineChart<Rgb565> = LineChart::builder()
+        .line_color(dark_theme.primary)
+        .background_color(dark_theme.background)
         .line_width(2)
-        .with_grid(true)
         .build()?;
-        
+    let _light_chart: LineChart<Rgb565> = LineChart::builder()
+        .line_color(professional_theme.primary)
+        .background_color(professional_theme.background)
+        .build()?;
+
     Ok(())
 }
 ```
