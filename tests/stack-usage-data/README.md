@@ -20,7 +20,7 @@ QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 the `--frames` tooling are the same as for `scripts/stack_usage_charts.sh`.
 The script installs the `thumbv8m.main-none-eabi` target with rustup if it
 is missing. It exits non-zero if the firmware does not finish, a scenario
-reports `ok=false`, the number of scenarios is not the expected 34, or (with
+reports `ok=false`, the number of scenarios is not the expected 35, or (with
 `--max`) a scenario exceeds the limit.
 
 To build by hand: `cargo build --release --target thumbv8m.main-none-eabi`
@@ -55,7 +55,7 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default 80 % refuses points before the window wraps): 384 `push_with_timestamp` (each recomputes the bounds over the window), `data`, `bounds` |
 | `streamsource` | `StreamingDataSource<256>` with the default config: 384 `update` (its buffer returns `BufferFull` above 80 % fill), one rejected NaN point, `data` |
 | `pipeline` | `StreamingDataPipeline<Point2D, 256>`: two `StreamingDataSource<256>` of 64 points each, added by value with `add_source`, 4 `update`, `current_data`. The pipeline holds up to 8 sources inline |
-| `aggmean` … `aggmin` | `DataAggregation::aggregate::<256>` with each `AggregationStrategy` (`Mean`, `Median`, `MinMax`, `First`, `Last`, `Max`, `Min`), `target_points = 64`. All seven share one scenario function (the strategy is a runtime argument, as in an application) |
+| `aggmean` … `aggmin` | `aggregate_into::<256>` (in-place output) with each `AggregationStrategy` (`Mean`, `Median`, `MinMax`, `First`, `Last`, `Max`, `Min`), `target_points = 64`. All seven share one scenario function (the strategy is a runtime argument, as in an application) |
 | `lttb` | `downsample_lttb::<256>`, `max_points = 64` |
 | `uniform` | `downsample_uniform::<256>`, `max_points = 64` |
 | `bounds256` | `calculate_bounds` over 256 points, `StaticDataSeries::bounds`, `calculate_multi_series_bounds` over two halves, `merge`, `with_padding(10.0)`, `nice_bounds`, `expand_to_include`, `contains` |
@@ -73,7 +73,7 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `pipelineadd16` | `StreamingDataPipeline<Point2D, 16>::add_source`: one 8-point `StreamingDataSource<16>` moved in by value; the peak includes building it |
 | `managedclear` | `ManagedSlidingWindow<Point2D, 256>::clear` on a full window (the peak includes the window) |
 | `sortbyx256` | `StaticDataSeries<IntPoint, 256>::sort_by_x`, 256 points in descending X (the merge-sort path) |
-| `multiaddseries` | `MultiSeries<Point2D, 4, 256>::add_series`, three series built on the stack and added by value |
+| `multiaddseries` | `MultiSeries<Point2D, 4, 256>::push_series`, three series filled in place |
 | `multistateseries` | `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at` between series keyframes (clones both states, returns by value) |
 
 The last six rows are the per-candidate scenarios of the stack-outlier

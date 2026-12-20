@@ -25,7 +25,7 @@
 # tests/stack-usage-charts (scripts/stack_usage_charts.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=34
+EXPECTED_ROWS=35
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -150,22 +150,23 @@ fi
 describe() {
     case "$1" in
         ringpush) echo "RingBuffer<Point2D, 256>: 384 push_point, iter_chronological, bounds, moving_average, rate_of_change" ;;
-        ringdownsample) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample(4) -> heapless::Vec<Point2D, 256>" ;;
+        ringdownsample) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample_into(4) -> heapless::Vec<Point2D, 256>" ;;
         slidingwindow) echo "SlidingWindowSeries<Point2D, 256>: 384 push, iter_chronological, DataSeries::get" ;;
         slidingseriesiter) echo "SlidingWindowSeries<Point2D, 256>: 384 push, DataSeries::iter (collects into a heapless::Vec)" ;;
         managedwindow) echo "ManagedSlidingWindow<Point2D, 256>: 384 push, iter, memory_stats" ;;
         streambuffer) echo "UnifiedStreamingBuffer<256>: 384 push_with_timestamp (threshold 101 %), data, bounds" ;;
         streamsource) echo "StreamingDataSource<256>: 384 update (default config, stops at 80 %), data" ;;
         pipeline) echo "StreamingDataPipeline<Point2D, 256>: 2 sources x 64 points added by value, 4 update, current_data" ;;
-        aggmean) echo "aggregate::<256>, Mean, 256 -> 64 points" ;;
-        aggmedian) echo "aggregate::<256>, Median, 256 -> 64 points" ;;
-        aggminmax) echo "aggregate::<256>, MinMax, 256 -> 64 points" ;;
-        aggfirst) echo "aggregate::<256>, First, 256 -> 64 points" ;;
-        agglast) echo "aggregate::<256>, Last, 256 -> 64 points" ;;
-        aggmax) echo "aggregate::<256>, Max, 256 -> 64 points" ;;
-        aggmin) echo "aggregate::<256>, Min, 256 -> 64 points" ;;
-        lttb) echo "downsample_lttb::<256>, 256 -> 64 points" ;;
-        uniform) echo "downsample_uniform::<256>, 256 -> 64 points" ;;
+        downsampleiter) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample_iter(4) consumed without a buffer" ;;
+        aggmean) echo "aggregate_into::<256>, Mean, 256 -> 64 points" ;;
+        aggmedian) echo "aggregate_into::<256>, Median, 256 -> 64 points" ;;
+        aggminmax) echo "aggregate_into::<256>, MinMax, 256 -> 64 points" ;;
+        aggfirst) echo "aggregate_into::<256>, First, 256 -> 64 points" ;;
+        agglast) echo "aggregate_into::<256>, Last, 256 -> 64 points" ;;
+        aggmax) echo "aggregate_into::<256>, Max, 256 -> 64 points" ;;
+        aggmin) echo "aggregate_into::<256>, Min, 256 -> 64 points" ;;
+        lttb) echo "downsample_lttb_into::<256>, 256 -> 64 points" ;;
+        uniform) echo "downsample_uniform_into::<256>, 256 -> 64 points" ;;
         bounds256) echo "calculate_bounds, series bounds, multi-series bounds, merge, with_padding, nice_bounds over 256 points" ;;
         animvec) echo "ChartAnimator<heapless::Vec<f32, 256>>::value_at" ;;
         animvecinto) echo "ChartAnimator<heapless::Vec<f32, 256>>::value_into" ;;
@@ -181,7 +182,7 @@ describe() {
         pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one 16-point source moved in by value)" ;;
         managedclear) echo "ManagedSlidingWindow<Point2D, 256>::clear on a full window" ;;
         sortbyx256) echo "StaticDataSeries<IntPoint, 256>::sort_by_x, 256 points in descending order" ;;
-        multiaddseries) echo "MultiSeries<Point2D, 4, 256>::add_series, 3 series added by value" ;;
+        multiaddseries) echo "MultiSeries<Point2D, 4, 256>::push_series, 3 series filled in place" ;;
         multistateseries) echo "MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at" ;;
         *) echo "$1" ;;
     esac

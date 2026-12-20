@@ -28,7 +28,7 @@ use embedded_charts::animation::{
     ChartAnimator, EasingFunction, MultiStateAnimator, StreamingAnimator, TimeBasedProgress,
 };
 use embedded_charts::data::aggregation::{
-    AggregationConfig, AggregationStrategy, DataAggregation, DownsamplingConfig,
+    AggregationConfig, AggregationStrategy, DownsamplingConfig,
 };
 use embedded_charts::data::bounds::{calculate_bounds, calculate_multi_series_bounds, DataBounds};
 use embedded_charts::data::ring_buffer::PointRingBuffer;
@@ -217,7 +217,8 @@ fn ring_downsample(c: &mut Check) -> bool {
     for i in 0..PUSHES {
         ok &= ring.push_point(black_box(wave(i))).is_ok();
     }
-    let down = ring.downsample(black_box(4));
+    let mut down = heapless::Vec::<Point2D, N>::new();
+    ring.downsample_into(black_box(4), &mut down);
     for p in down.iter() {
         c.point(*p);
     }
@@ -356,8 +357,9 @@ fn aggregate(c: &mut Check, strategy: AggregationStrategy) -> bool {
     let mut config = AggregationConfig::default();
     config.strategy = strategy;
     config.target_points = TARGET;
-    match data.aggregate::<N>(black_box(&config)) {
-        Ok(out) => {
+    let mut out = Series::new();
+    match data.aggregate_into::<N>(black_box(&config), &mut out) {
+        Ok(()) => {
             for p in out.iter() {
                 c.point(p);
             }
@@ -374,8 +376,9 @@ fn downsample_lttb(c: &mut Check) -> bool {
     let mut ok = fill(&mut data, N as u32);
     let mut config = DownsamplingConfig::default();
     config.max_points = TARGET;
-    match data.downsample_lttb::<N>(black_box(&config)) {
-        Ok(out) => {
+    let mut out = Series::new();
+    match data.downsample_lttb_into::<N>(black_box(&config), &mut out) {
+        Ok(()) => {
             for p in out.iter() {
                 c.point(p);
             }
@@ -392,8 +395,9 @@ fn downsample_uniform(c: &mut Check) -> bool {
     let mut ok = fill(&mut data, N as u32);
     let mut config = DownsamplingConfig::default();
     config.max_points = TARGET;
-    match data.downsample_uniform::<N>(black_box(&config)) {
-        Ok(out) => {
+    let mut out = Series::new();
+    match data.downsample_uniform_into::<N>(black_box(&config), &mut out) {
+        Ok(()) => {
             for p in out.iter() {
                 c.point(p);
             }
@@ -402,6 +406,22 @@ fn downsample_uniform(c: &mut Check) -> bool {
         Err(_) => ok = false,
     }
     ok
+}
+
+/// `RingBuffer::downsample_iter`: every 4th point, never materialised.
+#[inline(never)]
+fn downsample_iter(c: &mut Check) -> bool {
+    let mut ring = PointRingBuffer::<N>::new();
+    let mut ok = true;
+    for i in 0..PUSHES {
+        ok &= ring.push_point(black_box(wave(i))).is_ok();
+    }
+    let mut n = 0;
+    for p in ring.downsample_iter(black_box(4)) {
+        c.point(p);
+        n += 1;
+    }
+    ok && n == N / 4
 }
 
 // --- Bounds -----------------------------------------------------------------
@@ -782,19 +802,18 @@ fn sort_by_x256(c: &mut Check) -> bool {
     ok && data.len() == N
 }
 
-/// `MultiSeries<Point2D, 4, 256>::add_series`: three 64-point series built
-/// on the stack and added by value.
+/// `MultiSeries<Point2D, 4, 256>::push_series`: three 64-point series
+/// filled in place (no series is built on the stack and moved in).
 #[inline(never)]
 fn multi_add_series(c: &mut Check) -> bool {
     let mut multi = MultiSeries::<Point2D, 4, N>::new();
     let mut ok = true;
     for k in 0..3u32 {
-        let mut s = Series::new();
-        ok &= fill(&mut s, 64 + k);
-        match multi.add_series(black_box(s)) {
-            Ok(i) => c.usize(i),
+        match multi.push_series("") {
+            Ok(s) => ok &= fill(s, 64 + k),
             Err(_) => ok = false,
         }
+        c.usize(multi.series_count() - 1);
     }
     for i in 0..3 {
         match multi.get_series(i) {
@@ -883,6 +902,7 @@ fn main() -> ! {
     measure("aggmin", |c| {
         aggregate(c, black_box(AggregationStrategy::Min))
     });
+    measure("downsampleiter", downsample_iter);
     measure("lttb", downsample_lttb);
     measure("uniform", downsample_uniform);
     measure("bounds256", bounds256);

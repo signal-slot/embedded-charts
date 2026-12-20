@@ -52,29 +52,30 @@ $S/llvm-objdump -d --no-show-raw-insn -C $ELF | awk ...   # the awk of scripts/s
 ## Peak stack per scenario (dynamic)
 
 "Before" is the run on the commit that published this document; "After" is a
-fresh run of `scripts/stack_usage_data.sh` on `ca1bce4` (tip after all cut
-items of plan #522), all 34 scenarios `ok`, no check changed. The check column is the output fingerprint: a cut that keeps behaviour
+fresh run of the committed `scripts/stack_usage_data.sh` (tip after all cut
+items of plan #522 and the in-place harness), all 35 scenarios `ok`, no check changed. The check column is the output fingerprint: a cut that keeps behaviour
 unchanged keeps the check and lowers the stack.
 
-| Scenario | Path | Before (B) | After (B, `ca1bce4`) | Check |
+| Scenario | Path | Before (B) | After (B) | Check |
 |---|---|---:|---:|---|
 | ringpush | `RingBuffer<Point2D,256>`: 384 push_point, iter_chronological, bounds, moving_average, rate_of_change | 2256 | 2256 | 55dd57b4 |
-| ringdownsample | the same ring, `downsample(4)` returning `heapless::Vec<Point2D,256>` | 6328 | 4280 | 804a62db |
-| slidingwindow | `SlidingWindowSeries<Point2D,256>`: 384 push, iter_chronological, get | 6304 | 6304 | c3855fb7 |
-| slidingseriesiter | the same, read through `DataSeries::iter` | 8328 | 8328 | 5d334d42 |
+| ringdownsample | the same ring, `downsample_into(4)` filling `heapless::Vec<Point2D,256>` | 6328 | 4280 | 804a62db |
+| slidingwindow | `SlidingWindowSeries<Point2D,256>`: 384 push, iter_chronological, get | 6304 | 2224 | c3855fb7 |
+| slidingseriesiter | the same, read through `DataSeries::iter` | 8328 | 6304 | 5d334d42 |
 | managedwindow | `ManagedSlidingWindow<Point2D,256>`: 384 push, iter, memory_stats | 6264 | 2176 | aef8f9ba |
 | streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2328 | 4261ebc7 |
 | streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2360 | 689d3cd7 |
 | pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points added by value, 4 update | 33416 | 20728 | 56a42fa7 |
-| aggmean | `aggregate::<256>` Mean, 256 -> 64 | 6568 | 6608 | 1a693a80 |
-| aggmedian | Median | 6568 | 6608 | 9420d82b |
-| aggminmax | MinMax | 6568 | 6608 | 87772324 |
-| aggfirst | First | 6568 | 6608 | d9e5f6b5 |
-| agglast | Last | 6568 | 6608 | f78bcc00 |
-| aggmax | Max | 6568 | 6608 | 87772324 |
-| aggmin | Min | 6568 | 6608 | 48ec5996 |
-| lttb | `downsample_lttb::<256>`, 256 -> 64 | 6472 | 6512 | dca0a463 |
-| uniform | `downsample_uniform::<256>`, 256 -> 64 | 6416 | 6456 | 2668a1de |
+| aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4656 | 1a693a80 |
+| aggmedian | Median | 6568 | 4656 | 9420d82b |
+| aggminmax | MinMax | 6568 | 4656 | 87772324 |
+| aggfirst | First | 6568 | 4656 | d9e5f6b5 |
+| agglast | Last | 6568 | 4656 | f78bcc00 |
+| aggmax | Max | 6568 | 4656 | 87772324 |
+| aggmin | Min | 6568 | 4656 | 48ec5996 |
+| downsampleiter | the same ring, `downsample_iter(4)` consumed without a buffer (new scenario, no before) | n/a | 2232 | 804a62db |
+| lttb | `downsample_lttb_into::<256>`, 256 -> 64 | 6472 | 4424 | dca0a463 |
+| uniform | `downsample_uniform_into::<256>`, 256 -> 64 | 6416 | 4376 | 2668a1de |
 | bounds256 | calculate_bounds, series/multi-series bounds, merge, with_padding, nice_bounds over 256 points | 2448 | 2456 | d892db70 |
 | animvec | `ChartAnimator<heapless::Vec<f32,256>>::value_at` | 7308 | 5260 | 57ee004e |
 | animvecinto | the same through `value_into` | 4228 | 4228 | 57ee004e |
@@ -90,7 +91,7 @@ unchanged keeps the check and lowers the stack.
 | pipelineadd16 | `StreamingDataPipeline<Point2D,16>::add_source`, one 16-point source by value | 792 | 680 | fb69b604 |
 | managedclear | `ManagedSlidingWindow<Point2D,256>::clear` on a full window | 6256 | 2160 | 9be17165 |
 | sortbyx256 | `StaticDataSeries<IntPoint,256>::sort_by_x`, 256 descending points | 4732 | 3448 | f036567f |
-| multiaddseries | `MultiSeries<Point2D,4,256>::add_series`, 3 series by value | 12712 | 12712 | ec005d15 |
+| multiaddseries | `MultiSeries<Point2D,4,256>::push_series`, 3 series filled in place | 12712 | 8528 | ec005d15 |
 | multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 16912 | 67090e30 |
 
 For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
@@ -99,29 +100,30 @@ nothing, and `animseries` (18888) and `multiaddseries` (12712) took most of it.
 After: `pipeline` 20728 and `multistateseries` 16912 fit but still take most of
 the RAM; `animseries` is 12664.
 
-**Reading the after column.** The committed harness was not changed by the
-cut items (this document's contract excludes it). Scenarios that call a
-by-value API whose cut added a new in-place API (`aggregate`/lttb/uniform,
-`multiaddseries`) therefore still measure the old call shape; the in-place
-numbers below come from a temporary harness edit made by each cut item and
-are **not reproduced by the committed harness**. The three `agg*`/`lttb`/
-`uniform` rows read about 40 B *higher* than before (6608/6512/6456 against
-6568/6472/6416): the by-value wrappers now call the `_into` core and are a
-little deeper; this is a small regression of the wrapper path, offset by the
-`_into` callers. `pipelineadd16` (792 -> 680) is not a like-for-like pair: in the
-old scenario LLVM dropped the pipeline, so the old peak covered untouched stack.
+**Reading the after column.** Every number is from the committed
+`scripts/stack_usage_data.sh` and its harness: the scenarios call the in-place
+APIs (`aggregate_into`, `downsample_lttb_into`, `downsample_uniform_into`,
+`RingBuffer::downsample_into`, `MultiSeries::push_series`), and the
+`animvecinto`/`animseriesinto` rows call `value_into`. `animvec`,
+`animseries` and `multistateseries` still call the by-value `value_at` (the
+cut made it fill one clone in place), so they show that path's after number;
+`value_into` is the further step. The by-value `aggregate`/lttb/uniform
+wrappers are not measured separately: they call the `_into` core and are
+about 40 B deeper than the old code (6608/6512/6456 in an earlier run).
+`pipelineadd16` (792 -> 680) is not a like-for-like pair: in the old scenario
+LLVM dropped the pipeline, so the old peak covered untouched stack.
 
 ### size_of on the target
 
 Printed by the harness (`thumbv8m.main-none-eabi`); the host pin is
 `tests/data_type_sizes.rs`.
 
-| Type | Before (B) | After (B, `ca1bce4`) |
+| Type | Before (B) | After (B) |
 |---|---:|---:|
 | `StaticDataSeries<Point2D,256>` | 2092 | 2092 |
 | `StaticDataSeries<IntPoint,256>` | 2092 | 2092 |
 | `RingBuffer<Point2D,256>` | 2120 | 2120 |
-| `SlidingWindowSeries<Point2D,256>` | 3124 | 3124 |
+| `SlidingWindowSeries<Point2D,256>` | 3124 | 2096 |
 | `ManagedSlidingWindow<Point2D,256>` | 3100 | 2076 |
 | `UnifiedStreamingBuffer<256>` | 3184 | 2160 |
 | `StreamingDataSource<256>` | 3208 | 2184 |
@@ -139,6 +141,8 @@ Printed by the harness (`thumbv8m.main-none-eabi`); the host pin is
 | `MemoryPoolManager<16,8,4,2>` | 100 | 100 |
 
 ## Static sizes (per function)
+
+These two tables are the static audit at publication, taken before the cuts; they were not regenerated (`scripts/stack_usage_data.sh --frames 40` lists the current frames).
 
 LTO inlines most of the library into the scenario functions, so a library
 function appears here only where it stayed a separate symbol. All
@@ -255,12 +259,12 @@ functions the audit named.
 |---|---|---|---|
 | O1 | cut | `animseries` 18888 -> 12664, `animvec` 7308 -> 5260, `multistateseries` 21024 -> 16912 (check unchanged) | `perf: value_at of ChartAnimator/MultiStateAnimator fills one clone in place`. Remaining: `value_at` still returns a whole series by value; removing that needs callers to use `value_into` (`animseriesinto` 8512, `animvecinto` 4228, unchanged) |
 | O2 | cut (partly) | `pipeline` 33416 -> 20728; `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` 792 -> 680 is not comparable (see above). Still 20.7 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. Idea: an in-place `ManagedSlidingWindow::new_in_place` would remove about 3 KB more |
-| O8 | cut | `multiaddseries` 12712 -> 12712 with the committed harness (still the by-value `add_series`); 12712 -> 8528 with `push_series` (check `ec005d15`), per the cut item | `perf: in-place SlidingWindowSeries::clear and MultiSeries::push_series`. The harness scenario needs to call `push_series` to show it |
+| O8 | cut | `multiaddseries` 12712 -> 8528 with `push_series` (check `ec005d15`) | `perf: in-place SlidingWindowSeries::clear and MultiSeries::push_series`. Reproduced by the committed harness |
 | O6 | cut | `ringdownsample` 6328 -> 4280 (check `804a62db`) | `perf: add RingBuffer::downsample_into and downsample_iter`. Reproduced by the committed harness |
-| O3 | cut (API added) | `aggregate`/lttb/uniform 6568/6472/6416 -> 4656/4424/4368 with the `_into` variants (per the cut item, same checks); committed harness reads 6608/6512/6456 | `perf: add aggregate_into/downsample_lttb_into/downsample_uniform_into`. The by-value functions are kept as wrappers (not smaller); a harness change to call `*_into` is needed to show the gain |
+| O3 | cut (API added) | `aggregate`/lttb/uniform 6568/6472/6416 -> 4656/4424/4376 with the `_into` variants (same checks) | `perf: add aggregate_into/downsample_lttb_into/downsample_uniform_into`. The by-value functions are kept as wrappers (not smaller). Reproduced by the committed harness |
 | O5 | cut | `sortbyx256` 4732 -> 3448 (check `f036567f`) | `perf: sort series in place without a full-capacity scratch Vec (O5)`. Reproduced |
-| O2b | stays | `slidingseriesiter` 8328 -> 8328 | `DataSeries::iter` must return one iterator type for the trait, so the sliding window collects into a buffer; needs a trait API change, deferred to the v1.0 API review (#463/#464). `iter_chronological` (no copy) is the cheap path |
-| O2c | cut (half) | `ManagedSlidingWindow<Point2D,256>` `size_of` 3100 -> 2076; `SlidingWindowSeries<Point2D,256>` 3124 -> 3124 (stays) | `perf: store ManagedSlidingWindow items without Option`. `SlidingWindowSeries` still stores `[Option<Point2D>; N]`; changing it is left for a later item |
+| O2b | stays (partly) | `slidingseriesiter` 8328 -> 6304 (the window cut of O2c; the iterator buffer itself is unchanged) | `DataSeries::iter` must return one iterator type for the trait, so the sliding window collects into a `heapless::Vec` (the ~4 KiB left above the window in `slidingseriesiter`); needs a trait API change, deferred to the v1.0 API review (#463/#464). `iter_chronological` (no copy) is the cheap path |
+| O2c | cut | `ManagedSlidingWindow<Point2D,256>` `size_of` 3100 -> 2076; `SlidingWindowSeries<Point2D,256>` `size_of` 3124 -> 2096, `slidingwindow` 6304 -> 2224 | `perf: store ManagedSlidingWindow items without Option`, `perf: store SlidingWindowSeries points without Option` |
 | O9 | stays | `animstream` 2600 -> 1008, `size_of` 1232 -> 832 (an effect of the storage cut, not a change to `StreamingAnimator`) | The capacity is still fixed inside the type; making it a const generic is an API change for the v1.0 review (#463/#464) |
 | O7 | stays | `managedclear` 6256 -> 2160, but measured as no excess before (8 B under `managedwindow`) | The `[None; N]` temporaries cost nothing; the drop is the storage change of O2c, not removal of the temporary. `SlidingWindowSeries::clear` was made an in-place fill with no measured change |
 
@@ -270,10 +274,10 @@ O4 was not used (see the id note below).
 
 - `UnifiedStreamingBuffer::update_bounds` rescans the whole buffer
   (`calculate_bounds`) on every push when auto-scaling is on: O(N) per push.
-  Still present on `ca1bce4`.
+  Still present.
 - `aggregate` with `Median` keeps only the first 32 points of a group
   (`heapless::Vec<_, 32>` for the coordinates); larger groups silently drop
-  the rest. Still present on `ca1bce4`.
+  the rest. Still present.
 
 Candidates with no measured cost:
 
