@@ -175,6 +175,31 @@ fn aa_line_draw_calls_spans() {
     }
 }
 
+/// Structural check, independent of the exact pins: no per-pixel draw_iter
+/// runs. A per-pixel emitter makes one draw_iter call per pixel; the span
+/// emitter must make none, or at least 8 times fewer draw_iter calls than
+/// pixels written in total, and far fewer calls overall than pixels.
+#[test]
+fn aa_line_no_per_pixel_draw_iter_runs() {
+    let cases = [
+        ("aa_line_bw", aa_line_bw()),
+        ("aa_line_565", aa_line_565(2)),
+        ("aa_line_w1_565", aa_line_565(1)),
+    ];
+    for (name, (di, di_px, fc, fc_px, fs, fs_px)) in cases {
+        let pixels = di_px + fc_px + fs_px;
+        assert!(
+            di == 0 || di * 8 <= pixels,
+            "{name}: per-pixel draw_iter runs: {di} draw_iter calls for {pixels} pixels"
+        );
+        let calls = di + fc + fs;
+        assert!(
+            calls * 4 < pixels * 3,
+            "{name}: per-pixel draw calls: {calls} calls for {pixels} pixels"
+        );
+    }
+}
+
 /// Records every pixel written, for the NaN checks below.
 struct Recording {
     w: usize,
