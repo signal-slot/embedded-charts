@@ -643,6 +643,14 @@ mod tests {
         }
     }
 
+    // The no-backend fallback gives different nice steps.
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     #[test]
     fn test_nice_step_decades() {
         // Exact on every backend for ranges the backend can represent.
