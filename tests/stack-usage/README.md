@@ -116,6 +116,21 @@ filled as spans and the disc is exactly the pixels within radius + 0.5
 of the baseline table holds the numbers measured on the board at 0.4.0;
 no board was measured after the changes.
 
+Note on the rows of this table against the first "After" run of plan #504
+(commit `e529bba`, which measured line32/bar6/pie5 at 3700/2352/3424
+bytes) and the tip (3684/2384/3360 bytes, re-measured with
+`scripts/stack_usage.sh` on QEMU 8.2.2): the frame hashes are unchanged
+(`0072c9ca`, `20baa026`, `1d158da2`), line32 is 16 bytes and pie5 64 bytes
+lower, and bar6 is 32 bytes higher. The bar6 rise comes from a shared
+library change, not from the anti-aliased or smoothed work: `b158abd`
+("fix(bar): clip bars to the draw area and skip non-finite values")
+rewrote the position arithmetic of `BarChart::draw_bars` (i64 positions,
+per-bar clipping, saturating sums), which `BarChart` inlines into the
+scenario function and so adds a few temporaries to its frame. The
+exact 32 bytes were not bisected; the other commits touching `src/chart/bar.rs`,
+`src/data` and `src/render` in that range (`168d571`, `d698650`, `954f369`,
+`3fec978`) do not change the bar path. Bar output is pixel-identical.
+
 ### Where it goes (baseline)
 
 Frames from `--frames`, and the call chain that sets each peak. The frames
