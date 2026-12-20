@@ -592,10 +592,12 @@ where
             return Err(ChartError::InvalidConfiguration);
         };
 
-        // Draw filled bar directly
-        bar_rect
-            .into_styled(PrimitiveStyle::with_fill(bar_color))
-            .draw(target)
+        // Draw filled bar directly. A fill-only `PrimitiveStyle` draws a
+        // rectangle with exactly this one `fill_solid` call (its fill area is
+        // the rectangle itself); calling it here keeps the `Styled` value and
+        // its draw frame off the stack.
+        target
+            .fill_solid(&bar_rect, bar_color)
             .map_err(|_| ChartError::RenderingError)?;
 
         // Draw border if specified
