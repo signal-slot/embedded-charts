@@ -216,9 +216,11 @@ plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 
 In the same run line32/bar6/pie5 measured 3628/2360/3672 bytes with
 fnv 0072c9ca/20baa026/1d158da2 and lit 371/1788/1521, as on `735cdf9`
-without these changes. (The "After" table above has 3700/2352/3424 for
-`c94d042`; the library changed since. The hashes and lit counts are the
-same.)
+without these changes. (The "After" table above has 3684/2384/3360, measured on the tip of
+plan #504, after the later library changes; the hashes and lit counts are
+the same. Against 3628/2360/3672 line32 is 56 bytes higher and bar6 24
+bytes higher, which is a handful of temporaries more in the inlined draw
+paths; pie5 is 312 bytes lower.)
 
 ### Where it goes (before)
 
@@ -266,51 +268,59 @@ function's frame holds the series (2092), the chart and whatever of
 ## Anti-aliased and smoothed paths: before and after
 
 Before is commit `6cb671b` (the parent of `6531b89`, the first fix), after
-is the tip `283db2d`; both measured with `scripts/stack_usage.sh` on the
+is the tip of plan #504 (after fix-series-iter-copy, fix-pie-seams and
+fix-aa-line-calls); both measured with `scripts/stack_usage.sh` on the
 same toolchain and QEMU 8.2.2, on 2026-12-20. The fixes: the smoothed line
 streams its Catmull-Rom points instead of buffering them (`6531b89`), the
-anti-aliased polyline is drawn as row spans (`3fec978`), the anti-aliased
-pie and donut draw each row run with one `fill_contiguous` (`fbf3c31`),
-and anti-aliased circles and scatter markers fill rectangles instead of
-single pixels (`d032a35`). The frame FNV-1a and lit pixels are the same
-before and after in every row.
+anti-aliased polyline is drawn as row spans (`3fec978`) through whichever
+emitter needs fewer calls per row, the anti-aliased pie and donut draw
+each row run with one `fill_contiguous` (`fbf3c31`) and find slice seams
+with an integer pre-test instead of a `Vec<Seam, 16>`, anti-aliased
+circles and scatter markers fill rectangles instead of single pixels
+(`d032a35`), and the scatter and smoothed paths no longer clone the series
+through `StaticDataSeries::iter`. The frame FNV-1a and lit pixels are the
+same before and after in every row.
 
 | Scenario | Stack before (bytes) | Stack after (bytes) | Frame FNV-1a | Lit pixels |
 |---|---:|---:|---|---:|
-| aa_line_bw | 3560 | 3568 | 278fc259 | 764 |
-| aa_pie_bw | 4232 | 3992 | 81ade125 | 1481 |
-| aa_donut_bw | 4232 | 3992 | e131f11a | 1718 |
-| aa_scatter_bw | 7492 | 7492 | 86b455ad | 1024 |
-| smooth_line_bw | 17124 | 4204 | bc2e3c8d | 403 |
-| aa_line_565 | 3640 | 3632 | 634f33ac | 5681 |
-| aa_pie_565 | 4256 | 4032 | 1ef6a096 | 31707 |
-| aa_donut_565 | 4256 | 4032 | 439c716f | 31707 |
-| aa_scatter_565 | 7572 | 7572 | faa2f9c5 | 1024 |
-| smooth_line_565 | 17212 | 4284 | 50f4b05d | 2000 |
+| aa_line_bw | 3560 | 3584 | 278fc259 | 764 |
+| aa_pie_bw | 4232 | 3800 | 81ade125 | 1481 |
+| aa_donut_bw | 4232 | 3800 | e131f11a | 1718 |
+| aa_scatter_bw | 7492 | 3848 | 86b455ad | 1024 |
+| smooth_line_bw | 17124 | 4220 | bc2e3c8d | 403 |
+| aa_line_565 | 3640 | 3664 | 634f33ac | 5681 |
+| aa_pie_565 | 4256 | 3840 | 1ef6a096 | 31707 |
+| aa_donut_565 | 4256 | 3840 | 439c716f | 31707 |
+| aa_scatter_565 | 7572 | 3936 | faa2f9c5 | 1024 |
+| smooth_line_565 | 17212 | 4316 | 50f4b05d | 2000 |
 
 The base rows: line32 3628 → 3684, bar6 2360 → 2384, pie5 3672 → 3360
 bytes; their hashes and lit pixels are unchanged (0072c9ca/371,
 20baa026/1788, 1d158da2/1521). (These are the numbers of the "After"
-table above.) `draw_smoothed`'s frame
-went from 8368 to 264 bytes, and `interpolate` (5248) and
-`linear_interpolation` (4192) are no longer linked into the build. What is
-left on the smoothed path is mostly `draw_smooth_line` (series and chart,
-about 3.2 KiB) and the 2088-byte copy `StaticDataSeries::iter` makes.
-`aa_scatter` is unchanged because its peak sits in the scatter chart's
-`iter()` copy and the inlined draw, not in `aa.rs`.
+table above.) `draw_smoothed`'s frame went from 8368 to 264 bytes, and
+`interpolate` (5248) and `linear_interpolation` (4192) are no longer
+linked into the build. What is left on the smoothed path is the harness
+frame of `draw_smooth_line` (series 2092 plus `LineChart` 1020) and about
+1 KiB of draw calls below it (`draw_smoothed` about 272 bytes and the line
+draw); the 2088-byte `StaticDataSeries::iter` copy is gone from both the
+smoothed line and `aa_scatter` (7492/7572 → 3848/3936 B). The anti-aliased
+line is 16/32 bytes above its first span version (3568/3632 B) because
+merging rows into fewer calls added a few temporaries; the smoothed line
+inherits them (4204/4284 → 4220/4316 B).
 
 Draw calls on the host, counted by `tests/smoothed_line_draw_calls.rs`,
-`tests/aa_line_draw_calls.rs`, `tests/aa_pie_scatter_draw_calls.rs` and
-`tests/aa_coverage_rows_draw_calls.rs` (calls / pixels; `di` = `draw_iter`,
+`tests/aa_line_draw_calls.rs`, `tests/aa_pie_scatter_draw_calls.rs`,
+`tests/aa_coverage_rows_draw_calls.rs` and
+`tests/smoothed_fill_draw_calls.rs` (calls / pixels; `di` = `draw_iter`,
 `fc` = `fill_contiguous`, `fs` = `fill_solid`):
 
 | Case | Before | After |
 |---|---|---|
 | smooth_line_bw (128x64) | 248 di / 653 px | 248 di / 653 px |
 | smooth_line_565 (320x240) | 248 di / 2247 px | 248 di / 2247 px |
-| aa_line_bw | 1114 di / 1114 px | 669 di / 724 px + 377 fs / 390 px |
-| aa_line_565, width 2 | 5736 di / 5736 px | 3714 di / 3785 px + 1937 fs / 1951 px |
-| aa_line_565, width 1 | 3881 di / 3881 px | 1981 di / 3880 px + 1 fs / 1 px |
+| aa_line_bw | 1114 di / 1114 px | 1 di / 2 px + 423 fc / 1111 px + 1 fs / 1 px (425 calls) |
+| aa_line_565, width 2 | 5736 di / 5736 px | 5 di / 10 px + 1990 fc / 5721 px + 5 fs / 5 px (2000 calls) |
+| aa_line_565, width 1 | 3881 di / 3881 px | 1981 fc / 3881 px |
 | aa_pie_bw | 186 di / 320 px + 129 fs / 2241 px | 57 fc / 2561 px |
 | aa_pie_565 | 679 di / 1145 px + 478 fs / 30580 px | 201 fc / 31725 px |
 | aa_donut_bw | 200 di / 341 px + 143 fs / 2220 px | 57 fc / 2561 px |
@@ -320,7 +330,13 @@ Draw calls on the host, counted by `tests/smoothed_line_draw_calls.rs`,
 | aa_scatter_565 (no border) | 320 di / 512 px + 128 fs / 512 px | 96 fc / 1024 px |
 
 The smoothed line's counts did not change: it only stopped buffering, it
-draws the same segments in the same order. The anti-aliased line draws
-1114 → 1046, 5736 → 5651 and 3881 → 1982 calls (bw, 565 width 2, 565
-width 1) and the pie, donut and scatter markers 315 → 57, 1157 → 201,
-343 → 57, 1267 → 201, 704 → 128 and 448 → 96.
+draws the same segments in the same order. The anti-aliased line goes
+1114 → 425, 5736 → 2000 and 3881 → 1981 calls (bw, 565 width 2, 565
+width 1), with no per-pixel `draw_iter` left in the width-1 line, and the
+pie, donut and scatter markers 315 → 57, 1157 → 201, 343 → 57, 1267 →
+201, 704 → 128 and 448 → 96. The smoothed area fill with an anti-aliased
+line is one call lower in the two anti-aliased cases of
+`tests/smoothed_fill_draw_calls.rs`.
+
+Host timings (`benches/aa_smooth_draw.rs`) showed no measurable speed
+change, so no speed-up is claimed: the gains are stack and draw calls.
