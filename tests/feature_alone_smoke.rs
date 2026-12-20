@@ -15,9 +15,6 @@
 //!   so its test checks that the builder builds.
 //! - `donut` alone enables no code (the donut builder lives in the `pie`
 //!   module), so its test is gated on `donut` plus `pie`.
-//! - `stacked-bars` / `stacked-lines` only enable the `stacked` module through
-//!   `stacked-charts` until the module gate is fixed, so those two tests are
-//!   gated on the feature plus `stacked-charts`.
 
 #![allow(dead_code, unused_imports)]
 
@@ -336,7 +333,7 @@ mod interaction {
     }
 }
 
-#[cfg(all(feature = "stacked-bars", feature = "stacked-charts"))]
+#[cfg(feature = "stacked-bars")]
 mod stacked_bars {
     use super::*;
     use embedded_charts::chart::{
@@ -366,7 +363,7 @@ mod stacked_bars {
     }
 }
 
-#[cfg(all(feature = "stacked-lines", feature = "stacked-charts"))]
+#[cfg(feature = "stacked-lines")]
 mod stacked_lines {
     use super::*;
     use embedded_charts::chart::{
