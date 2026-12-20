@@ -188,7 +188,7 @@ How they are built and run:
   `scripts/stack_usage.sh` builds both (the `paths` one into
   `target/paths`), runs both and prints one table of 13 rows. `--max`
   still limits line32/bar6/pie5 only (CI runs `--max 4096`, which
-  `aa_scatter` still exceeds; `smooth_line` no longer does); `--max-paths <bytes>`
+  all the paths rows now meet); `--max-paths <bytes>`
   limits the ten new rows. `--frames` lists the frames of each build.
 - The 150 KiB `Rgb565` frame does not fit in the 64 KiB RAM region. It is
   a `.framebuffer` NOLOAD section in a `FBRAM` region at 0x38200000 (the
