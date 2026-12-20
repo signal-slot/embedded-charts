@@ -776,9 +776,9 @@ where
 
     /// Streaming draw path (no collision detection): every data point is
     /// transformed again per pass, so no intermediate buffer is needed.
-    fn draw_streaming<P, S, D>(
+    fn draw_streaming<P, D>(
         &self,
-        data: &S,
+        data: &[P],
         data_bounds: &DataBounds<P::X, P::Y>,
         viewport: Rectangle,
         target: &mut D,
@@ -787,14 +787,13 @@ where
         P: DataPoint,
         P::X: Into<f32> + Copy + PartialOrd,
         P::Y: Into<f32> + Copy + PartialOrd,
-        S: DataSeries<Item = P>,
         D: DrawTarget<Color = C>,
     {
         if let Some(line_style) = self.connection_line_style() {
             let target_bounds = target.bounding_box();
             let mut prev: Option<Point> = None;
-            for point in data.iter() {
-                let p = self.transform_point(&point, data_bounds, viewport);
+            for point in data {
+                let p = self.transform_point(point, data_bounds, viewport);
                 if let Some(p0) = prev {
                     Self::draw_connection_segment(p0, p, line_style, target_bounds, target)?;
                 }
@@ -802,7 +801,7 @@ where
             }
         }
 
-        for (index, point) in data.iter().enumerate() {
+        for (index, point) in data.iter().copied().enumerate() {
             let screen_point = self.transform_point(&point, data_bounds, viewport);
             let point_size = self.calculate_point_size(&point, data_bounds);
             let mut point_style = self.style.point_style;
@@ -815,9 +814,9 @@ where
     /// Draw path with collision detection; needs the accepted points, so it
     /// keeps a buffer. Kept out of line so the buffer only costs stack here.
     #[inline(never)]
-    fn draw_with_collisions<P, S, D>(
+    fn draw_with_collisions<P, D>(
         &self,
-        data: &S,
+        data: &[P],
         data_bounds: &DataBounds<P::X, P::Y>,
         viewport: Rectangle,
         target: &mut D,
@@ -826,7 +825,6 @@ where
         P: DataPoint,
         P::X: Into<f32> + Copy + PartialOrd,
         P::Y: Into<f32> + Copy + PartialOrd,
-        S: DataSeries<Item = P>,
         D: DrawTarget<Color = C>,
     {
         // Compact record per accepted point: screen position, size and the
@@ -834,7 +832,7 @@ where
         // data at draw time, so no `PointStyle` is stored on the stack.
         let mut point_data = Vec::<(Point, u32, u32), 256>::new();
 
-        for (index, point) in data.iter().enumerate() {
+        for (index, point) in data.iter().copied().enumerate() {
             let screen_point = self.transform_point(&point, data_bounds, viewport);
             let point_size = self.calculate_point_size(&point, data_bounds);
 
@@ -892,7 +890,7 @@ where
         }
 
         // Accepted indices are strictly increasing: walk the data once.
-        let mut points = data.iter().enumerate();
+        let mut points = data.iter().copied().enumerate();
         for (screen_point, point_size, src_index) in &point_data {
             let src_index = *src_index as usize;
             let Some((index, point)) = points.by_ref().find(|(i, _)| *i == src_index) else {
@@ -957,10 +955,13 @@ where
             grid.draw(chart_area, target)?;
         }
 
+        // Iterate over the borrowed points: `DataSeries::iter` would copy
+        // the whole series onto the stack.
+        let points = data.as_slice();
         if self.style.collision_detection.enabled {
-            self.draw_with_collisions(data, &data_bounds, viewport, target)?;
+            self.draw_with_collisions(points, &data_bounds, viewport, target)?;
         } else {
-            self.draw_streaming(data, &data_bounds, viewport, target)?;
+            self.draw_streaming(points, &data_bounds, viewport, target)?;
         }
 
         // Draw axes if configured
