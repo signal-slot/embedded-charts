@@ -12,8 +12,7 @@ use embedded_charts::data::{
     feature = "bar",
     feature = "pie",
     feature = "gauge",
-    feature = "scatter",
-    feature = "stacked-charts"
+    feature = "scatter"
 ))]
 use embedded_charts::chart::traits::Chart;
 
@@ -34,8 +33,7 @@ use embedded_charts::chart::PieChart;
     feature = "bar",
     feature = "pie",
     feature = "gauge",
-    feature = "scatter",
-    feature = "stacked-charts"
+    feature = "scatter"
 ))]
 use embedded_graphics::{
     mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,

@@ -1158,17 +1158,38 @@ mod tests {
     }
 
     /// Records the arcs' spans into a 96x96 frame; panics on `draw_iter`.
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     struct SpanFrame {
         px: [[Option<Rgb565>; 96]; 96],
         fills: usize,
     }
 
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     impl OriginDimensions for SpanFrame {
         fn size(&self) -> Size {
             Size::new(96, 96)
         }
     }
 
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     impl DrawTarget for SpanFrame {
         type Color = Rgb565;
         type Error = core::convert::Infallible;
