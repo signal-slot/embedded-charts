@@ -140,6 +140,19 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         }
     }
 
+    /// Reset the buffer in place to the state of
+    /// [`with_config(config)`](Self::with_config).
+    ///
+    /// Same result as `*self = Self::with_config(config)`, but no
+    /// full-capacity temporary buffer is built on the stack and moved in.
+    pub fn reset_with_config(&mut self, config: StreamingConfig) {
+        self.buffer.reset();
+        self.config = config;
+        self.last_update = 0;
+        self.bounds = None;
+        self.metrics = StreamingMetrics::default();
+    }
+
     /// Add a new data point to the buffer with timestamp
     pub fn push_with_timestamp(&mut self, point: Point2D, timestamp: u32) -> ChartResult<()> {
         // A zero-capacity window cannot hold a point (its push indexes `buffer[0]`).
@@ -434,6 +447,22 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
         }
     }
 
+    /// Reset the pipeline in place to the state of
+    /// [`with_config(_, config)`](Self::with_config): no sources, no animation
+    /// data, fresh metrics.
+    ///
+    /// Same observable result as `*self = Self::with_config(rate, config)`,
+    /// but no pipeline-sized temporary (18 KB at `N = 256`) is built on the
+    /// stack and moved in, so a pipeline kept in a `static` can be
+    /// re-initialised cheaply.
+    pub fn reset_with_config(&mut self, config: PipelineConfig) {
+        self.sources.clear();
+        self.animation.clear();
+        self.animation.set_smooth_interpolation(true);
+        self.config = config;
+        self.metrics = PipelineMetrics::default();
+    }
+
     /// Add a data source to the pipeline
     pub fn add_source(&mut self, source: StreamingDataSource<N>) -> ChartResult<usize> {
         if self.sources.len() >= self.config.max_sources {
@@ -635,6 +664,23 @@ impl<const N: usize> StreamingDataSource<N> {
             config,
             state: SourceState::Active,
         }
+    }
+
+    /// Reset the source in place to the state of
+    /// [`with_config(id, config)`](Self::with_config): no points, fresh
+    /// metrics, state [`SourceState::Active`].
+    ///
+    /// Same result as `*self = Self::with_config(id, config)`, but no
+    /// full-capacity temporary source is built on the stack and moved in. Use
+    /// it with [`StreamingDataPipeline::source_mut`] to reuse a pipeline slot.
+    pub fn reset_with_config(&mut self, id: u32, config: SourceConfig) {
+        self.buffer.reset_with_config(StreamingConfig {
+            update_interval: config.update_interval,
+            ..StreamingConfig::new()
+        });
+        self.id = id;
+        self.config = config;
+        self.state = SourceState::Active;
     }
 
     /// Update the data source with a new point

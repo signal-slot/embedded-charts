@@ -205,6 +205,19 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
         }
     }
 
+    /// Reset the window in place to the state of a fresh [`new`](Self::new)
+    /// window: no items, and memory statistics as new (`peak_usage` is reset
+    /// too, unlike [`clear`](Self::clear)).
+    ///
+    /// Same result as `*self = Self::new()`, but no full-capacity temporary
+    /// window is built on the stack and moved in.
+    pub fn reset(&mut self) {
+        self.buffer.clear();
+        self.head = 0;
+        self.full = false;
+        self.memory_stats = MemoryStats::new(N * core::mem::size_of::<T>());
+    }
+
     /// Push a new item into the window
     pub fn push(&mut self, item: T) {
         if self.full {
