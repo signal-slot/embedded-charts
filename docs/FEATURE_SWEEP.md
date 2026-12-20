@@ -25,6 +25,8 @@ floating-point > libm-math > fixed-point > cordic-math > integer-math.
 | `msrv_sweep.sh` | `cargo +1.88.0 check` per feature set | `--quick` | ~1.5 min quick, ~5.5 min full |
 | `no_alloc_check.sh` | no feature uses `alloc` | default vs `--full` | see below |
 | `hardware_check.sh` | Cortex-M `hardware/` crates | none | see below |
+| `rustdoc_sweep.sh` | `cargo doc` with `-D warnings`: default, all features, each chart feature alone | `--quick` | a few min; exit 0 ok, 1 failed, 2 bad argument |
+| `check_sweep_coverage.sh` | every `Cargo.toml` feature is in the sweep lists or the allowlist | none | about 1 s (builds nothing); exit 0 ok, 1 uncovered, 2 setup problem |
 
 ## scripts/feature_sweep.sh
 
@@ -169,7 +171,8 @@ library or has new clippy warnings.
 
 Runs `cargo doc --no-deps --lib` with `RUSTDOCFLAGS='-D warnings'` for the
 default features, for `--all-features` and for each chart feature alone
-(`--no-default-features --features <name>`). It catches broken intra-doc links
+(`--no-default-features --features <name>`; the chart list is hard-coded in
+the script). It catches broken intra-doc links
 to items that only exist under another feature, such as a module doc that
 links a chart which is compiled out.
 
@@ -178,7 +181,8 @@ scripts/rustdoc_sweep.sh           # default, all, and every chart feature alone
 scripts/rustdoc_sweep.sh --quick   # default, all, line, pie, heatmap, stacked-bars
 ```
 
-Any other argument prints the usage and exits 2. The summary table prints only
+Exit 0: all sets documented cleanly; 1: at least one set failed; 2: unknown
+argument (usage is printed). It uses the default `target/` directory. The summary table prints only
 the first `error`/`warning` line of each failing set; re-run that set by hand
 (`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --lib --no-default-features
 --features <name>`) to see all of them. Fix a failure by unlinking the
@@ -187,27 +191,34 @@ the doc text.
 
 ## scripts/check_sweep_coverage.sh
 
-Fails when `Cargo.toml` and the feature lists of `scripts/feature_sweep.sh`
-disagree. It builds nothing, so it runs in about a second.
+Fails when a `Cargo.toml` feature is in none of the feature lists of
+`scripts/feature_sweep.sh` and not in the script's allowlist. It builds
+nothing, so it runs in about a second.
 
 ```sh
-scripts/check_sweep_coverage.sh              # checks ./Cargo.toml
-scripts/check_sweep_coverage.sh path/to/Cargo.toml
+scripts/check_sweep_coverage.sh
 ```
 
-It reads the `single`, `chart` and `backends` lists of `feature_sweep.sh` and
-the `[features]` table. Exit codes:
+It takes no arguments (any argument is ignored) and always checks the
+`Cargo.toml` at the repo root. Features come from `cargo metadata --no-deps`
+(needs `jq`); without `jq` or `cargo` it parses the `[features]` table
+directly. The sweep lists it reads are `single`, `chart`, `backends` and
+`backends_quick` in `feature_sweep.sh`. It prints one line per feature
+(`covered` or `allowlist`), then a summary. It does not check for stale names
+in the sweep lists or that every math backend is present. Exit codes:
 
 | Exit | Meaning |
 |---|---|
-| 0 | every feature is covered |
-| 1 | a feature is in no list and not in `allow`, the sweep lists a feature `Cargo.toml` no longer has (stale), or a math backend is missing from `backends` |
-| 2 | setup problem: `Cargo.toml` or `feature_sweep.sh` not found, no `[features]`, or a list not found in the sweep |
+| 0 | every feature is covered or allowlisted |
+| 1 | at least one feature is uncovered (they are listed at the end) |
+| 2 | setup problem: `scripts/feature_sweep.sh` not found, no features found in `Cargo.toml` (or `Cargo.toml` unreadable), or no feature lists found in the sweep |
 
-Features that the sweep skips on purpose (umbrellas, aliases, `std`/`no_std`,
-`alloc`, `capture`) are listed in the `allow` variable at the top of the
-script, each with a reason comment. When a new feature should not be swept,
-add it to `allow` with a reason; otherwise add it to the sweep lists.
+Features that the sweep skips on purpose (`default`, `std`, `no_std`, `alloc`,
+the umbrellas `basic-charts` and `advanced-charts`, `capture`, and the implicit
+dependency features `micromath`, `libm`, `fixed`, `cordic`) are in the
+`allowlist` array at the top of the script, one `feature|reason` entry each.
+When a new feature should not be swept, add an entry with a reason; otherwise
+add it to the sweep lists.
 
 ## Adding a feature: checklist
 
