@@ -42,7 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry`, `LegendEntryType`, `LegendStyle`, `LegendOrientation`, `LegendAlignment`, `PositionCalculator`: `embedded_charts::legend::<Name>`. The prelude alias `LegendPos` is gone; use `embedded_charts::legend::LegendPosition`. Legend builders and renderers need the `LegendBuilder` / `LegendRenderer` traits in scope for `.build()` / `.render()`.
   - `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`: `embedded_charts::axes::<Name>`; the `Axis` trait: `embedded_charts::axes::traits::Axis`.
   - `GridSystem`, `GridStyle`, the `Grid` trait: `embedded_charts::grid::<Name>`.
-  - `LinearGrid`, `GridSpacing`, `GridOrientation`: `embedded_charts::grid::<Name>`.
   - The `interaction` items (`draw_highlight`, `find_nearest_point`, `DataViewport`, `HighlightStyle`, `HitResult`; feature `interaction`): `embedded_charts::interaction::<Name>`.
   - The traits `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`, and `AnimatedChart`, `StreamingChart` (feature `animations`): `embedded_charts::chart::traits::<Name>`.
   - `AnimatedLineChart`, `AnimatedLineChartBuilder`, `AnimatedBarChart`, `AnimatedBarChartBuilder` (features `line`/`bar` plus `animations`): `embedded_charts::chart::<Name>`.
