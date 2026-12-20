@@ -90,7 +90,7 @@ This section lists exactly what `src/prelude.rs` exports on the tip (checked aga
 | `BarChartBuilder` | `chart` | `bar` | · | · | · | · | · | · | · | · | · | keep |
 | `BarChartStyle` | `chart` | `bar` | · | · | 1 | · | · | · | · | · | 1 | keep |
 | `BarOrientation` | `chart` | `bar` | · | · | 2 | · | 1 | · | · | · | 4 | keep |
-| `BarWidth` | `chart::bar` | `bar` | 3 | · | 5 | 1 | 4 | 1 | 1 | 2 | 5 | keep |
+| `BarWidth` | `chart` | `bar` | 3 | · | 5 | 1 | 4 | 1 | 1 | 2 | 5 | keep |
 | `PieChart` | `chart` | `pie` | 4 | 2 | 6 | 1 | 3 | 1 | 1 | 2 | 5 | keep |
 | `PieChartBuilder` | `chart` | `pie` | · | · | · | · | · | · | · | · | · | keep |
 | `PieChartStyle` | `chart` | `pie` | · | · | · | · | · | · | · | · | 1 | keep |
@@ -117,34 +117,34 @@ This section lists exactly what `src/prelude.rs` exports on the tip (checked aga
 | `GaugeTickStyle` | `chart` (`TickStyle as GaugeTickStyle`) | `gauge` | · | · | · | · | · | · | · | · | · | keep |
 | `ValueDisplayStyle` | `chart` | `gauge` | · | · | · | · | · | · | · | · | 1 | keep |
 | `ValueRange` | `chart` | `gauge` | · | · | · | · | · | · | · | · | 1 | keep |
-| `AnimatedStackedBarChart` | `chart::stacked` | `stacked-charts` | 2 | · | 1 | · | · | · | · | · | 1 | keep |
-| `AnimatedStackedBarChartBuilder` | `chart::stacked` | `stacked-charts` | · | · | · | · | · | · | · | · | · | keep |
-| `AnimatedStackedLineChart` | `chart::stacked` | `stacked-charts` | 1 | · | 1 | · | · | · | · | · | · | keep |
-| `AnimatedStackedLineChartBuilder` | `chart::stacked` | `stacked-charts` | · | · | · | · | · | · | · | · | · | keep |
-| `StackedBarWidth` | `chart::stacked` | `stacked-charts` | 1 | · | 1 | · | · | · | · | · | 1 | keep |
-| `StackedData` | `chart::stacked` | `stacked-charts` | 2 | · | 1 | · | · | · | · | · | 2 | keep |
-| `ColorRamp` | `chart` | `heatmap` | 1 | · | · | 1 | · | · | · | · | 4 | keep; DEFERRED (#707) |
-| `HeatmapChart` | `chart` | `heatmap` | 1 | · | · | 1 | · | · | · | · | 4 | keep; DEFERRED (#707) |
-| `HeatmapChartBuilder` | `chart` | `heatmap` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `HeatmapData` | `chart` | `heatmap` | 1 | · | · | 1 | · | · | · | · | 4 | keep; DEFERRED (#707) |
-| `HeatmapStyle` | `chart` | `heatmap` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `BoxPlotChart` | `chart` | `box-plot` | 1 | · | · | 1 | · | · | · | · | 3 | keep; DEFERRED (#707) |
-| `BoxPlotChartBuilder` | `chart` | `box-plot` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `BoxPlotData` | `chart` | `box-plot` | 1 | · | · | 1 | · | · | · | · | 3 | keep; DEFERRED (#707) |
-| `BoxPlotStats` | `chart` | `box-plot` | 1 | · | · | 1 | · | · | · | · | 2 | keep; DEFERRED (#707) |
-| `BoxPlotStyle` | `chart` | `box-plot` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `BoxWidth` | `chart` | `box-plot` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `ErrorBarData` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 3 | keep; DEFERRED (#707) |
-| `ErrorBarRenderer` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 3 | keep; DEFERRED (#707) |
-| `ErrorBarRendererBuilder` | `chart` | `error-bars` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `ErrorBarStyle` | `chart` | `error-bars` | · | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
-| `ErrorPoint` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 2 | keep; DEFERRED (#707) |
-| `ErrorValue` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 1 | keep; DEFERRED (#707) |
-| `draw_highlight` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | 2 | keep; DEFERRED (#707) |
-| `find_nearest_point` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | 3 | keep; DEFERRED (#707) |
-| `DataViewport` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | 3 | keep; DEFERRED (#707) |
-| `HighlightStyle` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | · | keep; DEFERRED (#707) |
-| `HitResult` | `interaction` | `interaction` | 1 | · | · | · | · | · | · | · | · | keep; DEFERRED (#707) |
+| `AnimatedStackedBarChart` | `chart` | `stacked-charts` | 2 | · | 1 | · | · | · | · | · | 1 | keep |
+| `AnimatedStackedBarChartBuilder` | `chart` | `stacked-charts` | · | · | · | · | · | · | · | · | · | keep |
+| `AnimatedStackedLineChart` | `chart` | `stacked-charts` | 1 | · | 1 | · | · | · | · | · | · | keep |
+| `AnimatedStackedLineChartBuilder` | `chart` | `stacked-charts` | · | · | · | · | · | · | · | · | · | keep |
+| `StackedBarWidth` | `chart` | `stacked-charts` | 1 | · | 1 | · | · | · | · | · | 1 | keep |
+| `StackedData` | `chart` | `stacked-charts` | 2 | · | 1 | · | · | · | · | · | 2 | keep |
+| `ColorRamp` | `chart` | `heatmap` | 1 | · | · | 1 | · | · | · | · | 4 | keep (D4, done) |
+| `HeatmapChart` | `chart` | `heatmap` | 1 | · | · | 1 | · | · | · | · | 4 | keep (D4, done) |
+| `HeatmapChartBuilder` | `chart` | `heatmap` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `HeatmapData` | `chart` | `heatmap` | 1 | · | · | 1 | · | · | · | · | 4 | keep (D4, done) |
+| `HeatmapStyle` | `chart` | `heatmap` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `BoxPlotChart` | `chart` | `box-plot` | 1 | · | · | 1 | · | · | · | · | 3 | keep (D4, done) |
+| `BoxPlotChartBuilder` | `chart` | `box-plot` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `BoxPlotData` | `chart` | `box-plot` | 1 | · | · | 1 | · | · | · | · | 3 | keep (D4, done) |
+| `BoxPlotStats` | `chart` | `box-plot` | 1 | · | · | 1 | · | · | · | · | 2 | keep (D4, done) |
+| `BoxPlotStyle` | `chart` | `box-plot` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `BoxWidth` | `chart` | `box-plot` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `ErrorBarData` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 3 | keep (D4, done) |
+| `ErrorBarRenderer` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 3 | keep (D4, done) |
+| `ErrorBarRendererBuilder` | `chart` | `error-bars` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `ErrorBarStyle` | `chart` | `error-bars` | · | · | · | · | · | · | · | · | · | keep (D4, done) |
+| `ErrorPoint` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 2 | keep (D4, done) |
+| `ErrorValue` | `chart` | `error-bars` | 1 | · | · | 1 | · | · | · | · | 1 | keep (D4, done) |
+| `draw_highlight` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | 2 | removed from the prelude (D4a, done); use `embedded_charts::interaction` |
+| `find_nearest_point` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | 3 | removed from the prelude (D4a, done); use `embedded_charts::interaction` |
+| `DataViewport` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | 3 | removed from the prelude (D4a, done); use `embedded_charts::interaction` |
+| `HighlightStyle` | `interaction` | `interaction` | 1 | · | · | 1 | · | · | · | · | · | removed from the prelude (D4a, done); use `embedded_charts::interaction` |
+| `HitResult` | `interaction` | `interaction` | 1 | · | · | · | · | · | · | · | · | removed from the prelude (D4a, done); use `embedded_charts::interaction` |
 
 #### Data types
 
@@ -665,7 +665,7 @@ pub use crate::grid::traits::{Grid, GridOrientation};
 
 CHANGELOG, under `### Breaking changes`:
 
-> - **The prelude is narrower.** `use embedded_charts::prelude::*` no longer brings in specialised items; import them by module path. Moved out: the math layer (`Math`, `Number`, `NumericConversion`; `Math` and `Number` are also at the crate root), the compact, custom and default legend types and the legend style parts (`embedded_charts::legend`, `legend::types`), axis internals, `presets` and the range helpers (`embedded_charts::axes`), grid builders, renderers and the custom and tick-based grids (`embedded_charts::grid`), all streaming types (`embedded_charts::data::streaming`), the renderers (`embedded_charts::render`), the memory managers (`embedded_charts::memory`), `fluent_quick` (`embedded_charts::fluent::quick`) and the heapless utilities with `heapless_string!` and `heapless_vec!` (removed later with the `heapless_utils` module, `5fbf8c3`). docs/API_REVIEW.md section 5 lists every name with its new path.
+> - **The prelude is narrower.** `use embedded_charts::prelude::*` no longer brings in specialised items; import them by module path. Moved out: the math layer (`Math`, `Number`, `NumericConversion`; `Number` and `Math` are not at the crate root either; `Math` is at `math::Math` (D8)), the compact, custom and default legend types and the legend style parts (`embedded_charts::legend`, `legend::types`), axis internals, `presets` and the range helpers (`embedded_charts::axes`), grid builders, renderers and the custom and tick-based grids (`embedded_charts::grid`), all streaming types (`embedded_charts::data::streaming`), the renderers (`embedded_charts::render`), the memory managers (`embedded_charts::memory`), `fluent_quick` (`embedded_charts::fluent::quick`) and the heapless utilities with `heapless_string!` and `heapless_vec!` (removed later with the `heapless_utils` module, `5fbf8c3`). docs/API_REVIEW.md section 5 lists every name with its new path.
 > - **The prelude no longer re-exports `heapless::String` and `heapless::Vec`.** A glob import of the prelude used to replace the standard `String` and `Vec`. Use `embedded_charts::heapless::{String, Vec}`.
 > - **`prelude::types::StandardMemoryManager` and `prelude::types::StandardLabelStorage` are removed.** Use `memory::ChartMemoryManager<4096>` and `memory::LabelStorage<16, 32>`.
 
@@ -822,11 +822,11 @@ Baseline listing at `5bf221a`. Outcome at the tip: every row that says *remove* 
 | 18 | 196 | `chart::{AnimatedLineChart, AnimatedLineChartBuilder}` (`line`+`animations`) | 1/2, 0/0 | remove **(done, step 2)** | Gated on `animations`, which `std` turns on. So the default prelude differs from the no_std one (F4). Path: `chart::AnimatedLineChart`. |
 | 19 | 199 | `chart::{BarChart, BarChartBuilder, BarChartStyle, BarOrientation}` (`bar`) | 12/17, 0/0, 0/1, 0/3 | keep | A chart type, its builder and style, and a builder parameter. |
 | 20 | 202 | `chart::{AnimatedBarChart, AnimatedBarChartBuilder}` (`bar`+`animations`) | 0/1, 0/0 | remove **(done, step 2)** | Same as row 18. |
-| 21 | 205 | `chart::bar::BarWidth` (`bar`) | 7/12 | keep | A builder parameter. |
+| 21 | 205 | `chart::BarWidth` (`bar`) | 7/12 | keep | A builder parameter. |
 | 22 | 208 | `chart::{PieChart, PieChartBuilder, PieChartStyle}` (`pie`) | 12/16 | keep | A chart type, its builder and its style. |
 | 23 | 211 | `chart::{CollisionSettings, ... SizeScaling}` (`scatter`, 11 names) | `ScatterChart` 7/9, `PointShape` 5/7, `ColorMapping*` 3/3, `Collision*`/`Size*` 2/2 | keep | A chart type, its builder and style, and the builder parameters. |
 | 24 | 217 | `chart::{ArcStyle, ... ValueRange}` (`gauge`, 12 names) | `GaugeChart` 5/5, `GaugeType` 3/3, `NeedleShape` 2/2, rest 0/0 | keep | A chart type, its builder and style, and the builder parameters. `TickStyle as GaugeTickStyle` keeps its alias. Once row 8 is gone the clash is gone, but renaming is not part of this step. |
-| 25 | 223 | `chart::stacked::{AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart, AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData}` (`stacked-charts`) | 2/3, 0/0, 1/2, 0/0, 1/2, 2/3 | keep | These are the only stacked chart types. Gated on a chart feature, not on `animations`. |
+| 25 | 223 | `chart::{AnimatedStackedBarChart, AnimatedStackedBarChartBuilder, AnimatedStackedLineChart, AnimatedStackedLineChartBuilder, StackedBarWidth, StackedData}` (`stacked-charts`) | 2/3, 0/0, 1/2, 0/0, 1/2, 2/3 | keep | These are the only stacked chart types. Gated on a chart feature, not on `animations`. |
 | 26 | 229 | `chart::{ColorRamp, HeatmapChart, HeatmapChartBuilder, HeatmapData, HeatmapStyle}` (`heatmap`) | 2/2 each | keep | A chart type, its builder and style, and its data. The module belonged to plan #707; D4 (done, `1256290`) keeps every heatmap name in the prelude. |
 | 27 | 232 | `chart::{BoxPlotChart, ... BoxWidth}` (`box-plot`) | 2/2 each | keep | Same as row 26. |
 | 28 | 237 | `chart::{ErrorBarData, ... ErrorValue}` (`error-bars`) | 2/2 each | keep | Same as row 26. |
