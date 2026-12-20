@@ -1,7 +1,7 @@
 # Migrating from 0.4.0 to the next release
 
 This guide covers the breaking API changes since 0.4.0 that concern the
-prelude, the error types and the `#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend and memory modules. The full list is under `[Unreleased]` in
+prelude, the error types and the `#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend, memory, style, interpolation, grid, streaming, animation, fluent, layout and dashboard modules. The full list is under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md); the reasoning is in [API_REVIEW.md](API_REVIEW.md).
 Other breaking changes (MSRV 1.88, heapless 0.9, default features, math backend
 precedence) are only listed in the changelog.
@@ -335,7 +335,135 @@ literal or destructured without `..`; their public fields can still be read.
 `PoolStats` and `MemoryUsage` have no constructor; only `MemoryPoolManager`
 returns them.
 
-## 4. Smaller changes that can break callers
+## 4. Style, interpolation, grid, streaming, animation, layout and dashboard types are `#[non_exhaustive]`
+
+The same rules as section 3 apply: no struct literal or `..Default::default()`
+outside the crate (E0639), a wildcard arm in every `match` on a marked enum,
+public fields stay readable.
+
+| Module | Structs | Enums |
+|---|---|---|
+| `style` | `LineStyle`, `BorderStyle`, `StrokeStyle`, `Theme`, `PatternFill`, `FontConfig` | `LinePattern`, `FillPattern`, `GradientDirection`, `PatternType` |
+| `math::interpolation` | `InterpolationConfig` | `InterpolationType` |
+| `grid` | `GridStyle`, `MajorGridStyle`, `MinorGridStyle`, `GridLineStyle`, `GridVisibility` | `GridContainer`, `GridSpacing`, `GridType` |
+| `data::streaming` (`animations`) | `StreamingConfig`, `StreamingMetrics`, `PipelineConfig`, `PipelineMetrics`, `SourceConfig`, `ManagerConfig`, `ChartInstanceConfig`, `ManagerMetrics` | `SyncMode`, `SourceState`, `MemoryStrategy`, `MonitoringLevel`, `ChartType` |
+| `animation` (`animations`) | | `EasingFunction` |
+| `fluent` | | `ChartPreset` |
+| `layout` | `ChartLayout`, `Viewport` | `LegendPosition` (of `layout`) |
+| `dashboard` | `GridPosition`, `GridLayout` | `DashboardLayout`, `LayoutPreset` |
+
+`LineCap`, `LineJoin`, `FillStyle`, `GradientStop`, `GridOrientation`,
+`fluent::Chart`, `layout::ComponentPositioning` and the fluent builders stay
+exhaustive. The `*Metrics` structs are output-only: read them, do not build them.
+`ChartInstance` and `SyncState` (streaming) and `GridSystem` (grid) are not
+marked; their fields are now private, so use the accessors below. A `match` on
+`EasingFunction`, `ChartPreset` or any enum above needs a `_ =>` arm, as in
+section 3.
+
+### Style and interpolation
+
+| Before | After |
+|---|---|
+| `LineStyle { color, width: 2, pattern, cap, join }` | `LineStyle::solid(color).width(2)`; also `dashed(color)`, `dotted(color)`, `.color()`, `.pattern()`, `.cap()`, `.join()` |
+| `BorderStyle { line, radius: 4, visible: true }` | `BorderStyle::new(line)` or `BorderStyle::rounded(line, 4)`; `.radius()`, `.visible()` |
+| `StrokeStyle { color, width }` | `StrokeStyle::new(color, width)` or `StrokeStyle::from(line_style)` |
+| `PatternFill { foreground, background, pattern }` | `PatternFill::new(fg, bg, pattern)` |
+| `FontConfig { color, size, .. }` | `FontConfig::new(color, size)` or `FontConfig::default()` |
+| `Theme { background, primary, secondary, text, grid, accent, .. }` | `Theme::new(background, primary, secondary, text, grid)` (new) with `.with_accent()`, `.with_success()`, `.with_warning()`, `.with_error()`, or a preset such as `Theme::light()` |
+| `InterpolationConfig { interpolation_type, subdivisions: 16, tension: 0.7, closed: true }` | `InterpolationConfig::new(interpolation_type).with_subdivisions(16).with_tension(0.7).with_closed(true)` (also `with_interpolation_type`) |
+
+```rust
+use embedded_charts::math::interpolation::{InterpolationConfig, InterpolationType};
+use embedded_charts::style::{BorderStyle, FontConfig, LineStyle, StrokeStyle, Theme};
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+
+let line = LineStyle::dashed(Rgb565::RED).width(2);
+let border = BorderStyle::rounded(line, 4).visible(true);
+let stroke = StrokeStyle::new(Rgb565::BLUE, 3);
+let font = FontConfig::new(Rgb565::BLACK, 12);
+let theme = Theme::new(Rgb565::WHITE, Rgb565::BLUE, Rgb565::GREEN, Rgb565::BLACK, Rgb565::CSS_GRAY)
+    .with_accent(Rgb565::RED);
+let interp = InterpolationConfig::new(InterpolationType::CatmullRom)
+    .with_subdivisions(16)
+    .with_tension(0.7)
+    .with_closed(true);
+# let _ = (border, stroke, font, theme, interp);
+```
+
+### Grid
+
+| Before | After |
+|---|---|
+| `GridStyle { major, minor, visibility, opacity }` | `GridStyle::new()` or `GridStyle::from_parts(major, minor)`, then `with_major`, `with_minor`, `with_visibility`, `with_opacity` |
+| `MajorGridStyle { enabled: false, .. }` / `MinorGridStyle { .. }` | `MajorGridStyle::new(line_style).with_enabled(false)`; also `with_line`, `with_spacing`, and for the minor style `with_subdivisions` |
+| `GridLineStyle { line_style, .. }` | `GridLineStyle::new(line_style)` with `with_line_style`, `with_anti_alias`, `with_opacity` |
+| `GridVisibility { horizontal, vertical, major, minor }` | `GridVisibility::new(h, v, major, minor)` or `.with_horizontal(..)`, `.with_vertical(..)`, `.with_major(..)`, `.with_minor(..)` |
+| `grid_system.horizontal_grid`, `.vertical_grid`, `.style` (public fields) | `grid_system.horizontal_grid()`, `.vertical_grid()`, `.style()`; change with `set_horizontal_grid`, `set_vertical_grid`, `set_style` |
+
+```rust
+use embedded_charts::grid::style::{GridLineStyle, GridStyle, GridVisibility, MajorGridStyle};
+use embedded_charts::style::LineStyle;
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+
+let major = MajorGridStyle::new(LineStyle::solid(Rgb565::CSS_GRAY)).with_enabled(true);
+let style = GridStyle::<Rgb565>::new()
+    .with_major(major)
+    .with_visibility(GridVisibility::new(true, true, true, false));
+let line = GridLineStyle::new(LineStyle::dotted(Rgb565::CSS_GRAY)).with_opacity(0.5);
+# let _ = (style, line);
+```
+
+### Streaming
+
+| Before | After |
+|---|---|
+| `StreamingConfig { buffer_capacity: 150, ..Default::default() }` | `StreamingConfig::new().with_buffer_capacity(150)`; also `with_update_interval`, `with_max_data_age`, `with_auto_scale`, `with_auto_prune`, `with_memory_threshold` |
+| `PipelineConfig { .. }` | `PipelineConfig::new()` with `with_max_sources`, `with_sync_mode`, `with_error_recovery`, `with_monitoring_enabled` |
+| `SourceConfig { .. }` | `SourceConfig::new()` with `with_update_interval`, `with_priority`, `with_max_errors`, `with_validate_data` |
+| `ManagerConfig { .. }` | `ManagerConfig::new()` with `with_global_update_rate`, `with_memory_strategy`, `with_monitoring_level`, `with_enable_sync` |
+| `ChartInstanceConfig { .. }` | `ChartInstanceConfig::new()` with `with_priority`, `with_animations_enabled`, `with_memory_limit_bytes` |
+| `instance.id`, `.chart_type`, `.pipeline_id`, `.config` (fields of `ChartInstance`) | `instance.id()`, `.chart_type()`, `.pipeline_id()`, `.config()` |
+| `sync_state.last_sync_time`, `.pending_sync_count`, `.sync_drift_us` | `sync_state.last_sync_time()`, `.pending_sync_count()`, `.sync_drift_us()` |
+
+`new()` returns the same value as `Default::default()`.
+
+```rust,ignore
+// needs the `animations` feature
+use embedded_charts::data::streaming::{ErrorRecovery, PipelineConfig, StreamingConfig, SyncMode};
+
+let streaming = StreamingConfig::new().with_buffer_capacity(150).with_auto_scale(true);
+let pipeline = PipelineConfig::new()
+    .with_max_sources(2)
+    .with_sync_mode(SyncMode::Synchronized)
+    .with_error_recovery(ErrorRecovery::ContinueOnError);
+```
+
+### Layout and dashboard
+
+| Before | After |
+|---|---|
+| `ChartLayout { .. }` | `ChartLayout::new(area)` with `with_margins`, `with_title(h)?`, `with_legend(pos, size)?`, `with_x_axis(h)?`, `with_y_axis(h)?` (the last four return `LayoutResult`) |
+| `Viewport { .. }` | `Viewport::new(area)` with `with_zoom`, `with_offset` |
+| `GridPosition { row, col, row_span, col_span }` | `GridPosition::new(row, col)` or `GridPosition::with_span(row, col, row_span, col_span)` (a span of 0 becomes 1) |
+| `GridLayout { rows, cols }` | `GridLayout::new(rows, cols)` or `GridLayout::default()` |
+
+```rust
+use embedded_charts::dashboard::{GridLayout, GridPosition};
+use embedded_charts::layout::{ChartLayout, Viewport};
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
+
+let area = Rectangle::new(Point::zero(), Size::new(320, 240));
+let layout = ChartLayout::new(area).with_title(20).unwrap();
+let view = Viewport::new(area).with_zoom(2.0).with_offset(Point::new(4, 4));
+let grid = GridLayout::new(2, 3);
+let pos = GridPosition::with_span(0, 0, 1, 2);
+# let _ = (layout, view, grid, pos);
+```
+
+## 5. Smaller changes that can break callers
 
 - `StaticDataSeries::iter()` is an inherent method returning
   `core::iter::Copied<core::slice::Iter<'_, T>>` instead of
