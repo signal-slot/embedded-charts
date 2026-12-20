@@ -247,7 +247,17 @@ fn dashboards_draw_something() {
 
 // ---- Pinned values, one table per math backend ----
 
-#[cfg(feature = "floating-point")]
+// With no math backend, `Number` is f32 on the fallback path, which matches the
+// floating-point pins.
+#[cfg(any(
+    feature = "floating-point",
+    not(any(
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math",
+        feature = "integer-math"
+    ))
+))]
 mod pins {
     use super::CASES;
     pub const BINARY_128X64: [(u64, u32); CASES] = [
@@ -336,7 +346,8 @@ mod pins {
     not(feature = "floating-point"),
     not(feature = "libm-math"),
     not(feature = "fixed-point"),
-    not(feature = "cordic-math")
+    not(feature = "cordic-math"),
+    feature = "integer-math"
 ))]
 mod pins {
     use super::CASES;
