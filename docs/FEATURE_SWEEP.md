@@ -148,6 +148,8 @@ scripts/no_alloc_check.sh --full   # every feature with every math backend
 ```
 
 A self-test asserts that `alloc,line` fails, proving the check detects alloc.
+Env: a preset `CARGO_TARGET_DIR` (for example under `$TMPDIR`) is used as is;
+otherwise the script uses `target/no-alloc-check`.
 Needs the `thumbv6m-none-eabi` target. A failure means a feature references
 `alloc` (`extern crate alloc`, `Vec`, `Box`, `String`, `format!`). Fix it by
 removing the use of alloc; do not add it.
