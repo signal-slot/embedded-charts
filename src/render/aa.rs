@@ -171,17 +171,23 @@ where
         let y0 = ((a.1.min(b.1) - pad) as i32).max(clip_y0);
         let y1 = ((a.1.max(b.1) + pad) as i32 + 1).min(clip_y1);
 
-        // Row-wise emission, as [`fill_coverage_row`] does it for the disc
-        // paths: runs of fully covered pixels go out as one `fill_solid` of
-        // a one-pixel-high rectangle, the blended pixels between them as one
-        // `draw_iter` call each. The ownership rule is folded into the
-        // per-pixel coverage: a pixel another segment owns counts as
-        // uncovered here.
+        // Row-wise emission. Each row goes out through whichever emitter
+        // needs fewer calls: [`fill_coverage_spans`] (one `fill_solid` or
+        // `fill_contiguous` per stretch of covered pixels, so partial, full
+        // run, partial is one call) or [`fill_coverage_row`] (full runs as
+        // `fill_solid`, the blended pixels between them as one `draw_iter`
+        // that may reach over uncovered gaps). Ties go to the spans, which
+        // send no per-pixel `draw_iter`. Both write each covered pixel once
+        // with the same color, so the output does not depend on the choice.
+        // The ownership rule is folded into the per-pixel coverage: a pixel
+        // another segment owns counts as uncovered here.
         for py in y0..=y1 {
-            fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
+            let cov = |px: i32| {
                 let p = (px as f32, py as f32);
                 let cov = coverage(p, a, b, half);
-                if cov <= 0.0 {
+                // NaN coverage (a non-finite point) counts as uncovered: the
+                // run emitter skipped it, and the span emitter expects no NaN.
+                if cov.is_nan() || cov <= 0.0 {
                     return 0.0;
                 }
                 // A pixel in reach of two consecutive segments is drawn
@@ -198,7 +204,13 @@ where
                     }
                 }
                 cov
-            })?;
+            };
+            let (runs, stretches) = row_calls(x0, x1, cov);
+            if stretches <= runs {
+                fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, cov)?;
+            } else {
+                fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, cov)?;
+            }
         }
 
         let Some(n) = next else {
