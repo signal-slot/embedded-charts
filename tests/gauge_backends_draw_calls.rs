@@ -234,13 +234,24 @@ const PINNED: Table = FIXED;
     feature = "cordic-math"
 ))]
 const PINNED: Table = CORDIC;
+#[cfg(all(
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    )),
+    feature = "integer-math"
+))]
+const PINNED: Table = INTEGER;
 #[cfg(not(any(
     feature = "floating-point",
     feature = "libm-math",
     feature = "fixed-point",
-    feature = "cordic-math"
+    feature = "cordic-math",
+    feature = "integer-math"
 )))]
-const PINNED: Table = INTEGER;
+const PINNED: Table = NO_BACKEND;
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
 const LIBM: Table = [
@@ -305,18 +316,65 @@ const CORDIC: Table = [
 /// (`octant_cos_sin` uses an `f32` Taylor polynomial and `polar` goes through
 /// `direction`, because `Number` is an `i32` scaled by 1000 there), so the arc
 /// and the zones land on exactly the same whole rows as `floating-point` does.
+#[cfg(all(
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    )),
+    feature = "integer-math"
+))]
+const INTEGER: Table = FP;
+
+/// No math backend at all: `Number` is `f32` on the fallback math path, which
+/// draws the arcs with noticeably fewer spans than `floating-point` (up to 51
+/// calls fewer per scenario) and a few more pixels. Still spans, never
+/// per-pixel.
 #[cfg(not(any(
     feature = "floating-point",
     feature = "libm-math",
     feature = "fixed-point",
-    feature = "cordic-math"
+    feature = "cordic-math",
+    feature = "integer-math"
 )))]
-const INTEGER: Table = FP;
+const NO_BACKEND: Table = [
+    ("semi_min_r40", [0, 0, 0, 0, 138, 1214]),
+    ("semi_mid_bg_r40", [0, 0, 0, 0, 139, 13502]),
+    ("semi_mid_zone_r40", [0, 0, 0, 0, 138, 1214]),
+    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 190, 14000]),
+    ("full_mid_r40", [0, 0, 0, 0, 224, 2210]),
+    ("full_max_bg_r40", [0, 0, 0, 0, 225, 14498]),
+    ("semi_min_r24", [0, 0, 0, 0, 106, 778]),
+    ("semi_mid_bg_r24", [0, 0, 0, 0, 107, 13066]),
+    ("semi_mid_zone_r24", [0, 0, 0, 0, 106, 778]),
+    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 142, 13359]),
+    ("full_mid_r24", [0, 0, 0, 0, 160, 1364]),
+    ("full_max_bg_r24", [0, 0, 0, 0, 161, 13652]),
+];
 
 /// How far a backend's per-scenario call count may drift from `floating-point`
 /// before the test calls it an outlier. Observed spread is a handful of spans
 /// out of 110..270, so a few per cent is generous without admitting a
 /// per-pixel fallback (which would be thousands of calls).
+///
+/// The no-backend fallback is coarser (observed worst case 51 calls), so it
+/// gets a wider bound; still far below a per-pixel fallback.
+#[cfg(not(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+)))]
+const MAX_CALL_DRIFT: usize = 64;
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 const MAX_CALL_DRIFT: usize = 16;
 
 /// The radius-40 scenarios' counts as published in `gauge_draw_calls.rs`'s
