@@ -388,10 +388,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                     return Err(ChartError::InvalidConfiguration);
                 };
                 // i64 position; skip cells that do not fit the i32 plane.
+                // A side of u32::MAX is skipped too: embedded-graphics adds 1
+                // to the width when stroking a border, which overflows.
                 let x = ox + col as i64 * step_x;
                 let y = oy + row as i64 * step_y;
-                let fits =
-                    |v: i64, len: u32| v >= i32::MIN as i64 && v + len as i64 <= i32::MAX as i64;
+                let fits = |v: i64, len: u32| {
+                    len < u32::MAX && v >= i32::MIN as i64 && v + len as i64 <= i32::MAX as i64
+                };
                 if !fits(x, cell.width) || !fits(y, cell.height) {
                     continue;
                 }

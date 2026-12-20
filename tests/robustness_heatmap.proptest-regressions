@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e8295cc80aa2743b5923c49fbce22329da2c76e0d5e26704b23d6657311e8d4e # shrinks to vals = [NaN], lo = -3.4028235e38, hi = 3.4028235e38, use_range = true, gap = 0, margins = Margins { top: 0, right: 0, bottom: 0, left: 0 }, border = Some(1), bg = false, vp = Rectangle { top_left: Point { x: -2147483648, y: 0 }, size: Size { width: 4294967295, height: 3 } }
