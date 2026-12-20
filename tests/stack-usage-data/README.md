@@ -60,6 +60,7 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `uniform` | `downsample_uniform::<256>`, `max_points = 64` |
 | `bounds256` | `calculate_bounds` over 256 points, `StaticDataSeries::bounds`, `calculate_multi_series_bounds` over two halves, `merge`, `with_padding(10.0)`, `nice_bounds`, `expand_to_include`, `contains` |
 | `animvec` | `ChartAnimator<heapless::Vec<f32, 256>>::value_at` (clones both states, returns by value) |
+| `multistateseriesinto` | the same keyframes through `MultiStateAnimator::value_into` into a caller-owned series (same check) |
 | `animvecinto` | The same animator's in-place `value_into` |
 | `animseries` | `ChartAnimator<StaticDataSeries<Point2D, 256>>::value_at` |
 | `animseriesinto` | The same animator's in-place `value_into` |
@@ -70,7 +71,8 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `pool` | `MemoryPool<64, 32>`: 33 `allocate` (the last fails), 16 `deallocate`, `stats`, `fragmentation_percent`, `reset` |
 | `poolmanager` | `MemoryPoolManager<16, 8, 4, 2>`: 12 `allocate` over all four size classes (one too large), 6 `deallocate`, `all_stats`, `total_memory_usage`, `is_fragmentation_critical`, `defragment`, `reset_all` |
 | `streamnew16` | `StreamingDataSource<16>::new` (N = 16: the 256 pipeline is 27 KB by size alone), result through `black_box` |
-| `pipelineadd16` | `StreamingDataPipeline<Point2D, 16>::add_source`: one 8-point `StreamingDataSource<16>` moved in by value; the peak includes building it |
+| `pipelineadd16` | `StreamingDataPipeline<Point2D, 16>::add_source`: one 8-point `StreamingDataSource<16>` moved in by value; the peak includes building it. The points are read back through `source_mut` and folded into the check (an earlier version read only `current_data()`, which is empty, so LLVM dropped the pipeline) |
+| `pipelineaddwith16` | the in-place twin: `add_source_with` builds the source inside the pipeline, `source_mut` feeds and reads it |
 | `managedclear` | `ManagedSlidingWindow<Point2D, 256>::clear` on a full window (the peak includes the window) |
 | `sortbyx256` | `StaticDataSeries<IntPoint, 256>::sort_by_x`, 256 points in descending X (the merge-sort path) |
 | `multiaddseries` | `MultiSeries<Point2D, 4, 256>::push_series`, three series filled in place |

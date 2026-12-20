@@ -34,7 +34,8 @@ use embedded_charts::data::bounds::{calculate_bounds, calculate_multi_series_bou
 use embedded_charts::data::ring_buffer::PointRingBuffer;
 use embedded_charts::data::series::{MultiSeries, SlidingWindowSeries};
 use embedded_charts::data::streaming::{
-    StreamingConfig, StreamingDataPipeline, StreamingDataSource, UnifiedStreamingBuffer,
+    SourceConfig, StreamingConfig, StreamingDataPipeline, StreamingDataSource,
+    UnifiedStreamingBuffer,
 };
 use embedded_charts::data::{DataSeries, IntPoint, Point2D, StaticDataSeries};
 use embedded_charts::interaction::{find_nearest_point, DataViewport};
@@ -749,7 +750,9 @@ fn stream_new16(c: &mut Check) -> bool {
 }
 
 /// `StreamingDataPipeline::<Point2D, 16>::add_source`: one source built on
-/// the stack and moved in by value (the peak includes building it).
+/// the stack and moved in by value (the peak includes building it). The
+/// points are read back out of the pipeline's own source and folded into the
+/// check, so the whole pipeline is live and cannot be dropped.
 #[inline(never)]
 fn pipeline_add16(c: &mut Check) -> bool {
     let mut pipeline = SmallPipeline::new(black_box(30));
@@ -759,11 +762,48 @@ fn pipeline_add16(c: &mut Check) -> bool {
         ok &= source.update(black_box(wave(i))).is_ok();
     }
     ok &= pipeline.add_source(black_box(source)).is_ok();
+    ok &= pipeline.update(black_box(33)).is_ok();
+    let mut n = 0;
+    if let Some(s) = black_box(&mut pipeline).source_mut(0) {
+        for p in s.data() {
+            c.point(p);
+            n += 1;
+        }
+    }
     for p in pipeline.current_data() {
         c.point(p);
     }
     c.usize(pipeline.source_count());
-    ok && pipeline.source_count() == 1
+    ok && pipeline.source_count() == 1 && n == 8
+}
+
+/// The in-place twin: `add_source_with` builds the source inside the
+/// pipeline, `source_mut` feeds it and reads it back.
+#[inline(never)]
+fn pipeline_add_with16(c: &mut Check) -> bool {
+    let mut pipeline = SmallPipeline::new(black_box(30));
+    let mut ok = pipeline
+        .add_source_with(black_box(1), SourceConfig::default())
+        .is_ok();
+    let mut n = 0;
+    match black_box(&mut pipeline).source_mut(0) {
+        Some(s) => {
+            for i in 0..8 {
+                ok &= s.update(black_box(wave(i))).is_ok();
+            }
+            for p in s.data() {
+                c.point(p);
+                n += 1;
+            }
+        }
+        None => ok = false,
+    }
+    ok &= pipeline.update(black_box(33)).is_ok();
+    for p in pipeline.current_data() {
+        c.point(p);
+    }
+    c.usize(pipeline.source_count());
+    ok && pipeline.source_count() == 1 && n == 8
 }
 
 /// `ManagedSlidingWindow::clear` on a full window (the peak includes the
@@ -847,6 +887,25 @@ fn multistate_series(c: &mut Check) -> bool {
     ok
 }
 
+/// The in-place `value_into` of the same animator, into a caller-owned
+/// series.
+#[inline(never)]
+fn multistate_series_into(c: &mut Check) -> bool {
+    let mut keyframes = MultiStateAnimator::<Series, 3>::new();
+    let mut ok = true;
+    for (k, scale) in [(0u8, 1.0f32), (50, 2.0), (100, 3.0)] {
+        ok &= keyframes
+            .add_keyframe(k, ramp_series(black_box(scale)), EasingFunction::Linear)
+            .is_ok();
+    }
+    let mut out = Series::new();
+    ok &= keyframes.value_into(black_box(25), &mut out);
+    for p in out.iter() {
+        c.point(p);
+    }
+    ok && out.len() == N
+}
+
 #[entry]
 fn main() -> ! {
     hprintln!("embedded-charts stack usage (data paths) on QEMU mps2-an505");
@@ -918,10 +977,12 @@ fn main() -> ! {
     measure("poolmanager", pool_manager);
     measure("streamnew16", stream_new16);
     measure("pipelineadd16", pipeline_add16);
+    measure("pipelineaddwith16", pipeline_add_with16);
     measure("managedclear", managed_clear);
     measure("sortbyx256", sort_by_x256);
     measure("multiaddseries", multi_add_series);
     measure("multistateseries", multistate_series);
+    measure("multistateseriesinto", multistate_series_into);
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);
