@@ -160,7 +160,7 @@ clean() {
             if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END)( |$)/) ||
                 match(s, /(^|> )(OK|SCN|OPT|PANIC)( |$)/)) {
                 s = substr(s, RSTART)
-                sub(/^[ >]/, "", s)
+                sub(/^(> |[ >])/, "", s)
                 sub(/[ \t]+$/, "", s)
                 print s
             }
