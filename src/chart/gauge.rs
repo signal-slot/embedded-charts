@@ -1123,6 +1123,13 @@ mod tests {
         assert_eq!(direction(360.0), (one, 0));
     }
 
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     #[test]
     fn test_arc_band_containment() {
         let d2 = |dx: i64, dy: i64| (dx * dx + dy * dy) as u64;
@@ -1184,6 +1191,13 @@ mod tests {
         }
     }
 
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     #[test]
     fn test_arcs_are_row_spans_on_the_ring() {
         let chart = GaugeChart::<Rgb565>::builder()
@@ -1225,6 +1239,13 @@ mod tests {
     ///
     /// Not run under `fixed-point`, whose `I16F16` products are left as they
     /// are here and miss the reference by up to 18 px at radius 300.
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     #[cfg(not(all(
         feature = "fixed-point",
         not(any(feature = "floating-point", feature = "libm-math"))
