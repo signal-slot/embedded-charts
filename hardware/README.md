@@ -224,8 +224,8 @@ the reference is given the same command (`... -- <board> <command>`).
 
 ## Image sizes
 
-Link-time figures from release builds at commit 83e524c, measured in the task
-machine image on 2026-12-20. They are not on-board measurements, and they move
+Link-time figures from release builds at commit ef98978 (the same numbers came
+out at 83e524c), measured in the task machine image on 2026-12-20. They are not on-board measurements, and they move
 with the compiler version. Both firmwares were built there; **neither was
 flashed or run on a board**.
 
@@ -275,6 +275,10 @@ shrink; what was added in between was not traced here.
 **It was built in the task image, never flashed or run here.** The build
 (esp-hal 1.2.3, mipidsi 0.10 and esp-println 0.18 as pinned in its
 `Cargo.lock`) compiles without changes; a clean build takes about 1.5 minutes.
+Build checks already done at commit ef98978 (`cargo +esp build --release
+--locked`, esp 1.100.0-nightly, espflash 4.7.0): item 1's build succeeds, and
+item 2's `espflash save-image` gives 144080 bytes, equal to the table. The
+other items need the board.
 The math backend is chosen at build time with a cargo feature (see "Math
 backend"), not by a run-time command. The person with the board checks:
 
