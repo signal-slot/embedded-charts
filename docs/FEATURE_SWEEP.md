@@ -165,6 +165,50 @@ Needs the target named in each crate's `.cargo/config.toml` (installed with
 rustup if missing). A failure means a board crate no longer builds against the
 library or has new clippy warnings.
 
+## scripts/rustdoc_sweep.sh
+
+Runs `cargo doc --no-deps --lib` with `RUSTDOCFLAGS='-D warnings'` for the
+default features, for `--all-features` and for each chart feature alone
+(`--no-default-features --features <name>`). It catches broken intra-doc links
+to items that only exist under another feature, such as a module doc that
+links a chart which is compiled out.
+
+```sh
+scripts/rustdoc_sweep.sh           # default, all, and every chart feature alone
+scripts/rustdoc_sweep.sh --quick   # default, all, line, pie, heatmap, stacked-bars
+```
+
+Any other argument prints the usage and exits 2. The summary table prints only
+the first `error`/`warning` line of each failing set; re-run that set by hand
+(`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --lib --no-default-features
+--features <name>`) to see all of them. Fix a failure by unlinking the
+feature-gated name in the docs (plain backticks, no `[...]` link) or gating
+the doc text.
+
+## scripts/check_sweep_coverage.sh
+
+Fails when `Cargo.toml` and the feature lists of `scripts/feature_sweep.sh`
+disagree. It builds nothing, so it runs in about a second.
+
+```sh
+scripts/check_sweep_coverage.sh              # checks ./Cargo.toml
+scripts/check_sweep_coverage.sh path/to/Cargo.toml
+```
+
+It reads the `single`, `chart` and `backends` lists of `feature_sweep.sh` and
+the `[features]` table. Exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | every feature is covered |
+| 1 | a feature is in no list and not in `allow`, the sweep lists a feature `Cargo.toml` no longer has (stale), or a math backend is missing from `backends` |
+| 2 | setup problem: `Cargo.toml` or `feature_sweep.sh` not found, no `[features]`, or a list not found in the sweep |
+
+Features that the sweep skips on purpose (umbrellas, aliases, `std`/`no_std`,
+`alloc`, `capture`) are listed in the `allow` variable at the top of the
+script, each with a reason comment. When a new feature should not be swept,
+add it to `allow` with a reason; otherwise add it to the sweep lists.
+
 ## Adding a feature: checklist
 
 1. Add it to `Cargo.toml` in the right block. The sweep scripts read chart
@@ -178,7 +222,9 @@ library or has new clippy warnings.
 3. Gate code and tests on the math backend they need. Float-only tests need
    `floating-point` (or `libm-math`); do not assume a particular backend is the
    active one, since several may be enabled and one wins by precedence.
-4. Never add a use of `alloc`. Run `scripts/no_alloc_check.sh`.
-5. Check the MSRV with `scripts/msrv_sweep.sh --quick`.
-6. Add a line under Unreleased in `docs/CHANGELOG.md` if the change is
+4. Run `scripts/check_sweep_coverage.sh`: it fails if the new feature is in no
+   sweep list and not in the script's `allow` variable.
+5. Never add a use of `alloc`. Run `scripts/no_alloc_check.sh`.
+6. Check the MSRV with `scripts/msrv_sweep.sh --quick`.
+7. Add a line under Unreleased in `docs/CHANGELOG.md` if the change is
    user-visible.
