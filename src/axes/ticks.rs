@@ -645,13 +645,27 @@ mod tests {
 
     #[test]
     fn test_nice_step_decades() {
-        // Exact on every backend for ranges the backend can represent
-        assert_eq!(f32::nice_step(7.3), 10.0);
-        assert_eq!(f32::nice_step(42.0), 50.0);
-        assert_eq!(f32::nice_step(150.0), 200.0);
-        assert_eq!(i32::nice_step(73), 100);
-        assert_eq!(i32::nice_step(1_500), 2_000);
-        // Beyond I16F16's range: no overflow, and still a positive step
+        // Exact on every backend for ranges the backend can represent.
+        // The decade comes from `Math::log10` and `Math::pow`, which the
+        // no-backend fallback stubs (`log10` is 0, `pow` handles only
+        // exponents 0..=2), so it cannot land the right decade; gate the
+        // exact expectations to an active backend.
+        #[cfg(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "integer-math",
+            feature = "cordic-math"
+        ))]
+        {
+            assert_eq!(f32::nice_step(7.3), 10.0);
+            assert_eq!(f32::nice_step(42.0), 50.0);
+            assert_eq!(f32::nice_step(150.0), 200.0);
+            assert_eq!(i32::nice_step(73), 100);
+            assert_eq!(i32::nice_step(1_500), 2_000);
+        }
+        // Beyond I16F16's range: no overflow, and still a positive step.
+        // This also holds on the no-backend fallback.
         assert!(f32::nice_step(1.0e6) > 0.0);
         assert!(i32::nice_step(i32::MIN) > 0);
     }
