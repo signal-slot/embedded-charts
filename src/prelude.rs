@@ -67,7 +67,7 @@
 //!
 //! | Items | Path |
 //! |---|---|
-//! | Math layer: `Math`, `Number`, `NumericConversion` | [`crate::math`] (`Math` also at the crate root) |
+//! | Math layer: `Math`, `Number`, `NumericConversion` | [`crate::math`] |
 //! | Legends: `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `LegendPosition` (was `LegendPos`), `LegendOrientation`, `LegendAlignment`, `PositionCalculator`, the `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry` traits, compact/custom legends and styles | [`crate::legend`] |
 //! | Legend entry types, `SymbolShape`, legend `MarkerShape`/`MarkerStyle` | [`crate::legend::types`] |
 //! | Axes: `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `TickGenerator`, ..., `presets` | [`crate::axes`] |
@@ -102,7 +102,7 @@
 //!
 //! | Module | Names |
 //! |---|---|
-//! | [`embedded_charts::math`](crate::math) | `Number`, `Math`, `NumericConversion` (`Math` is also at the crate root) |
+//! | [`embedded_charts::math`](crate::math) | `Number`, `Math`, `NumericConversion` |
 //! | [`embedded_charts::legend`](crate::legend) | `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry`, `LegendEntryType`, `LegendStyle`, `LegendOrientation`, `LegendAlignment`, `LegendPosition` (was `LegendPos`), `PositionCalculator`, `CompactLegend`, `CompactLegendBuilder`, `CustomLegend`, `CustomLegendBuilder`, `DefaultLegend`, `DefaultLegendEntry`, `DefaultLegendRenderer`, `BackgroundStyle`, `LegendMargins`, `SpacingStyle`, `SymbolStyle`, `TextStyle` |
 //! | [`embedded_charts::legend::types`](crate::legend::types) | `CompactLegendEntry`, `CustomLayoutParams`, `CustomLegendEntry`, `StandardLegendEntry`, `SymbolShape`, `MarkerShape`, `MarkerStyle` (were `LegendMarkerShape`, `LegendMarkerStyle`) |
 //! | [`embedded_charts::axes`](crate::axes) | `LinearAxis`, `LinearAxisBuilder`, `AxisPosition`, `AxisOrientation`, `AxisConfig`, `AxisStyle`, `AxisValue`, `AxisRenderer`, `CustomAxisBuilder`, `CustomTickGenerator`, `LinearTickGenerator`, `Tick`, `TickGenerator`, `TickStyle`, `presets` |
