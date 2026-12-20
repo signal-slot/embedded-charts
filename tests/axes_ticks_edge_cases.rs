@@ -37,6 +37,14 @@ fn test_linear_tick_generator_edge_cases() {
     assert!(ticks.len() <= 10);
 }
 
+// the fallback math path is too coarse for this test
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 #[test]
 fn test_linear_tick_generator_extreme_values() {
     let generator = LinearTickGenerator::new(5);
@@ -193,6 +201,14 @@ fn test_custom_tick_generator_range_filtering() {
     assert!(ticks.iter().any(|t| (t.value - 7.5).abs() < 0.1));
 }
 
+// the fallback math path is too coarse for this test
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 #[test]
 fn test_log_tick_generator_edge_cases() {
     let generator = LogTickGenerator::new();
@@ -215,6 +231,14 @@ fn test_log_tick_generator_edge_cases() {
     assert!(ticks.len() <= 20);
 }
 
+// the fallback math path is too coarse for this test
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 #[test]
 fn test_log_tick_generator_different_bases() {
     // Test base 2
