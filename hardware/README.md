@@ -169,8 +169,8 @@ Progress goes to stderr.
 - **MCXA153:** `probe-rs run --chip MCXA153 --preverify <elf>` (needs
   probe-rs-tools >= 0.32.0). `--preverify` skips the flash when the image
   already on the chip matches. The first flash over the link is slow (about
-  208 s for 21 KiB; the image is now larger, so expect longer, not measured
-  here); later runs with an unchanged image only verify. probe-rs sends input
+  208 s for 21 KiB; the image is now about 24 KiB, so expect a little longer,
+  not measured here); later runs with an unchanged image only verify. probe-rs sends input
   to RTT down channel 0 only from its interactive prompt, so the runner runs it
   under util-linux `script` (a pseudo-terminal) and writes each `<cmd>\n` to
   it. The firmware must create down channel 0 before `READY`.
@@ -224,40 +224,81 @@ the reference is given the same command (`... -- <board> <command>`).
 
 ## Image sizes
 
-MCXA153 (release, `opt-level = "s"`, LTO, `size` text/data/bss in bytes):
+Link-time figures from release builds at commit 83e524c, measured in the task
+machine image on 2026-12-20. They are not on-board measurements, and they move
+with the compiler version. Both firmwares were built there; **neither was
+flashed or run on a board**.
 
-| Image | text | data | bss |
-|---|---|---|---|
-| before the command port (commit ca5e5e9) | 21516 | 0 | 2124 |
-| with chart-bench commands and the MEASURING.md commands (link-time, rustc 1.100.1) | 24380 | 0 | 2256 |
+MCXA153 (`cd hardware/frdm-mcxa153 && cargo build --release --locked`,
+`thumbv8m.main-none-eabi`, `opt-level = "z"`, LTO; `size` text/data/bss in
+bytes):
 
-The image grew by about 2.5 KiB text over the first row. Core Basic: not built in this change, so no new size.
-The sizes are link-time figures from `cargo build --release --locked`, not on-board measurements, and they move with the compiler version. The 24380-byte text+data leaves 4292 bytes under the 28672-byte (28 KiB) budget.
-The earlier application image (before the commands) was about 114 KiB.
+| Image | rustc | text | data | bss |
+|---|---|---|---|---|
+| before the command port (commit ca5e5e9) | stable, version not recorded | 21516 | 0 | 2124 |
+| first command firmware, before the shrink | stable, version not recorded | 56388 | 0 | 2196 |
+| after the shrink (earlier tip) | 1.100.1 | 30144 | 0 | 2196 |
+| current, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24620 | 0 | 2256 |
+| current, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 0 | 0 | 0 |
+| current, 1.88.0 with the flags passed in `RUSTFLAGS` | 1.88.0 (6b00bc388 2025-06-23) | 37528 | 0 | 2256 |
+
+The current image is about 3.0 KiB of text larger than the one before the
+command port. Its 24620 bytes of text+data leave 4052 bytes under the
+28672-byte (28 KiB) budget.
+
+**Do not use the 1.88.0 rows as image sizes.** Plain `cargo +1.88.0 build
+--release` succeeds but links an empty ELF: the `rustflags` of
+`.cargo/config.toml` (`-Tlink.x`, the inline threshold) do not reach the
+linker with that cargo. With the same flags given as
+`RUSTFLAGS="-C link-arg=-Tlink.x -C llvm-args=-inline-threshold=75"` the 1.88.0
+build links, but at 37528 bytes of text it is over the 28 KiB budget. Build the
+firmware with the stable toolchain.
+
+Core Basic (`cd hardware/m5stack-core-basic && cargo +esp build --release
+--locked`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
+app image is the file written by `espflash save-image --chip esp32 <elf>
+app.bin` (espflash 4.7.0):
+
+| Image | rustc | app image | text | data | bss |
+|---|---|---|---|---|---|
+| before the commands (2026-12-13) | esp | about 114 KiB | | | |
+| command firmware, before the shrink (task image 20261214-1445) | esp | 137904 | | | |
+| after the shrink (task image 20261214-1445) | esp | 129152 | 80945 | 1748 | 194860 |
+| current | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
+
+Most of `bss` is the `.stack` region (194744 bytes); real `.bss` is 116 bytes.
+The current image is 14928 bytes larger than the one measured after the
+shrink; what was added in between was not traced here.
 
 ## Building the Core Basic firmware
 
-**It was not built in this change**: the machine it was written on has no esp
-toolchain. It was written against esp-hal 1.2.3, mipidsi 0.10 and esp-println
-0.18 as pinned in its `Cargo.lock`. A person must check:
+**It was built in the task image, never flashed or run here.** The build
+(esp-hal 1.2.3, mipidsi 0.10 and esp-println 0.18 as pinned in its
+`Cargo.lock`) compiles without changes; a clean build takes about 1.5 minutes.
+The math backend is chosen at build time with a cargo feature (see "Math
+backend"), not by a run-time command. The person with the board checks:
 
 1. `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
-   builds (espup, channel `esp`, target `xtensa-esp32-none-elf`, build-std).
-2. The image size against the earlier ~114 KiB (for example `espflash
-   save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin`, or `size -A`), and put the number in the
-   table above.
-3. The esp-hal `unstable` feature stays on: the `read_buffered` call needs it.
-4. If reading the port blocks or the board does not answer: `read_buffered`
+   builds (espup, channel `esp`, target `xtensa-esp32-none-elf`, build-std),
+   then flash it with `espflash flash --chip esp32 --port <tty> <elf>` (or let
+   `hardware/run.sh` do it).
+2. The image size espflash prints (`App/part. size`) against the 144080 bytes
+   of the table above (129152 after the shrink, 137904 before it, about
+   114 KiB before the commands); `espflash save-image --chip esp32
+   target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin` gives
+   the same number without a board. Report it if it differs.
+3. The boot banner and the `READY board=m5stack-core-basic backend=<backend>`
+   line appear on the serial port at 115200.
+4. Run the standard set and compare the `RUN` lines with the host reference:
+   `hardware/run.sh m5stack-core-basic std > core.log`, then `hardware/run.sh
+   check m5stack-core-basic core.log`. Its `draw=` values must equal the
+   host's. No board results exist yet.
+5. The esp-hal `unstable` feature stays on: the `read_buffered` call needs it.
+6. If reading the port blocks or the board does not answer: `read_buffered`
    must not be replaced by `read` (which blocks); nothing may call
    `apply_config`; `Uart::new` (whose set-up resets the TX FIFO that
    esp-println writes to) must stay before the first print, otherwise `READY`
    is missing or garbled; no `with_tx` may claim GPIO1.
-5. Spots likely to fail to compile: the `let Ok(..) = .. else { fail(..) }`
-   patterns; the generic `Panel<D>` over the mipidsi `Display` (colour type
-   `Rgb565` for `ILI9342CRgb565`); `Instant`/`Duration::as_micros`.
-6. Then run `hardware/run.sh m5stack-core-basic std` and `hardware/run.sh
-   check m5stack-core-basic core.log`; its `draw=` values must equal the host's.
-   No board results exist yet.
 
 ## First measurements (2026-12-13, version 0.4.0)
 
