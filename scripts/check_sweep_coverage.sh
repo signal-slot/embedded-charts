@@ -5,7 +5,8 @@
 #
 # A feature is covered when it appears in one of the feature lists that
 # feature_sweep.sh declares (single, chart, backends, backends_quick), or in
-# the allowlist below with a one-line reason. Needs no cargo build: features
+# the allowlist below with a one-line reason. It also fails on swept names that
+# Cargo.toml no longer defines and on a math backend missing from `backends`. Needs no cargo build: features
 # come from `cargo metadata --no-deps` (jq) or, without jq/cargo, from a plain
 # parse of the [features] table.
 set -euo pipefail
@@ -69,10 +70,36 @@ while IFS= read -r f; do
     fi
 done <<<"$features"
 
+# Stale names: swept features that Cargo.toml no longer defines.
+stale=()
+while IFS= read -r f; do
+    in_list "$f" "$features" || stale+=("$f")
+done < <(sort -u <<<"$swept")
+
+# Math backends that must be in the sweep's own `backends` list (not only in
+# backends_quick, which rotates a subset on purpose).
+sweep_backends="$(sed -nE 's/^[[:space:]]*backends=[("]?([^")]*)[")]?.*/\1/p' "$sweep" | tr -s ' \t' '\n')"
+missing=()
+for b in floating-point libm-math fixed-point integer-math cordic-math; do
+    in_list "$b" "$sweep_backends" || missing+=("$b")
+done
+
 echo
-echo "summary: $covered covered by $sweep, $allow allowlisted, ${#uncovered[@]} uncovered"
+echo "summary: $covered covered by $sweep, $allow allowlisted, ${#uncovered[@]} uncovered, ${#stale[@]} stale, ${#missing[@]} backends missing"
+rc=0
 if [ "${#uncovered[@]}" -gt 0 ]; then
     echo "uncovered features (add to $sweep or to the allowlist in $0):"
     printf '  %s\n' "${uncovered[@]}"
-    exit 1
+    rc=1
 fi
+if [ "${#stale[@]}" -gt 0 ]; then
+    echo "stale features (listed in $sweep but not in the Cargo.toml [features] table):"
+    printf '  %s\n' "${stale[@]}"
+    rc=1
+fi
+if [ "${#missing[@]}" -gt 0 ]; then
+    echo "math backends missing from the backends list of $sweep:"
+    printf '  %s\n' "${missing[@]}"
+    rc=1
+fi
+exit "$rc"

@@ -26,7 +26,7 @@ floating-point > libm-math > fixed-point > cordic-math > integer-math.
 | `no_alloc_check.sh` | no feature uses `alloc` | default vs `--full` | see below |
 | `hardware_check.sh` | Cortex-M `hardware/` crates | none | see below |
 | `rustdoc_sweep.sh` | `cargo doc` with `-D warnings`: default, all features, each chart feature alone | `--quick` | a few min; exit 0 ok, 1 failed, 2 bad argument |
-| `check_sweep_coverage.sh` | every `Cargo.toml` feature is in the sweep lists or the allowlist | none | about 1 s (builds nothing); exit 0 ok, 1 uncovered, 2 setup problem |
+| `check_sweep_coverage.sh` | every `Cargo.toml` feature is in the sweep lists or the allowlist | none | about 1 s (builds nothing); exit 0 ok, 1 uncovered/stale/missing backend, 2 setup problem |
 
 ## scripts/feature_sweep.sh
 
@@ -204,13 +204,15 @@ It takes no arguments (any argument is ignored) and always checks the
 (needs `jq`); without `jq` or `cargo` it parses the `[features]` table
 directly. The sweep lists it reads are `single`, `chart`, `backends` and
 `backends_quick` in `feature_sweep.sh`. It prints one line per feature
-(`covered` or `allowlist`), then a summary. It does not check for stale names
-in the sweep lists or that every math backend is present. Exit codes:
+(`covered` or `allowlist`), then a summary. It also fails, naming them, when
+a sweep list holds a feature `Cargo.toml` no longer defines, or when one of
+`floating-point`, `libm-math`, `fixed-point`, `integer-math`, `cordic-math` is
+missing from the sweep's `backends` list. Exit codes:
 
 | Exit | Meaning |
 |---|---|
-| 0 | every feature is covered or allowlisted |
-| 1 | at least one feature is uncovered (they are listed at the end) |
+| 0 | every feature is covered or allowlisted, no stale names, all math backends swept |
+| 1 | a feature is uncovered, a swept name is stale, or a math backend is missing (listed at the end) |
 | 2 | setup problem: `scripts/feature_sweep.sh` not found, no features found in `Cargo.toml` (or `Cargo.toml` unreadable), or no feature lists found in the sweep |
 
 Features that the sweep skips on purpose (`default`, `std`, `no_std`, `alloc`,
