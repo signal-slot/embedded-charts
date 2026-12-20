@@ -106,7 +106,7 @@ stack and span changes), rustc 1.100.1 (20ddd0171 2026-11-25), QEMU 8.2.2 (Ubunt
 | Scenario | Peak stack, before (bytes) | Peak stack, after (bytes) | Beyond the series, before | Beyond the series, after | Frame FNV-1a (after) | Lit pixels (after) |
 |---|---:|---:|---:|---:|---|---:|
 | line32: line chart, 32 points | 17740 | 3684 | 15648 | 1592 | 0072c9ca | 371 |
-| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | 18716 | 2384 | 16624 | 292 | 20baa026 | 1788 |
+| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | 18716 | 2232 | 16624 | 140 | 20baa026 | 1788 |
 | pie5: pie chart, 5 slices, radius 28 | 11148 | 3360 | 9056 | 1268 | 1d158da2 | 1521 |
 
 All three are under 4096 bytes beyond the series. The pie hash and lit
@@ -130,6 +130,24 @@ scenario function and so adds a few temporaries to its frame. The
 exact 32 bytes were not bisected; the other commits touching `src/chart/bar.rs`,
 `src/data` and `src/render` in that range (`168d571`, `d698650`, `954f369`,
 `3fec978`) do not change the bar path. Bar output is pixel-identical.
+
+bar6 is now 2232 bytes (fnv `20baa026`, 1788 lit), down from 2384 on the
+tip before plan #504's fix-bar6-cold-split item, re-measured with
+`scripts/stack_usage.sh` on QEMU 8.2.2 on 2026-12-20; the row in the
+table above has the new number. `BarChart::draw_bar` now fills each bar
+with `target.fill_solid(&bar_rect, color)` instead of drawing a fill-only
+`Styled<Rectangle, PrimitiveStyle>`. For that style embedded-graphics
+makes exactly the same single `fill_solid` call, on the same rectangle
+(the fill area of a style with no stroke is the rectangle itself), so the
+draw calls and pixels do not change. The 144-byte `Styled::draw` frame
+is gone from the call chain under `draw_bars` (callee chain 176 → 32
+bytes), and so is the `Styled` value in the inlined frame. That frame
+went from 2208 to 2200 bytes, so the peak went from 2208 + 176 = 2384
+to 2200 + 32 = 2232. The `b158abd` clipping and NaN handling are
+unchanged. Bordered bars still draw their stroke through `Styled`, which
+none of these scenarios uses. Marking `normalize` `#[inline(never)]`
+(2368 bytes) or moving the per-bar rectangle and clipping into an
+out-of-line helper (also 2368) saved less, so neither is kept.
 
 ### Where it goes (baseline)
 
@@ -231,11 +249,12 @@ plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 
 In the same run line32/bar6/pie5 measured 3628/2360/3672 bytes with
 fnv 0072c9ca/20baa026/1d158da2 and lit 371/1788/1521, as on `735cdf9`
-without these changes. (The "After" table above has 3684/2384/3360, measured on the tip of
+without these changes. (The "After" table above has 3684/2232/3360, measured on the tip of
 plan #504, after the later library changes; the hashes and lit counts are
-the same. Against 3628/2360/3672 line32 is 56 bytes higher and bar6 24
-bytes higher, which is a handful of temporaries more in the inlined draw
-paths; pie5 is 312 bytes lower.)
+the same. Against 3628/2360/3672 line32 is 56 bytes higher, which is a
+handful of temporaries more in the inlined draw path; bar6 is 128 bytes
+lower (the bars are filled with `fill_solid`, see the note under "After")
+and pie5 312 bytes lower.)
 
 ### Where it goes (before)
 
@@ -309,7 +328,7 @@ same before and after in every row.
 | aa_scatter_565 | 7572 | 3936 | faa2f9c5 | 1024 |
 | smooth_line_565 | 17212 | 4316 | 50f4b05d | 2000 |
 
-The base rows: line32 3628 → 3684, bar6 2360 → 2384, pie5 3672 → 3360
+The base rows: line32 3628 → 3684, bar6 2360 → 2232, pie5 3672 → 3360
 bytes; their hashes and lit pixels are unchanged (0072c9ca/371,
 20baa026/1788, 1d158da2/1521). (These are the numbers of the "After"
 table above.) `draw_smoothed`'s frame went from 8368 to 264 bytes, and
