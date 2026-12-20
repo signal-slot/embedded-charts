@@ -15,9 +15,14 @@
 //! - `fnv`: the shield frame checksum, chart-bench's `HashTarget` draw-stream
 //!   FNV-1a over every `frdm_shield` call into the panel target (tags, areas,
 //!   RGB565 colours, in call order). frdm-shield itself defines no panel
-//!   checksum; this is the one the firmware gets by wrapping its display in
-//!   `chart_bench::HashTarget` around the same `frdm_shield` call, without a
-//!   panel frame in RAM.
+//!   checksum; the firmware could get the same value by wrapping its display
+//!   target in `chart_bench::HashTarget` around the same `frdm_shield` call,
+//!   without a panel frame in RAM, but does not print it today: this names
+//!   render's own shield reference image, and the board's `RUN` line and
+//!   label strip carry `fb` instead. Do not compare this `fnv` with the
+//!   board's checksums; check a board run with chart-bench's reference
+//!   example and `hardware/run.sh check` (see "Checksums" in
+//!   `hardware/README.md`).
 use chart_bench::{draw_scenario, FrameBuffer, HashTarget, FRDM_MCXA153};
 
 use crate::Frame;

@@ -2,14 +2,24 @@
 //! (`hardware/m5stack-core-basic/src/main.rs`) leaves on its 320x240 panel.
 //! The FRDM-MCXA153 shield screen (also 320x240) is in [`frdm`].
 //!
-//! Mirrors the firmware: same hash (`fold_pixel` over every pixel drawn, in
-//! draw order), same charts, same label strip. Default options
-//! (platform=native, renderer=none).
+//! Mirrors the firmware's picture: same charts, same label strip, default
+//! options (platform=native, renderer=none).
 //!
-//! Caveat: `ESP32Platform` exists only on xtensa, so the kernel scenarios
-//! (`k_*`) are hashed with `GenericPlatform` here; their fnv (and the hex in
-//! their label) need not equal the board's. The charts do not use a platform
-//! and their fnv is exact.
+//! The `fnv` is render's own picture hash (FNV-1a over the x, y and Rgb565
+//! value of every pixel drawn, in draw order; for `k_*` the result bits,
+//! hashed with `GenericPlatform` because the board's `ESP32Platform` is
+//! xtensa only). It is **not** the checksum the board reports, and it is not
+//! comparable with it: the board's `fnv` for `line`, `bar` and `pie` is
+//! chart-bench's draw-stream checksum (the `draw=` of `std` / `run kind=...`),
+//! and for `k_*` a hash of the kernel results on the board's platform. The
+//! fnv has one use: it names render's own reference image and shows that
+//! render is stable across runs. To check a board run against the host,
+//! compare checksum lines instead: chart-bench's reference example prints the
+//! expected `RUN board=... draw=...` lines (`cargo run --manifest-path
+//! hardware/chart-bench/Cargo.toml --example reference --
+//! m5stack-core-basic`), and `hardware/run.sh check m5stack-core-basic
+//! <log>` matches a board log against them. See "Checksums" and "Checking a
+//! run without a camera" in `hardware/README.md`.
 use std::cell::Cell;
 use std::convert::Infallible;
 use std::fmt::Write as _;
@@ -315,7 +325,9 @@ fn chart_pie<D: DrawTarget<Color = Rgb565>>(t: &mut D) -> bool {
     }
 }
 
-/// The label text the firmware draws (default options).
+/// Label text in the firmware's layout (default options). Its `fnv=` hex is
+/// render's own picture hash, not the value the board's label shows (see the
+/// module docs).
 pub fn label_text(scn: &str, fnv: u32) -> String {
     let p = if is_kernel(scn) { "native" } else { "-" };
     let r = if is_shape(scn) { "none" } else { "-" };
@@ -339,7 +351,8 @@ pub fn render_boot() -> (Frame, u32) {
 }
 
 /// One `run` of scenario `scn` with default options. Returns the frame and
-/// the fnv the firmware reports. `None` for an unknown scenario.
+/// render's own fnv for it — not a checksum the board reports (see the module
+/// docs). `None` for an unknown scenario.
 pub fn render_scenario(scn: &str) -> Option<(Frame, u32)> {
     if !SCENARIOS.contains(&scn) {
         return None;
@@ -429,9 +442,11 @@ pub fn render_frdm_all(out: &Path) -> Result<Vec<ShieldInfo>, Box<dyn std::error
 }
 
 /// The REF line of one shield frame:
-/// `REF scn=<name> fnv=<8 hex> fb=<8 hex> lit=<n> file=<path>`, where `fnv` is
-/// the shield frame checksum and `fb`/`lit` are what the board's `RUN` line
-/// reports as `fnv`/`lit`. The boot frame has no `fb` and `lit`.
+/// `REF scn=<name> fnv=<8 hex> fb=<8 hex> lit=<n> file=<path>`, where `fb`
+/// and `lit` are what the board's `RUN` line reports as `fnv`/`lit`, and
+/// `fnv` is render's own shield frame checksum: the board does not print it
+/// and it is not comparable with its checksums (see [`frdm`] and
+/// "Checksums" in `hardware/README.md`). The boot frame has no `fb` and `lit`.
 pub fn shield_ref_line(info: &ShieldInfo) -> String {
     let (name, fnv, fb, path) = info;
     match fb {
