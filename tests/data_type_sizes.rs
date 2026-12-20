@@ -59,9 +59,12 @@ fn series_types() {
 #[cfg(feature = "animations")]
 #[test]
 fn sliding_window_and_streaming_types() {
-    assert_eq!(size_of::<SlidingWindowSeries<Point2D, 16>>(), 264);
-    assert_eq!(size_of::<SlidingWindowSeries<Point2D, 64>>(), 840);
-    assert_eq!(size_of::<SlidingWindowSeries<Point2D, 256>>(), 3144);
+    // `SlidingWindowSeries` stores a `heapless::Vec<T, N>` plus a head index
+    // (8 bytes per point, no `Option` tag: it was 12 bytes per point, plus a
+    // count and a full flag). N x 8-byte points plus a fixed 64-byte header.
+    assert_eq!(size_of::<SlidingWindowSeries<Point2D, 16>>(), 192);
+    assert_eq!(size_of::<SlidingWindowSeries<Point2D, 64>>(), 576);
+    assert_eq!(size_of::<SlidingWindowSeries<Point2D, 256>>(), 2112);
 
     assert_eq!(size_of::<StreamingConfig>(), 24);
     assert_eq!(size_of::<StreamingMetrics>(), 40);
