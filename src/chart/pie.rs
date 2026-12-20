@@ -376,44 +376,79 @@ where
             .background_color
             .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into());
 
-        // The slice each pixel lies in, as in the plain path.
-        let mut wedges: Vec<Wedge<C>, 16> = Vec::new();
-        for (index, slice) in slices.iter().enumerate() {
-            if let Some(wedge) = Wedge::new(slice, color_of(index)) {
-                wedges.push(wedge).map_err(|_| ChartError::MemoryFull)?;
-            }
-        }
-
         // Seams, blended between two slice colors where the radial
         // coverage is full: from `lo` to `hi` from the centre (the exact
-        // centre pixel left alone), with at least two visible slices.
+        // centre pixel left alone), with at least two visible slices. A
+        // seam is computed from its slice only for the few pixels next to
+        // it (see `seam_slack` below), so no seam list is kept.
         let visible = |s: &PieSlice| {
             let sweep = s.end_angle - s.start_angle;
             sweep.is_finite() && sweep > 0.0
         };
+
+        // The slice each pixel lies in, as in the plain path. `exact` stays
+        // true while every visible slice has a wedge that is not the full
+        // disc, so the wedges are the visible slices in order, and the
+        // largest difference between a seam's start direction and its
+        // wedge's integer start direction is gathered in `seam_error`.
+        let mut wedges: Vec<Wedge<C>, 16> = Vec::new();
+        let mut exact = true;
+        let mut seam_error = 0.0f32;
+        let mut visible_count = 0usize;
+        for (index, slice) in slices.iter().enumerate() {
+            let wedge = Wedge::new(slice, color_of(index));
+            if visible(slice) {
+                visible_count += 1;
+                match wedge {
+                    Some(w) if w.kind != WedgeKind::Full => {
+                        let near = seam_near(slice.start_angle);
+                        let scale = 1.0 / DIRECTION_SCALE;
+                        let e0 = near.0 - w.start.0 as f32 * scale;
+                        let e1 = near.1 + w.start.1 as f32 * scale;
+                        seam_error = seam_error.max(e0.abs()).max(e1.abs());
+                        // NaN never compares, so it ends the exact path.
+                        if !(e0.abs() <= 1.0 && e1.abs() <= 1.0) {
+                            exact = false;
+                        }
+                    }
+                    _ => exact = false,
+                }
+            }
+            if let Some(wedge) = wedge {
+                wedges.push(wedge).map_err(|_| ChartError::MemoryFull)?;
+            }
+        }
         let lo = if inner > 0.0 { inner + 0.5 } else { 1.0 };
         let hi = radius - 0.5;
         let (lo_sq, hi_sq) = (lo * lo, hi * hi);
-        let mut seams: Vec<Seam<C>, 16> = Vec::new();
-        if hi >= lo && slices.iter().filter(|s| visible(s)).count() >= 2 {
+        let has_seams = hi >= lo && visible_count >= 2;
+        // Integer pre-test of a seam's start ray, so the seam's direction
+        // is computed only next to it. With `L = |px| + |py|` and `S` the
+        // wedge's start direction (scaled by 2^20), the seam's `along` and
+        // `across` (from its own `cos`/`sin`, in f32) differ from
+        // `dot(S, p) / 2^20` and `cross(S, p) / 2^20` by at most
+        // `L * (seam_error + 3 * 2^-24)`, and `seam_slack * L / 2^20`
+        // bounds that. So a pixel that fails `dot > -slack * L` or
+        // `|cross| <= 2^20 + slack * L` is not next to the seam. `None`:
+        // no such bound (a backend far off, or a slice without a usable
+        // wedge); every seam is then tested directly.
+        let seam_slack: Option<i64> = if exact && seam_error <= 1.0 / 64.0 {
+            Some((seam_error * DIRECTION_SCALE) as i64 + 4)
+        } else {
+            None
+        };
+        // The nearest preceding visible slice of visible slice `i`, which
+        // borders it.
+        let prev_visible = |i: usize| {
             let n = slices.len();
-            for (i, slice) in slices.iter().enumerate() {
-                if !visible(slice) {
-                    continue;
+            let mut prev = i;
+            loop {
+                prev = (prev + n - 1) % n;
+                if visible(&slices[prev]) {
+                    return prev;
                 }
-                // The nearest preceding visible slice borders this one.
-                let mut prev = i;
-                loop {
-                    prev = (prev + n - 1) % n;
-                    if visible(&slices[prev]) {
-                        break;
-                    }
-                }
-                seams
-                    .push(Seam::new(slice, color_of(i), color_of(prev)))
-                    .map_err(|_| ChartError::MemoryFull)?;
             }
-        }
+        };
 
         // Squared distances (exact for integer offsets) inside which the
         // coverage is certain, so no square root is needed: full radial
@@ -480,14 +515,34 @@ where
 
             // The last seam that covers the pixel wins, as when the seams
             // were drawn one over the other in slice order.
-            if !seams.is_empty() && d2 >= lo_sq && d2 <= hi_sq {
+            if has_seams && d2 >= lo_sq && d2 <= hi_sq {
                 let mut hit = None;
-                for seam in seams.iter() {
+                // Offset y up, and `L`, for the integer pre-test.
+                let (px, py) = (dx as i64, -(dy as i64));
+                let l1 = px.abs() + py.abs();
+                // Index of the current visible slice's wedge.
+                let mut k = 0;
+                for (i, slice) in slices.iter().enumerate() {
+                    if !visible(slice) {
+                        continue;
+                    }
+                    if let Some(slack) = seam_slack {
+                        let s = wide(wedges[k].start);
+                        k += 1;
+                        let margin = slack * l1;
+                        let dot = s.0 * px + s.1 * py;
+                        let cross = s.0 * py - s.1 * px;
+                        if dot <= -margin || cross.abs() > (1 << 20) + margin {
+                            continue;
+                        }
+                    }
                     // Ahead along the start ray, within a pixel of its line.
-                    let along = fx * seam.near.0 + fy * seam.near.1;
-                    let across = fx * seam.near.1 - fy * seam.near.0;
+                    let near = seam_near(slice.start_angle);
+                    let along = fx * near.0 + fy * near.1;
+                    let across = fx * near.1 - fy * near.0;
                     if along > 0.0 && (-1.0..=1.0).contains(&across) {
                         let d = *dist.get_or_insert_with(|| aa_sqrt(d2));
+                        let seam = Seam::new(slice, color_of(i), color_of(prev_visible(i)));
                         let coverage = seam.coverage(fx, fy, d, radius, inner);
                         if coverage > 0.0 {
                             hit = Some(AaPixel::over(seam.prev, seam.color, coverage));
@@ -828,13 +883,21 @@ impl<C: PixelColor> AaPixel<C> {
     }
 }
 
-/// The seam at the start of one visible slice of the anti-aliased pie.
+/// Start direction (cos, -sin) of a slice starting at `start`, screen y
+/// down, for the test of which pixels are next to its seam.
+#[cfg(feature = "anti-aliasing")]
+fn seam_near(start: f32) -> (f32, f32) {
+    (
+        f32::from_number(Math::cos(start.to_number())),
+        -f32::from_number(Math::sin(start.to_number())),
+    )
+}
+
+/// The seam at the start of one visible slice of the anti-aliased pie,
+/// built for a pixel next to it (see [`seam_near`]).
 #[cfg(feature = "anti-aliasing")]
 #[derive(Debug, Clone, Copy)]
 struct Seam<C> {
-    /// Start direction (cos, -sin), screen y down, for the test of which
-    /// pixels are next to the seam.
-    near: (f32, f32),
     /// The slice's edge lines; `None` for a full turn (no angular edge).
     edges: Option<SectorEdges>,
     /// This slice's color.
@@ -869,15 +932,7 @@ impl<C: PixelColor> Seam<C> {
                 union: sweep > PI,
             })
         };
-        Self {
-            near: (
-                f32::from_number(Math::cos(start.to_number())),
-                -f32::from_number(Math::sin(start.to_number())),
-            ),
-            edges,
-            color,
-            prev,
-        }
+        Self { edges, color, prev }
     }
 
     /// Coverage by this slice of the pixel at screen offset (`dx`, `dy`)
