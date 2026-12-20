@@ -14,3 +14,5 @@ git diff --exit-code docs/api
 ```
 
 A different nightly can change the rustdoc JSON format version; the wrapper fails then, and `public-api` must be bumped to the matching version.
+
+CI enforces this: the `Public API` workflow (`.github/workflows/public-api.yml`) runs the same steps with a pinned nightly (`nightly-2026-12-13`) and `public-api` 0.53.0, and fails on any `git diff` in `docs/api`, so a public API change has to update these listings in the same change. When you bump the nightly or `public-api`, change both in the workflow together.
