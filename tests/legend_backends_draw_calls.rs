@@ -284,6 +284,22 @@ mod pins {
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
 
+// No math backend: Number falls back to f32; counts match the other backends.
+#[cfg(not(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+)))]
+mod pins {
+    use super::Pins;
+    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
+    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+}
+
 #[test]
 fn legend_standard_vertical_draw_calls() {
     check(
