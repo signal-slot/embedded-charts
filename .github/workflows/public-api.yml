@@ -1,0 +1,96 @@
+name: Public API
+
+# Fails when docs/api/public-api-*.txt differ from what the crate exports now,
+# so a public API change has to update the listings in the same change
+# (see the public API policy in docs/POLICY.md and docs/api/README.md).
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # The nightly and public-api must change together: a different nightly can
+  # change the rustdoc JSON format version. nightly-2026-12-13 is
+  # rustc 1.102.0-nightly (fb83c26bd 2026-12-12), JSON format 61, which
+  # public-api 0.53.0 reads.
+  PUBLIC_API_NIGHTLY: nightly-2026-12-13
+  PUBLIC_API_VERSION: 0.53.0
+
+jobs:
+  listings:
+    name: Public API listings are current
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust nightly
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ env.PUBLIC_API_NIGHTLY }}
+
+    - name: Make "+nightly" resolve to the pinned toolchain
+      # docs/api/generate.sh calls "cargo +nightly"; "nightly" is a reserved
+      # name for "rustup toolchain link", so alias the pinned toolchain by symlink.
+      run: |
+        ln -s "$(rustc --print sysroot)" "$HOME/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu"
+        rustc +nightly -V
+
+    - name: Cache cargo registry and the listing tool
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ${{ runner.temp }}/public-api-list/target
+        key: ${{ runner.os }}-public-api-${{ env.PUBLIC_API_NIGHTLY }}-${{ env.PUBLIC_API_VERSION }}
+        restore-keys: |
+          ${{ runner.os }}-public-api-
+
+    - name: Build the listing tool (public-api wrapper)
+      run: |
+        # Same 15-line wrapper as docs/API_REVIEW.md section 7; it avoids
+        # cargo-public-api's OpenSSL dependency.
+        d="$RUNNER_TEMP/public-api-list"
+        mkdir -p "$d/src"
+        cat > "$d/Cargo.toml" <<EOF
+        [package]
+        name = "public-api-list"
+        version = "0.1.0"
+        edition = "2021"
+
+        [dependencies]
+        public-api = "=${PUBLIC_API_VERSION}"
+        EOF
+        cat > "$d/src/main.rs" <<'EOF'
+        fn main() -> Result<(), Box<dyn std::error::Error>> {
+            let json = std::env::args()
+                .nth(1)
+                .ok_or("usage: public-api-list <rustdoc.json>")?;
+            let api = public_api::Builder::from_rustdoc_json(json)
+                .omit_blanket_impls(true)
+                .omit_auto_trait_impls(true)
+                .build()?;
+            for item in api.items() {
+                println!("{item}");
+            }
+            Ok(())
+        }
+        EOF
+        cargo build --release --manifest-path "$d/Cargo.toml"
+
+    - name: Regenerate the listings
+      run: PUBLIC_API_LIST="$RUNNER_TEMP/public-api-list/target/release/public-api-list" docs/api/generate.sh
+
+    - name: Fail if the listings differ from the committed ones
+      run: |
+        if ! git diff --exit-code -- docs/api; then
+          echo "::error::docs/api/public-api-*.txt are out of date. Run docs/api/generate.sh (see docs/api/README.md) and commit the result."
+          exit 1
+        fi

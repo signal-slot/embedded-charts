@@ -2024,6 +2024,8 @@ pub fn embedded_charts::data::RingBuffer<T, N>::stats(&self) -> &embedded_charts
 pub fn embedded_charts::data::RingBuffer<T, N>::with_config(embedded_charts::data::RingBufferConfig) -> Self
 impl<const N: usize> embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::downsample(&self, usize) -> heapless::vec::Vec<embedded_charts::data::Point2D, N>
+pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::downsample_into(&self, usize, &mut heapless::vec::Vec<embedded_charts::data::Point2D, N>)
+pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::downsample_iter(&self, usize) -> impl core::iter::traits::iterator::Iterator<Item = embedded_charts::data::Point2D> + '_
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::moving_average(&self, usize) -> core::option::Option<embedded_charts::data::Point2D>
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::push_point(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::rate_of_change(&self) -> core::option::Option<f32>
@@ -2071,6 +2073,7 @@ pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::get_series_mut(&mu
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::is_empty(&self) -> bool
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::iter_series(&self) -> core::slice::iter::Iter<'_, embedded_charts::data::StaticDataSeries<T, POINTS>>
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::new() -> Self
+pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::push_series(&mut self, &str) -> embedded_charts::error::DataResult<&mut embedded_charts::data::StaticDataSeries<T, POINTS>>
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::series_count(&self) -> usize
 impl<T, const SERIES: usize, const POINTS: usize> core::clone::Clone for embedded_charts::data::MultiSeries<T, SERIES, POINTS> where T: embedded_charts::data::DataPoint + core::clone::Clone
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::clone(&self) -> Self
@@ -2755,6 +2758,7 @@ pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::get_series_mut(&mu
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::is_empty(&self) -> bool
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::iter_series(&self) -> core::slice::iter::Iter<'_, embedded_charts::data::StaticDataSeries<T, POINTS>>
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::new() -> Self
+pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::push_series(&mut self, &str) -> embedded_charts::error::DataResult<&mut embedded_charts::data::StaticDataSeries<T, POINTS>>
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::series_count(&self) -> usize
 impl<T, const SERIES: usize, const POINTS: usize> core::clone::Clone for embedded_charts::data::MultiSeries<T, SERIES, POINTS> where T: embedded_charts::data::DataPoint + core::clone::Clone
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::clone(&self) -> Self
@@ -2846,6 +2850,8 @@ pub fn embedded_charts::data::RingBuffer<T, N>::stats(&self) -> &embedded_charts
 pub fn embedded_charts::data::RingBuffer<T, N>::with_config(embedded_charts::data::RingBufferConfig) -> Self
 impl<const N: usize> embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::downsample(&self, usize) -> heapless::vec::Vec<embedded_charts::data::Point2D, N>
+pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::downsample_into(&self, usize, &mut heapless::vec::Vec<embedded_charts::data::Point2D, N>)
+pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::downsample_iter(&self, usize) -> impl core::iter::traits::iterator::Iterator<Item = embedded_charts::data::Point2D> + '_
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::moving_average(&self, usize) -> core::option::Option<embedded_charts::data::Point2D>
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::push_point(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
 pub fn embedded_charts::data::RingBuffer<embedded_charts::data::Point2D, N>::rate_of_change(&self) -> core::option::Option<f32>
@@ -6146,6 +6152,7 @@ pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::get_series_mut(&mu
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::is_empty(&self) -> bool
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::iter_series(&self) -> core::slice::iter::Iter<'_, embedded_charts::data::StaticDataSeries<T, POINTS>>
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::new() -> Self
+pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::push_series(&mut self, &str) -> embedded_charts::error::DataResult<&mut embedded_charts::data::StaticDataSeries<T, POINTS>>
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::series_count(&self) -> usize
 impl<T, const SERIES: usize, const POINTS: usize> core::clone::Clone for embedded_charts::data::MultiSeries<T, SERIES, POINTS> where T: embedded_charts::data::DataPoint + core::clone::Clone
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::clone(&self) -> Self
@@ -7283,23 +7290,4 @@ pub type embedded_charts::time::Microseconds = u64
 pub type embedded_charts::time::Milliseconds = u32
 pub macro embedded_charts::chart_config!
 pub macro embedded_charts::data_points!
-pub struct embedded_charts::Math
-impl embedded_charts::math::Math
-pub fn embedded_charts::math::Math::abs(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::atan2(embedded_charts::math::Number, embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::ceil(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::cos(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::floor(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::ln(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::log10(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::max(embedded_charts::math::Number, embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::min(embedded_charts::math::Number, embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::pow(embedded_charts::math::Number, embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::sin(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::sqrt(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::tan(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::to_degrees(embedded_charts::math::Number) -> embedded_charts::math::Number
-pub fn embedded_charts::math::Math::to_radians(embedded_charts::math::Number) -> embedded_charts::math::Number
-impl embedded_charts::math::Math
-pub fn embedded_charts::math::Math::backend() -> embedded_charts::math::FloatingPointBackend
 pub const embedded_charts::VERSION: &str
