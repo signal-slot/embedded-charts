@@ -10,7 +10,18 @@
 //! `floating-point`, so they have a single table. To regenerate values, run
 //! the test; the failure message prints the observed table.
 
-#![cfg(feature = "line")]
+// Every test here needs a math backend; without one the helpers would be dead
+// code, so the whole file is compiled out.
+#![cfg(all(
+    feature = "line",
+    any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math",
+        feature = "integer-math"
+    )
+))]
 
 use embedded_charts::{
     chart::{
