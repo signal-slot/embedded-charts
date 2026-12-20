@@ -1,0 +1,10 @@
+/home/orion/connected-work/task/target-bench/release/build/cordic/9eac189c75d7bb12/out/cordic-9eac189c75d7bb12.d: /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table
+
+/home/orion/connected-work/task/target-bench/release/build/cordic/9eac189c75d7bb12/out/libcordic-9eac189c75d7bb12.rlib: /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table
+
+/home/orion/connected-work/task/target-bench/release/build/cordic/9eac189c75d7bb12/out/libcordic-9eac189c75d7bb12.rmeta: /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table /home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table
+
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/lib.rs:
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/cordic_number.rs:
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_atan.table:
+/home/orion/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cordic-0.1.5/src/tables/cordic_exp_minus_one.table:
