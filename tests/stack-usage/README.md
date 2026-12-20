@@ -99,15 +99,15 @@ heapless 0.9.4, embedded-graphics 0.8.2, QEMU 8.2.2 (Ubuntu
 
 ### After
 
-Measured with `scripts/stack_usage.sh` on commit `e529bba` (main with the
+Measured with `scripts/stack_usage.sh` on commit `7171b38` (main with the
 stack and span changes), rustc 1.100.1 (20ddd0171 2026-11-25), QEMU 8.2.2 (Ubuntu
-1:8.2.2+ds-0ubuntu1.20), on 2026-12-15:
+1:8.2.2+ds-0ubuntu1.20), on 2026-12-20:
 
 | Scenario | Peak stack, before (bytes) | Peak stack, after (bytes) | Beyond the series, before | Beyond the series, after | Frame FNV-1a (after) | Lit pixels (after) |
 |---|---:|---:|---:|---:|---|---:|
-| line32: line chart, 32 points | 17740 | 3628 | 15648 | 1536 | 0072c9ca | 371 |
-| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | 18716 | 2360 | 16624 | 268 | 20baa026 | 1788 |
-| pie5: pie chart, 5 slices, radius 28 | 11148 | 3672 | 9056 | 1580 | 1d158da2 | 1521 |
+| line32: line chart, 32 points | 17740 | 3684 | 15648 | 1592 | 0072c9ca | 371 |
+| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | 18716 | 2384 | 16624 | 292 | 20baa026 | 1788 |
+| pie5: pie chart, 5 slices, radius 28 | 11148 | 3360 | 9056 | 1268 | 1d158da2 | 1521 |
 
 All three are under 4096 bytes beyond the series. The pie hash and lit
 count changed from the baseline (`56d98751`, 1498) because the pie is now
@@ -288,10 +288,10 @@ before and after in every row.
 | aa_scatter_565 | 7572 | 7572 | faa2f9c5 | 1024 |
 | smooth_line_565 | 17212 | 4284 | 50f4b05d | 2000 |
 
-The base rows: line32 3628 → 3684, bar6 2360 → 2360, pie5 3672 → 3360
+The base rows: line32 3628 → 3684, bar6 2360 → 2384, pie5 3672 → 3360
 bytes; their hashes and lit pixels are unchanged (0072c9ca/371,
-20baa026/1788, 1d158da2/1521). (line32 was 3700 and bar6 2352 in the
-"After" table above, measured on an older commit.) `draw_smoothed`'s frame
+20baa026/1788, 1d158da2/1521). (These are the numbers of the "After"
+table above.) `draw_smoothed`'s frame
 went from 8368 to 264 bytes, and `interpolate` (5248) and
 `linear_interpolation` (4192) are no longer linked into the build. What is
 left on the smoothed path is mostly `draw_smooth_line` (series and chart,
