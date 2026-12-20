@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a0c9d8fd3d484b90d3b9a2be8c4efa5e2cfcbd590b39eab9a545894e44951fbf # shrinks to pts = [Point2D { x: -3.4028235e38, y: NaN }, Point2D { x: 1.1754944e-38, y: inf }, Point2D { x: -1.1754944e-38, y: inf }], vp = Rectangle { top_left: Point { x: -2147483648, y: -2147483648 }, size: Size { width: 64, height: 0 } }
+cc 1be5e515ce11834b371b74d84ec1d327e8d16e2c813f085f3dbda7ac5676a5f1 # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: None, colors: None, collision: None, connect: None, margins: 0 }, pts = [Point2D { x: NaN, y: -3.4028235e38 }, Point2D { x: inf, y: 1.1754944e-38 }, Point2D { x: inf, y: -1.1754944e-38 }], vp = Rectangle { top_left: Point { x: -2147483648, y: -2147483648 }, size: Size { width: 0, height: 4294967295 } }
+cc 41b7c44174260f96b238f5488bfd9310086dabf3ed6e63da8a804e94eb528c30 # shrinks to size = 0, border = None, pts = [Point2D { x: -3.4028235e38, y: NaN }, Point2D { x: 1.1754944e-38, y: inf }, Point2D { x: -1.1754944e-38, y: inf }], vp = Rectangle { top_left: Point { x: -11, y: -2147483648 }, size: Size { width: 22, height: 0 } }
+cc b08b04bc0a802d44ca0123a0ba503b6ed740b091036c4350292f80fd93e3d4f8 # shrinks to c = Cfg { shape: Circle, size: 0, border: None, sizes: Some((0, 0, Logarithmic)), colors: None, collision: None, connect: None, margins: 0 }, pts = [Point2D { x: NaN, y: inf }, Point2D { x: inf, y: 3.4028235e38 }, Point2D { x: inf, y: 1.1754944e-38 }], vp = Rectangle { top_left: Point { x: -2147483648, y: -2147483648 }, size: Size { width: 0, height: 0 } }
