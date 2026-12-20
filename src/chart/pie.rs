@@ -1574,6 +1574,13 @@ mod tests {
         assert_eq!(c, Rgb888::new(100, 0, 100));
     }
 
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     #[test]
     fn test_wedge_containment() {
         use core::f32::consts::{FRAC_PI_2, PI, TAU};
