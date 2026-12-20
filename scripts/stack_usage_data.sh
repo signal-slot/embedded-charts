@@ -25,7 +25,7 @@
 # tests/stack-usage-charts (scripts/stack_usage_charts.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=35
+EXPECTED_ROWS=37
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -179,11 +179,13 @@ describe() {
         pool) echo "MemoryPool<64, 32>: 33 allocate, 16 deallocate, stats, reset" ;;
         poolmanager) echo "MemoryPoolManager<16, 8, 4, 2>: 12 allocate, 6 deallocate, all_stats, total_memory_usage" ;;
         streamnew16) echo "StreamingDataSource<16>::new (by value)" ;;
-        pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one 16-point source moved in by value)" ;;
+        pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one 16-point source moved in by value), source read back via source_mut" ;;
+        pipelineaddwith16) echo "StreamingDataPipeline<Point2D, 16>::add_source_with (source built in place), fed and read back via source_mut" ;;
         managedclear) echo "ManagedSlidingWindow<Point2D, 256>::clear on a full window" ;;
         sortbyx256) echo "StaticDataSeries<IntPoint, 256>::sort_by_x, 256 points in descending order" ;;
         multiaddseries) echo "MultiSeries<Point2D, 4, 256>::push_series, 3 series filled in place" ;;
         multistateseries) echo "MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at" ;;
+        multistateseriesinto) echo "MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_into" ;;
         *) echo "$1" ;;
     esac
 }

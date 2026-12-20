@@ -53,7 +53,7 @@ $S/llvm-objdump -d --no-show-raw-insn -C $ELF | awk ...   # the awk of scripts/s
 
 "Before" is the run on the commit that published this document; "After" is a
 fresh run of the committed `scripts/stack_usage_data.sh` (tip after all cut
-items of plan #522 and the in-place harness), all 35 scenarios `ok`, no check changed. The check column is the output fingerprint: a cut that keeps behaviour
+items of plan #522 and the in-place harness), all 37 scenarios `ok`, no check changed. The check column is the output fingerprint: a cut that keeps behaviour
 unchanged keeps the check and lowers the stack.
 
 | Scenario | Path | Before (B) | After (B) | Check |
@@ -88,16 +88,18 @@ unchanged keeps the check and lowers the stack.
 | pool | `MemoryPool<64,32>`: 33 allocate, 16 deallocate | 136 | 136 | 358e4a3d |
 | poolmanager | `MemoryPoolManager<16,8,4,2>`: 12 allocate, 6 deallocate, stats | 720 | 720 | 68f2f44d |
 | streamnew16 | `StreamingDataSource<16>::new` by value | 832 | 312 | 4b95f515 |
-| pipelineadd16 | `StreamingDataPipeline<Point2D,16>::add_source`, one 16-point source by value | 792 | 680 | fb69b604 |
+| pipelineadd16 | `StreamingDataPipeline<Point2D,16>::add_source`, one 8-point source by value, read back through `source_mut` | n/a (see below) | 3680 | 360bbaf5 |
+| pipelineaddwith16 | the same through `add_source_with` (source built in place), fed and read back through `source_mut` | n/a | 3160 | 360bbaf5 |
 | managedclear | `ManagedSlidingWindow<Point2D,256>::clear` on a full window | 6256 | 2160 | 9be17165 |
 | sortbyx256 | `StaticDataSeries<IntPoint,256>::sort_by_x`, 256 descending points | 4732 | 3448 | f036567f |
 | multiaddseries | `MultiSeries<Point2D,4,256>::push_series`, 3 series filled in place | 12712 | 8528 | ec005d15 |
-| multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 16912 | 67090e30 |
+| multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 14800 | 67090e30 |
+| multistateseriesinto | the same through `value_into` into a caller-owned series | n/a | 12728 | 67090e30 |
 
 For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
 `pipeline` (33416) and `multistateseries` (21024) did not fit or left almost
 nothing, and `animseries` (18888) and `multiaddseries` (12712) took most of it.
-After: `pipeline` 20728 and `multistateseries` 16912 fit but still take most of
+After: `pipeline` 20728 and `multistateseries` 14800 (12728 through `value_into`) fit but still take most of
 the RAM; `animseries` is 12664.
 
 **Reading the after column.** Every number is from the committed
@@ -110,8 +112,20 @@ cut made it fill one clone in place), so they show that path's after number;
 `value_into` is the further step. The by-value `aggregate`/lttb/uniform
 wrappers are not measured separately: they call the `_into` core and are
 about 40 B deeper than the old code (6608/6512/6456 in an earlier run).
-`pipelineadd16` (792 -> 680) is not a like-for-like pair: in the old scenario
-LLVM dropped the pipeline, so the old peak covered untouched stack.
+`pipelineadd16` has no valid before: the old scenario (792 B, later 680 B)
+only read `current_data()`, which is empty, so LLVM dropped the pipeline and
+the peak covered untouched stack. The scenario now feeds the source, calls
+`update`, reads the source back through `source_mut` and folds the points into
+the check, so the whole pipeline is live: 3680 B (by value) and 3160 B with
+`add_source_with` (the 520 B difference is the source moved through the
+caller's frame; the pipeline itself is 2992 B, pinned in
+`tests/data_type_sizes.rs`). The 2992 B stays: it is 8 sources of 264 B
+inline, sized by `max_sources`, and is the type's storage, not a temporary.
+`multistateseries` read 16912 in the previous harness and 14800 now with the
+same check (adding the `value_into` scenario changed LLVM's inlining of the
+shared keyframe builder); compare only numbers from one harness run.
+`multistateseriesinto` (12728) is only 2.1 KiB lower because the animator
+itself (6300 B) and the 2092 B output dominate.
 
 ### size_of on the target
 
@@ -257,8 +271,8 @@ functions the audit named.
 
 | Id | Status | Before -> after | Change (commit subject) |
 |---|---|---|---|
-| O1 | cut | `animseries` 18888 -> 12664, `animvec` 7308 -> 5260, `multistateseries` 21024 -> 16912 (check unchanged) | `perf: value_at of ChartAnimator/MultiStateAnimator fills one clone in place`. Remaining: `value_at` still returns a whole series by value; removing that needs callers to use `value_into` (`animseriesinto` 8512, `animvecinto` 4228, unchanged) |
-| O2 | cut (partly) | `pipeline` 33416 -> 20728; `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` 792 -> 680 is not comparable (see above). Still 20.7 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. Idea: an in-place `ManagedSlidingWindow::new_in_place` would remove about 3 KB more |
+| O1 | cut | `animseries` 18888 -> 12664, `animvec` 7308 -> 5260, `multistateseries` 21024 -> 14800, `multistateseriesinto` 12728 (check unchanged) | `perf: value_at of ChartAnimator/MultiStateAnimator fills one clone in place`. Remaining: `value_at` still returns a whole series by value; removing that needs callers to use `value_into` (`animseriesinto` 8512, `animvecinto` 4228, `multistateseriesinto` 12728; the by-value `value_at` is kept for compatibility) |
+| O2 | cut (partly) | `pipeline` 33416 -> 20728; `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` (3680) and `pipelineaddwith16` (3160) have no valid before (see above). Still 20.7 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. Idea: an in-place `ManagedSlidingWindow::new_in_place` would remove about 3 KB more |
 | O8 | cut | `multiaddseries` 12712 -> 8528 with `push_series` (check `ec005d15`) | `perf: in-place SlidingWindowSeries::clear and MultiSeries::push_series`. Reproduced by the committed harness |
 | O6 | cut | `ringdownsample` 6328 -> 4280 (check `804a62db`) | `perf: add RingBuffer::downsample_into and downsample_iter`. Reproduced by the committed harness |
 | O3 | cut (API added) | `aggregate`/lttb/uniform 6568/6472/6416 -> 4656/4424/4376 with the `_into` variants (same checks) | `perf: add aggregate_into/downsample_lttb_into/downsample_uniform_into`. The by-value functions are kept as wrappers (not smaller). Reproduced by the committed harness |
@@ -284,7 +298,7 @@ Candidates with no measured cost:
 - **O7** (see table): the `[None; N]` temporaries in `memory.rs` and
   `series.rs` are elided.
 - **`stream_new16` / `pipeline_add16`**: a 16-point source is small
-  (328 B; 832 B and 792 B peaks), so the by-value hop only matters at
+  (264 B; 312 B and 3680 B peaks, the latter being the whole 2992 B pipeline), so the by-value hop only matters at
   N = 256, where it is O2.
 - **`bounds256` (2448), `hittest256` (2464), `zoompan` (304), `pool` (136),
   `poolmanager` (720), `animkeyframes` (320)**: close to the data they
