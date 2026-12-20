@@ -64,19 +64,21 @@ cargo bench --all-features --bench simple_benchmarks
 cargo bench --no-default-features --features "std,basic-charts,integer-math" --bench memory_benchmarks
 
 # One bench target (e.g. the per-chart-type draw cost)
-cargo bench --all-features --bench chart_types_draw -- --quick
+cargo bench --all-features --bench chart_types_draw
 
 # Compile only
 cargo bench --all-features --no-run
 ```
 
-Compare against a saved Criterion baseline:
+Options after the `--` separator go to Criterion instead of cargo. Append `-- --quick` to any command above that names a `--bench` target for a faster, less precise run (for example, to the `chart_types_draw` command).
+
+To compare against a saved Criterion baseline, run the benchmark twice:
 
 ```bash
-cargo bench --bench chart_benchmarks -- --save-baseline before
-# ...change code...
-cargo bench --bench chart_benchmarks -- --baseline before
+cargo bench --bench chart_benchmarks
 ```
+
+Append `-- --save-baseline before` to the first run (before changing code) to save the results under the name `before`. After changing code, append `-- --baseline before` to the second run to compare against them.
 
 Criterion HTML reports are written to `target/criterion/report/index.html`.
 
