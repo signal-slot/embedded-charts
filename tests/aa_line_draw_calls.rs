@@ -1,8 +1,9 @@
 //! Draw-call counts of the anti-aliased line scenarios.
 //!
 //! Row-span numbers of `draw_aa_polyline_iter` (see `src/render/aa.rs`):
-//! runs of fully covered pixels go out as `fill_solid` of a one-pixel-high
-//! rectangle, the blended pixels between them as batched `draw_iter` calls.
+//! each row goes out as one `fill_contiguous` (or `fill_solid`) per stretch
+//! of covered pixels, or, where that needs more calls, as `fill_solid` full
+//! runs with the blended pixels between them in batched `draw_iter` calls.
 //! Scenarios match `tests/aa_chart_baseline.rs`, where
 //! the pixel output is pinned. `anti-aliasing` implies `floating-point`, the
 //! only backend these paths run under. `BinaryColor` satisfies
@@ -149,14 +150,19 @@ fn aa_line_565(width: u32) -> Counts {
 }
 
 /// Counts of row-span drawing, in order: aa_line_bw, aa_line_565 (width 2),
-/// aa_line_w1_565.
+/// aa_line_w1_565. Each row goes out through the emitter that needs fewer
+/// calls (ties to the `fill_contiguous` spans), so a row such as partial,
+/// full run, partial is one call.
 ///
 /// Before (one draw_iter call per pixel): aa_line_bw (1114, 1114, 0, 0, 0, 0),
 /// aa_line_565 (5736, 5736, 0, 0, 0, 0), aa_line_w1_565 (3881, 3881, 0, 0, 0, 0).
+/// With runs only (full runs as fill_solid, partials as draw_iter):
+/// aa_line_bw (669, 724, 0, 0, 377, 390), aa_line_565 (3714, 3785, 0, 0,
+/// 1937, 1951), aa_line_w1_565 (1981, 3880, 0, 0, 1, 1).
 const EXPECTED: [Counts; 3] = [
-    (669, 724, 0, 0, 377, 390),
-    (3714, 3785, 0, 0, 1937, 1951),
-    (1981, 3880, 0, 0, 1, 1),
+    (1, 2, 423, 1111, 1, 1),
+    (5, 10, 1990, 5721, 5, 5),
+    (0, 0, 1981, 3881, 0, 0),
 ];
 
 #[test]
@@ -168,3 +174,171 @@ fn aa_line_draw_calls_spans() {
         assert_eq!(g.1 + g.3 + g.5, before);
     }
 }
+
+/// Records every pixel written, for the NaN checks below.
+struct Recording {
+    w: usize,
+    h: usize,
+    px: Vec<Option<u16>>,
+    calls: usize,
+}
+
+impl Recording {
+    fn new(w: usize, h: usize) -> Self {
+        Self {
+            w,
+            h,
+            px: vec![None; w * h],
+            calls: 0,
+        }
+    }
+
+    fn put(&mut self, p: Point, c: Rgb565) {
+        if p.x >= 0 && p.y >= 0 && (p.x as usize) < self.w && (p.y as usize) < self.h {
+            self.px[p.y as usize * self.w + p.x as usize] =
+                Some(embedded_graphics::pixelcolor::raw::RawU16::from(c).into_inner());
+        }
+    }
+
+    /// (FNV-1a over x, y and raw color of every written pixel, written
+    /// pixels, draw calls).
+    fn summary(&self) -> (u64, usize, usize) {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut lit = 0;
+        for (i, c) in self.px.iter().enumerate() {
+            if let Some(c) = c {
+                lit += 1;
+                let (x, y) = ((i % self.w) as u16, (i / self.w) as u16);
+                for b in x
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(y.to_le_bytes())
+                    .chain(c.to_le_bytes())
+                {
+                    hash ^= u64::from(b);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+        (hash, lit, self.calls)
+    }
+}
+
+impl OriginDimensions for Recording {
+    fn size(&self) -> Size {
+        Size::new(self.w as u32, self.h as u32)
+    }
+}
+
+impl DrawTarget for Recording {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        self.calls += 1;
+        for Pixel(p, c) in pixels {
+            self.put(p, c);
+        }
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Rgb565>,
+    {
+        self.calls += 1;
+        for (p, c) in area.points().zip(colors) {
+            self.put(p, c);
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+        self.calls += 1;
+        for p in area.points() {
+            self.put(p, color);
+        }
+        Ok(())
+    }
+}
+
+/// `line32` with the y value of point 10 replaced by NaN.
+fn line32_nan() -> Series {
+    let mut data = Series::new();
+    for (i, p) in line32().iter().enumerate() {
+        let y = if i == 10 { f32::NAN } else { p.y };
+        data.push(Point2D::new(p.x, y)).unwrap();
+    }
+    data
+}
+
+fn aa_line_nan_565() -> (u64, usize, usize) {
+    let c = LineChart::builder()
+        .line_color(Rgb565::GREEN)
+        .line_width(2)
+        .anti_alias(RGB_BG)
+        .build()
+        .unwrap();
+    let mut t = Recording::new(320, 240);
+    let vp = Rectangle::new(Point::zero(), Size::new(320, 240));
+    // An error is acceptable for a NaN point; a panic is not.
+    let _ = c.draw(&line32_nan(), c.config(), vp, &mut t);
+    t.summary()
+}
+
+/// A polyline through a NaN point, drawn straight through
+/// `draw_aa_polyline` so the NaN reaches the coverage function.
+fn aa_polyline_nan(width: f32) -> (u64, usize, usize) {
+    use embedded_charts::render::aa::{draw_aa_polyline, AntiAlias};
+    let points = [
+        (10.0, 10.0),
+        (40.5, 30.25),
+        (f32::NAN, 20.0),
+        (70.0, f32::NAN),
+        (90.0, 50.0),
+        (120.25, 15.5),
+        (150.0, 60.0),
+    ];
+    let aa = AntiAlias::over(RGB_BG);
+    let mut t = Recording::new(160, 80);
+    draw_aa_polyline(&points, width, Rgb565::GREEN, &aa, &mut t).unwrap();
+    t.summary()
+}
+
+/// A NaN data point on the anti-aliased line renders without panic and
+/// gives the same pixels every time. NaN coverage counts as uncovered, as
+/// it did before the row-span emitters were combined; the pinned hashes
+/// were taken with the previous emitter (`fill_coverage_row` on every row).
+#[test]
+fn aa_line_nan_point_is_deterministic() {
+    let chart = aa_line_nan_565();
+    assert_eq!(chart, aa_line_nan_565());
+    let direct = [
+        aa_polyline_nan(1.0),
+        aa_polyline_nan(2.0),
+        aa_polyline_nan(3.5),
+    ];
+    for (w, d) in [1.0, 2.0, 3.5].into_iter().zip(direct) {
+        assert_eq!(d, aa_polyline_nan(w));
+    }
+    let pixels = |s: (u64, usize, usize)| (s.0, s.1);
+    let got = (
+        pixels(chart),
+        [pixels(direct[0]), pixels(direct[1]), pixels(direct[2])],
+    );
+    assert_eq!(got, NAN_EXPECTED, "observed: {got:?}");
+}
+
+/// (FNV, written pixels) of the NaN scenarios: chart, then the direct
+/// polyline at widths 1, 2 and 3.5.
+const NAN_EXPECTED: ((u64, usize), [(u64, usize); 3]) = (
+    (4668707215673321059, 5315),
+    [
+        (15905318873716727625, 271),
+        (3593935476793329233, 428),
+        (8619948125239375100, 654),
+    ],
+);

@@ -176,9 +176,13 @@ const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
 // batched into fewer `draw_iter` calls, and the fully covered runs go out as
 // `fill_solid` (here one run of one pixel per scenario, which leaves the
 // `draw_iter` pixel count). The pixels themselves are pinned unchanged by
-// `tests/smoothed_fill_baseline.rs`.
+// `tests/smoothed_fill_baseline.rs`. Since then each line row goes out
+// through the emitter needing fewer calls, ties to one `fill_contiguous` per
+// stretch of covered pixels; that moves most line pixels out of `draw_iter`
+// and saves one call per scenario.
 // Before row spans: AA_RGB (2244, 35826, 0, 0), AA_BIN (533, 2862, 0, 0).
+// Runs only: AA_RGB (1244, 35825, 1, 0), AA_BIN (305, 2861, 1, 0).
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_RGB: (usize, usize, usize, usize) = (1244, 35825, 1, 0);
+const EXPECT_AA_RGB: (usize, usize, usize, usize) = (300, 33882, 0, 944);
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_BIN: (usize, usize, usize, usize) = (305, 2861, 1, 0);
+const EXPECT_AA_BIN: (usize, usize, usize, usize) = (108, 2437, 0, 197);
