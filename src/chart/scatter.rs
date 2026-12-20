@@ -298,14 +298,14 @@ where
         let width = draw_area.size.width as i64;
         let height = draw_area.size.height as i64;
         let screen_x = if width > 0 {
-            let x = left + (norm_x * (width as f32 - 1.0)) as i64;
+            let x = left + ((norm_x * (width as f32 - 1.0)) as i64).clamp(0, width);
             x.clamp(left, left + width - 1) as i32
         } else {
             draw_area.top_left.x
         };
 
         let screen_y = if height > 0 {
-            let y = top + height - 1 - (norm_y * (height as f32 - 1.0)) as i64;
+            let y = top + height - 1 - ((norm_y * (height as f32 - 1.0)) as i64).clamp(0, height);
             y.clamp(top, top + height - 1) as i32
         } else {
             draw_area.top_left.y
@@ -329,6 +329,13 @@ where
                 (data_y - min_y) / (max_y - min_y)
             } else {
                 0.5
+            };
+            // Keep non-finite or out-of-range ratios out of the number backend
+            // (fixed-point overflows on them).
+            let norm_value = if norm_value.is_nan() {
+                0.5
+            } else {
+                norm_value.clamp(0.0, 1.0)
             };
 
             let scaled_value = match size_mapping.scaling {
