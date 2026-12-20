@@ -1528,6 +1528,14 @@ mod tests {
         assert_eq!(direction(3.0 * FRAC_PI_2), (0, -one));
     }
 
+    #[cfg(any(
+        feature = "anti-aliasing",
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
     fn slice(start: f32, end: f32) -> PieSlice {
         PieSlice {
             start_angle: start,
