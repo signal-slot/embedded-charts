@@ -66,7 +66,8 @@ if ls "$scratch"/lib/rustlib/"$target"/lib/liballoc-* >/dev/null 2>&1; then
 fi
 echo "scratch sysroot: $scratch (host $host, target $target, liballoc removed)"
 
-export CARGO_TARGET_DIR="$repo_root/target/no-alloc-check"
+: "${CARGO_TARGET_DIR:=$repo_root/target/no-alloc-check}"
+export CARGO_TARGET_DIR
 export CARGO_TARGET_THUMBV6M_NONE_EABI_RUSTFLAGS="--sysroot $scratch"
 
 rows=()
