@@ -8,4 +8,4 @@ runner = "probe-rs run --chip MCXA153"
 # scenarios never configure. The release image shrinks from about 32 KiB to
 # about 27 KiB (opt-level "z" alone inlines too little to see it). Keep the
 # image within 28 KiB: a USB/IP flash runs at about 21 KiB in 208 s.
-rustflags = ["-C", "link-arg=-Tlink.x", "-C", "llvm-args=-inline-threshold=75"]
+rustflags = ["-C", "llvm-args=-inline-threshold=75"]
