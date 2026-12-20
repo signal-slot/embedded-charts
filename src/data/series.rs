@@ -515,10 +515,11 @@ pub struct SlidingWindowSeries<T, const N: usize>
 where
     T: DataPoint + Copy,
 {
-    buffer: [Option<T>; N],
+    /// Occupied slots only; `len()` is the point count. Once full, `head`
+    /// is the next slot to overwrite (and the oldest point); before that it
+    /// equals `len()`.
+    buffer: heapless::Vec<T, N>,
     head: usize,
-    count: usize,
-    full: bool,
     label: Option<heapless::String<32>>,
 }
 
@@ -530,10 +531,8 @@ where
     /// Create a new sliding window series
     pub fn new() -> Self {
         Self {
-            buffer: [None; N],
+            buffer: heapless::Vec::new(),
             head: 0,
-            count: 0,
-            full: false,
             label: None,
         }
     }
@@ -563,27 +562,33 @@ where
         if N == 0 {
             return;
         }
-        self.buffer[self.head] = Some(point);
-        self.head = (self.head + 1) % N;
-
-        if self.full {
-            // Overwriting old data
+        if self.is_full() {
+            // Overwrite the oldest point.
+            self.buffer[self.head] = point;
         } else {
-            self.count += 1;
-            if self.count == N {
-                self.full = true;
-            }
+            // Not full implies buffer.len() < N, so this cannot fail.
+            let _ = self.buffer.push(point);
+        }
+        self.head = (self.head + 1) % N;
+    }
+
+    /// Index of the oldest point in `buffer`.
+    fn start(&self) -> usize {
+        if self.is_full() {
+            self.head
+        } else {
+            0
         }
     }
 
     /// Get the current number of data points
     pub fn current_len(&self) -> usize {
-        self.count
+        self.buffer.len()
     }
 
     /// Check if the buffer is full
     pub fn is_full(&self) -> bool {
-        self.full
+        N != 0 && self.buffer.len() == N
     }
 
     /// Get the capacity of the sliding window
@@ -593,21 +598,14 @@ where
 
     /// Clear all data
     pub fn clear(&mut self) {
-        self.buffer.fill(None);
+        self.buffer.clear();
         self.head = 0;
-        self.count = 0;
-        self.full = false;
     }
 
     /// Get an iterator over the current data points in chronological order
     pub fn iter_chronological(&self) -> impl Iterator<Item = T> + '_ {
-        let start_idx = if self.full { self.head } else { 0 };
-        let len = if self.full { N } else { self.count };
-
-        (0..len).filter_map(move |i| {
-            let idx = (start_idx + i) % N;
-            self.buffer[idx]
-        })
+        let (newer, older) = self.buffer.split_at(self.start());
+        older.iter().chain(newer.iter()).copied()
     }
 
     /// Get an iterator over the current data points in chronological order.
@@ -641,10 +639,13 @@ where
     type Iter = <heapless::Vec<T, N> as IntoIterator>::IntoIter;
 
     fn iter(&self) -> Self::Iter {
+        // The owning iterator type needs one copy of the window; build it from
+        // the two contiguous halves without a per-point loop.
+        let (newer, older) = self.buffer.split_at(self.start());
         let mut vec = heapless::Vec::new();
-        for point in self.iter_chronological() {
-            let _ = vec.push(point);
-        }
+        // Both halves together hold at most N points, so these cannot fail.
+        let _ = vec.extend_from_slice(older);
+        let _ = vec.extend_from_slice(newer);
         vec.into_iter()
     }
 
@@ -657,9 +658,7 @@ where
             return None;
         }
 
-        let start_idx = if self.full { self.head } else { 0 };
-        let actual_idx = (start_idx + index) % N;
-        self.buffer[actual_idx]
+        self.buffer.get((self.start() + index) % N).copied()
     }
 }
 
