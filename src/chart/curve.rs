@@ -204,7 +204,7 @@ where
             .saturating_add((norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32);
         let screen_y = (draw_area.top_left.y as i64 + draw_area.size.height as i64
             - 1
-            - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i64)
+            - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)).clamp(-2.0e9, 2.0e9) as i64)
             .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
 
         embedded_graphics::prelude::Point::new(screen_x, screen_y)
