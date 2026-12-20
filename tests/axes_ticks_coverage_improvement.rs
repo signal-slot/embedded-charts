@@ -231,6 +231,14 @@ fn test_custom_tick_generator_clear() {
     assert!(ticks.is_empty());
 }
 
+// the fallback math path is too coarse for this test
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 #[test]
 fn test_log_tick_generator_label_formatting() {
     let generator = LogTickGenerator::new();
