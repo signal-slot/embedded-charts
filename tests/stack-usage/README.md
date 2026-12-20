@@ -118,18 +118,15 @@ no board was measured after the changes.
 
 Note on the rows of this table against the first "After" run of plan #504
 (commit `e529bba`, which measured line32/bar6/pie5 at 3700/2352/3424
-bytes) and the tip (3684/2384/3360 bytes, re-measured with
-`scripts/stack_usage.sh` on QEMU 8.2.2): the frame hashes are unchanged
-(`0072c9ca`, `20baa026`, `1d158da2`), line32 is 16 bytes and pie5 64 bytes
-lower, and bar6 is 32 bytes higher. The bar6 rise comes from a shared
-library change, not from the anti-aliased or smoothed work: `b158abd`
-("fix(bar): clip bars to the draw area and skip non-finite values")
-rewrote the position arithmetic of `BarChart::draw_bars` (i64 positions,
-per-bar clipping, saturating sums), which `BarChart` inlines into the
-scenario function and so adds a few temporaries to its frame. The
-exact 32 bytes were not bisected; the other commits touching `src/chart/bar.rs`,
-`src/data` and `src/render` in that range (`168d571`, `d698650`, `954f369`,
-`3fec978`) do not change the bar path. Bar output is pixel-identical.
+bytes): the frame hashes are unchanged (`0072c9ca`, `20baa026`,
+`1d158da2`), line32 is 16 bytes and pie5 64 bytes lower, and bar6 is
+120 bytes lower than that run (2232 vs 2352), re-measured with
+`scripts/stack_usage.sh` on QEMU 8.2.2. In between, `b158abd` ("fix(bar):
+clip bars to the draw area and skip non-finite values") had rewritten the
+position arithmetic of `BarChart::draw_bars` (i64 positions, per-bar
+clipping, saturating sums), which `BarChart` inlines into the scenario
+function, and raised bar6 by 32 bytes to 2384; the notes below say how
+it came down. Bar output is pixel-identical throughout.
 
 bar6 is now 2232 bytes (fnv `20baa026`, 1788 lit), down from 2384 on the
 tip before plan #504's fix-bar6-cold-split item, re-measured with
@@ -148,6 +145,22 @@ unchanged. Bordered bars still draw their stroke through `Styled`, which
 none of these scenarios uses. Marking `normalize` `#[inline(never)]`
 (2368 bytes) or moving the per-bar rectangle and clipping into an
 out-of-line helper (also 2368) saved less, so neither is kept.
+
+### Where it goes (tip)
+
+`scripts/stack_usage.sh --frames 6` on the tip (QEMU 8.2.2), main build.
+The series is no longer inside these frames; the bar frame is the one
+that moved with the cold-path split and the `fill_solid` change:
+
+| Frame (bytes) | Function |
+|---:|---|
+| 3280 | `stack_usage::draw_line` |
+| 3272 | `stack_usage::draw_pie` |
+| 2200 | `stack_usage::draw_bars` |
+| 1080 | `stack_usage::__cortex_m_rt_main` |
+
+bar6 (2232 B): `draw_bars` 2200 + 32 for the call chain below it. The
+listing under "(baseline)" is the 0.4.0 state, kept for comparison.
 
 ### Where it goes (baseline)
 
