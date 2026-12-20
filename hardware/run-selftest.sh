@@ -48,6 +48,19 @@ fi
 expect "no arguments" 2 '' "$run"
 expect "unknown board" 2 '' "$run" check no-such-board "$fix/frdm-mcxa153.log" "$fix/frdm-mcxa153.ref"
 
+# ------------------------------------------------------------- clean() filter
+# Answers echoed behind the console prompt ("> OK ...") must lose the whole
+# "> " prefix, not just the ">".
+sed -n '/^clean() {/,/^}/p' "$run" >"$tmp/clean.sh"
+got=$(printf '> OK list\n> SCN a b\n> OPT x\n> PANIC y\n> END n=1\n' | bash -c '. "$1"; clean' _ "$tmp/clean.sh")
+want=$(printf 'OK list\nSCN a b\nOPT x\nPANIC y\nEND n=1')
+if [ "$got" = "$want" ]; then
+    pass "clean() strips the '> ' prompt"
+else
+    fail "clean() strips the '> ' prompt"
+    printf '%s\n' "$got" | sed 's/^/     | /'
+fi
+
 # --------------------------------------------------------------- check mode
 log=$fix/frdm-mcxa153.log
 ref=$fix/frdm-mcxa153.ref
