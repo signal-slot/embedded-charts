@@ -226,8 +226,9 @@ the reference is given the same command (`... -- <board> <command>`).
 
 Link-time figures from release builds at commit ef98978 (the same numbers came
 out at 83e524c), measured in the task machine image on 2026-12-20. They are not on-board measurements, and they move
-with the compiler version. Both firmwares were built there; **neither was
-flashed or run on a board**.
+with the compiler version. The MCXA153 firmware and, in an image with the esp
+toolchain (see "Building the Core Basic firmware"), the Core Basic firmware
+were built; **neither was flashed or run on a board**.
 
 MCXA153 (`cd hardware/frdm-mcxa153 && cargo build --release --locked`,
 `thumbv8m.main-none-eabi`, `opt-level = "z"`, LTO; `size` text/data/bss in
@@ -267,9 +268,15 @@ shrink; what was added in between was not traced here.
 
 ## Building the Core Basic firmware
 
-**It was built in the task image, never flashed or run here.** The build
-(esp-hal 1.2.3, mipidsi 0.10 and esp-println 0.18 as pinned in its
-`Cargo.lock`) compiles without changes; a clean build takes about 1.5 minutes.
+**Where it was built, and where it was not built.** It was built only in task
+machine image ubuntu+embedded-charts generation 20261214-1445 or later, which
+has espup's `esp` toolchain. The build (esp-hal 1.2.3, mipidsi 0.10 and
+esp-println 0.18 as pinned in `hardware/m5stack-core-basic/Cargo.lock`)
+compiles without changes there; a clean build takes about 1.5 minutes. On
+machines without the esp toolchain the firmware is not built; that includes the
+machine that ran this plan's acceptance check. It was never built outside such
+an image. It was never flashed or run on a board in this work, so no board
+result exists.
 Build checks already done at commit ef98978 (`cargo +esp build --release
 --locked`, esp 1.100.0-nightly, espflash 4.7.0): item 1's build succeeds, and
 item 2's `espflash save-image` gives 144080 bytes, equal to the table. The
@@ -277,10 +284,12 @@ other items need the board.
 The math backend is chosen at build time with a cargo feature (see "Math
 backend"), not by a run-time command. The person with the board checks:
 
-1. `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
-   builds (espup, channel `esp`, target `xtensa-esp32-none-elf`, build-std),
-   then flash it with `espflash flash --chip esp32 --port <tty> <elf>` (or let
-   `hardware/run.sh` do it).
+1. Install the esp toolchain with espup (`espup install`, channel `esp`, target
+   `xtensa-esp32-none-elf`, build-std), then
+   `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
+   builds it. Flash and monitor it through `hardware/run.sh` with adapter
+   `m5stack-core-basic-console` (it runs `espflash flash --chip esp32 --port
+   <tty> <elf>`), or run `espflash` by hand.
 2. The image size espflash prints (`App/part. size`) against the 144080 bytes
    of the table above (129152 after the shrink, 137904 before it, about
    114 KiB before the commands); `espflash save-image --chip esp32
@@ -288,7 +297,9 @@ backend"), not by a run-time command. The person with the board checks:
    the same number without a board. Report it if it differs.
 3. The boot banner and the `READY board=m5stack-core-basic backend=<backend>`
    line appear on the serial port at 115200.
-4. Run the standard set and compare the `RUN` lines with the host reference:
+4. Run the standard set and compare the `RUN` lines with the host reference
+   (`cargo run --manifest-path hardware/chart-bench/Cargo.toml --example
+   reference -- m5stack-core-basic`):
    `hardware/run.sh m5stack-core-basic std > core.log`, then `hardware/run.sh
    check m5stack-core-basic core.log`. Its `draw=` values must equal the
    host's. No board results exist yet.
