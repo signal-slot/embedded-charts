@@ -120,6 +120,17 @@ total=0
 failed=0
 failures=()
 
+# Print the most telling line of a cargo log: ANSI escapes stripped, the first
+# error line preferred, else the first real warning, else the last line.
+first_message() {
+    local clean msg
+    clean="$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$1")"
+    msg="$(printf '%s\n' "$clean" | grep -m1 -E '^error' || true)"
+    [ -n "$msg" ] || msg="$(printf '%s\n' "$clean" | grep -E '^warning' | grep -v 'build failed, waiting' | head -n 1 || true)"
+    [ -n "$msg" ] || msg="$(printf '%s\n' "$clean" | grep -v 'build failed, waiting' | tail -n 1 || true)"
+    printf '%s' "$msg"
+}
+
 for backend in "${backends[@]}"; do
     n=${#charts[@]}
     for ((i = 0; i < n; i++)); do
@@ -141,7 +152,11 @@ for backend in "${backends[@]}"; do
             echo "[$total] cargo ${args[*]}"
             if ! cargo "${args[@]}" >"$log" 2>&1; then
                 failed=$((failed + 1))
+<<<<<<< HEAD
                 first="$(first_error_line "$log")"
+=======
+                first="$(first_message "$log")"
+>>>>>>> 7cdac5f (ci: report the real first error in feature_pairs.sh under CI colours)
                 failures+=("$feats | $first")
                 echo "  FAILED: $first"
             fi
