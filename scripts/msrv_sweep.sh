@@ -29,6 +29,24 @@ fi
 log=$(mktemp "${TMPDIR:-$PWD/target}/msrv_sweep.XXXXXX")
 trap 'rm -f "$log"' EXIT
 
+# CI sets CARGO_TERM_COLOR=always, so cargo's lines begin with ANSI escapes and an
+# anchored '^error' grep would miss every one of them. Strip the escapes (and any
+# stray ESC byte) so the report can match the real first error.
+strip_ansi() {
+    sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$1" | tr -d '\033'
+}
+
+# First real error line of a cargo log, never the "build failed, waiting for
+# other jobs to finish..." filler.
+first_error() {
+    local err
+    err=$(strip_ansi "$1" | grep -m1 -E '^error' || true)
+    if [ -z "$err" ]; then
+        err=$(strip_ansi "$1" | grep -v 'waiting for other jobs to finish' | tail -n1)
+    fi
+    printf '%s' "$err"
+}
+
 sets=()   # entries: "<label>|<cargo flags>"
 for c in "${CHARTS[@]}"; do
     sets+=("$c|--no-default-features --features $c")
@@ -54,7 +72,7 @@ for entry in "${sets[@]}"; do
     if cargo "+$TOOLCHAIN" check --lib --tests $flags >"$log" 2>&1; then
         echo "[$i/$total] ok    $label"
     else
-        err=$(grep -m1 -E '^error' "$log" || tail -n1 "$log")
+        err=$(first_error "$log")
         echo "[$i/$total] FAIL  $label"
         failed+=("$label: $err")
     fi
