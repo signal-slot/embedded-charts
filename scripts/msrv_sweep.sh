@@ -54,7 +54,10 @@ for entry in "${sets[@]}"; do
     if cargo "+$TOOLCHAIN" check --lib --tests $flags >"$log" 2>&1; then
         echo "[$i/$total] ok    $label"
     else
-        err=$(grep -m1 -E '^error' "$log" || tail -n1 "$log")
+        # CI sets CARGO_TERM_COLOR=always: strip ANSI escapes before matching.
+        clean=$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log")
+        err=$(printf '%s\n' "$clean" | grep -m1 -E '^error' || true)
+        [ -n "$err" ] || err=$(printf '%s\n' "$clean" | grep -v 'waiting for other jobs' | tail -n1)
         echo "[$i/$total] FAIL  $label"
         failed+=("$label: $err")
     fi
