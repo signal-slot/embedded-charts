@@ -47,8 +47,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Run tests
       run: cargo test --verbose
@@ -81,8 +80,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Run clippy
       run: cargo clippy --all-targets --all-features -- -D warnings
@@ -153,8 +151,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Build with features
       run: cargo build --no-default-features --features "${{ matrix.features }}"
@@ -187,8 +184,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Build all examples
       run: cargo build --examples --all-features
@@ -383,8 +379,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     - name: Build docs with warnings denied
       env:
@@ -478,8 +473,7 @@ jobs:
 
     - name: Install QEMU
       run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends qemu-system-arm
+        bash scripts/apt_install.sh --no-install-recommends qemu-system-arm
 
     # Builds tests/stack-usage (the line, bar and pie scenarios of the
     # FRDM-MCXA153 board, see tests/stack-usage/README.md), runs it on QEMU
@@ -545,8 +539,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Build documentation
       run: cargo doc --all-features --no-deps
@@ -588,8 +581,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Install cargo-llvm-cov
       run: cargo install cargo-llvm-cov
