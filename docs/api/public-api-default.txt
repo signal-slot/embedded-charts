@@ -2413,6 +2413,7 @@ pub fn embedded_charts::data::StreamingDataPipeline<T, N>::add_source_with(&mut 
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::current_data(&self) -> impl core::iter::traits::iterator::Iterator<Item = T> + '_
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::metrics(&self) -> &embedded_charts::data::PipelineMetrics
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::new(u32) -> Self
+pub fn embedded_charts::data::StreamingDataPipeline<T, N>::reset_with_config(&mut self, embedded_charts::data::PipelineConfig)
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::source_count(&self) -> usize
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::source_mut(&mut self, usize) -> core::option::Option<&mut embedded_charts::data::StreamingDataSource<N>>
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::update(&mut self, embedded_charts::time::Milliseconds) -> embedded_charts::error::ChartResult<bool>
@@ -2424,6 +2425,7 @@ pub fn embedded_charts::data::StreamingDataSource<N>::data(&self) -> impl core::
 pub fn embedded_charts::data::StreamingDataSource<N>::id(&self) -> u32
 pub fn embedded_charts::data::StreamingDataSource<N>::metrics(&self) -> &embedded_charts::data::StreamingMetrics
 pub fn embedded_charts::data::StreamingDataSource<N>::new(u32) -> Self
+pub fn embedded_charts::data::StreamingDataSource<N>::reset_with_config(&mut self, u32, embedded_charts::data::SourceConfig)
 pub fn embedded_charts::data::StreamingDataSource<N>::set_state(&mut self, embedded_charts::data::SourceState)
 pub fn embedded_charts::data::StreamingDataSource<N>::state(&self) -> embedded_charts::data::SourceState
 pub fn embedded_charts::data::StreamingDataSource<N>::update(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
@@ -2468,6 +2470,7 @@ pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::metrics(&self) -> &embe
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::new() -> Self
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::push(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::push_with_timestamp(&mut self, embedded_charts::data::Point2D, u32) -> embedded_charts::error::ChartResult<()>
+pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::reset_with_config(&mut self, embedded_charts::data::StreamingConfig)
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::update_config(&mut self, embedded_charts::data::StreamingConfig)
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::with_config(embedded_charts::data::StreamingConfig) -> Self
 impl<const N: usize> core::default::Default for embedded_charts::data::UnifiedStreamingBuffer<N>
@@ -3032,6 +3035,7 @@ pub fn embedded_charts::data::StreamingDataPipeline<T, N>::add_source_with(&mut 
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::current_data(&self) -> impl core::iter::traits::iterator::Iterator<Item = T> + '_
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::metrics(&self) -> &embedded_charts::data::PipelineMetrics
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::new(u32) -> Self
+pub fn embedded_charts::data::StreamingDataPipeline<T, N>::reset_with_config(&mut self, embedded_charts::data::PipelineConfig)
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::source_count(&self) -> usize
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::source_mut(&mut self, usize) -> core::option::Option<&mut embedded_charts::data::StreamingDataSource<N>>
 pub fn embedded_charts::data::StreamingDataPipeline<T, N>::update(&mut self, embedded_charts::time::Milliseconds) -> embedded_charts::error::ChartResult<bool>
@@ -3043,6 +3047,7 @@ pub fn embedded_charts::data::StreamingDataSource<N>::data(&self) -> impl core::
 pub fn embedded_charts::data::StreamingDataSource<N>::id(&self) -> u32
 pub fn embedded_charts::data::StreamingDataSource<N>::metrics(&self) -> &embedded_charts::data::StreamingMetrics
 pub fn embedded_charts::data::StreamingDataSource<N>::new(u32) -> Self
+pub fn embedded_charts::data::StreamingDataSource<N>::reset_with_config(&mut self, u32, embedded_charts::data::SourceConfig)
 pub fn embedded_charts::data::StreamingDataSource<N>::set_state(&mut self, embedded_charts::data::SourceState)
 pub fn embedded_charts::data::StreamingDataSource<N>::state(&self) -> embedded_charts::data::SourceState
 pub fn embedded_charts::data::StreamingDataSource<N>::update(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
@@ -3110,6 +3115,7 @@ pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::metrics(&self) -> &embe
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::new() -> Self
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::push(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::push_with_timestamp(&mut self, embedded_charts::data::Point2D, u32) -> embedded_charts::error::ChartResult<()>
+pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::reset_with_config(&mut self, embedded_charts::data::StreamingConfig)
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::update_config(&mut self, embedded_charts::data::StreamingConfig)
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::with_config(embedded_charts::data::StreamingConfig) -> Self
 impl<const N: usize> core::default::Default for embedded_charts::data::UnifiedStreamingBuffer<N>
