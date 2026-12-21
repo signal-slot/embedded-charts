@@ -3,6 +3,7 @@
 use crate::error::ChartResult;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
+use crate::axes::linear::offset_coord;
 use crate::math::{Math, NumericConversion};
 
 /// Core trait for all grid types
@@ -318,17 +319,21 @@ impl DefaultGridRenderer {
 
             if drawing {
                 let seg_start = Point::new(
-                    start.x + (current_pos * unit_x) as i32,
-                    start.y + (current_pos * unit_y) as i32,
+                    offset_coord(start.x, (current_pos * unit_x) as i64),
+                    offset_coord(start.y, (current_pos * unit_y) as i64),
                 );
                 let seg_end = Point::new(
-                    start.x + (next_pos * unit_x) as i32,
-                    start.y + (next_pos * unit_y) as i32,
+                    offset_coord(start.x, (next_pos * unit_x) as i64),
+                    offset_coord(start.y, (next_pos * unit_y) as i64),
                 );
 
                 draw_dash(seg_start, seg_end, style, target)?;
             }
 
+            // f32 stops advancing past 2^27; never loop without progress
+            if next_pos <= current_pos {
+                break;
+            }
             current_pos = next_pos;
             drawing = !drawing;
         }
@@ -348,8 +353,7 @@ impl DefaultGridRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        use crate::error::ChartError;
-        use embedded_graphics::primitives::{Circle, PrimitiveStyle};
+        use embedded_graphics::primitives::PrimitiveStyle;
 
         let primitive_style = PrimitiveStyle::with_fill(style.color);
         let dot_spacing = 6;
@@ -369,16 +373,18 @@ impl DefaultGridRenderer {
 
         while current_pos <= length {
             let dot_center = Point::new(
-                start.x + (current_pos * unit_x) as i32,
-                start.y + (current_pos * unit_y) as i32,
+                offset_coord(start.x, (current_pos * unit_x) as i64),
+                offset_coord(start.y, (current_pos * unit_y) as i64),
             );
 
-            Circle::new(Point::new(dot_center.x - 1, dot_center.y - 1), 2)
-                .into_styled(primitive_style)
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            draw_dot(dot_center, primitive_style, target)?;
 
-            current_pos += dot_spacing as f32;
+            // f32 stops advancing past 2^27; never loop without progress
+            let next_pos = current_pos + dot_spacing as f32;
+            if next_pos <= current_pos {
+                break;
+            }
+            current_pos = next_pos;
         }
 
         Ok(())
@@ -396,8 +402,7 @@ impl DefaultGridRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        use crate::error::ChartError;
-        use embedded_graphics::primitives::{Circle, PrimitiveStyle};
+        use embedded_graphics::primitives::PrimitiveStyle;
 
         let dot_style = PrimitiveStyle::with_fill(style.color);
         let dash_length = 8;
@@ -427,12 +432,12 @@ impl DefaultGridRenderer {
                 0 => {
                     // Draw dash
                     let seg_start = Point::new(
-                        start.x + (current_pos * unit_x) as i32,
-                        start.y + (current_pos * unit_y) as i32,
+                        offset_coord(start.x, (current_pos * unit_x) as i64),
+                        offset_coord(start.y, (current_pos * unit_y) as i64),
                     );
                     let seg_end = Point::new(
-                        start.x + (next_pos * unit_x) as i32,
-                        start.y + (next_pos * unit_y) as i32,
+                        offset_coord(start.x, (next_pos * unit_x) as i64),
+                        offset_coord(start.y, (next_pos * unit_y) as i64),
                     );
 
                     draw_dash(seg_start, seg_end, style, target)?;
@@ -440,20 +445,21 @@ impl DefaultGridRenderer {
                 2 => {
                     // Draw dot
                     let dot_center = Point::new(
-                        start.x + (current_pos * unit_x) as i32,
-                        start.y + (current_pos * unit_y) as i32,
+                        offset_coord(start.x, (current_pos * unit_x) as i64),
+                        offset_coord(start.y, (current_pos * unit_y) as i64),
                     );
 
-                    Circle::new(Point::new(dot_center.x - 1, dot_center.y - 1), 2)
-                        .into_styled(dot_style)
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+                    draw_dot(dot_center, dot_style, target)?;
                 }
                 _ => {
                     // Gap - do nothing
                 }
             }
 
+            // f32 stops advancing past 2^27; never loop without progress
+            if next_pos <= current_pos {
+                break;
+            }
             current_pos = next_pos;
             pattern_index += 1;
         }
@@ -469,6 +475,28 @@ impl DefaultGridRenderer {
 /// draws through per-pixel `draw_iter` (same truncation of the endpoints, so
 /// the output is pixel-identical). Other orientations and widths 0 keep the
 /// styled `Line`.
+/// Draws a 2 px dot centred on `center`. Dots beyond `±2^29` are skipped:
+/// embedded-graphics doubles circle coordinates and would overflow.
+fn draw_dot<C, D>(
+    center: Point,
+    style: embedded_graphics::primitives::PrimitiveStyle<C>,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    use embedded_graphics::primitives::Circle;
+    const LIMIT: i32 = 1 << 29;
+    if center.x.unsigned_abs() > LIMIT as u32 || center.y.unsigned_abs() > LIMIT as u32 {
+        return Ok(());
+    }
+    Circle::new(Point::new(center.x - 1, center.y - 1), 2)
+        .into_styled(style)
+        .draw(target)
+        .map_err(|_| crate::error::ChartError::RenderingError)
+}
+
 fn draw_dash<C, D>(
     start: Point,
     end: Point,
