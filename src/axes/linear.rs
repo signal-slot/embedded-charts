@@ -30,6 +30,52 @@ pub(crate) fn end(origin: i32, size: u32) -> i32 {
     offset_coord(origin, size as i64)
 }
 
+/// Clips an axis-aligned segment to `area` grown by `pad` pixels on every
+/// side (in `i64`, so nothing overflows). Returns `None` if the segment
+/// misses the grown area; a diagonal segment is returned unchanged.
+///
+/// Drawing only the visible part keeps long lines cheap and keeps the
+/// coordinates handed to embedded-graphics inside the target, away from the
+/// `i32` limits where its primitives overflow.
+pub(crate) fn clip_axis_aligned(
+    start: Point,
+    end: Point,
+    area: Rectangle,
+    pad: u32,
+) -> Option<(Point, Point)> {
+    // A thick line centred just off the area still reaches into it; wider
+    // strokes than this are not meaningful and must not undo the clipping.
+    let pad = pad.min(1024) as i64;
+    let x0 = area.top_left.x as i64 - pad;
+    let y0 = area.top_left.y as i64 - pad;
+    let x1 = area.top_left.x as i64 + area.size.width as i64 - 1 + pad;
+    let y1 = area.top_left.y as i64 + area.size.height as i64 - 1 + pad;
+    if x1 < x0 || y1 < y0 {
+        return None;
+    }
+    let clamp = |v: i64, lo: i64, hi: i64| v.clamp(lo, hi) as i32;
+    if start.y == end.y {
+        let y = start.y as i64;
+        let (lo, hi) = (start.x.min(end.x) as i64, start.x.max(end.x) as i64);
+        if y < y0 || y > y1 || hi < x0 || lo > x1 {
+            return None;
+        }
+        // Keep the direction of the segment.
+        let (sx, ex) = (clamp(start.x as i64, x0, x1), clamp(end.x as i64, x0, x1));
+        Some((Point::new(sx, start.y), Point::new(ex, end.y)))
+    } else if start.x == end.x {
+        let x = start.x as i64;
+        let (lo, hi) = (start.y.min(end.y) as i64, start.y.max(end.y) as i64);
+        if x < x0 || x > x1 || hi < y0 || lo > y1 {
+            return None;
+        }
+        let (sy, ey) = (clamp(start.y as i64, y0, y1), clamp(end.y as i64, y0, y1));
+        Some((Point::new(start.x, sy), Point::new(end.x, ey)))
+    } else {
+        Some((start, end))
+    }
+}
+
 /// `normalized * (span - 1)` as a pixel offset: NaN gives 0 and the result
 /// is bounded to `±2^33`, so adding it to an `i32` origin in `i64` cannot
 /// overflow (the sum is then saturated by [`offset_coord`]).
@@ -551,6 +597,11 @@ where
     if style.width == 0 {
         return Ok(());
     }
+    let Some((start, end)) =
+        clip_axis_aligned(start, end, target.bounding_box(), style.width / 2 + 1)
+    else {
+        return Ok(());
+    };
     if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
         return target
             .fill_solid(&rect, style.color)
