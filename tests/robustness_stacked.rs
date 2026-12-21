@@ -341,3 +341,22 @@ fn lines_far_from_origin_fill() {
         .unwrap();
     t.assert_inside();
 }
+
+// Regression: NaN, infinite values and sums overflowing to infinity gave Ok
+// with non-finite cumulative values.
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+#[test]
+fn cumulative_rejects_non_finite() {
+    for ys in [
+        [1.0, f32::NAN],
+        [f32::NAN, 1.0],
+        [1.0, f32::INFINITY],
+        [f32::NEG_INFINITY, 1.0],
+        [f32::MAX, f32::MAX],
+        [f32::MIN, f32::MIN],
+    ] {
+        let d = one_point_layers(&ys);
+        assert!(d.calculate_cumulative().is_err(), "{ys:?}");
+    }
+    assert!(one_point_layers(&[1.0, 2.0]).calculate_cumulative().is_ok());
+}
