@@ -131,28 +131,27 @@ A host accuracy check of the kernels found:
   them against a pixel-set reference, not fnv. On the board: compare the
   `lit` count (FRDM) and treat a difference of more than 1 px per primitive
   as a failure. A different fnv alone is a finding to note, not yet a failure.
-- `CortexM0Platform`'s `sin`/`cos` are off by up to **0.75** (a factor-of-4
-  bug). Scalar kernels hash result bits, so fnv cannot show this: if the
-  platform is CortexM0, report it as a correctness failure from the host check.
-- The OLED/TFT/EPaper renderers just call embedded-graphics outside batch
-  mode and **lose pixels in batch mode**. `renderer=tft` outside batch must
-  match `renderer=none` in fnv; the M5 firmware does not use `begin_batch`.
+- `CortexM0Platform`'s `sin`/`cos` were off by up to 0.75 (a factor-of-4
+  bug). **Fixed** (Bhaskara numerator 16; error now about 0.002, host-tested).
+  Scalar kernels hash result bits, so fnv cannot show such a bug; the host
+  tests cover it.
+- The OLED/TFT/EPaper renderers **lost pixels in batch mode**. **Fixed**: batch
+  mode now draws straight through, as outside batch (host-tested).
+  `renderer=tft` must match `renderer=none` in fnv; the M5 firmware does not
+  use `begin_batch`.
 
-**Which platform the FRDM build selects.** In `src/platform/mod.rs`,
-`get_platform()` returns `arm::CortexM4Platform` only under
-`#[cfg(all(target_arch = "arm", target_feature = "dsp"))]` and
-`arm::CortexM0Platform` under
-`#[cfg(all(target_arch = "arm", not(target_feature = "dsp")))]`.
-`rustc --print cfg --target thumbv8m.main-none-eabi` prints only
-`target_arch="arm"` (no `dsp`), and `.cargo/config.toml` adds no
-`target-feature`. So on the FRDM-MCXA153 build every `on` run (`sqrt`, `sin`,
-`cos`, `line`, `rect`) uses **`CortexM0Platform`**, not a Cortex-M33/M4
-implementation. This is a fact of the library, not a firmware fault.
+**Which platform the FRDM build selects.** Fixed. Before, `get_platform()`
+picked `CortexM4Platform` only under `target_feature = "dsp"`, which rustc never
+sets for these targets, so the FRDM-MCXA153 build ran `CortexM0Platform`. Now
+`src/platform/mod.rs` picks `arm::CortexM4Platform` under
+`#[cfg(all(target_arch = "arm", target_has_atomic = "32"))]` (thumbv7m,
+thumbv7em, thumbv8m.base/main) and `arm::CortexM0Platform` only on thumbv6m.
+So on the FRDM-MCXA153 build every `on` run (`sqrt`, `sin`, `cos`, `line`,
+`rect`) uses **`CortexM4Platform`**. `CortexM4Platform::fast_sqrt` delegates to
+the M0 kernel.
 
-`CortexM0Platform`'s `fast_sin`/`fast_cos` are off by up to **0.75**. So every
-FRDM run that depends on sin/cos with `on` (`k_sin`, `k_cos`, and `pie`
-if it uses the platform sin/cos) can draw different pixels from `off`. Judge
-these runs for correctness, not only by cycles:
+With the M0 sin/cos fix (above), `k_sin`/`k_cos` with `on` should now give the
+correct result. Still judge these runs for correctness, not only by cycles:
 
 - Compare the result against the `off` baseline (`Math::sin`/`Math::cos`,
   micromath) or the host generic reference, and apply the correctness rule in
@@ -164,8 +163,9 @@ these runs for correctness, not only by cycles:
 
 **Core Basic platform comparison.** On the M5 (Xtensa), `get_platform()` picks
 `esp32::ESP32Platform` under `#[cfg(target_arch = "xtensa")]`. Its `fast_sqrt`
-in `src/platform/esp32.rs` is a Newton-Raphson iteration (3 steps from
-`y = x`), not the ESP32 FPU sqrt (the former FPU branch was dead code).
+in `src/platform/esp32.rs` is a Newton-Raphson iteration (3 steps from a
+bit-trick estimate; the former `y = x` start was fixed, as were its `fast_sin`
+and line kernels), not the ESP32 FPU sqrt (the former FPU branch was dead code).
 `GenericPlatform::fast_sqrt` is an inverse-square-root approximation. So the
 `opt platform native` vs `generic` comparison on `k_sqrt` measures
 `ESP32Platform` (Newton) against `GenericPlatform`. A cycles/us win or loss
@@ -350,9 +350,10 @@ Judge each optimization on kernel scenarios only.
      tolerance above (exact fnv for Generic and CortexM4 `fill_rect` and
      `draw_line`; up to 1 px otherwise, checked against a pixel-set
      reference);
-   - `k_sin`/`k_cos`: the platform in use is `CortexM0Platform` (error up to 0.75);
+   - `k_sin`/`k_cos`: the result is wrong (the former `CortexM0Platform` error up
+     to 0.75 is fixed);
    - `renderer=tft` outside batch mode differs from `renderer=none` in fnv.
-   The renderer batch paths (they lose pixels in batch mode) fail on this
+   The renderer batch paths (they lost pixels in batch mode; fixed) fail on this
    alone, without timing.
 2. **Then speed.** Remove it if its median gain is under **5%** of the
    reference median (cycles on the FRDM, us on the M5), computed from N >= 20
