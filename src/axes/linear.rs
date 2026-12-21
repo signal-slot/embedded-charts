@@ -633,6 +633,23 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
             text::{Alignment, Text},
         };
 
+        // Skip a label that cannot reach the target: off-screen text is
+        // invisible, and embedded-graphics overflows laying out text near
+        // the i32 limits. The slack covers a 16-character label in FONT_6X10.
+        const SLACK: i64 = 128;
+        const LIMIT: i64 = 1 << 29;
+        let area = target.bounding_box();
+        let (x, y) = (position.x as i64, position.y as i64);
+        if x.abs() > LIMIT
+            || y.abs() > LIMIT
+            || x < area.top_left.x as i64 - SLACK
+            || y < area.top_left.y as i64 - SLACK
+            || x > area.top_left.x as i64 + area.size.width as i64 + SLACK
+            || y > area.top_left.y as i64 + area.size.height as i64 + SLACK
+        {
+            return Ok(());
+        }
+
         // Try to convert Rgb565::BLACK to the target color type
         let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
 
