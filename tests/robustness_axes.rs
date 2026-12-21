@@ -524,3 +524,28 @@ fn regression_lines_clipped_to_target() {
         }
     }
 }
+
+/// Dotted and dash-dot grid lines drew a `Circle` per dot; embedded-graphics
+/// doubles circle coordinates and overflowed for a dot beyond `±2^30` on a
+/// large target. The pattern loops also stepped an `f32` position that stops
+/// advancing past `2^27`, so a long enough line never ended.
+#[test]
+fn regression_patterned_lines_far_from_origin() {
+    for pattern in [
+        LinePattern::Dotted,
+        LinePattern::DashDot,
+        LinePattern::Dashed,
+    ] {
+        let style = GridStyle::new().with_major(MajorGridStyle::new(
+            LineStyle::solid(Rgb565::RED).width(1).pattern(pattern),
+        ));
+        for o in [GridOrientation::Horizontal, GridOrientation::Vertical] {
+            let g = CustomGrid::<Rgb565>::new(o)
+                .with_lines(&[1 << 30, i32::MAX - 1])
+                .with_style(style.clone());
+            // A target large enough that clipping keeps the far coordinates.
+            let mut t = RecordingTarget::<Rgb565>::new();
+            let _ = g.draw(Rectangle::new(Point::new(0, 0), Size::new(20, 20)), &mut t);
+        }
+    }
+}
