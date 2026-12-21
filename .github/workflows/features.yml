@@ -22,9 +22,6 @@ env:
 jobs:
   feature-sweep:
     name: Feature sweep
-    # Advisory until the dead-code/test-gate failures the sweep found on main
-    # (pie, gauge, stacked-charts, color-support clippy; capture test) are fixed.
-    continue-on-error: true
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
@@ -52,6 +49,13 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y libsdl2-dev
     - run: bash scripts/feature_sweep.sh --quick
+    - name: Upload sweep logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: feature-sweep-logs
+        path: target/feature-sweep
+        retention-days: 7
 
   feature-pairs:
     name: Feature pairs (${{ matrix.name }})
