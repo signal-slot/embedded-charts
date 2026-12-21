@@ -176,9 +176,12 @@ that moved with the cold-path split and the `fill_solid` change:
 bar6 (2232 B): `draw_bars` 2200 + 32 for the call chain below it. The
 listing under "(baseline)" is the 0.4.0 state, kept for comparison.
 
-### Where it goes (baseline)
+### Where it goes (baseline, 0.4.0)
 
-Frames from `--frames`, and the call chain that sets each peak. The frames
+This section describes the 0.4.0 build, not the tip: the temporaries named
+below (`Vec<Point, 512>`, the 2088-byte series `iter` copy and similar) are
+gone from the tip; see "Where it goes (tip)" above and the after sections.
+Frames from `--frames 6`, and the call chain that sets each peak. The frames
 on the chain add up to the painted peak but for 36 bytes, which go to the
 copy routine `Vec::clone` calls (`__aeabi_memcpy4`):
 
@@ -203,10 +206,12 @@ vector into the iterator (`src/data/series.rs`); the clone is built in
 `Vec::clone`'s own frame and then copied out, so one `bounds()` call costs
 about 6.3 KiB of stack. Without that, the draw frames alone (frame minus
 the series) are still 9356 bytes (line), 10332 (bar) and 6940 (pie); see
-the known temporaries in `src/chart/line.rs` (`Vec<Point, 512>`,
+the 0.4.0 temporaries in `src/chart/line.rs` (`Vec<Point, 512>`,
 `data.clone()`, the anti-aliasing `Vec<(f32, f32), 256>`), `src/chart/bar.rs`
 (`Vec<Rectangle, 256>`) and `src/chart/pie.rs` (`self.clone()` of the chart,
-`iter()` copies of the series).
+`iter()` copies of the series). On the tip the smoothed line draws while
+iterating (no `Vec<Point, 512>`), the pie seams no longer use
+`Vec<Seam, 16>` and the series `iter` copy is gone; see the after sections.
 
 ## Anti-aliased and smoothed paths (before)
 
@@ -256,7 +261,7 @@ How they are built and run:
   by the firmware. RAM, the stack at its top and the painted region from
   `__sheap` up are as before.
 
-Measured with `scripts/stack_usage.sh --frames` on commit `735cdf9` (main)
+Measured with `scripts/stack_usage.sh --frames 10` on commit `735cdf9` (main)
 plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 1.100.1, cortex-m-rt 0.7.7, heapless 0.9.4, embedded-graphics 0.8.2, QEMU
 8.2.2), on 2026-12-15:
