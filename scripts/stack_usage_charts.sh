@@ -7,14 +7,15 @@
 # mps2-an505 (Cortex-M33). The firmware paints the free stack before each
 # scenario and scans it afterwards, and reports over semihosting.
 #
-# Usage: scripts/stack_usage_charts.sh [--max <bytes>] [--frames <n>]
+# Usage: scripts/stack_usage_charts.sh [--max <bytes>] [--frames [<n>]]
 #                                      [--backend <name>]
 #
 #   --backend <name>  math backend of the library: floating-point (default),
 #                  fixed-point, integer-math, cordic-math or libm-math
 #   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
 #                  stack in total
-#   --frames <n>   also list the <n> largest stack frames of the firmware
+#   --frames [<n>] also list the <n> largest stack frames of the firmware
+#                  (20 when <n> is omitted)
 #                  (from the disassembly; needs `rustup component add
 #                  llvm-tools`, installed on demand)
 #
@@ -45,8 +46,10 @@ while [ $# -gt 0 ]; do
             max="$2"; shift 2 ;;
         --max=*) max="${1#--max=}"; shift ;;
         --frames)
-            [ $# -ge 2 ] || { echo "error: --frames needs a value" >&2; exit 2; }
-            frames="$2"; shift 2 ;;
+            case "${2-}" in
+                ""|-*) frames=20; shift ;;
+                *) frames="$2"; shift 2 ;;
+            esac ;;
         --frames=*) frames="${1#--frames=}"; shift ;;
         --backend)
             [ $# -ge 2 ] || { echo "error: --backend needs a value" >&2; exit 2; }
