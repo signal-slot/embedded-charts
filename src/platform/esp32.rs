@@ -17,17 +17,13 @@ impl PlatformOptimized for ESP32Platform {
             return 0.0;
         }
 
-        let mut y = x;
-        let mut last;
-
+        // Bit-trick initial estimate (halve the exponent), then Newton steps.
+        // Starting from y = x diverges slowly for large x; this is within ~6%
+        // of the root, so 3 steps reach f32 precision. No FPU-specific code.
+        let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fbd_1df5);
         for _ in 0..3 {
-            last = y;
             y = 0.5 * (y + x / y);
-            if (y - last).abs() < 0.00001 {
-                break;
-            }
         }
-
         y
     }
 
@@ -58,8 +54,9 @@ impl PlatformOptimized for ESP32Platform {
         let x3 = x2 * x;
         let x5 = x3 * x2;
         let x7 = x5 * x2;
+        let x9 = x7 * x2;
 
-        sign * (x - x3 / 6.0 + x5 / 120.0 - x7 / 5040.0)
+        sign * (x - x3 / 6.0 + x5 / 120.0 - x7 / 5040.0 + x9 / 362_880.0)
     }
 
     fn fast_cos(x: f32) -> f32 {
@@ -159,46 +156,12 @@ impl ESP32Platform {
     }
 
     /// DMA-optimized line drawing for longer lines
-    fn draw_line_dma_optimized(x0: i32, y0: i32, x1: i32, y1: i32, mut plot: impl FnMut(i32, i32)) {
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let steps = dx.abs().max(dy.abs());
-
-        if steps == 0 {
-            plot(x0, y0);
-            return;
-        }
-
-        // Use fixed-point arithmetic for better precision
-        let x_inc = ((dx as i64) << 16) / steps as i64;
-        let y_inc = ((dy as i64) << 16) / steps as i64;
-
-        let mut x_fixed = (x0 as i64) << 16;
-        let mut y_fixed = (y0 as i64) << 16;
-
-        // Process in batches for better performance
-        const BATCH_SIZE: i32 = 8;
-        let full_batches = steps / BATCH_SIZE;
-        let remainder = steps % BATCH_SIZE;
-
-        // Process full batches
-        for _ in 0..full_batches {
-            for _ in 0..BATCH_SIZE {
-                plot((x_fixed >> 16) as i32, (y_fixed >> 16) as i32);
-                x_fixed += x_inc;
-                y_fixed += y_inc;
-            }
-        }
-
-        // Process remainder
-        for _ in 0..remainder {
-            plot((x_fixed >> 16) as i32, (y_fixed >> 16) as i32);
-            x_fixed += x_inc;
-            y_fixed += y_inc;
-        }
-
-        // Ensure we hit the end point
-        plot(x1, y1);
+    fn draw_line_dma_optimized(x0: i32, y0: i32, x1: i32, y1: i32, plot: impl FnMut(i32, i32)) {
+        // The former fixed-point DDA truncated towards -inf (misplacing
+        // pixels for negative slopes), used different tie-breaking than
+        // embedded-graphics and plotted the end point twice. Integer
+        // Bresenham is exact and visits each pixel once.
+        Self::draw_line_bresenham(x0, y0, x1, y1, plot);
     }
 }
 
@@ -233,5 +196,178 @@ mod tests {
     #[test]
     fn platforms_work_on_host() {
         check::<ESP32Platform>();
+    }
+
+    const N: usize = 256;
+    const OFF: i32 = 100;
+    type Grid = [[bool; N]; N];
+    type Seg = ((i32, i32), (i32, i32));
+
+    fn set(g: &mut Grid, x: i32, y: i32) {
+        let (gx, gy) = (x + OFF, y + OFF);
+        assert!(
+            (0..N as i32).contains(&gx) && (0..N as i32).contains(&gy),
+            "pixel ({x},{y}) outside grid"
+        );
+        g[gy as usize][gx as usize] = true;
+    }
+
+    fn eg_line(a: (i32, i32), b: (i32, i32)) -> Grid {
+        use embedded_graphics::prelude::{Point, PointsIter};
+        use embedded_graphics::primitives::Line;
+        let mut g = [[false; N]; N];
+        for p in Line::new(Point::new(a.0, a.1), Point::new(b.0, b.1)).points() {
+            set(&mut g, p.x, p.y);
+        }
+        g
+    }
+
+    fn check_line(a: (i32, i32), b: (i32, i32)) {
+        let mut g = [[false; N]; N];
+        ESP32Platform::draw_line_optimized(
+            Point2D::new(a.0 as f32, a.1 as f32),
+            Point2D::new(b.0 as f32, b.1 as f32),
+            |x, y| set(&mut g, x, y),
+        );
+        let e = eg_line(a, b);
+        assert!(g == e, "line {a:?}->{b:?} differs from embedded-graphics");
+    }
+
+    #[test]
+    fn lines_match_embedded_graphics() {
+        let cases: &[Seg] = &[
+            // 8 octants, short (bresenham path)
+            ((0, 0), (10, 3)),
+            ((0, 0), (3, 10)),
+            ((0, 0), (-3, 10)),
+            ((0, 0), (-10, 3)),
+            ((0, 0), (-10, -3)),
+            ((0, 0), (-3, -10)),
+            ((0, 0), (3, -10)),
+            ((0, 0), (10, -3)),
+            // 8 octants, long (dma path)
+            ((0, 0), (90, 37)),
+            ((0, 0), (37, 90)),
+            ((0, 0), (-37, 90)),
+            ((0, 0), (-90, 37)),
+            ((0, 0), (-90, -37)),
+            ((0, 0), (-37, -90)),
+            ((0, 0), (37, -90)),
+            ((0, 0), (90, -37)),
+            // diagonals, odd slopes
+            ((0, 0), (60, 60)),
+            ((0, 0), (-60, 60)),
+            ((5, 5), (100, 6)),
+            ((5, 5), (6, 100)),
+            ((-30, -20), (50, 41)),
+            ((50, 41), (-30, -20)),
+            ((3, 90), (80, 2)),
+            ((0, 0), (33, 1)),
+            ((0, 0), (1, 33)),
+            ((0, 0), (97, 50)),
+            ((0, 0), (97, 51)),
+            // horizontal / vertical
+            ((0, 5), (20, 5)),
+            ((20, 5), (0, 5)),
+            ((7, -3), (7, 15)),
+            ((7, 15), (7, -3)),
+            ((0, 5), (80, 5)),
+            ((7, -30), (7, 70)),
+            // points
+            ((4, 4), (4, 4)),
+            ((-4, -4), (-4, -4)),
+            // negative coordinates
+            ((-10, -10), (-2, -5)),
+            ((-40, -30), (-2, -5)),
+            ((-45, -45), (40, 20)),
+        ];
+        for &(a, b) in cases {
+            check_line(a, b);
+        }
+    }
+
+    #[test]
+    fn lines_match_embedded_graphics_sweep() {
+        for ex in (-45..=45).step_by(7) {
+            for ey in (-45..=45).step_by(5) {
+                check_line((0, 0), (ex, ey));
+                check_line((ex, ey), (3, -2));
+            }
+        }
+    }
+
+    fn check_rect(x: i32, y: i32, w: u32, h: u32) {
+        use embedded_graphics::prelude::{Point, PointsIter, Size};
+        use embedded_graphics::primitives::Rectangle;
+        let mut g = [[false; N]; N];
+        let mut count = 0usize;
+        ESP32Platform::fill_rect_optimized(Point2D::new(x as f32, y as f32), w, h, |px, py| {
+            assert!(!g[(py + OFF) as usize][(px + OFF) as usize], "duplicate");
+            set(&mut g, px, py);
+            count += 1;
+        });
+        let mut e = [[false; N]; N];
+        for p in Rectangle::new(Point::new(x, y), Size::new(w, h)).points() {
+            set(&mut e, p.x, p.y);
+        }
+        assert!(g == e, "rect {x},{y} {w}x{h} differs");
+        assert_eq!(count, (w * h) as usize);
+    }
+
+    #[test]
+    fn rects_match_embedded_graphics() {
+        let cases: &[(i32, i32, u32, u32)] = &[
+            (0, 0, 1, 1),
+            (0, 0, 0, 0),
+            (3, 3, 0, 5),
+            (3, 3, 5, 0),
+            (2, 3, 4, 5),
+            (-10, -7, 6, 9),
+            (-20, -20, 33, 3),
+            (0, 0, 31, 2),
+            (0, 0, 32, 2),
+            (0, 0, 64, 3),
+            (-5, 4, 70, 5),
+            (10, -15, 1, 40),
+            (-30, -30, 100, 20),
+        ];
+        for &(x, y, w, h) in cases {
+            check_rect(x, y, w, h);
+        }
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn math_accuracy() {
+        use core::f32::consts::PI;
+        let mut max_sin = 0.0f32;
+        let mut max_cos = 0.0f32;
+        let n = 20000;
+        for i in 0..=n {
+            let x = -4.0 * PI + 8.0 * PI * (i as f32) / (n as f32);
+            max_sin = max_sin.max((ESP32Platform::fast_sin(x) - (x as f64).sin() as f32).abs());
+            max_cos = max_cos.max((ESP32Platform::fast_cos(x) - (x as f64).cos() as f32).abs());
+        }
+        assert!(max_sin < 1e-4, "sin err {max_sin}");
+        assert!(max_cos < 1e-4, "cos err {max_cos}");
+
+        let mut max_rel = 0.0f64;
+        let mut x = 0.01f32;
+        while x <= 10000.0 {
+            let r = ESP32Platform::fast_sqrt(x) as f64;
+            let e = (x as f64).sqrt();
+            max_rel = max_rel.max(((r - e) / e).abs());
+            x *= 1.003;
+        }
+        for i in 0..=10000 {
+            let x = i as f32;
+            if x > 0.0 {
+                let e = (x as f64).sqrt();
+                max_rel = max_rel.max(((ESP32Platform::fast_sqrt(x) as f64 - e) / e).abs());
+            }
+        }
+        assert!(max_rel < 1e-4, "sqrt rel err {max_rel}");
+        assert_eq!(ESP32Platform::fast_sqrt(0.0), 0.0);
+        assert_eq!(ESP32Platform::fast_sqrt(-1.0), 0.0);
     }
 }
