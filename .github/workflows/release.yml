@@ -52,8 +52,7 @@ jobs:
         components: clippy
     - name: Install dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     - name: Run clippy
       run: cargo clippy --all-targets --all-features -- -D warnings
 
@@ -65,8 +64,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@stable
     - name: Install dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     - name: Run tests
       run: cargo test --all-features
 
@@ -90,8 +88,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@stable
     - name: Install dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     - name: Test critical feature combinations
       run: |
         # Test std combinations
@@ -215,8 +212,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Verify version matches tag
       run: |
@@ -259,8 +255,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Build documentation
       run: |
@@ -288,8 +283,7 @@ jobs:
     
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Simulate docs.rs build
       run: |
@@ -330,8 +324,7 @@ jobs:
     - name: Install system dependencies (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     
     - name: Install system dependencies (Windows)
       if: matrix.os == 'windows-latest'

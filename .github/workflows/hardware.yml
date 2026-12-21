@@ -89,8 +89,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y binutils-arm-none-eabi
+        bash scripts/apt_install.sh binutils-arm-none-eabi
 
     # The crate's .cargo/config.toml selects thumbv8m.main-none-eabi and the
     # cortex-m-rt linker script; its runner (probe-rs) is not used by build.
@@ -128,8 +127,7 @@ jobs:
 
     - name: Install qemu-system-arm and shellcheck
       run: |
-        sudo apt-get update
-        sudo apt-get install -y qemu-system-arm shellcheck
+        bash scripts/apt_install.sh qemu-system-arm shellcheck
 
     - name: shellcheck hardware/run.sh
       run: shellcheck hardware/run.sh
