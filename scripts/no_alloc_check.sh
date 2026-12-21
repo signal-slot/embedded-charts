@@ -16,7 +16,9 @@
 #
 # The sysroot is passed only via the target-scoped rustflags variable, so host
 # builds (build scripts, proc-macros) use the normal toolchain. The scratch
-# build uses its own CARGO_TARGET_DIR, so the normal build cache is untouched.
+# build uses a CARGO_TARGET_DIR that is already set in the environment as is;
+# otherwise it uses target/no-alloc-check, so the normal build cache is
+# untouched.
 
 set -euo pipefail
 
