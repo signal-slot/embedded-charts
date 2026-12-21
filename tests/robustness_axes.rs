@@ -21,8 +21,8 @@ use embedded_charts::axes::{
     LinearTickGenerator, TickStyle,
 };
 use embedded_charts::grid::{
-    CustomGrid, Grid, GridOrientation, GridSpacing, GridStyle, GridSystem, LinearGrid,
-    MajorGridStyle, TickAlignedGrid, TickBasedGrid,
+    CustomGrid, CustomGridBuilder, Grid, GridOrientation, GridSpacing, GridStyle, GridSystem,
+    LinearGrid, MajorGridStyle, TickAlignedGrid, TickBasedGrid,
 };
 use embedded_charts::style::{LinePattern, LineStyle};
 use embedded_graphics::{
@@ -428,6 +428,29 @@ fn regression_grid_positions_saturate() {
             let _ = TickBasedGrid::<i32, Rgb565>::new(o).draw_with_axis(vp, &axis, &mut t);
             let _ =
                 GridSystem::<Rgb565>::new().draw_with_axes(vp, Some(&axis), Some(&axis), &mut t);
+        }
+    }
+}
+
+/// `CustomGridBuilder::evenly_spaced` computed `end - start` and
+/// `start + i * step` in `i32` (overflow), divided by `(count - 1) as i32`
+/// (zero for `count == 2^32 + 1` on 64-bit) and looped `count` times even
+/// when only 64 lines fit.
+#[test]
+fn regression_evenly_spaced_grid() {
+    for (start, end, count) in [
+        (i32::MIN, i32::MAX, 3usize),
+        (i32::MAX, i32::MIN, 64),
+        (0, 100, usize::MAX),
+        (0, 100, (u32::MAX as usize).wrapping_add(2)),
+    ] {
+        let g = CustomGridBuilder::<Rgb565>::vertical()
+            .evenly_spaced(start, end, count)
+            .build();
+        let positions = g.calculate_positions(Rectangle::zero());
+        assert!(positions.len() <= 64);
+        for p in positions {
+            assert!(p >= start.min(end) && p <= start.max(end));
         }
     }
 }
