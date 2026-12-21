@@ -43,8 +43,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     # Same feature set as scripts/robustness_matrix.sh; --release keeps the
     # raised case count fast.

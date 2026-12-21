@@ -50,8 +50,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     - name: Run light benchmarks
       run: cargo bench --all-features --bench simple_benchmarks
@@ -113,8 +112,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     - name: Run all benchmarks
       run: cargo bench --all-features
@@ -157,8 +155,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     - name: Run memory benchmarks for ${{ matrix.features }}
       run: |
@@ -195,8 +192,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     - name: Run benchmark tests (performance tests)
       run: |
@@ -246,8 +242,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev valgrind
+        bash scripts/apt_install.sh libsdl2-dev valgrind
 
     - name: Analyze library size and dependencies
       run: |
@@ -310,8 +305,7 @@ jobs:
 
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
 
     - name: Measure compile times
       run: |
