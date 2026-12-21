@@ -25,6 +25,11 @@ pub(crate) fn edge(origin: i32, size: u32) -> i32 {
     offset_coord(origin, size as i64 - 1)
 }
 
+/// One past the last pixel of a span (`origin + size`), saturated.
+pub(crate) fn end(origin: i32, size: u32) -> i32 {
+    offset_coord(origin, size as i64)
+}
+
 /// `normalized * (span - 1)` as a pixel offset: NaN gives 0 and the result
 /// is bounded to `±2^33`, so adding it to an `i32` origin in `i64` cannot
 /// overflow (the sum is then saturated by [`offset_coord`]).
