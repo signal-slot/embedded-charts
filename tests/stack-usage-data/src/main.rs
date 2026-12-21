@@ -34,7 +34,7 @@ use embedded_charts::data::bounds::{calculate_bounds, calculate_multi_series_bou
 use embedded_charts::data::ring_buffer::PointRingBuffer;
 use embedded_charts::data::series::{MultiSeries, SlidingWindowSeries};
 use embedded_charts::data::streaming::{
-    SourceConfig, StreamingConfig, StreamingDataPipeline, StreamingDataSource,
+    PipelineConfig, SourceConfig, StreamingConfig, StreamingDataPipeline, StreamingDataSource,
     UnifiedStreamingBuffer,
 };
 use embedded_charts::data::{DataSeries, IntPoint, Point2D, StaticDataSeries};
@@ -330,12 +330,23 @@ fn stream_source(c: &mut Check) -> bool {
 fn pipeline(c: &mut Check) -> bool {
     let mut pipeline = Pipeline::new(black_box(30));
     let mut ok = true;
+    // Dirty the pipeline, then re-initialise it in place (no 18 KB temporary).
+    ok &= pipeline.add_source_with(9, SourceConfig::default()).is_ok();
+    pipeline.reset_with_config(PipelineConfig::default());
     for id in 0..2u32 {
-        let mut source = StreamingDataSource::<N>::new(id);
-        for i in 0..64 {
-            ok &= source.update(black_box(wave(i + id))).is_ok();
+        match pipeline.add_source_with(black_box(99), SourceConfig::default()) {
+            Ok(index) => match black_box(&mut pipeline).source_mut(index) {
+                Some(source) => {
+                    // Reuse the slot: reset it in place to the source wanted.
+                    source.reset_with_config(id, SourceConfig::default());
+                    for i in 0..64 {
+                        ok &= source.update(black_box(wave(i + id))).is_ok();
+                    }
+                }
+                None => ok = false,
+            },
+            Err(_) => ok = false,
         }
-        ok &= pipeline.add_source(source).is_ok();
     }
     for _ in 0..4 {
         ok &= pipeline.update(black_box(33)).is_ok();

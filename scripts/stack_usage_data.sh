@@ -156,7 +156,7 @@ describe() {
         managedwindow) echo "ManagedSlidingWindow<Point2D, 256>: 384 push, iter, memory_stats" ;;
         streambuffer) echo "UnifiedStreamingBuffer<256>: 384 push_with_timestamp (threshold 101 %), data, bounds" ;;
         streamsource) echo "StreamingDataSource<256>: 384 update (default config, stops at 80 %), data" ;;
-        pipeline) echo "StreamingDataPipeline<Point2D, 256>: 2 sources x 64 points added by value, 4 update, current_data" ;;
+        pipeline) echo "StreamingDataPipeline<Point2D, 256>: 2 sources x 64 points built in place (add_source_with, reset_with_config, source_mut), 4 update, current_data" ;;
         downsampleiter) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample_iter(4) consumed without a buffer" ;;
         aggmean) echo "aggregate_into::<256>, Mean, 256 -> 64 points" ;;
         aggmedian) echo "aggregate_into::<256>, Median, 256 -> 64 points" ;;
