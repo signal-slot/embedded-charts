@@ -40,7 +40,11 @@ for set in "${sets[@]}"; do
     if RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --lib "${args[@]}" >"$tmp" 2>&1; then
         echo "   ok"
     else
-        msg="$(grep -m1 -E '^(error|warning)' "$tmp" || true)"
+        # Strip ANSI colour codes (CARGO_TERM_COLOR=always) before matching;
+        # prefer the first error, else the first real warning.
+        clean="$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$tmp" | grep -v -E '^warning: build failed' || true)"
+        msg="$(grep -m1 -E '^error' <<<"$clean" || true)"
+        [ -n "$msg" ] || msg="$(grep -m1 -E '^warning' <<<"$clean" || true)"
         fail_names+=("$set")
         fail_msgs+=("${msg:-unknown failure (see cargo output)}")
         echo "   FAILED: ${fail_msgs[-1]}"
