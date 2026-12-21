@@ -475,3 +475,26 @@ fn regression_log_ticks_bounded_loop() {
         }
     }
 }
+
+/// Axis labels were drawn wherever their tick landed; embedded-graphics
+/// overflows laying out text next to the `i32` limits (debug panic).
+/// Labels that cannot reach the target are now skipped.
+#[test]
+fn regression_labels_near_i32_limits() {
+    for (o, p, vp) in [
+        (
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+            Rectangle::new(Point::new(i32::MAX - 50, i32::MAX - 20), Size::new(40, 10)),
+        ),
+        (
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+            Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(40, 40)),
+        ),
+    ] {
+        let axis = LinearAxis::<i32, Rgb565>::new(0, 1_000_000, o, p).show_line(false);
+        let mut t = DisplayTarget::new();
+        let _ = axis.draw(vp, &mut t);
+    }
+}
