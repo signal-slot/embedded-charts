@@ -895,7 +895,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 We welcome contributions! The library is actively maintained with:
 
 - ✅ **Comprehensive test suite** (95%+ coverage)
-- ✅ **CI/CD pipeline** with 17 feature combination tests
+- ✅ **CI/CD pipeline**: the main CI matrix plus a `Features` workflow (`.github/workflows/features.yml`) that runs `scripts/feature_sweep.sh`, `feature_pairs.sh`, `no_alloc_check.sh`, `msrv_sweep.sh`, `rustdoc_sweep.sh`, `target_sweep.sh` and `hardware_check.sh` on push and pull request, and `backend_combos.sh` weekly. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) to run the sweeps locally
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
 
