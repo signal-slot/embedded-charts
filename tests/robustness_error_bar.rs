@@ -254,3 +254,35 @@ fn inverted_bounds_whiskers_stay_inside_viewport() {
     let _ = r.draw_with_bounds(&d, vp, &b, &mut t);
     t.assert_inside();
 }
+
+// Regression: an unbounded `line_width` reached `fill_solid` / `with_stroke`
+// unchanged and could overflow or take extremely long.
+#[test]
+fn extreme_line_width_does_not_panic_or_hang() {
+    let b = DataBounds {
+        min_x: 0.0,
+        max_x: 10.0,
+        min_y: 0.0,
+        max_y: 10.0,
+    };
+    let d = data::<4>(&[
+        ErrorPoint::new(Point2D::new(2.0, 5.0), ErrorValue::symmetric(2.0)),
+        ErrorPoint::new(
+            Point2D::new(8.0, 5.0),
+            ErrorValue::symmetric(1.0).with_x_asymmetric(1.0, 1.0),
+        ),
+    ]);
+    for vp in [
+        Rectangle::new(Point::new(0, 0), Size::new(40, 40)),
+        Rectangle::new(Point::new(i32::MAX - 20, i32::MAX - 20), Size::new(40, 40)),
+        Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(40, 40)),
+    ] {
+        for w in [0u32, 1, 290, 1 << 15, u32::MAX] {
+            for cap in [0u32, 5] {
+                let r = renderer(w, cap, Margins::all(2), Some(b));
+                let mut t = RecordingTarget::<Rgb565>::new();
+                let _ = r.draw_with_bounds(&d, vp, &b, &mut t);
+            }
+        }
+    }
+}
