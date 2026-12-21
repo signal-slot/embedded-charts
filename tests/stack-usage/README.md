@@ -176,9 +176,16 @@ that moved with the cold-path split and the `fill_solid` change:
 bar6 (2232 B): `draw_bars` 2200 + 32 for the call chain below it. The
 listing under "(baseline)" is the 0.4.0 state, kept for comparison.
 
-### Where it goes (baseline)
+### Where it goes (baseline, 0.4.0)
 
-Frames from `--frames`, and the call chain that sets each peak. The frames
+This section describes embedded-charts 0.4.0 (commit `0fa795b`), not the
+tip. The temporaries named here that are gone on the tip: the 2 KiB
+series copy in `DataSeries::iter` / `Vec::clone`, `Vec<Point, 512>` of the
+smoothed line (now about 4220 B), and `Vec<Seam, 16>` of the pie. See
+"Where it goes (tip)" above and "Anti-aliased and smoothed paths: before
+and after" below. bar6 has a cold-path split (2232 B).
+
+Frames from `--frames 6` of the 0.4.0 build, and the call chain that sets each peak. The frames
 on the chain add up to the painted peak but for 36 bytes, which go to the
 copy routine `Vec::clone` calls (`__aeabi_memcpy4`):
 
@@ -256,7 +263,7 @@ How they are built and run:
   by the firmware. RAM, the stack at its top and the painted region from
   `__sheap` up are as before.
 
-Measured with `scripts/stack_usage.sh --frames` on commit `735cdf9` (main)
+Measured with `scripts/stack_usage.sh --frames 20` on commit `735cdf9` (main)
 plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 1.100.1, cortex-m-rt 0.7.7, heapless 0.9.4, embedded-graphics 0.8.2, QEMU
 8.2.2), on 2026-12-15:
@@ -284,6 +291,10 @@ lower (the bars are filled with `fill_solid`, see the note under "After")
 and pie5 312 bytes lower.)
 
 ### Where it goes (before)
+
+State before plan #504's fixes. The smoothing buffers, the series `iter`
+copy (2088 B) and `Vec<Seam, 16>` described here are gone on the tip; see
+"Anti-aliased and smoothed paths: before and after".
 
 Frames from `--frames` of the `paths` build (`_bw`; the `_565` frames are
 within 80 bytes) and the call chain that sets each peak. A scenario
