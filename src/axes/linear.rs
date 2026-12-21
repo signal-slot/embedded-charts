@@ -458,7 +458,7 @@ where
 
         // Space for axis line
         if self.config.show_line {
-            space += self.style.axis_line.width;
+            space = self.style.axis_line.width;
         }
 
         // Space for ticks
@@ -473,12 +473,14 @@ where
             } else {
                 0
             };
-            space += major_tick_space.max(minor_tick_space);
+            space = space.saturating_add(major_tick_space.max(minor_tick_space));
         }
 
         // Space for labels
         if self.config.show_labels && self.style.labels.visible {
-            space += self.style.label_offset + self.style.labels.font_size;
+            space = space
+                .saturating_add(self.style.label_offset)
+                .saturating_add(self.style.labels.font_size);
         }
 
         space
