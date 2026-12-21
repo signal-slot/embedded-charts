@@ -34,7 +34,7 @@ checksum (the `draw=` of `std` / `run kind=...`), and for `k_*` a hash of the
 kernel results on the board's platform. For example (host runs on 2026-12-20)
 render's `line` fnv is `cb6eab4e` while the reference example's `draw=` for
 `line` is `ebb77cfe`; `bar` and `pie` differ too. Do not compare the two —
-see "Two checksums" in [`../README.md`](../README.md). The fnv has one use:
+see "Checksums" in [`../README.md`](../README.md#checksums). The fnv has one use:
 it names render's own reference image, so you can tell that the PNG a camera
 compare used is the frame render just wrote, and that render is stable across
 runs.
@@ -86,8 +86,8 @@ REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file=<dir>/pie.png
   firmware could get the same value by wrapping its display target in
   `chart_bench::HashTarget` around the same `frdm_shield` call. The board
   does not print it today: it names render's own shield reference image, and
-  the board's `RUN` line and label strip carry `fb=` instead (see "Two
-  checksums" in [`../README.md`](../README.md)).
+  the board's `RUN` line and label strip carry `fb=` instead (see "Checksums"
+  in [`../README.md`](../README.md#checksums)).
 
 Only `line`, `bar` and `pie` have shield references; the `k_*` scenarios draw
 no chart frame worth a picture.
