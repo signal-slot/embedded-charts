@@ -188,21 +188,7 @@ mod gauge {
     };
     use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 
-    // The gauge exponentiation overflows under integer-math when it is the
-    // active backend (see plan #717 gauge-integer-scale).
     #[test]
-    #[cfg_attr(
-        all(
-            feature = "integer-math",
-            not(any(
-                feature = "floating-point",
-                feature = "libm-math",
-                feature = "fixed-point",
-                feature = "cordic-math"
-            ))
-        ),
-        ignore = "gauge overflows under integer-math"
-    )]
     fn draws() {
         let chart = GaugeChart::<Rgb565>::builder()
             .gauge_type(GaugeType::Semicircle)
