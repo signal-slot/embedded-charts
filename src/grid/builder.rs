@@ -391,10 +391,16 @@ where
     /// Set evenly spaced lines
     pub fn evenly_spaced(mut self, start: i32, end: i32, count: usize) -> Self {
         if count > 1 {
-            let step = (end - start) / (count - 1) as i32;
-            for i in 0..count {
-                let pos = start + i as i32 * step;
-                let _ = self.positions.push(pos);
+            // In i64: `end - start` and `i * step` overflow i32, and
+            // `(count - 1) as i32` can be 0 or negative for a huge count.
+            let divisor = (count - 1).min(i64::MAX as usize) as i64;
+            let step = (end as i64 - start as i64) / divisor;
+            // Only as many lines as fit; a huge count must not loop forever.
+            let fits = self.positions.capacity() - self.positions.len();
+            for i in 0..count.min(fits) {
+                // Between `start` and `end`, so it fits i32.
+                let pos = start as i64 + i as i64 * step;
+                let _ = self.positions.push(pos as i32);
             }
         }
         self
