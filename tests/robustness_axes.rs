@@ -372,3 +372,17 @@ fn regression_transform_value_saturates() {
         }
     }
 }
+
+/// `required_space` summed the axis line width, tick length, label offset
+/// and font size in plain `u32` and overflowed for huge styles.
+#[test]
+fn regression_required_space_saturates() {
+    let style = AxisStyle::new()
+        .with_axis_line(LineStyle::solid(Rgb565::BLACK).width(u32::MAX))
+        .with_major_ticks(TickStyle::new(Rgb565::BLACK, u32::MAX))
+        .with_label_offset(u32::MAX);
+    let axis =
+        LinearAxis::<i32, Rgb565>::new(0, 10, AxisOrientation::Horizontal, AxisPosition::Bottom)
+            .with_style(style);
+    assert_eq!(axis.required_space(), u32::MAX);
+}
