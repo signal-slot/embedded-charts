@@ -895,7 +895,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 We welcome contributions! The library is actively maintained with:
 
 - ✅ **Comprehensive test suite** (95%+ coverage)
-- ✅ **CI/CD pipeline** with 17 feature combination tests
+- ✅ **CI/CD pipeline** with a feature sweep (`.github/workflows/features.yml`: every feature alone, feature pairs, backends, no-alloc link, MSRV 1.88.0, rustdoc, extra targets and hardware crates; see [`scripts/feature_sweep.sh`](scripts/feature_sweep.sh), [`scripts/feature_pairs.sh`](scripts/feature_pairs.sh), [`scripts/no_alloc_check.sh`](scripts/no_alloc_check.sh), [`scripts/msrv_sweep.sh`](scripts/msrv_sweep.sh), [`scripts/rustdoc_sweep.sh`](scripts/rustdoc_sweep.sh), [`scripts/target_sweep.sh`](scripts/target_sweep.sh), [`scripts/hardware_check.sh`](scripts/hardware_check.sh); weekly [`scripts/backend_combos.sh`](scripts/backend_combos.sh)). Run it locally as described in [CONTRIBUTING](docs/CONTRIBUTING.md)
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
 
