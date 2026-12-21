@@ -4,7 +4,7 @@
 //! needle animations, and threshold zones. Supports various gauge styles including speedometer,
 //! temperature gauge, and progress indicators.
 
-use super::gauge_spans::SpanTarget;
+use super::gauge_spans::{BandCache, SpanTarget, BAND_ROWS, MAX_BAND_WIDTH};
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
@@ -277,7 +277,344 @@ where
         }
     }
 
-    /// Draw the background arc and the threshold zones as horizontal spans.
+    /// Draw the background arc and the threshold zones.
+    ///
+    /// The arcs are the thick line segments of 0.4.0: 60 for the background,
+    /// one per 3 degrees or more for each zone, the zones over the background
+    /// and a later zone over an earlier one. [`Self::draw_arc_segments`]
+    /// writes exactly their pixels as runs. A gauge whose segments
+    /// embedded-graphics cannot stroke (see [`Self::segments_drawable`]) gets
+    /// the exact ring of [`Self::draw_arcs_ring`] instead.
+    fn draw_arcs<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let bounds = target.bounding_box();
+        if bounds.size.width == 0 || bounds.size.height == 0 {
+            return Ok(());
+        }
+        if self.segments_drawable(center, bounds) {
+            self.draw_arc_segments(center, bounds, target)
+        } else {
+            self.draw_arcs_ring(center, target)
+        }
+    }
+
+    /// Stroke `index` of the arcs: 0 is the background, `n` is zone `n - 1`.
+    ///
+    /// `None` for a zone that does not exist or is empty.
+    #[inline(never)]
+    fn arc_stroke(&self, index: usize) -> Option<ArcStroke> {
+        let (start_angle, end_angle) = self.get_angle_range();
+        if index == 0 {
+            let segments = 60;
+            return Some(ArcStroke {
+                start: start_angle,
+                step: (end_angle - start_angle) / segments as f32,
+                segments,
+                width: self.style.arc_style.background_width,
+                background: true,
+            });
+        }
+        let zone = self.style.threshold_zones.get(index - 1)?;
+        let zone_start_angle = self
+            .value_to_angle(zone.start)
+            .max(start_angle)
+            .min(end_angle);
+        let zone_end_angle = self
+            .value_to_angle(zone.end)
+            .max(start_angle)
+            .min(end_angle);
+        if zone_start_angle >= zone_end_angle {
+            return None;
+        }
+        let segments = ((zone_end_angle - zone_start_angle).abs() / 3.0).max(1.0) as u32;
+        Some(ArcStroke {
+            start: zone_start_angle,
+            step: (zone_end_angle - zone_start_angle) / segments as f32,
+            segments,
+            width: self.style.arc_style.value_width,
+            background: false,
+        })
+    }
+
+    /// Colour of stroke `index` (see [`Self::arc_stroke`]).
+    #[inline]
+    fn arc_color(&self, index: u8) -> C {
+        match index {
+            0 => self.style.arc_style.background_color,
+            n => self.style.threshold_zones[n as usize - 1].color,
+        }
+    }
+
+    /// Whether the arcs can be drawn as the line segments of 0.4.0.
+    ///
+    /// Not so where that drawing overflowed in embedded-graphics or took
+    /// unbounded time: a centre near the `i32` limits, a radius above
+    /// [`MAX_SEGMENT_RADIUS`], angles that are not finite or beyond
+    /// [`MAX_SEGMENT_ANGLE`], more than [`MAX_ARC_SEGMENTS`] segments, or a
+    /// stroke width times segment length beyond what a thick `Line` can
+    /// square in `i32`. A target wider than the span cache's 8192 columns is
+    /// excluded as well, and so is a build without any math backend, whose
+    /// sine and cosine are constants.
+    fn segments_drawable(&self, center: Point, bounds: Rectangle) -> bool {
+        if !HAS_MATH_BACKEND {
+            return false;
+        }
+        let radius = self.style.arc_style.radius;
+        let (start_angle, end_angle) = self.get_angle_range();
+        let angle_ok = |a: f32| a.is_finite() && a.abs() <= MAX_SEGMENT_ANGLE;
+        if !drawable_center(center)
+            || radius > MAX_SEGMENT_RADIUS
+            || bounds.size.width > MAX_BAND_WIDTH
+            || !angle_ok(start_angle)
+            || !angle_ok(end_angle)
+        {
+            return false;
+        }
+        let mut total = 0u32;
+        for index in 0..=self.style.threshold_zones.len() {
+            if let Some(stroke) = self.arc_stroke(index) {
+                // A chord is at most the diameter and at most the arc length;
+                // the end points are truncated to whole pixels.
+                let chord = (radius as f32 * stroke.step.abs().to_radians().min(2.0)) as u64 + 3;
+                if !stroke.step.is_finite()
+                    || (stroke.width as u64 + 1) * chord > MAX_STROKE_PRODUCT
+                {
+                    return false;
+                }
+                total = total.saturating_add(stroke.segments);
+            }
+        }
+        total <= MAX_ARC_SEGMENTS
+    }
+
+    /// Draw the arcs as the thick line segments of 0.4.0, written as runs.
+    ///
+    /// The target's rows are taken in bands of [`BAND_ROWS`]. For each band
+    /// every segment that reaches it is rasterised by embedded-graphics' own
+    /// thick-line iterator, in the original order, into a [`BandCache`],
+    /// which keeps the last colour of each pixel and writes the band as
+    /// `fill_solid` and `fill_contiguous` runs. The pixels are therefore
+    /// those of the `Line`s, whatever the geometry, and none goes through
+    /// `draw_iter`.
+    #[inline(never)]
+    fn draw_arc_segments<D>(
+        &self,
+        center: Point,
+        bounds: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let radius = self.style.arc_style.radius;
+        let strokes = self.style.threshold_zones.len();
+        // Columns and rows of the target, inclusive. The width is at most
+        // `MAX_BAND_WIDTH` here.
+        let columns = (
+            bounds.top_left.x,
+            bounds
+                .top_left
+                .x
+                .saturating_add(bounds.size.width as i32 - 1),
+        );
+        let y_lo = bounds.top_left.y;
+        let y_hi = y_lo.saturating_add((bounds.size.height - 1).min(i32::MAX as u32) as i32);
+
+        // The rows the arcs can reach, from the gauge's geometry alone so
+        // that the bands do not depend on where the target cuts the gauge.
+        // No overflow: the centre is within a quarter of the `i32` range and
+        // radius and widths are limited by `segments_drawable`.
+        let width = self
+            .style
+            .arc_style
+            .background_width
+            .max(self.style.arc_style.value_width) as i32;
+        let (mut first, mut last);
+        if ACCURATE_TRIG {
+            let reach = (radius + radius / 16) as i32 + width + 4;
+            first = center.y - reach;
+            last = center.y + reach;
+        } else {
+            // The backend's sine and cosine may leave the circle: take the
+            // rows from the end points themselves.
+            first = i32::MAX;
+            last = i32::MIN;
+            for index in 0..=strokes {
+                if let Some(stroke) = self.arc_stroke(index) {
+                    for k in 0..=stroke.segments {
+                        let y = stroke.point(center, radius, k).y;
+                        first = first.min(y - width - 2);
+                        last = last.max(y + width + 2);
+                    }
+                }
+            }
+        }
+        if first > last || last < y_lo || first > y_hi {
+            return Ok(());
+        }
+        // Skip the bands above the target.
+        if first < y_lo {
+            let rows = BAND_ROWS as i64;
+            first = (first as i64 + (y_lo as i64 - first as i64) / rows * rows) as i32;
+        }
+        let last = last.min(y_hi);
+
+        let mut cache = BandCache::new();
+        let mut top = first;
+        while top <= last {
+            let band = ArcBandRows {
+                top,
+                rows: (
+                    top.max(y_lo),
+                    top.saturating_add(BAND_ROWS as i32 - 1).min(last),
+                ),
+                columns,
+            };
+            for index in 0..=strokes {
+                self.arc_stroke_band(index, center, &band, &mut cache, target)?;
+            }
+            cache
+                .flush(band.origin(), &|index| self.arc_color(index), target)
+                .map_err(|_| ChartError::RenderingError)?;
+            let Some(next) = top.checked_add(BAND_ROWS as i32) else {
+                break;
+            };
+            top = next;
+        }
+        Ok(())
+    }
+
+    /// Put the pixels of stroke `index` that fall into `band` into `cache`.
+    #[inline(never)]
+    fn arc_stroke_band<D>(
+        &self,
+        index: usize,
+        center: Point,
+        band: &ArcBandRows,
+        cache: &mut BandCache,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let Some(stroke) = self.arc_stroke(index).filter(|stroke| stroke.width > 0) else {
+            return Ok(());
+        };
+        let radius = self.style.arc_style.radius;
+        // A thick line stays within its width of the line through its ends.
+        let segment_margin = stroke.width as i32 + 2;
+        // Segments are skipped a group at a time where the trigonometry is
+        // good enough to bound a group by its two ends: the arc between them
+        // bulges by less than radius / 16 over at most 30 degrees.
+        let group = stroke.group();
+        let group_margin = segment_margin + 2 + (radius / 16) as i32;
+
+        let mut mask = [0u32; BAND_ROWS];
+        let mut i = 0;
+        let mut a = stroke.point(center, radius, 0);
+        while i < stroke.segments {
+            let j = (i + group).min(stroke.segments);
+            let b = stroke.point(center, radius, j);
+            if j - i == 1 || band.reached(a, b, group_margin) {
+                let mut p = a;
+                for k in i + 1..=j {
+                    let q = if k == j {
+                        b
+                    } else {
+                        stroke.point(center, radius, k)
+                    };
+                    if band.reached(p, q, segment_margin) {
+                        self.arc_segment_band(
+                            (p, q),
+                            stroke.width,
+                            index as u8,
+                            band,
+                            (&mut mask, &mut *cache),
+                            target,
+                        )?;
+                    }
+                    p = q;
+                }
+            }
+            a = b;
+            i = j;
+        }
+        Ok(())
+    }
+
+    /// Put the pixels of the thick line `p`-`q` that fall into `band` into
+    /// `cache`.
+    ///
+    /// embedded-graphics hands out a thick line's pixels in an order that
+    /// leaves gaps in a row until the line is complete. They are collected
+    /// in `mask` (all zero on entry and on return), [`MASK_COLUMNS`] columns
+    /// wide, and reach the cache as whole runs, which keeps its rows short.
+    /// A line wider than the mask is rasterised once per [`MASK_COLUMNS`]
+    /// columns it covers.
+    #[inline]
+    fn arc_segment_band<D>(
+        &self,
+        (p, q): (Point, Point),
+        width: u32,
+        index: u8,
+        band: &ArcBandRows,
+        (mask, cache): (&mut [u32; BAND_ROWS], &mut BandCache),
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let line = Line::new(p, q);
+        let width = stroke_width(width, p, q);
+        // The cache column where the line's pixels are expected to start.
+        // Not relied on: a pass reports pixels on either side of its columns.
+        let start = (p.x.min(q.x) - (width as i32 + 1) / 2 - 1).max(band.columns.0);
+        let start = (start.wrapping_sub(band.columns.0) as u32).min(MAX_BAND_WIDTH) as i32;
+        let mut left = start;
+        let mut before = false;
+        loop {
+            let (lower, higher) = segment_mask(&line, width, band, left, mask);
+            for (row, bits) in mask.iter_mut().enumerate() {
+                while *bits != 0 {
+                    let from = bits.trailing_zeros();
+                    let len = (!(*bits >> from)).trailing_zeros();
+                    // A pass left of the start only sets bits at or after
+                    // column 0 of the cache.
+                    let column = (left + from as i32) as u32;
+                    cache
+                        .set(
+                            row,
+                            (column, column + len - 1),
+                            index,
+                            band.origin(),
+                            &|index| self.arc_color(index),
+                            target,
+                        )
+                        .map_err(|_| ChartError::RenderingError)?;
+                    *bits &= !((((1u64 << len) - 1) as u32) << from);
+                }
+            }
+            // The columns from the start rightwards first, then leftwards.
+            if left == start {
+                before = lower;
+            }
+            if left >= start && higher {
+                left += MASK_COLUMNS as i32;
+            } else if left >= start && before {
+                left = start - MASK_COLUMNS as i32;
+            } else if left < start && lower {
+                left -= MASK_COLUMNS as i32;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Draw the background arc and the threshold zones as the exact ring, in
+    /// horizontal spans: the drawing for gauges outside
+    /// [`Self::segments_drawable`].
     ///
     /// Walks the rows of the gauge's annulus once. A pixel belongs to an arc
     /// when its centre lies `radius - width / 2` to `radius + width / 2` from
@@ -288,7 +625,8 @@ where
     /// background and a later zone over an earlier one, as when each arc was
     /// drawn over the previous one. A run of one colour in a row is one
     /// [`DrawTarget::fill_solid`] call of height 1.
-    fn draw_arcs<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+    #[inline(never)]
+    fn draw_arcs_ring<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
@@ -563,9 +901,9 @@ where
             0.0
         };
 
-        // The arcs are already height-1 `fill_solid` spans. The needle is
-        // thick `Line`s, which embedded-graphics hands over pixel by pixel;
-        // the span wrapper turns its same-row runs into `fill_solid` calls.
+        // The arcs are written as runs by `draw_arcs`. The needle is thick
+        // `Line`s, which embedded-graphics hands over pixel by pixel; the
+        // span wrapper turns its same-row runs into `fill_solid` calls.
         // Flush it before the hub so the hub still covers the needle.
         self.draw_arcs(center, target)?;
         let mut spans = SpanTarget::new(target);
@@ -757,6 +1095,264 @@ where
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Largest radius whose arcs are drawn as line segments (2^14): keeps the
+/// fixed-point backends' products in range.
+const MAX_SEGMENT_RADIUS: u32 = 1 << 14;
+
+/// Largest start or end angle, in degrees, whose arcs are drawn as line
+/// segments (100 turns).
+const MAX_SEGMENT_ANGLE: f32 = 36_000.0;
+
+/// Most line segments of one gauge: the background's 60 and eight zones of
+/// a whole turn each.
+const MAX_ARC_SEGMENTS: u32 = 60 + 8 * 120;
+
+/// Columns of the mask that collects one line segment's pixels.
+const MASK_COLUMNS: u32 = 32;
+
+/// Largest `(width + 1) * length` of a thick `Line`: embedded-graphics squares
+/// twice that product in `i32` (see [`stroke_width`]).
+const MAX_STROKE_PRODUCT: u64 = 23_170;
+
+/// Whether a math backend is enabled. Without one the sine and cosine of
+/// [`crate::math::Math`] are the constants 0 and 1.
+const HAS_MATH_BACKEND: bool = cfg!(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+));
+
+/// Whether the active backend's sine and cosine stay within 1/128 of the
+/// true values, so that points computed with them lie on the circle to
+/// within `radius / 64` pixels. Not so for the `fixed-point` and
+/// `cordic-math` backends.
+const ACCURATE_TRIG: bool = cfg!(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    not(any(feature = "fixed-point", feature = "cordic-math"))
+));
+
+/// One stroke of the arcs: `segments` thick lines between the points at
+/// `start + k * step` degrees.
+#[derive(Debug, Clone, Copy)]
+struct ArcStroke {
+    start: f32,
+    step: f32,
+    segments: u32,
+    width: u32,
+    /// The background arc; a zone otherwise. The two round their points
+    /// differently under the fixed-point backends.
+    background: bool,
+}
+
+impl ArcStroke {
+    /// End point `k` (0 to `segments`) on the circle of `radius` around
+    /// `center`.
+    #[inline]
+    fn point(&self, center: Point, radius: u32, k: u32) -> Point {
+        let (dx, dy) = arc_offset(
+            radius,
+            (self.start + (k as f32 * self.step)).to_radians(),
+            self.background,
+        );
+        Point::new(center.x + dx, center.y + dy)
+    }
+
+    /// How many segments are skipped together when their two outer end
+    /// points are far from a band: as many as span at most 30 degrees, and
+    /// one where the trigonometry is too coarse to bound the points between.
+    #[inline]
+    fn group(&self) -> u32 {
+        if !ACCURATE_TRIG {
+            return 1;
+        }
+        // `step` is finite; a tiny or zero step gives the upper limit.
+        ((30.0 / self.step.abs()) as u32).clamp(1, 16)
+    }
+}
+
+/// The rows and columns one [`BandCache`] band covers on the target.
+struct ArcBandRows {
+    /// Row 0 of the band.
+    top: i32,
+    /// First and last row of the band on the target.
+    rows: (i32, i32),
+    /// First and last column of the target.
+    columns: (i32, i32),
+}
+
+impl ArcBandRows {
+    /// Target position of the cache's column 0, row 0.
+    #[inline]
+    fn origin(&self) -> Point {
+        Point::new(self.columns.0, self.top)
+    }
+
+    /// Whether the box around `a` and `b`, grown by `margin`, reaches the
+    /// band.
+    #[inline]
+    fn reached(&self, a: Point, b: Point, margin: i32) -> bool {
+        a.y.min(b.y) - margin <= self.rows.1
+            && a.y.max(b.y) + margin >= self.rows.0
+            && a.x.min(b.x) - margin <= self.columns.1
+            && a.x.max(b.x) + margin >= self.columns.0
+    }
+
+    /// Cache row and column of the pixel at `at`; `None` outside the band.
+    #[inline]
+    fn cell(&self, at: Point) -> Option<(usize, u32)> {
+        (at.y >= self.rows.0
+            && at.y <= self.rows.1
+            && at.x >= self.columns.0
+            && at.x <= self.columns.1)
+            .then(|| {
+                (
+                    (at.y - self.top) as usize,
+                    at.x.wrapping_sub(self.columns.0) as u32,
+                )
+            })
+    }
+}
+
+/// Set the bits of `mask` for the pixels of the thick `line` that fall into
+/// `band` and into the [`MASK_COLUMNS`] cache columns from `left`: bit `n`
+/// of entry `r` is column `left + n` of the band's row `r`.
+///
+/// Returns whether the line has pixels in the band to the left of these
+/// columns and to their right.
+#[inline(never)]
+fn segment_mask(
+    line: &Line,
+    width: u32,
+    band: &ArcBandRows,
+    left: i32,
+    mask: &mut [u32; BAND_ROWS],
+) -> (bool, bool) {
+    let (mut lower, mut higher) = (false, false);
+    // The colour is not used: only where the pixels are.
+    let style = PrimitiveStyle::with_stroke(embedded_graphics::pixelcolor::BinaryColor::On, width);
+    for Pixel(at, _) in line.into_styled(style).pixels() {
+        if let Some((row, column)) = band.cell(at) {
+            // Cache columns are below `MAX_BAND_WIDTH`.
+            let column = column as i32 - left;
+            if column < 0 {
+                lower = true;
+            } else if column >= MASK_COLUMNS as i32 {
+                higher = true;
+            } else {
+                mask[row] |= 1 << column;
+            }
+        }
+    }
+    (lower, higher)
+}
+
+/// Offset of an arc end point from the centre, in whole pixels, as 0.4.0
+/// computed it: the background multiplies in `f32`, the zones in the math
+/// backend's [`Number`](crate::math::Number), then both truncate.
+///
+/// Under `integer-math` both use an `f32` product of a correctly rounded
+/// sine and cosine, which is what `libm-math` gives (that backend's own
+/// `Number` product was scaled by 1000 once too often and its `sin`/`cos`
+/// are piecewise linear).
+#[inline]
+fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
+    #[cfg(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    ))]
+    {
+        let _ = background;
+        let (sin, cos) = sin_cos_rounded(radians);
+        ((radius as f32 * cos) as i32, (radius as f32 * sin) as i32)
+    }
+
+    #[cfg(not(all(
+        feature = "integer-math",
+        not(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    )))]
+    {
+        let a = radians.to_number();
+        let r = (radius as f32).to_number();
+        if background {
+            let r = f32::from_number(r);
+            (
+                (r * f32::from_number(Math::cos(a))) as i32,
+                (r * f32::from_number(Math::sin(a))) as i32,
+            )
+        } else {
+            (
+                f32::from_number(r * Math::cos(a)) as i32,
+                f32::from_number(r * Math::sin(a)) as i32,
+            )
+        }
+    }
+}
+
+/// `(sin, cos)` of `radians`, each the `f32` nearest to the true value.
+///
+/// Computed in `f64`: the angle is reduced to `[-π/4, π/4]` by quarter turns
+/// and two Taylor polynomials (error below 1e-13) are evaluated there.
+#[cfg(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+))]
+fn sin_cos_rounded(radians: f32) -> (f32, f32) {
+    use core::f64::consts::{FRAC_2_PI, FRAC_PI_2};
+    let x = radians as f64;
+    // Nearest quarter turn (no `f64::round` in `core`).
+    let turns = x * FRAC_2_PI;
+    let k = if turns >= 0.0 {
+        (turns + 0.5) as i64
+    } else {
+        (turns - 0.5) as i64
+    };
+    let y = x - k as f64 * FRAC_PI_2;
+    let y2 = y * y;
+    let sin = y
+        * (1.0
+            - y2 / 6.0
+                * (1.0
+                    - y2 / 20.0
+                        * (1.0
+                            - y2 / 42.0
+                                * (1.0 - y2 / 72.0 * (1.0 - y2 / 110.0 * (1.0 - y2 / 156.0))))));
+    let cos = 1.0
+        - y2 / 2.0
+            * (1.0
+                - y2 / 12.0
+                    * (1.0
+                        - y2 / 30.0
+                            * (1.0
+                                - y2 / 56.0
+                                    * (1.0
+                                        - y2 / 90.0 * (1.0 - y2 / 132.0 * (1.0 - y2 / 182.0))))));
+    let (sin, cos) = match k & 3 {
+        0 => (sin, cos),
+        1 => (cos, -sin),
+        2 => (-sin, -cos),
+        _ => (-cos, sin),
+    };
+    (sin as f32, cos as f32)
 }
 
 /// Fixed-point scale of the arc edge vectors (2^20).
@@ -1231,7 +1827,7 @@ mod tests {
             fills: 0,
         };
         let center = Point::new(48, 48);
-        chart.draw_arcs(center, &mut frame).unwrap();
+        chart.draw_arcs_ring(center, &mut frame).unwrap();
         // One span per row of the right half ring, a few more where zones meet.
         assert!(frame.fills > 80 && frame.fills < 110, "{}", frame.fills);
         let mut zones = [0usize; 3];
@@ -1253,6 +1849,347 @@ mod tests {
         // The default zones cover 30%, 40% and 30% of the arc.
         assert!(zones.iter().all(|&n| n > 200), "{zones:?}");
         assert!(zones[0].abs_diff(zones[2]) < 20, "{zones:?}");
+    }
+
+    /// The arcs drawn as line segments, checked against the same thick
+    /// `Line`s drawn one by one.
+    #[cfg(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "integer-math",
+        feature = "cordic-math"
+    ))]
+    mod arc_segments {
+        use super::*;
+
+        const SIDE: usize = 200;
+
+        /// Frame that takes runs and pixels alike and counts the pixels
+        /// that arrive through `draw_iter`.
+        struct Frame {
+            px: [[Option<Rgb565>; SIDE]; SIDE],
+            /// Target position of `px[0][0]`.
+            origin: Point,
+            draw_iter_pixels: usize,
+        }
+
+        impl Frame {
+            fn new(origin: Point) -> Self {
+                Self {
+                    px: [[None; SIDE]; SIDE],
+                    origin,
+                    draw_iter_pixels: 0,
+                }
+            }
+
+            fn set(&mut self, p: Point, c: Rgb565) {
+                let p = p - self.origin;
+                if p.x >= 0 && p.y >= 0 && (p.x as usize) < SIDE && (p.y as usize) < SIDE {
+                    self.px[p.y as usize][p.x as usize] = Some(c);
+                }
+            }
+
+            fn lit(&self) -> usize {
+                self.px.iter().flatten().filter(|c| c.is_some()).count()
+            }
+        }
+
+        impl Dimensions for Frame {
+            fn bounding_box(&self) -> Rectangle {
+                Rectangle::new(self.origin, Size::new(SIDE as u32, SIDE as u32))
+            }
+        }
+
+        impl DrawTarget for Frame {
+            type Color = Rgb565;
+            type Error = core::convert::Infallible;
+
+            fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+            where
+                I: IntoIterator<Item = Pixel<Rgb565>>,
+            {
+                for Pixel(p, c) in pixels {
+                    self.draw_iter_pixels += 1;
+                    self.set(p, c);
+                }
+                Ok(())
+            }
+
+            fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+            where
+                I: IntoIterator<Item = Rgb565>,
+            {
+                // Runs never leave the target.
+                assert_eq!(area.intersection(&self.bounding_box()), *area);
+                let mut colors = colors.into_iter();
+                for p in area.points() {
+                    self.set(p, colors.next().expect("a colour for every pixel"));
+                }
+                assert!(colors.next().is_none());
+                Ok(())
+            }
+
+            fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+                assert_eq!(area.intersection(&self.bounding_box()), *area);
+                for p in area.points() {
+                    self.set(p, color);
+                }
+                Ok(())
+            }
+        }
+
+        fn chart(
+            gauge_type: GaugeType,
+            radius: u32,
+            background_width: u32,
+            value_width: u32,
+        ) -> GaugeChart<Rgb565> {
+            let mut chart = GaugeChart::<Rgb565>::builder()
+                .gauge_type(gauge_type)
+                .radius(radius)
+                .add_threshold_zone(20.0, 45.0, Rgb565::CYAN)
+                .add_threshold_zone(60.0, 61.0, Rgb565::MAGENTA)
+                .build()
+                .unwrap();
+            chart.style.arc_style.background_width = background_width;
+            chart.style.arc_style.value_width = value_width;
+            chart
+        }
+
+        /// Draw the arcs of `chart` around `center` into a frame at `origin`
+        /// and compare them with the strokes' `Line`s drawn in order.
+        /// Returns the number of pixels drawn.
+        fn compare(chart: &GaugeChart<Rgb565>, center: Point, origin: Point) -> usize {
+            let mut got = Frame::new(origin);
+            assert!(chart.segments_drawable(center, got.bounding_box()));
+            chart.draw_arcs(center, &mut got).unwrap();
+            assert_eq!(got.draw_iter_pixels, 0);
+
+            let mut want = Frame::new(origin);
+            let radius = chart.style.arc_style.radius;
+            for index in 0..=chart.style.threshold_zones.len() {
+                let Some(stroke) = chart.arc_stroke(index) else {
+                    continue;
+                };
+                for k in 0..stroke.segments {
+                    Line::new(
+                        stroke.point(center, radius, k),
+                        stroke.point(center, radius, k + 1),
+                    )
+                    .into_styled(PrimitiveStyle::with_stroke(
+                        chart.arc_color(index as u8),
+                        stroke.width,
+                    ))
+                    .draw(&mut want)
+                    .unwrap();
+                }
+            }
+            for (y, (g, w)) in got.px.iter().zip(want.px.iter()).enumerate() {
+                for (x, (g, w)) in g.iter().zip(w.iter()).enumerate() {
+                    assert_eq!(
+                        g,
+                        w,
+                        "({x}, {y}): {:?} r={radius} widths {}/{} centre {center:?}",
+                        chart.gauge_type,
+                        chart.style.arc_style.background_width,
+                        chart.style.arc_style.value_width,
+                    );
+                }
+            }
+            want.lit()
+        }
+
+        const TYPES: [GaugeType; 5] = [
+            GaugeType::Semicircle,
+            GaugeType::ThreeQuarter,
+            GaugeType::FullCircle,
+            GaugeType::Custom {
+                start_angle: 30.0,
+                end_angle: 400.0,
+            },
+            GaugeType::Custom {
+                start_angle: 200.0,
+                end_angle: -90.0,
+            },
+        ];
+
+        /// Stroke widths from 1 to wider than the radius, even and odd, the
+        /// zones narrower and wider than the background.
+        #[test]
+        fn test_arc_segments_match_lines_for_every_width() {
+            let mut lit = 0;
+            for gauge_type in TYPES {
+                for (radius, background_width, value_width) in [
+                    (60, 1, 1),
+                    (60, 2, 5),
+                    (60, 3, 2),
+                    (61, 8, 8),
+                    (60, 9, 13),
+                    (60, 20, 7),
+                    (40, 45, 31),
+                    (10, 30, 30),
+                    (0, 8, 8),
+                    (60, 0, 8),
+                    (60, 8, 0),
+                ] {
+                    let chart = chart(gauge_type, radius, background_width, value_width);
+                    lit += compare(&chart, Point::new(100, 100), Point::zero());
+                }
+            }
+            assert!(lit > 100_000, "{lit}");
+        }
+
+        /// Gauges larger than the frame: segments longer and wider than the
+        /// 32-column mask, cut by every edge of the target, and a target
+        /// away from the origin.
+        #[test]
+        fn test_arc_segments_match_lines_for_large_gauges() {
+            let mut lit = 0;
+            for gauge_type in TYPES {
+                for (radius, width) in [(150, 8), (300, 8), (300, 45), (700, 20), (2000, 3)] {
+                    let chart = chart(gauge_type, radius, width, width);
+                    let r = radius as i32;
+                    for center in [
+                        Point::new(100, 100),
+                        Point::new(100 - r, 100),
+                        Point::new(100 + r, 90),
+                        Point::new(110, 100 - r),
+                        Point::new(90, 100 + r),
+                        Point::new(100 - r * 7 / 10, 100 - r * 7 / 10),
+                    ] {
+                        lit += compare(&chart, center, Point::zero());
+                    }
+                    // The same piece of the gauge on a target elsewhere.
+                    let far = Point::new(-70_000, 123_456);
+                    lit += compare(&chart, far + Point::new(100 - r, 100), far);
+                }
+            }
+            assert!(lit > 100_000, "{lit}");
+        }
+
+        /// Gauges whose segments embedded-graphics cannot stroke, or that
+        /// would take unbounded time, get the ring instead.
+        #[test]
+        fn test_segments_drawable_limits() {
+            let bounds = Rectangle::new(Point::zero(), Size::new(320, 240));
+            let center = Point::new(160, 120);
+            let ok = |chart: &GaugeChart<Rgb565>| chart.segments_drawable(center, bounds);
+            assert!(ok(&chart(GaugeType::Semicircle, 100, 8, 8)));
+            assert!(ok(&chart(GaugeType::FullCircle, MAX_SEGMENT_RADIUS, 1, 1)));
+            // Radius, stroke width times segment length, angles.
+            assert!(!ok(&chart(
+                GaugeType::Semicircle,
+                MAX_SEGMENT_RADIUS + 1,
+                8,
+                8
+            )));
+            assert!(!ok(&chart(GaugeType::Semicircle, u32::MAX, 8, 8)));
+            assert!(!ok(&chart(GaugeType::Semicircle, 100, 5000, 8)));
+            assert!(!ok(&chart(GaugeType::Semicircle, 100, 8, u32::MAX)));
+            assert!(!ok(&chart(GaugeType::FullCircle, 8000, 30, 30)));
+            for (start_angle, end_angle) in [
+                (f32::NAN, 90.0),
+                (0.0, f32::INFINITY),
+                (-1.0e6, 1.0e6),
+                // More zone segments than `MAX_ARC_SEGMENTS`.
+                (0.0, 30_000.0),
+            ] {
+                let custom = GaugeType::Custom {
+                    start_angle,
+                    end_angle,
+                };
+                assert!(!ok(&chart(custom, 100, 8, 8)), "{start_angle}..{end_angle}");
+            }
+            // Centre near the `i32` limits, target wider than the cache.
+            let small = chart(GaugeType::Semicircle, 100, 8, 8);
+            assert!(!small.segments_drawable(Point::new(i32::MAX - 5, 0), bounds));
+            let wide = Rectangle::new(Point::zero(), Size::new(MAX_BAND_WIDTH + 1, 240));
+            assert!(!small.segments_drawable(center, wide));
+        }
+
+        /// What the group skipping in `arc_stroke_band` relies on: with
+        /// accurate trigonometry an end point is within `radius / 64` pixels
+        /// (and one for the truncation) of the true circle.
+        #[test]
+        fn test_arc_points_are_on_the_circle() {
+            extern crate std;
+            if !ACCURATE_TRIG {
+                return;
+            }
+            for radius in [1u32, 80, 1000, MAX_SEGMENT_RADIUS] {
+                let slack = (radius / 64) as f64 + 1.0;
+                for background in [true, false] {
+                    for step in -4000..=4000 {
+                        let degrees = step as f32 * 0.37;
+                        let (dx, dy) = arc_offset(radius, degrees.to_radians(), background);
+                        let angle = (degrees as f64).to_radians();
+                        let (x, y) = (radius as f64 * angle.cos(), radius as f64 * angle.sin());
+                        assert!(
+                            (dx as f64 - x).abs() <= slack && (dy as f64 - y).abs() <= slack,
+                            "r={radius} {degrees} deg: ({dx}, {dy}), true ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+
+        /// What the segment skipping in `arc_stroke_band` relies on: a thick
+        /// line stays within its width plus 2 of the box around its ends.
+        #[test]
+        fn test_thick_line_stays_within_its_width_of_its_ends() {
+            let mut seed = 12_345u32;
+            let mut next = |n: u32| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) % n
+            };
+            for _ in 0..3000 {
+                let p = Point::new(next(200) as i32, next(200) as i32);
+                let q = match next(8) {
+                    0 => p,
+                    1 => p + Point::new(next(60) as i32 - 30, 0),
+                    2 => p + Point::new(0, next(60) as i32 - 30),
+                    _ => p + Point::new(next(120) as i32 - 60, next(120) as i32 - 60),
+                };
+                let width = next(50) + 1;
+                let margin = width as i32 + 2;
+                let style = PrimitiveStyle::with_stroke(Rgb565::RED, width);
+                for Pixel(at, _) in Line::new(p, q).into_styled(style).pixels() {
+                    assert!(
+                        at.x >= p.x.min(q.x) - margin
+                            && at.x <= p.x.max(q.x) + margin
+                            && at.y >= p.y.min(q.y) - margin
+                            && at.y <= p.y.max(q.y) + margin,
+                        "{p:?}-{q:?} width {width}: pixel {at:?}"
+                    );
+                }
+            }
+        }
+
+        /// `integer-math` end points are those of `libm-math`: an `f32`
+        /// product of the `f32` nearest to the true sine and cosine.
+        #[cfg(all(
+            feature = "integer-math",
+            not(any(
+                feature = "floating-point",
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        ))]
+        #[test]
+        fn test_sin_cos_rounded_is_the_nearest_f32() {
+            extern crate std;
+            for step in -40_000..=40_000 {
+                let radians = (step as f32 * 0.09).to_radians();
+                let (sin, cos) = sin_cos_rounded(radians);
+                let x = radians as f64;
+                assert_eq!(sin, x.sin() as f32, "sin({radians})");
+                assert_eq!(cos, x.cos() as f32, "cos({radians})");
+            }
+            // Exact where it matters most: the axes.
+            assert_eq!(sin_cos_rounded(0.0), (0.0, 1.0));
+        }
     }
 
     /// The needle tip matches an `f32` reference within 1 px (the

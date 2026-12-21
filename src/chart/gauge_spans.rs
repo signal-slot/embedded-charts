@@ -18,6 +18,13 @@
 //!
 //! The wrapper uses no heap: its state is the wrapped reference, the clip
 //! rectangle and one pending run.
+//!
+//! [`BandCache`] serves the gauge's arcs, which are many short thick `Line`s
+//! drawn over each other. It keeps the pixels of a band of
+//! [`BAND_ROWS`] rows as runs per row, later pixels over earlier ones, and
+//! writes each run once: a run of one colour as `fill_solid`, touching runs
+//! of several colours as one `fill_contiguous`, and equal runs on consecutive
+//! rows as one taller rectangle. Its state is 192 bytes.
 
 use embedded_graphics::{
     draw_target::DrawTarget,
@@ -172,6 +179,243 @@ where
     }
 }
 
+/// Rows of one [`BandCache`] band.
+pub(crate) const BAND_ROWS: usize = 12;
+
+/// Runs a [`BandCache`] row holds before it is written out early.
+const ROW_RUNS: usize = 4;
+
+/// Widest band a [`BandCache`] can hold, in pixels (13 bits).
+pub(crate) const MAX_BAND_WIDTH: u32 = 1 << 13;
+
+/// Most colour indices a [`BandCache`] tells apart.
+#[cfg(test)]
+const MAX_BAND_COLORS: u8 = 63;
+
+/// An unused run slot. Sorts after every run.
+const EMPTY: u32 = u32::MAX;
+
+/// A run: first column (13 bits), length minus one (13 bits) and colour
+/// index (6 bits), most significant first, so that runs sort by column.
+#[inline]
+fn pack(first: u32, last: u32, color: u8) -> u32 {
+    (first << 19) | ((last - first) << 6) | color as u32
+}
+
+#[inline]
+fn first(run: u32) -> u32 {
+    run >> 19
+}
+
+#[inline]
+fn last(run: u32) -> u32 {
+    first(run) + ((run >> 6) & 0x1fff)
+}
+
+#[inline]
+fn color(run: u32) -> u8 {
+    (run & 0x3f) as u8
+}
+
+/// Whether `b` starts in the column after `a` ends.
+#[inline]
+fn touches(a: u32, b: u32) -> bool {
+    a != EMPTY && b != EMPTY && last(a) + 1 == first(b)
+}
+
+/// Write-combining cache for one band of [`BAND_ROWS`] rows.
+///
+/// [`BandCache::set`] records a pixel by row, column and colour index; a
+/// later pixel replaces an earlier one at the same place. Each row holds up
+/// to [`ROW_RUNS`] runs; when a row would need more, some of its runs are
+/// written to the target early, which keeps the drawing order: what is
+/// written early is older than everything that reaches the cache later.
+/// [`BandCache::flush`] writes the rest.
+///
+/// Columns are relative to the `origin` given to `flush` and must be below
+/// [`MAX_BAND_WIDTH`]; colour indices are mapped to colours by the `palette`
+/// closure when a run is written.
+pub(crate) struct BandCache {
+    rows: [[u32; ROW_RUNS]; BAND_ROWS],
+}
+
+impl BandCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            rows: [[EMPTY; ROW_RUNS]; BAND_ROWS],
+        }
+    }
+
+    /// Record the pixels `from..=to` of `row` with colour index `index`.
+    ///
+    /// `origin` is the target position of column 0, row 0.
+    #[inline(never)]
+    pub(crate) fn set<D, P>(
+        &mut self,
+        row: usize,
+        (from, to): (u32, u32),
+        index: u8,
+        origin: Point,
+        palette: &P,
+        target: &mut D,
+    ) -> Result<(), D::Error>
+    where
+        D: DrawTarget,
+        P: Fn(u8) -> D::Color,
+    {
+        let runs = self.rows[row];
+        // The row with the pixels put in: what is left of the runs before
+        // them, the pixels, what is right of them. At most two runs more: a
+        // run around the pixels becomes two.
+        let mut next = [EMPTY; ROW_RUNS + 2];
+        let mut n = 0;
+        let mut push = |run: u32| {
+            if n > 0 && color(next[n - 1]) == color(run) && touches(next[n - 1], run) {
+                next[n - 1] = pack(first(next[n - 1]), last(run), color(run));
+            } else {
+                next[n] = run;
+                n += 1;
+            }
+        };
+        for &run in runs.iter() {
+            if run != EMPTY && first(run) < from {
+                push(pack(first(run), last(run).min(from - 1), color(run)));
+            }
+        }
+        push(pack(from, to, index));
+        for &run in runs.iter() {
+            if run != EMPTY && last(run) > to {
+                push(pack(first(run).max(to + 1), last(run), color(run)));
+            }
+        }
+
+        // Too many runs: write some out. Whatever is in the cache is newer
+        // than everything on the target, so any of it may go first. Runs
+        // that touch go together, and those far from the new pixels first:
+        // they are the least likely to change again.
+        while n > ROW_RUNS {
+            let mut head = 1;
+            while head < n && touches(next[head - 1], next[head]) {
+                head += 1;
+            }
+            let mut tail = n - 1;
+            while tail > 0 && touches(next[tail - 1], next[tail]) {
+                tail -= 1;
+            }
+            let before = from.saturating_sub(last(next[head - 1]));
+            let after = first(next[tail]).saturating_sub(to);
+            let (start, end) = if tail < head || before >= after {
+                (0, head)
+            } else {
+                (tail, n)
+            };
+            write_group(&next[start..end], row, 1, origin, palette, target)?;
+            next.copy_within(end.., start);
+            n -= end - start;
+            next[n..].fill(EMPTY);
+        }
+        self.rows[row].copy_from_slice(&next[..ROW_RUNS]);
+        Ok(())
+    }
+
+    /// Write everything and clear the cache.
+    #[inline(never)]
+    pub(crate) fn flush<D, P>(
+        &mut self,
+        origin: Point,
+        palette: &P,
+        target: &mut D,
+    ) -> Result<(), D::Error>
+    where
+        D: DrawTarget,
+        P: Fn(u8) -> D::Color,
+    {
+        for row in 0..BAND_ROWS {
+            while self.rows[row][0] != EMPTY {
+                let (group, len) = self.take_group(row);
+                // The same runs on the rows below make one rectangle.
+                let mut height = 1;
+                while row + height < BAND_ROWS && self.take_equal(row + height, &group[..len]) {
+                    height += 1;
+                }
+                write_group(&group[..len], row, height as u32, origin, palette, target)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove and return the first runs of `row` that touch each other.
+    fn take_group(&mut self, row: usize) -> ([u32; ROW_RUNS], usize) {
+        let runs = &mut self.rows[row];
+        let mut len = 1;
+        while len < ROW_RUNS && touches(runs[len - 1], runs[len]) {
+            len += 1;
+        }
+        let mut group = [EMPTY; ROW_RUNS];
+        group[..len].copy_from_slice(&runs[..len]);
+        remove(runs, 0, len);
+        (group, len)
+    }
+
+    /// Remove `group` from `row` if the row has exactly these runs and no
+    /// other run touches them.
+    fn take_equal(&mut self, row: usize, group: &[u32]) -> bool {
+        let runs = &mut self.rows[row];
+        let Some(at) = runs.iter().position(|&run| run == group[0]) else {
+            return false;
+        };
+        let end = at + group.len();
+        if end > ROW_RUNS || runs[at..end] != *group {
+            return false;
+        }
+        if (at > 0 && touches(runs[at - 1], runs[at]))
+            || (end < ROW_RUNS && touches(runs[end - 1], runs[end]))
+        {
+            return false;
+        }
+        remove(runs, at, group.len());
+        true
+    }
+}
+
+/// Remove `count` runs at `at`, moving the later ones down.
+fn remove(runs: &mut [u32; ROW_RUNS], at: usize, count: usize) {
+    runs.copy_within(at + count.., at);
+    runs[ROW_RUNS - count..].fill(EMPTY);
+}
+
+/// Write touching runs, `height` rows tall, as one call.
+fn write_group<D, P>(
+    group: &[u32],
+    row: usize,
+    height: u32,
+    origin: Point,
+    palette: &P,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    D: DrawTarget,
+    P: Fn(u8) -> D::Color,
+{
+    let start = first(group[0]);
+    let end = last(group[group.len() - 1]);
+    let area = Rectangle::new(
+        Point::new(origin.x + start as i32, origin.y + row as i32),
+        Size::new(end - start + 1, height),
+    );
+    if group.len() == 1 {
+        return target.fill_solid(&area, palette(color(group[0])));
+    }
+    target.fill_contiguous(
+        &area,
+        (0..height).flat_map(|_| {
+            group.iter().flat_map(|&run| {
+                core::iter::repeat_n(palette(color(run)), (last(run) - first(run) + 1) as usize)
+            })
+        }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +436,7 @@ mod tests {
         draw_iter_calls: u32,
         draw_iter_pixels: u32,
         fill_solid_calls: u32,
+        fill_contiguous_calls: u32,
     }
 
     impl CountingFb {
@@ -201,12 +446,13 @@ mod tests {
                 draw_iter_calls: 0,
                 draw_iter_pixels: 0,
                 fill_solid_calls: 0,
+                fill_contiguous_calls: 0,
             }
         }
 
         /// Single-pixel writes plus fill calls: what each costs a display bus.
         fn writes(&self) -> u32 {
-            self.draw_iter_pixels + self.fill_solid_calls
+            self.draw_iter_pixels + self.fill_solid_calls + self.fill_contiguous_calls
         }
 
         fn set(&mut self, p: Point, c: Rgb565) {
@@ -235,6 +481,20 @@ mod tests {
                 self.draw_iter_pixels += 1;
                 self.set(p, c);
             }
+            Ok(())
+        }
+
+        fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Self::Color>,
+        {
+            self.fill_contiguous_calls += 1;
+            let mut colors = colors.into_iter();
+            for p in area.points() {
+                // The cache hands over exactly one colour per pixel.
+                self.set(p, colors.next().expect("a colour for every pixel"));
+            }
+            assert!(colors.next().is_none(), "more colours than pixels");
             Ok(())
         }
 
@@ -516,5 +776,171 @@ mod tests {
         );
         spans.finish().unwrap();
         assert_eq!(fb.writes(), 0);
+    }
+
+    // ---- BandCache ----
+
+    fn palette(index: u8) -> Rgb565 {
+        PALETTE[index as usize]
+    }
+
+    /// Paint `runs` (row, first column, last column, colour index) into a
+    /// frame directly and through a `BandCache` at `origin`, flushing the
+    /// cache where `flush_after` says so; assert the frames are equal and
+    /// return the cache's frame.
+    fn band_compare(
+        runs: &[(usize, u32, u32, u8)],
+        origin: Point,
+        flush_after: impl Fn(usize) -> bool,
+    ) -> CountingFb {
+        let mut direct = CountingFb::new();
+        let mut cached = CountingFb::new();
+        let mut cache = BandCache::new();
+        for (i, &(row, from, to, index)) in runs.iter().enumerate() {
+            let area = Rectangle::new(
+                origin + Point::new(from as i32, row as i32),
+                Size::new(to - from + 1, 1),
+            );
+            direct.fill_solid(&area, palette(index)).unwrap();
+            cache
+                .set(row, (from, to), index, origin, &palette, &mut cached)
+                .unwrap();
+            if flush_after(i) {
+                cache.flush(origin, &palette, &mut cached).unwrap();
+            }
+        }
+        cache.flush(origin, &palette, &mut cached).unwrap();
+        assert!(
+            cache.rows.iter().flatten().all(|&run| run == EMPTY),
+            "flush leaves the cache empty"
+        );
+        assert!(direct.pixels == cached.pixels, "frame buffers differ");
+        assert_eq!(cached.draw_iter_pixels, 0);
+        cached
+    }
+
+    #[test]
+    fn band_run_packing_round_trips() {
+        for (from, to, index) in [
+            (0, 0, 0),
+            (0, MAX_BAND_WIDTH - 1, MAX_BAND_COLORS - 1),
+            (MAX_BAND_WIDTH - 1, MAX_BAND_WIDTH - 1, 8),
+            (17, 4000, 3),
+        ] {
+            let run = pack(from, to, index);
+            assert_ne!(run, EMPTY);
+            assert_eq!((first(run), last(run), color(run)), (from, to, index));
+        }
+        // Runs sort by their first column, and an empty slot after all.
+        assert!(pack(3, 900, 5) < pack(4, 4, 0));
+        assert!(pack(MAX_BAND_WIDTH - 1, MAX_BAND_WIDTH - 1, 8) < EMPTY);
+    }
+
+    #[test]
+    fn band_equal_rows_become_one_rectangle() {
+        // The same run on five rows, then a different one.
+        let mut runs = [(0, 10, 19, 0); 6];
+        for (row, run) in runs.iter_mut().enumerate() {
+            run.0 = row;
+        }
+        runs[5] = (5, 11, 19, 0);
+        let fb = band_compare(&runs, Point::new(3, 4), |_| false);
+        assert_eq!(fb.fill_solid_calls, 2);
+        assert_eq!(fb.fill_contiguous_calls, 0);
+    }
+
+    #[test]
+    fn band_touching_colours_are_one_fill_contiguous() {
+        // Three colours side by side on two rows, and one run apart.
+        let runs = [
+            (2, 4, 9, 0),
+            (2, 10, 15, 1),
+            (2, 16, 20, 2),
+            (3, 4, 9, 0),
+            (3, 10, 15, 1),
+            (3, 16, 20, 2),
+            (3, 30, 33, 2),
+        ];
+        let fb = band_compare(&runs, Point::new(0, 0), |_| false);
+        assert_eq!(fb.fill_contiguous_calls, 1);
+        assert_eq!(fb.fill_solid_calls, 1);
+    }
+
+    #[test]
+    fn band_later_pixels_replace_earlier_ones() {
+        let runs = [
+            (0, 0, 30, 0),
+            // Inside: splits the run.
+            (0, 10, 12, 1),
+            // Over the left end, over a boundary, and the same colour again.
+            (0, 0, 3, 2),
+            (0, 11, 20, 3),
+            (0, 15, 16, 3),
+            // Everything.
+            (1, 5, 9, 0),
+            (1, 20, 25, 1),
+            (1, 0, 40, 2),
+            // Joins two runs of its colour.
+            (2, 0, 4, 1),
+            (2, 6, 9, 1),
+            (2, 5, 5, 1),
+        ];
+        let fb = band_compare(&runs, Point::new(7, 9), |_| false);
+        // Rows 1 and 2 end as one run each. Row 0 needs five runs, one more
+        // than a row holds: they are written early, and the pixels that
+        // follow once more.
+        assert_eq!(fb.fill_solid_calls + fb.fill_contiguous_calls, 4);
+    }
+
+    #[test]
+    fn band_full_rows_write_runs_early_in_order() {
+        // More runs than a row holds, then pixels over all of them.
+        let mut runs = [(4, 0, 0, 0); 14];
+        for (i, run) in runs.iter_mut().take(12).enumerate() {
+            *run = (4, 4 * i as u32, 4 * i as u32 + 1, (i % 4) as u8);
+        }
+        runs[12] = (4, 0, 50, 3);
+        runs[13] = (4, 20, 21, 0);
+        band_compare(&runs, Point::new(1, 1), |_| false);
+    }
+
+    #[test]
+    fn band_random_runs_match_direct_painting() {
+        for seed in [1, 7, 42, 0xdead_beef, 12_345_678] {
+            let mut rng = Lcg(seed);
+            let mut runs = [(0usize, 0u32, 0u32, 0u8); 400];
+            for run in runs.iter_mut() {
+                let from = rng.below(50);
+                let len = match rng.below(3) {
+                    0 => 1,
+                    1 => rng.below(4) + 1,
+                    _ => rng.below(30) + 1,
+                };
+                *run = (
+                    rng.below(BAND_ROWS as u32) as usize,
+                    from,
+                    (from + len - 1).min(55),
+                    rng.below(4) as u8,
+                );
+            }
+            band_compare(&runs, Point::new(4, 20), |_| false);
+            // The same with flushes in between, as between two bands.
+            band_compare(&runs, Point::new(4, 20), |i| i % 37 == 36);
+        }
+    }
+
+    #[test]
+    fn band_disjoint_pixels_are_written_once() {
+        // Thick-line-like rows that shift by a column per row: no run is
+        // written twice when no row overflows.
+        let mut runs = [(0usize, 0u32, 0u32, 0u8); 2 * BAND_ROWS];
+        for row in 0..BAND_ROWS {
+            runs[2 * row] = (row, row as u32, row as u32 + 7, 0);
+            runs[2 * row + 1] = (row, row as u32 + 2, row as u32 + 5, 1);
+        }
+        let fb = band_compare(&runs, Point::new(0, 0), |_| false);
+        // One group of three touching runs per row.
+        assert_eq!(fb.fill_contiguous_calls, BAND_ROWS as u32);
+        assert_eq!(fb.fill_solid_calls, 0);
     }
 }

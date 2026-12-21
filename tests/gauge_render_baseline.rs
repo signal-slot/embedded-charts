@@ -1,10 +1,13 @@
 //! Pixel baseline for gauge charts (lit-pixel count and FNV-1a frame hash).
 //!
-//! Pins the span-filled arcs (exact ring `radius ± width / 2`, zone edges by
-//! integer cross products) plus the `Line` needle and `Circle` hub, so a later
-//! rewrite can report exactly which pixels change. Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
-//! every scenario's frame as text (`.` untouched, otherwise the raw color in
-//! hex) on stderr.
+//! Pins the arcs and zones as the thick `Line` segments of 0.4.0 (60 for the
+//! background, one per 3 degrees or more for each zone) plus the `Line`
+//! needle and `Circle` hub. The `floating-point` table is the one pinned in
+//! 967579d, before the arcs were written as runs; the `libm-math`,
+//! `fixed-point` and `cordic-math` tables equal what that commit's tree
+//! renders under those backends. Set `GAUGE_DUMP=1` and run with
+//! `--nocapture` to dump every scenario's frame as text (`.` untouched,
+//! otherwise the raw color in hex) on stderr.
 //!
 //! Every math backend has its own table, picked with the backend precedence
 //! of `embedded_charts::math` (`floating-point` > `libm-math` > `fixed-point`
@@ -202,35 +205,35 @@ fn render(s: &Scenario) -> Fb {
 /// (name, lit pixels, frame hash) under `floating-point`.
 #[cfg(feature = "floating-point")]
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1177, 0xe9d5c33dabec6dff),
-    ("semi_mid", 1179, 0xfb893c00a35dd757),
-    ("semi_max", 1179, 0x8126731741f5ebcf),
-    ("semi_mid_bg", 12288, 0x8f2b1e1fac1e8112),
-    ("semi_mid_extra_zone", 1179, 0x6afdfca98b30d57f),
-    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
-    ("threeq_min", 1667, 0xd624d1a67dc0cbd7),
-    ("threeq_mid", 1683, 0x2e6c8568314038d7),
-    ("threeq_max_bg_extra", 12288, 0x3a0b318385acb519),
-    ("full_min", 2184, 0x527104feb766f609),
-    ("full_mid", 2182, 0x1dbcd03e3f08bff9),
-    ("full_max_bg", 12288, 0x47923004272add49),
+    ("semi_min", 1225, 0x1a1db005cc50877e),
+    ("semi_mid", 1227, 0x8b2f8bb1bbe70906),
+    ("semi_max", 1227, 0x539a934d1e01f0d6),
+    ("semi_mid_bg", 12288, 0x5bd014bca3da538b),
+    ("semi_mid_extra_zone", 1227, 0x92c1a09ee3d1fc11),
+    ("semi_mid_line_needle", 1207, 0x25ee2bc5d6bf6976),
+    ("threeq_min", 1790, 0x64a7f1106484bb84),
+    ("threeq_mid", 1806, 0x004bb05dda3cce74),
+    ("threeq_max_bg_extra", 12288, 0x0463a200e59baa98),
+    ("full_min", 2332, 0x65befbab48ff4f3d),
+    ("full_mid", 2330, 0x72928494c81694ed),
+    ("full_max_bg", 12288, 0x2902d45465ee1569),
 ];
 
 /// Same under `libm-math`.
 #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1177, 0xe9d5c33dabec6dff),
-    ("semi_mid", 1179, 0xfb893c00a35dd757),
-    ("semi_max", 1179, 0x8126731741f5ebcf),
-    ("semi_mid_bg", 12288, 0x8f2b1e1fac1e8112),
-    ("semi_mid_extra_zone", 1179, 0x16dbf186fd6df1b3),
-    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
-    ("threeq_min", 1667, 0xd624d1a67dc0cbd7),
-    ("threeq_mid", 1683, 0x2e6c8568314038d7),
-    ("threeq_max_bg_extra", 12288, 0xcfb52bfd45e7d85a),
-    ("full_min", 2184, 0x1371fd2c56bde66c),
-    ("full_mid", 2182, 0x27ba92b9b293f554),
-    ("full_max_bg", 12288, 0x6629a747c1389a74),
+    ("semi_min", 1224, 0x27c32a6bde7016a5),
+    ("semi_mid", 1226, 0xfd7b3d54f79cc2bd),
+    ("semi_max", 1226, 0x2b6bf869689bd9ed),
+    ("semi_mid_bg", 12288, 0x03ec11d1aba4822d),
+    ("semi_mid_extra_zone", 1226, 0x11e193e3ba653632),
+    ("semi_mid_line_needle", 1206, 0xe9713ed26edba15d),
+    ("threeq_min", 1773, 0x7529353b3d374213),
+    ("threeq_mid", 1789, 0x6c5d6a75fa7bdf83),
+    ("threeq_max_bg_extra", 12288, 0x3b52802a41393b02),
+    ("full_min", 2332, 0xa53981cc43a2c0b9),
+    ("full_mid", 2330, 0xa6588b14edec1ab9),
+    ("full_max_bg", 12288, 0xf8f70023d9fe30e1),
 ];
 
 /// Same under `fixed-point`.
@@ -239,18 +242,18 @@ const PINNED: [(&str, usize, u64); 12] = [
     not(any(feature = "floating-point", feature = "libm-math"))
 ))]
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1175, 0xb6a5a952562f9c5e),
-    ("semi_mid", 1177, 0xb57fbd1a0554e206),
-    ("semi_max", 1177, 0xe2d90ee4c69e546e),
-    ("semi_mid_bg", 12288, 0xbc0b708228063cc3),
-    ("semi_mid_extra_zone", 1177, 0xf875d9179e0b5736),
-    ("semi_mid_line_needle", 1157, 0x1255dcc9eff5dd56),
-    ("threeq_min", 1661, 0x21b8a5839971a44a),
-    ("threeq_mid", 1675, 0x172999c8a17170e2),
-    ("threeq_max_bg_extra", 12288, 0x9c78efea3e0ad098),
-    ("full_min", 2182, 0x3f26ffde4f350591),
-    ("full_mid", 2180, 0x270e227e2be7d721),
-    ("full_max_bg", 12288, 0xdc5ec1d341113785),
+    ("semi_min", 1215, 0x94424bf401451dea),
+    ("semi_mid", 1217, 0x9fc223c5f4412932),
+    ("semi_max", 1217, 0x8cce6e29a0e3a0aa),
+    ("semi_mid_bg", 12288, 0x9f5446cdaca6a557),
+    ("semi_mid_extra_zone", 1217, 0xe9f1e668f288c451),
+    ("semi_mid_line_needle", 1197, 0xdc15ee53858fce12),
+    ("threeq_min", 1761, 0x5e233fe1ca528113),
+    ("threeq_mid", 1775, 0x6016a6864d866feb),
+    ("threeq_max_bg_extra", 12288, 0xf7e80181b88d733a),
+    ("full_min", 2305, 0x8d203649c3e6d70f),
+    ("full_mid", 2303, 0x3e08845c38e7c257),
+    ("full_max_bg", 12288, 0xe90956455603cfba),
 ];
 
 /// Same under `cordic-math`.
@@ -263,24 +266,25 @@ const PINNED: [(&str, usize, u64); 12] = [
     ))
 ))]
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1175, 0x07b05b7edee2506f),
-    ("semi_mid", 1177, 0x035d6625968f90d7),
-    ("semi_max", 1177, 0x6565caa2353484a7),
-    ("semi_mid_bg", 12288, 0x76589c5d232e63aa),
-    ("semi_mid_extra_zone", 1177, 0x51506d2a5d8550e3),
-    ("semi_mid_line_needle", 1157, 0x2ec748f48043edc7),
-    ("threeq_min", 1661, 0x77741e8af07a2abf),
-    ("threeq_mid", 1675, 0x778eb827bbd2ae3f),
-    ("threeq_max_bg_extra", 12288, 0x81306d86805a68ce),
-    ("full_min", 2182, 0x7a463de054866b04),
-    ("full_mid", 2180, 0x58e53bc7ac4f02e4),
-    ("full_max_bg", 12288, 0x9a9fa22b67092d78),
+    ("semi_min", 1214, 0x9612a3015feba098),
+    ("semi_mid", 1216, 0xf88052e455c4db60),
+    ("semi_max", 1216, 0x3aee798562734e40),
+    ("semi_mid_bg", 12288, 0x89eea37b80cd86ac),
+    ("semi_mid_extra_zone", 1216, 0xdf286674cc6ad637),
+    ("semi_mid_line_needle", 1196, 0xdfa668df3230eac0),
+    ("threeq_min", 1767, 0xf5897ebb9fae6fd7),
+    ("threeq_mid", 1781, 0xdd141ae31acf7a47),
+    ("threeq_max_bg_extra", 12288, 0x8f4fe32c6bcfefc6),
+    ("full_min", 2318, 0x81cc7784de3de6a8),
+    ("full_mid", 2316, 0x395e08268fa91ca8),
+    ("full_max_bg", 12288, 0x827439b84711ccb0),
 ];
 
 /// Same under `integer-math`.
 ///
-/// Every frame equals the `libm-math` one: the gauge takes its directions
-/// from an `f32` polynomial under this backend, and the needle end is scaled
+/// Every frame equals the `libm-math` one: under this backend the gauge takes
+/// the arc end points from a correctly rounded `f32` sine and cosine and the
+/// needle's direction from an `f32` polynomial, and the needle end is scaled
 /// once. (Earlier the needle end was scaled by 1000 twice, which panicked in
 /// `embedded-graphics`; fixed by 0c09897, 368605d and 7744db8.)
 #[cfg(all(
@@ -293,18 +297,18 @@ const PINNED: [(&str, usize, u64); 12] = [
     ))
 ))]
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1177, 0xe9d5c33dabec6dff),
-    ("semi_mid", 1179, 0xfb893c00a35dd757),
-    ("semi_max", 1179, 0x8126731741f5ebcf),
-    ("semi_mid_bg", 12288, 0x8f2b1e1fac1e8112),
-    ("semi_mid_extra_zone", 1179, 0x16dbf186fd6df1b3),
-    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
-    ("threeq_min", 1667, 0xd624d1a67dc0cbd7),
-    ("threeq_mid", 1683, 0x2e6c8568314038d7),
-    ("threeq_max_bg_extra", 12288, 0xcfb52bfd45e7d85a),
-    ("full_min", 2184, 0x1371fd2c56bde66c),
-    ("full_mid", 2182, 0x27ba92b9b293f554),
-    ("full_max_bg", 12288, 0x6629a747c1389a74),
+    ("semi_min", 1224, 0x27c32a6bde7016a5),
+    ("semi_mid", 1226, 0xfd7b3d54f79cc2bd),
+    ("semi_max", 1226, 0x2b6bf869689bd9ed),
+    ("semi_mid_bg", 12288, 0x03ec11d1aba4822d),
+    ("semi_mid_extra_zone", 1226, 0x11e193e3ba653632),
+    ("semi_mid_line_needle", 1206, 0xe9713ed26edba15d),
+    ("threeq_min", 1773, 0x7529353b3d374213),
+    ("threeq_mid", 1789, 0x6c5d6a75fa7bdf83),
+    ("threeq_max_bg_extra", 12288, 0x3b52802a41393b02),
+    ("full_min", 2332, 0xa53981cc43a2c0b9),
+    ("full_mid", 2330, 0xa6588b14edec1ab9),
+    ("full_max_bg", 12288, 0xf8f70023d9fe30e1),
 ];
 
 #[test]

@@ -245,42 +245,63 @@ fn dashboard_layout_has_four_panels() {
 
 // ---- Pinned counts, one per math backend ----
 
-/// `floating-point`; `libm-math` and `integer-math` give the same counts.
+/// `floating-point`.
 #[allow(dead_code)]
 const FP: Table = (
     [
         [54, 851, 1, 0, 0, 1, 2961],
-        [0, 0, 0, 0, 0, 102, 3559],
-        [0, 0, 0, 0, 0, 111, 3785],
+        [0, 0, 0, 7, 67, 75, 3469],
+        [0, 0, 0, 23, 393, 68, 3413],
         [11, 302, 0, 0, 0, 1, 2961],
     ],
-    [65, 1153, 1, 0, 0, 215, 13266],
+    [65, 1153, 1, 30, 460, 145, 12804],
 );
-/// `fixed-point`: the three-quarter gauge needs 3 fewer spans.
+/// `libm-math`; `integer-math` draws the same pixels and gives the same
+/// counts. The backends round the arc end points differently, which moves
+/// the edges of the gauge's line segments and with them the runs.
+#[allow(dead_code)]
+const LIBM: Table = (
+    [
+        [54, 851, 1, 0, 0, 1, 2961],
+        [0, 0, 0, 9, 85, 70, 3441],
+        [0, 0, 0, 22, 348, 74, 3474],
+        [11, 302, 0, 0, 0, 1, 2961],
+    ],
+    [65, 1153, 1, 31, 433, 146, 12837],
+);
+/// `fixed-point`.
 #[allow(dead_code)]
 const FIXED: Table = (
     [
         [54, 851, 1, 0, 0, 1, 2961],
-        [0, 0, 0, 0, 0, 102, 3559],
-        [0, 0, 0, 0, 0, 108, 3779],
+        [0, 0, 0, 10, 96, 73, 3426],
+        [0, 0, 0, 18, 320, 77, 3483],
         [11, 302, 0, 0, 0, 1, 2961],
     ],
-    [65, 1153, 1, 0, 0, 212, 13260],
+    [65, 1153, 1, 28, 416, 152, 12831],
 );
-/// `cordic-math`: 1 fewer span than `floating-point` in the three-quarter gauge.
+/// `cordic-math`.
 #[allow(dead_code)]
 const CORDIC: Table = (
     [
         [54, 851, 1, 0, 0, 1, 2961],
-        [0, 0, 0, 0, 0, 102, 3559],
-        [0, 0, 0, 0, 0, 110, 3779],
+        [0, 0, 0, 10, 94, 71, 3423],
+        [0, 0, 0, 22, 380, 72, 3432],
         [11, 302, 0, 0, 0, 1, 2961],
     ],
-    [65, 1153, 1, 0, 0, 214, 13260],
+    [65, 1153, 1, 32, 474, 145, 12777],
 );
 
-#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+#[cfg(feature = "floating-point")]
 const PINNED: Table = FP;
+#[cfg(all(
+    not(feature = "floating-point"),
+    any(
+        feature = "libm-math",
+        not(any(feature = "fixed-point", feature = "cordic-math"))
+    )
+))]
+const PINNED: Table = LIBM;
 #[cfg(all(
     not(any(feature = "floating-point", feature = "libm-math")),
     feature = "fixed-point"
@@ -295,10 +316,3 @@ const PINNED: Table = FIXED;
     feature = "cordic-math"
 ))]
 const PINNED: Table = CORDIC;
-#[cfg(not(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "cordic-math"
-)))]
-const PINNED: Table = FP;

@@ -1,12 +1,11 @@
 //! Gauge draw-call counts under every math backend.
 //!
-//! `gauge_draw_calls.rs` is gated on `feature = "floating-point"`, so it says
-//! nothing about the other four backends. This file runs the same gauge
-//! fixtures — at two radii, with and without threshold zones and a background
-//! fill — under whichever backend is active and checks two things:
+//! This file runs the gauge fixtures of `gauge_draw_calls.rs` — at two radii,
+//! with and without threshold zones and a background fill — under whichever
+//! backend is active and checks two things:
 //!
-//!   * nothing reaches `draw_iter` or `fill_contiguous`; the background arc,
-//!     threshold zones and needle all go through `fill_solid` row spans;
+//!   * nothing reaches `draw_iter`; the background arc, threshold zones and
+//!     needle all go through `fill_solid` and `fill_contiguous` runs;
 //!   * the per-call and per-pixel counts match a table pinned for that
 //!     backend, and stay close to the `floating-point` counts, so a backend
 //!     cannot quietly fall back to per-pixel drawing.
@@ -202,18 +201,18 @@ type Table = [(&'static str, [usize; 6]); 12];
 /// `floating-point` (micromath) counts. Always compiled in: it is also the
 /// reference the other backends are bounded against.
 const FP: Table = [
-    ("semi_min_r40", [0, 0, 0, 0, 189, 1201]),
-    ("semi_mid_bg_r40", [0, 0, 0, 0, 142, 13489]),
-    ("semi_mid_zone_r40", [0, 0, 0, 0, 146, 1201]),
-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 203, 13972]),
-    ("full_mid_r40", [0, 0, 0, 0, 266, 2206]),
-    ("full_max_bg_r40", [0, 0, 0, 0, 219, 14494]),
-    ("semi_min_r24", [0, 0, 0, 0, 131, 765]),
-    ("semi_mid_bg_r24", [0, 0, 0, 0, 110, 13053]),
-    ("semi_mid_zone_r24", [0, 0, 0, 0, 114, 765]),
-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 143, 13338]),
-    ("full_mid_r24", [0, 0, 0, 0, 176, 1360]),
-    ("full_max_bg_r24", [0, 0, 0, 0, 155, 13648]),
+    ("semi_min_r40", [0, 0, 10, 110, 185, 1139]),
+    ("semi_mid_bg_r40", [0, 0, 10, 110, 138, 13427]),
+    ("semi_mid_zone_r40", [0, 0, 15, 229, 133, 1020]),
+    ("threeq_max_bg_zone_r40", [0, 0, 51, 852, 180, 13561]),
+    ("full_mid_r40", [0, 0, 54, 984, 225, 1599]),
+    ("full_max_bg_r40", [0, 0, 54, 984, 178, 13887]),
+    ("semi_min_r24", [0, 0, 10, 89, 109, 635]),
+    ("semi_mid_bg_r24", [0, 0, 10, 89, 88, 12923]),
+    ("semi_mid_zone_r24", [0, 0, 13, 151, 86, 579]),
+    ("threeq_max_bg_zone_r24", [0, 0, 49, 688, 120, 12878]),
+    ("full_mid_r24", [0, 0, 61, 893, 132, 679]),
+    ("full_max_bg_r24", [0, 0, 61, 893, 111, 12967]),
 ];
 
 #[cfg(feature = "floating-point")]
@@ -255,18 +254,18 @@ const PINNED: Table = NO_BACKEND;
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
 const LIBM: Table = [
-    ("semi_min_r40", [0, 0, 0, 0, 189, 1201]),
-    ("semi_mid_bg_r40", [0, 0, 0, 0, 142, 13489]),
-    ("semi_mid_zone_r40", [0, 0, 0, 0, 146, 1201]),
-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 203, 13972]),
-    ("full_mid_r40", [0, 0, 0, 0, 266, 2206]),
-    ("full_max_bg_r40", [0, 0, 0, 0, 219, 14494]),
-    ("semi_min_r24", [0, 0, 0, 0, 131, 765]),
-    ("semi_mid_bg_r24", [0, 0, 0, 0, 110, 13053]),
-    ("semi_mid_zone_r24", [0, 0, 0, 0, 114, 765]),
-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 143, 13338]),
-    ("full_mid_r24", [0, 0, 0, 0, 176, 1360]),
-    ("full_max_bg_r24", [0, 0, 0, 0, 155, 13648]),
+    ("semi_min_r40", [0, 0, 9, 95, 187, 1153]),
+    ("semi_mid_bg_r40", [0, 0, 9, 95, 140, 13441]),
+    ("semi_mid_zone_r40", [0, 0, 15, 223, 134, 1025]),
+    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 185, 13614]),
+    ("full_mid_r40", [0, 0, 56, 955, 227, 1641]),
+    ("full_max_bg_r40", [0, 0, 56, 955, 180, 13929]),
+    ("semi_min_r24", [0, 0, 12, 117, 112, 614]),
+    ("semi_mid_bg_r24", [0, 0, 12, 117, 91, 12902]),
+    ("semi_mid_zone_r24", [0, 0, 14, 161, 90, 576]),
+    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 121, 12887]),
+    ("full_mid_r24", [0, 0, 63, 902, 134, 698]),
+    ("full_max_bg_r24", [0, 0, 63, 902, 113, 12986]),
 ];
 
 #[cfg(all(
@@ -274,18 +273,18 @@ const LIBM: Table = [
     feature = "fixed-point"
 ))]
 const FIXED: Table = [
-    ("semi_min_r40", [0, 0, 0, 0, 187, 1199]),
-    ("semi_mid_bg_r40", [0, 0, 0, 0, 142, 13487]),
-    ("semi_mid_zone_r40", [0, 0, 0, 0, 146, 1199]),
-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 201, 13966]),
-    ("full_mid_r40", [0, 0, 0, 0, 264, 2204]),
-    ("full_max_bg_r40", [0, 0, 0, 0, 219, 14492]),
-    ("semi_min_r24", [0, 0, 0, 0, 131, 763]),
-    ("semi_mid_bg_r24", [0, 0, 0, 0, 112, 13051]),
-    ("semi_mid_zone_r24", [0, 0, 0, 0, 115, 763]),
-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 141, 13333]),
-    ("full_mid_r24", [0, 0, 0, 0, 174, 1358]),
-    ("full_max_bg_r24", [0, 0, 0, 0, 155, 13646]),
+    ("semi_min_r40", [0, 0, 8, 84, 172, 1155]),
+    ("semi_mid_bg_r40", [0, 0, 8, 84, 127, 13443]),
+    ("semi_mid_zone_r40", [0, 0, 13, 202, 122, 1037]),
+    ("threeq_max_bg_zone_r40", [0, 0, 37, 655, 167, 13592]),
+    ("full_mid_r40", [0, 0, 42, 920, 198, 1500]),
+    ("full_max_bg_r40", [0, 0, 42, 920, 153, 13788]),
+    ("semi_min_r24", [0, 0, 10, 98, 108, 643]),
+    ("semi_mid_bg_r24", [0, 0, 10, 98, 89, 12931]),
+    ("semi_mid_zone_r24", [0, 0, 12, 162, 88, 586]),
+    ("threeq_max_bg_zone_r24", [0, 0, 45, 754, 111, 12897]),
+    ("full_mid_r24", [0, 0, 54, 878, 112, 653]),
+    ("full_max_bg_r24", [0, 0, 54, 878, 93, 12941]),
 ];
 
 #[cfg(all(
@@ -297,25 +296,26 @@ const FIXED: Table = [
     feature = "cordic-math"
 ))]
 const CORDIC: Table = [
-    ("semi_min_r40", [0, 0, 0, 0, 187, 1199]),
-    ("semi_mid_bg_r40", [0, 0, 0, 0, 142, 13487]),
-    ("semi_mid_zone_r40", [0, 0, 0, 0, 146, 1199]),
-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 203, 13966]),
-    ("full_mid_r40", [0, 0, 0, 0, 264, 2204]),
-    ("full_max_bg_r40", [0, 0, 0, 0, 219, 14492]),
-    ("semi_min_r24", [0, 0, 0, 0, 129, 763]),
-    ("semi_mid_bg_r24", [0, 0, 0, 0, 110, 13051]),
-    ("semi_mid_zone_r24", [0, 0, 0, 0, 114, 763]),
-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 143, 13333]),
-    ("full_mid_r24", [0, 0, 0, 0, 174, 1358]),
-    ("full_max_bg_r24", [0, 0, 0, 0, 155, 13646]),
+    ("semi_min_r40", [0, 0, 8, 82, 177, 1156]),
+    ("semi_mid_bg_r40", [0, 0, 8, 82, 132, 13444]),
+    ("semi_mid_zone_r40", [0, 0, 13, 200, 127, 1038]),
+    ("threeq_max_bg_zone_r40", [0, 0, 38, 760, 173, 13570]),
+    ("full_mid_r40", [0, 0, 43, 948, 207, 1582]),
+    ("full_max_bg_r40", [0, 0, 43, 948, 162, 13870]),
+    ("semi_min_r24", [0, 0, 10, 91, 107, 641]),
+    ("semi_mid_bg_r24", [0, 0, 10, 91, 88, 12929]),
+    ("semi_mid_zone_r24", [0, 0, 12, 155, 87, 584]),
+    ("threeq_max_bg_zone_r24", [0, 0, 42, 730, 108, 12855]),
+    ("full_mid_r24", [0, 0, 48, 792, 122, 717]),
+    ("full_max_bg_r24", [0, 0, 48, 792, 103, 13005]),
 ];
 
 /// `integer-math`. Not an outlier, and not an accident either: `gauge.rs`
 /// deliberately bypasses [`crate::math::Math`]'s `sin`/`cos` under that backend
-/// (`octant_cos_sin` uses an `f32` Taylor polynomial and `polar` goes through
-/// `direction`, because `Number` is an `i32` scaled by 1000 there), so the arc
-/// and the zones land on exactly the same whole rows as `floating-point` does.
+/// (the arc end points come from a correctly rounded `f32` sine and cosine and
+/// the needle from `direction`, because `Number` is an `i32` scaled by 1000
+/// there), so the arcs and the zones are those of `libm-math`, pixel for
+/// pixel, and so are the counts.
 #[cfg(all(
     not(any(
         feature = "floating-point",
@@ -325,12 +325,25 @@ const CORDIC: Table = [
     )),
     feature = "integer-math"
 ))]
-const INTEGER: Table = FP;
+const INTEGER: Table = [
+    ("semi_min_r40", [0, 0, 9, 95, 187, 1153]),
+    ("semi_mid_bg_r40", [0, 0, 9, 95, 140, 13441]),
+    ("semi_mid_zone_r40", [0, 0, 15, 223, 134, 1025]),
+    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 185, 13614]),
+    ("full_mid_r40", [0, 0, 56, 955, 227, 1641]),
+    ("full_max_bg_r40", [0, 0, 56, 955, 180, 13929]),
+    ("semi_min_r24", [0, 0, 12, 117, 112, 614]),
+    ("semi_mid_bg_r24", [0, 0, 12, 117, 91, 12902]),
+    ("semi_mid_zone_r24", [0, 0, 14, 161, 90, 576]),
+    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 121, 12887]),
+    ("full_mid_r24", [0, 0, 63, 902, 134, 698]),
+    ("full_max_bg_r24", [0, 0, 63, 902, 113, 12986]),
+];
 
-/// No math backend at all: `Number` is `f32` on the fallback math path, which
-/// draws the arcs with noticeably fewer spans than `floating-point` (up to 51
-/// calls fewer per scenario) and a few more pixels. Still spans, never
-/// per-pixel.
+/// No math backend at all: `Number` is `f32` on the fallback math path, whose
+/// sine and cosine are constants. The arcs are then the exact ring in
+/// `fill_solid` row spans (the line segments of 0.4.0 all collapsed onto one
+/// point there). Still spans, never per-pixel.
 #[cfg(not(any(
     feature = "floating-point",
     feature = "libm-math",
@@ -354,28 +367,13 @@ const NO_BACKEND: Table = [
 ];
 
 /// How far a backend's per-scenario call count may drift from `floating-point`
-/// before the test calls it an outlier. Observed spread is a handful of spans
-/// out of 110..270, so a few per cent is generous without admitting a
-/// per-pixel fallback (which would be thousands of calls).
-///
-/// The no-backend fallback is coarser (observed worst case 51 calls), so it
-/// gets a wider bound; still far below a per-pixel fallback.
-#[cfg(not(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "cordic-math",
-    feature = "integer-math"
-)))]
+/// before the test calls it an outlier. The backends round the arc end points
+/// differently, which moves the edges of the line segments and with them the
+/// number of runs: observed worst cases are 5 calls under `libm-math` and
+/// `integer-math`, 29 under `cordic-math`, 39 under `fixed-point` and 57
+/// without a backend (which draws the exact ring instead), out of 98..283.
+/// A per-pixel fallback would be thousands of calls.
 const MAX_CALL_DRIFT: usize = 64;
-#[cfg(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "cordic-math",
-    feature = "integer-math"
-))]
-const MAX_CALL_DRIFT: usize = 16;
 
 /// The radius-40 scenarios' counts as published in `gauge_draw_calls.rs`'s
 /// `PINNED` table, keyed by that file's names. Kept here as literals rather
@@ -383,19 +381,23 @@ const MAX_CALL_DRIFT: usize = 16;
 /// drift apart unnoticed.
 #[cfg(feature = "floating-point")]
 const GAUGE_DRAW_CALLS: [(&str, &str, [usize; 6]); 5] = [
-    ("semi_min", "semi_min_r40", [0, 0, 0, 0, 189, 1201]),
-    ("semi_mid_bg", "semi_mid_bg_r40", [0, 0, 0, 0, 142, 13489]),
+    ("semi_min", "semi_min_r40", [0, 0, 10, 110, 185, 1139]),
+    (
+        "semi_mid_bg",
+        "semi_mid_bg_r40",
+        [0, 0, 10, 110, 138, 13427],
+    ),
     (
         "semi_mid_extra_zone",
         "semi_mid_zone_r40",
-        [0, 0, 0, 0, 146, 1201],
+        [0, 0, 15, 229, 133, 1020],
     ),
     (
         "threeq_max_bg_extra",
         "threeq_max_bg_zone_r40",
-        [0, 0, 0, 0, 203, 13972],
+        [0, 0, 51, 852, 180, 13561],
     ),
-    ("full_mid", "full_mid_r40", [0, 0, 0, 0, 266, 2206]),
+    ("full_mid", "full_mid_r40", [0, 0, 54, 984, 225, 1599]),
 ];
 
 /// The five shared fixtures must give the counts `gauge_draw_calls.rs` records,
@@ -419,11 +421,16 @@ fn gauge_arcs_and_zones_avoid_draw_iter_on_every_backend() {
         let c = count(s);
         assert_eq!(c.draw_iter_calls, 0, "{}", s.name);
         assert_eq!(c.draw_iter_pixels, 0, "{}", s.name);
-        assert_eq!(c.fill_contiguous_calls, 0, "{}", s.name);
-        // Spans, not single pixels: at least one call per arc row, and more
-        // than one pixel per call on average.
-        assert!(c.fill_solid_calls > 2 * s.radius as usize, "{}", s.name);
-        assert!(c.fill_solid_pixels > c.fill_solid_calls, "{}", s.name);
+        // Runs, not single pixels: about one call per arc row (fewer where
+        // equal runs on consecutive rows are one rectangle), and several
+        // pixels per call on average.
+        let fills = c.fill_solid_calls + c.fill_contiguous_calls;
+        assert!(fills > s.radius as usize, "{}", s.name);
+        assert!(
+            c.fill_solid_pixels + c.fill_contiguous_pixels > 3 * fills,
+            "{}",
+            s.name
+        );
     }
 }
 
