@@ -65,7 +65,7 @@ unchanged keeps the check and lowers the stack.
 | managedwindow | `ManagedSlidingWindow<Point2D,256>`: 384 push, iter, memory_stats | 6264 | 2176 | aef8f9ba |
 | streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2328 | 4261ebc7 |
 | streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2360 | 689d3cd7 |
-| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points added by value, 4 update | 33416 | 20728 | 56a42fa7 |
+| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18544 | 56a42fa7 |
 | aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4656 | 1a693a80 |
 | aggmedian | Median | 6568 | 4656 | 9420d82b |
 | aggminmax | MinMax | 6568 | 4656 | 87772324 |
@@ -99,7 +99,7 @@ unchanged keeps the check and lowers the stack.
 For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
 `pipeline` (33416) and `multistateseries` (21024) did not fit or left almost
 nothing, and `animseries` (18888) and `multiaddseries` (12712) took most of it.
-After: `pipeline` 20728 and `multistateseries` 14800 (12728 through `value_into`) fit but still take most of
+After: `pipeline` 18544 and `multistateseries` 14800 (12728 through `value_into`) fit but still take most of
 the RAM; `animseries` is 12664.
 
 **Reading the after column.** Every number is from the committed
@@ -156,96 +156,92 @@ Printed by the harness (`thumbv8m.main-none-eabi`); the host pin is
 
 ## Static sizes (per function)
 
-These two tables are the static audit at publication, taken before the cuts; they were not regenerated (`scripts/stack_usage_data.sh --frames 40` lists the current frames).
-
-LTO inlines most of the library into the scenario functions, so a library
-function appears here only where it stayed a separate symbol. All
-non-scenario functions of the target modules in the binary are listed
-(generic and sort helpers included). Frame = pushed
-registers + `sub sp`; it does not include callees.
+Regenerated on the current tip (after every cut item of plan #522, including the in-place pipeline path) with `scripts/stack_usage_data.sh --frames 1000` for the frames and `llvm-nm -S -C --radix=d` on the same ELF for the code sizes (method above). Frame = pushed registers + `sub sp`; it does not include callees. LTO inlines most of the library into the scenario functions, so a library function appears in the first table only where it stayed a separate symbol (harness helpers `ramp_series` 2136 B / `ramp_vec` 1064 B only build the input series and are not listed).
 
 ### Library functions (frame, code size)
 
 | Frame (B) | Code (B) | Function |
 |---:|---:|---|
+| 2136 | 218 | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::add_keyframe` (takes the 2 KiB series by value, see O10) |
 | 240 | 3132 | `core::slice::sort::unstable::quicksort::<f32, ..>` (median sort in `StaticDataSeries<Point2D,256>::aggregate_group`) |
+| 176 | 574 | `StaticDataSeries<IntPoint,256>::merge_in_place` (`sort_by_x`) |
 | 152 | 136 | `MemoryPoolManager<16,8,4,2>::total_memory_usage` |
 | 96 | 240 | `MemoryPoolManager<16,8,4,2>::all_stats` |
-| 88 | 388 | `UnifiedStreamingBuffer<256>::push_with_timestamp` |
+| 80 | 374 | `UnifiedStreamingBuffer<256>::push_with_timestamp` |
 | 72 | 256 | `DataViewport::zoom` |
+| 72 | 528 | `StreamingDataSource<16>::update` |
+| 72 | 204 | `StreamingDataPipeline<Point2D,256>::add_source_with` |
 | 64 | 418 | `DataViewport::data_to_screen` |
-| 64 | 506 | `StaticDataSeries<IntPoint,256>::merge_sort_recursive` |
 | 56 | 146 | `DataViewport::apply_window` |
-| 56 | 136 | `StaticDataSeries<Point2D,256> as Interpolatable>::interpolate_into` |
+| 56 | 124 | `StaticDataSeries<Point2D,256> as Interpolatable>::interpolate_into` |
 | 48 | 120 | `heapless::Vec<f32,256> as Interpolatable>::interpolate_into` |
 | 48 | 164 | `DataViewport::set_zoom_limits` |
-| 48 | 204 | `DataViewport::screen_to_data` |
+| 48 | 220 | `DataViewport::screen_to_data` |
 | 48 | 278 | `MultiStateAnimator<Point2D,8>::segment_at` |
+| 48 | 272 | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::segment_at` |
 | 40 | 130 | `DataViewport::pan` |
 | 40 | 364 | `RingBuffer<Point2D,256>::push_point` |
+| 40 | 126 | `DataBounds<f32,f32>::with_padding` |
+| 40 | 162 | `DataBounds<f32,f32>::nice_bounds` |
 | 32 | 92 | `interaction::clamp_size` |
 | 32 | 120 | `interaction::clamp_axis` |
 | 32 | 156 | `sort::shared::pivot::median3_rec::<f32, ..>` |
-| 32 | 108 | `StaticDataSeries<IntPoint,256>::insertion_sort_by_x` |
 | 32 | 78 | `Point2D as Interpolatable>::interpolate` |
 | 32 | 544 | `DataBounds<f32,f32>::nice_bounds::nice_number` |
+| 24 | 56 | `series::merge_sort_in_place::<IntPoint, i32, ..>` (`sort_by_x`) |
 | 24 | 156 | `sort::unstable::ipnsort::<f32, ..>` |
-| 24 | 148 | `sort::unstable::heapsort::<f32, ..>` |
+| 24 | 152 | `sort::unstable::heapsort::<f32, ..>` |
 | 24 | 104 | `sort::shared::smallsort::insertion_sort_shift_left::<f32, ..>` |
 | 24 | 80 | `DataViewport::zoom_level` |
 | 24 | 78 | `RingBuffer<Point2D,256>::rate_of_change` |
 | 16 | 46 | `MemoryStats::utilization_percent` |
+| 16 | 68 | `StaticDataSeries<Point2D,256>::copy_into::<256>` |
 | 16 | 108 | `EasingFunction::apply` |
 | 8 | 266 | `MemoryPoolManager<16,8,4,2>::allocate` |
-| 8 | 122 | `ManagedSlidingWindow<Point2D,256>::push` |
+| 8 | 148 | `ManagedSlidingWindow<Point2D,256>::push` |
 | 8 | 62 | `StreamingDataSource<256>::update` |
 | 0 | 58-60 | `MemoryPool<N,M>::fragmentation_percent` (4 instances) |
-| 0 | 82 | `SlidingWindowSeries<Point2D,256>::push` |
+| 0 | 78 | `SlidingWindowSeries<Point2D,256>::push` |
 
-Reading: no separate library function has a frame over 240 B and none is
-over 3.2 KiB of code (the f32 sort, a core generic). The stack cost is
-therefore not in these frames but in the scenario functions below, where the
-library code was inlined and the const-capacity temporaries live.
+Reading: the only library frame over 240 B is `add_keyframe` (2136 B: it takes a whole series by value, O10); no other separate library function has a frame over 240 B (`quicksort`) and none is over 3.2 KiB of code (the f32 sort, a core generic). The sort of `sort_by_x` is now `merge_in_place` and `merge_sort_in_place` (176 B and 24 B frames, no scratch buffer). The stack cost is in the scenario functions below, where library code was inlined and the const-capacity data lives.
 
 ### Scenario functions (library code inlined; frame, code size)
 
 | Frame (B) | Code (B) | Function |
 |---:|---:|---|
-| 33288 | 496 | `pipeline` |
-| 18840 | 1462 | `multistate_series` |
-| 16704 | 634 | `anim_series` |
-| 12616 | 266 | `multi_add_series` |
-| 8280 | 376 | `sliding_series_iter` |
-| 6472 | 1310 | `aggregate` (all seven strategies) |
-| 6376 | 1376 | `downsample_lttb` |
-| 6328 | 472 | `stream_source` |
-| 6328 | 224 | `anim_series_into` |
-| 6320 | 644 | `downsample_uniform` |
-| 6304 | 438 | `stream_buffer` |
-| 6264 | 350 | `ring_downsample` |
-| 6256 | 400 | `sliding_window` |
-| 6216 | 332 | `managed_window` |
-| 6208 | 338 | `managed_clear` |
-| 6208 | 322 | `anim_vec` |
-| 4184 | 310 | `sort_by_x256` |
-| 3124 | 188 | `anim_vec_into` |
-| 2512 | 884 | `anim_stream` |
-| 2352 | 1632 | `bounds256` |
-| 2280 | 782 | `hit_test` |
+| 18424 | 736 | `pipeline` |
+| 12616 | 756 | `multistate_series` |
+| 10544 | 492 | `multistate_series_into` |
+| 10480 | 446 | `anim_series` |
+| 8432 | 238 | `multi_add_series` |
+| 6328 | 236 | `anim_series_into` |
+| 6256 | 394 | `sliding_series_iter` |
+| 4560 | 1170 | `aggregate` (all seven strategies) |
+| 4328 | 1140 | `downsample_lttb` |
+| 4280 | 518 | `downsample_uniform` |
+| 4216 | 312 | `ring_downsample` |
+| 4160 | 232 | `anim_vec` |
+| 3568 | 778 | `pipeline_add16` |
+| 3128 | 188 | `anim_vec_into` |
+| 3048 | 684 | `pipeline_add_with16` |
+| 2336 | 1480 | `bounds256` |
+| 2280 | 828 | `hit_test` |
+| 2240 | 422 | `stream_source` |
+| 2208 | 402 | `stream_buffer` |
 | 2192 | 552 | `ring_push` |
-| 760 | 238 | `stream_new16` |
-| 744 | 706 | `pipeline_add16` |
+| 2176 | 368 | `sliding_window` |
+| 2168 | 254 | `downsample_iter` |
+| 2144 | 370 | `sort_by_x256` |
+| 2128 | 260 | `managed_window` |
+| 2112 | 248 | `managed_clear` |
+| 920 | 722 | `anim_stream` |
 | 440 | 776 | `pool_manager` |
-| 232 | 1064 | `anim_keyframes` |
+| 304 | 182 | `stream_new16` |
+| 232 | 1044 | `anim_keyframes` |
 | 120 | 860 | `zoom_pan` |
 | 96 | 364 | `pool` |
 
-The scenario frame is within about 200 B of the measured peak for every
-scenario of 2 KiB and more (`pool_manager` and `anim_keyframes` are small and
-use callees), so the static table confirms the dynamic one: the big numbers
-are frames of the scenario functions, not callees. The code column is the size of the library paths
-inlined into that scenario plus the harness code; `bounds256`, `aggregate`
-and `downsample_lttb` are the largest.
+The scenario frame is within about 250 B of the measured peak for every scenario of 2 KiB and more (`pool_manager`, `anim_stream` and `anim_keyframes` are small and use callees), so the static table confirms the dynamic one. Every frame over 1 KiB has a row above in the outlier tables: `pipeline`, `pipeline_add16`, `pipeline_add_with16` (O2), `multistate_series*`, `anim_series*`, `anim_vec*` (O1), `multi_add_series` (O8), `sliding_series_iter` (O2b), `aggregate`/`downsample_*` (O3), `ring_downsample` (O6), `sort_by_x256` (O5), `add_keyframe` (O10); `bounds256`, `hit_test`, `stream_*`, `ring_push`, `sliding_window`, `managed_*` and `downsample_iter` are the 2 KiB input they hold plus under 250 B (see "Candidates with no measured cost"). The code column is the size of the library paths inlined into that scenario plus the harness code; `bounds256`, `aggregate` and `downsample_lttb` are the largest.
 
 ## Outliers
 
@@ -266,13 +262,14 @@ functions the audit named.
 | O2c | `size_of` 3124 / 3100 | 12 B per point instead of 8 | `src/data/series.rs` `SlidingWindowSeries`, `src/memory.rs` `ManagedSlidingWindow` | `[Option<Point2D>; N]` storage: 3.1 KiB at N = 256 against 2.0 KiB for `StaticDataSeries`. This is the storage part of O2 (the by-value construction is `streamnew16`: 832 B peak for a 328 B source) |
 | O9 | 2600 (`animstream`), `size_of` 1232 | 864 B (f32) to 1264 B (Point2D) fixed | `src/animation.rs`: `StreamingAnimator` | No const generic: the capacity is fixed inside the type. Not large by itself, but not tunable |
 | O7 | 6256 (`managedclear`) | **none** | `src/memory.rs` `ManagedSlidingWindow::clear`, `src/data/series.rs` | The `[None; N]` temporaries show no cost: `managedclear` (6256) is 8 B under `managedwindow` (6264), so LLVM builds the array in place or elides the copy. No cut is justified by this measurement; the same applies to the `[None; N]` in `SlidingWindowSeries::new` which is only the storage already counted in O2c |
+| O10 | 2136 (frame of `add_keyframe`) | one 2092 B series by value | `src/animation.rs`: `MultiStateAnimator::add_keyframe(state: T)` | The keyframe is passed by value, so a 256-point series is a 2 KiB frame during setup (not on the draw/update path; the keyframes themselves are the data) |
 
 ### Final status of every outlier
 
 | Id | Status | Before -> after | Change (commit subject) |
 |---|---|---|---|
 | O1 | cut | `animseries` 18888 -> 12664, `animvec` 7308 -> 5260, `multistateseries` 21024 -> 14800, `multistateseriesinto` 12728 (check unchanged) | `perf: value_at of ChartAnimator/MultiStateAnimator fills one clone in place`. Remaining: `value_at` still returns a whole series by value; removing that needs callers to use `value_into` (`animseriesinto` 8512, `animvecinto` 4228, `multistateseriesinto` 12728; the by-value `value_at` is kept for compatibility) |
-| O2 | cut (partly) | `pipeline` 33416 -> 20728; `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` (3680) and `pipelineaddwith16` (3160) have no valid before (see above). Still 20.7 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. Idea: an in-place `ManagedSlidingWindow::new_in_place` would remove about 3 KB more |
+| O2 | cut (partly) | `pipeline` 33416 -> 18544 (20728 before the in-place `reset_with_config` path); `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` (3680) and `pipelineaddwith16` (3160) have no valid before (see above). Still 18.1 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. |
 | O8 | cut | `multiaddseries` 12712 -> 8528 with `push_series` (check `ec005d15`) | `perf: in-place SlidingWindowSeries::clear and MultiSeries::push_series`. Reproduced by the committed harness |
 | O6 | cut | `ringdownsample` 6328 -> 4280 (check `804a62db`) | `perf: add RingBuffer::downsample_into and downsample_iter`. Reproduced by the committed harness |
 | O3 | cut (API added) | `aggregate`/lttb/uniform 6568/6472/6416 -> 4656/4424/4376 with the `_into` variants (same checks) | `perf: add aggregate_into/downsample_lttb_into/downsample_uniform_into`. The by-value functions are kept as wrappers (not smaller). Reproduced by the committed harness |
@@ -281,6 +278,7 @@ functions the audit named.
 | O2c | cut | `ManagedSlidingWindow<Point2D,256>` `size_of` 3100 -> 2076; `SlidingWindowSeries<Point2D,256>` `size_of` 3124 -> 2096, `slidingwindow` 6304 -> 2224 | `perf: store ManagedSlidingWindow items without Option`, `perf: store SlidingWindowSeries points without Option` |
 | O9 | stays | `animstream` 2600 -> 1008, `size_of` 1232 -> 832 (an effect of the storage cut, not a change to `StreamingAnimator`) | The capacity is still fixed inside the type; making it a const generic is an API change for the v1.0 review (#463/#464) |
 | O7 | stays | `managedclear` 6256 -> 2160, but measured as no excess before (8 B under `managedwindow`) | The `[None; N]` temporaries cost nothing; the drop is the storage change of O2c, not removal of the temporary. `SlidingWindowSeries::clear` was made an in-place fill with no measured change |
+| O10 | stays | `add_keyframe` frame 2136 B; the setup path holds the series it is given, which is the data itself | By-value keyframes are part of the public API; a `&T`/in-place variant belongs to the v1.0 API review (#463/#464) |
 
 O4 was not used (see the id note below).
 
