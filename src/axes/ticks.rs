@@ -450,8 +450,12 @@ impl TickGenerator<f32> for LogTickGenerator {
         let log_min = f32::from_number(Math::ln(min_num)) / ln_base;
         let log_max = f32::from_number(Math::ln(max_num)) / ln_base;
 
-        let start_power = floor_f32(log_min) as i32;
-        let end_power = -floor_f32(-log_max) as i32;
+        // The base is at least 2, so powers outside -150..=130 are 0 or
+        // infinite in f32; clamping bounds the loop for a range such as
+        // `MIN_POSITIVE..MAX` or an infinite logarithm.
+        const POWER_LIMIT: i32 = 150;
+        let start_power = (floor_f32(log_min) as i32).clamp(-POWER_LIMIT, POWER_LIMIT);
+        let end_power = (-floor_f32(-log_max) as i32).clamp(-POWER_LIMIT, POWER_LIMIT);
 
         for power in start_power..=end_power {
             if ticks.len() >= max_ticks.min(32) {
@@ -461,6 +465,10 @@ impl TickGenerator<f32> for LogTickGenerator {
             let power_num = (power as f32).to_number();
             let value_num = Math::pow(base_num, power_num);
             let value = f32::from_number(value_num);
+            if value > max {
+                // Powers only grow from here
+                break;
+            }
             if value >= min && value <= max {
                 // Simple no_std formatting
                 let mut label = heapless::String::new();
