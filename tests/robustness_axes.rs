@@ -498,3 +498,29 @@ fn regression_labels_near_i32_limits() {
         let _ = axis.draw(vp, &mut t);
     }
 }
+
+/// Axis and grid lines were handed to embedded-graphics at full length.
+/// The `Custom` grid pattern drew a thick `Line`, which overflows in
+/// embedded-graphics' thick-line code for a huge width or coordinates near
+/// the `i32` limits. Lines are now clipped to the target first (and
+/// `Custom` uses the solid path).
+#[test]
+fn regression_lines_clipped_to_target() {
+    let style = GridStyle::new().with_major(MajorGridStyle::new(
+        LineStyle::solid(Rgb565::RED)
+            .width(u32::MAX / 2)
+            .pattern(LinePattern::Custom),
+    ));
+    for o in [GridOrientation::Horizontal, GridOrientation::Vertical] {
+        for vp in [
+            Rectangle::new(Point::new(i32::MAX - 5, i32::MAX - 5), Size::new(100, 100)),
+            Rectangle::new(Point::new(0, 0), Size::new(100, 100)),
+        ] {
+            let g = CustomGrid::<Rgb565>::new(o)
+                .with_lines(&[i32::MAX, 50])
+                .with_style(style.clone());
+            let mut t = DisplayTarget::new();
+            let _ = g.draw(vp, &mut t);
+        }
+    }
+}
