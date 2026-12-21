@@ -386,3 +386,48 @@ fn regression_required_space_saturates() {
             .with_style(style);
     assert_eq!(axis.required_space(), u32::MAX);
 }
+
+/// Grid line positions (`start + spacing`, then `+= spacing`) and the far
+/// end of each grid line (`origin + size`) were computed in `i32` and
+/// overflowed for a huge spacing or a viewport at the `i32` limits.
+#[test]
+fn regression_grid_positions_saturate() {
+    let vps = [
+        Rectangle::new(Point::new(i32::MAX - 5, i32::MAX - 5), Size::new(100, 100)),
+        Rectangle::new(
+            Point::new(i32::MIN, i32::MIN),
+            Size::new(u32::MAX, u32::MAX),
+        ),
+        Rectangle::new(Point::new(0, 0), Size::new(u32::MAX, u32::MAX)),
+    ];
+    for o in [GridOrientation::Horizontal, GridOrientation::Vertical] {
+        for vp in vps {
+            for spacing in [
+                GridSpacing::Pixels(u32::MAX),
+                GridSpacing::Pixels(i32::MAX as u32 + 1),
+                GridSpacing::Pixels(1),
+                GridSpacing::Auto,
+            ] {
+                let g = LinearGrid::<Rgb565>::new(o, spacing);
+                let mut t = DisplayTarget::new();
+                let _ = g.draw(vp, &mut t);
+                assert!(g.calculate_positions(vp).len() <= 64);
+            }
+            let g = TickBasedGrid::<i32, Rgb565>::new(o);
+            let mut t = DisplayTarget::new();
+            let _ = g.draw(vp, &mut t);
+            let _ = g.calculate_positions(vp);
+            let g = CustomGrid::<Rgb565>::new(o).with_lines(&[i32::MIN, 0, i32::MAX]);
+            let _ = g.draw(vp, &mut t);
+            let axis = LinearAxis::<i32, Rgb565>::new(
+                0,
+                10,
+                AxisOrientation::Horizontal,
+                AxisPosition::Bottom,
+            );
+            let _ = TickBasedGrid::<i32, Rgb565>::new(o).draw_with_axis(vp, &axis, &mut t);
+            let _ =
+                GridSystem::<Rgb565>::new().draw_with_axes(vp, Some(&axis), Some(&axis), &mut t);
+        }
+    }
+}

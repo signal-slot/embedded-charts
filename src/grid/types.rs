@@ -5,6 +5,7 @@ use crate::grid::style::GridStyle;
 use crate::grid::traits::{DefaultGridRenderer, Grid, GridOrientation, GridRenderer};
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
+use crate::axes::linear::end;
 use crate::axes::traits::TickGenerator;
 use crate::grid::traits::TickAlignedGrid;
 
@@ -126,11 +127,11 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
@@ -297,11 +298,11 @@ where
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
@@ -384,11 +385,11 @@ where
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
@@ -444,9 +445,10 @@ where
 /// of [`LinearGrid`] and [`TickBasedGrid`] collect (at most 64), so the draw
 /// paths do not need a `heapless::Vec<i32, 64>` on the stack.
 struct SpacedPositions {
-    next: i32,
-    end: i32,
-    step: i32,
+    // i64: `start + spacing` and the far edge overflow i32 at the limits.
+    next: i64,
+    end: i64,
+    step: i64,
     remaining: u8,
 }
 
@@ -460,9 +462,9 @@ impl SpacedPositions {
             GridOrientation::Vertical => (viewport.top_left.x, viewport.size.width),
         };
         Self {
-            next: start + spacing as i32,
-            end: start + extent as i32,
-            step: spacing as i32,
+            next: start as i64 + spacing as i64,
+            end: start as i64 + extent as i64,
+            step: spacing as i64,
             remaining: Self::MAX_POSITIONS,
         }
     }
@@ -475,7 +477,8 @@ impl Iterator for SpacedPositions {
         if self.remaining == 0 || self.next >= self.end {
             return None;
         }
-        let pos = self.next;
+        // `next < end <= i32::MAX`, and `next >= start >= i32::MIN`
+        let pos = self.next as i32;
         self.remaining -= 1;
         self.next += self.step;
         Some(pos)
@@ -573,11 +576,11 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
             let (start, end) = match self.orientation {
                 GridOrientation::Horizontal => (
                     Point::new(viewport.top_left.x, pos),
-                    Point::new(viewport.top_left.x + viewport.size.width as i32, pos),
+                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
                 ),
                 GridOrientation::Vertical => (
                     Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, viewport.top_left.y + viewport.size.height as i32),
+                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
                 ),
             };
 
