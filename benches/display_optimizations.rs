@@ -1,6 +1,10 @@
 //! Benchmarks for display-specific optimizations
 //!
 //! Compares performance between generic and optimized renderers
+//!
+//! `begin_batch`/`end_batch` on the optimized renderers draw straight through (no
+//! buffering), so batching is not expected to change speed or output; the
+//! generic variants are hand-written loops and only roughly comparable work.
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use embedded_charts::{
