@@ -252,12 +252,9 @@ proptest! {
     }
 }
 
-/// Top-left near `i32::MIN`/`i32::MAX`. `CurveChart::draw` itself is safe there
-/// (see `marker_at_i32_limits_does_not_overflow`), but the line chart it
-/// delegates to still overflows in its own transform (`line.rs`), which the
-/// `robust-line` item fixes; enable once that has landed.
+/// Top-left near `i32::MIN`/`i32::MAX`. Both `CurveChart::draw` and the line
+/// chart it delegates to must survive extreme viewports without overflowing.
 #[test]
-#[ignore = "blocked on LineChart::draw overflow at i32 extremes (robust-line)"]
 fn curve_draw_i32_extreme_viewports() {
     let mut runner = proptest::test_runner::TestRunner::default();
     runner
@@ -329,4 +326,25 @@ fn non_finite_tension_gives_finite_curve() {
             false,
         );
     }
+}
+
+/// Regression: infinite x values with a zero-size viewport at `i32::MIN`
+/// overflowed in the line chart transform.
+#[test]
+fn infinite_x_in_viewport_at_i32_min() {
+    let vp = Rectangle::new(Point::new(i32::MIN, i32::MIN), Size::new(0, 0));
+    let mut cfg = InterpolationConfig::default();
+    cfg.interpolation_type = InterpolationType::Linear;
+    cfg.subdivisions = 0;
+    cfg.tension = f32::NAN;
+    cfg.closed = false;
+    draw_curve(
+        cfg,
+        &[
+            Point2D::new(f32::INFINITY, -572249400000.0),
+            Point2D::new(f32::INFINITY, 1.1754944e-38),
+        ],
+        vp,
+        true,
+    );
 }
