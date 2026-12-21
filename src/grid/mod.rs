@@ -208,10 +208,13 @@ where
             for tick in &ticks {
                 let x_pos = x_axis.transform_value(tick.value, viewport);
                 if x_pos >= viewport.top_left.x
-                    && x_pos <= viewport.top_left.x + viewport.size.width as i32
+                    && x_pos <= crate::axes::linear::end(viewport.top_left.x, viewport.size.width)
                 {
                     let start = Point::new(x_pos, viewport.top_left.y);
-                    let end = Point::new(x_pos, viewport.top_left.y + viewport.size.height as i32);
+                    let end = Point::new(
+                        x_pos,
+                        crate::axes::linear::end(viewport.top_left.y, viewport.size.height),
+                    );
 
                     // Goes through the renderer so the pattern is honoured;
                     // its solid arm keeps the fill fast path.
@@ -238,10 +241,13 @@ where
             for tick in &ticks {
                 let y_pos = y_axis.transform_value(tick.value, viewport);
                 if y_pos >= viewport.top_left.y
-                    && y_pos <= viewport.top_left.y + viewport.size.height as i32
+                    && y_pos <= crate::axes::linear::end(viewport.top_left.y, viewport.size.height)
                 {
                     let start = Point::new(viewport.top_left.x, y_pos);
-                    let end = Point::new(viewport.top_left.x + viewport.size.width as i32, y_pos);
+                    let end = Point::new(
+                        crate::axes::linear::end(viewport.top_left.x, viewport.size.width),
+                        y_pos,
+                    );
 
                     // Goes through the renderer so the pattern is honoured;
                     // its solid arm keeps the fill fast path.
