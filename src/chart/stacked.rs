@@ -107,6 +107,9 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     }
 
     /// Calculate cumulative values for stacking
+    ///
+    /// Returns `DataError::InvalidDataPoint` when a value or a running sum is
+    /// NaN or infinite (including a finite sum that overflows to infinity).
     pub fn calculate_cumulative(&self) -> ChartResult<heapless::Vec<heapless::Vec<T::Y, N>, 8>>
     where
         T::Y: Copy + Clone + core::ops::Add<Output = T::Y> + Default,
@@ -137,6 +140,16 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
                 for bottom_layer_idx in 0..=layer_idx {
                     if let Some(point) = self.layers[bottom_layer_idx].get(point_idx) {
                         cumulative_y = cumulative_y + point.y();
+                        // NaN is unordered against itself; an infinity is the only
+                        // non-zero value with `v + v == v`. Needs no extra bound.
+                        let zero = T::Y::default();
+                        if cumulative_y.partial_cmp(&cumulative_y).is_none()
+                            || (cumulative_y != zero && cumulative_y + cumulative_y == cumulative_y)
+                        {
+                            return Err(ChartError::DataError(
+                                crate::error::DataError::InvalidDataPoint,
+                            ));
+                        }
                     }
                 }
 
