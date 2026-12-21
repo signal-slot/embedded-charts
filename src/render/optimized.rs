@@ -52,11 +52,16 @@ pub trait OptimizedRenderer<C: PixelColor> {
     fn end_batch(&mut self);
 }
 
+// Batch mode design: every draw goes straight through to the wrapped display,
+// in batch mode as well as outside it. `begin_batch`/`end_batch` never hold
+// pixels back, so no pixel can be lost; no buffer (and no alloc) is needed.
+// A real driver that wants deferred transfers can flush in `end_batch`.
+
 /// OLED-optimized renderer for monochrome displays
+///
+/// Draws straight through to the display, also in batch mode.
 pub struct OLEDRenderer<D> {
     display: D,
-    batch_active: bool,
-    column_buffer: heapless::Vec<u8, 128>, // Typical OLED column height
 }
 
 impl<D> OLEDRenderer<D>
@@ -65,11 +70,7 @@ where
 {
     /// Create a new OLED-optimized renderer
     pub fn new(display: D) -> Self {
-        Self {
-            display,
-            batch_active: false,
-            column_buffer: heapless::Vec::new(),
-        }
+        Self { display }
     }
 }
 
@@ -88,44 +89,10 @@ where
         color: BinaryColor,
         width: u32,
     ) -> Result<(), core::convert::Infallible> {
-        // OLED optimization: Use column-based drawing for vertical lines
-        if start.x == end.x {
-            // Vertical line - can be drawn as a single column update
-            if self.batch_active {
-                // Store in column buffer for batch update
-                let _column = start.x as usize;
-                let y_start = start.y.min(end.y) as usize;
-                let y_end = start.y.max(end.y) as usize;
-
-                // Mark pixels in column buffer
-                for y in y_start..=y_end {
-                    if y < 128 {
-                        let byte_idx = y / 8;
-                        let bit_idx = y % 8;
-                        if let Some(byte) = self.column_buffer.get_mut(byte_idx) {
-                            if color == BinaryColor::On {
-                                *byte |= 1 << bit_idx;
-                            } else {
-                                *byte &= !(1 << bit_idx);
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            } else {
-                // Direct draw
-                let _ = Line::new(start, end)
-                    .into_styled(PrimitiveStyle::with_stroke(color, width))
-                    .draw(&mut self.display);
-                Ok(())
-            }
-        } else {
-            // Non-vertical line - use standard drawing
-            let _ = Line::new(start, end)
-                .into_styled(PrimitiveStyle::with_stroke(color, width))
-                .draw(&mut self.display);
-            Ok(())
-        }
+        let _ = Line::new(start, end)
+            .into_styled(PrimitiveStyle::with_stroke(color, width))
+            .draw(&mut self.display);
+        Ok(())
     }
 
     fn draw_filled_rect_optimized(
@@ -133,50 +100,22 @@ where
         rect: Rectangle,
         color: BinaryColor,
     ) -> Result<(), core::convert::Infallible> {
-        // OLED optimization: Draw rectangle column by column
-        if self.batch_active && rect.size.width <= 8 {
-            // Small rectangle - batch it
-            for _x in rect.top_left.x..rect.top_left.x + rect.size.width as i32 {
-                for y in rect.top_left.y..rect.top_left.y + rect.size.height as i32 {
-                    let byte_idx = (y / 8) as usize;
-                    let bit_idx = (y % 8) as usize;
-                    if let Some(byte) = self.column_buffer.get_mut(byte_idx) {
-                        if color == BinaryColor::On {
-                            *byte |= 1 << bit_idx;
-                        } else {
-                            *byte &= !(1 << bit_idx);
-                        }
-                    }
-                }
-            }
-            Ok(())
-        } else {
-            // Large rectangle or no batching - use standard drawing
-            let _ = rect
-                .into_styled(PrimitiveStyle::with_fill(color))
-                .draw(&mut self.display);
-            Ok(())
-        }
+        let _ = rect
+            .into_styled(PrimitiveStyle::with_fill(color))
+            .draw(&mut self.display);
+        Ok(())
     }
 
-    fn begin_batch(&mut self) {
-        self.batch_active = true;
-        self.column_buffer.clear();
-        self.column_buffer.resize_default(16).ok(); // 128 pixels / 8 bits
-    }
+    fn begin_batch(&mut self) {}
 
-    fn end_batch(&mut self) {
-        self.batch_active = false;
-        // In a real implementation, this would send the column buffer to the display
-        self.column_buffer.clear();
-    }
+    fn end_batch(&mut self) {}
 }
 
 /// TFT-optimized renderer for RGB displays
+///
+/// Draws straight through to the display, also in batch mode.
 pub struct TFTRenderer<D> {
     display: D,
-    batch_active: bool,
-    line_buffer: heapless::Vec<Rgb565, 320>, // Typical TFT width
 }
 
 impl<D> TFTRenderer<D>
@@ -185,11 +124,7 @@ where
 {
     /// Create a new TFT-optimized renderer
     pub fn new(display: D) -> Self {
-        Self {
-            display,
-            batch_active: false,
-            line_buffer: heapless::Vec::new(),
-        }
+        Self { display }
     }
 }
 
@@ -208,31 +143,10 @@ where
         color: Rgb565,
         width: u32,
     ) -> Result<(), core::convert::Infallible> {
-        // TFT optimization: Use DMA-friendly horizontal line drawing
-        if start.y == end.y && width == 1 {
-            // Horizontal line - can use fast fill
-            if self.batch_active {
-                // Buffer the line for DMA transfer
-                let x_start = start.x.min(end.x) as usize;
-                let x_end = start.x.max(end.x) as usize;
-                for _ in x_start..=x_end {
-                    self.line_buffer.push(color).ok();
-                }
-                Ok(())
-            } else {
-                // Direct draw with potential hardware acceleration
-                let _ = Line::new(start, end)
-                    .into_styled(PrimitiveStyle::with_stroke(color, width))
-                    .draw(&mut self.display);
-                Ok(())
-            }
-        } else {
-            // Non-horizontal line - use standard drawing
-            let _ = Line::new(start, end)
-                .into_styled(PrimitiveStyle::with_stroke(color, width))
-                .draw(&mut self.display);
-            Ok(())
-        }
+        let _ = Line::new(start, end)
+            .into_styled(PrimitiveStyle::with_stroke(color, width))
+            .draw(&mut self.display);
+        Ok(())
     }
 
     fn draw_filled_rect_optimized(
@@ -240,39 +154,25 @@ where
         rect: Rectangle,
         color: Rgb565,
     ) -> Result<(), core::convert::Infallible> {
-        // TFT optimization: Use block fill commands
-        if self.batch_active {
-            // In a real implementation, this would queue a block fill command
-            let _ = rect
-                .into_styled(PrimitiveStyle::with_fill(color))
-                .draw(&mut self.display);
-        } else {
-            // Direct block fill
-            let _ = rect
-                .into_styled(PrimitiveStyle::with_fill(color))
-                .draw(&mut self.display);
-        }
+        let _ = rect
+            .into_styled(PrimitiveStyle::with_fill(color))
+            .draw(&mut self.display);
         Ok(())
     }
 
-    fn begin_batch(&mut self) {
-        self.batch_active = true;
-        self.line_buffer.clear();
-    }
+    fn begin_batch(&mut self) {}
 
-    fn end_batch(&mut self) {
-        self.batch_active = false;
-        // In a real implementation, this would trigger DMA transfer
-        self.line_buffer.clear();
-    }
+    fn end_batch(&mut self) {}
 }
 
 /// E-Paper optimized renderer
+///
+/// Draws straight through to the display, also in batch mode. In batch mode
+/// it additionally tracks the bounding region of the touched pixels.
 pub struct EPaperRenderer<D> {
     display: D,
     batch_active: bool,
     update_region: Option<Rectangle>,
-    pixel_changes: heapless::Vec<(Point, BinaryColor), 1024>,
 }
 
 impl<D> EPaperRenderer<D>
@@ -285,7 +185,6 @@ where
             display,
             batch_active: false,
             update_region: None,
-            pixel_changes: heapless::Vec::new(),
         }
     }
 
@@ -322,21 +221,13 @@ where
         width: u32,
     ) -> Result<(), core::convert::Infallible> {
         if self.batch_active {
-            // Track the update region
             self.expand_update_region(start);
             self.expand_update_region(end);
-
-            // Store pixel changes for batch update
-            // In practice, would use line drawing algorithm
-            self.pixel_changes.push((start, color)).ok();
-            self.pixel_changes.push((end, color)).ok();
-            Ok(())
-        } else {
-            let _ = Line::new(start, end)
-                .into_styled(PrimitiveStyle::with_stroke(color, width))
-                .draw(&mut self.display);
-            Ok(())
         }
+        let _ = Line::new(start, end)
+            .into_styled(PrimitiveStyle::with_stroke(color, width))
+            .draw(&mut self.display);
+        Ok(())
     }
 
     fn draw_filled_rect_optimized(
@@ -344,37 +235,27 @@ where
         rect: Rectangle,
         color: BinaryColor,
     ) -> Result<(), core::convert::Infallible> {
-        if self.batch_active {
-            // Track the update region
+        if self.batch_active && rect.size.width > 0 && rect.size.height > 0 {
             self.expand_update_region(rect.top_left);
-            let bottom_right = Point::new(
+            self.expand_update_region(Point::new(
                 rect.top_left.x + rect.size.width as i32 - 1,
                 rect.top_left.y + rect.size.height as i32 - 1,
-            );
-            self.expand_update_region(bottom_right);
-
-            // In a real implementation, would mark this region for update
-            Ok(())
-        } else {
-            let _ = rect
-                .into_styled(PrimitiveStyle::with_fill(color))
-                .draw(&mut self.display);
-            Ok(())
+            ));
         }
+        let _ = rect
+            .into_styled(PrimitiveStyle::with_fill(color))
+            .draw(&mut self.display);
+        Ok(())
     }
 
     fn begin_batch(&mut self) {
         self.batch_active = true;
         self.update_region = None;
-        self.pixel_changes.clear();
     }
 
     fn end_batch(&mut self) {
         self.batch_active = false;
-        // In a real implementation, this would trigger a partial refresh
-        // of only the update_region
         self.update_region = None;
-        self.pixel_changes.clear();
     }
 }
 
