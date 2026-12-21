@@ -187,12 +187,12 @@ fn dashboard_layout_has_four_panels() {
 
 #[cfg(feature = "floating-point")]
 mod pins {
-    pub const FRAME: (u64, u32) = (0x1a713c2c4f23780c, 11844);
+    pub const FRAME: (u64, u32) = (0x53477ece1800319c, 11844);
 }
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
 mod pins {
-    pub const FRAME: (u64, u32) = (0x1a713c2c4f23780c, 11844);
+    pub const FRAME: (u64, u32) = (0xf0c4955a6e2ce1f9, 11844);
 }
 
 #[cfg(all(
@@ -201,7 +201,7 @@ mod pins {
     feature = "fixed-point"
 ))]
 mod pins {
-    pub const FRAME: (u64, u32) = (0x3fe13acb7f022800, 11844);
+    pub const FRAME: (u64, u32) = (0xdf9374f9138f7292, 11844);
 }
 
 #[cfg(all(
@@ -211,7 +211,7 @@ mod pins {
     feature = "cordic-math"
 ))]
 mod pins {
-    pub const FRAME: (u64, u32) = (0x058755ac6e8954a0, 11844);
+    pub const FRAME: (u64, u32) = (0x2867e0683eaa19ff, 11844);
 }
 
 #[cfg(all(
@@ -222,5 +222,5 @@ mod pins {
     feature = "integer-math"
 ))]
 mod pins {
-    pub const FRAME: (u64, u32) = (0x1a713c2c4f23780c, 11844);
+    pub const FRAME: (u64, u32) = (0xf0c4955a6e2ce1f9, 11844);
 }

@@ -190,15 +190,17 @@ fn gauge_counts(zones: bool) -> Counts {
     t.counts
 }
 
-// The arcs and zones are horizontal `fill_solid` spans: one call per scanline
-// run. The needle is thick `Line`s drawn through the gauge's span wrapper,
-// which writes each same-colour run along a row or column as one
-// `fill_solid`, so no pixel goes through `draw_iter`. That costs more calls
-// than one `draw_iter` per needle stroke (232 and 229 calls before), but every
-// `draw_iter` pixel was a window set-up of its own: window set-ups (calls plus
-// `draw_iter` pixels) drop from 232 + 172 = 404 to 330 and from 229 + 172 =
-// 401 to 327. The thick `Line` segment arcs before that took 133 and 193
-// calls carrying 6292 and 9352 `draw_iter` pixels.
+// The arcs and zones are the thick line segments of 0.4.0, written as runs:
+// `fill_solid` for a run of one colour, `fill_contiguous` for touching runs of
+// several colours, one or more rows tall. The needle is thick `Line`s drawn
+// through the gauge's span wrapper, which writes each same-colour run along a
+// row or column as one `fill_solid`, so no pixel goes through `draw_iter`.
+// 0.4.0 drew every segment and needle stroke as one `draw_iter` call: 133 and
+// 193 calls carrying 6292 and 9352 `draw_iter` pixels, each pixel a window
+// set-up of its own. Window set-ups (calls plus `draw_iter` pixels) drop from
+// 6425 to 261 and from 9545 to 261; raw calls rise from 133 to 261 and from
+// 193 to 261, 111 of them the needle's and the hub's (see
+// `gauge_arcs_zones_draw_calls` for the arcs alone).
 #[cfg(feature = "gauge")]
 fn check_gauge(name: &str, c: &Counts, max_calls: usize, max_window_setups: usize) {
     check(name, c, max_calls, 0);
@@ -215,8 +217,8 @@ fn gauge_default_draw_calls() {
     check_gauge(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        330,
-        330,
+        261,
+        261,
     );
 }
 
@@ -226,9 +228,200 @@ fn gauge_three_zones_draw_calls() {
     check_gauge(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        327,
-        327,
+        261,
+        261,
     );
+}
+
+/// Counts the calls that carry the gauge's arc and zone colours apart from
+/// the rest (needle and hub, both black).
+#[cfg(feature = "gauge")]
+#[derive(Default)]
+struct ArcCountingTarget {
+    arcs: Counts,
+    rest: Counts,
+}
+
+#[cfg(feature = "gauge")]
+fn is_arc_color(c: Rgb565) -> bool {
+    // Background arc and the default and added zones of `gauge_arc_counts`.
+    c == Rgb565::CSS_GRAY || c == Rgb565::GREEN || c == Rgb565::YELLOW || c == Rgb565::RED
+}
+
+#[cfg(feature = "gauge")]
+impl OriginDimensions for ArcCountingTarget {
+    fn size(&self) -> Size {
+        Size::new(320, 240)
+    }
+}
+
+#[cfg(feature = "gauge")]
+impl DrawTarget for ArcCountingTarget {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        let (mut arc, mut rest) = (0, 0);
+        for Pixel(_, c) in pixels {
+            if is_arc_color(c) {
+                arc += 1;
+            } else {
+                rest += 1;
+            }
+        }
+        if arc > 0 {
+            self.arcs.draw_iter_calls += 1;
+            self.arcs.draw_iter_pixels += arc;
+        }
+        if rest > 0 || arc == 0 {
+            self.rest.draw_iter_calls += 1;
+            self.rest.draw_iter_pixels += rest;
+        }
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Rgb565>,
+    {
+        let area = area.intersection(&self.bounding_box());
+        let pixels = (area.size.width * area.size.height) as usize;
+        let part = if colors.into_iter().any(is_arc_color) {
+            &mut self.arcs
+        } else {
+            &mut self.rest
+        };
+        part.fill_contiguous_calls += 1;
+        part.fill_contiguous_pixels += pixels;
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+        let area = area.intersection(&self.bounding_box());
+        let part = if is_arc_color(color) {
+            &mut self.arcs
+        } else {
+            &mut self.rest
+        };
+        part.fill_solid_calls += 1;
+        part.fill_solid_pixels += (area.size.width * area.size.height) as usize;
+        Ok(())
+    }
+}
+
+/// The gauge of `gauge_counts` (plus the gauge type), with the calls for the
+/// arcs and zones counted apart from the needle's and the hub's.
+#[cfg(feature = "gauge")]
+fn gauge_arc_counts(
+    gauge_type: embedded_charts::chart::GaugeType,
+    zones: bool,
+) -> (Counts, Counts) {
+    use embedded_charts::chart::GaugeChart;
+    let mut b = GaugeChart::<Rgb565>::builder()
+        .gauge_type(gauge_type)
+        .value_range(0.0, 100.0)
+        .radius(100);
+    if zones {
+        b = b
+            .add_threshold_zone(0.0, 40.0, Rgb565::GREEN)
+            .add_threshold_zone(40.0, 70.0, Rgb565::YELLOW)
+            .add_threshold_zone(70.0, 100.0, Rgb565::RED);
+    }
+    let chart = b.build().unwrap();
+    let mut t = ArcCountingTarget::default();
+    let mut s = StaticDataSeries::<Point2D, 1>::new();
+    s.push(Point2D::new(0.0, 65.0)).unwrap();
+    chart
+        .draw(&s, &ChartConfig::default(), full(320, 240), &mut t)
+        .unwrap();
+    (t.arcs, t.rest)
+}
+
+/// The background arc and the threshold zones alone, before and after they
+/// were written as runs.
+///
+/// Before: 0.4.0 (commit 83278e8), measured with this target and these
+/// gauges in a worktree of that commit: every arc segment was one `draw_iter`
+/// call of a thick `Line`, each of its pixels a window set-up on a panel
+/// without a frame buffer. After: the same pixels (`gauge_arc_identity.rs`)
+/// as `fill_solid` and `fill_contiguous` runs, none through `draw_iter`.
+///
+/// Window set-ups (calls plus `draw_iter` pixels) fall to less than a
+/// thirtieth. Raw calls fall only where zones lie over each other (180 to
+/// 150 with three more zones); otherwise they rise (120 to 150 for the
+/// default semicircle): a row of an arc is at least one run, and a gauge has
+/// more rows than 0.4.0 had segments. They are bounded here by today's
+/// values.
+#[cfg(feature = "gauge")]
+#[test]
+fn gauge_arcs_zones_draw_calls() {
+    use embedded_charts::chart::GaugeType::{FullCircle, Semicircle, ThreeQuarter};
+    // (name, type, three more zones, 0.4.0 draw_iter calls and pixels of the
+    // arc and zone colours, today's calls for them)
+    let cases = [
+        (
+            "semicircle, default zones",
+            Semicircle,
+            false,
+            120,
+            6120,
+            150,
+        ),
+        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 150),
+        (
+            "three-quarter, default zones",
+            ThreeQuarter,
+            false,
+            150,
+            8928,
+            224,
+        ),
+        (
+            "full circle, default zones",
+            FullCircle,
+            false,
+            180,
+            11772,
+            286,
+        ),
+    ];
+    for (name, gauge_type, zones, before_calls, before_pixels, max_calls) in cases {
+        let (arcs, rest) = gauge_arc_counts(gauge_type, zones);
+        let before = before_calls + before_pixels;
+        let after = arcs.total_calls() + arcs.draw_iter_pixels;
+        eprintln!(
+            "gauge arcs and zones r100 320x240, {name}:\n  \
+             before (0.4.0): draw_iter(calls={before_calls}, pixels={before_pixels}) \
+             raw calls={before_calls} window set-ups={before}\n  \
+             after: draw_iter(calls={}, pixels={}) fill_contiguous(calls={}, pixels={}) \
+             fill_solid(calls={}, pixels={}) raw calls={} window set-ups={after}\n  \
+             needle and hub after: raw calls={} draw_iter pixels={}",
+            arcs.draw_iter_calls,
+            arcs.draw_iter_pixels,
+            arcs.fill_contiguous_calls,
+            arcs.fill_contiguous_pixels,
+            arcs.fill_solid_calls,
+            arcs.fill_solid_pixels,
+            arcs.total_calls(),
+            rest.total_calls(),
+            rest.draw_iter_pixels,
+        );
+        assert_eq!(arcs.draw_iter_calls, 0, "{name}: draw_iter calls");
+        assert_eq!(arcs.draw_iter_pixels, 0, "{name}: draw_iter pixels");
+        assert!(arcs.total_calls() > 0, "{name}: nothing drawn");
+        assert!(
+            after * 30 <= before,
+            "{name}: {after} window set-ups, not a thirtieth of {before}"
+        );
+        assert!(
+            arcs.total_calls() <= max_calls,
+            "{name}: {} raw calls above bound {max_calls}",
+            arcs.total_calls()
+        );
+    }
 }
 
 // -------------------------------------------------------------- scatter
@@ -678,7 +871,7 @@ fn dashboard_panels_add_no_draw_calls() {
     assert!(err.fill_solid_calls > 0, "error bar lines use fill_solid");
     assert_eq!(err.draw_iter_pixels, 0, "error bars add no draw_iter");
     assert!(bar.fill_solid_pixels > 0);
-    // Gauge zones are drawn as fill_solid spans; draw_iter keeps only the needle and arc edges.
+    // Gauge arcs, zones and needle are drawn as runs; nothing uses draw_iter.
     assert!(gauge.fill_solid_calls > 0, "gauge uses fill_solid");
     assert!(
         gauge.fill_solid_pixels > gauge.draw_iter_pixels,
