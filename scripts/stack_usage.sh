@@ -182,6 +182,18 @@ describe() {
     esac
 }
 
+# The 0.4.0 baselines (stack/FNV) of the three base scenarios, from the
+# README "before" section. The script fails when the FNV differs or the stack
+# is higher; other rows have no reference.
+reference() {
+    case "$1" in
+        line32) echo "3700/0072c9ca" ;;
+        bar6) echo "2352/20baa026" ;;
+        pie5) echo "3424/1d158da2" ;;
+        *) echo "-" ;;
+    esac
+}
+
 sizes="$(grep '^sizes ' <<<"$OUT" || true)"
 paths_sizes="$(grep '^paths sizes ' <<<"$OUT_PATHS" || true)"
 echo "Stack used by one draw into a 128x64 BinaryColor frame buffer, and for"
@@ -189,15 +201,26 @@ echo "the *_565 scenarios a 320x240 Rgb565 one"
 echo "(QEMU mps2-an505, $TARGET, opt-level \"s\", LTO; ${sizes#sizes };"
 echo "paths build: ${paths_sizes#paths sizes })"
 echo
-echo "| Scenario | Peak stack (bytes) | Beyond the ${SERIES_BYTES}-byte series (bytes) | Frame FNV-1a | Lit pixels |"
-echo "|---|---:|---:|---|---:|"
+echo "| Scenario | OK | Peak stack (bytes) | Beyond the ${SERIES_BYTES}-byte series (bytes) | Frame FNV-1a | Lit pixels | Reference (0.4.0) stack/FNV |"
+echo "|---|---|---:|---:|---|---:|---|"
 over=0
 failed=0
 rows=0
 while read -r name ok stack fnv lit; do
     ok="${ok#ok=}"; stack="${stack#stack=}"; fnv="${fnv#fnv=}"; lit="${lit#lit=}"
     beyond=$((stack - SERIES_BYTES))
-    echo "| $name: $(describe "$name") | $stack | $beyond | $fnv | $lit |"
+    ref="$(reference "$name")"
+    echo "| $name: $(describe "$name") | ok=$ok | $stack | $beyond | $fnv | $lit | $ref |"
+    if [ "$ref" != "-" ]; then
+        if [ "$fnv" != "${ref#*/}" ]; then
+            log "FAIL: $name frame FNV $fnv differs from the 0.4.0 reference ${ref#*/}"
+            over=1
+        fi
+        if [ "$stack" -gt "${ref%%/*}" ]; then
+            log "FAIL: $name peak stack $stack is above the 0.4.0 reference ${ref%%/*}"
+            over=1
+        fi
+    fi
     rows=$((rows + 1))
     [ "$ok" = "true" ] || { log "error: $name: draw returned an error"; failed=1; }
     case "$name" in
