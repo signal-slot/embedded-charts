@@ -454,3 +454,24 @@ fn regression_evenly_spaced_grid() {
         }
     }
 }
+
+/// `LogTickGenerator::generate_ticks` looped over every power from
+/// `floor(log(min))` to `ceil(log(max))`: for `min = NaN, max = inf` that is
+/// `0..=i32::MAX` with no tick ever pushed, so it all but hung.
+#[test]
+fn regression_log_ticks_bounded_loop() {
+    use embedded_charts::axes::LogTickGenerator;
+    for (min, max) in [
+        (f32::NAN, f32::INFINITY),
+        (f32::MIN_POSITIVE, f32::INFINITY),
+        (1.0e-45, f32::MAX),
+        (f32::INFINITY, f32::INFINITY),
+    ] {
+        for n in [0, 1, 32, usize::MAX] {
+            let ticks = LogTickGenerator::new()
+                .with_minor_ticks()
+                .generate_ticks(min, max, n);
+            assert!(ticks.len() <= n.min(32));
+        }
+    }
+}
