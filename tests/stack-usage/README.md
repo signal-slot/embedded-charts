@@ -176,8 +176,10 @@ that moved with the cold-path split and the `fill_solid` change:
 bar6 (2232 B): `draw_bars` 2200 + 32 for the call chain below it. The
 listing under "(baseline)" is the 0.4.0 state, kept for comparison.
 
-### Where it goes (baseline)
+### Where it goes (baseline, 0.4.0)
 
+This section describes 0.4.0 only; the temporaries named below are not all
+on the tip (notes at the end; numbers under "After" and "tip").
 Frames from `--frames`, and the call chain that sets each peak. The frames
 on the chain add up to the painted peak but for 36 bytes, which go to the
 copy routine `Vec::clone` calls (`__aeabi_memcpy4`):
@@ -207,6 +209,11 @@ the known temporaries in `src/chart/line.rs` (`Vec<Point, 512>`,
 `data.clone()`, the anti-aliasing `Vec<(f32, f32), 256>`), `src/chart/bar.rs`
 (`Vec<Rectangle, 256>`) and `src/chart/pie.rs` (`self.clone()` of the chart,
 `iter()` copies of the series).
+
+On the tip: the smoothed line draws while iterating (no `Vec<Point, 512>`,
+17124 -> about 4220 B), the `StaticDataSeries::iter` copy is gone, the pie
+seams no longer use a `Vec<Seam, 16>`, and bar6 got a cold-path split
+(2232 B). See "After" and "Where it goes (tip)".
 
 ## Anti-aliased and smoothed paths (before)
 
@@ -256,7 +263,7 @@ How they are built and run:
   by the firmware. RAM, the stack at its top and the painted region from
   `__sheap` up are as before.
 
-Measured with `scripts/stack_usage.sh --frames` on commit `735cdf9` (main)
+Measured with `scripts/stack_usage.sh --frames N` on commit `735cdf9` (main)
 plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 1.100.1, cortex-m-rt 0.7.7, heapless 0.9.4, embedded-graphics 0.8.2, QEMU
 8.2.2), on 2026-12-15:
@@ -283,7 +290,7 @@ handful of temporaries more in the inlined draw path; bar6 is 128 bytes
 lower (the bars are filled with `fill_solid`, see the note under "After")
 and pie5 312 bytes lower.)
 
-### Where it goes (before)
+### Where it goes (before; 0.4.0 temporaries, removed on the tip)
 
 Frames from `--frames` of the `paths` build (`_bw`; the `_565` frames are
 within 80 bytes) and the call chain that sets each peak. A scenario
