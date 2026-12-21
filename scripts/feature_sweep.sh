@@ -2,6 +2,7 @@
 # Feature-combination sweep for embedded-charts.
 #
 # Usage: scripts/feature_sweep.sh [--host] [--thumb] [--no-test] [--quick] [-k]
+#        scripts/feature_sweep.sh --first-error LOG
 #
 # Always builds with --no-default-features. Sets of combinations:
 #   (a) each feature alone (`capture` pulls std, so it is host-only);
@@ -26,6 +27,40 @@
 
 set -u
 
+# strip_ansi: remove ANSI escape sequences (CARGO_TERM_COLOR=always) from stdin.
+strip_ansi() { sed -E $'s/\x1b\\[[0-9;]*[A-Za-z]//g'; }
+
+# first_error LOG: "message (file:line)" of the first error in the log.
+first_error() {
+    local log="$1" plain msg loc
+    plain="$(mktemp)" || return 1
+    strip_ansi < "$log" > "$plain"
+    # prefer a hard error (including `linking with ... failed`), then a failed
+    # test; warnings only as a last resort
+    msg="$(grep -E '^error(\[[A-Z0-9]+\])?: ' "$plain" | grep -v -m1 -E 'could not compile|test failed|build failed')"
+    msg="${msg%%$'\n'*}"
+    if [ -z "$msg" ]; then
+        msg="$(grep -m1 -E '^test .* FAILED|panicked at' "$plain")"
+        if [ -n "$msg" ]; then echo "$msg"; rm -f "$plain"; return; fi
+        msg="$(grep -E '^warning(\[[A-Z0-9]+\])?: ' "$plain" | grep -v -m1 -E 'generated [0-9]+ warning|build failed')"
+        msg="${msg%%$'\n'*}"
+    fi
+    if [ -n "$msg" ]; then
+        loc="$(grep -m1 -A6 -F -- "$msg" "$plain" | grep -m1 -E '^\s*--> ' | sed -E 's/^\s*--> //')"
+        echo "${msg}${loc:+ ($loc)}"
+        rm -f "$plain"
+        return
+    fi
+    msg="$(grep -m1 -E 'FAILED|panicked at' "$plain")"
+    if [ -z "$msg" ]; then msg="$(grep -v '^[[:space:]]*$' "$plain" | tail -n1)"; fi
+    echo "$msg"
+    rm -f "$plain"
+}
+
+# Sourced (e.g. by scripts/test_feature_sweep.sh): only define the functions.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root" || exit 2
 
@@ -38,7 +73,8 @@ while [ $# -gt 0 ]; do
         --no-test) do_test=0 ;;
         --quick) quick=1 ;;
         -k) ;;
-        -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --first-error) first_error "${2:?--first-error needs a LOG}"; exit 0 ;;
+        -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "error: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -60,27 +96,6 @@ rm -rf "$logdir"; mkdir -p "$logdir"
 fail_file="$logdir/failures.tsv"
 : > "$fail_file"
 total=0; failed=0
-
-# first_error LOG: "message (file:line)" of the first error in the log.
-first_error() {
-    local log="$1" msg loc
-    # prefer a hard error, then a failed test; warnings only as a last resort
-    msg="$(grep -E '^error(\[[A-Z0-9]+\])?: ' "$log" | grep -v -m1 -E 'could not compile|test failed' )"
-    msg="${msg%%$'\n'*}"
-    if [ -z "$msg" ]; then
-        msg="$(grep -m1 -E '^test .* FAILED|panicked at' "$log")"
-        [ -n "$msg" ] && { echo "$msg"; return; }
-        msg="$(grep -m1 -E '^(warning)(\[[A-Z0-9]+\])?: ' "$log" | grep -v -E 'generated [0-9]+ warning')"
-    fi
-    if [ -n "$msg" ]; then
-        loc="$(grep -m1 -A6 -F -- "$msg" "$log" | grep -m1 -E '^\s*--> ' | sed -E 's/^\s*--> //')"
-        echo "${msg}${loc:+ ($loc)}"
-        return
-    fi
-    msg="$(grep -m1 -E 'FAILED|panicked at' "$log")"
-    [ -n "$msg" ] && { echo "$msg"; return; }
-    tail -n1 "$log"
-}
 
 # run TARGET FEATURES STEP CMD...
 run() {
@@ -146,6 +161,14 @@ echo
 echo "== summary: $failed of $total steps failed (logs: target/feature-sweep/) =="
 if [ "$failed" -gt 0 ]; then
     { printf 'target\tfeatures\tstep\tfirst error\n'; cat "$fail_file"; } | column -t -s "$(printf '\t')" -o ' | '
+    # tail of every failed step's log, so CI output shows the real failure
+    while IFS=$'\t' read -r t f st _; do
+        flog="$logdir/${t}__${f//,/+}__${st}.log"
+        echo
+        echo "===== last 40 lines of ${flog#"$repo_root"/} ($t | $f | $st) ====="
+        strip_ansi < "$flog" | tail -n 40
+        echo "===== end of ${flog#"$repo_root"/} ====="
+    done < "$fail_file"
     exit 1
 fi
 exit 0
