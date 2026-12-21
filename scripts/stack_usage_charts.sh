@@ -189,9 +189,6 @@ describe() {
         boxplot5) echo "box plot, 5 categories" ;;
         errorbars8) echo "error bars, 8 points over a line chart" ;;
         legendaxesgrid) echo "line chart + linear axes + grid + 3-entry legend" ;;
-        legendonly) echo "line chart (32 points) + 3-entry legend only" ;;
-        axesonly) echo "line chart (32 points) + linear axes only" ;;
-        gridonly) echo "line chart (32 points) + grid only" ;;
         partsplain) echo "parts image: plain line chart (32 points)" ;;
         legendonly) echo "parts image: line chart + 3-entry legend only" ;;
         axesonly) echo "parts image: line chart + linear axes only" ;;
