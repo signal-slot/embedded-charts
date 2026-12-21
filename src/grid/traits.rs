@@ -233,9 +233,21 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
 
         let primitive_style = PrimitiveStyle::with_stroke(style.color, style.width);
 
+        // Only the part on the target is drawn: long lines stay cheap and
+        // embedded-graphics never sees coordinates near the i32 limits.
+        let Some((start, end)) = crate::axes::linear::clip_axis_aligned(
+            start,
+            end,
+            target.bounding_box(),
+            style.width / 2 + 1,
+        ) else {
+            return Ok(());
+        };
+
         // For dashed/dotted lines, we need to implement pattern drawing
         match style.pattern {
-            crate::style::LinePattern::Solid => {
+            // Custom patterns fall back to solid
+            crate::style::LinePattern::Solid | crate::style::LinePattern::Custom => {
                 if style.width == 0 {
                     // A zero-width stroke draws nothing.
                 } else if let Some(rect) =
@@ -259,13 +271,6 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
             }
             crate::style::LinePattern::DashDot => {
                 self.draw_dash_dot_line(start, end, style, target)?;
-            }
-            crate::style::LinePattern::Custom => {
-                // Fall back to solid for custom patterns
-                Line::new(start, end)
-                    .into_styled(primitive_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
             }
         }
 
