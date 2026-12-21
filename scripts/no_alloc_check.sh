@@ -74,7 +74,7 @@ rows=()
 unexpected=0
 
 run_check() { # features, expect (pass|fail)
-    local feats="$1" expect="$2" log result
+    local feats="$1" expect="$2" log result plain errs
     log="$scratch/log.txt"
     if cargo check --lib --target "$target" --no-default-features --features "$feats" >"$log" 2>&1; then
         result=pass
