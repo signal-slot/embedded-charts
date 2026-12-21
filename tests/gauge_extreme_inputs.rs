@@ -4,13 +4,11 @@
 //! overflow") for huge radii and needle widths. Every case here asserts only
 //! that building and drawing return (Ok or Err) without panicking.
 //!
-//! Cases that still panic are `#[ignore]`d with the panic site, so the suite
-//! stays green while the bug stays visible; they are library bugs for plan
-//! #500 (`src/chart/gauge.rs`), not test bugs. Measured under `floating-point`
-//! and `integer-math` (identical results, so the bugs live in shared gauge code
-//! rather than in a math backend): the `exponentiate with overflow` panic
-//! starts at radius 8277, and a thick needle overflows from width 290. The
-//! *running* tests below cover radii up to 4000 and needle widths 0 and 3.
+//! The extreme viewport, radius and needle-width cases once panicked
+//! (overflow in `src/chart/gauge.rs`, in embedded-graphics point arithmetic,
+//! Bresenham and thick-line code, and an `exponentiate with overflow` from
+//! radius 8277 / needle width 290 on); plan #500 fixed them, so every case
+//! runs.
 
 #![cfg(all(
     feature = "gauge",
@@ -121,36 +119,15 @@ macro_rules! viewport {
 viewport!(viewport_1x1, (1, 1), (0, 0));
 viewport!(viewport_0x0, (0, 0), (0, 0));
 viewport!(viewport_4000x4000, (4000, 4000), (0, 0));
+viewport!(viewport_i32_max, (i32::MAX as u32, i32::MAX as u32), (0, 0));
+viewport!(viewport_1x1_at_i32_max, (1, 1), (i32::MAX, i32::MAX));
+viewport!(viewport_1x1_at_i32_min, (1, 1), (i32::MIN, i32::MIN));
 viewport!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics-core point.rs:345"]
-    viewport_i32_max,
-    (i32::MAX as u32, i32::MAX as u32),
-    (0, 0)
-);
-viewport!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to add with overflow' at src/chart/gauge.rs:427"]
-    viewport_1x1_at_i32_max,
-    (1, 1),
-    (i32::MAX, i32::MAX)
-);
-viewport!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to add with overflow' in embedded-graphics-core point.rs:243"]
-    viewport_1x1_at_i32_min,
-    (1, 1),
-    (i32::MIN, i32::MIN)
-);
-viewport!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to add with overflow' at src/chart/gauge.rs:534"]
     viewport_4000_at_i32_max,
     (4000, 4000),
     (i32::MAX - 1, i32::MAX - 1)
 );
-viewport!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics-core point.rs:345"]
-    viewport_4000_at_i32_min,
-    (4000, 4000),
-    (i32::MIN, i32::MIN)
-);
+viewport!(viewport_4000_at_i32_min, (4000, 4000), (i32::MIN, i32::MIN));
 
 macro_rules! radius {
     ($(#[$m:meta])* $name:ident, $r:expr) => {
@@ -163,21 +140,9 @@ macro_rules! radius {
 }
 radius!(radius_0, 0);
 radius!(radius_4000, 4000);
-radius!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to exponentiate with overflow' in core num pow, from gauge drawing; first failing radius is 8277"]
-    radius_65536,
-    65_536
-);
-radius!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics bresenham.rs:67"]
-    radius_i32_max,
-    i32::MAX as u32
-);
-radius!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to add with overflow' at src/chart/gauge.rs:427"]
-    radius_u32_max,
-    u32::MAX
-);
+radius!(radius_65536, 65_536);
+radius!(radius_i32_max, i32::MAX as u32);
+radius!(radius_u32_max, u32::MAX);
 
 macro_rules! width {
     ($(#[$m:meta])* $name:ident, $w:expr) => {
@@ -189,26 +154,10 @@ macro_rules! width {
     };
 }
 width!(needle_width_0, 0);
-width!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics thick_points.rs:96 (thick needle line); first failing width is 290"]
-    needle_width_4000,
-    4000
-);
-width!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to exponentiate with overflow' in core num pow, from the thick needle drawing"]
-    needle_width_65536,
-    65_536
-);
-width!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics thick_points.rs:96"]
-    needle_width_i32_max,
-    i32::MAX as u32
-);
-width!(
-    #[ignore = "gauge library bug (plan #500), all backends: 'attempt to multiply with overflow' in embedded-graphics thick_points.rs:96"]
-    needle_width_u32_max,
-    u32::MAX
-);
+width!(needle_width_4000, 4000);
+width!(needle_width_65536, 65_536);
+width!(needle_width_i32_max, i32::MAX as u32);
+width!(needle_width_u32_max, u32::MAX);
 
 macro_rules! length {
     ($(#[$m:meta])* $name:ident, $l:expr) => {
