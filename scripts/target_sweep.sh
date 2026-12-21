@@ -62,8 +62,12 @@ for t in $TARGETS; do
         if out="$(cargo clippy --lib --target "$t" --no-default-features --features "$s" -- -D warnings 2>&1)"; then
             :
         else
-            first="$(grep -m1 -E '^(error|warning)' <<<"$out" || true)"
-            [ -n "$first" ] || first="$(tail -n1 <<<"$out")"
+            # Strip ANSI colours (CARGO_TERM_COLOR=always), prefer the first error,
+            # fall back to a warning other than cargo's "build failed, waiting".
+            plain="$(sed -E $'s/\033\\[[0-9;]*[A-Za-z]//g' <<<"$out")"
+            first="$(grep -m1 -E '^error' <<<"$plain" || true)"
+            [ -n "$first" ] || first="$(grep -E '^warning' <<<"$plain" | grep -v -m1 'build failed, waiting' || true)"
+            [ -n "$first" ] || first="$(tail -n1 <<<"$plain")"
             fails+=("$t | $s | $first")
         fi
     done
