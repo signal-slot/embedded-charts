@@ -53,13 +53,16 @@ record() { # set step status detail
 }
 
 first_failure() { # logfile kind
-  local f="$1" d=""
+  local f="$1" d="" t
+  # CI sets CARGO_TERM_COLOR=always: strip ANSI escapes so anchored greps match.
+  t="$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$f")"
   if [ "$2" = test ]; then
-    d="$(grep -m1 -E '^test .* \.\.\. FAILED' "$f" | sed -E 's/^test (.*) \.\.\. FAILED/\1/' || true)"
+    d="$(grep -m1 -E '^test .* \.\.\. FAILED' <<<"$t" | sed -E 's/^test (.*) \.\.\. FAILED/\1/' || true)"
     [ -n "$d" ] && d="test $d"
   fi
-  [ -n "$d" ] || d="$(grep -m1 -E '^(error|warning)(\[[A-Za-z0-9]+\])?:' "$f" || true)"
-  [ -n "$d" ] || d="$(grep -m1 -E 'FAILED|panicked|could not compile' "$f" || true)"
+  [ -n "$d" ] || d="$(grep -m1 -E '^error(\[[A-Za-z0-9]+\])?:' <<<"$t" || true)"
+  [ -n "$d" ] || d="$(grep -E '^warning(\[[A-Za-z0-9]+\])?:' <<<"$t" | grep -v -m1 'build failed, waiting' || true)"
+  [ -n "$d" ] || d="$(grep -m1 -E 'FAILED|panicked|could not compile' <<<"$t" || true)"
   [ -n "$d" ] || d="(see log $f)"
   printf '%s' "$d"
 }
