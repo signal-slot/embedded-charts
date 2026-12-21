@@ -238,21 +238,16 @@ bytes):
 | before the command port (commit ca5e5e9) | stable, version not recorded | 21516 | 0 | 2124 |
 | first command firmware, before the shrink | stable, version not recorded | 56388 | 0 | 2196 |
 | after the shrink (earlier tip) | 1.100.1 | 30144 | 0 | 2196 |
-| current, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24620 | 0 | 2256 |
-| current, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 0 | 0 | 0 |
-| current, 1.88.0 with the flags passed in `RUSTFLAGS` | 1.88.0 (6b00bc388 2025-06-23) | 37528 | 0 | 2256 |
+| current, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
+| current, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
 
 The current image is about 3.0 KiB of text larger than the one before the
-command port. Its 24620 bytes of text+data leave 4052 bytes under the
+command port. Its 24612 bytes of text+data leave 4060 bytes under the
 28672-byte (28 KiB) budget.
 
-**Do not use the 1.88.0 rows as image sizes.** Plain `cargo +1.88.0 build
---release` succeeds but links an empty ELF: the `rustflags` of
-`.cargo/config.toml` (`-Tlink.x`, the inline threshold) do not reach the
-linker with that cargo. With the same flags given as
-`RUSTFLAGS="-C link-arg=-Tlink.x -C llvm-args=-inline-threshold=75"` the 1.88.0
-build links, but at 37528 bytes of text it is over the 28 KiB budget. Build the
-firmware with the stable toolchain.
+**The 1.88.0 row is not a shippable size.** With the linker-script fix the
+1.88.0 build links, but at 36812 bytes of text it is about 36.8 KiB and exceeds
+the 28 KiB budget. Build the firmware to flash with the stable toolchain.
 
 Core Basic (`cd hardware/m5stack-core-basic && cargo +esp build --release
 --locked`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
