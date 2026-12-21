@@ -88,6 +88,34 @@ fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
+# Print the one log line worth reporting for a failing cargo run: the first
+# error line (error: ..., error[E0308]: ..., 'error: linking with ... failed'),
+# else the first warning, else the last line of the log. CI sets
+# CARGO_TERM_COLOR=always, so cargo's lines start with ANSI escapes; they are
+# stripped first, both so the anchored patterns match and so the report itself
+# holds no escape codes. 'warning: build failed, waiting for other jobs to
+# finish...' is cargo's noise about an error it already reported, never the
+# reason for the failure, so it is skipped.
+first_error_line() {
+    local log="$1" line plain esc
+    esc="$(printf '\033')"
+    plain="$(sed -E "s/${esc}\[[0-9;]*[A-Za-z]//g" "$log")"
+    line="$(printf '%s\n' "$plain" | awk '
+        {
+            if (err == "" && /^error/) err = $0
+            if (warn == "" && /^warning/ && $0 !~ /build failed, waiting/) warn = $0
+            if ($0 !~ /build failed, waiting/) last = $0
+        }
+        END {
+            if (err != "") print err
+            else if (warn != "") print warn
+            else if (last != "") print last
+        }
+    ')"
+    [ -n "$line" ] || line="cargo reported no error line"
+    printf '%s\n' "$line"
+}
+
 total=0
 failed=0
 failures=()
@@ -113,8 +141,7 @@ for backend in "${backends[@]}"; do
             echo "[$total] cargo ${args[*]}"
             if ! cargo "${args[@]}" >"$log" 2>&1; then
                 failed=$((failed + 1))
-                first="$(grep -m1 -E '^(error|warning)' "$log" || true)"
-                [ -n "$first" ] || first="$(tail -n 1 "$log")"
+                first="$(first_error_line "$log")"
                 failures+=("$feats | $first")
                 echo "  FAILED: $first"
             fi
