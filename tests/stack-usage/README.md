@@ -13,6 +13,20 @@ scripts/stack_usage.sh --max-paths 4096  # the same for the anti-aliased and smo
 scripts/stack_usage.sh --frames 10    # also list the 10 largest stack frames
 ```
 
+The table lists every scenario with its status (`ok=true`/`ok=false`), peak
+stack, stack beyond the series, frame FNV-1a, lit pixels and, for line32,
+bar6 and pie5, the 0.4.0 reference `stack/FNV` (the "before" numbers
+below); the other rows show `-`. The script fails when one of those three
+rows has a different FNV or a higher peak stack than its reference. Output
+on the tip (abbreviated):
+
+```text
+| Scenario | OK | Peak stack (bytes) | ... | Frame FNV-1a | Lit pixels | Reference (0.4.0) stack/FNV |
+| line32: line chart, 32 points | ok=true | 3684 | 1592 | 0072c9ca | 371 | 3700/0072c9ca |
+| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | ok=true | 2232 | 140 | 20baa026 | 1788 | 2352/20baa026 |
+| pie5: pie chart, 5 slices, radius 28 | ok=true | 3360 | 1268 | 1d158da2 | 1521 | 3424/1d158da2 |
+```
+
 ## What is measured
 
 Each scenario builds a `StaticDataSeries<Point2D, 256>` (2092 bytes) on its
