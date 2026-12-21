@@ -86,7 +86,11 @@ run_check() { # features, expect (pass|fail)
     else
         rows+=("UNEXPECTED $result (expected $expect)  $feats")
         unexpected=$((unexpected + 1))
-        grep -m3 -E '^error' "$log" | sed 's/^/    /' >&2 || true
+        # Strip ANSI colour codes (CARGO_TERM_COLOR=always) before matching.
+        plain="$(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log")"
+        errs="$(printf '%s\n' "$plain" | grep -m3 -E '^error' || true)"
+        [ -n "$errs" ] || errs="$(printf '%s\n' "$plain" | tail -n 10)"
+        printf '%s\n' "$errs" | sed 's/^/    /' >&2
     fi
 }
 
