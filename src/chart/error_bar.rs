@@ -210,6 +210,12 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Default for Er
 }
 
 impl<C: PixelColor> ErrorBarRenderer<C> {
+    /// Stroke width used for drawing: the stored value, bounded so that huge
+    /// widths cannot overflow inside `embedded-graphics` or make a draw hang.
+    fn draw_line_width(width: u32) -> u32 {
+        width.min(1 << 12)
+    }
+
     /// Current style
     pub fn style(&self) -> &ErrorBarStyle<C> {
         &self.style
@@ -281,7 +287,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         if data.is_empty() {
             return Err(ChartError::InsufficientData);
         }
-        let stroke = PrimitiveStyle::with_stroke(self.style.color, self.style.line_width);
+        let width = Self::draw_line_width(self.style.line_width);
+        let stroke = PrimitiveStyle::with_stroke(self.style.color, width);
         let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
         let vx1 = (vx0 as i64 + viewport.size.width as i64 - 1)
             .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -290,7 +297,6 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         let half = (self.style.cap_width / 2).min(i32::MAX as u32) as i32;
         let cap = self.style.cap_width > 0;
 
-        let width = self.style.line_width;
         // Axis-aligned lines are drawn as one `fill_solid` rectangle (a single
         // window set-up) instead of one pixel at a time; width 0 draws nothing
         // and anything else keeps the styled `Line`.
