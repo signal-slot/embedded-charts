@@ -213,6 +213,11 @@ the 0.4.0 temporaries in `src/chart/line.rs` (`Vec<Point, 512>`,
 iterating (no `Vec<Point, 512>`), the pie seams no longer use
 `Vec<Seam, 16>` and the series `iter` copy is gone; see the after sections.
 
+On the tip: the smoothed line draws while iterating (no `Vec<Point, 512>`,
+17124 -> about 4220 B), the `StaticDataSeries::iter` copy is gone, the pie
+seams no longer use a `Vec<Seam, 16>`, and bar6 got a cold-path split
+(2232 B). See "After" and "Where it goes (tip)".
+
 ## Anti-aliased and smoothed paths (before)
 
 Scenarios for the draw paths the three board scenarios do not take: the
@@ -288,7 +293,7 @@ handful of temporaries more in the inlined draw path; bar6 is 128 bytes
 lower (the bars are filled with `fill_solid`, see the note under "After")
 and pie5 312 bytes lower.)
 
-### Where it goes (before)
+### Where it goes (before; 0.4.0 temporaries, removed on the tip)
 
 Frames from `--frames` of the `paths` build (`_bw`; the `_565` frames are
 within 80 bytes) and the call chain that sets each peak. A scenario
