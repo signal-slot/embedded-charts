@@ -217,6 +217,11 @@ jobs:
         cargo check --example unified_streaming_demo --features "std,line,animations"
         cargo check --example interactive_scatter_demo --features "std,scatter"
 
+    # Reuses what is already built here; builds with all features itself.
+    - name: Run the desktop examples without a screen
+      timeout-minutes: 15
+      run: bash scripts/run_examples.sh
+
   no-std-targets:
     name: No-std Targets
     runs-on: ubuntu-latest
