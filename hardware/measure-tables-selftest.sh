@@ -89,6 +89,7 @@ fi
 
 # ---------------------------------------------------------------------- usage
 run "--help" 0 "$tables" --help
+has "--help: a refused rerun is exit 1" 'a later rerun block was refused so that an older valid block is'
 for s in 'Input:' 'Rule (MEASURING.md section 5)' 'Checksums (how this script reads sections 2 and 5)' 'Exit codes:'; do
     has "--help has '$s'" "$s"
 done
@@ -261,6 +262,44 @@ noend() { good | sed '$d'; }
         frdm k_rect on aaaaaaaa $(rep 20 500)
     } >"$tmp/g-fnvrerun.log"
 }
+# Broken RUN lines. The space in "9 0" stands for a damaged digit.
+# shellcheck disable=SC2046
+{
+    { syn; good | sed '/ i=7 /s/cycles=1000 /cycles=9 0 /'; } >"$tmp/s-digit.log"
+    { syn; good | sed '/ i=0 /s/cycles=999999 /cycles=9 9999 /'; } >"$tmp/s-warmup.log"
+    { syn; good | sed '/ i=20 /s/$/ 0 /'; } >"$tmp/s-last.log"
+    { syn; good | sed '/ i=7 /s/^RUN scn=/RUN  scn=/'; } >"$tmp/s-spaces.log"
+    { syn; good | sed '/ i=7 /s/^RUN scn=/RUN sc =/'; } >"$tmp/s-key.log"
+    { syn; good | sed '/ i=7 /s/fnv=00000001/fnv=0000.001/'; } >"$tmp/s-char.log"
+    { syn; echo 'RUN scn=k_sqrt sqrt=off i 0'; good; } >"$tmp/s-before.log"
+    { syn; m5b k_sqrt math none 00000001 $(rep 20 1000) | sed '/ i=7 /s/us=1000 /us=1 00 /'; } >"$tmp/s-m5.log"
+    { syn; good | sed '/ i=0 /s/lit=0$/lit=30/'; } >"$tmp/l-warmup.log"
+    { syn; good | sed '/ i=7 /s/lit=0$/lit=30/'; } >"$tmp/l-kept.log"
+}
+# Long blocks: <runs> RUN lines of k_sqrt off with rising run numbers and
+# falling times, the slowest order to sort.
+long() {
+    awk -v n="$1" 'BEGIN {
+        for (i = 0; i < n; i++)
+            printf "RUN scn=k_sqrt sqrt=off i=%d cycles=%d stack=100 fnv=00000001 lit=0\n", i, 100000 - i
+        printf "END n=%d\n", n
+    }'
+}
+{ syn; long 1000; long 1001; } >"$tmp/long.log"
+{ syn; long 50000; } >"$tmp/huge.log"
+
+# Refused reruns after the full log. lit differs: refused. ERR: refused.
+# shellcheck disable=SC2046
+{
+    bad_sqrt() { frdm k_sqrt off 00000001 $(rep 20 1000) | sed '/ i=7 /s/lit=0$/lit=9/'; }
+    bad_line() { grep '^RUN scn=line \|^END n=' "$frdm" | grep -B5 '^END n=5' | sed '/ i=1 /a ERR uart'; }
+    { cat "$frdm"; syn; bad_sqrt; } >"$tmp/p-kernel.log"
+    { cat "$frdm"; syn; bad_line; } >"$tmp/p-chart.log"
+    # The k_sqrt rerun is repaired, the line rerun is not.
+    { cat "$tmp/p-kernel.log"; bad_line; frdm k_sqrt off 00000001 $(rep 20 2000); } >"$tmp/p-one.log"
+    { cat "$tmp/p-kernel.log"; frdm k_sqrt off 00000001 $(rep 20 2000); } >"$tmp/p-cleared.log"
+}
+
 grep -v '^RUN scn=pie ' "$frdm" >"$tmp/g-nopie.log"
 sed '/scn=k_sqrt .*sqrt=off /s/cycles=[0-9]*/cycles=0/' "$frdm" >"$tmp/g-zeroref.log"
 # A chart rerun with another checksum, after a run that failed as a whole.
@@ -537,12 +576,60 @@ for a in "${awks[@]}"; do
     run "other checksum after a failed run" 0 "${t[@]}" "$tmp/g-failfnv.log"
     has "said after a failed run" 'had a different checksum (0072c9ca, now 0072c9cb)'
 
+    # -------------------------------------------------------- broken RUN lines
+    why='damaged RUN line (not key=value fields) at '
+    # broken <name>: the only block of s-<name>.log is refused for the line.
+    broken() {
+        run "broken $1" 1 "${t[@]}" "$tmp/s-$1.log"
+        has "broken $1: block and reason" "- refused FRDM-MCXA153 k_sqrt off at "
+        has "broken $1: reason" "$why$tmp/s-$1.log:"
+        has "broken $1: no row" '| FRDM-MCXA153 | k_sqrt | sqrt | off |  |  |  |  |  |  |  |'
+    }
+    for x in digit warmup last spaces key char; do broken "$x"; done
+    run "broken M5" 1 "${t[@]}" "$tmp/s-m5.log"
+    has "broken M5: block and reason" "- refused M5Stack k_sqrt math at $tmp/s-m5.log:2: $why"
+    # A broken line before a complete block is not part of it.
+    run "broken line before a block" 1 "${t[@]}" "$tmp/s-before.log"
+    has "it is noted" "- ignored $why$tmp/s-before.log:2"
+    has "the complete block stays" "$off20"
+
+    # ------------------------------------------------------------- lit changes
+    run "lit of the warm-up" 1 "${t[@]}" "$tmp/l-warmup.log"
+    has "lit of the warm-up: refused" "- refused FRDM-MCXA153 k_sqrt off at $tmp/l-warmup.log:2: the lit value changes within the block (30, 0)"
+    run "lit of a kept run" 1 "${t[@]}" "$tmp/l-kept.log"
+    has "lit of a kept run: refused" "- refused FRDM-MCXA153 k_sqrt off at $tmp/l-kept.log:2: the lit value changes within the block (0, 30)"
+
+    # -------------------------------------------------------------- run limit
+    over='it has more than 1000 RUN lines, the limit of run <n>'
+    run "1000 then 1001 runs" 1 "${t[@]}" "$tmp/long.log"
+    has "1001 runs are refused" "- refused FRDM-MCXA153 k_sqrt off at $tmp/long.log:1003: $over"
+    has "1000 runs are used" '| FRDM-MCXA153 | k_sqrt | sqrt | off | 999 | 99500 | 99001 | 998 | 100 |'
+    run "50000 runs within 10 s" 1 timeout 10 "${t[@]}" "$tmp/huge.log"
+    has "50000 runs: refused" "- refused FRDM-MCXA153 k_sqrt off at $tmp/huge.log:2: $over"
+
+    # ------------------------------------------------------ refused reruns
+    run "refused kernel rerun" 1 "${t[@]}" "$tmp/p-kernel.log"
+    has "older kernel block is used" '| FRDM-MCXA153 | k_sqrt | sqrt | off | 24 | 2011.5 |'
+    has "older kernel block is said" 'rerun FRDM-MCXA153 k_sqrt off: using the last valid block'
+    run "refused chart rerun" 1 "${t[@]}" "$tmp/p-chart.log"
+    has "older chart block is said" 'rerun FRDM-MCXA153 line: using the last valid block'
+    run "one of two reruns repaired" 1 "${t[@]}" "$tmp/p-one.log"
+    has "the repaired one decides" '| FRDM-MCXA153 | k_sqrt | sqrt | off | 20 | 2000 |'
+    run "refused rerun repaired" 0 "${t[@]}" "$tmp/p-cleared.log"
+    has "the refusal stays in the notes" 'the lit value changes within the block (0, 9)'
+
     # Every awk prints the same report.
     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
     "${t[@]}" "$frdmfail" "$m5fail" >>"$tmp/this" || true
     "${t[@]}" "$tmp/frdmnoscn.log" "$hardfault" >>"$tmp/this" || true
     "${t[@]}" "$tmp/g-pixels.log" "$tmp/g-fnvrerun.log" >>"$tmp/this" || true
     "${t[@]}" "$tmp/g-failfnv.log" >>"$tmp/this" || true
+    for x in digit warmup spaces before m5; do
+        "${t[@]}" "$tmp/s-$x.log" >>"$tmp/this" || true
+    done
+    "${t[@]}" "$tmp/l-warmup.log" >>"$tmp/this" || true
+    "${t[@]}" "$tmp/long.log" >>"$tmp/this" || true
+    "${t[@]}" "$tmp/p-one.log" >>"$tmp/this" || true
     if [ -z "$first" ]; then
         first=1
         cp "$tmp/this" "$tmp/first"
