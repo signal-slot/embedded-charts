@@ -5,6 +5,7 @@
 //! and without one.
 
 use embedded_charts::data::bounds::{DataBounds, FloatBounds};
+use embedded_charts::data::point::Point2D;
 
 const NAN: f32 = f32::NAN;
 
@@ -84,4 +85,24 @@ fn merge_takes_the_limit_that_is_not_nan_in_either_order() {
     let both = build([NAN; 4]).merge(&build([NAN; 4]));
     assert!(both.min_x.is_nan() && both.max_x.is_nan());
     assert!(both.min_y.is_nan() && both.max_y.is_nan());
+}
+
+#[test]
+fn expand_to_include_skips_a_point_with_a_nan_coordinate() {
+    let start = literal(0.0, 1.0);
+    for point in [
+        Point2D::new(NAN, 9.0),
+        Point2D::new(9.0, NAN),
+        Point2D::new(NAN, -9.0),
+        Point2D::new(-9.0, NAN),
+        Point2D::new(NAN, NAN),
+    ] {
+        let mut b = start;
+        b.expand_to_include(&point);
+        assert_eq!(b, start, "{point:?}");
+    }
+    // An infinite coordinate is not NaN and still counts.
+    let mut b = start;
+    b.expand_to_include(&Point2D::new(f32::INFINITY, 9.0));
+    assert_eq!((b.max_x, b.max_y), (f32::INFINITY, 9.0));
 }
