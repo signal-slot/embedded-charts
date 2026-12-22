@@ -305,6 +305,8 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
         state: T,
         easing: EasingFunction,
     ) -> ChartResult<()> {
+        // Both vectors have capacity `N` and always the same length, so the
+        // second push cannot fail once the first has succeeded.
         self.keyframes.push((progress, state)).map_err(|_| {
             crate::error::ChartError::DataError(crate::error::DataError::BufferFull)
         })?;
@@ -313,13 +315,15 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
             crate::error::ChartError::DataError(crate::error::DataError::BufferFull)
         })?;
 
-        // Sort keyframes by progress. A stable insertion sort keeps keyframes
+        // Sort keyframes by progress, moving each easing function with its
+        // keyframe. A stable insertion sort keeps keyframes
         // with equal progress in insertion order without needing `alloc`
         // (`slice::sort_by_key` is only available with the `alloc` crate).
         for i in 1..self.keyframes.len() {
             let mut j = i;
             while j > 0 && self.keyframes[j - 1].0 > self.keyframes[j].0 {
                 self.keyframes.swap(j - 1, j);
+                self.easing_functions.swap(j - 1, j);
                 j -= 1;
             }
         }
