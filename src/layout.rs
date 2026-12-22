@@ -83,9 +83,13 @@ impl ChartLayout {
         }
     }
 
-    /// Apply margins to the layout
+    /// Apply margins to the current chart area
+    ///
+    /// Called first, the margins are taken from the total area. Space already
+    /// reserved for a title, legend or axis stays reserved, and repeated calls
+    /// add up.
     pub fn with_margins(mut self, margins: Margins) -> Self {
-        self.chart_area = margins.apply_to(self.total_area);
+        self.chart_area = margins.apply_to(self.chart_area);
         self
     }
 
