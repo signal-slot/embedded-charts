@@ -128,6 +128,40 @@ fn triangle_outline_is_on_top_of_the_fill() {
 const DIAMOND_CENTER: Point = Point::new(45, 44);
 const DIAMOND_SIZES: [u32; 8] = [0, 1, 2, 3, 5, 8, 20, 61];
 
+fn diamond_corners(size: u32) -> [Point; 4] {
+    let half = size as i32 / 2;
+    [(0, -half), (half, 0), (0, half), (-half, 0)].map(|(x, y)| DIAMOND_CENTER + Point::new(x, y))
+}
+
+#[test]
+fn diamond_outline_has_no_line_through_the_middle() {
+    let canvas = diamond(DIAMOND_CENTER, 20, Some(1), false);
+    assert_eq!(canvas.at(DIAMOND_CENTER), None);
+    for size in DIAMOND_SIZES {
+        for width in [1, 2, 3, 6] {
+            assert!(
+                diamond(DIAMOND_CENTER, size, Some(width), false)
+                    == outline(&diamond_corners(size), width),
+                "size {size} with a {width} px outline"
+            );
+        }
+    }
+}
+
+#[test]
+fn diamond_outline_is_on_top_of_the_fill() {
+    for size in DIAMOND_SIZES {
+        let fill = diamond(DIAMOND_CENTER, size, None, true);
+        for width in [1, 2, 3, 6] {
+            assert!(
+                diamond(DIAMOND_CENTER, size, Some(width), true)
+                    == over(&outline(&diamond_corners(size), width), &fill),
+                "size {size} with a {width} px outline"
+            );
+        }
+    }
+}
+
 /// Line and scatter markers are fill-only triangles and diamonds. The missing
 /// base row of the triangle is known and kept.
 #[test]
