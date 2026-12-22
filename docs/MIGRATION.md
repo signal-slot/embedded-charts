@@ -535,10 +535,10 @@ These calls compile as before. They fail or give another result.
 
 | What you do | What happens now | What to do |
 |---|---|---|
-| Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells | `Err(ChartError::InvalidConfiguration)`. Before, you got fewer rectangles than you asked for | Use a larger grid or ask for fewer panels |
+| Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells | `Err(ChartError::InvalidConfiguration)`. Before, you got only as many rectangles as the grid has cells, or `ChartError::MemoryFull` if the result could not hold that many | Use a larger grid or ask for fewer panels |
 | Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate | `Err(DataError::InsufficientData)`. Before, `Ok` with NaN bounds. Points with a NaN coordinate are now skipped | Handle the error as for empty data |
 | Call `StackedData::calculate_cumulative` with a NaN or infinite value, or with values whose sum overflows | `Err(ChartError::DataError(DataError::InvalidDataPoint))`. Before, `Ok` with values that were not finite | Remove or replace such values first |
-| Draw a `PieChart` with infinite values and no finite value above zero | `Err(ChartError::InsufficientData)`. Before, `Ok` and no slices. NaN and infinite values are now skipped like negative ones | Handle the error as for a pie of zeros |
+| Draw a `PieChart` with an `f32::INFINITY` value and no finite value above zero | `Err(ChartError::InsufficientData)`. Before, `Ok`, and one colour filled the whole pie (default features). NaN and infinite values are now skipped like negative ones | Handle the error as for a pie of zeros |
 | Use `BarWidth::Percentage` | The share is of each bar's slot, not of the whole chart. Bar widths and positions change | Choose the share of one slot, for example `Percentage(0.8)` |
 | Use `StackedBarWidth::Auto` with a spacing above 0 (the default is 5) | Bars are narrower, so that the spacing fits too. Each bar is at least 1 px wide | Nothing. For the old width, set `StackedBarWidth::Fixed` |
 | Call `donut_percentage` (or `balanced_donut`, `thin_donut`, `thick_donut`) before `radius` | The percentage applies to the final radius, so the call order does not matter. Between `donut` and these, the last call still wins | For a fixed hole size, use `donut(pixels)` |
