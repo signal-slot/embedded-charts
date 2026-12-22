@@ -639,12 +639,11 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
-        let total_width = style
-            .spacing
-            .symbol_width
-            .saturating_add(style.spacing.symbol_text_gap)
-            .saturating_add(text_width);
+        let total_width = crate::legend::traits::entry_width(
+            &style.spacing,
+            style.text.char_width,
+            self.label.chars().count(),
+        );
         Size::new(total_width, style.text.line_height)
     }
 
@@ -735,12 +734,11 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
-        let total_width = style
-            .spacing
-            .symbol_width
-            .saturating_add(style.spacing.symbol_text_gap)
-            .saturating_add(text_width);
+        let total_width = crate::legend::traits::entry_width(
+            &style.spacing,
+            style.text.char_width,
+            self.label.chars().count(),
+        );
         Size::new(total_width, style.text.line_height)
     }
 
@@ -925,12 +923,11 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
-        let total_width = style
-            .spacing
-            .symbol_width
-            .saturating_add(style.spacing.symbol_text_gap)
-            .saturating_add(text_width);
+        let total_width = crate::legend::traits::entry_width(
+            &style.spacing,
+            style.text.char_width,
+            self.label.chars().count(),
+        );
 
         // Use size override if available
         if let Some(size_override) = self.size_override {
