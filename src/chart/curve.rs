@@ -8,7 +8,7 @@ use crate::chart::line::{LineChart, LineChartBuilder, LineChartStyle, LineView, 
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
 use crate::data::{DataPoint, DataSeries, Point2D};
 use crate::error::{ChartError, ChartResult};
-use crate::math::interpolation::{InterpolationConfig, InterpolationType};
+use crate::math::interpolation::{InterpolationConfig, InterpolationIter, InterpolationType};
 use embedded_graphics::{draw_target::DrawTarget, prelude::*};
 
 /// A smooth curve chart that uses interpolation to create fluid curves from discrete data points.
@@ -273,166 +273,21 @@ where
     .draw(curve_data.as_slice(), points, config, viewport, target)
 }
 
-/// Push one interpolated point, mapping a full series to `MemoryFull`.
-#[inline]
-fn push_point<const N: usize>(
-    out: &mut crate::data::series::StaticDataSeries<Point2D, N>,
-    point: Point2D,
-) -> ChartResult<()> {
-    out.push(point).map_err(|_| ChartError::MemoryFull)
-}
-
 /// Write the points [`CurveInterpolator::interpolate`](crate::math::interpolation::CurveInterpolator::interpolate) would return for
 /// `points` and `config` into `out`, one at a time, without its 4 KiB result
-/// buffer and without the cubic spline's derivative buffer.
+/// buffer.
 ///
-/// The arithmetic is the same expression for expression, so the points are
-/// bit-identical (the unit tests compare both for every interpolation type).
-/// Fails with `MemoryFull` as soon as `out` is full.
+/// Both collect the same iterator, so the points are bit-identical. Fails with
+/// `MemoryFull` as soon as `out` is full.
 fn interpolate_into<const N: usize>(
     points: &[Point2D],
     config: &InterpolationConfig,
     out: &mut crate::data::series::StaticDataSeries<Point2D, N>,
 ) -> ChartResult<()> {
-    let n = points.len();
-    if n < 2 {
-        return Err(ChartError::InsufficientData);
+    for point in InterpolationIter::for_any_type(points, config)? {
+        out.push(point).map_err(|_| ChartError::MemoryFull)?;
     }
-    let tension = if config.tension.is_nan() {
-        0.0
-    } else {
-        config.tension.clamp(0.0, 1.0)
-    };
-
-    // Two points always fall back to linear interpolation.
-    let kind = if n < 3 {
-        InterpolationType::Linear
-    } else {
-        config.interpolation_type
-    };
-
-    for i in 0..n - 1 {
-        match kind {
-            InterpolationType::Linear => {
-                let p0 = points[i];
-                let p1 = points[i + 1];
-                push_point(out, p0)?;
-                for j in 1..config.subdivisions {
-                    let t = j as f32 / config.subdivisions as f32;
-                    let x = p0.x + t * (p1.x - p0.x);
-                    let y = p0.y + t * (p1.y - p0.y);
-                    push_point(out, Point2D::new(x, y))?;
-                }
-            }
-            InterpolationType::CubicSpline => {
-                let p0 = points[i];
-                let p1 = points[i + 1];
-                let d0 = spline_derivative(points, i);
-                let d1 = spline_derivative(points, i + 1);
-
-                push_point(out, p0)?;
-
-                let h = p1.x - p0.x;
-                for j in 1..config.subdivisions {
-                    let t = j as f32 / config.subdivisions as f32;
-                    let t2 = t * t;
-                    let t3 = t2 * t;
-
-                    // Cubic Hermite interpolation
-                    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
-                    let h10 = t3 - 2.0 * t2 + t;
-                    let h01 = -2.0 * t3 + 3.0 * t2;
-                    let h11 = t3 - t2;
-
-                    let x = p0.x + t * h;
-                    let y = h00 * p0.y + h10 * h * d0 + h01 * p1.y + h11 * h * d1;
-
-                    push_point(out, Point2D::new(x, y))?;
-                }
-            }
-            InterpolationType::CatmullRom => {
-                // Control points with boundary handling
-                let p0 = if i == 0 { points[0] } else { points[i - 1] };
-                let p1 = points[i];
-                let p2 = points[i + 1];
-                let p3 = if i + 2 < n {
-                    points[i + 2]
-                } else {
-                    points[n - 1]
-                };
-
-                push_point(out, p1)?;
-
-                for j in 1..config.subdivisions {
-                    let t = j as f32 / config.subdivisions as f32;
-                    let t2 = t * t;
-                    let t3 = t2 * t;
-
-                    // Catmull-Rom basis functions
-                    let x = 0.5
-                        * ((2.0 * p1.x)
-                            + (-p0.x + p2.x) * t
-                            + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
-                            + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
-
-                    let y = 0.5
-                        * ((2.0 * p1.y)
-                            + (-p0.y + p2.y) * t
-                            + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
-                            + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
-
-                    push_point(out, Point2D::new(x, y))?;
-                }
-            }
-            InterpolationType::Bezier => {
-                let p0 = points[i];
-                let p2 = points[i + 1];
-
-                // Simple control point calculation
-                let mid_x = (p0.x + p2.x) * 0.5;
-                let mid_y = (p0.y + p2.y) * 0.5;
-
-                // Curvature based on tension
-                let offset_x = (p2.y - p0.y) * tension * 0.2;
-                let offset_y = (p0.x - p2.x) * tension * 0.2;
-
-                let p1 = Point2D::new(mid_x + offset_x, mid_y + offset_y);
-
-                push_point(out, p0)?;
-
-                // Quadratic Bezier curve
-                for j in 1..config.subdivisions {
-                    let t = j as f32 / config.subdivisions as f32;
-                    let one_minus_t = 1.0 - t;
-                    let t2 = t * t;
-                    let one_minus_t2 = one_minus_t * one_minus_t;
-
-                    let x = one_minus_t2 * p0.x + 2.0 * one_minus_t * t * p1.x + t2 * p2.x;
-                    let y = one_minus_t2 * p0.y + 2.0 * one_minus_t * t * p1.y + t2 * p2.y;
-
-                    push_point(out, Point2D::new(x, y))?;
-                }
-            }
-        }
-    }
-
-    // The final point
-    push_point(out, points[n - 1])
-}
-
-/// Second-derivative estimate of the natural cubic spline at `i`, computed
-/// on demand instead of from a 256-entry buffer: zero at both ends, the same
-/// expression as [`CurveInterpolator`](crate::math::interpolation::CurveInterpolator) in between.
-#[inline]
-fn spline_derivative(points: &[Point2D], i: usize) -> f32 {
-    if i == 0 || i + 1 >= points.len() {
-        return 0.0;
-    }
-    let h1 = points[i].x - points[i - 1].x;
-    let h2 = points[i + 1].x - points[i].x;
-    let delta1 = (points[i].y - points[i - 1].y) / h1;
-    let delta2 = (points[i + 1].y - points[i].y) / h2;
-    2.0 * (delta2 - delta1) / (h1 + h2)
+    Ok(())
 }
 
 /// Builder for curve charts with fluent configuration API.
@@ -479,6 +334,10 @@ where
 
     /// Set the curve tension for spline interpolation.
     ///
+    /// Used by `CatmullRom`, and by `Bezier` as the size of the bulge (larger
+    /// is rounder); `CubicSpline` and `Linear` ignore it. See
+    /// [`InterpolationConfig::tension`].
+    ///
     /// # Arguments
     /// * `tension` - Tension value (0.0 = loose curves, 1.0 = tight curves)
     pub fn tension(mut self, tension: f32) -> Self {
@@ -487,6 +346,11 @@ where
     }
 
     /// Enable closed curve (connect last point to first).
+    ///
+    /// Adds a segment from the last point back to the first; see
+    /// [`InterpolationConfig::closed`]. The segment counts towards the
+    /// 256-point limit of the interpolated curve. An area fill still covers
+    /// the area below the line, not the inside of the ring.
     ///
     /// # Arguments
     /// * `closed` - Whether to create a closed curve
@@ -697,12 +561,19 @@ mod tests {
             }
             for interpolation_type in types {
                 for subdivisions in [1, 2, 8, 13] {
-                    for tension in [0.0, 0.5, 0.8] {
+                    for (tension, closed) in [
+                        (0.0, false),
+                        (0.5, false),
+                        (0.8, false),
+                        (0.5, true),
+                        (0.8, true),
+                        (1.0, true),
+                    ] {
                         let config = InterpolationConfig {
                             interpolation_type,
                             subdivisions,
                             tension,
-                            closed: false,
+                            closed,
                         };
                         let expected =
                             CurveInterpolator::interpolate(data.as_slice(), &config).unwrap();

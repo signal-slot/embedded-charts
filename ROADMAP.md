@@ -58,9 +58,11 @@ Status:
 - Review and narrow the public API (prelude, error types). The rules are in the [public API policy](docs/POLICY.md#public-api-policy). The review is [docs/API_REVIEW.md](docs/API_REVIEW.md).
   - Done: the review, the narrowed prelude pinned by `tests/prelude_api.rs`, the error enums marked `#[non_exhaustive]` with dead variants and types removed, and `data::streaming::ErrorRecovery` marked `#[non_exhaustive]`. The breaking changes are listed under Unreleased in the [changelog](docs/CHANGELOG.md).
   - Done (also): `GridSpacing`, `LinearGrid` and `GridOrientation` left the prelude (import them from `embedded_charts::grid`). The interaction names left the prelude, and the heatmap, box plot and error bar names stay. Each chart type has one public path, `embedded_charts::chart::<Name>`, and the per-type modules are private. `Math` is only at `embedded_charts::math::Math`. The crate docs in `src/lib.rs` are fixed.
+  - Done (also): the `memory` module is no longer public (API review 15.5). `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage` and `memory::pool` are removed, `ManagedSlidingWindow` is internal, and `MemoryStats` stays at `data::streaming::MemoryStats`. This breaking change is listed in the changelog.
+  - Done (also): the `fluent` module stays public and covered by semver, pinned by `tests/fluent_api.rs` (API review 15.4). Its doc comments say what `build()` drops (data, series and title); what to do about that is left to the 1.0 owner.
   - Open: merging `ChartError::RenderingError`, `InsufficientData`, `MemoryFull` and `InvalidData` (D2/B7). It waits for the robustness error paths still being added to the chart files.
   - Open: keeping or removing `src/platform` and the optimized renderers (D3), which follows the measurements under v0.5.0.
-  - Open: deciding the future of `ErrorRecovery` and `PipelineConfig`, and whether the `memory` module stays `#[doc(hidden)]`.
+  - Open: `ErrorRecovery` and `PipelineConfig`. The recommendation ([API review](docs/API_REVIEW.md) 15.3) is to keep both as they are for 1.0, with the recovery strategy stored and not acted on. It is carried out after the streaming measurements (plan #522).
 - Release 1.0.0 once the open items above are settled and the v0.5.0 measurements are done.
 - Define the MSRV policy and the policy for dependencies that appear in the public API (such as heapless). The policy is written in [docs/POLICY.md](docs/POLICY.md).
 
@@ -90,4 +92,4 @@ Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for 
 This project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, minor releases may contain breaking changes.
 
 ---
-*Last updated: December 13, 2026*
+*Last updated: December 22, 2026*

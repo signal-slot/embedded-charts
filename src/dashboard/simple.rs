@@ -27,9 +27,10 @@ impl SimpleDashboard {
 
     /// Calculate viewport for a specific grid position
     ///
-    /// The position and span are not checked against the grid. One that lies
-    /// or reaches outside the grid gives a rectangle outside `total_viewport`;
-    /// it is not clipped and no error is reported.
+    /// A span that reaches past the grid is cut at the last row and column,
+    /// and a position outside the grid gives a zero-size rectangle at the top
+    /// left of `total_viewport`; no error is reported. See
+    /// [`GridLayout::calculate_cell_viewport`] for the details.
     pub fn get_viewport(&self, position: GridPosition, total_viewport: Rectangle) -> Rectangle {
         self.grid
             .calculate_cell_viewport(total_viewport, position, self.spacing)

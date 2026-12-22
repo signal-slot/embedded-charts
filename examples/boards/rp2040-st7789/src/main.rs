@@ -85,7 +85,7 @@ fn main() -> ! {
         .init(&mut timer)
         .unwrap();
 
-    let _ = display.clear(Rgb565::BLACK);
+    display.clear(Rgb565::BLACK).unwrap();
 
     // Three regions: line (top), bar (bottom-left), pie (bottom-right).
     let line_area = Rectangle::new(Point::new(0, 0), Size::new(240, 100));
@@ -106,19 +106,19 @@ fn main() -> ! {
         let _ = pie_data.push(Point2D::new((i + 1) as f32, *v));
     }
 
-    if let Ok(chart) = LineChart::builder()
+    let line = LineChart::builder()
         .line_color(Rgb565::GREEN)
         .line_width(2)
         .build()
-    {
-        let _ = chart.draw(&line_data, chart.config(), line_area, &mut display);
-    }
-    if let Ok(chart) = BarChart::builder().spacing(4).build() {
-        let _ = chart.draw(&bar_data, chart.config(), bar_area, &mut display);
-    }
-    if let Ok(chart) = PieChart::builder().radius(45).build() {
-        let _ = chart.draw(&pie_data, chart.config(), pie_area, &mut display);
-    }
+        .unwrap();
+    line.draw(&line_data, line.config(), line_area, &mut display)
+        .unwrap();
+    let bar = BarChart::builder().spacing(4).build().unwrap();
+    bar.draw(&bar_data, bar.config(), bar_area, &mut display)
+        .unwrap();
+    let pie = PieChart::builder().radius(45).build().unwrap();
+    pie.draw(&pie_data, pie.config(), pie_area, &mut display)
+        .unwrap();
 
     loop {
         timer.delay_ms(1000);
