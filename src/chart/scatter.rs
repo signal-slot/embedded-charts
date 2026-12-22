@@ -42,6 +42,8 @@ use heapless::Vec;
 /// An axis whose minimum is greater than its maximum is reversed: its minimum
 /// stays at the left (or bottom), so markers and connection lines are mirrored.
 /// On an axis of zero width everything is in the middle.
+/// The ticks and labels that a reversed [`crate::axes::LinearAxis`] draws itself
+/// are not mirrored.
 ///
 /// Connection lines break at a point with a NaN or infinite coordinate. A
 /// segment to a point outside the axis ranges keeps its slope and ends at the
