@@ -34,13 +34,22 @@ Blocks:
   A block is the RUN lines of one "run <n>". i=0 (warm-up) is dropped; N is the
   number of kept runs. The median is the mean of the two middle values when N
   is even, spread is max - min. Stack is the largest value of the kept runs.
-  A block is refused when it has an ERR line, when "END n=" is missing or does
+  A block is refused when it has an ERR line, when the firmware panics or hits
+  a hard fault (a PANIC or HARDFAULT line) in it, when "END n=" is missing or does
   not match the number of RUN lines, when the checksum changes within it, when
   a RUN line is damaged or the run numbers are not 0..n-1, or when a kernel
   block (k_*) keeps fewer than 20 runs. When a configuration was run again,
   the last valid block is used. A configuration is the scenario with the switch
   that acts on it: the scenario's own opt (FRDM); platform for k_sqrt, k_sin
   and k_cos, platform with renderer=none, or renderer=tft (M5).
+
+Failed chart runs:
+  A chart run (line, bar, pie) whose draw fails prints "ERR draw failed" and no
+  RUN line. When a rerun prints only that, the scenario is taken from the last
+  "OK scn=" reply of the same log since the last READY line. Its earlier row is
+  then no longer valid and the scenario is refused, until a later valid block
+  replaces it. Without such a reply a warning says that an earlier line, bar or
+  pie row may be out of date.
 
 Rule (MEASURING.md section 5):
   gain = (reference median - optimized median) / reference median. An
@@ -82,7 +91,8 @@ Exit codes:
   0  every table row of the boards in the logs has a valid block and every
      result is keep or remove
   1  a result is not enough data, a table row has no valid block (refused or
-     missing), or a log has no RUN line
+     missing), a chart run failed without a RUN line and no later valid block
+     replaces it, or a log has no RUN line
   2  wrong usage or a log cannot be read
 EOF
 }
@@ -147,8 +157,7 @@ function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first) {
 
     key = kboard SUBSEP kcfg
     if (why != "") {
-        if (!(key in refused)) { refkey[++nrefkey] = key; refname[key] = kname }
-        refused[key] = refused[key] (refused[key] == "" ? "" : "; ") why " (" where(start) ")"
+        refuse(key, kname, why, where(start))
         note("refused " kname " at " where(start) ": " why)
         return
     }
@@ -169,6 +178,32 @@ function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first) {
     }
     stackof[key] = stack
     litof[key] = lit
+}
+
+function refuse(key, name, why, place) {
+    if (!(key in refused)) { refkey[++nrefkey] = key; refname[key] = name }
+    refused[key] = refused[key] (refused[key] == "" ? "" : "; ") why " (" place ")"
+}
+
+# "ERR draw failed" lines that no RUN line followed: a chart run that failed as a
+# whole. The last "OK scn=" reply names the scenario; its earlier row is dropped.
+function failed_run(board,    key, name, why, msg) {
+    if (lastscn !~ /^(line|bar|pie)$/) {
+        note("WARNING: ERR draw failed at " failat " with no RUN line and no \"OK scn=\" reply naming a chart scenario: an earlier line, bar or pie row may be out of date, rerun the chart scenarios")
+        unnamed_failure = 1
+        return
+    }
+    key = board SUBSEP lastscn
+    name = (board == "frdm" ? "FRDM-MCXA153 " : "M5Stack ") lastscn
+    why = "the run failed (ERR draw failed) and printed no RUN line"
+    msg = "refused " name " at " failat ": " why
+    if (key in n) {
+        msg = msg "; the earlier block at " at[key] " is no longer valid"
+        delete n[key]
+    }
+    refuse(key, name, why, failat)
+    note(msg)
+    failed[key] = 1
 }
 
 # Insertion sort: not every awk has asort().
@@ -230,6 +265,7 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
         nrun = 0
         errs = pending_err
         pending_err = 0
+        failboard = ""
         bad = ""
         start = FNR
     }
@@ -249,14 +285,17 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
 }
 
 function stray_err() {
-    if (pending_err) note("ERR line without RUN lines before " where(FNR))
+    if (failboard != "") failed_run(failboard)
+    else if (pending_err) note("ERR line without RUN lines before " where(FNR))
     pending_err = 0
+    failboard = ""
 }
 
 FNR == 1 {
     if (NR > 1) { close_block(""); stray_err() }
     curfile = FILENAME
     sub(/^\.\//, "", curfile)
+    lastscn = ""
 }
 
 /^#/ { next }
@@ -266,7 +305,7 @@ FNR == 1 {
     pieces = split($0, piece, "\r")
     for (p = 1; p <= pieces; p++) {
         s = piece[p]
-        if (!match(s, /(^|[ >])(RUN|END|ERR|OK|SCN|OPT|READY|PANIC)([ \t]|$)/)) continue
+        if (!match(s, /(^|[ >])(RUN|END|ERR|OK|SCN|OPT|READY|PANIC|HARDFAULT)([ \t]|$)/)) continue
         s = substr(s, RSTART)
         sub(/^[ >]/, "", s)
         sub(/[ \t]+$/, "", s)
@@ -279,12 +318,30 @@ FNR == 1 {
         }
         else if (s ~ /^ERR([ \t]|$)/) {
             if (open) errs = 1
-            else pending_err = 1
+            else {
+                pending_err = 1
+                # Only the M5 numbers the failed run.
+                if (s ~ /^ERR draw failed( i=[0-9]+)?$/ && failboard == "") {
+                    failboard = (s ~ / i=/) ? "m5" : "frdm"
+                    failat = where(FNR)
+                }
+            }
         }
-        else if (s ~ /^PANIC/) {
-            if (open) bad = "the firmware panicked"
+        else if (s ~ /^(PANIC|HARDFAULT)/) {
+            if (open) bad = (s ~ /^PANIC/) ? "the firmware panicked" : "the firmware hit a hard fault"
             close_block("")
             stray_err()
+        }
+        else if (s ~ /^OK scn=/) {
+            close_block("")
+            stray_err()
+            lastscn = substr(s, 8)
+        }
+        # A restart resets the settings.
+        else if (s ~ /^READY([ \t]|$)/) {
+            close_block("")
+            stray_err()
+            lastscn = ""
         }
         else { close_block(""); stray_err() }
     }
@@ -471,6 +528,9 @@ END {
     } else {
         print "- not applied: the logs hold only " (present["frdm"] ? "FRDM-MCXA153" : "M5Stack") " runs; the results above are per board"
     }
-    exit (undecided || nunfilled > 0) ? 1 : 0
+    stale = unnamed_failure
+    for (key in failed)
+        if (!(key in n)) stale = 1
+    exit (undecided || nunfilled > 0 || stale) ? 1 : 0
 }
 ' "${files[@]}"
