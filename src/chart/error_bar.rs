@@ -357,6 +357,10 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     /// Whiskers and caps, with their whole stroke width, are clipped to the
     /// viewport; a cap whose whisker end is clipped is omitted.
     ///
+    /// A point whose centre maps outside the viewport is skipped entirely,
+    /// even if its whiskers would reach inside (for example `x = 12` with an
+    /// x error of 6 over x bounds `0..10` and no margins).
+    ///
     /// If any of the four bounds is NaN or infinite, no point can be placed:
     /// nothing is drawn and the result is `Ok`. This holds for
     /// [`Self::draw`] with configured bounds too.
