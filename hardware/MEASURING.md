@@ -417,12 +417,15 @@ The printed tables have a "Spread" column (max minus min) that the tables in
 section 4 do not have. `hardware/measure-tables.sh --help` gives the details.
 
 **It refuses a block** (the `RUN` lines of one `run <n>`) that has an `ERR`
-line or a panic, no `END n=<n>` or one that does not match the number of `RUN`
-lines, a checksum that changes within it, a damaged `RUN` line, run numbers
-other than 0..n-1, or, for a kernel (`k_*`), fewer than 20 kept runs. A later
-valid block of the same configuration replaces an earlier one. Read "Log notes"
-in the output: when a chart rerun fails in every run, the script still shows the
-earlier block and notes only `ERR line without RUN lines`.
+line, a panic or a `HARDFAULT` line, no `END n=<n>` or one that does not match
+the number of `RUN` lines, a checksum that changes within it, a damaged `RUN`
+line, run numbers other than 0..n-1, or, for a kernel (`k_*`), fewer than 20
+kept runs. A later valid block of the same configuration replaces an earlier
+one. A chart rerun that fails in every run prints no `RUN` line: if the log has
+the `OK scn=<s>` reply for it (since the last `READY`), the earlier row of `<s>`
+is no longer valid and the scenario is refused until a later valid block;
+otherwise "Log notes" warns that a chart row may be out of date. The exit code
+is 1 in both cases. Read "Log notes" in the output.
 
 **The three results:**
 
