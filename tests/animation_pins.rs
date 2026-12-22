@@ -611,7 +611,16 @@ fn time_progress_from_time_first_call_starts_clock() {
     assert_eq!(t.progress_from_time(&clock), 100);
     assert!(t.is_complete(&clock));
 
-    // A clock that goes backwards saturates the elapsed time to zero.
+    // A reading before the start cannot be told apart from one more than half
+    // the clock range later, so a finished animation stays finished.
+    clock.set(100);
+    assert_eq!(t.progress_from_time(&clock), 100);
+    assert!(t.is_complete(&clock));
+
+    // Before the end, a clock that goes backwards gives no elapsed time.
+    t.reset();
+    clock.set(5000);
+    assert_eq!(t.progress_from_time(&clock), 0);
     clock.set(100);
     assert_eq!(t.progress_from_time(&clock), 0);
     assert!(!t.is_complete(&clock));
