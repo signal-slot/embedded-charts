@@ -1,8 +1,8 @@
 //! The common chart API in one glob import.
 //!
 //! `use embedded_charts::prelude::*;` brings in what a program needs to build
-//! a chart, feed it data and draw it: the chart types with their builders and
-//! styles, the data series, the style types builders take, [`ChartError`] /
+//! a chart, feed it data and draw it: the chart types listed below with their
+//! builders and styles, the data series, the style types builders take, [`ChartError`] /
 //! [`ChartResult`], and the embedded-graphics colour and geometry types.
 //! Everything else is public at its module path (see
 //! [Not in the prelude](#not-in-the-prelude)).
@@ -24,7 +24,7 @@
 //!
 //! # What's Included
 //!
-//! ## Core traits
+//! ## Core traits and chart configuration
 //! - [`Chart`] (for `.draw()`), [`ChartBuilder`] (for `.build()`),
 //!   [`ChartConfig`], [`Margins`]
 //!
@@ -35,6 +35,8 @@
 //! - `pie`: `PieChart`, its builder and style
 //! - `scatter`, `gauge`, `stacked-charts`, `heatmap`, `box-plot`,
 //!   `error-bars`: each chart type with its builder, style and parameters
+//!   (the stacked names need only one of `stacked-bars` or `stacked-lines`,
+//!   which `stacked-charts` both enables)
 //! - `interaction` (viewport zoom/pan, hit testing, highlights) is not in the
 //!   prelude: import it from `embedded_charts::interaction`
 //!
@@ -74,13 +76,15 @@
 //! | The `Axis` trait | [`crate::axes::traits`] |
 //! | Range helpers (`calculate_nice_range`, `RangeCalculationConfig`, ...) | [`crate::axes::range`] |
 //! | `GridSystem`, `GridStyle`, `GridSpacing`, `LinearGrid`, `GridOrientation`, the `Grid` trait, grid builders and renderers | [`crate::grid`] |
-//! | Chart traits `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`, `AnimatedChart`, `StreamingChart` | [`crate::chart::traits`] |
+//! | `CustomChart`, `CustomChartBuilder` (feature `custom`) | `crate::chart` |
+//! | Further chart option types: `PieSlice`, `LabelStyle` (feature `pie`); `ValueDisplayPosition`, `ValueFormat` (feature `gauge`); `ConnectionStyle` and the scatter chart's own `BorderStyle` and `LinePattern`, which are not the prelude types of those names (feature `scatter`) | `crate::chart` |
+//! | Chart traits `IncrementalChart`, `StylableChart`, `AxisChart`, `LegendChart`, `AnimatedChart` and `StreamingChart` (both feature `animations`) | [`crate::chart::traits`] |
 //! | `AnimatedLineChart`, `AnimatedBarChart` and their builders (features `line`/`bar` + `animations`) | `crate::chart` |
 //! | Animation: `ChartAnimator`, `EasingFunction`, `Interpolatable`, `MultiStateAnimator`, `Progress`, `StreamingAnimator`, `TimeBasedProgress` (feature `animations`) | `crate::animation` |
-//! | Time: `TimeProvider`, `ManualTimeProvider`, `MonotonicTimeProvider`, `StdTimeProvider`, `Milliseconds`, `Microseconds` | [`crate::time`] |
-//! | Data helpers: `calculate_bounds`, `calculate_multi_series_bounds`, `FloatBounds`, `IntBounds`, `IntPoint`, `TimestampedPoint`, `SlidingWindowSeries` | [`crate::data`] |
+//! | Time: `TimeProvider`, `ManualTimeProvider`, `MonotonicTimeProvider`, `StdTimeProvider` (feature `std`), `Milliseconds`, `Microseconds` | [`crate::time`] |
+//! | Data helpers: `calculate_bounds`, `calculate_multi_series_bounds`, `FloatBounds`, `IntBounds`, `IntPoint`, `TimestampedPoint`, `SlidingWindowSeries` (feature `animations`) | [`crate::data`] |
 //! | Streaming manager, pipeline, buffers and configs (feature `animations`) | `crate::data::streaming` |
-//! | Style helpers: `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` | [`crate::style`] |
+//! | Style helpers: `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` (feature `color-support`) | [`crate::style`] |
 //! | Layout: `ChartLayout`, `ComponentPositioning`, `Viewport` | [`crate::layout`] |
 //! | Errors: `DataError`, `DataResult`, `LayoutError`, `LayoutResult`, `RenderError`, `RenderResult` | [`crate::error`] |
 //! | Fluent API: `fluent::Chart`, `ChartPreset`, `fluent::quick` | [`crate::fluent`] |
@@ -122,7 +126,7 @@
 //! | [`embedded_charts::render`](crate::render) | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`; with `animations`: `AnimationFrameRenderer` |
 //! | [`embedded_charts::render::text`](crate::render::text) | `TextRenderer` |
 //! | `embedded_charts::interaction` | with `interaction`: `draw_highlight`, `find_nearest_point`, `DataViewport`, `HighlightStyle`, `HitResult` |
-//! | none (the `embedded_charts::memory` module is gone) | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`; `MemoryStats` is at `embedded_charts::data::streaming` |
+//! | none (the `embedded_charts::memory` module is gone) | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`; `MemoryStats` is at `embedded_charts::data::streaming` (feature `animations`) |
 //! | crate root | the `chart_config!` macro |
 //! | [`embedded_charts::heapless`](crate::heapless) | `String`, `Vec` |
 //!
@@ -416,6 +420,11 @@
 //! ```
 //!
 //! ## Styled Chart
+//!
+//! The configuration takes effect when it is passed to `draw`. A line chart
+//! draws no title, so none is set here (see
+//! [`chart_config!`](crate::chart_config)).
+//!
 //! ```rust
 //! # #[cfg(feature = "line")]
 //! # {
@@ -423,6 +432,10 @@
 //! use embedded_charts::chart_config;
 //! use embedded_charts::prelude::*;
 //!
+//! # let mut display = embedded_graphics::mock_display::MockDisplay::<Rgb565>::new();
+//! # display.set_allow_overdraw(true);
+//! # display.set_allow_out_of_bounds_drawing(true);
+//! let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
 //! let chart = LineChart::builder()
 //!     .line_color(Rgb565::CSS_STEEL_BLUE)
 //!     .line_width(2)
@@ -430,17 +443,22 @@
 //!     .build()?;
 //!
 //! let config = chart_config! {
-//!     title: "Temperature Monitor",
 //!     background: Rgb565::WHITE,
 //!     margins: Margins::all(10),
-//!     grid: true,
 //! };
+//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//! chart.draw(&data, &config, viewport, &mut display)?;
 //! # Ok(())
 //! # }
+//! # test().unwrap();
 //! # }
 //! ```
 //!
-//! ## Multi-Series Chart
+//! ## Multiple Series
+//!
+//! [`MultiSeries`] holds several series, but no chart's `draw` takes it:
+//! `LineChart::draw` takes one [`StaticDataSeries`].
+//!
 //! ```rust
 //! use embedded_charts::prelude::*;
 //!
@@ -536,7 +554,20 @@ pub use embedded_graphics::{
     Drawable,
 };
 
-/// Utility macros for common operations
+/// Build a `StaticDataSeries<Point2D, 256>` from `(x, y)` pairs.
+///
+/// Both coordinates are `f32`, so write `1.0`, not `1`.
+///
+/// # Panics
+///
+/// Panics if more than 256 pairs are given.
+///
+/// ```rust
+/// use embedded_charts::prelude::*;
+///
+/// let data = data_points![(0.0, 10.0), (1.0, 20.0)];
+/// assert_eq!(data.len(), 2);
+/// ```
 #[macro_export]
 macro_rules! data_points {
     [$(($x:expr, $y:expr)),* $(,)?] => {
@@ -551,7 +582,22 @@ macro_rules! data_points {
     };
 }
 
-/// Macro for creating chart configurations with a fluent syntax.
+/// Macro for creating a `ChartConfig`.
+///
+/// Each field is optional. The ones given must be in the order `title`,
+/// `background`, `margins`, `grid`, and each must be followed by a comma,
+/// the last one too.
+///
+/// A configuration takes effect when it is passed to `Chart::draw`. Of these
+/// fields:
+///
+/// - `title`: only `PieChart` draws it.
+/// - `grid`: sets `ChartConfig::show_grid`, which no chart reads, so it draws
+///   no grid. Line and curve builders take a grid with `with_grid`.
+///
+/// # Panics
+///
+/// Panics if `title` is longer than 64 bytes of UTF-8.
 ///
 /// # Examples
 ///
