@@ -74,3 +74,30 @@ fn a_legend_must_fit_in_both_dimensions() {
         assert_eq!(layout.legend_area.unwrap().size, size, "{position:?}");
     }
 }
+
+#[test]
+fn both_axis_orders_give_the_same_areas() {
+    let start = || layout().with_margins(Margins::all(10));
+    let xy = start().with_x_axis(20).unwrap().with_y_axis(30).unwrap();
+    let yx = start().with_y_axis(30).unwrap().with_x_axis(20).unwrap();
+
+    for layout in [xy, yx] {
+        assert_eq!(layout.chart_area, rect(40, 10, 350, 260));
+        assert_eq!(layout.x_axis_area, Some(rect(40, 270, 350, 20)));
+        assert_eq!(layout.y_axis_area, Some(rect(10, 10, 30, 280)));
+    }
+}
+
+#[test]
+fn a_y_axis_does_not_run_into_a_legend_under_the_chart() {
+    let layout = layout()
+        .with_x_axis(20)
+        .unwrap()
+        .with_legend(LegendPosition::Bottom, Size::new(400, 50))
+        .unwrap()
+        .with_y_axis(30)
+        .unwrap();
+    assert_eq!(layout.legend_area, Some(rect(0, 230, 400, 50)));
+    assert_eq!(layout.y_axis_area, Some(rect(0, 0, 30, 230)));
+    assert_eq!(layout.x_axis_area, Some(rect(30, 280, 370, 20)));
+}

@@ -257,22 +257,39 @@ impl ChartLayout {
     }
 
     /// Reserve space for Y-axis
+    ///
+    /// An X-axis area reserved earlier is narrowed to start right of the Y-axis,
+    /// so that the order of [`with_x_axis`](Self::with_x_axis) and this method
+    /// does not matter when they follow each other.
     pub fn with_y_axis(mut self, width: u32) -> LayoutResult<Self> {
         if width >= self.chart_area.size.width {
             return Err(LayoutError::InsufficientSpace);
         }
 
+        let mut height = self.chart_area.size.height;
+        let left = offset(self.chart_area.top_left.x, i64::from(width));
+
+        if let Some(x_axis) = &mut self.x_axis_area {
+            // Reach down past an X-axis that lies directly below the chart area,
+            // but not past anything reserved in between.
+            let chart_bottom = i64::from(self.chart_area.top_left.y) + i64::from(height);
+            if i64::from(x_axis.top_left.y) == chart_bottom {
+                height = height.saturating_add(x_axis.size.height);
+            }
+
+            let right = i64::from(x_axis.top_left.x) + i64::from(x_axis.size.width);
+            x_axis.top_left.x = left;
+            x_axis.size.width = (right - i64::from(left)).clamp(0, i64::from(u32::MAX)) as u32;
+        }
+
         self.y_axis_area = Some(Rectangle::new(
             self.chart_area.top_left,
-            Size::new(width, self.chart_area.size.height),
+            Size::new(width, height),
         ));
 
         // Adjust chart area
         self.chart_area = Rectangle::new(
-            Point::new(
-                offset(self.chart_area.top_left.x, i64::from(width)),
-                self.chart_area.top_left.y,
-            ),
+            Point::new(left, self.chart_area.top_left.y),
             Size::new(
                 self.chart_area.size.width - width,
                 self.chart_area.size.height,
