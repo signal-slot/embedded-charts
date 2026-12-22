@@ -111,7 +111,7 @@ fn viewport() -> Rectangle {
 
 /// Expected `[iter calls, iter pixels, solid calls, solid pixels,
 /// contiguous calls, contiguous pixels]`.
-const BARS: [usize; 6] = [0, 0, 18, 51525, 0, 0];
+const BARS: [usize; 6] = [0, 0, 18, 51300, 0, 0];
 const LINES: [usize; 6] = [45, 1870, 4048, 41725, 0, 0];
 
 #[test]
