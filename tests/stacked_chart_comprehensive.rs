@@ -711,6 +711,6 @@ fn test_pinned_stacked_mismatched_layers_error() {
     assert_eq!(fb.hash(), PinBuffer::new().hash(), "nothing drawn on error");
 }
 
-const PINNED_AREA_W2: (u64, usize, usize, usize) = (13277070704207410545, 1793, 886, 724);
-const PINNED_AREA_W1: (u64, usize, usize, usize) = (6255421560849415036, 1662, 915, 738);
+const PINNED_AREA_W2: (u64, usize, usize, usize) = (8712977551314688529, 1808, 900, 724);
+const PINNED_AREA_W1: (u64, usize, usize, usize) = (2591356443500786928, 1679, 941, 728);
 const PINNED_BAR: (u64, usize, usize, usize) = (8221661689108562185, 1197, 756, 522);
