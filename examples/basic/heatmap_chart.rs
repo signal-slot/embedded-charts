@@ -27,7 +27,9 @@ fn main() -> ChartResult<()> {
     ])?;
     let chart = HeatmapChart::builder()
         .ramp(ramp)
-        .value_range(0.0, 40.0)
+        // The coldest and hottest cells of the field below, so that the whole
+        // ramp is used. Without blending, only the maximum gets the last colour.
+        .value_range(4.0, 36.0)
         .cell_gap(2)
         .margins(Margins::all(10))
         .background(Rgb565::BLACK)
