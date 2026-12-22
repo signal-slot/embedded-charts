@@ -413,12 +413,10 @@ fn multi_series_bounds_function() {
     ];
     let b = calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap();
     assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (-3.0, 5.0, -7.0, 2.0));
-    // an empty series anywhere is an error, even after the first
+    // an empty series is skipped
     let s = vec![vec![Point2D::new(0.0, 0.0)], vec![]];
-    assert_eq!(
-        calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap_err(),
-        DataError::InsufficientData
-    );
+    let b = calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap();
+    assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (0.0, 0.0, 0.0, 0.0));
 }
 
 #[test]
