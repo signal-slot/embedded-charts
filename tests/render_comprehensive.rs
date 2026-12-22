@@ -467,7 +467,7 @@ fn test_line_clipping_comprehensive() {
     assert!(cross_right.is_some());
     if let Some((p1, p2)) = cross_right {
         assert_eq!(p1, Point::new(50, 40));
-        assert_eq!(p2.x, 90); // Should be clipped to right boundary
+        assert_eq!(p2.x, 89); // Should be clipped to the last visible column
     }
 
     // Test line crossing top boundary
@@ -483,7 +483,7 @@ fn test_line_clipping_comprehensive() {
     assert!(cross_bottom.is_some());
     if let Some((p1, p2)) = cross_bottom {
         assert_eq!(p1, Point::new(50, 40));
-        assert_eq!(p2.y, 70); // Should be clipped to bottom boundary
+        assert_eq!(p2.y, 69); // Should be clipped to the last visible row
     }
 
     // Test diagonal line crossing multiple boundaries
