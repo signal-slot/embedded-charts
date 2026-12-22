@@ -48,6 +48,36 @@ fn draw_area_of(margins: Margins, viewport: Rectangle) -> Rectangle {
     Rectangle::new(Point::new(x, y), Size::new(width, height))
 }
 
+/// Fill `viewport` with the config's background colour, if it has one. A
+/// viewport reaching beyond +-2^20 is not a display and is not filled: a
+/// target without a fast fill would walk every pixel of it.
+fn fill_background<C, D>(
+    config: &ChartConfig<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    const LIMIT: i64 = 1 << 20;
+    let x = viewport.top_left.x as i64;
+    let y = viewport.top_left.y as i64;
+    if let Some(color) = config.background_color {
+        if x >= -LIMIT
+            && y >= -LIMIT
+            && x + viewport.size.width as i64 <= LIMIT
+            && y + viewport.size.height as i64 <= LIMIT
+        {
+            viewport
+                .into_styled(PrimitiveStyle::with_fill(color))
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
+    }
+    Ok(())
+}
+
 /// Multi-layer data structure for stacked charts
 #[derive(Debug, Clone)]
 pub struct StackedData<T: Copy + Clone + DataPoint, const N: usize> {
@@ -318,6 +348,9 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
 }
 
 /// Animated stacked bar chart implementation
+///
+/// Drawing fills the viewport with the `background_color` of the config passed
+/// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedBarChart<C: PixelColor> {
     /// Current animated data (interpolated cumulative values)
@@ -526,6 +559,8 @@ where
         // Find the maximum total value for scaling
         let max_total = data.max_total(data_point_count);
 
+        fill_background(config, viewport, target)?;
+
         if draw_area.size.width == 0 || draw_area.size.height == 0 {
             return Ok(());
         }
@@ -716,6 +751,9 @@ where
 }
 
 /// Animated stacked line chart (area chart) implementation
+///
+/// Drawing fills the viewport with the `background_color` of the config passed
+/// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedLineChart<C: PixelColor> {
     /// Current animated data (interpolated cumulative values)
@@ -836,6 +874,11 @@ where
 
         if data_point_count == 0 {
             return Ok(());
+        }
+
+        // Under the chart; data that is rejected below draws nothing at all.
+        if data.check_equal_layer_lengths().is_ok() {
+            fill_background(config, viewport, target)?;
         }
 
         if draw_area.size.width == 0 || draw_area.size.height == 0 {
