@@ -21,8 +21,10 @@ use embedded_charts::{
         CurveChart,
     },
     data::{point::Point2D, series::StaticDataSeries},
-    error::ChartResult,
-    math::interpolation::{CurveInterpolator, InterpolationConfig, InterpolationType},
+    error::{ChartError, ChartResult},
+    math::interpolation::{
+        CurveInterpolator, InterpolationConfig, InterpolationIter, InterpolationType,
+    },
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
@@ -159,3 +161,160 @@ fn cubic_spline_with_repeated_x_is_finite() {
         }
     }
 }
+
+// ------------------------------------------------------------------ closed
+
+/// A ring with uneven sides; no two neighbours share a coordinate.
+const RING: [(f32, f32); 6] = [
+    (1.0, 0.0),
+    (4.0, 0.5),
+    (6.0, 3.0),
+    (5.0, 6.0),
+    (2.0, 5.0),
+    (0.0, 2.0),
+];
+
+#[test]
+fn closed_curve_ends_at_its_first_point() {
+    for kind in KINDS {
+        for n in 2..=RING.len() {
+            let data = points(&RING[..n]);
+            let config = InterpolationConfig::new(kind).with_closed(true);
+            let curve = interpolate(&data, &config);
+            assert_eq!(curve.len(), 8 * n + 1, "{kind:?}, {n} points");
+            for (i, p) in data.iter().enumerate() {
+                assert_eq!(curve[8 * i], *p, "{kind:?}, {n} points");
+            }
+            assert_eq!(curve[8 * n], data[0], "{kind:?}, {n} points");
+        }
+    }
+}
+
+#[test]
+fn closed_curve_draws_the_closing_segment() {
+    let data = points(&RING);
+    for kind in KINDS {
+        let open = InterpolationConfig::new(kind);
+        let closed = open.clone().with_closed(true);
+        assert!(
+            draw(&open, &data).unwrap() != draw(&closed, &data).unwrap(),
+            "{kind:?}"
+        );
+    }
+}
+
+/// A closed curve has no special point: starting the ring one point later
+/// gives the same points, one segment later. So the join is as smooth as
+/// every other point.
+#[test]
+fn closed_curve_does_not_depend_on_the_start_point() {
+    let data = points(&RING);
+    let mut rotated = data.clone();
+    rotated.rotate_left(1);
+    for kind in KINDS {
+        let config = InterpolationConfig::new(kind).with_closed(true);
+        let mut expected = interpolate(&data, &config);
+        expected.pop();
+        expected.rotate_left(8);
+        let mut curve = interpolate(&rotated, &config);
+        curve.pop();
+        assert!(curve == expected, "{kind:?}");
+    }
+}
+
+#[test]
+fn closed_straight_data_stays_straight() {
+    assert_straight(true, 0.5);
+}
+
+/// A ring whose last point repeats the first is not closed a second time.
+#[test]
+fn closed_curve_ignores_a_repeated_first_point() {
+    let ring = points(&RING);
+    let mut repeated = ring.clone();
+    repeated.push(ring[0]);
+    for kind in KINDS {
+        let config = InterpolationConfig::new(kind).with_closed(true);
+        assert!(
+            interpolate(&repeated, &config) == interpolate(&ring, &config),
+            "{kind:?}"
+        );
+    }
+}
+
+/// The closing segment counts for the limits: an error, not a cut curve.
+#[test]
+fn closed_curve_over_the_limit_is_memory_full() {
+    let data: Vec<_> = (0..64)
+        .map(|i| Point2D::new(i as f32, (i % 5) as f32))
+        .collect();
+    for kind in KINDS {
+        let open = InterpolationConfig::new(kind);
+        let closed = open.clone().with_closed(true);
+        // 256 points in the chart: 31 * 8 + 1 fit, 32 * 8 + 1 do not.
+        assert!(draw(&open, &data[..32]).is_ok(), "{kind:?}");
+        assert!(draw(&closed, &data[..31]).is_ok(), "{kind:?}");
+        assert_eq!(
+            draw(&closed, &data[..32]).err(),
+            Some(ChartError::MemoryFull),
+            "{kind:?}"
+        );
+        // 512 points in the interpolator: 63 * 8 + 1 fit, 64 * 8 + 1 do not.
+        assert!(CurveInterpolator::interpolate(&data, &open).is_ok());
+        assert_eq!(
+            CurveInterpolator::interpolate(&data, &closed).err(),
+            Some(ChartError::MemoryFull),
+            "{kind:?}"
+        );
+    }
+}
+
+/// `InterpolationIter` yields the points of `CurveInterpolator`, bit for bit.
+#[test]
+fn closed_iterator_matches_the_interpolator() {
+    for kind in [
+        InterpolationType::Linear,
+        InterpolationType::CatmullRom,
+        InterpolationType::Bezier,
+    ] {
+        for n in 2..=RING.len() {
+            for tension in [0.0, 0.5, 1.0] {
+                let data = points(&RING[..n]);
+                let config = InterpolationConfig::new(kind)
+                    .with_tension(tension)
+                    .with_closed(true);
+                let streamed: Vec<_> = InterpolationIter::new(&data, &config).unwrap().collect();
+                assert_eq!(bits(&streamed), bits(&interpolate(&data, &config)));
+            }
+        }
+    }
+}
+
+/// Open Linear and Bezier curves, as they were before `closed` was honoured
+/// (FNV-1a over the bits). `catmull_rom_points_baseline.rs` pins Catmull-Rom.
+#[test]
+fn open_curves_are_unchanged() {
+    for (kind, pin) in [
+        (InterpolationType::Linear, LINEAR_PIN),
+        (InterpolationType::Bezier, BEZIER_PIN),
+    ] {
+        let curve = interpolate(&points(&RING), &InterpolationConfig::new(kind));
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for (x, y) in bits(&curve) {
+            for v in [x, y] {
+                hash = (hash ^ u64::from(v)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(hash, pin, "{kind:?}: {hash:#018x}");
+    }
+}
+
+fn bits(curve: &[Point2D]) -> Vec<(u32, u32)> {
+    curve
+        .iter()
+        .map(|p| (p.x.to_bits(), p.y.to_bits()))
+        .collect()
+}
+
+const LINEAR_PIN: u64 = 0x3a50958b2973902d;
+const BEZIER_PIN: u64 = 0x399898bffa699ba8;
