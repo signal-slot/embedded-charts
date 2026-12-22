@@ -176,28 +176,59 @@ fn bench_curve_rendering(c: &mut Criterion) {
     group.finish();
 }
 
-/// Benchmark bar chart rendering
+/// Benchmark bar chart rendering against the number of bars
+///
+/// Narrow fixed-width bars in a display-wide viewport, so that all 100 bars
+/// fit: `BarWidth::Auto` keeps bars at least 5 pixels wide and leaves out those
+/// that do not fit.
 fn bench_bar_chart_rendering(c: &mut Criterion) {
-    let mut group = c.benchmark_group("bar_chart_rendering");
+    const BAR_WIDTH: u32 = 2;
+    let mut group = c.benchmark_group("bar_chart_bar_count");
+
+    let config: ChartConfig<Rgb565> = ChartConfig::default();
+    let chart: BarChart<Rgb565> = BarChart::builder()
+        .bar_width(BarWidth::Fixed(BAR_WIDTH))
+        .spacing(1)
+        .build()
+        .unwrap();
+    let viewport = Rectangle::new(Point::new(0, 80), Size::new(TFT.width, 80));
 
     for size in &[5, 10, 20, 50, 100] {
-        group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, &size| {
-            let data = generate_test_data(size);
-            let chart: BarChart<Rgb565> = BarChart::builder()
-                .bar_width(BarWidth::Auto)
-                .build()
-                .unwrap();
+        let data = generate_test_data(*size);
+        let mut draw = |display: &mut FrameBuffer<Rgb565>| {
+            chart.draw(&data, &config, viewport, display).unwrap();
+        };
+        assert_bar_count(
+            &checked_draw(TFT, &mut draw),
+            config.margins.apply_to(viewport),
+            BAR_WIDTH,
+            *size,
+        );
 
-            let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
-            bench_draw(b, TFT, |display| {
-                chart
-                    .draw(&data, &ChartConfig::default(), viewport, display)
-                    .unwrap();
-            });
+        group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, _| {
+            bench_draw(b, TFT, &mut draw);
         });
     }
 
     group.finish();
+}
+
+/// Panics unless `display` shows `expected` separate vertical bars, each
+/// `width` pixels wide. Every bar is at least one pixel high and stands on the
+/// bottom row of `plot`, so the painted runs of that row are the bars.
+fn assert_bar_count(display: &FrameBuffer<Rgb565>, plot: Rectangle, width: u32, expected: usize) {
+    let bottom = plot.bottom_right().expect("the plot area is empty").y as usize;
+    let start = bottom * display.size.width as usize;
+    let row = &display.px[start..start + display.size.width as usize];
+    let runs: std::vec::Vec<usize> = row
+        .split(Option::is_none)
+        .map(<[_]>::len)
+        .filter(|&len| len > 0)
+        .collect();
+    assert!(
+        runs.len() == expected && runs.iter().all(|&len| len == width as usize),
+        "bar benchmark: expected {expected} bars {width} px wide, drawn widths are {runs:?}"
+    );
 }
 
 /// DrawTarget that only counts calls, to show draw-call counts in bench output.
