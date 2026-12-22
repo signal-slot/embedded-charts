@@ -236,18 +236,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
     not(feature = "libm-math")
 ))]
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [0, 0, 8, 84, 90, 1207]),
-    ("semi_mid", [0, 0, 8, 84, 91, 1207]),
-    ("semi_max", [0, 0, 8, 84, 91, 1207]),
-    ("semi_mid_bg", [0, 0, 8, 84, 92, 13495]),
-    ("semi_mid_extra_zone", [0, 0, 13, 202, 87, 1089]),
-    ("semi_mid_line_needle", [0, 0, 8, 84, 85, 1187]),
-    ("threeq_min", [0, 0, 32, 495, 111, 1419]),
-    ("threeq_mid", [0, 0, 32, 495, 92, 1434]),
-    ("threeq_max_bg_extra", [0, 0, 37, 655, 118, 13650]),
-    ("full_min", [0, 0, 42, 920, 114, 1552]),
-    ("full_mid", [0, 0, 42, 920, 116, 1552]),
-    ("full_max_bg", [0, 0, 42, 920, 115, 13840]),
+    ("semi_min", [0, 0, 8, 82, 105, 1216]),
+    ("semi_mid", [0, 0, 8, 82, 109, 1216]),
+    ("semi_max", [0, 0, 8, 82, 105, 1216]),
+    ("semi_mid_bg", [0, 0, 8, 82, 110, 13504]),
+    ("semi_mid_extra_zone", [0, 0, 13, 202, 105, 1096]),
+    ("semi_mid_line_needle", [0, 0, 8, 82, 100, 1196]),
+    ("threeq_min", [0, 0, 39, 539, 124, 1407]),
+    ("threeq_mid", [0, 0, 39, 539, 108, 1424]),
+    ("threeq_max_bg_extra", [0, 0, 43, 700, 135, 13644]),
+    ("full_min", [0, 0, 55, 944, 147, 1703]),
+    ("full_mid", [0, 0, 55, 944, 144, 1703]),
+    ("full_max_bg", [0, 0, 55, 944, 148, 13991]),
 ];
 
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
