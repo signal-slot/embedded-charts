@@ -161,6 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`PointShape::Star` draws a five-pointed star.** Scatter markers with this shape were drawn as filled circles; they are now real stars, and a border follows the star's outline inside the marker's size instead of being a circle around it.
 - **Scatter chart: non-finite or extreme data no longer panics.** Screen offsets are clamped before the `i64` add, and the bubble size ratio is clamped to 0..1 before reaching the number backend (fixed-point overflowed).
 - **Scatter and bubble charts no longer overflow on huge marker sizes.** `ScatterChart` caps the drawn marker diameter at 512 px and does the bounds check in `i64`, so a point size such as `u32::MAX` no longer panics in debug builds.
+- **`ScatterChart` places its points with the margins of the config passed to `draw`.** They followed the margins stored in the chart while the grid and axes followed the passed ones, so the two no longer lined up when these differed.
 - **`Margins` arithmetic saturates.** `Margins::horizontal`, `vertical` and `apply_to` no longer overflow for huge margins or a rectangle at the edge of the `i32` range.
 - **Scatter markers near the edge of the `i32` range are skipped** instead of overflowing inside embedded-graphics, and point borders are capped at 512 px.
 - **Scatter chart point placement no longer overflows** when the viewport (plus margins) reaches the edge of the `i32` range; the transform is computed in `i64` and clamped to the drawing area.
