@@ -109,7 +109,8 @@ mod fallback {
         if x.is_nan() {
             return x;
         }
-        if x > 88.0 {
+        // Anything above ln(f32::MAX), about 88.72, overflows below.
+        if x > 89.0 {
             return f32::INFINITY;
         }
         if x < -87.0 {
@@ -120,11 +121,12 @@ mod fallback {
         let p = 1.0
             + r * (1.0
                 + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r / 720.0)))));
-        let ki = k as i32 + 127;
-        if ki <= 0 || ki >= 255 {
-            return p * if k > 0.0 { f32::INFINITY } else { 0.0 };
+        // k is -126..=128 here. 2^128 is not an f32, so apply it in two steps.
+        let ki = k as i32;
+        if ki > 127 {
+            return p * 2.0 * f32::from_bits(254 << 23);
         }
-        p * f32::from_bits((ki as u32) << 23)
+        p * f32::from_bits(((ki + 127) as u32) << 23)
     }
 
     impl F32Ops for f32 {
@@ -154,10 +156,17 @@ mod fallback {
             if self.is_nan() || self.abs() >= INT_LIMIT {
                 return self;
             }
-            if self >= 0.0 {
-                F32Ops::floor(self + 0.5)
+            // Compare the fraction: `x + 0.5` itself can round up to the next
+            // integer. Halfway cases go away from zero.
+            let magnitude = self.abs();
+            let mut t = F32Ops::floor(magnitude);
+            if magnitude - t >= 0.5 {
+                t += 1.0;
+            }
+            if self < 0.0 {
+                -t
             } else {
-                F32Ops::ceil(self - 0.5)
+                t
             }
         }
         fn sqrt(self) -> f32 {
@@ -166,6 +175,10 @@ mod fallback {
             }
             if self == 0.0 || self.is_infinite() {
                 return self;
+            }
+            if self < f32::MIN_POSITIVE {
+                // Subnormals are too small for the initial guess: scale by 2^24.
+                return F32Ops::sqrt(self * 16_777_216.0) / 4096.0;
             }
             // Bit-trick initial guess, then Newton iterations.
             let mut y = f32::from_bits((self.to_bits() >> 1) + 0x1fbd_1df5);
@@ -228,5 +241,36 @@ mod fallback_tests {
         assert_eq!(F32Ops::ceil(1.5), 2.0);
         assert_eq!(F32Ops::round(2.5), 3.0);
         assert_eq!(F32Ops::round(-2.5), -3.0);
+    }
+
+    #[test]
+    fn round_just_below_a_half_goes_to_zero() {
+        // The largest f32 below 0.5: adding 0.5 to it rounds up to 1.0.
+        assert_eq!(F32Ops::round(0.499_999_97), 0.0);
+        assert_eq!(F32Ops::round(-0.499_999_97), 0.0);
+        assert_eq!(F32Ops::round(0.5), 1.0);
+        assert_eq!(F32Ops::round(-0.5), -1.0);
+        // Odd integer whose sum with 0.5 is not representable.
+        assert_eq!(F32Ops::round(8_388_607.5), 8_388_608.0);
+        assert_eq!(F32Ops::round(-8_388_607.5), -8_388_608.0);
+    }
+
+    #[test]
+    fn powf_reaches_the_top_of_the_f32_range() {
+        let near_max = F32Ops::powf(10.0, 38.4);
+        assert!((near_max / 2.511_886_4e38 - 1.0).abs() < 1e-4, "{near_max}");
+        assert_eq!(F32Ops::powf(10.0, 39.0), f32::INFINITY);
+    }
+
+    #[test]
+    fn sqrt_of_a_subnormal() {
+        for x in [f32::from_bits(1), 1.0e-45, 1.0e-40, f32::MIN_POSITIVE / 2.0] {
+            // Reference: squaring in f64 cannot underflow.
+            let y = f64::from(F32Ops::sqrt(x));
+            assert!(
+                (y * y / f64::from(x) - 1.0).abs() < 1e-6,
+                "sqrt({x:e}) = {y:e}"
+            );
+        }
     }
 }
