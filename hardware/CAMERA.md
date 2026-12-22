@@ -242,10 +242,85 @@ Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
   frdm-mcxa153` and [`camera-check/check.sh`](camera-check/check.sh) work for
   the shield. `check-selftest.sh` tests the script without hardware.
 - The camera moved by about (+50, +175) px between the M5Stack's calibration
-  and the shield stills, so the M5Stack `corners` also need a refit with the
-  procedure above before the next M5Stack check.
+  (2026-12-13) and the shield stills (2026-12-14). On the 2026-12-14 still
+  the M5Stack's panel is at about x 920..1070, y 390..540. The M5Stack
+  `corners` therefore still need a refit, using the procedure above, before
+  the next M5Stack check. A refit was tried on 2026-12-22 but could not be
+  done because the panel was dark (see "Compare results", 2026-12-22). The
+  2026-12-13 corners are kept in the file and are stale.
 
 ## Compare results
+
+### 2026-12-22, 01:44-01:47 UTC: refit not possible, panel dark
+
+This session only watched. No board was flashed, power-cycled or driven,
+`calibrate_camera` was not used, and nothing on the unit was changed. Two
+fixed-exposure stills were taken with the "Access" command (plus
+`--metadata`), about 1 min 40 s apart, and committed as
+[`tailvision-02-2026-12-22.jpg` and `-b.jpg`](camera-check/fixtures/README.md).
+One `capture_debug` of the tailvision MCP server (automatic exposure, read
+only) was also taken.
+
+- **M5Stack panel: dark.** The room was dark. Nothing was lit at the
+  2026-12-13 corners or at those corners shifted by (+50, +175). A
+  straightened crop of x 800..1300, y 250..625 had a mean luma of 1.8/255
+  (sensor noise) in both stills. The old `0fa795b` frame was not on the
+  panel, so the refit was not done and the 2026-12-13 `corners` are kept
+  (they are stale, see above). The automatic-exposure `capture_debug` frame
+  was too noisy and out of focus to show whether the board is still there.
+- **FRDM shield: dark.** The crop of x 850..1290, y 780..1110 (the
+  `rough_corners` shifted by about (+50, +175)) had a mean luma of 1.7/255.
+  It is not lit, and in the dark room you cannot tell whether the board is
+  there. No corners were changed or added.
+- The only lit things in the frame were other devices, outside this
+  project's resources. They showed Slint demo pages at about x 320..830,
+  y 900..1290.
+
+Commands (`still1`/`still2` are the two fixtures, run from
+`hardware/camera-check`, tools built with `cargo build --release --locked`
+in `compare/` and `calibrate/`; shifted corners = the 2026-12-13 corners +
+(50, 175)):
+
+```sh
+camera-calibrate --capture still1.jpg --reference fixtures/old-frame-0fa795b.png \
+  --corners 941.8,397.0,1095.0,381.2,1108.8,496.5,955.8,514.0
+camera-compare --capture still1.jpg --reference fixtures/old-frame-0fa795b.png \
+  --calibration fixtures/tailvision-02.toml --ignore 0,0,320,16
+camera-compare --capture still1.jpg --reference fixtures/old-frame-0fa795b.png \
+  --calibration shifted.toml --ignore 0,0,320,16   # corners = shifted ones
+# (the same for still2)
+./check.sh --no-show --refs $TMPDIR/refs-old old-frame-0fa795b
+# refs-old/old-frame-0fa795b.png = fixtures/old-frame-0fa795b.png
+```
+
+Output:
+
+```
+still1: start correlation=0.0489  end correlation=0.1998  corners = [923.0, 396.0, 1091.5, 389.7, 1084.8, 476.0, 970.8, 513.2]
+still2: start correlation=-0.0352 end correlation=0.0985  corners = [962.0, 398.2, 1082.0, 356.7, 1087.3, 493.8, 968.8, 510.5]
+CAMCHECK capture=still1.jpg reference=fixtures/old-frame-0fa795b.png screen=given layout=0.000 colour=0.000 present=0/5 verdict=FAIL   (2026-12-13 corners)
+CAMCHECK capture=still1.jpg reference=fixtures/old-frame-0fa795b.png screen=given layout=0.000 colour=0.000 present=0/5 verdict=FAIL   (shifted corners)
+CAMCHECK capture=still2.jpg reference=fixtures/old-frame-0fa795b.png screen=given layout=0.000 colour=0.000 present=0/5 verdict=FAIL   (2026-12-13 corners)
+CAMCHECK capture=still2.jpg reference=fixtures/old-frame-0fa795b.png screen=given layout=0.000 colour=0.000 present=0/5 verdict=FAIL   (shifted corners)
+CAMCHECK capture=$TMPDIR/camera-check.PQjcU3/old-frame-0fa795b.jpg reference=$TMPDIR/refs-old/old-frame-0fa795b.png screen=given layout=0.000 colour=0.000 present=0/5 verdict=FAIL
+CAMCHECK-SUMMARY screen=m5stack-core-basic pass=0 fail=1
+```
+
+How to read them:
+
+- **camera-calibrate fitted noise.** It ended at a correlation of 0.20 and
+  0.10, against 0.85 for the real fit on 2026-12-13, and the two "fits"
+  differ by up to about 40 px (TL x 923 vs 962, TR y 390 vs 357). Those
+  corners are rejected and were not written anywhere.
+- **old frame: FAIL** with every set of corners and on both stills, plus
+  check.sh's own still (01:46:5x UTC). That is expected when nothing is
+  lit: there are no lit cells (layout 0.000, present 0/5).
+- **To do:** when the M5Stack shows a known lit frame again (the old frame,
+  or a current scenario after a person flashes it), refit with
+  `camera-calibrate` starting from the shifted corners above. Then check
+  the fit on a second still and write the corners to `tailvision-02.toml`.
+
+### 2026-12-13
 
 What the panel showed during the whole session: the **old `0fa795b`
 three-chart frame** (no scenario strip), not a scenario of the current
