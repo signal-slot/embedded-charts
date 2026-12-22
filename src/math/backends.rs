@@ -235,42 +235,7 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn pow(&self, x: fixed::types::I16F16, y: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Integer power by squaring. I16F16 only holds about ±32768, so the
-        // products saturate instead of overflowing (which panics in debug
-        // builds); the fractional part of `y` is ignored.
-        type F = fixed::types::I16F16;
-        if y == F::ZERO {
-            return F::ONE;
-        }
-
-        let y_int: i32 = y.to_num();
-        if y_int < 0 {
-            // x^-n = 1 / x^n. A result too small to represent divides to
-            // +/-infinity, which saturates to the largest value.
-            let positive = self.pow(x, y.saturating_neg());
-            return F::ONE
-                .checked_div(positive)
-                .unwrap_or(if positive.is_negative() {
-                    F::MIN
-                } else {
-                    F::MAX
-                });
-        }
-
-        let mut result = F::ONE;
-        let mut base = x;
-        let mut exp = y_int as u32;
-
-        while exp > 0 {
-            if exp & 1 == 1 {
-                result = result.saturating_mul(base);
-            }
-            exp >>= 1;
-            if exp > 0 {
-                base = base.saturating_mul(base);
-            }
-        }
-        result
+        fixed::types::I16F16::from_bits(scaled_pow::<{ 1 << 16 }>(x.to_bits(), y.to_bits()))
     }
 
     #[inline]
@@ -537,6 +502,144 @@ fn isqrt_u64(n: u64) -> u64 {
     }
 }
 
+/// Base-2 logarithm of `x > 0`, rounded down to 26 fraction bits.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn log2_q26(x: u32) -> i64 {
+    let zeros = x.leading_zeros();
+    // x = m * 2^(31 - zeros) with m in [1, 2), held with 31 fraction bits.
+    // Squaring m doubles its logarithm, which yields one bit at a time.
+    let mut m = x << zeros;
+    let mut log = 31 - zeros as i64;
+    for _ in 0..26 {
+        let square = m as u64 * m as u64;
+        let carry = (square >> 63) as u32;
+        m = (square >> (31 + carry)) as u32;
+        log = (log << 1) | carry as i64;
+    }
+    log
+}
+
+/// `2^f` for a fraction `f` in [0, 1) with 26 fraction bits; the result, in
+/// [1, 2), has 30.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn exp2_fraction_q30(f: i64) -> i64 {
+    // ln(2)^n / n! with 30 fraction bits, highest power first.
+    const TAYLOR: [i32; 10] = [
+        109,
+        1_419,
+        16_377,
+        165_394,
+        1_431_680,
+        10_327_387,
+        59_597_083,
+        257_941_248,
+        744_261_118,
+        1 << 30,
+    ];
+    polynomial_q30(f, 26, &TAYLOR)
+}
+
+/// `x^y` for numbers held as integers scaled by `SCALE`, saturating to the
+/// `i32` range.
+///
+/// Integer powers that the type can hold are exact. Every other power of a
+/// positive base is `2^(y * log2(x))`, with a relative error of about
+/// `2e-8 * (1 + |y|)` before rounding to nearest. A negative base takes only
+/// integer exponents; with a fractional one the result is 0. A zero base with
+/// a negative exponent gives the largest value.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn scaled_pow<const SCALE: i64>(x: i32, y: i32) -> i32 {
+    // Magnitudes are capped here, so that `i32::MIN` can still be reached.
+    const CAP: i64 = 1 << 31;
+
+    let scale = SCALE as i32;
+    if y == 0 {
+        return scale;
+    }
+    let is_integer = y % scale == 0;
+    if x < 0 && !is_integer {
+        return 0;
+    }
+    if x == 0 {
+        return if y < 0 { i32::MAX } else { 0 };
+    }
+
+    let base = x.unsigned_abs();
+    let exact = if is_integer {
+        exact_scaled_pow::<SCALE>(base, y / scale)
+    } else {
+        None
+    };
+    let magnitude = exact.unwrap_or_else(|| {
+        // Both factors are below 2^31.
+        let log = y as i64 * (log2_q26(base) - log2_q26(scale as u32)) / SCALE;
+        let mantissa = exp2_fraction_q30(log & ((1 << 26) - 1)) * SCALE;
+        // The value is mantissa * 2^(log >> 26 - 30).
+        let shift = 30 - (log >> 26);
+        if shift < 1 {
+            CAP
+        } else if shift > 62 {
+            0
+        } else {
+            ((mantissa + (1 << (shift - 1))) >> shift).min(CAP)
+        }
+    });
+
+    let odd = (y / scale) % 2 != 0;
+    let signed = if x < 0 && odd { -magnitude } else { magnitude };
+    signed.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+/// `base^n` by squaring, or `None` if a product does not fit the scaled type
+/// exactly.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn exact_scaled_pow<const SCALE: i64>(base: u32, n: i32) -> Option<i64> {
+    let multiply = |a: i64, b: i64| {
+        let product = a * b;
+        (product % SCALE == 0 && product <= SCALE << 31).then_some(product / SCALE)
+    };
+
+    let mut base = base as i64;
+    if n < 0 {
+        // x^-n = (1 / x)^n
+        if SCALE * SCALE % base != 0 {
+            return None;
+        }
+        base = SCALE * SCALE / base;
+        if base > 1 << 31 {
+            return None;
+        }
+    }
+    let mut exp = n.unsigned_abs();
+    let mut result = SCALE;
+    loop {
+        if exp & 1 == 1 {
+            result = multiply(result, base)?;
+        }
+        exp >>= 1;
+        if exp == 0 {
+            return Some(result);
+        }
+        base = multiply(base, base)?;
+    }
+}
+
 /// Integer-only backend for the most constrained environments
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
@@ -656,37 +759,7 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn pow(&self, x: i32, y: i32) -> i32 {
-        // x and y are scaled by 1000; the fractional part of y is ignored
-        // (truncated toward zero). Products are formed in i64 and saturate
-        // to the i32 range.
-        let scale = INTEGER_SCALE as i64;
-        let n = y / INTEGER_SCALE;
-        if n == 0 {
-            return INTEGER_SCALE;
-        }
-
-        let mut result = scale;
-        let mut base = x as i64;
-        let mut exp = n.unsigned_abs();
-        while exp > 0 {
-            if exp & 1 == 1 {
-                result = saturate_i32(result * base / scale);
-            }
-            exp >>= 1;
-            if exp > 0 {
-                base = saturate_i32(base * base / scale);
-            }
-        }
-
-        if n < 0 {
-            // x^-n = 1 / x^n; too small a power divides to +/-infinity,
-            // which saturates.
-            if result == 0 {
-                return i32::MAX;
-            }
-            return saturate_i32(scale * scale / result) as i32;
-        }
-        result as i32
+        scaled_pow::<{ INTEGER_SCALE as i64 }>(x, y)
     }
 
     #[inline]
