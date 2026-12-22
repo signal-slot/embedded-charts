@@ -1,0 +1,20 @@
+# SYNTHETIC log: every value here is invented, these are not measurements.
+# A good bar block, then a rerun in which every run fails.
+READY board=m5stack-core-basic backend=floating-point
+scn bar
+OK scn=bar
+END
+run 5
+RUN scn=bar platform=native renderer=- i=0 us=999999 fnv=00000b0b
+RUN scn=bar platform=native renderer=- i=1 us=900 fnv=00000b0b
+RUN scn=bar platform=native renderer=- i=2 us=930 fnv=00000b0b
+RUN scn=bar platform=native renderer=- i=3 us=910 fnv=00000b0b
+RUN scn=bar platform=native renderer=- i=4 us=920 fnv=00000b0b
+END n=5
+run 5
+ERR draw failed i=0
+ERR draw failed i=1
+ERR draw failed i=2
+ERR draw failed i=3
+ERR draw failed i=4
+END n=0

@@ -22,6 +22,9 @@ m5=$fix/synthetic-m5.log
 refused=$fix/synthetic-frdm-refused.log
 rerun=$fix/synthetic-frdm-rerun.log
 limits=$fix/synthetic-frdm-limits.log
+frdmfail=$fix/synthetic-frdm-failed-rerun.log
+m5fail=$fix/synthetic-m5-failed-rerun.log
+hardfault=$fix/synthetic-frdm-hardfault.log
 
 fails=0
 pass() { printf 'ok   %s\n' "$1"; }
@@ -102,6 +105,20 @@ sed '0,/scn=k_sqrt platform=native .* i=0 /s/^.*scn=k_sqrt platform=native .* i=
     "$m5" >"$tmp/m5err.log"
 # One board has no result for k_sqrt and k_rect.
 grep -v 'scn=k_sqrt platform=native\|scn=k_rect platform=native' "$m5" >"$tmp/m5part.log"
+# The failed reruns without the reply that names the scenario: not sent, or
+# given before a restart.
+grep -v '^OK scn=' "$frdmfail" >"$tmp/frdmnoscn.log"
+grep -v '^OK scn=' "$m5fail" >"$tmp/m5noscn.log"
+sed 's/^ERR draw failed$/READY frdm-mcxa153\n&/' "$frdmfail" >"$tmp/frdmready.log"
+sed 's/^ERR draw failed i=0$/READY board=m5stack-core-basic backend=floating-point\n&/' \
+    "$m5fail" >"$tmp/m5ready.log"
+# A later valid run of the same scenario.
+{ cat "$frdmfail"; grep '^RUN scn=\|^END n=' "$frdmfail"; } >"$tmp/frdmagain.log"
+{ cat "$m5fail"; grep '^RUN scn=\|^END n=[1-9]' "$m5fail"; } >"$tmp/m5again.log"
+# A failed run with no earlier row, from a board with no RUN line at all.
+grep -v '^RUN scn=\|^END n=[1-9]' "$m5fail" >"$tmp/m5only.log"
+# Other ERR lines outside a block.
+sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/otherr.log"
 
 # Every awk on the machine, through an `awk` early in PATH.
 awks=()
@@ -218,8 +235,51 @@ for a in "${awks[@]}"; do
     run "log without RUN lines" 1 "${t[@]}" "$tmp/norun.log"
     has "no RUN line" 'not enough data: no RUN scn= line in the logs'
 
+    # ------------------------------------------------------------ failed reruns
+    frow='| FRDM-MCXA153 | line | - | - |  |  |  |  |  |  |  |'
+    mrow='| M5Stack Core Basic | bar | - | - |  |  |  |  |  |'
+    run "FRDM failed rerun" 1 "${t[@]}" "$frdm" "$frdmfail"
+    has "FRDM old row is gone" "$frow"
+    has "FRDM scenario refused" '- refused FRDM-MCXA153 line at '
+    has "FRDM no valid block" '- no valid block: FRDM-MCXA153 line: refused, the run failed (ERR draw failed)'
+    run "M5 failed rerun" 1 "${t[@]}" "$m5" "$m5fail"
+    has "M5 old row is gone" "$mrow"
+    has "M5 scenario refused" '- refused M5Stack bar at '
+    has "M5 no valid block" '- no valid block: M5Stack bar: refused, the run failed (ERR draw failed)'
+    for x in frdmnoscn frdmready; do
+        run "$x" 1 "${t[@]}" "$frdm" "$tmp/$x.log"
+        has "$x: warning" '- WARNING: ERR draw failed at '
+        has "$x: row may be stale" 'an earlier line, bar or pie row may be out of date'
+        has "$x: row is kept" '| FRDM-MCXA153 | line | - | - | 4 | 715 |'
+    done
+    for x in m5noscn m5ready; do
+        run "$x" 1 "${t[@]}" "$m5" "$tmp/$x.log"
+        has "$x: warning" '- WARNING: ERR draw failed at '
+        has "$x: row is kept" '| M5Stack Core Basic | bar | - | - | 4 | 915 |'
+    done
+    # The reply of one log says nothing about the next one.
+    printf 'ERR draw failed\nEND\n' >"$tmp/bare.log"
+    run "scenario of another log" 1 "${t[@]}" "$frdm" "$tmp/bare.log"
+    has "scenario of another log: warning" '- WARNING: ERR draw failed at '
+    run "FRDM valid rerun after failure" 0 "${t[@]}" "$frdm" "$tmp/frdmagain.log"
+    has "FRDM row is back" '| FRDM-MCXA153 | line | - | - | 4 | 715 |'
+    run "M5 valid rerun after failure" 0 "${t[@]}" "$m5" "$tmp/m5again.log"
+    has "M5 row is back" '| M5Stack Core Basic | bar | - | - | 4 | 915 |'
+    run "failed run of a board without RUN lines" 1 "${t[@]}" "$frdm" "$tmp/m5only.log"
+    has "it is named" '- refused M5Stack bar at '
+    run "other ERR lines" 0 "${t[@]}" "$frdm" "$tmp/otherr.log"
+    has "other ERR keeps the row" '| FRDM-MCXA153 | line | - | - | 4 | 715 |'
+    has "other ERR note" '- ERR line without RUN lines before '
+
+    # -------------------------------------------------------------- hard fault
+    run "hard fault" 1 "${t[@]}" "$hardfault"
+    has "hard fault reason" 'refused FRDM-MCXA153 k_sqrt off at '
+    has "hard fault named" ': the firmware hit a hard fault'
+
     # Every awk prints the same report.
     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
+    "${t[@]}" "$frdmfail" "$m5fail" >>"$tmp/this" || true
+    "${t[@]}" "$tmp/frdmnoscn.log" "$hardfault" >>"$tmp/this" || true
     if [ -z "$first" ]; then
         first=1
         cp "$tmp/this" "$tmp/first"
