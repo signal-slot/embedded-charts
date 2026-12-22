@@ -301,8 +301,19 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
     /// Update streaming configuration
     pub fn update_config(&mut self, config: StreamingConfig) {
+        let auto_scale_changed = self.config.auto_scale != config.auto_scale;
         self.config = config;
         self.config.bounds_exact = false;
+        // With `auto_scale` unchanged the bounds stay as they are.
+        if auto_scale_changed {
+            self.bounds = None;
+            if config.auto_scale {
+                if let Ok(bounds) = crate::data::bounds::calculate_bounds(self.buffer.iter()) {
+                    self.bounds = Some(bounds);
+                    self.config.bounds_exact = true;
+                }
+            }
+        }
     }
 
     /// Get current configuration
