@@ -21,6 +21,9 @@ pub mod riscv;
 #[cfg(any(target_arch = "xtensa", test))]
 pub mod esp32;
 
+#[cfg(test)]
+mod kernel_tests;
+
 /// Trait for platform-specific optimized operations
 ///
 /// This trait provides optimized implementations of common mathematical
