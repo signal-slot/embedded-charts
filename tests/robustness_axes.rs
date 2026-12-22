@@ -566,3 +566,65 @@ fn regression_custom_grid_spacing() {
     let g = CustomGrid::<Rgb565>::new(GridOrientation::Vertical).with_lines(&[10, 30, 20]);
     assert_eq!(g.spacing(), 15.0);
 }
+
+/// The default axis and grid renderers handed a diagonal line to
+/// embedded-graphics as it was; `Line` subtracts its end points in `i32`
+/// and overflowed for points far apart (and a long line cost time for every
+/// off-screen pixel). Diagonal lines are now clipped to the target as well.
+#[test]
+fn regression_diagonal_lines_clipped_to_target() {
+    use embedded_charts::axes::{traits::AxisRenderer, DefaultAxisRenderer};
+    use embedded_charts::grid::{DefaultGridRenderer, GridRenderer};
+
+    let a = Point::new(i32::MAX, i32::MIN);
+    let b = Point::new(i32::MIN, i32::MAX);
+    for pattern in [
+        LinePattern::Solid,
+        LinePattern::Dashed,
+        LinePattern::Dotted,
+        LinePattern::DashDot,
+        LinePattern::Custom,
+    ] {
+        let style = LineStyle::solid(Rgb565::RED).width(1).pattern(pattern);
+        let mut t = DisplayTarget::new();
+        let r = DefaultAxisRenderer::<Rgb565>::new();
+        r.draw_axis_line(a, b, &style, &mut t).unwrap();
+        r.draw_grid_line(b, a, &style, &mut t).unwrap();
+        DefaultGridRenderer
+            .draw_grid_line(a, b, &style, &mut t)
+            .unwrap();
+        // The anti-diagonal of the i32 plane crosses the display near the
+        // origin; only what is near the display is drawn.
+        assert!(t.pixels > 0);
+        assert!(t.pixels < 20_000, "{} pixels", t.pixels);
+    }
+
+    // A stroke wider than embedded-graphics' thick-line arithmetic can
+    // hold (`(2 * width)^2 * length^2` in `i32`) is narrowed, not drawn raw.
+    for width in [64, 4096, u32::MAX] {
+        let style = LineStyle::solid(Rgb565::RED).width(width);
+        let mut t = DisplayTarget::new();
+        DefaultGridRenderer
+            .draw_grid_line(Point::new(0, 0), Point::new(400, 300), &style, &mut t)
+            .unwrap();
+        DefaultAxisRenderer::<Rgb565>::new()
+            .draw_axis_line(
+                Point::new(i32::MIN, i32::MIN),
+                Point::zero(),
+                &style,
+                &mut t,
+            )
+            .unwrap();
+        assert!(t.pixels > 0);
+    }
+
+    // A line inside the target is drawn exactly as before.
+    let style = LineStyle::solid(Rgb565::RED).width(1);
+    let mut t =
+        DisplayTarget::with_allowed(Rectangle::new(Point::new(10, 10), Size::new(21, 11)), 0);
+    DefaultGridRenderer
+        .draw_grid_line(Point::new(10, 10), Point::new(30, 20), &style, &mut t)
+        .unwrap();
+    assert_eq!(t.pixels, 21);
+    t.assert_inside();
+}
