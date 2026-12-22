@@ -26,7 +26,10 @@ pub struct TextStyle<C: PixelColor> {
     pub font_size: u32,
     /// Line height (in pixels)
     pub line_height: u32,
-    /// Character width (for monospace estimation)
+    /// Width of one character cell in the layout.
+    ///
+    /// The renderers draw a 6 px wide font: a smaller value counts as 6, a
+    /// larger one leaves extra room after the label.
     pub char_width: u32,
     /// Maximum text width (for layout calculations)
     pub max_text_width: u32,
@@ -68,9 +71,15 @@ pub struct BackgroundStyle<C: PixelColor> {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SpacingStyle {
-    /// Width allocated for symbols
+    /// Width of the area the symbol is drawn in; symbols shrink to fit it.
+    ///
+    /// Values below 4 count as 4. The renderers draw in at most 256 px of it.
     pub symbol_width: u32,
-    /// Gap between symbol and text
+    /// Gap between the symbol area and the label; 0 counts as 1.
+    ///
+    /// The label starts `symbol_width + symbol_text_gap` from the left of its
+    /// entry. The default pair (20, 8) is the exception: its label starts at
+    /// 25 px, and the other 3 px are free space after it.
     pub symbol_text_gap: u32,
     /// Spacing between legend entries
     pub entry_spacing: u32,
