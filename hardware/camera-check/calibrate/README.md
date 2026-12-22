@@ -168,8 +168,9 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
 ## Procedure: calibrate a screen
 
 1. **Show known content.** Flash the board and select a scenario whose
-   frame you can render exactly. Choose a bright frame with structure all the
-   way to the edges (bars, a pie, a line chart). A blank or one-colour panel
+   frame you can render exactly (on the M5Stack, reset the board before the
+   run, so no earlier chart stays on the panel). Choose a bright frame with
+   structure all the way to the edges (bars, a pie, a line chart). A blank or one-colour panel
    cannot be calibrated this way. Render the matching 320x240 reference with
    `../render`.
 2. **Take a still.** Use the fixed-exposure `cvi-still` command from

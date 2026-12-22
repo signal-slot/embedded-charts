@@ -109,7 +109,7 @@ y 225..390.
 
 ## old-frame-0fa795b.png
 
-A 320x240 reference of the frame the panel showed in both stills: the
+A 320x240 reference of the frame the panel showed in both 2026-12-13 stills: the
 drawing code of `hardware/m5stack-core-basic/src/main.rs` at commit `0fa795b`
 (label `embedded-charts 0.4.0  line / bar / pie` at (8,10), 48-point orange
 line chart in (8,16)-(312,112), six deep-sky-blue bars in (8,124)-(156,232),
@@ -117,8 +117,8 @@ five-slice pie radius 50 in (164,124)-(312,232)), drawn with the current
 library into `camera-ref`'s in-memory `Frame` and written with its
 `write_png` (logical colours). It was rendered once by a throwaway program
 outside the repository; the reference renderer itself only renders the
-current firmware's scenarios. It is the only reference the stills can PASS
-against until the current firmware is flashed.
+current firmware's scenarios. It is the only reference the lit M5Stack stills
+can PASS against until the current firmware is flashed.
 
 ## Corners in the daylight fixture
 
@@ -178,9 +178,11 @@ order, eyeballed, +-20 px):
   (no corners) printed `screen not found: lit area is not a quad (fill 0.51)`
   and `CAMCHECK ... screen=not-found verdict=FAIL`. The shield is not lit and
   a 0.5 % panel is under the 2 % lit-area threshold anyway, so pass corners.
+  (To repeat it, run from `../compare` with `../fixtures/` before both file
+  names.)
 - **Pending:** which camera corner is panel (0,0) and the exact corners are
-  unknown until known content is on the panel. The planned shield firmware
-  shows a boot pattern with a white border and corner squares TL red, TR
-  green, BR blue, BL yellow; a person must flash the board and capture the
+  unknown until known content is on the panel. The shield firmware (cargo
+  feature `shield`, not yet run on a board) shows a boot pattern with a white
+  border and corner squares TL red, TR green, BR blue, BL yellow; a person must flash the board and capture the
   panel, then fit the corners as in CAMERA.md "Calibration".
   `tailvision-02.toml` `[frdm-mcxa153]` holds only `rough_corners`.
