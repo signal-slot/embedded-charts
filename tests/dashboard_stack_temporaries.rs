@@ -65,8 +65,11 @@ fn simple_dashboard_matches_cellwise() {
 fn simple_dashboard_pinned_hash() {
     assert_eq!(fnv(&all_simple(4, 4, 6, 16)), fnv(&expected(4, 4, 6, 16)));
     assert_eq!(all_simple(2, 2, 10, 3).len(), 3);
-    // More panels than cells: only cells are produced.
-    assert_eq!(all_simple(2, 2, 10, 9).len(), 4);
+    // More panels than cells is an error, not a shorter list.
+    let vp = Rectangle::new(Point::new(3, -7), Size::new(317, 241));
+    assert!(SimpleDashboard::new(2, 2, 10)
+        .get_all_viewports::<MAX_DASHBOARD_CHARTS>(vp, 9)
+        .is_err());
 }
 
 #[test]
