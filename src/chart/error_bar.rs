@@ -33,6 +33,12 @@ use embedded_graphics::{
 };
 
 /// Error extent of one point. Extents are magnitudes (never negative).
+///
+/// The fields are public, so other values can be stored. [`ErrorBarData::bounds`]
+/// and drawing both count a NaN or negative extent as 0, on that side only.
+/// An infinite extent is left out of the bounds, and its whisker is drawn to the
+/// viewport edge without a cap (in an axis whose bounds are empty, `max <= min`,
+/// every value is drawn in the middle instead).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ErrorValue {
     /// Extent below the value in y (`-lo`)
@@ -75,6 +81,16 @@ impl ErrorValue {
     pub fn with_x_asymmetric(mut self, lo: f32, hi: f32) -> Self {
         self.x = Some((mag(lo), mag(hi)));
         self
+    }
+
+    /// The extents as `bounds` and drawing use them: NaN and negative
+    /// values, which the public fields allow, count as 0.
+    fn magnitudes(self) -> Self {
+        Self {
+            y_minus: mag(self.y_minus),
+            y_plus: mag(self.y_plus),
+            x: self.x.map(|(lo, hi)| (mag(lo), mag(hi))),
+        }
     }
 }
 
@@ -133,9 +149,10 @@ impl<const N: usize> ErrorBarData<N> {
     ///
     /// - A point whose x or y is NaN or infinite is ignored together with its
     ///   extents, as it is when drawing.
-    /// - A NaN or infinite extent of an otherwise valid point is ignored; the
-    ///   point itself and its other extents still count. This only concerns
-    ///   the range: drawing still uses the extent as given.
+    /// - A NaN or negative extent counts as 0, here and when drawing.
+    /// - An infinite extent is ignored; the point itself and its other extents
+    ///   still count. This only concerns the range: drawing runs that whisker
+    ///   to the viewport edge (see [`ErrorValue`]).
     /// - A value plus or minus an extent that overflows `f32` is clamped to
     ///   `f32::MIN..=f32::MAX`.
     ///
@@ -157,12 +174,13 @@ impl<const N: usize> ErrorBarData<N> {
             .filter(|p| p.point.x.is_finite() && p.point.y.is_finite());
         let first = it.next().ok_or(DataError::InsufficientData)?;
         let ext = |p: &ErrorPoint| {
-            let (xl, xh) = p.error.x.unwrap_or((0.0, 0.0));
+            let e = p.error.magnitudes();
+            let (xl, xh) = e.x.unwrap_or((0.0, 0.0));
             (
                 clamp(p.point.x - finite(xl)),
                 clamp(p.point.x + finite(xh)),
-                clamp(p.point.y - finite(p.error.y_minus)),
-                clamp(p.point.y + finite(p.error.y_plus)),
+                clamp(p.point.y - finite(e.y_minus)),
+                clamp(p.point.y + finite(e.y_plus)),
             )
         };
         let (mut min_x, mut max_x, mut min_y, mut max_y) = ext(first);
@@ -246,7 +264,9 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     }
 
     /// Map a data position to the screen exactly as `LineChart` does for the
-    /// same bounds, viewport and margins.
+    /// same bounds, viewport and margins. The exception is a range wider than
+    /// `f32::MAX` (for example `-f32::MAX..f32::MAX`): it is mapped across the
+    /// plot area here, but `LineChart` does not handle such a range.
     pub fn to_screen(
         &self,
         x: f32,
@@ -255,16 +275,22 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         bounds: &DataBounds<f32, f32>,
     ) -> Point {
         let area = self.margins.apply_to(viewport);
-        let nx = if bounds.max_x > bounds.min_x {
-            (x - bounds.min_x) / (bounds.max_x - bounds.min_x)
-        } else {
-            0.5
+        // Position of `v` in `min..max` as a fraction. If the difference of
+        // the bounds overflows, the operands are halved first.
+        let norm = |v: f32, min: f32, max: f32| {
+            if max > min {
+                let span = max - min;
+                if span.is_finite() {
+                    (v - min) / span
+                } else {
+                    (v / 2.0 - min / 2.0) / (max / 2.0 - min / 2.0)
+                }
+            } else {
+                0.5
+            }
         };
-        let ny = if bounds.max_y > bounds.min_y {
-            (y - bounds.min_y) / (bounds.max_y - bounds.min_y)
-        } else {
-            0.5
-        };
+        let nx = norm(x, bounds.min_x, bounds.max_x);
+        let ny = norm(y, bounds.min_y, bounds.max_y);
         // i64 so that viewports at extreme coordinates cannot overflow.
         // Offsets are clamped first: an infinite or huge value saturates the
         // float-to-int cast and would overflow the sum.
@@ -352,9 +378,10 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             if c.x < vx0 || c.x > vx1 || c.y < vy0 || c.y > vy1 {
                 continue;
             }
+            let e = p.error.magnitudes();
             // y whisker (screen y grows downwards)
-            let top = self.to_screen(p.point.x, p.point.y + p.error.y_plus, viewport, bounds);
-            let bot = self.to_screen(p.point.x, p.point.y - p.error.y_minus, viewport, bounds);
+            let top = self.to_screen(p.point.x, p.point.y + e.y_plus, viewport, bounds);
+            let bot = self.to_screen(p.point.x, p.point.y - e.y_minus, viewport, bounds);
             let (ty, by) = (top.y.max(vy0).min(vy1), bot.y.min(vy1).max(vy0));
             line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
             if cap {
@@ -373,7 +400,7 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
                     )?;
                 }
             }
-            if let Some((xl, xh)) = p.error.x {
+            if let Some((xl, xh)) = e.x {
                 let l = self.to_screen(p.point.x - xl, p.point.y, viewport, bounds);
                 let r = self.to_screen(p.point.x + xh, p.point.y, viewport, bounds);
                 let (lx, rx) = (l.x.max(vx0).min(vx1), r.x.min(vx1).max(vx0));
