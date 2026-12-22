@@ -404,14 +404,14 @@ fn bounds_tracking_exact() {
         (bd.min_x, bd.max_x, bd.min_y, bd.max_y),
         (-2.0, 3.0, -4.0, 7.5)
     );
-    // Overwriting old extremes does not shrink the cached bounds.
+    // Overwriting old extremes shrinks the cached bounds.
     for _ in 0..3 {
         b.push_point(Point2D::new(0.0, 0.0)).unwrap();
     }
     let bd = b.bounds().unwrap();
     assert_eq!(
         (bd.min_x, bd.max_x, bd.min_y, bd.max_y),
-        (-2.0, 3.0, -4.0, 7.5)
+        (0.0, 0.0, 0.0, 0.0)
     );
     // Partial pops keep bounds; popping the last element resets them.
     b.pop().unwrap();
