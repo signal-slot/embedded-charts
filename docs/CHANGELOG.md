@@ -158,6 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 - **Error bars no longer overflow for viewports or margins near the `i32`/`u32` limits** (`ErrorBarRenderer::to_screen`/`draw` and axis-aligned line rectangles): coordinates now saturate instead of panicking in debug builds.
 - **Error bar whiskers and caps are clipped to the viewport when the data bounds are inverted (`min > max`) or the error is huge:** a whisker used to be drawn billions of pixels long, far outside the viewport.
+- **`PointShape::Star` draws a five-pointed star.** Scatter markers with this shape were drawn as filled circles; they are now real stars, and a border follows the star's outline inside the marker's size instead of being a circle around it.
 - **Scatter chart: non-finite or extreme data no longer panics.** Screen offsets are clamped before the `i64` add, and the bubble size ratio is clamped to 0..1 before reaching the number backend (fixed-point overflowed).
 - **Scatter and bubble charts no longer overflow on huge marker sizes.** `ScatterChart` caps the drawn marker diameter at 512 px and does the bounds check in `i64`, so a point size such as `u32::MAX` no longer panics in debug builds.
 - **`Margins` arithmetic saturates.** `Margins::horizontal`, `vertical` and `apply_to` no longer overflow for huge margins or a rectangle at the edge of the `i32` range.

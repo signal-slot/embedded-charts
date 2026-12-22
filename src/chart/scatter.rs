@@ -30,6 +30,42 @@ pub struct ScatterChart<C: PixelColor> {
 /// Largest marker size (diameter in pixels) that is drawn.
 const MAX_MARKER_SIZE: u32 = 512;
 
+/// Smallest size drawn from [`STAR_VERTICES`]; smaller stars use a fallback.
+const MIN_STAR_SIZE: u32 = 5;
+
+/// Units of the star geometry per half pixel, and per half marker size.
+const STAR_UNIT: i32 = 1024;
+
+/// Height of the star's centre below the top of its box, in [`STAR_UNIT`]s per
+/// half marker size. Below the middle, because the feet do not reach down as
+/// far as the tip reaches up.
+const STAR_CENTER_Y: i32 = 1132;
+
+/// Right half of the star's outline from the tip down to the crotch, relative
+/// to the star's centre, in [`STAR_UNIT`]s per half marker size.
+///
+/// Outer and inner vertices alternate every 36 degrees. The inner radius is
+/// 0.45 of the outer one: the 0.38 of a pentagram makes the arms and legs too
+/// thin at marker sizes. `x` and `y` are scaled so that the star fills its box.
+/// The first and last vertex are on the axis; mirroring the four others gives
+/// the ten vertices of the star.
+const STAR_VERTICES: [(i32, i32); 6] = [
+    (0, -STAR_CENTER_Y),
+    (285, -412),
+    (STAR_UNIT, -350),
+    (461, 157),
+    (633, 916),
+    (0, 509),
+];
+
+/// How much smaller, in 1/16 px, the star gets per pixel of inset. Every edge
+/// is 0.202 x size away from the centre, so an inset of 1 px is the same star
+/// at 1 / 0.202 px less size.
+const STAR_INSET_SCALE: i32 = 79;
+
+/// The fill of a star shows from this many times the border width.
+const STAR_FILL_FACTOR: u32 = 5;
+
 /// Style configuration for scatter charts
 #[derive(Debug, Clone)]
 pub struct ScatterChartStyle<C: PixelColor> {
@@ -116,7 +152,23 @@ pub enum PointShape {
     Cross,
     /// X-shaped point
     X,
-    /// Star point
+    /// Five-pointed star, one tip pointing up
+    ///
+    /// The star fills the marker's `size` x `size` box (the one
+    /// [`PointShape::Circle`] and [`PointShape::Square`] use) and is
+    /// left-right symmetric in it. It is never anti-aliased.
+    ///
+    /// **Tiny sizes:** the outline needs at least 5 pixels. Sizes 3 and 4 draw
+    /// a simplified star instead: a tip, one full-width row for the arms and
+    /// two feet in the bottom corners. Sizes 1 and 2 have no room for a shape
+    /// and draw a filled square; size 0 draws nothing.
+    ///
+    /// **Border:** it follows the star's outline and is drawn inside the box,
+    /// so the marker does not grow. The arms are thin, so a border uses up the
+    /// fill quickly: the fill colour shows only when `size` is at least 5 times
+    /// the border width (from size 5 for a width of 1, from size 10 for a width
+    /// of 2). Below that the whole star is drawn in the border colour. A border
+    /// of width 0 changes nothing.
     Star,
 }
 
@@ -614,15 +666,8 @@ where
                 .map_err(|_| ChartError::RenderingError)?;
             }
             PointShape::Star => {
-                // For star, draw a simple filled circle for now
-                // A full star implementation would be more complex
-                Circle::new(
-                    Point::new(center.x - radius as i32, center.y - radius as i32),
-                    size,
-                )
-                .into_styled(fill_style)
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+                // Draws its own border, which follows the outline.
+                return draw_star(center, point_style, size, target);
             }
         }
 
@@ -631,7 +676,7 @@ where
             let border_style =
                 PrimitiveStyle::with_stroke(border.color, border.width.min(MAX_MARKER_SIZE));
             match point_style.shape {
-                PointShape::Circle | PointShape::Star => {
+                PointShape::Circle => {
                     Circle::new(
                         Point::new(center.x - radius as i32, center.y - radius as i32),
                         size,
@@ -1205,6 +1250,155 @@ where
     fn y_axis(&self) -> ChartResult<&Self::YAxis> {
         self.y_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
     }
+}
+
+/// Draw a star marker and its border; see [`PointShape::Star`].
+///
+/// Kept out of line so that its locals do not add to the stack frame that
+/// every other marker shape needs.
+#[inline(never)]
+fn draw_star<C, D>(
+    center: Point,
+    point_style: &PointStyle<C>,
+    size: u32,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let top_left = center - Point::new_equal(size as i32 / 2);
+    match &point_style.border {
+        Some(border) if border.width > 0 => {
+            // The whole star in the border colour, the inset one on top.
+            fill_star(top_left, size, 0, border.color, target)?;
+            if size >= border.width.saturating_mul(STAR_FILL_FACTOR) {
+                fill_star(top_left, size, border.width, point_style.color, target)?;
+            }
+            Ok(())
+        }
+        _ => fill_star(top_left, size, 0, point_style.color, target),
+    }
+}
+
+/// Fill a star, moved inwards by `inset` pixels on every edge, with one
+/// `fill_solid` per run of equal rows (two where the legs are apart).
+fn fill_star<C, D>(
+    top_left: Point,
+    size: u32,
+    inset: u32,
+    color: C,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let n = size as i32;
+    let row_at = |y: i32| (y < n).then(|| star_row(n, inset as i32, y));
+    let mut start = 0;
+    let mut current = row_at(0);
+    while let Some(row) = current {
+        let mut end = start + 1;
+        current = row_at(end);
+        while current == Some(row) {
+            end += 1;
+            current = row_at(end);
+        }
+        if let Some((gap, reach)) = row {
+            let y = top_left.y + start;
+            let height = (end - start) as u32;
+            // Distances are in half pixels: pixel `x` is `2 * x + 1 - n` from
+            // the axis.
+            let left = top_left.x + (n - 1 - reach) / 2;
+            let mut fill = |x: i32, width: i32| {
+                target
+                    .fill_solid(
+                        &Rectangle::new(Point::new(x, y), Size::new(width as u32, height)),
+                        color,
+                    )
+                    .map_err(|_| ChartError::RenderingError)
+            };
+            if gap <= 1 {
+                fill(left, reach + 1)?;
+            } else {
+                let leg = (reach - gap) / 2 + 1;
+                fill(left, leg)?;
+                fill(top_left.x + (n - 1 + gap) / 2, leg)?;
+            }
+        }
+        start = end;
+    }
+    Ok(())
+}
+
+/// Pixels of row `y` that belong to a star of `size` pixels, as the smallest
+/// and largest distance of a pixel centre from the vertical axis, in half
+/// pixels. `None` for an empty row.
+///
+/// Integer arithmetic only, so every math backend draws the same star.
+/// `size` is at most [`MAX_MARKER_SIZE`], and an `inset` above 0 at most
+/// `size / STAR_FILL_FACTOR`.
+fn star_row(size: i32, inset: i32, y: i32) -> Option<(i32, i32)> {
+    // Distance of the pixel next to the axis: 0 for odd sizes, 1 for even
+    // ones. All pixel distances of one star are odd, or all are even.
+    let first = 1 - (size & 1);
+
+    if size < MIN_STAR_SIZE as i32 {
+        return Some(match y {
+            0 => (first, first),
+            1 => (first, size - 1),
+            _ if y == size - 1 => (size - 1, size - 1),
+            _ => (first, first),
+        });
+    }
+
+    let scale = 16 * size - inset * STAR_INSET_SCALE;
+    let center_y = STAR_CENTER_Y * size;
+    let vertex = |i: usize| {
+        let (vx, vy) = STAR_VERTICES[i];
+        ((vx * scale) >> 4, center_y + ((vy * scale) >> 4))
+    };
+    // Pixels whose centre is up to a quarter pixel outside the outline belong
+    // to the star, but not to the inset one, so that the border stays closed.
+    let slack = if inset == 0 { STAR_UNIT / 2 } else { 0 };
+
+    let row_y = (2 * y + 1) * STAR_UNIT;
+    // Where the edge from vertex `i` to the lower vertex `j` crosses the row.
+    let crossing = |i: usize, j: usize| {
+        let ((x0, y0), (x1, y1)) = (vertex(i), vertex(j));
+        let run = (row_y - y0) as i64 * (x1 - x0) as i64;
+        x0 + run.div_euclid((y1 - y0) as i64) as i32
+    };
+
+    let mut gap = first;
+    let mut reach = -1;
+    if row_y >= vertex(0).1 {
+        if let Some(i) = (0..4).find(|&i| row_y < vertex(i + 1).1) {
+            reach = (crossing(i, i + 1) + slack).div_euclid(STAR_UNIT);
+            reach -= (reach - first) & 1;
+            if row_y > vertex(5).1 {
+                let inner = crossing(5, 4) - slack;
+                gap = (inner + STAR_UNIT - 1).div_euclid(STAR_UNIT);
+                gap += (gap - first) & 1;
+                gap = gap.max(first);
+            }
+        }
+    }
+
+    if inset == 0 {
+        // The tips are thinner than a pixel: make the arms reach the sides of
+        // the box, and the top tip its upper edge.
+        if y == (vertex(2).1 + STAR_UNIT) / (2 * STAR_UNIT) {
+            reach = size - 1;
+        } else if row_y < vertex(1).1 {
+            reach = reach.max(first);
+        }
+    } else if y == center_y / (2 * STAR_UNIT) {
+        // The smallest inset star lies between the pixel centres.
+        reach = reach.max(first);
+    }
+    (reach >= gap).then_some((gap, reach))
 }
 
 #[cfg(test)]
