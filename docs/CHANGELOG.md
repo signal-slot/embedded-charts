@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Board session tools
 - **`hardware/run.sh` ignores NUL bytes in board output:** with gawk or mawk, an `END` or `READY` line with a NUL byte was not recognised (the run ended with `no END within ...s`, or the saved log lacked the line), and check mode reported a false `DIFF`. This is a host tool, not part of the published library.
+- **`hardware/run.sh check` passes `RUN_FEATURES` to the reference build:** the option came after `--`, so the reference read it as a board command and the check failed with `NOREF` lines. It now reaches cargo (with `--no-default-features` for a backend other than `floating-point`), so the reference is built for the named maths backend.
 
 ### Box plot boxes one row high
 - **`BoxPlotChart` no longer hides a box that is one row high under its median line.** This happens when `q1` and `q3` are equal or round to the same pixel row, in a plot one row high, or when a `value_range` cuts a box down to the edge row. Such a box now shows in the box colour and gets no median line; with the default white median on a white background it used to disappear. Taller boxes look as before.
