@@ -109,24 +109,30 @@ where
     }
 
     /// Merge with another bounds, creating a bounds that contains both
+    ///
+    /// A NaN limit, which only a struct literal can create, is ignored: the
+    /// result takes the other side's limit, whichever side is `self`. It is NaN
+    /// only if that limit is NaN on both sides.
+    // Only NaN differs from itself.
+    #[allow(clippy::eq_op)]
     pub fn merge(&self, other: &Self) -> Self {
         Self {
-            min_x: if self.min_x < other.min_x {
+            min_x: if self.min_x < other.min_x || other.min_x != other.min_x {
                 self.min_x
             } else {
                 other.min_x
             },
-            max_x: if self.max_x > other.max_x {
+            max_x: if self.max_x > other.max_x || other.max_x != other.max_x {
                 self.max_x
             } else {
                 other.max_x
             },
-            min_y: if self.min_y < other.min_y {
+            min_y: if self.min_y < other.min_y || other.min_y != other.min_y {
                 self.min_y
             } else {
                 other.min_y
             },
-            max_y: if self.max_y > other.max_y {
+            max_y: if self.max_y > other.max_y || other.max_y != other.max_y {
                 self.max_y
             } else {
                 other.max_y
