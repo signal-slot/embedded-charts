@@ -174,3 +174,91 @@ fn looping_with_zero_duration_reports_complete_progress() {
     assert_eq!(calc.progress_from_time(&clock(99)), 100);
     assert!(!calc.is_complete(&clock(99)));
 }
+
+// --- millisecond clock wrap ------------------------------------------------
+
+const HALF: u32 = u32::MAX / 2;
+
+#[test]
+fn progress_and_completion_cross_the_clock_wrap() {
+    let start = u32::MAX - 249;
+    let mut calc = TimeBasedProgress::new(1000);
+    assert_eq!(calc.progress_from_time(&clock(start)), 0);
+    assert_eq!(calc.progress_from_time(&clock(250)), 50);
+    assert!(!calc.is_complete(&clock(250)));
+    assert!(calc.is_complete(&clock(750)));
+    assert_eq!(calc.progress_from_time(&clock(750)), 100);
+}
+
+#[test]
+fn looping_progress_crosses_the_clock_wrap() {
+    let mut calc = TimeBasedProgress::new_looping(1000);
+    assert_eq!(calc.progress_from_time(&clock(u32::MAX - 249)), 0);
+    assert_eq!(calc.progress_from_time(&clock(1000)), 25);
+}
+
+#[test]
+fn clock_set_backwards_counts_as_no_time() {
+    let mut calc = TimeBasedProgress::new(1000);
+    assert_eq!(calc.progress_from_time(&clock(5000)), 0);
+    assert_eq!(calc.progress_from_time(&clock(4000)), 0);
+    assert!(!calc.is_complete(&clock(4000)));
+}
+
+#[test]
+fn finished_animation_stays_finished_after_half_the_clock_range() {
+    let mut calc = TimeBasedProgress::new(1000);
+    assert_eq!(calc.progress_from_time(&clock(10)), 0);
+    assert_eq!(calc.progress_from_time(&clock(1010)), 100);
+    for now in [HALF + 100, u32::MAX, 5, 10] {
+        assert_eq!(calc.progress_from_time(&clock(now)), 100, "at {now}");
+        assert!(calc.is_complete(&clock(now)), "at {now}");
+    }
+}
+
+#[test]
+fn reset_and_longer_duration_restart_a_finished_animation() {
+    let mut calc = TimeBasedProgress::new(1000);
+    calc.progress_from_time(&clock(0));
+    calc.progress_from_time(&clock(1000));
+
+    calc.set_duration_ms(500);
+    assert!(calc.is_complete(&clock(1000)));
+
+    calc.set_duration_ms(4000);
+    assert!(!calc.is_complete(&clock(1000)));
+    assert_eq!(calc.progress_from_time(&clock(1000)), 25);
+
+    assert_eq!(calc.progress_from_time(&clock(4000)), 100);
+    calc.reset();
+    assert!(!calc.is_complete(&clock(4000)));
+    assert_eq!(calc.progress_from_time(&clock(4000)), 0);
+    assert_eq!(calc.progress_from_time(&clock(5000)), 25);
+}
+
+/// A looping animation that is polled regularly keeps its phase for as long as
+/// it runs, here over more than two wraps of the clock.
+#[test]
+fn looping_animation_keeps_running_past_half_the_clock_range() {
+    const STEP: u32 = 86_400_007; // about a day
+    let mut calc = TimeBasedProgress::new_looping(1000);
+    let start = u32::MAX - 10;
+    calc.progress_from_time(&clock(start));
+    for i in 1..=120u64 {
+        let elapsed = i * u64::from(STEP);
+        let now = start.wrapping_add(elapsed as u32);
+        let expected = ((elapsed % 1000) / 10) as u8;
+        let actual = calc.progress_from_time(&clock(now));
+        assert!(actual.abs_diff(expected) <= 1, "day {i}: {actual}");
+    }
+}
+
+#[test]
+fn looping_switched_to_one_shot_after_a_long_run_is_finished() {
+    let mut calc = TimeBasedProgress::new_looping(1000);
+    calc.progress_from_time(&clock(0));
+    calc.progress_from_time(&clock(HALF - 5));
+    calc.set_looping(false);
+    assert!(calc.is_complete(&clock(HALF)));
+    assert_eq!(calc.progress_from_time(&clock(HALF)), 100);
+}

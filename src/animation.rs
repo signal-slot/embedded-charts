@@ -603,6 +603,34 @@ impl<T: Copy + Clone> Default for StreamingAnimator<T> {
 /// This helper struct provides utilities for calculating progress based on
 /// elapsed time, making it easier to integrate with time-based animations
 /// while maintaining the external timeline control design.
+///
+/// # Clock wrap
+///
+/// [`Milliseconds`] wraps after about 49.7 days. As in
+/// [`TimeProvider::elapsed_ms`], the time since the start is the wrapping
+/// difference `now - start` when that is at most `u32::MAX / 2` (2^31 - 1 ms,
+/// about 24.8 days), and 0 otherwise, so a step across the wrap is counted and
+/// a clock set back before the start gives 0.
+///
+/// [`progress_from_time`](Self::progress_from_time) remembers that the duration
+/// has been reached, and it moves the start of a looping animation forward by
+/// whole cycles. So polled animations keep working for any length of time.
+/// The limits that are left:
+///
+/// - `progress_from_time` must be called at least once between the moment the
+///   duration is reached and 2^31 ms after the start. Otherwise (also if only
+///   [`is_complete`](Self::is_complete) is called) a finished animation reads as
+///   not finished again for part of each 49.7 day clock period.
+/// - A looping animation with a duration of up to `u32::MAX / 4` (about 12
+///   days) keeps its phase if polled at least every 12 days. A longer looping
+///   duration needs polls no more than `u32::MAX / 2 - duration` ms apart.
+/// - A duration above `u32::MAX / 2` is never reached by
+///   `progress_from_time` or `is_complete`, and a looping animation with such a
+///   duration does not complete a cycle. Use
+///   [`progress_from_elapsed`](Self::progress_from_elapsed) with your own time
+///   source for those.
+/// - Once the duration has been reached, a clock set backwards does not make a
+///   non-looping animation unfinished; [`reset`](Self::reset) does.
 #[derive(Debug, Clone)]
 pub struct TimeBasedProgress {
     /// Animation duration in milliseconds.
@@ -611,6 +639,9 @@ pub struct TimeBasedProgress {
     start_time_ms: Option<Milliseconds>,
     /// Whether the animation should loop.
     looping: bool,
+    /// Set by `progress_from_time` once the duration has passed since the
+    /// start, so that it stays known after the clock has moved too far to tell.
+    reached_end: bool,
 }
 
 impl TimeBasedProgress {
@@ -623,6 +654,7 @@ impl TimeBasedProgress {
             duration_ms,
             start_time_ms: None,
             looping: false,
+            reached_end: false,
         }
     }
 
@@ -639,6 +671,7 @@ impl TimeBasedProgress {
             duration_ms,
             start_time_ms: None,
             looping: true,
+            reached_end: false,
         }
     }
 
@@ -661,15 +694,23 @@ impl TimeBasedProgress {
         }
 
         let start_time = self.start_time_ms.unwrap();
-        let elapsed = current_time.saturating_sub(start_time);
+        let elapsed = elapsed_since(start_time, current_time);
+        self.reached_end |= elapsed >= self.duration_ms;
 
         if self.looping && self.duration_ms != 0 {
+            // Move the start forward by whole cycles long before `elapsed`
+            // gets too large to be told apart from a clock set backwards. The
+            // phase does not change.
+            if elapsed > Milliseconds::MAX / 4 {
+                let whole_cycles = elapsed - elapsed % self.duration_ms;
+                self.start_time_ms = Some(start_time.wrapping_add(whole_cycles));
+            }
             // For looping animations, wrap around
             let cycle_progress = elapsed % self.duration_ms;
             ((cycle_progress as f32 / self.duration_ms as f32) * 100.0) as Progress
         } else {
             // For non-looping animations (and a zero duration), clamp to 100
-            if elapsed >= self.duration_ms {
+            if self.reached_end {
                 100
             } else {
                 ((elapsed as f32 / self.duration_ms as f32) * 100.0) as Progress
@@ -698,6 +739,7 @@ impl TimeBasedProgress {
     /// Reset the animation to start from the current time.
     pub fn reset(&mut self) {
         self.start_time_ms = None;
+        self.reached_end = false;
     }
 
     /// Check if the animation is complete (non-looping only).
@@ -711,8 +753,7 @@ impl TimeBasedProgress {
 
         if let Some(start_time) = self.start_time_ms {
             let current_time = time_provider.current_time_ms();
-            let elapsed = current_time.saturating_sub(start_time);
-            elapsed >= self.duration_ms
+            self.reached_end || elapsed_since(start_time, current_time) >= self.duration_ms
         } else {
             false // Not started yet
         }
@@ -725,6 +766,10 @@ impl TimeBasedProgress {
 
     /// Set the animation duration.
     pub fn set_duration_ms(&mut self, duration_ms: Milliseconds) {
+        // A longer duration may not have been reached yet.
+        if duration_ms > self.duration_ms {
+            self.reached_end = false;
+        }
         self.duration_ms = duration_ms;
     }
 
@@ -736,6 +781,17 @@ impl TimeBasedProgress {
     /// Set whether the animation should loop.
     pub fn set_looping(&mut self, looping: bool) {
         self.looping = looping;
+    }
+}
+
+/// Time from `start` to `now` on a wrapping millisecond clock, by the rule of
+/// [`TimeProvider::elapsed_ms`].
+fn elapsed_since(start: Milliseconds, now: Milliseconds) -> Milliseconds {
+    let delta = now.wrapping_sub(start);
+    if delta <= Milliseconds::MAX / 2 {
+        delta
+    } else {
+        0
     }
 }
 
