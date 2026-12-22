@@ -526,8 +526,8 @@ No change to `src/lib.rs` items (section 2). `platform` and `render::optimized` 
 ### 4.4 Not covered, left open
 
 - **Other public enums and structs.** `src/` had 61 public enums, none `#[non_exhaustive]`, when this was written; 13.4 records what the later pass marked and what it left exhaustive. POLICY.md asks for it on configuration enums and on public-field structs that may grow. This review covers only the error types and `ErrorRecovery`, as the plan asks. A second pass (styles, `ChartConfig`, `Margins`, the streaming config structs) is needed before 1.0 and overlaps #707 and #709.
-- **`ErrorRecovery`: remove or implement.** See 4.2.
-- **`fluent`, `memory`.** No consumer in this repository uses them (one test file for `memory`). They stay public by path here (`memory` is `#[doc(hidden)]`); `heapless_utils` is gone (`5fbf8c3`). Whether they stay in 1.0 at all is a larger decision than narrowing the prelude.
+- **`ErrorRecovery`: remove or implement.** See 4.2. Recommendation in 15.3.
+- **`fluent`, `memory`.** Decided in section 15 (2026-12-22): `fluent` stays public under POLICY.md; `memory` is narrowed (the module becomes `pub(crate)`, `ManagedSlidingWindow` and `MemoryStats` stay, the rest is removed). The claim above that "one test file" uses `memory` was wrong; 15.1 has the counts. `heapless_utils` is gone (`5fbf8c3`).
 - **Glob re-exports** (`chart::*`, `axes::*`, `data::*`, `style::*`, `math::backends::*`) make every `pub` item of the underlying files API. Listing them needs `cargo public-api` or rustdoc JSON on the tip that #707, #709 and #711 leave behind.
 
 ### 4.5 Names the hardware and board crates need
@@ -1213,3 +1213,70 @@ Result: no row is "to add". Every reported item is in the CHANGELOG's Unreleased
 Changes the CHANGELOG lists that the tool does not report (no lint covers them, or the item stayed `pub` at its path): `embedded_charts::Number` removed from the crate root (not reported by any lint), `StaticDataSeries::iter()` return type change, `From<&str> for DataError` removed, `StreamingAnimator::update_with_delta` return type, `prelude::types::{StandardMemoryManager, StandardLabelStorage}`, the prelude no longer re-exporting `heapless::{String, Vec}` and the `embedded_graphics::prelude::*` glob.
 
 Lints that passed: 190 (for example no changed function signatures or trait items outside those listed). 71 were skipped by the tool (it skips a lint when it cannot apply to this crate; the reasons were not itemised in the output). The tool says nothing about behaviour changes (CHANGELOG "Changed" and "Fixed"), the MSRV or the `no_std` attribute change.
+
+## 15. Decisions: `fluent`, `memory`, `ErrorRecovery`/`PipelineConfig` (2026-12-22)
+
+Plan #572, item api-decisions. Docs only: nothing in the code changed with this section. The counts are files (not occurrences) that name the item, from `grep -rl` over the five directories at `7ca8490`. "crate" is `src/` outside the item's own file(s). `tests/` counts include the separate crates `tests/stack-usage-data` (SU) and `tests/no-alloc-link` (NA); `examples/`, `benches/` and `hardware/` are 0 for every row unless stated. Doc-comment mentions are counted separately as "docs".
+
+### 15.1 Consumer counts
+
+| Item | crate | tests/ | examples, benches, hardware | docs | Decision |
+|---|---|---|---|---|---|
+| `fluent::Chart`, `FluentLineChartBuilder`, `FluentBarChartBuilder` | 0 | 0 | 0 | `src/lib.rs:361`, `src/prelude.rs:86,121,347` (a doctest) | keep public (15.2) |
+| `fluent::ChartPreset` | 0 | 0 | 0 | same | keep public |
+| `fluent::quick` (`line_chart`, `professional_line_chart`, `bar_chart`, `embedded_line_chart`, ...) | 0 | 0 | 0 | same | keep public |
+| `memory::ManagedSlidingWindow` | 2 (`src/animation.rs:468`, `src/data/streaming.rs:8`; both private fields) | 7 (`memory_comprehensive`, `memory_pins`, `sliding_window_storage`, `streaming_in_place_init`; `data_type_sizes` only in comments; SU `main.rs`; NA `bin/memory_color.rs`) | 0 | `src/prelude.rs:125` | narrowed: stays, `pub(crate)` path |
+| `memory::MemoryStats` | 1 (`src/data/streaming.rs:9`, `pub use`; returned by `UnifiedStreamingBuffer::memory_stats`) | 3 (`memory_comprehensive`, `memory_pins`, NA `memory_color`) | 0 | `src/prelude.rs:88,117` | stays; public path is `data::streaming::MemoryStats` |
+| `memory::ChartMemoryManager` | 0 | 3 (`memory_comprehensive`, `memory_pins`, NA `memory_color`) | 0 | `src/prelude.rs:125,387` | remove |
+| `memory::FixedCapacityCollections` | 0 | 3 (same) | 0 | `src/prelude.rs:125` | remove |
+| `memory::LabelStorage` | 0 | 3 (same) | 0 | `src/prelude.rs:125,388` | remove |
+| `memory::pool::MemoryPoolManager` | 0 | 3 (`memory_pins`, SU, NA `memory_color`) | 0 | none | remove |
+| `memory::pool::MemoryPool` | 0 | 2 (`memory_pins`, SU) | 0 | none | remove |
+| `memory::pool::PoolSize` | 0 | 2 (`memory_pins`, NA `memory_color`) | 0 | none | remove |
+| `memory::pool::{AllocationHandle, PoolStats, MemoryUsage}` | 0 | 0 | 0 (`MemoryUsage` in `examples/` is a different, example-local type) | none | remove |
+| `ErrorRecovery` | 1 (its own file; `PipelineConfig.error_recovery` is stored, never read) | 4 (`error_api`, `streaming_pins`, `streaming_in_place_init`, `robustness_streaming`: matches or uses it) | 0 | `src/prelude.rs:117,296,302` | recommendation 15.3 |
+| `PipelineConfig` | 1 (own file) | 6 (`error_api`, `streaming_pins`, `streaming_in_place_init`, `streaming_add_source_with`, `robustness_streaming`, `data_type_sizes`) + SU (`main.rs`, 2 lines) | 0 | `src/prelude.rs:117` | recommendation 15.3 |
+
+Facts checked: `fluent` has no consumer outside `src/fluent.rs` and docs; the README example uses `LineChart::builder()`, not `fluent`. `hardware/` names neither module (its `memory`/`fluent` hits are the words in READMEs and build scripts). Every `memory` item other than `ManagedSlidingWindow` and `MemoryStats` has no user in `src/`, `examples/`, `benches/` or `hardware/`; only tests use them, and `MemoryStats` is used by `src/data/streaming.rs` only through the two lines above.
+
+### 15.2 Decisions
+
+**`fluent`: keep public, documented, semver-covered (POLICY.md "Public API policy").** Reasons: it is user-facing, not an internal helper (section 9 said so); it is small (528 lines, four unit tests, `ChartPreset` is already `#[non_exhaustive]`, builders have private fields, `Chart` is a fieldless namespace); 0.4.0 documented the paths `fluent::{Chart, ChartPreset, quick}` (CHANGELOG, MIGRATION.md 84-85 and 351-356), so removal would be a second break for users who just moved to those paths, for no code that depends on it. The cost is that nothing outside its own unit tests exercises it, so 1.0 would freeze an unpinned API. The follow-up pins it. No breaking change, nothing to remove, no `src/data/` interaction, no alloc.
+
+**`memory`: narrowed.** Decisions:
+
+- `ManagedSlidingWindow` and `MemoryStats` stay (the crate needs them: `StreamingAnimator`, `UnifiedStreamingBuffer`). `MemoryStats` keeps its public path `data::streaming::MemoryStats` through the unchanged `pub use crate::memory::MemoryStats;`. `src/data/streaming.rs` compiles without any edit: it uses `crate::memory::ManagedSlidingWindow` and `crate::memory::MemoryStats`, and both keep that path, as `pub` items inside a `pub(crate) mod memory`. A `pub use` of a `pub` item from a `pub(crate)` module is allowed, and the type is not "private in public" because it is nameable at `data::streaming::MemoryStats`.
+- `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage` and all of `memory::pool` (`PoolSize`, `AllocationHandle`, `MemoryPool`, `PoolStats`, `MemoryPoolManager`, `MemoryUsage`) are **removed** (code deleted, not `pub(crate)`, because nothing in the crate uses them and `dead_code` would fail `clippy -D warnings`). They are hidden today, were never reachable from the prelude (D1/section 8), and have no consumer outside tests.
+- The module itself changes from `#[doc(hidden)] pub mod memory;` to `pub(crate) mod memory;`. `ManagedSlidingWindow` is in no public signature, only in private fields, so nothing public changes except the hidden path.
+- Alloc: removing code adds none. The follow-up must not add any `alloc` use or `Vec` outside `heapless`.
+- Not decided here: `ManagedSlidingWindow`'s methods the crate does not call (`len`, `is_empty`, `is_full`, `iter`, `clear`, ... whichever `dead_code` reports once the module is `pub(crate)`). The implementer prunes exactly those the compiler reports and keeps the rest.
+
+### 15.3 `ErrorRecovery` / `PipelineConfig`: recommendation only
+
+`PipelineConfig::error_recovery` is stored and exposed by `with_error_recovery`, but nothing reads it (`src/data/streaming.rs:341,410,428`); the doc comment already says so and the enum is `#[non_exhaustive]` (D9). Recommendation: **keep `ErrorRecovery` and `PipelineConfig` as they are for 1.0** (`#[non_exhaustive]`, documented as "stored, not acted on") and do not implement recovery in 1.0. Reasons: `PipelineConfig` has 6 test files and the SU crate; removing the field breaks `PipelineConfig::new().with_error_recovery(..)` and the size pin (`data_type_sizes`: 16 bytes); implementing it needs error paths in `StreamingDataPipeline` that plan #522 is measuring, and a behaviour that is later added is not breaking because the enum is `#[non_exhaustive]`. If the 1.0 owner prefers not to ship a no-op option, the alternative is to remove only `ErrorRecovery` and the `error_recovery` field and `with_error_recovery` (4 test files and `src/prelude.rs` docs would change; CHANGELOG Breaking changes). This is **carried out after #522 lands**, from the measured tip of `src/data/streaming.rs`; `src/data/` is not edited by this item, by `fluent-impl` or by `memory-impl`.
+
+### 15.4 Exact change list: `fluent-impl`
+
+No `src/` behaviour change, no removal. Files:
+
+1. `tests/fluent_api.rs` (new): pin the kept surface by path. `use embedded_charts::fluent::{Chart, ChartPreset}`; build `Chart::line::<Rgb565>()...build()` and `Chart::bar::<Rgb565>()...build()` with `data_from_tuples`, `series`, `color`, `title`, `preset(ChartPreset::...)`, `line_width`, `with_markers`, `marker_size`, `bar_width`; call each `fluent::quick` function (`line_chart`, `professional_line_chart`, `bar_chart`, `embedded_line_chart` and any other `pub fn` in `src/fluent.rs:426-528`); name `FluentLineChartBuilder` and `FluentBarChartBuilder` in a type position; a wildcard-arm `match` on `ChartPreset`. Use `heapless` types only; no `alloc`, no `Vec`/`String` from std outside the test harness (the test file may use `std`).
+2. `src/lib.rs` (the crate docs, ~line 361): keep the `[`fluent`]` bullet; no change to `pub mod fluent;` (~line 399).
+3. `docs/CHANGELOG.md`: no Breaking or Removed line. Optional under `### Added`: "`fluent` is covered by `tests/fluent_api.rs`." Do not add a breaking-change line.
+4. `src/prelude.rs` is not touched by this item (it is owned by `memory-impl` for the line 125 text; the `fluent` lines 86, 121, 347 stay as they are).
+
+### 15.5 Exact change list: `memory-impl`
+
+Run after `fluent-impl` (both edit `src/lib.rs` and `docs/CHANGELOG.md`).
+
+1. `src/lib.rs` (~lines 419-421): replace the comment and `#[doc(hidden)] pub mod memory;` by `pub(crate) mod memory;` with a one-line comment: "Fixed-capacity sliding window and its stats. Internal: `MemoryStats` is public as `data::streaming::MemoryStats`."
+2. `src/memory.rs`: delete `FixedCapacityCollections`, `ChartMemoryManager` (and its `Default`), `LabelStorage` (and its `Default`), the `pub mod pool;` and the `pub use pool::{...}` line, and their unit tests. Keep `MemoryStats` (with its `#[non_exhaustive]`, `new`, `update_usage`, `utilization_percent`, `is_above_threshold`) and `ManagedSlidingWindow`. Prune only the methods `cargo clippy` reports as dead; do not add `#[allow(dead_code)]`.
+3. `src/memory/pool.rs`: delete the file (and the `src/memory/` directory).
+4. `src/prelude.rs`: line 125 (the table row for `embedded_charts::memory`) is replaced by a row saying the module is gone and `MemoryStats` is at `data::streaming::MemoryStats`; the `compile_fail,E0432` doctest at lines 384-389 keeps both `ChartMemoryManager` and `LabelStorage` imports, retitled "Removed memory managers". This leaves `src/data/streaming.rs` untouched.
+5. Tests of `ManagedSlidingWindow` that import `embedded_charts::memory` can no longer compile outside the crate. Move them into `src/memory.rs` `#[cfg(test)]` unit tests, then delete the files: `tests/sliding_window_storage.rs` (5 tests) and the `ManagedSlidingWindow`/`MemoryStats` tests of `tests/memory_pins.rs` (13 tests) and `tests/memory_comprehensive.rs` (15 tests); delete both files afterwards. `tests/streaming_in_place_init.rs` (9 tests): move the `ManagedSlidingWindow::reset`/`memory_stats` tests (lines 4-80) into `src/memory.rs`, keep the streaming-pipeline tests there. `tests/data_type_sizes.rs` needs no change (comments only).
+6. `tests/stack-usage-data/src/main.rs`: remove the `memory::pool::{MemoryPool, MemoryPoolManager}` import (line 42), `type PoolManager` (68), the `MemoryPool` probe (~703) and the `ManagedSlidingWindow` probes (~267, 820-824, 928). If the window's stack use is still wanted, measure it through `StreamingAnimator` or `UnifiedStreamingBuffer`, which are public. Regenerate the results table the crate documents, only if a measurement run is possible; otherwise note it in the report.
+7. `tests/no-alloc-link/src/bin/memory_color.rs`: delete the bin (it exercises only removed items plus `ManagedSlidingWindow`/`MemoryStats`), and its entry in the crate's manifest or runner if one lists it. Check that `tests/no-alloc-link` still has a bin that links `ManagedSlidingWindow` through `animations.rs`; it has (`bin/animations.rs`).
+8. `docs/CHANGELOG.md`, under `[Unreleased]` / `### Breaking changes`: "The hidden `embedded_charts::memory` module is removed from the public API: `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` and `memory::pool::{AllocationHandle, MemoryPool, MemoryPoolManager, MemoryUsage, PoolSize, PoolStats}` are gone or private. None had a user in the crate or in any example, benchmark or board crate. `MemoryStats` stays at `data::streaming::MemoryStats`."
+9. `docs/MIGRATION.md`: add the same removal to its memory row (it lists memory among the `#[non_exhaustive]` modules, line 4).
+10. This file, sections 2 and 9 (the `pub mod memory` rows): append "(removed: section 15)".
+
+Gates for both: `cargo fmt --check`, `cargo clippy --all-features -- -D warnings`, tests with default and with all features, the 1.88.0 check, the `thumbv6m-none-eabi` build, and `git diff --stat` shows no change under `src/data/`, `src/error.rs`, `src/platform/`, `src/render/optimized.rs`, `src/render/aa.rs`, `hardware/` or `.github/`.
