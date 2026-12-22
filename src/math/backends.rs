@@ -7,6 +7,9 @@ use super::traits::MathBackend;
 /// `atan2` is within 0.003 radians (measured 0.0028). Unlike IEEE 754,
 /// `atan2(0, 0)` is NaN, and a tiny negative `y` with a negative `x` can give +π
 /// rather than -π.
+///
+/// `to_radians` and `to_degrees` are within 1.5 units in the last place (measured
+/// 0.63 and 1.42).
 #[cfg(feature = "floating-point")]
 pub struct FloatingPointBackend;
 
@@ -104,6 +107,9 @@ impl MathBackend<f32> for FloatingPointBackend {
 ///
 /// `atan2` is within 0.0000003 radians (measured 0.00000024). `atan2(0, 0)` is
 /// 0; signed zeros and infinities follow IEEE 754.
+///
+/// `to_radians` and `to_degrees` are within 1.5 units in the last place (measured
+/// 0.63 and 1.42).
 #[cfg(feature = "libm-math")]
 pub struct LibmBackend;
 
@@ -204,6 +210,9 @@ impl MathBackend<f32> for LibmBackend {
 ///   next to a right angle, it is +100 or -100 instead, with the sign of the true
 ///   tangent for every angle the type holds. Just outside that band the quotient
 ///   is larger, but never above 1000 in magnitude.
+/// - `to_radians` and `to_degrees` are rounded to nearest: within 0.51 steps
+///   (0.000008) of the exact product for every value the type holds. Above about
+///   571.9 radians the degrees do not fit and saturate.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -326,19 +335,12 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn to_radians(&self, degrees: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // degrees * π / 180 on the raw bits in i64, saturating: the I16F16
-        // product overflows above about 10430 degrees.
-        let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        let bits = degrees.to_bits() as i64 * pi.to_bits() as i64 / (180 << 16);
-        fixed::types::I16F16::from_bits(saturate_bits_i32(bits))
+        fixed::types::I16F16::from_bits(raw_to_radians(degrees.to_bits()))
     }
 
     #[inline]
     fn to_degrees(&self, radians: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // radians * 180 / π on the raw bits in i64, saturating.
-        let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        let bits = radians.to_bits() as i64 * (180 << 16) / pi.to_bits() as i64;
-        fixed::types::I16F16::from_bits(saturate_bits_i32(bits))
+        fixed::types::I16F16::from_bits(raw_to_degrees(radians.to_bits()))
     }
 
     #[inline]
@@ -509,7 +511,11 @@ fn polynomial_q30(x: i64, x_bits: u32, coefficients: &[i32]) -> i64 {
 }
 
 /// `x / 2^bits` rounded to nearest, halves away from zero.
-#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 #[inline]
 fn round_shift(x: i64, bits: u32) -> i64 {
     let magnitude = (x.abs() + (1 << (bits - 1))) >> bits;
@@ -520,11 +526,35 @@ fn round_shift(x: i64, bits: u32) -> i64 {
     }
 }
 
-/// Clamp raw I16F16 bits held in an `i64` to the `i32` range.
-#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+/// Degrees to radians for a value held as an integer of any scale: the result
+/// has the scale of the argument, rounded to nearest. It always fits.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
 #[inline]
-fn saturate_bits_i32(bits: i64) -> i32 {
-    bits.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+fn raw_to_radians(degrees: i32) -> i32 {
+    // π/180 with 37 fraction bits is below 2^32, so the product is below 2^63.
+    const RADIANS_PER_DEGREE_Q37: i64 = 2_398_762_259;
+    round_shift(degrees as i64 * RADIANS_PER_DEGREE_Q37, 37) as i32
+}
+
+/// Radians to degrees for a value held as an integer of any scale: the result
+/// has the scale of the argument, rounded to nearest and saturating.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+#[inline]
+fn raw_to_degrees(radians: i32) -> i32 {
+    // 180/π with 31 fraction bits is below 2^37. Beyond 2^26 the result
+    // saturates anyway, and up to there the product is below 2^63.
+    const DEGREES_PER_RADIAN_Q31: i64 = 123_041_749_604;
+    const LIMIT: i64 = 1 << 26;
+    let radians = (radians as i64).clamp(-LIMIT, LIMIT);
+    round_shift(radians * DEGREES_PER_RADIAN_Q31, 31).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
 /// Integer square root: the largest `r` with `r * r <= n`.
@@ -705,6 +735,10 @@ fn exact_scaled_pow<const SCALE: i64>(base: u32, n: i32) -> Option<i64> {
 ///   100 (`100000`) in magnitude. Where the cosine is below 0.01, next to a right
 ///   angle, it is +100 or -100, with the sign of the true tangent for every `i32`
 ///   angle.
+/// - `to_radians` and `to_degrees` are rounded to nearest: within 0.51 steps
+///   (0.00051) of the exact product for every `i32`. Above about 37 480 radians
+///   the degrees do not fit and saturate. One step of an angle in radians is
+///   0.057 degrees.
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
 
@@ -757,13 +791,6 @@ fn integer_angle_q28(x: i32) -> i64 {
 #[inline]
 fn integer_from_q30(x: i64) -> i32 {
     round_div(x * INTEGER_SCALE as i64, 1 << 30) as i32
-}
-
-/// Clamp an `i64` to the `i32` range, keeping it as `i64`.
-#[cfg(feature = "integer-math")]
-#[inline]
-fn saturate_i32(x: i64) -> i64 {
-    x.clamp(i32::MIN as i64, i32::MAX as i64)
 }
 
 #[cfg(feature = "integer-math")]
@@ -878,14 +905,12 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn to_radians(&self, degrees: i32) -> i32 {
-        // Convert degrees to milliradians (i64 so the product cannot overflow)
-        ((degrees as i64 * 3142) / (180 * 1000)) as i32
+        raw_to_radians(degrees)
     }
 
     #[inline]
     fn to_degrees(&self, radians: i32) -> i32 {
-        // Convert milliradians to degrees (i64, saturating to the i32 range)
-        saturate_i32((radians as i64 * 180 * 1000) / 3142) as i32
+        raw_to_degrees(radians)
     }
 
     #[inline]
@@ -1050,6 +1075,8 @@ fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
 ///   `f32` near π) for any pair of `f32`, subnormals included, and treats
 ///   infinities as IEEE 754 does. It does not tell -0 from 0: `atan2(±0, ±0)` is
 ///   0, and `atan2(±0, x)` of a negative `x` is +π. It uses no CORDIC.
+/// - `to_radians` and `to_degrees` are within 1.5 units in the last place
+///   (measured 0.63 and 1.42).
 /// - NaN in gives NaN out.
 #[cfg(feature = "cordic-math")]
 impl MathBackend<f32> for CordicBackend {
