@@ -70,15 +70,26 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     }
 
     /// Add a new layer to the stack
+    ///
+    /// The `label` can be at most 32 bytes of UTF-8 and the stack holds at most
+    /// 8 layers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::MemoryFull`] when the label is longer than 32 bytes
+    /// or the stack is full. A failed call leaves the stack unchanged.
     pub fn add_layer(
         &mut self,
         data: crate::data::series::StaticDataSeries<T, N>,
         label: &str,
         color: Rgb565,
     ) -> ChartResult<()> {
+        // Everything that can fail on its own is done before the first push;
+        // the three lists have equal lengths, so the later pushes then fit.
+        let label = heapless::String::try_from(label).map_err(|_| ChartError::MemoryFull)?;
         self.layers.push(data).map_err(|_| ChartError::MemoryFull)?;
         self.labels
-            .push(heapless::String::try_from(label).map_err(|_| ChartError::MemoryFull)?)
+            .push(label)
             .map_err(|_| ChartError::MemoryFull)?;
         self.colors
             .push(color)
