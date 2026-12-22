@@ -39,6 +39,10 @@ use heapless::Vec;
 /// and y are both finite, including any that are outside the range of the
 /// other axis.
 ///
+/// An axis whose minimum is greater than its maximum is reversed: its minimum
+/// stays at the left (or bottom), so markers and connection lines are mirrored.
+/// On an axis of zero width everything is in the middle.
+///
 /// Connection lines break at a point with a NaN or infinite coordinate. A
 /// segment to a point outside the axis ranges keeps its slope and ends at the
 /// edge of the plot area; a segment between two such points is drawn where it
@@ -455,18 +459,19 @@ where
             (data_bounds.min_y.into(), data_bounds.max_y.into())
         };
 
-        // Normalize to 0-1 range
-        let norm_x = if max_x > min_x {
-            (data_x - min_x) / (max_x - min_x)
-        } else {
-            0.5
+        // Position between the ends of the range, 0 to 1. On a reversed axis
+        // (min > max) both differences are negative, which mirrors it. A range
+        // of zero width (or with a NaN limit) has only the middle.
+        let normalize = |value: f32, min: f32, max: f32| {
+            let width = max - min;
+            if width == 0.0 || width.is_nan() {
+                0.5
+            } else {
+                (value - min) / width
+            }
         };
-
-        let norm_y = if max_y > min_y {
-            (data_y - min_y) / (max_y - min_y)
-        } else {
-            0.5
-        };
+        let norm_x = normalize(data_x, min_x, max_x);
+        let norm_y = normalize(data_y, min_y, max_y);
 
         // Transform to screen coordinates (Y is flipped), computed in `i64` so
         // a drawing area at the edge of the `i32` range cannot overflow, and
