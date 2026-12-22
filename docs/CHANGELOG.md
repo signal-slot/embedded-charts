@@ -274,6 +274,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scatter chart point placement no longer overflows** when the viewport (plus margins) reaches the edge of the `i32` range; the transform is computed in `i64` and clamped to the drawing area.
 - **Bubble size mapping with `min_size > max_size` no longer panics** (subtraction overflow in debug builds); the range is read swapped and the result stays within it.
 - **Scatter markers more than a quarter of the `i32` range away from the origin are skipped**, because embedded-graphics doubles circle coordinates and overflowed (debug panic) for a viewport at extreme coordinates.
+- **Scatter marker borders no longer vanish at the edge of the display.** A marker whose centre was just outside a small or clipped target was skipped as soon as its fill was out of sight, although the outer half of a wide border still reached in; that part is now drawn.
 - **Scatter connection lines no longer overflow** the visibility check when the target bounds are at the edge of the `i32` range.
 - **Scatter chart with an empty colour palette no longer panics** (`len() - 1` underflow and `index % 0`); the point colour is used instead.
 - **Scatter collision detection no longer overflows** with huge point sizes, huge `min_distance` or points far apart: the check compares squared integer distances in `u64`, and the `Offset` strategy saturates.
