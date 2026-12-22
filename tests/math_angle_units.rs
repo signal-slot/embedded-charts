@@ -1,4 +1,4 @@
-//! `to_radians` and `to_degrees` on every maths backend.
+//! `to_radians`, `to_degrees` and `log10` of zero on every maths backend.
 //!
 //! The reference is the same conversion in `f64` of the value the backend really
 //! received, limited to the range of the result type. Each backend is tested
@@ -106,6 +106,16 @@ mod scaled {
             assert_eq!(backend.to_degrees(I16F16::MIN), I16F16::MIN);
         }
 
+        fn log10(backend: impl MathBackend<I16F16>) {
+            for x in [I16F16::ZERO, -I16F16::DELTA, -I16F16::ONE, I16F16::MIN] {
+                assert_eq!(backend.log10(x), -100, "log10({x})");
+            }
+            assert_eq!(backend.log10(I16F16::ONE), 0);
+            // The smallest positive value is still a real logarithm.
+            let smallest: f64 = backend.log10(I16F16::DELTA).to_num();
+            assert!((smallest + 4.816_48).abs() < 0.001, "{smallest}");
+        }
+
         #[test]
         fn fixed_point_to_radians() {
             to_radians("fixed-point", FixedPointBackend);
@@ -114,6 +124,11 @@ mod scaled {
         #[test]
         fn fixed_point_to_degrees() {
             to_degrees("fixed-point", FixedPointBackend);
+        }
+
+        #[test]
+        fn fixed_point_log10_of_zero_and_below() {
+            log10(FixedPointBackend);
         }
 
         #[cfg(feature = "cordic-math")]
@@ -126,6 +141,12 @@ mod scaled {
         #[test]
         fn cordic_i16f16_to_degrees() {
             to_degrees("cordic I16F16", CordicBackend);
+        }
+
+        #[cfg(feature = "cordic-math")]
+        #[test]
+        fn cordic_i16f16_log10_of_zero_and_below() {
+            log10(CordicBackend);
         }
     }
 }
