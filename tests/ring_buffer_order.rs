@@ -80,6 +80,12 @@ fn check<const N: usize>(ring: &PointRingBuffer<N>, model: &Model, context: &str
     let queue = &model.queue;
     let len = queue.len();
     assert_eq!(ring.len(), len, "len {context}");
+    assert_eq!(ring.capacity(), model.capacity, "capacity {context}");
+    assert_eq!(
+        ring.remaining_capacity(),
+        model.capacity - len,
+        "remaining_capacity {context}"
+    );
     assert_eq!(ring.is_empty(), len == 0, "is_empty {context}");
     assert_eq!(ring.is_full(), len == N, "is_full {context}");
     assert!(

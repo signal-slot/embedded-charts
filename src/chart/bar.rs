@@ -187,8 +187,13 @@ pub struct BarChart<C: PixelColor> {
 pub struct BarChartStyle<C: PixelColor> {
     /// Colors for the bars.
     ///
-    /// The chart cycles through these colors for multiple data series.
-    /// Maximum of 16 colors supported for memory efficiency.
+    /// The chart cycles through these colors, one bar after the other. At most
+    /// 16 colors are kept.
+    ///
+    /// With an empty list, `draw` returns
+    /// [`ChartError::InvalidConfiguration`] when it comes to draw a bar, after
+    /// the background has been painted. With an empty draw area (margins as
+    /// large as the viewport) there is no bar to draw and `draw` succeeds.
     pub bar_colors: Vec<C, 16>,
     /// Width configuration for bars.
     ///
@@ -263,9 +268,12 @@ pub enum BarOrientation {
 pub enum BarWidth {
     /// Fixed width in pixels.
     ///
-    /// Each bar will have exactly the specified width regardless of the
-    /// available space or number of data points. This provides consistent
-    /// bar appearance but may cause bars to overlap or leave unused space.
+    /// Each bar gets the specified width regardless of the available space or
+    /// number of data points, and the bars follow each other `spacing` pixels
+    /// apart. They may leave space unused, or not all fit: a bar that crosses
+    /// the end of the draw area is cut off there, and bars that start past it
+    /// are not drawn. `draw` reports no error for this. (A border 2 pixels or
+    /// more wide can still show at that end for a bar that is not drawn.)
     ///
     /// # Examples
     ///
@@ -298,9 +306,12 @@ pub enum BarWidth {
     Percentage(f32),
     /// Automatic width calculation based on available space and data count.
     ///
-    /// The chart automatically calculates optimal bar width based on the
-    /// viewport size, number of data points, and spacing requirements.
-    /// This provides the best balance between bar visibility and spacing.
+    /// Each bar is `(available size - total spacing) / number of bars` pixels
+    /// wide, rounded down, but at least 5 pixels. When that minimum applies,
+    /// not all bars may fit: a bar that crosses the end of the draw area is cut
+    /// off there, and bars that start past it are not drawn. `draw` reports no
+    /// error for this. (A border 2 pixels or more wide can still show at that
+    /// end for a bar that is not drawn.)
     ///
     /// # Examples
     ///
@@ -415,6 +426,9 @@ where
     /// This includes general chart settings like title, background color,
     /// margins, and grid visibility.
     ///
+    /// [`Chart::draw`] uses the config passed to it, not this one. To draw with
+    /// this config, pass [`config()`](Self::config) to `draw`.
+    ///
     /// # Arguments
     ///
     /// * `config` - The new chart configuration
@@ -443,12 +457,13 @@ where
         target: &mut D,
         data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
         data_bounds: &DataBounds<f32, f32>,
+        config: &ChartConfig<C>,
         viewport: Rectangle,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        let draw_area = self.config.margins.apply_to(viewport);
+        let draw_area = config.margins.apply_to(viewport);
 
         let data_count = data.len();
         if data_count == 0 {
@@ -693,7 +708,7 @@ where
         let data_bounds = data.bounds()?;
 
         // Compute and draw each bar in turn
-        self.draw_bars(target, data, &data_bounds, viewport)
+        self.draw_bars(target, data, &data_bounds, config, viewport)
     }
 }
 
@@ -746,6 +761,9 @@ where
     }
 
     /// Set bar colors
+    ///
+    /// Only the first 16 are kept. An empty list makes `draw` fail, see
+    /// [`BarChartStyle::bar_colors`].
     pub fn colors(mut self, colors: &[C]) -> Self {
         self.style.bar_colors.clear();
         for &color in colors {
@@ -1078,6 +1096,9 @@ where
     }
 
     /// Set bar colors
+    ///
+    /// Only the first 16 are kept. An empty list makes `draw` fail, see
+    /// [`BarChartStyle::bar_colors`].
     pub fn colors(mut self, colors: &[C]) -> Self {
         self.base_builder = self.base_builder.colors(colors);
         self

@@ -23,9 +23,8 @@ fn series(pts: &[Point2D]) -> StaticDataSeries<Point2D, 256> {
 }
 
 /// Build a bar chart whose own config carries `margins` and `background`.
-/// `draw_bars` reads the margins from the chart's config while `draw` reads
-/// the background from the config passed to it, so both are set on the chart
-/// and the chart's config is what gets passed to `draw`.
+/// `draw` reads both from the config passed to it, so the chart's config is
+/// what gets passed to `draw`.
 fn chart_with(
     o: BarOrientation,
     w: BarWidth,
