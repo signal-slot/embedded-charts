@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`DataBounds::new` rejects NaN limits** with `InvalidDataPoint`, as it does reversed ones. It used to accept them, and `merge` then gave a result that depended on the order of its arguments.
 - **`DataBounds::width` and `height` document their integer limit:** a range wider than the type's maximum (for example `i32::MIN..i32::MAX`) panics with overflow checks and wraps without them; use `max_x.abs_diff(min_x)` there.
 - **`FloatBounds::with_padding` never returns reversed bounds.** A negative padding now shrinks to the centre at most (-100 % used to turn 0..10 into 10..0), and a NaN padding returns the bounds unchanged instead of NaN limits.
+- **`FloatBounds::with_padding` works for huge ranges:** `0.0..1e37` padded by 50 % gave `-inf..inf` and by -40 % a single point; it now gives `-5e36..1.5e37` and `4e36..6e36`. Other results are unchanged.
 - **`calculate_multi_series_bounds` skips series without usable points.** One empty series used to make the whole call return `InsufficientData`; it now does so only when no series has a point.
 
 ### Streaming bounds with only NaN points
