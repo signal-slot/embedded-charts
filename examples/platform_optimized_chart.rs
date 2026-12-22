@@ -68,10 +68,19 @@ fn main() -> ChartResult<()> {
     #[cfg(not(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa")))]
     println!("Generic platform (x86_64 or other) - using fallback implementations");
 
+    // Largest difference between sin() and fast_sin() over the plotted angles
+    let points = 400;
+    let max_sin_error = (0..=points)
+        .map(|i| {
+            let angle = i as f32 / points as f32 * 4.0 * std::f32::consts::PI;
+            (angle.sin() - platform::GenericPlatform::fast_sin(angle)).abs()
+        })
+        .fold(0.0, f32::max);
+    let error_label = format!("Max fast_sin error: {max_sin_error:.6}");
+
     // Run the visualization
     window::run(
         WindowConfig::new("Platform Optimizations Demo")
-            .theme(window::WindowTheme::Dark)
             .background(Rgb565::BLACK)
             .size(Size::new(800, 600)),
         move |display, viewport, _time| {
@@ -129,7 +138,6 @@ fn main() -> ChartResult<()> {
             .map_err(|_| ChartError::RenderingError)?;
 
             // Draw standard sine wave
-            let points = 400;
             let mut prev_point = None;
 
             for i in 0..=points {
@@ -247,8 +255,8 @@ fn main() -> ChartResult<()> {
 
             // Add performance info
             Text::with_baseline(
-                "Error: <0.001%",
-                Point::new(viewport.size.width as i32 - 100, 40),
+                &error_label,
+                Point::new(viewport.size.width as i32 - 180, 40),
                 text_style,
                 Baseline::Top,
             )

@@ -2,6 +2,8 @@
 //!
 //! This example demonstrates how to create a basic gauge chart that users can actually see
 //! in a window using the embedded-graphics-simulator.
+//!
+//! Run with: cargo run --example gauge_chart --features std,gauge
 
 use embedded_charts::legend::{
     Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
@@ -13,7 +15,7 @@ use embedded_charts::prelude::*;
 #[path = "../common/mod.rs"]
 mod common;
 
-use common::{window, WindowConfig, WindowTheme};
+use common::{window, WindowConfig};
 
 #[cfg(feature = "std")]
 fn main() -> ChartResult<()> {
@@ -54,9 +56,7 @@ fn main() -> ChartResult<()> {
 
     // Use the common animated example runner
     window::run(
-        WindowConfig::new("Basic Gauge Chart")
-            .theme(WindowTheme::OledWhite)
-            .background(Rgb565::WHITE),
+        WindowConfig::new("Basic Gauge Chart").background(Rgb565::WHITE),
         move |display, viewport, _elapsed| {
             // Calculate layout for chart and legend
             let legend_size = legend.calculate_size();
@@ -87,5 +87,5 @@ fn main() -> ChartResult<()> {
 #[cfg(not(feature = "std"))]
 fn main() {
     println!("This example requires the 'std' feature to be enabled.");
-    println!("Run with: cargo run --example gauge_chart --features std");
+    println!("Run with: cargo run --example gauge_chart --features std,gauge");
 }
