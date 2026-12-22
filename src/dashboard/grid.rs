@@ -161,16 +161,38 @@ impl GridLayout {
 
     /// Calculate viewports for all panels in order
     ///
-    /// Positions are not checked against the grid: one outside it gives a
-    /// rectangle outside `total_viewport`, as described on
-    /// [`calculate_cell_viewport`](Self::calculate_cell_viewport). Returns
-    /// `MemoryFull` when there are more than `N` positions.
+    /// Returns one rectangle per position, as
+    /// [`calculate_cell_viewport`](Self::calculate_cell_viewport) computes it,
+    /// but nothing is clipped: every position and span must lie inside the
+    /// grid. A span of zero is accepted inside the grid and gives a zero
+    /// height or width. Zero `rows` or `cols` count as one.
+    ///
+    /// # Errors
+    ///
+    /// - `InvalidConfiguration` if a `row` or `col` is outside the grid, or a
+    ///   span reaches past its last row or column.
+    /// - `MemoryFull` if all positions fit the grid but there are more than
+    ///   `N`.
+    ///
+    /// When both apply the result is `InvalidConfiguration`.
     pub fn calculate_viewports<const N: usize>(
         &self,
         total_viewport: Rectangle,
         positions: &[GridPosition],
         spacing: u32,
     ) -> crate::error::ChartResult<Vec<Rectangle, N>> {
+        let rows = u16::from(self.rows.max(1));
+        let cols = u16::from(self.cols.max(1));
+        let fits = |p: &GridPosition| {
+            p.row < self.rows.max(1)
+                && p.col < self.cols.max(1)
+                && u16::from(p.row) + u16::from(p.row_span) <= rows
+                && u16::from(p.col) + u16::from(p.col_span) <= cols
+        };
+        if !positions.iter().all(fits) {
+            return Err(crate::error::ChartError::InvalidConfiguration);
+        }
+
         let mut viewports = Vec::new();
 
         for position in positions {
