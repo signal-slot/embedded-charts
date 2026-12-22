@@ -179,6 +179,17 @@ impl MathBackend<f32> for LibmBackend {
 }
 
 /// Fixed-point backend using the fixed crate
+///
+/// Values are `I16F16`: steps of 1/65536 between -32768 and just under 32768.
+/// A number outside that range cannot be held, so `to_number` saturates and
+/// `abs`, `floor` or `sqrt` of 40000 work on 32767.99998. Results saturate the
+/// same way.
+///
+/// - `sin` and `cos` are within 0.00002 over the whole range.
+/// - `pow` is exact for integer powers the type can hold and otherwise within
+///   one step plus 0.00001 % for exponents up to 8. A negative base takes only
+///   integer exponents: with a fractional one the result is 0, as for `sqrt` of
+///   a negative number. Zero to a negative power is the largest value.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -641,6 +652,15 @@ fn exact_scaled_pow<const SCALE: i64>(base: u32, n: i32) -> Option<i64> {
 }
 
 /// Integer-only backend for the most constrained environments
+///
+/// Values are `i32` thousandths: steps of 0.001 between about -2 147 483 and
+/// 2 147 483. Results outside that range saturate.
+///
+/// - `sin` and `cos` take milliradians and are within one step (0.001).
+/// - `pow` is exact for integer powers the type can hold and otherwise within
+///   one step plus 0.00001 % for exponents up to 8. A negative base takes only
+///   integer exponents: with a fractional one the result is 0, as for `sqrt` of
+///   a negative number. Zero to a negative power is the largest value.
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
 
@@ -945,18 +965,8 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
 
     #[inline]
     fn tan(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let sin_x = self.sin(x);
-        let cos_x = self.cos(x);
-
-        if cos_x.abs() < fixed::types::I16F16::from_num(0.001) {
-            if sin_x >= fixed::types::I16F16::ZERO {
-                fixed::types::I16F16::from_num(100.0)
-            } else {
-                fixed::types::I16F16::from_num(-100.0)
-            }
-        } else {
-            sin_x / cos_x
-        }
+        let (sin_x, cos_x) = cordic_sin_cos(angle_q28(x));
+        cordic_tan(sin_x, cos_x)
     }
 
     #[inline]
@@ -977,28 +987,71 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     }
 }
 
+/// Tangent from sine and cosine, ±100 where the cosine is about zero.
+#[cfg(feature = "cordic-math")]
+fn cordic_tan(sin_x: fixed::types::I16F16, cos_x: fixed::types::I16F16) -> fixed::types::I16F16 {
+    if cos_x.abs() < fixed::types::I16F16::from_num(0.001) {
+        if sin_x >= fixed::types::I16F16::ZERO {
+            fixed::types::I16F16::from_num(100.0)
+        } else {
+            fixed::types::I16F16::from_num(-100.0)
+        }
+    } else {
+        sin_x / cos_x
+    }
+}
+
 /// CORDIC sine and cosine of an angle in radians with 28 fraction bits.
 #[cfg(feature = "cordic-math")]
 fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
-    let wrapped = wrap_angle_q28(angle) >> 12;
+    let wrapped = round_shift(wrap_angle_q28(angle), 12);
     cordic::sin_cos(fixed::types::I16F16::from_bits(wrapped as i32))
 }
 
-/// `f32` adapter for the CORDIC backend.
+/// `f32` operations of the CORDIC backend.
 ///
-/// With `cordic-math` as the active backend, [`crate::math::Number`] is `f32`;
-/// these operations convert to `I16F16` (saturating), run the CORDIC/fixed-point
-/// implementation above and convert back.
+/// With `cordic-math` as the active backend, [`crate::math::Number`] is `f32`.
+/// Nothing saturates at the `I16F16` range: every function takes any finite
+/// `f32`.
+///
+/// - `sin` and `cos` run CORDIC in `I16F16` on the angle reduced to one turn and
+///   are within 0.0004. Above 2^24 radians neighbouring `f32` values are more
+///   than one radian apart, so the result has no meaning there. `tan` is their
+///   quotient, and ±100 where the cosine is below 0.001.
+/// - `pow`, `sqrt`, `ln` and `log10` are within a few units in the last place
+///   for moderate exponents. A power below about 1e-38 gives 0 and one above
+///   the `f32` range gives infinity.
+/// - `sqrt` of a negative number is 0, as is `pow` of a negative base with a
+///   fractional exponent; `ln` and `log10` give -100 for zero and below.
+/// - NaN in gives NaN out.
 #[cfg(feature = "cordic-math")]
 impl MathBackend<f32> for CordicBackend {
     #[inline]
     fn sqrt(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::sqrt(self, v))
+        if x <= 0.0 {
+            return 0.0;
+        }
+        if !x.is_finite() {
+            return x;
+        }
+        // x = mantissa * 2^exponent with an even exponent; 30 more bits make
+        // the integer root more precise than an f32.
+        let (mut mantissa, mut exponent) = f32_parts(x);
+        if exponent % 2 != 0 {
+            mantissa <<= 1;
+            exponent -= 1;
+        }
+        let root = isqrt_u64((mantissa as u64) << 30);
+        root as f32 * f32_exp2(exponent / 2 - 15)
     }
 
     #[inline]
     fn abs(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::abs(self, v))
+        if x < 0.0 {
+            -x
+        } else {
+            x
+        }
     }
 
     #[inline]
@@ -1021,42 +1074,83 @@ impl MathBackend<f32> for CordicBackend {
 
     #[inline]
     fn floor(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::floor(self, v))
+        super::floor_f32(x)
     }
 
     #[inline]
     fn ceil(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::ceil(self, v))
+        -super::floor_f32(-x)
     }
 
     #[inline]
     fn pow(&self, x: f32, y: f32) -> f32 {
-        cordic_f32_binary(x, y, |a, b| MathBackend::pow(self, a, b))
+        if x.is_nan() || y.is_nan() {
+            return f32::NAN;
+        }
+        if y == 0.0 {
+            return 1.0;
+        }
+        if y == super::floor_f32(y) {
+            // Integer power by squaring. From 2^24 on every f32 is even, and
+            // so is the cap.
+            let mut exp = (y.abs() as u32).min(1 << 30);
+            let (mut result, mut base) = (1.0, x);
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    result *= base;
+                }
+                base *= base;
+                exp >>= 1;
+            }
+            return if y < 0.0 { 1.0 / result } else { result };
+        }
+        if x <= 0.0 {
+            return if x == 0.0 && y < 0.0 {
+                f32::INFINITY
+            } else {
+                0.0
+            };
+        }
+
+        // x^y = 2^(y * log2(x)). The product is at most 128 * f32::MAX; the
+        // cast saturates.
+        let log = (y * f32_log2_q26(x) as f32) as i64;
+        let exponent = log >> 26;
+        if exponent > 127 {
+            f32::INFINITY
+        } else if exponent < -126 {
+            0.0
+        } else {
+            let mantissa = exp2_fraction_q30(log & ((1 << 26) - 1));
+            mantissa as f32 * f32_exp2(-30) * f32_exp2(exponent as i32)
+        }
     }
 
     #[inline]
     fn ln(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::ln(self, v))
+        const LN_2_Q30: i64 = 744_261_118;
+        cordic_f32_log(x, LN_2_Q30)
     }
 
     #[inline]
     fn log10(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::log10(self, v))
+        const LOG10_2_Q30: i64 = 323_228_497;
+        cordic_f32_log(x, LOG10_2_Q30)
     }
 
     #[inline]
     fn sin(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::sin(self, v))
+        cordic_f32_trig(x, |sin_x, _| sin_x)
     }
 
     #[inline]
     fn cos(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::cos(self, v))
+        cordic_f32_trig(x, |_, cos_x| cos_x)
     }
 
     #[inline]
     fn tan(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::tan(self, v))
+        cordic_f32_trig(x, cordic_tan)
     }
 
     #[inline]
@@ -1071,35 +1165,76 @@ impl MathBackend<f32> for CordicBackend {
 
     #[inline]
     fn atan2(&self, y: f32, x: f32) -> f32 {
-        cordic_f32_binary(y, x, |a, b| MathBackend::atan2(self, a, b))
+        if y.is_nan() || x.is_nan() {
+            return f32::NAN;
+        }
+        // Only the ratio matters: scale both so that the larger one is in
+        // [2^13, 2^14), which I16F16 holds with full precision.
+        let largest = y.abs().max(x.abs());
+        if largest == 0.0 || !largest.is_finite() {
+            let to_fixed = fixed::types::I16F16::saturating_from_num::<f32>;
+            return FixedPointBackend.atan2(to_fixed(y), to_fixed(x)).to_num();
+        }
+        let (_, exponent) = f32_parts(largest);
+        let scale = f32_exp2((-10 - exponent).min(127));
+        let to_fixed = |v: f32| fixed::types::I16F16::from_num(v * scale);
+        FixedPointBackend.atan2(to_fixed(y), to_fixed(x)).to_num()
     }
 }
 
+/// A function of the CORDIC sine and cosine of an `f32` angle.
 #[cfg(feature = "cordic-math")]
-#[inline]
-fn cordic_f32_unary(x: f32, f: impl FnOnce(fixed::types::I16F16) -> fixed::types::I16F16) -> f32 {
-    // `saturating_from_num` panics on NaN; NaN in gives NaN out, as with f32.
+fn cordic_f32_trig(
+    x: f32,
+    f: impl FnOnce(fixed::types::I16F16, fixed::types::I16F16) -> fixed::types::I16F16,
+) -> f32 {
     if x.is_nan() {
         return f32::NAN;
     }
-    f(fixed::types::I16F16::saturating_from_num(x)).to_num::<f32>()
+    // Exact for every f32 that has a meaningful sine; the cast saturates, and
+    // `max` keeps the value negatable.
+    let angle = ((x * (1u32 << 28) as f32) as i64).max(-i64::MAX);
+    let (sin_x, cos_x) = cordic_sin_cos(angle);
+    f(sin_x, cos_x).to_num()
 }
 
+/// `factor * log2(x)`, `factor` having 30 fraction bits; -100 for `x <= 0`.
+#[cfg(feature = "cordic-math")]
+fn cordic_f32_log(x: f32, factor: i64) -> f32 {
+    if x <= 0.0 {
+        return -100.0; // Approximate -infinity
+    }
+    if !x.is_finite() {
+        return x;
+    }
+    // |log2(x)| < 150, so the product stays below 2^63 for factors up to
+    // ln(2). Rounding only once makes the logarithm of a power of ten exact.
+    (f32_log2_q26(x) * factor) as f32 * f32_exp2(-56)
+}
+
+/// Base-2 logarithm of a positive, finite `f32`, with 26 fraction bits.
+#[cfg(feature = "cordic-math")]
+fn f32_log2_q26(x: f32) -> i64 {
+    let (mantissa, exponent) = f32_parts(x);
+    log2_q26(mantissa) + ((exponent as i64) << 26)
+}
+
+/// `(m, e)` with `x = m * 2^e` for a positive, finite `f32`.
+#[cfg(feature = "cordic-math")]
+fn f32_parts(x: f32) -> (u32, i32) {
+    let bits = x.to_bits();
+    let fraction = bits & 0x007f_ffff;
+    match (bits >> 23) as i32 {
+        0 => (fraction, -149), // subnormal
+        exponent => (fraction | 0x0080_0000, exponent - 150),
+    }
+}
+
+/// `2^e` for `e` in -126..=127.
 #[cfg(feature = "cordic-math")]
 #[inline]
-fn cordic_f32_binary(
-    a: f32,
-    b: f32,
-    f: impl FnOnce(fixed::types::I16F16, fixed::types::I16F16) -> fixed::types::I16F16,
-) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        return f32::NAN;
-    }
-    f(
-        fixed::types::I16F16::saturating_from_num(a),
-        fixed::types::I16F16::saturating_from_num(b),
-    )
-    .to_num::<f32>()
+fn f32_exp2(e: i32) -> f32 {
+    f32::from_bits(((e + 127) as u32) << 23)
 }
 
 // Default backend selection with priority order
