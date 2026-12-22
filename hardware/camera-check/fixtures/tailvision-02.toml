@@ -8,7 +8,13 @@
 # old-frame-0fa795b.png (what the panel showed); stable within 0.5 px over
 # three stills. See ../../CAMERA.md "Calibration" for how to redo it when the
 # camera or the board moves.
-corners = [891.8, 222.0, 1045.0, 206.2, 1058.8, 321.5, 905.8, 339.0]
+# STALE: the camera moved by about (+50, +175) px after this fit (see the
+# 2026-12-14 shield still), so these corners no longer sit on the panel.
+# A refit was tried on 2026-12-22 01:45-01:47 UTC (tailvision-02-2026-12-22.jpg
+# and -b.jpg), but the M5Stack panel was dark and nothing was lit near
+# the shifted corners, so there was nothing to fit. The corners are kept
+# until a refit on a lit panel (CAMERA.md "Compare results", 2026-12-22).
+corners =[891.8, 222.0, 1045.0, 206.2, 1058.8, 321.5, 905.8, 339.0]
 
 # Not read by camera-compare: the same panel in the 1152x648 daylight
 # fixture tailvision-02-2026-12-13.jpg (downscaled by 2, taken 11:08 UTC;

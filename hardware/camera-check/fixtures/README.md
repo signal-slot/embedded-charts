@@ -78,6 +78,35 @@ y 225..390.
   On the daylight fixture it fails too (`lit area is not a quad`), because the
   panel's black can't be told from the bezel.
 
+## tailvision-02-2026-12-22.jpg and tailvision-02-2026-12-22-b.jpg
+
+- **Taken:** 2026-12-22 about 01:44:50 and 01:46:37 UTC (about 1 min 40 s
+  apart), by the camera-refit item. Full resolution 2304x1296, straight from
+  `cvi-still` (not downscaled, not lens-corrected). The files are 79,779 and
+  84,518 bytes.
+- **Command:** `ssh root@tailvision-02 -- 'cvi-still --output - --quality 85
+  --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 --metadata /tmp/m.json
+  2>/dev/null' > still.jpg`. The metadata file was read and then removed.
+- **Metadata (same for both):** ExposureTime 7992, AnalogueGain 1.1221,
+  DigitalGain 1.0, ColourGains [2.4297, 1.7100], ColourTemperature 6435,
+  LensPosition 0.980, ScalerCrop (0, 0)/4608x2592, SensorMode 2304x1296
+  binned, imx708_wide.
+- **What the screens showed:** the room was dark. **The M5Stack panel was
+  dark:** nothing was lit at the old corners or at the old corners shifted by
+  (+50, +175). Straightened crops of x 800..1300, y 250..625 had a mean
+  luma of 1.8/255, which is sensor noise. The only light there was one
+  small green point near (1042, 255). **The FRDM shield area was dark too**
+  (shifted rough corners, crop x 850..1290, y 780..1110, mean luma 1.7/255).
+  At this exposure, with no room light, you cannot tell whether either board
+  is still on the desk.
+  The only lit things in the frame are other devices outside this project's
+  resources. Two or three screens show Slint demo pages ("Slint", "Shader
+  Effects") at about x 320..830, y 900..1290, and there are a few status
+  LEDs at the left edge.
+- **Why kept:** they record that the 2026-12-13 corners could not be
+  refitted on 2026-12-22 (see `tailvision-02.toml` and CAMERA.md "Compare
+  results").
+
 ## old-frame-0fa795b.png
 
 A 320x240 reference of the frame the panel showed in both stills: the
