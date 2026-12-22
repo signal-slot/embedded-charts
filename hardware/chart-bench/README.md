@@ -365,4 +365,7 @@ cargo build --manifest-path hardware/chart-bench/Cargo.toml --target thumbv6m-no
 ```
 
 Add `--no-default-features --features <backend>` to build with another
-backend.
+backend; the crate builds for bare metal with every one. The two firmwares
+build with `libm-math` and `cordic-math` after editing their `Cargo.toml` (see
+[../README.md](../README.md#math-backend)), but do not compile with
+`fixed-point` or `integer-math`.

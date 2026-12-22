@@ -35,10 +35,10 @@ figure, not an on-board measurement, and it moves with the compiler version.
 
 Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
 it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
-end each line with `\n`. At boot the firmware prints the banner
-`READY board=frdm-mcxa153 backend=<backend>` and then `READY frdm-mcxa153`;
-wait for the second. Before them it also runs the three chart scenarios once
-(`RUN scn=... i=0` lines); these are not part of the protocol.
+end each line with `\n`. At boot the firmware prints a clock line, then the
+banner `READY board=frdm-mcxa153 backend=<backend>` and then `READY
+frdm-mcxa153`; wait for the second. No scenario runs before `READY`, so every
+`RUN` line comes from a command.
 
 **M5Stack Core Basic** (UART0 over the USB serial port, 115200 8N1):
 

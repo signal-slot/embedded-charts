@@ -170,13 +170,13 @@ Neither firmware compiles with `fixed-point` or `integer-math` (their kernel
 scenarios need `f32` maths); those two work in the host reference only.
 
 `hardware/run.sh` passes `RUN_FEATURES` as `--features` to the firmware build,
-so it accepts only features the firmware crate has (`floating-point` and
-`shield` for `frdm-mcxa153`, none for `m5stack-core-basic`). Leave it unset for
-`check`: the script puts it after the `--` of the reference command, where it
-is read as a board command, so the check fails. Use a reference file instead
-(see "Checking a run without a camera"). Backends can give different `draw=`
-values, so compare a run only with a reference of the same backend. Build the
-reference and the firmware from the same commit.
+so for a run it may name only features the firmware crate has (as committed,
+`floating-point` and `shield` for `frdm-mcxa153` and none for
+`m5stack-core-basic`). `check` passes it to the reference, where it may name
+math backends only (see "Checking a run without a camera"); put `shield` in
+`RUN_FW_FEATURES`. Backends can give different `draw=` values, so compare a
+run only with a reference of the same backend. Build the reference and the
+firmware from the same commit.
 
 ## Running over USB/IP with hardware/run.sh
 
@@ -256,15 +256,17 @@ single-precision FPU; both are IEEE-754 for `+ - * /`), then the commit. A
 reference for the same command (`... -- <board> <command>`) to a file and pass
 it as `<reference-file>`.
 
-For another backend, make the reference file yourself (do not set
-`RUN_FEATURES`; `floating-point` is a default feature of `chart-bench` and has
-to be switched off):
+For another backend, name it in `RUN_FEATURES`; `check` then builds the
+reference with that backend (adding `--no-default-features`, because
+`floating-point` is a default feature of `chart-bench` and would win):
 
 ```sh
-cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --no-default-features --features libm-math \
-    --example reference -- frdm-mcxa153 > ref.log
-hardware/run.sh check frdm-mcxa153 mcxa.log ref.log
+RUN_FEATURES=libm-math hardware/run.sh check frdm-mcxa153 mcxa.log
 ```
+
+A reference file for another backend needs the same switches:
+`cargo run ... --no-default-features --features libm-math --example reference
+-- <board> <command>`.
 
 ## Image sizes
 

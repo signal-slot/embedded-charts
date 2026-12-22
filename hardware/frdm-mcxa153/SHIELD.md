@@ -15,9 +15,9 @@ in [`src/shield/`](src/shield) and is built only with the cargo feature
 
 ## What it does
 
-With `--features shield`, the firmware boots as usual: the info lines and the
-three `RUN scn=... i=0` lines. Then, before `READY board=...` and
-`READY frdm-mcxa153`, it:
+With `--features shield`, the firmware boots as usual and prints the clock
+line. Then, before `READY board=...` and `READY frdm-mcxa153` (no scenario
+runs before them), it:
 
 1. turns on the FRO_12M clock to the peripherals and enables the clock gates
    and resets of PORT2/3, GPIO2/3 and LPSPI1. LPSPI1's functional clock is
