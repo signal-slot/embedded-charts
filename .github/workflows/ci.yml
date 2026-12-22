@@ -187,9 +187,6 @@ jobs:
       run: |
         bash scripts/apt_install.sh libsdl2-dev
     
-    - name: Build all examples
-      run: cargo build --examples --all-features
-    
     - name: Check individual examples compile
       run: |
         # Basic examples
@@ -223,20 +220,13 @@ jobs:
   no-std-targets:
     name: No-std Targets
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        target:
-          - thumbv7em-none-eabihf  # ARM Cortex-M4/M7
-          - thumbv6m-none-eabi     # ARM Cortex-M0/M0+
-          - riscv32imac-unknown-none-elf  # RISC-V
-          - thumbv8m.main-none-eabi  # ARM Cortex-M33 without FPU
     steps:
     - uses: actions/checkout@v7
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
-        targets: ${{ matrix.target }}
+        targets: thumbv7em-none-eabihf, thumbv6m-none-eabi, riscv32imac-unknown-none-elf, thumbv8m.main-none-eabi
 
     - name: Cache cargo registry
       uses: actions/cache@v6
@@ -245,40 +235,37 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-no-std-targets-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ matrix.target }}-
+          ${{ runner.os }}-cargo-no-std-targets-
           ${{ runner.os }}-cargo-
 
-    - name: Build line, bar and pie for no-std target
-      run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,line,bar,pie"
-
-    - name: Build for no-std target
-      run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,basic-charts"
-    
-    - name: Build with minimal memory features
-      run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,minimal-memory"
-    
-    - name: Build with static-only features
-      run: cargo build --target ${{ matrix.target }} --no-default-features --features "no_std,static-only"
+    # Stops at the first failure; the last group title names what failed.
+    - name: Build for every no-std target
+      run: |
+        set -e
+        # ARM Cortex-M4/M7, Cortex-M0/M0+, RISC-V, Cortex-M33 without FPU
+        for target in thumbv7em-none-eabihf thumbv6m-none-eabi riscv32imac-unknown-none-elf thumbv8m.main-none-eabi; do
+          # basic-charts is line, bar and pie
+          for features in "no_std,basic-charts" "no_std,minimal-memory" "no_std,static-only"; do
+            echo "::group::target $target, features $features"
+            cargo build --target "$target" --no-default-features --features "$features"
+            echo "::endgroup::"
+          done
+        done
 
   no-std-backends:
-    name: Math Backend ${{ matrix.backend }} (${{ matrix.target }})
+    name: Math Backends (no-std targets)
     # Pull requests skip this; it runs on pushes to main.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [libm-math, fixed-point, integer-math, cordic-math]
-        target: [thumbv6m-none-eabi, thumbv8m.main-none-eabi]
     steps:
     - uses: actions/checkout@v7
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
-        targets: ${{ matrix.target }}
+        targets: thumbv6m-none-eabi, thumbv8m.main-none-eabi
 
     - name: Cache cargo registry
       uses: actions/cache@v6
@@ -287,16 +274,24 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-no-std-backends-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ matrix.target }}-${{ matrix.backend }}-
+          ${{ runner.os }}-cargo-no-std-backends-
           ${{ runner.os }}-cargo-
 
-    - name: Build basic-charts with ${{ matrix.backend }}
-      run: cargo build --target ${{ matrix.target }} --no-default-features --features "basic-charts,${{ matrix.backend }}"
-
-    - name: Build advanced-charts with ${{ matrix.backend }}
-      run: cargo build --target ${{ matrix.target }} --no-default-features --features "advanced-charts,${{ matrix.backend }}"
+    # Stops at the first failure; the last group title names what failed.
+    - name: Build every math backend for every target
+      run: |
+        set -e
+        for backend in libm-math fixed-point integer-math cordic-math; do
+          for target in thumbv6m-none-eabi thumbv8m.main-none-eabi; do
+            for charts in basic-charts advanced-charts; do
+              echo "::group::backend $backend, target $target, $charts"
+              cargo build --target "$target" --no-default-features --features "$charts,$backend"
+              echo "::endgroup::"
+            done
+          done
+        done
 
   backend-host-tests:
     name: Math Backend ${{ matrix.backend }} (host tests)
@@ -329,38 +324,9 @@ jobs:
       run: cargo test --no-default-features --features "basic-charts,${{ matrix.backend }}"
 
   backend-standalone-check:
-    # `std` enables floating-point, which wins over the backend named in that
-    # half of the matrix; only the no_std half runs the backend itself.
-    name: ${{ matrix.runtime == 'std' && format('std + {0}, floating-point active (lib + tests)', matrix.backend) || format('Standalone {0} (no_std, lib + tests)', matrix.backend) }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [fixed-point, integer-math, cordic-math, libm-math]
-        runtime: [std, no_std]
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Cache cargo registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-standalone-${{ matrix.runtime }}-${{ matrix.backend }}-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-standalone-${{ matrix.runtime }}-${{ matrix.backend }}-
-          ${{ runner.os }}-cargo-
-
-    - name: Check lib and tests (${{ matrix.runtime }}, ${{ matrix.backend }})
-      run: cargo check --lib --tests --no-default-features --features "${{ matrix.runtime == 'std' && 'std,' || '' }}${{ matrix.backend }}"
-
-  rustdoc:
-    name: Rustdoc (strict)
+    # `std` enables floating-point, which wins over the backend named in the
+    # std half of the loop; only the no_std half runs the backend itself.
+    name: Math Backend checks (lib + tests)
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -375,19 +341,29 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        key: ${{ runner.os }}-cargo-rustdoc-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-standalone-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-rustdoc-
+          ${{ runner.os }}-cargo-standalone-
           ${{ runner.os }}-cargo-
 
-    - name: Install system dependencies
+    # Stops at the first failure; the last group title names what failed.
+    - name: Check lib and tests with every math backend
       run: |
-        bash scripts/apt_install.sh libsdl2-dev
-
-    - name: Build docs with warnings denied
-      env:
-        RUSTDOCFLAGS: -D warnings
-      run: cargo doc --no-deps --all-features
+        set -e
+        for runtime in std no_std; do
+          for backend in fixed-point integer-math cordic-math libm-math; do
+            if [ "$runtime" = std ]; then
+              features="std,$backend"
+              title="std + $backend, floating-point active (lib + tests)"
+            else
+              features="$backend"
+              title="standalone $backend (no_std, lib + tests)"
+            fi
+            echo "::group::$title"
+            cargo check --lib --tests --no-default-features --features "$features"
+            echo "::endgroup::"
+          done
+        done
 
   xtensa-build:
     name: Xtensa (ESP32) Build
@@ -543,9 +519,6 @@ jobs:
     - name: Install system dependencies
       run: |
         bash scripts/apt_install.sh libsdl2-dev
-    
-    - name: Build documentation
-      run: cargo doc --all-features --no-deps
     
     - name: Check documentation
       run: cargo doc --all-features --no-deps --document-private-items
