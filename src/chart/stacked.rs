@@ -353,8 +353,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedBarChart<C: PixelColor> {
-    /// Current animated data (interpolated cumulative values)
-    current_data: Option<StackedData<crate::data::point::Point2D, 256>>,
     /// Chart configuration
     config: ChartConfig<C>,
     /// Bar width configuration
@@ -390,7 +388,6 @@ where
     /// Create a new animated stacked bar chart
     pub fn new() -> Self {
         Self {
-            current_data: None,
             config: ChartConfig::default(),
             bar_width: StackedBarWidth::Auto,
             spacing: 5,
@@ -527,11 +524,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use animated data if available, otherwise use provided data.
-        // Borrowed, not cloned: a StackedData<Point2D, 256> is ~17 KiB.
-        let render_data = self.current_data.as_ref().unwrap_or(data);
-
-        self.draw_stacked_bars(render_data, config, viewport, target)
+        self.draw_stacked_bars(data, config, viewport, target)
     }
 }
 
@@ -782,8 +775,6 @@ where
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedLineChart<C: PixelColor> {
-    /// Current animated data (interpolated cumulative values)
-    current_data: Option<StackedData<crate::data::point::Point2D, 256>>,
     /// Chart configuration
     config: ChartConfig<C>,
     /// Requested line smoothing; stored but not used yet
@@ -801,7 +792,6 @@ where
     /// Create a new animated stacked line chart
     pub fn new() -> Self {
         Self {
-            current_data: None,
             config: ChartConfig::default(),
             smooth_lines: false,
             line_width: 2,
@@ -879,11 +869,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use animated data if available, otherwise use provided data.
-        // Borrowed, not cloned: a StackedData<Point2D, 256> is ~17 KiB.
-        let render_data = self.current_data.as_ref().unwrap_or(data);
-
-        self.draw_stacked_areas(render_data, config, viewport, target)
+        self.draw_stacked_areas(data, config, viewport, target)
     }
 }
 
