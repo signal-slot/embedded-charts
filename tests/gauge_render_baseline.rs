@@ -3,11 +3,12 @@
 //! Pins the arcs and zones as the thick `Line` segments of 0.4.0 (60 for the
 //! background, one per 3 degrees or more for each zone) plus the `Line`
 //! needle and `Circle` hub. The `floating-point` table is the one pinned in
-//! 967579d, before the arcs were written as runs; the `libm-math`,
-//! `fixed-point` and `cordic-math` tables equal what that commit's tree
-//! renders under those backends. Set `GAUGE_DUMP=1` and run with
-//! `--nocapture` to dump every scenario's frame as text (`.` untouched,
-//! otherwise the raw color in hex) on stderr.
+//! 967579d, before the arcs were written as runs; the `libm-math` and
+//! `cordic-math` tables equal what that commit's tree renders under those
+//! backends. The `fixed-point` table was taken again when that backend's sine
+//! became accurate. Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
+//! every scenario's frame as text (`.` untouched, otherwise the raw color in
+//! hex) on stderr.
 //!
 //! Every math backend has its own table, picked with the backend precedence
 //! of `embedded_charts::math` (`floating-point` > `libm-math` > `fixed-point`
@@ -242,18 +243,18 @@ const PINNED: [(&str, usize, u64); 12] = [
     not(any(feature = "floating-point", feature = "libm-math"))
 ))]
 const PINNED: [(&str, usize, u64); 12] = [
-    ("semi_min", 1215, 0x94424bf401451dea),
-    ("semi_mid", 1217, 0x9fc223c5f4412932),
-    ("semi_max", 1217, 0x8cce6e29a0e3a0aa),
-    ("semi_mid_bg", 12288, 0x9f5446cdaca6a557),
-    ("semi_mid_extra_zone", 1217, 0xe9f1e668f288c451),
-    ("semi_mid_line_needle", 1197, 0xdc15ee53858fce12),
-    ("threeq_min", 1761, 0x5e233fe1ca528113),
-    ("threeq_mid", 1775, 0x6016a6864d866feb),
-    ("threeq_max_bg_extra", 12288, 0xf7e80181b88d733a),
-    ("full_min", 2305, 0x8d203649c3e6d70f),
-    ("full_mid", 2303, 0x3e08845c38e7c257),
-    ("full_max_bg", 12288, 0xe90956455603cfba),
+    ("semi_min", 1222, 0x7718283c7eff90ed),
+    ("semi_mid", 1224, 0x7c25ac2a205a283d),
+    ("semi_max", 1224, 0xfaa13022079efc35),
+    ("semi_mid_bg", 12288, 0xc5aa2361a495f975),
+    ("semi_mid_extra_zone", 1224, 0xd8414f97a4c8117a),
+    ("semi_mid_line_needle", 1204, 0x75100bc81790465d),
+    ("threeq_min", 1771, 0x6194b21b485ff257),
+    ("threeq_mid", 1787, 0x5c80bd31e8e4b297),
+    ("threeq_max_bg_extra", 12288, 0x2bf8cb34a9622cbe),
+    ("full_min", 2332, 0xfccc6b684c94fd4d),
+    ("full_mid", 2330, 0x7640c0e898dd70bd),
+    ("full_max_bg", 12288, 0xb7b61ed5d932a0fd),
 ];
 
 /// Same under `cordic-math`.
