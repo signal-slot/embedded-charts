@@ -31,7 +31,10 @@
 //!   inside the draw area. 0 is drawn on the positive side of the baseline, or
 //!   on the negative side if there is no positive value but a negative one.
 //! - **NaN and infinite values**: no bar is drawn, its place stays empty, and
-//!   the value does not change the other bars.
+//!   the value does not change the other bars. A series with no finite value
+//!   is not an error: `draw` paints the background and no bar.
+//! - **x values**: bars are placed in the order of the data; x is ignored,
+//!   whether it is finite or not.
 //!
 //! `AnimatedBarChart` draws the same way, with the range of the data of each
 //! frame.
@@ -213,8 +216,8 @@ pub struct BarChartStyle<C: PixelColor> {
     /// 16 colors are kept.
     ///
     /// With an empty list, `draw` returns
-    /// [`ChartError::InvalidConfiguration`] when it comes to draw a bar, after
-    /// the background has been painted. With an empty draw area (margins as
+    /// [`ChartError::InvalidConfiguration`] if there is a bar to draw, before
+    /// anything is painted. With an empty draw area (margins as
     /// large as the viewport) there is no bar to draw and `draw` succeeds.
     pub bar_colors: Vec<C, 16>,
     /// Width configuration for bars.
@@ -725,6 +728,12 @@ where
             return Err(ChartError::InsufficientData);
         }
 
+        // Without a color `draw_bars` fails at the first bar it would draw, so
+        // run it before anything is painted: no error follows the background.
+        if self.style.bar_colors.is_empty() {
+            self.draw_bars(target, data, config, viewport)?;
+        }
+
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
             // Clip to what an i32 coordinate can reach: embedded-graphics
@@ -746,9 +755,6 @@ where
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
         }
-
-        // A series of NaN points only is an error, like an empty one
-        data.bounds()?;
 
         // Compute and draw each bar in turn
         self.draw_bars(target, data, config, viewport)
