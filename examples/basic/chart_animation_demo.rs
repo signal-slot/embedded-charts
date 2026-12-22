@@ -11,7 +11,7 @@ use embedded_graphics::{
         ascii::{FONT_10X20, FONT_8X13},
         MonoTextStyle,
     },
-    pixelcolor::Rgb565,
+    pixelcolor::{Rgb565, Rgb888},
     prelude::*,
     primitives::{PrimitiveStyle, Rectangle},
     text::{Alignment, Text},
@@ -195,11 +195,9 @@ fn animate_fade_in(
 
         // Create a chart with fading color
         let opacity = progress as f32 / 100.0;
-        let fade_color = Rgb565::new(
-            (0.0 * opacity) as u8,
-            (255.0 * opacity) as u8,
-            (255.0 * opacity) as u8,
-        );
+        // Scale in 8 bits, then convert: Rgb565 channels only hold 5 or 6 bits
+        let level = (255.0 * opacity) as u8;
+        let fade_color = Rgb565::from(Rgb888::new(0, level, level));
 
         // Create a new chart with faded color
         let faded_chart = LineChart::builder()
@@ -208,11 +206,7 @@ fn animate_fade_in(
             .with_markers(MarkerStyle {
                 shape: MarkerShape::Circle,
                 size: 6,
-                color: Rgb565::new(
-                    (255.0 * opacity) as u8,
-                    (255.0 * opacity) as u8,
-                    (0.0 * opacity) as u8,
-                ),
+                color: Rgb565::from(Rgb888::new(level, level, 0)),
                 visible: progress > 20, // Markers appear after 20%
             })
             .smooth(true)
