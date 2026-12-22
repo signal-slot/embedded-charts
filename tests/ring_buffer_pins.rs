@@ -4,9 +4,11 @@
 //! (bit-exact `f32` where the code is deterministic) so that later changes to
 //! the implementation, for example stack cuts, cannot silently alter results.
 //!
-//! Some pinned behaviours are quirks of the current implementation (for
-//! example `pop`, `peek` and `downsample` work in storage order, not
-//! chronological order, once the buffer has wrapped). They are pinned as-is.
+//! Once the buffer has wrapped, `pop`, `peek`, `peek_newest`, `recent`,
+//! `moving_average` and `rate_of_change` work in time order, while `iter`,
+//! `find`, `for_each` and `downsample*` work in storage order. Both are
+//! documented and pinned here; `ring_buffer_order.rs` checks the time order
+//! against a queue model.
 #![cfg(feature = "std")]
 
 use embedded_charts::data::{
@@ -443,28 +445,27 @@ fn bounds_track_disabled_and_reject() {
 }
 
 #[test]
-fn pop_works_in_storage_order_after_wrap() {
+fn pop_works_in_time_order_after_wrap() {
     let mut b: RingBuffer<Point2D, 4> = RingBuffer::new();
     for i in 0..6 {
         b.push(p(i)).unwrap();
     }
     // storage [4, 5, 2, 3]; chronological [2, 3, 4, 5]
     assert_eq!(xs(&b), fv(&[4, 5, 2, 3]));
-    assert_eq!(b.peek().unwrap().x, 4.0);
-    assert_eq!(b.peek_newest().unwrap().x, 3.0);
-    // pop removes storage index 0 (not the chronologically oldest).
-    assert_eq!(b.pop().unwrap().x, 4.0);
-    assert_eq!(xs(&b), fv(&[5, 2, 3]));
-    assert_eq!(chrono_xs(&b), fv(&[5, 2, 3]));
+    assert_eq!(b.peek().unwrap().x, 2.0);
+    assert_eq!(b.peek_newest().unwrap().x, 5.0);
+    // pop removes the oldest value and puts the storage into time order.
+    assert_eq!(b.pop().unwrap().x, 2.0);
+    assert_eq!(xs(&b), fv(&[3, 4, 5]));
+    assert_eq!(chrono_xs(&b), fv(&[3, 4, 5]));
     assert_eq!(b.stats().total_reads, 1);
     // Next push goes to the end since not full.
     b.push(p(6)).unwrap();
-    assert_eq!(xs(&b), fv(&[5, 2, 3, 6]));
-    // Now full again with write_pos preserved from before (2 after two overwrites).
+    assert_eq!(xs(&b), fv(&[3, 4, 5, 6]));
+    // Now full again: the next push overwrites the oldest value, in slot 0.
     b.push(p(7)).unwrap();
-    assert_eq!(xs(&b), fv(&[5, 2, 7, 6]));
-    // write_pos advanced to 3 by this push, so chronology starts at slot 3.
-    assert_eq!(chrono_xs(&b), fv(&[6, 5, 2, 7]));
+    assert_eq!(xs(&b), fv(&[7, 4, 5, 6]));
+    assert_eq!(chrono_xs(&b), fv(&[4, 5, 6, 7]));
 }
 
 #[test]
@@ -556,10 +557,10 @@ fn recent_find_for_each_exact() {
     assert_eq!(xs(&b), fv(&[5, 6, 7, 3, 4]));
     let r = |n| b.recent(n).map(|q| q.x).collect::<Vec<_>>();
     assert_eq!(r(0), fv(&[]));
-    assert_eq!(r(1), fv(&[4]));
-    assert_eq!(r(3), fv(&[7, 3, 4]));
-    assert_eq!(r(5), fv(&[5, 6, 7, 3, 4]));
-    assert_eq!(r(99), fv(&[5, 6, 7, 3, 4]));
+    assert_eq!(r(1), fv(&[7]));
+    assert_eq!(r(3), fv(&[5, 6, 7]));
+    assert_eq!(r(5), fv(&[3, 4, 5, 6, 7]));
+    assert_eq!(r(99), fv(&[3, 4, 5, 6, 7]));
 
     // find / for_each walk storage order.
     assert_eq!(b.find(|q| q.x > 5.5).unwrap().x, 6.0);
@@ -578,8 +579,8 @@ fn generic_non_point_type() {
     a.push(Point2D::new(1.0, 2.0)).unwrap();
     a.push(Point2D::new(3.0, 4.0)).unwrap();
     a.push(Point2D::new(5.0, 6.0)).unwrap();
-    assert_eq!(a.peek().unwrap(), &Point2D::new(5.0, 6.0));
-    assert_eq!(a.peek_newest().unwrap(), &Point2D::new(3.0, 4.0));
+    assert_eq!(a.peek().unwrap(), &Point2D::new(3.0, 4.0));
+    assert_eq!(a.peek_newest().unwrap(), &Point2D::new(5.0, 6.0));
 }
 
 #[test]
@@ -616,15 +617,15 @@ fn moving_average_exact() {
 }
 
 #[test]
-fn moving_average_uses_storage_tail_after_wrap() {
+fn moving_average_uses_newest_points_after_wrap() {
     let mut b: PointRingBuffer<4> = RingBuffer::new();
     for i in 0..6 {
         b.push_point(Point2D::new(i as f32, i as f32 * 2.0))
             .unwrap();
     }
-    // storage [4, 5, 2, 3]: the "last n" are the storage tail.
+    // storage [4, 5, 2, 3]: the newest two are 4 and 5.
     let m = b.moving_average(2).unwrap();
-    assert_eq!((m.x, m.y), (2.5, 5.0));
+    assert_eq!((m.x, m.y), (4.5, 9.0));
     let m = b.moving_average(4).unwrap();
     assert_eq!((m.x, m.y), (3.5, 7.0));
 }
@@ -659,14 +660,14 @@ fn rate_of_change_exact() {
 }
 
 #[test]
-fn rate_of_change_uses_storage_ends_after_wrap() {
+fn rate_of_change_uses_oldest_and_newest_after_wrap() {
     let mut b: PointRingBuffer<3> = RingBuffer::new();
     for i in 0..4 {
         b.push_point(Point2D::new(i as f32, (i * i) as f32))
             .unwrap();
     }
-    // storage [3, 1, 2] -> peek x=3,y=9; newest x=2,y=4: (4-9)/(2-3) = 5
-    assert_eq!(b.rate_of_change().unwrap(), 5.0);
+    // storage [3, 1, 2] -> oldest x=1,y=1; newest x=3,y=9: (9-1)/(3-1) = 4
+    assert_eq!(b.rate_of_change().unwrap(), 4.0);
 }
 
 /// Reference model of storage order for a buffer of capacity `n` after `m`
