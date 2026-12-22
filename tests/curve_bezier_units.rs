@@ -1,5 +1,9 @@
 //! Bezier curves do not mix the units of x and y, a cubic spline with repeated
-//! x values stays finite, and `smooth_point` accepts a NaN factor.
+//! x values stays finite, `smooth_point` accepts a NaN factor, and `CurveChart`
+//! uses the margins passed to `draw`.
+//!
+//! Interpolation is plain `f32` arithmetic and the chart is compared with
+//! `LineChart`, so everything here holds for every math backend.
 
 #![cfg(all(
     feature = "line",
@@ -13,9 +17,17 @@
 ))]
 
 use embedded_charts::{
-    data::point::Point2D,
+    axes::{AxisOrientation, AxisPosition, LinearAxis},
+    chart::{
+        traits::{Chart, ChartBuilder, ChartConfig, Margins},
+        CurveChart, LineChart, MarkerShape, MarkerStyle,
+    },
+    data::{point::Point2D, series::StaticDataSeries},
+    error::ChartResult,
+    grid::{GridSpacing, GridSystem},
     math::interpolation::{CurveInterpolator, InterpolationConfig, InterpolationType},
 };
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 const KINDS: [InterpolationType; 4] = [
     InterpolationType::Linear,
@@ -247,4 +259,144 @@ fn smoothing_with_a_nan_factor_changes_nothing() {
     let at = |factor| CurveInterpolator::smooth_point(&data, 1, factor).unwrap();
     assert_eq!(at(f32::INFINITY), at(1.0));
     assert_eq!(at(-1.0), data[1]);
+}
+
+// ----------------------------------------------------------------- margins
+
+const W: u32 = 96;
+const H: u32 = 80;
+
+struct Fb(Vec<Option<Rgb565>>);
+
+impl OriginDimensions for Fb {
+    fn size(&self) -> Size {
+        Size::new(W, H)
+    }
+}
+
+impl DrawTarget for Fb {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        for Pixel(p, c) in pixels {
+            if self.bounding_box().contains(p) {
+                self.0[(p.y as u32 * W + p.x as u32) as usize] = Some(c);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn draw<T>(chart: &T, data: &[Point2D], margins: Margins) -> ChartResult<Vec<Option<Rgb565>>>
+where
+    T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
+{
+    let mut series = StaticDataSeries::new();
+    for p in data {
+        series.push(*p).unwrap();
+    }
+    let config = ChartConfig {
+        margins,
+        ..ChartConfig::default()
+    };
+    let mut fb = Fb(vec![None; (W * H) as usize]);
+    let viewport = Rectangle::new(Point::zero(), fb.size());
+    chart.draw(&series, &config, viewport, &mut fb)?;
+    Ok(fb.0)
+}
+
+fn axis(orientation: AxisOrientation, position: AxisPosition) -> LinearAxis<f32, Rgb565> {
+    LinearAxis::new(0.0, 10.0, orientation, position)
+}
+
+fn grid() -> GridSystem<Rgb565> {
+    GridSystem::builder()
+        .horizontal_linear(GridSpacing::Pixels(12))
+        .build()
+}
+
+const MARKER: MarkerStyle<Rgb565> = MarkerStyle {
+    shape: MarkerShape::Square,
+    size: 5,
+    color: Rgb565::new(0, 63, 0),
+    visible: true,
+};
+
+/// The passed margins place everything; the stored ones do not matter. The
+/// reference is a line chart through the interpolated points that has the
+/// passed margins stored as well.
+#[test]
+fn curve_chart_uses_the_passed_margins() {
+    let passed = Margins::new(4, 9, 14, 21);
+    let all = points(&[(1.0, 2.0), (3.0, 8.0), (5.0, 4.0), (9.0, 6.0)]);
+    for data in [&all[..], &all[..1]] {
+        for kind in KINDS {
+            for (axes, with_grid) in [(false, false), (true, false), (false, true), (true, true)] {
+                // Without markers: the line chart has them at every point.
+                let mut line = LineChart::builder()
+                    .line_color(Rgb565::RED)
+                    .fill_area(Rgb565::BLUE)
+                    .margins(passed);
+                if axes {
+                    line = line
+                        .with_x_axis(axis(AxisOrientation::Horizontal, AxisPosition::Bottom))
+                        .with_y_axis(axis(AxisOrientation::Vertical, AxisPosition::Left));
+                }
+                if with_grid {
+                    line = line.with_grid(grid());
+                }
+                let config = InterpolationConfig::new(kind);
+                let through = match data.len() {
+                    1 => data.to_vec(),
+                    _ => interpolate(data, &config),
+                };
+                let expected = draw(&line.build().unwrap(), &through, passed).unwrap();
+
+                for stored in [Margins::default(), passed, Margins::new(20, 2, 3, 5)] {
+                    let mut curve = CurveChart::builder()
+                        .line_color(Rgb565::RED)
+                        .fill_area(Rgb565::BLUE)
+                        .interpolation_type(kind)
+                        .margins(stored);
+                    if axes {
+                        curve = curve
+                            .with_x_axis(axis(AxisOrientation::Horizontal, AxisPosition::Bottom))
+                            .with_y_axis(axis(AxisOrientation::Vertical, AxisPosition::Left));
+                    }
+                    if with_grid {
+                        curve = curve.with_grid(grid());
+                    }
+                    assert!(
+                        draw(&curve.build().unwrap(), data, passed).unwrap() == expected,
+                        "{kind:?}, {} points, axes {axes}, grid {with_grid}, stored {stored:?}",
+                        data.len()
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Markers of the first and last point are centred on the plot area's edges.
+#[test]
+fn markers_follow_the_passed_margins() {
+    let data = points(&[(0.0, 0.0), (1.0, 1.0)]);
+    let margins = Margins::new(10, 20, 30, 40);
+    let chart = CurveChart::builder()
+        .with_markers(MARKER)
+        .margins(Margins::new(1, 2, 3, 4))
+        .build()
+        .unwrap();
+    let fb = draw(&chart, &data, margins).unwrap();
+    let marked = |x: u32, y: u32| fb[(y * W + x) as usize] == Some(MARKER.color);
+    let (left, right) = (margins.left, W - 1 - margins.right);
+    let (top, bottom) = (margins.top, H - 1 - margins.bottom);
+    assert!(marked(left, bottom) && marked(right, top));
+    // 5 px squares: nothing further out than 2 px.
+    assert!(!marked(left - 3, bottom) && !marked(left, bottom + 3));
+    assert!(!marked(right + 3, top) && !marked(right, top - 3));
 }
