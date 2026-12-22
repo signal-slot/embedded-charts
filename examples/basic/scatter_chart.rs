@@ -8,14 +8,17 @@
 //!
 //! Controls:
 //! - The demo automatically cycles between Basic and Clustered modes every 5 seconds
-//! - Press 'ESC' to exit
+//! - Close the window to exit
+//!
+//! Run with: cargo run --example scatter_chart --features std,scatter
 
+use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::chart::{CollisionSettings, CollisionStrategy};
+use embedded_charts::legend::types::SymbolShape;
 use embedded_charts::legend::{
     LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
 };
 use embedded_charts::prelude::*;
-use heapless::Vec;
 use std::time::Instant;
 
 // Import the common abstraction
@@ -23,6 +26,16 @@ use std::time::Instant;
 mod common;
 
 use common::{layout, window, WindowConfig};
+
+/// The clusters of the clustered mode: legend label and colour
+const CLUSTERS: [(&str, Rgb565); 3] = [
+    ("High Perf, Low Cost", Rgb565::CSS_DARK_GREEN),
+    ("Medium Perf, Med Cost", Rgb565::CSS_ORANGE),
+    ("Low Perf, High Cost", Rgb565::CSS_DARK_RED),
+];
+
+/// One series for each entry of [`CLUSTERS`]
+type ClusterSeries = [StaticDataSeries<Point2D, 256>; 3];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DemoMode {
@@ -41,7 +54,7 @@ fn main() -> ChartResult<()> {
     println!("• Professional styling and legends");
     println!();
     println!("Demo automatically cycles between modes every 5 seconds");
-    println!("Press 'ESC' to exit");
+    println!("Close the window to exit");
     println!();
 
     run_unified_demo()
@@ -82,10 +95,7 @@ fn run_unified_demo() -> ChartResult<()> {
 }
 
 #[cfg(feature = "std")]
-fn prepare_demo_data() -> ChartResult<(
-    StaticDataSeries<Point2D, 256>,
-    StaticDataSeries<Point2D, 256>,
-)> {
+fn prepare_demo_data() -> ChartResult<(StaticDataSeries<Point2D, 256>, ClusterSeries)> {
     // Prepare basic demo data
     let mut basic_series = StaticDataSeries::<Point2D, 256>::new();
     let basic_data_points = [
@@ -108,8 +118,6 @@ fn prepare_demo_data() -> ChartResult<(
     }
 
     // Prepare clustered demo data
-    let mut clustered_series = StaticDataSeries::<Point2D, 256>::new();
-
     // Cluster 1: High performance, low cost (green - good products)
     let cluster1_points = [
         (2.0, 8.5),
@@ -152,18 +160,19 @@ fn prepare_demo_data() -> ChartResult<(
         (8.2, 2.5),
     ];
 
-    // Add all points to the clustered series
-    for (x, y) in cluster1_points
-        .iter()
-        .chain(cluster2_points.iter())
-        .chain(cluster3_points.iter())
+    // One series per cluster, so that each can have its own colour
+    let mut clusters: ClusterSeries = Default::default();
+    for (series, points) in
+        clusters
+            .iter_mut()
+            .zip([cluster1_points, cluster2_points, cluster3_points])
     {
-        clustered_series
-            .push(Point2D::new(*x, *y))
-            .map_err(ChartError::from)?;
+        for (x, y) in points {
+            series.push(Point2D::new(x, y)).map_err(ChartError::from)?;
+        }
     }
 
-    Ok((basic_series, clustered_series))
+    Ok((basic_series, clusters))
 }
 
 #[cfg(feature = "std")]
@@ -207,26 +216,8 @@ fn render_basic_mode(
 fn render_clustered_mode(
     display: &mut impl DrawTarget<Color = Rgb565>,
     viewport: Rectangle,
-    series: &StaticDataSeries<Point2D, 256>,
+    clusters: &ClusterSeries,
 ) -> ChartResult<()> {
-    // Create color palette for different clusters
-    let mut colors = Vec::<Rgb565, 16>::new();
-    colors
-        .push(Rgb565::CSS_DARK_GREEN)
-        .map_err(|_| ChartError::MemoryFull)?; // Cluster 1 - High performance, low cost
-    colors
-        .push(Rgb565::CSS_ORANGE)
-        .map_err(|_| ChartError::MemoryFull)?; // Cluster 2 - Medium performance, medium cost
-    colors
-        .push(Rgb565::CSS_DARK_RED)
-        .map_err(|_| ChartError::MemoryFull)?; // Cluster 3 - Low performance, high cost
-
-    // Create color mapping for clusters
-    let color_mapping = ColorMapping {
-        colors,
-        strategy: ColorMappingStrategy::IndexBased, // Color by data point index
-    };
-
     // Create collision detection settings
     let collision_settings = CollisionSettings {
         enabled: true,
@@ -234,33 +225,46 @@ fn render_clustered_mode(
         min_distance: 3, // Minimum 3 pixels between points
     };
 
-    // Create a clustered scatter chart
-    let chart = ScatterChart::builder()
-        .point_shape(PointShape::Circle)
-        .point_size(6)
-        .point_color(Rgb565::BLUE) // Default color (will be overridden by mapping)
-        .with_color_mapping(color_mapping)
-        .with_collision_detection(collision_settings)
-        .with_title("Product Performance vs Cost Analysis (switching to Basic in 5s...)")
-        .background_color(Rgb565::WHITE)
-        .margins(Margins::symmetric(30, 25))
-        .build()?;
+    // One chart per cluster. The hidden axes draw nothing: they give all three
+    // the same data range, where each would otherwise fit its own cluster.
+    let cluster_chart = |color| {
+        let x_axis = LinearAxis::new(0.0, 10.0, AxisOrientation::Horizontal, AxisPosition::Bottom);
+        let y_axis = LinearAxis::new(0.0, 10.0, AxisOrientation::Vertical, AxisPosition::Left);
+
+        ScatterChart::builder()
+            .point_shape(PointShape::Circle)
+            .point_size(6)
+            .point_color(color)
+            .with_collision_detection(collision_settings)
+            .with_x_axis(x_axis.show_line(false).show_ticks(false).show_labels(false))
+            .with_y_axis(y_axis.show_line(false).show_ticks(false).show_labels(false))
+            .with_title("Product Performance vs Cost Analysis (switching to Basic in 5s...)")
+            .margins(Margins::symmetric(30, 25))
+            .build()
+    };
 
     // Create a legend for the clustered data
-    let legend = StandardLegendBuilder::new()
+    let mut legend = StandardLegendBuilder::new()
         .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
-        .add_line_entry("High Perf, Low Cost", Rgb565::CSS_DARK_GREEN)?
-        .add_line_entry("Medium Perf, Med Cost", Rgb565::CSS_ORANGE)?
-        .add_line_entry("Low Perf, High Cost", Rgb565::CSS_DARK_RED)?
-        .professional_style()
-        .build()?;
+        .professional_style();
+    for (label, color) in CLUSTERS {
+        legend = legend.add_custom_entry(label, color, SymbolShape::Circle, 6)?;
+    }
+    let legend = legend.build()?;
 
     // Use automatic legend layout
     let renderer = StandardLegendRenderer::new();
-    let config = ChartConfig::default();
     layout::draw_chart_with_auto_legend(
-        |chart_area, display| chart.draw(&series.clone(), &config, chart_area, display),
+        |chart_area, display| {
+            for (series, (_, color)) in clusters.iter().zip(CLUSTERS) {
+                let chart = cluster_chart(color)?;
+                // No background colour in this configuration: it would erase
+                // the clusters drawn before
+                chart.draw(series, chart.config(), chart_area, display)?;
+            }
+            Ok(())
+        },
         viewport,
         display,
         layout::ChartWithLegend::new(&legend, &renderer),
@@ -301,7 +305,7 @@ fn run_clustered_demo() -> ChartResult<()> {
 
 #[cfg(not(feature = "std"))]
 fn main() {
-    utils::print_feature_requirement("std", "visual");
+    println!("Run with: cargo run --example scatter_chart --features std,scatter");
 }
 
 #[cfg(test)]
@@ -357,7 +361,7 @@ mod tests {
 
     #[test]
     fn test_color_mapping_index_based() {
-        let mut colors = Vec::<Rgb565, 16>::new();
+        let mut colors = heapless::Vec::<Rgb565, 16>::new();
         colors.push(Rgb565::RED).unwrap();
         colors.push(Rgb565::GREEN).unwrap();
         colors.push(Rgb565::BLUE).unwrap();
@@ -450,12 +454,10 @@ mod tests {
         let result = prepare_demo_data();
         assert!(result.is_ok(), "Demo data preparation should succeed");
 
-        let (basic_series, clustered_series) = result.unwrap();
+        let (basic_series, clusters) = result.unwrap();
         assert_eq!(basic_series.len(), 10, "Basic series should have 10 points");
-        assert_eq!(
-            clustered_series.len(),
-            30,
-            "Clustered series should have 30 points (3 clusters × 10 points)"
-        );
+        for series in &clusters {
+            assert_eq!(series.len(), 10, "Each cluster should have 10 points");
+        }
     }
 }
