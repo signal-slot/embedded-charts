@@ -167,3 +167,72 @@ fn zero_capacity_and_disabled_events_report_nothing() {
         assert_eq!(take(), []);
     }
 }
+
+/// `(total_writes, overflow_count)`
+fn counters<const N: usize>(buffer: &PointRingBuffer<N>) -> (u64, u64) {
+    (buffer.stats().total_writes, buffer.stats().overflow_count)
+}
+
+#[test]
+fn writes_and_overwrites_are_counted_in_every_mode() {
+    for (mode, after_five, after_refill) in [
+        (OverflowMode::Overwrite, (5, 2), (11, 4)),
+        (OverflowMode::Reject, (3, 0), (7, 0)),
+        (OverflowMode::Callback, (5, 2), (11, 4)),
+    ] {
+        let mut b = buffer::<3>(mode);
+        push_and_check(&mut b, mode, 5);
+        assert_eq!(counters(&b), after_five, "{mode:?}");
+
+        // Neither clear nor pop touches the two counters.
+        b.clear();
+        take();
+        assert_eq!(counters(&b), after_five, "{mode:?}");
+        push_and_check(&mut b, mode, 3);
+        b.pop().unwrap();
+        // One free slot: one plain write, then two overwrites or refusals.
+        push_and_check(&mut b, mode, 3);
+        assert_eq!(counters(&b), after_refill, "{mode:?}");
+        assert_eq!(b.stats().total_reads, 1);
+        assert_eq!(b.stats().peak_usage, 3);
+    }
+}
+
+#[test]
+fn extend_counts_accepted_values_only() {
+    for (mode, want) in [
+        (OverflowMode::Overwrite, (7, 4)),
+        (OverflowMode::Reject, (3, 0)),
+        (OverflowMode::Callback, (7, 4)),
+    ] {
+        let mut b = buffer::<3>(mode);
+        b.extend((0..7).map(p)).unwrap();
+        assert_eq!(counters(&b), want, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_refused_push_leaves_every_counter_alone() {
+    let mut b = buffer::<2>(OverflowMode::Reject);
+    b.push_point(p(0)).unwrap();
+    b.push_point(p(1)).unwrap();
+    b.reset_stats();
+    take();
+    assert!(b.push(p(2)).is_err());
+    assert!(b.push_point(p(2)).is_err());
+    let s = b.stats();
+    assert_eq!(
+        (
+            s.total_writes,
+            s.total_reads,
+            s.overflow_count,
+            s.peak_usage
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(take(), []);
+
+    let mut none = buffer::<0>(OverflowMode::Overwrite);
+    assert!(none.push(p(0)).is_err());
+    assert_eq!(counters(&none), (0, 0));
+}
