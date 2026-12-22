@@ -24,6 +24,11 @@ pub trait LegendBuilder<C: PixelColor> {
 }
 
 /// Builder for standard legends
+///
+/// Takes at most 16 entries, with labels of up to 64 bytes (bytes, not
+/// characters). Beyond either limit the add methods return
+/// [`ChartError::InvalidConfiguration`]. A failed add method consumes the
+/// builder, so the entries added before are lost.
 #[derive(Debug)]
 pub struct StandardLegendBuilder<C: PixelColor> {
     position: LegendPosition,
@@ -35,6 +40,11 @@ pub struct StandardLegendBuilder<C: PixelColor> {
 }
 
 /// Builder for compact legends
+///
+/// Takes at most 8 entries, with labels of up to 16 bytes (bytes, not
+/// characters). Beyond either limit the add method returns
+/// [`ChartError::InvalidConfiguration`]. A failed add method consumes the
+/// builder, so the entries added before are lost.
 #[derive(Debug)]
 pub struct CompactLegendBuilder<C: PixelColor> {
     position: LegendPosition,
@@ -48,6 +58,26 @@ pub struct CompactLegendBuilder<C: PixelColor> {
 }
 
 /// Builder for custom legends
+///
+/// The builder has no method to add entries. Add them to the built legend:
+///
+/// ```
+/// use embedded_charts::legend::types::CustomLegendEntry;
+/// use embedded_charts::legend::{CustomLegendBuilder, Legend, LegendBuilder, LegendEntryType};
+/// use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+///
+/// let mut legend = CustomLegendBuilder::<Rgb565>::new().build()?;
+/// let bar = LegendEntryType::Bar {
+///     color: Rgb565::RED,
+///     border_color: None,
+///     border_width: 0,
+/// };
+/// legend.add_entry(CustomLegendEntry::new("Sensor", bar)?)?;
+/// assert_eq!(legend.entries().len(), 1);
+/// # Ok::<(), embedded_charts::error::ChartError>(())
+/// ```
+///
+/// The crate has no renderer that draws a [`CustomLegend`].
 #[derive(Debug)]
 pub struct CustomLegendBuilder<C: PixelColor> {
     position: LegendPosition,
@@ -391,6 +421,8 @@ where
     }
 
     /// Enable or disable automatic layout
+    ///
+    /// This currently has no effect: the value is stored, but nothing reads it.
     pub fn auto_layout(mut self, enabled: bool) -> Self {
         self.layout_params.auto_layout = enabled;
         self
@@ -442,6 +474,8 @@ pub mod presets {
     }
 
     /// Create a standard legend at the bottom
+    ///
+    /// The orientation is horizontal.
     pub fn bottom_legend<C: PixelColor + From<Rgb565>>() -> StandardLegendBuilder<C> {
         StandardLegendBuilder::new()
             .position(LegendPosition::Bottom)
@@ -449,6 +483,8 @@ pub mod presets {
     }
 
     /// Create a minimal legend for small displays
+    ///
+    /// A compact legend at the top right, with vertical orientation.
     pub fn minimal_legend<C: PixelColor + From<Rgb565>>() -> CompactLegendBuilder<C> {
         CompactLegendBuilder::new()
             .position(LegendPosition::TopRight)
@@ -464,6 +500,8 @@ pub mod presets {
     }
 
     /// Create a floating legend that overlays the chart
+    ///
+    /// The orientation is vertical.
     pub fn floating_legend<C: PixelColor + From<Rgb565>>(
         position: Point,
     ) -> StandardLegendBuilder<C> {
