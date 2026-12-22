@@ -3,7 +3,8 @@
 //! This benchmark suite measures performance across different chart types,
 //! data sizes, and rendering scenarios to track optimization progress.
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{criterion_group, criterion_main, Bencher, BenchmarkId, Criterion};
+use embedded_charts::animation::{ChartAnimator, EasingFunction};
 #[cfg(feature = "gauge")]
 use embedded_charts::chart::{GaugeChart, GaugeType};
 #[cfg(feature = "scatter")]
@@ -11,24 +12,90 @@ use embedded_charts::chart::{PointShape, ScatterChart};
 use embedded_charts::data::series::MultiSeries;
 #[cfg(feature = "animations")]
 use embedded_charts::data::series::SlidingWindowSeries;
+use embedded_charts::layout::Viewport;
 use embedded_charts::prelude::*;
+use embedded_graphics::pixelcolor::{BinaryColor, Gray8, Rgb565};
 use embedded_graphics::prelude::*;
-use embedded_graphics::{
-    mock_display::MockDisplay,
-    pixelcolor::{BinaryColor, Gray8, Rgb565},
-};
 use std::hint::black_box;
 
-/// Create a fresh MockDisplay that allows overdrawing and out-of-bounds drawing
-/// This prevents "tried to draw pixel twice" and "outside display area" errors
-fn create_test_display<C>() -> MockDisplay<C>
-where
-    C: embedded_graphics::pixelcolor::PixelColor,
-{
-    let mut display = MockDisplay::new();
-    display.set_allow_overdraw(true);
-    display.set_allow_out_of_bounds_drawing(true);
+const OLED: Size = Size::new(128, 64);
+const EPAPER: Size = Size::new(200, 200);
+const TFT: Size = Size::new(320, 240);
+
+/// Heap frame buffer. A pixel is `None` until something is drawn there, so a
+/// draw that lands nowhere on the display can be told apart from a real one.
+struct FrameBuffer<C> {
+    size: Size,
+    px: std::vec::Vec<Option<C>>,
+}
+
+impl<C: PixelColor> OriginDimensions for FrameBuffer<C> {
+    fn size(&self) -> Size {
+        self.size
+    }
+}
+
+impl<C: PixelColor> DrawTarget for FrameBuffer<C> {
+    type Color = C;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<C>>,
+    {
+        for Pixel(p, c) in pixels {
+            if self.bounding_box().contains(p) {
+                let i = (p.y as u32 * self.size.width + p.x as u32) as usize;
+                self.px[i] = Some(c);
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: C) -> Result<(), Self::Error> {
+        let area = area.intersection(&self.bounding_box());
+        if area.is_zero_sized() {
+            return Ok(());
+        }
+        let x0 = area.top_left.x as usize;
+        let x1 = x0 + area.size.width as usize;
+        for y in area.rows() {
+            let row = y as usize * self.size.width as usize;
+            self.px[row + x0..row + x1].fill(Some(color));
+        }
+        Ok(())
+    }
+}
+
+/// Draws once into a blank `size` frame buffer and panics if no pixel of the
+/// display was written. Returns the buffer.
+fn checked_draw<C: PixelColor>(
+    size: Size,
+    draw: &mut impl FnMut(&mut FrameBuffer<C>),
+) -> FrameBuffer<C> {
+    let mut display = FrameBuffer {
+        size,
+        px: std::vec![None; (size.width * size.height) as usize],
+    };
+    draw(&mut display);
+    assert!(
+        display.px.iter().any(Option::is_some),
+        "the benchmark draws nothing on the display"
+    );
     display
+}
+
+/// Checks `draw` with [`checked_draw`], then times it on the same buffer.
+fn bench_draw<C: PixelColor>(
+    b: &mut Bencher,
+    size: Size,
+    mut draw: impl FnMut(&mut FrameBuffer<C>),
+) {
+    let mut display = checked_draw(size, &mut draw);
+    b.iter(|| {
+        draw(&mut display);
+        black_box(&display);
+    });
 }
 
 /// Generate test data of specified size for line charts
@@ -37,7 +104,7 @@ fn generate_line_data(size: usize) -> StaticDataSeries<Point2D, 256> {
     for i in 0..size.min(256) {
         let x = i as f32;
         let y = (x * 0.1).sin() * 50.0 + 100.0;
-        series.push(Point2D::new(x, y)).ok();
+        series.push(Point2D::new(x, y)).unwrap();
     }
     series
 }
@@ -48,7 +115,7 @@ fn generate_test_data(size: usize) -> StaticDataSeries<Point2D, 256> {
     for i in 0..size.min(256) {
         let x = i as f32;
         let y = (x * 0.1).sin() * 50.0 + 100.0;
-        series.push(Point2D::new(x, y)).ok();
+        series.push(Point2D::new(x, y)).unwrap();
     }
     series
 }
@@ -57,7 +124,7 @@ fn generate_test_data(size: usize) -> StaticDataSeries<Point2D, 256> {
 fn bench_line_chart_rendering(c: &mut Criterion) {
     let mut group = c.benchmark_group("line_chart_rendering");
 
-    for size in &[10, 50, 100, 256] {
+    for size in &[10, 50, 256] {
         group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, &size| {
             let data = generate_line_data(size);
             let chart = LineChart::builder()
@@ -66,14 +133,11 @@ fn bench_line_chart_rendering(c: &mut Criterion) {
                 .build()
                 .unwrap();
 
-            b.iter(|| {
-                let mut display = create_test_display::<Rgb565>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            bench_draw(b, TFT, |display| {
                 chart
-                    .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                    .draw(&data, &ChartConfig::default(), viewport, display)
+                    .unwrap();
             });
         });
     }
@@ -84,7 +148,8 @@ fn bench_line_chart_rendering(c: &mut Criterion) {
 /// Benchmark smooth curve rendering with different subdivision levels
 fn bench_curve_rendering(c: &mut Criterion) {
     let mut group = c.benchmark_group("curve_rendering");
-    let data = generate_line_data(50);
+    // The curve holds at most 256 points: 15 segments * 16 subdivisions + 1 = 241.
+    let data = generate_line_data(16);
 
     for subdivisions in &[2, 4, 8, 16] {
         group.bench_with_input(
@@ -98,14 +163,11 @@ fn bench_curve_rendering(c: &mut Criterion) {
                     .build()
                     .unwrap();
 
-                b.iter(|| {
-                    let mut display = create_test_display::<Rgb565>();
-                    // Use larger margins to ensure no out-of-bounds drawing
-                    let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                bench_draw(b, TFT, |display| {
                     chart
-                        .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                        .ok();
-                    black_box(display);
+                        .draw(&data, &ChartConfig::default(), viewport, display)
+                        .unwrap();
                 });
             },
         );
@@ -121,19 +183,16 @@ fn bench_bar_chart_rendering(c: &mut Criterion) {
     for size in &[5, 10, 20, 50, 100] {
         group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, &size| {
             let data = generate_test_data(size);
-            let chart = BarChart::builder()
+            let chart: BarChart<Rgb565> = BarChart::builder()
                 .bar_width(BarWidth::Auto)
                 .build()
                 .unwrap();
 
-            b.iter(|| {
-                let mut display = create_test_display::<Rgb565>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            bench_draw(b, TFT, |display| {
                 chart
-                    .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                    .draw(&data, &ChartConfig::default(), viewport, display)
+                    .unwrap();
             });
         });
     }
@@ -193,12 +252,12 @@ fn bench_pie_chart_rendering(c: &mut Criterion) {
         // Report draw-call counts once, before timing.
         {
             let data = generate_test_data(5);
-            let chart = PieChart::builder().radius(50).build().unwrap();
+            let chart: PieChart<Rgb565> = PieChart::builder().radius(50).build().unwrap();
             let mut t = CountingTarget::default();
             let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
             chart
                 .draw(&data, &ChartConfig::default(), viewport, &mut t)
-                .ok();
+                .unwrap();
             eprintln!(
                 "pie draw calls (5 slices, radius 50): draw_iter calls={} pixels={}, fill_contiguous calls={}, fill_solid calls={}",
                 t.draw_iter_calls, t.draw_iter_pixels, t.fill_contiguous_calls, t.fill_solid_calls
@@ -210,16 +269,13 @@ fn bench_pie_chart_rendering(c: &mut Criterion) {
         for slices in &[3, 5, 8, 12, 16] {
             group.bench_with_input(BenchmarkId::from_parameter(slices), slices, |b, &slices| {
                 let data = generate_test_data(slices);
-                let chart = PieChart::builder().radius(100).build().unwrap();
+                let chart: PieChart<Rgb565> = PieChart::builder().radius(100).build().unwrap();
 
-                b.iter(|| {
-                    let mut display = create_test_display::<Rgb565>();
-                    // Use larger margins to ensure no out-of-bounds drawing
-                    let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                bench_draw(b, TFT, |display| {
                     chart
-                        .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                        .ok();
-                    black_box(display);
+                        .draw(&data, &ChartConfig::default(), viewport, display)
+                        .unwrap();
                 });
             });
         }
@@ -238,23 +294,20 @@ fn bench_scatter_chart_rendering(c: &mut Criterion) {
     {
         let mut group = c.benchmark_group("scatter_chart_rendering");
 
-        for size in &[20, 50, 100, 200, 500] {
+        for size in &[20, 50, 100, 200, 256] {
             group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, &size| {
                 let data = generate_test_data(size);
-                let chart = ScatterChart::builder()
+                let chart: ScatterChart<Rgb565> = ScatterChart::builder()
                     .point_size(4)
                     .point_shape(PointShape::Circle)
                     .build()
                     .unwrap();
 
-                b.iter(|| {
-                    let mut display = create_test_display::<Rgb565>();
-                    // Use larger margins to ensure no out-of-bounds drawing
-                    let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+                bench_draw(b, TFT, |display| {
                     chart
-                        .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                        .ok();
-                    black_box(display);
+                        .draw(&data, &ChartConfig::default(), viewport, display)
+                        .unwrap();
                 });
             });
         }
@@ -273,7 +326,7 @@ fn bench_gauge_chart_rendering(c: &mut Criterion) {
     {
         let mut group = c.benchmark_group("gauge_chart_rendering");
 
-        let chart = GaugeChart::builder()
+        let chart: GaugeChart<Rgb565> = GaugeChart::builder()
             .radius(80)
             .gauge_type(GaugeType::ThreeQuarter)
             .build()
@@ -281,16 +334,13 @@ fn bench_gauge_chart_rendering(c: &mut Criterion) {
 
         group.bench_function("single_gauge", |b| {
             let mut gauge_data = StaticDataSeries::<Point2D, 1>::new();
-            gauge_data.push(Point2D::new(0.0, 75.0)).ok();
+            gauge_data.push(Point2D::new(0.0, 75.0)).unwrap();
 
-            b.iter(|| {
-                let mut display = create_test_display::<Rgb565>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(120, 120));
+            let viewport = Rectangle::new(Point::new(80, 80), Size::new(120, 120));
+            bench_draw(b, TFT, |display| {
                 chart
-                    .draw(&gauge_data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                    .draw(&gauge_data, &ChartConfig::default(), viewport, display)
+                    .unwrap();
             });
         });
 
@@ -306,14 +356,18 @@ fn bench_gauge_chart_rendering(c: &mut Criterion) {
 fn bench_animation_updates(c: &mut Criterion) {
     let mut group = c.benchmark_group("animation_updates");
 
-    // TODO: Implement interpolation for StaticDataSeries when animations feature is added
-    // For now, just benchmark data cloning as a placeholder
-    let data = generate_test_data(50);
+    // One frame of a transition between two 50-point series.
+    let animator = ChartAnimator::new(
+        generate_test_data(50),
+        generate_random_data(50, 50.0, 150.0),
+        EasingFunction::EaseInOut,
+    );
 
-    group.bench_function("data_clone", |b| {
+    group.bench_function("series_step_50_points", |b| {
+        let mut frame = StaticDataSeries::new();
         b.iter(|| {
-            let cloned = data.clone();
-            black_box(cloned);
+            assert!(animator.value_into(black_box(50), &mut frame));
+            black_box(&frame);
         });
     });
 
@@ -329,7 +383,7 @@ fn bench_memory_patterns(c: &mut Criterion) {
         b.iter(|| {
             let mut series = StaticDataSeries::<Point2D, 1024>::new();
             for i in 0..1024 {
-                series.push(Point2D::new(i as f32, i as f32)).ok();
+                series.push(Point2D::new(i as f32, i as f32)).unwrap();
             }
             black_box(series);
         });
@@ -340,7 +394,7 @@ fn bench_memory_patterns(c: &mut Criterion) {
         b.iter(|| {
             series.clear();
             for i in 0..256 {
-                series.push(Point2D::new(i as f32, i as f32)).ok();
+                series.push(Point2D::new(i as f32, i as f32)).unwrap();
             }
             black_box(&series);
         });
@@ -353,47 +407,29 @@ fn bench_memory_patterns(c: &mut Criterion) {
 fn bench_coordinate_transform(c: &mut Criterion) {
     let mut group = c.benchmark_group("coordinate_transform");
 
-    let bounds = DataBounds::<f32, f32>::new(-100.0, 100.0, -100.0, 100.0).unwrap();
-    // Use larger margins to ensure no out-of-bounds drawing
-    let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+    let data_bounds = Rectangle::new(Point::new(-100, -100), Size::new(200, 200));
+    let viewport = Viewport::new(Rectangle::new(Point::new(80, 80), Size::new(160, 80)));
 
     group.bench_function("transform_point", |b| {
-        let point = Point2D::new(50.0, 50.0);
-        b.iter(|| {
-            let transformed = transform_data_point(&point, &bounds, &viewport);
-            black_box(transformed);
-        });
+        let point = Point::new(50, 50);
+        b.iter(|| black_box(viewport).transform_point(black_box(point), black_box(data_bounds)));
     });
 
     group.bench_function("transform_batch_100", |b| {
-        let points: std::vec::Vec<Point2D> = (0..100)
-            .map(|i| Point2D::new(i as f32 - 50.0, (i as f32).sin() * 50.0))
+        let points: std::vec::Vec<Point> = (0..100)
+            .map(|i| Point::new(i - 50, (i * 7) % 100 - 50))
             .collect();
 
         b.iter(|| {
-            let transformed: std::vec::Vec<Point> = points
+            let transformed: std::vec::Vec<Point> = black_box(&points)
                 .iter()
-                .map(|p| transform_data_point(p, &bounds, &viewport))
+                .map(|p| black_box(viewport).transform_point(*p, black_box(data_bounds)))
                 .collect();
             black_box(transformed);
         });
     });
 
     group.finish();
-}
-
-// Helper function for coordinate transformation (would be in the actual library)
-fn transform_data_point(
-    point: &Point2D,
-    bounds: &DataBounds<f32, f32>,
-    viewport: &Rectangle,
-) -> Point {
-    let x = ((point.x - bounds.min_x) / (bounds.max_x - bounds.min_x) * viewport.size.width as f32)
-        as i32;
-    let y = viewport.size.height as i32
-        - ((point.y - bounds.min_y) / (bounds.max_y - bounds.min_y) * viewport.size.height as f32)
-            as i32;
-    Point::new(viewport.top_left.x + x, viewport.top_left.y + y)
 }
 
 #[cfg(feature = "smooth-curves")]
@@ -484,7 +520,8 @@ mod interp {
             .with_tension(0.5)
             .with_closed(false);
 
-        for size in [5, 10, 20, 50] {
+        // 10 points is `interpolation_types/cubic_spline`.
+        for size in [5, 20, 50] {
             group.throughput(Throughput::Elements(size as u64));
             group.bench_with_input(BenchmarkId::from_parameter(size), &size, |b, &size| {
                 let points = create_test_points(size);
@@ -621,14 +658,11 @@ mod display_profiles {
             .unwrap();
 
         group.bench_function("128x64_monochrome", |b| {
-            b.iter(|| {
-                let mut display = create_test_display::<BinaryColor>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(48, 24));
+            let viewport = Rectangle::new(Point::zero(), OLED);
+            bench_draw(b, OLED, |display| {
                 chart
-                    .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                    .draw(&data, &ChartConfig::default(), viewport, display)
+                    .unwrap();
             });
         });
 
@@ -647,14 +681,11 @@ mod display_profiles {
             .unwrap();
 
         group.bench_function("200x200_grayscale", |b| {
-            b.iter(|| {
-                let mut display = create_test_display::<Gray8>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(120, 120));
+            let viewport = Rectangle::new(Point::new(80, 80), Size::new(120, 120));
+            bench_draw(b, EPAPER, |display| {
                 chart
-                    .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                    .draw(&data, &ChartConfig::default(), viewport, display)
+                    .unwrap();
             });
         });
 
@@ -673,14 +704,11 @@ mod display_profiles {
             .unwrap();
 
         group.bench_function("320x240_rgb565", |b| {
-            b.iter(|| {
-                let mut display = create_test_display::<Rgb565>();
-                // Use larger margins to ensure no out-of-bounds drawing
-                let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            let viewport = Rectangle::new(Point::new(80, 80), Size::new(160, 80));
+            bench_draw(b, TFT, |display| {
                 chart
-                    .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                    .ok();
-                black_box(display);
+                    .draw(&data, &ChartConfig::default(), viewport, display)
+                    .unwrap();
             });
         });
 
@@ -692,12 +720,12 @@ mod display_profiles {
 fn bench_memory_constrained(c: &mut Criterion) {
     let mut group = c.benchmark_group("memory_constrained");
 
-    // 1KB memory budget
-    group.bench_function("1kb_line_chart", |b| {
+    // A small monochrome line chart
+    group.bench_function("line_chart_32_points", |b| {
         let mut data = StaticDataSeries::<Point2D, 256>::new();
         for i in 0..32 {
             data.push(Point2D::new(i as f32, (i as f32).sin() * 10.0))
-                .ok();
+                .unwrap();
         }
 
         let chart = LineChart::builder()
@@ -706,49 +734,46 @@ fn bench_memory_constrained(c: &mut Criterion) {
             .build()
             .unwrap();
 
-        b.iter(|| {
-            let mut display = create_test_display::<BinaryColor>();
-            // Use larger margins to ensure no out-of-bounds drawing
-            let viewport = Rectangle::new(Point::new(80, 80), Size::new(48, 24));
+        let viewport = Rectangle::new(Point::new(80, 80), Size::new(48, 24));
+        bench_draw(b, TFT, |display| {
             chart
-                .draw(&data, &ChartConfig::default(), viewport, &mut display)
-                .ok();
-            black_box(display);
+                .draw(&data, &ChartConfig::default(), viewport, display)
+                .unwrap();
         });
     });
 
-    // 4KB memory budget
-    group.bench_function("4kb_multi_series", |b| {
+    // Two series drawn over each other
+    group.bench_function("two_line_charts_64_points", |b| {
         let mut series1 = StaticDataSeries::<Point2D, 256>::new();
         let mut series2 = StaticDataSeries::<Point2D, 256>::new();
 
         for i in 0..64 {
             series1
                 .push(Point2D::new(i as f32, (i as f32 * 0.1).sin() * 20.0))
-                .ok();
+                .unwrap();
             series2
                 .push(Point2D::new(i as f32, (i as f32 * 0.1).cos() * 20.0))
-                .ok();
+                .unwrap();
         }
 
-        b.iter(|| {
+        let viewport = Rectangle::new(Point::new(80, 80), Size::new(100, 60));
+        let draw_one = |series: &StaticDataSeries<Point2D, 256>, display: &mut FrameBuffer<_>| {
             let chart = LineChart::builder()
                 .line_color(Rgb565::BLUE)
                 .build()
                 .unwrap();
-
-            let mut display = create_test_display::<Rgb565>();
-            // Use larger margins to ensure no out-of-bounds drawing
-            let viewport = Rectangle::new(Point::new(80, 80), Size::new(100, 60));
-
             chart
-                .draw(&series1, &ChartConfig::default(), viewport, &mut display)
-                .ok();
-            chart
-                .draw(&series2, &ChartConfig::default(), viewport, &mut display)
-                .ok();
+                .draw(series, &ChartConfig::default(), viewport, display)
+                .unwrap();
+        };
+        // Each chart on its own buffer, so one cannot hide the other drawing nothing.
+        for series in [&series1, &series2] {
+            checked_draw(TFT, &mut |display| draw_one(series, display));
+        }
 
-            black_box(display);
+        bench_draw(b, TFT, |display| {
+            draw_one(&series1, display);
+            draw_one(&series2, display);
         });
     });
 
@@ -766,7 +791,7 @@ fn bench_streaming_scenarios(c: &mut Criterion) {
         // Pre-fill with data
         for i in 0..256 {
             let value = generate_ecg_sample(i);
-            buffer.push(Point2D::new(i as f32, value)).ok();
+            buffer.push(Point2D::new(i as f32, value)).unwrap();
         }
 
         let chart = LineChart::builder()
@@ -777,23 +802,21 @@ fn bench_streaming_scenarios(c: &mut Criterion) {
 
         let mut sample_index = 256;
 
-        b.iter(|| {
+        let viewport = Rectangle::new(Point::new(60, 60), Size::new(200, 120));
+
+        bench_draw(b, TFT, |display| {
             // Simulate sliding window by clearing and refilling
             buffer.clear();
             for i in 0..256 {
                 let idx = sample_index + i - 255;
                 let value = generate_ecg_sample(idx);
-                buffer.push(Point2D::new(idx as f32, value)).ok();
+                buffer.push(Point2D::new(idx as f32, value)).unwrap();
             }
             sample_index += 1;
 
-            let mut display = create_test_display::<Rgb565>();
-            // Use even larger margins to ensure no out-of-bounds drawing for ECG data
-            let viewport = Rectangle::new(Point::new(60, 60), Size::new(200, 120));
             chart
-                .draw(&buffer, &ChartConfig::default(), viewport, &mut display)
-                .ok();
-            black_box(display);
+                .draw(&buffer, &ChartConfig::default(), viewport, display)
+                .unwrap();
         });
     });
 
@@ -820,44 +843,38 @@ fn bench_dashboard_rendering(c: &mut Criterion) {
             .build()
             .unwrap();
 
-        let pie_chart = PieChart::builder().radius(50).build().unwrap();
+        let pie_chart = PieChart::builder().radius(35).build().unwrap();
 
-        b.iter(|| {
-            let mut display = create_test_display::<Rgb565>();
-
-            // Render 3 charts in sections with even larger margins
-            let viewports = [
-                Rectangle::new(Point::new(80, 40), Size::new(160, 20)),
-                Rectangle::new(Point::new(80, 110), Size::new(160, 20)),
-                Rectangle::new(Point::new(80, 190), Size::new(160, 20)),
-            ];
-
+        // Three 160x80 sections stacked down the display
+        let viewports = [
+            Rectangle::new(Point::new(80, 0), Size::new(160, 80)),
+            Rectangle::new(Point::new(80, 80), Size::new(160, 80)),
+            Rectangle::new(Point::new(80, 160), Size::new(160, 80)),
+        ];
+        let draw_line = |display: &mut FrameBuffer<Rgb565>| {
             line_chart
-                .draw(
-                    &line_data,
-                    &ChartConfig::default(),
-                    viewports[0],
-                    &mut display,
-                )
-                .ok();
+                .draw(&line_data, &ChartConfig::default(), viewports[0], display)
+                .unwrap();
+        };
+        let draw_bar = |display: &mut FrameBuffer<Rgb565>| {
             bar_chart
-                .draw(
-                    &bar_data,
-                    &ChartConfig::default(),
-                    viewports[1],
-                    &mut display,
-                )
-                .ok();
+                .draw(&bar_data, &ChartConfig::default(), viewports[1], display)
+                .unwrap();
+        };
+        let draw_pie = |display: &mut FrameBuffer<Rgb565>| {
             pie_chart
-                .draw(
-                    &pie_data,
-                    &ChartConfig::default(),
-                    viewports[2],
-                    &mut display,
-                )
-                .ok();
+                .draw(&pie_data, &ChartConfig::default(), viewports[2], display)
+                .unwrap();
+        };
+        // Each chart on its own buffer, so one cannot hide another drawing nothing.
+        checked_draw(TFT, &mut { draw_line });
+        checked_draw(TFT, &mut { draw_bar });
+        checked_draw(TFT, &mut { draw_pie });
 
-            black_box(display);
+        bench_draw(b, TFT, |display| {
+            draw_line(display);
+            draw_bar(display);
+            draw_pie(display);
         });
     });
 
@@ -870,7 +887,7 @@ fn generate_platform_sine_data(size: usize) -> StaticDataSeries<Point2D, 256> {
     for i in 0..size.min(256) {
         let x = i as f32;
         let y = (x * 0.1).sin() * 50.0 + 100.0;
-        series.push(Point2D::new(x, y)).ok();
+        series.push(Point2D::new(x, y)).unwrap();
     }
     series
 }
@@ -879,7 +896,7 @@ fn generate_random_data(size: usize, min: f32, max: f32) -> StaticDataSeries<Poi
     let mut series = StaticDataSeries::new();
     for i in 0..size.min(256) {
         let value = min + (max - min) * ((i * 37 + 11) % 100) as f32 / 100.0;
-        series.push(Point2D::new(i as f32, value)).ok();
+        series.push(Point2D::new(i as f32, value)).unwrap();
     }
     series
 }
@@ -890,7 +907,7 @@ fn generate_pie_data(slices: usize) -> StaticDataSeries<Point2D, 256> {
     let slice_value = total / slices as f32;
 
     for i in 0..slices.min(256) {
-        series.push(Point2D::new(i as f32, slice_value)).ok();
+        series.push(Point2D::new(i as f32, slice_value)).unwrap();
     }
     series
 }
