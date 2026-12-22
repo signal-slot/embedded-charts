@@ -28,6 +28,12 @@
 //! Values exactly on the range limits count as inside. Nothing marks a clipped
 //! value.
 //!
+//! # Statistics that are not finite
+//!
+//! The fields of [`BoxPlotStats`] are public, so they can hold NaN or infinity.
+//! Such a category is not drawn and is left out of the automatic range, but
+//! keeps its slot.
+//!
 //! All storage is `heapless` and only basic `f32` arithmetic is used, so the
 //! module works without an allocator and with every math backend.
 //!
@@ -142,6 +148,13 @@ impl BoxPlotStats {
         }
         Self::from_sorted(samples)
     }
+}
+
+/// True if all five statistics are finite; only such a category is drawn.
+fn is_usable(s: &BoxPlotStats) -> bool {
+    [s.min, s.q1, s.median, s.q3, s.max]
+        .iter()
+        .all(|v| v.is_finite())
 }
 
 /// Linear-interpolation quantile of a non-empty sorted slice.
@@ -289,7 +302,12 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
 
     /// Draw `data` into `viewport` of `target`.
     ///
-    /// Returns [`ChartError::InsufficientData`] for empty data.
+    /// A category with a NaN or infinite statistic (possible through the public
+    /// fields of [`BoxPlotStats`]) is not drawn and does not count towards the
+    /// automatic range, but keeps its slot.
+    ///
+    /// Returns [`ChartError::InsufficientData`] for empty data and
+    /// [`ChartError::InvalidData`] if no category has five finite statistics.
     pub fn draw<const N: usize, D>(
         &self,
         data: &BoxPlotData<N>,
@@ -302,6 +320,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         if data.is_empty() {
             return Err(ChartError::InsufficientData);
         }
+        let Some(first) = data.iter().find(|s| is_usable(s)) else {
+            return Err(ChartError::InvalidData);
+        };
         if let Some(bg) = self.config.background_color {
             fill(target, viewport.top_left, viewport.size, bg)?;
         }
@@ -313,9 +334,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let (lo, mut hi) = match self.value_range {
             Some(r) => r,
             None => {
-                let mut lo = data.stats[0].min;
-                let mut hi = data.stats[0].max;
-                for s in data.iter() {
+                let mut lo = first.min;
+                let mut hi = first.max;
+                for s in data.iter().filter(|s| is_usable(s)) {
                     if s.min < lo {
                         lo = s.min;
                     }
@@ -368,6 +389,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let cap_w = self.style.cap_width;
 
         for (i, s) in data.iter().enumerate() {
+            if !is_usable(s) {
+                continue;
+            }
             let cx = area
                 .top_left
                 .x

@@ -134,3 +134,65 @@ fn huge_fixed_range_has_the_shape_of_scaled_data() {
     // Narrower than the data: values outside are clipped.
     assert_same_shape_as_scaled(Some((-2.5e38, 1e38)));
 }
+
+// Statistics that are not finite (the fields are public) --------------------
+
+fn with_field(mut s: BoxPlotStats, field: usize, v: f32) -> BoxPlotStats {
+    *[&mut s.min, &mut s.q1, &mut s.median, &mut s.q3, &mut s.max][field] = v;
+    s
+}
+
+#[test]
+fn non_finite_category_is_skipped_and_keeps_its_slot() {
+    let left = stats([1.0, 2.0, 3.0, 4.0, 5.0]);
+    let right = stats([0.0, 4.0, 6.0, 8.0, 10.0]);
+    // Does not change the automatic range 0..10.
+    let filler = stats([4.0, 4.5, 5.0, 5.5, 6.0]);
+    let slot = VIEW.width as i32 / 3;
+    for range in [None, Some((2.0, 8.0))] {
+        let mut expected = render(&[left, filler, right], range);
+        // Everything but the background that lies in the middle slot.
+        let mut i = 0;
+        expected.retain(|(r, _)| {
+            i += 1;
+            let cx = r.top_left.x + r.size.width as i32 / 2;
+            i == 1 || !(slot..2 * slot).contains(&cx)
+        });
+        for field in 0..5 {
+            for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let bad = with_field(filler, field, v);
+                assert_eq!(
+                    render(&[left, bad, right], range),
+                    expected,
+                    "field {field} = {v}, range {range:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn non_finite_first_category_does_not_affect_the_range() {
+    let good = stats([1.0, 2.0, 3.0, 4.0, 5.0]);
+    let bad = with_field(good, 0, f32::NAN);
+    let slot = VIEW.width as i32 / 2;
+    let mut expected = render(&[good, good], None);
+    let background = expected.remove(0);
+    expected.retain(|(r, _)| r.top_left.x >= slot);
+    expected.insert(0, background);
+    assert_eq!(render(&[bad, good], None), expected);
+}
+
+#[test]
+fn no_usable_category_is_invalid_data_and_paints_nothing() {
+    let good = stats([1.0, 2.0, 3.0, 4.0, 5.0]);
+    let mut data = BoxPlotData::<2>::new();
+    data.push(with_field(good, 0, f32::NAN)).unwrap();
+    data.push(with_field(good, 4, f32::INFINITY)).unwrap();
+    for range in [None, Some((0.0, 10.0))] {
+        let mut t = Fills::default();
+        let r = chart(range).draw(&data, Rectangle::new(Point::zero(), VIEW), &mut t);
+        assert_eq!(r, Err(ChartError::InvalidData));
+        assert_eq!(t.calls, 0);
+    }
+}
