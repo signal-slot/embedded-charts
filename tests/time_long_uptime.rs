@@ -91,3 +91,55 @@ fn manual_advance_saturates() {
     time.advance_us(u64::MAX);
     assert_eq!(time.current_time_us(), u64::MAX);
 }
+
+/// A manual clock `before_ms` milliseconds ahead of the `u32` millisecond wrap.
+fn before_wrap(before_ms: u64) -> ManualTimeProvider {
+    ManualTimeProvider::with_start_time((u64::from(u32::MAX) + 1 - before_ms) * 1000)
+}
+
+#[test]
+fn elapsed_ms_counts_across_the_wrap() {
+    let mut time = before_wrap(5);
+    time.advance_ms(10);
+    assert_eq!(time.elapsed_ms(), 10);
+    time.advance_ms(3);
+    assert_eq!(time.elapsed_ms(), 3);
+}
+
+#[test]
+fn elapsed_ms_counts_across_the_wrap_with_a_monotonic_timer() {
+    let now_us = core::cell::Cell::new((u64::from(u32::MAX) - 4) * 1000);
+    let mut time = MonotonicTimeProvider::new(|| now_us.get());
+    now_us.set(now_us.get() + 10_000);
+    assert_eq!(time.elapsed_ms(), 10);
+}
+
+#[test]
+fn elapsed_ms_is_zero_for_a_clock_set_backwards() {
+    let mut time = ManualTimeProvider::with_start_time(1_000_000);
+    time.set_time_ms(990);
+    assert_eq!(time.elapsed_ms(), 0);
+    // Counting goes on from the earlier time.
+    time.advance_ms(5);
+    assert_eq!(time.elapsed_ms(), 5);
+
+    // Backwards across the wrap: from 5 ms after it to 5 ms before it.
+    let mut time = before_wrap(0);
+    time.advance_ms(5);
+    let _ = time.elapsed_ms();
+    time.set_time_us((u64::from(u32::MAX) - 4) * 1000);
+    assert_eq!(time.elapsed_ms(), 0);
+}
+
+#[test]
+fn elapsed_ms_splits_the_u32_range_in_half() {
+    let half = 1u32 << 31;
+
+    let mut time = ManualTimeProvider::new();
+    time.advance_ms(half - 1);
+    assert_eq!(time.elapsed_ms(), half - 1);
+
+    let mut time = ManualTimeProvider::new();
+    time.advance_ms(half);
+    assert_eq!(time.elapsed_ms(), 0);
+}

@@ -31,11 +31,22 @@ pub trait TimeProvider {
     ///
     /// This is a convenience method that handles the delta calculation.
     /// The implementation should track the last time internally.
+    ///
+    /// [`Milliseconds`] wraps after about 49.7 days, so the result is the
+    /// wrapping difference `current - last` when that is less than half the
+    /// `u32` range (2^31 ms, about 24.8 days), and 0 otherwise. A step across
+    /// the wrap is therefore counted, and a clock that is set backwards gives
+    /// 0. Calls 2^31 ms or more apart cannot be told apart from those cases.
     fn elapsed_ms(&mut self) -> Milliseconds {
         let current = self.current_time_ms();
         let last = self.last_time_ms();
         self.update_last_time_ms(current);
-        current.saturating_sub(last)
+        let delta = current.wrapping_sub(last);
+        if delta <= Milliseconds::MAX / 2 {
+            delta
+        } else {
+            0
+        }
     }
 
     /// Calculate elapsed time in microseconds since the last call.
