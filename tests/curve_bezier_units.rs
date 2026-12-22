@@ -1,4 +1,5 @@
-//! Bezier curves do not mix the units of x and y.
+//! Bezier curves do not mix the units of x and y, and a cubic spline with
+//! repeated x values stays finite.
 
 #![cfg(all(
     feature = "line",
@@ -16,6 +17,12 @@ use embedded_charts::{
     math::interpolation::{CurveInterpolator, InterpolationConfig, InterpolationType},
 };
 
+const KINDS: [InterpolationType; 4] = [
+    InterpolationType::Linear,
+    InterpolationType::CubicSpline,
+    InterpolationType::CatmullRom,
+    InterpolationType::Bezier,
+];
 const TENSIONS: [f32; 5] = [0.0, 0.25, 0.5, 0.8, 1.0];
 const SUBDIVISIONS: usize = 16;
 
@@ -182,6 +189,42 @@ fn bezier_tension_sets_the_bulge() {
     for tension in TENSIONS {
         for p in interpolate(&line, &bezier(tension)) {
             assert!((p.y - (3.0 - 2.5 * p.x)).abs() <= 1e-5, "{p:?}");
+        }
+    }
+}
+
+// -------------------------------------------------------------- repeated x
+
+/// Repeated x, or steps so small that a slope times the next step overflows:
+/// every value is finite and the curve passes through the points.
+#[test]
+fn repeated_x_is_finite_and_passes_through_the_points() {
+    let shapes: [&[(f32, f32)]; 7] = [
+        &[(0.0, 0.0), (1.0, 5.0), (1.0, 7.0), (2.0, 0.0)],
+        &[(1.0, 5.0), (1.0, 7.0), (2.0, 0.0)],
+        &[(0.0, 0.0), (1.0, 5.0), (1.0, 7.0)],
+        &[(0.0, 0.0), (1.0, 5.0), (1.0, 7.0), (1.0, 6.0), (2.0, 0.0)],
+        &[(3.0, 1.0), (3.0, 2.0), (3.0, 1.0)],
+        // The slope 1e37 is finite, 1e37 * 100 is not
+        &[(0.0, 0.0), (1e-37, 1.0), (100.0, 1.0)],
+        &[(-100.0, 1.0), (0.0, 1.0), (1e-37, 0.0)],
+    ];
+    for shape in shapes {
+        let data = points(shape);
+        for kind in KINDS {
+            for closed in [false, true] {
+                let config = InterpolationConfig::new(kind).with_closed(closed);
+                let curve = interpolate(&data, &config);
+                for p in &curve {
+                    assert!(
+                        p.x.is_finite() && p.y.is_finite(),
+                        "{kind:?}, closed {closed}, {shape:?}: {p:?}"
+                    );
+                }
+                for (i, p) in data.iter().enumerate() {
+                    assert_eq!(curve[8 * i], *p, "{kind:?}, closed {closed}");
+                }
+            }
         }
     }
 }
