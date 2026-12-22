@@ -199,6 +199,12 @@ and `src/dashboard` hold no stack temporary worth removing. The rest of
 those frames is the harness `Series` capacity (2092 B) and the sizes of
 `LineChart` and `GridSystem`, which belong to other plans.
 
+The styled `Line` fallback in `draw_error_bars` (lines that are not
+axis-aligned) was also checked as a source of that frame and is not the
+cause: `errorbars8` stays at 4340 B. A read-only audit of the static stack
+frames (`static-frames-audit`) found that heatmap, box plot, legend and
+dashboard code need no change.
+
 #### Outliers that remain against the 24 KiB RAM model
 
 Two scenarios need more stack than the whole RAM of the 24 KiB
@@ -555,9 +561,11 @@ hide in any of them.
   lines and ticks as fills) and 67e36b0 (solid grid lines as fills) the
   same draw is 72 calls, 25 of them `fill_solid` (5313 px), and 904
   `draw_iter` pixels in 47 calls; with the legend 88 calls and 1078
-  pixels. Both commits pin pixel-identical output (CHANGELOG). The rest
-  is the line itself, text glyphs and the legend (174 `draw_iter` pixels,
-  the same as the legend alone); it was not split further here. `GridBuilder::dashed()` now draws dashed grid lines
+  pixels. Both commits pin pixel-identical output (CHANGELOG). The 1078
+  `draw_iter` pixels left with the legend split into 696 for the line, 208
+  for the axis labels and 174 for the legend text (174 is also what the
+  legend alone delivers), from the read-only `axes-legend-breakdown` audit;
+  without the legend, 696 + 208 = 904. `GridBuilder::dashed()` now draws dashed grid lines
   (4793f71, CHANGELOG); it used to leave the output identical to a solid
   grid. Its axis-aligned dashes and the dash-dot segments went through
   per-pixel `draw_iter` until 7ed242d (CHANGELOG), which draws each as one
@@ -586,9 +594,9 @@ done
 cargo build -q --target thumbv6m-none-eabi --no-default-features --features no_std
 ```
 
-`cargo +1.88.0` for the same target was not run here: the 1.88.0 toolchain
-has no `thumbv6m-none-eabi` standard library installed on this machine
-(`E0463`). `nostd-feature-sweep` reported that every feature builds alone
+The `no_std` chart features were also built for this target with rustc
+1.88.0 (`msrv-thumbv6m`): all 17 builds passed at ecabc6f.
+`nostd-feature-sweep` reported that every feature builds alone
 and that `--all-features` builds on 1.88.0 at commit 65b0cd4.
 
 ## Follow-ups for other plans
