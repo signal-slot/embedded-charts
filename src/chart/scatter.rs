@@ -165,7 +165,14 @@ pub struct BorderStyle<C: PixelColor> {
 pub struct ConnectionStyle<C: PixelColor> {
     /// Line color
     pub color: C,
-    /// Line width, at most 512. A width of 0 draws no line.
+    /// Line width in pixels, at most 512. A width of 0 draws no line.
+    ///
+    /// **Long thick lines are drawn thinner:** embedded-graphics would
+    /// overflow on them. While a segment's length times the width, both in
+    /// pixels, is above 8192, the width is halved (rounded down) for that
+    /// segment. For example, a segment of 300 pixels keeps widths up to 27, but
+    /// 28 is drawn as 14, 40 as 20, 100 as 25 and 512 as 16. A segment longer
+    /// than 8192 pixels is not drawn at all.
     pub width: u32,
     /// Line pattern
     pub pattern: LinePattern,
