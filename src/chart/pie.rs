@@ -86,6 +86,11 @@ pub struct PieChartStyle<C: PixelColor> {
     /// The hole stays inside the pie: a value equal to or above the outer
     /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
     /// radius of 0 or 1 that leaves no hole.
+    ///
+    /// Without anti-aliasing the hole has a size and position limit: one with
+    /// a radius (as drawn) over 8192 pixels, or that reaches beyond
+    /// ±536,870,911 (`i32::MAX / 4`) in x or y, is left out. The pie is then
+    /// solid and `draw` still succeeds.
     pub donut_inner_radius: Option<u32>,
     /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
     ///
@@ -1436,7 +1441,9 @@ where
     /// Make this a donut chart with the specified inner radius
     ///
     /// An inner radius equal to or above the outer radius draws a thin ring;
-    /// see [`PieChartStyle::donut_inner_radius`].
+    /// see [`PieChartStyle::donut_inner_radius`], also for the hole's limit:
+    /// without anti-aliasing, one with a radius over 8192, or about 536 million
+    /// pixels away from the origin, is left out and the pie is solid.
     ///
     /// Replaces an earlier [`donut_percentage`](Self::donut_percentage).
     pub fn donut(mut self, inner_radius: u32) -> Self {
@@ -1450,7 +1457,8 @@ where
     /// [`build`](ChartBuilder::build) applies the percentage to the final
     /// radius, so this may come before or after [`radius`](Self::radius).
     /// Replaces an earlier [`donut`](Self::donut). A later
-    /// [`PieChart::set_radius`] does not resize the hole.
+    /// [`PieChart::set_radius`] does not resize the hole. The hole has the same
+    /// size and position limit as with [`donut`](Self::donut).
     ///
     /// # Arguments
     /// * `percentage` - Inner radius as percentage (0-100) of the outer radius;
