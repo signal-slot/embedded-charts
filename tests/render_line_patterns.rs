@@ -1,4 +1,4 @@
-//! `ChartRenderer` draws the `LineStyle::pattern`.
+//! `ChartRenderer` draws the `LineStyle::pattern`, and `draw_grid` always returns.
 
 use core::convert::Infallible;
 use embedded_charts::{
@@ -112,6 +112,12 @@ fn polyline(points: &[(i32, i32)], pattern: LinePattern, width: u32) -> Canvas {
     let points: Vec<Point> = points.iter().map(|&p| p.into()).collect();
     let mut canvas = Canvas::new();
     ChartRenderer::draw_polyline(&points, &style(pattern, width), &mut canvas).unwrap();
+    canvas
+}
+
+fn grid(area: Rectangle, spacing: Size, pattern: LinePattern, width: u32) -> Canvas {
+    let mut canvas = Canvas::new();
+    ChartRenderer::draw_grid(area, spacing, &style(pattern, width), &mut canvas).unwrap();
     canvas
 }
 
@@ -292,4 +298,89 @@ fn far_away_straight_lines_keep_their_phase_and_end() {
             assert!(canvas.fills <= 64, "{}", canvas.fills);
         }
     }
+}
+
+/// The lines `draw_grid` consists of, drawn one by one
+fn grid_lines(area: Rectangle, spacing: Size, pattern: LinePattern, width: u32) -> Canvas {
+    let mut canvas = Canvas::new();
+    let style = style(pattern, width);
+    let origin = area.top_left;
+    let far = origin + Point::new(area.size.width as i32, area.size.height as i32);
+    let mut draw = |start, end| {
+        ChartRenderer::draw_line(start, end, &style, &mut canvas).unwrap();
+    };
+    if spacing.width > 0 {
+        for x in (origin.x..=far.x).step_by(spacing.width as usize) {
+            draw(Point::new(x, origin.y), Point::new(x, far.y));
+        }
+    }
+    if spacing.height > 0 {
+        for y in (origin.y..=far.y).step_by(spacing.height as usize) {
+            draw(Point::new(origin.x, y), Point::new(far.x, y));
+        }
+    }
+    canvas
+}
+
+#[test]
+fn a_grid_with_zero_spacing_has_no_lines_in_that_direction() {
+    let area = Rectangle::new(Point::new(2, 3), Size::new(40, 30));
+    for pattern in [LinePattern::Solid, LinePattern::Dashed] {
+        for spacing in [Size::new(0, 0), Size::new(0, 10), Size::new(10, 0)] {
+            assert_eq!(
+                grid(area, spacing, pattern, 1).points(),
+                grid_lines(area, spacing, pattern, 1).points(),
+                "{pattern:?} {spacing}"
+            );
+        }
+    }
+    assert!(grid(area, Size::zero(), LinePattern::Solid, 1)
+        .points()
+        .is_empty());
+}
+
+#[test]
+fn a_grid_looks_like_its_lines_also_beyond_the_display() {
+    let areas = [
+        Rectangle::new(Point::new(2, 3), Size::new(40, 30)),
+        // Sticks out on every side, so that lines are only partly visible
+        Rectangle::new(Point::new(-37, -23), Size::new(150, 130)),
+        Rectangle::new(Point::new(10, 10), Size::new(0, 30)),
+        Rectangle::new(Point::new(200, 10), Size::new(30, 30)),
+    ];
+    for pattern in [LinePattern::Solid].into_iter().chain(PATTERNS) {
+        for width in [1, 4] {
+            for area in areas {
+                let spacing = Size::new(9, 11);
+                assert_eq!(
+                    grid(area, spacing, pattern, width).points(),
+                    grid_lines(area, spacing, pattern, width).points(),
+                    "{pattern:?} {width} {area:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_grid_ends_for_extreme_areas_and_spacings() {
+    let points = [i32::MIN, -5, 0, 5, i32::MAX - 5, i32::MAX];
+    let sizes = [0, 10, i32::MAX as u32, u32::MAX];
+    let spacings = [0, 1, 7, i32::MAX as u32 + 1, u32::MAX];
+    for pattern in [LinePattern::Solid, LinePattern::Dashed] {
+        for x in points {
+            for size in sizes {
+                for spacing in spacings {
+                    let area = Rectangle::new(Point::new(x, x), Size::new_equal(size));
+                    grid(area, Size::new_equal(spacing), pattern, 1);
+                }
+            }
+        }
+    }
+    // Every line of a grid over the whole coordinate range that is on the display
+    let all = Rectangle::new(Point::new_equal(i32::MIN), Size::new_equal(u32::MAX));
+    let canvas = grid(all, Size::new_equal(16), LinePattern::Solid, 1);
+    // `i32::MIN` is a multiple of 16
+    assert_eq!(canvas.row(1, 17), "#...............#");
+    assert_eq!(canvas.row(16, 17), "#################");
 }
