@@ -903,6 +903,27 @@ where
         Ok(())
     }
 
+    /// [`Self::draw_connection_segment`] with the gaps of a dash pattern left
+    /// out. Returns the pattern's phase at the end of the segment.
+    ///
+    /// Kept out of line so that solid lines do not pay for its stack frame.
+    #[inline(never)]
+    fn draw_dashed_segment<D>(
+        p1: Point,
+        p2: Point,
+        (dashes, phase): (Dashes, u32),
+        line_style: PrimitiveStyle<C>,
+        target_bounds: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<u32>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let mut dashed = DashedSegment::new(target, p1, p2, dashes, phase);
+        Self::draw_connection_segment(p1, p2, line_style, target_bounds, &mut dashed)?;
+        Ok(dashed.end_phase())
+    }
+
     /// Connection line style, if connections are enabled
     fn connection_line_style(&self) -> Option<PrimitiveStyle<C>> {
         if !self.style.show_connections {
@@ -912,6 +933,21 @@ where
             .connection_style
             .as_ref()
             .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width.min(MAX_MARKER_SIZE)))
+    }
+
+    /// Dash pattern of the connection lines; `None` for a solid line
+    fn dashes(&self) -> Option<Dashes> {
+        let style = self.style.connection_style.as_ref()?;
+        let unit = style.width.clamp(2, MAX_MARKER_SIZE) * SUBPIXELS;
+        let (on, off) = match style.pattern {
+            LinePattern::Solid => return None,
+            LinePattern::Dashed => (3 * unit, 2 * unit),
+            LinePattern::Dotted => (unit, unit),
+        };
+        Some(Dashes {
+            on,
+            period: on + off,
+        })
     }
 
     /// Whether the marker of a point is drawn
@@ -945,6 +981,10 @@ where
         D: DrawTarget<Color = C>,
     {
         let target_bounds = target.bounding_box();
+        let dashes = self.dashes();
+        // Length of line drawn since its start or last break, modulo the
+        // pattern's period.
+        let mut phase = 0;
         // Data position of the last point the line went to, and its screen
         // position if it is inside the axis ranges.
         let mut previous: Option<((f32, f32), Option<Point>)> = None;
@@ -952,6 +992,7 @@ where
             let at = data_position(point);
             if !is_finite(at) {
                 previous = None;
+                phase = 0;
                 continue;
             }
             let screen = if self.in_axis_ranges(at) {
@@ -974,7 +1015,25 @@ where
                     }),
                 };
                 if let Some((p0, p1)) = ends {
-                    Self::draw_connection_segment(p0, p1, line_style, target_bounds, target)?;
+                    match dashes {
+                        None => Self::draw_connection_segment(
+                            p0,
+                            p1,
+                            line_style,
+                            target_bounds,
+                            target,
+                        )?,
+                        Some(dashes) => {
+                            phase = Self::draw_dashed_segment(
+                                p0,
+                                p1,
+                                (dashes, phase),
+                                line_style,
+                                target_bounds,
+                                target,
+                            )?
+                        }
+                    }
                 }
             }
             previous = Some((at, screen));
@@ -1432,6 +1491,103 @@ where
 /// Whether both data coordinates are finite
 fn is_finite((x, y): (f32, f32)) -> bool {
     x.is_finite() && y.is_finite()
+}
+
+/// Fractions of a pixel in which lengths along a dashed line are measured
+const SUBPIXELS: u32 = 16;
+
+/// Dash and period length of a line pattern, in 1/[`SUBPIXELS`] px
+#[derive(Clone, Copy)]
+struct Dashes {
+    on: u32,
+    period: u32,
+}
+
+/// Draw target for one segment of a dashed or dotted line: passes on those
+/// pixels of the solid segment that fall on a dash.
+///
+/// A pixel's place in the pattern is its distance along the segment from
+/// `from`, plus the length drawn before the segment. The work is that of the
+/// solid segment, however many dashes it has.
+struct DashedSegment<'a, D> {
+    target: &'a mut D,
+    from: Point,
+    delta: (i64, i64),
+    /// Length of the segment in 1/[`SUBPIXELS`] px
+    length: u64,
+    dashes: Dashes,
+    phase: u32,
+}
+
+impl<'a, D> DashedSegment<'a, D> {
+    fn new(target: &'a mut D, from: Point, to: Point, dashes: Dashes, phase: u32) -> Self {
+        let delta = (to.x as i64 - from.x as i64, to.y as i64 - from.y as i64);
+        // Saturates only for segments far too long to be drawn.
+        let square = |d: i64| d.unsigned_abs().saturating_mul(d.unsigned_abs());
+        let length = square_root(
+            square(delta.0)
+                .saturating_add(square(delta.1))
+                .saturating_mul((SUBPIXELS * SUBPIXELS) as u64),
+        );
+        Self {
+            target,
+            from,
+            delta,
+            length,
+            dashes,
+            phase,
+        }
+    }
+
+    /// Phase at the end of the segment
+    fn end_phase(&self) -> u32 {
+        ((self.phase as u64 + self.length) % self.dashes.period as u64) as u32
+    }
+}
+
+impl<D: DrawTarget> Dimensions for DashedSegment<'_, D> {
+    fn bounding_box(&self) -> Rectangle {
+        self.target.bounding_box()
+    }
+}
+
+impl<D: DrawTarget> DrawTarget for DashedSegment<'_, D> {
+    type Color = D::Color;
+    type Error = D::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        let (from, (dx, dy), phase) = (self.from, self.delta, self.phase as i64);
+        let length = self.length.max(1) as i64;
+        let Dashes { on, period } = self.dashes;
+        let on_dash = move |Pixel(p, _): &Pixel<D::Color>| {
+            // Projection on the segment; only pixels of drawn segments get
+            // here, and those are short enough for this not to overflow.
+            let dot = (p.x as i64 - from.x as i64) * dx + (p.y as i64 - from.y as i64) * dy;
+            let along = dot * (SUBPIXELS * SUBPIXELS) as i64 / length;
+            (phase + along).rem_euclid(period as i64) < on as i64
+        };
+        self.target.draw_iter(pixels.into_iter().filter(on_dash))
+    }
+}
+
+/// Integer square root, rounded down. `u64::isqrt` would give the same, but
+/// links a 512-byte table.
+fn square_root(mut value: u64) -> u64 {
+    let mut root = 0;
+    let mut bit = 1u64 << 62;
+    while bit != 0 {
+        if value >= root + bit {
+            value -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    root
 }
 
 /// Draw a star marker and its border; see [`PointShape::Star`].
