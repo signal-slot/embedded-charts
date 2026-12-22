@@ -1,0 +1,58 @@
+name: Tests (32-bit)
+
+# Runs the test suite with a 32-bit usize, as on the boards; the other test jobs
+# run on 64-bit hosts only. It guards against size and index arithmetic, casts
+# and tests that only work with a 64-bit usize.
+#
+# i686 is not a board: it aligns u64 differently, so its type sizes are not
+# board sizes, and passing here says nothing about behaviour on a board.
+#
+# --lib --tests leaves out the examples and benches, so neither a 32-bit SDL2
+# nor gcc-multilib is needed. No SDL2 package is installed at all: the
+# simulator is only a dev-dependency of the target, and no test links it.
+#
+# Not run on pull requests, to save runner minutes.
+on:
+  push:
+    branches: [ main ]
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  test:
+    name: Test Suite (i686)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: i686-unknown-linux-musl
+    - name: Cache cargo
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-tests-32bit-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-tests-32bit-
+    - name: Run library and integration tests
+      run: cargo test --no-fail-fast --target i686-unknown-linux-musl --all-features --lib --tests
+    - name: Run documentation tests
+      run: cargo test --target i686-unknown-linux-musl --all-features --doc
