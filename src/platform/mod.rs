@@ -3,7 +3,7 @@
 //! This module provides optimized implementations for different embedded platforms:
 //! - ARM Cortex-M series: `CortexM0Platform` on v6-M, `CortexM4Platform` on v7-M/v7E-M/v8-M
 //!   (see [`get_platform`] for the selection rule)
-//! - RISC-V 32/64-bit
+//! - RISC-V 32-bit (RISC-V 64-bit gets [`GenericPlatform`])
 //! - ESP32 family
 
 use crate::data::Point2D;
