@@ -141,6 +141,11 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
         self.buffer.is_empty()
     }
 
+    /// Check if the window is full (the next push overwrites the oldest item)
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
     /// Get memory statistics
     pub fn memory_stats(&self) -> &MemoryStats {
         &self.memory_stats
