@@ -262,7 +262,7 @@ fn sliding_series_iter(c: &mut Check) -> bool {
 
 #[inline(never)]
 fn stream_buffer(c: &mut Check) -> bool {
-    // The default config refuses points above 80 % fill; let it wrap.
+    // Any threshold of 100 % or more lets the full window wrap.
     let mut config = StreamingConfig::default();
     config.buffer_capacity = N;
     config.memory_threshold = 101.0;
@@ -286,8 +286,7 @@ fn stream_buffer(c: &mut Check) -> bool {
 
 #[inline(never)]
 fn stream_source(c: &mut Check) -> bool {
-    // Default source config: its buffer stops taking points at 80 % fill
-    // (BufferFull), which is part of the path measured.
+    // Default source config: its full buffer overwrites the oldest point.
     let mut source = StreamingDataSource::<N>::new(1);
     let mut accepted = 0u32;
     for i in 0..PUSHES {
@@ -304,7 +303,7 @@ fn stream_source(c: &mut Check) -> bool {
     }
     c.u32(accepted);
     c.u32(source.metrics().total_points as u32);
-    rejected && accepted > 0 && n == accepted
+    rejected && accepted == PUSHES && n == N as u32
 }
 
 #[inline(never)]

@@ -23,7 +23,15 @@ pub struct StreamingConfig {
     pub max_data_age: u32,
     /// Enable auto-scaling of chart bounds
     pub auto_scale: bool,
-    /// Memory usage threshold for warnings (percentage)
+    /// Fill level, in percent of the buffer's capacity, above which a push is
+    /// refused with [`DataError::BufferFull`].
+    ///
+    /// The check is made before the point is stored: a push is refused once
+    /// utilization is above this value, and it is allowed when utilization
+    /// equals it. The default is 100.0, which utilization is never above, so
+    /// no push is refused and a full buffer overwrites its oldest point. With
+    /// a lower value the buffer stops taking points at that level and keeps
+    /// the ones it has (80.0 was the default in 0.4).
     pub memory_threshold: f32,
     /// Private to [`UnifiedStreamingBuffer`]: the cached bounds are exactly
     /// `calculate_bounds` of the window, so a push may update them
@@ -74,7 +82,12 @@ impl StreamingConfig {
         self
     }
 
-    /// Set `memory_threshold`.
+    /// Set `memory_threshold`, the fill level in percent above which a push
+    /// is refused with [`DataError::BufferFull`].
+    ///
+    /// The default, 100.0, refuses nothing: a full buffer overwrites its
+    /// oldest point. A lower value refuses points once utilization is above
+    /// it. See [`memory_threshold`](Self::memory_threshold).
     #[must_use]
     pub fn with_memory_threshold(mut self, memory_threshold: f32) -> Self {
         self.memory_threshold = memory_threshold;
@@ -90,7 +103,7 @@ impl Default for StreamingConfig {
             auto_prune: true,
             max_data_age: 0,
             auto_scale: true,
-            memory_threshold: 80.0,
+            memory_threshold: 100.0,
             bounds_exact: false,
         }
     }
@@ -164,6 +177,15 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     }
 
     /// Add a new data point to the buffer with timestamp
+    ///
+    /// With the default [`memory_threshold`](StreamingConfig::memory_threshold)
+    /// of 100.0, a push into a full buffer overwrites the oldest point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DataError::BufferFull`], and stores nothing, if the buffer's
+    /// utilization is above `memory_threshold` (possible only with a threshold
+    /// below 100.0) or if `N` is 0.
     pub fn push_with_timestamp(&mut self, point: Point2D, timestamp: u32) -> ChartResult<()> {
         // A zero-capacity window cannot hold a point (its push indexes `buffer[0]`).
         if N == 0 {
@@ -209,6 +231,15 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     }
 
     /// Add a new data point to the buffer (uses current time)
+    ///
+    /// With the default [`memory_threshold`](StreamingConfig::memory_threshold)
+    /// of 100.0, a push into a full buffer overwrites the oldest point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DataError::BufferFull`], and stores nothing, if the buffer's
+    /// utilization is above `memory_threshold` (possible only with a threshold
+    /// below 100.0) or if `N` is 0.
     pub fn push(&mut self, point: Point2D) -> ChartResult<()> {
         let timestamp = self.get_current_time_ms();
         self.push_with_timestamp(point, timestamp)
@@ -736,6 +767,16 @@ impl<const N: usize> StreamingDataSource<N> {
     }
 
     /// Update the data source with a new point
+    ///
+    /// The source's buffer uses the default
+    /// [`memory_threshold`](StreamingConfig::memory_threshold) of 100.0, so a
+    /// full source overwrites its oldest point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DataError::InvalidDataPoint`] if the source is not
+    /// [`SourceState::Active`], or if `validate_data` is set and a coordinate
+    /// is not finite. Returns [`DataError::BufferFull`] only if `N` is 0.
     pub fn update(&mut self, point: Point2D) -> ChartResult<()> {
         if self.state != SourceState::Active {
             return Err(ChartError::DataError(DataError::InvalidDataPoint));

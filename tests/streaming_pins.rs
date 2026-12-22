@@ -44,7 +44,7 @@ fn streaming_config_default_values() {
     assert!(c.auto_prune);
     assert_eq!(c.max_data_age, 0);
     assert!(c.auto_scale);
-    assert_eq!(c.memory_threshold, 80.0);
+    assert_eq!(c.memory_threshold, 100.0);
 }
 
 #[test]
@@ -102,49 +102,44 @@ fn buffer_with_config_and_update_config() {
 
 // ------------------------------------------------------------------ push
 
-/// With the default 80 % threshold the buffer refuses the push that would
-/// follow the first count whose utilization is above 80 %.
-fn default_threshold_limit<const N: usize>(limit: usize) {
+/// With the default 100 % threshold no push is refused: a full buffer drops
+/// its oldest point (without counting it as dropped).
+fn default_threshold_limit<const N: usize>(total: usize) {
     let mut b: UnifiedStreamingBuffer<N> = UnifiedStreamingBuffer::new();
-    for i in 0..limit {
+    for i in 0..total {
         assert_eq!(b.push(pt(i)), Ok(()), "push {i} of N={N}");
     }
-    assert_eq!(b.len(), limit);
-    // Every further push is rejected and leaves state untouched.
-    for i in limit..limit + 5 {
-        assert_eq!(b.push(pt(i)), Err(BUFFER_FULL), "push {i} of N={N}");
-    }
-    assert_eq!(b.len(), limit);
-    let expected: Vec<Point2D> = (0..limit).map(pt).collect();
+    assert_eq!(b.len(), N);
+    let expected: Vec<Point2D> = (total - N..total).map(pt).collect();
     assert_eq!(collect(&b), expected);
     let m = b.metrics();
-    assert_eq!(m.total_points, limit as u64);
+    assert_eq!(m.total_points, total as u64);
     assert_eq!(m.dropped_points, 0);
     assert_eq!(m.pruned_points, 0);
     assert_eq!(m.avg_latency_us, 1000);
-    assert_eq!(m.peak_memory_usage, limit * 8);
+    assert_eq!(m.peak_memory_usage, N * 8);
     assert_eq!(m.current_update_rate, 0.0);
     let s = b.memory_stats();
     assert_eq!(s.total_allocated, N * 8);
-    assert_eq!(s.used, limit * 8);
-    assert_eq!(s.available, (N - limit) * 8);
-    assert_eq!(s.peak_usage, limit * 8);
+    assert_eq!(s.used, N * 8);
+    assert_eq!(s.available, 0);
+    assert_eq!(s.peak_usage, N * 8);
     assert_eq!(b.bounds(), Some(bounds_of(&expected)));
 }
 
 #[test]
 fn push_default_threshold_n8() {
-    default_threshold_limit::<8>(7);
+    default_threshold_limit::<8>(13);
 }
 
 #[test]
 fn push_default_threshold_n64() {
-    default_threshold_limit::<64>(52);
+    default_threshold_limit::<64>(69);
 }
 
 #[test]
 fn push_default_threshold_n256() {
-    default_threshold_limit::<256>(205);
+    default_threshold_limit::<256>(261);
 }
 
 /// With the threshold at 100 % the window fills and then wraps, dropping the
@@ -203,7 +198,8 @@ fn push_with_timestamp_does_not_change_results() {
     assert_eq!(a.metrics().avg_latency_us, b.metrics().avg_latency_us);
     assert_eq!(a.bounds(), b.bounds());
     // A rejected timestamped push has the same error.
-    let mut c: UnifiedStreamingBuffer<8> = UnifiedStreamingBuffer::new();
+    let mut c: UnifiedStreamingBuffer<8> =
+        UnifiedStreamingBuffer::with_config(StreamingConfig::new().with_memory_threshold(80.0));
     for i in 0..7 {
         c.push_with_timestamp(pt(i), 1).unwrap();
     }
@@ -319,7 +315,8 @@ fn clear_resets_everything_but_peak_stats() {
 
 #[test]
 fn threshold_change_takes_effect_immediately() {
-    let mut b: UnifiedStreamingBuffer<8> = UnifiedStreamingBuffer::new();
+    let mut b: UnifiedStreamingBuffer<8> =
+        UnifiedStreamingBuffer::with_config(StreamingConfig::new().with_memory_threshold(80.0));
     for i in 0..7 {
         b.push(pt(i)).unwrap();
     }
@@ -342,8 +339,8 @@ fn threshold_change_takes_effect_immediately() {
 fn single_slot_buffer() {
     let mut b: UnifiedStreamingBuffer<1> = UnifiedStreamingBuffer::new();
     assert_eq!(b.push(pt(0)), Ok(()));
-    assert_eq!(b.push(pt(1)), Err(BUFFER_FULL));
-    assert_eq!(collect(&b), vec![pt(0)]);
+    assert_eq!(b.push(pt(1)), Ok(()));
+    assert_eq!(collect(&b), vec![pt(1)]);
 }
 
 // -------------------------------------------------------------- pipeline
@@ -536,28 +533,25 @@ fn source_validation_rejects_non_finite() {
     assert_eq!(u.data().count(), 1);
 }
 
-fn source_limit<const N: usize>(limit: usize) {
+fn source_limit<const N: usize>(total: usize) {
     let mut s: StreamingDataSource<N> = StreamingDataSource::new(3);
-    for i in 0..limit {
+    for i in 0..total {
         assert_eq!(s.update(pt(i)), Ok(()));
-    }
-    for i in limit..limit + 3 {
-        assert_eq!(s.update(pt(i)), Err(BUFFER_FULL));
     }
     assert_eq!(
         s.data().collect::<Vec<_>>(),
-        (0..limit).map(pt).collect::<Vec<_>>()
+        (total - N..total).map(pt).collect::<Vec<_>>()
     );
-    assert_eq!(s.metrics().total_points, limit as u64);
-    assert_eq!(s.metrics().peak_memory_usage, limit * 8);
+    assert_eq!(s.metrics().total_points, total as u64);
+    assert_eq!(s.metrics().peak_memory_usage, N * 8);
     assert_eq!(s.metrics().avg_latency_us, 1000);
 }
 
 #[test]
 fn source_buffer_limits() {
-    source_limit::<8>(7);
-    source_limit::<64>(52);
-    source_limit::<256>(205);
+    source_limit::<8>(10);
+    source_limit::<64>(67);
+    source_limit::<256>(259);
 }
 
 // --------------------------------------------------------------- manager
