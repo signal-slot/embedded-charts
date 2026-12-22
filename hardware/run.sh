@@ -77,7 +77,8 @@ Check mode (check <board> <logfile> [<reference-file>]):
   name, on the fields name kind n radius ok draw fnv lit. The reference comes
   from <reference-file> or, without it, from
     cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
-        --example reference -- <board> [--features $RUN_FEATURES]
+        [--no-default-features --features $RUN_FEATURES] \
+        --example reference -- <board>
   Prints "MATCH <name>", "DIFF <name> <field>=<board>/<ref>...",
   "MISSING <name>" (a reference line absent from the log) or "NOREF <name>" (a
   log line without a reference line), then a summary. Exits 0 when all lines
@@ -93,7 +94,9 @@ Environment:
   RUN_BOOT_WAIT      m5stack-core-basic: seconds to wait for READY after the
                      port opened before sending anyway (15)
   RUN_FEATURES       cargo features for the firmware build (the math backend is
-                     a build-time choice) and for the reference
+                     a build-time choice) and for the reference; the reference
+                     is then built without chart-bench's default features, so
+                     name the backend here, e.g. RUN_FEATURES=libm-math
   RUN_FW_FEATURES    cargo features for the firmware build only, appended to
                      RUN_FEATURES there and never passed to the reference
                      (features chart-bench does not know), e.g.
@@ -190,11 +193,14 @@ check_mode() {
         [ -r "$ref" ] || die "cannot read reference '$ref'"
         clean <"$ref" >"$tmp/ref"
     else
-        local -a args=(-- "$board")
-        [ -n "${RUN_FEATURES:-}" ] && args+=(--features "$RUN_FEATURES")
-        say "reference: cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference ${args[*]}"
-        (cd "$repo" && "$CARGO" run -q --manifest-path hardware/chart-bench/Cargo.toml \
-            --example reference "${args[@]}") | clean >"$tmp/ref" ||
+        # The features are options of cargo, so they go before the --. Without
+        # --no-default-features, chart-bench's floating-point would stay on
+        # and win over the backend named here.
+        local -a args=(run -q --manifest-path hardware/chart-bench/Cargo.toml)
+        [ -n "${RUN_FEATURES:-}" ] && args+=(--no-default-features --features "$RUN_FEATURES")
+        args+=(--example reference -- "$board")
+        say "reference: cargo ${args[*]}"
+        (cd "$repo" && "$CARGO" "${args[@]}") | clean >"$tmp/ref" ||
             die "the host reference failed"
     fi
     clean <"$log" >"$tmp/log"
