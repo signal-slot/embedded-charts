@@ -5,7 +5,10 @@
 
 use cortex_m_rt::entry;
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::BinaryColor, primitives::Rectangle};
+use embedded_graphics::{
+    pixelcolor::BinaryColor,
+    primitives::{Circle, Primitive, PrimitiveStyle, Rectangle},
+};
 use panic_halt as _;
 use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
 use stm32f4xx_hal::{pac, prelude::*, rcc::Config};
@@ -56,7 +59,6 @@ fn main() -> ! {
         .build()
         .unwrap();
     let pie = PieChart::builder()
-        .center(Point::new(64, 32))
         .radius(28)
         .colors(&[BinaryColor::On, BinaryColor::Off])
         .build()
@@ -64,17 +66,25 @@ fn main() -> ! {
 
     loop {
         display.clear(BinaryColor::Off).unwrap();
-        let _ = line.draw(&line_data, line.config(), viewport, &mut display);
+        line.draw(&line_data, line.config(), viewport, &mut display)
+            .unwrap();
         display.flush().unwrap();
         delay.delay_ms(2000u32);
 
         display.clear(BinaryColor::Off).unwrap();
-        let _ = bar.draw(&bar_data, bar.config(), viewport, &mut display);
+        bar.draw(&bar_data, bar.config(), viewport, &mut display)
+            .unwrap();
         display.flush().unwrap();
         delay.delay_ms(2000u32);
 
         display.clear(BinaryColor::Off).unwrap();
-        let _ = pie.draw(&pie_data, pie.config(), viewport, &mut display);
+        pie.draw(&pie_data, pie.config(), viewport, &mut display)
+            .unwrap();
+        // The Off slices are invisible on a 1-bit panel without an outline.
+        Circle::with_center(Point::new(64, 32), 57)
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(&mut display)
+            .unwrap();
         display.flush().unwrap();
         delay.delay_ms(2000u32);
     }
