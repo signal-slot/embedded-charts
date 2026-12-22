@@ -1257,6 +1257,8 @@ Facts checked: `fluent` has no consumer outside `src/fluent.rs` and docs; the RE
 
 ### 15.4 Exact change list: `fluent-impl`
 
+**Status: done (2026-12-22, `a84c5fe`).** `fluent` stays public and unchanged in behaviour: `tests/fluent_api.rs` pins it, and its doc comments now say what the builders drop. `src/lib.rs`, `src/prelude.rs` and the CHANGELOG are unchanged (nothing removed or renamed). Open for the 1.0 owner: `build()` discards `data_from_tuples`, `series` and `title`, because `LineChart` and `BarChart` hold neither data nor a title; this list did not cover it. Setting `ChartConfig::title` does not draw a title for these two chart types either (their `draw` never reads it), so there is no built-in way to title a `fluent` chart.
+
 No `src/` behaviour change, no removal. Files:
 
 1. `tests/fluent_api.rs` (new): pin the kept surface by path. `use embedded_charts::fluent::{Chart, ChartPreset}`; build `Chart::line::<Rgb565>()...build()` and `Chart::bar::<Rgb565>()...build()` with `data_from_tuples`, `series`, `color`, `title`, `preset(ChartPreset::...)`, `line_width`, `with_markers`, `marker_size`, `bar_width`; call each `fluent::quick` function (`line_chart`, `professional_line_chart`, `bar_chart`, `embedded_line_chart` and any other `pub fn` in `src/fluent.rs:426-528`); name `FluentLineChartBuilder` and `FluentBarChartBuilder` in a type position; a wildcard-arm `match` on `ChartPreset`. Use `heapless` types only; no `alloc`, no `Vec`/`String` from std outside the test harness (the test file may use `std`).
