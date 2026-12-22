@@ -392,7 +392,16 @@ impl<const N: usize> Default for UnifiedStreamingBuffer<N> {
     }
 }
 
-/// Streaming data pipeline that connects data sources to animated charts.
+/// A holder for up to 8 streaming data sources.
+///
+/// # Source points are not passed on
+///
+/// The pipeline does not pass the points of its sources to its animator, so
+/// [`current_data`](Self::current_data) is always empty, whatever `T` is. The
+/// sources hold [`Point2D`], and the pipeline has no way to turn one into a
+/// `T`. Read each source instead: get it with
+/// [`source_mut`](Self::source_mut) and call
+/// [`data`](StreamingDataSource::data) on it.
 ///
 /// # Size
 ///
@@ -405,7 +414,7 @@ impl<const N: usize> Default for UnifiedStreamingBuffer<N> {
 pub struct StreamingDataPipeline<T: Copy + Clone + DataPoint, const N: usize> {
     /// Data sources feeding the pipeline
     sources: Vec<StreamingDataSource<N>, 8>,
-    /// Animation controller for smooth updates
+    /// Holds the items of `current_data`; nothing pushes into it
     animation: crate::animation::StreamingAnimator<T>,
     /// Pipeline configuration
     config: PipelineConfig,
@@ -548,6 +557,11 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     }
 
     /// Add a data source to the pipeline
+    ///
+    /// Points the source already holds, or receives later, are not passed on:
+    /// [`current_data`](Self::current_data) stays empty. Read them with
+    /// [`source_mut`](Self::source_mut) and
+    /// [`StreamingDataSource::data`].
     pub fn add_source(&mut self, source: StreamingDataSource<N>) -> ChartResult<usize> {
         if self.sources.len() >= self.config.max_sources {
             return Err(ChartError::DataError(DataError::BufferFull));
@@ -588,7 +602,11 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
         self.sources.get_mut(index)
     }
 
-    /// Update the pipeline with new data
+    /// Update the pipeline
+    ///
+    /// No source point is read or passed to the animator, so
+    /// [`current_data`](Self::current_data) stays empty. `delta_time` changes
+    /// no data, and the result is always `Ok(false)`.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<bool> {
         let start_time = self.get_current_time_us();
         let mut updated = false;
@@ -607,7 +625,14 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
         Ok(updated)
     }
 
-    /// Get current data from the pipeline
+    /// The pipeline's animator data: **always empty**
+    ///
+    /// Nothing adds points to the animator, so the iterator yields no item,
+    /// also after points were fed to the sources and
+    /// [`update`](Self::update) was called. To read the points, take each
+    /// source with [`source_mut`](Self::source_mut) (indices `0` to
+    /// [`source_count`](Self::source_count)` - 1`) and call
+    /// [`StreamingDataSource::data`].
     pub fn current_data(&self) -> impl Iterator<Item = T> + '_ {
         self.animation.current_data()
     }
