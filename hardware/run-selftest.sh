@@ -193,6 +193,48 @@ else
 fi
 expect "--help documents RUN_FW_FEATURES" 0 'RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153' "$run" --help
 
+# --------------------------------------- RUN_FEATURES, the real reference
+# The logs here are host output of the reference, not board logs.
+real_cargo=${CARGO:-cargo}
+if command -v "$real_cargo" >/dev/null; then
+    # Runs the real cargo and keeps a copy of what the reference printed.
+    cat >"$tmp/cargo-tee" <<'EOF'
+#!/usr/bin/env bash
+set -o pipefail
+"$REAL_CARGO" "$@" | tee "$FAKE_DIR/reference.out"
+EOF
+    chmod +x "$tmp/cargo-tee"
+    # real_ref <backend> <RUN_FEATURES value> [<cargo feature options>...]
+    real_ref() {
+        local backend=$1 feats=$2 host=$tmp/host-output-$1.log n
+        shift 2
+        if ! (cd "$here/.." && "$real_cargo" run -q --manifest-path hardware/chart-bench/Cargo.toml \
+            "$@" --example reference -- frdm-mcxa153) >"$host" 2>"$tmp/err"; then
+            fail "host reference, $backend: cargo failed"
+            sed 's/^/     | /' "$tmp/err"
+            return
+        fi
+        n=$(grep -c '^RUN ' "$host" || true)
+        rm -f "$tmp/reference.out"
+        expect "check against the host reference, RUN_FEATURES='$feats'" 0 \
+            "^check frdm-mcxa153: $n match, 0 bad" \
+            env FAKE_DIR="$tmp" REAL_CARGO="$real_cargo" CARGO="$tmp/cargo-tee" \
+            RUN_FEATURES="$feats" "$run" check frdm-mcxa153 "$host"
+        if [ "$n" -gt 0 ] && [ "$(grep -c '^MATCH ' "$tmp/out")" = "$n" ] &&
+            [ "$(wc -l <"$tmp/out")" = $((n + 1)) ] &&
+            grep -qx "READY board=frdm-mcxa153 backend=$backend" "$tmp/reference.out"; then
+            pass "RUN_FEATURES='$feats': the reference is backend=$backend, only MATCH lines"
+        else
+            fail "RUN_FEATURES='$feats': wanted backend=$backend and $n MATCH lines"
+        fi
+    }
+    real_ref floating-point ''
+    real_ref floating-point floating-point
+    real_ref libm-math libm-math --no-default-features --features libm-math
+else
+    printf 'skip check against the host reference (no cargo)\n'
+fi
+
 # ----------------------------------------------------------------- run mode
 # A fake probe-rs: like the real one, it reads input for the RTT down channel
 # only when stdin and stdout are terminals, and never exits on its own.
