@@ -1,5 +1,11 @@
 //! Bubble chart example demonstrating size mapping for data visualization.
+//!
+//! Each bubble's size and shade both follow its y value: the higher the point,
+//! the larger and darker the bubble. The legend lists the four shades.
+//!
+//! Run with: cargo run --example bubble_chart --features std,scatter
 
+use embedded_charts::legend::types::SymbolShape;
 use embedded_charts::legend::{
     Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
     StandardLegendBuilder, StandardLegendRenderer,
@@ -39,22 +45,15 @@ fn main() -> ChartResult<()> {
     }
 
     // Create color palette for the bubbles
+    let light_blue = Rgb565::new(173 >> 3, 216 >> 2, 230 >> 3);
+    let medium_blue = Rgb565::new(100 >> 3, 149 >> 2, 237 >> 3);
+    let dark_blue = Rgb565::new(0, 0, 139 >> 3);
     let mut colors = Vec::<Rgb565, 16>::new();
-    colors
-        .push(Rgb565::new(173 >> 3, 216 >> 2, 230 >> 3)) // Light blue
-        .map_err(|_| ChartError::MemoryFull)?;
-    colors
-        .push(Rgb565::new(100 >> 3, 149 >> 2, 237 >> 3)) // Medium blue
-        .map_err(|_| ChartError::MemoryFull)?;
-    colors
-        .push(Rgb565::BLUE)
-        .map_err(|_| ChartError::MemoryFull)?;
-    colors
-        .push(Rgb565::new(0 >> 3, 0 >> 2, 139 >> 3)) // Dark blue
-        .map_err(|_| ChartError::MemoryFull)?;
-    colors
-        .push(Rgb565::CSS_NAVY)
-        .map_err(|_| ChartError::MemoryFull)?;
+    // Value-based mapping splits the y range (8 to 50) evenly over the entries,
+    // and only the maximum reaches the last one: it repeats the dark blue.
+    for color in [light_blue, medium_blue, Rgb565::BLUE, dark_blue, dark_blue] {
+        colors.push(color).map_err(|_| ChartError::MemoryFull)?;
+    }
 
     // Create color mapping
     let color_mapping = ColorMapping {
@@ -84,8 +83,10 @@ fn main() -> ChartResult<()> {
     let legend = StandardLegendBuilder::new()
         .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
-        .add_line_entry("Bubble Size", Rgb565::BLUE)?
-        .add_line_entry("Value Range", Rgb565::CSS_MEDIUM_BLUE)?
+        .add_custom_entry("y = 8 to 18", light_blue, SymbolShape::Circle, 5)?
+        .add_custom_entry("y = 20 to 25", medium_blue, SymbolShape::Circle, 7)?
+        .add_custom_entry("y = 30 to 35", Rgb565::BLUE, SymbolShape::Circle, 9)?
+        .add_custom_entry("y = 40 to 50", dark_blue, SymbolShape::Circle, 11)?
         .professional_style()
         .build()?;
 
@@ -126,7 +127,7 @@ fn main() -> ChartResult<()> {
 #[cfg(not(feature = "std"))]
 fn main() {
     println!("This example requires the 'std' feature to be enabled.");
-    println!("Run with: cargo run --example bubble_chart --features std");
+    println!("Run with: cargo run --example bubble_chart --features std,scatter");
 }
 
 #[cfg(test)]
