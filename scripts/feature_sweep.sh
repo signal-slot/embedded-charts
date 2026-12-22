@@ -22,6 +22,9 @@
 #   -k          keep going (the default); the exit status is still nonzero if
 #               anything failed.
 #
+# Builds in target/feature-sweep-build/, so `cargo clean` never touches your own
+# build output; with CARGO_TARGET_DIR set, in $CARGO_TARGET_DIR/feature-sweep-build/.
+#
 # Logs go to target/feature-sweep/. A summary table of failing combinations
 # (target | features | step | first error) is printed at the end.
 
@@ -74,7 +77,7 @@ while [ $# -gt 0 ]; do
         --quick) quick=1 ;;
         -k) ;;
         --first-error) first_error "${2:?--first-error needs a LOG}"; exit 0 ;;
-        -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "error: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -82,7 +85,7 @@ done
 if [ $((sel_host + sel_thumb)) -gt 0 ]; then do_host=$sel_host; do_thumb=$sel_thumb; fi
 
 single="line bar pie donut scatter gauge custom heatmap box-plot error-bars interaction stacked-bars stacked-lines stacked-charts color-support anti-aliasing animations smooth-curves static-only minimal-memory"
-chart="line bar donut scatter gauge custom heatmap box-plot error-bars interaction stacked-bars stacked-lines"
+chart="line bar donut scatter gauge custom heatmap box-plot error-bars interaction stacked-bars stacked-lines pie stacked-charts"
 backends="floating-point libm-math fixed-point integer-math cordic-math"
 if [ "$quick" = 1 ]; then
     # one representative backend per chart feature, rotating through the
@@ -90,6 +93,10 @@ if [ "$quick" = 1 ]; then
     backends_quick=(libm-math fixed-point integer-math cordic-math)
 fi
 thumbs="thumbv6m-none-eabi thumbv8m.main-none-eabi"
+
+# A directory of our own, also below a caller's CARGO_TARGET_DIR: host_combo runs
+# `cargo clean`, which must not delete what the caller built.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/target}/feature-sweep-build"
 
 logdir="$repo_root/target/feature-sweep"
 rm -rf "$logdir"; mkdir -p "$logdir"
