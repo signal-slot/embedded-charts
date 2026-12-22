@@ -246,9 +246,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
     ///
     /// A vertical legend is as wide as its widest visible entry:
     /// `symbol_width + symbol_text_gap`, then `char_width` per character of its
-    /// label. [`DefaultLegendRenderer`] starts a label at 25 px with a 6 px font
-    /// whatever the style says, so a labelled entry is never counted as narrower
-    /// than that; this only matters for styles narrower than the default.
+    /// label, with the minimum spacing and character width that
+    /// [`DefaultLegendRenderer`] draws with.
     ///
     /// `TextStyle::max_text_width` is not used: labels are never cut, so a
     /// longer label makes the legend wider.
@@ -273,15 +272,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
                     .entries
                     .iter()
                     .filter(|e| e.visible)
-                    .map(|e| {
-                        let reserved = LegendEntry::calculate_size(e, &self.style).width;
-                        let drawn = match e.label.as_str() {
-                            "" => 0,
-                            label => RENDERED_TEXT_X
-                                .saturating_add(text_width(label, RENDERED_CHAR_WIDTH)),
-                        };
-                        reserved.max(drawn)
-                    })
+                    .map(|e| LegendEntry::calculate_size(e, &self.style).width)
                     .fold(0, u32::max);
                 let height = n
                     .saturating_mul(self.style.text.line_height)
@@ -295,9 +286,11 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
                     .iter()
                     .filter(|e| e.visible)
                     .map(|e| {
-                        sp.symbol_width
-                            .saturating_add(sp.symbol_text_gap)
-                            .saturating_add(text_width(&e.label, self.style.text.char_width))
+                        crate::legend::traits::entry_width(
+                            sp,
+                            self.style.text.char_width,
+                            e.label.chars().count(),
+                        )
                     })
                     .fold(0u32, |a, w| a.saturating_add(w));
                 let spacing_width = (n - 1).saturating_mul(sp.entry_spacing);
@@ -305,16 +298,6 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
             }
         }
     }
-}
-
-/// Where the legend renderers start a label within its entry, and the width of
-/// one glyph of the font they draw it in.
-const RENDERED_TEXT_X: u32 = 25;
-const RENDERED_CHAR_WIDTH: u32 = 6;
-
-/// Width of `label` in a fixed-width font: one `char_width` cell per character.
-pub(crate) fn text_width(label: &str, char_width: u32) -> u32 {
-    (label.chars().count() as u32).saturating_mul(char_width)
 }
 
 impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
@@ -345,12 +328,11 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = text_width(&self.label, style.text.char_width);
-        let total_width = style
-            .spacing
-            .symbol_width
-            .saturating_add(style.spacing.symbol_text_gap)
-            .saturating_add(text_width);
+        let total_width = crate::legend::traits::entry_width(
+            &style.spacing,
+            style.text.char_width,
+            self.label.chars().count(),
+        );
         Size::new(total_width, style.text.line_height)
     }
 
