@@ -23,7 +23,9 @@ renderer=none) into the directory, creating it. Prints one line per frame,
 `REF scn=<name> fnv=<8 hex> file=<path>`. Colours are the logical Rgb565
 values as 8-bit RGB (the panel's BGR order and inversion are not applied).
 Kernel frames are black below the label strip, because the kernels draw
-nothing on the panel.
+nothing on the panel. Each frame is what a freshly reset board shows: on the
+board a run clears only its own chart area (kernels none) and the strip, so
+charts of earlier runs stay until a reset.
 
 The `fnv` is render's own picture hash (FNV-1a over the x, y and Rgb565 value
 of every pixel drawn, in draw order; for `k_*` the result bits, hashed with

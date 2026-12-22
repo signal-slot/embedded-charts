@@ -196,8 +196,9 @@ inside the bottom edge, as in the reference.
 
 1. Take a fixed-exposure still as in "Access".
 2. Show a known frame on the panel: a bright one is easiest (e.g. `scn bar`
-   then `run 1`, see [camera-check/README.md](camera-check/README.md)), and
-   render its reference.
+   then `run 1` after a reset, so no earlier chart is left on the panel, see
+   [camera-check/README.md](camera-check/README.md)), and render its
+   reference.
 3. Run `camera-compare` with `--corners` set to the old corners (from
    `tailvision-02.toml`) and `--save-warped warped.png --save-diff diff.png`.
    Look at `warped.png` next to the reference: content cut off at an edge
@@ -250,6 +251,10 @@ Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
   2026-12-13 corners are kept in the file and are stale.
 
 ## Compare results
+
+If a still is dark, or a check fails with `present=0/n`, see
+[camera-check/README.md](camera-check/README.md) "Dark picture" for how to
+tell a dark panel from a failed check.
 
 ### 2026-12-22, 01:44-01:47 UTC: refit not possible, panel dark
 
