@@ -4,8 +4,8 @@
 //! various interpolation algorithms. It extends the basic line chart functionality
 //! with advanced curve generation capabilities.
 
-use crate::chart::line::{LineChart, LineChartBuilder, LineChartStyle, MarkerStyle};
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
+use crate::chart::line::{LineChart, LineChartBuilder, LineChartStyle, LineView, MarkerStyle};
+use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
 use crate::data::{DataPoint, DataSeries, Point2D};
 use crate::error::{ChartError, ChartResult};
 use crate::math::interpolation::{InterpolationConfig, InterpolationType};
@@ -155,61 +155,17 @@ where
         )
     }
 
-    /// Transform a data point to screen coordinates using the same logic as LineChart
+    /// Screen position of a data point, as the base chart maps it.
+    #[cfg(test)]
     fn transform_curve_point(
         &self,
         point: &Point2D,
         data_bounds: &crate::data::DataBounds<f32, f32>,
         viewport: embedded_graphics::primitives::Rectangle,
     ) -> embedded_graphics::prelude::Point {
-        use crate::math::NumericConversion;
-
-        // Convert to math abstraction layer (same as LineChart)
-        let data_x = point.x.to_number();
-        let data_y = point.y.to_number();
-
-        // Use the same bounds as LineChart would
-        let min_x = data_bounds.min_x.to_number();
-        let max_x = data_bounds.max_x.to_number();
-        let min_y = data_bounds.min_y.to_number();
-        let max_y = data_bounds.max_y.to_number();
-
-        // Apply margins to get the actual drawing area (same as LineChart)
-        let draw_area = self.base_chart.config().margins.apply_to(viewport);
-
-        // Normalize to 0-1 range using math abstraction (same as LineChart)
-        let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
-            // Subtract in f32: under the fixed-point and integer backends the
-            // difference of two extreme values overflows the number type.
-            let range_x = f32::from_number(max_x) - f32::from_number(min_x);
-            let offset_x = f32::from_number(data_x) - f32::from_number(min_x);
-            (offset_x / range_x).to_number()
-        } else {
-            0.5f32.to_number()
-        };
-
-        let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
-            let range_y = f32::from_number(max_y) - f32::from_number(min_y);
-            let offset_y = f32::from_number(data_y) - f32::from_number(min_y);
-            (offset_y / range_y).to_number()
-        } else {
-            0.5f32.to_number()
-        };
-
-        // Transform to screen coordinates (Y is flipped) - same as LineChart
-        let norm_x_f32 = f32::from_number(norm_x);
-        let norm_y_f32 = f32::from_number(norm_y);
-
-        let screen_x = draw_area
-            .top_left
-            .x
-            .saturating_add((norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32);
-        let screen_y = (draw_area.top_left.y as i64 + draw_area.size.height as i64
-            - 1
-            - (norm_y_f32 * (draw_area.size.height as f32 - 1.0)).clamp(-2.0e9, 2.0e9) as i64)
-            .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-
-        embedded_graphics::prelude::Point::new(screen_x, screen_y)
+        self.base_chart
+            .view()
+            .transform_point(point, data_bounds, viewport)
     }
 }
 
@@ -252,72 +208,26 @@ where
             return self.base_chart.draw(data, config, viewport, target);
         }
 
-        // Draw the smooth curve (without markers) in its own frame: the
-        // interpolated series lives there only while the curve is drawn.
+        // In its own frame: the interpolated series lives there only.
         draw_curve(
-            self.base_chart.style(),
+            &self.base_chart,
             &self.interpolation_config,
             data.as_slice(),
             config,
             viewport,
             target,
-        )?;
-
-        // Now draw markers at original data points manually
-        let original_markers = self.base_chart.style().markers;
-        if let Some(marker_style) = original_markers {
-            if marker_style.visible {
-                use embedded_graphics::primitives::{Circle, PrimitiveStyle};
-
-                let data_bounds = data.bounds()?;
-
-                for original_point in data.iter() {
-                    // Convert to Point2D for transformation
-                    let point_2d = crate::data::Point2D::new(original_point.x, original_point.y);
-                    // Transform original data point to screen coordinates
-                    let screen_point =
-                        self.transform_curve_point(&point_2d, &data_bounds, viewport);
-
-                    // A marker whose circle could overflow the i32 geometry of
-                    // the target (extreme viewport or size) is skipped.
-                    const LIMIT: i32 = i32::MAX / 4;
-                    if screen_point.x.unsigned_abs() > LIMIT as u32
-                        || screen_point.y.unsigned_abs() > LIMIT as u32
-                        || marker_style.size > LIMIT as u32
-                    {
-                        continue;
-                    }
-
-                    // Draw marker
-                    let marker_primitive_style = PrimitiveStyle::with_fill(marker_style.color);
-                    let radius = marker_style.size / 2;
-
-                    Circle::new(
-                        embedded_graphics::prelude::Point::new(
-                            screen_point.x - radius as i32,
-                            screen_point.y - radius as i32,
-                        ),
-                        marker_style.size,
-                    )
-                    .into_styled(marker_primitive_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
-                }
-            }
-        }
-
-        Ok(())
+        )
     }
 }
 
-/// Interpolate `points` and draw the result as a plain line chart without
-/// markers, with the line style of `style`.
+/// Interpolate `points` and draw the result the way a line chart does: with
+/// the axes, grid and style of `base`, and its markers at `points`.
 ///
-/// Kept out of line so the 2 KiB interpolated series and the temporary
-/// [`LineChart`] are not part of the caller's frame while it draws markers.
+/// Kept out of line so the 2 KiB interpolated series is not part of the
+/// frame of the single-point path. The axes and grid stay borrowed.
 #[inline(never)]
 fn draw_curve<C, D>(
-    style: &LineChartStyle<C>,
+    base: &LineChart<C>,
     interpolation: &InterpolationConfig,
     points: &[Point2D],
     config: &ChartConfig<C>,
@@ -328,26 +238,39 @@ where
     C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
     D: DrawTarget<Color = C>,
 {
-    // Interpolate straight into the series the line chart draws from: no
+    // Interpolate straight into the series the curve is drawn from: no
     // intermediate `Vec<Point2D, 512>` and no copy of the input series. The
     // 256-point capacity is the limit the previous path hit when it copied the
     // interpolated points into such a series, so the errors are unchanged.
     let mut curve_data = crate::data::series::StaticDataSeries::<Point2D, 256>::new();
     interpolate_into(points, interpolation, &mut curve_data)?;
 
-    // Same chart the previous code ended up with: the base line color and
-    // width, the area filled with the fill color (or the line color when no
-    // fill color is set) if area filling is on, no markers, no smoothing.
-    let mut builder = LineChart::builder()
-        .line_color(style.line_color)
-        .line_width(style.line_width)
-        .smooth(false); // Already interpolated
-    if style.fill_area {
-        builder = builder.fill_area(style.fill_color.unwrap_or(style.line_color));
-    }
-    let temp_chart = builder.build()?;
+    // The base style, except that the line is not smoothed again, its width is
+    // limited as in the builder, and an area without a fill color is filled
+    // with the line color.
+    let style = LineChartStyle {
+        line_width: base.style().line_width.clamp(1, 10),
+        fill_color: Some(base.style().fill_color.unwrap_or(base.style().line_color)),
+        smooth: false,
+        ..*base.style()
+    };
 
-    temp_chart.draw(&curve_data, config, viewport, target)
+    // Axes and grid are placed with the chart's margins, so the curve has to
+    // be too. Without them it keeps the default margins it was always drawn
+    // with, whatever the chart's margins are.
+    let default_margins = Margins::default();
+    let margins = if base.has_axes_or_grid() {
+        &base.config().margins
+    } else {
+        &default_margins
+    };
+
+    LineView {
+        chart: base,
+        style: &style,
+        margins,
+    }
+    .draw(curve_data.as_slice(), points, config, viewport, target)
 }
 
 /// Push one interpolated point, mapping a full series to `MemoryFull`.
@@ -616,19 +539,19 @@ where
         self
     }
 
-    /// Set the grid system.
+    /// Set the grid system, drawn behind the curve as in [`LineChart`].
     pub fn with_grid(mut self, grid: crate::grid::GridSystem<C>) -> Self {
         self.line_builder = self.line_builder.with_grid(grid);
         self
     }
 
-    /// Set the X-axis configuration.
+    /// Set the X-axis. The curve is scaled to its range, as in [`LineChart`].
     pub fn with_x_axis(mut self, axis: crate::axes::LinearAxis<f32, C>) -> Self {
         self.line_builder = self.line_builder.with_x_axis(axis);
         self
     }
 
-    /// Set the Y-axis configuration.
+    /// Set the Y-axis. The curve is scaled to its range, as in [`LineChart`].
     pub fn with_y_axis(mut self, axis: crate::axes::LinearAxis<f32, C>) -> Self {
         self.line_builder = self.line_builder.with_y_axis(axis);
         self
@@ -657,7 +580,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chart::traits::Margins;
     use crate::data::series::StaticDataSeries;
     use crate::data::DataBounds;
     use crate::math::interpolation::CurveInterpolator;

@@ -272,6 +272,18 @@ pub enum MarkerShape {
     Triangle,
 }
 
+/// What a line chart draws, borrowed: the drawing code of [`LineChart`].
+///
+/// [`CurveChart`](crate::chart::CurveChart) draws through it too, with its
+/// own style but the axes and grid of its base chart, so neither is copied.
+pub(super) struct LineView<'a, C: PixelColor> {
+    /// The chart whose axes and grid are drawn.
+    pub(super) chart: &'a LineChart<C>,
+    pub(super) style: &'a LineChartStyle<C>,
+    /// Margins the data is mapped with.
+    pub(super) margins: &'a Margins,
+}
+
 /// Widest stroke drawn; wider values are clamped.
 const MAX_STROKE_WIDTH: u32 = 255;
 
@@ -451,8 +463,27 @@ where
         self.grid.as_ref()
     }
 
+    /// Whether the chart has an axis or a grid, visible or not.
+    pub(super) fn has_axes_or_grid(&self) -> bool {
+        self.x_axis.is_some() || self.y_axis.is_some() || self.grid.is_some()
+    }
+
+    /// Borrow everything the drawing code needs.
+    pub(super) fn view(&self) -> LineView<'_, C> {
+        LineView {
+            chart: self,
+            style: &self.style,
+            margins: &self.config.margins,
+        }
+    }
+}
+
+impl<C: PixelColor> LineView<'_, C>
+where
+    C: From<embedded_graphics::pixelcolor::Rgb565>,
+{
     /// Transform data coordinates to screen coordinates using math abstraction
-    fn transform_point<P>(
+    pub(super) fn transform_point<P>(
         &self,
         point: &P,
         data_bounds: &DataBounds<P::X, P::Y>,
@@ -468,7 +499,7 @@ where
         let data_y = point.y().into().to_number();
 
         // Use axis ranges if available, otherwise fall back to data bounds
-        let (min_x, max_x) = if let Some(ref x_axis) = self.x_axis {
+        let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
             let axis_min: f32 = x_axis.min();
             let axis_max: f32 = x_axis.max();
             (axis_min.to_number(), axis_max.to_number())
@@ -479,7 +510,7 @@ where
             )
         };
 
-        let (min_y, max_y) = if let Some(ref y_axis) = self.y_axis {
+        let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
             let axis_min: f32 = y_axis.min();
             let axis_max: f32 = y_axis.max();
             (axis_min.to_number(), axis_max.to_number())
@@ -491,7 +522,7 @@ where
         };
 
         // Apply margins to get the actual drawing area
-        let draw_area = self.config.margins.apply_to(viewport);
+        let draw_area = self.margins.apply_to(viewport);
 
         // Normalize to 0-1 range using math abstraction
         let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
@@ -567,7 +598,7 @@ where
         let data_x = point.x().into().to_number();
         let data_y = point.y().into().to_number();
 
-        let (min_x, max_x) = if let Some(ref x_axis) = self.x_axis {
+        let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
             let axis_min: f32 = x_axis.min();
             let axis_max: f32 = x_axis.max();
             (axis_min.to_number(), axis_max.to_number())
@@ -577,7 +608,7 @@ where
                 data_bounds.max_x.into().to_number(),
             )
         };
-        let (min_y, max_y) = if let Some(ref y_axis) = self.y_axis {
+        let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
             let axis_min: f32 = y_axis.min();
             let axis_max: f32 = y_axis.max();
             (axis_min.to_number(), axis_max.to_number())
@@ -588,7 +619,7 @@ where
             )
         };
 
-        let draw_area = self.config.margins.apply_to(viewport);
+        let draw_area = self.margins.apply_to(viewport);
 
         let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
             f32::from_number(data_x - min_x) / f32::from_number(max_x - min_x)
@@ -814,7 +845,7 @@ where
         }
 
         // Get the chart area (with margins applied)
-        let chart_area = self.config.margins.apply_to(viewport);
+        let chart_area = self.margins.apply_to(viewport);
         if chart_area.size.width == 0 || chart_area.size.height == 0 {
             return Ok(());
         }
@@ -897,6 +928,141 @@ where
 
         Ok(())
     }
+
+    /// Draw the whole chart: background, grid, area fill and line through
+    /// `points`, markers at `marker_points`, then the axes on top.
+    ///
+    /// The markers are mapped with the bounds of `points`, like the line.
+    pub(super) fn draw<D>(
+        &self,
+        points: &[crate::data::point::Point2D],
+        marker_points: &[crate::data::point::Point2D],
+        config: &ChartConfig<C>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        C: 'static,
+        D: DrawTarget<Color = C>,
+    {
+        // Calculate data bounds (through the slice: `data.bounds()` iterates
+        // over a copy of the whole series)
+        let data_bounds = crate::data::bounds::calculate_bounds(points.iter().copied())?;
+
+        // A viewport reaching beyond +-2^20 is not a display: line and
+        // arithmetic in embedded-graphics overflow `i32` there. Draw nothing.
+        const LIMIT: i64 = 1 << 20;
+        let far_x = viewport.top_left.x as i64 + viewport.size.width as i64;
+        let far_y = viewport.top_left.y as i64 + viewport.size.height as i64;
+        if (viewport.top_left.x as i64) < -LIMIT
+            || (viewport.top_left.y as i64) < -LIMIT
+            || far_x > LIMIT
+            || far_y > LIMIT
+        {
+            return Ok(());
+        }
+
+        // Draw background if specified
+        if let Some(bg_color) = config.background_color {
+            Rectangle::new(viewport.top_left, viewport.size)
+                .into_styled(PrimitiveStyle::with_fill(bg_color))
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
+
+        // Margins that leave no plot area: nothing more to draw.
+        let plot = self.margins.apply_to(viewport);
+        if plot.size.width == 0 || plot.size.height == 0 {
+            return Ok(());
+        }
+
+        // First, draw grid lines from axes (background layer)
+        {
+            let chart_area = config.margins.apply_to(viewport);
+
+            // Draw grid lines from X-axis
+            if let Some(ref x_axis) = self.chart.x_axis {
+                x_axis.draw_grid_lines(chart_area, chart_area, target)?;
+            }
+
+            // Draw grid lines from Y-axis
+            if let Some(ref y_axis) = self.chart.y_axis {
+                y_axis.draw_grid_lines(chart_area, chart_area, target)?;
+            }
+        }
+
+        // Draw grid if present (legacy grid system)
+        if let Some(ref grid) = self.chart.grid {
+            let chart_area = config.margins.apply_to(viewport);
+            grid.draw(chart_area, target)?;
+        }
+
+        // Lines, area fill and markers are drawn while iterating over the
+        // data: no screen-point buffer and no copy of the series, so the
+        // draw path's stack use does not grow with the series capacity.
+        let to_screen =
+            |p: &crate::data::point::Point2D| self.transform_point(p, &data_bounds, viewport);
+
+        #[cfg(feature = "anti-aliasing")]
+        let anti_alias = self.style.anti_alias.as_ref();
+        #[cfg(not(feature = "anti-aliasing"))]
+        let anti_alias: Option<&()> = None;
+
+        if self.style.smooth && points.len() > 2 {
+            // The smoothing buffers live in their own frame, so they only
+            // cost stack when smoothing is on.
+            self.draw_smoothed(points, &data_bounds, viewport, anti_alias.is_none(), target)?;
+        } else {
+            if self.style.fill_area {
+                if let Some(fill_color) = self.style.fill_color {
+                    self.draw_area_fill(
+                        || points.iter().map(to_screen),
+                        fill_color,
+                        viewport,
+                        target,
+                    )?;
+                }
+            }
+            if anti_alias.is_none() {
+                self.draw_polyline(points.iter().map(to_screen), target)?;
+            }
+        }
+
+        // Anti-aliased lines always follow the raw data points.
+        #[cfg(feature = "anti-aliasing")]
+        if let Some(aa) = anti_alias {
+            crate::render::aa::draw_aa_polyline_iter(
+                points
+                    .iter()
+                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
+                self.style.line_width as f32,
+                self.style.line_color,
+                aa,
+                target,
+            )
+            .map_err(|_| ChartError::RenderingError)?;
+        }
+
+        // Draw markers
+        self.draw_markers(marker_points, &data_bounds, viewport, target)?;
+
+        // Finally, draw axis lines, ticks, and labels (foreground layer)
+        {
+            let chart_area = config.margins.apply_to(viewport);
+
+            // Draw X-axis (without grid lines)
+            if let Some(ref x_axis) = self.chart.x_axis {
+                x_axis.draw_axis_only(chart_area, target)?;
+            }
+
+            // Draw Y-axis (without grid lines)
+            if let Some(ref y_axis) = self.chart.y_axis {
+                y_axis.draw_axis_only(chart_area, target)?;
+            }
+        }
+
+        Ok(())
+    }
 }
 
 impl<C: PixelColor> Default for LineChart<C>
@@ -933,124 +1099,8 @@ where
             return Err(ChartError::InsufficientData);
         }
 
-        // Calculate data bounds (through the slice: `data.bounds()` iterates
-        // over a copy of the whole series)
-        let data_bounds = crate::data::bounds::calculate_bounds(data.as_slice().iter().copied())?;
-
-        // A viewport reaching beyond +-2^20 is not a display: line and
-        // arithmetic in embedded-graphics overflow `i32` there. Draw nothing.
-        const LIMIT: i64 = 1 << 20;
-        let far_x = viewport.top_left.x as i64 + viewport.size.width as i64;
-        let far_y = viewport.top_left.y as i64 + viewport.size.height as i64;
-        if (viewport.top_left.x as i64) < -LIMIT
-            || (viewport.top_left.y as i64) < -LIMIT
-            || far_x > LIMIT
-            || far_y > LIMIT
-        {
-            return Ok(());
-        }
-
-        // Draw background if specified
-        if let Some(bg_color) = config.background_color {
-            Rectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
-        }
-
-        // Margins that leave no plot area: nothing more to draw.
-        let plot = self.config.margins.apply_to(viewport);
-        if plot.size.width == 0 || plot.size.height == 0 {
-            return Ok(());
-        }
-
-        // First, draw grid lines from axes (background layer)
-        {
-            let chart_area = config.margins.apply_to(viewport);
-
-            // Draw grid lines from X-axis
-            if let Some(ref x_axis) = self.x_axis {
-                x_axis.draw_grid_lines(chart_area, chart_area, target)?;
-            }
-
-            // Draw grid lines from Y-axis
-            if let Some(ref y_axis) = self.y_axis {
-                y_axis.draw_grid_lines(chart_area, chart_area, target)?;
-            }
-        }
-
-        // Draw grid if present (legacy grid system)
-        if let Some(ref grid) = self.grid {
-            let chart_area = config.margins.apply_to(viewport);
-            grid.draw(chart_area, target)?;
-        }
-
-        // Lines, area fill and markers are drawn while iterating over the
-        // data: no screen-point buffer and no copy of the series, so the
-        // draw path's stack use does not grow with the series capacity.
         let points = data.as_slice();
-        let to_screen =
-            |p: &crate::data::point::Point2D| self.transform_point(p, &data_bounds, viewport);
-
-        #[cfg(feature = "anti-aliasing")]
-        let anti_alias = self.style.anti_alias.as_ref();
-        #[cfg(not(feature = "anti-aliasing"))]
-        let anti_alias: Option<&()> = None;
-
-        if self.style.smooth && data.len() > 2 {
-            // The smoothing buffers live in their own frame, so they only
-            // cost stack when smoothing is on.
-            self.draw_smoothed(points, &data_bounds, viewport, anti_alias.is_none(), target)?;
-        } else {
-            if self.style.fill_area {
-                if let Some(fill_color) = self.style.fill_color {
-                    self.draw_area_fill(
-                        || points.iter().map(to_screen),
-                        fill_color,
-                        viewport,
-                        target,
-                    )?;
-                }
-            }
-            if anti_alias.is_none() {
-                self.draw_polyline(points.iter().map(to_screen), target)?;
-            }
-        }
-
-        // Anti-aliased lines always follow the raw data points.
-        #[cfg(feature = "anti-aliasing")]
-        if let Some(aa) = anti_alias {
-            crate::render::aa::draw_aa_polyline_iter(
-                points
-                    .iter()
-                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
-                self.style.line_width as f32,
-                self.style.line_color,
-                aa,
-                target,
-            )
-            .map_err(|_| ChartError::RenderingError)?;
-        }
-
-        // Draw markers
-        self.draw_markers(points, &data_bounds, viewport, target)?;
-
-        // Finally, draw axis lines, ticks, and labels (foreground layer)
-        {
-            let chart_area = config.margins.apply_to(viewport);
-
-            // Draw X-axis (without grid lines)
-            if let Some(ref x_axis) = self.x_axis {
-                x_axis.draw_axis_only(chart_area, target)?;
-            }
-
-            // Draw Y-axis (without grid lines)
-            if let Some(ref y_axis) = self.y_axis {
-                y_axis.draw_axis_only(chart_area, target)?;
-            }
-        }
-
-        Ok(())
+        self.view().draw(points, points, config, viewport, target)
     }
 }
 
@@ -1778,13 +1828,13 @@ mod tests {
 
         // Test origin point
         let point = Point2D::new(0.0, 0.0);
-        let screen_point = chart.transform_point(&point, &bounds, viewport);
+        let screen_point = chart.view().transform_point(&point, &bounds, viewport);
         assert_eq!(screen_point.x, 10); // Left margin
         assert_eq!(screen_point.y, 89); // Bottom minus margin
 
         // Test max point
         let point = Point2D::new(10.0, 20.0);
-        let screen_point = chart.transform_point(&point, &bounds, viewport);
+        let screen_point = chart.view().transform_point(&point, &bounds, viewport);
         assert_eq!(screen_point.x, 189); // Right minus margin
         assert_eq!(screen_point.y, 10); // Top margin
     }
@@ -1803,7 +1853,7 @@ mod tests {
         };
 
         let point = Point2D::new(5.0, 10.0);
-        let screen_point = chart.transform_point(&point, &bounds, viewport);
+        let screen_point = chart.view().transform_point(&point, &bounds, viewport);
 
         // Should center the point
         assert_eq!(screen_point.x, 99); // Center X
@@ -2142,7 +2192,7 @@ mod tests {
 
         // Test origin point (0,0) which should be in the center
         let point = Point2D::new(0.0, 0.0);
-        let screen_point = chart.transform_point(&point, &bounds, viewport);
+        let screen_point = chart.view().transform_point(&point, &bounds, viewport);
 
         // Since axes range from -50 to 50 and -100 to 100, origin should be centered
         assert_eq!(screen_point.x, 99); // Center X with margins
