@@ -34,6 +34,10 @@ pub struct PieChartStyle<C: PixelColor> {
     /// Starting angle in degrees (0 = right, 90 = top)
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
+    ///
+    /// The hole stays inside the pie: a value equal to or above the outer
+    /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
+    /// radius of 0 or 1 that leaves no hole.
     pub donut_inner_radius: Option<u32>,
     /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
     ///
@@ -298,12 +302,19 @@ where
         Ok(())
     }
 
+    /// The inner radius to draw: [`PieChartStyle::donut_inner_radius`], cut
+    /// to one less than the outer radius so the hole stays inside the pie.
+    fn inner_radius(&self) -> Option<u32> {
+        let limit = self.radius.saturating_sub(1);
+        self.style.donut_inner_radius.map(|inner| inner.min(limit))
+    }
+
     /// Draw the center circle for donut charts
     fn draw_donut_center<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        if let Some(inner_radius) = self.style.donut_inner_radius {
+        if let Some(inner_radius) = self.inner_radius() {
             // Use background color if available, otherwise use white as default
             let center_color = self
                 .config
@@ -381,7 +392,7 @@ where
         let color_of = |i: usize| colors[i % colors.len()];
 
         let radius = self.radius as f32;
-        let inner = self.style.donut_inner_radius.unwrap_or(0) as f32;
+        let inner = self.inner_radius().unwrap_or(0) as f32;
         let hole_color = self
             .config
             .background_color
@@ -1270,6 +1281,9 @@ where
 
     /// Make this a donut chart with the specified inner radius
     ///
+    /// An inner radius equal to or above the outer radius draws a thin ring;
+    /// see [`PieChartStyle::donut_inner_radius`].
+    ///
     /// Replaces an earlier [`donut_percentage`](Self::donut_percentage).
     pub fn donut(mut self, inner_radius: u32) -> Self {
         self.donut_percentage = None;
@@ -1285,7 +1299,8 @@ where
     /// [`PieChart::set_radius`] does not resize the hole.
     ///
     /// # Arguments
-    /// * `percentage` - Inner radius as percentage (0-100) of the outer radius
+    /// * `percentage` - Inner radius as percentage (0-100) of the outer radius;
+    ///   100 draws a thin ring (see [`PieChartStyle::donut_inner_radius`])
     ///
     /// # Examples
     /// ```rust
