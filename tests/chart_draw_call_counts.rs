@@ -279,6 +279,22 @@ fn gauge_three_zones_draw_calls() {
 struct ArcCountingTarget {
     arcs: Counts,
     rest: Counts,
+    /// The arc counts again, split by colour (see `ARC_COLORS`).
+    per: [Counts; 4],
+}
+
+/// Background arc and zone colours, in the order of `ArcCountingTarget::per`.
+#[cfg(feature = "gauge")]
+const ARC_COLORS: [(&str, Rgb565); 4] = [
+    ("gray (background)", Rgb565::CSS_GRAY),
+    ("green", Rgb565::GREEN),
+    ("yellow", Rgb565::YELLOW),
+    ("red", Rgb565::RED),
+];
+
+#[cfg(feature = "gauge")]
+fn arc_index(c: Rgb565) -> Option<usize> {
+    ARC_COLORS.iter().position(|&(_, k)| k == c)
 }
 
 #[cfg(feature = "gauge")]
@@ -304,11 +320,19 @@ impl DrawTarget for ArcCountingTarget {
         I: IntoIterator<Item = Pixel<Rgb565>>,
     {
         let (mut arc, mut rest) = (0, 0);
+        let mut per = [0usize; 4];
         for Pixel(_, c) in pixels {
-            if is_arc_color(c) {
+            if let Some(i) = arc_index(c) {
+                per[i] += 1;
                 arc += 1;
             } else {
                 rest += 1;
+            }
+        }
+        for (i, n) in per.into_iter().enumerate() {
+            if n > 0 {
+                self.per[i].draw_iter_calls += 1;
+                self.per[i].draw_iter_pixels += n;
             }
         }
         if arc > 0 {
@@ -328,7 +352,12 @@ impl DrawTarget for ArcCountingTarget {
     {
         let area = area.intersection(&self.bounding_box());
         let pixels = (area.size.width * area.size.height) as usize;
-        let part = if colors.into_iter().any(is_arc_color) {
+        let idx = colors.into_iter().find_map(arc_index);
+        if let Some(i) = idx {
+            self.per[i].fill_contiguous_calls += 1;
+            self.per[i].fill_contiguous_pixels += pixels;
+        }
+        let part = if idx.is_some() {
             &mut self.arcs
         } else {
             &mut self.rest
@@ -340,6 +369,10 @@ impl DrawTarget for ArcCountingTarget {
 
     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
         let area = area.intersection(&self.bounding_box());
+        if let Some(i) = arc_index(color) {
+            self.per[i].fill_solid_calls += 1;
+            self.per[i].fill_solid_pixels += (area.size.width * area.size.height) as usize;
+        }
         let part = if is_arc_color(color) {
             &mut self.arcs
         } else {
@@ -357,7 +390,7 @@ impl DrawTarget for ArcCountingTarget {
 fn gauge_arc_counts(
     gauge_type: embedded_charts::chart::GaugeType,
     zones: bool,
-) -> (Counts, Counts) {
+) -> (Counts, Counts, [Counts; 4]) {
     use embedded_charts::chart::GaugeChart;
     let mut b = GaugeChart::<Rgb565>::builder()
         .gauge_type(gauge_type)
@@ -376,7 +409,7 @@ fn gauge_arc_counts(
     chart
         .draw(&s, &ChartConfig::default(), full(320, 240), &mut t)
         .unwrap();
-    (t.arcs, t.rest)
+    (t.arcs, t.rest, t.per)
 }
 
 /// The background arc and the threshold zones alone, before and after they
@@ -428,7 +461,7 @@ fn gauge_arcs_zones_draw_calls() {
         ),
     ];
     for (name, gauge_type, zones, before_calls, before_pixels, max_calls) in cases {
-        let (arcs, rest) = gauge_arc_counts(gauge_type, zones);
+        let (arcs, rest, per) = gauge_arc_counts(gauge_type, zones);
         let before = before_calls + before_pixels;
         let after = arcs.total_calls() + arcs.draw_iter_pixels;
         eprintln!(
@@ -448,6 +481,36 @@ fn gauge_arcs_zones_draw_calls() {
             rest.total_calls(),
             rest.draw_iter_pixels,
         );
+        for (&(color, _), c) in ARC_COLORS.iter().zip(per.iter()) {
+            eprintln!(
+                "  {color:<18} fill_solid(calls={}, pixels={}) \
+                 fill_contiguous(calls={}, pixels={}) draw_iter(calls={}, pixels={})",
+                c.fill_solid_calls,
+                c.fill_solid_pixels,
+                c.fill_contiguous_calls,
+                c.fill_contiguous_pixels,
+                c.draw_iter_calls,
+                c.draw_iter_pixels,
+            );
+        }
+        let sum = |f: fn(&Counts) -> usize| per.iter().map(f).sum::<usize>();
+        assert_eq!(sum(|c| c.fill_solid_calls), arcs.fill_solid_calls, "{name}");
+        assert_eq!(
+            sum(|c| c.fill_solid_pixels),
+            arcs.fill_solid_pixels,
+            "{name}"
+        );
+        assert_eq!(
+            sum(|c| c.fill_contiguous_calls),
+            arcs.fill_contiguous_calls,
+            "{name}"
+        );
+        assert_eq!(
+            sum(|c| c.fill_contiguous_pixels),
+            arcs.fill_contiguous_pixels,
+            "{name}"
+        );
+        assert_eq!(sum(|c| c.draw_iter_pixels), arcs.draw_iter_pixels, "{name}");
         assert_eq!(arcs.draw_iter_calls, 0, "{name}: draw_iter calls");
         assert_eq!(arcs.draw_iter_pixels, 0, "{name}: draw_iter pixels");
         assert!(arcs.total_calls() > 0, "{name}: nothing drawn");
