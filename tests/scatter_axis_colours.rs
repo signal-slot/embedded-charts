@@ -7,8 +7,8 @@
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::chart::traits::{Chart, ChartConfig, Margins};
 use embedded_charts::chart::{
-    CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy, ConnectionStyle,
-    LinePattern, PointShape, ScatterChart, ScatterChartBuilder,
+    BorderStyle, CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy,
+    ConnectionStyle, LinePattern, PointShape, ScatterChart, ScatterChartBuilder,
 };
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
@@ -306,4 +306,82 @@ fn distance_colors_ignore_points_that_are_not_finite() {
         (0.0, 0.0),
     ];
     assert_eq!(distance_colors(2, &points), [1, 0]);
+}
+
+// --- Borders that reach into the display -----------------------------------
+
+const DISPLAY: Rectangle = Rectangle::new(Point::zero(), Size::new(20, 20));
+
+/// What a marker at `center` leaves on the display, drawn on the display
+/// itself and cut out of the drawing on a surface that holds all of it
+fn on_display_and_cut_out(
+    chart: &ScatterChart<Rgb565>,
+    center: Point,
+) -> [Vec<(Point, Rgb565)>; 2] {
+    // A plot of one pixel puts its only point there.
+    let plot = Rectangle::new(center, Size::new(1, 1));
+    let everything = Rectangle::new(Point::new(-100, -100), Size::new(220, 220));
+    [DISPLAY, everything].map(|bounds| {
+        let mut pixels = draw(chart, &[(0.0, 0.0)], plot, bounds).pixels;
+        pixels.retain(|(p, _)| DISPLAY.contains(*p));
+        pixels
+    })
+}
+
+fn bordered(shape: PointShape, size: u32, width: u32) -> ScatterChart<Rgb565> {
+    ScatterChart::builder()
+        .point_shape(shape)
+        .point_size(size)
+        .point_color(MARKER)
+        .point_border(BorderStyle { color: LINE, width })
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn border_of_a_square_left_of_the_display_is_drawn() {
+    // The square reaches 2 px from its centre, the outer half of the border
+    // 4 px more: with the centre at -3, up to column 3.
+    let chart = bordered(PointShape::Square, 5, 8);
+    for (x, last_column) in [(-2, Some(4)), (-3, Some(3)), (-6, Some(0)), (-7, None)] {
+        let [drawn, _] = on_display_and_cut_out(&chart, Point::new(x, 10));
+        let last = drawn.iter().map(|(p, _)| p.x).max();
+        assert_eq!(last, last_column, "centre at column {x}");
+    }
+}
+
+#[test]
+fn borders_are_cut_at_the_display_edge_and_not_dropped() {
+    let shapes = [
+        PointShape::Circle,
+        PointShape::Square,
+        PointShape::Diamond,
+        PointShape::Triangle,
+        PointShape::Cross,
+        PointShape::X,
+        PointShape::Star,
+    ];
+    for shape in shapes {
+        for size in [1, 4, 5, 10, 11] {
+            for width in [2, 3, 8, 9] {
+                let chart = bordered(shape, size, width);
+                // Across the left and right edge, the top and bottom edge, and
+                // two corners.
+                for i in -15..35 {
+                    for center in [
+                        Point::new(i, 10),
+                        Point::new(10, i),
+                        Point::new(i, i),
+                        Point::new(i, 19 - i),
+                    ] {
+                        let [drawn, cut_out] = on_display_and_cut_out(&chart, center);
+                        assert_eq!(
+                            drawn, cut_out,
+                            "{shape:?} of size {size}, border {width}, centre {center}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
