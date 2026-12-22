@@ -31,9 +31,14 @@ fn run(args: &[&str]) -> (i32, String) {
 
 /// Runs `check` on `log`, with `--partial` if `partial`.
 fn check(board: &str, name: &str, partial: bool, log: &str) -> (i32, String) {
+    check_file(board, name, partial, &format!("{LABEL}{log}"))
+}
+
+/// As [`check`], with `text` as the whole file: the caller labels it.
+fn check_file(board: &str, name: &str, partial: bool, text: &str) -> (i32, String) {
     let path =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("strict-{name}-{board}.log"));
-    std::fs::write(&path, format!("{LABEL}{log}")).unwrap();
+    std::fs::write(&path, text).unwrap();
     let path = path.to_str().unwrap();
     if partial {
         run(&[board, "check", "--partial", path])
@@ -331,5 +336,279 @@ fn help_describes_the_exit_codes_and_partial() {
     assert_eq!(code, 0);
     for want in ["--partial", "Exit status", "0 ", "1 ", "2 "] {
         assert!(help.contains(want), "{want}: {help}");
+    }
+}
+
+/// Block of the lines, with the `END` the board would print.
+fn block(lines: &[String]) -> String {
+    format!("{}\nEND n={}\n", lines.join("\n"), lines.len())
+}
+
+/// The first kernel line of the M5 (`M`).
+fn m() -> String {
+    kernel_lines(M5).remove(0)
+}
+
+fn run_i(line: &str, i: u32) -> String {
+    line.replace(" i=0 ", &format!(" i={i} "))
+}
+
+#[test]
+fn a_run_number_is_the_number_of_earlier_run_lines() {
+    let (k, m) = (k(), m());
+    for (board, name, lines) in [
+        (FRDM, "i-gap", [k.clone(), run_i(&k, 24)]),
+        (FRDM, "i-no-warmup", [run_i(&k, 1), run_i(&k, 2)]),
+        (M5, "i-lost-line", [m.clone(), run_i(&m, 2)]),
+    ] {
+        refused(board, name, &block(&lines), "BLOCK line");
+    }
+    let three = block(&[m.clone(), run_i(&m, 1), run_i(&m, 2)]);
+    let (code, report) = check(M5, "i-three", true, &three);
+    assert_eq!(code, 0, "{report}");
+}
+
+#[test]
+fn a_run_line_has_the_fields_of_the_board_in_order() {
+    let k = k();
+    let m = m();
+    let line = chart_lines(FRDM).remove(0);
+    let chart = chart_lines(M5).remove(0);
+    let fnv = field(&k, "fnv");
+    for (name, board, bad) in [
+        ("lost-i", FRDM, k.replace(" i=0 cycles=1000 stack=100", "")),
+        (
+            "lost-switches",
+            FRDM,
+            k.replace(" sin=off cos=off line=off rect=off", ""),
+        ),
+        ("lost-stack", FRDM, k.replace(" stack=100", "")),
+        ("extra", FRDM, format!("{k} x=1")),
+        ("extra-word", FRDM, format!("{k} x")),
+        (
+            "order",
+            FRDM,
+            k.replace("cycles=1000 stack=100", "stack=100 cycles=1000"),
+        ),
+        ("switch", FRDM, k.replace("rect=off", "rect=of")),
+        ("dash", FRDM, k.replace("cycles=1000", "cycles=-")),
+        ("cycles", FRDM, k.replace("cycles=1000", "cycles=1x00")),
+        ("zero", FRDM, k.replace("stack=100", "stack=0100")),
+        ("sign", FRDM, k.replace("cycles=1000", "cycles=+1000")),
+        ("fnv-long", FRDM, k.replace(fnv, &format!("{fnv}0"))),
+        ("chart-lost", FRDM, line.replace(" cycles=1000", "")),
+        ("m5-lost-us", M5, m.replace(" us=10", "")),
+        ("m5-us", M5, m.replace("us=10", "us=")),
+        (
+            "m5-chart-platform",
+            M5,
+            chart.replace("platform=-", "platform=native"),
+        ),
+        (
+            "m5-chart-renderer",
+            M5,
+            chart.replace("renderer=-", "renderer=tft"),
+        ),
+        (
+            "m5-chart-lost",
+            M5,
+            chart.replace(" renderer=- i=0 us=10", ""),
+        ),
+    ] {
+        refused(board, name, &block(&[bad]), "NOREF line 2:");
+    }
+}
+
+#[test]
+fn a_nul_byte_after_ready_is_a_fault() {
+    let k = k();
+    let ready = "READY board=frdm-mcxa153 backend=floating-point\n";
+    let good = block(std::slice::from_ref(&k));
+    for (name, log) in [
+        ("nul-run", good.replace("cycles=1000", "cyc\0es=1000")),
+        ("nul-end", good.replace("END n", "END\0 n")),
+        ("nul-between", format!("{good}E\0RR bad count\nEND\n")),
+        ("nul-comment", format!("{good}# \0\n")),
+    ] {
+        refused(FRDM, name, &format!("{ready}{log}"), "FAULT line");
+        // Without a READY line every NUL is one.
+        refused(FRDM, &format!("{name}-noready"), &log, "FAULT line");
+    }
+    let noise = format!("\0\0garbage\0\n\0{ready}{good}");
+    let (code, report) = check(FRDM, "nul-noise", true, &noise);
+    assert_eq!(code, 0, "{report}");
+}
+
+/// A CR ends a line too, so `READY` need not be in the first part of the text
+/// up to an LF.
+#[test]
+fn boot_noise_before_ready_is_allowed_with_cr_line_ends() {
+    let ready = "READY board=frdm-mcxa153 backend=floating-point\n";
+    let good = block(&[k()]);
+    let cr = |text: String| text.replace('\n', "\r");
+    for (name, text) in [
+        ("cr-noise", cr(format!("{LABEL}\0\0noise\n{ready}{good}"))),
+        ("cr-stray", format!("{LABEL}boot\r\0{ready}{good}")),
+    ] {
+        let (code, report) = check_file(FRDM, name, true, &text);
+        assert_eq!(code, 0, "{name}: {report}");
+    }
+    let after = cr(format!("{LABEL}{ready}{good}\0\n"));
+    let (code, report) = check_file(FRDM, "cr-after", true, &after);
+    assert_eq!(code, 1, "{report}");
+    assert!(report.contains("FAULT line 1: NUL byte"), "{report}");
+}
+
+#[test]
+fn err_with_a_space_is_a_fault_wherever_it_is() {
+    let good = block(&[k()]);
+    for (name, extra) in [
+        ("after-end", "ENDERR bad count\nEND\n"),
+        ("after-ok", "OK scn=k_sinERR unknown scenario\nEND\n"),
+        ("colour", "\x1b[31mERR draw failed\n"),
+    ] {
+        refused(FRDM, name, &format!("{good}{extra}"), "FAULT line 4:");
+    }
+}
+
+#[test]
+fn an_end_line_is_exactly_end_or_end_n() {
+    let k = k();
+    for (name, end) in [
+        ("plus", "END n=+1"),
+        ("zero", "END n=01"),
+        ("tail", "END n=1 7"),
+        ("space", "END  n=1"),
+        ("word", "END n=1 x"),
+    ] {
+        refused(FRDM, name, &format!("{k}\n{end}\n"), "BLOCK line");
+    }
+    // Also without a block before it.
+    let good = block(std::slice::from_ref(&k));
+    for (name, end) in [("alone-x", "END x"), ("alone-n", "END n=")] {
+        refused(FRDM, name, &format!("{good}{end}\n"), "BLOCK line 4:");
+    }
+}
+
+#[test]
+fn end_n_0_is_an_error() {
+    let good = block(&[m()]);
+    refused(
+        M5,
+        "n0",
+        &format!("{good}END n=0\n"),
+        "BLOCK line 4: END n=0",
+    );
+}
+
+#[test]
+fn another_backend_is_a_fault() {
+    let good = block(&[k()]);
+    for backend in ["fixed-point", "integer-math", "libm-math", "cordic-math"] {
+        let log = format!("READY board=frdm-mcxa153 backend={backend}\n{good}");
+        refused(
+            FRDM,
+            backend,
+            &log,
+            &format!("FAULT line 2: READY board=frdm-mcxa153 backend={backend}"),
+        );
+    }
+}
+
+#[test]
+fn a_diff_says_what_measuring_md_says_about_it() {
+    let finding = "a finding to investigate";
+    let pixel = "allows 1 px";
+    for (board, pick, note) in [
+        (FRDM, "scn=k_sin sqrt=off sin=on ", Some(finding)),
+        (M5, "scn=k_cos platform=generic ", Some(finding)),
+        (M5, "scn=k_line platform=native renderer=none ", Some(pixel)),
+        (M5, "scn=k_rect platform=native renderer=none ", Some(pixel)),
+        (FRDM, "scn=k_line sqrt=off sin=off cos=off line=on ", None),
+        (FRDM, "scn=k_sin sqrt=off sin=off ", None),
+        (M5, "scn=k_line platform=generic ", None),
+        (M5, "scn=k_line platform=- renderer=tft ", None),
+    ] {
+        let line = kernel_lines(board)
+            .into_iter()
+            .find(|l| l.contains(pick))
+            .unwrap_or_else(|| panic!("no {pick}"));
+        let wrong = line.replace(field(&line, "fnv"), "0badcafe");
+        let (code, report) = check(board, "note", true, &block(&[wrong]));
+        assert_eq!(code, 1, "{report}");
+        let diff = report
+            .lines()
+            .find(|l| l.starts_with("DIFF "))
+            .expect("DIFF");
+        match note {
+            Some(note) => assert!(
+                diff.contains("MEASURING.md") && diff.contains(note),
+                "{diff}"
+            ),
+            None => assert!(!diff.contains("MEASURING.md"), "{diff}"),
+        }
+    }
+}
+
+#[test]
+fn correct_logs_in_other_shapes_still_match() {
+    for board in BOARDS {
+        let ready = format!("READY board={board} backend=floating-point\n");
+        let mut lines = kernel_lines(board);
+        lines.extend(chart_lines(board));
+        let log = format!("{ready}{}", complete(board));
+        let prefixed = |p: &str| log.lines().map(|l| format!("{p}{l}\n")).collect::<String>();
+        let echoed: String = lines
+            .iter()
+            .map(|l| format!("run 1\n{l}\nEND n=1\n"))
+            .collect();
+        let reversed: Vec<_> = lines.iter().rev().cloned().collect();
+        // Invented noise of a boot, NUL bytes included before the first READY.
+        let boot = "\0\0\u{fffd}ets Jul 29 2019\nrst:0x1 (POWERON_RESET)\n";
+        for (name, text) in [
+            (
+                "timestamps",
+                format!("{LABEL}{}", prefixed("[12:00:00.000] ")),
+            ),
+            ("shape-prompt", format!("{LABEL}{}", prefixed("Terminal> "))),
+            ("bom", format!("\u{feff}{LABEL}{log}")),
+            ("bom-run", format!("\u{feff}{}{LABEL}", complete(board))),
+            ("shape-crlf", format!("{LABEL}{log}").replace('\n', "\r\n")),
+            ("boot", format!("{LABEL}{boot}{log}")),
+            ("echo", format!("{LABEL}{ready}{echoed}")),
+            (
+                "reboot",
+                format!("{LABEL}{log}rst:0x1\n{ready}{}", complete(board)),
+            ),
+            ("reordered", format!("{LABEL}{ready}{}", blocks(&reversed))),
+        ] {
+            let (code, report) = check_file(board, name, false, &text);
+            assert_eq!(code, 0, "{name}: {report}");
+        }
+    }
+}
+
+/// No command answers with `END` alone, so one right after an `END` line is
+/// what is left of a reply that lost its lines.
+#[test]
+fn a_bare_end_right_after_an_end_line_is_an_error() {
+    let good = block(&[k()]);
+    for (name, tail) in [
+        ("after-n", "END\n"),
+        ("after-blank", "\n# noted by hand\nEND\n"),
+        ("after-bare", "OK opt sqrt=on\nEND\nEND\n"),
+    ] {
+        refused(FRDM, name, &format!("{good}{tail}"), "BLOCK line");
+    }
+    let replies = "OK opt sqrt=on\nEND\nhelp|list|scn <name>\nEND\nSCN line bar\nEND\n";
+    for (name, log) in [
+        ("replies", format!("{good}{replies}{good}")),
+        (
+            "replies-cr",
+            format!("{good}{replies}{good}").replace('\n', "\r"),
+        ),
+    ] {
+        let (code, report) = check(FRDM, name, true, &log);
+        assert_eq!(code, 0, "{name}: {report}");
     }
 }
