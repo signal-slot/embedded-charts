@@ -116,6 +116,9 @@ pub enum SymbolShape {
 }
 
 /// Standard legend implementation
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct StandardLegend<C: PixelColor> {
     /// Legend entries
@@ -140,6 +143,9 @@ pub struct StandardLegendEntry<C: PixelColor> {
 }
 
 /// Compact legend for space-constrained environments
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct CompactLegend<C: PixelColor> {
     /// Legend entries (limited capacity)
@@ -216,7 +222,7 @@ where
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
         if index < self.entries.len() {
-            self.entries.swap_remove(index);
+            self.entries.remove(index);
             Ok(())
         } else {
             Err(ChartError::InvalidConfiguration)
@@ -279,6 +285,9 @@ impl<C: PixelColor> CompactLegendEntry<C> {
 }
 
 /// Custom legend for specialized layouts
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct CustomLegend<C: PixelColor> {
     /// Legend entries
@@ -363,7 +372,7 @@ where
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
         if index < self.entries.len() {
-            self.entries.swap_remove(index);
+            self.entries.remove(index);
             Ok(())
         } else {
             Err(ChartError::InvalidConfiguration)
