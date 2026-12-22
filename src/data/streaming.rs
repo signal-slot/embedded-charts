@@ -17,9 +17,19 @@ pub struct StreamingConfig {
     pub buffer_capacity: usize,
     /// Update interval in milliseconds
     pub update_interval: u32,
-    /// Enable automatic data pruning when buffer is full
+    /// Has no effect today: the value is stored, and nothing reads it to
+    /// change the data.
+    ///
+    /// It was meant to switch on pruning by
+    /// [`max_data_age`](Self::max_data_age), which is not implemented. It does
+    /// not control what a full buffer does, which is decided by
+    /// [`memory_threshold`](Self::memory_threshold).
     pub auto_prune: bool,
-    /// Maximum age of data points in milliseconds (0 = no age limit)
+    /// Has no effect today: the value is stored, and no point is ever removed
+    /// because of its age, whatever [`auto_prune`](Self::auto_prune) says.
+    ///
+    /// It was meant as the maximum age of a data point in milliseconds (0 = no
+    /// age limit).
     pub max_data_age: u32,
     /// Enable auto-scaling of chart bounds
     pub auto_scale: bool,
@@ -62,6 +72,8 @@ impl StreamingConfig {
     }
 
     /// Set `auto_prune`.
+    ///
+    /// Has no effect today. See [`auto_prune`](Self::auto_prune).
     #[must_use]
     pub fn with_auto_prune(mut self, auto_prune: bool) -> Self {
         self.auto_prune = auto_prune;
@@ -69,6 +81,9 @@ impl StreamingConfig {
     }
 
     /// Set `max_data_age`.
+    ///
+    /// Has no effect today: points are not removed by age. See
+    /// [`max_data_age`](Self::max_data_age).
     #[must_use]
     pub fn with_max_data_age(mut self, max_data_age: u32) -> Self {
         self.max_data_age = max_data_age;
@@ -132,7 +147,8 @@ pub struct StreamingMetrics {
     pub total_points: u64,
     /// Number of points dropped due to buffer overflow
     pub dropped_points: u64,
-    /// Number of points pruned due to age
+    /// Has no effect today: always 0, because no point is removed by age (see
+    /// [`StreamingConfig::max_data_age`]).
     pub pruned_points: u64,
     /// Average update latency in microseconds
     pub avg_latency_us: u32,
@@ -192,11 +208,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
             return Err(ChartError::DataError(DataError::BufferFull));
         }
         let start_time = self.get_current_time_us();
-
-        // Check if we should prune old data
-        if self.config.auto_prune && self.config.max_data_age > 0 {
-            self.prune_old_data(timestamp)?;
-        }
 
         // Check memory usage
         if self.buffer.memory_stats().utilization_percent() > self.config.memory_threshold {
@@ -297,17 +308,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     /// Get current configuration
     pub fn config(&self) -> &StreamingConfig {
         &self.config
-    }
-
-    /// Prune old data points based on age
-    fn prune_old_data(&mut self, _current_time: u32) -> ChartResult<()> {
-        // For now, we'll implement a simple approach since we can't easily remove
-        // specific items from the sliding window. In a real implementation,
-        // we might need a different data structure for age-based pruning.
-
-        // This is a placeholder - the sliding window automatically handles
-        // overflow by removing the oldest items
-        Ok(())
     }
 
     /// Update data bounds for auto-scaling after `added` was pushed and
