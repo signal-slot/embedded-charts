@@ -1,5 +1,5 @@
 //! The stacked charts fill the viewport with the background colour of the
-//! config passed to `draw`.
+//! config passed to `draw`, and hand back the config their builder stored.
 
 #![cfg(feature = "stacked-charts")]
 
@@ -201,4 +201,68 @@ fn draw_animated_fills_the_background() {
 
     check(&AnimatedStackedBarChart::<Rgb565>::new());
     check(&AnimatedStackedLineChart::<Rgb565>::new());
+}
+
+fn stored_margins() -> Margins {
+    Margins::new(2, 4, 6, 8)
+}
+
+fn assert_stored(config: &ChartConfig<Rgb565>) {
+    assert_eq!(config.title.as_deref(), Some("Title"));
+    assert_eq!(config.background_color, Some(BACKGROUND));
+    assert_eq!(config.margins, stored_margins());
+}
+
+#[test]
+fn bar_builder_settings_apply_through_config() {
+    let mut chart = AnimatedStackedBarChart::<Rgb565>::builder()
+        .with_title("Title")
+        .background_color(BACKGROUND)
+        .margins(stored_margins())
+        .build()
+        .unwrap();
+    assert_stored(chart.config());
+
+    let data = data(4);
+    let expected = draw(&chart, &data, &config(Some(BACKGROUND), stored_margins()));
+    assert_eq!(draw(&chart, &data, chart.config()), expected);
+
+    // The config passed to `draw` wins over the stored one.
+    let passed = config(None, Margins::all(0));
+    assert_eq!(
+        draw(&chart, &data, &passed),
+        draw(&AnimatedStackedBarChart::new(), &data, &passed)
+    );
+
+    chart.set_config(passed);
+    assert_eq!(chart.config().background_color, None);
+    assert_eq!(chart.config().margins, Margins::all(0));
+    assert_eq!(chart.config().title, None);
+}
+
+#[test]
+fn line_builder_settings_apply_through_config() {
+    let mut chart = AnimatedStackedLineChart::<Rgb565>::builder()
+        .with_title("Title")
+        .background_color(BACKGROUND)
+        .margins(stored_margins())
+        .build()
+        .unwrap();
+    assert_stored(chart.config());
+
+    let data = data(4);
+    let expected = draw(&chart, &data, &config(Some(BACKGROUND), stored_margins()));
+    assert_eq!(draw(&chart, &data, chart.config()), expected);
+
+    // The config passed to `draw` wins over the stored one.
+    let passed = config(None, Margins::all(0));
+    assert_eq!(
+        draw(&chart, &data, &passed),
+        draw(&AnimatedStackedLineChart::new(), &data, &passed)
+    );
+
+    chart.set_config(passed);
+    assert_eq!(chart.config().background_color, None);
+    assert_eq!(chart.config().margins, Margins::all(0));
+    assert_eq!(chart.config().title, None);
 }
