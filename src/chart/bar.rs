@@ -15,6 +15,27 @@
 //!   (feature `stacked-charts`)
 //! - **Memory efficient**: Static allocation with compile-time bounds
 //!
+//! # Baseline
+//!
+//! Every bar starts at the value zero, so its length is proportional to its
+//! value, rounded to whole pixels. The value axis runs from the smallest value
+//! or 0, whichever is lower, to the largest value or 0, whichever is higher,
+//! and fills the draw area. Positive bars grow up (vertical) or right
+//! (horizontal), negative ones down or left.
+//!
+//! - **No negative value**: the bars stand on the bottom (left) edge.
+//! - **All values negative**: the bars hang from the top (right) edge.
+//! - **All values equal**: every bar fills the draw area, or is 1 pixel long
+//!   if the values are 0.
+//! - **0, or too small for a pixel**: a bar is at least 1 pixel long and stays
+//!   inside the draw area. 0 is drawn on the positive side of the baseline, or
+//!   on the negative side if there is no positive value but a negative one.
+//! - **NaN and infinite values**: no bar is drawn, its place stays empty, and
+//!   the value does not change the other bars.
+//!
+//! `AnimatedBarChart` draws the same way, with the range of the data of each
+//! frame.
+//!
 //! # Anti-aliasing
 //!
 //! Bars are axis-aligned rectangles at integer pixel positions, with an
@@ -93,7 +114,7 @@
 //! ```
 
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
-use crate::data::{DataBounds, DataPoint, DataSeries};
+use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use crate::style::BorderStyle;
 use embedded_graphics::{
@@ -106,7 +127,8 @@ use heapless::Vec;
 /// Bar chart implementation for displaying categorical data.
 ///
 /// A bar chart displays data using rectangular bars with lengths proportional to the values
-/// they represent. This implementation supports both vertical and horizontal orientations,
+/// they represent, starting at the value zero (see the module documentation
+/// for negative, equal and non-finite values). This implementation supports both vertical and horizontal orientations,
 /// making it suitable for various data visualization needs on embedded displays.
 ///
 /// # Features
@@ -218,7 +240,7 @@ pub struct BarChartStyle<C: PixelColor> {
 /// Bar orientation options.
 ///
 /// Determines whether bars extend vertically (from bottom to top) or
-/// horizontally (from left to right).
+/// horizontally (from left to right). Negative values extend the other way.
 ///
 /// # Examples
 ///
@@ -236,12 +258,15 @@ pub enum BarOrientation {
     /// Vertical bars extending from bottom to top.
     ///
     /// This is the traditional bar chart orientation where bars grow upward
-    /// from a baseline. Best for time-series data or when category names are short.
+    /// from a baseline at zero, and downward for negative values. The baseline
+    /// is the bottom edge if no value is negative. Best for time-series data or
+    /// when category names are short.
     Vertical,
     /// Horizontal bars extending from left to right.
     ///
     /// Useful when category names are long or when you want to emphasize
-    /// the comparison between values. The baseline is on the left side.
+    /// the comparison between values. The baseline is at zero: the left edge if
+    /// no value is negative. Negative values extend to the left of it.
     Horizontal,
 }
 
@@ -456,7 +481,6 @@ where
         &self,
         target: &mut D,
         data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
-        data_bounds: &DataBounds<f32, f32>,
         config: &ChartConfig<C>,
         viewport: Rectangle,
     ) -> ChartResult<()>
@@ -509,9 +533,6 @@ where
             return Ok(());
         }
 
-        let min_y: f32 = data_bounds.min_y;
-        let max_y: f32 = data_bounds.max_y;
-
         // Calculate positions and sizes for each bar. Positions are kept in i64
         // and every bar is clipped to the draw area, so no coordinate overflows
         // (the viewport corner may sit at the i32 limits) and no rectangle can
@@ -528,39 +549,54 @@ where
             return Ok(());
         }
 
+        // The value axis covers the finite values and zero.
+        let (mut lowest, mut highest) = (0.0f32, 0.0f32);
+        for point in data.iter() {
+            let y = point.y();
+            if y.is_finite() {
+                lowest = lowest.min(y);
+                highest = highest.max(y);
+            }
+        }
+        let length = match self.orientation {
+            BarOrientation::Vertical => area_bottom - area_top,
+            BarOrientation::Horizontal => area_right - area_left,
+        };
+        let below = Self::pixels_below_zero(lowest, highest, length);
+        let above = length - below;
+
         let mut current_pos: i64 = offset as i64;
         for (index, point) in data.iter().enumerate() {
-            // Normalize Y value (0.0 to 1.0); a bar whose value is not finite
-            // (NaN, ±inf) has no height and is skipped.
-            let norm_y = match Self::normalize(point.y(), min_y, max_y) {
-                Some(n) => n,
-                None => {
-                    current_pos += step;
-                    continue;
-                }
+            // A bar whose value is not finite (NaN, ±inf) has no length and is
+            // skipped.
+            let y = point.y();
+            if !y.is_finite() {
+                current_pos += step;
+                continue;
+            }
+
+            // The pixels the bar covers, counted from the low end of the value
+            // axis. Zero belongs to the positive side if there is one; in an
+            // area of one pixel both signs share the side that has it.
+            let (start, end) = if above > 0 && (y >= 0.0 || below == 0) {
+                (below, below + Self::bar_length(y, highest, above))
+            } else {
+                (below - Self::bar_length(y, lowest, below), below)
             };
 
             let (left, top, right, bottom) = match self.orientation {
-                BarOrientation::Vertical => {
-                    // Ensure minimum bar height for visibility
-                    let bar_height = ((norm_y * draw_area.size.height as f32) as i64).max(1);
-                    (
-                        area_left + current_pos,
-                        area_bottom - bar_height,
-                        area_left + current_pos + bar_width as i64,
-                        area_bottom,
-                    )
-                }
-                BarOrientation::Horizontal => {
-                    // Ensure minimum bar width for visibility
-                    let bar_length = ((norm_y * draw_area.size.width as f32) as i64).max(1);
-                    (
-                        area_left,
-                        area_top + current_pos,
-                        area_left + bar_length,
-                        area_top + current_pos + bar_width as i64,
-                    )
-                }
+                BarOrientation::Vertical => (
+                    area_left + current_pos,
+                    area_bottom - end,
+                    area_left + current_pos + bar_width as i64,
+                    area_bottom - start,
+                ),
+                BarOrientation::Horizontal => (
+                    area_left + start,
+                    area_top + current_pos,
+                    area_left + end,
+                    area_top + current_pos + bar_width as i64,
+                ),
             };
 
             // Clip to the draw area: a bar past the area collapses to a
@@ -581,29 +617,36 @@ where
         Ok(())
     }
 
-    /// Normalise `y` to `0.0..=1.0` between `min_y` and `max_y`; `None` if `y`
-    /// is not finite or the normalised value is not finite. A zero range (all
-    /// values equal, or NaN bounds) gives `0.5`.
-    fn normalize(y: f32, min_y: f32, max_y: f32) -> Option<f32> {
-        if !y.is_finite() {
-            return None;
+    /// How many of the `length` pixels of the value axis lie below zero, for an
+    /// axis from `lowest` (at most 0) to `highest` (at least 0). Each sign that
+    /// occurs gets at least one pixel if `length` allows it.
+    fn pixels_below_zero(lowest: f32, highest: f32, length: i64) -> i64 {
+        if lowest >= 0.0 {
+            return 0;
         }
-        if max_y.partial_cmp(&min_y) != Some(core::cmp::Ordering::Greater) {
-            return Some(0.5);
+        if highest <= 0.0 {
+            return length;
         }
-        let range = max_y - min_y;
-        let norm = if range.is_finite() {
-            (y - min_y) / range
+        let range = highest - lowest;
+        let share = if range.is_finite() {
+            -lowest / range
         } else {
             // The range overflows f32 (e.g. f32::MIN..f32::MAX): halve every
             // term first so the subtraction stays finite.
-            (y * 0.5 - min_y * 0.5) / (max_y * 0.5 - min_y * 0.5)
+            -lowest * 0.5 / (highest * 0.5 - lowest * 0.5)
         };
-        if norm.is_nan() {
-            None
-        } else {
-            Some(norm.clamp(0.0, 1.0))
-        }
+        // `length` is at least 1, so this is at least 0
+        ((share * length as f32 + 0.5) as i64)
+            .max(1)
+            .min(length - 1)
+    }
+
+    /// Length in pixels of the bar of `y`, on a side of the baseline that is
+    /// `side` pixels long and ends at the value `extreme`: at least 1, for
+    /// visibility, and at most `side`.
+    fn bar_length(y: f32, extreme: f32, side: i64) -> i64 {
+        // 0 / 0 is NaN, which converts to 0
+        ((y / extreme * side as f32 + 0.5) as i64).min(side).max(1)
     }
 
     /// Draw a single bar
@@ -704,11 +747,11 @@ where
             .map_err(|_| ChartError::RenderingError)?;
         }
 
-        // Calculate data bounds
-        let data_bounds = data.bounds()?;
+        // A series of NaN points only is an error, like an empty one
+        data.bounds()?;
 
         // Compute and draw each bar in turn
-        self.draw_bars(target, data, &data_bounds, config, viewport)
+        self.draw_bars(target, data, config, viewport)
     }
 }
 

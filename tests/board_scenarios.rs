@@ -143,7 +143,10 @@ fn line32_frame() {
 
 #[test]
 fn bar6_frame() {
-    assert_eq!(run(draw_bars), (0x20ba_a026, 1788));
+    // Was (0x20ba_a026, 1788). Re-pinned because bars now start at zero: the
+    // values 30, 50, 20, 60, 40, 55 are 22, 37, 15, 44, 29 and 40 pixels high
+    // instead of 11, 33, 1, 44, 22 and 38.
+    assert_eq!(run(draw_bars), (0xe7dd_3be0, 2244));
 }
 
 #[test]
