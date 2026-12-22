@@ -133,3 +133,38 @@ fn distribution_accepts_a_component_as_large_as_the_container() {
     assert_eq!(horizontal.as_slice(), [container.top_left]);
     assert_eq!(vertical.as_slice(), [container.top_left]);
 }
+
+#[test]
+fn data_just_outside_the_bounds_is_not_visible() {
+    let viewport = Viewport::new(rect(0, 0, 100, 100));
+    let data = rect(0, 0, 1000, 1000);
+
+    let screen = viewport.transform_point(Point::new(-9, -9), data);
+    assert_eq!(screen, Point::new(-1, -1));
+    assert!(!viewport.is_point_visible(screen));
+
+    // In-range data is unchanged.
+    let screen = viewport.transform_point(Point::new(9, 19), data);
+    assert_eq!(screen, Point::new(0, 1));
+}
+
+#[test]
+fn transform_point_does_not_panic_on_extreme_values() {
+    let coordinates = [i32::MIN, -1, 0, 1, i32::MAX];
+    let sizes = [0, 1, u32::MAX];
+    let zooms = [f32::NAN, f32::NEG_INFINITY, -1.0, 0.0, 1.0, f32::INFINITY];
+
+    for position in coordinates {
+        for value in coordinates {
+            for size in sizes {
+                for zoom in zooms {
+                    let area = rect(position, position, size, size);
+                    let mut viewport =
+                        Viewport::new(area).with_offset(Point::new(position, position));
+                    viewport.zoom = zoom;
+                    viewport.transform_point(Point::new(value, value), area);
+                }
+            }
+        }
+    }
+}

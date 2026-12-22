@@ -2,6 +2,7 @@
 
 use crate::chart::traits::Margins;
 use crate::error::{LayoutError, LayoutResult};
+use crate::math::floor_f32;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// `base + delta` saturated to the `i32` coordinate range.
@@ -362,6 +363,11 @@ impl Viewport {
     }
 
     /// Transform a point from data coordinates to screen coordinates
+    ///
+    /// The position within [`area`](Self::area) is rounded down to a whole
+    /// pixel, so data left of or above `data_bounds` does not land on the
+    /// outermost pixel (without an offset). An axis of `data_bounds` with size 0
+    /// is put in the middle of the zoomed range.
     pub fn transform_point(&self, data_point: Point, data_bounds: Rectangle) -> Point {
         // Normalize to 0-1 range
         let norm_x = if data_bounds.size.width > 0 {
@@ -385,11 +391,13 @@ impl Viewport {
         // Transform to screen coordinates (float-to-int casts saturate)
         let screen_x = offset(
             self.area.top_left.x,
-            i64::from((zoomed_x * self.area.size.width as f32) as i32) + i64::from(self.offset.x),
+            i64::from(floor_f32(zoomed_x * self.area.size.width as f32) as i32)
+                + i64::from(self.offset.x),
         );
         let screen_y = offset(
             self.area.top_left.y,
-            i64::from((zoomed_y * self.area.size.height as f32) as i32) + i64::from(self.offset.y),
+            i64::from(floor_f32(zoomed_y * self.area.size.height as f32) as i32)
+                + i64::from(self.offset.y),
         );
 
         Point::new(screen_x, screen_y)
