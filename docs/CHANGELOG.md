@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`FloatBounds::with_padding` never returns reversed bounds.** A negative padding now shrinks to the centre at most (-100 % used to turn 0..10 into 10..0), and a NaN padding returns the bounds unchanged instead of NaN limits.
 - **`FloatBounds::with_padding` works for huge ranges:** `0.0..1e37` padded by 50 % gave `-inf..inf` and by -40 % a single point; it now gives `-5e36..1.5e37` and `4e36..6e36`. Other results are unchanged.
 - **`DataBounds::merge` no longer depends on the order when a limit is NaN** (possible only with a struct literal): the other side's limit is taken. `one.merge(&nan)` used to give NaN where `nan.merge(&one)` did not.
+- **`DataBounds::expand_to_include` skips a point with a NaN coordinate,** as `calculate_bounds` does. Its other coordinate used to widen that axis.
 - **`calculate_multi_series_bounds` skips series without usable points.** One empty series used to make the whole call return `InsufficientData`; it now does so only when no series has a point.
 
 ### Box plot boxes one row high
