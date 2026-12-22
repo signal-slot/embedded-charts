@@ -234,7 +234,7 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
 
         // Only the part on the target is drawn: long lines stay cheap and
         // embedded-graphics never sees coordinates near the i32 limits.
-        let Some((start, end)) = crate::axes::linear::clip_segment(
+        let Some((clipped_start, clipped_end)) = crate::axes::linear::clip_segment(
             start,
             end,
             target.bounding_box(),
@@ -247,6 +247,7 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
         match style.pattern {
             // Custom patterns fall back to solid
             crate::style::LinePattern::Solid | crate::style::LinePattern::Custom => {
+                let (start, end) = (clipped_start, clipped_end);
                 if style.width == 0 {
                     // A zero-width stroke draws nothing.
                 } else if let Some(rect) =
@@ -263,14 +264,22 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
                         .map_err(|_| ChartError::RenderingError)?;
                 }
             }
-            crate::style::LinePattern::Dashed => {
-                self.draw_dashed_line(start, end, style, target)?;
-            }
-            crate::style::LinePattern::Dotted => {
-                self.draw_dotted_line(start, end, style, target)?;
-            }
-            crate::style::LinePattern::DashDot => {
-                self.draw_dash_dot_line(start, end, style, target)?;
+            // A pattern is laid out from the unclipped start, so its phase
+            // does not depend on the target; only the dashes and dots that
+            // can reach the target are drawn.
+            pattern => {
+                let line = PatternLine::new(start, end, clipped_start, clipped_end);
+                match pattern {
+                    crate::style::LinePattern::Dashed => {
+                        self.draw_dashed_line(&line, style, target)?;
+                    }
+                    crate::style::LinePattern::Dotted => {
+                        self.draw_dotted_line(&line, style, target)?;
+                    }
+                    _ => {
+                        self.draw_dash_dot_line(&line, style, target)?;
+                    }
+                }
             }
         }
 
@@ -278,12 +287,80 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
     }
 }
 
+/// A patterned line: the full line that fixes the pattern's phase, and the
+/// part of it (distances from `start`, in pixels) that can reach the target.
+struct PatternLine {
+    start: Point,
+    unit_x: f32,
+    unit_y: f32,
+    length: f32,
+    /// First distance worth drawing.
+    lo: i64,
+    /// Last distance worth drawing.
+    hi: i64,
+}
+
+impl PatternLine {
+    /// `clipped_start..clipped_end` is the part of `start..end` on the target.
+    fn new(start: Point, end: Point, clipped_start: Point, clipped_end: Point) -> Self {
+        let dx = end.x.saturating_sub(start.x);
+        let dy = end.y.saturating_sub(start.y);
+        let length = segment_length(dx, dy);
+        let (unit_x, unit_y) = if length < 1.0 {
+            (0.0, 0.0)
+        } else {
+            (dx as f32 / length, dy as f32 / length)
+        };
+
+        // Distance of a point of the line from `start`, measured along the
+        // longer axis (f64 holds every i32 difference exactly).
+        let along_x = start.x.abs_diff(end.x) >= start.y.abs_diff(end.y);
+        let distance = |p: Point| -> f64 {
+            let (part, whole) = if along_x {
+                (start.x.abs_diff(p.x), start.x.abs_diff(end.x))
+            } else {
+                (start.y.abs_diff(p.y), start.y.abs_diff(end.y))
+            };
+            if whole == 0 {
+                0.0
+            } else {
+                part as f64 / whole as f64 * length as f64
+            }
+        };
+        // Two pixels of slack for the rounding of the clipped ends.
+        let lo = (distance(clipped_start) as i64 - 2).max(0);
+        let hi = distance(clipped_end) as i64 + 3;
+
+        Self {
+            start,
+            unit_x,
+            unit_y,
+            length,
+            lo,
+            hi,
+        }
+    }
+
+    /// Pixel at `distance` from the start.
+    fn point_at(&self, distance: f32) -> Point {
+        Point::new(
+            offset_coord(self.start.x, (distance * self.unit_x) as i64),
+            offset_coord(self.start.y, (distance * self.unit_y) as i64),
+        )
+    }
+
+    /// Start of the pattern period (of `period` pixels) that holds the first
+    /// distance worth drawing; the periods before it are skipped.
+    fn first_period(&self, period: i64) -> i64 {
+        self.lo / period * period
+    }
+}
+
 impl DefaultGridRenderer {
     /// Draw a dashed line
     fn draw_dashed_line<C, D>(
         &self,
-        start: Point,
-        end: Point,
+        line: &PatternLine,
         style: &crate::style::LineStyle<C>,
         target: &mut D,
     ) -> ChartResult<()>
@@ -291,49 +368,31 @@ impl DefaultGridRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        let dash_length = 8;
-        let gap_length = 4;
+        const DASH_LENGTH: i64 = 8;
+        const GAP_LENGTH: i64 = 4;
 
-        let dx = end.x.saturating_sub(start.x);
-        let dy = end.y.saturating_sub(start.y);
-        let length = segment_length(dx, dy);
-
+        let length = line.length;
         if length < 1.0 {
             return Ok(());
         }
 
-        let unit_x = dx as f32 / length;
-        let unit_y = dy as f32 / length;
-
-        let mut current_pos = 0.0;
+        // Distances are whole pixels: counted in i64 they always advance
+        // (an f32 stops advancing past 2^24).
+        let mut current_pos = line.first_period(DASH_LENGTH + GAP_LENGTH);
         let mut drawing = true;
 
-        while current_pos < length {
-            let segment_length = if drawing {
-                dash_length as f32
-            } else {
-                gap_length as f32
-            };
-            let next_pos = (current_pos + segment_length).min(length);
+        while (current_pos as f32) < length && current_pos <= line.hi {
+            let next = current_pos + if drawing { DASH_LENGTH } else { GAP_LENGTH };
 
-            if drawing {
-                let seg_start = Point::new(
-                    offset_coord(start.x, (current_pos * unit_x) as i64),
-                    offset_coord(start.y, (current_pos * unit_y) as i64),
-                );
-                let seg_end = Point::new(
-                    offset_coord(start.x, (next_pos * unit_x) as i64),
-                    offset_coord(start.y, (next_pos * unit_y) as i64),
-                );
+            if drawing && next >= line.lo {
+                let next_pos = (next as f32).min(length);
+                let seg_start = line.point_at(current_pos as f32);
+                let seg_end = line.point_at(next_pos);
 
                 draw_dash(seg_start, seg_end, style, target)?;
             }
 
-            // f32 stops advancing past 2^27; never loop without progress
-            if next_pos <= current_pos {
-                break;
-            }
-            current_pos = next_pos;
+            current_pos = next;
             drawing = !drawing;
         }
 
@@ -343,8 +402,7 @@ impl DefaultGridRenderer {
     /// Draw a dotted line
     fn draw_dotted_line<C, D>(
         &self,
-        start: Point,
-        end: Point,
+        line: &PatternLine,
         style: &crate::style::LineStyle<C>,
         target: &mut D,
     ) -> ChartResult<()>
@@ -354,36 +412,21 @@ impl DefaultGridRenderer {
     {
         use embedded_graphics::primitives::PrimitiveStyle;
 
+        const DOT_SPACING: i64 = 6;
         let primitive_style = PrimitiveStyle::with_fill(style.color);
-        let dot_spacing = 6;
 
-        let dx = end.x.saturating_sub(start.x);
-        let dy = end.y.saturating_sub(start.y);
-        let length = segment_length(dx, dy);
-
+        let length = line.length;
         if length < 1.0 {
             return Ok(());
         }
 
-        let unit_x = dx as f32 / length;
-        let unit_y = dy as f32 / length;
+        let mut current_pos = line.first_period(DOT_SPACING);
 
-        let mut current_pos = 0.0;
-
-        while current_pos <= length {
-            let dot_center = Point::new(
-                offset_coord(start.x, (current_pos * unit_x) as i64),
-                offset_coord(start.y, (current_pos * unit_y) as i64),
-            );
-
-            draw_dot(dot_center, primitive_style, target)?;
-
-            // f32 stops advancing past 2^27; never loop without progress
-            let next_pos = current_pos + dot_spacing as f32;
-            if next_pos <= current_pos {
-                break;
+        while (current_pos as f32) <= length && current_pos <= line.hi {
+            if current_pos >= line.lo {
+                draw_dot(line.point_at(current_pos as f32), primitive_style, target)?;
             }
-            current_pos = next_pos;
+            current_pos += DOT_SPACING;
         }
 
         Ok(())
@@ -392,8 +435,7 @@ impl DefaultGridRenderer {
     /// Draw a dash-dot line
     fn draw_dash_dot_line<C, D>(
         &self,
-        start: Point,
-        end: Point,
+        line: &PatternLine,
         style: &crate::style::LineStyle<C>,
         target: &mut D,
     ) -> ChartResult<()>
@@ -404,62 +446,42 @@ impl DefaultGridRenderer {
         use embedded_graphics::primitives::PrimitiveStyle;
 
         let dot_style = PrimitiveStyle::with_fill(style.color);
-        let dash_length = 8;
-        let gap_length = 3;
-        let dot_gap = 3;
+        // dash, gap, dot, gap
+        const PATTERN: [i64; 4] = [8, 3, 2, 3];
+        const PERIOD: i64 = 16;
 
-        let dx = end.x.saturating_sub(start.x);
-        let dy = end.y.saturating_sub(start.y);
-        let length = segment_length(dx, dy);
-
+        let length = line.length;
         if length < 1.0 {
             return Ok(());
         }
 
-        let unit_x = dx as f32 / length;
-        let unit_y = dy as f32 / length;
-
-        let mut current_pos = 0.0;
-        let pattern = [dash_length as f32, gap_length as f32, 2.0, dot_gap as f32]; // dash, gap, dot, gap
+        let mut current_pos = line.first_period(PERIOD);
         let mut pattern_index = 0;
 
-        while current_pos < length {
-            let segment_length = pattern[pattern_index % pattern.len()];
-            let next_pos = (current_pos + segment_length).min(length);
+        while (current_pos as f32) < length && current_pos <= line.hi {
+            let next = current_pos + PATTERN[pattern_index % 4];
 
-            match pattern_index % 4 {
-                0 => {
-                    // Draw dash
-                    let seg_start = Point::new(
-                        offset_coord(start.x, (current_pos * unit_x) as i64),
-                        offset_coord(start.y, (current_pos * unit_y) as i64),
-                    );
-                    let seg_end = Point::new(
-                        offset_coord(start.x, (next_pos * unit_x) as i64),
-                        offset_coord(start.y, (next_pos * unit_y) as i64),
-                    );
+            if next >= line.lo {
+                match pattern_index % 4 {
+                    0 => {
+                        // Draw dash
+                        let next_pos = (next as f32).min(length);
+                        let seg_start = line.point_at(current_pos as f32);
+                        let seg_end = line.point_at(next_pos);
 
-                    draw_dash(seg_start, seg_end, style, target)?;
-                }
-                2 => {
-                    // Draw dot
-                    let dot_center = Point::new(
-                        offset_coord(start.x, (current_pos * unit_x) as i64),
-                        offset_coord(start.y, (current_pos * unit_y) as i64),
-                    );
-
-                    draw_dot(dot_center, dot_style, target)?;
-                }
-                _ => {
-                    // Gap - do nothing
+                        draw_dash(seg_start, seg_end, style, target)?;
+                    }
+                    2 => {
+                        // Draw dot
+                        draw_dot(line.point_at(current_pos as f32), dot_style, target)?;
+                    }
+                    _ => {
+                        // Gap - do nothing
+                    }
                 }
             }
 
-            // f32 stops advancing past 2^27; never loop without progress
-            if next_pos <= current_pos {
-                break;
-            }
-            current_pos = next_pos;
+            current_pos = next;
             pattern_index += 1;
         }
 
@@ -467,13 +489,6 @@ impl DefaultGridRenderer {
     }
 }
 
-/// Draw one dash of a patterned grid line.
-///
-/// Horizontal and vertical dashes are a single `fill_solid` rectangle: for
-/// those, [`axis_line_rect`](crate::chart::axis_line::axis_line_rect) covers exactly the pixels the styled `Line`
-/// draws through per-pixel `draw_iter` (same truncation of the endpoints, so
-/// the output is pixel-identical). Other orientations and widths 0 keep the
-/// styled `Line`.
 /// Draws a 2 px dot centred on `center`. Dots beyond `±2^29` are skipped:
 /// embedded-graphics doubles circle coordinates and would overflow.
 fn draw_dot<C, D>(
@@ -496,6 +511,13 @@ where
         .map_err(|_| crate::error::ChartError::RenderingError)
 }
 
+/// Draw one dash of a patterned grid line.
+///
+/// Horizontal and vertical dashes are a single `fill_solid` rectangle: for
+/// those, [`axis_line_rect`](crate::chart::axis_line::axis_line_rect) covers exactly the pixels the styled `Line`
+/// draws through per-pixel `draw_iter` (same truncation of the endpoints, so
+/// the output is pixel-identical). Other orientations and widths 0 keep the
+/// styled `Line`.
 fn draw_dash<C, D>(
     start: Point,
     end: Point,

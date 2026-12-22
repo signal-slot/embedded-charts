@@ -626,6 +626,108 @@ fn regression_diagonal_lines_clipped_to_target() {
     t.assert_inside();
 }
 
+/// In-memory target with a bounding box of its own that keeps the pixels
+/// drawn inside `keep`.
+struct WindowTarget {
+    bounds: Rectangle,
+    keep: Rectangle,
+    kept: std::collections::BTreeSet<(i32, i32)>,
+}
+
+impl WindowTarget {
+    fn new(bounds: Rectangle, keep: Rectangle) -> Self {
+        Self {
+            bounds,
+            keep,
+            kept: Default::default(),
+        }
+    }
+}
+
+impl Dimensions for WindowTarget {
+    fn bounding_box(&self) -> Rectangle {
+        self.bounds
+    }
+}
+
+impl DrawTarget for WindowTarget {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        for Pixel(p, _) in pixels {
+            if self.keep.contains(p) {
+                self.kept.insert((p.x, p.y));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Clipping a grid line to the target must not move its pattern: dashes and
+/// dots are laid out from the line's own start, wherever the target begins.
+/// A line that starts off the target shows the same pixels on a small target
+/// as on one that holds the whole line.
+#[test]
+fn regression_pattern_phase_independent_of_target() {
+    use embedded_charts::grid::{DefaultGridRenderer, GridRenderer};
+
+    let display = Rectangle::new(Point::zero(), Size::new(64, 64));
+    let lines = [
+        (Point::new(-7, 20), Point::new(200, 20)),
+        (Point::new(200, 20), Point::new(-7, 20)),
+        (Point::new(20, -5), Point::new(20, 300)),
+        (Point::new(-13, -9), Point::new(150, 90)),
+        (Point::new(90, -31), Point::new(-40, 77)),
+        (Point::new(-100_003, 33), Point::new(70, 33)),
+        (Point::new(41, 100_001), Point::new(41, -3)),
+    ];
+    for pattern in [
+        LinePattern::Dashed,
+        LinePattern::Dotted,
+        LinePattern::DashDot,
+    ] {
+        for width in [1, 3] {
+            let style = LineStyle::solid(Rgb565::RED).width(width).pattern(pattern);
+            for (start, end) in lines {
+                // A target that holds the whole line: nothing is clipped.
+                let whole =
+                    Rectangle::new(Point::new(-200_000, -200_000), Size::new(400_000, 400_000));
+                let mut reference = WindowTarget::new(whole, display);
+                DefaultGridRenderer
+                    .draw_grid_line(start, end, &style, &mut reference)
+                    .unwrap();
+                let mut small = WindowTarget::new(display, display);
+                DefaultGridRenderer
+                    .draw_grid_line(start, end, &style, &mut small)
+                    .unwrap();
+                assert!(!reference.kept.is_empty());
+                assert_eq!(
+                    small.kept, reference.kept,
+                    "{pattern:?} width {width} {start:?}..{end:?}"
+                );
+            }
+        }
+    }
+
+    // Dashes are 8 px with 4 px gaps, counted from x = -7: the first dash
+    // ends at x = 0 or 1 (the backend's rounding) and a gap follows. A
+    // pattern restarted at the target's edge would cover x = 2 and 3.
+    let style = LineStyle::solid(Rgb565::RED)
+        .width(1)
+        .pattern(LinePattern::Dashed);
+    let mut t = WindowTarget::new(display, display);
+    DefaultGridRenderer
+        .draw_grid_line(Point::new(-7, 20), Point::new(200, 20), &style, &mut t)
+        .unwrap();
+    let row: Vec<i32> = t.kept.iter().map(|p| p.0).collect();
+    assert!(row.contains(&0) && row.contains(&6), "{row:?}");
+    assert!(!row.contains(&2) && !row.contains(&3), "{row:?}");
+}
+
 // ---------------------------------------------------------------------------
 // Properties: every backend
 // ---------------------------------------------------------------------------
