@@ -1145,7 +1145,13 @@ where
         }
 
         let points = data.as_slice();
-        self.view().draw(points, points, config, viewport, target)
+        // The data goes where the grid and axes go: by the config passed
+        // here, not the one the chart stores.
+        LineView {
+            margins: &config.margins,
+            ..self.view()
+        }
+        .draw(points, points, config, viewport, target)
     }
 }
 
@@ -1259,7 +1265,10 @@ where
         self
     }
 
-    /// Set the chart margins
+    /// Set the margins of the chart's stored config.
+    ///
+    /// `draw` places data, grid and axes with the margins of the config
+    /// passed to it: pass [`LineChart::config`] to draw with these.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
