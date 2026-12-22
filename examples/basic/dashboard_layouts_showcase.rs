@@ -3,7 +3,7 @@
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
-    pixelcolor::Rgb565,
+    pixelcolor::{Rgb565, Rgb888},
     prelude::*,
     primitives::{PrimitiveStyle, Rectangle, RoundedRectangle},
     text::{Alignment, Text},
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Dashboard Layouts Showcase");
     println!("==========================");
     println!("Showing {} different layouts", layouts.len());
-    println!("Switches every 3 seconds. Press SPACE to switch manually.");
+    println!("Switches automatically every 3 seconds.");
     println!("Close the window to exit.");
 
     Ok(window::run(
@@ -110,9 +110,21 @@ fn create_layout_demos() -> Vec<LayoutDemo> {
                 (GridPosition::new(1, 0), "4", Rgb565::YELLOW),
                 (GridPosition::new(1, 1), "5", Rgb565::CYAN),
                 (GridPosition::new(1, 2), "6", Rgb565::MAGENTA),
-                (GridPosition::new(2, 0), "7", Rgb565::new(255, 128, 0)),
-                (GridPosition::new(2, 1), "8", Rgb565::new(128, 255, 0)),
-                (GridPosition::new(2, 2), "9", Rgb565::new(128, 0, 255)),
+                (
+                    GridPosition::new(2, 0),
+                    "7",
+                    Rgb565::from(Rgb888::new(255, 128, 0)),
+                ),
+                (
+                    GridPosition::new(2, 1),
+                    "8",
+                    Rgb565::from(Rgb888::new(128, 255, 0)),
+                ),
+                (
+                    GridPosition::new(2, 2),
+                    "9",
+                    Rgb565::from(Rgb888::new(128, 0, 255)),
+                ),
             ],
         },
         // 7. Dashboard with spanning (2x3 with one large chart)
@@ -147,7 +159,7 @@ fn create_layout_demos() -> Vec<LayoutDemo> {
                 (
                     GridPosition::new(2, 3),
                     "Status 4",
-                    Rgb565::new(255, 128, 0),
+                    Rgb565::from(Rgb888::new(255, 128, 0)),
                 ),
             ],
         },
@@ -163,11 +175,14 @@ fn render_dashboard(
 ) -> Result<(), embedded_charts::error::ChartError> {
     let total_viewport = Rectangle::new(Point::new(20, 60), Size::new(760, 520));
     let text_style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
-    let title_style = MonoTextStyle::new(&FONT_6X10, Rgb565::new(255, 255, 0));
+    let title_style = MonoTextStyle::new(&FONT_6X10, Rgb565::from(Rgb888::new(255, 255, 0)));
 
     // Draw main viewport border
     Rectangle::new(total_viewport.top_left, total_viewport.size)
-        .into_styled(PrimitiveStyle::with_stroke(Rgb565::new(64, 64, 64), 1))
+        .into_styled(PrimitiveStyle::with_stroke(
+            Rgb565::from(Rgb888::new(64, 64, 64)),
+            1,
+        ))
         .draw(display)
         .map_err(|_| embedded_charts::error::ChartError::RenderingError)?;
 
@@ -218,10 +233,10 @@ fn render_dashboard(
         }
     }
 
-    // Draw navigation hint
+    // Draw the hint between the title and the panels
     Text::with_alignment(
-        "Press SPACE for next layout | Auto-switch in 3s",
-        Point::new(400, 580),
+        "Layouts switch automatically every 3 seconds",
+        Point::new(400, 48),
         text_style,
         Alignment::Center,
     )
