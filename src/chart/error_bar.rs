@@ -26,11 +26,36 @@ use crate::chart::axis_line::axis_line_rect;
 use crate::chart::traits::Margins;
 use crate::data::{DataBounds, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};
-use embedded_graphics::{
-    draw_target::DrawTarget,
-    prelude::*,
-    primitives::{Line, PrimitiveStyle, Rectangle},
-};
+use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectangle};
+
+/// The part of `rect` inside `viewport`, or `None` if nothing is left.
+///
+/// `Rectangle::intersection` is not used because it overflows `i32` for
+/// rectangles at the upper limit.
+fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
+    // Start and length of the common part in one axis.
+    let span = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        let start = a.max(b);
+        let end = (a as i64 + a_len as i64)
+            .min(b as i64 + b_len as i64)
+            .min(i32::MAX as i64 + 1);
+        let len = end - start as i64;
+        (len > 0).then_some((start, len as u32))
+    };
+    let (x, width) = span(
+        rect.top_left.x,
+        rect.size.width,
+        viewport.top_left.x,
+        viewport.size.width,
+    )?;
+    let (y, height) = span(
+        rect.top_left.y,
+        rect.size.height,
+        viewport.top_left.y,
+        viewport.size.height,
+    )?;
+    Some(Rectangle::new(Point::new(x, y), Size::new(width, height)))
+}
 
 /// Error extent of one point. Extents are magnitudes (never negative).
 ///
@@ -327,8 +352,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     }
 
     /// Draw with explicit data bounds (e.g. those of the chart underneath).
-    /// Whiskers are clipped to the viewport; a cap whose whisker end is
-    /// clipped is omitted.
+    /// Whiskers and caps, with their whole stroke width, are clipped to the
+    /// viewport; a cap whose whisker end is clipped is omitted.
     pub fn draw_with_bounds<D, const N: usize>(
         &self,
         data: &ErrorBarData<N>,
@@ -343,7 +368,6 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             return Err(ChartError::InsufficientData);
         }
         let width = Self::draw_line_width(self.style.line_width);
-        let stroke = PrimitiveStyle::with_stroke(self.style.color, width);
         let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
         let vx1 = (vx0 as i64 + viewport.size.width as i64 - 1)
             .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -352,22 +376,17 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         let half = (self.style.cap_width / 2).min(i32::MAX as u32) as i32;
         let cap = self.style.cap_width > 0;
 
-        // Axis-aligned lines are drawn as one `fill_solid` rectangle (a single
-        // window set-up) instead of one pixel at a time; width 0 draws nothing
-        // and anything else keeps the styled `Line`.
+        // Every whisker and cap is axis-aligned, so it is one `fill_solid`
+        // rectangle (a single window set-up) with the pixels of the styled
+        // `Line`, cut to the viewport because the stroke reaches past the
+        // centre line. Width 0 draws nothing.
         let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
-            if width == 0 {
-                return Ok(());
-            }
-            if let Some(rect) = axis_line_rect(a, b, width) {
-                return target
+            match axis_line_rect(a, b, width).and_then(|r| clip_to(r, viewport)) {
+                Some(rect) => target
                     .fill_solid(&rect, self.style.color)
-                    .map_err(|_| ChartError::RenderingError);
+                    .map_err(|_| ChartError::RenderingError),
+                None => Ok(()),
             }
-            Line::new(a, b)
-                .into_styled(stroke)
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)
         };
 
         for p in data.iter() {
