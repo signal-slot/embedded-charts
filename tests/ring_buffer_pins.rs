@@ -652,17 +652,18 @@ fn rate_of_change_exact() {
     b.push_point(Point2D::new(5.0, -3.0)).unwrap();
     assert_eq!(b.rate_of_change().unwrap().to_bits(), (-1.0f32).to_bits());
 
-    // Identical x at both ends -> None; differences below EPSILON also None.
+    // Identical x at both ends -> None.
     let mut c: PointRingBuffer<4> = RingBuffer::new();
     c.push_point(Point2D::new(2.0, 0.0)).unwrap();
     c.push_point(Point2D::new(2.0, 5.0)).unwrap();
     assert!(c.rate_of_change().is_none());
+    // 1.0 + EPSILON / 2 rounds to 1.0, so these x values are identical too.
     let mut d: PointRingBuffer<4> = RingBuffer::new();
     d.push_point(Point2D::new(1.0, 0.0)).unwrap();
     d.push_point(Point2D::new(1.0 + f32::EPSILON / 2.0, 5.0))
         .unwrap();
     assert!(d.rate_of_change().is_none());
-    // Newest x at exactly EPSILON from oldest is accepted.
+    // Any non-zero difference is accepted.
     let mut e: PointRingBuffer<4> = RingBuffer::new();
     e.push_point(Point2D::new(0.0, 0.0)).unwrap();
     e.push_point(Point2D::new(f32::EPSILON, 1.0)).unwrap();
