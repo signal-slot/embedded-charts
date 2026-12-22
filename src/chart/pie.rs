@@ -18,6 +18,12 @@ use heapless::Vec;
 const DEFAULT_START_ANGLE: f32 = 0.0;
 
 /// Pie chart implementation
+///
+/// The exact centre pixel of a solid pie (no donut hole, or a hole radius of
+/// 0) has no direction of its own and takes the colour of one slice: without
+/// anti-aliasing that of the pixel right of it, anti-aliased that of the slice
+/// just clockwise of the 0 degree direction. Should rounding leave no slice
+/// there, it takes the colour of the slice left of it.
 #[derive(Debug, Clone)]
 pub struct PieChart<C: PixelColor> {
     style: PieChartStyle<C>,
@@ -221,8 +227,8 @@ where
     /// Draw all slices without anti-aliasing, as horizontal spans.
     ///
     /// Walks the rows of the disc; each row's x extent comes from integer
-    /// math (`dx² + dy² <= r² + r`, i.e. distance at most `r + 0.5`, the
-    /// exact centre pixel left out). The slice of a pixel is decided with
+    /// math (`dx² + dy² <= r² + r`, i.e. distance at most `r + 0.5`).
+    /// The slice of a pixel is decided with
     /// integer cross products against each slice's start and end direction
     /// vectors, computed once per slice; no trigonometry or square root runs
     /// per pixel. A run of pixels of one colour is emitted as one
@@ -230,6 +236,11 @@ where
     ///
     /// Slice bounds are inclusive at both ends and, where slices touch, the
     /// later slice wins, as when each slice was drawn over the previous one.
+    ///
+    /// The exact centre pixel has no direction of its own: it takes the
+    /// colour of the pixel right of it, so that it does not split the row's
+    /// run. Should rounding leave no slice there (a sliver between the last
+    /// slice and the first), it takes the colour of the pixel left of it.
     fn draw_slices_plain<D>(
         &self,
         center: Point,
@@ -256,6 +267,14 @@ where
 
         let (cx, cy) = (center.x as i64, center.y as i64);
         let r = self.radius as i64;
+        // The colour of the pixel at (px, py) from the centre, y up.
+        let color_at = |px: i64, py: i64| {
+            wedges
+                .iter()
+                .rev()
+                .find(|w| w.contains(px, py))
+                .map(|w| w.color)
+        };
         // Pixels whose centre is within `r + 0.5` of the centre.
         let limit = r.saturating_mul(r).saturating_add(r);
 
@@ -288,13 +307,9 @@ where
                 } else {
                     let px = x - cx;
                     if px == 0 && py == 0 {
-                        None
+                        color_at(1, 0).or_else(|| color_at(-1, 0))
                     } else {
-                        wedges
-                            .iter()
-                            .rev()
-                            .find(|w| w.contains(px, py))
-                            .map(|w| w.color)
+                        color_at(px, py)
                     }
                 };
                 if color != run {
@@ -599,7 +614,13 @@ where
                 return AaPixel::Empty;
             }
             let (px, py) = wedge_point(dx, dy);
-            match wedges.iter().rev().find(|w| w.contains_half_open(px, py)) {
+            // Should rounding leave no slice just clockwise of angle 0, the
+            // centre takes the slice left of it, as in the plain path.
+            let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
+            match slice_at.or_else(|| {
+                let centre = dx == 0 && dy == 0;
+                wedges.iter().rev().find(|w| centre && w.contains(-1, 0))
+            }) {
                 None => AaPixel::Empty,
                 Some(w) => {
                     let background = if inner > 0.0 && d2 < mid_sq {

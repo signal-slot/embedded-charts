@@ -1,6 +1,8 @@
 //! The binary's output, pinned. The M5Stack output (no `--screen`, or
 //! `--screen m5stack-core-basic`) must stay byte-identical to the output from
 //! before `--screen` existed: the stdout text and every PNG file's bytes.
+//! The pie pins were updated since, when the chart's centre pixel got a slice
+//! colour.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -57,7 +59,7 @@ fn m5_stdout(d: &str) -> String {
         ("boot", "00000000"),
         ("line", "cb6eab4e"),
         ("bar", "b6d4238d"),
-        ("pie", "70bced30"),
+        ("pie", "69785164"),
         ("k_sqrt", "e9b91b4a"),
         ("k_sin", "4aed209c"),
         ("k_cos", "ce4a18ae"),
@@ -80,7 +82,7 @@ const M5_FILES: [(&str, u32); 9] = [
     ("k_sin.png", 0x66d6_67cd),
     ("k_sqrt.png", 0xdcb2_7a25),
     ("line.png", 0x6305_bd8b),
-    ("pie.png", 0x1bb9_db21),
+    ("pie.png", 0xdfa5_97c5),
 ];
 
 fn check_m5(tag: &str, extra: &[&str]) {
@@ -128,7 +130,7 @@ fn frdm_screen_prints_four_ref_lines() {
             "REF scn=boot fnv=ecc8a122 file={d}/boot.png\n\
              REF scn=line fnv=874a2b61 fb=0072c9ca lit=371 file={d}/line.png\n\
              REF scn=bar fnv=9668ce09 fb=e7dd3be0 lit=2244 file={d}/bar.png\n\
-             REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file={d}/pie.png\n"
+             REF scn=pie fnv=5aa5e979 fb=0a974213 lit=1522 file={d}/pie.png\n"
         )
     );
     let names: Vec<_> = files(&dir).into_iter().map(|f| f.0).collect();
