@@ -181,6 +181,12 @@ let grid = GridLayout::new(2, 3);
 let pos = GridPosition::with_span(0, 0, 1, 2);
 }
 
+#[cfg(feature = "bar")]
+#[rustfmt::skip]
+fn chart_paths_after() {
+use embedded_charts::chart::{BarChart, BarWidth};
+}
+
 /// The lines of `text` without indentation and blank lines, each ending in `\n`.
 fn normalized<'a>(lines: impl Iterator<Item = &'a str>) -> String {
     lines
@@ -218,5 +224,5 @@ fn every_guide_block_is_compiled_here() {
         }
     }
 
-    assert_eq!(compiled, 11, "number of Rust blocks outside 'Before:'");
+    assert_eq!(compiled, 12, "number of Rust blocks outside 'Before:'");
 }
