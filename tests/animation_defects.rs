@@ -2,7 +2,7 @@
 #![cfg(feature = "animations")]
 
 use embedded_charts::animation::{
-    EasingFunction, Interpolatable, MultiStateAnimator, TimeBasedProgress,
+    ChartAnimator, EasingFunction, Interpolatable, MultiStateAnimator, TimeBasedProgress,
 };
 use embedded_charts::data::IntPoint;
 use embedded_charts::time::ManualTimeProvider;
@@ -261,4 +261,24 @@ fn looping_switched_to_one_shot_after_a_long_run_is_finished() {
     calc.set_looping(false);
     assert!(calc.is_complete(&clock(HALF)));
     assert_eq!(calc.progress_from_time(&clock(HALF)), 100);
+}
+
+// --- progress above 100 ----------------------------------------------------
+
+#[test]
+fn chart_animator_clamps_progress_to_100() {
+    for easing in [
+        EasingFunction::Linear,
+        EasingFunction::EaseIn,
+        EasingFunction::EaseOut,
+        EasingFunction::EaseInOut,
+    ] {
+        let animator = ChartAnimator::new(0.0f32, 16.0, easing);
+        for progress in [101, 200, 255] {
+            assert_eq!(animator.value_at(progress), Some(16.0), "{easing:?}");
+            let mut out = -1.0f32;
+            assert!(animator.value_into(progress, &mut out));
+            assert_eq!(out, 16.0, "{easing:?}");
+        }
+    }
 }

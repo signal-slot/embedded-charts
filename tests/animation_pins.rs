@@ -212,10 +212,10 @@ fn chart_animator_value_at_all_easings_f32() {
 }
 
 #[test]
-fn chart_animator_progress_above_100_extrapolates() {
+fn chart_animator_progress_above_100_is_clamped() {
     let anim = ChartAnimator::new(0.0f32, 10.0, EasingFunction::Linear);
-    assert_f32(anim.value_at(200).unwrap(), 20.0);
-    assert_f32(anim.value_at(255).unwrap(), 25.5);
+    assert_f32(anim.value_at(200).unwrap(), 10.0);
+    assert_f32(anim.value_at(255).unwrap(), 10.0);
 }
 
 #[test]

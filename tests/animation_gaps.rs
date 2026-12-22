@@ -49,8 +49,8 @@ fn two_state_value_into_past_100_matches_value_at() {
     let animator = ChartAnimator::new(0.0f32, 10.0, EasingFunction::Linear);
     let mut out = -1.0;
     assert!(animator.value_into(200, &mut out));
-    assert_eq!(out, 20.0);
-    assert_eq!(animator.value_at(200), Some(20.0));
+    assert_eq!(out, 10.0);
+    assert_eq!(animator.value_at(200), Some(10.0));
 }
 
 #[test]
