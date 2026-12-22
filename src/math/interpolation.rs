@@ -160,6 +160,14 @@ impl CurveInterpolator {
     }
 
     /// Smooth a single point using neighboring points
+    ///
+    /// Moves `points[index]` towards the midpoint of its two neighbours by
+    /// `smoothing_factor`, clamped to `0.0..=1.0`. The first and last point,
+    /// and every point of a slice shorter than three, are returned unchanged.
+    ///
+    /// A factor of 0 (also a negative one) returns the point unchanged,
+    /// whatever its neighbours are. With a larger factor a NaN or infinite
+    /// neighbour carries over into the result.
     pub fn smooth_point(
         points: &[Point2D],
         index: usize,
@@ -183,10 +191,22 @@ impl CurveInterpolator {
         let smoothed_x = curr.x * (1.0 - factor) + (prev.x + next.x) * 0.5 * factor;
         let smoothed_y = curr.y * (1.0 - factor) + (prev.y + next.y) * 0.5 * factor;
 
+        // With factor 0 a NaN or infinite neighbour would still give NaN above.
+        if factor == 0.0 {
+            return Ok(curr);
+        }
+
         Ok(Point2D::new(smoothed_x, smoothed_y))
     }
 
     /// Apply smoothing to an entire series of points
+    ///
+    /// Each iteration applies [`Self::smooth_point`] to every point of the
+    /// previous result.
+    ///
+    /// A factor of 0 (also a negative one) returns the points unchanged. With a
+    /// larger factor a NaN or infinite neighbour carries over into the result,
+    /// and each further iteration can carry it to more points.
     pub fn smooth_series(
         points: &[Point2D],
         smoothing_factor: f32,
