@@ -3,7 +3,7 @@
 use crate::error::ChartResult;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
-use crate::axes::linear::offset_coord;
+use crate::axes::linear::{drawable_stroke_width, offset_coord};
 use crate::math::{Math, NumericConversion};
 
 /// Core trait for all grid types
@@ -232,11 +232,9 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
         use crate::error::ChartError;
         use embedded_graphics::primitives::{Line, PrimitiveStyle};
 
-        let primitive_style = PrimitiveStyle::with_stroke(style.color, style.width);
-
         // Only the part on the target is drawn: long lines stay cheap and
         // embedded-graphics never sees coordinates near the i32 limits.
-        let Some((start, end)) = crate::axes::linear::clip_axis_aligned(
+        let Some((start, end)) = crate::axes::linear::clip_segment(
             start,
             end,
             target.bounding_box(),
@@ -258,8 +256,9 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
                         .fill_solid(&rect, style.color)
                         .map_err(|_| ChartError::RenderingError)?;
                 } else {
+                    let width = drawable_stroke_width(start, end, style.width);
                     Line::new(start, end)
-                        .into_styled(primitive_style)
+                        .into_styled(PrimitiveStyle::with_stroke(style.color, width))
                         .draw(target)
                         .map_err(|_| ChartError::RenderingError)?;
                 }
@@ -515,8 +514,9 @@ where
             .fill_solid(&rect, style.color)
             .map_err(|_| ChartError::RenderingError)
     } else {
+        let width = drawable_stroke_width(start, end, style.width);
         Line::new(start, end)
-            .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
+            .into_styled(PrimitiveStyle::with_stroke(style.color, width))
             .draw(target)
             .map_err(|_| ChartError::RenderingError)
     }
