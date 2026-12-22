@@ -119,9 +119,9 @@ pub mod data {
             let daily_cycle = 5.0 * (2.0 * PI * hour / 24.0 - PI / 2.0).sin();
             // Base temperature
             let base_temp = 20.0;
-            // Small random variations
-            let variation =
-                2.0 * (hour * core::f32::consts::PI).sin() * (hour * core::f32::consts::E).cos();
+            // Small variations that look random but are the same on every run.
+            // The frequency is no multiple of pi, so they do not vanish at whole hours.
+            let variation = 1.5 * (2.4 * hour + 1.0).sin();
 
             let temperature = base_temp + daily_cycle + variation;
             series
