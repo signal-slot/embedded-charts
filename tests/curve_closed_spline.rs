@@ -318,3 +318,75 @@ fn bits(curve: &[Point2D]) -> Vec<(u32, u32)> {
 
 const LINEAR_PIN: u64 = 0x3a50958b2973902d;
 const BEZIER_PIN: u64 = 0x399898bffa699ba8;
+
+// ----------------------------------------------------------------- tension
+
+fn catmull_rom(tension: f32) -> InterpolationConfig {
+    InterpolationConfig::new(InterpolationType::CatmullRom).with_tension(tension)
+}
+
+#[test]
+fn tension_changes_catmull_rom() {
+    let data = points(&RING);
+    for closed in [false, true] {
+        let [loose, default, tight] = [0.0, 0.5, 1.0].map(|t| {
+            let config = catmull_rom(t).with_closed(closed);
+            (interpolate(&data, &config), draw(&config, &data).unwrap())
+        });
+        assert!(loose.0 != default.0 && default.0 != tight.0 && loose.0 != tight.0);
+        assert!(loose.1 != default.1 && default.1 != tight.1 && loose.1 != tight.1);
+    }
+}
+
+/// The tangents are `(1 - tension) * (next - previous)`: twice the default at
+/// 0.0, none at 1.0, so the tightest curve is the straight connection.
+#[test]
+fn tension_scales_the_catmull_rom_tangents() {
+    let data = points(&[(0.0, 0.0), (1.0, 4.0), (3.0, 1.0), (4.0, 3.0)]);
+    for tension in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let curve = interpolate(&data, &catmull_rom(tension));
+        // Middle of the inner segment: (p1 + p2) / 2 + (m1 - m2) / 8
+        let k = 1.0 - tension;
+        let (m1, m2) = ((3.0 * k, k), (3.0 * k, -k));
+        let expected = Point2D::new(2.0 + (m1.0 - m2.0) / 8.0, 2.5 + (m1.1 - m2.1) / 8.0);
+        let p = curve[8 + 4];
+        assert!(
+            (p.x - expected.x).abs() < 1e-5 && (p.y - expected.y).abs() < 1e-5,
+            "tension {tension}: {p:?}, expected {expected:?}"
+        );
+    }
+    for (i, p) in interpolate(&data, &catmull_rom(1.0)).iter().enumerate() {
+        let a = data[(i / 8).min(2)];
+        let b = data[(i / 8).min(2) + 1];
+        let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+        assert!(cross.abs() < 1e-4, "{p:?} is not between {a:?} and {b:?}");
+    }
+}
+
+#[test]
+fn straight_data_stays_straight_at_every_tension() {
+    for tension in [0.0, 0.25, 1.0] {
+        assert_straight(false, tension);
+        assert_straight(true, tension);
+    }
+}
+
+#[test]
+fn tension_is_limited_and_only_used_where_documented() {
+    let data = points(&RING);
+    let at = |kind, tension, closed| {
+        let config = InterpolationConfig::new(kind)
+            .with_tension(tension)
+            .with_closed(closed);
+        interpolate(&data, &config)
+    };
+    let catmull = InterpolationType::CatmullRom;
+    assert_eq!(at(catmull, -3.0, false), at(catmull, 0.0, false));
+    assert_eq!(at(catmull, f32::NAN, false), at(catmull, 0.0, false));
+    assert_eq!(at(catmull, f32::INFINITY, false), at(catmull, 1.0, false));
+    for kind in [InterpolationType::Linear, InterpolationType::CubicSpline] {
+        for closed in [false, true] {
+            assert_eq!(at(kind, 0.0, closed), at(kind, 1.0, closed), "{kind:?}");
+        }
+    }
+}

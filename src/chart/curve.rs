@@ -334,6 +334,10 @@ where
 
     /// Set the curve tension for spline interpolation.
     ///
+    /// Used by `CatmullRom`, and by `Bezier` as the size of the bulge (larger
+    /// is rounder); `CubicSpline` and `Linear` ignore it. See
+    /// [`InterpolationConfig::tension`].
+    ///
     /// # Arguments
     /// * `tension` - Tension value (0.0 = loose curves, 1.0 = tight curves)
     pub fn tension(mut self, tension: f32) -> Self {
@@ -563,6 +567,7 @@ mod tests {
                         (0.8, false),
                         (0.5, true),
                         (0.8, true),
+                        (1.0, true),
                     ] {
                         let config = InterpolationConfig {
                             interpolation_type,
