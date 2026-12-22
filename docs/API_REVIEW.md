@@ -1291,3 +1291,9 @@ Run after `fluent-impl` (both edit `src/lib.rs` and `docs/CHANGELOG.md`).
 10. This file, sections 2 and 9 (the `pub mod memory` rows): append "(removed: section 15)".
 
 Gates for both: `cargo fmt --check`, `cargo clippy --all-features -- -D warnings`, tests with default and with all features, the 1.88.0 check, the `thumbv6m-none-eabi` build, and `git diff --stat` shows no change under `src/data/`, `src/error.rs`, `src/platform/`, `src/render/optimized.rs`, `src/render/aa.rs`, `hardware/` or `.github/`.
+
+## 16. Open for the 1.0 owner: `StreamingDataPipeline::current_data` (2026-12-22)
+
+`current_data()` is always empty: the sources hold `Point2D`, the animator holds the generic `T: DataPoint`, and nothing converts one into the other. For now the rustdoc says so and `tests/streaming_pipeline_data.rs` pins it. No way was found to pass the points on without changing the public API or using `unsafe`, which the crate denies.
+
+To decide before 1.0, which freezes the method: either add a conversion from `Point2D` (a method on `DataPoint`, a `T: From<Point2D>` bound, which breaks other `T`, or a method for `StreamingDataPipeline<Point2D, N>` only), or remove `current_data` and the animator (breaking). Forwarding every new point, not only the newest, also needs a read position per source, which grows the pipeline.
