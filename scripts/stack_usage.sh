@@ -184,11 +184,12 @@ describe() {
 
 # The 0.4.0 baselines (stack/FNV) of the three base scenarios, from the
 # README "before" section. The script fails when the FNV differs or the stack
-# is higher; other rows have no reference.
+# is higher; other rows have no reference. The bar6 FNV is newer than 0.4.0
+# (there 20baa026): bars now start at zero.
 reference() {
     case "$1" in
         line32) echo "3700/0072c9ca" ;;
-        bar6) echo "2352/20baa026" ;;
+        bar6) echo "2352/e7dd3be0" ;;
         pie5) echo "3424/1d158da2" ;;
         *) echo "-" ;;
     esac
