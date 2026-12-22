@@ -648,7 +648,8 @@ fn test_animation_frame_renderer() {
     assert!(!renderer.update(10));
     assert!(!renderer.update(20));
     assert!(!renderer.update(30));
-    assert!(renderer.update(33)); // Should trigger frame at 30 FPS
+    assert!(!renderer.update(33));
+    assert!(renderer.update(34)); // A frame is due after 33.33ms at 30 FPS
     assert!(!renderer.update(40));
 
     // Test set_frame_rate
