@@ -50,8 +50,8 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `ringdownsample` | The same ring, then `downsample(4)`, which returns a `heapless::Vec<Point2D, 256>` by value |
 | `slidingwindow` | `SlidingWindowSeries<Point2D, 256>` (`src/data/series.rs`): 384 `push`, `iter_chronological`, `DataSeries::get` |
 | `slidingseriesiter` | The same window read through `DataSeries::iter`, which collects it into a `heapless::Vec<Point2D, 256>` |
-| `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default 80 % refuses points before the window wraps): 384 `push_with_timestamp` (each recomputes the bounds over the window), `data`, `bounds` |
-| `streamsource` | `StreamingDataSource<256>` with the default config: 384 `update` (its buffer returns `BufferFull` above 80 % fill), one rejected NaN point, `data` |
+| `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default, 100.0, lets the window wrap too): 384 `push_with_timestamp` (each recomputes the bounds over the window), `data`, `bounds` |
+| `streamsource` | `StreamingDataSource<256>` with the default config: 384 `update` (the full buffer overwrites its oldest point), one rejected NaN point, `data` |
 | `pipeline` | `StreamingDataPipeline<Point2D, 256>`: two `StreamingDataSource<256>` of 64 points each, built in the pipeline with `add_source_with`, the pipeline and the source slot reset in place (`reset_with_config`) and fed through `source_mut`, 4 `update`, `current_data`. The pipeline holds up to 8 sources inline |
 | `aggmean` … `aggmin` | `aggregate_into::<256>` (in-place output) with each `AggregationStrategy` (`Mean`, `Median`, `MinMax`, `First`, `Last`, `Max`, `Min`), `target_points = 64`. All seven share one scenario function (the strategy is a runtime argument, as in an application) |
 | `lttb` | `downsample_lttb::<256>`, `max_points = 64` |

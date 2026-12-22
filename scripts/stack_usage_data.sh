@@ -154,7 +154,7 @@ describe() {
         slidingwindow) echo "SlidingWindowSeries<Point2D, 256>: 384 push, iter_chronological, DataSeries::get" ;;
         slidingseriesiter) echo "SlidingWindowSeries<Point2D, 256>: 384 push, DataSeries::iter (collects into a heapless::Vec)" ;;
         streambuffer) echo "UnifiedStreamingBuffer<256>: 384 push_with_timestamp (threshold 101 %), data, bounds" ;;
-        streamsource) echo "StreamingDataSource<256>: 384 update (default config, stops at 80 %), data" ;;
+        streamsource) echo "StreamingDataSource<256>: 384 update (default config, wraps), data" ;;
         pipeline) echo "StreamingDataPipeline<Point2D, 256>: 2 sources x 64 points built in place (add_source_with, reset_with_config, source_mut), 4 update, current_data" ;;
         downsampleiter) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample_iter(4) consumed without a buffer" ;;
         aggmean) echo "aggregate_into::<256>, Mean, 256 -> 64 points" ;;
