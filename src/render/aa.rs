@@ -724,6 +724,12 @@ fn screen_direction(angle: f32) -> (f32, f32) {
 /// the line of its boundary ray (positive on the slice side); the two are
 /// intersected (min) for sweeps up to π and united (max) for larger
 /// sweeps, and the result is combined with the radial coverage by min.
+///
+/// Both lines also run on past the center, so the narrow side of a slice or
+/// opening below π/3 is ended at the tip: its coverage is at most
+/// `(t + 1).clamp(0, 1)`, with `t` the pixel's projection on the direction
+/// of that side. A thin slice reaches no pixel a whole pixel or more behind
+/// its tip, and the rest of the disc has no gap there.
 /// Coordinates, blending and clipping are as for [`fill_aa_circle`].
 #[allow(clippy::too_many_arguments)]
 pub fn fill_aa_sector<C, D>(
@@ -764,6 +770,16 @@ where
     let (sx, sy) = screen_direction(start_angle);
     let (ex, ey) = screen_direction(start_angle + sweep);
     let union = sweep > PI;
+    // The sum of the two ray directions points into the narrow side, the
+    // slice or the opening. From π/3 on, the edge coverages alone end that
+    // side at the tip, and the zero vector leaves them as they are.
+    let (mx, my) = if sweep.min(TAU - sweep) < PI / 3.0 {
+        let (x, y) = (sx + ex, sy + ey);
+        let len = sqrt(x * x + y * y);
+        (x / len, y / len)
+    } else {
+        (0.0, 0.0)
+    };
 
     fill_coverage(center, outer_radius, color, aa, target, |dx, dy| {
         let d = sqrt(dx * dx + dy * dy);
@@ -779,10 +795,13 @@ where
         let s_end = dy * ex - dx * ey;
         let c_start = (s_start + 0.5).clamp(0.0, 1.0);
         let c_end = (s_end + 0.5).clamp(0.0, 1.0);
+        // The same limit on both sides of the split, so that a slice and
+        // the rest of the disc still add up.
+        let tip = (dx * mx + dy * my + 1.0).clamp(0.0, 1.0);
         let angular = if union {
-            c_start.max(c_end)
+            c_start.max(c_end).max(1.0 - tip)
         } else {
-            c_start.min(c_end)
+            c_start.min(c_end).min(tip)
         };
         radial.min(angular)
     })
