@@ -20,7 +20,8 @@ REQUIRED_MODULES=(
     render::aa
     chart::curve
     math::interpolation
-    memory
+    # memory (private: the window behind StreamingAnimator) has no symbols of
+    # its own after LTO; animations.rs calls it through StreamingAnimator.
 )
 
 DEFAULT_TARGETS="thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf"

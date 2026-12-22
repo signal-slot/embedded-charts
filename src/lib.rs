@@ -415,10 +415,10 @@ pub mod axes;
 
 pub mod legend;
 
-// Fixed-capacity memory pools used internally. Hidden: not part of the
-// stable API (see docs/API_REVIEW.md, section 9).
-#[doc(hidden)]
-pub mod memory;
+// Fixed-capacity sliding window and its stats. Internal: `MemoryStats` is
+// public as `data::streaming::MemoryStats`. Only `animations` code uses it.
+#[cfg(feature = "animations")]
+pub(crate) mod memory;
 
 // Platform-specific optimizations
 pub mod platform;

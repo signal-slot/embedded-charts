@@ -2606,7 +2606,6 @@ pub fn embedded_charts::dashboard::SimpleDashboard::get_viewport(&self, embedded
 pub fn embedded_charts::dashboard::SimpleDashboard::new(u8, u8, u32) -> Self
 pub const embedded_charts::dashboard::MAX_DASHBOARD_CHARTS: usize
 pub mod embedded_charts::data
-pub use embedded_charts::data::MemoryStats
 pub mod embedded_charts::data::aggregation
 #[non_exhaustive] pub enum embedded_charts::data::aggregation::AggregationStrategy
 pub embedded_charts::data::aggregation::AggregationStrategy::First
@@ -3059,7 +3058,6 @@ pub fn embedded_charts::chart::StackedData<T, N>::is_empty(&self) -> bool
 pub fn embedded_charts::chart::StackedData<T, N>::iter(&self) -> Self::Iter
 pub fn embedded_charts::chart::StackedData<T, N>::len(&self) -> usize
 pub mod embedded_charts::data::streaming
-pub use embedded_charts::data::streaming::MemoryStats
 #[non_exhaustive] pub enum embedded_charts::data::streaming::ChartType
 pub embedded_charts::data::streaming::ChartType::Bar
 pub embedded_charts::data::streaming::ChartType::Custom
@@ -3190,6 +3188,25 @@ pub fn embedded_charts::data::ManagerMetrics::default() -> Self
 impl core::fmt::Debug for embedded_charts::data::ManagerMetrics
 pub fn embedded_charts::data::ManagerMetrics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for embedded_charts::data::ManagerMetrics
+#[non_exhaustive] pub struct embedded_charts::data::streaming::MemoryStats
+pub embedded_charts::data::streaming::MemoryStats::available: usize
+pub embedded_charts::data::streaming::MemoryStats::peak_usage: usize
+pub embedded_charts::data::streaming::MemoryStats::total_allocated: usize
+pub embedded_charts::data::streaming::MemoryStats::used: usize
+impl embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::is_above_threshold(&self, f32) -> bool
+pub const fn embedded_charts::data::MemoryStats::new(usize) -> Self
+pub fn embedded_charts::data::MemoryStats::update_usage(&mut self, usize)
+pub fn embedded_charts::data::MemoryStats::utilization_percent(&self) -> f32
+impl core::clone::Clone for embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::clone(&self) -> Self
+impl core::cmp::Eq for embedded_charts::data::MemoryStats
+impl core::cmp::PartialEq for embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for embedded_charts::data::MemoryStats
+impl core::marker::StructuralPartialEq for embedded_charts::data::MemoryStats
 #[non_exhaustive] pub struct embedded_charts::data::streaming::PipelineConfig
 pub embedded_charts::data::streaming::PipelineConfig::error_recovery: embedded_charts::data::ErrorRecovery
 pub embedded_charts::data::streaming::PipelineConfig::max_sources: usize
@@ -3331,7 +3348,7 @@ pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::config(&self) -> &embed
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::data(&self) -> impl core::iter::traits::iterator::Iterator<Item = embedded_charts::data::Point2D> + '_
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::is_empty(&self) -> bool
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::len(&self) -> usize
-pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::memory_stats(&self) -> &MemoryStats
+pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::memory_stats(&self) -> &embedded_charts::data::MemoryStats
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::metrics(&self) -> &embedded_charts::data::StreamingMetrics
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::new() -> Self
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::push(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>
@@ -3617,6 +3634,25 @@ pub fn embedded_charts::data::ManagerMetrics::default() -> Self
 impl core::fmt::Debug for embedded_charts::data::ManagerMetrics
 pub fn embedded_charts::data::ManagerMetrics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for embedded_charts::data::ManagerMetrics
+#[non_exhaustive] pub struct embedded_charts::data::MemoryStats
+pub embedded_charts::data::MemoryStats::available: usize
+pub embedded_charts::data::MemoryStats::peak_usage: usize
+pub embedded_charts::data::MemoryStats::total_allocated: usize
+pub embedded_charts::data::MemoryStats::used: usize
+impl embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::is_above_threshold(&self, f32) -> bool
+pub const fn embedded_charts::data::MemoryStats::new(usize) -> Self
+pub fn embedded_charts::data::MemoryStats::update_usage(&mut self, usize)
+pub fn embedded_charts::data::MemoryStats::utilization_percent(&self) -> f32
+impl core::clone::Clone for embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::clone(&self) -> Self
+impl core::cmp::Eq for embedded_charts::data::MemoryStats
+impl core::cmp::PartialEq for embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for embedded_charts::data::MemoryStats
+pub fn embedded_charts::data::MemoryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for embedded_charts::data::MemoryStats
+impl core::marker::StructuralPartialEq for embedded_charts::data::MemoryStats
 pub struct embedded_charts::data::MultiSeries<T, const SERIES: usize, const POINTS: usize> where T: embedded_charts::data::DataPoint
 impl<T, const SERIES: usize, const POINTS: usize> embedded_charts::data::MultiSeries<T, SERIES, POINTS> where T: embedded_charts::data::DataPoint
 pub fn embedded_charts::data::MultiSeries<T, SERIES, POINTS>::add_series(&mut self, embedded_charts::data::StaticDataSeries<T, POINTS>) -> embedded_charts::error::DataResult<usize>
@@ -3982,7 +4018,7 @@ pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::config(&self) -> &embed
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::data(&self) -> impl core::iter::traits::iterator::Iterator<Item = embedded_charts::data::Point2D> + '_
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::is_empty(&self) -> bool
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::len(&self) -> usize
-pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::memory_stats(&self) -> &MemoryStats
+pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::memory_stats(&self) -> &embedded_charts::data::MemoryStats
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::metrics(&self) -> &embedded_charts::data::StreamingMetrics
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::new() -> Self
 pub fn embedded_charts::data::UnifiedStreamingBuffer<N>::push(&mut self, embedded_charts::data::Point2D) -> embedded_charts::error::ChartResult<()>

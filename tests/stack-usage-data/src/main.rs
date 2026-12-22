@@ -1,7 +1,6 @@
 //! Stack-usage scenarios for the library's non-drawing paths: the ring
 //! buffer, the sliding windows, streaming ingestion, aggregation and
-//! downsampling, bounds, animation, interaction (hit testing, zoom/pan) and
-//! the memory pools.
+//! downsampling, bounds, animation and interaction (hit testing, zoom/pan).
 //!
 //! The harness (stack painting, semihosting output, memory map) is the one of
 //! `tests/stack-usage-charts`, copied rather than shared. Each scenario builds
@@ -39,8 +38,6 @@ use embedded_charts::data::streaming::{
 };
 use embedded_charts::data::{DataSeries, IntPoint, Point2D, StaticDataSeries};
 use embedded_charts::interaction::{find_nearest_point, DataViewport};
-use embedded_charts::memory::pool::{MemoryPool, MemoryPoolManager};
-use embedded_charts::memory::ManagedSlidingWindow;
 use embedded_charts::time::ManualTimeProvider;
 use embedded_graphics::{
     geometry::{Point, Size},
@@ -65,7 +62,6 @@ type Pipeline = StreamingDataPipeline<Point2D, N>;
 /// 27 KB by size alone (the `pipeline` row), so these use a small N.
 const SN: usize = 16;
 type SmallPipeline = StreamingDataPipeline<Point2D, SN>;
-type PoolManager = MemoryPoolManager<16, 8, 4, 2>;
 
 #[exception]
 unsafe fn HardFault(ef: &cortex_m_rt::ExceptionFrame) -> ! {
@@ -260,21 +256,6 @@ fn sliding_series_iter(c: &mut Check) -> bool {
         n += 1;
     }
     n == N
-}
-
-#[inline(never)]
-fn managed_window(c: &mut Check) -> bool {
-    let mut window = ManagedSlidingWindow::<Point2D, N>::new();
-    for i in 0..PUSHES {
-        window.push(black_box(wave(i)));
-    }
-    let mut n = 0;
-    for p in window.iter() {
-        c.point(p);
-        n += 1;
-    }
-    c.usize(window.memory_stats().used);
-    n == N && window.is_full()
 }
 
 // --- Streaming --------------------------------------------------------------
@@ -696,58 +677,6 @@ fn zoom_pan(c: &mut Check) -> bool {
     viewport.visible() == viewport.full_bounds() && max_zoom <= 50.0
 }
 
-// --- Memory pools -----------------------------------------------------------
-
-#[inline(never)]
-fn pool(c: &mut Check) -> bool {
-    let mut pool = MemoryPool::<64, 32>::new();
-    let mut ok = true;
-    for _ in 0..32 {
-        ok &= pool.allocate().is_some();
-    }
-    ok &= pool.allocate().is_none();
-    for i in (0..32).step_by(2) {
-        ok &= pool.deallocate(black_box(i));
-    }
-    let stats = pool.stats();
-    c.usize(stats.allocated);
-    c.usize(stats.failed_allocations);
-    c.f32(pool.fragmentation_percent());
-    pool.reset();
-    ok && stats.allocated == 16 && pool.available_count() == 32
-}
-
-#[inline(never)]
-fn pool_manager(c: &mut Check) -> bool {
-    let mut manager = PoolManager::new();
-    manager.set_fragmentation_threshold(black_box(25.0));
-    let mut ok = true;
-    let mut handles = heapless::Vec::<_, 16>::new();
-    for size in [8usize, 12, 40, 64, 100, 200, 900, 1000, 16, 60, 250] {
-        if let Some(h) = manager.allocate(black_box(size)) {
-            let _ = handles.push(h);
-        }
-    }
-    ok &= manager.allocate(black_box(2000)).is_none();
-    for h in handles.iter().step_by(2) {
-        ok &= manager.deallocate(*h);
-    }
-    for s in manager.all_stats() {
-        c.usize(s.allocated);
-        c.usize(s.failed_allocations);
-        c.f32(s.fragmentation_percent);
-    }
-    let usage = manager.total_memory_usage();
-    c.usize(usage.total_allocated);
-    c.f32(usage.utilization_percent);
-    c.u32(u32::from(manager.is_fragmentation_critical()));
-    c.usize(manager.defragment());
-    manager.reset_all();
-    // All eleven fit: 3 small (of 16), 3 medium (of 8), 3 large (of 4), 2 XL
-    // (of 2).
-    ok && handles.len() == 11 && manager.total_memory_usage().total_allocated == 0
-}
-
 // --- Per-candidate scenarios (plan #522, step 3 'before' numbers) -----------
 
 /// `StreamingDataSource::<16>::new`, built by value and passed through
@@ -815,21 +744,6 @@ fn pipeline_add_with16(c: &mut Check) -> bool {
     }
     c.usize(pipeline.source_count());
     ok && pipeline.source_count() == 1 && n == 8
-}
-
-/// `ManagedSlidingWindow::clear` on a full window (the peak includes the
-/// window itself).
-#[inline(never)]
-fn managed_clear(c: &mut Check) -> bool {
-    let mut window = ManagedSlidingWindow::<Point2D, N>::new();
-    for i in 0..PUSHES {
-        window.push(black_box(wave(i)));
-    }
-    let full = window.is_full();
-    black_box(&mut window).clear();
-    c.usize(window.memory_stats().used);
-    c.usize(window.iter().count());
-    full && !window.is_full() && window.iter().next().is_none()
 }
 
 /// `StaticDataSeries<IntPoint, 256>::sort_by_x` on a series filled in
@@ -921,11 +835,10 @@ fn multistate_series_into(c: &mut Check) -> bool {
 fn main() -> ! {
     hprintln!("embedded-charts stack usage (data paths) on QEMU mps2-an505");
     hprintln!(
-        "sizes series256={} ring256={} slidingwindow256={} managedwindow256={} streambuffer256={} streamsource256={} pipeline256={} streamanimator={} vecanimator256={} seriesanimator256={} keyframes8={} viewport={} poolmanager={} streamsource16={} pipeline16={} intseries256={} multiseries4x256={} multistateseries3={} chartanimatorf32={}",
+        "sizes series256={} ring256={} slidingwindow256={} streambuffer256={} streamsource256={} pipeline256={} streamanimator={} vecanimator256={} seriesanimator256={} keyframes8={} viewport={} streamsource16={} pipeline16={} intseries256={} multiseries4x256={} multistateseries3={} chartanimatorf32={}",
         size_of::<Series>(),
         size_of::<PointRingBuffer<N>>(),
         size_of::<SlidingWindowSeries<Point2D, N>>(),
-        size_of::<ManagedSlidingWindow<Point2D, N>>(),
         size_of::<UnifiedStreamingBuffer<N>>(),
         size_of::<StreamingDataSource<N>>(),
         size_of::<Pipeline>(),
@@ -934,7 +847,6 @@ fn main() -> ! {
         size_of::<ChartAnimator<Series>>(),
         size_of::<MultiStateAnimator<Point2D, 8>>(),
         size_of::<DataViewport>(),
-        size_of::<PoolManager>(),
         size_of::<StreamingDataSource<SN>>(),
         size_of::<SmallPipeline>(),
         size_of::<StaticDataSeries<IntPoint, N>>(),
@@ -947,7 +859,6 @@ fn main() -> ! {
     measure("ringdownsample", ring_downsample);
     measure("slidingwindow", sliding_window);
     measure("slidingseriesiter", sliding_series_iter);
-    measure("managedwindow", managed_window);
     measure("streambuffer", stream_buffer);
     measure("streamsource", stream_source);
     measure("pipeline", pipeline);
@@ -984,12 +895,9 @@ fn main() -> ! {
     measure("animstream", anim_stream);
     measure("hittest256", hit_test);
     measure("zoompan", zoom_pan);
-    measure("pool", pool);
-    measure("poolmanager", pool_manager);
     measure("streamnew16", stream_new16);
     measure("pipelineadd16", pipeline_add16);
     measure("pipelineaddwith16", pipeline_add_with16);
-    measure("managedclear", managed_clear);
     measure("sortbyx256", sort_by_x256);
     measure("multiaddseries", multi_add_series);
     measure("multistateseries", multistate_series);

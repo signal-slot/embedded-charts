@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Measures the stack that the library's non-drawing paths use (ring buffer,
 # sliding windows, streaming ingestion, aggregation and downsampling, bounds,
-# animation, interaction hit testing and zoom/pan, memory pools), without a
+# animation, interaction hit testing and zoom/pan), without a
 # board: builds tests/stack-usage-data for thumbv8m.main-none-eabi
 # (Cortex-M33 without FPU, release, opt-level "s", LTO) and runs it on QEMU
 # mps2-an505 (Cortex-M33). The firmware paints the free stack before each
@@ -25,7 +25,7 @@
 # tests/stack-usage-charts (scripts/stack_usage_charts.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=37
+EXPECTED_ROWS=33
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -153,7 +153,6 @@ describe() {
         ringdownsample) echo "RingBuffer<Point2D, 256>: 384 push_point, downsample_into(4) -> heapless::Vec<Point2D, 256>" ;;
         slidingwindow) echo "SlidingWindowSeries<Point2D, 256>: 384 push, iter_chronological, DataSeries::get" ;;
         slidingseriesiter) echo "SlidingWindowSeries<Point2D, 256>: 384 push, DataSeries::iter (collects into a heapless::Vec)" ;;
-        managedwindow) echo "ManagedSlidingWindow<Point2D, 256>: 384 push, iter, memory_stats" ;;
         streambuffer) echo "UnifiedStreamingBuffer<256>: 384 push_with_timestamp (threshold 101 %), data, bounds" ;;
         streamsource) echo "StreamingDataSource<256>: 384 update (default config, stops at 80 %), data" ;;
         pipeline) echo "StreamingDataPipeline<Point2D, 256>: 2 sources x 64 points built in place (add_source_with, reset_with_config, source_mut), 4 update, current_data" ;;
@@ -176,12 +175,9 @@ describe() {
         animstream) echo "StreamingAnimator<Point2D> (100-point window), 150 push_data; TimeBasedProgress" ;;
         hittest256) echo "find_nearest_point over StaticDataSeries<Point2D, 256>, 16 queries, full and zoomed" ;;
         zoompan) echo "DataViewport zoom, zoom_at_screen, pan, pan_screen, data_to_screen, screen_to_data, reset" ;;
-        pool) echo "MemoryPool<64, 32>: 33 allocate, 16 deallocate, stats, reset" ;;
-        poolmanager) echo "MemoryPoolManager<16, 8, 4, 2>: 12 allocate, 6 deallocate, all_stats, total_memory_usage" ;;
         streamnew16) echo "StreamingDataSource<16>::new (by value)" ;;
         pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one 16-point source moved in by value), source read back via source_mut" ;;
         pipelineaddwith16) echo "StreamingDataPipeline<Point2D, 16>::add_source_with (source built in place), fed and read back via source_mut" ;;
-        managedclear) echo "ManagedSlidingWindow<Point2D, 256>::clear on a full window" ;;
         sortbyx256) echo "StaticDataSeries<IntPoint, 256>::sort_by_x, 256 points in descending order" ;;
         multiaddseries) echo "MultiSeries<Point2D, 4, 256>::push_series, 3 series filled in place" ;;
         multistateseries) echo "MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at" ;;
@@ -221,7 +217,6 @@ for kv in ${sizes#sizes }; do
         series256) t="StaticDataSeries<Point2D, 256>" ;;
         ring256) t="RingBuffer<Point2D, 256>" ;;
         slidingwindow256) t="SlidingWindowSeries<Point2D, 256>" ;;
-        managedwindow256) t="ManagedSlidingWindow<Point2D, 256>" ;;
         streambuffer256) t="UnifiedStreamingBuffer<256>" ;;
         streamsource256) t="StreamingDataSource<256>" ;;
         pipeline256) t="StreamingDataPipeline<Point2D, 256>" ;;
@@ -230,7 +225,6 @@ for kv in ${sizes#sizes }; do
         seriesanimator256) t="ChartAnimator<StaticDataSeries<Point2D, 256>>" ;;
         keyframes8) t="MultiStateAnimator<Point2D, 8>" ;;
         viewport) t="DataViewport" ;;
-        poolmanager) t="MemoryPoolManager<16, 8, 4, 2>" ;;
         streamsource16) t="StreamingDataSource<16>" ;;
         pipeline16) t="StreamingDataPipeline<Point2D, 16>" ;;
         intseries256) t="StaticDataSeries<IntPoint, 256>" ;;

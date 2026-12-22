@@ -122,7 +122,7 @@
 //! | [`embedded_charts::render`](crate::render) | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`; with `animations`: `AnimationFrameRenderer` |
 //! | [`embedded_charts::render::text`](crate::render::text) | `TextRenderer` |
 //! | `embedded_charts::interaction` | with `interaction`: `draw_highlight`, `find_nearest_point`, `DataViewport`, `HighlightStyle`, `HitResult` |
-//! | `embedded_charts::memory` (hidden from the docs, not covered by semver) | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` |
+//! | none (the `embedded_charts::memory` module is gone) | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow`; `MemoryStats` is at `embedded_charts::data::streaming` |
 //! | crate root | the `chart_config!` macro |
 //! | [`embedded_charts::heapless`](crate::heapless) | `String`, `Vec` |
 //!
@@ -381,7 +381,7 @@
 //! use embedded_charts::render::text::TextRenderer;
 //! ```
 //!
-//! Memory managers (internal; the `memory` module is `#[doc(hidden)]`):
+//! Removed memory managers:
 //!
 //! ```compile_fail,E0432
 //! use embedded_charts::prelude::ChartMemoryManager;

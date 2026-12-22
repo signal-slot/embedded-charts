@@ -76,7 +76,7 @@ with that Cargo feature.
 | `ChartInstance`, `ChartInstanceConfig`, `ChartType`, `ErrorRecovery`, `ManagerConfig`, `ManagerMetrics`, `MemoryStrategy`, `MonitoringLevel`, `PipelineConfig`, `PipelineMetrics`, `SourceConfig`, `SourceState`, `StreamingChartManager`, `StreamingConfig`, `StreamingDataPipeline`, `StreamingDataSource`, `StreamingMetrics`, `SyncMode`, `SyncState`, `UnifiedStreamingBuffer` (`animations`) | `embedded_charts::data::streaming::<Name>` |
 | `ChartRenderer`, `ClippingRenderer`, `EnhancedChartRenderer`, `PrimitiveRenderer`, `AnimationFrameRenderer` (`animations`) | `embedded_charts::render::<Name>` |
 | `TextRenderer` | `embedded_charts::render::text::TextRenderer` |
-| `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` | `embedded_charts::memory::<Name>` (module is `#[doc(hidden)]`, not covered by semver) |
+| `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` | removed with the `memory` module; see [Memory](#memory) |
 | `MemoryStats` | `embedded_charts::data::streaming::MemoryStats` (`animations`; also `embedded_charts::data::MemoryStats`) |
 | `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` (`color-support`) | `embedded_charts::style::<name>` |
 | `ChartLayout`, `ComponentPositioning`, `Viewport` | `embedded_charts::layout::<Name>` |
@@ -98,8 +98,8 @@ with that Cargo feature.
 
   | Removed | Use instead |
   |---|---|
-  | `types::StandardMemoryManager` | `embedded_charts::memory::ChartMemoryManager<4096>` |
-  | `types::StandardLabelStorage` | `embedded_charts::memory::LabelStorage<16, 32>` |
+  | `types::StandardMemoryManager` | none: it only kept counters; `data::streaming::MemoryStats` has the same ones |
+  | `types::StandardLabelStorage` | `heapless::Vec<heapless::String<32>, 16>` |
   | other `types::*` aliases | write the generic out: `LineChart<Rgb565>`, `StaticDataSeries<Point2D, 256>`, `ColorPalette<Rgb565, 8>` |
   | `constants::*` | `Margins::all(10)`, `Margins::all(5)`, `Size::new(..)` |
   | `quick::*` chart functions | `LineChart::builder()`, `CurveChart::builder()` |
@@ -201,11 +201,10 @@ public for reading. Use `new()` or `Default` and the `with_*` methods instead.
 | `data::ring_buffer` | `RingBufferConfig`, `RingBufferStats` | `OverflowMode`, `RingBufferEvent` |
 | `legend` | `DefaultLegendEntry`, `LegendMargins`, `LegendStyle`, `TextStyle`, `SymbolStyle`, `BackgroundStyle`, `SpacingStyle` | `LegendPosition`, `SymbolQuality`, `LegendOrientation` |
 | `legend::types` | `MarkerStyle`, `CompactLegendEntry`, `CustomLayoutParams` | `LegendEntryType`, `MarkerShape`, `SymbolShape` |
-| `memory` (hidden) | `MemoryStats` | |
-| `memory::pool` (hidden) | `PoolStats`, `MemoryUsage` | `PoolSize` |
+| `data::streaming` | `MemoryStats` (the other streaming types are in section 4) | |
 
 `LegendAlignment`, `TextAlignment`, `Padding` and `Margins` stay plain data.
-`GroupStats`, `RingBufferStats`, `PoolStats` and `MemoryUsage` are output-only
+`GroupStats` and `RingBufferStats` are output-only
 (you read them, the crate builds them), so they have no constructor.
 
 ### Match on an enum: add a wildcard arm
@@ -320,20 +319,21 @@ let count = legend.entries().len();
 # }
 ```
 
-### Memory (`#[doc(hidden)]`)
+### Memory
 
-The `memory` paths may change in any release. `PoolSize` needs a wildcard arm.
-`MemoryStats`, `PoolStats` and `MemoryUsage` cannot be built with a struct
-literal or destructured without `..`; their public fields can still be read.
+The `embedded_charts::memory` module is gone. `MemoryStats` is at
+`embedded_charts::data::streaming::MemoryStats` (feature `animations`) and
+cannot be built with a struct literal or destructured without `..`; its public
+fields can still be read.
 
 | Before | After |
 |---|---|
 | `MemoryStats { total_allocated: n, used: 0, available: n, peak_usage: 0 }` | `MemoryStats::new(n)` (then `update_usage(used)` to record usage) |
-| `let PoolStats { size, capacity, allocated, available, total_allocations, total_deallocations } = stats;` | `let PoolStats { size, capacity, .. } = stats;` (or read `stats.size`) |
-| `let MemoryUsage { total_capacity, total_allocated, total_available, utilization_percent } = usage;` | `let MemoryUsage { total_capacity, .. } = usage;` |
-
-`PoolStats` and `MemoryUsage` have no constructor; only `MemoryPoolManager`
-returns them.
+| `memory::ChartMemoryManager<N>` | `MemoryStats::new(N)`: `peak_usage` is the high water mark |
+| `memory::LabelStorage<LABELS, LEN>` | `heapless::Vec<heapless::String<LEN>, LABELS>` |
+| `memory::FixedCapacityCollections::data_vec()` and the like | `heapless::Vec::new()` |
+| `memory::ManagedSlidingWindow<T, N>` | `data::SlidingWindowSeries<T, N>` for data points (feature `animations`) |
+| `memory::pool::*` | none: the pools counted blocks and held no memory; use a pool crate |
 
 ## 4. Style, interpolation, grid, streaming, animation, layout and dashboard types are `#[non_exhaustive]`
 
@@ -470,4 +470,4 @@ let pos = GridPosition::with_span(0, 0, 1, 2);
   `StaticDataSeriesIter<T, N>`. Code breaks only if it names the iterator type
   or keeps it past the series; a `use ...DataSeries` kept only for `.iter()`
   now warns as unused.
-- `memory` is `#[doc(hidden)]`: the paths above compile but may change in any release.
+- The `memory` module is removed; section 3 lists the replacements.

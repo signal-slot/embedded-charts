@@ -3,7 +3,7 @@ name = "stack-usage-data"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Stack-usage scenarios for the non-drawing paths (ring buffer, sliding windows, streaming, aggregation, bounds, animation, interaction, memory pools), on QEMU mps2-an505 (Cortex-M33)"
+description = "Stack-usage scenarios for the non-drawing paths (ring buffer, sliding windows, streaming, aggregation, bounds, animation, interaction), on QEMU mps2-an505 (Cortex-M33)"
 
 [dependencies]
 embedded-charts = { path = "../..", default-features = false, features = ["no_std", "animations", "interaction"] }
