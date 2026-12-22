@@ -68,9 +68,14 @@ impl GridLayout {
 
     /// Calculate the viewport for a specific grid position
     ///
-    /// The position and span are not checked against the grid. One that lies
-    /// or reaches outside the grid gives a rectangle outside `total_viewport`
-    /// (computed with the same cell size and spacing); it is not clipped.
+    /// A span that reaches past the grid is cut at the last row and column. A
+    /// position whose `row` or `col` is outside the grid gives a zero-size
+    /// rectangle at the top left of `total_viewport`, whatever its span. A
+    /// span of zero (only possible by setting the field) gives a zero height
+    /// or width at the cell's origin. Zero `rows` or `cols` count as one.
+    ///
+    /// Cells lie inside `total_viewport` as long as the spacing between them
+    /// fits in it; a larger spacing is not reduced.
     pub fn calculate_cell_viewport(
         &self,
         total_viewport: Rectangle,
@@ -83,6 +88,10 @@ impl GridLayout {
         let rows = u64::from(self.rows.max(1));
         let cols = u64::from(self.cols.max(1));
         let spacing = u64::from(spacing);
+
+        if u64::from(position.row) >= rows || u64::from(position.col) >= cols {
+            return Rectangle::new(total_viewport.top_left, Size::zero());
+        }
 
         let h_spacing = spacing * (cols - 1);
         let v_spacing = spacing * (rows - 1);
@@ -102,8 +111,8 @@ impl GridLayout {
         );
 
         // Calculate size with span
-        let col_span = u64::from(position.col_span);
-        let row_span = u64::from(position.row_span);
+        let col_span = u64::from(position.col_span).min(cols - u64::from(position.col));
+        let row_span = u64::from(position.row_span).min(rows - u64::from(position.row));
         let width = sat_u32(cell_width * col_span + spacing * col_span.saturating_sub(1));
         let height = sat_u32(cell_height * row_span + spacing * row_span.saturating_sub(1));
 
