@@ -261,7 +261,9 @@ pub enum ColorMappingStrategy {
     ValueBased,
     /// Map based on data point index
     IndexBased,
-    /// Map based on distance from origin
+    /// Map based on distance from the origin (0, 0): the first color at the
+    /// origin, the last one for the farthest point of the data. All points
+    /// whose x and y are finite count, also those outside an axis range.
     DistanceBased,
 }
 
@@ -556,12 +558,40 @@ where
         }
     }
 
+    /// The finite point farthest from the origin, which gets the last colour of
+    /// [`ColorMappingStrategy::DistanceBased`]. The origin itself for the other
+    /// strategies, which do not need it.
+    fn farthest_point<P>(&self, data: &[P]) -> (f32, f32)
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy,
+        P::Y: Into<f32> + Copy,
+    {
+        let mut farthest = (0.0, 0.0);
+        let mapping = self.style.color_mapping.as_ref();
+        if mapping.is_some_and(|m| m.strategy == ColorMappingStrategy::DistanceBased) {
+            // `f64` holds the square of every finite `f32`.
+            let mut largest = 0.0f64;
+            for at in data.iter().map(data_position).filter(|&at| is_finite(at)) {
+                let (x, y) = (at.0 as f64, at.1 as f64);
+                let squared = x * x + y * y;
+                if squared > largest {
+                    (largest, farthest) = (squared, at);
+                }
+            }
+        }
+        farthest
+    }
+
     /// Calculate point color based on color mapping
+    ///
+    /// `farthest` is the result of [`Self::farthest_point`].
     fn calculate_point_color<P>(
         &self,
         point: &P,
         index: usize,
         data_bounds: &DataBounds<P::X, P::Y>,
+        farthest: (f32, f32),
     ) -> C
     where
         P: DataPoint,
@@ -592,35 +622,23 @@ where
                 }
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
-                    // Non-finite values count as 0. All four values are scaled
-                    // by one common factor that brings the largest to 20, so
-                    // their squares neither overflow the fixed-point and
-                    // integer `Number` types (integer-math scales by 1000) nor
-                    // vanish in them for tiny data; the ratio is unchanged.
-                    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-                    let data_x = finite(point.x().into());
-                    let data_y = finite(point.y().into());
-                    let max_x = finite(data_bounds.max_x.into());
-                    let max_y = finite(data_bounds.max_y.into());
-                    let largest = data_x
-                        .abs()
-                        .max(data_y.abs())
-                        .max(max_x.abs())
-                        .max(max_y.abs());
-                    // Not finite for 0 and for the tiniest subnormals.
-                    let k = 20.0 / largest;
-                    let k = if k.is_finite() { k } else { 1.0 };
-                    let norm = |x: f32, y: f32| {
+                    // The coordinates are scaled by one factor that brings the
+                    // larger one of the farthest point to 20, so their squares
+                    // neither overflow the fixed-point and integer `Number`
+                    // types (integer-math scales by 1000) nor vanish in them
+                    // for tiny data; the ratio is unchanged.
+                    let k = 20.0 / farthest.0.abs().max(farthest.1.abs());
+                    let norm = |(x, y): (f32, f32)| {
                         let x = (x * k).to_number();
                         let y = (y * k).to_number();
                         f32::from_number(Math::sqrt(x * x + y * y))
                     };
-                    let distance = norm(data_x, data_y);
-                    let max_distance = norm(max_x, max_y);
-
-                    let norm_distance = if max_distance > 0.0 {
-                        distance / max_distance
+                    let norm_distance = if k.is_finite() {
+                        norm(data_position(point)) / norm(farthest)
                     } else {
+                        // Every point is at the origin, or within 6e-38 of it.
+                        // Square roots of 0 cannot be divided: micromath's is
+                        // not 0.
                         0.0
                     };
 
@@ -1102,6 +1120,7 @@ where
             self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
+        let farthest = self.farthest_point(data);
         for (index, point) in data.iter().copied().enumerate() {
             if !self.has_marker(&point) {
                 continue;
@@ -1109,7 +1128,7 @@ where
             let screen_point = self.transform_point(data_position(&point), data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
             let mut point_style = self.style.point_style;
-            point_style.color = self.calculate_point_color(&point, index, data_bounds);
+            point_style.color = self.calculate_point_color(&point, index, data_bounds, farthest);
             self.draw_point(screen_point, &point_style, point_size, target)?;
         }
         Ok(())
@@ -1195,6 +1214,7 @@ where
             self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
+        let farthest = self.farthest_point(data);
         // Accepted indices are strictly increasing: walk the data once.
         let mut points = data.iter().copied().enumerate();
         for (screen_point, point_size, src_index) in &point_data {
@@ -1203,7 +1223,7 @@ where
                 break;
             };
             let mut point_style = self.style.point_style;
-            point_style.color = self.calculate_point_color(&point, index, data_bounds);
+            point_style.color = self.calculate_point_color(&point, index, data_bounds, farthest);
             self.draw_point(*screen_point, &point_style, *point_size, target)?;
         }
         Ok(())
