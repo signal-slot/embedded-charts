@@ -885,7 +885,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 We welcome contributions! The library is actively maintained with:
 
 - ✅ **Comprehensive test suite** (95%+ coverage)
-- ✅ **CI/CD pipeline**: the `CI` workflow runs fmt, clippy, tests, MSRV, examples and bare-metal builds. The `Features` workflow ([`features.yml`](.github/workflows/features.yml)) runs the quick forms of the feature sweeps on every push and pull request. That covers each feature alone, each chart with each math backend, and the thumb targets (`scripts/feature_sweep.sh`, still advisory), plus `feature_pairs.sh`, `no_alloc_check.sh`, `msrv_sweep.sh`, `rustdoc_sweep.sh`, `target_sweep.sh` and `hardware_check.sh`. `backend_combos.sh` runs weekly. See the [Contributing Guide](docs/CONTRIBUTING.md#feature-combinations) to run them locally
+- ✅ **CI/CD pipeline**: the `CI` workflow runs fmt, clippy, tests, MSRV, examples and bare-metal builds. The `Features` workflow ([`features.yml`](.github/workflows/features.yml)) runs the quick forms of the feature sweeps on every push and pull request. That covers each feature alone, each chart with each math backend, and the thumb targets (`scripts/feature_sweep.sh`, a blocking job that uploads its logs on failure), plus `feature_pairs.sh`, `no_alloc_check.sh`, `msrv_sweep.sh`, `rustdoc_sweep.sh`, `target_sweep.sh` and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](docs/CONTRIBUTING.md#feature-combinations) to run them locally
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
 
