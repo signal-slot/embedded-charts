@@ -628,10 +628,11 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
             return 1.0;
         }
 
-        let mut total_spacing = 0;
+        // u64: `b - a` and the sum of up to 63 differences overflow i32.
+        let mut total_spacing = 0u64;
         for window in self.positions.windows(2) {
             if let [a, b] = window {
-                total_spacing += (b - a).abs();
+                total_spacing += a.abs_diff(*b) as u64;
             }
         }
 
