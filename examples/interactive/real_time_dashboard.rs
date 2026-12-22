@@ -5,7 +5,7 @@
 //! Perfect for industrial monitoring, environmental sensing, or any real-time
 //! data visualization application.
 //!
-//! Run with: cargo run --example real_time_dashboard --features std
+//! Run with: cargo run --example real_time_dashboard --features std,line,gauge,animations
 
 use embedded_charts::prelude::*;
 use embedded_graphics::prelude::*;
@@ -277,7 +277,6 @@ fn main() -> ChartResult<()> {
     // Use the common animated example runner
     window::run(
         WindowConfig::new("IoT Sensor Dashboard")
-            .theme(common::WindowTheme::OledBlue)
             .fps(10) // 10 FPS for real-time feel
             .background(Rgb565::BLACK),
         move |display, _viewport, _elapsed| {

@@ -20,7 +20,7 @@ fn main() -> ChartResult<()> {
     println!("🚀 Production-Ready Chart Framework Demo with Auto-Redraw");
     println!("=========================================================");
     println!("This demo will cycle through all features automatically");
-    println!("and demonstrate redraw capabilities every 3 seconds.");
+    println!("and demonstrate redraw capabilities every 1.5 seconds.");
     println!("=========================================================");
 
     let demos = [
@@ -39,13 +39,13 @@ fn main() -> ChartResult<()> {
 
     let mut current_demo = 0;
     let mut last_update = Instant::now();
-    let update_interval = Duration::from_secs(3);
+    // Auto-close ends the run after about 6 seconds: 1.5 s for each of the 4 demos
+    let update_interval = Duration::from_millis(1500);
     let demo_count = demos.len();
 
     // Use the common animated example runner
     window::run(
         WindowConfig::new("Production Ready Demo - Auto Redraw")
-            .theme(common::WindowTheme::OledWhite)
             .auto_close() // Auto-close for capture mode
             .background(Rgb565::BLACK),
         move |display, viewport, _elapsed| {
