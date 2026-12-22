@@ -5,13 +5,10 @@
 
 use core::mem::size_of;
 use embedded_charts::{
-    chart::{
-        traits::{Chart, ChartConfig},
-        AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData,
-    },
+    chart::{AnimatedStackedBarChart, AnimatedStackedLineChart, StackedData},
     data::point::Point2D,
 };
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_graphics::pixelcolor::Rgb565;
 
 /// Far below `StackedData<Point2D, 256>` (about 17 KB), with room for the
 /// chart's config on 32-bit and 64-bit targets.
@@ -33,9 +30,11 @@ fn animated_stacked_charts_are_far_smaller_than_their_data() {
 mod pixels {
     use super::*;
     use embedded_charts::{
-        animation::Interpolatable, chart::traits::AnimatedChart, data::series::StaticDataSeries,
+        animation::Interpolatable,
+        chart::traits::{AnimatedChart, Chart, ChartConfig},
+        data::series::StaticDataSeries,
     };
-    use embedded_graphics::primitives::Rectangle;
+    use embedded_graphics::{prelude::*, primitives::Rectangle};
 
     const WIDTH: usize = 64;
     const HEIGHT: usize = 48;
