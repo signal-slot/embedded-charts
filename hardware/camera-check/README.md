@@ -70,7 +70,7 @@ READY board=m5stack-core-basic backend=<backend>
 default; it is a build-time choice, not a command.) At boot the panel is
 black and the top 16 rows (y 0..16, the strip reserved for the camera) are
 empty: the firmware draws no label until the first run. (`render` writes a
-`boot.png` with the label `line native none fnv=00000000` in the strip; the
+`boot.png` with the label `line - - fnv=00000000` in the strip; the
 board does not draw it, which is why the compare commands ignore the strip.)
 
 Commands are case-sensitive; every command ends with a line starting with
@@ -114,23 +114,32 @@ run 1
 ```
 
 Use `run 1`, not a larger count, so the frame stays on screen for the camera
-and nothing redraws it; the next `scn`/`run` is what replaces it. One scenario
-produces:
+and nothing redraws it.
+
+**Reset the board before each chart scenario you capture** (reset button, then
+wait for `READY`). A chart run clears only its own chart area (and the strip),
+so without a reset `bar` leaves the `line` chart on the panel, `pie` leaves
+both, and the compare with a single-chart reference fails. The `k_*` runs
+redraw only the strip, so earlier charts stay under it too. `check.sh` (see
+"Shield 5"; it works for this board as well) calls `run.sh` once per scenario,
+which starts the firmware again; its `--no-show` leaves the screen as it is.
+
+One scenario produces:
 
 ```
 OK scn=line
 END
-RUN scn=line platform=native renderer=none i=0 us=<t> fnv=<8 hex>
+RUN scn=line platform=- renderer=- i=0 us=<t> fnv=<8 hex>
 END n=1
 ```
 
 (the first two lines answer `scn line`, the last two `run 1`)
 
 After the run the strip is cleared and redrawn with the banner
-`<scn> <platform> <renderer> fnv=<8 hex>` (for example
-`line native none fnv=1a2b3c4d`). The `fnv` in the banner equals the one in the
-`RUN` line: write it down per scenario, it identifies which frame the camera
-saw. For `line`, `bar` and `pie` it is chart-bench's draw-stream checksum, the
+`<scn> <platform> <renderer> fnv=<8 hex>`, with `-` for a switch that does not
+apply (both, for the charts; for example `line - - fnv=1a2b3c4d`). The `fnv`
+in the banner equals the one in the `RUN` line: write it down per scenario, it
+identifies which frame the camera saw. For `line`, `bar` and `pie` it is chart-bench's draw-stream checksum, the
 `draw=` of `run kind=<k>`, which `hardware/run.sh check` compares with the host
 (see "Two checksums" below). After a chart-bench command (`std`,
 `run kind=...`) the strip shows `<name> us=<us> draw=<8 hex>` of its last
@@ -194,6 +203,11 @@ cargo run --release --locked -- \
   where the current one is and how it was made. Without `--calibration` or
   `--corners`, the tool looks for the lit screen itself and prints the
   `corners = [...]` line it found, which you can save as a calibration file.
+  On this rig detection with its default options fails even on a lit panel
+  (`CAMERA.md` "Calibration"), so give the corners. The M5Stack corners in
+  `../fixtures/tailvision-02.toml`, also `check.sh`'s default, are stale
+  (the file says so): refit them (`CAMERA.md`, "Redo it") before trusting a
+  verdict.
   Re-check the corners (look at `warped.png`) whenever the camera or the board
   has been moved.
 - `--ignore 0,0,320,16` leaves out the top 16 rows, the status strip with
@@ -214,20 +228,23 @@ CAMCHECK capture=<file> reference=<file> screen=<found|given> layout=<0..1> colo
 | Field | Meaning |
 |---|---|
 | `screen=found` / `given` | the screen was detected automatically / the corners came from `--corners` or `--calibration` |
-| `layout` | how well the lit and dark regions match the reference (needs `--layout-min`, 0.80) |
+| `layout` | how well the lit and dark regions match the reference (needs `--layout-min`, 0.70) |
 | `colour` | how many lit cells have the reference's colour within tolerance (needs `--colour-min`, 0.75) |
 | `present=k/n` | `k` of the `n` reference regions (the chart areas) are visibly there |
-| `verdict` | `PASS` if all scores are above their minimums, else `FAIL` |
+| `verdict` | `PASS` if `layout` and `colour` reach their minimums, the reference has at least one region and all are present (`k` = `n`), else `FAIL` |
 
 What the verdicts mean:
 
 - **`verdict=PASS`** (exit 0): the right layout, colours and charts are on the
   screen. It is a coarse check, not pixel-exact.
-- **`screen=not-found verdict=FAIL`** (exit 1): with no corners given, no lit
-  screen was found: the panel is dark, the board is off, or the camera does not
-  see it. Look at the still itself first.
-- **`present=0/n` with `screen=given`**: the corners are fixed, so a dark screen
-  shows up as no region present instead of `not-found`. Same causes as above.
+- **`screen=not-found verdict=FAIL`** (exit 1): with no corners given, no
+  plausible screen was found. On this rig that also happens with a lit panel
+  (`lit area too small`), so it does not tell you that the panel is dark.
+- **`present=0/n` with `screen=given`**: no region of the reference is found
+  at the corners. The panel is dark, the corners miss a lit panel, or the panel
+  shows a different scenario (or nothing has been run since the reset). This
+  line does not tell these apart: look at the still and `warped.png` (see
+  "Dark picture" below).
 - **`verdict=FAIL` with the screen found and some regions present**: look at
   `diff.png`. Low `layout` means a wrong or missing chart (or the wrong
   scenario on the screen, or wrong corners); low `colour` with good layout means
@@ -237,8 +254,38 @@ What the verdicts mean:
   not a verdict.
 
 The `fnv` in the board's banner and `RUN` line tells you which frame the
-camera saw, but it is not comparable with the `REF` fnv (see below). The `k_*`
-frames draw nothing below the strip, so there is little to compare.
+camera saw, but it is not comparable with the `REF` fnv (see below). The M5Stack
+`boot.png` and `k_*` references are black below the ignored strip, so they have
+no region (`present=0/0`) and can never PASS.
+
+### Dark picture: dark panel or failed check?
+
+The verdict line cannot tell the two apart, so open the still (and
+`warped.png`) and look. At the fixed exposure a dark room is nearly black even
+when all is well, but a lit panel stands out clearly, as in
+`../fixtures/tailvision-02-2026-12-13-dark.jpg`.
+
+| In the still | Meaning |
+|---|---|
+| the chart is visible on the M5Stack, `warped.png` is black, cut off or shifted | the check failed: refit the corners |
+| the chart is visible and `warped.png` is straight, but it is `FAIL` | the check failed: wrong scenario or reference, leftover charts (no reset), or colours |
+| no light at the M5Stack, only other things (other screens, LEDs) or nothing | **dark panel** (or no board there): the check has not tested anything |
+
+The two 2026-12-22 fixtures are the last case: other devices' screens and a few
+LEDs show that the camera works, while the M5Stack and the shield are dark. For
+a dark panel:
+
+1. Do not record the scenario as confirmed, and do not refit on this still:
+   `camera-calibrate` still exits 0 and prints corners, fitted to noise.
+2. Remember that the panel is black after a boot or reset until the first run.
+   Send `scn <name>` and `run 1` and check that the `RUN` and `END n=1` lines
+   come back. No reply means the board or console is the problem (power,
+   USB/IP, only one program on the tty).
+3. Look at the panel in person. If it is lit, the camera is not seeing it:
+   turn on a room light and capture again with the same command, to see
+   whether the board is in the frame and where. If it is dark although the
+   `RUN` line came back, note that with the `RUN` line and check the board
+   (power, backlight) before going on.
 
 ### Two checksums
 
@@ -262,8 +309,9 @@ file.) The camera compares pictures; `check` compares checksums.
 
 ### 4. Loop over all scenarios
 
-Per scenario: show it on the board (console from the board-side steps), capture
-before the next `scn`, compare against that scenario's reference. Console:
+Per scenario: reset the board, show the scenario (console from the board-side
+steps), capture before the next `scn`, compare against that scenario's
+reference. Console:
 
 ```
 scn line
@@ -287,6 +335,7 @@ Repeat with `bar` and `pie`. As a script, once the board shows the scenario:
 
 ```sh
 for s in line bar pie; do
+  read -r -p "reset the board, wait for the boot to finish, then press Enter "
   printf 'scn %s\nrun 1\n' "$s" > /dev/ttyUSB0   # or type them in picocom
   sleep 2                                         # let the run finish and the banner draw
   ssh root@tailvision-02 -- \
@@ -300,9 +349,8 @@ done
 
 (Set the tty once with `stty -F /dev/ttyUSB0 115200 raw` and keep no other
 program holding it; run the loop from the repository root.) Take the scenario
-names from `list`. The `k_*` scenarios and the boot frame (`boot.png`: black
-panel with the banner) can be added to the loop the same way, but `k_*` only
-confirm that the panel shows the strip and stays dark below it.
+names from `list`. Leave the `k_*` scenarios and the boot frame out: their
+references can never PASS (see above), and the compare ignores the strip.
 
 ## FRDM-MCXA153 with the Waveshare 2.8" ST7789 shield
 
@@ -331,8 +379,9 @@ usbip port                  # note the port number for the detach
 ```
 
 Flash the image built with the shield feature, once. USB/IP moves about
-21 KiB in 208 s, and the shield image is 4.7 KiB larger than the default one
-(28.2 KiB), so expect a flash of about four minutes. From the repository
+21 KiB in 208 s, and the shield image (29260 bytes) is 4.8 KiB larger than the
+default one (`../frdm-mcxa153/SHIELD.md` "Image sizes"), so expect a full
+flash to take about five minutes. From the repository
 root:
 
 ```sh
@@ -408,8 +457,8 @@ cd hardware/camera-check/render
 cargo run --release --locked -- --screen frdm-mcxa153 --out "$TMPDIR/refs-frdm"
 ```
 
-This writes `boot.png`, `line.png`, `bar.png`, `pie.png` (and the `k_*`
-frames) and prints `REF scn=<name> fnv=<h> file=<path>`, with `fb=<h> lit=<n>` added for the chart scenarios.
+This writes `boot.png`, `line.png`, `bar.png`, `pie.png` (no `k_*` frames for
+the shield) and prints `REF scn=<name> fnv=<h> file=<path>`, with `fb=<h> lit=<n>` added for the chart scenarios.
 
 Capture a still with the same fixed-exposure `cvi-still` command as for the
 M5Stack ("Capture and compare", step 2), while the scenario is on the panel
@@ -440,7 +489,8 @@ frame. `rough_corners` in that section is never read as a calibration.
 
 Reading the shield's verdicts: the shield is about 0.78 camera px per panel
 px, so the camera resolves the 2x chart's regions better than the M5Stack's.
-`present=0/n` with `screen=given` means a dark panel or a wrong scenario;
+`present=0/n` with `screen=given` means a dark panel, corners that miss it or a
+wrong scenario (look at the still, as in "Dark picture" above);
 low `layout` with a good picture in `warped.png` means the corners need
 refitting (re-run the calibration below); low `colour` with good layout
 points at the panel's colour order or inversion (SHIELD.md has the table),
