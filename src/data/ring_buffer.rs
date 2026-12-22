@@ -23,6 +23,24 @@
 //!
 //! The two are the same until the first overwrite.
 //!
+//! # Events
+//!
+//! With [`RingBufferConfig::enable_events`] set, the handler given to
+//! [`set_event_handler`](RingBuffer::set_event_handler) is told about every
+//! change. One accepted value can cause several events, always in this order:
+//!
+//! 1. [`DataOverwritten`](RingBufferEvent::DataOverwritten): the buffer was
+//!    full and the oldest value is being replaced
+//!    ([`Overwrite`](OverflowMode::Overwrite) and
+//!    [`Callback`](OverflowMode::Callback) mode).
+//! 2. [`DataAdded`](RingBufferEvent::DataAdded): for every accepted value.
+//! 3. [`BufferFull`](RingBufferEvent::BufferFull): only when this value made
+//!    the buffer full, not for the overwrites that follow.
+//! 4. [`BoundsChanged`](RingBufferEvent::BoundsChanged): the
+//!    [`bounds`](RingBuffer::bounds) changed.
+//!
+//! A value refused in [`Reject`](OverflowMode::Reject) mode causes no event.
+//!
 //! # Stability
 //!
 //! [`RingBufferConfig`] and [`OverflowMode`] are `#[non_exhaustive]`, so
@@ -98,6 +116,10 @@ pub enum OverflowMode {
     /// Reject new data
     Reject,
     /// Trigger callback before overwriting
+    ///
+    /// Behaves like `Overwrite`: both report
+    /// [`DataOverwritten`](RingBufferEvent::DataOverwritten) to the event
+    /// handler.
     Callback,
 }
 
@@ -105,11 +127,11 @@ pub enum OverflowMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RingBufferEvent {
-    /// New data added
+    /// New data added (every accepted value)
     DataAdded,
     /// Data overwritten due to overflow
     DataOverwritten,
-    /// Buffer became full
+    /// Buffer became full (not repeated while it stays full)
     BufferFull,
     /// Buffer became empty
     BufferEmpty,
@@ -348,7 +370,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         }
         self.stats.total_writes += 1;
 
-        if self.is_full() {
+        let was_full = self.is_full();
+        if was_full {
             match self.config.overflow_mode {
                 OverflowMode::Reject => {
                     return Err(ChartError::DataError(DataError::BufferFull));
@@ -358,12 +381,12 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
                 }
                 OverflowMode::Overwrite => {
                     self.stats.overflow_count += 1;
+                    self.trigger_event(RingBufferEvent::DataOverwritten);
                 }
             }
         }
 
         // Handle buffer operations
-        let was_empty = self.is_empty();
         let mut evicted = None;
 
         if self.data.len() < N {
@@ -384,10 +407,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         }
 
         // Trigger events
-        if was_empty {
-            self.trigger_event(RingBufferEvent::DataAdded);
-        }
-        if self.is_full() {
+        self.trigger_event(RingBufferEvent::DataAdded);
+        if !was_full && self.is_full() {
             self.trigger_event(RingBufferEvent::BufferFull);
         }
 
