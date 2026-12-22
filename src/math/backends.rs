@@ -578,6 +578,20 @@ fn round_div(a: i64, b: i64) -> i64 {
     (a + a.signum() * (b / 2)) / b
 }
 
+/// A `Number` in milliradians as an angle with 28 fraction bits.
+#[cfg(feature = "integer-math")]
+#[inline]
+fn integer_angle_q28(x: i32) -> i64 {
+    ((x as i64) << 28) / INTEGER_SCALE as i64
+}
+
+/// A value with 30 fraction bits as a `Number` scaled by 1000.
+#[cfg(feature = "integer-math")]
+#[inline]
+fn integer_from_q30(x: i64) -> i32 {
+    round_div(x * INTEGER_SCALE as i64, 1 << 30) as i32
+}
+
 /// Clamp an `i64` to the `i32` range, keeping it as `i64`.
 #[cfg(feature = "integer-math")]
 #[inline]
@@ -695,39 +709,14 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn sin(&self, x: i32) -> i32 {
-        // Very rough integer sine approximation using lookup table
-        // Input is assumed to be in milliradians (radians * 1000)
-        let pi_1000 = 3142; // π * 1000
-        let two_pi_1000 = 6284; // 2π * 1000
-
-        // Normalize to [0, 2π)
-        let mut angle = x % two_pi_1000;
-        if angle < 0 {
-            angle += two_pi_1000;
-        }
-
-        // Simple piecewise linear approximation
-        if angle <= pi_1000 / 2 {
-            // First quadrant: sin increases from 0 to 1
-            (angle * 1000) / (pi_1000 / 2)
-        } else if angle <= pi_1000 {
-            // Second quadrant: sin decreases from 1 to 0
-            ((pi_1000 - angle) * 1000) / (pi_1000 / 2)
-        } else if angle <= 3 * pi_1000 / 2 {
-            // Third quadrant: sin decreases from 0 to -1
-            -((angle - pi_1000) * 1000) / (pi_1000 / 2)
-        } else {
-            // Fourth quadrant: sin increases from -1 to 0
-            -((two_pi_1000 - angle) * 1000) / (pi_1000 / 2)
-        }
+        // Angles are in milliradians: radians * 1000.
+        integer_from_q30(sin_q30(integer_angle_q28(x)))
     }
 
     #[inline]
     fn cos(&self, x: i32) -> i32 {
-        // cos(x) = sin(x + π/2). `sin` reduces modulo 2π anyway; reducing
-        // first keeps the sum in range.
-        let pi_2_1000 = 1571; // π/2 * 1000
-        self.sin(x % 6284 + pi_2_1000)
+        // cos(x) = sin(x + π/2)
+        integer_from_q30(sin_q30(integer_angle_q28(x) + FRAC_PI_2_Q28))
     }
 
     #[inline]
