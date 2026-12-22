@@ -1439,6 +1439,14 @@ impl PrimitiveRenderer {
 /// At most one frame is kept pending: a call that comes late is made up for,
 /// but after a long stall only two calls in a row return `true`, and the frames
 /// that were missed before are dropped.
+///
+/// The millisecond clock may wrap (a `u32` does after about 49.7 days). The
+/// time between two calls is the wrapping difference of their times when that
+/// is at most half the `u32` range (`u32::MAX / 2` ms, about 24.8 days), so a
+/// step across the wrap counts in full. A larger difference is read as a clock
+/// that went backwards: it counts as no time, and timing goes on from the new
+/// value. Calls further apart than half the range cannot be told apart from
+/// that.
 #[cfg(feature = "animations")]
 pub struct AnimationFrameRenderer {
     /// Target frame rate
@@ -1472,7 +1480,10 @@ impl AnimationFrameRenderer {
         const FRAME: u32 = 1000;
 
         if let Some(last_time) = self.last_frame_time {
-            let delta = current_time.saturating_sub(last_time);
+            let mut delta = current_time.wrapping_sub(last_time);
+            if delta > crate::time::Milliseconds::MAX / 2 {
+                delta = 0; // The clock went backwards
+            }
             self.time_accumulator = self
                 .time_accumulator
                 .saturating_add(delta.saturating_mul(self.frame_rate));
