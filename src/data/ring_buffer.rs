@@ -436,6 +436,32 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// Push multiple values efficiently
     ///
     /// Treats the [`bounds`](Self::bounds) like [`push`](Self::push).
+    ///
+    /// Returns the number of values accepted, which is not the number stored at
+    /// the end. In [`Overwrite`](OverflowMode::Overwrite) and
+    /// [`Callback`](OverflowMode::Callback) mode the whole iterator is taken and
+    /// the number can be larger than the capacity, because newer values evict
+    /// older ones. In [`Reject`](OverflowMode::Reject) mode it stops at the
+    /// first value that is refused and returns `Ok` with the count so far: no
+    /// error is reported, that value is dropped, and nothing more is taken from
+    /// the iterator. With a capacity of 0 every value is refused, so the result
+    /// is `Ok(0)` in every mode.
+    ///
+    /// ```
+    /// use embedded_charts::data::{OverflowMode, Point2D, RingBuffer, RingBufferConfig};
+    ///
+    /// let points = [1.0, 2.0, 3.0].map(|x| Point2D::new(x, x));
+    ///
+    /// let mut overwrite = RingBuffer::<Point2D, 2>::new();
+    /// assert_eq!(overwrite.extend(points)?, 3);
+    /// assert_eq!(overwrite.len(), 2);
+    ///
+    /// let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
+    /// let mut reject = RingBuffer::<Point2D, 2>::with_config(config);
+    /// assert_eq!(reject.extend(points)?, 2);
+    /// assert_eq!(reject.len(), 2);
+    /// # Ok::<(), embedded_charts::error::ChartError>(())
+    /// ```
     pub fn extend<I>(&mut self, iter: I) -> ChartResult<usize>
     where
         I: IntoIterator<Item = T>,
