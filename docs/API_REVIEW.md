@@ -1271,7 +1271,7 @@ No `src/` behaviour change, no removal. Files:
 **Status: done (2026-12-22).** `memory` is private and holds only `ManagedSlidingWindow` and `MemoryStats`; the rest is deleted. Where the result differs from the list below:
 
 - The module is `#[cfg(feature = "animations")] pub(crate) mod memory;`: its two users are behind `animations`, so without the gate a build without that feature warns about dead code.
-- `cargo clippy` reported one dead method, `ManagedSlidingWindow::is_full`. It is pruned; the moved tests read the private `full` flag.
+- `cargo clippy` reported one dead method, `ManagedSlidingWindow::is_full`. It was first pruned (`e63c9d3`) and then restored (`54251b1`): `UnifiedStreamingBuffer` in `src/data/streaming.rs` calls it since `1f90a0a` (incremental streaming bounds), so the two changes together did not compile. The moved tests still read the private `full` flag.
 - Point 7 was wrong that `memory_color` exercises only `memory` items: it is also the link guard for the palette and theme API. The memory half is deleted and the rest is now `tests/no-alloc-link/src/bin/color_theme.rs`. No workflow names either bin (the `no-alloc-link` job builds all bins and runs `check-coverage.sh`).
 - `tests/no-alloc-link/check-coverage.sh` no longer requires `memory` symbols: the window is inlined into its callers after LTO.
 - `scripts/stack_usage_data.sh` expects 33 scenarios (was 37). A run after the change gave the same checks; `streambuffer`, `streamsource` and `pipeline` each use 8 B less stack, all others are unchanged.
