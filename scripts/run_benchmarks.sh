@@ -41,7 +41,22 @@ run_benchmark() {
 generate_memory_report() {
     echo -e "${YELLOW}Generating memory usage report...${NC}"
     
-    cat > "$RESULTS_DIR/memory_report.rs" << 'EOF'
+    # A throwaway crate, so that cargo finds and links the libraries
+    local crate="$RESULTS_DIR/memory_report"
+    mkdir -p "$crate/src"
+    cat > "$crate/Cargo.toml" << EOF
+[package]
+name = "memory_report"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+embedded-charts = { path = "$PWD", features = ["gauge", "scatter"] }
+embedded-graphics = "0.8"
+
+[workspace]
+EOF
+    cat > "$crate/src/main.rs" << 'EOF'
 use embedded_charts::prelude::*;
 use embedded_graphics::pixelcolor::Rgb565;
 use std::mem;
@@ -54,9 +69,7 @@ fn main() {
     println!("  LineChart<Rgb565>: {} bytes", mem::size_of::<LineChart<Rgb565>>());
     println!("  BarChart<Rgb565>: {} bytes", mem::size_of::<BarChart<Rgb565>>());
     println!("  PieChart<Rgb565>: {} bytes", mem::size_of::<PieChart<Rgb565>>());
-    #[cfg(feature = "gauge")]
     println!("  GaugeChart<Rgb565>: {} bytes", mem::size_of::<GaugeChart<Rgb565>>());
-    #[cfg(feature = "scatter")]
     println!("  ScatterChart<Rgb565>: {} bytes", mem::size_of::<ScatterChart<Rgb565>>());
     
     // Data structure sizes
@@ -69,14 +82,13 @@ fn main() {
 }
 EOF
     
-    # Build the memory report with all features
-    cargo build --release --all-features --quiet
-    rustc "$RESULTS_DIR/memory_report.rs" --edition 2021 -L target/release/deps --extern embedded_charts=target/release/libembedded_charts.rlib --extern embedded_graphics=target/release/deps/libembedded_graphics*.rlib --cfg 'feature="gauge"' --cfg 'feature="scatter"' -o "$RESULTS_DIR/memory_report" 2>/dev/null || true
-    
-    if [ -f "$RESULTS_DIR/memory_report" ]; then
-        "$RESULTS_DIR/memory_report" > "$RESULTS_DIR/memory_usage.txt"
+    if cargo run --release --quiet --manifest-path "$crate/Cargo.toml" \
+        --target-dir target/memory_report > "$RESULTS_DIR/memory_usage.txt"; then
         echo -e "${GREEN}✓ Memory report generated${NC}"
         cat "$RESULTS_DIR/memory_usage.txt"
+    else
+        echo -e "${RED}✗ Memory report failed${NC}"
+        exit 1
     fi
     echo ""
 }
@@ -114,7 +126,7 @@ See memory_benchmarks.log and memory_usage.txt for detailed results.
 ## Output Files
 
 - chart_benchmarks.log, memory_benchmarks.log: criterion output
-- memory_usage.txt: size_of report (only if the report built)
+- memory_usage.txt: size_of report
 
 ## Comparison with Baseline
 

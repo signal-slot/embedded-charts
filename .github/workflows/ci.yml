@@ -108,12 +108,13 @@ jobs:
     strategy:
       matrix:
         features:
-          # Math backends for embedded targets
+          # Math backends for embedded targets. The crate is no_std without
+          # `std`; adding `no_std` would enable floating-point, which wins.
           - "no_std,floating-point"          # Most common no_std setup
-          - "no_std,fixed-point"             # Deterministic math for real-time
-          - "no_std,integer-math"            # Most constrained environments
-          - "no_std,libm-math"               # Alternative floating-point
-          - "no_std,cordic-math"             # Hardware-optimized trigonometry
+          - "fixed-point"                    # Deterministic math for real-time
+          - "integer-math"                   # Most constrained environments
+          - "libm-math"                      # Alternative floating-point
+          - "cordic-math"                    # Hardware-optimized trigonometry
           # Complete chart suites
           - "std,basic-charts"               # Standard desktop/web usage
           - "std,advanced-charts"            # Full-featured applications
@@ -121,7 +122,7 @@ jobs:
           # Real-world scenarios
           - "no_std,line,minimal-memory"     # IoT sensor dashboards
           - "std,line,animations"            # Interactive data visualization
-          - "no_std,gauge,fixed-point"       # Real-time instrument clusters
+          - "gauge,fixed-point"              # Real-time instrument clusters
           # Rendering quality combinations
           - "std,color-support,anti-aliasing" # High-quality rendering
           - "std,smooth-curves,animations"   # Premium visualization
@@ -130,7 +131,7 @@ jobs:
           - "no_std,minimal-memory,gauge"    # Embedded instrumentation
           # Chart type specific testing
           - "std,pie"                        # Pie and donut chart functionality
-          - "no_std,pie,fixed-point"         # Embedded pie/donut charts
+          - "pie,fixed-point"                # Embedded pie/donut charts
     steps:
     - uses: actions/checkout@v7
     
@@ -328,7 +329,9 @@ jobs:
       run: cargo test --no-default-features --features "basic-charts,${{ matrix.backend }}"
 
   backend-standalone-check:
-    name: Standalone ${{ matrix.backend }} (${{ matrix.runtime }}, lib + tests)
+    # `std` enables floating-point, which wins over the backend named in that
+    # half of the matrix; only the no_std half runs the backend itself.
+    name: ${{ matrix.runtime == 'std' && format('std + {0}, floating-point active (lib + tests)', matrix.backend) || format('Standalone {0} (no_std, lib + tests)', matrix.backend) }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -353,8 +356,8 @@ jobs:
           ${{ runner.os }}-cargo-standalone-${{ matrix.runtime }}-${{ matrix.backend }}-
           ${{ runner.os }}-cargo-
 
-    - name: Check lib and tests with only ${{ matrix.backend }}
-      run: cargo check --lib --tests --no-default-features --features "${{ matrix.runtime }},${{ matrix.backend }}"
+    - name: Check lib and tests (${{ matrix.runtime }}, ${{ matrix.backend }})
+      run: cargo check --lib --tests --no-default-features --features "${{ matrix.runtime == 'std' && 'std,' || '' }}${{ matrix.backend }}"
 
   rustdoc:
     name: Rustdoc (strict)
