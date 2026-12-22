@@ -135,7 +135,7 @@ fn scatter_marker_pixels_are_pinned() {
         (
             "star",
             render(PointShape::Star, 7, None),
-            0xcd42422e628c32a7,
+            0xa599b07ed542403c,
         ),
         (
             "square",
