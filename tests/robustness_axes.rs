@@ -3,8 +3,10 @@
 //! for adversarial ranges, tick counts, styles and viewports.
 //!
 //! Drawing goes into [`DisplayTarget`], an in-memory target whose bounding
-//! box is a small "display"; it clips `fill_solid` to that box so that a
-//! viewport billions of pixels wide stays cheap to draw.
+//! box is a small "display"; it clips `fill_solid` to that box the way a
+//! display driver does (`Rectangle::intersection`), so that a viewport
+//! billions of pixels wide stays cheap to draw and an area that
+//! embedded-graphics cannot represent is caught.
 //!
 //! Intended exceptions to the "nothing outside the viewport" check: axis tick
 //! marks and labels are drawn outside the plot viewport by design (below a
@@ -15,7 +17,6 @@
 mod robustness_support;
 
 use embedded_charts::axes::{
-    range::{calculate_nice_range, RangeCalculationConfig},
     traits::{Axis, TickGenerator},
     AxisOrientation, AxisPosition, AxisStyle, CustomAxisBuilder, LinearAxis, LinearAxisBuilder,
     LinearTickGenerator, TickStyle,
@@ -114,17 +115,13 @@ impl DrawTarget for DisplayTarget {
         Ok(())
     }
 
-    /// Clip to the display in `i64`, so a huge (or overflowing) area costs
-    /// nothing and never panics here.
+    /// Clips with `Rectangle::intersection`, as a display driver does: an
+    /// area whose far edge does not fit `i32` panics here (debug build) just
+    /// as it would on a real display, and a huge area costs nothing.
     fn fill_solid(&mut self, area: &Rectangle, _color: Rgb565) -> Result<(), Self::Error> {
-        let x0 = (area.top_left.x as i64).max(0);
-        let y0 = (area.top_left.y as i64).max(0);
-        let x1 = (area.top_left.x as i64 + area.size.width as i64).min(DISPLAY as i64);
-        let y1 = (area.top_left.y as i64 + area.size.height as i64).min(DISPLAY as i64);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                self.record(Point::new(x as i32, y as i32));
-            }
+        let visible = area.intersection(&self.bounding_box());
+        for p in visible.points() {
+            self.record(p);
         }
         Ok(())
     }
@@ -627,4 +624,514 @@ fn regression_diagonal_lines_clipped_to_target() {
         .unwrap();
     assert_eq!(t.pixels, 21);
     t.assert_inside();
+}
+
+// ---------------------------------------------------------------------------
+// Properties: every backend
+// ---------------------------------------------------------------------------
+
+proptest! {
+    /// `i32` axes: any range (inverted, zero, the full `i32` span), any
+    /// style and viewport.
+    #[test]
+    fn i32_axis_draw_never_panics(
+        min in any_i32(),
+        max in any_i32(),
+        o in orientation(),
+        p in position(),
+        style in axis_style(),
+        gen in tick_generator(),
+        vp in viewport(),
+        area in viewport(),
+        probe in any_i32(),
+        coord in any_i32(),
+    ) {
+        let axis = LinearAxis::<i32, Rgb565>::new(min, max, o, p)
+            .with_style(style)
+            .with_tick_generator(gen)
+            .show_grid(true);
+        exercise_axis(&axis, vp, area, probe, coord);
+    }
+
+    /// `f32` axes with ranges every backend can represent.
+    #[test]
+    fn f32_axis_moderate_range_never_panics(
+        min in moderate_f32(),
+        max in moderate_f32(),
+        o in orientation(),
+        p in position(),
+        style in axis_style(),
+        gen in tick_generator(),
+        vp in viewport(),
+        area in viewport(),
+        probe in moderate_f32(),
+        coord in any_i32(),
+    ) {
+        let axis = f32_axis(min, max, o, p, style, gen);
+        exercise_axis(&axis, vp, area, probe, coord);
+    }
+
+    /// Linear ticks for any `i32` range and any tick count are bounded.
+    #[test]
+    fn i32_ticks_are_bounded(
+        min in any_i32(),
+        max in any_i32(),
+        gen in tick_generator(),
+        max_ticks in tick_count(),
+    ) {
+        let ticks = gen.generate_ticks(min, max, max_ticks);
+        prop_assert!(ticks.len() <= max_ticks.min(32));
+    }
+
+    /// The axis builders reject or accept any range without panicking.
+    #[test]
+    fn axis_builders_never_panic(
+        min in any_i32(),
+        max in any_i32(),
+        count in tick_count(),
+        minor in tick_count(),
+        o in orientation(),
+        p in position(),
+        vp in viewport(),
+    ) {
+        let built = LinearAxisBuilder::<i32, Rgb565>::new(o, p)
+            .range(min, max)
+            .tick_count(count)
+            .with_minor_ticks(minor)
+            .show_grid(true)
+            .build();
+        if let Ok(axis) = built {
+            exercise_axis(&axis, vp, vp, min, 0);
+        }
+        let built = CustomAxisBuilder::<i32, Rgb565>::new(o, p)
+            .range(min, max)
+            .add_major_tick(min, "a")
+            .add_minor_tick(max)
+            .build();
+        if let Ok(axis) = built {
+            exercise_axis(&axis, vp, vp, max, 0);
+        }
+    }
+
+    /// Linear, tick-based and custom grids, and the grid system, for any
+    /// spacing, style and viewport.
+    #[test]
+    fn grids_never_panic(
+        o in grid_orientation(),
+        spacing in grid_spacing(),
+        style in grid_style(),
+        vp in viewport(),
+        positions in proptest::collection::vec(any_i32(), 0..80),
+        (es_start, es_end, es_count) in (any_i32(), any_i32(), tick_count()),
+    ) {
+        let mut t = DisplayTarget::new();
+
+        let g = LinearGrid::<Rgb565>::new(o, spacing).with_style(style.clone());
+        let _ = g.draw(vp, &mut t);
+        prop_assert!(g.calculate_positions(vp).len() <= 64);
+
+        let g = TickBasedGrid::<i32, Rgb565>::new(o).with_style(style.clone());
+        let _ = g.draw(vp, &mut t);
+        prop_assert!(g.calculate_positions(vp).len() <= 64);
+
+        let g = CustomGrid::<Rgb565>::new(o)
+            .with_lines(&positions)
+            .with_style(style.clone());
+        let _ = g.draw(vp, &mut t);
+        prop_assert!(g.calculate_positions(vp).len() <= 64);
+
+        let g = CustomGridBuilder::<Rgb565>::new(o)
+            .evenly_spaced(es_start, es_end, es_count)
+            .style(style.clone())
+            .build();
+        let _ = g.draw(vp, &mut t);
+        prop_assert!(g.calculate_positions(vp).len() <= 64);
+
+        let mut sys = GridSystem::<Rgb565>::builder()
+            .horizontal_linear(spacing)
+            .vertical_linear(spacing)
+            .build();
+        sys.set_style(style);
+        let _ = sys.draw(vp, &mut t);
+    }
+
+    /// Tick-aligned grids follow any `i32` axis without panicking.
+    #[test]
+    fn tick_aligned_grids_never_panic(
+        o in grid_orientation(),
+        style in grid_style(),
+        min in any_i32(),
+        max in any_i32(),
+        ao in orientation(),
+        gen in tick_generator(),
+        vp in viewport(),
+    ) {
+        let axis = LinearAxis::<i32, Rgb565>::new(min, max, ao, AxisPosition::Bottom)
+            .with_tick_generator(gen);
+        let mut t = DisplayTarget::new();
+        let g = TickBasedGrid::<i32, Rgb565>::new(o).with_style(style.clone());
+        let _ = g.draw_with_axis(vp, &axis, &mut t);
+        prop_assert!(g.calculate_tick_positions(vp, &axis).len() <= 64);
+
+        let mut sys = GridSystem::<Rgb565>::new();
+        sys.set_style(style);
+        let _ = sys.draw_with_axes(vp, Some(&axis), Some(&axis), &mut t);
+    }
+
+    /// All-equal ranges (`min == max`) for `i32` and `f32` axes.
+    #[test]
+    fn zero_range_axes_never_panic(
+        v in any_i32(),
+        f in moderate_f32(),
+        o in orientation(),
+        p in position(),
+        gen in tick_generator(),
+        vp in viewport(),
+    ) {
+        let axis = LinearAxis::<i32, Rgb565>::new(v, v, o, p)
+            .with_tick_generator(gen.clone())
+            .show_grid(true);
+        exercise_axis(&axis, vp, vp, v, 0);
+        let axis = LinearAxis::<f32, Rgb565>::new(f, f, o, p)
+            .with_tick_generator(gen)
+            .show_grid(true);
+        exercise_axis(&axis, vp, vp, f, 0);
+    }
+
+    /// Linear grid lines stay inside the viewport (plus the line width).
+    #[test]
+    fn linear_grid_lines_stay_inside(
+        o in grid_orientation(),
+        spacing in 1u32..64,
+        width in 1u32..4,
+        vp in normal_viewport(),
+    ) {
+        let style = GridStyle::new()
+            .with_major(MajorGridStyle::new(LineStyle::solid(Rgb565::RED).width(width)));
+        let g = LinearGrid::<Rgb565>::new(o, GridSpacing::Pixels(spacing)).with_style(style);
+        let mut t = DisplayTarget::with_allowed(vp, width as i64);
+        g.draw(vp, &mut t).unwrap();
+        t.assert_inside();
+    }
+
+    /// Solid grid lines of a finite axis stay inside the chart area (plus
+    /// the line width).
+    #[test]
+    fn axis_grid_lines_stay_inside(
+        min in -1000i32..1000,
+        span in 1i32..1000,
+        o in orientation(),
+        width in 1u32..4,
+        vp in normal_viewport(),
+    ) {
+        let style = AxisStyle::new().with_grid_lines(LineStyle::solid(Rgb565::RED).width(width));
+        let axis = LinearAxis::<i32, Rgb565>::new(min, min + span, o, AxisPosition::Bottom)
+            .with_style(style)
+            .show_grid(true);
+        let mut t = DisplayTarget::with_allowed(vp, width as i64);
+        axis.draw_grid_lines(vp, vp, &mut t).unwrap();
+        t.assert_inside();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Properties: float backends only (NaN, inf, f32::MAX as real values)
+// ---------------------------------------------------------------------------
+
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+mod float {
+    use super::*;
+    use embedded_charts::axes::{
+        range::{calculate_nice_range, calculate_nice_ranges_from_bounds, RangeCalculationConfig},
+        scale::{
+            AxisScale, AxisScaleType, CustomScale, LinearScale, LogarithmicScale, ScaleConfig,
+            ScaleTransform,
+        },
+        LogTickGenerator,
+    };
+    use embedded_charts::data::DataBounds;
+
+    fn range_config() -> impl Strategy<Value = RangeCalculationConfig> {
+        (
+            tick_count(),
+            adversarial_f32(),
+            adversarial_f32(),
+            adversarial_f32(),
+        )
+            .prop_map(|(n, z, neg, far)| {
+                RangeCalculationConfig::new()
+                    .with_target_tick_count(n)
+                    .with_zero_threshold(z)
+                    .with_negative_margin(neg)
+                    .with_far_from_zero_margin(far)
+            })
+    }
+
+    fn exercise_scale(s: &dyn ScaleTransform, v: f32, count: usize) {
+        let _ = s.transform(v);
+        let _ = s.inverse(v);
+        let _ = s.inverse(0.0);
+        let _ = s.inverse(1.0);
+        let _ = s.get_ticks(count);
+        let _ = s.format_value(v);
+    }
+
+    proptest! {
+        /// `f32` axes: NaN, ±inf, `f32::MAX`/`MIN`, zero and inverted ranges.
+        #[test]
+        fn f32_axis_adversarial_never_panics(
+            min in adversarial_f32(),
+            max in adversarial_f32(),
+            o in orientation(),
+            p in position(),
+            style in axis_style(),
+            gen in tick_generator(),
+            vp in viewport(),
+            area in viewport(),
+            probe in adversarial_f32(),
+            coord in any_i32(),
+        ) {
+            let axis = f32_axis(min, max, o, p, style, gen);
+            exercise_axis(&axis, vp, area, probe, coord);
+        }
+
+        /// Linear and log ticks are bounded for any range and count.
+        #[test]
+        fn f32_ticks_are_bounded(
+            min in adversarial_f32(),
+            max in adversarial_f32(),
+            gen in tick_generator(),
+            max_ticks in tick_count(),
+            base in adversarial_f32(),
+        ) {
+            let ticks = gen.generate_ticks(min, max, max_ticks);
+            prop_assert!(ticks.len() <= max_ticks.min(32));
+            let ticks = LogTickGenerator::new().generate_ticks(min, max, max_ticks);
+            prop_assert!(ticks.len() <= max_ticks.min(32));
+            let ticks = LogTickGenerator::with_base(base)
+                .with_minor_ticks()
+                .generate_ticks(min, max, max_ticks);
+            prop_assert!(ticks.len() <= max_ticks.min(32));
+        }
+
+        /// Linear and log scales: zero, negative and non-finite bounds,
+        /// any value and tick count.
+        #[test]
+        fn scales_never_panic(
+            min in adversarial_f32(),
+            max in adversarial_f32(),
+            base in adversarial_f32(),
+            v in adversarial_f32(),
+            count in tick_count(),
+            zero in any::<bool>(),
+            nice in any::<bool>(),
+        ) {
+            let cfg = ScaleConfig::new(min, max)
+                .with_include_zero(zero)
+                .with_nice_bounds(nice);
+            if let Ok(s) = LinearScale::new(cfg) {
+                exercise_scale(&s, v, count);
+            }
+            for s in [
+                LogarithmicScale::new(cfg, base),
+                LogarithmicScale::base10(cfg),
+                LogarithmicScale::natural(cfg),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                exercise_scale(&s, v, count);
+            }
+            let custom = CustomScale::new(cfg, |_| Ok(f32::NAN), |_| Ok(f32::INFINITY));
+            exercise_scale(&custom, v, count);
+            for kind in [AxisScaleType::Linear, AxisScaleType::Log10, AxisScaleType::LogE] {
+                if let Ok(s) = AxisScale::new(kind, cfg) {
+                    let _ = s.transform(v);
+                    let _ = s.inverse(v);
+                    let _ = s.get_ticks(count);
+                    let _ = s.format_value(v);
+                }
+            }
+        }
+
+        /// Nice ranges for any input.
+        #[test]
+        fn nice_ranges_never_panic(
+            min in adversarial_f32(),
+            max in adversarial_f32(),
+            config in range_config(),
+        ) {
+            let _ = calculate_nice_range(min, max, config);
+            let bounds = DataBounds { min_x: min, max_x: max, min_y: max, max_y: min };
+            let _ = calculate_nice_ranges_from_bounds(&bounds, config);
+        }
+
+        /// `AxisValue` for `f32`: any value, also from a non-finite `f32`
+        /// into `i32`.
+        #[test]
+        fn f32_axis_value_never_panics(v in adversarial_f32()) {
+            use embedded_charts::axes::AxisValue;
+            let _ = <f32 as AxisValue>::nice_step(v);
+            let _ = AxisValue::format(&v);
+            let _ = <i32 as AxisValue>::from_f32(v);
+        }
+
+        /// Separate nice-range configurations and the axis presets.
+        #[test]
+        fn presets_and_separate_ranges_never_panic(
+            min in adversarial_f32(),
+            max in adversarial_f32(),
+            x_config in range_config(),
+            y_config in range_config(),
+            vp in viewport(),
+        ) {
+            use embedded_charts::axes::{presets, range::calculate_nice_ranges_separate_config};
+            let bounds = DataBounds { min_x: min, max_x: max, min_y: min, max_y: max };
+            let _ = calculate_nice_ranges_separate_config(&bounds, x_config, y_config);
+            for b in [
+                presets::x_axis_bottom(min, max),
+                presets::y_axis_left(min, max),
+                presets::minimal_x_axis(min, max),
+                presets::minimal_y_axis(min, max),
+                presets::professional_x_axis(min, max),
+                presets::professional_y_axis(min, max),
+                presets::time_axis(min, max),
+            ] {
+                if let Ok(axis) = b.show_grid(true).build() {
+                    exercise_axis(&axis, vp, vp, max, 0);
+                }
+            }
+        }
+
+        /// Grid system aligned with adversarial `f32` axes.
+        #[test]
+        fn grids_with_f32_axes_never_panic(
+            o in grid_orientation(),
+            style in grid_style(),
+            min in adversarial_f32(),
+            max in adversarial_f32(),
+            gen in tick_generator(),
+            vp in viewport(),
+        ) {
+            let axis = LinearAxis::<f32, Rgb565>::new(
+                min, max, AxisOrientation::Vertical, AxisPosition::Left,
+            )
+            .with_tick_generator(gen);
+            let mut t = DisplayTarget::new();
+            let g = TickBasedGrid::<f32, Rgb565>::new(o).with_style(style.clone());
+            let _ = g.draw_with_axis(vp, &axis, &mut t);
+            let _ = g.calculate_tick_positions(vp, &axis);
+            let mut sys = GridSystem::<Rgb565>::new();
+            sys.set_style(style);
+            let _ = sys.draw_with_axes(vp, Some(&axis), Some(&axis), &mut t);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Properties: renderers, value types and remaining queries
+// ---------------------------------------------------------------------------
+
+fn any_point() -> impl Strategy<Value = Point> {
+    (any_i32(), any_i32()).prop_map(|(x, y)| Point::new(x, y))
+}
+
+proptest! {
+    /// The default renderers take any pair of points (also diagonal ones),
+    /// any length and any style.
+    #[test]
+    fn default_renderers_never_panic(
+        a in any_point(),
+        b in any_point(),
+        style in line_style(),
+        length in big_u32(),
+        o in orientation(),
+    ) {
+        use embedded_charts::axes::{traits::AxisRenderer, DefaultAxisRenderer};
+        use embedded_charts::grid::{DefaultGridRenderer, GridRenderer};
+
+        let mut t = DisplayTarget::new();
+        let r = DefaultAxisRenderer::<Rgb565>::new();
+        let _ = r.draw_axis_line(a, b, &style, &mut t);
+        let _ = r.draw_grid_line(a, b, &style, &mut t);
+        let _ = r.draw_tick(a, length, o, &style, &mut t);
+        let _ = r.draw_label("-1234567.5", a, &mut t);
+        let g = DefaultGridRenderer;
+        let _ = g.draw_major_line(a, b, &style, &mut t);
+        let _ = g.draw_minor_line(a, b, &style, &mut t);
+        let _ = g.draw_grid_line(a, b, &style, &mut t);
+        // Axis-aligned lines through the same points
+        let _ = g.draw_grid_line(a, Point::new(b.x, a.y), &style, &mut t);
+        let _ = g.draw_grid_line(a, Point::new(a.x, b.y), &style, &mut t);
+    }
+
+    /// `Grid::spacing`, `set_spacing` and the visibility switches of every
+    /// grid type, for any positions.
+    #[test]
+    fn grid_queries_never_panic(
+        o in grid_orientation(),
+        spacing in grid_spacing(),
+        positions in proptest::collection::vec(any_i32(), 0..80),
+        vp in viewport(),
+    ) {
+        let mut t = DisplayTarget::new();
+
+        let mut g = LinearGrid::<Rgb565>::new(o, spacing);
+        let _ = g.spacing();
+        g.set_spacing(g.spacing());
+        let _ = g.draw(vp, &mut t);
+        g.set_visible(false);
+        let _ = g.draw(vp, &mut t);
+
+        let mut g = CustomGrid::<Rgb565>::new(o).with_lines(&positions);
+        let _ = g.spacing();
+        g.set_spacing(1.0);
+        let _ = g.draw(vp, &mut t);
+
+        let mut g = TickBasedGrid::<i32, Rgb565>::new(o);
+        let _ = g.spacing();
+        g.set_major_ticks_only(false);
+        let _ = g.draw(vp, &mut t);
+
+        let sys = GridSystem::<Rgb565>::builder()
+            .horizontal_custom(&positions)
+            .vertical_tick_based_i32()
+            .build();
+        let _ = sys.draw(vp, &mut t);
+        let sys = GridSystem::<Rgb565>::builder()
+            .horizontal_tick_based_f32()
+            .vertical_custom(&positions)
+            .dashed()
+            .build();
+        let _ = sys.draw(vp, &mut t);
+    }
+
+    /// `AxisValue` for `i32`: any value formats and steps without panicking.
+    #[test]
+    fn i32_axis_value_never_panics(v in any_i32()) {
+        use embedded_charts::axes::AxisValue;
+        let _ = <i32 as AxisValue>::nice_step(v);
+        let _ = AxisValue::format(&v);
+        let _ = <i32 as AxisValue>::from_f32(AxisValue::to_f32(v));
+    }
+
+    /// Custom tick generators keep at most 32 ticks, whatever is added.
+    #[test]
+    fn custom_ticks_are_bounded(
+        values in proptest::collection::vec(any_i32(), 0..80),
+        min in any_i32(),
+        max in any_i32(),
+        max_ticks in tick_count(),
+    ) {
+        use embedded_charts::axes::CustomTickGenerator;
+        let mut gen = CustomTickGenerator::new();
+        for (i, v) in values.iter().enumerate() {
+            gen = if i % 2 == 0 {
+                gen.add_major_tick(*v, "a label that is longer than sixteen bytes")
+            } else {
+                gen.add_minor_tick(*v)
+            };
+        }
+        prop_assert!(gen.generate_ticks(min, max, max_ticks).len() <= max_ticks.min(32));
+    }
 }
