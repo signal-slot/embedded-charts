@@ -4,7 +4,7 @@
 //! needle animations, and threshold zones. Supports various gauge styles including speedometer,
 //! temperature gauge, and progress indicators.
 
-use super::gauge_spans::{BandCache, SpanTarget, BAND_ROWS, MAX_BAND_WIDTH};
+use super::gauge_spans::{BandCache, RowRects, SpanTarget, StairTarget, BAND_ROWS, MAX_BAND_WIDTH};
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
@@ -475,15 +475,19 @@ where
             for index in 0..=strokes {
                 self.arc_stroke_band(index, center, &band, &mut cache, target)?;
             }
+            // Runs on the band's last row are kept back, to grow into the
+            // next band where its first rows repeat them.
             cache
-                .flush(band.origin(), &|index| self.arc_color(index), target)
+                .flush_band(band.origin(), &|index| self.arc_color(index), target)
                 .map_err(|_| ChartError::RenderingError)?;
             let Some(next) = top.checked_add(BAND_ROWS as i32) else {
                 break;
             };
             top = next;
         }
-        Ok(())
+        cache
+            .finish(&|index| self.arc_color(index), target)
+            .map_err(|_| ChartError::RenderingError)
     }
 
     /// Put the pixels of stroke `index` that fall into `band` into `cache`.
@@ -752,7 +756,9 @@ where
         Ok(())
     }
 
-    /// Draw the needle
+    /// Draw the needle: one thick line, plus two for the arrow head of the
+    /// `Arrow` and `Pointer` shapes, all in the needle colour.
+    #[inline(never)]
     fn draw_needle<D>(&self, center: Point, value: f32, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
@@ -760,6 +766,13 @@ where
         if !drawable_center(center) {
             return Ok(());
         }
+        let (strokes, count) = self.needle_strokes(center, value);
+        self.draw_needle_strokes(&strokes[..count], target)
+    }
+
+    /// The needle's thick lines (start, end, stroke width) and how many of
+    /// the three there are. `center` is drawable.
+    fn needle_strokes(&self, center: Point, value: f32) -> ([(Point, Point, u32); 3], usize) {
         let angle = self.value_to_angle(value);
         let angle_rad = angle.to_radians();
         let needle_length = ((self.style.arc_style.radius as f32 * self.style.needle_style.length)
@@ -771,13 +784,8 @@ where
 
         let needle_end = Point::new(needle_end_x, needle_end_y);
         let width = self.style.needle_style.width;
-        Line::new(center, needle_end)
-            .into_styled(PrimitiveStyle::with_stroke(
-                self.style.needle_style.color,
-                stroke_width(width, center, needle_end),
-            ))
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)?;
+        let mut strokes = [(center, needle_end, stroke_width(width, center, needle_end)); 3];
+        let mut count = 1;
 
         if matches!(
             self.style.needle_style.shape,
@@ -797,30 +805,197 @@ where
 
             let arrow_end1 = Point::new(arrow_x1, arrow_y1);
             let arrow_end2 = Point::new(arrow_x2, arrow_y2);
-            Line::new(needle_end, arrow_end1)
-                .into_styled(PrimitiveStyle::with_stroke(
-                    self.style.needle_style.color,
-                    stroke_width(width, needle_end, arrow_end1),
-                ))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
-            Line::new(needle_end, arrow_end2)
-                .into_styled(PrimitiveStyle::with_stroke(
-                    self.style.needle_style.color,
-                    stroke_width(width, needle_end, arrow_end2),
-                ))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            strokes[1] = (
+                needle_end,
+                arrow_end1,
+                stroke_width(width, needle_end, arrow_end1),
+            );
+            strokes[2] = (
+                needle_end,
+                arrow_end2,
+                stroke_width(width, needle_end, arrow_end2),
+            );
+            count = 3;
         }
-        Ok(())
+        (strokes, count)
     }
 
-    /// Draw the center hub
+    /// Draw the thick lines `strokes` (start, end, stroke width) in the
+    /// needle colour.
+    ///
+    /// The lines have one colour, so only the union of their pixels
+    /// matters, not the order. The target's rows are taken in bands of
+    /// [`BAND_ROWS`] as for the arcs: each line that reaches a band is
+    /// rasterised by embedded-graphics' thick-line iterator into a bit mask
+    /// of [`MASK_COLUMNS`] columns (48 bytes), as often as the band needs
+    /// columns, and the mask's row runs go to a [`RowRects`], which writes a
+    /// run with the same columns on consecutive rows as one rectangle. A
+    /// needle longer than [`MAX_NEEDLE_MASK_EXTENT`] in either direction,
+    /// which would be rasterised too often, is drawn through a
+    /// [`SpanTarget`] instead, with the same pixels.
+    #[inline(never)]
+    fn draw_needle_strokes<D>(
+        &self,
+        strokes: &[(Point, Point, u32)],
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let color = self.style.needle_style.color;
+        let bounds = target.bounding_box();
+        if bounds.size.width == 0 || bounds.size.height == 0 {
+            return Ok(());
+        }
+        // A thick line stays within its width of the line through its ends.
+        // No overflow: the strokes start near a drawable centre and are at
+        // most `MAX_NEEDLE_LENGTH` long, their widths limited by
+        // `stroke_width`.
+        let margin = strokes.iter().map(|s| s.2).max().unwrap_or(0) as i32 + 2;
+        let (mut x_min, mut x_max, mut y_min, mut y_max) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for &(p, q, _) in strokes {
+            x_min = x_min.min(p.x.min(q.x) - margin);
+            x_max = x_max.max(p.x.max(q.x) + margin);
+            y_min = y_min.min(p.y.min(q.y) - margin);
+            y_max = y_max.max(p.y.max(q.y) + margin);
+        }
+        if i64::from(x_max) - i64::from(x_min) > MAX_NEEDLE_MASK_EXTENT
+            || i64::from(y_max) - i64::from(y_min) > MAX_NEEDLE_MASK_EXTENT
+            || bounds.size.width > MAX_BAND_WIDTH
+        {
+            let mut spans = SpanTarget::new(target);
+            for &(p, q, width) in strokes {
+                Line::new(p, q)
+                    .into_styled(PrimitiveStyle::with_stroke(color, width))
+                    .draw(&mut spans)
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
+            return spans.finish().map_err(|_| ChartError::RenderingError);
+        }
+
+        let columns = (
+            bounds.top_left.x,
+            bounds
+                .top_left
+                .x
+                .saturating_add(bounds.size.width as i32 - 1),
+        );
+        let y_lo = bounds.top_left.y;
+        let y_hi = y_lo.saturating_add((bounds.size.height - 1).min(i32::MAX as u32) as i32);
+        if y_max < y_lo || y_min > y_hi || x_max < columns.0 || x_min > columns.1 {
+            return Ok(());
+        }
+        let last = y_max.min(y_hi);
+        let mut rects = RowRects::new(color);
+        let mut mask = [0u32; BAND_ROWS];
+        let mut top = y_min.max(y_lo);
+        while top <= last {
+            let band = ArcBandRows {
+                top,
+                rows: (top, top.saturating_add(BAND_ROWS as i32 - 1).min(last)),
+                columns,
+            };
+            self.needle_band(strokes, margin, &band, &mut mask, &mut rects, target)?;
+            let Some(next) = top.checked_add(BAND_ROWS as i32) else {
+                break;
+            };
+            top = next;
+        }
+        rects.finish(target).map_err(|_| ChartError::RenderingError)
+    }
+
+    /// Hand the pixels of `strokes` that fall into `band` to `rects` as row
+    /// runs. `mask` is all zero on entry and on return.
+    fn needle_band<D>(
+        &self,
+        strokes: &[(Point, Point, u32)],
+        margin: i32,
+        band: &ArcBandRows,
+        mask: &mut [u32; BAND_ROWS],
+        rects: &mut RowRects<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        // The column where the band's pixels are expected to start: the
+        // lowest column of the lines through the strokes' ends on the band's
+        // rows. Not relied on: a pass reports pixels on either side of its
+        // columns.
+        let mut guess = i64::MAX;
+        for &(p, q, _) in strokes {
+            let (a, b) = if p.y <= q.y { (p, q) } else { (q, p) };
+            let from = i64::from(a.y).max(i64::from(band.rows.0 - margin));
+            let to = i64::from(b.y).min(i64::from(band.rows.1 + margin));
+            if from > to {
+                continue;
+            }
+            let x_at = |y: i64| {
+                let dy = i64::from(b.y) - i64::from(a.y);
+                if dy == 0 {
+                    i64::from(a.x.min(b.x))
+                } else {
+                    i64::from(a.x) + (i64::from(b.x) - i64::from(a.x)) * (y - i64::from(a.y)) / dy
+                }
+            };
+            guess = guess.min(x_at(from)).min(x_at(to));
+        }
+        if guess == i64::MAX {
+            return Ok(());
+        }
+        let start = (guess - i64::from(margin) - i64::from(band.columns.0))
+            .clamp(0, i64::from(MAX_BAND_WIDTH)) as i32;
+        let mut left = start;
+        let mut before = false;
+        loop {
+            let (mut lower, mut higher) = (false, false);
+            for &(p, q, width) in strokes {
+                if width > 0 && band.reached(p, q, margin) {
+                    let (l, h) = segment_mask(&Line::new(p, q), width, band, left, mask);
+                    lower |= l;
+                    higher |= h;
+                }
+            }
+            for (row, bits) in mask.iter_mut().enumerate() {
+                while *bits != 0 {
+                    let from = bits.trailing_zeros();
+                    let len = (!(*bits >> from)).trailing_zeros();
+                    // Inside the target's columns, which fit in `i32`.
+                    let x = band.columns.0 + left + from as i32;
+                    rects
+                        .push(x, len, band.top + row as i32, target)
+                        .map_err(|_| ChartError::RenderingError)?;
+                    *bits &= !((((1u64 << len) - 1) as u32) << from);
+                }
+            }
+            // The columns from the start rightwards first, then leftwards.
+            if left == start {
+                before = lower;
+            }
+            if left >= start && higher {
+                left += MASK_COLUMNS as i32;
+            } else if left >= start && before {
+                left = start - MASK_COLUMNS as i32;
+            } else if left < start && lower {
+                left -= MASK_COLUMNS as i32;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Draw the center hub.
+    ///
+    /// The filled `Circle` hands over one `fill_solid` per row; the stair
+    /// wrapper writes them as one rectangle per row width of the upper
+    /// half, overlapping, which covers the same pixels in one colour.
+    #[inline(never)]
     fn draw_center_hub<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
         if self.style.center_style.visible && drawable_center(center) {
+            let mut stairs = StairTarget::new(target);
             Circle::new(
                 Point::new(
                     center.x - self.style.center_style.radius as i32,
@@ -829,8 +1004,9 @@ where
                 self.style.center_style.radius * 2,
             )
             .into_styled(PrimitiveStyle::with_fill(self.style.center_style.color))
-            .draw(target)
+            .draw(&mut stairs)
             .map_err(|_| ChartError::RenderingError)?;
+            stairs.finish().map_err(|_| ChartError::RenderingError)?;
         }
         Ok(())
     }
@@ -901,14 +1077,11 @@ where
             0.0
         };
 
-        // The arcs are written as runs by `draw_arcs`. The needle is thick
-        // `Line`s, which embedded-graphics hands over pixel by pixel; the
-        // span wrapper turns its same-row runs into `fill_solid` calls.
-        // Flush it before the hub so the hub still covers the needle.
+        // The arcs, the needle and the hub are each written as rectangles
+        // (`fill_solid`, and `fill_contiguous` where arc colours touch), in
+        // this order, each over the one before.
         self.draw_arcs(center, target)?;
-        let mut spans = SpanTarget::new(target);
-        self.draw_needle(center, current_value, &mut spans)?;
-        spans.finish().map_err(|_| ChartError::RenderingError)?;
+        self.draw_needle(center, current_value, target)?;
         self.draw_center_hub(center, target)?;
 
         Ok(())
@@ -1111,6 +1284,10 @@ const MAX_ARC_SEGMENTS: u32 = 60 + 8 * 120;
 
 /// Columns of the mask that collects one line segment's pixels.
 const MASK_COLUMNS: u32 = 32;
+
+/// Largest height or width, in pixels, of the box around the needle's
+/// strokes (grown by their width) that is drawn through the band mask.
+const MAX_NEEDLE_MASK_EXTENT: i64 = 32 * BAND_ROWS as i64;
 
 /// Largest `(width + 1) * length` of a thick `Line`: embedded-graphics squares
 /// twice that product in `i32` (see [`stroke_width`]).
@@ -1998,6 +2175,50 @@ mod tests {
                 }
             }
             want.lit()
+        }
+
+        /// The needle's pixels are those of its `Line`s, on every side of
+        /// the target, for every shape, width and direction, through the
+        /// band mask and through the span wrapper used for long needles.
+        #[test]
+        fn test_needle_matches_lines() {
+            let origin = Point::new(-30, 40);
+            for (radius, length) in [(20, 0.8), (60, 0.9), (90, 1.0), (300, 0.5), (600, 0.8)] {
+                for shape in [NeedleShape::Line, NeedleShape::Arrow, NeedleShape::Pointer] {
+                    for width in [0, 1, 2, 3, 6, 12, 40] {
+                        let chart = GaugeChart::<Rgb565>::builder()
+                            .gauge_type(GaugeType::FullCircle)
+                            .radius(radius)
+                            .needle_style(shape, Rgb565::BLUE, length, width)
+                            .build()
+                            .unwrap();
+                        for center in [
+                            Point::new(70, 140),
+                            Point::new(-25, 45),
+                            Point::new(175, 230),
+                        ] {
+                            for step in 0..16 {
+                                let value = step as f32 * 100.0 / 15.0;
+                                let mut got = Frame::new(origin);
+                                chart.draw_needle(center, value, &mut got).unwrap();
+                                assert_eq!(got.draw_iter_pixels, 0);
+                                let mut want = Frame::new(origin);
+                                let (strokes, count) = chart.needle_strokes(center, value);
+                                for &(p, q, w) in &strokes[..count] {
+                                    Line::new(p, q)
+                                        .into_styled(PrimitiveStyle::with_stroke(Rgb565::BLUE, w))
+                                        .draw(&mut want)
+                                        .unwrap();
+                                }
+                                assert!(
+                                    got.px == want.px,
+                                    "r={radius} {shape:?} width {width} centre {center:?} value {value}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         const TYPES: [GaugeType; 5] = [
