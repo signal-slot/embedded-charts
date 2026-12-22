@@ -18,6 +18,13 @@ use embedded_graphics::{
 use heapless::Vec;
 
 /// Scatter chart implementation for plotting discrete data points
+///
+/// # Plot area
+///
+/// Points, grid and axes are placed in the viewport minus the margins of the
+/// config passed to [`Chart::draw`]. The margins stored in the chart
+/// ([`ScatterChartBuilder::margins`], [`ScatterChart::set_config`]) only take
+/// effect when that stored config is the one passed to `draw`.
 #[derive(Debug)]
 pub struct ScatterChart<C: PixelColor> {
     style: ScatterChartStyle<C>,
@@ -303,7 +310,7 @@ where
         &self,
         point: &P,
         data_bounds: &DataBounds<P::X, P::Y>,
-        viewport: Rectangle,
+        draw_area: Rectangle,
     ) -> Point
     where
         P: DataPoint,
@@ -325,9 +332,6 @@ where
         } else {
             (data_bounds.min_y.into(), data_bounds.max_y.into())
         };
-
-        // Apply margins to get the actual drawing area
-        let draw_area = self.config.margins.apply_to(viewport);
 
         // Normalize to 0-1 range
         let norm_x = if max_x > min_x {
@@ -825,7 +829,7 @@ where
         &self,
         data: &[P],
         data_bounds: &DataBounds<P::X, P::Y>,
-        viewport: Rectangle,
+        draw_area: Rectangle,
         target: &mut D,
     ) -> ChartResult<()>
     where
@@ -838,7 +842,7 @@ where
             let target_bounds = target.bounding_box();
             let mut prev: Option<Point> = None;
             for point in data {
-                let p = self.transform_point(point, data_bounds, viewport);
+                let p = self.transform_point(point, data_bounds, draw_area);
                 if let Some(p0) = prev {
                     Self::draw_connection_segment(p0, p, line_style, target_bounds, target)?;
                 }
@@ -847,7 +851,7 @@ where
         }
 
         for (index, point) in data.iter().copied().enumerate() {
-            let screen_point = self.transform_point(&point, data_bounds, viewport);
+            let screen_point = self.transform_point(&point, data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
             let mut point_style = self.style.point_style;
             point_style.color = self.calculate_point_color(&point, index, data_bounds);
@@ -863,7 +867,7 @@ where
         &self,
         data: &[P],
         data_bounds: &DataBounds<P::X, P::Y>,
-        viewport: Rectangle,
+        draw_area: Rectangle,
         target: &mut D,
     ) -> ChartResult<()>
     where
@@ -878,7 +882,7 @@ where
         let mut point_data = Vec::<(Point, u32, u32), 256>::new();
 
         for (index, point) in data.iter().copied().enumerate() {
-            let screen_point = self.transform_point(&point, data_bounds, viewport);
+            let screen_point = self.transform_point(&point, data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
 
             let mut should_draw = true;
@@ -994,9 +998,11 @@ where
                 .map_err(|_| ChartError::RenderingError)?;
         }
 
+        // Grid, points and axes share the plot area of the passed config.
+        let chart_area = config.margins.apply_to(viewport);
+
         // Draw grid if present
         if let Some(ref grid) = self.grid {
-            let chart_area = config.margins.apply_to(viewport);
             grid.draw(chart_area, target)?;
         }
 
@@ -1004,24 +1010,17 @@ where
         // the whole series onto the stack.
         let points = data.as_slice();
         if self.style.collision_detection.enabled {
-            self.draw_with_collisions(points, &data_bounds, viewport, target)?;
+            self.draw_with_collisions(points, &data_bounds, chart_area, target)?;
         } else {
-            self.draw_streaming(points, &data_bounds, viewport, target)?;
+            self.draw_streaming(points, &data_bounds, chart_area, target)?;
         }
 
         // Draw axes if configured
-        {
-            let chart_area = config.margins.apply_to(viewport);
-
-            // Draw X-axis using the axis system
-            if let Some(ref x_axis) = self.x_axis {
-                x_axis.draw(chart_area, target)?;
-            }
-
-            // Draw Y-axis using the axis system
-            if let Some(ref y_axis) = self.y_axis {
-                y_axis.draw(chart_area, target)?;
-            }
+        if let Some(ref x_axis) = self.x_axis {
+            x_axis.draw(chart_area, target)?;
+        }
+        if let Some(ref y_axis) = self.y_axis {
+            y_axis.draw(chart_area, target)?;
         }
 
         Ok(())
