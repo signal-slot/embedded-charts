@@ -1259,6 +1259,17 @@ where
         self
     }
 
+    /// Remove all threshold zones added so far, including the three default
+    /// zones.
+    ///
+    /// Zones added afterwards with
+    /// [`add_threshold_zone`](Self::add_threshold_zone) are kept. With no
+    /// zones the gauge shows its background arc, needle and hub.
+    pub fn clear_threshold_zones(mut self) -> Self {
+        self.style.threshold_zones.clear();
+        self
+    }
+
     /// Add a threshold zone
     pub fn add_threshold_zone(mut self, start: f32, end: f32, color: C) -> Self {
         if self.style.threshold_zones.len() < 8 {
