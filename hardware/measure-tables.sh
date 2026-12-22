@@ -298,13 +298,13 @@ FNR == 1 {
     lastscn = ""
 }
 
-/^#/ { next }
-
 {
     gsub(/\033\[[0-9;?]*[A-Za-z@~]/, "")
     pieces = split($0, piece, "\r")
     for (p = 1; p <= pieces; p++) {
         s = piece[p]
+        # Per piece: with bare CR line ends one input line holds many records.
+        if (s ~ /^#/) continue
         if (!match(s, /(^|[ >])(RUN|END|ERR|OK|SCN|OPT|READY|PANIC|HARDFAULT)([ \t]|$)/)) continue
         s = substr(s, RSTART)
         sub(/^[ >]/, "", s)
