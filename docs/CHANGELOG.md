@@ -158,6 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`DataBounds::new` rejects NaN limits** with `InvalidDataPoint`, as it does reversed ones. It used to accept them, and `merge` then gave a result that depended on the order of its arguments.
 - **`DataBounds::width` and `height` document their integer limit:** a range wider than the type's maximum (for example `i32::MIN..i32::MAX`) panics with overflow checks and wraps without them; use `max_x.abs_diff(min_x)` there.
 - **`FloatBounds::with_padding` never returns reversed bounds.** A negative padding now shrinks to the centre at most (-100 % used to turn 0..10 into 10..0), and a NaN padding returns the bounds unchanged instead of NaN limits.
+- **`calculate_multi_series_bounds` skips series without usable points.** One empty series used to make the whole call return `InsufficientData`; it now does so only when no series has a point.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 - **Error bars no longer overflow for viewports or margins near the `i32`/`u32` limits** (`ErrorBarRenderer::to_screen`/`draw` and axis-aligned line rectangles): coordinates now saturate instead of panicking in debug builds.
 - **Error bar whiskers and caps are clipped to the viewport when the data bounds are inverted (`min > max`) or the error is huge:** a whisker used to be drawn billions of pixels long, far outside the viewport.
