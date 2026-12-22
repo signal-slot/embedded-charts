@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
+### Scatter connection lines on partial repaints
+- **`ScatterChart` connection lines no longer lose pieces on a small or clipped target.** A segment that crossed the target (for example one made with `clipped()`, or a display smaller than the viewport) with both ends more than 10 px outside it was not drawn, which left gaps in partial repaints. A wide line running just outside the target now also shows the part of its stroke that reaches in.
+
 ### Breaking changes
 - **`GridSpacing`, `LinearGrid` and `GridOrientation` left the prelude.** Import them from `embedded_charts::grid` instead: `use embedded_charts::grid::{GridOrientation, GridSpacing, LinearGrid};`.
 - **Chart types have one public path: `embedded_charts::chart::<Name>`.** The per-type modules `chart::{line, bar, pie, scatter, gauge, stacked, custom, heatmap, boxplot, error_bar, curve}` are now private, so `embedded_charts::chart::line::LineChart`, `chart::bar::BarWidth`, `chart::stacked::StackedData` and the like no longer compile. Import the same name from `embedded_charts::chart` instead (for example `use embedded_charts::chart::{LineChart, BarWidth, StackedData};`) or from the prelude. No item was renamed: every name that was public under a submodule is re-exported under the same name at `chart::`. `chart::traits` is unchanged.
