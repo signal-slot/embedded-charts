@@ -261,8 +261,14 @@ fn multi_series_exact() {
     );
     assert!(m.get_series(2).is_none());
 
-    // an empty member series makes combined_bounds fail
+    // an empty member series is skipped
     m.get_series_mut(1).unwrap().clear();
+    let cb = m.combined_bounds().unwrap();
+    assert_eq!(
+        (cb.min_x, cb.max_x, cb.min_y, cb.max_y),
+        (0.0, 50.0, -4.0, 3.0)
+    );
+    m.get_series_mut(0).unwrap().clear();
     assert_eq!(
         m.combined_bounds().unwrap_err(),
         DataError::InsufficientData
