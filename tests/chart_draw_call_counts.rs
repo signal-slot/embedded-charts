@@ -192,44 +192,83 @@ fn gauge_counts(zones: bool) -> Counts {
 
 // The arcs and zones are the thick line segments of 0.4.0, written as runs:
 // `fill_solid` for a run of one colour, `fill_contiguous` for touching runs of
-// several colours, one or more rows tall. The needle is thick `Line`s drawn
-// through the gauge's span wrapper, which writes each same-colour run along a
-// row or column as one `fill_solid`, so no pixel goes through `draw_iter`.
-// 0.4.0 drew every segment and needle stroke as one `draw_iter` call: 133 and
-// 193 calls carrying 6292 and 9352 `draw_iter` pixels, each pixel a window
-// set-up of its own. Window set-ups (calls plus `draw_iter` pixels) drop from
-// 6425 to 261 and from 9545 to 261; raw calls rise from 133 to 261 and from
-// 193 to 261, 111 of them the needle's and the hub's (see
-// `gauge_arcs_zones_draw_calls` for the arcs alone).
+// several colours, one or more rows tall (equal rows across the span cache's
+// band edges included). The needle is the pixels of its thick `Line`s, written
+// as `fill_solid` rectangles (a run with the same columns on consecutive rows
+// is one rectangle); the hub is one rectangle per row width of its upper half.
+// Nothing goes through `draw_iter`.
+//
+// 0.4.0 (commit 83278e8) drew every segment and needle stroke as one
+// `draw_iter` call: 133 and 193 calls carrying 6292 and 9352 `draw_iter`
+// pixels. On a panel without a frame buffer every call and every `draw_iter`
+// pixel is a transaction (a window set-up), so the cost is raw calls plus
+// `draw_iter` pixels: 6425 and 9545 then.
+
+/// A gauge fixture's 0.4.0 counts.
 #[cfg(feature = "gauge")]
-fn check_gauge(name: &str, c: &Counts, max_calls: usize, max_window_setups: usize) {
-    check(name, c, max_calls, 0);
-    let setups = c.total_calls() + c.draw_iter_pixels;
+struct GaugeBaseline {
+    raw_calls: usize,
+    draw_iter_pixels: usize,
+}
+
+/// Print raw calls, `draw_iter` pixels and transactions next to the 0.4.0
+/// `baseline`, and assert that nothing is drawn per pixel, that the
+/// transactions are at most a tenth of the baseline's, and that the raw
+/// calls are at most `max_raw_calls`.
+#[cfg(feature = "gauge")]
+fn check_gauge(name: &str, c: &Counts, baseline: GaugeBaseline, max_raw_calls: usize) {
+    report(name, c);
+    let transactions = c.total_calls() + c.draw_iter_pixels;
+    let before = baseline.raw_calls + baseline.draw_iter_pixels;
+    eprintln!(
+        "{name}: raw calls {} (0.4.0: {}), draw_iter pixels {} (0.4.0: {}), \
+         transactions {transactions} (0.4.0: {before})",
+        c.total_calls(),
+        baseline.raw_calls,
+        c.draw_iter_pixels,
+        baseline.draw_iter_pixels,
+    );
+    assert!(c.total_calls() > 0, "{name}: nothing drawn");
+    assert_eq!(c.draw_iter_pixels, 0, "{name}: draw_iter pixels");
     assert!(
-        setups <= max_window_setups,
-        "{name}: window set-ups {setups} above bound {max_window_setups}"
+        transactions * 10 <= before,
+        "{name}: {transactions} transactions, not a tenth of 0.4.0's {before}"
+    );
+    assert!(
+        c.total_calls() <= max_raw_calls,
+        "{name}: raw calls {} above bound {max_raw_calls}",
+        c.total_calls()
     );
 }
 
+/// 188 raw calls today: 144 for the arcs, 41 for the needle, 3 for the hub.
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_default_draw_calls() {
     check_gauge(
         "gauge default r100 320x240 Rgb565",
         &gauge_counts(false),
-        261,
-        261,
+        GaugeBaseline {
+            raw_calls: 133,
+            draw_iter_pixels: 6292,
+        },
+        190,
     );
 }
 
+/// 188 raw calls today, as for the default gauge: the three zones lie over
+/// the default ones, and the arcs are written as their final pixels.
 #[cfg(feature = "gauge")]
 #[test]
 fn gauge_three_zones_draw_calls() {
     check_gauge(
         "gauge 3 threshold zones r100 320x240 Rgb565",
         &gauge_counts(true),
-        261,
-        261,
+        GaugeBaseline {
+            raw_calls: 193,
+            draw_iter_pixels: 9352,
+        },
+        190,
     );
 }
 
@@ -349,9 +388,9 @@ fn gauge_arc_counts(
 /// without a frame buffer. After: the same pixels (`gauge_arc_identity.rs`)
 /// as `fill_solid` and `fill_contiguous` runs, none through `draw_iter`.
 ///
-/// Window set-ups (calls plus `draw_iter` pixels) fall to less than a
+/// Transactions (calls plus `draw_iter` pixels) fall to less than a
 /// thirtieth. Raw calls fall only where zones lie over each other (180 to
-/// 150 with three more zones); otherwise they rise (120 to 150 for the
+/// 144 with three more zones); otherwise they rise (120 to 144 for the
 /// default semicircle): a row of an arc is at least one run, and a gauge has
 /// more rows than 0.4.0 had segments. They are bounded here by today's
 /// values.
@@ -368,16 +407,16 @@ fn gauge_arcs_zones_draw_calls() {
             false,
             120,
             6120,
-            150,
+            144,
         ),
-        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 150),
+        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 144),
         (
             "three-quarter, default zones",
             ThreeQuarter,
             false,
             150,
             8928,
-            224,
+            219,
         ),
         (
             "full circle, default zones",
@@ -385,7 +424,7 @@ fn gauge_arcs_zones_draw_calls() {
             false,
             180,
             11772,
-            286,
+            275,
         ),
     ];
     for (name, gauge_type, zones, before_calls, before_pixels, max_calls) in cases {
@@ -395,9 +434,9 @@ fn gauge_arcs_zones_draw_calls() {
         eprintln!(
             "gauge arcs and zones r100 320x240, {name}:\n  \
              before (0.4.0): draw_iter(calls={before_calls}, pixels={before_pixels}) \
-             raw calls={before_calls} window set-ups={before}\n  \
+             raw calls={before_calls} transactions={before}\n  \
              after: draw_iter(calls={}, pixels={}) fill_contiguous(calls={}, pixels={}) \
-             fill_solid(calls={}, pixels={}) raw calls={} window set-ups={after}\n  \
+             fill_solid(calls={}, pixels={}) raw calls={} transactions={after}\n  \
              needle and hub after: raw calls={} draw_iter pixels={}",
             arcs.draw_iter_calls,
             arcs.draw_iter_pixels,
@@ -414,7 +453,7 @@ fn gauge_arcs_zones_draw_calls() {
         assert!(arcs.total_calls() > 0, "{name}: nothing drawn");
         assert!(
             after * 30 <= before,
-            "{name}: {after} window set-ups, not a thirtieth of {before}"
+            "{name}: {after} transactions, not a thirtieth of {before}"
         );
         assert!(
             arcs.total_calls() <= max_calls,
