@@ -162,7 +162,7 @@ impl DataViewport {
     /// only that shift can move the anchor. Non-positive or non-finite
     /// factors are ignored.
     pub fn zoom(&mut self, factor: f32, anchor: Point2D) {
-        if factor <= 0.0 || !factor.is_finite() || !anchor.x.is_finite() || !anchor.y.is_finite() {
+        if !is_zoom_factor(factor) || !anchor.x.is_finite() || !anchor.y.is_finite() {
             return;
         }
         let v = self.visible;
@@ -184,9 +184,50 @@ impl DataViewport {
 
     /// Zoom by `factor` around the screen point `at` inside the plot area
     /// `screen`. See [`Self::zoom`].
+    ///
+    /// The data under the pointer, [`Self::screen_to_data`] of `at`, stays on
+    /// the pixel `at`, with the limits stated there. The exception is the
+    /// shift back inside the full bounds described at [`Self::zoom`]: a window
+    /// edge resting on a full bound stays on it, even where that leaves the
+    /// data a pixel off.
     pub fn zoom_at_screen(&mut self, factor: f32, at: Point, screen: Rectangle) {
+        if !is_zoom_factor(factor) {
+            return;
+        }
         let anchor = self.screen_to_data(at, screen);
+        let old = self.visible;
         self.zoom(factor, anchor);
+        let new = self.visible;
+
+        // The anchor sits on a pixel edge, so rounding in the new window can
+        // drop it onto the neighbouring pixel: take that rounding back.
+        let (span_x, span_y) = pixel_spans(screen);
+        let column = at.x as i64 - screen.top_left.x as i64;
+        let row = screen.top_left.y as i64 + span_y as i64 - at.y as i64;
+        // Only where the zoom moved the window, and only for an anchor that
+        // was on its pixel before: nothing else is the zoom's rounding.
+        if (new.min_x, new.max_x) != (old.min_x, old.max_x)
+            && pixel_offset(anchor.x, span_x, old.min_x, old.max_x) == column
+        {
+            keep_on_pixel(
+                anchor.x,
+                column,
+                span_x,
+                (&mut self.visible.min_x, &mut self.visible.max_x),
+                (self.full.min_x, self.full.max_x),
+            );
+        }
+        if (new.min_y, new.max_y) != (old.min_y, old.max_y)
+            && pixel_offset(anchor.y, span_y, old.min_y, old.max_y) == row
+        {
+            keep_on_pixel(
+                anchor.y,
+                row,
+                span_y,
+                (&mut self.visible.min_y, &mut self.visible.max_y),
+                (self.full.min_y, self.full.max_y),
+            );
+        }
     }
 
     /// Move the window by `dx`, `dy` data units, clamped to the full bounds.
@@ -270,24 +311,27 @@ impl DataViewport {
 
     /// Map a screen pixel inside the plot area `screen` back to data space.
     ///
-    /// Exact inverse of [`Self::data_to_screen`] for pixel positions; the
-    /// result is not clamped to the visible window.
+    /// [`Self::data_to_screen`] maps the result back to `at`; the result is
+    /// not clamped to the visible window. It is the linear interpolation of
+    /// the window at the pixel, moved where necessary to the nearest `f32`
+    /// that rounding does not put on the neighbouring pixel.
+    ///
+    /// Limits: along an axis the round trip holds whenever some `f32` is
+    /// drawn on that column or row. It cannot hold for every pixel when the
+    /// values near the window are spaced wider than the data one pixel
+    /// covers (for example a window 64 wide at `1e8`, where `f32` values are
+    /// 8 apart); the plain interpolation is returned for a pixel no value
+    /// reaches. Nor can it hold along an axis whose visible range has zero
+    /// width, or for a plot area one pixel wide or high and a position
+    /// outside it.
     pub fn screen_to_data(&self, at: Point, screen: Rectangle) -> Point2D {
         let v = self.visible;
         let (span_x, span_y) = pixel_spans(screen);
-        let norm_x = if span_x > 0 {
-            (at.x as i64 - screen.top_left.x as i64) as f32 / span_x as f32
-        } else {
-            0.5
-        };
-        let norm_y = if span_y > 0 {
-            (screen.top_left.y as i64 + span_y as i64 - at.y as i64) as f32 / span_y as f32
-        } else {
-            0.5
-        };
+        let column = at.x as i64 - screen.top_left.x as i64;
+        let row = screen.top_left.y as i64 + span_y as i64 - at.y as i64;
         Point2D::new(
-            v.min_x + norm_x * (v.max_x - v.min_x),
-            v.min_y + norm_y * (v.max_y - v.min_y),
+            data_at_pixel(column, span_x, v.min_x, v.max_x),
+            data_at_pixel(row, span_y, v.min_y, v.max_y),
         )
     }
 
@@ -547,6 +591,11 @@ pub fn highlight_bounds<C: PixelColor>(hit: &HitResult, style: &HighlightStyle<C
     )
 }
 
+/// Whether [`DataViewport::zoom`] acts on `factor`: positive and finite.
+fn is_zoom_factor(factor: f32) -> bool {
+    factor > 0.0 && factor.is_finite()
+}
+
 /// `(width - 1, height - 1)` of the plot area, as used by the line chart.
 fn pixel_spans(screen: Rectangle) -> (i32, i32) {
     let w = screen.size.width.min(i32::MAX as u32) as i32;
@@ -562,6 +611,160 @@ fn floor_i32(v: f32) -> i32 {
     } else {
         t
     }
+}
+
+/// The pixel offset from the low end of an axis that `data_to_screen` gives
+/// `value`, for a window `min..max` with `min < max` over `span` pixel steps.
+/// It never decreases as `value` grows.
+fn pixel_offset(value: f32, span: i32, min: f32, max: f32) -> i64 {
+    floor_i32((value - min) / (max - min) * span as f32) as i64
+}
+
+/// The data value on the pixel `offset` steps from the low end of an axis.
+fn data_at_pixel(offset: i64, span: i32, min: f32, max: f32) -> f32 {
+    if span <= 0 {
+        return min + 0.5 * (max - min);
+    }
+    let value = min + offset as f32 / span as f32 * (max - min);
+    // `partial_cmp`: a NaN or empty window has nothing to correct.
+    if (max - min).partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
+        return value;
+    }
+    let got = pixel_offset(value, span, min, max);
+    if got == offset {
+        return value;
+    }
+    let up = got < offset;
+    first_float(value, up, |v| {
+        let o = pixel_offset(v, span, min, max);
+        if up {
+            o >= offset
+        } else {
+            o <= offset
+        }
+    })
+    .filter(|&v| pixel_offset(v, span, min, max) == offset)
+    .unwrap_or(value)
+}
+
+/// Move one edge of the `window` by no more than rounding noise so that
+/// `value` is on the pixel `offset` again. Edges on a `full` bound stay.
+fn keep_on_pixel(
+    value: f32,
+    offset: i64,
+    span: i32,
+    window: (&mut f32, &mut f32),
+    full: (f32, f32),
+) {
+    let (min, max) = window;
+    let (lo, hi) = (*min, *max);
+    if span <= 0 || (hi - lo).partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
+        return;
+    }
+    let got = pixel_offset(value, span, lo, hi);
+    // Further off than one pixel is a shift at the bounds, not rounding.
+    if got - offset != 1 && offset - got != 1 {
+        return;
+    }
+    // 1/256 pixel, or a few representable values where `f32` is coarser.
+    let magnitude = if hi > -lo { hi } else { -lo };
+    let magnitude = if magnitude < 0.0 {
+        -magnitude
+    } else {
+        magnitude
+    };
+    let spacing = from_ordinal(ordinal(magnitude) + 1) - magnitude;
+    let pixel = (hi - lo) / span as f32;
+    let limit = if 4.0 * spacing > pixel / 256.0 {
+        4.0 * spacing
+    } else {
+        pixel / 256.0
+    };
+    // A lower edge (either one) raises the value's pixel.
+    let up = got > offset;
+    let reached = |o: i64| if up { o <= offset } else { o >= offset };
+
+    if hi < full.1 {
+        let moved = first_float(hi, up, |m| reached(pixel_offset(value, span, lo, m)));
+        if let Some(m) = moved {
+            if m - hi <= limit
+                && hi - m <= limit
+                && m <= full.1
+                && m > lo
+                && pixel_offset(value, span, lo, m) == offset
+            {
+                *max = m;
+                return;
+            }
+        }
+    }
+    if lo > full.0 {
+        let moved = first_float(lo, up, |m| reached(pixel_offset(value, span, m, hi)));
+        if let Some(m) = moved {
+            if m - lo <= limit
+                && lo - m <= limit
+                && m >= full.0
+                && m < hi
+                && pixel_offset(value, span, m, hi) == offset
+            {
+                *min = m;
+            }
+        }
+    }
+}
+
+/// The position of `x` in the ordered sequence of `f32` values.
+fn ordinal(x: f32) -> i64 {
+    let bits = x.to_bits();
+    let magnitude = (bits & 0x7fff_ffff) as i64;
+    if bits >> 31 == 0 {
+        magnitude
+    } else {
+        -magnitude
+    }
+}
+
+/// The inverse of [`ordinal`].
+fn from_ordinal(n: i64) -> f32 {
+    if n >= 0 {
+        f32::from_bits(n as u32)
+    } else {
+        f32::from_bits((-n) as u32 | 0x8000_0000)
+    }
+}
+
+/// The first finite value above (`up`) or below `start` that passes, for a
+/// test that fails at `start` and, once passed, stays passed. Doubling steps
+/// and a bisection over the `f32` values: at most about 64 calls.
+fn first_float(start: f32, up: bool, passes: impl Fn(f32) -> bool) -> Option<f32> {
+    if !start.is_finite() {
+        return None;
+    }
+    let sign: i64 = if up { 1 } else { -1 };
+    // Search upwards in `sign * ordinal`.
+    let end = ordinal(f32::MAX);
+    let mut failed = sign * ordinal(start);
+    let mut step = 1;
+    let mut passed = loop {
+        if failed >= end {
+            return None;
+        }
+        let next = (failed + step).min(end);
+        if passes(from_ordinal(sign * next)) {
+            break next;
+        }
+        failed = next;
+        step *= 2;
+    };
+    while passed - failed > 1 {
+        let mid = failed + (passed - failed) / 2;
+        if passes(from_ordinal(sign * mid)) {
+            passed = mid;
+        } else {
+            failed = mid;
+        }
+    }
+    Some(from_ordinal(sign * passed))
 }
 
 /// Clamp a window size to the zoom limits for an axis of `full` extent.
