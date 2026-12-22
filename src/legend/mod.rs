@@ -126,7 +126,12 @@ pub use traits::{
 pub use types::{CompactLegend, CustomLegend, LegendEntryType, LegendOrientation, StandardLegend};
 
 use crate::error::ChartResult;
-use embedded_graphics::{prelude::*, primitives::Rectangle};
+use crate::style::LinePattern;
+use embedded_graphics::{
+    prelude::*,
+    primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, StrokeAlignment},
+};
+use types::{MarkerShape, MarkerStyle, SymbolShape};
 
 /// Default legend configuration
 #[derive(Debug, Clone)]
@@ -325,23 +330,27 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
-
         match &self.entry_type {
-            LegendEntryType::Line { color, .. } => {
-                crate::legend::draw_symbol_line(bounds, *color, target)
+            LegendEntryType::Line {
+                color,
+                pattern,
+                marker,
+                ..
+            } => {
+                draw_line_symbol(bounds, *color, *pattern, marker.as_ref(), target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
-            LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
-                let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
-                if !crate::legend::is_drawable_coord(rect_pos) {
-                    return Ok(());
-                }
-
-                EgRectangle::new(rect_pos, rect_size)
-                    .into_styled(PrimitiveStyle::with_fill(*color))
-                    .draw(target)
+            LegendEntryType::Bar {
+                color,
+                border_color,
+                border_width,
+            }
+            | LegendEntryType::Pie {
+                color,
+                border_color,
+                border_width,
+            } => {
+                draw_box_symbol(bounds, *color, *border_color, *border_width, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
@@ -415,13 +424,38 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
     }
 }
 
-/// Draws the 1-px horizontal legend symbol line as one `fill_solid` span.
+/// Draws the symbol of a line entry: a 1-px horizontal line with the gaps of
+/// `pattern`, then `marker` centred on it.
 ///
-/// Covers exactly the pixels of a 1-px stroked `Line` from `(x + 2, y)` to
+/// The line covers the pixels of a 1-px stroked `Line` from `(x + 2, y)` to
 /// `(x + width - 2, y)`, where `y` is the vertical centre of `bounds`.
-pub(crate) fn draw_symbol_line<C, D>(
+pub(crate) fn draw_line_symbol<C, D>(
     bounds: Rectangle,
     color: C,
+    pattern: LinePattern,
+    marker: Option<&MarkerStyle<C>>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    draw_symbol_line(bounds, color, pattern, target)?;
+    match marker {
+        Some(marker) => draw_marker(bounds, marker, target),
+        None => Ok(()),
+    }
+}
+
+/// The line of [`draw_line_symbol`], one `fill_solid` per dash.
+///
+/// A pattern starts with a dash at the left end and is cut off at the right
+/// end. Lines longer than [`MAX_SYMBOL_SIZE`] are solid, so that absurd bounds
+/// cannot make the loop run for a long time.
+fn draw_symbol_line<C, D>(
+    bounds: Rectangle,
+    color: C,
+    pattern: LinePattern,
     target: &mut D,
 ) -> Result<(), D::Error>
 where
@@ -433,10 +467,192 @@ where
     let b = clamp_i32(bounds.top_left.x as i64 + bounds.size.width as i64 - 2);
     let (left, right) = if a <= b { (a, b) } else { (b, a) };
     let width = (right as i64 - left as i64 + 1).min(u32::MAX as i64) as u32;
-    target.fill_solid(
-        &Rectangle::new(Point::new(left, y), Size::new(width, 1)),
-        color,
-    )
+    let mut span = |x: i32, len: u32| {
+        target.fill_solid(&Rectangle::new(Point::new(x, y), Size::new(len, 1)), color)
+    };
+
+    // Alternating dash and gap lengths.
+    let runs: &[u32] = match pattern {
+        LinePattern::Solid | LinePattern::Custom => &[],
+        LinePattern::Dashed => &[4, 2],
+        LinePattern::Dotted => &[1, 2],
+        LinePattern::DashDot => &[4, 2, 1, 2],
+    };
+    if runs.is_empty() || width > MAX_SYMBOL_SIZE {
+        return span(left, width);
+    }
+    let mut at = 0;
+    for (i, &run) in runs.iter().cycle().enumerate() {
+        if at >= width {
+            break;
+        }
+        if i % 2 == 0 {
+            // `at < width`, so `left + at <= right`.
+            span(left + at as i32, run.min(width - at))?;
+        }
+        at += run;
+    }
+    Ok(())
+}
+
+/// Draws `marker` in the `size` x `size` box centred in `bounds`, with `size`
+/// limited to the bounds and to [`MAX_SYMBOL_SIZE`].
+fn draw_marker<C, D>(
+    bounds: Rectangle,
+    marker: &MarkerStyle<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let size = marker
+        .size
+        .min(bounds.size.width)
+        .min(bounds.size.height)
+        .min(MAX_SYMBOL_SIZE);
+    let center = center_of(bounds);
+    if size == 0 || !is_drawable_coord(center) {
+        return Ok(());
+    }
+    let half = (size / 2) as i32;
+    let origin = center - Point::new(half, half);
+    let color = marker.color;
+
+    if marker.shape == MarkerShape::Circle {
+        // `Circle::new`, not `with_center`: the latter puts an even circle one
+        // pixel right and down, outside bounds of the same size.
+        let style = if marker.filled {
+            PrimitiveStyle::with_fill(color)
+        } else {
+            PrimitiveStyleBuilder::new()
+                .stroke_color(color)
+                .stroke_width(1)
+                .stroke_alignment(StrokeAlignment::Inside)
+                .build()
+        };
+        return Circle::new(origin, size).into_styled(style).draw(target);
+    }
+
+    let n = size as i32;
+    let row = |y| marker_row(marker.shape, n, y);
+    if marker.filled {
+        symbol::fill_rows(origin, n, color, target, row)
+    } else {
+        symbol::fill_rows(origin, n, color, target, |y| outline_row(n, y, row))
+    }
+}
+
+/// Columns of row `y` covered by a filled `n` x `n` marker other than the
+/// circle. Like the custom symbols, small shapes are drawn as the square.
+fn marker_row(shape: MarkerShape, n: i32, y: i32) -> symbol::Row {
+    let shape = match shape {
+        _ if n < symbol::MIN_SHAPED_SIZE as i32 => SymbolShape::Square,
+        MarkerShape::Circle | MarkerShape::Square => SymbolShape::Square,
+        MarkerShape::Triangle => SymbolShape::Triangle,
+        MarkerShape::Diamond => SymbolShape::Diamond,
+        MarkerShape::Plus => SymbolShape::Cross,
+        MarkerShape::Cross => return diagonal_cross_row(n, y),
+    };
+    symbol::symbol_row(shape, n, y)
+}
+
+/// The two diagonals, each `(n / 4) | 1` pixels wide.
+fn diagonal_cross_row(n: i32, y: i32) -> symbol::Row {
+    let reach = ((n / 4) | 1) / 2;
+    let span = |x: i32| ((x - reach).max(0), (x + reach).min(n - 1));
+    let (a, b) = (span(y.min(n - 1 - y)), span(y.max(n - 1 - y)));
+    if b.0 <= a.1 + 1 {
+        [Some((a.0, b.1)), None]
+    } else {
+        [Some(a), Some(b)]
+    }
+}
+
+/// The pixels of row `y` that have a 4-neighbour outside the filled shape.
+///
+/// A filled row has at most two spans, so the columns that are not on the edge
+/// form at most four and the edge at most six.
+fn outline_row(n: i32, y: i32, row: impl Fn(i32) -> symbol::Row) -> [Option<(i32, i32)>; 6] {
+    let has = |spans: &symbol::Row, x: i32| {
+        spans
+            .iter()
+            .flatten()
+            .any(|&(first, last)| first <= x && x <= last)
+    };
+    let cur = row(y);
+    let above = if y > 0 { row(y - 1) } else { [None; 2] };
+    let below = if y + 1 < n { row(y + 1) } else { [None; 2] };
+    let edge = |x: i32| {
+        has(&cur, x) && !(has(&cur, x - 1) && has(&cur, x + 1) && has(&above, x) && has(&below, x))
+    };
+
+    let mut out = [None; 6];
+    let mut len = 0;
+    let mut start = None;
+    for x in 0..=n {
+        match (start, x < n && edge(x)) {
+            (None, true) => start = Some(x),
+            (Some(first), false) => {
+                if let Some(slot) = out.get_mut(len) {
+                    *slot = Some((first, x - 1));
+                    len += 1;
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Draws the rectangle of a bar or pie entry: at most 16 x 12, centred in
+/// `bounds`, with its border inside.
+///
+/// The border is limited to half of the smaller side, rounded down.
+pub(crate) fn draw_box_symbol<C, D>(
+    bounds: Rectangle,
+    color: C,
+    border_color: Option<C>,
+    border_width: u32,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
+    let origin = centered_origin(bounds, size);
+    if !is_drawable_coord(origin) {
+        return Ok(());
+    }
+
+    let border = border_width.min(size.width.min(size.height) / 2);
+    let Some(border_color) = border_color.filter(|_| border > 0) else {
+        return Rectangle::new(origin, size)
+            .into_styled(PrimitiveStyle::with_fill(color))
+            .draw(target);
+    };
+
+    // At most 8, so the casts and the sums below cannot overflow.
+    let b = border as i32;
+    let (w, h) = (size.width as i32, size.height as i32);
+    let mut fill = |x: i32, y: i32, width: i32, height: i32, color: C| {
+        if width > 0 && height > 0 {
+            let area = Rectangle::new(
+                origin + Point::new(x, y),
+                Size::new(width as u32, height as u32),
+            );
+            target.fill_solid(&area, color)
+        } else {
+            Ok(())
+        }
+    };
+    fill(0, 0, w, b, border_color)?;
+    fill(0, b, b, h - 2 * b, border_color)?;
+    fill(b, b, w - 2 * b, h - 2 * b, color)?;
+    fill(w - b, b, b, h - 2 * b, border_color)?;
+    fill(0, h - b, w, b, border_color)
 }
 
 /// Clamp an `i64` coordinate into `i32` instead of wrapping or overflowing.
