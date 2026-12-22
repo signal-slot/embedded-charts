@@ -200,6 +200,10 @@ impl MathBackend<f32> for LibmBackend {
 /// - `atan2` is within 0.000008 radians (half a step, measured 0.0000077) for
 ///   every pair of values the type holds, and in [-π, π] as rounded to the type.
 ///   `atan2(0, 0)` is 0, and `atan2(0, x)` of a negative `x` is +π.
+/// - `tan` is the quotient of sine and cosine. Where the cosine is below 0.001,
+///   next to a right angle, it is +100 or -100 instead, with the sign of the true
+///   tangent for every angle the type holds. Just outside that band the quotient
+///   is larger, but never above 1000 in magnitude.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -310,7 +314,7 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
         if cos_x.abs() < fixed::types::I16F16::from_num(0.001) {
             // Avoid division by zero
-            if sin_x >= fixed::types::I16F16::ZERO {
+            if i16f16_tan_is_positive(x) {
                 fixed::types::I16F16::from_num(100.0) // Approximate +infinity
             } else {
                 fixed::types::I16F16::from_num(-100.0) // Approximate -infinity
@@ -459,6 +463,35 @@ fn atan2_q30(y_negative: bool, y: u64, x_negative: bool, x: u64) -> i64 {
     } else {
         angle
     }
+}
+
+/// 2/π with 63 fraction bits.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+const TWO_OVER_PI_Q63: u64 = 5_871_781_006_564_002_453;
+
+/// Whether the tangent of an angle is positive: it is where an even number of
+/// quarter turns fits into a positive angle, and odd in the angle.
+///
+/// The angle is `magnitude` in some unit, negated if `negative`, and
+/// `factor / 2^shift` is the number of quarter turns in one unit. The factor is
+/// so precise that no value of a `Number` type falls on the wrong side of a
+/// right angle (of `f32`: below 2^24).
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn tan_is_positive(negative: bool, magnitude: u64, factor: u64, shift: u32) -> bool {
+    let quarter_turns = (magnitude as u128 * factor as u128) >> shift;
+    negative == (quarter_turns & 1 == 1)
+}
+
+/// [`tan_is_positive`] for an `I16F16` angle.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+#[inline]
+fn i16f16_tan_is_positive(x: fixed::types::I16F16) -> bool {
+    let magnitude = x.to_bits().unsigned_abs().into();
+    tan_is_positive(x.is_negative(), magnitude, TWO_OVER_PI_Q63, 63 + 16)
 }
 
 /// Evaluate a polynomial whose coefficients (highest power first) have 30
@@ -668,6 +701,10 @@ fn exact_scaled_pow<const SCALE: i64>(base: u32, n: i32) -> Option<i64> {
 ///   from the rounding) for every pair of `i32`, `i32::MIN` included. Only the
 ///   ratio of `y` to `x` matters, so the arguments need no particular unit.
 ///   `atan2(0, 0)` is 0, and `atan2(0, x)` of a negative `x` is +3142.
+/// - `tan` takes milliradians and is the quotient of sine and cosine, never above
+///   100 (`100000`) in magnitude. Where the cosine is below 0.01, next to a right
+///   angle, it is +100 or -100, with the sign of the true tangent for every `i32`
+///   angle.
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
 
@@ -821,12 +858,15 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn tan(&self, x: i32) -> i32 {
+        // 2 / (1000 π) with 72 fraction bits: quarter turns per milliradian.
+        const QUARTER_TURNS_Q72: u64 = 3_006_351_875_360_769_256;
+
         let sin_x = self.sin(x);
         let cos_x = self.cos(x);
 
         if cos_x.abs() < 10 {
             // Avoid division by very small numbers
-            if sin_x >= 0 {
+            if tan_is_positive(x < 0, x.unsigned_abs().into(), QUARTER_TURNS_Q72, 72) {
                 100000 // Large positive number
             } else {
                 -100000 // Large negative number
@@ -941,7 +981,7 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     #[inline]
     fn tan(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
         let (sin_x, cos_x) = cordic_sin_cos(angle_q28(x));
-        cordic_tan(sin_x, cos_x)
+        cordic_tan(sin_x, cos_x, i16f16_tan_is_positive(x))
     }
 
     #[inline]
@@ -962,11 +1002,16 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     }
 }
 
-/// Tangent from sine and cosine, ±100 where the cosine is about zero.
+/// Tangent from sine and cosine, ±100 where the cosine is about zero; there
+/// `positive`, the sign of the true tangent, decides which.
 #[cfg(feature = "cordic-math")]
-fn cordic_tan(sin_x: fixed::types::I16F16, cos_x: fixed::types::I16F16) -> fixed::types::I16F16 {
+fn cordic_tan(
+    sin_x: fixed::types::I16F16,
+    cos_x: fixed::types::I16F16,
+    positive: bool,
+) -> fixed::types::I16F16 {
     if cos_x.abs() < fixed::types::I16F16::from_num(0.001) {
-        if sin_x >= fixed::types::I16F16::ZERO {
+        if positive {
             fixed::types::I16F16::from_num(100.0)
         } else {
             fixed::types::I16F16::from_num(-100.0)
@@ -991,8 +1036,11 @@ fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
 ///
 /// - `sin` and `cos` run CORDIC in `I16F16` on the angle reduced to one turn and
 ///   are within 0.0004. Above 2^24 radians neighbouring `f32` values are more
-///   than one radian apart, so the result has no meaning there. `tan` is their
-///   quotient, and ±100 where the cosine is below 0.001.
+///   than one radian apart, so the result has no meaning there.
+/// - `tan` is their quotient. Where the cosine is below 0.001, next to a right
+///   angle, it is +100 or -100 instead, with the sign of the true tangent for
+///   angles below 2^24 radians. Just outside that band the quotient is larger,
+///   but never above 1000 in magnitude.
 /// - `pow`, `sqrt`, `ln` and `log10` are within a few units in the last place
 ///   for moderate exponents. A power below about 1e-38 gives 0 and one above
 ///   the `f32` range gives infinity.
@@ -1129,7 +1177,13 @@ impl MathBackend<f32> for CordicBackend {
 
     #[inline]
     fn tan(&self, x: f32) -> f32 {
-        cordic_f32_trig(x, cordic_tan)
+        cordic_f32_trig(x, |sin_x, cos_x| {
+            // |x| = mantissa * 2^exponent
+            let (mantissa, exponent) = f32_parts(x.abs());
+            let shift = (63 - exponent).clamp(0, 127) as u32;
+            let positive = tan_is_positive(x < 0.0, mantissa.into(), TWO_OVER_PI_Q63, shift);
+            cordic_tan(sin_x, cos_x, positive)
+        })
     }
 
     #[inline]
