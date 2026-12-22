@@ -30,7 +30,8 @@ use heapless::Vec;
 
 /// A gauge chart for displaying a single value with a value range and threshold zones
 ///
-/// It shows the `y` of the first point of its data, or 0 if there is none.
+/// It shows the `y` of the first point of its data, or 0 if there is none. If
+/// that is NaN, no needle is drawn.
 ///
 /// It draws a background arc, the threshold zones on it, the needle and the center
 /// hub. No tick marks, value text, labels or title are drawn, although there are types
@@ -218,7 +219,17 @@ pub enum GaugeType {
     ThreeQuarter,
     /// Full circle gauge (360 degrees)
     FullCircle,
-    /// Custom angle range
+    /// Custom angle range, in degrees clockwise from the positive x axis (to the
+    /// right).
+    ///
+    /// Both angles must be finite. Keep them within -36,000 to 36,000: there the
+    /// needle is placed to within about 1.5 px at the default radius (the
+    /// `fixed-point` backend is less accurate at any angle).
+    /// [`GaugeChartBuilder::build`] does not check them, and larger ones can be
+    /// drawn wrong.
+    ///
+    /// A sweep of more than 1800 degrees draws the background arc as an exact
+    /// ring.
     Custom {
         /// Start angle in degrees
         start_angle: f32,
@@ -348,6 +359,9 @@ where
             });
         }
         let zone = self.style.threshold_zones.get(index - 1)?;
+        if has_nan_bound(zone) {
+            return None;
+        }
         let zone_start_angle = self
             .value_to_angle(zone.start)
             .max(start_angle)
@@ -385,7 +399,8 @@ where
     /// [`MAX_SEGMENT_RADIUS`], angles that are not finite or beyond
     /// [`MAX_SEGMENT_ANGLE`], more than [`MAX_ARC_SEGMENTS`] segments, or a
     /// stroke width times segment length beyond what a thick `Line` can
-    /// square in `i32`. A target wider than the span cache's 8192 columns is
+    /// square in `i32`. Nor where a segment would span more than
+    /// [`MAX_SEGMENT_STEP`] and cut across the dial. A target wider than the span cache's 8192 columns is
     /// excluded as well, and so is a build without any math backend, whose
     /// sine and cosine are constants.
     #[inline(never)]
@@ -411,6 +426,7 @@ where
                 // the end points are truncated to whole pixels.
                 let chord = (radius as f32 * stroke.step.abs().to_radians().min(2.0)) as u64 + 3;
                 if !stroke.step.is_finite()
+                    || stroke.step.abs() > MAX_SEGMENT_STEP
                     || (stroke.width as u64 + 1) * chord > MAX_STROKE_PRODUCT
                 {
                     return false;
@@ -705,6 +721,9 @@ where
             let _ = bands.push(band);
         }
         for zone in &self.style.threshold_zones {
+            if has_nan_bound(zone) {
+                continue;
+            }
             let zone_start_angle = self
                 .value_to_angle(zone.start)
                 .max(start_angle)
@@ -1146,7 +1165,11 @@ where
         // (`fill_solid`, and `fill_contiguous` where arc colours touch), in
         // this order, each over the one before.
         self.draw_arcs(center, target)?;
-        self.draw_needle(center, current_value, target)?;
+        // NaN has no place on the dial: under `fixed-point` it would point to
+        // the middle, and elsewhere a wide needle would show around the hub.
+        if !current_value.is_nan() {
+            self.draw_needle(center, current_value, target)?;
+        }
         self.draw_center_hub(center, target)?;
 
         Ok(())
@@ -1274,7 +1297,10 @@ where
         self
     }
 
-    /// Set the arc radius
+    /// Set the arc radius, in pixels. The default is 80.
+    ///
+    /// The radius is used as it is, not fitted to the viewport: a gauge that is
+    /// larger than its viewport draws outside it.
     pub fn radius(mut self, radius: u32) -> Self {
         self.style.arc_style.radius = radius;
         self
@@ -1310,6 +1336,9 @@ where
 
     /// Add a threshold zone: an arc in `color` from the value `start` to the value
     /// `end`. Zones are drawn over the background arc, a later one over an earlier one.
+    ///
+    /// A zone whose `start` or `end` is NaN is not drawn. It still counts towards
+    /// the 8 zones.
     ///
     /// The gauge holds at most 8 zones, **including the three default zones**: green
     /// from 0 to 30, yellow from 30 to 70 and red from 70 to 100. A further zone is
@@ -1398,6 +1427,12 @@ where
     }
 }
 
+/// Whether a zone has a bound that is not a number, and so is not drawn.
+/// Clamping such a bound's angle to the arc would turn it into the arc's start.
+fn has_nan_bound<C: PixelColor>(zone: &ThresholdZone<C>) -> bool {
+    zone.start.is_nan() || zone.end.is_nan()
+}
+
 /// Rejects a value range that is empty, or whose span is not finite: the
 /// check behind both `build` functions.
 fn check_value_range(ValueRange { min, max }: ValueRange) -> ChartResult<()> {
@@ -1427,6 +1462,10 @@ const MAX_SEGMENT_RADIUS: u32 = 1 << 14;
 /// Largest start or end angle, in degrees, whose arcs are drawn as line
 /// segments (100 turns).
 const MAX_SEGMENT_ANGLE: f32 = 36_000.0;
+
+/// Largest angle, in degrees, that one line segment of an arc spans: the
+/// background's 60 segments reach it at a sweep of 1800 degrees.
+const MAX_SEGMENT_STEP: f32 = 30.0;
 
 /// Most line segments of one gauge: the background's 60 and eight zones of
 /// a whole turn each.
