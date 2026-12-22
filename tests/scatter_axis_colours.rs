@@ -7,7 +7,8 @@
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::chart::traits::{Chart, ChartConfig, Margins};
 use embedded_charts::chart::{
-    ConnectionStyle, LinePattern, PointShape, ScatterChart, ScatterChartBuilder,
+    CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy, ConnectionStyle,
+    LinePattern, PointShape, ScatterChart, ScatterChartBuilder,
 };
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
@@ -219,4 +220,90 @@ fn reversed_y_axis_mirrors_connection_lines() {
         line_pixels(UP, DOWN, &[(5.0, 7.0), (5.0, 20.0)]),
         column(70, 100)
     );
+}
+
+// --- Colours by distance from the origin -----------------------------------
+
+/// Palette index of each point, without and with collision detection (which
+/// has its own drawing path; the strategy keeps every point)
+fn distance_colors(colors: u8, points: &[(f32, f32)]) -> Vec<u8> {
+    let [plain, collisions] = [false, true].map(|enabled| {
+        let chart = ScatterChart::builder()
+            .point_shape(PointShape::Square)
+            .point_size(1)
+            .with_color_mapping(ColorMapping {
+                colors: (0..colors).map(|i| Rgb565::new(i, 0, 31)).collect(),
+                strategy: ColorMappingStrategy::DistanceBased,
+            })
+            .with_collision_detection(CollisionSettings {
+                enabled,
+                min_distance: 0,
+                strategy: CollisionStrategy::None,
+            })
+            .build()
+            .unwrap();
+        let drawn = draw(&chart, points, plot(), plot()).pixels;
+        drawn.iter().map(|(_, c)| c.r()).collect::<Vec<_>>()
+    });
+    assert_eq!(plain, collisions);
+    plain
+}
+
+#[test]
+fn distance_colors_of_data_at_or_below_zero() {
+    assert_eq!(distance_colors(2, &[(-3.0, -4.0), (0.0, 0.0)]), [1, 0]);
+    assert_eq!(distance_colors(2, &[(-10.0, -10.0), (1.0, 1.0)]), [1, 0]);
+    // Distances 5, 3 and 0.5
+    let points = [(-3.0, -4.0), (0.0, -3.0), (-0.5, 0.0)];
+    assert_eq!(distance_colors(3, &points), [2, 1, 0]);
+}
+
+#[test]
+fn distance_colors_reach_the_last_one_without_a_point_in_the_corner() {
+    // Distances 3 and 4; the corner of the data, (3, 4), is not a point.
+    assert_eq!(distance_colors(2, &[(3.0, 0.0), (0.0, 4.0)]), [0, 1]);
+}
+
+#[test]
+fn distance_colors_do_not_depend_on_the_sign() {
+    let points: Vec<(f32, f32)> = (0..64)
+        .map(|i| ((i * 29 % 64) as f32, (i * 13 % 61) as f32))
+        .chain([(64.0, 64.0)])
+        .collect();
+    let mirrored = |sx: f32, sy: f32| -> Vec<_> {
+        let points = points.iter().map(|&(x, y)| (sx * x, sy * y));
+        distance_colors(16, &points.collect::<Vec<_>>())
+    };
+    let positive = mirrored(1.0, 1.0);
+    assert_eq!(mirrored(-1.0, 1.0), positive);
+    assert_eq!(mirrored(1.0, -1.0), positive);
+    assert_eq!(mirrored(-1.0, -1.0), positive);
+}
+
+#[test]
+fn distance_colors_of_points_at_one_distance() {
+    // Nothing is farther away than the origin itself: the first colour.
+    assert_eq!(distance_colors(3, &[(0.0, 0.0), (-0.0, 0.0)]), [0, 0]);
+    // Every point is the farthest one.
+    assert_eq!(distance_colors(3, &[(-5.0, 0.0)]), [2]);
+    assert_eq!(distance_colors(3, &[(5.0, 0.0), (0.0, -5.0)]), [2, 2]);
+}
+
+#[test]
+fn distance_colors_of_extreme_values() {
+    for unit in [1e-37, 1e-20, 1e20, f32::MAX] {
+        let points = [(-unit, -unit), (0.0, 0.0), (0.0, -unit * 0.75)];
+        assert_eq!(distance_colors(3, &points), [2, 0, 1], "unit {unit}");
+    }
+}
+
+#[test]
+fn distance_colors_ignore_points_that_are_not_finite() {
+    let points = [
+        (f32::NAN, -100.0),
+        (-3.0, -4.0),
+        (-100.0, f32::INFINITY),
+        (0.0, 0.0),
+    ];
+    assert_eq!(distance_colors(2, &points), [1, 0]);
 }
