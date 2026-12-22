@@ -1425,12 +1425,21 @@ impl PrimitiveRenderer {
 }
 
 /// Animation frame renderer for coordinating animated chart rendering
+///
+/// [`update`](Self::update) says when a frame is due. The average rate is the
+/// frame rate also when it does not divide 1000 ms evenly (60 fps gives frames
+/// 16 or 17 ms apart), as long as `update` is called at least that often.
+///
+/// At most one frame is kept pending: a call that comes late is made up for,
+/// but after a long stall only two calls in a row return `true`, and the frames
+/// that were missed before are dropped.
 #[cfg(feature = "animations")]
 pub struct AnimationFrameRenderer {
     /// Target frame rate
     frame_rate: u32,
-    /// Time accumulator for frame timing
-    time_accumulator: crate::time::Milliseconds,
+    /// Frames that are due, in thousandths of a frame: elapsed milliseconds
+    /// times the frame rate
+    time_accumulator: u32,
     /// Last frame timestamp
     last_frame_time: Option<crate::time::Milliseconds>,
 }
@@ -1438,6 +1447,8 @@ pub struct AnimationFrameRenderer {
 #[cfg(feature = "animations")]
 impl AnimationFrameRenderer {
     /// Create a new animation frame renderer
+    ///
+    /// The frame rate is limited to 1 to 120 frames per second.
     pub fn new(frame_rate: u32) -> Self {
         Self {
             frame_rate: frame_rate.clamp(1, 120),
@@ -1446,19 +1457,30 @@ impl AnimationFrameRenderer {
         }
     }
 
-    /// Update the frame renderer with elapsed time
+    /// Update the frame renderer with the current time
+    ///
+    /// Returns `true` if a frame should be rendered now. The first call only
+    /// starts the timing and returns `false`.
     pub fn update(&mut self, current_time: crate::time::Milliseconds) -> bool {
-        let frame_duration = 1000 / self.frame_rate;
+        /// One frame in the units of the accumulator
+        const FRAME: u32 = 1000;
 
         if let Some(last_time) = self.last_frame_time {
             let delta = current_time.saturating_sub(last_time);
-            self.time_accumulator += delta;
+            self.time_accumulator = self
+                .time_accumulator
+                .saturating_add(delta.saturating_mul(self.frame_rate));
+            // Keep the frame that is due now, one pending frame and the part
+            // of the next one that has passed
+            if self.time_accumulator >= 3 * FRAME {
+                self.time_accumulator = 2 * FRAME + self.time_accumulator % FRAME;
+            }
         }
 
         self.last_frame_time = Some(current_time);
 
-        if self.time_accumulator >= frame_duration {
-            self.time_accumulator = self.time_accumulator.saturating_sub(frame_duration);
+        if self.time_accumulator >= FRAME {
+            self.time_accumulator -= FRAME;
             true // Frame should be rendered
         } else {
             false
@@ -1470,7 +1492,11 @@ impl AnimationFrameRenderer {
         self.frame_rate
     }
 
-    /// Set the target frame rate
+    /// Set the target frame rate, limited to 1 to 120 frames per second
+    ///
+    /// The part of the next frame that has already passed is kept, so a change
+    /// neither causes a burst of frames nor a pause longer than one new frame.
+    /// The time since the last [`update`](Self::update) counts at the new rate.
     pub fn set_frame_rate(&mut self, fps: u32) {
         self.frame_rate = fps.clamp(1, 120);
     }
