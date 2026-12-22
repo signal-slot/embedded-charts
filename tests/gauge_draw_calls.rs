@@ -4,9 +4,10 @@
 //! The background arc and threshold zones are the thick line segments of
 //! 0.4.0, written as runs: `fill_solid` for a run of one colour,
 //! `fill_contiguous` for touching runs of several colours, either one or
-//! more rows tall. The needle strokes are thick `Line`s drawn through the
-//! gauge's span wrapper, which writes each run of pixels along a row or
-//! column as one `fill_solid`, so nothing uses `draw_iter`.
+//! more rows tall. The needle strokes are the pixels of thick `Line`s,
+//! written as `fill_solid` rectangles (a run with the same columns on
+//! consecutive rows is one rectangle), and the hub's rows as one rectangle
+//! per row width, so nothing uses `draw_iter`.
 
 #![cfg(all(
     feature = "gauge",
@@ -191,18 +192,18 @@ fn count(s: &Scenario) -> Counts {
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
 #[cfg(feature = "floating-point")]
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [0, 0, 10, 110, 185, 1139]),
-    ("semi_mid", [0, 0, 10, 110, 137, 1139]),
-    ("semi_max", [0, 0, 10, 110, 137, 1139]),
-    ("semi_mid_bg", [0, 0, 10, 110, 138, 13427]),
-    ("semi_mid_extra_zone", [0, 0, 15, 229, 133, 1020]),
-    ("semi_mid_line_needle", [0, 0, 10, 110, 105, 1107]),
-    ("threeq_min", [0, 0, 47, 753, 154, 1218]),
-    ("threeq_mid", [0, 0, 47, 753, 131, 1239]),
-    ("threeq_max_bg_extra", [0, 0, 51, 852, 180, 13561]),
-    ("full_min", [0, 0, 54, 984, 177, 1599]),
-    ("full_mid", [0, 0, 54, 984, 225, 1599]),
-    ("full_max_bg", [0, 0, 54, 984, 178, 13887]),
+    ("semi_min", [0, 0, 10, 110, 102, 1191]),
+    ("semi_mid", [0, 0, 10, 110, 106, 1191]),
+    ("semi_max", [0, 0, 10, 110, 102, 1191]),
+    ("semi_mid_bg", [0, 0, 10, 110, 107, 13479]),
+    ("semi_mid_extra_zone", [0, 0, 15, 229, 102, 1072]),
+    ("semi_mid_line_needle", [0, 0, 10, 110, 97, 1171]),
+    ("threeq_min", [0, 0, 47, 753, 116, 1274]),
+    ("threeq_mid", [0, 0, 47, 753, 100, 1291]),
+    ("threeq_max_bg_extra", [0, 0, 51, 852, 131, 13617]),
+    ("full_min", [0, 0, 54, 984, 143, 1651]),
+    ("full_mid", [0, 0, 54, 984, 140, 1651]),
+    ("full_max_bg", [0, 0, 54, 984, 144, 13939]),
 ];
 
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
@@ -214,18 +215,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
     )
 ))]
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [0, 0, 9, 95, 187, 1153]),
-    ("semi_mid", [0, 0, 9, 95, 139, 1153]),
-    ("semi_max", [0, 0, 9, 95, 139, 1153]),
-    ("semi_mid_bg", [0, 0, 9, 95, 140, 13441]),
-    ("semi_mid_extra_zone", [0, 0, 15, 223, 134, 1025]),
-    ("semi_mid_line_needle", [0, 0, 9, 95, 107, 1121]),
-    ("threeq_min", [0, 0, 42, 673, 160, 1259]),
-    ("threeq_mid", [0, 0, 42, 673, 137, 1280]),
-    ("threeq_max_bg_extra", [0, 0, 44, 746, 185, 13614]),
-    ("full_min", [0, 0, 56, 955, 179, 1641]),
-    ("full_mid", [0, 0, 56, 955, 227, 1641]),
-    ("full_max_bg", [0, 0, 56, 955, 180, 13929]),
+    ("semi_min", [0, 0, 9, 95, 104, 1205]),
+    ("semi_mid", [0, 0, 9, 95, 108, 1205]),
+    ("semi_max", [0, 0, 9, 95, 104, 1205]),
+    ("semi_mid_bg", [0, 0, 9, 95, 109, 13493]),
+    ("semi_mid_extra_zone", [0, 0, 15, 223, 103, 1077]),
+    ("semi_mid_line_needle", [0, 0, 9, 95, 99, 1185]),
+    ("threeq_min", [0, 0, 42, 673, 122, 1315]),
+    ("threeq_mid", [0, 0, 42, 673, 106, 1332]),
+    ("threeq_max_bg_extra", [0, 0, 44, 746, 136, 13670]),
+    ("full_min", [0, 0, 56, 955, 145, 1693]),
+    ("full_mid", [0, 0, 56, 955, 142, 1693]),
+    ("full_max_bg", [0, 0, 56, 955, 146, 13981]),
 ];
 
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
@@ -235,18 +236,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
     not(feature = "libm-math")
 ))]
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [0, 0, 8, 84, 172, 1155]),
-    ("semi_mid", [0, 0, 8, 84, 126, 1155]),
-    ("semi_max", [0, 0, 8, 84, 130, 1155]),
-    ("semi_mid_bg", [0, 0, 8, 84, 127, 13443]),
-    ("semi_mid_extra_zone", [0, 0, 13, 202, 122, 1037]),
-    ("semi_mid_line_needle", [0, 0, 8, 84, 94, 1123]),
-    ("threeq_min", [0, 0, 32, 495, 148, 1363]),
-    ("threeq_mid", [0, 0, 32, 495, 127, 1382]),
-    ("threeq_max_bg_extra", [0, 0, 37, 655, 167, 13592]),
-    ("full_min", [0, 0, 42, 920, 152, 1500]),
-    ("full_mid", [0, 0, 42, 920, 198, 1500]),
-    ("full_max_bg", [0, 0, 42, 920, 153, 13788]),
+    ("semi_min", [0, 0, 8, 84, 90, 1207]),
+    ("semi_mid", [0, 0, 8, 84, 91, 1207]),
+    ("semi_max", [0, 0, 8, 84, 91, 1207]),
+    ("semi_mid_bg", [0, 0, 8, 84, 92, 13495]),
+    ("semi_mid_extra_zone", [0, 0, 13, 202, 87, 1089]),
+    ("semi_mid_line_needle", [0, 0, 8, 84, 85, 1187]),
+    ("threeq_min", [0, 0, 32, 495, 111, 1419]),
+    ("threeq_mid", [0, 0, 32, 495, 92, 1434]),
+    ("threeq_max_bg_extra", [0, 0, 37, 655, 118, 13650]),
+    ("full_min", [0, 0, 42, 920, 114, 1552]),
+    ("full_mid", [0, 0, 42, 920, 116, 1552]),
+    ("full_max_bg", [0, 0, 42, 920, 115, 13840]),
 ];
 
 /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
@@ -257,18 +258,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
     not(feature = "fixed-point")
 ))]
 const PINNED: [(&str, [usize; 6]); 12] = [
-    ("semi_min", [0, 0, 8, 82, 177, 1156]),
-    ("semi_mid", [0, 0, 8, 82, 131, 1156]),
-    ("semi_max", [0, 0, 8, 82, 131, 1156]),
-    ("semi_mid_bg", [0, 0, 8, 82, 132, 13444]),
-    ("semi_mid_extra_zone", [0, 0, 13, 200, 127, 1038]),
-    ("semi_mid_line_needle", [0, 0, 8, 82, 99, 1124]),
-    ("threeq_min", [0, 0, 35, 628, 153, 1338]),
-    ("threeq_mid", [0, 0, 35, 628, 130, 1357]),
-    ("threeq_max_bg_extra", [0, 0, 38, 760, 173, 13570]),
-    ("full_min", [0, 0, 43, 948, 161, 1582]),
-    ("full_mid", [0, 0, 43, 948, 207, 1582]),
-    ("full_max_bg", [0, 0, 43, 948, 162, 13870]),
+    ("semi_min", [0, 0, 8, 82, 95, 1208]),
+    ("semi_mid", [0, 0, 8, 82, 96, 1208]),
+    ("semi_max", [0, 0, 8, 82, 95, 1208]),
+    ("semi_mid_bg", [0, 0, 8, 82, 97, 13496]),
+    ("semi_mid_extra_zone", [0, 0, 13, 200, 92, 1090]),
+    ("semi_mid_line_needle", [0, 0, 8, 82, 90, 1188]),
+    ("threeq_min", [0, 0, 35, 628, 114, 1394]),
+    ("threeq_mid", [0, 0, 35, 628, 95, 1409]),
+    ("threeq_max_bg_extra", [0, 0, 38, 760, 123, 13626]),
+    ("full_min", [0, 0, 43, 948, 125, 1634]),
+    ("full_mid", [0, 0, 43, 948, 125, 1634]),
+    ("full_max_bg", [0, 0, 43, 948, 126, 13922]),
 ];
 
 /// The counts of 0.4.0 (pinned in 967579d under `floating-point`), when every
@@ -315,7 +316,7 @@ fn gauge_spans_need_fewer_writes() {
 fn gauge_arcs_use_fills_not_draw_iter() {
     for s in &SCENARIOS {
         let c = count(s);
-        // The needle strokes go through the span wrapper too.
+        // The needle strokes and the hub are rectangles too.
         assert_eq!(c.draw_iter_calls, 0, "{}", s.name);
         // Arcs are runs along a row, some of them several rows tall: on
         // average well more than one pixel per call.

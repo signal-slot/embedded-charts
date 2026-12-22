@@ -201,18 +201,18 @@ type Table = [(&'static str, [usize; 6]); 12];
 /// `floating-point` (micromath) counts. Always compiled in: it is also the
 /// reference the other backends are bounded against.
 const FP: Table = [
-    ("semi_min_r40", [0, 0, 10, 110, 185, 1139]),
-    ("semi_mid_bg_r40", [0, 0, 10, 110, 138, 13427]),
-    ("semi_mid_zone_r40", [0, 0, 15, 229, 133, 1020]),
-    ("threeq_max_bg_zone_r40", [0, 0, 51, 852, 180, 13561]),
-    ("full_mid_r40", [0, 0, 54, 984, 225, 1599]),
-    ("full_max_bg_r40", [0, 0, 54, 984, 178, 13887]),
-    ("semi_min_r24", [0, 0, 10, 89, 109, 635]),
-    ("semi_mid_bg_r24", [0, 0, 10, 89, 88, 12923]),
-    ("semi_mid_zone_r24", [0, 0, 13, 151, 86, 579]),
-    ("threeq_max_bg_zone_r24", [0, 0, 49, 688, 120, 12878]),
-    ("full_mid_r24", [0, 0, 61, 893, 132, 679]),
-    ("full_max_bg_r24", [0, 0, 61, 893, 111, 12967]),
+    ("semi_min_r40", [0, 0, 10, 110, 102, 1191]),
+    ("semi_mid_bg_r40", [0, 0, 10, 110, 107, 13479]),
+    ("semi_mid_zone_r40", [0, 0, 15, 229, 102, 1072]),
+    ("threeq_max_bg_zone_r40", [0, 0, 51, 852, 131, 13617]),
+    ("full_mid_r40", [0, 0, 54, 984, 140, 1651]),
+    ("full_max_bg_r40", [0, 0, 54, 984, 144, 13939]),
+    ("semi_min_r24", [0, 0, 10, 89, 52, 687]),
+    ("semi_mid_bg_r24", [0, 0, 10, 89, 53, 12975]),
+    ("semi_mid_zone_r24", [0, 0, 13, 151, 51, 631]),
+    ("threeq_max_bg_zone_r24", [0, 0, 49, 688, 80, 12934]),
+    ("full_mid_r24", [0, 0, 61, 893, 74, 731]),
+    ("full_max_bg_r24", [0, 0, 61, 893, 75, 13019]),
 ];
 
 #[cfg(feature = "floating-point")]
@@ -254,18 +254,18 @@ const PINNED: Table = NO_BACKEND;
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
 const LIBM: Table = [
-    ("semi_min_r40", [0, 0, 9, 95, 187, 1153]),
-    ("semi_mid_bg_r40", [0, 0, 9, 95, 140, 13441]),
-    ("semi_mid_zone_r40", [0, 0, 15, 223, 134, 1025]),
-    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 185, 13614]),
-    ("full_mid_r40", [0, 0, 56, 955, 227, 1641]),
-    ("full_max_bg_r40", [0, 0, 56, 955, 180, 13929]),
-    ("semi_min_r24", [0, 0, 12, 117, 112, 614]),
-    ("semi_mid_bg_r24", [0, 0, 12, 117, 91, 12902]),
-    ("semi_mid_zone_r24", [0, 0, 14, 161, 90, 576]),
-    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 121, 12887]),
-    ("full_mid_r24", [0, 0, 63, 902, 134, 698]),
-    ("full_max_bg_r24", [0, 0, 63, 902, 113, 12986]),
+    ("semi_min_r40", [0, 0, 9, 95, 104, 1205]),
+    ("semi_mid_bg_r40", [0, 0, 9, 95, 109, 13493]),
+    ("semi_mid_zone_r40", [0, 0, 15, 223, 103, 1077]),
+    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 136, 13670]),
+    ("full_mid_r40", [0, 0, 56, 955, 142, 1693]),
+    ("full_max_bg_r40", [0, 0, 56, 955, 146, 13981]),
+    ("semi_min_r24", [0, 0, 12, 117, 55, 666]),
+    ("semi_mid_bg_r24", [0, 0, 12, 117, 56, 12954]),
+    ("semi_mid_zone_r24", [0, 0, 14, 161, 55, 628]),
+    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 81, 12943]),
+    ("full_mid_r24", [0, 0, 63, 902, 76, 750]),
+    ("full_max_bg_r24", [0, 0, 63, 902, 77, 13038]),
 ];
 
 #[cfg(all(
@@ -273,18 +273,18 @@ const LIBM: Table = [
     feature = "fixed-point"
 ))]
 const FIXED: Table = [
-    ("semi_min_r40", [0, 0, 8, 84, 172, 1155]),
-    ("semi_mid_bg_r40", [0, 0, 8, 84, 127, 13443]),
-    ("semi_mid_zone_r40", [0, 0, 13, 202, 122, 1037]),
-    ("threeq_max_bg_zone_r40", [0, 0, 37, 655, 167, 13592]),
-    ("full_mid_r40", [0, 0, 42, 920, 198, 1500]),
-    ("full_max_bg_r40", [0, 0, 42, 920, 153, 13788]),
-    ("semi_min_r24", [0, 0, 10, 98, 108, 643]),
-    ("semi_mid_bg_r24", [0, 0, 10, 98, 89, 12931]),
-    ("semi_mid_zone_r24", [0, 0, 12, 162, 88, 586]),
-    ("threeq_max_bg_zone_r24", [0, 0, 45, 754, 111, 12897]),
-    ("full_mid_r24", [0, 0, 54, 878, 112, 653]),
-    ("full_max_bg_r24", [0, 0, 54, 878, 93, 12941]),
+    ("semi_min_r40", [0, 0, 8, 84, 90, 1207]),
+    ("semi_mid_bg_r40", [0, 0, 8, 84, 92, 13495]),
+    ("semi_mid_zone_r40", [0, 0, 13, 202, 87, 1089]),
+    ("threeq_max_bg_zone_r40", [0, 0, 37, 655, 118, 13650]),
+    ("full_mid_r40", [0, 0, 42, 920, 116, 1552]),
+    ("full_max_bg_r40", [0, 0, 42, 920, 115, 13840]),
+    ("semi_min_r24", [0, 0, 10, 98, 52, 695]),
+    ("semi_mid_bg_r24", [0, 0, 10, 98, 53, 12983]),
+    ("semi_mid_zone_r24", [0, 0, 12, 162, 52, 638]),
+    ("threeq_max_bg_zone_r24", [0, 0, 45, 754, 72, 12955]),
+    ("full_mid_r24", [0, 0, 54, 878, 59, 705]),
+    ("full_max_bg_r24", [0, 0, 54, 878, 58, 12993]),
 ];
 
 #[cfg(all(
@@ -296,18 +296,18 @@ const FIXED: Table = [
     feature = "cordic-math"
 ))]
 const CORDIC: Table = [
-    ("semi_min_r40", [0, 0, 8, 82, 177, 1156]),
-    ("semi_mid_bg_r40", [0, 0, 8, 82, 132, 13444]),
-    ("semi_mid_zone_r40", [0, 0, 13, 200, 127, 1038]),
-    ("threeq_max_bg_zone_r40", [0, 0, 38, 760, 173, 13570]),
-    ("full_mid_r40", [0, 0, 43, 948, 207, 1582]),
-    ("full_max_bg_r40", [0, 0, 43, 948, 162, 13870]),
-    ("semi_min_r24", [0, 0, 10, 91, 107, 641]),
-    ("semi_mid_bg_r24", [0, 0, 10, 91, 88, 12929]),
-    ("semi_mid_zone_r24", [0, 0, 12, 155, 87, 584]),
-    ("threeq_max_bg_zone_r24", [0, 0, 42, 730, 108, 12855]),
-    ("full_mid_r24", [0, 0, 48, 792, 122, 717]),
-    ("full_max_bg_r24", [0, 0, 48, 792, 103, 13005]),
+    ("semi_min_r40", [0, 0, 8, 82, 95, 1208]),
+    ("semi_mid_bg_r40", [0, 0, 8, 82, 97, 13496]),
+    ("semi_mid_zone_r40", [0, 0, 13, 200, 92, 1090]),
+    ("threeq_max_bg_zone_r40", [0, 0, 38, 760, 123, 13626]),
+    ("full_mid_r40", [0, 0, 43, 948, 125, 1634]),
+    ("full_max_bg_r40", [0, 0, 43, 948, 126, 13922]),
+    ("semi_min_r24", [0, 0, 10, 91, 51, 693]),
+    ("semi_mid_bg_r24", [0, 0, 10, 91, 52, 12981]),
+    ("semi_mid_zone_r24", [0, 0, 12, 155, 51, 636]),
+    ("threeq_max_bg_zone_r24", [0, 0, 42, 730, 68, 12911]),
+    ("full_mid_r24", [0, 0, 48, 792, 66, 769]),
+    ("full_max_bg_r24", [0, 0, 48, 792, 67, 13057]),
 ];
 
 /// `integer-math`. Not an outlier, and not an accident either: `gauge.rs`
@@ -326,18 +326,18 @@ const CORDIC: Table = [
     feature = "integer-math"
 ))]
 const INTEGER: Table = [
-    ("semi_min_r40", [0, 0, 9, 95, 187, 1153]),
-    ("semi_mid_bg_r40", [0, 0, 9, 95, 140, 13441]),
-    ("semi_mid_zone_r40", [0, 0, 15, 223, 134, 1025]),
-    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 185, 13614]),
-    ("full_mid_r40", [0, 0, 56, 955, 227, 1641]),
-    ("full_max_bg_r40", [0, 0, 56, 955, 180, 13929]),
-    ("semi_min_r24", [0, 0, 12, 117, 112, 614]),
-    ("semi_mid_bg_r24", [0, 0, 12, 117, 91, 12902]),
-    ("semi_mid_zone_r24", [0, 0, 14, 161, 90, 576]),
-    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 121, 12887]),
-    ("full_mid_r24", [0, 0, 63, 902, 134, 698]),
-    ("full_max_bg_r24", [0, 0, 63, 902, 113, 12986]),
+    ("semi_min_r40", [0, 0, 9, 95, 104, 1205]),
+    ("semi_mid_bg_r40", [0, 0, 9, 95, 109, 13493]),
+    ("semi_mid_zone_r40", [0, 0, 15, 223, 103, 1077]),
+    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 136, 13670]),
+    ("full_mid_r40", [0, 0, 56, 955, 142, 1693]),
+    ("full_max_bg_r40", [0, 0, 56, 955, 146, 13981]),
+    ("semi_min_r24", [0, 0, 12, 117, 55, 666]),
+    ("semi_mid_bg_r24", [0, 0, 12, 117, 56, 12954]),
+    ("semi_mid_zone_r24", [0, 0, 14, 161, 55, 628]),
+    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 81, 12943]),
+    ("full_mid_r24", [0, 0, 63, 902, 76, 750]),
+    ("full_max_bg_r24", [0, 0, 63, 902, 77, 13038]),
 ];
 
 /// No math backend at all: `Number` is `f32` on the fallback math path, whose
@@ -352,26 +352,26 @@ const INTEGER: Table = [
     feature = "integer-math"
 )))]
 const NO_BACKEND: Table = [
-    ("semi_min_r40", [0, 0, 0, 0, 138, 1214]),
-    ("semi_mid_bg_r40", [0, 0, 0, 0, 139, 13502]),
-    ("semi_mid_zone_r40", [0, 0, 0, 0, 138, 1214]),
-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 190, 14000]),
-    ("full_mid_r40", [0, 0, 0, 0, 224, 2210]),
-    ("full_max_bg_r40", [0, 0, 0, 0, 225, 14498]),
-    ("semi_min_r24", [0, 0, 0, 0, 106, 778]),
-    ("semi_mid_bg_r24", [0, 0, 0, 0, 107, 13066]),
-    ("semi_mid_zone_r24", [0, 0, 0, 0, 106, 778]),
-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 142, 13359]),
-    ("full_mid_r24", [0, 0, 0, 0, 160, 1364]),
-    ("full_max_bg_r24", [0, 0, 0, 0, 161, 13652]),
+    ("semi_min_r40", [0, 0, 0, 0, 96, 1251]),
+    ("semi_mid_bg_r40", [0, 0, 0, 0, 97, 13539]),
+    ("semi_mid_zone_r40", [0, 0, 0, 0, 96, 1251]),
+    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 148, 14037]),
+    ("full_mid_r40", [0, 0, 0, 0, 182, 2247]),
+    ("full_max_bg_r40", [0, 0, 0, 0, 183, 14535]),
+    ("semi_min_r24", [0, 0, 0, 0, 63, 815]),
+    ("semi_mid_bg_r24", [0, 0, 0, 0, 64, 13103]),
+    ("semi_mid_zone_r24", [0, 0, 0, 0, 63, 815]),
+    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 99, 13396]),
+    ("full_mid_r24", [0, 0, 0, 0, 117, 1401]),
+    ("full_max_bg_r24", [0, 0, 0, 0, 118, 13689]),
 ];
 
 /// How far a backend's per-scenario call count may drift from `floating-point`
 /// before the test calls it an outlier. The backends round the arc end points
 /// differently, which moves the edges of the line segments and with them the
 /// number of runs: observed worst cases are 5 calls under `libm-math` and
-/// `integer-math`, 29 under `cordic-math`, 39 under `fixed-point` and 57
-/// without a backend (which draws the exact ring instead), out of 98..283.
+/// `integer-math`, 29 under `cordic-math`, 41 under `fixed-point` and 34
+/// without a backend (which draws the exact ring instead), out of 61..202.
 /// A per-pixel fallback would be thousands of calls.
 const MAX_CALL_DRIFT: usize = 64;
 
@@ -381,23 +381,23 @@ const MAX_CALL_DRIFT: usize = 64;
 /// drift apart unnoticed.
 #[cfg(feature = "floating-point")]
 const GAUGE_DRAW_CALLS: [(&str, &str, [usize; 6]); 5] = [
-    ("semi_min", "semi_min_r40", [0, 0, 10, 110, 185, 1139]),
+    ("semi_min", "semi_min_r40", [0, 0, 10, 110, 102, 1191]),
     (
         "semi_mid_bg",
         "semi_mid_bg_r40",
-        [0, 0, 10, 110, 138, 13427],
+        [0, 0, 10, 110, 107, 13479],
     ),
     (
         "semi_mid_extra_zone",
         "semi_mid_zone_r40",
-        [0, 0, 15, 229, 133, 1020],
+        [0, 0, 15, 229, 102, 1072],
     ),
     (
         "threeq_max_bg_extra",
         "threeq_max_bg_zone_r40",
-        [0, 0, 51, 852, 180, 13561],
+        [0, 0, 51, 852, 131, 13617],
     ),
-    ("full_mid", "full_mid_r40", [0, 0, 54, 984, 225, 1599]),
+    ("full_mid", "full_mid_r40", [0, 0, 54, 984, 140, 1651]),
 ];
 
 /// The five shared fixtures must give the counts `gauge_draw_calls.rs` records,
