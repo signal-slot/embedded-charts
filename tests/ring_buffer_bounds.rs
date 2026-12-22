@@ -146,12 +146,19 @@ fn a_duplicate_of_an_extreme_keeps_the_bound() {
     ring.push_point(pt(2.0, 2.0)).unwrap();
     assert_eq!(bounds(&ring), Some((0.0, 5.0, 0.0, 5.0)));
     // Rescanned, but nothing changed.
-    assert_eq!(events(), [RingBufferEvent::BufferFull]);
+    assert_eq!(
+        events(),
+        [RingBufferEvent::DataOverwritten, RingBufferEvent::DataAdded]
+    );
     ring.push_point(pt(3.0, 3.0)).unwrap();
     assert_eq!(bounds(&ring), Some((2.0, 5.0, 2.0, 5.0)));
     assert_eq!(
         events(),
-        [RingBufferEvent::BufferFull, RingBufferEvent::BoundsChanged]
+        [
+            RingBufferEvent::DataOverwritten,
+            RingBufferEvent::DataAdded,
+            RingBufferEvent::BoundsChanged,
+        ]
     );
 }
 
@@ -168,7 +175,7 @@ fn bounds_changed_is_emitted_at_most_once_per_operation() {
         events(),
         [
             RingBufferEvent::DataOverwritten,
-            RingBufferEvent::BufferFull,
+            RingBufferEvent::DataAdded,
             RingBufferEvent::BoundsChanged,
         ]
     );
@@ -215,7 +222,11 @@ fn an_eviction_by_plain_push_or_extend_drops_a_stale_extreme() {
     assert_eq!(bounds(&ring), Some((1.0, 3.0, 1.0, 3.0)));
     assert_eq!(
         events(),
-        [RingBufferEvent::BufferFull, RingBufferEvent::BoundsChanged]
+        [
+            RingBufferEvent::DataOverwritten,
+            RingBufferEvent::DataAdded,
+            RingBufferEvent::BoundsChanged,
+        ]
     );
     ring.extend([pt(4.0, 4.0), pt(6.0, 6.0)]).unwrap();
     assert_eq!(bounds(&ring), Some((4.0, 6.0, 4.0, 6.0)));
@@ -256,7 +267,10 @@ fn all_nan_points_do_not_report_a_change() {
     ring.push_point(pt(f32::NAN, f32::NAN)).unwrap();
     events();
     ring.push_point(pt(f32::NAN, f32::NAN)).unwrap();
-    assert_eq!(events(), [RingBufferEvent::BufferFull]);
+    assert_eq!(
+        events(),
+        [RingBufferEvent::DataOverwritten, RingBufferEvent::DataAdded]
+    );
 }
 
 #[test]
