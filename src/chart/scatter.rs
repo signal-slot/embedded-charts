@@ -102,9 +102,13 @@ pub struct ScatterChartStyle<C: PixelColor> {
     pub color_mapping: Option<ColorMapping<C>>,
     /// Collision detection settings
     pub collision_detection: CollisionSettings,
-    /// Whether to show connecting lines between points
+    /// Whether to show connecting lines between points, in data order and
+    /// under the markers. Lines appear only if
+    /// [`ScatterChartStyle::connection_style`] is set as well.
     pub show_connections: bool,
-    /// Connection line style
+    /// Connection line style. Has no effect while
+    /// [`ScatterChartStyle::show_connections`] is `false`;
+    /// [`ScatterChartBuilder::with_connections`] sets both.
     pub connection_style: Option<ConnectionStyle<C>>,
     /// Anti-aliased circular markers (requires the `anti-aliasing` feature).
     ///
@@ -121,13 +125,25 @@ pub struct ScatterChartStyle<C: PixelColor> {
 pub struct PointStyle<C: PixelColor> {
     /// Shape of the point
     pub shape: PointShape,
-    /// Size of the point in pixels
+    /// Size of the point in pixels. Markers are drawn at most 512 pixels
+    /// large; collision detection uses the size as given.
     pub size: u32,
     /// Color of the point
     pub color: C,
-    /// Border style for the point
+    /// Border style for the point.
+    ///
+    /// On [`PointShape::Circle`] and [`PointShape::Square`] it outlines the
+    /// shape, and on [`PointShape::Star`] it follows the outline as described
+    /// there. On [`PointShape::Diamond`], [`PointShape::Triangle`],
+    /// [`PointShape::Cross`] and [`PointShape::X`] it does **not** follow the
+    /// shape: it is a circle outline of the marker's size around the marker's
+    /// centre (the corners of a triangle and the ends of an X reach outside
+    /// it).
     pub border: Option<BorderStyle<C>>,
-    /// Fill opacity (0.0 = transparent, 1.0 = opaque)
+    /// Fill opacity (0.0 = transparent, 1.0 = opaque).
+    ///
+    /// **Not implemented:** this value is never read; every marker is drawn
+    /// opaque.
     pub opacity: f32,
 }
 
@@ -136,7 +152,7 @@ pub struct PointStyle<C: PixelColor> {
 pub struct BorderStyle<C: PixelColor> {
     /// Border color
     pub color: C,
-    /// Border width in pixels
+    /// Border width in pixels, at most 512
     pub width: u32,
 }
 
@@ -145,20 +161,26 @@ pub struct BorderStyle<C: PixelColor> {
 pub struct ConnectionStyle<C: PixelColor> {
     /// Line color
     pub color: C,
-    /// Line width
+    /// Line width, at most 512. A width of 0 draws no line.
     pub width: u32,
     /// Line pattern
     pub pattern: LinePattern,
 }
 
 /// Line pattern for connections
+///
+/// Dash and dot lengths are measured along the line, in pixels, and depend on
+/// [`ConnectionStyle::width`] `w`; widths below 2 count as 2. The pattern runs
+/// on from one segment to the next, so short segments do not each start with a
+/// dash. It starts anew after a point with a NaN or infinite coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinePattern {
     /// Solid line
     Solid,
-    /// Dashed line
+    /// Dashes of `3 * w` with gaps of `2 * w`: 6 and 4 pixels for widths up
+    /// to 2
     Dashed,
-    /// Dotted line
+    /// Dots of `w` with gaps of `w`: 2 and 2 pixels for widths up to 2
     Dotted,
 }
 
@@ -251,13 +273,22 @@ pub struct CollisionSettings {
 }
 
 /// Collision handling strategies
+///
+/// Points are taken in data order. A point collides with one already accepted
+/// if their centres are closer than half the sum of their sizes plus
+/// [`CollisionSettings::min_distance`]. Nothing happens unless
+/// [`CollisionSettings::enabled`] is set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollisionStrategy {
     /// Hide overlapping points
     Hide,
-    /// Offset overlapping points slightly
+    /// Move an overlapping point once, by
+    /// [`CollisionSettings::min_distance`] pixels to the right and the same
+    /// downwards. The new place is not checked: the point may still overlap
+    /// others, or lie outside the plot area.
     Offset,
-    /// Merge overlapping points
+    /// **Merging is not implemented:** behaves exactly like
+    /// [`CollisionStrategy::Hide`].
     Merge,
     /// Show all points (no collision handling)
     None,
@@ -1341,7 +1372,7 @@ where
         self
     }
 
-    /// Set the point size
+    /// Set the point size. Markers are drawn at most 512 pixels large.
     pub fn point_size(mut self, size: u32) -> Self {
         self.style.point_style.size = size;
         self
@@ -1353,7 +1384,8 @@ where
         self
     }
 
-    /// Set the point border
+    /// Set the point border; see [`PointStyle::border`] for how it looks on
+    /// each shape
     pub fn point_border(mut self, border: BorderStyle<C>) -> Self {
         self.style.point_style.border = Some(border);
         self
@@ -1377,7 +1409,9 @@ where
         self
     }
 
-    /// Enable connection lines between points
+    /// Enable connection lines between points: sets both
+    /// [`ScatterChartStyle::show_connections`] and
+    /// [`ScatterChartStyle::connection_style`]
     pub fn with_connections(mut self, style: ConnectionStyle<C>) -> Self {
         self.style.show_connections = true;
         self.style.connection_style = Some(style);
