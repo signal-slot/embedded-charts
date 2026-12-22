@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run the tests and a no_std clippy with several math backends enabled together.
+# Run the tests and a no_std clippy with several math backends enabled together,
+# and the tests with each non-float backend as the active one.
 #
 # Cargo.toml: backends may be enabled together; one wins by precedence
 #   floating-point > libm-math > fixed-point > cordic-math > integer-math
@@ -7,14 +8,25 @@
 #   cargo test --no-fail-fast --no-default-features --features std,<charts>,<backends>
 #   cargo clippy --lib --target thumbv6m-none-eabi --no-default-features \
 #        --features <charts>,<backends> -- -D warnings
+# `std` enables floating-point, which wins, so for each of libm-math,
+# fixed-point, integer-math and cordic-math it also runs, without std,
+#   cargo test --no-fail-fast --no-default-features \
+#        --features basic-charts,scatter,animations,<backend>
 # It keeps going after a failure, prints a table and exits non-zero on any FAIL.
 #
-# Test artifacts are deleted after each set (KEEP_ARTIFACTS=1 keeps them).
+# Test artifacts ($CARGO_TARGET_DIR/debug) are deleted after each set
+# (KEEP_ARTIFACTS=1 keeps them). If the caller sets CARGO_TARGET_DIR and its
+# debug/ already exists, the script did not create it and leaves it alone.
 # CARGO_TARGET_DIR overrides the shared target dir (default: <repo>/target/backend-combos).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# debug/ is ours to delete in the default dir, or when it did not exist before.
+OWN_DEBUG=1
+if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -e "$CARGO_TARGET_DIR/debug" ]; then
+  OWN_DEBUG=0
+fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/backend-combos}"
 TARGET=thumbv6m-none-eabi
 BACKENDS=(floating-point libm-math fixed-point cordic-math integer-math)
@@ -29,6 +41,7 @@ CHARTS="$(awk '
 [ -n "$CHARTS" ] || { echo "no chart features found in Cargo.toml" >&2; exit 2; }
 echo "chart features: $CHARTS"
 echo "target dir:     $CARGO_TARGET_DIR"
+[ "$OWN_DEBUG" = 1 ] || echo "keeping test artifacts: $CARGO_TARGET_DIR/debug existed before this run"
 
 rustup target add "$TARGET" >/dev/null 2>&1 || true
 
@@ -67,6 +80,14 @@ first_failure() { # logfile kind
   printf '%s' "$d"
 }
 
+# Each feature set rebuilds every test binary (GBs); drop them to bound disk use.
+# Set KEEP_ARTIFACTS=1 to keep them.
+drop_test_artifacts() {
+  if [ "$OWN_DEBUG" = 1 ] && [ "${KEEP_ARTIFACTS:-0}" != 1 ]; then
+    rm -rf "$CARGO_TARGET_DIR/debug"
+  fi
+}
+
 n=0
 for set in "${SETS[@]}"; do
   n=$((n + 1))
@@ -77,9 +98,7 @@ for set in "${SETS[@]}"; do
   else
     record "$set" test FAIL "$(first_failure "$log" test)"
   fi
-  # Each feature set rebuilds every test binary (GBs); drop them to bound disk use.
-  # Set KEEP_ARTIFACTS=1 to keep them.
-  [ "${KEEP_ARTIFACTS:-0}" = 1 ] || rm -rf "$CARGO_TARGET_DIR/debug"
+  drop_test_artifacts
   log="$LOGDIR/$n-clippy.log"
   echo "=== [$set] clippy $TARGET"
   if cargo clippy --lib --target "$TARGET" --no-default-features --features "$CHARTS,$set" -- -D warnings >"$log" 2>&1; then
@@ -87,6 +106,19 @@ for set in "${SETS[@]}"; do
   else
     record "$set" "clippy-$TARGET" FAIL "$(first_failure "$log" clippy)"
   fi
+done
+
+# One non-float backend at a time, without std (std enables floating-point).
+for backend in libm-math fixed-point integer-math cordic-math; do
+  n=$((n + 1))
+  log="$LOGDIR/$n-test.log"
+  echo "=== [$backend, no std] test"
+  if cargo test --no-fail-fast --no-default-features --features "basic-charts,scatter,animations,$backend" >"$log" 2>&1; then
+    record "$backend (no std)" test PASS ""
+  else
+    record "$backend (no std)" test FAIL "$(first_failure "$log" test)"
+  fi
+  drop_test_artifacts
 done
 
 echo
