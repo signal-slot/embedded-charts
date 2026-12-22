@@ -118,21 +118,21 @@ fn static_series_labels() {
     assert_eq!(s.label(), None);
     s.set_label("abc");
     assert_eq!(s.label(), Some("abc"));
-    // exactly 32 bytes fits, 33 is ignored and keeps the old label
+    // exactly 32 bytes fits, 33 is truncated to 32
     let l32 = "0123456789abcdef0123456789abcdef";
     s.set_label(l32);
     assert_eq!(s.label(), Some(l32));
-    s.set_label("0123456789abcdef0123456789abcdefX");
-    assert_eq!(s.label(), Some(l32));
+    s.set_label("fedcba9876543210fedcba9876543210X");
+    assert_eq!(s.label(), Some("fedcba9876543210fedcba9876543210"));
     s.set_label("");
     assert_eq!(s.label(), Some(""));
     assert_eq!(
         StaticDataSeries::<Point2D, 2>::with_label("w").label(),
         Some("w")
     );
-    // too-long label at construction leaves no label
+    // too-long label at construction is truncated
     let long = StaticDataSeries::<Point2D, 2>::with_label(&"z".repeat(33));
-    assert_eq!(long.label(), None);
+    assert_eq!(long.label(), Some("z".repeat(32).as_str()));
     // clear keeps the label
     let mut c = StaticDataSeries::<Point2D, 2>::with_label("keep");
     c.clear();
@@ -338,9 +338,9 @@ mod sliding {
         let mut l = SlidingWindowSeries::<Point2D, 2>::with_label("win");
         assert_eq!(l.label(), Some("win"));
         l.set_label(&"q".repeat(33));
-        assert_eq!(l.label(), Some("win"));
+        assert_eq!(l.label(), Some("q".repeat(32).as_str()));
         l.clear();
-        assert_eq!(l.label(), Some("win"));
+        assert_eq!(l.label(), Some("q".repeat(32).as_str()));
         assert_eq!(SlidingWindowSeries::<Point2D, 2>::default().label(), None);
     }
 }

@@ -94,6 +94,10 @@ pub enum MarkerShape {
 }
 
 /// Available symbol shapes for custom entries
+///
+/// The symbol is filled and fits a `size` x `size` box centred in the symbol
+/// area (`size` is limited to that area and to 256). Below 5 px, triangle,
+/// diamond, star and cross are drawn as the square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SymbolShape {
@@ -101,13 +105,13 @@ pub enum SymbolShape {
     Circle,
     /// Square symbol
     Square,
-    /// Triangle symbol
+    /// Triangle symbol, apex up
     Triangle,
     /// Diamond symbol
     Diamond,
-    /// Star symbol
+    /// Five-pointed star symbol, apex up
     Star,
-    /// Cross symbol
+    /// Cross symbol: an upright plus
     Cross,
 }
 
@@ -623,7 +627,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
+        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
@@ -651,36 +655,12 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
                     .min(crate::legend::MAX_SYMBOL_SIZE);
                 let center = crate::legend::center_of(bounds);
                 if !crate::legend::is_drawable_coord(center) {
-                    // embedded-graphics circles overflow `i32` this far out.
+                    // Symbol arithmetic overflows `i32` this far out.
                     return Ok(());
                 }
 
-                match shape {
-                    SymbolShape::Circle => {
-                        Circle::with_center(center, symbol_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| crate::error::ChartError::RenderingError)?;
-                    }
-                    SymbolShape::Square => {
-                        let rect_size = Size::new(symbol_size, symbol_size);
-                        let rect_pos = Point::new(
-                            crate::legend::clamp_i32(center.x as i64 - (symbol_size / 2) as i64),
-                            crate::legend::clamp_i32(center.y as i64 - (symbol_size / 2) as i64),
-                        );
-                        EgRectangle::new(rect_pos, rect_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| crate::error::ChartError::RenderingError)?;
-                    }
-                    _ => {
-                        // For other shapes, draw a circle as fallback
-                        Circle::with_center(center, symbol_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| crate::error::ChartError::RenderingError)?;
-                    }
-                }
+                crate::legend::symbol::draw_symbol(*shape, center, symbol_size, *color, target)
+                    .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
         }
 
@@ -734,7 +714,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
+        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
@@ -762,36 +742,12 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
                     .min(crate::legend::MAX_SYMBOL_SIZE);
                 let center = crate::legend::center_of(bounds);
                 if !crate::legend::is_drawable_coord(center) {
-                    // embedded-graphics circles overflow `i32` this far out.
+                    // Symbol arithmetic overflows `i32` this far out.
                     return Ok(());
                 }
 
-                match shape {
-                    SymbolShape::Circle => {
-                        Circle::with_center(center, symbol_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| crate::error::ChartError::RenderingError)?;
-                    }
-                    SymbolShape::Square => {
-                        let rect_size = Size::new(symbol_size, symbol_size);
-                        let rect_pos = Point::new(
-                            crate::legend::clamp_i32(center.x as i64 - (symbol_size / 2) as i64),
-                            crate::legend::clamp_i32(center.y as i64 - (symbol_size / 2) as i64),
-                        );
-                        EgRectangle::new(rect_pos, rect_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| crate::error::ChartError::RenderingError)?;
-                    }
-                    _ => {
-                        // For other shapes, draw a circle as fallback
-                        Circle::with_center(center, symbol_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| crate::error::ChartError::RenderingError)?;
-                    }
-                }
+                crate::legend::symbol::draw_symbol(*shape, center, symbol_size, *color, target)
+                    .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
         }
 
@@ -945,7 +901,7 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
+        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
@@ -971,36 +927,12 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
                     .min(crate::legend::MAX_SYMBOL_SIZE);
                 let center = crate::legend::center_of(bounds);
                 if !crate::legend::is_drawable_coord(center) {
-                    // embedded-graphics circles overflow `i32` this far out.
+                    // Symbol arithmetic overflows `i32` this far out.
                     return Ok(());
                 }
 
-                match shape {
-                    SymbolShape::Circle => {
-                        Circle::with_center(center, symbol_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    }
-                    SymbolShape::Square => {
-                        let half_size = symbol_size / 2;
-                        let rect_pos = Point::new(
-                            crate::legend::clamp_i32(center.x as i64 - half_size as i64),
-                            crate::legend::clamp_i32(center.y as i64 - half_size as i64),
-                        );
-                        EgRectangle::new(rect_pos, Size::new(symbol_size, symbol_size))
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    }
-                    _ => {
-                        // For other shapes, default to circle
-                        Circle::with_center(center, symbol_size)
-                            .into_styled(PrimitiveStyle::with_fill(*color))
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
-                    }
-                }
+                crate::legend::symbol::draw_symbol(*shape, center, symbol_size, *color, target)
+                    .map_err(|_| ChartError::RenderingError)?;
             }
         }
 

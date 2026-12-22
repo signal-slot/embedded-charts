@@ -70,15 +70,26 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     }
 
     /// Add a new layer to the stack
+    ///
+    /// The `label` can be at most 32 bytes of UTF-8 and the stack holds at most
+    /// 8 layers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::MemoryFull`] when the label is longer than 32 bytes
+    /// or the stack is full. A failed call leaves the stack unchanged.
     pub fn add_layer(
         &mut self,
         data: crate::data::series::StaticDataSeries<T, N>,
         label: &str,
         color: Rgb565,
     ) -> ChartResult<()> {
+        // Everything that can fail on its own is done before the first push;
+        // the three lists have equal lengths, so the later pushes then fit.
+        let label = heapless::String::try_from(label).map_err(|_| ChartError::MemoryFull)?;
         self.layers.push(data).map_err(|_| ChartError::MemoryFull)?;
         self.labels
-            .push(heapless::String::try_from(label).map_err(|_| ChartError::MemoryFull)?)
+            .push(label)
             .map_err(|_| ChartError::MemoryFull)?;
         self.colors
             .push(color)
@@ -324,11 +335,17 @@ pub struct AnimatedStackedBarChart<C: PixelColor> {
 /// Bar width configuration for stacked charts
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StackedBarWidth {
-    /// Automatic width based on available space
+    /// Equal bars sharing the width that is left after the spacing between
+    /// them: `(width - total spacing) / bars`. With a non-zero spacing a bar is
+    /// at least 1 pixel wide, so every bar is drawn whenever they can all fit;
+    /// bars past the right edge of the drawing area are not drawn. With zero
+    /// spacing and more bars than pixels the width is 0 and no bar is drawn.
     Auto,
-    /// Fixed width in pixels
+    /// Fixed width in pixels, at most the width of the drawing area
     Fixed(u32),
-    /// Percentage of available space (0.0 to 1.0)
+    /// Width of each bar as a share (0.0 to 1.0) of the width of the whole
+    /// drawing area. It is not divided by the number of bars and does not
+    /// subtract the spacing; bars that do not fit are clipped or not drawn.
     Percentage(f32),
 }
 
@@ -374,8 +391,12 @@ where
                 if bar_count == 0 {
                     return 0;
                 }
-                // Simple auto-sizing without spacing
-                available_width / (bar_count as u32).max(1)
+                let bars = bar_count as u32;
+                if self.spacing == 0 {
+                    return available_width / bars;
+                }
+                let total_spacing = self.spacing.saturating_mul(bars - 1);
+                (available_width.saturating_sub(total_spacing) / bars).max(1)
             }
             StackedBarWidth::Fixed(width) => width.min(available_width),
             StackedBarWidth::Percentage(pct) => {
@@ -701,7 +722,7 @@ pub struct AnimatedStackedLineChart<C: PixelColor> {
     current_data: Option<StackedData<crate::data::point::Point2D, 256>>,
     /// Chart configuration
     config: ChartConfig<C>,
-    /// Whether to smooth the lines (bezier curves)
+    /// Requested line smoothing; stored but not used yet
     smooth_lines: bool,
     /// Line width for area boundaries
     line_width: u32,
@@ -730,6 +751,9 @@ where
     }
 
     /// Set whether to smooth the lines
+    ///
+    /// This has no effect today: the flag is stored, but the lines are always
+    /// drawn as straight segments.
     pub fn set_smooth_lines(&mut self, smooth: bool) {
         self.smooth_lines = smooth;
     }
@@ -1058,6 +1082,9 @@ where
     }
 
     /// Set whether to smooth the lines
+    ///
+    /// This has no effect today: the flag is stored, but the lines are always
+    /// drawn as straight segments.
     pub fn smooth_lines(mut self, smooth: bool) -> Self {
         self.smooth_lines = smooth;
         self
@@ -1183,15 +1210,18 @@ mod tests {
     fn test_bar_width_calculation() {
         let chart = AnimatedStackedBarChart::<Rgb565>::new();
 
-        // Test auto width (simple division, no spacing considered)
+        // Auto width subtracts the default spacing of 5
         let width = chart.calculate_bar_width(400, 4);
-        assert_eq!(width, 100); // 400 / 4 = 100
+        assert_eq!(width, 96); // (400 - 3 * 5) / 4
 
-        // Test with spacing (spacing doesn't affect auto calculation in current implementation)
         let mut chart_with_spacing = AnimatedStackedBarChart::<Rgb565>::new();
         chart_with_spacing.set_spacing(10);
         let width = chart_with_spacing.calculate_bar_width(400, 4);
-        assert_eq!(width, 100); // 400 / 4 = 100 (spacing not considered in auto mode)
+        assert_eq!(width, 92); // (400 - 3 * 10) / 4
+
+        chart_with_spacing.set_spacing(0);
+        let width = chart_with_spacing.calculate_bar_width(400, 4);
+        assert_eq!(width, 100); // 400 / 4
     }
 
     #[test]

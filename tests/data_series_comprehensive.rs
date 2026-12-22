@@ -49,22 +49,25 @@ fn test_static_data_series_labels() {
     let labeled_series = StaticDataSeries::<Point2D, 100>::with_label("Pressure Data");
     assert_eq!(labeled_series.label(), Some("Pressure Data"));
 
-    // Test label with very long string (should fail to set)
+    // A label over 32 bytes is truncated to its first 32 bytes. It used to be
+    // dropped, which left the series unlabelled without any error.
     let mut long_label_series = StaticDataSeries::<Point2D, 100>::new();
     long_label_series.set_label(
         "This is a very long label that exceeds the 32 character limit for heapless strings",
     );
-    // Should fail to set due to heapless::String<32> capacity limit
-    assert!(long_label_series.label().is_none());
+    assert_eq!(
+        long_label_series.label(),
+        Some("This is a very long label that e")
+    );
 
     // Test label with exactly 32 characters (should work)
     let mut max_label_series = StaticDataSeries::<Point2D, 100>::new();
-    max_label_series.set_label("Exactly32CharacterLabelForTest!");
+    max_label_series.set_label("Exactly32CharacterLabelForTest!!");
     assert_eq!(
         max_label_series.label(),
-        Some("Exactly32CharacterLabelForTest!")
+        Some("Exactly32CharacterLabelForTest!!")
     );
-    assert!(max_label_series.label().unwrap().len() <= 32);
+    assert_eq!(max_label_series.label().unwrap().len(), 32);
 }
 
 /// Test StaticDataSeries data manipulation

@@ -179,14 +179,14 @@ fn stacked_bar_counts() -> Counts {
 /// for the enabled feature set.
 const fn expected() -> Counts {
     #[cfg(feature = "floating-point")]
-    return Counts::new(0, 0, 0, 0, 0, 18, 51525);
+    return Counts::new(0, 0, 0, 0, 0, 18, 51300);
     #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
-    return Counts::new(0, 0, 0, 0, 0, 18, 51525);
+    return Counts::new(0, 0, 0, 0, 0, 18, 51300);
     #[cfg(all(
         feature = "fixed-point",
         not(any(feature = "floating-point", feature = "libm-math"))
     ))]
-    return Counts::new(0, 0, 0, 0, 0, 18, 51525);
+    return Counts::new(0, 0, 0, 0, 0, 18, 51300);
     #[cfg(all(
         feature = "cordic-math",
         not(any(
@@ -195,7 +195,7 @@ const fn expected() -> Counts {
             feature = "fixed-point"
         ))
     ))]
-    return Counts::new(0, 0, 0, 0, 0, 18, 51525);
+    return Counts::new(0, 0, 0, 0, 0, 18, 51300);
     #[cfg(all(
         feature = "integer-math",
         not(any(
@@ -205,7 +205,7 @@ const fn expected() -> Counts {
             feature = "cordic-math"
         ))
     ))]
-    return Counts::new(0, 0, 0, 0, 0, 18, 51525);
+    return Counts::new(0, 0, 0, 0, 0, 18, 51300);
     #[cfg(not(any(
         feature = "floating-point",
         feature = "libm-math",
@@ -215,7 +215,7 @@ const fn expected() -> Counts {
     )))]
     // No backend feature enabled: the crate falls back to its default
     // floating-point math; the floating-point expectations apply.
-    return Counts::new(0, 0, 0, 0, 0, 18, 51525);
+    return Counts::new(0, 0, 0, 0, 0, 18, 51300);
 }
 
 #[test]

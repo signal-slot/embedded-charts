@@ -88,10 +88,22 @@ impl<C: PixelColor, const N: usize> LinearGradient<C, N> {
         Ok(())
     }
 
-    /// Get the color at a specific position (0.0 to 1.0)
+    /// Get the color of the stop nearest to a position (0.0 to 1.0)
+    ///
+    /// This does not blend: between two stops it returns one of their two
+    /// colors, and exactly half way it returns the one with the higher
+    /// position. For a blended color use
+    /// `GradientInterpolation::interpolated_color_at` (feature
+    /// `color-support`, `Rgb565`).
+    ///
+    /// The position is clamped to 0.0..=1.0, and NaN gives the first stop's
+    /// color. Returns `None` if the gradient has fewer than two stops.
     pub fn color_at(&self, position: f32) -> Option<C> {
         if self.stops.len() < 2 {
             return None;
+        }
+        if position.is_nan() {
+            return Some(self.stops[0].color);
         }
 
         let position = position.clamp(0.0, 1.0);
@@ -141,7 +153,11 @@ impl<C: PixelColor, const N: usize> LinearGradient<C, N> {
 /// Extension trait for color interpolation with gradients
 #[cfg(feature = "color-support")]
 pub trait GradientInterpolation<C: PixelColor> {
-    /// Get interpolated color at position
+    /// Get the color at a position (0.0 to 1.0), blended between the two
+    /// surrounding stops
+    ///
+    /// The position is clamped to 0.0..=1.0, and NaN gives the first stop's
+    /// color. Returns `None` if the gradient has fewer than two stops.
     fn interpolated_color_at(&self, position: f32) -> Option<C>;
 }
 
@@ -158,6 +174,9 @@ impl<const N: usize> GradientInterpolation<embedded_graphics::pixelcolor::Rgb565
 
         if self.stops.len() < 2 {
             return None;
+        }
+        if position.is_nan() {
+            return Some(self.stops[0].color);
         }
 
         let position = position.clamp(0.0, 1.0);
@@ -186,7 +205,11 @@ impl<const N: usize> GradientInterpolation<embedded_graphics::pixelcolor::Rgb565
 /// Extension trait for radial gradient interpolation
 #[cfg(feature = "color-support")]
 pub trait RadialGradientInterpolation<C: PixelColor> {
-    /// Get interpolated color at distance
+    /// Get the color at a distance from the center (0.0 to 1.0), blended
+    /// between the two surrounding stops
+    ///
+    /// The distance is clamped to 0.0..=1.0, and NaN gives the first stop's
+    /// color. Returns `None` if the gradient has fewer than two stops.
     fn interpolated_color_at_distance(&self, distance: f32) -> Option<C>;
 }
 
@@ -203,6 +226,9 @@ impl<const N: usize> RadialGradientInterpolation<embedded_graphics::pixelcolor::
 
         if self.stops.len() < 2 {
             return None;
+        }
+        if distance.is_nan() {
+            return Some(self.stops[0].color);
         }
 
         let distance = distance.clamp(0.0, 1.0);
@@ -276,10 +302,24 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
         Ok(())
     }
 
-    /// Get color at a specific distance from center (0.0 to 1.0)
+    /// Get the color of the stop nearest to a distance from the center (0.0
+    /// to 1.0)
+    ///
+    /// This does not blend: between two stops it returns one of their two
+    /// colors. Exactly half way it returns the one with the higher position
+    /// with the `color-support` feature and the lower one without it. For a
+    /// blended color use
+    /// `RadialGradientInterpolation::interpolated_color_at_distance` (feature
+    /// `color-support`, `Rgb565`).
+    ///
+    /// The distance is clamped to 0.0..=1.0, and NaN gives the first stop's
+    /// color. Returns `None` if the gradient has fewer than two stops.
     pub fn color_at_distance(&self, distance: f32) -> Option<C> {
         if self.stops.len() < 2 {
             return None;
+        }
+        if distance.is_nan() {
+            return Some(self.stops[0].color);
         }
 
         let distance = distance.clamp(0.0, 1.0);
@@ -335,6 +375,11 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
 }
 
 /// Pattern fill types for advanced styling
+///
+/// Patterns are anchored at the origin and repeat regularly in every
+/// direction, negative coordinates included. A `spacing` or `size` of 0 is
+/// treated as 1. A `width` of 0 draws no lines, a `width` of at least
+/// `spacing` covers everything, and a `radius` of 0 leaves one pixel per dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PatternType {
@@ -403,26 +448,33 @@ impl<C: PixelColor> PatternFill<C> {
     }
 
     /// Check if a pixel at the given position should use foreground color
+    ///
+    /// See [`PatternType`] for negative coordinates and zero parameters.
     pub fn is_foreground(&self, x: i32, y: i32) -> bool {
         match self.pattern {
-            PatternType::HorizontalLines { spacing, width } => (y as u32 % spacing) < width,
-            PatternType::VerticalLines { spacing, width } => (x as u32 % spacing) < width,
-            PatternType::DiagonalLines { spacing, width } => ((x + y) as u32 % spacing) < width,
+            PatternType::HorizontalLines { spacing, width } => wrap(y, spacing) < width,
+            PatternType::VerticalLines { spacing, width } => wrap(x, spacing) < width,
+            PatternType::DiagonalLines { spacing, width } => {
+                // (x + y) mod spacing, without forming a sum that can overflow
+                let a = wrap(x, spacing);
+                let b = wrap(y, spacing);
+                let room = spacing.max(1) - b;
+                let sum = if a >= room { a - room } else { a + b };
+                sum < width
+            }
             PatternType::Dots { spacing, radius } => {
-                let px = x as u32 % spacing;
-                let py = y as u32 % spacing;
-                let center = spacing / 2;
-                let dx = px.abs_diff(center);
-                let dy = py.abs_diff(center);
-                (dx * dx + dy * dy) <= (radius * radius)
+                let center = spacing.max(1) / 2;
+                let dx = u64::from(wrap(x, spacing).abs_diff(center));
+                let dy = u64::from(wrap(y, spacing).abs_diff(center));
+                // dx and dy are at most 2^31, so neither side overflows u64
+                let radius = u64::from(radius);
+                dx * dx + dy * dy <= radius * radius
             }
             PatternType::Checkerboard { size } => {
-                ((x as u32 / size) + (y as u32 / size)).is_multiple_of(2)
+                is_even_square(x, size) == is_even_square(y, size)
             }
             PatternType::CrossHatch { spacing, width } => {
-                let h = (y as u32 % spacing) < width;
-                let v = (x as u32 % spacing) < width;
-                h || v
+                wrap(y, spacing) < width || wrap(x, spacing) < width
             }
         }
     }
@@ -434,6 +486,29 @@ impl<C: PixelColor> PatternFill<C> {
         } else {
             self.background
         }
+    }
+}
+
+/// Euclidean remainder of `v` by `spacing` (0 counts as 1), in `u32` only so
+/// that targets without 64-bit division hardware pay nothing extra per pixel
+fn wrap(v: i32, spacing: u32) -> u32 {
+    let n = spacing.max(1);
+    if v >= 0 {
+        v as u32 % n
+    } else {
+        // !v is -v - 1, which is non-negative
+        n - 1 - (!v as u32 % n)
+    }
+}
+
+/// Whether the Euclidean quotient of `v` by `size` (0 counts as 1) is even
+fn is_even_square(v: i32, size: u32) -> bool {
+    let n = size.max(1);
+    if v >= 0 {
+        (v as u32 / n).is_multiple_of(2)
+    } else {
+        // the quotient is -(!v / n) - 1
+        !(!v as u32 / n).is_multiple_of(2)
     }
 }
 

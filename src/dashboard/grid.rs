@@ -67,6 +67,10 @@ impl GridLayout {
     }
 
     /// Calculate the viewport for a specific grid position
+    ///
+    /// The position and span are not checked against the grid. One that lies
+    /// or reaches outside the grid gives a rectangle outside `total_viewport`
+    /// (computed with the same cell size and spacing); it is not clipped.
     pub fn calculate_cell_viewport(
         &self,
         total_viewport: Rectangle,
@@ -108,17 +112,26 @@ impl GridLayout {
 
     /// Viewports for the first `panel_count` cells in row-major order,
     /// without an intermediate position list.
+    ///
+    /// Zero `rows` or `cols` count as one. A `panel_count` above the number of
+    /// cells is `InvalidConfiguration`, checked before the capacity `N`.
     pub(super) fn calculate_auto_viewports<const N: usize>(
         &self,
         total_viewport: Rectangle,
         panel_count: usize,
         spacing: u32,
     ) -> crate::error::ChartResult<Vec<Rectangle, N>> {
+        let rows = self.rows.max(1);
+        let cols = self.cols.max(1);
+        if panel_count > usize::from(rows) * usize::from(cols) {
+            return Err(crate::error::ChartError::InvalidConfiguration);
+        }
+
         let mut viewports = Vec::new();
         let mut index = 0;
 
-        'outer: for row in 0..self.rows {
-            for col in 0..self.cols {
+        'outer: for row in 0..rows {
+            for col in 0..cols {
                 if index >= panel_count {
                     break 'outer;
                 }
@@ -138,6 +151,11 @@ impl GridLayout {
     }
 
     /// Calculate viewports for all panels in order
+    ///
+    /// Positions are not checked against the grid: one outside it gives a
+    /// rectangle outside `total_viewport`, as described on
+    /// [`calculate_cell_viewport`](Self::calculate_cell_viewport). Returns
+    /// `MemoryFull` when there are more than `N` positions.
     pub fn calculate_viewports<const N: usize>(
         &self,
         total_viewport: Rectangle,

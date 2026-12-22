@@ -86,6 +86,10 @@ where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
 {
     /// Create a new pie chart with default styling
+    ///
+    /// `center` is only stored: [`draw`](Chart::draw) does not use it and
+    /// always centres the pie in the viewport (below the title area, if a
+    /// title is set).
     pub fn new(center: Point, radius: u32) -> Self {
         Self {
             style: PieChartStyle::default(),
@@ -120,12 +124,18 @@ where
         &self.config
     }
 
-    /// Set the center point
+    /// Set the stored center point
+    ///
+    /// This does not move the pie: [`draw`](Chart::draw) always centres it in
+    /// the viewport. Move or resize the viewport to place the pie.
     pub fn set_center(&mut self, center: Point) {
         self.center = center;
     }
 
-    /// Get the center point
+    /// Get the stored center point
+    ///
+    /// This is the value given to [`new`](Self::new), the builder or
+    /// [`set_center`](Self::set_center), not where the pie is drawn.
     pub fn center(&self) -> Point {
         self.center
     }
@@ -147,12 +157,18 @@ where
     ) -> ChartResult<Vec<PieSlice, 16>> {
         let mut slices = Vec::new();
 
-        // Calculate total value
-        let total: f32 = data
-            .iter()
-            .map(|point| point.y())
-            .filter(|&value: &f32| value >= 0.0) // Only positive values
-            .sum();
+        // Negative, NaN and infinite values are skipped.
+        let usable = |value: &f32| value.is_finite() && *value >= 0.0;
+        let values = || data.iter().map(|point| point.y()).filter(usable);
+
+        // Finite values can add up to infinity; they are then taken relative
+        // to the largest one. Otherwise the divisor 1 leaves them exact.
+        let mut divisor = 1.0;
+        let mut total: f32 = values().sum();
+        if !total.is_finite() {
+            divisor = values().fold(0.0, f32::max);
+            total = values().map(|value| value / divisor).sum();
+        }
 
         if total <= 0.0 {
             return Err(ChartError::InsufficientData);
@@ -163,13 +179,8 @@ where
         let mut current_angle = start_angle_rad;
 
         // Create slices
-        for point in data.iter() {
-            let value: f32 = point.y();
-            if value < 0.0 {
-                continue; // Skip negative values
-            }
-
-            let percentage = value / total;
+        for value in values() {
+            let percentage = value / divisor / total;
             let angle_span = percentage * 2.0 * core::f32::consts::PI;
             let end_angle = current_angle + angle_span;
 
@@ -1206,6 +1217,8 @@ pub struct PieChartBuilder<C: PixelColor> {
     config: ChartConfig<C>,
     center: Point,
     radius: u32,
+    /// Hole size as a percentage of the radius, resolved by `build()`.
+    donut_percentage: Option<u32>,
 }
 
 impl<C: PixelColor> PieChartBuilder<C>
@@ -1219,10 +1232,14 @@ where
             config: ChartConfig::default(),
             center: Point::new(50, 50),
             radius: 40,
+            donut_percentage: None,
         }
     }
 
-    /// Set the center point
+    /// Set the stored center point
+    ///
+    /// This does not move the pie: it is always centred in the viewport
+    /// passed to [`draw`](Chart::draw).
     pub fn center(mut self, center: Point) -> Self {
         self.center = center;
         self
@@ -1252,12 +1269,20 @@ where
     }
 
     /// Make this a donut chart with the specified inner radius
+    ///
+    /// Replaces an earlier [`donut_percentage`](Self::donut_percentage).
     pub fn donut(mut self, inner_radius: u32) -> Self {
+        self.donut_percentage = None;
         self.style.donut_inner_radius = Some(inner_radius);
         self
     }
 
     /// Make this a donut chart with inner radius as percentage of outer radius
+    ///
+    /// [`build`](ChartBuilder::build) applies the percentage to the final
+    /// radius, so this may come before or after [`radius`](Self::radius).
+    /// Replaces an earlier [`donut`](Self::donut). A later
+    /// [`PieChart::set_radius`] does not resize the hole.
     ///
     /// # Arguments
     /// * `percentage` - Inner radius as percentage (0-100) of the outer radius
@@ -1277,9 +1302,7 @@ where
     /// # }
     /// ```
     pub fn donut_percentage(mut self, percentage: u32) -> Self {
-        let percentage = percentage.min(100); // Cap at 100%
-        let inner_radius = (self.radius as f32 * percentage as f32 / 100.0) as u32;
-        self.style.donut_inner_radius = Some(inner_radius);
+        self.donut_percentage = Some(percentage.min(100)); // Cap at 100%
         self
     }
 
@@ -1321,13 +1344,17 @@ where
         self.donut_percentage(75)
     }
 
-    /// Add a border to slices
+    /// Set the border style for slices
+    ///
+    /// The style is stored, but slice borders are not drawn.
     pub fn with_border(mut self, border: BorderStyle<C>) -> Self {
         self.style.border = Some(border);
         self
     }
 
     /// Configure labels
+    ///
+    /// The style is stored, but labels are not drawn.
     pub fn labels(mut self, labels: LabelStyle) -> Self {
         self.style.labels = labels;
         self
@@ -1369,7 +1396,11 @@ where
     type Chart = PieChart<C>;
     type Error = ChartError;
 
-    fn build(self) -> Result<Self::Chart, Self::Error> {
+    fn build(mut self) -> Result<Self::Chart, Self::Error> {
+        if let Some(percentage) = self.donut_percentage {
+            let inner_radius = (self.radius as f32 * percentage as f32 / 100.0) as u32;
+            self.style.donut_inner_radius = Some(inner_radius);
+        }
         Ok(PieChart {
             style: self.style,
             config: self.config,
