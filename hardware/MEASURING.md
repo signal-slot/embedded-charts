@@ -197,9 +197,8 @@ is warm-up and is dropped, leaving N=24 >= 20) and `run 5` for the chart
 baselines. Copy-paste each block, one line at a time, waiting for `END`
 before the next line: each board buffers 128 bytes of input, and input beyond
 that can be lost without any `ERR`. Save the full terminal log. A log made by
-`hardware/run.sh` lacks the FRDM's math backend (it prints only the last
-`READY` line, `READY frdm-mcxa153`): note the backend yourself, or set
-`RUN_RAWLOG=<file>` to keep the raw output as well.
+`hardware/run.sh` has both of the FRDM's `READY` lines, so it names the math
+backend; set `RUN_RAWLOG=<file>` to keep the raw output as well.
 
 ### FRDM-MCXA153
 
@@ -314,9 +313,8 @@ Record the result in the "camera label confirmed" column.
 An `ERR ...` line is a result too: record it and do not retry blindly.
 `PANIC` (on the FRDM also `HARDFAULT pc=...`) is followed by no `END`: the
 firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
-are back at their defaults) and repeat the block. `hardware/run.sh` does not
-pass `HARDFAULT` on: it reports a missing `END` after `RUN_CMD_TIMEOUT`, and
-only the `RUN_RAWLOG` file holds the fault line.
+are back at their defaults) and repeat the block. `hardware/run.sh` prints the
+`PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`.
 
 ## 4. Tables to fill in
 
