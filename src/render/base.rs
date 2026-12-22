@@ -809,12 +809,27 @@ pub mod text {
         }
 
         /// Calculate the size of text when rendered
+        ///
+        /// The width is that of the widest line, with the font's spacing between the
+        /// characters. Lines end with `\n` or `\r\n`; every line adds the height of
+        /// a character, also an empty one.
         pub fn text_size<C>(text: &str, font: &MonoFont) -> Size {
-            let char_size = font.character_size;
-            Size::new(char_size.width * text.len() as u32, char_size.height)
+            let mut size = Size::zero();
+            for line in text.split('\n') {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                let width = (line.chars().count() as u32
+                    * (font.character_size.width + font.character_spacing))
+                    .saturating_sub(font.character_spacing);
+                size.width = size.width.max(width);
+                size.height += font.character_size.height;
+            }
+            size
         }
 
         /// Draw centered text within a rectangle
+        ///
+        /// Text with several lines is centered as one block: the widest line is in
+        /// the middle and the other lines start at the same left edge.
         pub fn draw_centered_text<C, D>(
             text: &str,
             container: Rectangle,
