@@ -66,13 +66,13 @@ unchanged keeps the check and lowers the stack.
 | streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2328 | 4261ebc7 |
 | streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2360 | 689d3cd7 |
 | pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18544 | 56a42fa7 |
-| aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4656 | 1a693a80 |
-| aggmedian | Median | 6568 | 4656 | 9420d82b |
-| aggminmax | MinMax | 6568 | 4656 | 87772324 |
-| aggfirst | First | 6568 | 4656 | d9e5f6b5 |
-| agglast | Last | 6568 | 4656 | f78bcc00 |
-| aggmax | Max | 6568 | 4656 | 87772324 |
-| aggmin | Min | 6568 | 4656 | 48ec5996 |
+| aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4424 | 1a693a80 |
+| aggmedian | Median | 6568 | 4424 | 9420d82b |
+| aggminmax | MinMax | 6568 | 4424 | 87772324 |
+| aggfirst | First | 6568 | 4424 | d9e5f6b5 |
+| agglast | Last | 6568 | 4424 | f78bcc00 |
+| aggmax | Max | 6568 | 4424 | 87772324 |
+| aggmin | Min | 6568 | 4424 | 48ec5996 |
 | downsampleiter | the same ring, `downsample_iter(4)` consumed without a buffer (new scenario, no before) | n/a | 2232 | 804a62db |
 | lttb | `downsample_lttb_into::<256>`, 256 -> 64 | 6472 | 4424 | dca0a463 |
 | uniform | `downsample_uniform_into::<256>`, 256 -> 64 | 6416 | 4376 | 2668a1de |
@@ -163,7 +163,6 @@ Regenerated on the current tip (after every cut item of plan #522, including the
 | Frame (B) | Code (B) | Function |
 |---:|---:|---|
 | 2136 | 218 | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::add_keyframe` (takes the 2 KiB series by value, see O10) |
-| 240 | 3132 | `core::slice::sort::unstable::quicksort::<f32, ..>` (median sort in `StaticDataSeries<Point2D,256>::aggregate_group`) |
 | 176 | 574 | `StaticDataSeries<IntPoint,256>::merge_in_place` (`sort_by_x`) |
 | 152 | 136 | `MemoryPoolManager<16,8,4,2>::total_memory_usage` |
 | 96 | 240 | `MemoryPoolManager<16,8,4,2>::all_stats` |
@@ -185,13 +184,9 @@ Regenerated on the current tip (after every cut item of plan #522, including the
 | 40 | 162 | `DataBounds<f32,f32>::nice_bounds` |
 | 32 | 92 | `interaction::clamp_size` |
 | 32 | 120 | `interaction::clamp_axis` |
-| 32 | 156 | `sort::shared::pivot::median3_rec::<f32, ..>` |
 | 32 | 78 | `Point2D as Interpolatable>::interpolate` |
 | 32 | 544 | `DataBounds<f32,f32>::nice_bounds::nice_number` |
 | 24 | 56 | `series::merge_sort_in_place::<IntPoint, i32, ..>` (`sort_by_x`) |
-| 24 | 156 | `sort::unstable::ipnsort::<f32, ..>` |
-| 24 | 152 | `sort::unstable::heapsort::<f32, ..>` |
-| 24 | 104 | `sort::shared::smallsort::insertion_sort_shift_left::<f32, ..>` |
 | 24 | 80 | `DataViewport::zoom_level` |
 | 24 | 78 | `RingBuffer<Point2D,256>::rate_of_change` |
 | 16 | 46 | `MemoryStats::utilization_percent` |
@@ -203,7 +198,7 @@ Regenerated on the current tip (after every cut item of plan #522, including the
 | 0 | 58-60 | `MemoryPool<N,M>::fragmentation_percent` (4 instances) |
 | 0 | 78 | `SlidingWindowSeries<Point2D,256>::push` |
 
-Reading: the only library frame over 240 B is `add_keyframe` (2136 B: it takes a whole series by value, O10); no other separate library function has a frame over 240 B (`quicksort`) and none is over 3.2 KiB of code (the f32 sort, a core generic). The sort of `sort_by_x` is now `merge_in_place` and `merge_sort_in_place` (176 B and 24 B frames, no scratch buffer). The stack cost is in the scenario functions below, where library code was inlined and the const-capacity data lives.
+Reading: the only library frame over 240 B is `add_keyframe` (2136 B: it takes a whole series by value, O10); no other separate library function has a frame over 240 B and none is over 3.2 KiB of code. The median sort (`quicksort`, `median3_rec`, `ipnsort`, `heapsort`, `insertion_sort_shift_left` over `f32`) is gone: `Median` no longer sorts, see Known issues. The sort of `sort_by_x` is now `merge_in_place` and `merge_sort_in_place` (176 B and 24 B frames, no scratch buffer). The stack cost is in the scenario functions below, where library code was inlined and the const-capacity data lives.
 
 ### Scenario functions (library code inlined; frame, code size)
 
@@ -295,9 +290,16 @@ O4 was not used (see the id note below).
   field of `StreamingConfig`, in padding, so no `size_of` changed. Stack
   peak, same harness run, base vs fix: `streambuffer` 2328 -> 2328 (check
   4261ebc7 unchanged), `streamsource` 2360 -> 2360 (689d3cd7 unchanged).
-- `aggregate` with `Median` keeps only the first 32 points of a group
-  (`heapless::Vec<_, 32>` for the coordinates); larger groups silently drop
-  the rest. Still present.
+- `aggregate` with `Median` kept only the first 32 points of a group
+  (`heapless::Vec<_, 32>` for the coordinates); larger groups silently dropped
+  the rest. **Fixed**: `aggregate_group` now finds the k-th smallest of each
+  coordinate by counting (`kth_smallest`: the candidate `c` with
+  `count(< c) <= k < count(<= c)` under `f32::total_cmp`), O(n^2) comparisons,
+  O(1) stack, no buffer and no sort, so the median is exact for any group size
+  up to the series capacity. Stack, same harness run base vs fix: `aggmedian`
+  4656 -> 4424 B (check `9420d82b` unchanged: the harness groups are 4 points);
+  every `aggregate_into` scenario fell to 4424 B because they share the
+  function. Regression test: `tests/aggregation_median_large_group.rs`.
 
 Candidates with no measured cost:
 
