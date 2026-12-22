@@ -1,11 +1,9 @@
 name: Performance Benchmarks
 
-# Pull requests run only a light subset (simple_benchmarks and the memory matrix).
-# The full suite and the analysis jobs run on push to main, the weekly schedule
-# and manual dispatch.
+# Weekly and on demand only: a full run costs about 50 runner-minutes. That the
+# benchmarks compile is checked on every push and pull request by the "Benches
+# build" job of features.yml.
 on:
-  push:
-    branches: [ main ]
   schedule:
     # Run benchmarks weekly on Sunday at 3 AM UTC
     - cron: '0 3 * * 0'
@@ -16,7 +14,7 @@ on:
         required: false
         default: 'main'
 
-# Benchmarks only matter for the newest commit of main.
+# A newer run on the same ref replaces the older one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -26,71 +24,8 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  benchmark-light:
-    name: Light Benchmarks (pull requests)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Cache cargo registry, git index and build
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-bench-light-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-bench-light-
-          ${{ runner.os }}-cargo-
-
-    - name: Install system dependencies
-      run: |
-        bash scripts/apt_install.sh libsdl2-dev
-
-    - name: Run light benchmarks
-      run: cargo bench --all-features --bench simple_benchmarks
-
-    - name: Upload benchmark results
-      uses: actions/upload-artifact@v7
-      with:
-        name: benchmark-light-results
-        path: target/criterion
-        retention-days: 30
-
-    # Comment on PR with performance changes (if significant)
-    - name: Comment PR with benchmark results
-      # Dependabot and fork PRs get a read-only token and cannot comment
-      if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const comment = `## Performance Benchmark Results
-
-          A light benchmark subset (simple_benchmarks plus memory_benchmarks) has been run for this PR.
-          The full suite and the analysis jobs run on push to main, the weekly schedule and manual dispatch.
-
-          Full results are available as artifacts in the [Actions tab](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
-
-          To run benchmarks locally:
-          \`\`\`bash
-          cargo bench --all-features
-          \`\`\``;
-
-          await github.rest.issues.createComment({
-            issue_number: context.issue.number,
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            body: comment
-          });
-
   benchmark-full:
     name: Full Benchmarks
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -171,7 +106,6 @@ jobs:
 
   test-timing:
     name: Test Timing
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -195,33 +129,37 @@ jobs:
       run: |
         bash scripts/apt_install.sh libsdl2-dev
 
+    # shell: bash sets pipefail, so a failing cargo test fails the step even
+    # though its output is piped. The full output goes to test-timing.log.
     - name: Run benchmark tests (performance tests)
+      shell: bash
       run: |
         echo "## Performance Test Results" > benchmark-results.md
         echo "" >> benchmark-results.md
 
         # Run tests in release mode for performance measurement
         echo "### Default features performance" >> benchmark-results.md
-        time cargo test --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+        time cargo test --release --no-fail-fast 2>&1 | tee -a test-timing.log | grep "finished in" | tee -a benchmark-results.md
         echo "" >> benchmark-results.md
 
         echo "### All features performance" >> benchmark-results.md
-        time cargo test --all-features --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+        time cargo test --all-features --release --no-fail-fast 2>&1 | tee -a test-timing.log | grep "finished in" | tee -a benchmark-results.md
         echo "" >> benchmark-results.md
 
         echo "### Minimal features performance" >> benchmark-results.md
-        time cargo test --no-default-features --features "integer-math" --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+        time cargo test --no-default-features --features "integer-math" --release --no-fail-fast 2>&1 | tee -a test-timing.log | grep "finished in" | tee -a benchmark-results.md
 
     - name: Upload test timing results
       uses: actions/upload-artifact@v7
       if: always()
       with:
         name: test-timing-results
-        path: benchmark-results.md
+        path: |
+          benchmark-results.md
+          test-timing.log
 
   memory-usage:
     name: Memory Usage Analysis
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -284,7 +222,6 @@ jobs:
 
   compile-time:
     name: Compile Time Analysis
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -308,7 +245,9 @@ jobs:
       run: |
         bash scripts/apt_install.sh libsdl2-dev
 
+    # shell: bash sets pipefail, so a failing cargo build fails the step.
     - name: Measure compile times
+      shell: bash
       run: |
         echo "## Compile Time Analysis" > compile-time-report.md
         echo "" >> compile-time-report.md
@@ -318,17 +257,17 @@ jobs:
 
         # Measure compile time for different feature sets
         echo "### Default features" >> compile-time-report.md
-        time cargo build --timings=html,json 2>&1 | tee -a compile-time-report.md
+        time cargo build --timings 2>&1 | tee -a compile-time-report.md
         echo "" >> compile-time-report.md
 
         cargo clean
         echo "### Minimal embedded features" >> compile-time-report.md
-        time cargo build --no-default-features --features "integer-math,minimal-memory" --timings=html,json 2>&1 | tee -a compile-time-report.md
+        time cargo build --no-default-features --features "integer-math,minimal-memory" --timings 2>&1 | tee -a compile-time-report.md
         echo "" >> compile-time-report.md
 
         cargo clean
         echo "### All features" >> compile-time-report.md
-        time cargo build --all-features --timings=html,json 2>&1 | tee -a compile-time-report.md
+        time cargo build --all-features --timings 2>&1 | tee -a compile-time-report.md
 
     - name: Upload compile time analysis
       uses: actions/upload-artifact@v7
