@@ -511,7 +511,7 @@ expect "check: the reference cargo fails" 2 '' \
 if command -v script >/dev/null; then
     # A second fake probe-rs. FW_BOOT: the boot output (one write).
     # FW_MODE: gone (exits before READY), die (exits on the first command),
-    # hang (never answers).
+    # hang (never answers). FW_REPLY: the answer to a command (one write).
     cat >"$tmp/fw" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = --version ] && { echo "probe-rs 0.32.0 (fake)"; exit 0; }
@@ -530,7 +530,7 @@ while IFS= read -r -n1 -d '' c; do
     case ${FW_MODE:-} in
     die) exit 1 ;;
     hang) ;;
-    *) printf 'SCENARIO name=line32\nEND\n' ;;
+    *) printf '%b' "${FW_REPLY:-SCENARIO name=line32\nEND\n}" ;;
     esac
 done
 while :; do sleep 1; done
@@ -564,6 +564,35 @@ EOF
     fwrun "run: the session ends before END" 2 "$ready" 'the session ended before END' list FW_MODE=die
     fwrun "run: the session ends before READY" 2 '' 'the session ended before READY' list FW_MODE=gone
     fwrun "run: a command of only ';' is refused" 2 '' 'no command' ';'
+    # A fault behind END, in the same write, fails the run like one before it.
+    for fault in 'HARDFAULT pc=1' 'PANIC at src/main.rs:1:1: late'; do
+        for cmds in list 'list; list'; do
+            fwrun "run: ${fault%% *} after END, commands '$cmds'" 2 "$ready\n$reply\n$fault" "$fault" "$cmds" \
+                FW_REPLY="$reply\n$fault\n"
+            if [ "$(cat "$tmp/fw.got")" != list ]; then
+                fail "run: ${fault%% *} after END: a command was sent after the fault"
+            fi
+        done
+    done
+    # A fault that shows up only when the session is told to stop.
+    cat >"$tmp/late-script" <<'EOF'
+#!/usr/bin/env bash
+trap 'printf "HARDFAULT pc=2\n"; exit 0' TERM
+printf 'READY board=frdm-mcxa153 backend=micromath\n'
+IFS= read -r -d $'\r' line
+printf 'END\n'
+while :; do sleep 0.1; done
+EOF
+    chmod +x "$tmp/late-script"
+    rc=0
+    env "${fwenv[@]}" SCRIPT="$tmp/late-script" timeout 30 "$run" frdm-mcxa153 list \
+        >"$tmp/late.out" 2>"$tmp/late.err" || rc=$?
+    if [ "$rc" = 2 ] && [ "$(cat "$tmp/late.out")" = "$(printf '%b' "$ready\nEND\nHARDFAULT pc=2")" ]; then
+        pass "run: a fault during the shutdown is reported"
+    else
+        fail "run: a fault during the shutdown (exit $rc)"
+        sed 's/^/     | /' "$tmp/late.out" "$tmp/late.err"
+    fi
     # A session that ignores SIGTERM is killed. util-linux script would end
     # its child by itself, so the fake stands in for script here.
     cat >"$tmp/stuck-script" <<'EOF'
