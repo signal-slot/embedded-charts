@@ -443,12 +443,13 @@ where
         target: &mut D,
         data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
         data_bounds: &DataBounds<f32, f32>,
+        config: &ChartConfig<C>,
         viewport: Rectangle,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        let draw_area = self.config.margins.apply_to(viewport);
+        let draw_area = config.margins.apply_to(viewport);
 
         let data_count = data.len();
         if data_count == 0 {
@@ -693,7 +694,7 @@ where
         let data_bounds = data.bounds()?;
 
         // Compute and draw each bar in turn
-        self.draw_bars(target, data, &data_bounds, viewport)
+        self.draw_bars(target, data, &data_bounds, config, viewport)
     }
 }
 
