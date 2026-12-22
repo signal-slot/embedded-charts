@@ -568,7 +568,16 @@ pub mod config {
     }
 }
 
-/// Compiles the Rust examples of `README.md` as doctests.
-#[cfg(doctest)]
+/// Compiles the Rust examples of `README.md` as doctests, when the features
+/// that they use are enabled (`cargo test --doc --all-features`).
+#[cfg(all(
+    doctest,
+    feature = "line",
+    feature = "bar",
+    feature = "pie",
+    feature = "animations",
+    feature = "heatmap",
+    feature = "interaction"
+))]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
