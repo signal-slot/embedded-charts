@@ -116,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A NaN or infinite pie `start_angle` no longer makes the pie disappear.** `draw` returned `Ok(())` and drew no slice; such an angle is now treated as the default, 0 degrees, also with anti-aliasing.
 - **Pie chart: no `i32` overflow at extreme viewports.** `PieChart::draw` added the viewport origin and half its size without saturating, so a viewport near `i32::MAX` or `i32::MIN` panicked in debug builds.
 - **A pie at negative coordinates is drawn whole.** On a draw target whose bounding box starts left of or above 0 (for example a translated target), the slices lost every pixel at a negative `x` or `y` when not anti-aliased, while the donut hole was still drawn. Slices are now limited only by the target's bounding box.
+- **No dot in the middle of a solid pie.** Without anti-aliasing, `PieChart` left its exact centre pixel undrawn, so the background showed through as a one-pixel hole. The pixel now has the colour of the slice right of it, also with a donut hole radius of 0. No other pixel changes, a donut keeps its hole, and no draw call is added. The `pie5` frame check value becomes `0a974213` (1522 lit pixels, was `1d158da2`, 1521).
 - **`aggregate` with `Median` no longer panics on NaN values.** The coordinates are sorted with a total order.
 - **`aggregate` no longer overflows with a huge `min_group_size`.** The group end index saturates.
 - **`aggregate` no longer divides by zero when `target_points` is 0.** The target is treated as 1.
