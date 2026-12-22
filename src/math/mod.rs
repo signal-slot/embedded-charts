@@ -533,6 +533,15 @@ mod tests {
     }
 
     #[test]
+    fn floor_f32_rounds_towards_minus_infinity() {
+        assert_eq!(floor_f32(1.5), 1.0);
+        assert_eq!(floor_f32(-1.5), -2.0);
+        assert_eq!(floor_f32(2.0), 2.0);
+        assert_eq!(floor_f32(1.0e10), 1.0e10);
+        assert_eq!(floor_f32(f32::INFINITY), f32::INFINITY);
+    }
+
+    #[test]
     fn test_trigonometric_functions() {
         let angle = 0.0f32.to_number();
 
