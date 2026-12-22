@@ -1932,6 +1932,7 @@ pub struct embedded_charts::chart::GaugeChartBuilder<C: embedded_graphics_core::
 impl<C> embedded_charts::chart::GaugeChartBuilder<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::add_threshold_zone(self, f32, f32, C) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::build(self) -> embedded_charts::error::ChartResult<embedded_charts::chart::GaugeChart<C>>
+pub fn embedded_charts::chart::GaugeChartBuilder<C>::clear_threshold_zones(self) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::gauge_type(self, embedded_charts::chart::GaugeType) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::needle_style(self, embedded_charts::chart::NeedleShape, C, f32, u32) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::new() -> Self
@@ -7691,6 +7692,7 @@ pub struct embedded_charts::prelude::GaugeChartBuilder<C: embedded_graphics_core
 impl<C> embedded_charts::chart::GaugeChartBuilder<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::add_threshold_zone(self, f32, f32, C) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::build(self) -> embedded_charts::error::ChartResult<embedded_charts::chart::GaugeChart<C>>
+pub fn embedded_charts::chart::GaugeChartBuilder<C>::clear_threshold_zones(self) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::gauge_type(self, embedded_charts::chart::GaugeType) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::needle_style(self, embedded_charts::chart::NeedleShape, C, f32, u32) -> Self
 pub fn embedded_charts::chart::GaugeChartBuilder<C>::new() -> Self
