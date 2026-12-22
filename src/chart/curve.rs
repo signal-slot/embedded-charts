@@ -26,6 +26,15 @@ use embedded_graphics::{draw_target::DrawTarget, prelude::*};
 /// - Integration with existing chart styling and theming
 /// - Support for markers, area fills, and grid systems
 ///
+/// # Limits
+///
+/// The interpolated curve may have at most 256 points: `segments *
+/// max(subdivisions, 1) + 1`, where an open curve through `n` points has
+/// `n - 1` segments and a closed one has `n`. That is 32 data points at the
+/// default 8 subdivisions, and 8 at 32. Above it, [`Chart::draw`] returns
+/// [`ChartError::MemoryFull`] and draws nothing: use fewer subdivisions or
+/// downsample the data.
+///
 /// # Margins
 ///
 /// The curve, its markers, the axes and the grid are placed with the margins
@@ -328,7 +337,9 @@ where
     /// Set the number of subdivisions between data points.
     ///
     /// Higher values create smoother curves but require more memory and processing.
-    /// Recommended range: 4-20 subdivisions.
+    /// Recommended range: 4-20 subdivisions. The value is limited to 2-32; with
+    /// `s` subdivisions an open curve can have at most `255 / s + 1` data points
+    /// (see the limits of [`CurveChart`]).
     ///
     /// # Arguments
     /// * `subdivisions` - Number of interpolated points between each pair of data points
