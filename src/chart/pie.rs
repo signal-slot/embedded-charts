@@ -259,15 +259,11 @@ where
         // Pixels whose centre is within `r + 0.5` of the centre.
         let limit = r.saturating_mul(r).saturating_add(r);
 
-        // Rows and columns inside the target (and, as before, never at
-        // negative coordinates).
+        // Rows and columns inside the target, and within `i32`.
         let bounds = target.bounding_box();
-        let (x_lo, y_lo) = (
-            (bounds.top_left.x as i64).max(0),
-            (bounds.top_left.y as i64).max(0),
-        );
-        let x_hi = bounds.top_left.x as i64 + bounds.size.width as i64 - 1;
-        let y_hi = bounds.top_left.y as i64 + bounds.size.height as i64 - 1;
+        let (x_lo, y_lo) = (bounds.top_left.x as i64, bounds.top_left.y as i64);
+        let x_hi = (x_lo + bounds.size.width as i64 - 1).min(i32::MAX as i64);
+        let y_hi = (y_lo + bounds.size.height as i64 - 1).min(i32::MAX as i64);
 
         let err = |_| ChartError::RenderingError;
         let y_start = (cy - r).max(y_lo);
@@ -652,8 +648,9 @@ where
         let limit = reach.saturating_mul(reach);
         let bounds = target.bounding_box();
         let (x_lo, y_lo) = (bounds.top_left.x as i64, bounds.top_left.y as i64);
-        let x_hi = x_lo + bounds.size.width as i64 - 1;
-        let y_hi = y_lo + bounds.size.height as i64 - 1;
+        // `draw_aa_row` steps one past the last column in `i32`.
+        let x_hi = (x_lo + bounds.size.width as i64 - 1).min(i32::MAX as i64 - 1);
+        let y_hi = (y_lo + bounds.size.height as i64 - 1).min(i32::MAX as i64);
         let err = |_| ChartError::RenderingError;
         for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
             let dy = y - cy;
