@@ -9,7 +9,7 @@
 use embedded_charts::{
     chart::{
         traits::{Chart, ChartBuilder, ChartConfig},
-        PieChart,
+        PieChart, PieChartBuilder,
     },
     data::{point::Point2D, series::StaticDataSeries},
     error::{ChartError, ChartResult},
@@ -166,4 +166,41 @@ fn finite_values_whose_sum_overflows_keep_their_shares() {
     assert_same(&[max, max], &[1.0, 1.0]);
     assert_same(&[max, max / 2.0, max / 2.0], &[2.0, 1.0, 1.0]);
     assert_same(&[max / 2.0, f32::NAN, max, max / 2.0], &[1.0, 2.0, 1.0]);
+}
+
+fn donut(steps: impl Fn(PieChartBuilder<Rgb565>) -> PieChartBuilder<Rgb565>) -> PieChart<Rgb565> {
+    steps(PieChart::builder()).build().unwrap()
+}
+
+fn inner(chart: &PieChart<Rgb565>) -> Option<u32> {
+    chart.style().donut_inner_radius
+}
+
+#[test]
+fn donut_percentage_and_radius_give_the_same_chart_in_either_order() {
+    let first = donut(|b| b.donut_percentage(40).radius(RADIUS));
+    let last = donut(|b| b.radius(RADIUS).donut_percentage(40));
+    assert_eq!(inner(&first), Some(12));
+    assert_eq!(inner(&last), Some(12));
+    assert!(render(&first, &[1.0, 2.0]).unwrap() == render(&last, &[1.0, 2.0]).unwrap());
+
+    for (chart, want) in [
+        (donut(|b| b.balanced_donut().radius(100)), 50),
+        (donut(|b| b.thin_donut().radius(100)), 25),
+        (donut(|b| b.thick_donut().radius(100)), 75),
+        // No radius given: a share of the default 40.
+        (donut(|b| b.donut_percentage(50)), 20),
+        // The last radius counts.
+        (donut(|b| b.radius(10).donut_percentage(50).radius(100)), 50),
+    ] {
+        assert_eq!(inner(&chart), Some(want));
+    }
+}
+
+#[test]
+fn last_donut_call_wins() {
+    let pixels = donut(|b| b.donut_percentage(50).donut(7).radius(100));
+    assert_eq!(inner(&pixels), Some(7));
+    let percentage = donut(|b| b.donut(7).donut_percentage(50).radius(100));
+    assert_eq!(inner(&percentage), Some(50));
 }
