@@ -246,7 +246,9 @@ pub struct ErrorBarStyle<C: PixelColor> {
     pub color: C,
     /// Whisker stroke width in pixels
     pub line_width: u32,
-    /// Cap length in pixels (0 disables caps)
+    /// Cap length in pixels (0 disables caps). A cap is centred on its whisker;
+    /// for an even length the extra pixel is to the left of a y whisker and
+    /// above an x whisker.
     pub cap_width: u32,
 }
 
@@ -373,20 +375,43 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
         let vy1 = (vy0 as i64 + viewport.size.height as i64 - 1)
             .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-        let half = (self.style.cap_width / 2).min(i32::MAX as u32) as i32;
+        // Cap pixels before (left of, above) and after the whisker.
+        let side = |n: u32| n.min(i32::MAX as u32) as i32;
+        let before = side(self.style.cap_width / 2);
+        let after = side(self.style.cap_width.saturating_sub(1) / 2);
         let cap = self.style.cap_width > 0;
 
         // Every whisker and cap is axis-aligned, so it is one `fill_solid`
         // rectangle (a single window set-up) with the pixels of the styled
         // `Line`, cut to the viewport because the stroke reaches past the
         // centre line. Width 0 draws nothing.
-        let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
-            match axis_line_rect(a, b, width).and_then(|r| clip_to(r, viewport)) {
+        let fill = |rect: Option<Rectangle>, target: &mut D| -> ChartResult<()> {
+            match rect.and_then(|r| clip_to(r, viewport)) {
                 Some(rect) => target
                     .fill_solid(&rect, self.style.color)
                     .map_err(|_| ChartError::RenderingError),
                 None => Ok(()),
             }
+        };
+        let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
+            fill(axis_line_rect(a, b, width), target)
+        };
+        // Caps are not drawn with `line`: a vertical cap of one pixel has equal
+        // ends, which `axis_line_rect` takes for a horizontal line. The stroke
+        // is placed as for a line drawn rightwards or downwards.
+        let h_cap = |x: i32, y: i32, target: &mut D| -> ChartResult<()> {
+            let start = x.saturating_sub(before).max(vx0);
+            let len = x.saturating_add(after).min(vx1).abs_diff(start);
+            let top = y.saturating_sub((width / 2) as i32);
+            let size = Size::new(len.saturating_add(1), width);
+            fill(Some(Rectangle::new(Point::new(start, top), size)), target)
+        };
+        let v_cap = |x: i32, y: i32, target: &mut D| -> ChartResult<()> {
+            let start = y.saturating_sub(before).max(vy0);
+            let len = y.saturating_add(after).min(vy1).abs_diff(start);
+            let left = x.saturating_sub((width.saturating_sub(1) / 2) as i32);
+            let size = Size::new(width, len.saturating_add(1));
+            fill(Some(Rectangle::new(Point::new(left, start), size)), target)
         };
 
         for p in data.iter() {
@@ -405,18 +430,10 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
             if cap {
                 if top.y >= vy0 && top.y <= vy1 {
-                    line(
-                        Point::new(c.x.saturating_sub(half).max(vx0), top.y),
-                        Point::new(c.x.saturating_add(half).min(vx1), top.y),
-                        target,
-                    )?;
+                    h_cap(c.x, top.y, target)?;
                 }
                 if bot.y <= vy1 && bot.y >= vy0 {
-                    line(
-                        Point::new(c.x.saturating_sub(half).max(vx0), bot.y),
-                        Point::new(c.x.saturating_add(half).min(vx1), bot.y),
-                        target,
-                    )?;
+                    h_cap(c.x, bot.y, target)?;
                 }
             }
             if let Some((xl, xh)) = e.x {
@@ -426,18 +443,10 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
                 line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
                 if cap {
                     if l.x >= vx0 && l.x <= vx1 {
-                        line(
-                            Point::new(l.x, c.y.saturating_sub(half).max(vy0)),
-                            Point::new(l.x, c.y.saturating_add(half).min(vy1)),
-                            target,
-                        )?;
+                        v_cap(l.x, c.y, target)?;
                     }
                     if r.x <= vx1 && r.x >= vx0 {
-                        line(
-                            Point::new(r.x, c.y.saturating_sub(half).max(vy0)),
-                            Point::new(r.x, c.y.saturating_add(half).min(vy1)),
-                            target,
-                        )?;
+                        v_cap(r.x, c.y, target)?;
                     }
                 }
             }
@@ -490,7 +499,7 @@ impl<C: PixelColor> ErrorBarRendererBuilder<C> {
         self
     }
 
-    /// Cap length in pixels (0 = no caps)
+    /// Cap length in pixels (0 = no caps), see [`ErrorBarStyle::cap_width`]
     pub fn cap_width(mut self, width: u32) -> Self {
         self.style.cap_width = width;
         self

@@ -232,23 +232,23 @@ fn error_bar_pixels_are_pinned() {
 const EXPECTED: [(u64, u32); 8] = [
     (0x2336433d3a4e7e94, 263),  // bin_caps5
     (0x7e82401ec2733ba5, 218),  // bin_nocap
-    (0x521b4dffe369b145, 1014), // bin_thick_cap8
-    (0x578f1eaed91c9635, 298),  // bin_clipped
+    (0x3188b7f4549b4015, 948),  // bin_thick_cap8
+    (0xd19a50df75e3cf65, 282),  // bin_clipped
     (0xc8e07a8c988625ed, 848),  // rgb_caps5
     (0x56613df07db470d3, 799),  // rgb_nocap
-    (0x3ec5c8d62decc097, 2769), // rgb_thick_cap8
-    (0xcd8ac7e564d95c71, 802),  // rgb_clipped
+    (0x6508c863354e436b, 2703), // rgb_thick_cap8
+    (0x4f8c9d0dc70ab4ed, 788),  // rgb_clipped
 ];
 #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
 const EXPECTED: [(u64, u32); 8] = [
     (0x2336433d3a4e7e94, 263),  // bin_caps5
     (0x7e82401ec2733ba5, 218),  // bin_nocap
-    (0x521b4dffe369b145, 1014), // bin_thick_cap8
-    (0x578f1eaed91c9635, 298),  // bin_clipped
+    (0x3188b7f4549b4015, 948),  // bin_thick_cap8
+    (0xd19a50df75e3cf65, 282),  // bin_clipped
     (0xc8e07a8c988625ed, 848),  // rgb_caps5
     (0x56613df07db470d3, 799),  // rgb_nocap
-    (0x3ec5c8d62decc097, 2769), // rgb_thick_cap8
-    (0xcd8ac7e564d95c71, 802),  // rgb_clipped
+    (0x6508c863354e436b, 2703), // rgb_thick_cap8
+    (0x4f8c9d0dc70ab4ed, 788),  // rgb_clipped
 ];
 #[cfg(all(
     feature = "fixed-point",
@@ -257,12 +257,12 @@ const EXPECTED: [(u64, u32); 8] = [
 const EXPECTED: [(u64, u32); 8] = [
     (0x2336433d3a4e7e94, 263),  // bin_caps5
     (0x7e82401ec2733ba5, 218),  // bin_nocap
-    (0x521b4dffe369b145, 1014), // bin_thick_cap8
-    (0x578f1eaed91c9635, 298),  // bin_clipped
+    (0x3188b7f4549b4015, 948),  // bin_thick_cap8
+    (0xd19a50df75e3cf65, 282),  // bin_clipped
     (0xc8e07a8c988625ed, 848),  // rgb_caps5
     (0x56613df07db470d3, 799),  // rgb_nocap
-    (0x3ec5c8d62decc097, 2769), // rgb_thick_cap8
-    (0xcd8ac7e564d95c71, 802),  // rgb_clipped
+    (0x6508c863354e436b, 2703), // rgb_thick_cap8
+    (0x4f8c9d0dc70ab4ed, 788),  // rgb_clipped
 ];
 #[cfg(all(
     feature = "cordic-math",
@@ -275,12 +275,12 @@ const EXPECTED: [(u64, u32); 8] = [
 const EXPECTED: [(u64, u32); 8] = [
     (0x2336433d3a4e7e94, 263),  // bin_caps5
     (0x7e82401ec2733ba5, 218),  // bin_nocap
-    (0x521b4dffe369b145, 1014), // bin_thick_cap8
-    (0x578f1eaed91c9635, 298),  // bin_clipped
+    (0x3188b7f4549b4015, 948),  // bin_thick_cap8
+    (0xd19a50df75e3cf65, 282),  // bin_clipped
     (0xc8e07a8c988625ed, 848),  // rgb_caps5
     (0x56613df07db470d3, 799),  // rgb_nocap
-    (0x3ec5c8d62decc097, 2769), // rgb_thick_cap8
-    (0xcd8ac7e564d95c71, 802),  // rgb_clipped
+    (0x6508c863354e436b, 2703), // rgb_thick_cap8
+    (0x4f8c9d0dc70ab4ed, 788),  // rgb_clipped
 ];
 #[cfg(all(
     feature = "integer-math",
@@ -294,12 +294,12 @@ const EXPECTED: [(u64, u32); 8] = [
 const EXPECTED: [(u64, u32); 8] = [
     (0x2336433d3a4e7e94, 263),  // bin_caps5
     (0x7e82401ec2733ba5, 218),  // bin_nocap
-    (0x521b4dffe369b145, 1014), // bin_thick_cap8
-    (0x578f1eaed91c9635, 298),  // bin_clipped
+    (0x3188b7f4549b4015, 948),  // bin_thick_cap8
+    (0xd19a50df75e3cf65, 282),  // bin_clipped
     (0xc8e07a8c988625ed, 848),  // rgb_caps5
     (0x56613df07db470d3, 799),  // rgb_nocap
-    (0x3ec5c8d62decc097, 2769), // rgb_thick_cap8
-    (0xcd8ac7e564d95c71, 802),  // rgb_clipped
+    (0x6508c863354e436b, 2703), // rgb_thick_cap8
+    (0x4f8c9d0dc70ab4ed, 788),  // rgb_clipped
 ];
 
 // Baselines already on main (frame hashes and per-colour counts).
@@ -531,10 +531,10 @@ mod main_baseline {
         ("off_nocap_w1", 0xd0ccc82ca7272660, 160, 0, 0, 4, 162),
         ("off_cap_w3", 0x35680a9034645d63, 528, 0, 0, 8, 570),
         ("off_nocap_w3", 0x9b3592c6c54986d4, 468, 0, 0, 4, 486),
-        ("both_cap_w2", 0x4f46e34d3816e00d, 132, 0, 0, 6, 148),
-        ("off_cap_w2", 0x1c0fcbd81273090b, 360, 0, 0, 8, 380),
-        ("horiz_cap_w2", 0x586caf6ed2726b94, 122, 0, 0, 12, 194),
-        ("vert_cap_w4", 0x6f517f8c767914dd, 288, 0, 0, 6, 328),
+        ("both_cap_w2", 0x239affbe6325637d, 124, 0, 0, 6, 140),
+        ("off_cap_w2", 0xf51ae4183c0f2a37, 352, 0, 0, 8, 372),
+        ("horiz_cap_w2", 0xcffd2d75984a78ce, 114, 0, 0, 12, 178),
+        ("vert_cap_w4", 0x66d8647b7bb5c6c5, 272, 0, 0, 6, 312),
     ];
 
     #[test]
