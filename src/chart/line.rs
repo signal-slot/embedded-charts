@@ -642,20 +642,28 @@ where
 
         let draw_area = self.margins.apply_to(viewport);
 
+        // Subtract in `f32`, as `transform_point` does.
         let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
-            f32::from_number(data_x - min_x) / f32::from_number(max_x - min_x)
+            (f32::from_number(data_x) - f32::from_number(min_x))
+                / (f32::from_number(max_x) - f32::from_number(min_x))
         } else {
             0.5
         };
         let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
-            f32::from_number(data_y - min_y) / f32::from_number(max_y - min_y)
+            (f32::from_number(data_y) - f32::from_number(min_y))
+                / (f32::from_number(max_y) - f32::from_number(min_y))
         } else {
             0.5
         };
 
         let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
-        let screen_y = (draw_area.top_left.y + draw_area.size.height as i32 - 1) as f32
-            - norm_y * (draw_area.size.height as f32 - 1.0);
+        // Saturating: the viewport may sit at the `i32` limits.
+        let bottom = draw_area
+            .top_left
+            .y
+            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
+            .saturating_sub(1);
+        let screen_y = bottom as f32 - norm_y * (draw_area.size.height as f32 - 1.0);
         (screen_x, screen_y)
     }
 
