@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Board session tools
+- **`hardware/run.sh` ignores NUL bytes in board output:** with gawk or mawk, an `END` or `READY` line with a NUL byte was not recognised (the run ended with `no END within ...s`, or the saved log lacked the line), and check mode reported a false `DIFF`. This is a host tool, not part of the published library.
+
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
