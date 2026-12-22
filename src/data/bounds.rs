@@ -90,10 +90,18 @@ where
     }
 
     /// Expand bounds to include a new point
+    ///
+    /// A point with a NaN coordinate is skipped as a whole, as
+    /// [`calculate_bounds`] does: its other coordinate does not count either.
     pub fn expand_to_include<P>(&mut self, point: &P)
     where
         P: DataPoint<X = X, Y = Y>,
     {
+        // Only NaN differs from itself.
+        #[allow(clippy::eq_op)]
+        if point.x() != point.x() || point.y() != point.y() {
+            return;
+        }
         if point.x() < self.min_x {
             self.min_x = point.x();
         }
