@@ -3,7 +3,8 @@
 Which checksum should a kernel scenario print? This host program answers that
 for the `k_sqrt`, `k_sin`, `k_cos`, `k_line` and `k_rect` scenarios of
 [`../MEASURING.md`](../MEASURING.md), for both board firmwares. The chart
-scenarios are covered by `../chart-bench/examples/reference.rs`.
+scenarios `line`, `bar` and `pie` are computed by `../chart-bench`, the code
+its `examples/reference.rs` uses; `check` compares them too.
 
 **Everything here is computed on the host.** Nothing it prints is a board
 result or a measurement.
@@ -15,6 +16,8 @@ Run it in this directory:
 ```sh
 cargo run --release -- frdm-mcxa153            # or m5stack-core-basic
 cargo run --release -- frdm-mcxa153 check board.log
+cargo run --release -- frdm-mcxa153 check --partial board.log
+cargo run --release -- --help
 ```
 
 Without `check` it prints one line for each kernel scenario and switch value in
@@ -25,25 +28,45 @@ RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=0 cycles=- stack=- f
 RUN scn=k_sqrt platform=native renderer=- i=0 us=- fnv=<8 hex>
 ```
 
-`check` reads a saved terminal log and prints for every kernel `RUN` line:
+`check` reads a saved terminal log and prints for every `RUN scn=` line,
+kernel or chart:
 
-- `MATCH`: `fnv` (on the FRDM also `lit`) is the expected one;
+- `MATCH`: `fnv` (on the FRDM also `lit`) is the expected one. For a chart line
+  of the M5Stack, `fnv` is compared with chart-bench's `draw=`;
 - `DIFF`: it is not; both values are shown;
 - `NOREF`: there is nothing to compare with (unknown scenario or switch value,
   a line of the other board, or a damaged line).
 
-A summary follows. Chart scenarios and all other lines are ignored. Lines may
-end in LF, CRLF or CR, and a prompt or timestamp before `RUN` does not matter.
-On the FRDM only the switch named after the scenario counts (`sqrt=` for
-`k_sqrt`): the other four do not affect it.
+It also reports what else shows that the log must not pass:
+
+- `FAULT`: an `ERR`, `PANIC` or `HARDFAULT` line. This includes the `ERR` that
+  answered a mistyped command; you decide what it means;
+- `BADRUN`: a `RUN` line with neither `scn=` nor `board=`;
+- `BLOCK`: the `RUN` lines of one `run <n>` that have no `END n=` after them, or
+  an `END n=` with another number of lines. The line number is that of the first
+  `RUN` line of the block;
+- `MISSING`: a scenario or switch value of the board (as listed in
+  [`../MEASURING.md`](../MEASURING.md), section 3) without a `MATCH` or `DIFF`.
+
+A summary of the kernel lines and one of the chart lines follow. The `RUN
+board=` lines of chart-bench's own protocol are not compared (use
+`../run.sh check` for them). Lines starting with `#` are comments. Lines may end
+in LF, CRLF or CR, and a prompt or timestamp before `RUN` or `END` does not
+matter. On the FRDM only the switch named after the scenario counts (`sqrt=` for
+`k_sqrt`): the other four do not affect it, and none affects a chart.
+
+`--partial` is for a log that holds only part of the session: `MISSING` lines
+are still printed but do not fail the check. Everything else still does,
+a wrong `END n=` count included.
 
 | Exit status | Meaning |
 |---|---|
-| 0 | at least one kernel line, and all match |
-| 1 | a `DIFF` or `NOREF`, or no kernel line in the log |
+| 0 | at least one line matches and nothing is wrong |
+| 1 | a `DIFF`, `NOREF`, `FAULT`, `BADRUN` or `BLOCK`, a `MISSING` without `--partial`, or no line matches |
 | 2 | wrong usage, or the log cannot be read |
 
-A status of 0 says that the lines present match, not that the log is complete.
+A status of 0 does not say that each block has enough runs for a measurement:
+`../measure-tables.sh` decides that.
 
 ## Reading a result
 
@@ -80,5 +103,6 @@ text markers disappears, the build stops and names the file and the marker.
 cargo test
 ```
 
-The logs in the tests are output of this program, labelled as host output and
-partly changed on purpose. They are not board logs.
+The logs in the tests are synthetic: host output of this program and of
+chart-bench, labelled as such and partly damaged on purpose. They are not board
+logs.
