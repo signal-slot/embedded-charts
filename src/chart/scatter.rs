@@ -588,9 +588,10 @@ where
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
                     // Non-finite values count as 0. All four values are scaled
-                    // by one common factor so their squares fit the fixed-point
-                    // and integer `Number` types (integer-math scales by 1000); the ratio is
-                    // unchanged.
+                    // by one common factor that brings the largest to 20, so
+                    // their squares neither overflow the fixed-point and
+                    // integer `Number` types (integer-math scales by 1000) nor
+                    // vanish in them for tiny data; the ratio is unchanged.
                     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
                     let data_x = finite(point.x().into());
                     let data_y = finite(point.y().into());
@@ -601,7 +602,9 @@ where
                         .max(data_y.abs())
                         .max(max_x.abs())
                         .max(max_y.abs());
-                    let k = if largest > 20.0 { 20.0 / largest } else { 1.0 };
+                    // Not finite for 0 and for the tiniest subnormals.
+                    let k = 20.0 / largest;
+                    let k = if k.is_finite() { k } else { 1.0 };
                     let norm = |x: f32, y: f32| {
                         let x = (x * k).to_number();
                         let y = (y * k).to_number();
