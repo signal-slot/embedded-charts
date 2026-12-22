@@ -192,7 +192,7 @@
 //! - `ocean_palette()` - Blue and aqua tones
 //! - `sunset_palette()` - Warm orange and red tones
 //! - `cyberpunk_palette()` - Neon and electric colors
-//! - `minimal_palette()` - Simple black, white, and gray
+//! - `minimal_palette()` - Slate greys with indigo, emerald and red accents
 //! - `retro_palette()` - Vintage-inspired colors
 //!
 //! ### Palette Usage
