@@ -4,8 +4,8 @@
 //!
 //! - `counting`: a target that counts calls and forwards nothing, so the time is
 //!   the chart's own work plus the call overhead (one counter bump per call);
-//! - `framebuffer`: a heap frame buffer that implements `draw_iter`,
-//!   `fill_solid` and `fill_contiguous` natively.
+//! - `framebuffer`: a heap frame buffer that implements `draw_iter` and
+//!   `fill_solid` natively (`fill_contiguous` is the trait's default).
 //!
 //! The times are host times and only indicative: use them to compare a chart
 //! with itself before and after a change, not across machines.
