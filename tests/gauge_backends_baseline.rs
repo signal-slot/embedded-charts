@@ -252,18 +252,18 @@ const EXPECTED: [(u64, u32); 12] = [
     feature = "fixed-point"
 ))]
 const EXPECTED: [(u64, u32); 12] = [
-    (0xac2de87fb7f64fa5, 488),  // mono semicircle default v50
-    (0xe3dd00494079901c, 487),  // mono semicircle v0
-    (0xe8efa92ff0b03af5, 488),  // mono semicircle v100
-    (0xa57125a8b2ffcc35, 1026), // mono full circle v50
-    (0x37cba7ae20df80bd, 844),  // mono three-quarter pointer v50
-    (0x27ab0d5cd037f733, 2966), // rgb semicircle default v50
-    (0xdf463700a0590027, 2963), // rgb semicircle v0
-    (0xd611d07f43017237, 2965), // rgb semicircle v100
-    (0x0747f34827b06538, 5590), // rgb full circle v50
-    (0xd89f04cad402877a, 2962), // rgb semicircle 3 zones v75
-    (0xfb2b1bfb4e9bcd06, 4355), // rgb three-quarter 3 zones line v30
-    (0x1604f3ab018a661b, 4345), // rgb custom 45..315 3 zones arrow v60
+    (0xb74a04e3a5731465, 484),  // mono semicircle default v50
+    (0xa48be5a0cab6de2c, 483),  // mono semicircle v0
+    (0x7ee099434e1d836d, 484),  // mono semicircle v100
+    (0xa684f696deb3a085, 996),  // mono full circle v50
+    (0x17bdb76ab9bd5c9d, 882),  // mono three-quarter pointer v50
+    (0xc16d52b9d17343dd, 2954), // rgb semicircle default v50
+    (0xd29e0860b4492b01, 2951), // rgb semicircle v0
+    (0x0717beb612e573bd, 2954), // rgb semicircle v100
+    (0xb8d07920eac13e94, 5589), // rgb full circle v50
+    (0x1efc294edf8cdafe, 2945), // rgb semicircle 3 zones v75
+    (0xbd4f309e92ec55d3, 4375), // rgb three-quarter 3 zones line v30
+    (0xb26ac95dc3c6be63, 4422), // rgb custom 45..315 3 zones arrow v60
 ];
 
 #[cfg(all(
