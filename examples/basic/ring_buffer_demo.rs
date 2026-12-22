@@ -29,6 +29,12 @@ use std::{thread, time::Duration};
 mod capture;
 use capture::GifCapture;
 
+/// Points in the buffer before the window is first shown
+const INITIAL_POINTS: usize = 40;
+
+/// Time between two sensor readings
+const TIME_STEP: f32 = 0.05;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create display
     let mut display = SimulatorDisplay::<Rgb565>::new(Size::new(800, 480));
@@ -93,6 +99,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("- Real-time bounds tracking enabled");
     println!();
 
+    // Start with some data and a complete frame, so that the first window update
+    // already shows the chart. The buffer is left partly empty, so that it can
+    // still be seen filling up and then wrapping around.
+    for _ in 0..INITIAL_POINTS {
+        streaming_buffer.push_point(Point2D::new(time, generate_sensor_data(time)))?;
+        time += TIME_STEP;
+    }
+    draw_frame(
+        &mut display,
+        &line_chart,
+        &chart_config,
+        &streaming_buffer,
+        fps,
+    )?;
+
     'running: loop {
         // Handle events
         window.update(&display);
@@ -111,36 +132,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Update display every 5 frames for smoother animation
         if frame_count.is_multiple_of(5) {
-            // Clear display
-            display.clear(Rgb565::BLACK)?;
-
-            // Convert ring buffer to data series for chart
-            let mut chart_data = StaticDataSeries::<Point2D, 256>::new();
-
-            // Use chronological iterator to get data in proper time order
-            for point in streaming_buffer.iter_chronological() {
-                chart_data.push(*point)?;
-            }
-
-            // Draw main chart
-            let main_viewport = Rectangle::new(Point::new(10, 40), Size::new(580, 340));
-            line_chart.draw(&chart_data, &chart_config, main_viewport, &mut display)?;
-
-            // Draw statistics panel
-            draw_stats_panel(&mut display, &streaming_buffer, fps)?;
-
-            // Draw moving average
-            if let Some(avg) = streaming_buffer.moving_average(20) {
-                draw_indicator(&mut display, "Moving Avg (20)", avg.y, Rgb565::GREEN, 290)?;
-            }
-
-            // Draw rate of change
-            if let Some(rate) = streaming_buffer.rate_of_change() {
-                draw_indicator(&mut display, "Rate of Change", rate, Rgb565::MAGENTA, 305)?;
-            }
-
-            // Show buffer visualization
-            draw_buffer_visualization(&mut display, &streaming_buffer)?;
+            draw_frame(
+                &mut display,
+                &line_chart,
+                &chart_config,
+                &streaming_buffer,
+                fps,
+            )?;
 
             // Capture frame for GIF if enabled
             if capture_enabled && capture_frame_count < max_capture_frames {
@@ -160,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Update time
-        time += 0.05;
+        time += TIME_STEP;
         frame_count += 1;
 
         // Calculate FPS
@@ -183,6 +181,48 @@ fn generate_sensor_data(time: f32) -> f32 {
     let noise = (time * 10.0).sin() * 5.0;
     let spike = if (time as i32) % 20 == 0 { 15.0 } else { 0.0 };
     base + noise + spike
+}
+
+/// Draw a complete frame: chart, statistics, indicators and buffer slots
+fn draw_frame(
+    display: &mut SimulatorDisplay<Rgb565>,
+    line_chart: &LineChart<Rgb565>,
+    chart_config: &ChartConfig<Rgb565>,
+    buffer: &RingBuffer<Point2D, 100>,
+    fps: f32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Clear display
+    display.clear(Rgb565::BLACK)?;
+
+    // Convert ring buffer to data series for chart
+    let mut chart_data = StaticDataSeries::<Point2D, 256>::new();
+
+    // Use chronological iterator to get data in proper time order
+    for point in buffer.iter_chronological() {
+        chart_data.push(*point)?;
+    }
+
+    // Draw main chart
+    let main_viewport = Rectangle::new(Point::new(10, 40), Size::new(580, 340));
+    line_chart.draw(&chart_data, chart_config, main_viewport, display)?;
+
+    // Draw statistics panel
+    draw_stats_panel(display, buffer, fps)?;
+
+    // Draw moving average
+    if let Some(avg) = buffer.moving_average(20) {
+        draw_indicator(display, "Moving Avg (20)", avg.y, Rgb565::GREEN, 290)?;
+    }
+
+    // Draw rate of change
+    if let Some(rate) = buffer.rate_of_change() {
+        draw_indicator(display, "Rate of Change", rate, Rgb565::MAGENTA, 305)?;
+    }
+
+    // Show buffer visualization
+    draw_buffer_visualization(display, buffer)?;
+
+    Ok(())
 }
 
 /// Draw statistics panel
