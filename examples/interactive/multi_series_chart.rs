@@ -52,15 +52,6 @@ fn main() -> ChartResult<()> {
     }
     let unified_bounds = all_points.bounds()?;
 
-    // Create chart configuration outside the render loop
-    let chart_config = ChartConfig {
-        title: None,
-        background_color: None,
-        margins: Margins::new(60, 40, 60, 80),
-        show_grid: false,
-        grid_color: None,
-    };
-
     // Pre-create series data array and series names
     let series_data = [&cpu_data, &memory_data, &network_data, &disk_data];
     let series_names = ["CPU", "Memory", "Network", "Disk"];
@@ -126,10 +117,16 @@ fn main() -> ChartResult<()> {
 
     let legend_size = legend.calculate_size();
     let renderer = StandardLegendRenderer::new();
-    let calculator = PositionCalculator::new(
-        Rectangle::new(Point::zero(), Size::new(800, 600)),
-        Rectangle::new(Point::zero(), Size::new(800, 600)),
-    );
+
+    // Create chart configuration outside the render loop. The right margin
+    // leaves room for the legend beside the plot.
+    let chart_config = ChartConfig {
+        title: None,
+        background_color: None,
+        margins: Margins::new(60, legend_size.width + 20, 60, 80),
+        show_grid: false,
+        grid_color: None,
+    };
 
     // Use the common animated example runner with proper size
     common::window::run(
@@ -176,7 +173,8 @@ fn main() -> ChartResult<()> {
             .draw(display)
             .map_err(|_| ChartError::RenderingError)?;
 
-            // Calculate legend layout
+            // Calculate legend layout inside the window's viewport
+            let calculator = PositionCalculator::new(viewport, viewport);
             let legend_rect = calculator.calculate_legend_rect(legend.position(), legend_size)?;
 
             // Render the legend
