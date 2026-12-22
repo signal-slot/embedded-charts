@@ -1,7 +1,9 @@
 //! The checksums the kernel scenarios (`k_sqrt`, `k_sin`, `k_cos`, `k_line`,
 //! `k_rect`) of the board firmwares should print, computed on the host from
-//! the firmware sources, and a comparison with a board log. See README.md.
+//! the firmware sources, and a comparison with a board log, which also
+//! compares the chart scenarios (`line`, `bar`, `pie`). See README.md.
 
+mod charts;
 mod check;
 #[allow(dead_code, clippy::all)]
 mod frdm;
@@ -17,7 +19,26 @@ mod data {
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: kernel-reference <frdm-mcxa153|m5stack-core-basic> [check <logfile>]";
+const USAGE: &str =
+    "usage: kernel-reference <frdm-mcxa153|m5stack-core-basic> [check [--partial] <logfile>]";
+
+const HELP: &str = "
+Without check, prints the RUN line each kernel scenario should print.
+
+check compares the RUN scn=... lines of a saved log, kernels and charts, and
+also reports:
+  FAULT    an ERR, PANIC or HARDFAULT line
+  BADRUN   a RUN line with neither scn= nor board=
+  BLOCK    a block without END n=, or with another number of RUN lines
+  MISSING  a scenario or variant of the board that the log does not contain
+
+  --partial  MISSING lines are still printed but do not fail the check
+
+Exit status:
+  0  at least one line matches and nothing is wrong
+  1  a DIFF, NOREF, FAULT, BADRUN or BLOCK, a MISSING without --partial, or
+     no line matches
+  2  wrong usage, or the log cannot be read";
 
 #[derive(Clone, Copy)]
 pub enum Board {
@@ -54,28 +75,39 @@ fn usage(message: &str) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let word = |i: usize| args.get(i).and_then(|a| a.to_str());
+    if args.len() == 1 && matches!(word(0), Some("--help" | "-h")) {
+        println!("{USAGE}\n{HELP}");
+        return ExitCode::SUCCESS;
+    }
     let Some(board) = word(0).and_then(Board::parse) else {
         return usage(USAGE);
     };
-    match args.len() {
-        1 => {
-            print!("{}", board.expected());
-            ExitCode::SUCCESS
-        }
-        3 if word(1) == Some("check") => match std::fs::read(&args[2]) {
-            // Serial boot noise need not be UTF-8.
-            Ok(log) => {
-                let log = String::from_utf8_lossy(&log);
-                if check::check(board, &board.expected(), &log) {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
+    if args.len() == 1 {
+        print!("{}", board.expected());
+        return ExitCode::SUCCESS;
+    }
+    if word(1) != Some("check") {
+        return usage(USAGE);
+    }
+    args.drain(..2);
+    let before = args.len();
+    args.retain(|a| a != "--partial");
+    let partial = args.len() < before;
+    let [path] = args.as_slice() else {
+        return usage(USAGE);
+    };
+    match std::fs::read(path) {
+        // Serial boot noise need not be UTF-8.
+        Ok(log) => {
+            let log = String::from_utf8_lossy(&log);
+            if check::check(board, &board.expected(), &log, partial) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
             }
-            Err(e) => usage(&format!("cannot read {}: {e}", args[2].to_string_lossy())),
-        },
-        _ => usage(USAGE),
+        }
+        Err(e) => usage(&format!("cannot read {}: {e}", path.to_string_lossy())),
     }
 }
