@@ -1222,7 +1222,20 @@ where
         self
     }
 
-    /// Set the value range
+    /// Set the value range: `min` is shown where the gauge's arc starts, `max`
+    /// where it ends, and the values between them proportionally. A value
+    /// outside the range is shown at the nearer end. The default is 0 to 100.
+    ///
+    /// `min` may be greater than `max`. The dial then runs backwards: `min` is
+    /// still at the start and `max` at the end, a value above `min` is shown at
+    /// the start and one below `max` at the end. Threshold zones are placed by
+    /// the same mapping, and on the preset gauge types a zone is drawn only if
+    /// its `start` comes before its `end` on the dial. In a reversed range give
+    /// the larger value as `start`; the default zones, which ascend from 0 to
+    /// 100, are not drawn.
+    ///
+    /// [`build`](Self::build) returns [`ChartError::InvalidConfiguration`] if
+    /// `min` or `max` is NaN or infinite, or if the two are equal.
     pub fn value_range(mut self, min: f32, max: f32) -> Self {
         self.value_range = ValueRange { min, max };
         self
@@ -1272,7 +1285,16 @@ where
     }
 
     /// Build the gauge chart
+    ///
+    /// # Errors
+    ///
+    /// [`ChartError::InvalidConfiguration`] if the value range is not finite
+    /// or is empty (see [`value_range`](Self::value_range)).
+    // Inlined so that a caller with a constant range keeps no second copy
+    // of the chart on its stack: the check then compiles away.
+    #[inline(always)]
     pub fn build(self) -> ChartResult<GaugeChart<C>> {
+        check_value_range(self.value_range)?;
         Ok(GaugeChart {
             style: self.style,
             config: self.config,
@@ -1289,7 +1311,9 @@ where
     type Chart = GaugeChart<C>;
     type Error = ChartError;
 
+    #[inline(always)]
     fn build(self) -> Result<Self::Chart, Self::Error> {
+        check_value_range(self.value_range)?;
         Ok(GaugeChart {
             style: self.style,
             config: self.config,
@@ -1306,6 +1330,15 @@ where
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Rejects a value range that is not finite or is empty: the check behind
+/// both `build` functions.
+fn check_value_range(ValueRange { min, max }: ValueRange) -> ChartResult<()> {
+    if !min.is_finite() || !max.is_finite() || min == max {
+        return Err(ChartError::InvalidConfiguration);
+    }
+    Ok(())
 }
 
 /// The longest prefix of `title` that fits the title buffer and ends at a

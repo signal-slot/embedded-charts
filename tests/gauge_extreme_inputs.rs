@@ -1,8 +1,9 @@
 //! Extreme gauge inputs must not panic on any math backend.
 //!
 //! The gauge once panicked under `integer-math` ("attempt to exponentiate with
-//! overflow") for huge radii and needle widths. Every case here asserts only
-//! that building and drawing return (Ok or Err) without panicking.
+//! overflow") for huge radii and needle widths. A value range that is not finite
+//! or is empty must be rejected by `build()`; every other case must build, and
+//! its draw must return (Ok or Err) without panicking.
 //!
 //! The extreme viewport, radius and needle-width cases once panicked
 //! (overflow in `src/chart/gauge.rs`, in embedded-graphics point arithmetic,
@@ -27,6 +28,7 @@ use embedded_charts::{
         GaugeChart, GaugeType, NeedleShape,
     },
     data::{point::Point2D, series::StaticDataSeries},
+    error::ChartError,
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
@@ -75,9 +77,12 @@ fn try_draw(
     if let Some((lo, hi)) = range {
         b = b.value_range(lo, hi);
     }
-    let Ok(chart) = b.build() else {
+    let result = b.build();
+    if range.is_some_and(|(lo, hi)| !lo.is_finite() || !hi.is_finite() || lo == hi) {
+        assert!(matches!(result, Err(ChartError::InvalidConfiguration)));
         return;
-    };
+    }
+    let chart = result.unwrap();
     let mut data = StaticDataSeries::<Point2D, 1>::new();
     let _ = data.push(Point2D::new(0.0, value));
     let mut sink = Sink {
