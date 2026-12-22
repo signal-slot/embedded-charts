@@ -1,5 +1,5 @@
-//! Bezier curves do not mix the units of x and y, and a cubic spline with
-//! repeated x values stays finite.
+//! Bezier curves do not mix the units of x and y, a cubic spline with repeated
+//! x values stays finite, and `smooth_point` accepts a NaN factor.
 
 #![cfg(all(
     feature = "line",
@@ -227,4 +227,24 @@ fn repeated_x_is_finite_and_passes_through_the_points() {
             }
         }
     }
+}
+
+// --------------------------------------------------------------- smoothing
+
+/// A NaN factor counts as 0, as a NaN tension does.
+#[test]
+fn smoothing_with_a_nan_factor_changes_nothing() {
+    let data = points(&[(0.0, 0.0), (1.0, 10.0), (2.0, 0.0), (3.0, 4.0)]);
+    for (i, p) in data.iter().enumerate() {
+        assert_eq!(
+            CurveInterpolator::smooth_point(&data, i, f32::NAN).unwrap(),
+            *p
+        );
+    }
+    let series = CurveInterpolator::smooth_series(&data, f32::NAN, 3).unwrap();
+    assert_eq!(series.as_slice(), data.as_slice());
+    // The limits are as before.
+    let at = |factor| CurveInterpolator::smooth_point(&data, 1, factor).unwrap();
+    assert_eq!(at(f32::INFINITY), at(1.0));
+    assert_eq!(at(-1.0), data[1]);
 }
