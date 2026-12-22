@@ -199,8 +199,8 @@ fn reject_mode_exact() {
     assert_eq!(xs(&b), fv(&[0, 1, 2]));
     assert_eq!(chrono_xs(&b), fv(&[0, 1, 2]));
     let s = *b.stats();
-    // Rejected writes still count as writes but never as overflows.
-    assert_eq!(s.total_writes, 5);
+    // Rejected writes count neither as writes nor as overflows.
+    assert_eq!(s.total_writes, 3);
     assert_eq!(s.overflow_count, 0);
     assert_eq!(s.peak_usage, 3);
 
@@ -208,7 +208,7 @@ fn reject_mode_exact() {
     assert_eq!(b.pop().unwrap().x, 0.0);
     b.push(p(11)).unwrap();
     assert_eq!(xs(&b), fv(&[1, 2, 11]));
-    assert_eq!(b.stats().total_writes, 6);
+    assert_eq!(b.stats().total_writes, 4);
 }
 
 #[test]
@@ -221,15 +221,15 @@ fn extend_semantics_per_mode() {
     let mut rej: RingBuffer<Point2D, 4> = RingBuffer::with_config(cfg(OverflowMode::Reject, false));
     assert_eq!(rej.extend((0..10).map(p)).unwrap(), 4);
     assert_eq!(xs(&rej), fv(&[0, 1, 2, 3]));
-    // Extend stops at the first rejection: exactly one failed write counted.
-    assert_eq!(rej.stats().total_writes, 5);
+    // Extend stops at the first rejection, which is not a write.
+    assert_eq!(rej.stats().total_writes, 4);
 
     let mut cb: RingBuffer<Point2D, 4> =
         RingBuffer::with_config(cfg(OverflowMode::Callback, false));
     assert_eq!(cb.extend((0..10).map(p)).unwrap(), 10);
     assert_eq!(chrono_xs(&cb), fv(&[6, 7, 8, 9]));
-    // Callback mode does not bump overflow_count.
-    assert_eq!(cb.stats().overflow_count, 0);
+    // Callback mode overwrites too, and counts it.
+    assert_eq!(cb.stats().overflow_count, 6);
 
     let mut empty: RingBuffer<Point2D, 4> = RingBuffer::new();
     assert_eq!(empty.extend(core::iter::empty()).unwrap(), 0);
@@ -261,7 +261,7 @@ fn callback_mode_events_exact() {
         [RingBufferEvent::DataOverwritten, RingBufferEvent::DataAdded]
     );
     assert_eq!(chrono_xs(&b), fv(&[2, 3]));
-    assert_eq!(b.stats().overflow_count, 0);
+    assert_eq!(b.stats().overflow_count, 2);
     assert_eq!(b.stats().total_writes, 4);
 }
 
