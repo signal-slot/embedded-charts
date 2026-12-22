@@ -1,0 +1,28 @@
+[package]
+name = "kernel-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Host program: the checksums the kernel scenarios of the board firmwares should print, and a comparison with a board log"
+
+[dependencies]
+embedded-charts = { path = "../..", default-features = false }
+# The same math backend as both firmwares.
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+# The sources under src/platform are included with `#[path]` and have inline
+# tests that only build inside the library, so the program is not compiled as
+# a test target. tests/ runs the built program.
+[[bin]]
+name = "kernel-reference"
+path = "src/main.rs"
+test = false
+
+# The inline tests of the included library sources name the library's `std`
+# feature; `clippy --all-targets` looks at them.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("std"))'] }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
