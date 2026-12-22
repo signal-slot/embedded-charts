@@ -181,7 +181,7 @@ const DONUT_50: u64 = 14350863625831889875;
 #[cfg(feature = "floating-point")]
 const PIE_R50: u64 = 12020824274440672853;
 #[cfg(feature = "floating-point")]
-const CLIPPED: u64 = 2665662472894082337;
+const CLIPPED: u64 = 17388495503803604329;
 #[cfg(feature = "floating-point")]
 const BINARY_128X64: u64 = 7330913257955532492;
 
@@ -306,7 +306,8 @@ fn plain_radius_50() {
 
 #[test]
 fn clipped_at_left_and_top() {
-    // Viewport (-10,-10) 20x20: centre (0, 0); only one quadrant is visible.
+    // Viewport (-10,-10) 20x20: centre (0, 0), radius limited to 9; only one
+    // quadrant is on the target.
     let fb = render(Case {
         values: &[40.0, 35.0, 25.0],
         radius: 28,
@@ -316,7 +317,7 @@ fn clipped_at_left_and_top() {
         fb: (40, 40),
     });
     assert_eq!(fb.get(0, 0), fb.get(1, 0)); // centre: as right of it
-    assert_ne!(fb.get(20, 5), UNTOUCHED);
+    assert_ne!(fb.get(6, 5), UNTOUCHED);
     assert_eq!(fb.get(39, 39), UNTOUCHED);
     #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), CLIPPED);
