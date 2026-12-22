@@ -1,0 +1,169 @@
+//! Events, counters and `rate_of_change` of `RingBuffer` do what they say.
+//!
+//! Only `f32` points are involved, so this runs unchanged under every math
+//! backend.
+
+use embedded_charts::data::{
+    OverflowMode, Point2D, PointRingBuffer, RingBufferConfig, RingBufferEvent,
+};
+use std::cell::RefCell;
+use std::vec::Vec;
+
+use RingBufferEvent::{BoundsChanged, BufferEmpty, BufferFull, DataAdded, DataOverwritten};
+
+const MODES: [OverflowMode; 3] = [
+    OverflowMode::Overwrite,
+    OverflowMode::Reject,
+    OverflowMode::Callback,
+];
+
+std::thread_local! {
+    static LOG: RefCell<Vec<RingBufferEvent>> = const { RefCell::new(Vec::new()) };
+}
+
+fn record(event: RingBufferEvent) {
+    LOG.with(|log| log.borrow_mut().push(event));
+}
+
+fn take() -> Vec<RingBufferEvent> {
+    LOG.with(|log| core::mem::take(&mut *log.borrow_mut()))
+}
+
+fn buffer<const N: usize>(mode: OverflowMode) -> PointRingBuffer<N> {
+    let config = RingBufferConfig::new()
+        .with_overflow_mode(mode)
+        .with_enable_events(true);
+    let mut buffer = PointRingBuffer::with_config(config);
+    buffer.set_event_handler(record);
+    take();
+    buffer
+}
+
+fn p(i: usize) -> Point2D {
+    Point2D::new(i as f32, i as f32)
+}
+
+/// What one accepted or refused push must report, given the length before it
+fn push_events(mode: OverflowMode, len: usize, capacity: usize) -> Vec<RingBufferEvent> {
+    let mut events = Vec::new();
+    if len == capacity {
+        if mode == OverflowMode::Reject {
+            return events;
+        }
+        events.push(DataOverwritten);
+    }
+    events.push(DataAdded);
+    if len + 1 == capacity {
+        events.push(BufferFull);
+    }
+    events
+}
+
+/// Push `count` values one by one, checking the events of each
+fn push_and_check<const N: usize>(
+    buffer: &mut PointRingBuffer<N>,
+    mode: OverflowMode,
+    count: usize,
+) {
+    for i in 0..count {
+        let len = buffer.len();
+        let accepted = len < N || mode != OverflowMode::Reject;
+        assert_eq!(buffer.push(p(i)).is_ok(), accepted, "{mode:?} push {i}");
+        assert_eq!(take(), push_events(mode, len, N), "{mode:?} len {len}");
+    }
+}
+
+#[test]
+fn push_events_in_every_mode() {
+    for mode in MODES {
+        push_and_check(&mut buffer::<3>(mode), mode, 7);
+        // Capacity 1: the first value fills the buffer, later ones replace it.
+        push_and_check(&mut buffer::<1>(mode), mode, 4);
+    }
+}
+
+#[test]
+fn literal_sequence_of_a_wrapping_buffer() {
+    for mode in [OverflowMode::Overwrite, OverflowMode::Callback] {
+        let mut b = buffer::<2>(mode);
+        for i in 0..4 {
+            b.push(p(i)).unwrap();
+        }
+        assert_eq!(
+            take(),
+            [
+                DataAdded,
+                DataAdded,
+                BufferFull,
+                DataOverwritten,
+                DataAdded,
+                DataOverwritten,
+                DataAdded,
+            ],
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn bounds_changed_comes_last() {
+    for mode in [OverflowMode::Overwrite, OverflowMode::Callback] {
+        let mut b = buffer::<2>(mode);
+        b.push_point(p(0)).unwrap();
+        assert_eq!(take(), [DataAdded, BoundsChanged]);
+        b.push_point(p(1)).unwrap();
+        assert_eq!(take(), [DataAdded, BufferFull, BoundsChanged]);
+        b.push_point(p(2)).unwrap();
+        assert_eq!(take(), [DataOverwritten, DataAdded, BoundsChanged]);
+    }
+}
+
+#[test]
+fn extend_reports_every_value() {
+    for mode in MODES {
+        let mut b = buffer::<3>(mode);
+        b.extend((0..5).map(p)).unwrap();
+        let mut want = Vec::new();
+        for i in 0..5 {
+            want.extend(push_events(mode, i.min(3), 3));
+        }
+        assert_eq!(take(), want, "{mode:?}");
+    }
+}
+
+#[test]
+fn refilling_after_clear_and_pop() {
+    for mode in MODES {
+        let mut b = buffer::<3>(mode);
+        push_and_check(&mut b, mode, 5);
+        b.clear();
+        assert_eq!(take(), [BufferEmpty]);
+        push_and_check(&mut b, mode, 5);
+
+        // One free slot: the next push fills the buffer again.
+        b.pop().unwrap();
+        assert_eq!(take(), []);
+        push_and_check(&mut b, mode, 2);
+
+        while b.pop().is_some() {}
+        assert_eq!(take(), [BufferEmpty]);
+        push_and_check(&mut b, mode, 5);
+    }
+}
+
+#[test]
+fn zero_capacity_and_disabled_events_report_nothing() {
+    for mode in MODES {
+        let mut b = buffer::<0>(mode);
+        assert!(b.push(p(0)).is_err());
+        assert_eq!(take(), []);
+
+        let config = RingBufferConfig::new().with_overflow_mode(mode);
+        let mut quiet: PointRingBuffer<2> = PointRingBuffer::with_config(config);
+        quiet.set_event_handler(record);
+        for i in 0..4 {
+            let _ = quiet.push(p(i));
+        }
+        assert_eq!(take(), []);
+    }
+}

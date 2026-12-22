@@ -246,22 +246,19 @@ fn callback_mode_events_exact() {
     b.push(p(0)).unwrap();
     assert_eq!(take(&CB_LOG), [RingBufferEvent::DataAdded]);
     b.push(p(1)).unwrap();
-    assert_eq!(take(&CB_LOG), [RingBufferEvent::BufferFull]);
+    assert_eq!(
+        take(&CB_LOG),
+        [RingBufferEvent::DataAdded, RingBufferEvent::BufferFull]
+    );
     b.push(p(2)).unwrap();
     assert_eq!(
         take(&CB_LOG),
-        [
-            RingBufferEvent::DataOverwritten,
-            RingBufferEvent::BufferFull
-        ]
+        [RingBufferEvent::DataOverwritten, RingBufferEvent::DataAdded]
     );
     b.push(p(3)).unwrap();
     assert_eq!(
         take(&CB_LOG),
-        [
-            RingBufferEvent::DataOverwritten,
-            RingBufferEvent::BufferFull
-        ]
+        [RingBufferEvent::DataOverwritten, RingBufferEvent::DataAdded]
     );
     assert_eq!(chrono_xs(&b), fv(&[2, 3]));
     assert_eq!(b.stats().overflow_count, 0);
@@ -278,14 +275,17 @@ fn overwrite_mode_events_exact() {
     for i in 0..4 {
         b.push(p(i)).unwrap();
     }
-    // No DataOverwritten in Overwrite mode; BufferFull on every push once full.
+    // BufferFull once; DataOverwritten for every value replaced after that.
     assert_eq!(
         take(&OW_LOG),
         [
             RingBufferEvent::DataAdded,
+            RingBufferEvent::DataAdded,
             RingBufferEvent::BufferFull,
-            RingBufferEvent::BufferFull,
-            RingBufferEvent::BufferFull,
+            RingBufferEvent::DataOverwritten,
+            RingBufferEvent::DataAdded,
+            RingBufferEvent::DataOverwritten,
+            RingBufferEvent::DataAdded,
         ]
     );
 }
@@ -302,7 +302,11 @@ fn reject_mode_events_exact() {
     assert!(b.push(p(2)).is_err());
     assert_eq!(
         take(&RJ_LOG),
-        [RingBufferEvent::DataAdded, RingBufferEvent::BufferFull]
+        [
+            RingBufferEvent::DataAdded,
+            RingBufferEvent::DataAdded,
+            RingBufferEvent::BufferFull
+        ]
     );
 }
 
@@ -349,21 +353,27 @@ fn bounds_changed_events_exact() {
         take(&BC_LOG),
         [RingBufferEvent::DataAdded, RingBufferEvent::BoundsChanged]
     );
-    // Inside existing bounds -> no event.
+    // Inside existing bounds -> no BoundsChanged.
     b.push_point(Point2D::new(1.0, 1.0)).unwrap();
-    assert!(take(&BC_LOG).is_empty());
+    assert_eq!(take(&BC_LOG), [RingBufferEvent::DataAdded]);
     // Extends max_x -> event.
     b.push_point(Point2D::new(2.0, 1.0)).unwrap();
-    assert_eq!(take(&BC_LOG), [RingBufferEvent::BoundsChanged]);
-    // Equal to the boundary -> no event.
+    assert_eq!(
+        take(&BC_LOG),
+        [RingBufferEvent::DataAdded, RingBufferEvent::BoundsChanged]
+    );
+    // Equal to the boundary -> no BoundsChanged.
     b.push_point(Point2D::new(2.0, 1.0)).unwrap();
-    assert!(take(&BC_LOG).is_empty());
+    assert_eq!(take(&BC_LOG), [RingBufferEvent::DataAdded]);
     // Extends min_y -> event.
     b.push_point(Point2D::new(1.5, -1.0)).unwrap();
-    assert_eq!(take(&BC_LOG), [RingBufferEvent::BoundsChanged]);
+    assert_eq!(
+        take(&BC_LOG),
+        [RingBufferEvent::DataAdded, RingBufferEvent::BoundsChanged]
+    );
     // Plain push never touches bounds or emits BoundsChanged.
     b.push(Point2D::new(100.0, 100.0)).unwrap();
-    assert!(take(&BC_LOG).is_empty());
+    assert_eq!(take(&BC_LOG), [RingBufferEvent::DataAdded]);
     let bd = b.bounds().unwrap();
     assert_eq!(bd.max_x, 2.0);
     assert_eq!(bd.max_y, 1.0);
