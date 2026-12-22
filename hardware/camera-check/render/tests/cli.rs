@@ -56,7 +56,7 @@ fn m5_stdout(d: &str) -> String {
     [
         ("boot", "00000000"),
         ("line", "cb6eab4e"),
-        ("bar", "13fd3615"),
+        ("bar", "b6d4238d"),
         ("pie", "70bced30"),
         ("k_sqrt", "e9b91b4a"),
         ("k_sin", "4aed209c"),
@@ -70,8 +70,9 @@ fn m5_stdout(d: &str) -> String {
 }
 
 /// PNG bytes written by `camera-ref --out m5` before `--screen` was added.
+/// `bar.png` is newer: bars now start at zero.
 const M5_FILES: [(&str, u32); 9] = [
-    ("bar.png", 0x7ce2_e4a3),
+    ("bar.png", 0x960b_cdf6),
     ("boot.png", 0x47b8_e6f0),
     ("k_cos.png", 0x3d1e_ccd1),
     ("k_line.png", 0xd338_6c57),
@@ -126,7 +127,7 @@ fn frdm_screen_prints_four_ref_lines() {
         format!(
             "REF scn=boot fnv=ecc8a122 file={d}/boot.png\n\
              REF scn=line fnv=874a2b61 fb=0072c9ca lit=371 file={d}/line.png\n\
-             REF scn=bar fnv=1ceaec9c fb=20baa026 lit=1788 file={d}/bar.png\n\
+             REF scn=bar fnv=9668ce09 fb=e7dd3be0 lit=2244 file={d}/bar.png\n\
              REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file={d}/pie.png\n"
         )
     );
