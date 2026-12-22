@@ -214,12 +214,12 @@ impl<T: Interpolatable> ChartAnimator<T> {
     /// Get the interpolated value at the given progress.
     ///
     /// # Arguments
-    /// * `progress` - Animation progress (0-100)
+    /// * `progress` - Animation progress (0-100); larger values count as 100
     ///
     /// # Returns
     /// The interpolated value, or None if interpolation fails
     pub fn value_at(&self, progress: Progress) -> Option<T> {
-        let linear_progress = (progress as f32) / 100.0;
+        let linear_progress = (progress.min(100) as f32) / 100.0;
         let eased_progress = self.easing.apply(linear_progress);
         // One clone of `from_state` as the output; the values are then
         // written in place, so the two whole-state copies and the by-value
@@ -243,14 +243,14 @@ impl<T: Interpolatable> ChartAnimator<T> {
     /// the stack. `out` can be reused from frame to frame.
     ///
     /// # Arguments
-    /// * `progress` - Animation progress (0-100)
+    /// * `progress` - Animation progress (0-100); larger values count as 100
     /// * `out` - Receives the interpolated value
     ///
     /// # Returns
     /// `true` if `out` holds the value `value_at` would return, `false` where
     /// `value_at` returns `None` (`out` is then unspecified)
     pub fn value_into(&self, progress: Progress, out: &mut T) -> bool {
-        let linear_progress = (progress as f32) / 100.0;
+        let linear_progress = (progress.min(100) as f32) / 100.0;
         let eased_progress = self.easing.apply(linear_progress);
         self.from_state
             .interpolate_into(&self.to_state, eased_progress, out)
