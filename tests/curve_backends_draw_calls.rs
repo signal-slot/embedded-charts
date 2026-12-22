@@ -212,7 +212,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const CUBIC_PINS: Pins = (56, 171, 0, 0, 0, 0);
+const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
@@ -220,7 +220,7 @@ const CUBIC_PINS: Pins = (56, 171, 0, 0, 0, 0);
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const CATMULL_PINS: Pins = (56, 316, 0, 0, 0, 0);
+const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
 
 #[cfg(any(
     feature = "floating-point",
@@ -293,28 +293,6 @@ fn render_subdiv4() -> Counts {
     t.counts
 }
 
-// integer-math alone rounds one interpolated point differently: one pixel
-// less. Every other active backend (floating-point, and floating-point again
-// under `--all-features`) draws 473.
-#[cfg(all(
-    feature = "integer-math",
-    not(any(
-        feature = "floating-point",
-        feature = "libm-math",
-        feature = "fixed-point",
-        feature = "cordic-math"
-    ))
-))]
-const SUBDIV4_PINS: Pins = (28, 472, 0, 0, 0, 0);
-#[cfg(not(all(
-    feature = "integer-math",
-    not(any(
-        feature = "floating-point",
-        feature = "libm-math",
-        feature = "fixed-point",
-        feature = "cordic-math"
-    ))
-)))]
 const SUBDIV4_PINS: Pins = (28, 473, 0, 0, 0, 0);
 
 #[test]
