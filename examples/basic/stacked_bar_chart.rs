@@ -341,10 +341,11 @@ fn run_animated_demo() -> ChartResult<()> {
     target_data.add_layer(target_mobile_layer, "Mobile Apps", colors[2])?;
     target_data.add_layer(target_consulting_layer, "Consulting", colors[3])?;
 
-    // Create stacked bar chart
+    // Create stacked bar chart. The quarter labels below use the same gap.
+    const BAR_SPACING: u32 = 20;
     let chart = AnimatedStackedBarChart::builder()
         .bar_width(StackedBarWidth::Auto)
-        .spacing(20)
+        .spacing(BAR_SPACING)
         .build()?;
 
     // Create animators for transitions
@@ -445,11 +446,13 @@ fn run_animated_demo() -> ChartResult<()> {
 
             // Draw quarter labels using pre-calculated layout
             let draw_area = config.margins.apply_to(chart_area);
-            let bar_count = 4;
-            let bar_width = draw_area.size.width / 6; // Space for 4 bars with generous gaps
-            let spacing = 20;
-            let total_bar_space = bar_width * bar_count as u32;
-            let total_spacing = spacing * (bar_count - 1) as u32;
+            // Equal slots, as `StackedBarWidth::Auto` lays out the bars: the
+            // width left after the gaps is shared equally and the group is
+            // centred in the plot area.
+            let bar_count = quarters.len() as u32;
+            let total_spacing = BAR_SPACING * (bar_count - 1);
+            let bar_width = draw_area.size.width.saturating_sub(total_spacing) / bar_count;
+            let total_bar_space = bar_width * bar_count;
             let start_x = draw_area.top_left.x
                 + ((draw_area
                     .size
@@ -458,7 +461,7 @@ fn run_animated_demo() -> ChartResult<()> {
                     / 2) as i32;
 
             for (i, quarter) in quarters.iter().enumerate() {
-                let bar_x = start_x + (i as u32 * (bar_width + spacing)) as i32;
+                let bar_x = start_x + (i as u32 * (bar_width + BAR_SPACING)) as i32;
                 let label_pos = Point::new(
                     bar_x + (bar_width as i32 / 2) - 6,
                     draw_area.top_left.y + draw_area.size.height as i32 + 15,
@@ -482,7 +485,9 @@ fn run_animated_demo() -> ChartResult<()> {
 #[cfg(not(feature = "std"))]
 fn main() {
     println!("⚠️  This visual example requires the 'std' feature to run");
-    println!("   Run with: cargo run --example stacked_bar_chart --features std");
+    println!(
+        "   Run with: cargo run --example stacked_bar_chart --features \"std,stacked-charts\""
+    );
     println!("   Add --features animations for animated transitions");
 }
 

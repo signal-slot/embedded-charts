@@ -69,16 +69,14 @@ fn main() -> ChartResult<()> {
         .show_grid(true)
         .build()?;
 
-    // Create line chart with axes and legend
-    let mut margins = CHART_MARGINS;
-    margins.right += 120; // Space for right-side legend
-
+    // Create line chart with axes. A single series needs no legend, so the
+    // plot takes the whole width.
     let chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .line_width(2)
         .with_title("Temperature Over Time")
         .background_color(Rgb565::WHITE)
-        .margins(margins)
+        .margins(CHART_MARGINS)
         .with_x_axis(x_axis)
         .with_y_axis(y_axis)
         .build()?;
