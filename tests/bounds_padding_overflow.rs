@@ -1,9 +1,12 @@
-//! `DataBounds` padding of huge ranges.
+//! `DataBounds` padding of huge ranges, and NaN in `merge` and
+//! `expand_to_include`.
 //!
 //! Everything here is plain `f32` arithmetic, so it runs for every math backend
 //! and without one.
 
 use embedded_charts::data::bounds::{DataBounds, FloatBounds};
+
+const NAN: f32 = f32::NAN;
 
 fn literal(min: f32, max: f32) -> FloatBounds {
     DataBounds {
@@ -53,4 +56,32 @@ fn padding_an_ordinary_range_is_bit_identical() {
         assert_eq!(lo.to_bits(), (min - padding).to_bits());
         assert_eq!(hi.to_bits(), (max + padding).to_bits());
     }
+}
+
+#[test]
+fn merge_takes_the_limit_that_is_not_nan_in_either_order() {
+    let one = [1.0f32, 2.0, 3.0, 4.0];
+    let build = |v: [f32; 4]| DataBounds {
+        min_x: v[0],
+        max_x: v[1],
+        min_y: v[2],
+        max_y: v[3],
+    };
+    // Every choice of NaN limits on one side.
+    for mask in 0..16 {
+        let mut v = [-10.0, 10.0, -10.0, 10.0];
+        let mut want = [-10.0, 10.0, -10.0, 10.0];
+        for i in 0..4 {
+            if mask & (1 << i) != 0 {
+                v[i] = NAN;
+                want[i] = one[i];
+            }
+        }
+        assert_eq!(build(v).merge(&build(one)), build(want), "mask {mask}");
+        assert_eq!(build(one).merge(&build(v)), build(want), "mask {mask}");
+    }
+    // A limit that is NaN on both sides stays NaN.
+    let both = build([NAN; 4]).merge(&build([NAN; 4]));
+    assert!(both.min_x.is_nan() && both.max_x.is_nan());
+    assert!(both.min_y.is_nan() && both.max_y.is_nan());
 }
