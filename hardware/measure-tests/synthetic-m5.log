@@ -1,0 +1,572 @@
+# SYNTHETIC log: every value here is invented, these are not measurements.
+ets Jun  8 2016 00:22:57
+rst:0x1 (POWERON_RESET),boot:0x17 (SPI_FAST_FLASH_BOOT)
+READY board=m5stack-core-basic backend=floating-point
+help
+INFO commands: scn <name> | opt <name> <value> | run <n 1..1000>
+END
+list
+> SCN k_sqrt n=2048 x=0.25+i*0.731 f32
+OPT renderer none|tft default=none
+END
+scn k_sqrt
+OK scn=k_sqrt
+END
+opt platform native
+OK opt platform=native
+END
+run 25
+RUN scn=k_sqrt platform=native renderer=- i=0 us=999999 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=1 us=507 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=2 us=514 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=3 us=521 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=4 us=504 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=5 us=511 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=6 us=518 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=7 us=501 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=8 us=508 fnv=11111111
+> RUN scn=k_sqrt platform=native renderer=- i=9 us=515 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=10 us=522 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=11 us=505 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=12 us=512 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=13 us=519 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=14 us=502 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=15 us=509 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=16 us=516 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=17 us=523 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=18 us=506 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=19 us=513 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=20 us=520 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=21 us=503 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=22 us=510 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=23 us=517 fnv=11111111
+RUN scn=k_sqrt platform=native renderer=- i=24 us=500 fnv=11111111
+END n=25
+opt platform generic
+OK opt platform=generic
+> END
+run 25
+RUN scn=k_sqrt platform=generic renderer=- i=0 us=999999 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=1 us=997 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=2 us=1004 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=3 us=1011 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=4 us=994 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=5 us=1001 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=6 us=1008 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=7 us=991 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=8 us=998 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=9 us=1005 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=10 us=1012 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=11 us=995 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=12 us=1002 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=13 us=1009 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=14 us=992 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=15 us=999 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=16 us=1006 fnv=22222222
+> RUN scn=k_sqrt platform=generic renderer=- i=17 us=1013 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=18 us=996 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=19 us=1003 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=20 us=1010 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=21 us=993 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=22 us=1000 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=23 us=1007 fnv=22222222
+RUN scn=k_sqrt platform=generic renderer=- i=24 us=990 fnv=22222222
+END n=25
+opt platform math
+OK opt platform=math
+END
+run 25
+RUN scn=k_sqrt platform=math renderer=- i=0 us=999999 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=1 us=1007 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=2 us=1014 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=3 us=1021 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=4 us=1004 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=5 us=1011 fnv=33333333
+> RUN scn=k_sqrt platform=math renderer=- i=6 us=1018 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=7 us=1001 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=8 us=1008 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=9 us=1015 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=10 us=1022 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=11 us=1005 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=12 us=1012 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=13 us=1019 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=14 us=1002 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=15 us=1009 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=16 us=1016 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=17 us=1023 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=18 us=1006 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=19 us=1013 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=20 us=1020 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=21 us=1003 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=22 us=1010 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=23 us=1017 fnv=33333333
+RUN scn=k_sqrt platform=math renderer=- i=24 us=1000 fnv=33333333
+> END n=25
+scn k_sin
+OK scn=k_sin
+END
+opt platform native
+OK opt platform=native
+END
+run 25
+RUN scn=k_sin platform=native renderer=- i=0 us=999999 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=1 us=1620 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=2 us=1900 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=3 us=2180 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=4 us=1500 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=5 us=1780 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=6 us=2060 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=7 us=1380 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=8 us=1660 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=9 us=1940 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=10 us=2220 fnv=44444444
+> RUN scn=k_sin platform=native renderer=- i=11 us=1540 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=12 us=1820 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=13 us=2100 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=14 us=1420 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=15 us=1700 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=16 us=1980 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=17 us=2260 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=18 us=1580 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=19 us=1860 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=20 us=2140 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=21 us=1460 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=22 us=1740 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=23 us=2020 fnv=44444444
+RUN scn=k_sin platform=native renderer=- i=24 us=1340 fnv=44444444
+END n=25
+opt platform generic
+OK opt platform=generic
+END
+run 25
+> RUN scn=k_sin platform=generic renderer=- i=0 us=999999 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=1 us=1007 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=2 us=1014 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=3 us=1021 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=4 us=1004 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=5 us=1011 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=6 us=1018 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=7 us=1001 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=8 us=1008 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=9 us=1015 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=10 us=1022 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=11 us=1005 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=12 us=1012 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=13 us=1019 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=14 us=1002 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=15 us=1009 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=16 us=1016 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=17 us=1023 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=18 us=1006 fnv=55555555
+> RUN scn=k_sin platform=generic renderer=- i=19 us=1013 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=20 us=1020 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=21 us=1003 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=22 us=1010 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=23 us=1017 fnv=55555555
+RUN scn=k_sin platform=generic renderer=- i=24 us=1000 fnv=55555555
+END n=25
+opt platform math
+OK opt platform=math
+END
+run 25
+RUN scn=k_sin platform=math renderer=- i=0 us=999999 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=1 us=2007 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=2 us=2014 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=3 us=2021 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=4 us=2004 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=5 us=2011 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=6 us=2018 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=7 us=2001 fnv=66666666
+> RUN scn=k_sin platform=math renderer=- i=8 us=2008 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=9 us=2015 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=10 us=2022 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=11 us=2005 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=12 us=2012 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=13 us=2019 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=14 us=2002 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=15 us=2009 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=16 us=2016 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=17 us=2023 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=18 us=2006 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=19 us=2013 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=20 us=2020 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=21 us=2003 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=22 us=2010 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=23 us=2017 fnv=66666666
+RUN scn=k_sin platform=math renderer=- i=24 us=2000 fnv=66666666
+END n=25
+scn k_cos
+> OK scn=k_cos
+END
+opt platform native
+OK opt platform=native
+END
+run 25
+RUN scn=k_cos platform=native renderer=- i=0 us=999999 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=1 us=1007 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=2 us=1014 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=3 us=1021 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=4 us=1004 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=5 us=1011 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=6 us=1018 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=7 us=1001 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=8 us=1008 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=9 us=1015 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=10 us=1022 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=11 us=1005 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=12 us=1012 fnv=77777777
+> RUN scn=k_cos platform=native renderer=- i=13 us=1019 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=14 us=1002 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=15 us=1009 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=16 us=1016 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=17 us=1023 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=18 us=1006 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=19 us=1013 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=20 us=1020 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=21 us=1003 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=22 us=1010 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=23 us=1017 fnv=77777777
+RUN scn=k_cos platform=native renderer=- i=24 us=1000 fnv=77777777
+END n=25
+opt platform generic
+OK opt platform=generic
+END
+run 25
+RUN scn=k_cos platform=generic renderer=- i=0 us=999999 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=1 us=2507 fnv=88888888
+> RUN scn=k_cos platform=generic renderer=- i=2 us=2514 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=3 us=2521 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=4 us=2504 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=5 us=2511 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=6 us=2518 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=7 us=2501 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=8 us=2508 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=9 us=2515 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=10 us=2522 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=11 us=2505 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=12 us=2512 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=13 us=2519 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=14 us=2502 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=15 us=2509 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=16 us=2516 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=17 us=2523 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=18 us=2506 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=19 us=2513 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=20 us=2520 fnv=88888888
+> RUN scn=k_cos platform=generic renderer=- i=21 us=2503 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=22 us=2510 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=23 us=2517 fnv=88888888
+RUN scn=k_cos platform=generic renderer=- i=24 us=2500 fnv=88888888
+END n=25
+opt platform math
+OK opt platform=math
+END
+run 25
+RUN scn=k_cos platform=math renderer=- i=0 us=999999 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=1 us=2007 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=2 us=2014 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=3 us=2021 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=4 us=2004 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=5 us=2011 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=6 us=2018 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=7 us=2001 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=8 us=2008 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=9 us=2015 fnv=99999999
+> RUN scn=k_cos platform=math renderer=- i=10 us=2022 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=11 us=2005 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=12 us=2012 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=13 us=2019 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=14 us=2002 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=15 us=2009 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=16 us=2016 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=17 us=2023 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=18 us=2006 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=19 us=2013 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=20 us=2020 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=21 us=2003 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=22 us=2010 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=23 us=2017 fnv=99999999
+RUN scn=k_cos platform=math renderer=- i=24 us=2000 fnv=99999999
+END n=25
+scn k_line
+OK scn=k_line
+END
+> opt renderer none
+OK opt renderer=none
+END
+opt platform native
+OK opt platform=native
+END
+run 25
+RUN scn=k_line platform=native renderer=none i=0 us=999999 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=1 us=2007 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=2 us=2014 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=3 us=2021 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=4 us=2004 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=5 us=2011 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=6 us=2018 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=7 us=2001 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=8 us=2008 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=9 us=2015 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=10 us=2022 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=11 us=2005 fnv=aaaa0001
+> RUN scn=k_line platform=native renderer=none i=12 us=2012 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=13 us=2019 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=14 us=2002 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=15 us=2009 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=16 us=2016 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=17 us=2023 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=18 us=2006 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=19 us=2013 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=20 us=2020 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=21 us=2003 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=22 us=2010 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=23 us=2017 fnv=aaaa0001
+RUN scn=k_line platform=native renderer=none i=24 us=2000 fnv=aaaa0001
+END n=25
+opt platform generic
+OK opt platform=generic
+END
+run 25
+RUN scn=k_line platform=generic renderer=none i=0 us=999999 fnv=aaaa0000
+> RUN scn=k_line platform=generic renderer=none i=1 us=3007 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=2 us=3014 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=3 us=3021 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=4 us=3004 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=5 us=3011 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=6 us=3018 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=7 us=3001 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=8 us=3008 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=9 us=3015 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=10 us=3022 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=11 us=3005 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=12 us=3012 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=13 us=3019 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=14 us=3002 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=15 us=3009 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=16 us=3016 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=17 us=3023 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=18 us=3006 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=19 us=3013 fnv=aaaa0000
+> RUN scn=k_line platform=generic renderer=none i=20 us=3020 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=21 us=3003 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=22 us=3010 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=23 us=3017 fnv=aaaa0000
+RUN scn=k_line platform=generic renderer=none i=24 us=3000 fnv=aaaa0000
+END n=25
+opt platform math
+OK opt platform=math
+END
+run 25
+RUN scn=k_line platform=math renderer=none i=0 us=999999 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=1 us=4007 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=2 us=4014 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=3 us=4021 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=4 us=4004 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=5 us=4011 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=6 us=4018 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=7 us=4001 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=8 us=4008 fnv=aaaa0000
+> RUN scn=k_line platform=math renderer=none i=9 us=4015 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=10 us=4022 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=11 us=4005 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=12 us=4012 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=13 us=4019 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=14 us=4002 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=15 us=4009 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=16 us=4016 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=17 us=4023 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=18 us=4006 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=19 us=4013 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=20 us=4020 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=21 us=4003 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=22 us=4010 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=23 us=4017 fnv=aaaa0000
+RUN scn=k_line platform=math renderer=none i=24 us=4000 fnv=aaaa0000
+END n=25
+opt renderer tft
+OK opt renderer=tft
+> END
+run 25
+RUN scn=k_line platform=- renderer=tft i=0 us=999999 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=1 us=4107 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=2 us=4114 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=3 us=4121 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=4 us=4104 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=5 us=4111 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=6 us=4118 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=7 us=4101 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=8 us=4108 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=9 us=4115 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=10 us=4122 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=11 us=4105 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=12 us=4112 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=13 us=4119 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=14 us=4102 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=15 us=4109 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=16 us=4116 fnv=aaaa0000
+> RUN scn=k_line platform=- renderer=tft i=17 us=4123 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=18 us=4106 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=19 us=4113 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=20 us=4120 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=21 us=4103 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=22 us=4110 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=23 us=4117 fnv=aaaa0000
+RUN scn=k_line platform=- renderer=tft i=24 us=4100 fnv=aaaa0000
+END n=25
+scn k_rect
+OK scn=k_rect
+END
+opt renderer none
+OK opt renderer=none
+END
+opt platform native
+OK opt platform=native
+END
+run 25
+> RUN scn=k_rect platform=native renderer=none i=0 us=999999 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=1 us=4007 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=2 us=4014 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=3 us=4021 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=4 us=4004 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=5 us=4011 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=6 us=4018 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=7 us=4001 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=8 us=4008 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=9 us=4015 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=10 us=4022 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=11 us=4005 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=12 us=4012 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=13 us=4019 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=14 us=4002 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=15 us=4009 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=16 us=4016 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=17 us=4023 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=18 us=4006 fnv=bbbb0000
+> RUN scn=k_rect platform=native renderer=none i=19 us=4013 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=20 us=4020 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=21 us=4003 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=22 us=4010 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=23 us=4017 fnv=bbbb0000
+RUN scn=k_rect platform=native renderer=none i=24 us=4000 fnv=bbbb0000
+END n=25
+opt platform generic
+OK opt platform=generic
+END
+run 25
+RUN scn=k_rect platform=generic renderer=none i=0 us=999999 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=1 us=4007 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=2 us=4014 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=3 us=4021 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=4 us=4004 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=5 us=4011 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=6 us=4018 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=7 us=4001 fnv=bbbb0001
+> RUN scn=k_rect platform=generic renderer=none i=8 us=4008 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=9 us=4015 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=10 us=4022 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=11 us=4005 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=12 us=4012 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=13 us=4019 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=14 us=4002 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=15 us=4009 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=16 us=4016 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=17 us=4023 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=18 us=4006 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=19 us=4013 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=20 us=4020 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=21 us=4003 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=22 us=4010 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=23 us=4017 fnv=bbbb0001
+RUN scn=k_rect platform=generic renderer=none i=24 us=4000 fnv=bbbb0001
+END n=25
+opt platform math
+> OK opt platform=math
+END
+run 25
+RUN scn=k_rect platform=math renderer=none i=0 us=999999 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=1 us=8007 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=2 us=8014 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=3 us=8021 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=4 us=8004 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=5 us=8011 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=6 us=8018 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=7 us=8001 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=8 us=8008 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=9 us=8015 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=10 us=8022 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=11 us=8005 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=12 us=8012 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=13 us=8019 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=14 us=8002 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=15 us=8009 fnv=bbbb0000
+> RUN scn=k_rect platform=math renderer=none i=16 us=8016 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=17 us=8023 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=18 us=8006 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=19 us=8013 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=20 us=8020 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=21 us=8003 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=22 us=8010 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=23 us=8017 fnv=bbbb0000
+RUN scn=k_rect platform=math renderer=none i=24 us=8000 fnv=bbbb0000
+END n=25
+opt renderer tft
+OK opt renderer=tft
+END
+run 25
+RUN scn=k_rect platform=- renderer=tft i=0 us=999999 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=1 us=6007 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=2 us=6014 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=3 us=6021 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=4 us=6004 fnv=bbbb0002
+> RUN scn=k_rect platform=- renderer=tft i=5 us=6011 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=6 us=6018 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=7 us=6001 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=8 us=6008 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=9 us=6015 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=10 us=6022 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=11 us=6005 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=12 us=6012 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=13 us=6019 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=14 us=6002 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=15 us=6009 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=16 us=6016 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=17 us=6023 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=18 us=6006 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=19 us=6013 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=20 us=6020 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=21 us=6003 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=22 us=6010 fnv=bbbb0002
+RUN scn=k_rect platform=- renderer=tft i=23 us=6017 fnv=bbbb0002
+> RUN scn=k_rect platform=- renderer=tft i=24 us=6000 fnv=bbbb0002
+END n=25
+scn line
+OK scn=line
+END
+run 5
+RUN scn=line platform=- renderer=- i=0 us=999999 fnv=0000d00d
+RUN scn=line platform=- renderer=- i=1 us=100 fnv=0000d00d
+RUN scn=line platform=- renderer=- i=2 us=130 fnv=0000d00d
+RUN scn=line platform=- renderer=- i=3 us=110 fnv=0000d00d
+RUN scn=line platform=- renderer=- i=4 us=120 fnv=0000d00d
+END n=5
+scn bar
+OK scn=bar
+END
+run 5
+RUN scn=bar platform=- renderer=- i=0 us=999999 fnv=65148d25
+RUN scn=bar platform=- renderer=- i=1 us=200 fnv=65148d25
+RUN scn=bar platform=- renderer=- i=2 us=230 fnv=65148d25
+> RUN scn=bar platform=- renderer=- i=3 us=210 fnv=65148d25
+RUN scn=bar platform=- renderer=- i=4 us=220 fnv=65148d25
+END n=5
+scn pie
+OK scn=pie
+END
+run 5
+RUN scn=pie platform=- renderer=- i=0 us=999999 fnv=0000e00e
+RUN scn=pie platform=- renderer=- i=1 us=300 fnv=0000e00e
+RUN scn=pie platform=- renderer=- i=2 us=330 fnv=0000e00e
+RUN scn=pie platform=- renderer=- i=3 us=310 fnv=0000e00e
+RUN scn=pie platform=- renderer=- i=4 us=320 fnv=0000e00e
+END n=5
