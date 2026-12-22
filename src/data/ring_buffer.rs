@@ -747,17 +747,19 @@ impl<const N: usize> RingBuffer<Point2D, N> {
 
     /// Get the rate of change from the oldest to the newest point (time order)
     ///
-    /// `None` when the buffer is empty or both points have the same `x`.
+    /// `None` when the buffer is empty, when both points have the same `x`
+    /// (as with a single point), or when the result is not finite (a NaN
+    /// coordinate, or a quotient too large for `f32`). However close two
+    /// different `x` values are, the rate is returned.
     pub fn rate_of_change(&self) -> Option<f32> {
         let oldest = self.peek()?;
         let newest = self.peek_newest()?;
 
         let dx = newest.x - oldest.x;
-        if dx.abs() < f32::EPSILON {
-            None
-        } else {
-            Some((newest.y - oldest.y) / dx)
+        if dx == 0.0 {
+            return None;
         }
+        Some((newest.y - oldest.y) / dx).filter(|rate| rate.is_finite())
     }
 }
 
