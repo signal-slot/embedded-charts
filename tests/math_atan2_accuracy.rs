@@ -284,3 +284,163 @@ fn cordic_non_finite_inputs() {
     }
     assert!(Math::atan2(f32::NAN, 1.0).is_nan() && Math::atan2(1.0, f32::NAN).is_nan());
 }
+
+/// `tan` near a right angle. Not under micromath, which is not ours to change.
+#[cfg(not(feature = "floating-point"))]
+mod tan_near_a_right_angle {
+    use super::*;
+    use core::f64::consts::FRAC_PI_2;
+
+    /// The largest magnitude `tan` is documented to return.
+    #[cfg(feature = "libm-math")]
+    const BOUND: f64 = f64::INFINITY;
+    #[cfg(all(feature = "fixed-point", not(feature = "libm-math")))]
+    const BOUND: f64 = 1000.0;
+    #[cfg(all(
+        feature = "cordic-math",
+        not(any(feature = "libm-math", feature = "fixed-point"))
+    ))]
+    const BOUND: f64 = 1000.0;
+    #[cfg(all(
+        feature = "integer-math",
+        not(any(
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math"
+        ))
+    ))]
+    const BOUND: f64 = 100.0;
+
+    /// Count the wrong signs and the results over the bound.
+    fn check(what: &str, angles: impl Iterator<Item = Number>) {
+        let (mut total, mut wrong, mut over, mut first) = (0u32, 0u32, 0u32, String::new());
+        for x in angles {
+            let (got, want) = (exact(Math::tan(x)), exact(x).tan());
+            total += 1;
+            let bad_sign = got == 0.0 || (got > 0.0) != (want > 0.0);
+            let bad_size = got.abs() > BOUND;
+            wrong += u32::from(bad_sign);
+            over += u32::from(bad_size);
+            if (bad_sign || bad_size) && first.is_empty() {
+                first = format!("tan({}) = {got}, should be {want:.1}", exact(x));
+            }
+        }
+        println!(
+            "{} tan, {what}: {wrong} wrong signs, {over} over the bound of {total}; {first}",
+            LIMIT.0
+        );
+        assert!(total > 0 && wrong == 0 && over == 0, "{what}: {first}");
+    }
+
+    /// The values of `Number` on both sides of `angle`, `steps` on each.
+    fn around(angle: f64, steps: i32) -> impl Iterator<Item = Number> {
+        (1 - steps..=steps).map(move |i| {
+            #[cfg(all(feature = "fixed-point", not(feature = "libm-math")))]
+            return Number::from_bits((angle * 65536.0).floor() as i32 + i);
+            #[cfg(all(
+                feature = "integer-math",
+                not(any(
+                    feature = "libm-math",
+                    feature = "fixed-point",
+                    feature = "cordic-math"
+                ))
+            ))]
+            return (angle * 1000.0).floor() as i32 + i;
+            #[cfg(any(
+                feature = "libm-math",
+                all(feature = "cordic-math", not(feature = "fixed-point"))
+            ))]
+            {
+                // `nearest` may lie on either side of `angle`.
+                let nearest = angle.abs() as f32;
+                let below = nearest.to_bits() - u32::from(f64::from(nearest) > angle.abs());
+                let magnitude = f32::from_bits((below as i64 + i64::from(i)) as u32);
+                if angle < 0.0 {
+                    -magnitude
+                } else {
+                    magnitude
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn at_90_and_270_degrees() {
+        // Every value within 0.02 radians under fixed-point and integer-math,
+        // the 2000 nearest on each side for the f32 backends.
+        #[cfg(all(feature = "fixed-point", not(feature = "libm-math")))]
+        let steps = 1311;
+        #[cfg(all(
+            feature = "integer-math",
+            not(any(
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        ))]
+        let steps = 20;
+        #[cfg(any(
+            feature = "libm-math",
+            all(feature = "cordic-math", not(feature = "fixed-point"))
+        ))]
+        let steps = 2000;
+        check(
+            "90 and 270 degrees",
+            [1.0, 3.0, -1.0, -3.0]
+                .into_iter()
+                .flat_map(|n| around(n * FRAC_PI_2, steps)),
+        );
+    }
+
+    /// The nearest values on each side of every right angle the type reaches.
+    /// For `f32`, of every 101st one below 2^24, above which neighbouring values
+    /// are more than a radian apart.
+    #[test]
+    fn at_every_right_angle() {
+        #[cfg(all(feature = "fixed-point", not(feature = "libm-math")))]
+        let (range, stride) = (32_767.0, 1);
+        #[cfg(all(
+            feature = "integer-math",
+            not(any(
+                feature = "libm-math",
+                feature = "fixed-point",
+                feature = "cordic-math"
+            ))
+        ))]
+        let (range, stride) = (2_147_483.0, 1);
+        #[cfg(any(
+            feature = "libm-math",
+            all(feature = "cordic-math", not(feature = "fixed-point"))
+        ))]
+        let (range, stride) = (16_000_000.0, 101);
+        let poles = (range / FRAC_PI_2) as u64 / 2;
+        check(
+            "every right angle",
+            (0..poles).step_by(stride).flat_map(|k| {
+                let pole = (2 * k + 1) as f64 * FRAC_PI_2;
+                around(pole, 1).chain(around(-pole, 1))
+            }),
+        );
+    }
+
+    /// The `I16F16` `tan` of `CordicBackend`, which `Math` does not reach when
+    /// `Number` is `f32`.
+    #[cfg(feature = "cordic-math")]
+    #[test]
+    fn cordic_i16f16() {
+        use embedded_charts::math::{traits::MathBackend, CordicBackend};
+        use fixed::types::I16F16;
+
+        for k in 0..10_000 {
+            let pole = f64::from(2 * k + 1) * FRAC_PI_2;
+            for sign in [-1.0, 1.0] {
+                let below = (sign * pole * 65536.0).floor() as i32;
+                for x in [below, below + 1].map(I16F16::from_bits) {
+                    let got: I16F16 = MathBackend::<I16F16>::tan(&CordicBackend, x);
+                    let want = x.to_num::<f64>().tan();
+                    assert!((got > 0) == (want > 0.0), "tan({x}) = {got}");
+                }
+            }
+        }
+    }
+}
