@@ -330,37 +330,33 @@ jobs:
           ${{ runner.os }}-cargo-${{ matrix.target }}-
           ${{ runner.os }}-cargo-
     
-    - name: Build library
-      run: |
-        cargo build --release --target ${{ matrix.target }} --no-default-features --features "std,basic-charts"
-    
-    - name: Build basic examples (no SDL2 required)
-      run: |
-        # These examples don't use SDL2 simulator, so they can be built on all platforms
-        cargo build --release --target ${{ matrix.target }} --example simple_line_chart --no-default-features --features "std,line" || echo "simple_line_chart not available"
-        cargo build --release --target ${{ matrix.target }} --example simple_bar_chart --no-default-features --features "std,bar" || echo "simple_bar_chart not available"
-        cargo build --release --target ${{ matrix.target }} --example simple_pie_chart --no-default-features --features "std,pie" || echo "simple_pie_chart not available"
+    # One cargo command, so that any failure fails the step (also under pwsh
+    # on Windows) and the examples link the library that is archived.
+    # The examples do not use the SDL2 simulator, so they build everywhere.
+    - name: Build library and basic examples
+      run: cargo build --release --target ${{ matrix.target }} --no-default-features --features "std,basic-charts" --lib --example simple_line_chart --example simple_bar_chart --example simple_pie_chart
     
     - name: Create artifact archive (Unix)
       if: matrix.os != 'windows-latest'
       run: |
         mkdir -p artifacts
-        # Copy the library
-        cp target/${{ matrix.target }}/release/libembedded_charts.rlib artifacts/ 2>/dev/null || true
-        # Copy any built examples
-        find target/${{ matrix.target }}/release/examples -type f -executable 2>/dev/null | xargs -I {} cp {} artifacts/ 2>/dev/null || true
+        release=target/${{ matrix.target }}/release
+        cp "$release/libembedded_charts.rlib" artifacts/
+        cp "$release/examples/simple_line_chart" "$release/examples/simple_bar_chart" "$release/examples/simple_pie_chart" artifacts/
         # Create archive
-        tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz -C artifacts . || tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz README.md
+        tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz -C artifacts .
     
     - name: Create artifact archive (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
         New-Item -ItemType Directory -Force -Path artifacts
-        # Copy the library
-        Copy-Item target/${{ matrix.target }}/release/embedded_charts.lib artifacts/ -ErrorAction SilentlyContinue
-        # Copy any built examples
-        Get-ChildItem target/${{ matrix.target }}/release/examples -Filter *.exe -ErrorAction SilentlyContinue | Copy-Item -Destination artifacts/
+        # Copy the library (an rlib is named lib*.rlib on Windows too)
+        Copy-Item target/${{ matrix.target }}/release/libembedded_charts.rlib artifacts/ -ErrorAction Stop
+        # Copy the examples
+        foreach ($name in "simple_line_chart", "simple_bar_chart", "simple_pie_chart") {
+          Copy-Item "target/${{ matrix.target }}/release/examples/$name.exe" artifacts/ -ErrorAction Stop
+        }
         # Create archive
         Compress-Archive -Path artifacts/* -DestinationPath embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip -ErrorAction Stop
     
@@ -370,6 +366,7 @@ jobs:
       with:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz
+        fail_on_unmatched_files: true
 
     - name: Upload Release Asset (zip)
       if: matrix.os == 'windows-latest'
@@ -377,6 +374,7 @@ jobs:
       with:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip
+        fail_on_unmatched_files: true
 
   # Post-release verification
   post-release-check:
