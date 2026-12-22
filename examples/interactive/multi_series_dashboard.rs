@@ -5,6 +5,7 @@
 //!
 //! Run with: cargo run --example multi_series_dashboard --features std
 
+use embedded_charts::axes::{AxisOrientation, AxisPosition, AxisStyle, LinearAxis, TickStyle};
 use embedded_charts::legend::{
     Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
     StandardLegendBuilder, StandardLegendRenderer,
@@ -29,16 +30,16 @@ fn main() -> ChartResult<()> {
 
     // Create charts with different colors
     let colors = configs::professional_colors();
-    let cpu_chart = configs::professional_line_chart(colors[0])?;
-    let memory_chart = configs::professional_line_chart(colors[1])?;
-    let network_chart = configs::professional_line_chart(colors[2])?;
-    let disk_chart = configs::professional_line_chart(colors[3])?;
+    let cpu_chart = shared_scale_chart(colors[0])?;
+    let memory_chart = shared_scale_chart(colors[1])?;
+    let network_chart = shared_scale_chart(colors[2])?;
+    let disk_chart = shared_scale_chart(colors[3])?;
 
     println!("📊 Dashboard Features:");
-    println!("  🔴 CPU Usage: Baseline with periodic spikes");
-    println!("  🔵 Memory Usage: Gradual increase over time");
-    println!("  🟢 Network I/O: Burst patterns");
-    println!("  🟣 Disk Usage: Periodic activity cycles");
+    println!("  🔵 CPU Usage (light blue): Baseline with periodic spikes");
+    println!("  🔴 Memory Usage (crimson): Gradual increase over time");
+    println!("  🟢 Network I/O (green): Burst patterns");
+    println!("  🟠 Disk Usage (orange): Periodic activity cycles");
     println!();
 
     // Print data information
@@ -134,6 +135,26 @@ fn main() -> ChartResult<()> {
     println!("  • Large display optimization");
 
     Ok(())
+}
+
+/// A line chart on the y range shared by all four series (percent), so their
+/// values can be compared although they are drawn over the same area.
+fn shared_scale_chart(color: Rgb565) -> ChartResult<LineChart<Rgb565>> {
+    // The default axis style is a thick red line, which looks like a series.
+    let style = AxisStyle::new()
+        .with_axis_line(LineStyle::solid(Rgb565::BLACK))
+        .with_major_ticks(TickStyle::new(Rgb565::BLACK, 5));
+    let y_axis = LinearAxis::new(0.0, 100.0, AxisOrientation::Vertical, AxisPosition::Left)
+        .with_style(style)
+        .show_grid(false);
+
+    LineChart::builder()
+        .line_color(color)
+        .line_width(2)
+        // Room on the left for the axis labels.
+        .margins(Margins::new(10, 10, 10, 40))
+        .with_y_axis(y_axis)
+        .build()
 }
 
 #[cfg(not(feature = "std"))]
