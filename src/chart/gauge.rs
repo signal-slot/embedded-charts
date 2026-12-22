@@ -1,8 +1,11 @@
 //! Gauge chart implementation.
 //!
-//! This module provides gauge chart functionality for displaying single values with ranges,
-//! needle animations, and threshold zones. Supports various gauge styles including speedometer,
+//! This module provides gauge chart functionality for displaying a single value with a
+//! value range and threshold zones. Supports various gauge styles including speedometer,
 //! temperature gauge, and progress indicators.
+//!
+//! There is no needle animation API: to animate the needle, the caller draws a new
+//! value in each frame (see [`GaugeChart`]).
 
 use super::gauge_spans::{BandCache, RowRects, SpanTarget, StairTarget, BAND_ROWS, MAX_BAND_WIDTH};
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
@@ -25,7 +28,18 @@ use embedded_graphics::{
 };
 use heapless::Vec;
 
-/// A gauge chart for displaying single values with ranges and needle animation
+/// A gauge chart for displaying a single value with a value range and threshold zones
+///
+/// It shows the `y` of the first point of its data, or 0 if there is none.
+///
+/// It draws a background arc, the threshold zones on it, the needle and the center
+/// hub. No tick marks, value text, labels or title are drawn, although there are types
+/// to describe some of them.
+///
+/// There is no needle animation API: each call to `draw` shows the value it is given.
+/// To animate the needle, draw a new value in each frame. `draw` does not erase the
+/// previous needle, so clear the target between frames or pass a config with a
+/// background color.
 #[derive(Debug, Clone)]
 pub struct GaugeChart<C: PixelColor> {
     style: GaugeChartStyle<C>,
@@ -35,6 +49,10 @@ pub struct GaugeChart<C: PixelColor> {
 }
 
 /// Style configuration for gauge charts
+///
+/// [`GaugeChartBuilder`] sets parts of it: the radius, the needle (except
+/// [`NeedleStyle::animated`]) and the threshold zones. It has no method for the other
+/// settings, and [`GaugeChart::style`] only reads them.
 #[derive(Debug, Clone)]
 pub struct GaugeChartStyle<C: PixelColor> {
     /// Arc configuration for the gauge background
@@ -45,9 +63,11 @@ pub struct GaugeChartStyle<C: PixelColor> {
     pub threshold_zones: Vec<ThresholdZone<C>, 8>,
     /// Center hub style
     pub center_style: CenterStyle<C>,
-    /// Tick marks configuration
+    /// Tick marks configuration. Has no effect: no tick marks are drawn, whether it
+    /// is `Some` or `None`.
     pub tick_style: Option<TickStyle<C>>,
-    /// Value display configuration
+    /// Value display configuration. Has no effect: the value is not drawn as text,
+    /// whether it is `Some` or `None`.
     pub value_display: Option<ValueDisplayStyle<C>>,
 }
 
@@ -58,9 +78,9 @@ pub struct ArcStyle<C: PixelColor> {
     pub background_color: C,
     /// Background arc width
     pub background_width: u32,
-    /// Value arc color (if different from threshold zones)
+    /// Value arc color. Has no effect: no value arc is drawn.
     pub value_color: Option<C>,
-    /// Value arc width
+    /// Width of the threshold zone arcs
     pub value_width: u32,
     /// Arc radius
     pub radius: u32,
@@ -73,11 +93,14 @@ pub struct NeedleStyle<C: PixelColor> {
     pub shape: NeedleShape,
     /// Needle color
     pub color: C,
-    /// Needle length as percentage of radius (0.0 to 1.0)
+    /// Needle length as a fraction of the radius (0.0 to 1.0).
+    /// [`GaugeChartBuilder::needle_style`] clamps it to that range. The drawn needle
+    /// is at most 16384 pixels long.
     pub length: f32,
     /// Needle width
     pub width: u32,
-    /// Whether needle has animation
+    /// Has no effect: the needle is not animated, whatever this says (see
+    /// [`GaugeChart`]).
     pub animated: bool,
 }
 
@@ -86,9 +109,9 @@ pub struct NeedleStyle<C: PixelColor> {
 pub enum NeedleShape {
     /// Simple line needle
     Line,
-    /// Arrow-shaped needle
+    /// Line needle with an arrow head
     Arrow,
-    /// Pointer-shaped needle
+    /// Draws the same as [`NeedleShape::Arrow`]
     Pointer,
 }
 
@@ -101,7 +124,7 @@ pub struct ThresholdZone<C: PixelColor> {
     pub end: f32,
     /// Color for this zone
     pub color: C,
-    /// Zone name/label
+    /// Zone name. Has no effect: it is not drawn.
     pub label: Option<heapless::String<16>>,
 }
 
@@ -117,6 +140,8 @@ pub struct CenterStyle<C: PixelColor> {
 }
 
 /// Tick marks style
+///
+/// Has no effect: the gauge draws no tick marks.
 #[derive(Debug, Clone, Copy)]
 pub struct TickStyle<C: PixelColor> {
     /// Major tick color
@@ -138,6 +163,8 @@ pub struct TickStyle<C: PixelColor> {
 }
 
 /// Value display style
+///
+/// Has no effect, none of its fields: the gauge does not draw its value as text.
 #[derive(Debug, Clone)]
 pub struct ValueDisplayStyle<C: PixelColor> {
     /// Text color
@@ -155,6 +182,8 @@ pub struct ValueDisplayStyle<C: PixelColor> {
 }
 
 /// Value display position
+///
+/// Has no effect: see [`ValueDisplayStyle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueDisplayPosition {
     /// Center of the gauge
@@ -166,6 +195,8 @@ pub enum ValueDisplayPosition {
 }
 
 /// Value format options
+///
+/// Has no effect: see [`ValueDisplayStyle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueFormat {
     /// Integer format
@@ -1247,7 +1278,12 @@ where
         self
     }
 
-    /// Set the needle style
+    /// Set the needle style.
+    ///
+    /// `length` is a fraction of the radius and is clamped to 0.0 to 1.0. A NaN length
+    /// draws the same as 0, where the head of an [`NeedleShape::Arrow`] can still show
+    /// around the hub. A needle is at most 16384 pixels long, and a very long one is
+    /// drawn thinner than `width`, or not at all beyond about 11,500 pixels.
     pub fn needle_style(mut self, shape: NeedleShape, color: C, length: f32, width: u32) -> Self {
         self.style.needle_style = NeedleStyle {
             shape,
@@ -1270,7 +1306,23 @@ where
         self
     }
 
-    /// Add a threshold zone
+    /// Add a threshold zone: an arc in `color` from the value `start` to the value
+    /// `end`. Zones are drawn over the background arc, a later one over an earlier one.
+    ///
+    /// The gauge holds at most 8 zones, **including the three default zones**: green
+    /// from 0 to 30, yellow from 30 to 70 and red from 70 to 100. A further zone is
+    /// ignored without an error, so only five can be added to the defaults. Call
+    /// [`clear_threshold_zones`](Self::clear_threshold_zones) first to remove the
+    /// defaults and have all 8.
+    ///
+    /// The default zones keep these values whatever
+    /// [`value_range`](Self::value_range) is: in a range of 0 to 200 they cover the
+    /// first half of the dial.
+    ///
+    /// A zone whose `start` is above its `end`, or equal to it, draws nothing. In a
+    /// reversed value range the order is the other way round (see
+    /// [`value_range`](Self::value_range)). A [`GaugeType::Custom`] gauge whose
+    /// `start_angle` is greater than its `end_angle` draws no zones at all.
     pub fn add_threshold_zone(mut self, start: f32, end: f32, color: C) -> Self {
         if self.style.threshold_zones.len() < 8 {
             let _ = self.style.threshold_zones.push(ThresholdZone {
