@@ -25,6 +25,7 @@ limits=$fix/synthetic-frdm-limits.log
 frdmfail=$fix/synthetic-frdm-failed-rerun.log
 m5fail=$fix/synthetic-m5-failed-rerun.log
 hardfault=$fix/synthetic-frdm-hardfault.log
+barecr=$fix/synthetic-frdm-bare-cr.log
 
 fails=0
 pass() { printf 'ok   %s\n' "$1"; }
@@ -80,6 +81,12 @@ else
     fail "fixtures lost their CR line ends or prompts"
 fi
 
+if [ "$(wc -l <"$barecr")" -eq 0 ] && grep -q $'\r' "$barecr"; then
+    pass "bare-CR fixture has no LF"
+else
+    fail "bare-CR fixture lost its bare CR line ends"
+fi
+
 # ---------------------------------------------------------------------- usage
 run "--help" 0 "$tables" --help
 for s in 'Input:' 'Rule (MEASURING.md section 5)' 'Checksums (how this script reads sections 2 and 5)' 'Exit codes:'; do
@@ -105,6 +112,7 @@ sed '0,/scn=k_sqrt platform=native .* i=0 /s/^.*scn=k_sqrt platform=native .* i=
     "$m5" >"$tmp/m5err.log"
 # One board has no result for k_sqrt and k_rect.
 grep -v 'scn=k_sqrt platform=native\|scn=k_rect platform=native' "$m5" >"$tmp/m5part.log"
+tr '\r' '\n' <"$barecr" >"$tmp/barecr-lf.log"
 # The failed reruns without the reply that names the scenario: not sent, or
 # given before a restart.
 grep -v '^OK scn=' "$frdmfail" >"$tmp/frdmnoscn.log"
@@ -275,6 +283,16 @@ for a in "${awks[@]}"; do
     run "hard fault" 1 "${t[@]}" "$hardfault"
     has "hard fault reason" 'refused FRDM-MCXA153 k_sqrt off at '
     has "hard fault named" ': the firmware hit a hard fault'
+
+    # ------------------------------------------- comments between bare CRs
+    # The other rows are missing, hence exit 1. The comment that quotes a RUN
+    # line would make a sixth run.
+    run "bare CR with comments" 1 "${t[@]}" "$barecr"
+    has "records after a comment are kept" '| FRDM-MCXA153 | line | - | - | 4 | 115 | 100 | 30 | 512 | 0072c9ca | 371 |'
+    hasnt "a quoted RUN line is ignored" 'refused'
+    cp "$tmp/out" "$tmp/barecr"
+    run "the same log with LF" 1 "${t[@]}" "$tmp/barecr-lf.log"
+    if cmp -s "$tmp/out" "$tmp/barecr"; then pass "bare CR and LF agree"; else fail "bare CR and LF differ"; fi
 
     # Every awk prints the same report.
     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
