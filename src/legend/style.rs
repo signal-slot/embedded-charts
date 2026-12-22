@@ -282,7 +282,7 @@ impl<C: PixelColor> SymbolStyle<C> {
         Self {
             size: 20,
             border_width: 2,
-            default_color: C::from(embedded_graphics::pixelcolor::Rgb565::new(14, 28, 14)), // Steel blue
+            default_color: C::from(embedded_graphics::pixelcolor::Rgb565::new(14, 28, 14)), // Neutral grey
             quality: SymbolQuality::High,
         }
     }
@@ -332,7 +332,7 @@ impl<C: PixelColor> BackgroundStyle<C> {
         Self {
             color: Some(C::from(embedded_graphics::pixelcolor::Rgb565::new(
                 31, 63, 31,
-            ))), // Light gray
+            ))), // White
             border_color: Some(C::from(embedded_graphics::pixelcolor::Rgb565::new(
                 16, 32, 16,
             ))), // Gray

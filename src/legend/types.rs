@@ -477,6 +477,8 @@ pub struct CustomLayoutParams {
     /// Custom symbol size
     pub symbol_size: u32,
     /// Custom text offset
+    ///
+    /// This currently has no effect: nothing reads it.
     pub text_offset: Point,
     /// Whether to use automatic layout
     pub auto_layout: bool,
