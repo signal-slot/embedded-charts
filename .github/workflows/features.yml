@@ -20,6 +20,16 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # Static check of the sweep's own coverage: fails when a feature or a math
+  # backend in Cargo.toml is missing from scripts/feature_sweep.sh. It builds
+  # nothing, so unlike the jobs below it also runs on the weekly schedule.
+  sweep-coverage:
+    name: Sweep coverage
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - run: bash scripts/check_sweep_coverage.sh
+
   feature-sweep:
     name: Feature sweep
     if: github.event_name != 'schedule'
