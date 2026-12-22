@@ -524,9 +524,9 @@ fn touches(a: u32, b: u32) -> bool {
 /// to [`ROW_RUNS`] runs; when a row would need more, some of its runs are
 /// written to the target early, which keeps the drawing order: what is
 /// written early is older than everything that reaches the cache later.
-/// [`BandCache::flush`] writes the rest.
+/// [`BandCache::flush_band`] and [`BandCache::finish`] write the rest.
 ///
-/// Columns are relative to the `origin` given to `flush` and must be below
+/// Columns are relative to the `origin` given to `flush_band` and must be below
 /// [`MAX_BAND_WIDTH`]; colour indices are mapped to colours by the `palette`
 /// closure when a run is written.
 pub(crate) struct BandCache {
