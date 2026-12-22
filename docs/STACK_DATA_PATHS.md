@@ -326,6 +326,72 @@ Id note: O4 was not used by the audit list handed to this item; it is left
 unassigned so the ids of the audit stay stable. New outliers found from the
 numbers are O2b, O2c and O9.
 
+## Fixed capacities in src/data/ (audit, plan #575)
+
+Which fixed capacities in `src/data/` can lose user data? Line numbers are for
+commit `b097d6c`. This is a reading of the source with the greps below; no
+stack was re-measured for it.
+
+**Result.** No container in `src/data/` now drops points without telling the
+caller, apart from the documented sliding windows that overwrite the oldest
+point. The 32-point `heapless::Vec` truncation of `Median` in `aggregate_group`
+(`aggregation.rs`) is **gone**: `kth_smallest` (`aggregation.rs:803`) needs no
+buffer. The full rescan in `update_bounds` (`streaming.rs:289`) is **fixed**: it
+is not a capacity, and `calculate_bounds` (`streaming.rs:306`) now runs only
+when the cached bounds cannot be extended (see Known issues above). Two limits
+remain for later plans: the 32-byte series labels, truncated as documented, and
+the default 80 % memory threshold of the streaming buffer, which is reported as
+an error but is lower than `N` suggests.
+
+### Sites matched by the three greps
+
+| file:line | Container and capacity | Holds | Overflow behaviour | Verdict | Suggested fix |
+|---|---|---|---|---|---|
+| `src/data/ring_buffer.rs:302` | `let _ = data.push`, capacity `N` | preallocation filler | cannot overflow: at most `N` iterations, and `default_value()` returns `None` | no truncation; dead code | optionally remove the `preallocate` loop |
+| `src/data/ring_buffer.rs:710` | `let _ = out.push`, `heapless::Vec<Point2D,N>` | downsampled ring points | cannot overflow: at most `len() <= N` points into a cleared `out` | no truncation | none |
+| `src/data/ring_buffer.rs:804` | `heapless::Vec<Point2D,3>` | test collect | test only | no truncation | none |
+| `src/data/series.rs:595` | `let _ = self.buffer.push`, `heapless::Vec<T,N>` | sliding window points | cannot overflow: runs only when the window is not full; a full window overwrites the oldest point | no truncation | none |
+| `src/data/mod.rs:122` | `let _ = streaming_data.push` | doc example, window of 100 | `push` returns `()` | no truncation | optionally drop the `let _ =` |
+| third grep (`[_; K]`) | - | - | - | no hits | - |
+
+### Other fixed-capacity sites (the three greps miss them)
+
+| file:line | Container and capacity | Holds | Overflow behaviour | Verdict | Suggested fix |
+|---|---|---|---|---|---|
+| `src/data/series.rs:93-100`, `:111` | `heapless::String<32>` | `StaticDataSeries` label (also through `MultiSeries::push_series`) | silent: cut to at most 32 bytes on a character boundary | documented truncation (was: whole label silently ignored; fixed by `b3d10bb`) | a fallible setter, if callers must know (API addition) |
+| `src/data/series.rs:544` | `heapless::String<32>` | `SlidingWindowSeries` label | same as above | documented truncation | same as above |
+| `src/data/series.rs:672`, `:673` | `let _ = vec.extend_from_slice`, `heapless::Vec<T,N>` | the two halves of the window | cannot overflow: together at most `N` points | no truncation | none |
+| `src/data/series.rs:586` | `SlidingWindowSeries<T,N>` | window points | overwrites the oldest point; `N == 0` stores nothing | by design (sliding window) | none |
+| `src/data/series.rs:151`, `:156` | `StaticDataSeries<T,N>` | points | error `BufferFull`; `extend` keeps what it added before the error | reported | none |
+| `src/data/series.rs:425` | `Vec<_,SERIES>` | series of `MultiSeries` | error `BufferFull` | reported | none |
+| `src/data/aggregation.rs:470`, `:534`, `:638`, `:673` | caller-chosen `N` of the output series | aggregated, downsampled or copied points | error `BufferFull`; the output keeps what was written before the error | reported | none |
+| `src/data/ring_buffer.rs:336`, `:417` | `RingBuffer<T,N>` | points | by `overflow_mode`: overwrites the oldest, or `Reject` (`push`: error `BufferFull`; `extend`: stops and returns the number stored) | by design or reported | none |
+| `src/data/streaming.rs:371` | `Vec<StreamingDataSource<N>,8>` | pipeline sources | error `BufferFull`, also when `max_sources > 8` | reported | document the hard limit of 8 on `max_sources` |
+| `src/data/streaming.rs:788` | `Vec<ChartInstance,MAX_CHARTS>` | charts | error `BufferFull` | reported | none |
+| `src/data/streaming.rs:93`, `:180` | `memory_threshold = 80.0` (% of `N`) | streaming points | error `BufferFull` once the fill is above the threshold: the buffer stops at `floor(0.8 N) + 1` points (at most `N`) and keeps the oldest data | **reported, but a hidden capacity limit**; `StreamingDataSource` offers no way to change it | default to 100, or make the threshold a warning only |
+| `src/data/bounds.rs:293`, `streaming.rs:1164`, `series.rs:756`, `:763` | `Vec<_,8>`, `<_,10>`, `<_,3>` | test data | test only | no truncation | none |
+| `.min(..)` in `aggregation.rs:503-664`, `series.rs:95`, `ring_buffer.rs:666` | clamps to a length (`series.rs:95`: the label capacity above) | indices, window sizes | no stored points are cut off (`ring_buffer.rs:162`, `:164` are float minimums) | no truncation | none |
+
+With the default threshold and `N = 256`, a `UnifiedStreamingBuffer` accepts
+205 points and rejects the rest, so it never evicts. The `streamsource` stack
+scenario above pushes 384 points with this default, so it does not measure the
+eviction path. The `streambuffer` scenario raises the threshold to 101 % and
+does evict.
+
+### Grep commands
+
+Run from the repository root. The first three give the first table; the others,
+with reading the files, give the second.
+
+```sh
+grep -rnE 'heapless::(Vec|String|Deque|FnvIndexMap|IndexMap)<[^>]*, *[0-9]+>' src/data/
+grep -rnE 'let _ = .*\.push\(|\.push\(.*\)\.ok\(\)' src/data/
+grep -rnE '\[[^];]+; *[0-9]+\]' src/data/
+grep -rnE 'heapless|\.take\(|\.min\(|push|insert\(|extend|from_slice|collect|MAX_|const ' src/data/
+grep -rnE 'heapless::(Vec|String|Deque|FnvIndexMap|IndexMap)<[^>]*, *[0-9]+>|(Vec|String|Deque)<[^>]*, *([0-9]+|[A-Z_]{2,})>|(Vec|String|Deque)::<[^>]*, *[0-9]+>|\[[^]]*; *[A-Za-z_0-9]+\]|\.take\([0-9]|\.truncate\(|push_str|extend_from_slice|write!' src/data/
+grep -rnE '\.min\(|\.take\(' src/data/
+```
+
 ## What comes next
 
 Plan #522 cuts the outliers one by one (animation, sliding window,
