@@ -815,12 +815,18 @@ mod gauge {
     }
 
     /// A needle too long for the band mask is drawn through the span target.
+    ///
+    /// That is so when the box around the needle is wider or taller than
+    /// `MAX_NEEDLE_MASK_EXTENT` in `gauge.rs`, 384 px: from a radius of
+    /// about 470. The display is only a strip around the needle's row, which
+    /// keeps every pass cheap and still crosses the background, the arc, the
+    /// whole needle and the hub.
     #[test]
     fn gauge_chart_with_a_long_needle() {
         check_gauge(
             "gauge with a long needle",
-            Size::new(1300, 1300),
-            600,
+            Size::new(1020, 40),
+            480,
             GaugeType::Semicircle,
             NeedleShape::Arrow,
         );
