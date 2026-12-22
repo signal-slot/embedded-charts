@@ -2,7 +2,7 @@
 
 use crate::error::{RenderError, RenderResult};
 use crate::style::{
-    FillPattern, FillStyle, GradientDirection, LineStyle, LinearGradient, PatternFill,
+    FillPattern, FillStyle, GradientDirection, LinePattern, LineStyle, LinearGradient, PatternFill,
     RadialGradient, StrokeStyle,
 };
 use embedded_graphics::{
@@ -356,11 +356,195 @@ fn fill_target_style<C: PixelColor>(
     builder.build()
 }
 
+/// The on and off lengths of a patterned line: on, off, on, off
+///
+/// Documented on [`LinePattern`].
+#[derive(Clone, Copy)]
+struct Dashes([u64; 4]);
+
+impl Dashes {
+    /// `None` for patterns that are drawn as a solid line.
+    fn new(pattern: LinePattern, width: u32) -> Option<Self> {
+        let w = u64::from(width);
+        match pattern {
+            LinePattern::Solid | LinePattern::Custom => None,
+            LinePattern::Dashed => Some(Self([4 * w, 2 * w, 0, 0])),
+            LinePattern::Dotted => Some(Self([w, w, 0, 0])),
+            LinePattern::DashDot => Some(Self([4 * w, 2 * w, w, 2 * w])),
+        }
+    }
+
+    fn period(&self) -> u64 {
+        self.0.iter().sum()
+    }
+
+    fn is_on(&self, position: u64) -> bool {
+        let [dash, gap, dot, _] = self.0;
+        let at = position % self.period();
+        at < dash || (at >= dash + gap && at < dash + gap + dot)
+    }
+}
+
+/// Number of steps of a line along its major axis, one less than its pixels
+fn major_length(start: Point, end: Point) -> u64 {
+    let dx = i64::from(end.x) - i64::from(start.x);
+    let dy = i64::from(end.y) - i64::from(start.y);
+    dx.unsigned_abs().max(dy.unsigned_abs())
+}
+
+/// Draw a line of `width > 0` whose pattern is already `phase` pixels along at
+/// `start`.
+///
+/// Not inlined, so that solid lines do not pay for its stack frame.
+#[inline(never)]
+fn draw_patterned_line<C, D>(
+    start: Point,
+    end: Point,
+    style: &LineStyle<C>,
+    dashes: Dashes,
+    phase: u64,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let solid = PrimitiveStyle::with_stroke(style.color, style.width);
+    if start == end {
+        if dashes.is_on(phase) {
+            Line::new(start, end).into_styled(solid).draw(target)?;
+        }
+        return Ok(());
+    }
+    if start.y == end.y || start.x == end.x {
+        return draw_straight_runs(start, end, style, dashes, phase, target);
+    }
+
+    // The pixels of the solid line, cut along the major axis
+    let along_x = (i64::from(end.x) - i64::from(start.x)).unsigned_abs()
+        > (i64::from(end.y) - i64::from(start.y)).unsigned_abs();
+    let axis = |p: Point| i64::from(if along_x { p.x } else { p.y });
+    let (from, direction) = (axis(start), (axis(end) - axis(start)).signum());
+    let length = major_length(start, end) as i64;
+    target.draw_iter(
+        Line::new(start, end)
+            .into_styled(solid)
+            .pixels()
+            .filter(|Pixel(point, _)| {
+                // A thick line has pixels a little before and after its ends.
+                let step = ((axis(*point) - from) * direction).clamp(0, length);
+                dashes.is_on(phase + step as u64)
+            }),
+    )
+}
+
+/// The dashes of a horizontal or vertical line, one rectangle each
+///
+/// Only the part inside the target is visited, so any coordinates are fine.
+fn draw_straight_runs<C, D>(
+    start: Point,
+    end: Point,
+    style: &LineStyle<C>,
+    dashes: Dashes,
+    phase: u64,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let horizontal = start.y == end.y;
+    // (along, across) coordinates
+    let split = |p: Point| {
+        if horizontal {
+            (i64::from(p.x), i64::from(p.y))
+        } else {
+            (i64::from(p.y), i64::from(p.x))
+        }
+    };
+    let join = |along: i64, across: i64| {
+        if horizontal {
+            Point::new(along as i32, across as i32)
+        } else {
+            Point::new(across as i32, along as i32)
+        }
+    };
+    let ((from, across), (to, _)) = (split(start), split(end));
+    let direction = (to - from).signum();
+
+    // Which rows or columns the solid line covers, taken from a short line in the
+    // same direction
+    let unit = join(direction, 0);
+    let stroke = Line::new(Point::zero(), unit)
+        .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
+        .bounding_box();
+    let first_across = across + split(stroke.top_left).1;
+    let across_size = if horizontal {
+        stroke.size.height
+    } else {
+        stroke.size.width
+    };
+
+    let bounds = target.bounding_box();
+    if bounds.is_zero_sized() {
+        return Ok(());
+    }
+    let (bounds_along, bounds_across) = split(bounds.top_left);
+    let (size_along, size_across) = if horizontal {
+        (bounds.size.width, bounds.size.height)
+    } else {
+        (bounds.size.height, bounds.size.width)
+    };
+
+    let low = first_across.max(bounds_across);
+    let high = (first_across + i64::from(across_size)).min(bounds_across + i64::from(size_across));
+    if low >= high {
+        return Ok(());
+    }
+
+    // Steps from `start` whose pixels are inside the target
+    let near = (bounds_along - from) * direction;
+    let far = (bounds_along + i64::from(size_along) - 1 - from) * direction;
+    let first = near.min(far).max(0);
+    let last = near.max(far).min((to - from).abs());
+    if first > last {
+        return Ok(());
+    }
+
+    let (first, last) = (phase + first as u64, phase + last as u64);
+    let [dash, gap, dot, _] = dashes.0;
+    let mut cycle = first - first % dashes.period();
+    while cycle <= last {
+        for (offset, length) in [(0, dash), (dash + gap, dot)] {
+            let run_first = (cycle + offset).max(first);
+            let run_end = (cycle + offset + length).min(last + 1);
+            if run_first >= run_end {
+                continue;
+            }
+            let a = from + direction * (run_first - phase) as i64;
+            let b = from + direction * (run_end - 1 - phase) as i64;
+            let along_size = (run_end - run_first) as u32;
+            let across_size = (high - low) as u32;
+            let size = if horizontal {
+                Size::new(along_size, across_size)
+            } else {
+                Size::new(across_size, along_size)
+            };
+            target.fill_solid(&Rectangle::new(join(a.min(b), low), size), style.color)?;
+        }
+        cycle += dashes.period();
+    }
+    Ok(())
+}
+
 /// Main renderer for chart components
 pub struct ChartRenderer;
 
 impl ChartRenderer {
     /// Draw a line with the specified style
+    ///
+    /// The [`LinePattern`] starts at `start`; its dash lengths are documented
+    /// there.
     pub fn draw_line<C, D>(
         start: Point,
         end: Point,
@@ -371,6 +555,14 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
+        if let Some(dashes) = Dashes::new(style.pattern, style.width) {
+            if style.width == 0 {
+                return Ok(());
+            }
+            return draw_patterned_line(start, end, style, dashes, 0, target)
+                .map_err(|_| RenderError::DrawingFailed);
+        }
+
         let primitive_style = PrimitiveStyleBuilder::new()
             .stroke_color(style.color)
             .stroke_width(style.width)
@@ -385,6 +577,8 @@ impl ChartRenderer {
     }
 
     /// Draw a series of connected lines (polyline)
+    ///
+    /// A [`LinePattern`] runs on from one segment to the next.
     pub fn draw_polyline<C, D>(
         points: &[Point],
         style: &LineStyle<C>,
@@ -398,9 +592,18 @@ impl ChartRenderer {
             return Ok(());
         }
 
+        let dashes = Dashes::new(style.pattern, style.width).filter(|_| style.width > 0);
+        let mut phase = 0;
         for window in points.windows(2) {
             if let [p1, p2] = window {
-                Self::draw_line(*p1, *p2, style, target)?;
+                if let Some(dashes) = dashes {
+                    draw_patterned_line(*p1, *p2, style, dashes, phase, target)
+                        .map_err(|_| RenderError::DrawingFailed)?;
+                    // The next segment starts on the last pixel of this one.
+                    phase = (phase + major_length(*p1, *p2)) % dashes.period();
+                } else {
+                    Self::draw_line(*p1, *p2, style, target)?;
+                }
             }
         }
 
