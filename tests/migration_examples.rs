@@ -20,6 +20,32 @@ let axis = LinearAxis::<f32, Rgb565>::new(0.0, 10.0, AxisOrientation::Horizontal
 let legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
 }
 
+#[cfg(all(
+    feature = "line",
+    feature = "bar",
+    feature = "pie",
+    feature = "scatter",
+    feature = "gauge",
+    feature = "custom",
+    feature = "animations",
+    feature = "anti-aliasing"
+))]
+#[rustfmt::skip]
+fn chart_types_to_import() {
+// needs the `line`, `bar`, `pie`, `scatter`, `gauge`, `custom`, `animations` and `anti-aliasing` features
+use embedded_charts::prelude::*;
+use embedded_charts::animation::{ChartAnimator, EasingFunction, Progress, StreamingAnimator};
+use embedded_charts::axes::LinearAxis;
+use embedded_charts::chart::{AnimatedBarChart, AnimatedBarChartBuilder};
+use embedded_charts::chart::{AnimatedLineChart, AnimatedLineChartBuilder};
+use embedded_charts::chart::BorderStyle as ScatterBorderStyle;
+use embedded_charts::chart::LinePattern as ScatterLinePattern;
+use embedded_charts::chart::{ConnectionStyle, CustomChart, CustomChartBuilder};
+use embedded_charts::chart::{LabelStyle, PieSlice, ValueDisplayPosition, ValueFormat};
+use embedded_charts::grid::GridSystem;
+use embedded_charts::render::aa::AntiAlias;
+}
+
 #[rustfmt::skip]
 mod wildcard_arm_after {
 use embedded_charts::error::ChartError;
@@ -224,5 +250,5 @@ fn every_guide_block_is_compiled_here() {
         }
     }
 
-    assert_eq!(compiled, 12, "number of Rust blocks outside 'Before:'");
+    assert_eq!(compiled, 13, "number of Rust blocks outside 'Before:'");
 }
