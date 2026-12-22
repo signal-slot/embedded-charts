@@ -49,6 +49,16 @@ pub struct InterpolationConfig {
     /// Number of points to generate between each pair of data points
     pub subdivisions: u32,
     /// Tension parameter for splines (0.0 = loose, 1.0 = tight)
+    ///
+    /// Values outside `0.0..=1.0` are limited to it; NaN counts as `0.0`.
+    ///
+    /// - [`InterpolationType::CatmullRom`]: scales the tangents by
+    ///   `1 - tension`. `0.5` is the standard Catmull-Rom curve, `1.0`
+    ///   connects the points with straight lines.
+    /// - [`InterpolationType::Bezier`]: how far each segment bulges to the
+    ///   side; here `0.0` gives straight lines and `1.0` the largest bulge.
+    /// - [`InterpolationType::Linear`] and [`InterpolationType::CubicSpline`]
+    ///   do not use it.
     pub tension: f32,
     /// Whether to create a closed curve (connect last point to first)
     ///
@@ -90,7 +100,8 @@ impl InterpolationConfig {
         self
     }
 
-    /// Set the spline tension (0.0 = loose, 1.0 = tight)
+    /// Set the spline tension (0.0 = loose, 1.0 = tight); see
+    /// [`InterpolationConfig::tension`] for the types that use it
     #[must_use]
     pub const fn with_tension(mut self, tension: f32) -> Self {
         self.tension = tension;
@@ -268,18 +279,19 @@ impl<'a> InterpolationIter<'a> {
             }
             _ => points,
         };
-        let method = match config.interpolation_type {
+        let tension = config.clamped_tension();
+        let (method, tension) = match config.interpolation_type {
             // Fewer than three points fall back to linear.
-            _ if points.len() < 3 => InterpolationType::Linear,
+            _ if points.len() < 3 => (InterpolationType::Linear, tension),
             // The closed spline needs tangents in x and y.
-            InterpolationType::CubicSpline if closed => InterpolationType::CatmullRom,
-            m => m,
+            InterpolationType::CubicSpline if closed => (InterpolationType::CatmullRom, 0.5),
+            m => (m, tension),
         };
         Ok(Self {
             points,
             method,
             subdivisions: config.subdivisions,
-            tension: config.clamped_tension(),
+            tension,
             closed,
             seg: 0,
             j: 0,
@@ -343,13 +355,21 @@ impl<'a> InterpolationIter<'a> {
             }
             InterpolationType::CatmullRom => {
                 let p1 = self.points[i];
-                let p0 = match i.checked_sub(1) {
+                let mut p0 = match i.checked_sub(1) {
                     Some(before) => self.points[before],
                     None if self.closed => self.points[self.points.len() - 1],
                     None => p1,
                 };
                 let p2 = self.point_after(1);
-                let p3 = self.point_after(2);
+                let mut p3 = self.point_after(2);
+                // The basis functions below have the tangents (p2 - p0) / 2
+                // and (p3 - p1) / 2. For another tension, move the outer
+                // points so that they become (1 - tension) times the distance.
+                if self.tension != 0.5 {
+                    let k = 2.0 * self.tension - 1.0;
+                    p0 = Point2D::new(p0.x + k * (p2.x - p0.x), p0.y + k * (p2.y - p0.y));
+                    p3 = Point2D::new(p3.x + k * (p1.x - p3.x), p3.y + k * (p1.y - p3.y));
+                }
                 let t2 = t * t;
                 let t3 = t2 * t;
                 let x = 0.5
