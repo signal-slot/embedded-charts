@@ -39,7 +39,8 @@ Blocks:
   not match the number of RUN lines, when the checksum changes within it, when
   a RUN line is damaged or the run numbers are not 0..n-1, or when a kernel
   block (k_*) keeps fewer than 20 runs. When a configuration was run again,
-  the last valid block is used. A configuration is the scenario with the switch
+  the last valid block is used, and the notes say when an earlier valid block
+  had a different checksum. A configuration is the scenario with the switch
   that acts on it: the scenario's own opt (FRDM); platform for k_sqrt, k_sin
   and k_cos, platform with renderer=none, or renderer=tft (M5).
 
@@ -82,7 +83,9 @@ Both boards (section 5 rule 3), printed when the logs hold RUN lines of both:
   means remove. Otherwise: keep if it passes on both, or on one (that board is
   named); remove if it fails on both; not enough data if either board has no
   result. GenericPlatform and TFTRenderer run on the M5 only and have no
-  combined line.
+  combined line. A combined line repeats the note that correctness is not
+  decided by the log (sqrt, sin, cos) and the note to check the pixels (line,
+  rect with a different fnv on the M5).
 
 Results: keep, remove, not enough data (a block it needs is missing or
 refused). With the log of one board, the results are per board only.
@@ -140,7 +143,7 @@ function note(msg) { notes[++nnotes] = msg }
 function where(line) { return curfile ":" line }
 
 # Ends the open block. endn is the n of "END n=<n>", or "" when it is missing.
-function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first) {
+function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first, was) {
     if (!open) return
     open = 0
     why = bad
@@ -166,7 +169,12 @@ function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first) {
         note("refused " kname " at " where(start) ": " why)
         return
     }
-    if (key in n) note("rerun " kname ": using the last valid block, at " where(start) " (not " at[key] ")")
+    # fnvof and at outlive a failed run, which only deletes n.
+    was = ""
+    if ((key in fnvof) && ("x" fnvof[key]) != ("x" rfnv[1]))
+        was = "; the earlier block at " at[key] " had a different checksum (" fnvof[key] ", now " rfnv[1] ")"
+    if (key in n) note("rerun " kname ": using the last valid block, at " where(start) " (not " at[key] ")" was)
+    else if (was != "") waschanged[key] = waschanged[key] was
     sort(v, kept)
     n[key] = kept
     at[key] = where(start)
@@ -409,6 +417,7 @@ function judge(board, scn, refcfg, optcfg, check,    r, o, why, gain, pct, text,
     r = board SUBSEP refcfg
     o = board SUBSEP optcfg
     wrong = 0
+    unproven = ""
     if (!(r in n) || !(o in n)) {
         verdict = "nodata"
         why = ""
@@ -432,6 +441,7 @@ function judge(board, scn, refcfg, optcfg, check,    r, o, why, gain, pct, text,
     extra = "fnv ref " fnvof[r] ", opt " fnvof[o]
     if (board == "frdm") extra = extra "; lit ref " litof[r] ", opt " litof[o]
     if (check == "bits") {
+        unproven = "bits"
         text = text "; note: fnv hashes result bits, correctness is not decided by the log (" extra ")"
     } else if (("x" fnvof[r]) == ("x" fnvof[o])) {
         text = text "; fnv equal " fnvof[o]
@@ -440,6 +450,7 @@ function judge(board, scn, refcfg, optcfg, check,    r, o, why, gain, pct, text,
         verdict = "remove"
         text = text "; CORRECTNESS FAILURE, exact fnv required (" extra "): fix before keeping"
     } else {
+        unproven = "pixel"
         text = text "; note: fnv differs (" extra "), not a failure by itself: check the pixels (1 px allowed)"
     }
     return text
@@ -453,13 +464,16 @@ function decide(board, boardname, scn, impl, ref, refcfg, optcfg, check,    text
     if (verdict == "nodata") undecided = 1
     res[board, scn, impl] = verdict
     fail[board, scn, impl] = wrong
+    doubt[board, scn, impl] = unproven
 }
 
-function both(scn,    a, b, wa, wb, v, why) {
+function both(scn,    a, b, wa, wb, da, db, v, why) {
     a = res["frdm", scn, "CortexM4Platform"]
     b = res["m5", scn, "ESP32Platform"]
     wa = fail["frdm", scn, "CortexM4Platform"]
     wb = fail["m5", scn, "ESP32Platform"]
+    da = doubt["frdm", scn, "CortexM4Platform"]
+    db = doubt["m5", scn, "ESP32Platform"]
     if (wa || wb) {
         v = "remove"
         why = "correctness failure on " (wa && wb ? "both boards" : (wa ? "the FRDM" : "the M5")) " (fix or remove)"
@@ -476,6 +490,9 @@ function both(scn,    a, b, wa, wb, v, why) {
         v = "remove"
         why = "fails on both boards"
     }
+    if (da == "bits" || db == "bits") why = why "; note: fnv hashes result bits, correctness is not decided by the log"
+    # Only the M5 line can ask for pixels: the FRDM needs an exact fnv.
+    if (db == "pixel") why = why "; note: M5 fnv differs, not a failure by itself: check the pixels (1 px allowed)"
     printf "- %s: %s: FRDM CortexM4Platform %s, M5 ESP32Platform %s: %s\n", word(v), scn, word(a), word(b), why
     if (v == "nodata") undecided = 1
 }
@@ -487,7 +504,7 @@ END {
     split("line bar pie", chart, " ")
     for (i = 1; i <= nrefkey; i++)
         if (refkey[i] in n)
-            note("rerun " refname[refkey[i]] ": using the last valid block, at " at[refkey[i]])
+            note("rerun " refname[refkey[i]] ": using the last valid block, at " at[refkey[i]] waschanged[refkey[i]])
 
     print "## Measurement tables"
     if (!present["frdm"] && !present["m5"]) {
