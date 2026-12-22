@@ -11,7 +11,7 @@ use embedded_charts::chart::{
     LinePattern, ScatterChart,
 };
 use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
-use embedded_charts::error::ChartError;
+use embedded_charts::error::{ChartError, DataError};
 use embedded_graphics::{
     draw_target::DrawTarget,
     geometry::{OriginDimensions, Point, Size},
@@ -231,9 +231,10 @@ fn only_a_configured_axis_limits_its_coordinate() {
         ..FIXED
     };
     for setup in both_paths(x_only) {
-        let fb = render(setup, &[(2.0, -100.0), (7.0, 500.0), (11.0, 0.0)]);
-        // y spans the data, x = 11 is left out.
-        assert_eq!(fb.extent(MARKER), Some((23, 8, 67, 91)));
+        // The last point is left out, but y still spans all finite data
+        // (-200..500), which keeps the other markers clear of the X axis.
+        let fb = render(setup, &[(2.0, -100.0), (7.0, 500.0), (11.0, -200.0)]);
+        assert_eq!(fb.extent(MARKER), Some((23, 8, 67, 80)));
     }
 }
 
@@ -282,7 +283,7 @@ fn data_without_a_finite_point_draws_no_marker() {
         // Only NaN points: no bounds at all, as before.
         assert_eq!(
             draw(&chart, margins, &[(f32::NAN, f32::NAN)]).unwrap_err(),
-            ChartError::InsufficientData
+            ChartError::DataError(DataError::InsufficientData)
         );
     }
 }

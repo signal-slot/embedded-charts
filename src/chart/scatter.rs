@@ -7,6 +7,7 @@
 use crate::axes::traits::Axis;
 use crate::chart::traits::AxisChart;
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
+use crate::data::bounds::calculate_bounds;
 use crate::data::{DataBounds, DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use crate::math::{Math, NumericConversion};
@@ -25,6 +26,23 @@ use heapless::Vec;
 /// config passed to [`Chart::draw`]. The margins stored in the chart
 /// ([`ScatterChartBuilder::margins`], [`ScatterChart::set_config`]) only take
 /// effect when that stored config is the one passed to `draw`.
+///
+/// # Points without a place in the plot area
+///
+/// A marker is left out if its x or y is NaN or infinite, or outside the range
+/// of the axis set for that coordinate
+/// ([`ScatterChartBuilder::with_x_axis`], [`ScatterChartBuilder::with_y_axis`]).
+/// A value exactly on a limit is drawn. A left-out point takes no part in
+/// collision detection.
+///
+/// A coordinate without an axis is scaled to the data: to all points whose x
+/// and y are both finite, including any that are outside the range of the
+/// other axis.
+///
+/// Connection lines break at a point with a NaN or infinite coordinate. A
+/// segment to a point outside the axis ranges keeps its slope and ends at the
+/// edge of the plot area; a segment between two such points is drawn where it
+/// crosses the plot area.
 #[derive(Debug)]
 pub struct ScatterChart<C: PixelColor> {
     style: ScatterChartStyle<C>,
@@ -305,21 +323,94 @@ where
         self.grid.as_ref()
     }
 
+    /// Range of the X axis and of the Y axis, smaller end first, where an
+    /// axis is set
+    fn axis_ranges(&self) -> [Option<(f32, f32)>; 2] {
+        let sorted = |min: f32, max: f32| if min > max { (max, min) } else { (min, max) };
+        [
+            self.x_axis.as_ref().map(|a| sorted(a.min(), a.max())),
+            self.y_axis.as_ref().map(|a| sorted(a.min(), a.max())),
+        ]
+    }
+
+    /// Whether finite data coordinates are inside the axis ranges
+    fn in_axis_ranges(&self, (x, y): (f32, f32)) -> bool {
+        let inside = |v: f32, range: Option<(f32, f32)>| {
+            // Written so that a NaN axis limit excludes nothing.
+            range.is_none_or(|(lo, hi)| !(v < lo || v > hi))
+        };
+        let [x_range, y_range] = self.axis_ranges();
+        inside(x, x_range) && inside(y, y_range)
+    }
+
+    /// The part of the segment from `a` to `b` that is inside the axis ranges,
+    /// in data coordinates and in the same direction.
+    fn clip_segment(&self, a: (f32, f32), b: (f32, f32)) -> Option<[(f32, f32); 2]> {
+        // Measure from the end nearer to the plot (one inside it, else the one
+        // with the smaller values): from a far-away end, rounding would swallow
+        // the difference.
+        let magnitude = |p: (f32, f32)| p.0.abs().max(p.1.abs());
+        let swapped =
+            !self.in_axis_ranges(a) && (self.in_axis_ranges(b) || magnitude(b) < magnitude(a));
+        let (from, to) = if swapped { (b, a) } else { (a, b) };
+
+        // `f64`, so that the difference of two finite `f32` cannot overflow.
+        let start = [from.0 as f64, from.1 as f64];
+        let delta = [to.0 as f64 - start[0], to.1 as f64 - start[1]];
+        let ranges = self.axis_ranges();
+        let (mut enter, mut leave) = (0.0f64, 1.0f64);
+        for axis in 0..2 {
+            let Some((lo, hi)) = ranges[axis] else {
+                continue;
+            };
+            let (lo, hi) = (lo as f64, hi as f64);
+            if delta[axis] == 0.0 {
+                if start[axis] < lo || start[axis] > hi {
+                    return None;
+                }
+                continue;
+            }
+            let t_lo = (lo - start[axis]) / delta[axis];
+            let t_hi = (hi - start[axis]) / delta[axis];
+            let (near, far) = if delta[axis] > 0.0 {
+                (t_lo, t_hi)
+            } else {
+                (t_hi, t_lo)
+            };
+            enter = enter.max(near);
+            leave = leave.min(far);
+        }
+        if enter > leave {
+            return None;
+        }
+
+        let at = |t: f64| {
+            let coordinate = |axis: usize| {
+                let v = (start[axis] + t * delta[axis]) as f32;
+                // Rounding must not leave the range.
+                ranges[axis].map_or(v, |(lo, hi)| v.max(lo).min(hi))
+            };
+            (coordinate(0), coordinate(1))
+        };
+        let [first, last] = [at(enter), at(leave)];
+        Some(if swapped {
+            [last, first]
+        } else {
+            [first, last]
+        })
+    }
+
     /// Transform data coordinates to screen coordinates
-    fn transform_point<P>(
+    fn transform_point<X, Y>(
         &self,
-        point: &P,
-        data_bounds: &DataBounds<P::X, P::Y>,
+        (data_x, data_y): (f32, f32),
+        data_bounds: &DataBounds<X, Y>,
         draw_area: Rectangle,
     ) -> Point
     where
-        P: DataPoint,
-        P::X: Into<f32> + Copy,
-        P::Y: Into<f32> + Copy,
+        X: Into<f32> + Copy + PartialOrd,
+        Y: Into<f32> + Copy + PartialOrd,
     {
-        let data_x: f32 = point.x().into();
-        let data_y: f32 = point.y().into();
-
         // Use axis ranges if available, otherwise fall back to data bounds
         let (min_x, max_x) = if let Some(ref x_axis) = self.x_axis {
             (x_axis.min(), x_axis.max())
@@ -823,6 +914,74 @@ where
             .map(|cs| PrimitiveStyle::with_stroke(cs.color, cs.width.min(MAX_MARKER_SIZE)))
     }
 
+    /// Whether the marker of a point is drawn
+    fn has_marker<P>(&self, point: &P) -> bool
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy,
+        P::Y: Into<f32> + Copy,
+    {
+        let at = data_position(point);
+        is_finite(at) && self.in_axis_ranges(at)
+    }
+
+    /// Draw the connection lines through the data.
+    ///
+    /// `marker` gives the screen position of a point that has a marker, or
+    /// `None` to run the line past it. It is called in data order.
+    fn draw_connections<P, D>(
+        &self,
+        data: &[P],
+        data_bounds: &DataBounds<P::X, P::Y>,
+        draw_area: Rectangle,
+        line_style: PrimitiveStyle<C>,
+        mut marker: impl FnMut(usize, &P) -> Option<Point>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy + PartialOrd,
+        P::Y: Into<f32> + Copy + PartialOrd,
+        D: DrawTarget<Color = C>,
+    {
+        let target_bounds = target.bounding_box();
+        // Data position of the last point the line went to, and its screen
+        // position if it is inside the axis ranges.
+        let mut previous: Option<((f32, f32), Option<Point>)> = None;
+        for (index, point) in data.iter().enumerate() {
+            let at = data_position(point);
+            if !is_finite(at) {
+                previous = None;
+                continue;
+            }
+            let screen = if self.in_axis_ranges(at) {
+                match marker(index, point) {
+                    Some(screen) => Some(screen),
+                    None => continue,
+                }
+            } else {
+                None
+            };
+            if let Some((from, from_screen)) = previous {
+                let ends = match (from_screen, screen) {
+                    (Some(p0), Some(p1)) => Some((p0, p1)),
+                    _ => self.clip_segment(from, at).map(|[c0, c1]| {
+                        let edge = |c| self.transform_point(c, data_bounds, draw_area);
+                        (
+                            from_screen.unwrap_or_else(|| edge(c0)),
+                            screen.unwrap_or_else(|| edge(c1)),
+                        )
+                    }),
+                };
+                if let Some((p0, p1)) = ends {
+                    Self::draw_connection_segment(p0, p1, line_style, target_bounds, target)?;
+                }
+            }
+            previous = Some((at, screen));
+        }
+        Ok(())
+    }
+
     /// Streaming draw path (no collision detection): every data point is
     /// transformed again per pass, so no intermediate buffer is needed.
     fn draw_streaming<P, D>(
@@ -839,19 +998,17 @@ where
         D: DrawTarget<Color = C>,
     {
         if let Some(line_style) = self.connection_line_style() {
-            let target_bounds = target.bounding_box();
-            let mut prev: Option<Point> = None;
-            for point in data {
-                let p = self.transform_point(point, data_bounds, draw_area);
-                if let Some(p0) = prev {
-                    Self::draw_connection_segment(p0, p, line_style, target_bounds, target)?;
-                }
-                prev = Some(p);
-            }
+            let marker = |_, point: &P| {
+                Some(self.transform_point(data_position(point), data_bounds, draw_area))
+            };
+            self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
         for (index, point) in data.iter().copied().enumerate() {
-            let screen_point = self.transform_point(&point, data_bounds, draw_area);
+            if !self.has_marker(&point) {
+                continue;
+            }
+            let screen_point = self.transform_point(data_position(&point), data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
             let mut point_style = self.style.point_style;
             point_style.color = self.calculate_point_color(&point, index, data_bounds);
@@ -882,7 +1039,10 @@ where
         let mut point_data = Vec::<(Point, u32, u32), 256>::new();
 
         for (index, point) in data.iter().copied().enumerate() {
-            let screen_point = self.transform_point(&point, data_bounds, draw_area);
+            if !self.has_marker(&point) {
+                continue;
+            }
+            let screen_point = self.transform_point(data_position(&point), data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
 
             let mut should_draw = true;
@@ -926,16 +1086,15 @@ where
         }
 
         if let Some(line_style) = self.connection_line_style() {
-            let target_bounds = target.bounding_box();
-            for window in point_data.windows(2) {
-                Self::draw_connection_segment(
-                    window[0].0,
-                    window[1].0,
-                    line_style,
-                    target_bounds,
-                    target,
-                )?;
-            }
+            // The line runs through the accepted points; it passes the ones
+            // that collision detection hid.
+            let mut accepted = point_data.iter().peekable();
+            let marker = |index, _: &P| {
+                accepted
+                    .next_if(|(_, _, source)| *source as usize == index)
+                    .map(|(screen_point, _, _)| *screen_point)
+            };
+            self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
         // Accepted indices are strictly increasing: walk the data once.
@@ -987,8 +1146,15 @@ where
             return Err(ChartError::InsufficientData);
         }
 
-        // Calculate data bounds
-        let data_bounds = data.bounds()?;
+        // Bounds of the finite points; `None` if there are none. An infinite
+        // value would squeeze all others onto one place.
+        let finite = data.as_slice().iter().copied();
+        let finite = finite.filter(|p| is_finite(data_position(p)));
+        let data_bounds = match calculate_bounds(finite) {
+            Ok(bounds) => Some(bounds),
+            // Keeps the error for data without any bounds (all NaN).
+            Err(_) => data.bounds().map(|_| None)?,
+        };
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
@@ -1009,10 +1175,12 @@ where
         // Iterate over the borrowed points: `DataSeries::iter` would copy
         // the whole series onto the stack.
         let points = data.as_slice();
-        if self.style.collision_detection.enabled {
-            self.draw_with_collisions(points, &data_bounds, chart_area, target)?;
-        } else {
-            self.draw_streaming(points, &data_bounds, chart_area, target)?;
+        if let Some(data_bounds) = data_bounds {
+            if self.style.collision_detection.enabled {
+                self.draw_with_collisions(points, &data_bounds, chart_area, target)?;
+            } else {
+                self.draw_streaming(points, &data_bounds, chart_area, target)?;
+            }
         }
 
         // Draw axes if configured
@@ -1249,6 +1417,21 @@ where
     fn y_axis(&self) -> ChartResult<&Self::YAxis> {
         self.y_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
     }
+}
+
+/// Data coordinates of a point
+fn data_position<P>(point: &P) -> (f32, f32)
+where
+    P: DataPoint,
+    P::X: Into<f32> + Copy,
+    P::Y: Into<f32> + Copy,
+{
+    (point.x().into(), point.y().into())
+}
+
+/// Whether both data coordinates are finite
+fn is_finite((x, y): (f32, f32)) -> bool {
+    x.is_finite() && y.is_finite()
 }
 
 /// Draw a star marker and its border; see [`PointShape::Star`].
