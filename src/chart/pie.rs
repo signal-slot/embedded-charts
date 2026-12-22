@@ -147,12 +147,18 @@ where
     ) -> ChartResult<Vec<PieSlice, 16>> {
         let mut slices = Vec::new();
 
-        // Calculate total value
-        let total: f32 = data
-            .iter()
-            .map(|point| point.y())
-            .filter(|&value: &f32| value >= 0.0) // Only positive values
-            .sum();
+        // Negative, NaN and infinite values are skipped.
+        let usable = |value: &f32| value.is_finite() && *value >= 0.0;
+        let values = || data.iter().map(|point| point.y()).filter(usable);
+
+        // Finite values can add up to infinity; they are then taken relative
+        // to the largest one. Otherwise the divisor 1 leaves them exact.
+        let mut divisor = 1.0;
+        let mut total: f32 = values().sum();
+        if !total.is_finite() {
+            divisor = values().fold(0.0, f32::max);
+            total = values().map(|value| value / divisor).sum();
+        }
 
         if total <= 0.0 {
             return Err(ChartError::InsufficientData);
@@ -163,13 +169,8 @@ where
         let mut current_angle = start_angle_rad;
 
         // Create slices
-        for point in data.iter() {
-            let value: f32 = point.y();
-            if value < 0.0 {
-                continue; // Skip negative values
-            }
-
-            let percentage = value / total;
+        for value in values() {
+            let percentage = value / divisor / total;
             let angle_span = percentage * 2.0 * core::f32::consts::PI;
             let end_angle = current_angle + angle_span;
 
