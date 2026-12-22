@@ -4,6 +4,9 @@
 #
 #   hardware/measure-tables.sh <log> [<log>]
 #   hardware/measure-tables.sh --help
+#
+# Exit codes (details: --help): 0 clean, 1 something is missing or refused,
+# including a refused rerun of which an older block is used, 2 usage or log.
 set -euo pipefail
 
 prog=measure-tables.sh
@@ -38,7 +41,11 @@ Blocks:
   a hard fault (a PANIC or HARDFAULT line) in it, when "END n=" is missing or does
   not match the number of RUN lines, when the checksum changes within it, when
   a RUN line is damaged or the run numbers are not 0..n-1, or when a kernel
-  block (k_*) keeps fewer than 20 runs. When a configuration was run again,
+  block (k_*) keeps fewer than 20 runs. A RUN line is damaged, too, when it is
+  not "RUN key=value ..." with single spaces (key a-z, value A-Z a-z 0-9 _ -).
+  A block is also refused when its lit value changes between runs, warm-up
+  included, or when it has more than 1000 RUN lines (the limit of "run <n>").
+  When a configuration was run again,
   the last valid block is used, and the notes say when an earlier valid block
   had a different checksum. A configuration is the scenario with the switch
   that acts on it: the scenario's own opt (FRDM); platform for k_sqrt, k_sin
@@ -91,11 +98,12 @@ Results: keep, remove, not enough data (a block it needs is missing or
 refused). With the log of one board, the results are per board only.
 
 Exit codes:
-  0  every table row of the boards in the logs has a valid block and every
-     result is keep or remove
+  0  every table row of the boards in the logs has a valid block, every
+     result is keep or remove and no refused rerun was passed over
   1  a result is not enough data, a table row has no valid block (refused or
-     missing), a chart run failed without a RUN line and no later valid block
-     replaces it, or a log has no RUN line
+     missing), a later rerun block was refused so that an older valid block is
+     used (until a later valid rerun), a chart run failed without a RUN line
+     and no later valid block replaces it, or a log has no RUN line
   2  wrong usage, a log cannot be read or a log has NUL bytes
 EOF
 }
@@ -146,7 +154,7 @@ function where(line) { return curfile ":" line }
 function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first, was) {
     if (!open) return
     open = 0
-    why = bad
+    why = (nrun > maxrun) ? "it has more than " maxrun " RUN lines, the limit of run <n>" : bad
     if (why == "" && errs) why = "it has an ERR line"
     if (why == "" && endn == "") why = "END n= is missing"
     if (why == "" && endn + 0 != nrun)
@@ -156,8 +164,12 @@ function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first, was)
     for (i = 2; i <= nrun && why == ""; i++)
         if (("x" rfnv[i]) != ("x" rfnv[1]))
             why = "the checksum changes within the block (" rfnv[1] ", " rfnv[i] ")"
+    # Every run draws the same frame, the warm-up too.
+    for (i = 2; i <= nrun && why == ""; i++)
+        if (("x" rlit[i]) != ("x" rlit[1]))
+            why = "the lit value changes within the block (" rlit[1] ", " rlit[i] ")"
     kept = 0
-    for (i = 1; i <= nrun; i++)
+    for (i = 1; i <= nrun && i <= maxrun; i++)
         if (ri[i] != 0) v[++kept] = rt[i] + 0
     if (why == "" && kscn ~ /^k_/ && kept < 20)
         why = "only " kept " kept runs, a kernel block needs 20"
@@ -167,8 +179,10 @@ function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first, was)
     if (why != "") {
         refuse(key, kname, why, where(start))
         note("refused " kname " at " where(start) ": " why)
+        if (key in n) passed_over[key] = 1
         return
     }
+    delete passed_over[key]
     # fnvof and at outlive a failed run, which only deletes n.
     was = ""
     if ((key in fnvof) && ("x" fnvof[key]) != ("x" rfnv[1]))
@@ -230,6 +244,20 @@ function sort(v, c,    i, j, x) {
 
 function isnum(s) { return s ~ /^[0-9]+$/ }
 
+# A RUN line that is not "RUN key=value ...": no field of it can be trusted.
+function broken_line(    why) {
+    why = "damaged RUN line (not key=value fields) at " where(FNR)
+    if (open) {
+        bad = why
+        nrun++
+        if (nrun <= maxrun) { ri[nrun] = lasti; rfnv[nrun] = rfnv[1] }
+    } else {
+        note("ignored " why)
+        # It may be the warm-up of the next block, see run_line.
+        pending_bad = why
+    }
+}
+
 function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
     c = split(s, part, /[ \t]+/)
     for (i = 2; i <= c; i++) {
@@ -265,13 +293,17 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
 
     if (why != "") {
         # Inside a block it refuses the block. Before one, END n= will not match.
-        if (open) { nrun++; bad = why " at " where(FNR); ri[nrun] = ri[nrun - 1]; rfnv[nrun] = rfnv[1] }
+        if (open) {
+            bad = why " at " where(FNR)
+            nrun++
+            if (nrun <= maxrun) { ri[nrun] = lasti; rfnv[nrun] = rfnv[1] }
+        }
         else note("ignored " why " at " where(FNR))
         return
     }
 
     # A new configuration or a run number that does not rise starts a block.
-    if (open && (board != kboard || cfg != kcfg || f["i"] + 0 <= ri[nrun]))
+    if (open && (board != kboard || cfg != kcfg || f["i"] + 0 <= lasti))
         close_block("")
     if (!open) {
         open = 1
@@ -279,7 +311,9 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
         errs = pending_err
         pending_err = 0
         failboard = ""
-        bad = ""
+        # A block without its run 0 lost it to the broken line before it.
+        bad = (f["i"] + 0 != 0) ? pending_bad : ""
+        pending_bad = ""
         start = FNR
     }
     if (nrun == 0) {
@@ -290,7 +324,10 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
     }
     present[board] = 1
     nrun++
-    ri[nrun] = f["i"] + 0
+    lasti = f["i"] + 0
+    # Past the limit the block is refused: count on, store nothing more.
+    if (nrun > maxrun + 1) return
+    ri[nrun] = lasti
     rt[nrun] = t
     rfnv[nrun] = f["fnv"]
     rstack[nrun] = (board == "frdm") ? f["stack"] : ""
@@ -302,7 +339,11 @@ function stray_err() {
     else if (pending_err) note("ERR line without RUN lines before " where(FNR))
     pending_err = 0
     failboard = ""
+    pending_bad = ""
 }
+
+# The largest "run <n>" of the firmware.
+BEGIN { maxrun = 1000 }
 
 FNR == 1 {
     if (NR > 1) { close_block(""); stray_err() }
@@ -323,8 +364,10 @@ FNR == 1 {
         sub(/^[ >]/, "", s)
         sub(/[ \t]+$/, "", s)
         if (s ~ /^RUN board=/) { close_block(""); stray_err() }
-        else if (s ~ /^RUN scn=/) run_line(s)
-        else if (s ~ /^RUN([ \t]|$)/) continue
+        else if (s ~ /^RUN([ \t]|$)/) {
+            if (s !~ /^RUN( [a-z]+=[A-Za-z0-9_-]+)+$/) broken_line()
+            else if (s ~ /^RUN scn=/) run_line(s)
+        }
         else if (s ~ /^END n=[0-9]+$/) {
             if (open) close_block(substr(s, 7))
             stray_err()
@@ -553,6 +596,8 @@ END {
     stale = unnamed_failure
     for (key in failed)
         if (!(key in n)) stale = 1
+    for (key in passed_over)
+        if (key in n) stale = 1
     exit (undecided || nunfilled > 0 || stale) ? 1 : 0
 }
 ' "${files[@]}"
