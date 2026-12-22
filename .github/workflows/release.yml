@@ -92,11 +92,21 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv6m-none-eabi
     - name: Check no_std builds
       run: |
         cargo build --no-default-features --features "no_std,basic-charts"
         cargo build --no-default-features --features "no_std,advanced-charts"
         cargo build --no-default-features --features "no_std,line,bar,pie"
+    - name: Build for bare metal (thumbv6m-none-eabi)
+      run: |
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,line,bar,pie"
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,basic-charts"
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,minimal-memory"
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,static-only"
+    - name: Check that no feature uses the alloc crate
+      run: scripts/no_alloc_check.sh
 
   feature-combinations-check:
     name: Feature Combinations Check
@@ -125,8 +135,13 @@ jobs:
         cargo check --no-default-features --features "no_std,line"
         cargo check --no-default-features --features "no_std,bar"
         cargo check --no-default-features --features "no_std,basic-charts"
-        cargo check --no-default-features --features "no_std,integer-math"
-        cargo check --no-default-features --features "no_std,fixed-point"
+
+        # Test the other math backends. No std/no_std here: both enable
+        # floating-point, which takes precedence over every other backend.
+        cargo check --no-default-features --features "libm-math"
+        cargo check --no-default-features --features "fixed-point"
+        cargo check --no-default-features --features "integer-math"
+        cargo check --no-default-features --features "cordic-math"
 
   security-check:
     name: Security Audit
