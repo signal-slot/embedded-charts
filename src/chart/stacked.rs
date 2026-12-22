@@ -369,10 +369,11 @@ pub struct AnimatedStackedBarChart<C: PixelColor> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StackedBarWidth {
     /// Equal bars sharing the width that is left after the spacing between
-    /// them: `(width - total spacing) / bars`. With a non-zero spacing a bar is
-    /// at least 1 pixel wide, so every bar is drawn whenever they can all fit;
-    /// bars past the right edge of the drawing area are not drawn. With zero
-    /// spacing and more bars than pixels the width is 0 and no bar is drawn.
+    /// them: `(width - total spacing) / bars`, but at least 1 pixel, so every
+    /// bar is drawn whenever they can all fit. When they cannot, the first bars
+    /// are drawn from the left edge of the drawing area and those past its
+    /// right edge are left out; with zero spacing and more bars than pixel
+    /// columns, one bar fills each column.
     Auto,
     /// Fixed width in pixels, at most the width of the drawing area
     Fixed(u32),
@@ -440,9 +441,6 @@ where
                     return 0;
                 }
                 let bars = bar_count as u32;
-                if self.spacing == 0 {
-                    return available_width / bars;
-                }
                 let total_spacing = self.spacing.saturating_mul(bars - 1);
                 (available_width.saturating_sub(total_spacing) / bars).max(1)
             }

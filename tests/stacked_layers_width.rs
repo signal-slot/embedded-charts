@@ -162,6 +162,7 @@ fn auto_width_is_one_pixel_when_the_spacing_leaves_no_room() {
 #[test]
 fn auto_width_without_spacing_is_an_equal_share() {
     assert_eq!(draw_bars(4, 0), [(0, 25), (25, 25), (50, 25), (75, 25)]);
-    // More points than pixels and no spacing: unchanged, nothing is drawn.
-    assert_eq!(draw_bars(101, 0), []);
+    // More points than pixels and no spacing: one column each, the last is left out.
+    let one_column_each: Vec<(i32, u32)> = (0..100).map(|x| (x, 1)).collect();
+    assert_eq!(draw_bars(101, 0), one_column_each);
 }
