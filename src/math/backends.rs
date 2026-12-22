@@ -1002,6 +1002,93 @@ pub use self::CordicBackend as DefaultBackend;
 ))]
 pub use self::IntegerBackend as DefaultBackend;
 
+#[cfg(not(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+)))]
+use super::f32ops::F32Ops;
+
+/// Core-only trigonometry for [`FallbackBackend`]: range reduction followed
+/// by the short polynomials of the Cephes `sinf`, `cosf` and `atanf`.
+#[cfg(not(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+)))]
+mod fallback_trig {
+    use super::F32Ops;
+    use core::f32::consts::{FRAC_2_PI, FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+    // pi/2 in three parts. The first two are short enough that their products
+    // with the quadrant number are exact.
+    const PIO2_HI: f32 = 1.570_312_5;
+    const PIO2_MID: f32 = 4.837_513e-4;
+    const PIO2_LO: f32 = 7.549_79e-8;
+
+    /// `(quadrant, sin(r), cos(r))` for `x = k * pi/2 + r` with `|r|` at most
+    /// about pi/4 and `quadrant = k mod 4`.
+    pub(super) fn reduced_sin_cos(x: f32) -> (i32, f32, f32) {
+        // Keeps the quadrant number small. `inf % TAU` is NaN.
+        let x = if x.abs() > 4096.0 { x % TAU } else { x };
+        let k = F32Ops::round(x * FRAC_2_PI);
+        let r = ((x - k * PIO2_HI) - k * PIO2_MID) - k * PIO2_LO;
+        let r2 = r * r;
+        let sin = r + r * r2 * (-0.166_666_55 + r2 * (0.008_332_161 - r2 * 0.000_195_152_96));
+        let cos = 1.0 - 0.5 * r2
+            + r2 * r2 * (0.041_666_646 + r2 * (-0.001_388_731_6 + r2 * 0.000_024_433_157));
+        // NaN casts to 0; `sin` and `cos` are NaN then anyway.
+        (k as i32 & 3, sin, cos)
+    }
+
+    /// `atan(z)` for `z` in `0..=1`.
+    fn atan_unit(z: f32) -> f32 {
+        // Above tan(pi/8), use atan(z) = pi/4 + atan((z - 1) / (z + 1)).
+        let (base, t) = if z > 0.414_213_57 {
+            (FRAC_PI_4, (z - 1.0) / (z + 1.0))
+        } else {
+            (0.0, z)
+        };
+        let t2 = t * t;
+        let poly = -0.333_329_5 + t2 * (0.199_777_11 + t2 * (-0.138_776_85 + t2 * 0.080_537_45));
+        base + (t + t * t2 * poly)
+    }
+
+    pub(super) fn atan2(y: f32, x: f32) -> f32 {
+        if x.is_nan() || y.is_nan() {
+            return f32::NAN;
+        }
+        let (ax, ay) = (x.abs(), y.abs());
+        let steep = ay > ax;
+        let (long, short) = if steep { (ay, ax) } else { (ax, ay) };
+        let z = if long == 0.0 {
+            0.0
+        } else if short == long {
+            // Also covers two infinities.
+            1.0
+        } else {
+            short / long
+        };
+        let mut angle = atan_unit(z);
+        if steep {
+            angle = FRAC_PI_2 - angle;
+        }
+        // The sign bit, so that signed zeros land where `std` puts them.
+        if x.is_sign_negative() {
+            angle = PI - angle;
+        }
+        if y.is_sign_negative() {
+            -angle
+        } else {
+            angle
+        }
+    }
+}
+
 // Final fallback for when no features are explicitly enabled
 #[cfg(not(any(
     feature = "floating-point",
@@ -1010,7 +1097,36 @@ pub use self::IntegerBackend as DefaultBackend;
     feature = "cordic-math",
     feature = "integer-math"
 )))]
-/// Fallback math backend that provides basic implementations without external dependencies
+/// `f32` backend used when no math backend feature is enabled.
+///
+/// It needs `core` only, with no external dependency. `floor` and `ceil` are
+/// exact. Largest errors measured against `std` on an x86_64 host:
+///
+/// | function | inputs | error |
+/// |---|---|---|
+/// | `sin`, `cos` | within +-100 radians | 1e-7 absolute |
+/// | `atan2` | all quadrants | 3e-7 absolute |
+/// | `tan` | within +-100 radians | 3.2e-7 relative (absolute where `\|tan\| < 1`) |
+/// | `sqrt` | zero and up | 9e-8 relative |
+/// | `ln`, `log10` | above zero | 2.3e-7 relative (absolute where `\|result\| < 1`) |
+/// | `pow` | x in 0.01..=20, y in -4..=4 | 1.8e-6 relative |
+///
+/// The error of `pow` grows with `\|y * ln(x)\|`. It returns infinity once
+/// `y * ln(x)` passes 88 and zero below -87.
+///
+/// Angles beyond +-4096 radians are first reduced by the `f32` value of 2 pi,
+/// so the error of `sin`, `cos` and `tan` there grows with the angle, to
+/// about 3e-8 radians per radian.
+///
+/// Inputs outside a function's domain:
+/// - `sqrt` of a negative number is 0.
+/// - `ln` and `log10` give negative infinity for zero and NaN for negative
+///   numbers, like the `floating-point` and `libm-math` backends.
+/// - `pow` of a negative base is NaN unless the exponent is an integer below
+///   2^23 in magnitude.
+/// - `sin`, `cos` and `tan` of an infinite angle are NaN.
+/// - NaN inputs give NaN, except `pow(x, 0)`, which is 1, and `min` and
+///   `max`, which return their second argument.
 pub struct FallbackBackend;
 
 #[cfg(not(any(
@@ -1022,32 +1138,14 @@ pub struct FallbackBackend;
 )))]
 impl MathBackend<f32> for FallbackBackend {
     fn sqrt(&self, x: f32) -> f32 {
-        // Basic integer square root approximation
         if x <= 0.0 {
-            return 0.0;
+            0.0
+        } else if x < f32::MIN_POSITIVE {
+            // Subnormals are too small for the initial guess: scale by 2^24.
+            F32Ops::sqrt(x * 16_777_216.0) / 4096.0
+        } else {
+            F32Ops::sqrt(x)
         }
-        let x_int = x as i32;
-        if x_int <= 0 {
-            return 0.0;
-        }
-
-        // Simple integer sqrt using binary search
-        let mut left = 0i32;
-        let mut right = x_int;
-        let mut result = 0i32;
-
-        while left <= right {
-            let mid = left + (right - left) / 2;
-            let mid_squared = mid.saturating_mul(mid);
-
-            if mid_squared <= x_int {
-                result = mid;
-                left = mid + 1;
-            } else {
-                right = mid - 1;
-            }
-        }
-        result as f32
     }
     fn abs(&self, x: f32) -> f32 {
         if x < 0.0 {
@@ -1071,48 +1169,61 @@ impl MathBackend<f32> for FallbackBackend {
         }
     }
     fn floor(&self, x: f32) -> f32 {
-        (x as i32) as f32
+        F32Ops::floor(x)
     }
     fn ceil(&self, x: f32) -> f32 {
-        let int_part = x as i32;
-        if x > int_part as f32 {
-            (int_part + 1) as f32
-        } else {
-            int_part as f32
-        }
+        F32Ops::ceil(x)
     }
     fn pow(&self, x: f32, y: f32) -> f32 {
-        // Simple integer power approximation
-        if y == 0.0 {
-            return 1.0;
+        // `powf` reads 0^NaN as 0^negative.
+        if x == 0.0 && y.is_nan() {
+            return y;
         }
-        if y == 1.0 {
-            return x;
-        }
-        if y == 2.0 {
-            return x * x;
-        }
-        // For other powers, return x for simplicity in fallback
-        x
+        F32Ops::powf(x, y)
     }
-    fn ln(&self, _x: f32) -> f32 {
-        0.0
-    } // Stub implementation
-    fn log10(&self, _x: f32) -> f32 {
-        0.0
-    } // Stub implementation
-    fn sin(&self, _x: f32) -> f32 {
-        0.0
-    } // Stub implementation
-    fn cos(&self, _x: f32) -> f32 {
-        1.0
-    } // Stub implementation
-    fn tan(&self, _x: f32) -> f32 {
-        0.0
-    } // Stub implementation
-    fn atan2(&self, _y: f32, _x: f32) -> f32 {
-        0.0
-    } // Stub implementation
+    fn ln(&self, x: f32) -> f32 {
+        F32Ops::log(x, core::f32::consts::E)
+    }
+    fn log10(&self, x: f32) -> f32 {
+        let log = F32Ops::log10(x);
+        // The division by ln(10) can land one step off a whole number, which
+        // would make `floor` read 1e9 as decade 8.
+        let whole = F32Ops::round(log);
+        if (log - whole).abs() <= whole.abs() * f32::EPSILON {
+            whole
+        } else {
+            log
+        }
+    }
+    fn sin(&self, x: f32) -> f32 {
+        let (quadrant, s, c) = fallback_trig::reduced_sin_cos(x);
+        match quadrant {
+            0 => s,
+            1 => c,
+            2 => -s,
+            _ => -c,
+        }
+    }
+    fn cos(&self, x: f32) -> f32 {
+        let (quadrant, s, c) = fallback_trig::reduced_sin_cos(x);
+        match quadrant {
+            0 => c,
+            1 => -s,
+            2 => -c,
+            _ => s,
+        }
+    }
+    fn tan(&self, x: f32) -> f32 {
+        let (quadrant, s, c) = fallback_trig::reduced_sin_cos(x);
+        if quadrant % 2 == 0 {
+            s / c
+        } else {
+            -c / s
+        }
+    }
+    fn atan2(&self, y: f32, x: f32) -> f32 {
+        fallback_trig::atan2(y, x)
+    }
     fn to_radians(&self, degrees: f32) -> f32 {
         degrees * 0.017453292
     } // Simple approximation
