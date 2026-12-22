@@ -17,7 +17,24 @@ use heapless::Vec;
 /// angle that is not finite.
 const DEFAULT_START_ANGLE: f32 = 0.0;
 
+/// Rows of the viewport that the title reaches: its baseline is in row 15 and
+/// the descenders of the 6x10 font end two rows below.
+const TITLE_BOTTOM: u32 = 18;
+
 /// Pie chart implementation
+///
+/// The pie is centred in the viewport passed to [`draw`](Chart::draw), or, if
+/// the config has a title, in what is left below the title's 30 rows. It is
+/// drawn with the configured radius if that fits there, else with the largest
+/// radius that does: `(min(width, height) - 1) / 2` of that area. The donut
+/// hole then shrinks in the same proportion, rounding down. The radius and
+/// style stored in the chart do not change.
+///
+/// An area 1 or 2 pixels wide or high holds a single pixel of the pie. One
+/// without any column or row (also a viewport of 30 rows or fewer with a
+/// title) gets no pie, and `draw` still succeeds. A viewport of fewer than 18
+/// rows gets no title either; a title wider than the viewport reaches past its
+/// sides.
 ///
 /// The exact centre pixel of a solid pie (no donut hole, or a hole radius of
 /// 0) has no direction of its own and takes the colour of one slice: without
@@ -161,6 +178,8 @@ where
     }
 
     /// Set the radius
+    ///
+    /// [`draw`](Chart::draw) uses less if the viewport is too small for it.
     pub fn set_radius(&mut self, radius: u32) {
         self.radius = radius;
     }
@@ -244,6 +263,7 @@ where
     fn draw_slices_plain<D>(
         &self,
         center: Point,
+        radius: u32,
         slices: &[PieSlice],
         target: &mut D,
     ) -> ChartResult<()>
@@ -266,7 +286,7 @@ where
         }
 
         let (cx, cy) = (center.x as i64, center.y as i64);
-        let r = self.radius as i64;
+        let r = radius as i64;
         // The colour of the pixel at (px, py) from the centre, y up.
         let color_at = |px: i64, py: i64| {
             wedges
@@ -329,11 +349,32 @@ where
         Ok(())
     }
 
-    /// The inner radius to draw: [`PieChartStyle::donut_inner_radius`], cut
-    /// to one less than the outer radius so the hole stays inside the pie.
-    fn inner_radius(&self) -> Option<u32> {
+    /// The radius to draw around `center`: the configured one, limited to
+    /// the columns of `viewport` and its rows from `top` down. `None` if the
+    /// centre is not among them.
+    fn fitted_radius(&self, center: Point, viewport: Rectangle, top: i64) -> Option<u32> {
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        let left = viewport.top_left.x as i64;
+        let right = left + viewport.size.width as i64 - 1;
+        let bottom = viewport.top_left.y as i64 + viewport.size.height as i64 - 1;
+        let room = (cx - left).min(right - cx).min(cy - top).min(bottom - cy);
+        u32::try_from(room).ok().map(|room| room.min(self.radius))
+    }
+
+    /// The inner radius to draw at the outer radius `radius`:
+    /// [`PieChartStyle::donut_inner_radius`], cut to one less than the
+    /// configured radius so the hole stays inside the pie, and shrunk in
+    /// proportion if `radius` is smaller than the configured one.
+    fn inner_radius(&self, radius: u32) -> Option<u32> {
         let limit = self.radius.saturating_sub(1);
-        self.style.donut_inner_radius.map(|inner| inner.min(limit))
+        self.style.donut_inner_radius.map(|inner| {
+            let inner = inner.min(limit);
+            if radius < self.radius {
+                (u64::from(inner) * u64::from(radius) / u64::from(self.radius)) as u32
+            } else {
+                inner
+            }
+        })
     }
 
     /// The hole color: `background` (of the config passed to `draw`), else
@@ -348,13 +389,14 @@ where
     fn draw_donut_center<D>(
         &self,
         center: Point,
+        radius: u32,
         background: Option<C>,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        if let Some(inner_radius) = self.inner_radius() {
+        if let Some(inner_radius) = self.inner_radius(radius) {
             let center_color = self.hole_color(background);
 
             // embedded-graphics' Circle squares and doubles its diameter and
@@ -411,6 +453,7 @@ where
     fn draw_slices_anti_aliased<D>(
         &self,
         center: Point,
+        fitted_radius: u32,
         slices: &[PieSlice],
         background: Option<C>,
         target: &mut D,
@@ -428,8 +471,8 @@ where
         let colors = &self.style.colors;
         let color_of = |i: usize| colors[i % colors.len()];
 
-        let radius = self.radius as f32;
-        let inner = self.inner_radius().unwrap_or(0) as f32;
+        let radius = fitted_radius as f32;
+        let inner = self.inner_radius(fitted_radius).unwrap_or(0) as f32;
         let hole_color = self.hole_color(background);
 
         // Seams, blended between two slice colors where the radial
@@ -665,7 +708,7 @@ where
         let (cx, cy) = (center.x as i64, center.y as i64);
         // Rows and columns within `radius + 1` of the centre (coverage is
         // zero from `radius + 0.5`), clipped to the target.
-        let reach = self.radius as i64 + 1;
+        let reach = fitted_radius as i64 + 1;
         let limit = reach.saturating_mul(reach);
         let bounds = target.bounding_box();
         let (x_lo, y_lo) = (bounds.top_left.x as i64, bounds.top_left.y as i64);
@@ -1183,22 +1226,37 @@ where
         // Calculate slices
         let slices = self.calculate_slices(data)?;
 
-        // Anti-aliased path (feature-gated); draws slices and donut hole.
-        #[cfg(feature = "anti-aliasing")]
-        let drew_anti_aliased =
-            self.draw_slices_anti_aliased(actual_center, &slices, config.background_color, target)?;
-        #[cfg(not(feature = "anti-aliasing"))]
-        let drew_anti_aliased = false;
+        // Keep the pie inside the viewport, below the title.
+        let area_top = viewport.top_left.y as i64 + title_height as i64;
+        if let Some(radius) = self.fitted_radius(actual_center, viewport, area_top) {
+            // Anti-aliased path (feature-gated); draws slices and donut hole.
+            #[cfg(feature = "anti-aliasing")]
+            let drew_anti_aliased = self.draw_slices_anti_aliased(
+                actual_center,
+                radius,
+                &slices,
+                config.background_color,
+                target,
+            )?;
+            #[cfg(not(feature = "anti-aliasing"))]
+            let drew_anti_aliased = false;
 
-        if !drew_anti_aliased {
-            self.draw_slices_plain(actual_center, &slices, target)?;
+            if !drew_anti_aliased {
+                self.draw_slices_plain(actual_center, radius, &slices, target)?;
 
-            // Draw donut center if applicable
-            self.draw_donut_center(actual_center, config.background_color, target)?;
+                // Draw donut center if applicable
+                self.draw_donut_center(actual_center, radius, config.background_color, target)?;
+            }
+        } else if self.style.colors.is_empty() {
+            // Report it in a viewport of any size.
+            return Err(ChartError::InvalidConfiguration);
         }
 
         // Draw title if present
-        if let Some(title) = &config.title {
+        // A viewport too low for its rows gets none; a title wider than the
+        // viewport may still reach past its sides.
+        let holds_title = viewport.size.width > 0 && viewport.size.height >= TITLE_BOTTOM;
+        if let Some(title) = config.title.as_ref().filter(|_| holds_title) {
             use embedded_graphics::{
                 mono_font::{ascii::FONT_6X10, MonoTextStyle},
                 text::{Alignment, Text},
@@ -1219,6 +1277,8 @@ where
                 text_style,
                 Alignment::Center,
             )
+            // A viewport lower than the title cuts it off; a title wider
+            // than the viewport may still reach past its sides.
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
         }
@@ -1299,6 +1359,8 @@ where
     }
 
     /// Set the radius
+    ///
+    /// [`draw`](Chart::draw) uses less if the viewport is too small for it.
     pub fn radius(mut self, radius: u32) -> Self {
         self.radius = radius;
         self
