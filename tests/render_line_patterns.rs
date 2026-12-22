@@ -1,0 +1,295 @@
+//! `ChartRenderer` draws the `LineStyle::pattern`.
+
+use core::convert::Infallible;
+use embedded_charts::{
+    render::ChartRenderer,
+    style::{LinePattern, LineStyle},
+};
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+
+const SIDE: i32 = 64;
+const INK: Rgb565 = Rgb565::RED;
+
+/// A 64 x 64 display that drops pixels outside of it and counts the calls
+struct Canvas {
+    pixels: Vec<bool>,
+    pixel_streams: usize,
+    fills: usize,
+    /// Pixels it accepts before it gives up, so that an endless loop fails
+    budget: usize,
+}
+
+impl Canvas {
+    fn new() -> Self {
+        Self {
+            pixels: vec![false; (SIDE * SIDE) as usize],
+            pixel_streams: 0,
+            fills: 0,
+            budget: 1_000_000,
+        }
+    }
+
+    fn set(&mut self, p: Point) {
+        self.budget = self.budget.checked_sub(1).expect("drawing does not end");
+        if (0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y) {
+            self.pixels[(p.y * SIDE + p.x) as usize] = true;
+        }
+    }
+
+    fn at(&self, x: i32, y: i32) -> bool {
+        self.pixels[(y * SIDE + x) as usize]
+    }
+
+    fn points(&self) -> Vec<(i32, i32)> {
+        (0..SIDE)
+            .flat_map(|y| (0..SIDE).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.at(x, y))
+            .collect()
+    }
+
+    /// `#` for a drawn and `.` for an empty pixel of row `y`, columns `0..width`
+    fn row(&self, y: i32, width: i32) -> String {
+        (0..width)
+            .map(|x| if self.at(x, y) { '#' } else { '.' })
+            .collect()
+    }
+
+    /// Like [`row`](Self::row), for column `x`
+    fn column(&self, x: i32, height: i32) -> String {
+        (0..height)
+            .map(|y| if self.at(x, y) { '#' } else { '.' })
+            .collect()
+    }
+}
+
+impl OriginDimensions for Canvas {
+    fn size(&self) -> Size {
+        Size::new_equal(SIDE as u32)
+    }
+}
+
+impl DrawTarget for Canvas {
+    type Color = Rgb565;
+    type Error = Infallible;
+
+    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
+        &mut self,
+        pixels: I,
+    ) -> Result<(), Infallible> {
+        self.pixel_streams += 1;
+        for Pixel(p, _) in pixels {
+            self.set(p);
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, _: Rgb565) -> Result<(), Infallible> {
+        self.fills += 1;
+        for p in area.points() {
+            self.set(p);
+        }
+        Ok(())
+    }
+}
+
+fn style(pattern: LinePattern, width: u32) -> LineStyle<Rgb565> {
+    LineStyle::solid(INK).width(width).pattern(pattern)
+}
+
+fn line(start: (i32, i32), end: (i32, i32), pattern: LinePattern, width: u32) -> Canvas {
+    let mut canvas = Canvas::new();
+    ChartRenderer::draw_line(
+        start.into(),
+        end.into(),
+        &style(pattern, width),
+        &mut canvas,
+    )
+    .unwrap();
+    canvas
+}
+
+fn polyline(points: &[(i32, i32)], pattern: LinePattern, width: u32) -> Canvas {
+    let points: Vec<Point> = points.iter().map(|&p| p.into()).collect();
+    let mut canvas = Canvas::new();
+    ChartRenderer::draw_polyline(&points, &style(pattern, width), &mut canvas).unwrap();
+    canvas
+}
+
+const PATTERNS: [LinePattern; 3] = [
+    LinePattern::Dashed,
+    LinePattern::Dotted,
+    LinePattern::DashDot,
+];
+
+/// The documented rows of 24 steps for widths 1 and 2
+const STEPS: [(LinePattern, u32, &str); 6] = [
+    (LinePattern::Dashed, 1, "####..####..####..####.."),
+    (LinePattern::Dotted, 1, "#.#.#.#.#.#.#.#.#.#.#.#."),
+    (LinePattern::DashDot, 1, "####..#..####..#..####.."),
+    (LinePattern::Dashed, 2, "########....########...."),
+    (LinePattern::Dotted, 2, "##..##..##..##..##..##.."),
+    (LinePattern::DashDot, 2, "########....##....######"),
+];
+
+#[test]
+fn horizontal_and_vertical_lines_show_the_pattern() {
+    for (pattern, width, steps) in STEPS {
+        let what = format!("{pattern:?} {width}");
+        let reversed: String = steps.chars().rev().collect();
+        // The pattern starts at `start`, in every direction
+        assert_eq!(
+            line((0, 30), (23, 30), pattern, width).row(30, 24),
+            steps,
+            "{what}"
+        );
+        assert_eq!(
+            line((23, 30), (0, 30), pattern, width).row(30, 24),
+            reversed,
+            "{what}"
+        );
+        assert_eq!(
+            line((30, 0), (30, 23), pattern, width).column(30, 24),
+            steps,
+            "{what}"
+        );
+        assert_eq!(
+            line((30, 23), (30, 0), pattern, width).column(30, 24),
+            reversed,
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn diagonal_lines_show_the_pattern_along_the_major_axis() {
+    for (pattern, width, steps) in STEPS {
+        if width != 1 {
+            continue;
+        }
+        // 45 degrees, mostly horizontal and mostly vertical
+        for end in [(23, 23), (23, 9), (9, 23)] {
+            let solid = line((0, 0), end, LinePattern::Solid, 1).points();
+            let expected: Vec<_> = solid
+                .into_iter()
+                .filter(|&(x, y)| {
+                    let step = if end.0 > end.1 { x } else { y };
+                    steps.as_bytes()[step as usize] == b'#'
+                })
+                .collect();
+            assert_eq!(
+                line((0, 0), end, pattern, 1).points(),
+                expected,
+                "{pattern:?} {end:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_thick_pattern_is_the_solid_line_without_its_gaps() {
+    let ends = [(50, 30), (10, 30), (30, 50), (30, 10), (50, 41), (17, 9)];
+    for width in 1..=8 {
+        for end in ends {
+            let start = (30, 30);
+            let solid = line(start, end, LinePattern::Solid, width);
+            let along_x = (end.0 - start.0).abs() > (end.1 - start.1).abs();
+            let length = (end.0 - start.0).abs().max((end.1 - start.1).abs());
+            for pattern in PATTERNS {
+                let dashed = line(start, end, pattern, width);
+                let states = line((0, 0), (length, 0), pattern, width);
+                let expected: Vec<_> = solid
+                    .points()
+                    .into_iter()
+                    .filter(|&(x, y)| {
+                        let step = if along_x {
+                            (x - start.0) * (end.0 - start.0).signum()
+                        } else {
+                            (y - start.1) * (end.1 - start.1).signum()
+                        };
+                        states.at(step.clamp(0, length), 0)
+                    })
+                    .collect();
+                assert_eq!(dashed.points(), expected, "{pattern:?} {width} {end:?}");
+                // A line not longer than the first dash has no gap.
+                if length >= 4 * width as i32 {
+                    assert!(dashed.points().len() < solid.points().len());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn straight_patterned_lines_are_drawn_in_runs() {
+    for (end, pattern) in [(23, 0), (0, 23)]
+        .into_iter()
+        .flat_map(|end| PATTERNS.map(|p| (end, p)))
+    {
+        let canvas = line((0, 0), end, pattern, 3);
+        assert_eq!(canvas.pixel_streams, 0, "{pattern:?} {end:?}");
+        assert!((1..=4).contains(&canvas.fills), "{}", canvas.fills);
+    }
+}
+
+#[test]
+fn a_polyline_carries_the_pattern_across_its_points() {
+    for pattern in PATTERNS {
+        for width in [1, 3] {
+            // Split into pieces shorter than a period, one of them empty
+            let points = [(0, 30), (3, 30), (3, 30), (5, 30), (12, 30), (40, 30)];
+            assert_eq!(
+                polyline(&points, pattern, width).points(),
+                line((0, 30), (40, 30), pattern, width).points(),
+                "{pattern:?} {width}"
+            );
+            assert_ne!(
+                polyline(&points, pattern, width).points(),
+                polyline(&points, LinePattern::Solid, width).points(),
+                "{pattern:?} {width}"
+            );
+        }
+        // Round a corner: the second side goes on where the first one ended
+        let canvas = polyline(&[(0, 0), (9, 0), (9, 30)], pattern, 1);
+        let straight = line((0, 63), (39, 63), pattern, 1);
+        for step in 0..=39 {
+            let (x, y) = if step <= 9 { (step, 0) } else { (9, step - 9) };
+            assert_eq!(canvas.at(x, y), straight.at(step, 63), "{pattern:?} {step}");
+        }
+    }
+}
+
+#[test]
+fn custom_is_solid() {
+    for end in [(40, 5), (5, 40), (40, 40)] {
+        assert_eq!(
+            line((5, 5), end, LinePattern::Custom, 2).points(),
+            line((5, 5), end, LinePattern::Solid, 2).points()
+        );
+    }
+}
+
+#[test]
+fn a_pattern_of_width_zero_draws_nothing() {
+    for pattern in PATTERNS {
+        assert!(line((0, 0), (20, 0), pattern, 0).points().is_empty());
+        assert!(line((0, 0), (20, 9), pattern, 0).points().is_empty());
+    }
+}
+
+#[test]
+fn far_away_straight_lines_keep_their_phase_and_end() {
+    for pattern in PATTERNS {
+        // 360 steps are a whole number of each pattern's periods at width 2
+        let near = line((0, 30), (63, 30), pattern, 2).points();
+        assert_eq!(line((-360, 30), (63, 30), pattern, 2).points(), near);
+        for (start, end) in [
+            ((i32::MIN, 30), (i32::MAX, 30)),
+            ((i32::MAX, 30), (i32::MIN, 30)),
+            ((30, i32::MIN), (30, i32::MAX)),
+            ((i32::MIN, i32::MAX), (i32::MAX, i32::MAX)),
+        ] {
+            let canvas = line(start, end, pattern, 2);
+            assert!(canvas.fills <= 64, "{}", canvas.fills);
+        }
+    }
+}
