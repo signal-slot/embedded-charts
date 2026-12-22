@@ -101,6 +101,34 @@ fn push_series_cuts_long_label() {
     assert_eq!(multi.push_series("").unwrap().label(), None);
 }
 
+/// Pushes `label` into a fresh `MultiSeries` and checks the stored label.
+fn check_push_series(label: &str, expected: &str) {
+    let mut multi = MultiSeries::<Point2D, 2, 4>::new();
+    let pushed = multi.push_series(label).unwrap().label();
+    assert_eq!(pushed, Some(expected), "label {label:?}");
+    let stored = multi.get_series(0).unwrap().label();
+    assert_eq!(stored, Some(expected), "label {label:?}");
+}
+
+#[test]
+fn push_series_drops_characters_lying_across_the_limit() {
+    for (label, expected) in ACROSS_LIMIT {
+        check_push_series(label, expected);
+    }
+}
+
+#[test]
+fn push_series_keeps_exactly_32_bytes() {
+    assert_eq!(EXACT.len(), 32);
+    check_push_series(EXACT, EXACT);
+}
+
+#[test]
+fn push_series_cuts_33_bytes_to_32() {
+    assert_eq!(OVER.len(), 33);
+    check_push_series(OVER, EXACT);
+}
+
 #[cfg(feature = "animations")]
 mod sliding_window {
     use super::*;

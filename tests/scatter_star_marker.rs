@@ -34,6 +34,8 @@ struct Canvas {
     /// Pixels sent, overdraw included.
     written: usize,
     outside: usize,
+    /// The `fill_solid` calls in order.
+    solids: Vec<(Rectangle, Rgb565)>,
 }
 
 impl Canvas {
@@ -46,6 +48,7 @@ impl Canvas {
             draw_iter: 0,
             written: 0,
             outside: 0,
+            solids: Vec::new(),
         }
     }
 
@@ -94,6 +97,7 @@ impl DrawTarget for Canvas {
 
     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
         self.fill_solid += 1;
+        self.solids.push((*area, color));
         for p in area.points() {
             self.put(p, color);
         }
@@ -103,6 +107,19 @@ impl DrawTarget for Canvas {
 
 /// Draws one marker with its point at the middle of `viewport`.
 fn draw(shape: PointShape, size: u32, border: Option<u32>, viewport: Rectangle, c: &mut Canvas) {
+    draw_with(shape, size, border, false, viewport, c);
+}
+
+/// [`draw`], optionally with the style's `anti_alias` set. Without the
+/// `anti-aliasing` feature there is no such field and `anti_alias` is ignored.
+fn draw_with(
+    shape: PointShape,
+    size: u32,
+    border: Option<u32>,
+    anti_alias: bool,
+    viewport: Rectangle,
+    c: &mut Canvas,
+) {
     let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
     series.push(Point2D::new(1.0, 1.0)).unwrap();
     let mut chart: ScatterChart<Rgb565> = ScatterChart::new();
@@ -117,6 +134,12 @@ fn draw(shape: PointShape, size: u32, border: Option<u32>, viewport: Rectangle, 
         }),
         opacity: 1.0,
     };
+    #[cfg(feature = "anti-aliasing")]
+    if anti_alias {
+        style.anti_alias = Some(embedded_charts::render::aa::AntiAlias::over(Rgb565::BLACK));
+    }
+    #[cfg(not(feature = "anti-aliasing"))]
+    let _ = anti_alias;
     chart.set_style(style);
     chart.draw(&series, chart.config(), viewport, c).unwrap();
 }
@@ -273,6 +296,25 @@ fn star_has_five_tips() {
         let arms = widest.unwrap_or_else(|| panic!("size {size}: no full row"));
         assert!(arms > 0 && arms <= mid, "size {size}: arms in row {arms}");
 
+        // Between tip 1 and the arms the star only gets wider.
+        for y in 1..=arms {
+            let (above, here) = (widths[y - 1], widths[y]);
+            assert!(above <= here, "size {size}: row {y} narrows: {widths:?}");
+        }
+        // And it stays narrow down to the arms. The top edge of the arms
+        // slopes by 62 / 2048 of the size (`STAR_VERTICES`), so the rows right
+        // above the first full one are almost as wide as it on a large star
+        // (488 of 512 pixels). Skip that edge, `ceil(size / 32)` rows: the row
+        // above it is at most half the size. Measured for every size from 5 to
+        // 512, the largest share is a third (size 6). Skipping one row less
+        // gives up to 9 / 10, so the half would not hold.
+        let neck = arms - 1 - n.div_ceil(32);
+        assert!(
+            2 * widths[neck] <= n,
+            "size {size}: row {neck} above the arms is {} wide",
+            widths[neck]
+        );
+
         // Tips 4 and 5: two separate legs in the bottom row, not in the
         // corners, with an empty middle.
         let feet = m.runs(n - 1);
@@ -311,8 +353,18 @@ fn tiny_star_fallback_is_pinned() {
 #[test]
 fn star_is_drawn_as_solid_spans() {
     for size in sizes() {
-        for border in [None, Some(1), Some(2)] {
+        let plain_calls = marker(PointShape::Star, size, None).canvas.fill_solid;
+        for border in [None, Some(1), Some(2), Some(7), Some(u32::MAX)] {
             let m = marker(PointShape::Star, size, border);
+            // A border too wide to leave room for the fill costs no more than
+            // the plain star: the same spans, once, in the border colour.
+            // Measured: at most one call per row for sizes up to 5, and 1.71
+            // per row above that (186 calls at size 109, where the two legs
+            // are two calls); with fill and border, 1.70 (830 at size 489).
+            if border.is_some_and(|w| size < w.saturating_mul(FILL_FACTOR)) {
+                let got = m.canvas.fill_solid;
+                assert_eq!(got, plain_calls, "size {size} {border:?}");
+            }
             assert_eq!(m.canvas.draw_iter, 0, "size {size}");
             assert_eq!(m.canvas.fill_contiguous, 0, "size {size}");
             // Merged rows: at most one call per row (one more for the tiny
@@ -377,6 +429,41 @@ fn star_partly_off_the_target_does_not_panic() {
                 assert!(c.px.iter().flatten().count() > 0, "{dx} {dy} {size}");
                 assert!(c.outside > 0, "{dx} {dy} {size}");
             }
+        }
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn star_ignores_anti_alias() {
+    let draw_on = |shape, size, border, anti_alias| {
+        let mut c = Canvas::new(size + 64);
+        let area = c.bounding_box();
+        draw_with(shape, size, border, anti_alias, area, &mut c);
+        c
+    };
+    // The option does reach the chart: it changes a circle.
+    let circle = draw_on(PointShape::Circle, 11, None, false);
+    let smooth_circle = draw_on(PointShape::Circle, 11, None, true);
+    assert!(circle.px != smooth_circle.px);
+
+    for size in sizes() {
+        for border in [None, Some(0), Some(1), Some(2), Some(7), Some(u32::MAX)] {
+            let off = draw_on(PointShape::Star, size, border, false);
+            let on = draw_on(PointShape::Star, size, border, true);
+            let case = format!("size {size} border {border:?}");
+            assert!(on.px == off.px, "{case}: pixels differ");
+            assert_eq!(on.solids, off.solids, "{case}: fill_solid calls");
+            assert_eq!(
+                (on.fill_solid, on.fill_contiguous, on.draw_iter),
+                (off.fill_solid, off.fill_contiguous, off.draw_iter),
+                "{case}: draw calls"
+            );
+            assert_eq!(
+                (on.written, on.outside),
+                (off.written, off.outside),
+                "{case}: pixels sent"
+            );
         }
     }
 }
