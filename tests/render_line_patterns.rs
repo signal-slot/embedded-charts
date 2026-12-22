@@ -305,10 +305,14 @@ fn grid_lines(area: Rectangle, spacing: Size, pattern: LinePattern, width: u32) 
     let mut canvas = Canvas::new();
     let style = style(pattern, width);
     let origin = area.top_left;
-    let far = origin + Point::new(area.size.width as i32, area.size.height as i32);
+    let far = origin + Point::new(area.size.width as i32 - 1, area.size.height as i32 - 1);
     let mut draw = |start, end| {
         ChartRenderer::draw_line(start, end, &style, &mut canvas).unwrap();
     };
+    // An area without pixels has no grid
+    if area.is_zero_sized() {
+        return canvas;
+    }
     if spacing.width > 0 {
         for x in (origin.x..=far.x).step_by(spacing.width as usize) {
             draw(Point::new(x, origin.y), Point::new(x, far.y));
