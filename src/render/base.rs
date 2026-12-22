@@ -683,16 +683,23 @@ impl ClippingRenderer {
     }
 
     /// Clip a line to the bounds (simplified Cohen-Sutherland algorithm)
+    ///
+    /// Both returned points are inside the bounds, so the largest coordinates are
+    /// those of the last column and row. Returns `None` if no part of the line is
+    /// visible, which is always the case for bounds without any pixels. All `i32`
+    /// coordinates are supported.
     pub fn clip_line(start: Point, end: Point, bounds: Rectangle) -> Option<(Point, Point)> {
-        let mut x1 = start.x;
-        let mut y1 = start.y;
-        let mut x2 = end.x;
-        let mut y2 = end.y;
+        if bounds.is_zero_sized() {
+            return None;
+        }
 
-        let xmin = bounds.top_left.x;
-        let ymin = bounds.top_left.y;
-        let xmax = bounds.top_left.x + bounds.size.width as i32;
-        let ymax = bounds.top_left.y + bounds.size.height as i32;
+        let (mut x1, mut y1) = (i64::from(start.x), i64::from(start.y));
+        let (mut x2, mut y2) = (i64::from(end.x), i64::from(end.y));
+
+        let xmin = i64::from(bounds.top_left.x);
+        let ymin = i64::from(bounds.top_left.y);
+        let xmax = xmin + i64::from(bounds.size.width) - 1;
+        let ymax = ymin + i64::from(bounds.size.height) - 1;
 
         // Outcodes for the endpoints
         let mut outcode1 = Self::compute_outcode(x1, y1, xmin, ymin, xmax, ymax);
@@ -700,8 +707,12 @@ impl ClippingRenderer {
 
         loop {
             if (outcode1 | outcode2) == 0 {
-                // Both points inside
-                return Some((Point::new(x1, y1), Point::new(x2, y2)));
+                // Both points inside. They lie between the given end points, so they
+                // fit in `i32`.
+                return Some((
+                    Point::new(x1 as i32, y1 as i32),
+                    Point::new(x2 as i32, y2 as i32),
+                ));
             } else if (outcode1 & outcode2) != 0 {
                 // Both points outside same region
                 return None;
@@ -710,21 +721,17 @@ impl ClippingRenderer {
                 let outcode_out = if outcode1 != 0 { outcode1 } else { outcode2 };
 
                 let (x, y) = if (outcode_out & 8) != 0 {
-                    // Point is above
-                    let x = x1 + (x2 - x1) * (ymax - y1) / (y2 - y1);
-                    (x, ymax)
+                    // Point is below the last row
+                    (x1 + Self::scale(x2 - x1, ymax - y1, y2 - y1), ymax)
                 } else if (outcode_out & 4) != 0 {
-                    // Point is below
-                    let x = x1 + (x2 - x1) * (ymin - y1) / (y2 - y1);
-                    (x, ymin)
+                    // Point is above the first row
+                    (x1 + Self::scale(x2 - x1, ymin - y1, y2 - y1), ymin)
                 } else if (outcode_out & 2) != 0 {
                     // Point is to the right
-                    let y = y1 + (y2 - y1) * (xmax - x1) / (x2 - x1);
-                    (xmax, y)
+                    (xmax, y1 + Self::scale(y2 - y1, xmax - x1, x2 - x1))
                 } else {
                     // Point is to the left
-                    let y = y1 + (y2 - y1) * (xmin - x1) / (x2 - x1);
-                    (xmin, y)
+                    (xmin, y1 + Self::scale(y2 - y1, xmin - x1, x2 - x1))
                 };
 
                 if outcode_out == outcode1 {
@@ -740,8 +747,21 @@ impl ClippingRenderer {
         }
     }
 
+    /// `length * part / whole`, rounded towards zero
+    ///
+    /// `part` is a section of `whole`: it has the same sign and is not longer. The
+    /// product of two `i32` distances can need all 64 bits, so it is unsigned.
+    fn scale(length: i64, part: i64, whole: i64) -> i64 {
+        let scaled = length.unsigned_abs() * part.unsigned_abs() / whole.unsigned_abs();
+        if length < 0 {
+            -(scaled as i64)
+        } else {
+            scaled as i64
+        }
+    }
+
     /// Compute outcode for Cohen-Sutherland clipping
-    fn compute_outcode(x: i32, y: i32, xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> u8 {
+    fn compute_outcode(x: i64, y: i64, xmin: i64, ymin: i64, xmax: i64, ymax: i64) -> u8 {
         let mut code = 0;
 
         if x < xmin {
@@ -751,9 +771,9 @@ impl ClippingRenderer {
         }
 
         if y < ymin {
-            code |= 4; // Below
+            code |= 4; // Above
         } else if y > ymax {
-            code |= 8; // Above
+            code |= 8; // Below
         }
 
         code
