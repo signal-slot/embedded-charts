@@ -10,17 +10,18 @@
 //!
 //! - **Memory Efficient**: Static allocation with compile-time bounds, no heap usage
 //! - **Performance Optimized**: Designed for real-time rendering on embedded systems
-//! - **Flexible**: Plugin-like architecture for custom chart types
+//! - **Flexible**: Implement the [`Chart`](chart::traits::Chart) trait for your own chart types
 //! - **Easy to Use**: Fluent builder API with sensible defaults
 //! - **std/no_std Compatible**: Full compatibility with both desktop and embedded environments
 //! - **Rich Chart Types**: Line, bar, pie, gauge, and scatter charts with professional styling
 //! - **Real-time Animation**: Streaming data with smooth transitions and configurable easing
-//! - **Professional Styling**: Built-in themes, color palettes, and typography support
+//! - **Professional Styling**: Built-in themes and color palettes
 //!
 //! ## Chart Types
 //!
 //! ### Line Charts
-//! Multi-series line charts with markers, area filling, and smooth curves:
+//! Line charts with markers, area filling, and smooth curves. A line chart draws one
+//! series per draw call; the stacked charts (feature `stacked-charts`) take several:
 //! ```rust,no_run
 //! # #[cfg(feature = "line")]
 //! # {
@@ -44,7 +45,8 @@
 //! ```
 //!
 //! ### Bar Charts
-//! Vertical and horizontal bar charts with stacking support:
+//! Vertical and horizontal bar charts. A bar chart draws one series per draw call;
+//! for stacked bars use the stacked bar chart (feature `stacked-charts`):
 //! ```rust,no_run
 //! # #[cfg(feature = "bar")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
@@ -99,13 +101,13 @@
 //! #### Donut Chart Best Practices for Embedded Systems
 //!
 //! **Optimal Inner Radius Ratios:**
-//! - **Thin donut (20-30% inner)**: Emphasizes data segments, good for detailed analysis
+//! - **Thick donut (20-30% inner)**: Emphasizes data segments, good for detailed analysis
 //! - **Balanced donut (40-60% inner)**: Best overall readability and visual balance
-//! - **Thick donut (70-80% inner)**: Maximizes center space for additional content
+//! - **Thin donut (70-80% inner)**: Maximizes center space for additional content
 //!
 //! **Memory Considerations:**
 //! - Donut charts use the same memory footprint as regular pie charts
-//! - Center area can display totals, units, or status without additional memory cost
+//! - The chart puts no content in the center; draw totals, units, or status there yourself
 //! - Smaller outer radius improves performance on resource-constrained systems
 //!
 //! **Display Size Guidelines:**
@@ -114,7 +116,8 @@
 //! - Large displays (≥480px): Use any ratio with 100px+ outer radius for clarity
 //!
 //! ### Gauge Charts
-//! Semicircle gauges with threshold zones and custom indicators:
+//! Semicircle, three-quarter, full-circle, and custom-angle gauges with threshold
+//! zones and a value needle:
 //! ```rust,no_run
 //! # #[cfg(feature = "gauge")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
@@ -148,7 +151,8 @@
 //! ```
 //!
 //! ### Multi-Series Data
-//! Container for multiple data series with automatic color assignment:
+//! Container for multiple data series. It holds data only: it assigns no colors, and
+//! no chart draws it directly (draw its series one at a time):
 //! ```rust
 //! use embedded_charts::prelude::*;
 //!
@@ -166,7 +170,7 @@
 //! ## Professional Styling
 //!
 //! ### Themes and Color Palettes
-//! Built-in themes optimized for different display types:
+//! Built-in color themes and palettes:
 //! ```rust,no_run
 //! # #[cfg(feature = "color-support")]
 //! # {
@@ -186,7 +190,9 @@
 //! ```
 //!
 //! ### Chart Configuration
-//! Fluent configuration with the `chart_config!` macro:
+//! Fluent configuration with the `chart_config!` macro. Of the charts, only pie charts
+//! draw the configured title, and no chart reads the `grid` setting (line charts take
+//! a grid from their builder's `with_grid`):
 //! ```rust
 //! use embedded_charts::chart_config;
 //! use embedded_charts::prelude::*;
@@ -202,26 +208,36 @@
 //! ## Real-time Animation
 //!
 //! ### Streaming Data (requires "animations" feature)
-//! ```rust,no_run
+//! A sliding window keeps the newest points. Charts draw a
+//! `StaticDataSeries<Point2D, 256>`, so copy the window into one before drawing:
+//! ```rust
 //! # #[cfg(all(feature = "animations", feature = "line"))]
 //! # {
 //! use embedded_charts::data::SlidingWindowSeries;
 //! use embedded_charts::prelude::*;
+//! # use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
+//! # let mut display: MockDisplay<Rgb565> = MockDisplay::new();
+//! # display.set_allow_overdraw(true);
+//! # display.set_allow_out_of_bounds_drawing(true);
 //!
 //! // Sliding window for real-time data
 //! let mut streaming_data: SlidingWindowSeries<Point2D, 100> =
 //!     SlidingWindowSeries::new();
 //!
 //! // Add data points (automatically removes old ones)
-//! let timestamp = 1.0;
-//! let value = 25.0;
-//! streaming_data.push(Point2D::new(timestamp, value));
+//! streaming_data.push(Point2D::new(1.0, 25.0));
+//! streaming_data.push(Point2D::new(2.0, 27.0));
 //!
-//! // Create a chart for rendering
+//! // Copy the window into the series type that charts draw
+//! let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+//! for point in streaming_data.iter() {
+//!     series.push(point)?;
+//! }
+//!
 //! let chart: LineChart<Rgb565> = LineChart::builder().build()?;
 //! let config: ChartConfig<Rgb565> = ChartConfig::default();
-//! let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-//! // chart.draw(&streaming_data, &config, viewport, &mut display)?;
+//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//! chart.draw(&series, &config, viewport, &mut display)?;
 //! # }
 //! # Ok::<(), embedded_charts::error::ChartError>(())
 //! ```
@@ -254,30 +270,32 @@
 //!
 //! Choose the appropriate feature set for your target system's capabilities:
 //!
+//! Integer math only, with line charts:
+//!
 //! ```toml
-//! # Minimal configuration - Integer math only
-//! [dependencies]
-//! embedded-charts = {
-//!     version = "0.4",
-//!     default-features = false,
-//!     features = ["integer-math"]
-//! }
+//! [dependencies.embedded-charts]
+//! version = "0.4"
+//! default-features = false
+//! features = ["integer-math", "line"]
+//! ```
 //!
-//! # Balanced configuration - Fixed-point math with color support
-//! [dependencies]
-//! embedded-charts = {
-//!     version = "0.4",
-//!     default-features = false,
-//!     features = ["fixed-point", "color-support"]
-//! }
+//! Fixed-point math with color support (which also enables `basic-charts`):
 //!
-//! # Full-featured configuration - All features enabled
-//! [dependencies]
-//! embedded-charts = {
-//!     version = "0.4",
-//!     default-features = false,
-//!     features = ["floating-point", "animations", "color-support"]
-//! }
+//! ```toml
+//! [dependencies.embedded-charts]
+//! version = "0.4"
+//! default-features = false
+//! features = ["fixed-point", "color-support"]
+//! ```
+//!
+//! Floating-point math with animations and color support. This is not every feature;
+//! see `Cargo.toml` for the full list:
+//!
+//! ```toml
+//! [dependencies.embedded-charts]
+//! version = "0.4"
+//! default-features = false
+//! features = ["floating-point", "animations", "color-support"]
 //! ```
 //!
 //! ### Heap Allocation (`alloc` feature)
@@ -295,24 +313,29 @@
 //! use embedded_charts::prelude::*;
 //! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
-//! fn render_sensor_chart() -> Result<(), embedded_charts::error::ChartError> {
+//! fn render_sensor_chart<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
+//! where
+//!     D: DrawTarget<Color = Rgb565>,
+//! {
 //!     // Create data series with static allocation
-//!     let mut sensor_data: StaticDataSeries<Point2D, 64> = StaticDataSeries::new();
+//!     let mut sensor_data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
 //!     let _ = sensor_data.push(Point2D::new(0.0, 22.5));
 //!     let _ = sensor_data.push(Point2D::new(1.0, 23.1));
 //!
 //!     // Create minimal chart for small displays
-//!     let _chart = LineChart::builder()
+//!     let chart = LineChart::builder()
 //!         .line_color(Rgb565::BLUE)
 //!         .build()?;
 //!
 //!     // Render to embedded display
-//!     let _viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
-//!     // chart.draw(&sensor_data, chart.config(), _viewport, &mut display)?;
-//!     Ok(())
+//!     let viewport = Rectangle::new(Point::zero(), Size::new(128, 64));
+//!     chart.draw(&sensor_data, chart.config(), viewport, display)
 //! }
 //!
-//! assert!(render_sensor_chart().is_ok());
+//! # let mut display: embedded_graphics::mock_display::MockDisplay<Rgb565> = Default::default();
+//! # display.set_allow_overdraw(true);
+//! # display.set_allow_out_of_bounds_drawing(true);
+//! assert!(render_sensor_chart(&mut display).is_ok());
 //! # }
 //! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
 //! # fn main() {}
@@ -320,7 +343,7 @@
 //!
 //! ## Complete Example
 //!
-//! Professional multi-series chart:
+//! Two series, each drawn by the same line chart in its own half of the display:
 //! ```rust
 //! # #[cfg(all(feature = "line", feature = "floating-point"))]
 //! # fn main() -> Result<(), embedded_charts::error::ChartError> {
@@ -344,10 +367,14 @@
 //! // Configure the chart
 //! let config: ChartConfig<Rgb565> = ChartConfig::default();
 //!
-//! // Render to display
-//! let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-//! // chart.draw(&multi_series, &config, viewport, &mut display)?;
-//! # let _ = (chart, config, viewport);
+//! // Render to display, one series per draw call
+//! # let mut display: embedded_graphics::mock_display::MockDisplay<Rgb565> = Default::default();
+//! # display.set_allow_overdraw(true);
+//! # display.set_allow_out_of_bounds_drawing(true);
+//! for (series, top) in multi_series.iter_series().zip([0, 32]) {
+//!     let viewport = Rectangle::new(Point::new(0, top), Size::new(64, 32));
+//!     chart.draw(series, &config, viewport, &mut display)?;
+//! }
 //! # Ok(())
 //! # }
 //! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
@@ -367,7 +394,7 @@
 //! - [`render`] - Low-level rendering primitives
 //! - [`layout`] - Chart layout and positioning
 //! - [`dashboard`] - Dashboard layouts that combine several charts
-//! - [`platform`] - Platform-specific optimizations
+//! - [`platform`] - Per-platform math and drawing helpers in plain Rust
 //! - `interaction` - Viewport zoom/pan and nearest-point hit testing (feature `interaction`)
 //! - [`time`] - Time abstraction for animations
 //! - [`math`] - Mathematical operations abstraction
