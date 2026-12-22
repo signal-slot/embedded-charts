@@ -1,11 +1,18 @@
-//! Render helpers: outlines of triangles and diamonds and line clipping.
+//! Render helpers: outlines of triangles and diamonds, line clipping and text
+//! measurement.
 
 use core::convert::Infallible;
 use embedded_charts::{
-    render::{ChartRenderer, ClippingRenderer, PrimitiveRenderer},
+    render::{text::TextRenderer, ChartRenderer, ClippingRenderer, PrimitiveRenderer},
     style::{FillStyle, LineStyle, StrokeStyle},
 };
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use embedded_graphics::{
+    mono_font::{iso_8859_1::FONT_6X10, MonoFont, MonoTextStyle, MonoTextStyleBuilder},
+    pixelcolor::Rgb565,
+    prelude::*,
+    primitives::Rectangle,
+    text::{Baseline, Text},
+};
 
 const SIDE: i32 = 96;
 const STROKE: Rgb565 = Rgb565::GREEN;
@@ -24,6 +31,19 @@ impl Canvas {
 
     fn at(&self, p: Point) -> Option<Rgb565> {
         self.0[(p.y * SIDE + p.x) as usize]
+    }
+
+    /// Bounding box of the drawn pixels
+    fn drawn_area(&self) -> Rectangle {
+        let drawn = || {
+            self.bounding_box()
+                .points()
+                .filter(|p| self.at(*p).is_some())
+        };
+        Rectangle::with_corners(
+            drawn().reduce(|a, b| a.component_min(b)).unwrap(),
+            drawn().reduce(|a, b| a.component_max(b)).unwrap(),
+        )
     }
 
     /// Rows of `area`, `#` for a drawn pixel
@@ -310,4 +330,82 @@ fn far_away_line_ends_do_not_overflow() {
         clip((0, 7), (i32::MAX, 7), huge),
         Some((Point::new(5, 7), Point::new(i32::MAX, 7)))
     );
+}
+
+fn spaced_font() -> MonoFont<'static> {
+    MonoFont {
+        character_spacing: 3,
+        ..FONT_6X10
+    }
+}
+
+fn text_size(text: &str, font: &MonoFont) -> Size {
+    TextRenderer::text_size::<Rgb565>(text, font)
+}
+
+#[test]
+fn text_size_counts_characters_lines_and_spacing() {
+    assert_eq!(text_size("Temp", &FONT_6X10), Size::new(24, 10));
+    assert_eq!(text_size("", &FONT_6X10), Size::new(0, 10));
+    assert_eq!(text_size("°C", &FONT_6X10), Size::new(12, 10));
+    // Spacing is between characters only
+    assert_eq!(text_size("ABC", &spaced_font()), Size::new(24, 10));
+    assert_eq!(text_size("A", &spaced_font()), Size::new(6, 10));
+    // The widest line counts, wherever it is
+    assert_eq!(text_size("A\nBCD", &FONT_6X10), Size::new(18, 20));
+    assert_eq!(text_size("BCD\nA", &FONT_6X10), Size::new(18, 20));
+    assert_eq!(text_size("°C\r\n°F", &FONT_6X10), Size::new(12, 20));
+    assert_eq!(text_size("A\n", &FONT_6X10), Size::new(6, 20));
+}
+
+#[test]
+fn text_size_matches_what_is_drawn() {
+    for font in [FONT_6X10, spaced_font()] {
+        // A background colour paints the whole character cells
+        let style = MonoTextStyleBuilder::new()
+            .font(&font)
+            .text_color(STROKE)
+            .background_color(FILL)
+            .build();
+        for text in ["A", "°C", "Temp °C", "A\nBCD", "BCD\nA\n°", "AB\r\nC"] {
+            let canvas = Canvas::drawn(|t| {
+                TextRenderer::draw_text(text, Point::new(4, 5), &style, t).unwrap()
+            });
+            let area = Rectangle::new(Point::new(4, 5), text_size(text, &font));
+            assert_eq!(canvas.drawn_area(), area, "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn centered_text_is_centered_as_a_block() {
+    let container = Rectangle::new(Point::new(8, 6), Size::new(80, 70));
+    for font in [FONT_6X10, spaced_font()] {
+        let style = MonoTextStyle::new(&font, STROKE);
+        for (text, columns, lines) in [
+            ("AB", 2, 1),
+            ("°C", 2, 1),
+            ("20 °C", 5, 1),
+            ("A\nBCD", 3, 2),
+            ("BCD\r\n°\nA", 3, 3),
+        ] {
+            let width = columns * 6 + (columns - 1) * font.character_spacing as i32;
+            let position = Point::new(8 + (80 - width) / 2, 6 + (70 - lines * 10) / 2);
+            // Lines keep their common left edge
+            let expected = Canvas::drawn(|t| {
+                Text::with_baseline(text, position, style, Baseline::Top)
+                    .draw(t)
+                    .unwrap();
+            });
+            let centered = Canvas::drawn(|t| {
+                TextRenderer::draw_centered_text(text, container, &style, &font, t).unwrap()
+            });
+            assert!(
+                centered == expected,
+                "{text:?} is at {:?}, not {:?}",
+                centered.drawn_area(),
+                expected.drawn_area()
+            );
+        }
+    }
 }
