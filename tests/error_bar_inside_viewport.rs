@@ -14,9 +14,11 @@ use embedded_graphics::{
 };
 
 const WIDTHS: [u32; 4] = [1, 2, 3, 8];
-/// Cap length; the caps reach `HALF` pixels to each side of the whisker.
+/// Cap length; the caps reach `BEFORE` pixels left of or above the whisker and
+/// `AFTER` pixels to the other side.
 const CAP: u32 = 6;
-const HALF: i32 = 3;
+const BEFORE: i32 = 3;
+const AFTER: i32 = 2;
 
 /// Records fills without clipping them, so that pixels outside the viewport
 /// are seen.
@@ -138,7 +140,7 @@ fn y_lines(x: f32, y: f32) -> Vec<Segment> {
     let mut lines = vec![((cx, top.max(20)), (cx, bottom.min(40)))];
     for end in [top, bottom] {
         if (20..=40).contains(&end) {
-            lines.push((((cx - HALF).max(20), end), ((cx + HALF).min(40), end)));
+            lines.push((((cx - BEFORE).max(20), end), ((cx + AFTER).min(40), end)));
         }
     }
     lines
@@ -151,7 +153,7 @@ fn x_lines(x: f32, y: f32) -> Vec<Segment> {
     let mut lines = vec![((left.max(20), cy), (right.min(40), cy))];
     for end in [left, right] {
         if (20..=40).contains(&end) {
-            lines.push(((end, (cy - HALF).max(20)), (end, (cy + HALF).min(40))));
+            lines.push(((end, (cy - BEFORE).max(20)), (end, (cy + AFTER).min(40))));
         }
     }
     lines
@@ -175,7 +177,7 @@ fn x_errors_and_caps() {
         for y in PLACES {
             // The y whisker of zero length and its two caps are drawn too.
             let (cx, cy) = at(x, y);
-            let cap = (((cx - HALF).max(20), cy), ((cx + HALF).min(40), cy));
+            let cap = (((cx - BEFORE).max(20), cy), ((cx + AFTER).min(40), cy));
             let mut lines = vec![((cx, cy), (cx, cy)), cap, cap];
             lines.extend(x_lines(x, y));
             check(x, y, ErrorValue::symmetric(0.0).with_x(2.0), &lines);
@@ -189,11 +191,11 @@ fn caps_on_the_edges() {
     let e = ErrorValue::symmetric(5.0).with_x(5.0);
     let lines = [
         ((30, 20), (30, 40)),
-        ((27, 20), (33, 20)),
-        ((27, 40), (33, 40)),
+        ((27, 20), (32, 20)),
+        ((27, 40), (32, 40)),
         ((20, 30), (40, 30)),
-        ((20, 27), (20, 33)),
-        ((40, 27), (40, 33)),
+        ((20, 27), (20, 32)),
+        ((40, 27), (40, 32)),
     ];
     check(5.0, 5.0, e, &lines);
 }
