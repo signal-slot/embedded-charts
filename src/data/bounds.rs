@@ -2,7 +2,11 @@
 
 use crate::data::point::DataPoint;
 use crate::error::{DataError, DataResult};
-use crate::math::{Math, NumericConversion};
+// Without `std` the trait provides `floor`, `ceil` and `round`; with `std` the
+// inherent `f32` methods are already available.
+#[cfg(not(feature = "std"))]
+#[allow(unused_imports)]
+use crate::math::f32ops::F32Ops;
 
 /// Represents the bounds of a dataset in 2D space
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,60 +138,104 @@ impl FloatBounds {
     }
 
     /// Create bounds that are nice for display (rounded to nice numbers)
+    ///
+    /// Each axis is handled on its own. A step of 1, 2 or 5 times a power of
+    /// ten is chosen for about 5 intervals over the range, then the minimum is
+    /// rounded down and the maximum up to multiples of that step. The result
+    /// always contains the input range, and ends that are already on a step do
+    /// not move: `0..97` becomes `0..100`, `-3..7` becomes `-4..8` and `0..10`
+    /// stays as it is.
+    ///
+    /// An end within a small `f32` error of a step (at most 1/100 of a step) is
+    /// treated as on it, so the result may differ from the multiple by that
+    /// error rather than move a whole step further.
+    ///
+    /// An axis is returned unchanged if it cannot be rounded: its size is zero
+    /// or negative, an end is NaN or infinite, the range or a rounded end
+    /// overflows `f32` (as for `f32::MIN..f32::MAX`), or the range is so small
+    /// (below about `1e-37`) that the step is not representable.
+    ///
+    /// The arithmetic is plain `f32` and does not use the math backend.
     pub fn nice_bounds(&self) -> Self {
-        fn nice_number(value: f32, round: bool) -> f32 {
-            if value == 0.0 {
-                return 0.0;
-            }
-
-            let value_num = value.to_number();
-            let abs_val = Math::abs(value_num);
-            let exp = Math::floor(Math::log10(abs_val));
-            let ten = 10.0f32.to_number();
-            let divisor = Math::pow(ten, exp);
-            let divisor_f32 = f32::from_number(divisor);
-            let f = value / divisor_f32;
-
-            let nice_f = if round {
-                if f < 1.5 {
-                    1.0
-                } else if f < 3.0 {
-                    2.0
-                } else if f < 7.0 {
-                    5.0
-                } else {
-                    10.0
-                }
-            } else if f <= 1.0 {
-                1.0
-            } else if f <= 2.0 {
-                2.0
-            } else if f <= 5.0 {
-                5.0
-            } else {
-                10.0
-            };
-
-            let _exp_f32 = f32::from_number(exp);
-            let ten_pow_exp = f32::from_number(Math::pow(10.0f32.to_number(), exp));
-            nice_f * ten_pow_exp
-        }
-
-        let x_range = self.width();
-        let y_range = self.height();
-
-        let nice_x_range = nice_number(x_range, false);
-        let nice_y_range = nice_number(y_range, false);
-
-        let x_center = (self.min_x + self.max_x) / 2.0;
-        let y_center = (self.min_y + self.max_y) / 2.0;
+        let (min_x, max_x) = nice_axis(self.min_x, self.max_x);
+        let (min_y, max_y) = nice_axis(self.min_y, self.max_y);
 
         Self {
-            min_x: x_center - nice_x_range / 2.0,
-            max_x: x_center + nice_x_range / 2.0,
-            min_y: y_center - nice_y_range / 2.0,
-            max_y: y_center + nice_y_range / 2.0,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
         }
+    }
+}
+
+/// Round one axis outwards to multiples of a nice step, see
+/// [`FloatBounds::nice_bounds`].
+fn nice_axis(min: f32, max: f32) -> (f32, f32) {
+    let unchanged = (min, max);
+    let raw = (max - min) / 5.0;
+    // False for NaN too.
+    if !(raw > 0.0 && raw.is_finite()) {
+        return unchanged;
+    }
+
+    // The step is `mult * scale`, or `mult / scale` when `raw < 1`. Dividing by
+    // an exact power of ten is more accurate than multiplying by `0.1`.
+    let small = raw < 1.0;
+    let mut scale = 1.0f32;
+    if small {
+        while raw * scale < 1.0 {
+            scale *= 10.0;
+        }
+    } else {
+        while raw >= scale * 10.0 {
+            scale *= 10.0;
+        }
+    }
+    if !scale.is_finite() {
+        return unchanged;
+    }
+    let mantissa = if small { raw * scale } else { raw / scale };
+    let mult = if mantissa < 1.5 {
+        1.0
+    } else if mantissa < 3.0 {
+        2.0
+    } else if mantissa < 7.0 {
+        5.0
+    } else {
+        10.0
+    };
+
+    let in_steps = |v: f32| {
+        if small {
+            v * scale / mult
+        } else {
+            v / scale / mult
+        }
+    };
+    let from_steps = |k: f32| {
+        if small {
+            k * mult / scale
+        } else {
+            k * mult * scale
+        }
+    };
+    // The nearest whole step, if `k` is off it only by float error.
+    let on_step = |k: f32| {
+        let nearest = k.round();
+        let tolerance = (k.abs() * 4.0 * f32::EPSILON).clamp(1e-5, 1e-2);
+        ((k - nearest).abs() <= tolerance).then_some(nearest)
+    };
+
+    let k_min = in_steps(min);
+    let k_max = in_steps(max);
+    // `min`/`max` keep the data inside after snapping and product rounding.
+    let lo = from_steps(on_step(k_min).unwrap_or_else(|| k_min.floor())).min(min);
+    let hi = from_steps(on_step(k_max).unwrap_or_else(|| k_max.ceil())).max(max);
+    if lo.is_finite() && hi.is_finite() {
+        (lo, hi)
+    } else {
+        unchanged
     }
 }
 
