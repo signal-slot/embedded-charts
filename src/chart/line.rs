@@ -912,9 +912,13 @@ where
                 if p1.x == p2.x {
                     curve_y = p1.y.min(p2.y);
                 } else {
-                    // Linear interpolation between adjacent points
-                    let t = (x - p1.x) as f32 / (p2.x - p1.x) as f32;
-                    curve_y = (p1.y as f32 + t * (p2.y - p1.y) as f32) as i32;
+                    // Linear interpolation between adjacent points, rounded
+                    // towards negative infinity in integers, so that the
+                    // edge is the same wherever the chart sits (also above
+                    // y = 0).
+                    let dx = i64::from(p2.x) - i64::from(p1.x);
+                    let num = (i64::from(x) - i64::from(p1.x)) * i64::from(p2.y - p1.y);
+                    curve_y = p1.y + (num * dx.signum()).div_euclid(dx.abs()) as i32;
                 }
             }
 
