@@ -9,7 +9,11 @@ use embedded_charts::{
     },
     data::{point::Point2D, series::StaticDataSeries},
 };
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use embedded_graphics::{
+    pixelcolor::{BinaryColor, Rgb565},
+    prelude::*,
+    primitives::Rectangle,
+};
 
 /// Color no chart draws; marks pixels left untouched.
 const UNTOUCHED: Rgb565 = Rgb565::new(1, 2, 3);
@@ -252,4 +256,56 @@ fn extreme_viewports_do_not_panic() {
             }
         }
     }
+}
+
+/// The colors of the title's pixels on a frame already filled with `frame`,
+/// with `background` passed in the config.
+fn title_colors<C>(background: Option<C>, frame: C) -> Vec<C>
+where
+    C: PixelColor + From<Rgb565>,
+{
+    let chart: PieChart<C> = PieChart::builder().radius(10).build().unwrap();
+    let config = ChartConfig {
+        title: Some("Sales".try_into().unwrap()),
+        background_color: background,
+        ..ChartConfig::default()
+    };
+    let mut fb = Fb::new(frame);
+    let area = view(0, 0, 128, 64);
+    chart.draw(&data(), &config, area, &mut fb).unwrap();
+    // Every pixel of the title rows that the background did not get.
+    let behind = background.unwrap_or(frame);
+    fb.px[..(30 * W) as usize]
+        .iter()
+        .enumerate()
+        .filter(|&(i, &c)| (i as i32 % W) < 128 && c != behind)
+        .map(|(_, &c)| c)
+        .collect()
+}
+
+#[track_caller]
+fn assert_title<C: PixelColor + core::fmt::Debug>(colors: Vec<C>, want: C) {
+    assert!(!colors.is_empty(), "the title cannot be seen");
+    assert!(colors.iter().all(|&c| c == want), "want {want:?}");
+}
+
+#[test]
+fn the_title_is_black_where_black_can_be_seen() {
+    assert_title(title_colors(Some(Rgb565::WHITE), UNTOUCHED), Rgb565::BLACK);
+    assert_title(title_colors(Some(Rgb565::RED), UNTOUCHED), Rgb565::BLACK);
+    // No background passed: black, as before.
+    assert_title(title_colors(None, Rgb565::WHITE), Rgb565::BLACK);
+    assert_title(
+        title_colors(Some(BinaryColor::On), BinaryColor::Off),
+        BinaryColor::Off,
+    );
+}
+
+#[test]
+fn the_title_is_white_on_a_black_background() {
+    assert_title(title_colors(Some(Rgb565::BLACK), UNTOUCHED), Rgb565::WHITE);
+    assert_title(
+        title_colors(Some(BinaryColor::Off), BinaryColor::Off),
+        BinaryColor::On,
+    );
 }
