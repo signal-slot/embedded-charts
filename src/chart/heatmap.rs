@@ -173,6 +173,8 @@ fn clamp01(v: f32) -> f32 {
 }
 
 /// A fixed `COLS` x `ROWS` grid of `f32` cells (row-major, initially 0.0).
+///
+/// A NaN cell is a missing value: [`HeatmapChart::draw`] leaves it undrawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HeatmapData<const COLS: usize, const ROWS: usize> {
     cells: [[f32; COLS]; ROWS],
@@ -304,11 +306,16 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     }
 
     /// Normalise `value` to 0..=1 over `(min, max)`. A degenerate range
-    /// (constant data) maps to 0.5; NaN maps to 0.
+    /// (constant data) maps to 0.5; NaN maps to 0. Finite bounds whose
+    /// difference overflows `f32` are handled.
     pub fn normalize(value: f32, min: f32, max: f32) -> f32 {
         let span = max - min;
         if span.is_nan() || span <= 0.0 {
             return 0.5;
+        }
+        if span.is_infinite() {
+            // Halved operands cannot overflow for finite bounds.
+            return clamp01((value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5));
         }
         clamp01((value - min) / span)
     }
@@ -349,6 +356,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     }
 
     /// Draw the heatmap into `viewport`.
+    ///
+    /// A NaN cell is not drawn (no fill and no border), so the background, if
+    /// set, or the previous content of the target shows there. Infinite values
+    /// are clamped to the range: with a non-degenerate range `+inf` gets the
+    /// top colour and `-inf` the bottom colour. The automatic range uses the
+    /// finite values only and fails with `InvalidConfiguration` if there are
+    /// none.
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,
@@ -384,6 +398,9 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         };
         for (row, cells) in data.cells.iter().enumerate() {
             for (col, &value) in cells.iter().enumerate() {
+                if value.is_nan() {
+                    continue;
+                }
                 let Some(color) = self.color_in_range(value, range) else {
                     return Err(ChartError::InvalidConfiguration);
                 };
@@ -484,14 +501,15 @@ impl<C: PixelColor, const N: usize> HeatmapChartBuilder<C, N> {
     }
 
     /// Build the chart. Fails with `InvalidConfiguration` if the ramp is
-    /// missing or empty, and `InvalidRange` if a fixed range has min > max.
+    /// missing or empty, and `InvalidRange` if a fixed range has min > max or
+    /// a bound that is not finite.
     pub fn build(self) -> ChartResult<HeatmapChart<C, N>> {
         let ramp = self.ramp.ok_or(ChartError::InvalidConfiguration)?;
         if ramp.is_empty() {
             return Err(ChartError::InvalidConfiguration);
         }
         if let Some((lo, hi)) = self.range {
-            if lo.is_nan() || hi.is_nan() || lo > hi {
+            if !lo.is_finite() || !hi.is_finite() || lo > hi {
                 return Err(ChartError::InvalidRange);
             }
         }
