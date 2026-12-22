@@ -2,7 +2,7 @@
 
 use core::convert::Infallible;
 use embedded_charts::{
-    render::ChartRenderer,
+    render::{ChartRenderer, ClippingRenderer},
     style::{LinePattern, LineStyle},
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
@@ -383,4 +383,29 @@ fn a_grid_ends_for_extreme_areas_and_spacings() {
     // `i32::MIN` is a multiple of 16
     assert_eq!(canvas.row(1, 17), "#...............#");
     assert_eq!(canvas.row(16, 17), "#################");
+}
+
+#[test]
+fn clip_line_accepts_every_coordinate() {
+    const VALUES: [i32; 8] = [i32::MIN, i32::MIN + 1, -1, 0, 1, 63, i32::MAX - 1, i32::MAX];
+    let bounds = [
+        Rectangle::new(Point::zero(), Size::new_equal(64)),
+        Rectangle::new(Point::new_equal(i32::MIN), Size::new_equal(u32::MAX)),
+        Rectangle::new(Point::new_equal(i32::MAX - 9), Size::new_equal(10)),
+    ];
+    for bounds in bounds {
+        let inside = |p: Point| {
+            let offset = |v: i32, start: i32| i64::from(v) - i64::from(start);
+            (0..i64::from(bounds.size.width)).contains(&offset(p.x, bounds.top_left.x))
+                && (0..i64::from(bounds.size.height)).contains(&offset(p.y, bounds.top_left.y))
+        };
+        // Every combination of four values
+        for n in 0..VALUES.len().pow(4) {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|i| VALUES[n / VALUES.len().pow(i) % VALUES.len()]);
+            let (start, end) = (Point::new(a, b), Point::new(c, d));
+            if let Some((p, q)) = ClippingRenderer::clip_line(start, end, bounds) {
+                assert!(inside(p) && inside(q), "{start} {end} {bounds:?}");
+            }
+        }
+    }
 }
