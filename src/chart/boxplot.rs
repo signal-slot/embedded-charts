@@ -152,7 +152,15 @@ fn quantile(sorted: &[f32], p: f32) -> f32 {
     if lo + 1 >= sorted.len() {
         sorted[sorted.len() - 1]
     } else {
-        sorted[lo] + (sorted[lo + 1] - sorted[lo]) * frac
+        let (a, b) = (sorted[lo], sorted[lo + 1]);
+        let diff = b - a;
+        if diff.is_finite() {
+            a + diff * frac
+        } else {
+            // `a` and `b` have opposite signs, so neither term nor their sum
+            // overflows.
+            a * (1.0 - frac) + b * frac
+        }
     }
 }
 
