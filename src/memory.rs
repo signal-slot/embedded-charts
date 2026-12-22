@@ -1,13 +1,15 @@
-//! Memory management utilities for embedded environments.
+//! Fixed-capacity sliding window and its memory statistics.
+//!
+//! Internal module (docs/API_REVIEW.md, section 15). [`MemoryStats`] is public
+//! as `data::streaming::MemoryStats`.
 //!
 //! # Stability
 //!
-//! [`MemoryStats`] and [`PoolSize`] are `#[non_exhaustive]`: code outside the
-//! crate cannot build `MemoryStats` with a struct literal, nor match `PoolSize`
-//! without a wildcard arm.
+//! [`MemoryStats`] is `#[non_exhaustive]`: code outside the crate cannot build
+//! it with a struct literal.
 //!
-//! ```compile_fail
-//! use embedded_charts::memory::MemoryStats;
+//! ```compile_fail,E0639
+//! use embedded_charts::data::streaming::MemoryStats;
 //!
 //! let _ = MemoryStats {
 //!     total_allocated: 1,
@@ -20,66 +22,13 @@
 //! Use the constructor instead:
 //!
 //! ```
-//! use embedded_charts::memory::MemoryStats;
+//! use embedded_charts::data::streaming::MemoryStats;
 //!
 //! let stats = MemoryStats::new(1024);
 //! assert_eq!(stats.total_allocated, 1024);
 //! ```
-//!
-//! ```compile_fail
-//! use embedded_charts::memory::PoolSize;
-//!
-//! fn name(size: PoolSize) -> &'static str {
-//!     match size {
-//!         PoolSize::Small => "small",
-//!         PoolSize::Medium => "medium",
-//!         PoolSize::Large => "large",
-//!         PoolSize::ExtraLarge => "extra large",
-//!     }
-//! }
-//! ```
-//!
-//! Add a `_ =>` arm instead:
-//!
-//! ```
-//! use embedded_charts::memory::PoolSize;
-//!
-//! fn name(size: PoolSize) -> &'static str {
-//!     match size {
-//!         PoolSize::Small => "small",
-//!         _ => "other",
-//!     }
-//! }
-//! assert_eq!(name(PoolSize::Small), "small");
-//! ```
 
-use crate::data::DataPoint;
-use crate::error::{DataError, DataResult};
 use heapless::Vec;
-
-// Memory pool management
-pub mod pool;
-pub use pool::{AllocationHandle, MemoryPoolManager, MemoryUsage, PoolSize, PoolStats};
-
-/// Fixed-capacity collections wrapper for chart data
-pub struct FixedCapacityCollections;
-
-impl FixedCapacityCollections {
-    /// Create a fixed-capacity vector for data points
-    pub fn data_vec<T: DataPoint, const N: usize>() -> Vec<T, N> {
-        Vec::new()
-    }
-
-    /// Create a fixed-capacity vector for strings (labels, etc.)
-    pub fn string_vec<const N: usize, const S: usize>() -> Vec<heapless::String<S>, N> {
-        Vec::new()
-    }
-
-    /// Create a fixed-capacity vector for colors
-    pub fn color_vec<C: Copy, const N: usize>() -> Vec<C, N> {
-        Vec::new()
-    }
-}
 
 /// Memory usage statistics for monitoring
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,59 +76,6 @@ impl MemoryStats {
     /// Check if memory usage is above a threshold
     pub fn is_above_threshold(&self, threshold_percent: f32) -> bool {
         self.utilization_percent() > threshold_percent
-    }
-}
-
-/// Memory manager for chart operations
-pub struct ChartMemoryManager<const POOL_SIZE: usize> {
-    stats: MemoryStats,
-    high_water_mark: usize,
-}
-
-impl<const POOL_SIZE: usize> ChartMemoryManager<POOL_SIZE> {
-    /// Create a new memory manager
-    pub fn new() -> Self {
-        Self {
-            stats: MemoryStats::new(POOL_SIZE),
-            high_water_mark: 0,
-        }
-    }
-}
-
-impl<const POOL_SIZE: usize> Default for ChartMemoryManager<POOL_SIZE> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<const POOL_SIZE: usize> ChartMemoryManager<POOL_SIZE> {
-    /// Get current memory statistics
-    pub fn stats(&self) -> &MemoryStats {
-        &self.stats
-    }
-
-    /// Update memory usage statistics
-    pub fn update_usage(&mut self, used: usize) {
-        self.stats.update_usage(used);
-        if used > self.high_water_mark {
-            self.high_water_mark = used;
-        }
-    }
-
-    /// Get the high water mark (peak usage)
-    pub fn high_water_mark(&self) -> usize {
-        self.high_water_mark
-    }
-
-    /// Reset statistics
-    pub fn reset_stats(&mut self) {
-        self.stats = MemoryStats::new(POOL_SIZE);
-        self.high_water_mark = 0;
-    }
-
-    /// Check if memory is critically low
-    pub fn is_memory_critical(&self, threshold: f32) -> bool {
-        self.stats.is_above_threshold(threshold)
     }
 }
 
@@ -245,11 +141,6 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
         self.buffer.is_empty()
     }
 
-    /// Check if the window is full
-    pub fn is_full(&self) -> bool {
-        self.full
-    }
-
     /// Get memory statistics
     pub fn memory_stats(&self) -> &MemoryStats {
         &self.memory_stats
@@ -284,136 +175,447 @@ impl<T: Copy, const N: usize> Default for ManagedSlidingWindow<T, N> {
     }
 }
 
-/// Memory-efficient string storage for chart labels
-#[derive(Debug, Clone)]
-pub struct LabelStorage<const MAX_LABELS: usize, const MAX_LENGTH: usize> {
-    labels: Vec<heapless::String<MAX_LENGTH>, MAX_LABELS>,
-    memory_stats: MemoryStats,
-}
-
-impl<const MAX_LABELS: usize, const MAX_LENGTH: usize> LabelStorage<MAX_LABELS, MAX_LENGTH> {
-    /// Create new label storage
-    pub fn new() -> Self {
-        Self {
-            labels: Vec::new(),
-            memory_stats: MemoryStats::new(MAX_LABELS * MAX_LENGTH),
-        }
-    }
-
-    /// Add a label to storage
-    pub fn add_label(&mut self, label: &str) -> DataResult<usize> {
-        let mut string = heapless::String::new();
-        if string.push_str(label).is_err() {
-            return Err(DataError::InvalidDataPoint);
-        }
-        let index = self.labels.len();
-        self.labels
-            .push(string)
-            .map_err(|_| DataError::BufferFull)?;
-        self.update_memory_stats();
-        Ok(index)
-    }
-
-    /// Get a label by index
-    pub fn get_label(&self, index: usize) -> Option<&str> {
-        self.labels.get(index).map(|s| s.as_str())
-    }
-
-    /// Get the number of labels
-    pub fn len(&self) -> usize {
-        self.labels.len()
-    }
-
-    /// Check if storage is empty
-    pub fn is_empty(&self) -> bool {
-        self.labels.is_empty()
-    }
-
-    /// Clear all labels
-    pub fn clear(&mut self) {
-        self.labels.clear();
-        self.update_memory_stats();
-    }
-
-    /// Get memory statistics
-    pub fn memory_stats(&self) -> &MemoryStats {
-        &self.memory_stats
-    }
-
-    /// Update memory statistics
-    fn update_memory_stats(&mut self) {
-        let used = self.labels.iter().map(|s| s.len()).sum::<usize>();
-        self.memory_stats.update_usage(used);
-    }
-}
-
-impl<const MAX_LABELS: usize, const MAX_LENGTH: usize> Default
-    for LabelStorage<MAX_LABELS, MAX_LENGTH>
-{
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+// The storage, window and stats tests moved here from `tests/` when the module
+// became private. `full` is the private flag behind the wrap-around.
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{ManagedSlidingWindow, MemoryStats};
+    use std::vec::Vec;
+
+    fn items<const N: usize>(w: &ManagedSlidingWindow<u32, N>) -> std::vec::Vec<u32> {
+        w.iter().collect()
+    }
 
     #[test]
-    fn test_memory_stats() {
-        let mut stats = MemoryStats::new(1000);
-        assert_eq!(stats.total_allocated, 1000);
-        assert_eq!(stats.used, 0);
-        assert_eq!(stats.available, 1000);
+    fn push_order_before_full() {
+        let mut w = ManagedSlidingWindow::<u32, 4>::new();
+        assert!(w.is_empty());
+        assert_eq!(items(&w), std::vec::Vec::<u32>::new());
+        w.push(1);
+        w.push(2);
+        w.push(3);
+        assert_eq!(w.len(), 3);
+        assert!(!w.full);
+        assert_eq!(items(&w), std::vec![1, 2, 3]);
+    }
 
+    #[test]
+    fn wrap_around_keeps_newest_in_order() {
+        let mut w = ManagedSlidingWindow::<u32, 4>::new();
+        for i in 1..=4 {
+            w.push(i);
+        }
+        assert!(w.full);
+        assert_eq!(items(&w), std::vec![1, 2, 3, 4]);
+        w.push(5);
+        assert_eq!(w.len(), 4);
+        assert_eq!(items(&w), std::vec![2, 3, 4, 5]);
+        for i in 6..=11 {
+            w.push(i);
+        }
+        assert_eq!(w.len(), 4);
+        assert_eq!(items(&w), std::vec![8, 9, 10, 11]);
+        assert!(w.full);
+    }
+
+    #[test]
+    fn memory_stats_used_peak_total() {
+        let mut w = ManagedSlidingWindow::<u32, 4>::new();
+        assert_eq!(w.memory_stats().total_allocated, 16);
+        assert_eq!(w.memory_stats().used, 0);
+        w.push(1);
+        w.push(2);
+        assert_eq!(w.memory_stats().used, 8);
+        for i in 3..=10 {
+            w.push(i);
+        }
+        assert_eq!(w.memory_stats().used, 16);
+        assert_eq!(w.memory_stats().peak_usage, 16);
+        assert_eq!(w.memory_stats().total_allocated, 16);
+        w.clear();
+        assert_eq!(w.memory_stats().used, 0);
+        assert_eq!(w.memory_stats().peak_usage, 16);
+    }
+
+    #[test]
+    fn clear_then_push() {
+        let mut w = ManagedSlidingWindow::<u32, 3>::new();
+        for i in 1..=5 {
+            w.push(i);
+        }
+        w.clear();
+        assert!(w.is_empty());
+        assert!(!w.full);
+        assert_eq!(w.len(), 0);
+        assert_eq!(items(&w), std::vec::Vec::<u32>::new());
+        w.push(10);
+        w.push(20);
+        assert_eq!(items(&w), std::vec![10, 20]);
+        assert_eq!(w.len(), 2);
+        w.push(30);
+        w.push(40);
+        assert_eq!(items(&w), std::vec![20, 30, 40]);
+    }
+
+    #[test]
+    fn old_items_not_visible_after_clear() {
+        let mut w = ManagedSlidingWindow::<u32, 4>::new();
+        for i in 1..=4 {
+            w.push(i);
+        }
+        w.clear();
+        // Iteration must never expose stale slots, also while refilling.
+        assert_eq!(w.iter().count(), 0);
+        w.push(99);
+        assert_eq!(items(&w), std::vec![99]);
+        assert_eq!(w.iter().nth(1), None);
+    }
+
+    #[test]
+    fn memory_stats_exact_fields() {
+        let mut s = MemoryStats::new(100);
+        assert_eq!(
+            (s.total_allocated, s.used, s.available, s.peak_usage),
+            (100, 0, 100, 0)
+        );
+        s.update_usage(40);
+        assert_eq!((s.used, s.available, s.peak_usage), (40, 60, 40));
+        s.update_usage(10);
+        assert_eq!((s.used, s.available, s.peak_usage), (10, 90, 40));
+        // Over-use saturates available at zero and raises the peak.
+        s.update_usage(150);
+        assert_eq!((s.used, s.available, s.peak_usage), (150, 0, 150));
+        assert_eq!(s.utilization_percent(), 150.0);
+        // Zero total: utilization is 0 and never above a threshold >= 0.
+        let z = MemoryStats::new(0);
+        assert_eq!(z.utilization_percent(), 0.0);
+        assert!(!z.is_above_threshold(0.0));
+        // Threshold comparison is strict.
+        let mut h = MemoryStats::new(200);
+        h.update_usage(100);
+        assert_eq!(h.utilization_percent(), 50.0);
+        assert!(!h.is_above_threshold(50.0));
+        assert!(h.is_above_threshold(49.9));
+        assert_eq!(h, h);
+    }
+
+    #[test]
+    fn sliding_window_fill_wrap_order_and_stats() {
+        let sz = core::mem::size_of::<u32>();
+        let mut w = ManagedSlidingWindow::<u32, 3>::new();
+        assert!(w.is_empty() && !w.full);
+        assert_eq!(*w.memory_stats(), MemoryStats::new(3 * sz));
+        w.push(1);
+        w.push(2);
+        assert_eq!(w.len(), 2);
+        assert!(!w.full);
+        assert_eq!(w.iter().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(w.memory_stats().used, 2 * sz);
+        w.push(3);
+        assert!(w.full);
+        assert_eq!(w.iter().collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(w.memory_stats().used, 3 * sz);
+        // Wrap-around: oldest overwritten, order stays oldest -> newest.
+        w.push(4);
+        assert_eq!(w.iter().collect::<Vec<_>>(), [2, 3, 4]);
+        w.push(5);
+        w.push(6);
+        w.push(7);
+        assert_eq!(w.iter().collect::<Vec<_>>(), [5, 6, 7]);
+        assert_eq!(w.len(), 3);
+        let st = *w.memory_stats();
+        assert_eq!((st.used, st.available, st.peak_usage), (3 * sz, 0, 3 * sz));
+    }
+
+    #[test]
+    fn sliding_window_clear_resets_but_keeps_peak() {
+        let sz = core::mem::size_of::<u16>();
+        let mut w = ManagedSlidingWindow::<u16, 4>::new();
+        for i in 0..6 {
+            w.push(i);
+        }
+        assert_eq!(w.iter().collect::<Vec<_>>(), [2, 3, 4, 5]);
+        w.clear();
+        assert!(w.is_empty() && !w.full);
+        assert_eq!(w.len(), 0);
+        assert_eq!(w.iter().count(), 0);
+        let st = *w.memory_stats();
+        assert_eq!((st.total_allocated, st.used), (4 * sz, 0));
+        assert_eq!((st.available, st.peak_usage), (4 * sz, 4 * sz));
+        // Refill from scratch: order restarts from slot 0.
+        w.push(10);
+        w.push(11);
+        assert_eq!(w.iter().collect::<Vec<_>>(), [10, 11]);
+        for v in 12..16 {
+            w.push(v);
+        }
+        assert_eq!(w.iter().collect::<Vec<_>>(), [12, 13, 14, 15]);
+        // Clear on a partial window.
+        let mut p = ManagedSlidingWindow::<u16, 4>::default();
+        p.push(1);
+        p.clear();
+        assert_eq!(p.memory_stats().used, 0);
+        assert_eq!(p.memory_stats().peak_usage, sz);
+    }
+
+    #[test]
+    fn sliding_window_single_slot() {
+        let mut w = ManagedSlidingWindow::<i8, 1>::new();
+        w.push(1);
+        assert!(w.full);
+        w.push(2);
+        assert_eq!(w.iter().collect::<Vec<_>>(), [2]);
+        assert_eq!(w.len(), 1);
+    }
+
+    #[test]
+    fn memory_stats_edge_cases() {
+        // Test with zero total allocation
+        let stats = MemoryStats::new(0);
+        assert_eq!(stats.total_allocated, 0);
+        assert_eq!(stats.utilization_percent(), 0.0);
+        assert!(!stats.is_above_threshold(50.0));
+
+        // Test update_usage with various values
+        let mut stats = MemoryStats::new(1000);
+
+        // Initial state
+        assert_eq!(stats.peak_usage, 0);
+
+        // First update
+        stats.update_usage(500);
+        assert_eq!(stats.used, 500);
+        assert_eq!(stats.available, 500);
+        assert_eq!(stats.peak_usage, 500);
+
+        // Update with lower value - peak should remain
         stats.update_usage(300);
         assert_eq!(stats.used, 300);
         assert_eq!(stats.available, 700);
-        assert!((stats.utilization_percent() - 30.0).abs() < 0.001);
+        assert_eq!(stats.peak_usage, 500);
+
+        // Update with higher value - peak should update
+        stats.update_usage(800);
+        assert_eq!(stats.used, 800);
+        assert_eq!(stats.available, 200);
+        assert_eq!(stats.peak_usage, 800);
+
+        // Test saturating subtraction (usage > total)
+        stats.update_usage(1200);
+        assert_eq!(stats.used, 1200);
+        assert_eq!(stats.available, 0); // Should saturate at 0
+        assert_eq!(stats.peak_usage, 1200);
     }
 
     #[test]
-    fn test_managed_sliding_window() {
-        let mut window: ManagedSlidingWindow<i32, 3> = ManagedSlidingWindow::new();
-        assert!(window.is_empty());
-        assert!(!window.is_full());
+    fn memory_stats_threshold_checks() {
+        let mut stats = MemoryStats::new(1000);
 
+        stats.update_usage(0);
+        assert!(!stats.is_above_threshold(0.0));
+
+        stats.update_usage(250);
+        assert!(!stats.is_above_threshold(25.0));
+        assert!(stats.is_above_threshold(24.9));
+
+        stats.update_usage(750);
+        assert!(!stats.is_above_threshold(75.0));
+        assert!(stats.is_above_threshold(74.9));
+
+        stats.update_usage(1000);
+        assert!(!stats.is_above_threshold(100.0));
+        assert!(stats.is_above_threshold(99.9));
+    }
+
+    #[test]
+    fn managed_sliding_window_comprehensive() {
+        let mut window: ManagedSlidingWindow<u32, 5> = ManagedSlidingWindow::new();
+
+        // Test initial state
+        assert_eq!(window.len(), 0);
+        assert!(window.is_empty());
+        assert!(!window.full);
+
+        // Test pushing items
+        window.push(10);
+        assert_eq!(window.len(), 1);
+        assert!(!window.is_empty());
+        assert!(!window.full);
+
+        window.push(20);
+        window.push(30);
+        window.push(40);
+        assert_eq!(window.len(), 4);
+        assert!(!window.full);
+
+        // Fill the window
+        window.push(50);
+        assert_eq!(window.len(), 5);
+        assert!(window.full);
+
+        // Test overwriting when full
+        let stats_before = window.memory_stats().used;
+        window.push(60);
+        assert_eq!(window.len(), 5);
+        assert!(window.full);
+        // Memory usage should remain the same when overwriting
+        assert_eq!(window.memory_stats().used, stats_before);
+
+        // Verify the correct items are in the window
+        let items: heapless::Vec<u32, 5> = window.iter().collect();
+        assert_eq!(items.as_slice(), &[20, 30, 40, 50, 60]);
+
+        // Test clear
+        window.clear();
+        assert_eq!(window.len(), 0);
+        assert!(window.is_empty());
+        assert!(!window.full);
+        assert_eq!(window.memory_stats().used, 0);
+    }
+
+    #[test]
+    fn managed_sliding_window_iterator_edge_cases() {
+        let mut window: ManagedSlidingWindow<i32, 4> = ManagedSlidingWindow::new();
+
+        // Test iterator on empty window
+        let empty_items: heapless::Vec<i32, 4> = window.iter().collect();
+        assert_eq!(empty_items.len(), 0);
+
+        // Test iterator with partial fill
         window.push(1);
         window.push(2);
+        let partial_items: heapless::Vec<i32, 4> = window.iter().collect();
+        assert_eq!(partial_items.as_slice(), &[1, 2]);
+
+        // Test iterator after wrapping
         window.push(3);
-
-        assert_eq!(window.len(), 3);
-        assert!(window.is_full());
-
-        // Test overwriting
         window.push(4);
-        assert_eq!(window.len(), 3);
-
-        let values: Vec<i32, 3> = window.iter().collect();
-        assert_eq!(values.as_slice(), &[2, 3, 4]);
+        window.push(5); // This wraps around
+        window.push(6); // This too
+        let wrapped_items: heapless::Vec<i32, 4> = window.iter().collect();
+        assert_eq!(wrapped_items.as_slice(), &[3, 4, 5, 6]);
     }
 
     #[test]
-    fn test_label_storage() {
-        let mut storage: LabelStorage<5, 20> = LabelStorage::new();
-        assert!(storage.is_empty());
+    fn managed_sliding_window_memory_tracking() {
+        let mut window: ManagedSlidingWindow<u64, 10> = ManagedSlidingWindow::new();
 
-        let index1 = storage.add_label("Label 1").unwrap();
-        let index2 = storage.add_label("Label 2").unwrap();
+        let item_size = core::mem::size_of::<u64>();
+        let total_capacity = 10 * item_size;
 
-        assert_eq!(storage.len(), 2);
-        assert_eq!(storage.get_label(index1), Some("Label 1"));
-        assert_eq!(storage.get_label(index2), Some("Label 2"));
+        assert_eq!(window.memory_stats().total_allocated, total_capacity);
+        assert_eq!(window.memory_stats().used, 0);
+
+        // Add items and check memory usage
+        for i in 0..5 {
+            window.push(i);
+            assert_eq!(window.memory_stats().used, (i + 1) as usize * item_size);
+        }
+
+        // Fill completely
+        for i in 5..10 {
+            window.push(i);
+        }
+        assert_eq!(window.memory_stats().used, 10 * item_size);
+
+        // Overwrite shouldn't increase memory usage
+        window.push(100);
+        assert_eq!(window.memory_stats().used, 10 * item_size);
     }
 
     #[test]
-    fn test_memory_manager() {
-        let mut manager: ChartMemoryManager<1000> = ChartMemoryManager::new();
-        assert_eq!(manager.stats().total_allocated, 1000);
+    fn managed_sliding_window_default() {
+        let window: ManagedSlidingWindow<f32, 8> = ManagedSlidingWindow::default();
+        assert_eq!(window.len(), 0);
+        assert!(window.is_empty());
+        assert!(!window.full);
+    }
 
-        manager.update_usage(500);
-        assert_eq!(manager.high_water_mark(), 500);
-        assert!(!manager.is_memory_critical(60.0));
-        assert!(manager.is_memory_critical(40.0));
+    #[test]
+    fn memory_stats_utilization_calculations() {
+        let mut stats = MemoryStats::new(1000);
+
+        // Test various utilization levels
+        stats.update_usage(0);
+        assert_eq!(stats.utilization_percent(), 0.0);
+
+        stats.update_usage(250);
+        assert!((stats.utilization_percent() - 25.0).abs() < 0.001);
+
+        stats.update_usage(500);
+        assert!((stats.utilization_percent() - 50.0).abs() < 0.001);
+
+        stats.update_usage(750);
+        assert!((stats.utilization_percent() - 75.0).abs() < 0.001);
+
+        stats.update_usage(1000);
+        assert!((stats.utilization_percent() - 100.0).abs() < 0.001);
+
+        // Test over-utilization
+        stats.update_usage(1500);
+        assert!((stats.utilization_percent() - 150.0).abs() < 0.001);
+    }
+
+    fn same_window<const N: usize>(
+        a: &ManagedSlidingWindow<i32, N>,
+        b: &ManagedSlidingWindow<i32, N>,
+    ) {
+        assert!(a.iter().eq(b.iter()));
+        assert_eq!(a.len(), b.len());
+        assert_eq!(a.is_empty(), b.is_empty());
+        assert_eq!(a.full, b.full);
+        assert_eq!(a.memory_stats(), b.memory_stats());
+    }
+
+    fn window_case<const N: usize>(dirty: usize, after: usize) {
+        let mut reset = ManagedSlidingWindow::<i32, N>::new();
+        for i in 0..dirty {
+            reset.push(1000 + i as i32);
+        }
+        reset.reset();
+        let mut fresh = ManagedSlidingWindow::<i32, N>::new();
+        same_window(&reset, &fresh);
+        for i in 0..after {
+            reset.push(i as i32 * 3 - 7);
+            fresh.push(i as i32 * 3 - 7);
+            same_window(&reset, &fresh);
+        }
+    }
+
+    #[test]
+    fn window_reset_equals_new() {
+        for dirty in [0, 1, 3, 4, 5, 9] {
+            for after in [0, 1, 2, 4, 5, 11] {
+                window_case::<4>(dirty, after);
+                window_case::<1>(dirty, after);
+            }
+        }
+        window_case::<256>(384, 300);
+    }
+
+    #[test]
+    fn window_reset_also_resets_peak_unlike_clear() {
+        let mut w = ManagedSlidingWindow::<i32, 4>::new();
+        for i in 0..4 {
+            w.push(i);
+        }
+        let mut cleared = w.clone();
+        cleared.clear();
+        w.reset();
+        assert_eq!(
+            w.memory_stats(),
+            ManagedSlidingWindow::<i32, 4>::new().memory_stats()
+        );
+        assert_eq!(w.memory_stats().peak_usage, 0);
+        // `clear` keeps the peak: the two paths differ only there.
+        assert_eq!(cleared.memory_stats().peak_usage, 16);
+        assert!(w.iter().eq(cleared.iter()));
+    }
+
+    #[test]
+    fn window_reset_zero_capacity() {
+        let mut w = ManagedSlidingWindow::<i32, 0>::new();
+        w.reset();
+        same_window(&w, &ManagedSlidingWindow::<i32, 0>::new());
     }
 }

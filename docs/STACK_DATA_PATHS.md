@@ -96,6 +96,13 @@ unchanged keeps the check and lowers the stack.
 | multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 14800 | 67090e30 |
 | multistateseriesinto | the same through `value_into` into a caller-owned series | n/a | 12728 | 67090e30 |
 
+The rows `managedwindow`, `managedclear`, `pool` and `poolmanager`, their
+`size_of` lines and their static-size lines are kept as the record of the last
+run. The harness no longer has those scenarios (33 remain): the memory pools
+were removed and `ManagedSlidingWindow` became private to the crate
+([API_REVIEW.md](API_REVIEW.md), section 15). `streambuffer`, `streamsource`
+and `animstream` still measure the window through its public users.
+
 For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
 `pipeline` (33416) and `multistateseries` (21024) did not fit or left almost
 nothing, and `animseries` (18888) and `multiaddseries` (12712) took most of it.

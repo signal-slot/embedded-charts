@@ -1,7 +1,6 @@
 //! The in-place re-initialisation paths give exactly the state of the
 //! by-value constructors they replace:
 //!
-//! - `ManagedSlidingWindow::reset` == `ManagedSlidingWindow::new()`
 //! - `UnifiedStreamingBuffer::reset_with_config(c)` == `with_config(c)`
 //! - `StreamingDataSource::reset_with_config(id, c)` == `with_config(id, c)`
 //! - `StreamingDataPipeline::reset_with_config(c)` == `with_config(_, c)`
@@ -10,68 +9,6 @@
 //! paused state, metrics), resets it in place, then drives it and a freshly
 //! constructed object with the same inputs and compares every observable:
 //! the results, the points in order, the counters and the statistics.
-
-use embedded_charts::memory::ManagedSlidingWindow;
-
-fn same_window<const N: usize>(a: &ManagedSlidingWindow<i32, N>, b: &ManagedSlidingWindow<i32, N>) {
-    assert!(a.iter().eq(b.iter()));
-    assert_eq!(a.len(), b.len());
-    assert_eq!(a.is_empty(), b.is_empty());
-    assert_eq!(a.is_full(), b.is_full());
-    assert_eq!(a.memory_stats(), b.memory_stats());
-}
-
-fn window_case<const N: usize>(dirty: usize, after: usize) {
-    let mut reset = ManagedSlidingWindow::<i32, N>::new();
-    for i in 0..dirty {
-        reset.push(1000 + i as i32);
-    }
-    reset.reset();
-    let mut fresh = ManagedSlidingWindow::<i32, N>::new();
-    same_window(&reset, &fresh);
-    for i in 0..after {
-        reset.push(i as i32 * 3 - 7);
-        fresh.push(i as i32 * 3 - 7);
-        same_window(&reset, &fresh);
-    }
-}
-
-#[test]
-fn window_reset_equals_new() {
-    for dirty in [0, 1, 3, 4, 5, 9] {
-        for after in [0, 1, 2, 4, 5, 11] {
-            window_case::<4>(dirty, after);
-            window_case::<1>(dirty, after);
-        }
-    }
-    window_case::<256>(384, 300);
-}
-
-#[test]
-fn window_reset_also_resets_peak_unlike_clear() {
-    let mut w = ManagedSlidingWindow::<i32, 4>::new();
-    for i in 0..4 {
-        w.push(i);
-    }
-    let mut cleared = w.clone();
-    cleared.clear();
-    w.reset();
-    assert_eq!(
-        w.memory_stats(),
-        ManagedSlidingWindow::<i32, 4>::new().memory_stats()
-    );
-    assert_eq!(w.memory_stats().peak_usage, 0);
-    // `clear` keeps the peak: the two paths differ only there.
-    assert_eq!(cleared.memory_stats().peak_usage, 16);
-    assert!(w.iter().eq(cleared.iter()));
-}
-
-#[test]
-fn window_reset_zero_capacity() {
-    let mut w = ManagedSlidingWindow::<i32, 0>::new();
-    w.reset();
-    same_window(&w, &ManagedSlidingWindow::<i32, 0>::new());
-}
 
 #[cfg(feature = "animations")]
 mod streaming {

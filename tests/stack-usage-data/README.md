@@ -2,9 +2,8 @@
 
 Measures, without a board, how much stack the library's non-drawing paths
 need: the data pipeline in `src/data/` (ring buffer, sliding windows,
-streaming, aggregation and downsampling, bounds), `src/animation.rs`,
-`src/interaction.rs` (hit testing, zoom/pan) and the memory pools in
-`src/memory.rs` / `src/memory/pool.rs`. It applies the board-run lesson
+streaming, aggregation and downsampling, bounds), `src/animation.rs` and
+`src/interaction.rs` (hit testing, zoom/pan). It applies the board-run lesson
 (stack use too large for 24 KiB MCUs) to the rest of the library (plan #522).
 It is a sibling of `tests/stack-usage-charts` with the same method, copied
 rather than shared, so the numbers compare with that crate's tables.
@@ -20,7 +19,7 @@ QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 the `--frames` tooling are the same as for `scripts/stack_usage_charts.sh`.
 The script installs the `thumbv8m.main-none-eabi` target with rustup if it
 is missing. It exits non-zero if the firmware does not finish, a scenario
-reports `ok=false`, the number of scenarios is not the expected 35, or (with
+reports `ok=false`, the number of scenarios is not the expected 33, or (with
 `--max`) a scenario exceeds the limit.
 
 To build by hand: `cargo build --release --target thumbv8m.main-none-eabi`
@@ -51,7 +50,6 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `ringdownsample` | The same ring, then `downsample(4)`, which returns a `heapless::Vec<Point2D, 256>` by value |
 | `slidingwindow` | `SlidingWindowSeries<Point2D, 256>` (`src/data/series.rs`): 384 `push`, `iter_chronological`, `DataSeries::get` |
 | `slidingseriesiter` | The same window read through `DataSeries::iter`, which collects it into a `heapless::Vec<Point2D, 256>` |
-| `managedwindow` | `ManagedSlidingWindow<Point2D, 256>` (`src/memory.rs`): 384 `push`, `iter`, `memory_stats` |
 | `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default 80 % refuses points before the window wraps): 384 `push_with_timestamp` (each recomputes the bounds over the window), `data`, `bounds` |
 | `streamsource` | `StreamingDataSource<256>` with the default config: 384 `update` (its buffer returns `BufferFull` above 80 % fill), one rejected NaN point, `data` |
 | `pipeline` | `StreamingDataPipeline<Point2D, 256>`: two `StreamingDataSource<256>` of 64 points each, built in the pipeline with `add_source_with`, the pipeline and the source slot reset in place (`reset_with_config`) and fed through `source_mut`, 4 `update`, `current_data`. The pipeline holds up to 8 sources inline |
@@ -68,17 +66,20 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `animstream` | `StreamingAnimator<Point2D>` (fixed 100-point window): 150 `push_data`, `set_interpolation_progress`, `update_with_delta`, `current_data`; `TimeBasedProgress` (one-shot with `ManualTimeProvider`, looping with `progress_from_elapsed`, `is_complete`) |
 | `hittest256` | `find_nearest_point` over a 256-point `StaticDataSeries`, 8 queries at full view and 8 after a 4x `zoom` (`DataViewport::new` from the series bounds) |
 | `zoompan` | `DataViewport`: `with_zoom_limits`, `zoom`, `zoom_at_screen`, `pan`, `pan_screen`, 16 `data_to_screen`/`screen_to_data`/`contains`, a zoom clamped at the limit, `reset` |
-| `pool` | `MemoryPool<64, 32>`: 33 `allocate` (the last fails), 16 `deallocate`, `stats`, `fragmentation_percent`, `reset` |
-| `poolmanager` | `MemoryPoolManager<16, 8, 4, 2>`: 12 `allocate` over all four size classes (one too large), 6 `deallocate`, `all_stats`, `total_memory_usage`, `is_fragmentation_critical`, `defragment`, `reset_all` |
 | `streamnew16` | `StreamingDataSource<16>::new` (N = 16: the 256 pipeline is 27 KB by size alone), result through `black_box` |
 | `pipelineadd16` | `StreamingDataPipeline<Point2D, 16>::add_source`: one 8-point `StreamingDataSource<16>` moved in by value; the peak includes building it. The points are read back through `source_mut` and folded into the check (an earlier version read only `current_data()`, which is empty, so LLVM dropped the pipeline) |
 | `pipelineaddwith16` | the in-place twin: `add_source_with` builds the source inside the pipeline, `source_mut` feeds and reads it |
-| `managedclear` | `ManagedSlidingWindow<Point2D, 256>::clear` on a full window (the peak includes the window) |
 | `sortbyx256` | `StaticDataSeries<IntPoint, 256>::sort_by_x`, 256 points in descending X (the merge-sort path) |
 | `multiaddseries` | `MultiSeries<Point2D, 4, 256>::push_series`, three series filled in place |
 | `multistateseries` | `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at` between series keyframes (clones both states, returns by value) |
 
-The last six rows are the per-candidate scenarios of the stack-outlier
+The internal `ManagedSlidingWindow` (`src/memory.rs`) is private to the crate;
+`streambuffer`, `streamsource` and `animstream` measure it through the public
+types that hold it. Its direct rows (`managedwindow`, `managedclear`) and the
+rows of the removed memory pools (`pool`, `poolmanager`) are gone; their last
+numbers are in docs/STACK_DATA_PATHS.md.
+
+The rows from `streamnew16` on are the per-candidate scenarios of the stack-outlier
 audit: they give the step-3 cuts a measured 'before' number. The other
 candidates already have a row: `ChartAnimator::value_at` / `value_into` on
 `StaticDataSeries<Point2D, 256>` (`animseries`, `animseriesinto`),
@@ -91,13 +92,13 @@ whole-series clones.
 
 The firmware also prints a `sizes` line with `size_of` of the main types
 (`series256` = `StaticDataSeries<Point2D, 256>`, `ring256`,
-`slidingwindow256`, `managedwindow256`, `streambuffer256`, `streamsource256`,
+`slidingwindow256`, `streambuffer256`, `streamsource256`,
 `pipeline256` = `StreamingDataPipeline<Point2D, 256>`, `streamanimator` =
 `StreamingAnimator<Point2D>`, `vecanimator256` =
 `ChartAnimator<heapless::Vec<f32, 256>>`, `seriesanimator256` =
 `ChartAnimator<StaticDataSeries<Point2D, 256>>`, `keyframes8` =
 `MultiStateAnimator<Point2D, 8>`, `viewport` = `DataViewport`,
-`poolmanager` = `MemoryPoolManager<16, 8, 4, 2>`, and the candidates'
+and the candidates'
 `streamsource16`, `pipeline16`, `intseries256`, `multiseries4x256`,
 `multistateseries3`, `chartanimatorf32`); the script prints it as a separate
 `size_of` table under the stack table (target sizes differ from the host's).
@@ -139,7 +140,6 @@ Measured on the commit that adds this crate (main at `c20ee8d`), rustc
 | ringdownsample | 6328 | 804a62db |
 | slidingwindow | 6304 | c3855fb7 |
 | slidingseriesiter | 8328 | 5d334d42 |
-| managedwindow | 6264 | aef8f9ba |
 | streambuffer | 6416 | 4261ebc7 |
 | streamsource | 6440 | 689d3cd7 |
 | pipeline | 33400 | 56a42fa7 |
@@ -161,24 +161,21 @@ Measured on the commit that adds this crate (main at `c20ee8d`), rustc
 | animstream | 2600 | 57a22431 |
 | hittest256 | 2464 | f1e84b3a |
 | zoompan | 304 | be43bcfd |
-| pool | 136 | 358e4a3d |
-| poolmanager | 720 | 68f2f44d |
 | streamnew16 | 832 | 4b95f515 |
 | pipelineadd16 | 792 | fb69b604 |
-| managedclear | 6256 | 9be17165 |
 | sortbyx256 | 4732 | f036567f |
 | multiaddseries | 12712 | ec005d15 |
 | multistateseries | 21024 | 67090e30 |
 
 `size_of`: `StaticDataSeries<Point2D, 256>` 2092, `RingBuffer<Point2D, 256>`
 2120, `SlidingWindowSeries<Point2D, 256>` 3124,
-`ManagedSlidingWindow<Point2D, 256>` 3100, `UnifiedStreamingBuffer<256>`
+`UnifiedStreamingBuffer<256>`
 3184, `StreamingDataSource<256>` 3208, `StreamingDataPipeline<Point2D, 256>`
 26944, `StreamingAnimator<Point2D>` 1232,
 `ChartAnimator<heapless::Vec<f32, 256>>` 2060,
 `ChartAnimator<StaticDataSeries<Point2D, 256>>` 4188,
 `MultiStateAnimator<Point2D, 8>` 112, `DataViewport` 40,
-`MemoryPoolManager<16, 8, 4, 2>` 100, `StreamingDataSource<16>` 328,
+`StreamingDataSource<16>` 328,
 `StreamingDataPipeline<Point2D, 16>` 3904, `StaticDataSeries<IntPoint, 256>`
 2092, `MultiSeries<Point2D, 4, 256>` 8372,
 `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>` 6300,

@@ -347,7 +347,7 @@ Exactly the `pub mod`, `pub use` and `pub const` items of `src/lib.rs` on the ti
 | `pub mod time` | 400 | – | · | · | 1 | · | · | · | · | · | Keep. |
 | `pub mod axes` | 402 | – | 1 | · | 13 | · | · | · | · | · | Keep. Only the core names stay in the prelude (none now, see 1.6). |
 | `pub mod legend` | 404 | – | · | · | · | · | · | · | · | · | Keep. |
-| `pub mod memory` | 409 | – | · | · | 1 | · | · | · | · | · | `#[doc(hidden)]` (`5fbf8c3`); one test file is its only consumer. |
+| `pub mod memory` | 409 | – | · | · | 1 | · | · | · | · | · | `#[doc(hidden)]` (`5fbf8c3`); one test file is its only consumer. (removed: section 15) |
 | `pub mod platform` | 412 | children per target | 1 | · | 1 | · | 1 | · | 1 | · | Removed or hidden only if the board measurements of `hardware/MEASURING.md` show no benefit; no decision here. |
 | `pub mod dashboard` | 415 | – | 1 | · | 1 | · | · | · | · | · | Keep. Not in the prelude. `src/dashboard/panel.rs` is not in the module tree (section 3.10). |
 | `pub mod prelude` | 418 | – | 42 | 2 | 34 | 2 | 8 | 1 | 1 | 2 | Narrowed (section 4.1; inventory in 1.1). The counts are the files with `prelude::*`. |
@@ -892,7 +892,7 @@ The prelude of sections 8.1 and 8.2 was applied to a scratch worktree of `5bf221
 | `pub mod time` | 386 | 14 / 6 / 3 / 1 | keep | Animation and streaming users need a `TimeProvider`. |
 | `pub mod axes` | 388 | 1 / 13 / 0 / 0 | keep | It appears in the line/scatter `AxisChart` impls. |
 | `pub mod legend` | 390 | 0 / 0 / 0 / 0 by path, 16 examples via the prelude | keep | Rows 5-7 move these users to the module path. |
-| `pub mod memory` | 393 | 0 / 1 (`tests/memory_comprehensive.rs`) / 0 / 0 | hide: `#[doc(hidden)] pub mod memory`, plus `pub use crate::memory::MemoryStats;` in `src/data/streaming.rs` — **done (step 3)** | These are internal pools. `pub(crate)` is not possible because `UnifiedStreamingBuffer::memory_stats() -> &MemoryStats` (`src/data/streaming.rs:156`) is public, and because the integration test uses the module. The re-export gives `MemoryStats` a documented path. |
+| `pub mod memory` | 393 | 0 / 1 (`tests/memory_comprehensive.rs`) / 0 / 0 | hide: `#[doc(hidden)] pub mod memory`, plus `pub use crate::memory::MemoryStats;` in `src/data/streaming.rs` — **done (step 3)** | These are internal pools. `pub(crate)` is not possible because `UnifiedStreamingBuffer::memory_stats() -> &MemoryStats` (`src/data/streaming.rs:156`) is public, and because the integration test uses the module. The re-export gives `MemoryStats` a documented path. (removed: section 15) |
 | `pub mod platform` | 396 | 1 / 1 / 1 / 0 | keep **for now** | Owned by plan #711 (the measure-or-remove decision). See D3. |
 | `pub mod heapless_utils` | 399 | 0 / 0 / 0 / 0. Nothing in `src/` outside the file uses it, and no other crate either. | remove: delete `src/heapless_utils.rs`, the `pub mod`, and its two `#[macro_export]` macros (`heapless_string!`, `heapless_vec!`) — **done (step 3)** | It is dead code. `pub(crate)` would trip `dead_code`, and so `clippy -D warnings`. The macros expand to `$crate::heapless_utils::...`, so they cannot outlive the module. |
 | `pub mod dashboard` | 402 | 1 / 1 / 0 / 1 | keep | It has a user-facing layout API, an example and README text. |
@@ -1105,7 +1105,7 @@ Everything here was re-checked at `a95f67f` with `grep` over `src/`, `tests/`, `
 | `heapless_utils`, `heapless_string!`, `heapless_vec!` | removed | done |
 | `embedded_charts::Number` | removed (`embedded_charts::math::Number`) | done |
 | `config::system_category` | removed | done |
-| `pub mod memory` | `#[doc(hidden)]`; `data::streaming::MemoryStats` gives the returned type a documented path | done |
+| `pub mod memory` | `#[doc(hidden)]`; `data::streaming::MemoryStats` gives the returned type a documented path | done (removed: section 15) |
 | `pub use math::Math` | removed; `math::Math` is the only path | done (D8) |
 | `pub mod platform`, `render::optimized` and its `render::` re-exports | kept public | deferred (D3, #711) |
 | `pub mod interaction` | kept; it is the one path for its five names, which left the prelude (`1256290`) | done (D4a) |
@@ -1265,6 +1265,15 @@ No `src/` behaviour change, no removal. Files:
 4. `src/prelude.rs` is not touched by this item (it is owned by `memory-impl` for the line 125 text; the `fluent` lines 86, 121, 347 stay as they are).
 
 ### 15.5 Exact change list: `memory-impl`
+
+**Status: done (2026-12-22).** `memory` is private and holds only `ManagedSlidingWindow` and `MemoryStats`; the rest is deleted. Where the result differs from the list below:
+
+- The module is `#[cfg(feature = "animations")] pub(crate) mod memory;`: its two users are behind `animations`, so without the gate a build without that feature warns about dead code.
+- `cargo clippy` reported one dead method, `ManagedSlidingWindow::is_full`. It is pruned; the moved tests read the private `full` flag.
+- Point 7 was wrong that `memory_color` exercises only `memory` items: it is also the link guard for the palette and theme API. The memory half is deleted and the rest is now `tests/no-alloc-link/src/bin/color_theme.rs`. No workflow names either bin (the `no-alloc-link` job builds all bins and runs `check-coverage.sh`).
+- `tests/no-alloc-link/check-coverage.sh` no longer requires `memory` symbols: the window is inlined into its callers after LTO.
+- `scripts/stack_usage_data.sh` expects 33 scenarios (was 37). A run after the change gave the same checks; `streambuffer`, `streamsource` and `pipeline` each use 8 B less stack, all others are unchanged.
+- `docs/api/*.txt` are regenerated: `MemoryStats` is now listed in full at `data::streaming` and `data` instead of as a bare `pub use`.
 
 Run after `fluent-impl` (both edit `src/lib.rs` and `docs/CHANGELOG.md`).
 
