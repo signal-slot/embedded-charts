@@ -7,6 +7,22 @@
 //! - Event notifications for data changes
 //! - Memory-efficient storage with compile-time bounds
 //!
+//! # Order
+//!
+//! Two orders exist once the buffer has wrapped around:
+//!
+//! - **Time order** (oldest to newest): [`pop`](RingBuffer::pop),
+//!   [`peek`](RingBuffer::peek), [`peek_newest`](RingBuffer::peek_newest),
+//!   [`recent`](RingBuffer::recent),
+//!   [`iter_chronological`](RingBuffer::iter_chronological),
+//!   [`moving_average`](RingBuffer::moving_average) and
+//!   [`rate_of_change`](RingBuffer::rate_of_change).
+//! - **Storage order** (slot by slot, so the newest values can come before the
+//!   oldest): [`iter`](RingBuffer::iter), [`find`](RingBuffer::find),
+//!   [`for_each`](RingBuffer::for_each) and the `downsample` methods.
+//!
+//! The two are the same until the first overwrite.
+//!
 //! # Stability
 //!
 //! [`RingBufferConfig`] and [`OverflowMode`] are `#[non_exhaustive]`, so
@@ -105,7 +121,10 @@ pub enum RingBufferEvent {
 pub struct RingBuffer<T: DataPoint + Copy, const N: usize> {
     /// Internal storage using heapless Vec
     data: HeaplessVec<T, N>,
-    /// Write position (head)
+    /// Slot of the oldest value, which the next overwrite replaces.
+    ///
+    /// Invariant: 0 unless the buffer is full, so `data[write_pos..]` followed
+    /// by `data[..write_pos]` is always in time order.
     write_pos: usize,
     /// Configuration
     config: RingBufferConfig,
@@ -260,8 +279,7 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
                 .map_err(|_| ChartError::DataError(DataError::BufferFull))?;
         } else {
             // Buffer full, overwrite oldest
-            let oldest_idx = self.write_pos % self.data.len();
-            self.data[oldest_idx] = value;
+            self.data[self.write_pos] = value;
             self.write_pos = (self.write_pos + 1) % N;
         }
 
@@ -297,7 +315,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         Ok(count)
     }
 
-    /// Pop the oldest value from the ring buffer
+    /// Pop the oldest value (time order) from the ring buffer
+    ///
+    /// After a wrap-around this re-orders the storage so that the remaining
+    /// values are in time order again, which changes what the storage-order
+    /// methods such as [`iter`](Self::iter) return. Takes O(N) time.
     pub fn pop(&mut self) -> Option<T> {
         if self.is_empty() {
             return None;
@@ -305,7 +327,12 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
 
         self.stats.total_reads += 1;
 
-        // Remove from the front
+        // Bring the oldest value to the front, so that slot order is time order
+        // while the buffer is not full.
+        if self.write_pos != 0 {
+            self.data.rotate_left(self.write_pos);
+            self.write_pos = 0;
+        }
         let value = self.data.remove(0);
 
         if self.is_empty() {
@@ -316,22 +343,31 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         Some(value)
     }
 
-    /// Peek at the oldest value without removing it
+    /// Peek at the oldest value (time order) without removing it
     pub fn peek(&self) -> Option<&T> {
-        self.data.first()
+        self.data.get(self.write_pos)
     }
 
-    /// Peek at the newest value without removing it
+    /// Peek at the newest value (time order) without removing it
     pub fn peek_newest(&self) -> Option<&T> {
-        self.data.last()
+        // The newest value is in the slot before the oldest one.
+        match self.write_pos {
+            0 => self.data.last(),
+            pos => self.data.get(pos - 1),
+        }
     }
 
-    /// Get an iterator over all values in the buffer
+    /// Get an iterator over all values in the buffer, in storage order
+    ///
+    /// After a wrap-around the newest values can come before the oldest ones,
+    /// and [`pop`](Self::pop) may re-order the storage. Use
+    /// [`iter_chronological`](Self::iter_chronological) for time order.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.data.iter()
     }
 
-    /// Get an iterator over all values in chronological order (oldest to newest)
+    /// Get an iterator over all values in time order (oldest to newest)
+    ///
     /// This properly handles the wrap-around case when the buffer is full
     pub fn iter_chronological(&self) -> ChronologicalIter<'_, T, N> {
         ChronologicalIter {
@@ -340,11 +376,14 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         }
     }
 
-    /// Get a slice of the most recent n values
+    /// Get an iterator over the most recent n values, in time order (oldest of
+    /// them first)
+    ///
+    /// Yields all values when `n` is larger than [`len`](Self::len).
     pub fn recent(&self, n: usize) -> impl Iterator<Item = &T> {
-        let n = n.min(self.data.len());
-        let start = self.data.len().saturating_sub(n);
-        self.data[start..].iter()
+        let (newer, older) = self.data.split_at(self.write_pos);
+        let skip = self.data.len().saturating_sub(n);
+        older.iter().chain(newer).skip(skip)
     }
 
     /// Clear all data from the buffer
@@ -401,7 +440,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         self.stats = RingBufferStats::default();
     }
 
-    /// Apply a function to all elements in the buffer
+    /// Apply a function to all elements in the buffer, in storage order (see
+    /// [`iter`](Self::iter))
     pub fn for_each<F>(&self, mut f: F)
     where
         F: FnMut(&T),
@@ -411,7 +451,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         }
     }
 
-    /// Find the first element matching a predicate
+    /// Find the first element in storage order (see [`iter`](Self::iter))
+    /// matching a predicate
+    ///
+    /// After a wrap-around this is not necessarily the oldest match; use
+    /// `iter_chronological().find(..)` for that.
     pub fn find<F>(&self, mut predicate: F) -> Option<&T>
     where
         F: FnMut(&T) -> bool,
@@ -478,7 +522,8 @@ impl<const N: usize> RingBuffer<Point2D, N> {
         Ok(())
     }
 
-    /// Calculate moving average over the last n points
+    /// Calculate moving average over the newest n points (time order, see
+    /// [`recent`](Self::recent))
     pub fn moving_average(&self, window_size: usize) -> Option<Point2D> {
         let window_size = window_size.min(self.len());
         if window_size == 0 {
@@ -502,7 +547,8 @@ impl<const N: usize> RingBuffer<Point2D, N> {
         }
     }
 
-    /// Downsample data by taking every nth point
+    /// Downsample data by taking every nth point, in storage order (see
+    /// [`iter`](Self::iter))
     ///
     /// Returns the result by value; see [`downsample_into`](Self::downsample_into)
     /// to fill a caller-owned buffer instead.
@@ -517,7 +563,7 @@ impl<const N: usize> RingBuffer<Point2D, N> {
 
     /// Downsample into a caller-owned buffer, which is cleared first
     ///
-    /// Same points and order as [`downsample`](Self::downsample), without
+    /// Same points and (storage) order as [`downsample`](Self::downsample), without
     /// returning a capacity-sized `Vec` by value. A factor of 0 means "no
     /// downsampling" and behaves like a factor of 1.
     pub fn downsample_into(&self, factor: usize, out: &mut heapless::Vec<Point2D, N>) {
@@ -539,7 +585,9 @@ impl<const N: usize> RingBuffer<Point2D, N> {
             .map(|(_, p)| *p)
     }
 
-    /// Get the rate of change between the newest and oldest points
+    /// Get the rate of change from the oldest to the newest point (time order)
+    ///
+    /// `None` when the buffer is empty or both points have the same `x`.
     pub fn rate_of_change(&self) -> Option<f32> {
         let oldest = self.peek()?;
         let newest = self.peek_newest()?;
@@ -553,7 +601,7 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     }
 }
 
-/// Iterator that returns ring buffer elements in chronological order
+/// Iterator that returns ring buffer elements in time order (oldest to newest)
 pub struct ChronologicalIter<'a, T: DataPoint + Copy, const N: usize> {
     buffer: &'a RingBuffer<T, N>,
     index: usize,
@@ -567,14 +615,9 @@ impl<'a, T: DataPoint + Copy, const N: usize> Iterator for ChronologicalIter<'a,
             return None;
         }
 
-        let item = if self.buffer.data.len() < N {
-            // Buffer not full, data is in order
-            self.buffer.data.get(self.index)
-        } else {
-            // Buffer is full, calculate correct index accounting for wrap-around
-            let actual_index = (self.buffer.write_pos + self.index) % self.buffer.data.len();
-            self.buffer.data.get(actual_index)
-        };
+        // Start at the oldest value and wrap around at the end of the storage.
+        let slot = (self.buffer.write_pos + self.index) % self.buffer.data.len();
+        let item = self.buffer.data.get(slot);
 
         self.index += 1;
         item
