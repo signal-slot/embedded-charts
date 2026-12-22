@@ -593,7 +593,6 @@ mod stacked {
         bars,
         AnimatedStackedBarChart::<Rgb565>::new(),
         draw_bars,
-        #[ignore = "defect: AnimatedStackedBarChart::draw never fills ChartConfig::background_color, so the old frame stays"]
         over_old(true)
     );
 
@@ -602,7 +601,6 @@ mod stacked {
         lines,
         AnimatedStackedLineChart::<Rgb565>::new(),
         draw_lines,
-        #[ignore = "defect: AnimatedStackedLineChart::draw never fills ChartConfig::background_color, so the old frame stays"]
         over_old(true)
     );
 }
