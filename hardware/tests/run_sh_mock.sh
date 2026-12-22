@@ -275,6 +275,23 @@ rc=$?
 ok "check: one altered draw= exits non-zero" test "$rc" = 1
 ok "check: the DIFF names the scenario and field" \
     grep -qx "DIFF $alt_name draw=$bad_draw/$alt_draw" "$tmp/co"
+# RUN_FEATURES names the math backend: check builds that backend's reference.
+if ! (cd "$repo" && cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
+    --no-default-features --features libm-math \
+    --example reference -- frdm-mcxa153) >"$tmp/libm.log" 2>"$tmp/ref.err"; then
+    cat "$tmp/ref.err"
+    fail "check: cannot build the libm-math reference"
+fi
+ok "check: the libm-math log names its backend" \
+    grep -qx 'READY board=frdm-mcxa153 backend=libm-math' "$tmp/libm.log"
+(cd "$repo" && RUN_FEATURES=libm-math "$run" check frdm-mcxa153 "$tmp/libm.log") >"$tmp/co" 2>&1
+rc=$?
+ok "check: RUN_FEATURES=libm-math exits 0" test "$rc" = 0
+ok "check: RUN_FEATURES=libm-math: every line MATCHes" \
+    grep -q "^check frdm-mcxa153: $nruns match, 0 bad" "$tmp/co"
+ok "check: RUN_FEATURES=libm-math builds the libm-math reference" \
+    grep -q -- '--no-default-features --features libm-math --example reference' "$tmp/co"
+[ "$rc" = 0 ] || sed 's/^/     | /' "$tmp/co"
 # The log a real run produced (through the fake) checks clean too.
 if [ "$have_sys" = 1 ]; then
     new_state
