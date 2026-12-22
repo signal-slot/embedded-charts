@@ -703,8 +703,14 @@ where
         let size = size.min(MAX_MARKER_SIZE);
         let radius = size / 2;
 
-        // Check if the point is within the target bounds (with some margin for the point size)
-        let (cx, cy, r) = (center.x as i64, center.y as i64, radius as i64);
+        // Check if the marker can reach the target. Half of a border is drawn
+        // outside the marker's size (a star's is all inside, so a star just
+        // outside the target may be drawn in vain).
+        let border_width = point_style
+            .border
+            .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        let r = radius as i64 + border_width / 2;
         let (bx, by) = (
             target_bounds.top_left.x as i64,
             target_bounds.top_left.y as i64,
@@ -720,9 +726,6 @@ where
         // embedded-graphics doubles coordinates (`Circle::center_2x`) and adds
         // the marker extent without overflow checks: skip markers that are
         // not well inside the `i32` range.
-        let border_width = point_style
-            .border
-            .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
         let extent = size as i64 + 2 * border_width + 4;
         const LIMIT: i64 = (i32::MAX / 4) as i64;
         if cx.abs() + extent > LIMIT || cy.abs() + extent > LIMIT {
