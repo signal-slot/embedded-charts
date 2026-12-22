@@ -1,6 +1,8 @@
 # Performance Benchmarks
 
-This directory contains comprehensive performance benchmarks for the embedded-charts library, measuring various aspects of performance critical for embedded systems.
+Criterion benchmarks of the embedded-charts library.
+
+All times are host times, and numbers from before the benchmarks were corrected (when several drew nothing or timed something other than their name said, and were then fixed, renamed or removed) cannot be compared with new ones.
 
 ## Benchmark Targets
 
@@ -10,13 +12,13 @@ here if it is intended to be one.
 
 | Target | Measures | Subset |
 |---|---|---|
-| `simple_benchmarks` | Line/bar rendering, data series operations, cubic-spline interpolation (`smooth-curves`) | **Light (pull requests)** |
-| `memory_benchmarks` | Chart and series memory footprint, allocation patterns, per-feature overhead; the feature matrix target | **Light (pull requests)**, memory matrix |
-| `chart_benchmarks` | Line, curve, bar, pie, scatter and gauge rendering, OLED / e-paper / TFT display profiles, memory-constrained, ECG streaming and 3-chart dashboard scenarios (formerly `platform_benchmarks`), animation updates, coordinate transforms, `MultiSeries`, sliding windows (`animations`), interpolation types and input scaling (`smooth-curves`) | Full |
-| `display_optimizations` | Display-specific optimisation paths | Full |
-| `simple_display_bench` | Small display rendering smoke benchmark | Full |
-| `platform_optimizations` | Platform optimisation paths | Full |
-| `chart_types_draw` | One draw of gauge (default, 3 zones), scatter, stacked bars/lines, curve, heatmap, box plot, error bars, line with legend+axes+grid and a 2-panel dashboard into a 320x240 `Rgb565` call-counting target and frame buffer; needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars` (`cargo bench --all-features --bench chart_types_draw -- --quick`) | Full |
+| `simple_benchmarks` | Line/bar rendering, data series operations, cubic-spline interpolation (`smooth-curves`) | Full |
+| `memory_benchmarks` | A table of type sizes, printed once and not timed; filling a `StaticDataSeries`, pushes into a full `SlidingWindowSeries` (`animations`) and mean aggregation; the feature matrix target | Full, memory matrix |
+| `chart_benchmarks` | Line, curve, bar, pie, scatter (`scatter`) and gauge (`gauge`) rendering, OLED / e-paper / TFT display profiles, small line charts (`memory_constrained`), ECG streaming and 3-chart dashboard scenarios (formerly `platform_benchmarks`), one animation transition step, series push and refill, coordinate transforms, `MultiSeries`, sliding windows (`animations`), interpolation types and input scaling (`smooth-curves`) | Full |
+| `display_optimizations` | Lines and filled rectangles through the OLED, TFT and e-paper renderers, and one line chart draw, each on a `MockDisplay`. The renderers draw plain `embedded-graphics` primitives straight through; no display is refreshed, and the time includes creating the `MockDisplay` | Full |
+| `simple_display_bench` | 50 lines through the OLED renderer and 50 through the TFT renderer, on a `MockDisplay` | Full |
+| `platform_optimizations` | The generic host fallback in `platform` (square root, sine, line, rectangle fill), with `std` square root and sine for reference; no target-specific code is measured | Full |
+| `chart_types_draw` | One draw of gauge (`gauge_default` with its 3 default zones; `gauge_3_zones` adds 3 more, so it has 6), scatter, stacked bars/lines, curve, heatmap, box plot, error bars, line with legend+axes+grid and a 2-panel dashboard into a 320x240 `Rgb565` call-counting target and frame buffer; needs `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars` (`cargo bench --all-features --bench chart_types_draw -- --quick`) | Full |
 | `aa_smooth_draw` | One draw of an anti-aliased 32-point line, 5-slice pie, donut, 32 circle scatter markers and a 32-point smoothed line into an in-memory frame buffer, at 128x64 `BinaryColor` (`_bw`) and 320x240 `Rgb565` (`_565`); needs `std`, `line`, `pie`, `scatter`, `anti-aliasing` (`cargo bench --bench aa_smooth_draw --all-features`) | Full |
 
 The former `platform_benchmarks` groups (`oled_display`, `epaper_display`, `tft_display`, `memory_constrained`, `streaming`, `dashboard`) keep their names inside `chart_benchmarks`, but criterion stores them under that target, so old baselines saved with `--save-baseline` against `platform_benchmarks` do not carry over.
@@ -36,9 +38,8 @@ representative of any MCU), Criterion's central estimate per draw:
 
 Use them only to compare the same scenario before and after a change on one machine.
 
-Pull requests should run only the light subset (`simple_benchmarks`, plus
-`memory_benchmarks` for the memory matrix). The full set runs on push to main, on
-the schedule and on manual dispatch.
+CI runs no benchmarks on pull requests. The full set and the memory matrix run on
+push to main, on the weekly schedule and on manual dispatch.
 
 ## Running Benchmarks
 
@@ -60,16 +61,16 @@ cargo bench --bench chart_benchmarks -- line_chart
 cargo bench --bench simple_benchmarks --all-features -- cubic_spline
 ```
 
-### Feature matrix (memory and simple benchmarks)
+### Feature matrix (memory benchmarks)
 ```bash
 for set in "no_std,line,bar,minimal-memory" "no_std,basic-charts,integer-math" \
            "std,basic-charts,floating-point" "std,basic-charts,advanced-charts,animations"; do
   cargo bench --no-default-features --features "$set" --bench memory_benchmarks --no-run
-  cargo bench --no-default-features --features "$set" --bench simple_benchmarks --no-run
 done
 ```
-Note that `chart_benchmarks` needs the `pie` feature, so it does not build with the
-first (`line,bar`) set.
+`simple_benchmarks` and `chart_benchmarks` require `std`, so they do not build with
+the two `no_std` sets. `no_std` and `std` both enable `floating-point`, which takes
+precedence, so none of these four sets runs the integer maths backend.
 
 ### Generate HTML Reports
 Criterion automatically generates detailed HTML reports in `target/criterion/`:
@@ -86,7 +87,7 @@ Some benchmarks require specific features:
 # Run with all features for comprehensive testing
 cargo bench --all-features
 
-# Run with minimal features for embedded baseline
+# Without `std`: of the bench targets only memory_benchmarks is built (still for the host)
 cargo bench --no-default-features --features "no_std,basic-charts"
 ```
 
@@ -100,30 +101,32 @@ You can modify benchmark parameters in the source files:
 ## Interpreting Results
 
 ### Performance Metrics
-- **Throughput**: Elements processed per second
-- **Time**: Average time per iteration
-- **Variance**: Consistency of performance
+- **Time**: Criterion's estimate of the time per iteration, with a confidence interval
+- **Throughput**: elements per second, reported only for `input_size_scaling` in
+  `chart_benchmarks`
+- **Outliers**: how many samples were far from the rest
 
 ### Baseline Comparisons
 After the first run, subsequent runs will show:
 - Performance changes vs previous run
 - Statistical significance of changes
-- Trend visualization over multiple runs
 
-### Memory Profiling
-Memory benchmarks provide:
-- Static memory footprint
-- Dynamic allocation patterns
-- Peak memory usage
-- Memory efficiency ratios
+### Memory
+`memory_benchmarks` prints a table of `size_of` values when it starts. These are
+sizes of the types on the host (they differ on a 32-bit target and can vary with
+the enabled features), not stack use, heap use or peak memory; no benchmark
+measures those.
 
 ## Embedded System Considerations
 
 When evaluating benchmarks for embedded deployment:
 
 1. **Target Architecture**: Results on x86_64 may differ from ARM Cortex-M
-2. **Memory Constraints**: Focus on memory benchmarks for constrained systems
-3. **Real-time Requirements**: Check variance and worst-case performance
+2. **Memory Constraints**: Host type sizes are only a first hint; for stack use see
+   [`docs/STACK_AND_DRAW_CALLS.md`](../docs/STACK_AND_DRAW_CALLS.md) (drawing) and
+   [`docs/STACK_DATA_PATHS.md`](../docs/STACK_DATA_PATHS.md) (data, animation, interaction)
+3. **Real-time Requirements**: Criterion does not report a worst case; measure on the target
+   (see [`hardware/README.md`](../hardware/README.md))
 4. **Feature Selection**: Test with your specific feature combination
 
 ## Adding New Benchmarks

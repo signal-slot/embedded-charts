@@ -6,33 +6,29 @@ are described in [`benches/README.md`](../benches/README.md).
 ## CI workflow
 
 A single workflow, `.github/workflows/benchmarks.yml` ("Performance Benchmarks"),
-runs on push to `main`, pull requests to `main`, a weekly schedule
+runs on push to `main`, a weekly schedule
 (`0 3 * * 0`, Sunday 03:00 UTC) and manual dispatch (`workflow_dispatch`, input
 `compare_to`, default `main`; it is currently informational only, no comparison
-is done).
+is done). It does not run on pull requests, so its `benchmark-light` job
+(`simple_benchmarks` and a PR comment, only for the `pull_request` event) never runs.
 
-| Job | Pull request | Push to main, schedule, dispatch |
-|---|---|---|
-| `benchmark-light`: `cargo bench --all-features --bench simple_benchmarks`, plus the PR comment | yes | no |
-| `memory-benchmarks`: `--bench memory_benchmarks` over 4 feature sets | yes | yes |
-| `benchmark-full`: `cargo bench --all-features` (every bench target) | no | yes |
-| `test-timing`: release-mode `cargo test` timings (default, all features, minimal) | no | yes |
-| `memory-usage`: `cargo build --release --examples`, `cargo check --release` of three embedded feature sets, `cargo tree` for the minimal one | no | yes |
-| `compile-time`: `cargo build --timings` for default, minimal and all features | no | yes |
-
-The PR comment is posted only for pull requests from the same repository that are
-not opened by Dependabot (those get a read-only token).
+| Job | What it runs |
+|---|---|
+| `memory-benchmarks` | `--bench memory_benchmarks` over 4 feature sets |
+| `benchmark-full` | `cargo bench --all-features` (every bench target) |
+| `test-timing` | release-mode `cargo test` timings (default, all features, minimal) |
+| `memory-usage` | `cargo build --release --examples`, `cargo check --release` of three embedded feature sets, `cargo tree` for the minimal one |
+| `compile-time` | `cargo build --timings=html,json` for default, minimal and all features; current cargo rejects that value, and the pipe into `tee` hides the error |
 
 ### Artifacts
 
 | Artifact | Job | Content |
 |---|---|---|
-| `benchmark-light-results` | `benchmark-light` | `target/criterion` |
 | `benchmark-full-results` | `benchmark-full` | `target/criterion` |
 | `memory-benchmark-<n>` (`<n>` is the matrix job index, 0 to 3) | `memory-benchmarks` (one per feature set) | `target/criterion` |
 | `test-timing-results` | `test-timing` | `benchmark-results.md` |
 | `memory-analysis` | `memory-usage` | `memory-report.md` |
-| `compile-time-analysis` | `compile-time` | `compile-time-report.md` and `target/cargo-timings/cargo-timing-*.html` |
+| `compile-time-analysis` | `compile-time` | `compile-time-report.md` (the `target/cargo-timings/cargo-timing-*.html` files it also lists are not produced while cargo rejects the command) |
 
 Criterion artifacts are kept for 30 days. Download them from the run page in the
 Actions tab.
@@ -41,15 +37,15 @@ Actions tab.
 
 | Target | Subset |
 |---|---|
-| `simple_benchmarks` | Light (pull requests) |
-| `memory_benchmarks` | Light (pull requests), feature matrix |
+| `simple_benchmarks` | Full |
+| `memory_benchmarks` | Full, feature matrix |
 | `chart_benchmarks` | Full |
 | `display_optimizations` | Full |
 | `simple_display_bench` | Full |
 | `platform_optimizations` | Full |
 | `chart_types_draw` | Full (declares `required-features` in `Cargo.toml`: `std`, `line`, `gauge`, `scatter`, `stacked-charts`, `heatmap`, `box-plot`, `error-bars`; `--all-features` covers them) |
 
-`chart_benchmarks` compiles with any feature set, but its pie, scatter, gauge and animation cases are compiled in only when the matching feature is on, so it is not part of the memory matrix.
+`chart_benchmarks` requires `std`, `line`, `bar` and `pie` (`required-features` in `Cargo.toml`), so it is not part of the memory matrix; its scatter, gauge and interpolation cases are compiled in only with `scatter`, `gauge` and `smooth-curves`.
 
 ## Running locally
 
@@ -57,11 +53,11 @@ Actions tab.
 # Everything (what the full job runs)
 cargo bench --all-features
 
-# The light PR subset
+# Line, bar, data series and spline cases only
 cargo bench --all-features --bench simple_benchmarks
 
 # One memory feature set
-cargo bench --no-default-features --features "std,basic-charts,integer-math" --bench memory_benchmarks
+cargo bench --no-default-features --features "std,basic-charts,floating-point" --bench memory_benchmarks
 
 # One bench target (e.g. the per-chart-type draw cost)
 cargo bench --all-features --bench chart_types_draw
@@ -85,22 +81,25 @@ Criterion HTML reports are written to `target/criterion/report/index.html`.
 ## Analysis tools
 
 ```bash
-# Flamegraph
+# Flamegraph (needs `cargo install flamegraph`; on Linux also `perf`)
 cargo flamegraph --bench chart_benchmarks -- --bench
 
-# Memory profiling
+# Heap profile of an example that needs no window
 cargo build --release --examples
-valgrind --tool=massif target/release/examples/line_chart
+valgrind --tool=massif target/release/examples/simple_line_chart
 ms_print massif.out.*
 ```
 
-The platform scenarios in `chart_benchmarks` (OLED, e-paper, TFT profiles, streaming, dashboard)
-model embedded workloads but run on the host like every other bench target. `cargo bench --target
+The `oled_display`, `epaper_display`, `tft_display`, `streaming` and `dashboard` groups in
+`chart_benchmarks` draw charts into an in-memory frame buffer on the host, at the size and colour
+type the scenario names. No display driver, bus transfer or refresh is involved, and the times
+do not predict those on a board. `cargo bench --target
 thumbv7em-none-eabihf` cannot work: Criterion needs `std`, which that bare-metal
 target does not have. For on-target numbers see `hardware/README.md`.
 
 ## Notes
 
-- Mock displays are used to remove I/O variability.
+- All times are host times, and numbers from before the benchmarks were corrected (when several drew nothing or timed something other than their name said) cannot be compared with new ones.
+- No benchmark drives a real display: drawing benchmarks write to in-memory targets (a `MockDisplay` in `display_optimizations` and `simple_display_bench`).
 - Shared CI runners are noisy; treat single-run differences with caution.
 - CI does not fail on regressions; there is no automated comparison.
