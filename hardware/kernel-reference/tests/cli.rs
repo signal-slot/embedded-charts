@@ -23,6 +23,14 @@ fn own_output(board: &str) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// [`own_output`] with invented numbers where only a board has them.
+fn own_log(board: &str) -> String {
+    own_output(board)
+        .replace("cycles=-", "cycles=1000")
+        .replace("stack=-", "stack=100")
+        .replace("us=-", "us=10")
+}
+
 fn check(board: &str, name: &str, log: &str) -> (i32, String) {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{board}.log"));
     std::fs::write(&path, format!("{LABEL}{log}")).unwrap();
@@ -95,7 +103,7 @@ fn m5_prints_each_platform_and_renderer_value() {
 #[test]
 fn own_output_matches_with_any_line_end_and_other_lines() {
     for board in BOARDS {
-        let own = own_output(board);
+        let own = own_log(board);
         let count = own.lines().count();
         let noise = "READY board=x\nRUN board=x draw=0\nEND\n";
         let log = format!("{noise}{}", blocks(&own));
@@ -117,7 +125,7 @@ fn own_output_matches_with_any_line_end_and_other_lines() {
 #[test]
 fn a_changed_checksum_is_a_diff() {
     for board in BOARDS {
-        let own = own_output(board);
+        let own = own_log(board);
         let fnv = field(own.lines().next().unwrap(), "fnv");
         let changed = if fnv == "00000000" {
             "00000001"
@@ -134,7 +142,7 @@ fn a_changed_checksum_is_a_diff() {
 
 #[test]
 fn a_changed_lit_count_is_a_diff() {
-    let own = own_output(BOARDS[0]);
+    let own = own_log(BOARDS[0]);
     let log = own.replacen("lit=0", "lit=1", 1);
     let (code, report) = check(BOARDS[0], "lit", &log);
     assert_eq!(code, 1, "{report}");
@@ -143,7 +151,7 @@ fn a_changed_lit_count_is_a_diff() {
 
 #[test]
 fn switches_of_other_kernels_do_not_matter_on_the_frdm() {
-    let own = own_output(BOARDS[0]);
+    let own = own_log(BOARDS[0]);
     let line = own.lines().next().unwrap().replace("rect=off", "rect=on");
     let (code, report) = check(BOARDS[0], "leftover", &blocks(&line));
     assert_eq!(code, 0, "{report}");
@@ -151,7 +159,7 @@ fn switches_of_other_kernels_do_not_matter_on_the_frdm() {
 
 #[test]
 fn unknown_and_damaged_lines_are_noref() {
-    let own = own_output(BOARDS[0]);
+    let own = own_log(BOARDS[0]);
     let first = own.lines().next().unwrap();
     for (name, line) in [
         ("scenario", first.replace("scn=k_sqrt", "scn=k_new")),
