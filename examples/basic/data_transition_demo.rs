@@ -291,9 +291,9 @@ fn main() -> ChartResult<()> {
 
             // Phase indicator
             let phase_name = match current_phase {
-                0 => "A → B",
-                1 => "B → C",
-                2 => "C → A",
+                0 => "A -> B",
+                1 => "B -> C",
+                2 => "C -> A",
                 _ => "Unknown",
             };
 

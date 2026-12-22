@@ -66,7 +66,7 @@ fn main() -> ChartResult<()> {
 
     // Pre-create text style for labels
     use embedded_graphics::{
-        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        mono_font::{iso_8859_1::FONT_6X10, MonoTextStyle},
         prelude::*,
         text::{Baseline, Text},
     };
