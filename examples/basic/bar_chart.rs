@@ -3,7 +3,7 @@
 //! This example demonstrates how to create a bar chart that users can actually see
 //! in a window using the embedded-graphics-simulator.
 //!
-//! Run with: cargo run --example bar_chart_visual --features std
+//! Run with: cargo run --example bar_chart --features "std,bar"
 
 use embedded_charts::legend::{
     LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
@@ -79,5 +79,5 @@ fn main() -> ChartResult<()> {
 #[cfg(not(feature = "std"))]
 fn main() {
     println!("This example requires the 'std' feature to be enabled.");
-    println!("Run with: cargo run --example bar_chart --features std");
+    println!("Run with: cargo run --example bar_chart --features std,bar");
 }
