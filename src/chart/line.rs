@@ -199,14 +199,21 @@ pub struct LineChartStyle<C: PixelColor> {
     /// When enabled, creates smooth curves between data points instead of straight lines.
     /// Uses Catmull-Rom spline interpolation for balanced smoothness and performance.
     /// This feature may impact performance and is recommended for larger displays.
+    ///
+    /// The line and the area fill follow the curve, with or without
+    /// `anti_alias`. Two points or fewer are joined by straight segments.
+    /// The curve has `(points - 1) * max(smooth_subdivisions, 1) + 1` points;
+    /// with more than 256 of them `draw` returns
+    /// [`ChartError::MemoryFull`].
     pub smooth: bool,
     /// Number of subdivisions for smooth curves (only used when smooth = true)
     pub smooth_subdivisions: u32,
     /// Anti-aliased line rendering (requires the `anti-aliasing` feature).
     ///
-    /// When set, the polyline is drawn with per-pixel coverage blended
-    /// against the configured background color instead of with hard
-    /// Bresenham strokes. See [`crate::render::aa::AntiAlias`].
+    /// When set, the polyline (the smoothed curve when `smooth` is on) is
+    /// drawn with per-pixel coverage blended against the configured
+    /// background color instead of with hard Bresenham strokes. See
+    /// [`crate::render::aa::AntiAlias`].
     #[cfg(feature = "anti-aliasing")]
     pub anti_alias: Option<crate::render::aa::AntiAlias<C>>,
 }
@@ -665,8 +672,41 @@ where
         Ok(())
     }
 
+    /// The Catmull-Rom curve through `data` that smoothing draws.
+    ///
+    /// Errors: fewer than two points, or a curve of more than 256 points.
+    #[inline(always)]
+    fn smoothed_curve<'p>(
+        style: &LineChartStyle<C>,
+        data: &'p [crate::data::point::Point2D],
+    ) -> ChartResult<crate::math::interpolation::InterpolationIter<'p>> {
+        use crate::math::interpolation::{
+            InterpolationConfig, InterpolationIter, InterpolationType,
+        };
+
+        let subdivisions = style.smooth_subdivisions;
+        let interpolation_config = InterpolationConfig {
+            interpolation_type: InterpolationType::CatmullRom,
+            subdivisions,
+            tension: 0.5,
+            closed: false,
+        };
+        // Fewer than two points: `InsufficientData`, as before.
+        let curve = InterpolationIter::new(data, &interpolation_config)?;
+        // The smoothed curve is limited to the capacity of the chart's
+        // data series, as it always was: (n - 1) segments of
+        // max(subdivisions, 1) points each, plus the last point.
+        let segments = (data.len() - 1) as u64;
+        let curve_points = segments * u64::from(subdivisions.max(1)) + 1;
+        if curve_points > 256 {
+            return Err(ChartError::MemoryFull);
+        }
+        Ok(curve)
+    }
+
     /// Smoothed rendering: area fill, and the line unless it is drawn
-    /// anti-aliased, through a Catmull-Rom interpolation of `data`.
+    /// anti-aliased (see `draw_smoothed_aa`), through a Catmull-Rom
+    /// interpolation of `data`.
     ///
     /// The interpolated points are streamed with [`InterpolationIter`]
     /// (bit-identical to [`CurveInterpolator::interpolate`]) instead of being
@@ -693,27 +733,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        use crate::math::interpolation::{
-            InterpolationConfig, InterpolationIter, InterpolationType,
-        };
-
-        let subdivisions = style.smooth_subdivisions;
-        let interpolation_config = InterpolationConfig {
-            interpolation_type: InterpolationType::CatmullRom,
-            subdivisions,
-            tension: 0.5,
-            closed: false,
-        };
-        // Fewer than two points: `InsufficientData`, as before.
-        let curve = InterpolationIter::new(data, &interpolation_config)?;
-        // The smoothed curve is limited to the capacity of the chart's
-        // data series, as it always was: (n - 1) segments of
-        // max(subdivisions, 1) points each, plus the last point.
-        let segments = (data.len() - 1) as u64;
-        let curve_points = segments * u64::from(subdivisions.max(1)) + 1;
-        if curve_points > 256 {
-            return Err(ChartError::MemoryFull);
-        }
+        let curve = Self::smoothed_curve(style, data)?;
 
         let to_screen =
             |p: crate::data::point::Point2D| Self::place(chart, margins, &p, data_bounds, viewport);
@@ -732,6 +752,43 @@ where
             Self::draw_polyline(style, curve.map(to_screen), target)?;
         }
         Ok(())
+    }
+
+    /// The anti-aliased line along the curve of [`Self::draw_smoothed`],
+    /// streamed point by point through the sub-pixel transform.
+    ///
+    /// Kept out of line, like `draw_smoothed`, so that the curve iterator
+    /// only costs stack when smoothing is on.
+    #[cfg(feature = "anti-aliasing")]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_smoothed_aa<D>(
+        chart: &LineChart<C>,
+        style: &LineChartStyle<C>,
+        margins: &Margins,
+        data: &[crate::data::point::Point2D],
+        data_bounds: &DataBounds<f32, f32>,
+        viewport: Rectangle,
+        aa: &crate::render::aa::AntiAlias<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let curve = Self::smoothed_curve(style, data)?;
+        // The view stays in this frame (see [`LineView`]).
+        let view = LineView {
+            margins,
+            ..chart.view()
+        };
+        crate::render::aa::draw_aa_polyline_iter(
+            curve.map(|p| view.transform_point_f32(&p, data_bounds, viewport)),
+            style.line_width as f32,
+            style.line_color,
+            aa,
+            target,
+        )
+        .map_err(|_| ChartError::RenderingError)
     }
 
     /// Draw a single marker
@@ -993,7 +1050,8 @@ where
         #[cfg(not(feature = "anti-aliasing"))]
         let anti_alias: Option<&()> = None;
 
-        if self.style.smooth && points.len() > 2 {
+        let smoothed = self.style.smooth && points.len() > 2;
+        if smoothed {
             // The smoothing buffers live in their own frame, so they only
             // cost stack when smoothing is on.
             Self::draw_smoothed(
@@ -1006,6 +1064,19 @@ where
                 anti_alias.is_none(),
                 target,
             )?;
+            #[cfg(feature = "anti-aliasing")]
+            if let Some(aa) = anti_alias {
+                Self::draw_smoothed_aa(
+                    self.chart,
+                    self.style,
+                    self.margins,
+                    points,
+                    &data_bounds,
+                    viewport,
+                    aa,
+                    target,
+                )?;
+            }
         } else {
             if self.style.fill_area {
                 if let Some(fill_color) = self.style.fill_color {
@@ -1023,9 +1094,10 @@ where
             }
         }
 
-        // Anti-aliased lines always follow the raw data points.
+        // Anti-aliased lines through the raw data points; a smoothed one is
+        // drawn above.
         #[cfg(feature = "anti-aliasing")]
-        if let Some(aa) = anti_alias {
+        if let Some(aa) = anti_alias.filter(|_| !smoothed) {
             crate::render::aa::draw_aa_polyline_iter(
                 points
                     .iter()
@@ -1178,8 +1250,9 @@ where
     }
 
     /// Draw the line anti-aliased, blended against `background` (the
-    /// color the chart line is drawn over). Requires the `anti-aliasing`
-    /// feature; see [`crate::render::aa::AntiAlias::over`].
+    /// color the chart line is drawn over). With [`Self::smooth`] the
+    /// anti-aliased line follows the smoothed curve. Requires the
+    /// `anti-aliasing` feature; see [`crate::render::aa::AntiAlias::over`].
     #[cfg(feature = "anti-aliasing")]
     pub fn anti_alias(mut self, background: C) -> Self
     where
@@ -1235,7 +1308,9 @@ where
         self
     }
 
-    /// Enable smooth line rendering
+    /// Enable smooth line rendering: a Catmull-Rom curve through the data
+    /// points, which the line and the area fill follow, also with
+    /// `anti_alias`. See [`LineChartStyle::smooth`] for the limits.
     pub fn smooth(mut self, smooth: bool) -> Self {
         self.style.smooth = smooth;
         self
@@ -1533,8 +1608,9 @@ where
     }
 
     /// Draw the line anti-aliased, blended against `background` (the
-    /// color the chart line is drawn over). Requires the `anti-aliasing`
-    /// feature; see [`crate::render::aa::AntiAlias::over`].
+    /// color the chart line is drawn over). With [`Self::smooth`] the
+    /// anti-aliased line follows the smoothed curve. Requires the
+    /// `anti-aliasing` feature; see [`crate::render::aa::AntiAlias::over`].
     #[cfg(feature = "anti-aliasing")]
     pub fn anti_alias(mut self, background: C) -> Self
     where
@@ -1586,7 +1662,7 @@ where
         self
     }
 
-    /// Enable smooth lines
+    /// Enable smooth lines; see [`LineChartBuilder::smooth`].
     pub fn smooth(mut self, smooth: bool) -> Self {
         self.base_builder = self.base_builder.smooth(smooth);
         self
