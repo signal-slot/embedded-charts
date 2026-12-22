@@ -18,11 +18,11 @@ much faster.
 
 `feature_pairs.sh`, `backend_combos.sh`, `target_sweep.sh`, `msrv_sweep.sh` and
 `no_alloc_check.sh` build in their own `target/<name>` directory unless
-`CARGO_TARGET_DIR` is set. The others do not: `feature_sweep.sh` builds in your
-normal target directory (only its logs go to `target/feature-sweep/`) and runs
-`cargo clean -p embedded-charts` there after each host combination,
-`rustdoc_sweep.sh` also uses the normal one, and `hardware_check.sh` builds in
-each crate's own target directory.
+`CARGO_TARGET_DIR` is set. `feature_sweep.sh` builds in
+`target/feature-sweep-build/`, or in `$CARGO_TARGET_DIR/feature-sweep-build/`
+when that is set, because it runs `cargo clean`. The others do not:
+`rustdoc_sweep.sh` uses your normal target directory, and `hardware_check.sh`
+builds in each crate's own target directory.
 
 Math backends: `floating-point`, `libm-math`, `fixed-point`, `cordic-math`,
 `integer-math`. They may be enabled together; the winner by precedence is
@@ -30,9 +30,9 @@ floating-point > libm-math > fixed-point > cordic-math > integer-math.
 
 | Script | Covers | Quick form | Time |
 |---|---|---|---|
-| `feature_sweep.sh` | features alone; chart x backend (except `pie`); host and thumb | `--quick` | ~49 min full, host and thumb together |
+| `feature_sweep.sh` | features alone; chart x backend; host and thumb | `--quick` | ~56 min full, host and thumb together |
 | `feature_pairs.sh` | pairs of chart features | `--quick` | ~32 min with `--all-backends` |
-| `backend_combos.sh` | several backends enabled together | none | ~20 min |
+| `backend_combos.sh` | several backends enabled together; each non-float backend alone on the host | none | ~48 min |
 | `target_sweep.sh` | chart x backend on thumbv7em and riscv32imac | `--quick` | ~1 min quick, ~4 min full |
 | `msrv_sweep.sh` | `cargo +1.88.0 check` per feature set | `--quick` | ~2.5 min quick, ~9 min full |
 | `no_alloc_check.sh` | no feature uses `alloc` | default is the shorter form, `--full` | ~2 min with `--full` |
@@ -54,9 +54,9 @@ The main sweep. Always builds with `--no-default-features`.
   pulls in std, so it is host-only). The math backends, `std`, `no_std`, `alloc`,
   `default` and the `*-charts` umbrellas other than `stacked-charts` are not in
   it;
-- (b) each feature in the script's `chart` list with each math backend alone, no
-  `std`/`no_std`. That list has no `pie` (only `donut`, which `pie` enables) and
-  no `stacked-charts`;
+- (b) each feature in the script's `chart` list (every chart feature, including
+  `pie` and `stacked-charts`, but not `basic-charts` or `advanced-charts`) with
+  each math backend alone, no `std`/`no_std`;
 - (c) set (b) and the non-capture features of (a) for `thumbv6m-none-eabi` and
   `thumbv8m.main-none-eabi`.
 
@@ -77,10 +77,17 @@ scripts/feature_sweep.sh --host --quick --no-test
 `-k` (keep going) is accepted and is the default. Logs go to
 `target/feature-sweep/`.
 
+The script builds in its own directory, `target/feature-sweep-build/`, and runs
+`cargo clean -p embedded-charts` there after each host combination. If you set
+`CARGO_TARGET_DIR`, it uses the subdirectory `feature-sweep-build/` of it, so
+that the clean never removes what you built yourself.
+
 Needs: `rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabi` (the
 script warns if one is missing), clippy, and for the host tests the SDL2
 development package (`libsdl2-dev`). Time: the full run, host and thumb
-together, about 49 min.
+together, about 56 min (49 min measured before `pie` and `stacked-charts` were
+added to `chart`, which adds about 7 min). `--quick` took about 35 min from a
+cold build.
 
 A failure means that feature set does not build cleanly (a missing cfg gate, an
 import used only under one feature, a test needing a backend it does not gate
@@ -115,10 +122,15 @@ runs `cargo test --no-fail-fast --no-default-features --features
 std,<charts>,<backends>` and `cargo clippy --lib --target thumbv6m-none-eabi
 --no-default-features --features <charts>,<backends> -- -D warnings`.
 
-`std` enables `floating-point`, so in every `cargo test` set `floating-point` is
-the active backend, whichever backends are listed. Precedence among the other
-four is only checked by the thumbv6m clippy run, which compiles the library and
-runs no tests.
+`std` enables `floating-point`, so in each of those `cargo test` sets
+`floating-point` is the active backend, whichever backends are listed.
+Precedence among the other four in combination is only checked by the thumbv6m
+clippy run, which compiles the library and runs no tests.
+
+So that tests also run with the other backends active, it then runs, for each of
+`libm-math`, `fixed-point`, `integer-math` and `cordic-math` alone, without
+`std`: `cargo test --no-fail-fast --no-default-features --features
+basic-charts,scatter,animations,<backend>`.
 
 ```sh
 scripts/backend_combos.sh
@@ -127,9 +139,12 @@ KEEP_ARTIFACTS=1 scripts/backend_combos.sh   # keep test artifacts between sets
 
 Env: `CARGO_TARGET_DIR` (default `target/backend-combos`), `KEEP_ARTIFACTS=1`.
 Without `KEEP_ARTIFACTS=1` the script deletes `$CARGO_TARGET_DIR/debug` after
-each test run, so do not point `CARGO_TARGET_DIR` at a directory you want to
-keep. Needs `thumbv6m-none-eabi` (the script tries `rustup target add`) and
-`libsdl2-dev`. Time: about 20 min. A failure means a combination of backends does
+each test run. It does so in its default directory, or when that `debug/` did
+not exist when the script started. A `debug/` that already exists in a
+`CARGO_TARGET_DIR` you set is kept, and grows by the test binaries of every set
+(many GB). Needs `thumbv6m-none-eabi` (the script tries `rustup target add`) and
+`libsdl2-dev`. Time: about 48 min, of which the four single-backend test runs
+are about 6.5 min. A failure means a combination of backends does
 not build or pass its tests, e.g. code gated on a backend without excluding the
 stronger one, or a test that fails when several backends are enabled.
 
