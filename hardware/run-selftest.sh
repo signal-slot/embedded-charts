@@ -145,9 +145,11 @@ echo "$*" >>"$FAKE_DIR/cargo.$1"
 cat "$FAKE_REF"
 EOF
 chmod +x "$tmp/cargo"
-# fwfeat <name> <wanted build args> <wanted reference args> <VAR=value...>
+# fwfeat <name> <wanted build args> <wanted reference features> <VAR=value...>
+# The reference features are cargo's own arguments: before --example and `--`.
+refrun="run -q --manifest-path hardware/chart-bench/Cargo.toml"
 fwfeat() {
-    local name=$1 wantb=$2 wantr=$3
+    local name=$1 wantb=$2 wantr="$refrun${3:+ $3} --example reference -- frdm-mcxa153"
     shift 3
     rm -f "$tmp/cargo.build" "$tmp/cargo.run"
     env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
@@ -155,19 +157,36 @@ fwfeat() {
     env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
         "$run" check frdm-mcxa153 "$log" >/dev/null 2>&1 || true
     if [ "$(cat "$tmp/cargo.build" 2>/dev/null)" = "$wantb" ] &&
-        [ "$(sed 's/.*--example reference //' "$tmp/cargo.run" 2>/dev/null)" = "$wantr" ]; then
+        [ "$(cat "$tmp/cargo.run" 2>/dev/null)" = "$wantr" ]; then
         pass "$name"
     else
         fail "$name: build '$(cat "$tmp/cargo.build" 2>/dev/null)', reference '$(cat "$tmp/cargo.run" 2>/dev/null)'"
     fi
 }
-fwfeat "features unset" "build --release" "-- frdm-mcxa153" RUN_FEATURES= RUN_FW_FEATURES=
-fwfeat "RUN_FEATURES only" "build --release --features micromath" \
-    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath
+fwfeat "features unset" "build --release" "" RUN_FEATURES= RUN_FW_FEATURES=
+fwfeat "RUN_FEATURES=floating-point" "build --release --features floating-point" \
+    "--features floating-point" RUN_FEATURES=floating-point
+fwfeat "RUN_FEATURES=libm-math switches floating-point off" \
+    "build --release --features libm-math" \
+    "--no-default-features --features libm-math" RUN_FEATURES=libm-math
+fwfeat "RUN_FEATURES with floating-point keeps the default" \
+    "build --release --features libm-math floating-point" \
+    "--features libm-math,floating-point" "RUN_FEATURES=libm-math floating-point"
 fwfeat "RUN_FW_FEATURES only" "build --release --features shield" \
-    "-- frdm-mcxa153" RUN_FW_FEATURES=shield
-fwfeat "RUN_FEATURES and RUN_FW_FEATURES" "build --release --features micromath,shield" \
-    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath RUN_FW_FEATURES=shield
+    "" RUN_FW_FEATURES=shield
+fwfeat "RUN_FEATURES and RUN_FW_FEATURES" "build --release --features cordic-math,shield" \
+    "--no-default-features --features cordic-math" RUN_FEATURES=cordic-math RUN_FW_FEATURES=shield
+# A feature chart-bench does not have is rejected before cargo runs.
+rm -f "$tmp/cargo.run"
+expect "check: RUN_FEATURES=libm-math,shield is rejected" 2 '' \
+    env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" RUN_FEATURES=libm-math,shield \
+    "$run" check frdm-mcxa153 "$log"
+if grep -q "'shield' is not a chart-bench feature.*RUN_FW_FEATURES" "$tmp/err" &&
+    [ ! -e "$tmp/cargo.run" ]; then
+    pass "the message names the feature and RUN_FW_FEATURES, cargo not run"
+else
+    fail "rejection message: $(cat "$tmp/err")"
+fi
 expect "--help documents RUN_FW_FEATURES" 0 'RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153' "$run" --help
 
 # ----------------------------------------------------------------- run mode

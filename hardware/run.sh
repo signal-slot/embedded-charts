@@ -76,7 +76,12 @@ Check mode (check <board> <logfile> [<reference-file>]):
   name, on the fields name kind n radius ok draw fnv lit. The reference comes
   from <reference-file> or, without it, from
     cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
-        --example reference -- <board> [--features $RUN_FEATURES]
+        [[--no-default-features] --features $RUN_FEATURES] \
+        --example reference -- <board>
+  Without a reference file, RUN_FEATURES may name math backends only
+  (floating-point, libm-math, fixed-point, cordic-math, integer-math); any
+  other name is a usage error. --no-default-features is added when it names a
+  backend but not floating-point, which would otherwise win.
   Prints "MATCH <name>", "DIFF <name> <field>=<board>/<ref>...",
   "MISSING <name>" (a reference line absent from the log) or "NOREF <name>" (a
   log line without a reference line), then a summary. Exits 0 when all lines
@@ -92,7 +97,9 @@ Environment:
   RUN_BOOT_WAIT      m5stack-core-basic: seconds to wait for READY after the
                      port opened before sending anyway (15)
   RUN_FEATURES       cargo features for the firmware build (the math backend is
-                     a build-time choice) and for the reference
+                     a build-time choice) and for the reference of check, which
+                     knows the math backends only (see Check mode). The firmware
+                     build keeps the crate's default features
   RUN_FW_FEATURES    cargo features for the firmware build only, appended to
                      RUN_FEATURES there and never passed to the reference
                      (features chart-bench does not know), e.g.
@@ -111,7 +118,7 @@ Environment:
 Examples:
   hardware/run.sh frdm-mcxa153 std > mcxa.log
   hardware/run.sh check frdm-mcxa153 mcxa.log
-  hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=40 reps=3'
+  hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=30 reps=3'
   hardware/run.sh m5stack-core-basic std reps=2
 EOF
 }
@@ -170,6 +177,31 @@ clean() {
 
 # ---------------------------------------------------------------- check mode
 
+# Appends cargo's feature arguments for the reference of RUN_FEATURES to args.
+# chart-bench has the math backends only; floating-point is its default and
+# wins over the others, so another backend needs the defaults switched off.
+reference_features() {
+    local -a wanted=()
+    local f float=0 other=0 list=
+    IFS=', ' read -r -a wanted <<<"${RUN_FEATURES:-}"
+    for f in ${wanted[@]+"${wanted[@]}"}; do
+        case $f in
+        '') continue ;;
+        floating-point) float=1 ;;
+        libm-math | fixed-point | cordic-math | integer-math) other=1 ;;
+        *)
+            die "RUN_FEATURES: '$f' is not a chart-bench feature, so check cannot build its reference (math backends only; put firmware features such as shield in RUN_FW_FEATURES)"
+            ;;
+        esac
+        list=${list:+$list,}$f
+    done
+    [ -n "$list" ] || return 0
+    if [ "$other" = 1 ] && [ "$float" = 0 ]; then
+        args+=(--no-default-features)
+    fi
+    args+=(--features "$list")
+}
+
 check_mode() {
     if [ $# -lt 2 ] || [ $# -gt 3 ]; then
         die "usage: $prog check <board> <logfile> [<reference-file>]"
@@ -187,11 +219,11 @@ check_mode() {
         [ -r "$ref" ] || die "cannot read reference '$ref'"
         clean <"$ref" >"$tmp/ref"
     else
-        local -a args=(-- "$board")
-        [ -n "${RUN_FEATURES:-}" ] && args+=(--features "$RUN_FEATURES")
-        say "reference: cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference ${args[*]}"
-        (cd "$repo" && "$CARGO" run -q --manifest-path hardware/chart-bench/Cargo.toml \
-            --example reference "${args[@]}") | clean >"$tmp/ref" ||
+        local -a args=(run -q --manifest-path hardware/chart-bench/Cargo.toml)
+        reference_features
+        args+=(--example reference -- "$board")
+        say "reference: cargo ${args[*]}"
+        (cd "$repo" && "$CARGO" "${args[@]}") | clean >"$tmp/ref" ||
             die "the host reference failed"
     fi
     clean <"$log" >"$tmp/log"
