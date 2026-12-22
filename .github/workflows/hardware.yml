@@ -132,6 +132,14 @@ jobs:
     - name: shellcheck hardware/run.sh
       run: shellcheck hardware/run.sh
 
+    # Board log to tables, on invented (synthetic) logs only.
+    - name: measure-tables.sh shellcheck and self-test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: |
+        shellcheck hardware/measure-tables.sh hardware/measure-tables-selftest.sh
+        bash hardware/measure-tables-selftest.sh
+
     # The mock test refuses to run without TMPDIR (scratch files never go
     # to /tmp), so point it at the runner's temp directory.
     - name: run.sh mock test (fake usbip, probe-rs, espflash)

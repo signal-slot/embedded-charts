@@ -1,0 +1,182 @@
+# SYNTHETIC log: every value here is invented, these are not measurements.
+READY frdm-mcxa153
+scn k_sqrt
+OK scn=k_sqrt
+END
+run 25
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=0 cycles=999999 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=1 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=2 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=3 cycles=2000 stack=520 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=4 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=5 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=6 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=7 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=8 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=9 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=10 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=11 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=12 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=13 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=14 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=15 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=16 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=17 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=18 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=19 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=20 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=21 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=22 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=23 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=24 cycles=2000 stack=512 fnv=00000001 lit=0
+END n=25
+opt sqrt on
+OK opt sqrt=on
+END
+run 25
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=0 cycles=999999 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=1 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=2 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=3 cycles=1900 stack=520 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=4 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=5 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=6 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=7 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=8 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=9 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=10 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=11 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=12 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=13 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=14 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=15 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=16 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=17 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=18 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=19 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=20 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=21 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=22 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=23 cycles=1900 stack=512 fnv=00000002 lit=0
+RUN scn=k_sqrt sqrt=on sin=off cos=off line=off rect=off i=24 cycles=1900 stack=512 fnv=00000002 lit=0
+END n=25
+scn k_cos
+OK scn=k_cos
+END
+run 25
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=0 cycles=999999 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=1 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=2 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=3 cycles=2000 stack=520 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=4 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=5 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=6 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=7 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=8 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=9 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=10 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=11 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=12 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=13 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=14 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=15 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=16 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=17 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=18 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=19 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=20 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=21 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=22 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=23 cycles=2000 stack=512 fnv=0000000c lit=0
+RUN scn=k_cos sqrt=on sin=off cos=off line=off rect=off i=24 cycles=2000 stack=512 fnv=0000000c lit=0
+END n=25
+opt cos on
+OK opt cos=on
+END
+run 25
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=0 cycles=999999 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=1 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=2 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=3 cycles=1901 stack=520 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=4 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=5 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=6 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=7 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=8 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=9 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=10 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=11 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=12 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=13 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=14 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=15 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=16 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=17 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=18 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=19 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=20 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=21 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=22 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=23 cycles=1901 stack=512 fnv=0000000d lit=0
+RUN scn=k_cos sqrt=on sin=off cos=on line=off rect=off i=24 cycles=1901 stack=512 fnv=0000000d lit=0
+END n=25
+scn k_sin
+OK scn=k_sin
+END
+run 25
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=0 cycles=999999 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=1 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=2 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=3 cycles=1000 stack=520 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=4 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=5 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=6 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=7 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=8 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=9 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=10 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=11 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=12 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=13 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=14 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=15 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=16 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=17 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=18 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=19 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=20 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=21 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=22 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=23 cycles=1000 stack=512 fnv=0000000a lit=0
+RUN scn=k_sin sqrt=on sin=off cos=on line=off rect=off i=24 cycles=1000 stack=512 fnv=0000000a lit=0
+END n=25
+opt sin on
+OK opt sin=on
+END
+run 25
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=0 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=1 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=2 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=3 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=4 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=5 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=6 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=7 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=8 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=9 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=10 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=11 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=12 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=13 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=14 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=15 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=16 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=17 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=18 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=19 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=20 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=21 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=22 cycles=950 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=23 cycles=850 stack=512 fnv=0000000b lit=0
+RUN scn=k_sin sqrt=on sin=on cos=on line=off rect=off i=24 cycles=950 stack=512 fnv=0000000b lit=0
+END n=25
