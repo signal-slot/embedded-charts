@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Board session tools
 - **`hardware/run.sh` ignores NUL bytes in board output:** with gawk or mawk, an `END` or `READY` line with a NUL byte was not recognised (the run ended with `no END within ...s`, or the saved log lacked the line), and check mode reported a false `DIFF`. This is a host tool, not part of the published library.
+- **`hardware/run.sh check` passes `RUN_FEATURES` to the reference build:** the option came after `--`, so the reference read it as a board command and the check failed with `NOREF` lines. It now reaches cargo (with `--no-default-features` for a backend other than `floating-point`), so the reference is built for the named maths backend.
 
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
