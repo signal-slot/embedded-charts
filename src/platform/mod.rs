@@ -250,6 +250,23 @@ mod tests {
         let _ = get_platform();
     }
 
+    /// `str_eq` backs the build-time guard on the ARM platform selection, which
+    /// does not run on the host: an `str_eq` that accepts unequal names would
+    /// switch the guard off without any build failing.
+    #[test]
+    fn str_eq_compares_names() {
+        assert!(str_eq("", ""));
+        assert!(str_eq("CortexM0Platform", "CortexM0Platform"));
+        // same length, different content
+        assert!(!str_eq("CortexM0Platform", "CortexM4Platform"));
+        // difference in the first and in the last byte
+        assert!(!str_eq("ab", "xb"));
+        assert!(!str_eq("ab", "ax"));
+        // different length
+        assert!(!str_eq("ab", "abc"));
+        assert!(!str_eq("abc", "ab"));
+    }
+
     // Grid with an origin offset so that negative coordinates are covered.
     const N: usize = 64;
     const OFF: i32 = 24;
