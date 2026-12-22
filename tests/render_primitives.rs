@@ -1,8 +1,8 @@
-//! Render helpers: outlines of triangles and diamonds.
+//! Render helpers: outlines of triangles and diamonds and line clipping.
 
 use core::convert::Infallible;
 use embedded_charts::{
-    render::{ChartRenderer, PrimitiveRenderer},
+    render::{ChartRenderer, ClippingRenderer, PrimitiveRenderer},
     style::{FillStyle, LineStyle, StrokeStyle},
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
@@ -227,5 +227,87 @@ fn fill_only_pixels_are_unchanged() {
             0x1928_b5fd_476f_1bf6,
             0xb638_41ad_65c8_fd5e
         ]
+    );
+}
+
+const BOUNDS: Rectangle = Rectangle::new(Point::new(10, 20), Size::new(80, 60));
+
+fn clip(start: (i32, i32), end: (i32, i32), bounds: Rectangle) -> Option<(Point, Point)> {
+    ClippingRenderer::clip_line(start.into(), end.into(), bounds)
+}
+
+#[test]
+fn clipped_lines_end_on_the_last_visible_pixel() {
+    let line = |a: (i32, i32), b: (i32, i32)| Some((Point::from(a), Point::from(b)));
+    assert_eq!(clip((0, 40), (200, 40), BOUNDS), line((10, 40), (89, 40)));
+    assert_eq!(clip((200, 40), (0, 40), BOUNDS), line((89, 40), (10, 40)));
+    assert_eq!(clip((50, 0), (50, 200), BOUNDS), line((50, 20), (50, 79)));
+    assert_eq!(clip((50, 200), (50, 0), BOUNDS), line((50, 79), (50, 20)));
+    // Just outside, and the last pixels inside
+    assert_eq!(clip((90, 0), (90, 200), BOUNDS), None);
+    assert_eq!(clip((0, 80), (200, 80), BOUNDS), None);
+    assert_eq!(clip((89, 79), (89, 79), BOUNDS), line((89, 79), (89, 79)));
+}
+
+#[test]
+fn clipped_end_points_are_visible_and_near_the_line() {
+    let coordinates = [-150, -1, 9, 10, 37, 79, 80, 89, 90, 91, 300];
+    let points = || {
+        coordinates
+            .iter()
+            .flat_map(|x| coordinates.iter().map(move |y| Point::new(*x, *y)))
+    };
+    for start in points() {
+        for end in points() {
+            let Some((a, b)) = ClippingRenderer::clip_line(start, end, BOUNDS) else {
+                continue;
+            };
+            for p in [a, b] {
+                assert!(
+                    ClippingRenderer::is_point_visible(p, BOUNDS),
+                    "{start} {end} gave {p}"
+                );
+                // Distance to the line along its minor axis, below 2 pixels
+                let (d, e) = (end - start, p - start);
+                let cross = (d.x * e.y - d.y * e.x).abs();
+                assert!(cross <= 2 * d.x.abs().max(d.y.abs()), "{start} {end} {p}");
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_is_visible_in_empty_bounds() {
+    for size in [Size::new(0, 0), Size::new(0, 60), Size::new(80, 0)] {
+        let bounds = Rectangle::new(BOUNDS.top_left, size);
+        assert_eq!(clip((10, 20), (10, 20), bounds), None, "{size}");
+        assert_eq!(clip((0, 0), (200, 200), bounds), None, "{size}");
+    }
+}
+
+#[test]
+fn far_away_line_ends_do_not_overflow() {
+    let square = Rectangle::new(Point::zero(), Size::new_equal(100));
+    let corner_to_corner = Some((Point::new(0, 0), Point::new(99, 99)));
+    for far in [100_000, i32::MAX] {
+        assert_eq!(clip((-far, -far), (far, far), square), corner_to_corner);
+        let steep = clip((-far, far), (far, -far), square).map(|(a, b)| [a, b]);
+        assert!(steep
+            .into_iter()
+            .flatten()
+            .all(|p| ClippingRenderer::is_point_visible(p, square)));
+        assert_eq!(
+            clip((-far, 50), (far, 50), square),
+            Some((Point::new(0, 50), Point::new(99, 50)))
+        );
+    }
+    let all = (i32::MIN, i32::MIN);
+    assert_eq!(clip(all, (i32::MAX, i32::MAX), square), corner_to_corner);
+
+    // Bounds that reach past the coordinate range
+    let huge = Rectangle::new(Point::new(5, 5), Size::new_equal(u32::MAX));
+    assert_eq!(
+        clip((0, 7), (i32::MAX, 7), huge),
+        Some((Point::new(5, 7), Point::new(i32::MAX, 7)))
     );
 }
