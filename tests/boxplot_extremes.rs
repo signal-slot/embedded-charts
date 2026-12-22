@@ -196,3 +196,18 @@ fn no_usable_category_is_invalid_data_and_paints_nothing() {
         assert_eq!(t.calls, 0);
     }
 }
+
+// More categories than pixels -----------------------------------------------
+
+#[test]
+fn more_categories_than_pixels_is_an_error_before_painting() {
+    let mut data = BoxPlotData::<8>::new();
+    for _ in 0..8 {
+        data.push(stats([1.0, 2.0, 3.0, 4.0, 5.0])).unwrap();
+    }
+    let mut t = Fills::default();
+    let vp = Rectangle::new(Point::zero(), Size::new(7, 20));
+    let r = chart(None).draw(&data, vp, &mut t);
+    assert_eq!(r, Err(ChartError::InvalidConfiguration));
+    assert_eq!(t.calls, 0);
+}

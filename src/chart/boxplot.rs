@@ -306,8 +306,19 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
     /// fields of [`BoxPlotStats`]) is not drawn and does not count towards the
     /// automatic range, but keeps its slot.
     ///
-    /// Returns [`ChartError::InsufficientData`] for empty data and
-    /// [`ChartError::InvalidData`] if no category has five finite statistics.
+    /// If the margins leave no plot area, only the background is painted and
+    /// `Ok` is returned.
+    ///
+    /// # Errors
+    ///
+    /// The first three are found before anything is painted.
+    ///
+    /// - [`ChartError::InsufficientData`]: `data` is empty.
+    /// - [`ChartError::InvalidData`]: no category has five finite statistics.
+    /// - [`ChartError::InvalidConfiguration`]: the plot area is narrower in
+    ///   pixels than there are categories.
+    /// - [`ChartError::RenderingError`]: `target` reported an error; part of
+    ///   the chart may have been painted.
     pub fn draw<const N: usize, D>(
         &self,
         data: &BoxPlotData<N>,
@@ -323,11 +334,17 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let Some(first) = data.iter().find(|s| is_usable(s)) else {
             return Err(ChartError::InvalidData);
         };
+        let area = self.config.margins.apply_to(viewport);
+        let no_area = area.size.width == 0 || area.size.height == 0;
+        // Checked before painting, so that a failed call leaves the target as it was.
+        let slot_w = area.size.width / data.len() as u32;
+        if !no_area && slot_w == 0 {
+            return Err(ChartError::InvalidConfiguration);
+        }
         if let Some(bg) = self.config.background_color {
             fill(target, viewport.top_left, viewport.size, bg)?;
         }
-        let area = self.config.margins.apply_to(viewport);
-        if area.size.width == 0 || area.size.height == 0 {
+        if no_area {
             return Ok(());
         }
 
@@ -376,10 +393,6 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         // True if nothing between `a` and `b` is inside the range.
         let outside = |a: f32, b: f32| (below(a) && below(b)) || (above(a) && above(b));
 
-        let slot_w = area.size.width / data.len() as u32;
-        if slot_w == 0 {
-            return Err(ChartError::InvalidConfiguration);
-        }
         let max_box = slot_w.saturating_sub(self.style.spacing).max(1);
         let box_w = match self.style.box_width {
             BoxWidth::Fixed(px) => px,
