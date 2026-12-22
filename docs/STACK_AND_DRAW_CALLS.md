@@ -117,10 +117,12 @@ stacked-lines peak dropped by 17144 B, exactly the shrink of its
 c3317c5 and stayed at or near the noise band (gauge 2044 against 2036,
 curve 7076 against 7108, box plot 496 against 464, error bars 4396 against
 4452); those rows are left at their 6531b89 values. The grid parts
-scenarios were not re-checked here. The gauge rows were re-measured once
-more at the current tip (which contains 86c6b59, gauge-exact-arcs): the
-gauge stack peak (2260 B) and the two gauge draw-call rows come from that
-run; every other row keeps the value noted above.
+scenarios were not re-checked here. The gauge rows were re-measured twice
+more at the current tip: first at 86c6b59 (gauge-exact-arcs), then at
+cbe359b (gauge-raw-merge), which the gauge figures below come from: the
+gauge stack peak (2268 B on QEMU `floating-point`) and the two gauge
+draw-call rows are from the latter run; every other row keeps the value
+noted above.
 
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
@@ -143,7 +145,7 @@ stacked rows are unchanged since c3317c5.
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
-| gauge (semicircle, 3 zones) | 1620 | 2260 | 1768 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0, traded for 6425 -> 261 window set-ups (see below). The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718) |
+| gauge (semicircle, 3 zones) | 1620 | 2268 | 1776 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0, traded for 6425 -> 261 window set-ups. cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends were not re-run after cbe359b |
 | scatter (32 points) | 7532 | 7532 | 6468 | measured only by this plan. The collision buffer was shrunk by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG); the peak of the scenario is the same 7532 B, and the `draw_with_collisions` frame is 6320 B now against 10424 B in the earlier measurement |
 | stacked bars (3x6) | 36420 | 36556 | 19504 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
 | stacked lines/area (3x16) | 53724 | 36580 | 19528 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
@@ -282,9 +284,11 @@ except the stacked bars row, re-measured at c3317c5: the stacked
 clamp/overflow fixes (086bc36, ddeb398, bcfd372) changed its filled pixel
 count from 53715 to 51525, now pinned per backend by
 `tests/stacked_bar_backends_draw_calls.rs`. The two gauge rows were
-re-measured at the current tip (14 tests pass with `--all-features`):
-86c6b59 (gauge-exact-arcs) draws the arcs and zones again as runs of the
-0.4.0 segments, and their "after" figures are from that commit. The two
+re-measured at the current tip (14 tests pass with `--all-features`, the
+tip containing cbe359b, gauge-raw-merge): their "after" figures are the
+output of `cargo test --all-features --test chart_draw_call_counts --
+--nocapture gauge` on that tip, and the three-stage history (0.4.0, the
+span change, gauge-raw-merge) is in the Gauge bullet below. The two
 line + axes + grid
 rows were re-run with `--all-features` at 7ed242d after the dashed-grid
 fill and are unchanged (47 `draw_iter` calls / 904 pixels, and 60 /
@@ -296,8 +300,8 @@ grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
 
 | Chart | calls before | calls after | draw_iter px before | draw_iter px after | fill after |
 |---|---:|---:|---:|---:|---|
-| gauge, default r100 | 133 | 261 | 6292 | 0 | 249 / 2750, contiguous 12 / 131 |
-| gauge, 3 threshold zones r100 | 193 | 261 | 9352 | 0 | 249 / 2755, contiguous 12 / 126 |
+| gauge, default r100 | 133 | 188 | 6292 | 0 | 177 / 2806, contiguous 11 / 131 |
+| gauge, 3 threshold zones r100 | 193 | 188 | 9352 | 0 | 177 / 2811, contiguous 11 / 126 |
 | scatter, 32 circles | 160 | 160 | 0 | 0 | 160 / 672 (measured only) |
 | stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 51525 (pinned per backend) |
 | stacked lines 3x6 | 1937 | 1937 | 1823 | 1823 | 1922 / 58038, iter 15 calls (pinned per backend) |
@@ -315,7 +319,7 @@ Sources of the "before" figures:
 - **Gauge.** The 133 / 193 calls and 6292 / 9352 `draw_iter` pixels are the
   Line-segment arcs of 0.4.0 (commit 83278e8), measured with this target and
   these gauges in a worktree of that commit (the numbers are hard-coded in
-  `gauge_arcs_zones_draw_calls`, which prints them before and after). Two
+  `gauge_arcs_zones_draw_calls`, which prints them before and after). Three
   steps followed. b1b188a drew arcs and zones as height-1 `fill_solid` row
   spans of a ring; the needle still went through `draw_iter`: 232 / 229
   calls, 172 `draw_iter` pixels (404 / 401 window set-ups). 56feee8 draws
@@ -327,44 +331,75 @@ Sources of the "before" figures:
   identical to 0.4.0, pinned in 967579d before the change
   (`tests/gauge_render_baseline.rs`) and checked by
   `tests/gauge_arc_identity.rs` against a copy of the 0.4.0 drawing on 189
-  fixtures. Transactions — calls plus `draw_iter` pixels, the window
-  set-ups of a panel without a frame buffer — before (0.4.0) -> after
-  (86c6b59), default r100 320x240:
-  - arcs and zones alone: raw calls 120 -> 150, `draw_iter` pixels
-    6120 -> 0, transactions 6240 -> 150;
-  - whole gauge: raw calls 133 -> 261, `draw_iter` pixels 6292 -> 0,
-    transactions 6425 -> 261.
+  fixtures. cbe359b (gauge-raw-merge) then cuts the raw calls with the same
+  pixels: the needle's strokes (all one colour) are rasterised by
+  embedded-graphics' thick-line iterator into a 12-row by 32-column bit
+  mask (48 B) per band and its row runs are written as merged `fill_solid`
+  rectangles (needles longer than 384 px in either direction keep the
+  `SpanTarget` path); the filled hub's scanlines become one overlapping
+  rectangle per row width; and the band cache keeps the groups that reach a
+  band's last row and grows them into the next band where its rows repeat
+  them. The three stages, floating-point, 320x240 r100 (the test prints raw
+  calls, `draw_iter` pixels and transactions against the 0.4.0 baselines):
 
-  Raw calls are not the meaningful unit here. One old `draw_iter` call
-  carried a whole segment: the 0.4.0 baseline delivered 6120 pixels in 120
-  calls (about 51 pixels per call on average, up to about 65 on the
-  full-circle fixture), and the band cache's write-combining fills only
-  2629 pixels for those 6120 delivered, because a later zone over an
-  earlier one keeps only its last colour per pixel. Reproducing the same
-  final pixels as rectangles would take at least about 124 to 129 calls for
-  the default fixture (the rectangle lower bounds of gauge-c4-measure: 124
-  in any colour, 128 to 129 per colour; its smaller fixture 71 to 78), so
-  raw calls cannot fall much below the 0.4.0 count of 120 — and they rise
-  (120 -> 150 for the arcs and zones, 133 -> 261 for the whole gauge: a
-  gauge has more rows
-  than 0.4.0 had segments, and a row of an arc takes at least one run).
-  What falls is the bus cost: transactions by a factor of about 42 for the
-  arcs and zones (6240 -> 150) and about 25 for the whole gauge (6425 ->
-  261). `gauge_arcs_zones_draw_calls` bounds transactions rather than
-  calls: it requires transactions at most a thirtieth of the measured 0.4.0
-  baseline (`after * 30 <= before`) — a bound lower than the baseline
-  itself (208 against 6240 for the default fixture) — and every measured
-  case passes with room to spare (150, 150, 224 and 286 transactions
-  against bounds of 208, 312, 302 and 398 for semicircle default,
-  semicircle with 3 more zones, three-quarter and full circle). The cost
-  moved to CPU and stack (the per-chart note below). `SpanTarget` only
-  helps targets with a real `fill_solid`; a diagonal needle stays mostly one
-  pixel per run, so a further gain would need the needle drawn row by row,
-  which changes pixels and is not part of this plan (the needle and hub's
-  111 calls are untouched by the arc fix). The gauge panel in the dashboard
-  (radius 40, 3 zones) draws as 191 calls alone now (184 `fill_solid` / 1152 px and
-  7 `fill_contiguous` / 76 px), against 181 `fill_solid` with the ring
-  spans.
+  | Stage | default: calls | default: `draw_iter` px | default: transactions | 3 zones: calls | 3 zones: `draw_iter` px | 3 zones: transactions |
+  |---|---:|---:|---:|---:|---:|---:|
+  | 0.4.0 (83278e8) | 133 | 6292 | 6425 | 193 | 9352 | 9545 |
+  | after the span change (86c6b59) | 261 | 0 | 261 | 261 | 0 | 261 |
+  | after gauge-raw-merge (cbe359b) | 188 | 0 | 188 | 188 | 0 | 188 |
+
+  Transactions — raw calls plus `draw_iter` pixels — are the unit
+  acceptance check c4 watches, and the right one for a panel without a
+  frame buffer: every call, and every `draw_iter` pixel, is one window
+  set-up, i.e. one per-pixel display write on such a panel. That per-pixel
+  cost is what made the pie chart slow on the boards (hardware/README.md
+  and ROADMAP v0.5.0: the pie's frame was dominated by per-pixel draws and
+  `atan2`, 11.1 M cycles for the radius-28 scenario). Raw calls alone
+  misread this: one 0.4.0 `draw_iter` call carried a whole arc segment (the
+  6120-pixel baseline delivered about 51 pixels per call on average, up to
+  about 65 on the full-circle fixture), so 0.4.0's 133 calls were already
+  6425 transactions.
+
+  Raw calls cannot go below 164 for the default gauge without per-pixel
+  `draw_iter` (the gauge-span-merge bound: a gauge has more rows than 0.4.0
+  had segments and a row takes at least one run; reproducing the final
+  pixels as axis-aligned rectangles alone would take at least about 124 to
+  129 calls for the default fixture, the rectangle lower bounds of
+  gauge-c4-measure). The remaining 188 sit 55 above 0.4.0's 133 and 5
+  below the 3-zone 0.4.0 count of 193. Per element at cbe359b: 144 calls
+  for the arcs and zones, 41 for the needle, 3 for the hub (against 150 /
+  101 / 10 at the span-change stage). What fell is the bus cost:
+  transactions by a factor of about 34 (6425 -> 188 for the default gauge,
+  9545 -> 188 with 3 zones). The `fill_solid` pixel counts in the table
+  above are rectangle areas, which rise where the merged rectangles
+  overlap; the band cache's write-combining still fills only 2629 pixels
+  for the 6120 the 0.4.0 baseline delivered, because a later zone over an
+  earlier one keeps only its last colour per pixel.
+
+  Arcs and zones alone (`gauge_arcs_zones_draw_calls`, the arc and zone
+  colours counted apart from the needle's and hub's black), 0.4.0 ->
+  cbe359b, raw calls / `draw_iter` pixels / transactions: semicircle with
+  the default zones 120 / 6120 / 6240 -> 144 / 0 / 144 (133 `fill_solid` /
+  2498 px and 11 `fill_contiguous` / 131 px); semicircle with 3 more zones
+  180 / 9180 / 9360 -> 144 / 0 / 144 (133 / 2503 and 11 / 126);
+  three-quarter 150 / 8928 / 9078 -> 219 / 0 / 219; full circle 180 /
+  11772 / 11952 -> 275 / 0 / 275. The needle and hub add 44 / 44 / 60 / 56
+  raw calls and no `draw_iter` pixels in those four cases. Raw calls fall
+  only where zones lie over each other (180 -> 144 with 3 more zones);
+  elsewhere they rise, because a row of an arc takes at least one run.
+  `gauge_arcs_zones_draw_calls` bounds transactions rather than calls: it
+  requires transactions at most a thirtieth of the measured 0.4.0 baseline
+  (`after * 30 <= before`) — a bound lower than the baseline itself (208
+  against 6240 for the default fixture) — and raw calls at most today's
+  values (144, 144, 219 and 275); every case passes with room to spare
+  (144, 144, 219 and 275 transactions against bounds of 208, 312, 302 and
+  398). `check_gauge` bounds the whole gauge at transactions at most a
+  tenth of the baseline (642 against 6425, 954 against 9545) and raw calls
+  at most 190 (188 measured). The cost moved to CPU and stack (the
+  per-chart note below). The gauge panel in the dashboard (radius 40,
+  3 zones) draws as 134 calls alone now (127 `fill_solid` / 1208 px and
+  7 `fill_contiguous` / 76 px), against 191 at the span-change stage and
+  181 `fill_solid` with the ring spans.
 - **Error bars.** 24 calls / 491 filled pixels before and after e052dd3.
   The gain is that reversed lines with an even `line_width` used to fall
   back to the styled `Line` (per-pixel `draw_iter`) and are now one
@@ -455,22 +490,30 @@ hide in any of them.
   drawing on 189 fixtures, and the QEMU gauge scenario's 128x64 frame is
   `b08b2c61` with 677 lit pixels, the 0.4.0 frame again (the ring-span
   stage was `d1096b08`, 718). After the fix there is no `draw_iter` pixel
-  left on a target with `fill_solid`: the arcs and zones are 150 fill calls
-  / 0 pixels, the needle and hub 111 calls / 0 pixels. The cost is CPU and
-  stack: each segment is rasterised once per band of 12 rows it touches
-  into a 192-byte `BandCache` row (plus a 48-byte band mask), and an arc
-  end point's sine and cosine are computed about 4.3 times as often as in
-  0.4.0; the QEMU gauge scenario peaks at 2260 B, against 1620 B for the
-  0.4.0 Line-segment drawing and 2044 B for the ring-span stage. In
-  the thumbv8m image measured here the gauge frames are 1088 B
-  `draw_gauge` (scenario function, with the chart inlined), 464 B
-  `draw_arcs_ring` (the fallback), 288 B `draw_arc_segments`, 248 B
-  `arc_stroke_band`, 208 B `segment_mask`, 152 B `BandCache::set`, 144 B
-  `GaugeChart::draw`, 136 B `BandCache::flush`, 112 B `fill_row_part` and
-  48 B `ArcBand::new`, and the two `Styled<Line>` draw frames of the image
-  (the needle) are 216 B and 168 B — the part a later change should shrink.
-  The added state of the span paths is the needle's `SpanTarget` (target
-  reference, clip rectangle, one pending run) and the arc's band cache.
+  left on a target with `fill_solid`: the arcs and zones are 144 fill calls
+  / 0 pixels, the needle 41 and the hub 3 calls / 0 pixels (188 raw calls
+  for the whole gauge, and 188 transactions: transactions are raw calls
+  because no `draw_iter` pixel is left). The cost is CPU and stack: each
+  segment is rasterised once per band of 12 rows it touches into a row
+  cache of up to four runs per row (plus the carry state of the groups a
+  later band repeats, cbe359b), an arc end point's sine and cosine are
+  computed about 4.3 times as often as in 0.4.0, and the needle's strokes
+  are rasterised into their per-band mask about twice per band (not
+  benchmarked); the QEMU gauge scenario peaks at 2268 B on
+  `floating-point`, against 1620 B for the 0.4.0 Line-segment drawing,
+  2044 B for the ring-span stage and 2260 B at gauge-exact-arcs. In
+  the thumbv8m image measured here (tip with cbe359b, `--frames 60`) the
+  gauge frames are 1088 B `draw_gauge` (scenario function, with the chart
+  inlined), 464 B `draw_arcs_ring` (the fallback), 368 B
+  `draw_needle_strokes` (the needle's per-band mask raster), 328 B
+  `draw_arc_segments`, 248 B `arc_stroke_band`, 208 B `segment_mask`, 208 B
+  `BandCache::new` (not inlined since cbe359b), 176 B `draw_center_hub`,
+  152 B `BandCache::set`, 136 B `BandCache::write_carried`, 120 B
+  `draw_needle`, 112 B `BandCache::flush_band`, 112 B `fill_row_part` and
+  112 B `GaugeChart::draw`. The added state of the span paths is the
+  needle's per-band 48-byte mask and run accumulator, the hub's stair
+  state, and the arc's band cache; the `SpanTarget` (target reference,
+  clip rectangle, one pending run) remains for needles longer than 384 px.
   Gauges 0.4.0 could not draw (a radius above 16384, a stroke width times
   segment length above 23170, angles beyond 100 turns, more than 1020
   segments, a centre near the i32 limits) and builds without a math backend
