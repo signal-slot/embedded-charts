@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Streaming bounds after a change of `auto_scale`
+- **fix: `UnifiedStreamingBuffer::bounds()` follows `update_config` when it changes `auto_scale`.** Switching it off now gives `None`, as for a buffer created without it (before, the last bounds stayed). Switching it on gives the bounds of the stored points at once (before, `None` or old bounds until the next accepted push).
+
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
