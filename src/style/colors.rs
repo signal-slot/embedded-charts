@@ -273,9 +273,14 @@ pub trait ColorInterpolation<C: PixelColor> {
 
     /// Create a gradient between multiple colors
     ///
+    /// Returns `min(steps, 256)` entries, sampled evenly over the whole colour
+    /// range. With two or more entries the first is the first colour and the
+    /// last is the last colour; a single entry is the first colour. No entries
+    /// are returned if `colors` is empty or `steps` is 0.
+    ///
     /// # Arguments
     /// * `colors` - Array of colors to interpolate between
-    /// * `steps` - Number of steps in the gradient
+    /// * `steps` - Number of steps in the gradient, limited to 256
     fn gradient(colors: &[C], steps: usize) -> Vec<C, 256>;
 }
 
@@ -312,34 +317,29 @@ impl ColorInterpolation<embedded_graphics::pixelcolor::Rgb565>
             return result;
         }
 
-        if colors.len() == 1 {
-            for _ in 0..steps.min(256) {
+        let len = steps.min(256);
+
+        if colors.len() == 1 || len == 1 {
+            for _ in 0..len {
                 let _ = result.push(colors[0]);
             }
             return result;
         }
 
-        let segments = colors.len() - 1;
-        let steps_per_segment = steps / segments;
-        let remaining_steps = steps % segments;
+        // Entry `i` sits at `i * segments / last` on the colour list. `u64`
+        // keeps the product from overflowing on 32-bit targets.
+        let segments = (colors.len() - 1) as u64;
+        let last = (len - 1) as u64;
 
-        for segment in 0..segments {
-            let segment_steps = steps_per_segment + if segment < remaining_steps { 1 } else { 0 };
+        for i in 0..=last {
+            let position = i * segments;
+            // The final entry is the end of the last segment (`t` = 1).
+            let segment = (position / last).min(segments - 1);
+            let t = (position - segment * last) as f32 / last as f32;
 
-            for step in 0..segment_steps {
-                if result.len() >= 256 {
-                    break;
-                }
-
-                let t = if segment_steps > 1 {
-                    step as f32 / (segment_steps - 1) as f32
-                } else {
-                    0.0
-                };
-
-                let color = Self::interpolate(colors[segment], colors[segment + 1], t);
-                let _ = result.push(color);
-            }
+            let segment = segment as usize;
+            let color = Self::interpolate(colors[segment], colors[segment + 1], t);
+            let _ = result.push(color);
         }
 
         result

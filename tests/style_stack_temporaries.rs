@@ -68,11 +68,11 @@ fn linear_gradient_color_at_is_stable() {
 }
 
 const EXPECTED_GRADIENTS: [u64; 6] = [
-    0xd0ecb439282314f2,
+    0x0a46bcbfcfe37366,
     0x5abcd81b3cb64725,
-    0xcfb277c1502db372,
+    0x7dd50f37d4b80bd4,
     0xb3bf6a2b487b4086,
     0x392209f14dea4c24,
-    0x8484b47bac94e9ec,
+    0x1cbbd8ea1705e07a,
 ];
 const EXPECTED_LINEAR: u64 = 806117878770692829;
