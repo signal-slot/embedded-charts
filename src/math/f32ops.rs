@@ -76,7 +76,7 @@ mod fallback {
     // Beyond 2^23 every f32 is already an integer.
     const INT_LIMIT: f32 = 8_388_608.0;
 
-    fn ln(x: f32) -> f32 {
+    pub(super) fn ln(x: f32) -> f32 {
         if x.is_nan() || x < 0.0 {
             return f32::NAN;
         }
@@ -105,7 +105,7 @@ mod fallback {
         series + e as f32 * LN_2
     }
 
-    fn exp(x: f32) -> f32 {
+    pub(super) fn exp(x: f32) -> f32 {
         if x.is_nan() {
             return x;
         }
@@ -213,9 +213,131 @@ mod fallback {
     }
 }
 
+/// Tests that hold for the helpers of every build (micromath is approximate,
+/// hence the 1 %).
+#[cfg(test)]
+mod tests {
+    use super::F32Ops;
+
+    #[track_caller]
+    fn assert_within_one_percent(got: f32, expected: f32) {
+        assert!(
+            (got - expected).abs() <= expected.abs() * 0.01,
+            "{got} instead of {expected}"
+        );
+    }
+
+    #[test]
+    fn ordinary_values() {
+        assert_within_one_percent(F32Ops::floor(-2.5f32), -3.0);
+        assert_within_one_percent(F32Ops::ceil(2.5f32), 3.0);
+        assert_within_one_percent(F32Ops::round(6.6f32), 7.0);
+        assert_within_one_percent(F32Ops::sqrt(16.0f32), 4.0);
+        assert_within_one_percent(F32Ops::log(8.0f32, 2.0), 3.0);
+        assert_within_one_percent(F32Ops::log10(1000.0f32), 3.0);
+        assert_within_one_percent(F32Ops::powf(2.0f32, 5.0), 32.0);
+    }
+}
+
 #[cfg(all(test, not(any(feature = "floating-point", feature = "libm-math"))))]
 mod fallback_tests {
+    extern crate std;
+
+    use super::fallback::{exp, ln};
     use super::F32Ops;
+
+    /// Every 10007th positive finite `f32`, subnormals included, and the
+    /// largest one.
+    fn positive_values() -> impl Iterator<Item = f32> {
+        (1..f32::MAX.to_bits())
+            .step_by(10_007)
+            .map(f32::from_bits)
+            .chain([f32::MAX])
+    }
+
+    #[track_caller]
+    fn assert_relative(got: f32, expected: f64, tolerance: f64, input: (f32, f32)) {
+        assert!(
+            (f64::from(got) - expected).abs() <= expected.abs() * tolerance,
+            "{input:?}: {got:e} instead of {expected:e}"
+        );
+    }
+
+    #[test]
+    fn sqrt_matches_f64_within_2e_7() {
+        for x in positive_values() {
+            assert_relative(F32Ops::sqrt(x), f64::from(x).sqrt(), 2e-7, (x, 0.0));
+        }
+    }
+
+    #[test]
+    fn ln_matches_f64_within_3e_7() {
+        // The result is smallest, and relative errors show most, next to 1.
+        let near_one =
+            (-2000i32..=2000).map(|i| f32::from_bits(1.0f32.to_bits().wrapping_add_signed(i)));
+        for x in positive_values().chain(near_one) {
+            assert_relative(ln(x), f64::from(x).ln(), 3e-7, (x, 0.0));
+        }
+    }
+
+    #[test]
+    fn exp_matches_f64_within_5e_6() {
+        // From the lower cut-off to just under ln(f32::MAX) = 88.7228.
+        for i in -87_000..=88_722 {
+            let x = i as f32 / 1000.0;
+            assert_relative(exp(x), f64::from(x).exp(), 5e-6, (x, 0.0));
+        }
+    }
+
+    #[test]
+    fn powf_matches_f64_within_2e_5() {
+        // The error grows with |y ln x|, so the results cover the whole range.
+        for x in positive_values().step_by(97) {
+            for i in -40..=40 {
+                let y = i as f32 * 0.37;
+                let expected = f64::from(x).powf(f64::from(y));
+                if (2e-38..=3.4e38).contains(&expected) {
+                    assert_relative(F32Ops::powf(x, y), expected, 2e-5, (x, y));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sqrt_and_ln_of_zero_and_negative_numbers() {
+        assert_eq!(F32Ops::sqrt(0.0), 0.0);
+        assert!(F32Ops::sqrt(-1.0).is_nan());
+        assert_eq!(ln(0.0), f32::NEG_INFINITY);
+        assert!(ln(-1.0).is_nan());
+    }
+
+    #[test]
+    fn powf_of_a_negative_base() {
+        let close = |x: f32, y: f32, expected: f64| {
+            assert_relative(F32Ops::powf(x, y), expected, 1e-6, (x, y));
+        };
+        close(-2.0, 2.0, 4.0);
+        close(-2.0, 3.0, -8.0);
+        close(-2.0, -1.0, -0.5);
+        close(-2.0, -2.0, 0.25);
+        assert!(F32Ops::powf(-8.0, 1.0 / 3.0).is_nan());
+        assert!(F32Ops::powf(-2.0, -0.5).is_nan());
+    }
+
+    #[test]
+    fn exp_at_the_ends_of_its_range() {
+        // The last f32 below ln(f32::MAX) is finite, the next one is not.
+        let last = f32::from_bits(0x42b1_7217);
+        assert_relative(exp(last), f64::from(last).exp(), 5e-6, (last, 0.0));
+        assert_eq!(exp(88.73), f32::INFINITY);
+        assert_eq!(exp(1.0e30), f32::INFINITY);
+        assert_eq!(exp(f32::INFINITY), f32::INFINITY);
+        // Below the smallest subnormal the result is zero.
+        assert_eq!(exp(-104.0), 0.0);
+        assert_eq!(exp(-1.0e30), 0.0);
+        assert_eq!(exp(f32::NEG_INFINITY), 0.0);
+        assert!(exp(f32::NAN).is_nan());
+    }
 
     #[test]
     fn non_finite_and_large_values_pass_through() {
