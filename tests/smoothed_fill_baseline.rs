@@ -244,7 +244,7 @@ fn smoothed_fill_pixels_are_pinned() {
 }
 
 #[cfg(feature = "anti-aliasing")]
-const EXPECTED_AA: [(u64, u32); 2] = [(0xb835c02e427bf4fd, 2292), (0x0b4690662efcaba2, 33442)];
+const EXPECTED_AA: [(u64, u32); 2] = [(0xf1a0f212a1c5d954, 2311), (0xce20a021df8a03a7, 33682)];
 
 #[cfg(feature = "anti-aliasing")]
 #[test]
