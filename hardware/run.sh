@@ -286,15 +286,14 @@ usbip_port=
 session_pid=
 reader_pid=
 work=
+# The line of the last END seen; a fault below it belongs to the current boot.
+last_end=
 
 cleanup() {
     local rc=$?
     trap - EXIT INT TERM
     stop_session
-    if [ -n "$reader_pid" ]; then
-        kill "$reader_pid" 2>/dev/null || true
-        wait "$reader_pid" 2>/dev/null || true
-    fi
+    stop_reader
     exec 3>&- 4>&-
     if [ -n "$work" ] && [ -n "${RUN_RAWLOG:-}" ] && [ -f "$work/raw" ]; then
         cp "$work/raw" "$RUN_RAWLOG" || true
@@ -322,6 +321,14 @@ stop_session() {
         kill -KILL "$pid" 2>/dev/null || true
     fi
     wait "$pid" 2>/dev/null || true
+}
+
+# Stops the serial port reader.
+stop_reader() {
+    [ -n "$reader_pid" ] || return 0
+    kill "$reader_pid" 2>/dev/null || true
+    wait "$reader_pid" 2>/dev/null || true
+    reader_pid=
 }
 
 # Prints "<vhci port> <local bus id>" of the adapter's device, if attached.
@@ -439,6 +446,15 @@ die_on_fault() {
     die "$what: $line"
 }
 
+# Dies if a fault line followed the last END: no command waits for it any more.
+check_after_end() {
+    [ -n "$last_end" ] || return 0
+    local fault
+    clean <"$work/raw" >"$work/clean"
+    fault=$(fault_line "$last_end")
+    [ -z "$fault" ] || die_on_fault "$((last_end + 1))" "$fault"
+}
+
 # Waits until the clean output has a READY line; returns 1 on timeout.
 wait_ready() {
     local limit=$1 start=$SECONDS
@@ -479,6 +495,7 @@ send_line() {
 # Sends one command and prints its lines up to and including END.
 run_command() {
     local cmd=$1 before start end fault
+    check_after_end
     before=$(wc -l <"$work/clean")
     say "> $cmd"
     send_line "$cmd"
@@ -492,6 +509,7 @@ run_command() {
         fi
         if [ -n "$end" ]; then
             sed -n "$((before + 1)),${end}p" "$work/clean"
+            last_end=$end
             return 0
         fi
         if ! session_alive; then
@@ -606,6 +624,12 @@ run_mode() {
     for c in "${cmds[@]}"; do
         run_command "$c"
     done
+    # A fault can follow the last END. Look while the session is up (the rest
+    # of a HARDFAULT line can still arrive) and again after it has ended.
+    check_after_end
+    stop_session
+    stop_reader
+    check_after_end
 }
 
 # ---------------------------------------------------------------------- main
