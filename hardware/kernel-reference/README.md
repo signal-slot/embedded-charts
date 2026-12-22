@@ -77,9 +77,13 @@ A status of 0 does not say that each block has enough runs for a measurement:
   does not say how far off they are.
 - A match with the `off` or `math` variant of `k_sqrt`, `k_sin` and `k_cos` says
   nothing about accuracy, only that the board computed what the host computed.
-- **The M5Stack values have never run on an Xtensa chip**, neither a real one
-  nor an emulated one. Investigate a difference there before calling a kernel
-  wrong.
+- **The M5Stack kernel values have run only in an emulator, not on a real
+  chip.** On 2026-12-22 all 17 kernel variants of library commit `c129bb7`
+  matched in `qemu-system-xtensa` 9.2.2, run from a scratch program with newer
+  ESP crates, not from the committed firmware; the chart scenarios were not
+  run. QEMU models the FPU in software, so rounding and subnormals on the real
+  chip are untested: a mismatch on a board is a reason to investigate, not
+  proof of a wrong kernel.
 
 ## How it gets the code
 
