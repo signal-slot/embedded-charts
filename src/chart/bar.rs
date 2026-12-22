@@ -93,28 +93,12 @@
 //! # Ok::<(), embedded_charts::error::ChartError>(())
 //! ```
 //!
-//! # Multi-Series Bar Charts
+//! # One Series per Chart
 //!
-//! ```rust
-//! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
-//!
-//! // Create multi-series data
-//! let mut multi_series: MultiSeries<Point2D, 8, 256> = MultiSeries::new();
-//! let series1 = data_points![(0.0, 10.0), (1.0, 15.0), (2.0, 12.0)];
-//! let series2 = data_points![(0.0, 8.0), (1.0, 18.0), (2.0, 14.0)];
-//!
-//! multi_series.add_series(series1)?;
-//! multi_series.add_series(series2)?;
-//!
-//! // Create chart with multiple colors
-//! let chart = BarChart::builder()
-//!     .bar_width(BarWidth::Auto)
-//!     .spacing(2)
-//!     .colors(&[Rgb565::BLUE, Rgb565::RED])
-//!     .build()?;
-//! # Ok::<(), embedded_charts::error::ChartError>(())
-//! ```
+//! `BarChart` and `AnimatedBarChart` draw a single `StaticDataSeries`; they
+//! do not group the series of a `MultiSeries`. To show several values per
+//! position stacked on each other, use `AnimatedStackedBarChart` (feature
+//! `stacked-charts`).
 
 use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries};
@@ -226,8 +210,7 @@ pub struct BarChartStyle<C: PixelColor> {
     pub bar_width: BarWidth,
     /// Spacing between bars in pixels.
     ///
-    /// This spacing is applied between individual bars and between groups
-    /// in multi-series charts.
+    /// This is the gap between the space of one bar and that of the next.
     pub spacing: u32,
     /// Optional border style for bars.
     ///
@@ -988,36 +971,6 @@ where
     pub fn orientation(&self) -> BarOrientation {
         self.base_chart.orientation()
     }
-
-    /// Interpolate between two data series based on animation progress
-    #[allow(dead_code)]
-    fn interpolate_data(
-        &self,
-        from_data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
-        to_data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
-        progress: f32,
-    ) -> ChartResult<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
-        let mut result = crate::data::series::StaticDataSeries::new();
-
-        // Handle different data sizes by taking the minimum
-        let min_len = from_data.len().min(to_data.len());
-
-        for i in 0..min_len {
-            if let (Some(from_point), Some(to_point)) = (from_data.get(i), to_data.get(i)) {
-                let interpolated_x = from_point.x() + (to_point.x() - from_point.x()) * progress;
-                let interpolated_y = from_point.y() + (to_point.y() - from_point.y()) * progress;
-
-                result
-                    .push(crate::data::point::Point2D::new(
-                        interpolated_x,
-                        interpolated_y,
-                    ))
-                    .map_err(|_| crate::error::ChartError::MemoryFull)?;
-            }
-        }
-
-        Ok(result)
-    }
 }
 
 #[cfg(feature = "animations")]
@@ -1116,7 +1069,9 @@ where
         }
     }
 
-    /// Set the target frame rate
+    /// Has no effect: [`build`](Self::build) drops the value, and
+    /// `AnimatedBarChart` does not time its drawing. The caller decides when
+    /// to draw each frame.
     pub fn frame_rate(mut self, fps: u32) -> Self {
         self.frame_rate = fps.clamp(1, 120);
         self
