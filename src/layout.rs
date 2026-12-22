@@ -2,11 +2,55 @@
 
 use crate::chart::traits::Margins;
 use crate::error::{LayoutError, LayoutResult};
+use crate::math::floor_f32;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// `base + delta` saturated to the `i32` coordinate range.
 fn offset(base: i32, delta: i64) -> i32 {
     (i64::from(base) + delta).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// `value` rounded up, saturated to the `i64` range. `value` must not be NaN.
+/// (`f64::ceil` is not in `core` on the MSRV.)
+fn ceil_to_i64(value: f64) -> i64 {
+    let truncated = value as i64;
+    if (truncated as f64) < value {
+        truncated.saturating_add(1)
+    } else {
+        truncated
+    }
+}
+
+/// One axis of [`Viewport::visible_data_bounds`]: the start and length of the
+/// visible part of the data, and whether nothing of it is visible.
+fn visible_axis(
+    data_start: i32,
+    data_size: u32,
+    area_size: u32,
+    zoom: f32,
+    pan: i32,
+) -> (i32, u32, bool) {
+    if area_size == 0 {
+        return (data_start, 0, true);
+    }
+    if data_size == 0 {
+        return (data_start, 0, false);
+    }
+
+    // Screen pixels covered by the whole zoomed data range.
+    let pixels = f64::from(zoom) * f64::from(area_size);
+    // The data offset that lands `screen` pixels after the start of the area.
+    let data_offset = |screen: i64| {
+        let value = screen as f64 * f64::from(data_size) / pixels;
+        ceil_to_i64(value).clamp(0, i64::from(data_size))
+    };
+    let pan = i64::from(pan);
+    let start = data_offset(-pan);
+    let end = data_offset(i64::from(area_size) - pan);
+
+    // Data coordinates past `i32::MAX` do not exist.
+    let empty = start >= end || i64::from(data_start) + start > i64::from(i32::MAX);
+    (offset(data_start, start), (end - start) as u32, empty)
 }
 
 /// Layout manager for chart components
@@ -40,9 +84,13 @@ impl ChartLayout {
         }
     }
 
-    /// Apply margins to the layout
+    /// Apply margins to the current chart area
+    ///
+    /// Called first, the margins are taken from the total area. Space already
+    /// reserved for a title, legend or axis stays reserved, and repeated calls
+    /// add up.
     pub fn with_margins(mut self, margins: Margins) -> Self {
-        self.chart_area = margins.apply_to(self.total_area);
+        self.chart_area = margins.apply_to(self.chart_area);
         self
     }
 
@@ -73,10 +121,16 @@ impl ChartLayout {
     }
 
     /// Reserve space for a legend
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the legend does not fit in
+    /// the chart area: along the side it takes space from it must be smaller
+    /// than the chart area, and across it no larger.
     pub fn with_legend(mut self, position: LegendPosition, size: Size) -> LayoutResult<Self> {
         match position {
             LegendPosition::Right => {
-                if size.width >= self.chart_area.size.width {
+                if size.width >= self.chart_area.size.width
+                    || size.height > self.chart_area.size.height
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -101,7 +155,9 @@ impl ChartLayout {
                 );
             }
             LegendPosition::Bottom => {
-                if size.height >= self.chart_area.size.height {
+                if size.height >= self.chart_area.size.height
+                    || size.width > self.chart_area.size.width
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -126,7 +182,9 @@ impl ChartLayout {
                 );
             }
             LegendPosition::Top => {
-                if size.height >= self.chart_area.size.height {
+                if size.height >= self.chart_area.size.height
+                    || size.width > self.chart_area.size.width
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -145,7 +203,9 @@ impl ChartLayout {
                 );
             }
             LegendPosition::Left => {
-                if size.width >= self.chart_area.size.width {
+                if size.width >= self.chart_area.size.width
+                    || size.height > self.chart_area.size.height
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -198,22 +258,39 @@ impl ChartLayout {
     }
 
     /// Reserve space for Y-axis
+    ///
+    /// An X-axis area reserved earlier is narrowed to start right of the Y-axis,
+    /// so that the order of [`with_x_axis`](Self::with_x_axis) and this method
+    /// does not matter when they follow each other.
     pub fn with_y_axis(mut self, width: u32) -> LayoutResult<Self> {
         if width >= self.chart_area.size.width {
             return Err(LayoutError::InsufficientSpace);
         }
 
+        let mut height = self.chart_area.size.height;
+        let left = offset(self.chart_area.top_left.x, i64::from(width));
+
+        if let Some(x_axis) = &mut self.x_axis_area {
+            // Reach down past an X-axis that lies directly below the chart area,
+            // but not past anything reserved in between.
+            let chart_bottom = i64::from(self.chart_area.top_left.y) + i64::from(height);
+            if i64::from(x_axis.top_left.y) == chart_bottom {
+                height = height.saturating_add(x_axis.size.height);
+            }
+
+            let right = i64::from(x_axis.top_left.x) + i64::from(x_axis.size.width);
+            x_axis.top_left.x = left;
+            x_axis.size.width = (right - i64::from(left)).clamp(0, i64::from(u32::MAX)) as u32;
+        }
+
         self.y_axis_area = Some(Rectangle::new(
             self.chart_area.top_left,
-            Size::new(width, self.chart_area.size.height),
+            Size::new(width, height),
         ));
 
         // Adjust chart area
         self.chart_area = Rectangle::new(
-            Point::new(
-                offset(self.chart_area.top_left.x, i64::from(width)),
-                self.chart_area.top_left.y,
-            ),
+            Point::new(left, self.chart_area.top_left.y),
             Size::new(
                 self.chart_area.size.width - width,
                 self.chart_area.size.height,
@@ -286,6 +363,11 @@ impl Viewport {
     }
 
     /// Transform a point from data coordinates to screen coordinates
+    ///
+    /// The position within [`area`](Self::area) is rounded down to a whole
+    /// pixel, so data left of or above `data_bounds` does not land on the
+    /// outermost pixel (without an offset). An axis of `data_bounds` with size 0
+    /// is put in the middle of the zoomed range.
     pub fn transform_point(&self, data_point: Point, data_bounds: Rectangle) -> Point {
         // Normalize to 0-1 range
         let norm_x = if data_bounds.size.width > 0 {
@@ -309,11 +391,13 @@ impl Viewport {
         // Transform to screen coordinates (float-to-int casts saturate)
         let screen_x = offset(
             self.area.top_left.x,
-            i64::from((zoomed_x * self.area.size.width as f32) as i32) + i64::from(self.offset.x),
+            i64::from(floor_f32(zoomed_x * self.area.size.width as f32) as i32)
+                + i64::from(self.offset.x),
         );
         let screen_y = offset(
             self.area.top_left.y,
-            i64::from((zoomed_y * self.area.size.height as f32) as i32) + i64::from(self.offset.y),
+            i64::from(floor_f32(zoomed_y * self.area.size.height as f32) as i32)
+                + i64::from(self.offset.y),
         );
 
         Point::new(screen_x, screen_y)
@@ -330,10 +414,64 @@ impl Viewport {
     }
 
     /// Get the visible data bounds for the current viewport
+    ///
+    /// The inverse of [`transform_point`](Self::transform_point): the part of
+    /// `full_data_bounds` whose integer data coordinates land on pixels of
+    /// [`area`](Self::area). Each axis is the half-open range `top_left` to
+    /// `top_left + size`, clipped to `full_data_bounds`. A zoom of 1 with no
+    /// offset and a non-empty area gives `full_data_bounds` itself. The result
+    /// does not depend on the selected math backend.
+    ///
+    /// # Special cases
+    ///
+    /// - **Unusable zoom** (NaN, infinite, zero or negative, possible by writing
+    ///   the [`zoom`](Self::zoom) field): `full_data_bounds`, whatever the area
+    ///   and offset, so that a bad zoom never culls data.
+    /// - **Nothing visible** (zero-size area, view panned fully off the data, or
+    ///   a zoom so high that no integer data coordinate is in view): a rectangle
+    ///   of [`Size::zero()`] with its `top_left` inside or on the edge of
+    ///   `full_data_bounds`. This applies even if only one axis shows nothing.
+    /// - **Zero-size data** on an axis: `transform_point` puts such an axis in
+    ///   the middle of the zoomed range, and it is returned unchanged (same
+    ///   `top_left`, size 0) without testing it against the view. The other axis
+    ///   is computed as usual.
+    ///
+    /// # Rounding
+    ///
+    /// `transform_point` computes in `f32`, this method in `f64`, so the two can
+    /// disagree at the edges by up to 1 pixel: a coordinate inside the result
+    /// may map 1 pixel outside the area, and one outside the result may map to
+    /// the outermost pixel of the area. (At a high zoom 1 pixel is less than one
+    /// data unit; at a low zoom it is several.) The tolerance grows beyond
+    /// `f32`'s 24-bit integer precision, that is for data ranges over
+    /// 16,777,216, or when the offset and zoomed positions reach millions of
+    /// pixels.
     pub fn visible_data_bounds(&self, full_data_bounds: Rectangle) -> Rectangle {
-        // This is a simplified implementation
-        // In a full implementation, you'd calculate the actual visible bounds based on zoom and offset
-        full_data_bounds
+        if !(self.zoom > 0.0 && self.zoom.is_finite()) {
+            return full_data_bounds;
+        }
+
+        let (x, width, no_x) = visible_axis(
+            full_data_bounds.top_left.x,
+            full_data_bounds.size.width,
+            self.area.size.width,
+            self.zoom,
+            self.offset.x,
+        );
+        let (y, height, no_y) = visible_axis(
+            full_data_bounds.top_left.y,
+            full_data_bounds.size.height,
+            self.area.size.height,
+            self.zoom,
+            self.offset.y,
+        );
+
+        let size = if no_x || no_y {
+            Size::zero()
+        } else {
+            Size::new(width, height)
+        };
+        Rectangle::new(Point::new(x, y), size)
     }
 }
 
@@ -407,6 +545,10 @@ impl ComponentPositioning {
     }
 
     /// Distribute components evenly in a horizontal layout
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the components with their
+    /// spacing exceed the container's width, if one of them exceeds its height,
+    /// or if there are more than 16.
     pub fn distribute_horizontal(
         component_sizes: &[Size],
         container: Rectangle,
@@ -421,7 +563,11 @@ impl ComponentPositioning {
         let total_width: u64 = component_sizes.iter().map(|s| u64::from(s.width)).sum();
         let total_spacing = u64::from(spacing) * (component_sizes.len() as u64 - 1);
 
-        if total_width + total_spacing > u64::from(container.size.width) {
+        if total_width + total_spacing > u64::from(container.size.width)
+            || component_sizes
+                .iter()
+                .any(|s| s.height > container.size.height)
+        {
             return Err(LayoutError::InsufficientSpace);
         }
 
@@ -446,6 +592,10 @@ impl ComponentPositioning {
     }
 
     /// Distribute components evenly in a vertical layout
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the components with their
+    /// spacing exceed the container's height, if one of them exceeds its width,
+    /// or if there are more than 16.
     pub fn distribute_vertical(
         component_sizes: &[Size],
         container: Rectangle,
@@ -460,7 +610,11 @@ impl ComponentPositioning {
         let total_height: u64 = component_sizes.iter().map(|s| u64::from(s.height)).sum();
         let total_spacing = u64::from(spacing) * (component_sizes.len() as u64 - 1);
 
-        if total_height + total_spacing > u64::from(container.size.height) {
+        if total_height + total_spacing > u64::from(container.size.height)
+            || component_sizes
+                .iter()
+                .any(|s| s.width > container.size.width)
+        {
             return Err(LayoutError::InsufficientSpace);
         }
 

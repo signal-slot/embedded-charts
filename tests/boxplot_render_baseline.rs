@@ -269,22 +269,22 @@ const EXPECTED: [(u64, u32); 8] = [
     (0xbb0430b60d832365, 848),   // bin_default
     (0x9715b1be2f8c7884, 471),   // bin_fixed_nocap
     (0xf2e305a06e138df4, 8097),  // bin_wide_range_bg
-    (0x2bf1922fde869044, 635),   // bin_narrow_clamped
+    (0xf5f8a05fbc325e24, 629),   // bin_narrow_clamped
     (0x347111c0ca5acf68, 7325),  // rgb_default
     (0x145e2126a458e1a5, 1998),  // rgb_fixed_nocap
     (0x2cef99d963b2b01a, 76800), // rgb_wide_range_bg
-    (0xc6519085ae2f0ccd, 5484),  // rgb_narrow_clamped
+    (0x79fd0c864e128061, 5478),  // rgb_narrow_clamped
 ];
 #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
 const EXPECTED: [(u64, u32); 8] = [
     (0xbb0430b60d832365, 848),   // bin_default
     (0x9715b1be2f8c7884, 471),   // bin_fixed_nocap
     (0xf2e305a06e138df4, 8097),  // bin_wide_range_bg
-    (0x2bf1922fde869044, 635),   // bin_narrow_clamped
+    (0xf5f8a05fbc325e24, 629),   // bin_narrow_clamped
     (0x347111c0ca5acf68, 7325),  // rgb_default
     (0x145e2126a458e1a5, 1998),  // rgb_fixed_nocap
     (0x2cef99d963b2b01a, 76800), // rgb_wide_range_bg
-    (0xc6519085ae2f0ccd, 5484),  // rgb_narrow_clamped
+    (0x79fd0c864e128061, 5478),  // rgb_narrow_clamped
 ];
 #[cfg(all(
     feature = "fixed-point",
@@ -294,11 +294,11 @@ const EXPECTED: [(u64, u32); 8] = [
     (0xbb0430b60d832365, 848),   // bin_default
     (0x9715b1be2f8c7884, 471),   // bin_fixed_nocap
     (0xf2e305a06e138df4, 8097),  // bin_wide_range_bg
-    (0x2bf1922fde869044, 635),   // bin_narrow_clamped
+    (0xf5f8a05fbc325e24, 629),   // bin_narrow_clamped
     (0x347111c0ca5acf68, 7325),  // rgb_default
     (0x145e2126a458e1a5, 1998),  // rgb_fixed_nocap
     (0x2cef99d963b2b01a, 76800), // rgb_wide_range_bg
-    (0xc6519085ae2f0ccd, 5484),  // rgb_narrow_clamped
+    (0x79fd0c864e128061, 5478),  // rgb_narrow_clamped
 ];
 #[cfg(all(
     feature = "cordic-math",
@@ -312,11 +312,11 @@ const EXPECTED: [(u64, u32); 8] = [
     (0xbb0430b60d832365, 848),   // bin_default
     (0x9715b1be2f8c7884, 471),   // bin_fixed_nocap
     (0xf2e305a06e138df4, 8097),  // bin_wide_range_bg
-    (0x2bf1922fde869044, 635),   // bin_narrow_clamped
+    (0xf5f8a05fbc325e24, 629),   // bin_narrow_clamped
     (0x347111c0ca5acf68, 7325),  // rgb_default
     (0x145e2126a458e1a5, 1998),  // rgb_fixed_nocap
     (0x2cef99d963b2b01a, 76800), // rgb_wide_range_bg
-    (0xc6519085ae2f0ccd, 5484),  // rgb_narrow_clamped
+    (0x79fd0c864e128061, 5478),  // rgb_narrow_clamped
 ];
 #[cfg(all(
     feature = "integer-math",
@@ -331,11 +331,11 @@ const EXPECTED: [(u64, u32); 8] = [
     (0xbb0430b60d832365, 848),   // bin_default
     (0x9715b1be2f8c7884, 471),   // bin_fixed_nocap
     (0xf2e305a06e138df4, 8097),  // bin_wide_range_bg
-    (0x2bf1922fde869044, 635),   // bin_narrow_clamped
+    (0xf5f8a05fbc325e24, 629),   // bin_narrow_clamped
     (0x347111c0ca5acf68, 7325),  // rgb_default
     (0x145e2126a458e1a5, 1998),  // rgb_fixed_nocap
     (0x2cef99d963b2b01a, 76800), // rgb_wide_range_bg
-    (0xc6519085ae2f0ccd, 5484),  // rgb_narrow_clamped
+    (0x79fd0c864e128061, 5478),  // rgb_narrow_clamped
 ];
 
 // Baselines already on main (frame hashes and per-colour counts).
@@ -632,9 +632,9 @@ mod main_baseline {
     const HASH_DEG2: u64 = 0x9a08751f2d8fc43d;
     const LIT_DEG2: usize = 5;
     const CALLS_DEG2: (usize, usize) = (2, 10);
-    const HASH_OUT: u64 = 0x5982af00d5bb2c6e;
+    const HASH_OUT: u64 = 0x42c135059dd8da12;
     const LIT_OUT: usize = 3072;
-    const CALLS_OUT: (usize, usize) = (17, 3323);
+    const CALLS_OUT: (usize, usize) = (11, 3293);
     const HASH_NOCAP: u64 = 0x3e350be8cfc3a1a0;
     const LIT_NOCAP: usize = 215;
     const CALLS_NOCAP: (usize, usize) = (8, 225);

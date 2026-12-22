@@ -5,6 +5,8 @@
 //! - Animated transitions between data states (with animations feature)
 //! - Professional styling and legends
 //! - Real-world server metrics and energy transition scenarios
+//!
+//! Run with: cargo run --example stacked_line_chart --features "std,stacked-charts"
 
 use embedded_charts::animation::{ChartAnimator, EasingFunction, Progress};
 use embedded_charts::chart::traits::AnimatedChart;
@@ -533,7 +535,7 @@ fn line_intersection_x(start: Point, end: Point, y: i32) -> Option<i32> {
 #[cfg(not(feature = "std"))]
 fn main() {
     println!("⚠️  This visual example requires the 'std' feature to run");
-    println!("   Run with: cargo run --example stacked_line_chart --features std");
+    println!("   Run with: cargo run --example stacked_line_chart --features std,stacked-charts");
     println!("   Add --features animations for animated energy transitions");
 }
 

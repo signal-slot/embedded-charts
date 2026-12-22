@@ -159,38 +159,34 @@ fn demo_monotonic_time_provider() -> ChartResult<()> {
     // Create a monotonic time provider
     let time_provider = MonotonicTimeProvider::new(timer_fn);
 
-    // Create multiple TimeBasedProgress helpers
-    let mut linear_progress = TimeBasedProgress::new(1000);
-    let mut ease_in_progress = TimeBasedProgress::new(1000);
-    let mut ease_out_progress = TimeBasedProgress::new(1000);
-    let mut ease_in_out_progress = TimeBasedProgress::new(1000);
+    // One timeline, shaped by each easing function
+    let mut timeline = TimeBasedProgress::new(1000);
+    let eased =
+        |easing: EasingFunction, progress: u8| easing.apply(progress as f32 / 100.0) * 100.0;
 
-    println!("Created multiple animations with MonotonicTimeProvider");
-    println!("All animations: 1000ms duration, different easing functions");
+    println!("Created a 1000ms timeline with MonotonicTimeProvider");
+    println!("Each step shows the same progress through four easing functions");
 
     // Run animation loop
     let mut step = 0;
     loop {
         step += 1;
 
-        // Get progress for all animations
-        let linear_prog = linear_progress.progress_from_time(&time_provider);
-        let ease_in_prog = ease_in_progress.progress_from_time(&time_provider);
-        let ease_out_prog = ease_out_progress.progress_from_time(&time_provider);
-        let ease_in_out_prog = ease_in_out_progress.progress_from_time(&time_provider);
+        let progress = timeline.progress_from_time(&time_provider);
+        let done = progress >= 100;
 
-        if step % 15 == 0 {
+        if step % 15 == 0 || done {
             println!(
-                "Step {step}: Linear: {linear_prog}%, EaseIn: {ease_in_prog}%, EaseOut: {ease_out_prog}%, EaseInOut: {ease_in_out_prog}%"
+                "Step {step}: Linear: {:.1}%, EaseIn: {:.1}%, EaseOut: {:.1}%, EaseInOut: {:.1}%",
+                eased(EasingFunction::Linear, progress),
+                eased(EasingFunction::EaseIn, progress),
+                eased(EasingFunction::EaseOut, progress),
+                eased(EasingFunction::EaseInOut, progress),
             );
         }
 
         // Check if complete
-        if linear_prog >= 100
-            && ease_in_prog >= 100
-            && ease_out_prog >= 100
-            && ease_in_out_prog >= 100
-        {
+        if done {
             println!("All animations completed!");
             break;
         }

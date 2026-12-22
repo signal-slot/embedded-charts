@@ -7,7 +7,7 @@
 //! ## Available Chart Types
 //!
 //! ### Line Charts (feature: "line")
-//! Multi-series line charts with markers, area filling, and smooth curves:
+//! Line charts of one data series, with markers, area filling, and smooth curves:
 //! ```rust
 //! # #[cfg(feature = "line")]
 //! # fn main() -> Result<(), embedded_charts::error::ChartError> {
@@ -32,7 +32,7 @@
 //! ```
 //!
 //! ### Bar Charts (feature: "bar")
-//! Vertical and horizontal bar charts with customizable spacing:
+//! Vertical and horizontal bar charts of one data series, with customizable spacing:
 //! ```rust,no_run
 //! # #[cfg(feature = "bar")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
@@ -67,7 +67,7 @@
 //! ```
 //!
 //! ### Scatter Charts (feature: "scatter")
-//! Data point visualization with clustering and collision detection:
+//! Data point visualization with collision detection (points are not clustered):
 //! ```rust,no_run
 //! # #[cfg(feature = "scatter")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
@@ -190,17 +190,23 @@
 //!
 //! ## Chart Traits
 //!
-//! All charts implement the core [`Chart`] trait, which provides:
+//! The line, curve, bar, pie, scatter, gauge and stacked charts (including
+//! `AnimatedLineChart` and `AnimatedBarChart`) implement the [`Chart`] trait,
+//! which provides:
 //! - `draw()` - Render the chart to a display target
-//! - `required_size()` - Calculate minimum size requirements
-//! - `data_bounds()` - Get data bounds for scaling
+//! - `data_bounds()` - Returns `ChartResult<()>`, so it gives no bounds. Take them
+//!   from the data, for example with `DataSeries::bounds()`
 //!
-//! Additional traits provide extended functionality:
-//! - [`StylableChart`] - Apply custom styling
-//! - [`AxisChart`] - Configure chart axes
-//! - [`LegendChart`] - Add legends
-//! - `AnimatedChart` - Animation support (feature-gated)
-//! - `StreamingChart` - Real-time data streaming (feature-gated)
+//! The heatmap, box plot and error bar types do not implement [`Chart`]: each has
+//! its own inherent `draw` method. `CustomChart` does not implement it either and
+//! has no draw method.
+//!
+//! Additional traits:
+//! - [`AxisChart`] - Configure chart axes (line and scatter charts)
+//! - `AnimatedChart` - Animation support (feature "animations"; the animated line,
+//!   bar and stacked charts)
+//! - [`StylableChart`], [`LegendChart`] and `StreamingChart` (feature
+//!   "animations") are declared, but no type in this crate implements them
 //!
 //! ## Builder Pattern
 //!

@@ -610,16 +610,16 @@ mod main_baseline {
         check(
             "nan auto",
             &fb,
-            0x5d045ff418ff2385,
-            [1408, 1280, 1280, 128, 0, 0, 0],
+            0x615fa50d2e391345,
+            [1344, 1280, 1280, 128, 0, 0, 64],
         );
         let chart = builder().value_range(0.0, 60.0).build().unwrap();
         let fb = render(&chart, &d);
         check(
             "nan fixed",
             &fb,
-            0x3534b4404215d0c5,
-            [1536, 1216, 1216, 128, 0, 0, 0],
+            0x19c73aabb2bb8685,
+            [1472, 1216, 1216, 128, 0, 0, 64],
         );
     }
 

@@ -10,6 +10,7 @@ use embedded_charts::chart::traits::Margins;
 use embedded_charts::dashboard::{
     DashboardLayout, GridLayout, GridPosition, LayoutPreset, SimpleDashboard,
 };
+use embedded_charts::error::ChartError;
 use embedded_charts::layout::{ChartLayout, ComponentPositioning, LegendPosition, Viewport};
 use embedded_graphics::{geometry::Point, geometry::Size, primitives::Rectangle};
 use proptest::prelude::*;
@@ -202,10 +203,14 @@ proptest! {
         let d = SimpleDashboard::new(rows, cols, spacing);
         let res = d.get_all_viewports::<64>(vp, n);
         let cells = (rows as usize) * (cols as usize);
-        let v = res.unwrap();
-        prop_assert_eq!(v.len(), n.min(cells));
-        for r in v.iter() {
-            prop_assert!(contains(&vp, r), "{:?} not in {:?}", r, vp);
+        if n > cells {
+            prop_assert_eq!(res, Err(ChartError::InvalidConfiguration));
+        } else {
+            let v = res.unwrap();
+            prop_assert_eq!(v.len(), n);
+            for r in v.iter() {
+                prop_assert!(contains(&vp, r), "{:?} not in {:?}", r, vp);
+            }
         }
     }
 

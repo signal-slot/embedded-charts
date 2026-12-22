@@ -48,6 +48,36 @@ fn draw_area_of(margins: Margins, viewport: Rectangle) -> Rectangle {
     Rectangle::new(Point::new(x, y), Size::new(width, height))
 }
 
+/// Fill `viewport` with the config's background colour, if it has one. A
+/// viewport reaching beyond +-2^20 is not a display and is not filled: a
+/// target without a fast fill would walk every pixel of it.
+fn fill_background<C, D>(
+    config: &ChartConfig<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    const LIMIT: i64 = 1 << 20;
+    let x = viewport.top_left.x as i64;
+    let y = viewport.top_left.y as i64;
+    if let Some(color) = config.background_color {
+        if x >= -LIMIT
+            && y >= -LIMIT
+            && x + viewport.size.width as i64 <= LIMIT
+            && y + viewport.size.height as i64 <= LIMIT
+        {
+            viewport
+                .into_styled(PrimitiveStyle::with_fill(color))
+                .draw(target)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
+    }
+    Ok(())
+}
+
 /// Multi-layer data structure for stacked charts
 #[derive(Debug, Clone)]
 pub struct StackedData<T: Copy + Clone + DataPoint, const N: usize> {
@@ -70,15 +100,26 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     }
 
     /// Add a new layer to the stack
+    ///
+    /// The `label` can be at most 32 bytes of UTF-8 and the stack holds at most
+    /// 8 layers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::MemoryFull`] when the label is longer than 32 bytes
+    /// or the stack is full. A failed call leaves the stack unchanged.
     pub fn add_layer(
         &mut self,
         data: crate::data::series::StaticDataSeries<T, N>,
         label: &str,
         color: Rgb565,
     ) -> ChartResult<()> {
+        // Everything that can fail on its own is done before the first push;
+        // the three lists have equal lengths, so the later pushes then fit.
+        let label = heapless::String::try_from(label).map_err(|_| ChartError::MemoryFull)?;
         self.layers.push(data).map_err(|_| ChartError::MemoryFull)?;
         self.labels
-            .push(heapless::String::try_from(label).map_err(|_| ChartError::MemoryFull)?)
+            .push(label)
             .map_err(|_| ChartError::MemoryFull)?;
         self.colors
             .push(color)
@@ -307,6 +348,9 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
 }
 
 /// Animated stacked bar chart implementation
+///
+/// Drawing fills the viewport with the `background_color` of the config passed
+/// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedBarChart<C: PixelColor> {
     /// Current animated data (interpolated cumulative values)
@@ -324,11 +368,17 @@ pub struct AnimatedStackedBarChart<C: PixelColor> {
 /// Bar width configuration for stacked charts
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StackedBarWidth {
-    /// Automatic width based on available space
+    /// Equal bars sharing the width that is left after the spacing between
+    /// them: `(width - total spacing) / bars`. With a non-zero spacing a bar is
+    /// at least 1 pixel wide, so every bar is drawn whenever they can all fit;
+    /// bars past the right edge of the drawing area are not drawn. With zero
+    /// spacing and more bars than pixels the width is 0 and no bar is drawn.
     Auto,
-    /// Fixed width in pixels
+    /// Fixed width in pixels, at most the width of the drawing area
     Fixed(u32),
-    /// Percentage of available space (0.0 to 1.0)
+    /// Width of each bar as a share (0.0 to 1.0) of the width of the whole
+    /// drawing area. It is not divided by the number of bars and does not
+    /// subtract the spacing; bars that do not fit are clipped or not drawn.
     Percentage(f32),
 }
 
@@ -350,6 +400,21 @@ where
     /// Create a builder for configuring the animated stacked bar chart
     pub fn builder() -> AnimatedStackedBarChartBuilder<C> {
         AnimatedStackedBarChartBuilder::new()
+    }
+
+    /// Set the chart configuration, used when [`Self::config`] is passed to
+    /// `draw`.
+    pub fn set_config(&mut self, config: ChartConfig<C>) {
+        self.config = config;
+    }
+
+    /// Get the chart configuration: the builder's settings, or the last one
+    /// given to [`Self::set_config`].
+    ///
+    /// `draw` uses only the config passed to it; pass this one to draw with the
+    /// stored settings: `chart.draw(&data, chart.config(), viewport, target)`.
+    pub fn config(&self) -> &ChartConfig<C> {
+        &self.config
     }
 
     /// Set the bar width configuration
@@ -374,8 +439,12 @@ where
                 if bar_count == 0 {
                     return 0;
                 }
-                // Simple auto-sizing without spacing
-                available_width / (bar_count as u32).max(1)
+                let bars = bar_count as u32;
+                if self.spacing == 0 {
+                    return available_width / bars;
+                }
+                let total_spacing = self.spacing.saturating_mul(bars - 1);
+                (available_width.saturating_sub(total_spacing) / bars).max(1)
             }
             StackedBarWidth::Fixed(width) => width.min(available_width),
             StackedBarWidth::Percentage(pct) => {
@@ -504,6 +573,8 @@ where
 
         // Find the maximum total value for scaling
         let max_total = data.max_total(data_point_count);
+
+        fill_background(config, viewport, target)?;
 
         if draw_area.size.width == 0 || draw_area.size.height == 0 {
             return Ok(());
@@ -657,18 +728,27 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.config.title = heapless::String::try_from(title).ok();
         self
     }
 
     /// Set the background color
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn background_color(mut self, color: C) -> Self {
         self.config.background_color = Some(color);
         self
     }
 
     /// Set the margins
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
@@ -695,13 +775,16 @@ where
 }
 
 /// Animated stacked line chart (area chart) implementation
+///
+/// Drawing fills the viewport with the `background_color` of the config passed
+/// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedLineChart<C: PixelColor> {
     /// Current animated data (interpolated cumulative values)
     current_data: Option<StackedData<crate::data::point::Point2D, 256>>,
     /// Chart configuration
     config: ChartConfig<C>,
-    /// Whether to smooth the lines (bezier curves)
+    /// Requested line smoothing; stored but not used yet
     smooth_lines: bool,
     /// Line width for area boundaries
     line_width: u32,
@@ -729,7 +812,25 @@ where
         AnimatedStackedLineChartBuilder::new()
     }
 
+    /// Set the chart configuration, used when [`Self::config`] is passed to
+    /// `draw`.
+    pub fn set_config(&mut self, config: ChartConfig<C>) {
+        self.config = config;
+    }
+
+    /// Get the chart configuration: the builder's settings, or the last one
+    /// given to [`Self::set_config`].
+    ///
+    /// `draw` uses only the config passed to it; pass this one to draw with the
+    /// stored settings: `chart.draw(&data, chart.config(), viewport, target)`.
+    pub fn config(&self) -> &ChartConfig<C> {
+        &self.config
+    }
+
     /// Set whether to smooth the lines
+    ///
+    /// This has no effect today: the flag is stored, but the lines are always
+    /// drawn as straight segments.
     pub fn set_smooth_lines(&mut self, smooth: bool) {
         self.smooth_lines = smooth;
     }
@@ -812,6 +913,11 @@ where
 
         if data_point_count == 0 {
             return Ok(());
+        }
+
+        // Under the chart; data that is rejected below draws nothing at all.
+        if data.check_equal_layer_lengths().is_ok() {
+            fill_background(config, viewport, target)?;
         }
 
         if draw_area.size.width == 0 || draw_area.size.height == 0 {
@@ -1058,6 +1164,9 @@ where
     }
 
     /// Set whether to smooth the lines
+    ///
+    /// This has no effect today: the flag is stored, but the lines are always
+    /// drawn as straight segments.
     pub fn smooth_lines(mut self, smooth: bool) -> Self {
         self.smooth_lines = smooth;
         self
@@ -1076,18 +1185,27 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.config.title = heapless::String::try_from(title).ok();
         self
     }
 
     /// Set the background color
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn background_color(mut self, color: C) -> Self {
         self.config.background_color = Some(color);
         self
     }
 
     /// Set the margins
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
@@ -1183,15 +1301,18 @@ mod tests {
     fn test_bar_width_calculation() {
         let chart = AnimatedStackedBarChart::<Rgb565>::new();
 
-        // Test auto width (simple division, no spacing considered)
+        // Auto width subtracts the default spacing of 5
         let width = chart.calculate_bar_width(400, 4);
-        assert_eq!(width, 100); // 400 / 4 = 100
+        assert_eq!(width, 96); // (400 - 3 * 5) / 4
 
-        // Test with spacing (spacing doesn't affect auto calculation in current implementation)
         let mut chart_with_spacing = AnimatedStackedBarChart::<Rgb565>::new();
         chart_with_spacing.set_spacing(10);
         let width = chart_with_spacing.calculate_bar_width(400, 4);
-        assert_eq!(width, 100); // 400 / 4 = 100 (spacing not considered in auto mode)
+        assert_eq!(width, 92); // (400 - 3 * 10) / 4
+
+        chart_with_spacing.set_spacing(0);
+        let width = chart_with_spacing.calculate_bar_width(400, 4);
+        assert_eq!(width, 100); // 400 / 4
     }
 
     #[test]

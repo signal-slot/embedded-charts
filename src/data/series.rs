@@ -88,6 +88,19 @@ pub trait DataSeries {
     fn get(&self, index: usize) -> Option<Self::Item>;
 }
 
+/// Copy the longest prefix of `label` that fits in 32 bytes and ends on a
+/// UTF-8 character boundary.
+fn truncated_label(label: &str) -> heapless::String<32> {
+    let mut string = heapless::String::new();
+    let mut end = label.len().min(string.capacity());
+    while !label.is_char_boundary(end) {
+        end -= 1;
+    }
+    // At most `capacity()` bytes, so this cannot fail.
+    let _ = string.push_str(&label[..end]);
+    string
+}
+
 /// A static data series with compile-time capacity bounds
 #[derive(Debug, Clone)]
 pub struct StaticDataSeries<T, const N: usize>
@@ -110,19 +123,23 @@ where
         }
     }
 
-    /// Create a new static data series with a label
+    /// Create a new static data series with a label.
+    ///
+    /// Labels hold at most 32 bytes of UTF-8; a longer `label` is truncated at
+    /// a character boundary, as by [`set_label`](Self::set_label).
     pub fn with_label(label: &str) -> Self {
         let mut series = Self::new();
         series.set_label(label);
         series
     }
 
-    /// Set the label for this series
+    /// Set the label for this series, replacing any existing one.
+    ///
+    /// Labels hold at most 32 bytes of UTF-8. A longer `label` is truncated
+    /// to its longest prefix of at most 32 bytes that ends on a character
+    /// boundary, so a multi-byte character across the limit is dropped whole.
     pub fn set_label(&mut self, label: &str) {
-        let mut string = heapless::String::new();
-        if string.push_str(label).is_ok() {
-            self.label = Some(string);
-        }
+        self.label = Some(truncated_label(label));
     }
 
     /// Get the label for this series
@@ -432,6 +449,10 @@ where
     /// [`add_series`](Self::add_series) with an empty series, but the series
     /// is never built on the caller's stack and moved in. Its index is
     /// `series_count() - 1` after the call.
+    ///
+    /// An empty `label` leaves the series unlabelled. Labels hold at most 32
+    /// bytes of UTF-8; a longer one is truncated at a character boundary, as by
+    /// [`StaticDataSeries::set_label`].
     pub fn push_series(&mut self, label: &str) -> DataResult<&mut StaticDataSeries<T, POINTS>> {
         if self.series.is_full() {
             return Err(DataError::BufferFull);
@@ -537,19 +558,23 @@ where
         }
     }
 
-    /// Create a new sliding window series with a label
+    /// Create a new sliding window series with a label.
+    ///
+    /// Labels hold at most 32 bytes of UTF-8; a longer `label` is truncated at
+    /// a character boundary, as by [`set_label`](Self::set_label).
     pub fn with_label(label: &str) -> Self {
         let mut series = Self::new();
         series.set_label(label);
         series
     }
 
-    /// Set the label for this series
+    /// Set the label for this series, replacing any existing one.
+    ///
+    /// Labels hold at most 32 bytes of UTF-8. A longer `label` is truncated
+    /// to its longest prefix of at most 32 bytes that ends on a character
+    /// boundary, so a multi-byte character across the limit is dropped whole.
     pub fn set_label(&mut self, label: &str) {
-        let mut string = heapless::String::new();
-        if string.push_str(label).is_ok() {
-            self.label = Some(string);
-        }
+        self.label = Some(truncated_label(label));
     }
 
     /// Get the label for this series

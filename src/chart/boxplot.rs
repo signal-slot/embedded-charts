@@ -5,6 +5,21 @@
 //! after margins. Each category shows a box from `q1` to `q3`, a median line,
 //! whiskers to `min` and `max`, and whisker caps.
 //!
+//! # Values outside a fixed range
+//!
+//! A range derived from the data holds every `min` and `max`. With a fixed
+//! [`value_range`](BoxPlotChartBuilder::value_range), values outside it are
+//! clipped, never drawn as if they lay on its edge:
+//!
+//! - a whisker is cut at the plot edge;
+//! - a whisker cap is not drawn if its value (`min` or `max`) is outside;
+//! - the box is cut at the plot edge;
+//! - the median line is drawn only if the median is inside;
+//! - a category completely outside draws nothing but keeps its slot.
+//!
+//! Values exactly on the range limits count as inside. Nothing marks a clipped
+//! value.
+//!
 //! All storage is `heapless` and only basic `f32` arithmetic is used, so the
 //! module works without an allocator and with every math backend.
 //!
@@ -308,6 +323,12 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             bottom.saturating_sub((t * span + 0.5) as i32)
         };
 
+        // Only a fixed range can leave values outside (see the module docs).
+        let below = |v: f32| self.value_range.is_some_and(|(lo, _)| v < lo);
+        let above = |v: f32| self.value_range.is_some_and(|(_, hi)| v > hi);
+        // True if nothing between `a` and `b` is inside the range.
+        let outside = |a: f32, b: f32| (below(a) && below(b)) || (above(a) && above(b));
+
         let slot_w = area.size.width / data.len() as u32;
         if slot_w == 0 {
             return Err(ChartError::InvalidConfiguration);
@@ -333,28 +354,36 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 map_y(s.min),
             );
             let wc = self.style.whisker_color;
-            // Whiskers (outside the box only)
-            if y_q3 > y_max {
+            // Whiskers (outside the box only). The row at a box end belongs to
+            // the box, unless that end is beyond the range and the box stops
+            // short of the edge row (or is not drawn at all).
+            let upper = (y_q3 - y_max).saturating_add(i32::from(below(s.q3)));
+            if upper > 0 && !outside(s.q3, s.max) {
                 fill(
                     target,
                     Point::new(cx, y_max),
-                    Size::new(1, (y_q3 - y_max) as u32),
+                    Size::new(1, upper as u32),
                     wc,
                 )?;
             }
-            if y_min > y_q1 {
+            let lower = (y_min - y_q1).saturating_add(i32::from(above(s.q1)));
+            if lower > 0 && !outside(s.min, s.q1) {
+                let start = y_q1.saturating_add(i32::from(!above(s.q1)));
                 fill(
                     target,
-                    Point::new(cx, y_q1.saturating_add(1)),
-                    Size::new(1, (y_min - y_q1) as u32),
+                    Point::new(cx, start),
+                    Size::new(1, lower as u32),
                     wc,
                 )?;
             }
             // Caps
             if cap_w > 0 {
                 let x = cx.saturating_sub((cap_w / 2).min(i32::MAX as u32) as i32);
-                fill(target, Point::new(x, y_max), Size::new(cap_w, 1), wc)?;
-                fill(target, Point::new(x, y_min), Size::new(cap_w, 1), wc)?;
+                for (v, y) in [(s.max, y_max), (s.min, y_min)] {
+                    if !(below(v) || above(v)) {
+                        fill(target, Point::new(x, y), Size::new(cap_w, 1), wc)?;
+                    }
+                }
             }
             // Box and median (unordered quartiles still give a positive height)
             let bx = cx.saturating_sub((box_w / 2).min(i32::MAX as u32) as i32);
@@ -363,18 +392,22 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             } else {
                 (y_q1, y_q3)
             };
-            fill(
-                target,
-                Point::new(bx, box_top),
-                Size::new(box_w, (box_bottom - box_top + 1) as u32),
-                self.style.box_color,
-            )?;
-            fill(
-                target,
-                Point::new(bx, y_med),
-                Size::new(box_w, 1),
-                self.style.median_color,
-            )?;
+            if !outside(s.q1, s.q3) {
+                fill(
+                    target,
+                    Point::new(bx, box_top),
+                    Size::new(box_w, (box_bottom - box_top + 1) as u32),
+                    self.style.box_color,
+                )?;
+            }
+            if !(below(s.median) || above(s.median)) {
+                fill(
+                    target,
+                    Point::new(bx, y_med),
+                    Size::new(box_w, 1),
+                    self.style.median_color,
+                )?;
+            }
         }
         Ok(())
     }
@@ -468,6 +501,11 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChartBuilder<C> {
     }
 
     /// Use a fixed value range instead of deriving it from the data.
+    ///
+    /// Values outside it are clipped: whiskers and boxes are cut at the plot
+    /// edge, a cap or median line whose value is outside is not drawn, and a
+    /// category completely outside draws nothing but keeps its slot. Values on
+    /// the limits are inside.
     pub fn value_range(mut self, min: f32, max: f32) -> Self {
         self.value_range = Some((min, max));
         self

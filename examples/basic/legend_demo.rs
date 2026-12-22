@@ -12,7 +12,7 @@
 //! - Proper chart area adjustment for all legends
 //! - Different styling for each legend position
 //!
-//! Run with: cargo run --example legend_demo --features std,fonts
+//! Run with: cargo run --example legend_demo --features "std,line"
 
 use embedded_charts::legend::{types::SymbolShape, LegendMargins};
 use embedded_charts::legend::{
@@ -243,8 +243,6 @@ where
 
     Ok(())
 }
-
-/// Simple chart demo for when fonts feature is not available
 
 #[cfg(not(feature = "std"))]
 fn main() {

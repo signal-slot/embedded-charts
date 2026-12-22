@@ -1477,8 +1477,10 @@ pub fn embedded_charts::chart::AnimatedLineChartBuilder<C>::default() -> Self
 pub struct embedded_charts::chart::AnimatedStackedBarChart<C: embedded_graphics_core::pixelcolor::PixelColor>
 impl<C> embedded_charts::chart::AnimatedStackedBarChart<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::builder() -> embedded_charts::chart::AnimatedStackedBarChartBuilder<C>
+pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::config(&self) -> &embedded_charts::chart::ChartConfig<C>
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::new() -> Self
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_bar_width(&mut self, embedded_charts::chart::StackedBarWidth)
+pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_config(&mut self, embedded_charts::chart::ChartConfig<C>)
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_frame_rate(&mut self, u32)
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_spacing(&mut self, u32)
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::chart::AnimatedStackedBarChart<C>
@@ -1512,8 +1514,10 @@ pub fn embedded_charts::chart::AnimatedStackedBarChartBuilder<C>::default() -> S
 pub struct embedded_charts::chart::AnimatedStackedLineChart<C: embedded_graphics_core::pixelcolor::PixelColor>
 impl<C> embedded_charts::chart::AnimatedStackedLineChart<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::builder() -> embedded_charts::chart::AnimatedStackedLineChartBuilder<C>
+pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::config(&self) -> &embedded_charts::chart::ChartConfig<C>
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::frame_rate(&self) -> u32
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::new() -> Self
+pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_config(&mut self, embedded_charts::chart::ChartConfig<C>)
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_frame_rate(&mut self, u32)
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_line_width(&mut self, u32)
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_smooth_lines(&mut self, bool)
@@ -7184,8 +7188,10 @@ impl core::marker::StructuralPartialEq for embedded_charts::chart::StackedBarWid
 pub struct embedded_charts::prelude::AnimatedStackedBarChart<C: embedded_graphics_core::pixelcolor::PixelColor>
 impl<C> embedded_charts::chart::AnimatedStackedBarChart<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::builder() -> embedded_charts::chart::AnimatedStackedBarChartBuilder<C>
+pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::config(&self) -> &embedded_charts::chart::ChartConfig<C>
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::new() -> Self
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_bar_width(&mut self, embedded_charts::chart::StackedBarWidth)
+pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_config(&mut self, embedded_charts::chart::ChartConfig<C>)
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_frame_rate(&mut self, u32)
 pub fn embedded_charts::chart::AnimatedStackedBarChart<C>::set_spacing(&mut self, u32)
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::chart::AnimatedStackedBarChart<C>
@@ -7219,8 +7225,10 @@ pub fn embedded_charts::chart::AnimatedStackedBarChartBuilder<C>::default() -> S
 pub struct embedded_charts::prelude::AnimatedStackedLineChart<C: embedded_graphics_core::pixelcolor::PixelColor>
 impl<C> embedded_charts::chart::AnimatedStackedLineChart<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::builder() -> embedded_charts::chart::AnimatedStackedLineChartBuilder<C>
+pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::config(&self) -> &embedded_charts::chart::ChartConfig<C>
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::frame_rate(&self) -> u32
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::new() -> Self
+pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_config(&mut self, embedded_charts::chart::ChartConfig<C>)
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_frame_rate(&mut self, u32)
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_line_width(&mut self, u32)
 pub fn embedded_charts::chart::AnimatedStackedLineChart<C>::set_smooth_lines(&mut self, bool)

@@ -340,10 +340,9 @@ const INTEGER: Table = [
     ("full_max_bg_r24", [0, 0, 63, 902, 77, 13038]),
 ];
 
-/// No math backend at all: `Number` is `f32` on the fallback math path, whose
-/// sine and cosine are constants. The arcs are then the exact ring in
-/// `fill_solid` row spans (the line segments of 0.4.0 all collapsed onto one
-/// point there). Still spans, never per-pixel.
+/// No math backend at all: `Number` is `f32` on the fallback math path, and
+/// `gauge.rs` draws the arcs as the exact ring in `fill_solid` row spans there
+/// rather than as line segments. Still spans, never per-pixel.
 #[cfg(not(any(
     feature = "floating-point",
     feature = "libm-math",
@@ -352,25 +351,25 @@ const INTEGER: Table = [
     feature = "integer-math"
 )))]
 const NO_BACKEND: Table = [
-    ("semi_min_r40", [0, 0, 0, 0, 96, 1251]),
-    ("semi_mid_bg_r40", [0, 0, 0, 0, 97, 13539]),
-    ("semi_mid_zone_r40", [0, 0, 0, 0, 96, 1251]),
-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 148, 14037]),
-    ("full_mid_r40", [0, 0, 0, 0, 182, 2247]),
-    ("full_max_bg_r40", [0, 0, 0, 0, 183, 14535]),
-    ("semi_min_r24", [0, 0, 0, 0, 63, 815]),
-    ("semi_mid_bg_r24", [0, 0, 0, 0, 64, 13103]),
-    ("semi_mid_zone_r24", [0, 0, 0, 0, 63, 815]),
-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 99, 13396]),
-    ("full_mid_r24", [0, 0, 0, 0, 117, 1401]),
-    ("full_max_bg_r24", [0, 0, 0, 0, 118, 13689]),
+    ("semi_min_r40", [0, 0, 0, 0, 107, 1253]),
+    ("semi_mid_bg_r40", [0, 0, 0, 0, 112, 13541]),
+    ("semi_mid_zone_r40", [0, 0, 0, 0, 116, 1253]),
+    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 155, 14028]),
+    ("full_mid_r40", [0, 0, 0, 0, 185, 2258]),
+    ("full_max_bg_r40", [0, 0, 0, 0, 189, 14546]),
+    ("semi_min_r24", [0, 0, 0, 0, 75, 817]),
+    ("semi_mid_bg_r24", [0, 0, 0, 0, 76, 13105]),
+    ("semi_mid_zone_r24", [0, 0, 0, 0, 80, 817]),
+    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 104, 13394]),
+    ("full_mid_r24", [0, 0, 0, 0, 120, 1412]),
+    ("full_max_bg_r24", [0, 0, 0, 0, 121, 13700]),
 ];
 
 /// How far a backend's per-scenario call count may drift from `floating-point`
 /// before the test calls it an outlier. The backends round the arc end points
 /// differently, which moves the edges of the line segments and with them the
 /// number of runs: observed worst cases are 5 calls under `libm-math` and
-/// `integer-math`, 29 under `cordic-math`, 9 under `fixed-point` and 34
+/// `integer-math`, 29 under `cordic-math`, 9 under `fixed-point` and 27
 /// without a backend (which draws the exact ring instead), out of 61..202.
 /// A per-pixel fallback would be thousands of calls.
 const MAX_CALL_DRIFT: usize = 64;

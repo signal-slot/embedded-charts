@@ -34,6 +34,16 @@ fn main() -> ChartResult<()> {
 
     let renderer = StandardLegendRenderer::new();
 
+    // Print data information once, not on every frame
+    utils::print_series_info(&temperature_data, "Temperature");
+    let (min, max) = temperature_data
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), point| {
+            (min.min(point.y), max.max(point.y))
+        });
+    println!("🌡️  Temperature range: {min:.1}°C to {max:.1}°C over 24 hours");
+    println!("📊 Chart shows realistic daily temperature cycle");
+
     // Use the common animated example runner with auto-legend
     common::window::run(
         WindowConfig::new("Temperature Monitor")
@@ -48,15 +58,7 @@ fn main() -> ChartResult<()> {
                 viewport,
                 display,
                 layout::ChartWithLegend::new(&legend, &renderer),
-            )?;
-
-            // Print data information
-            utils::print_series_info(&temperature_data, "Temperature");
-
-            println!("🌡️  Temperature range: 15°C to 30°C over 24 hours");
-            println!("📊 Chart shows realistic daily temperature cycle");
-
-            Ok(())
+            )
         },
     )
 }

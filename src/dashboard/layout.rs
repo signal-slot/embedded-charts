@@ -17,6 +17,19 @@ pub enum DashboardLayout {
 
 impl DashboardLayout {
     /// Calculate viewports for all panels based on the layout strategy
+    ///
+    /// A grid layout returns one rectangle per panel, filling cells in
+    /// row-major order; a grid with zero `rows` or `cols` counts that as one.
+    /// A `panel_count` of zero gives an empty list.
+    ///
+    /// # Errors
+    ///
+    /// - `InvalidConfiguration` if `panel_count` is larger than `rows * cols`,
+    ///   or if the layout is `Flexible` (not implemented).
+    /// - `MemoryFull` if the panels fit the grid but `panel_count` exceeds
+    ///   [`MAX_DASHBOARD_CHARTS`].
+    ///
+    /// When both limits are exceeded the result is `InvalidConfiguration`.
     pub fn calculate_viewports(
         &self,
         total_viewport: Rectangle,
