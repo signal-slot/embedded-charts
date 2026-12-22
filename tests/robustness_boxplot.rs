@@ -37,6 +37,11 @@ fn margins() -> impl Strategy<Value = Margins> {
     ]
 }
 
+/// Cap widths from none to far wider than any viewport.
+fn wide_cap() -> impl Strategy<Value = u32> {
+    prop_oneof![0u32..2000, any::<u32>(), Just(u32::MAX)]
+}
+
 fn chart_with(
     width: u8,
     cap: u32,
@@ -131,15 +136,13 @@ proptest! {
     }
 
     // Normal viewport: everything must stay inside it (raw, unordered and
-    // non-finite stats included). Intended exception: `cap_width` is a user
-    // pixel size that is not clamped to the slot, so a cap wider than the
-    // slot spills over; caps are therefore limited to 1 px here and wide caps
-    // are covered by the no-panic properties.
+    // non-finite stats included). `cap_width` is not limited to the slot, but
+    // caps are cut at the plot edges, so any width is allowed here.
     #[test]
     fn draw_normal_viewport_stays_inside(
         stats in proptest::collection::vec(raw_stats(), 0..12),
         vp in normal_viewport(), m in margins(),
-        width in any::<u8>(), cap in 0u32..=1, spacing in 0u32..40, frac in 0.0f32..=1.0,
+        width in any::<u8>(), cap in wide_cap(), spacing in 0u32..40, frac in 0.0f32..=1.0,
         range in proptest::option::of((adversarial_f32(), adversarial_f32())),
     ) {
         if let Some(c) = chart_with(width, cap, spacing, frac, range, m) {
@@ -147,12 +150,12 @@ proptest! {
         }
     }
 
-    // Wide caps and extreme spacing: no panic (pixels may spill, see above).
+    // Wide caps and extreme spacing.
     #[test]
     fn draw_wide_caps(stats in proptest::collection::vec(raw_stats(), 0..12),
-                      vp in normal_viewport(), cap in 0u32..2000, spacing in any::<u32>()) {
+                      vp in normal_viewport(), cap in wide_cap(), spacing in any::<u32>()) {
         if let Some(c) = chart_with(1, cap, spacing, 1.0, None, Margins::all(0)) {
-            draw_all::<16>(&c, &stats, vp, false);
+            draw_all::<16>(&c, &stats, vp, true);
         }
     }
 
