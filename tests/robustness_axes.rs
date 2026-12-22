@@ -549,3 +549,20 @@ fn regression_patterned_lines_far_from_origin() {
         }
     }
 }
+
+/// `CustomGrid::spacing` summed `(b - a).abs()` in `i32`: the difference
+/// of two far-apart positions, its absolute value and the sum overflowed.
+#[test]
+fn regression_custom_grid_spacing() {
+    let g = CustomGrid::<Rgb565>::new(GridOrientation::Horizontal).with_lines(&[i32::MAX, -1]);
+    assert_eq!(g.spacing(), 2_147_483_648.0);
+    let g = CustomGrid::<Rgb565>::new(GridOrientation::Vertical).with_lines(&[
+        i32::MIN,
+        i32::MAX,
+        i32::MIN,
+        i32::MAX,
+    ]);
+    assert_eq!(g.spacing(), 4_294_967_295.0);
+    let g = CustomGrid::<Rgb565>::new(GridOrientation::Vertical).with_lines(&[10, 30, 20]);
+    assert_eq!(g.spacing(), 15.0);
+}
