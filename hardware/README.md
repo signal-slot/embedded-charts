@@ -174,9 +174,10 @@ so for a run it may name only features the firmware crate has (as committed,
 `floating-point` and `shield` for `frdm-mcxa153` and none for
 `m5stack-core-basic`). `check` passes it to the reference, where it may name
 math backends only (see "Checking a run without a camera"); put `shield` in
-`RUN_FW_FEATURES`. Backends can give different `draw=` values, so compare a
-run only with a reference of the same backend. Build the reference and the
-firmware from the same commit.
+`RUN_FW_FEATURES`. With a reference file (see "Checking a run without a
+camera") `check` does not use `RUN_FEATURES`. Backends can give different
+`draw=` values, so compare a run only with a reference of the same backend.
+Build the reference and the firmware from the same commit.
 
 ## Running over USB/IP with hardware/run.sh
 
@@ -264,9 +265,13 @@ reference with that backend (adding `--no-default-features`, because
 RUN_FEATURES=libm-math hardware/run.sh check frdm-mcxa153 mcxa.log
 ```
 
-A reference file for another backend needs the same switches:
-`cargo run ... --no-default-features --features libm-math --example reference
--- <board> <command>`.
+Or make the reference file yourself; it needs the same switches:
+
+```sh
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --no-default-features --features libm-math \
+    --example reference -- frdm-mcxa153 > ref.log
+hardware/run.sh check frdm-mcxa153 mcxa.log ref.log
+```
 
 ## Image sizes
 
