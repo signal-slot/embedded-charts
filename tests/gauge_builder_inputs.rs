@@ -69,7 +69,7 @@ fn build_both_ways(min: f32, max: f32) -> [ChartResult<GaugeChart<Rgb565>>; 2] {
 }
 
 #[test]
-fn range_that_is_not_finite_or_empty_is_rejected() {
+fn range_that_is_empty_or_has_no_finite_span_is_rejected() {
     let ranges = [
         (f32::NAN, 100.0),
         (0.0, f32::NAN),
@@ -83,6 +83,8 @@ fn range_that_is_not_finite_or_empty_is_rejected() {
         (0.0, -0.0),
         (42.0, 42.0),
         (f32::MAX, f32::MAX),
+        (f32::MIN, f32::MAX),
+        (f32::MAX, f32::MIN),
     ];
     for (min, max) in ranges {
         for result in build_both_ways(min, max) {
@@ -102,7 +104,7 @@ fn any_other_range_is_accepted() {
         (-50.0, -10.0),
         (1.0, 1.0 + f32::EPSILON),
         (0.0, f32::MIN_POSITIVE),
-        (f32::MIN, f32::MAX),
+        (0.0, f32::MAX),
     ];
     for (min, max) in ranges {
         for result in build_both_ways(min, max) {

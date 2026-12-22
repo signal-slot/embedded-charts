@@ -1,9 +1,9 @@
 //! Extreme gauge inputs must not panic on any math backend.
 //!
 //! The gauge once panicked under `integer-math` ("attempt to exponentiate with
-//! overflow") for huge radii and needle widths. A value range that is not finite
-//! or is empty must be rejected by `build()`; every other case must build, and
-//! its draw must return (Ok or Err) without panicking.
+//! overflow") for huge radii and needle widths. A value range that is empty or
+//! whose span is not finite must be rejected by `build()`; every other case
+//! must build, and its draw must return (Ok or Err) without panicking.
 //!
 //! The extreme viewport, radius and needle-width cases once panicked
 //! (overflow in `src/chart/gauge.rs`, in embedded-graphics point arithmetic,
@@ -78,7 +78,7 @@ fn try_draw(
         b = b.value_range(lo, hi);
     }
     let result = b.build();
-    if range.is_some_and(|(lo, hi)| !lo.is_finite() || !hi.is_finite() || lo == hi) {
+    if range.is_some_and(|(lo, hi)| !(hi - lo).is_finite() || lo == hi) {
         assert!(matches!(result, Err(ChartError::InvalidConfiguration)));
         return;
     }

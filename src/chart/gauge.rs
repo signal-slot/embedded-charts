@@ -1266,7 +1266,9 @@ where
     /// 100, are not drawn.
     ///
     /// [`build`](Self::build) returns [`ChartError::InvalidConfiguration`] if
-    /// `min` or `max` is NaN or infinite, or if the two are equal.
+    /// `min` or `max` is NaN or infinite, if the two are equal, or if they are
+    /// so far apart that `max - min` overflows an `f32` (as in
+    /// `f32::MIN..f32::MAX`), in either order.
     pub fn value_range(mut self, min: f32, max: f32) -> Self {
         self.value_range = ValueRange { min, max };
         self
@@ -1351,8 +1353,9 @@ where
     ///
     /// # Errors
     ///
-    /// [`ChartError::InvalidConfiguration`] if the value range is not finite
-    /// or is empty (see [`value_range`](Self::value_range)).
+    /// [`ChartError::InvalidConfiguration`] if the value range or its span is
+    /// not finite, or the range is empty (see
+    /// [`value_range`](Self::value_range)).
     // Inlined so that a caller with a constant range keeps no second copy
     // of the chart on its stack: the check then compiles away.
     #[inline(always)]
@@ -1395,10 +1398,10 @@ where
     }
 }
 
-/// Rejects a value range that is not finite or is empty: the check behind
-/// both `build` functions.
+/// Rejects a value range that is empty, or whose span is not finite: the
+/// check behind both `build` functions.
 fn check_value_range(ValueRange { min, max }: ValueRange) -> ChartResult<()> {
-    if !min.is_finite() || !max.is_finite() || min == max {
+    if !(max - min).is_finite() || min == max {
         return Err(ChartError::InvalidConfiguration);
     }
     Ok(())

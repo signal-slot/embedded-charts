@@ -27,15 +27,16 @@ fn series(value: f32) -> StaticDataSeries<Point2D, 1> {
     data
 }
 
-/// Builds `builder` with the range `min..max`: `None` for a range that is not
-/// finite or is empty, which must be rejected. Any other range must build.
+/// Builds `builder` with the range `min..max`: `None` for a range that is
+/// empty or whose span is not finite (which includes a bound that is not),
+/// which must be rejected. Any other range must build.
 fn build_for_range(
     builder: GaugeChartBuilder<Rgb565>,
     min: f32,
     max: f32,
 ) -> Option<GaugeChart<Rgb565>> {
     let result = builder.value_range(min, max).build();
-    if min.is_finite() && max.is_finite() && min != max {
+    if (max - min).is_finite() && min != max {
         Some(result.unwrap())
     } else {
         assert!(matches!(result, Err(ChartError::InvalidConfiguration)));
