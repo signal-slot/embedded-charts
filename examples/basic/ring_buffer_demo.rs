@@ -131,12 +131,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // Draw moving average
             if let Some(avg) = streaming_buffer.moving_average(20) {
-                draw_indicator(&mut display, "Moving Avg (20)", avg.y, Rgb565::GREEN, 650)?;
+                draw_indicator(&mut display, "Moving Avg (20)", avg.y, Rgb565::GREEN, 290)?;
             }
 
             // Draw rate of change
             if let Some(rate) = streaming_buffer.rate_of_change() {
-                draw_indicator(&mut display, "Rate of Change", rate, Rgb565::MAGENTA, 680)?;
+                draw_indicator(&mut display, "Rate of Change", rate, Rgb565::MAGENTA, 305)?;
             }
 
             // Show buffer visualization
@@ -270,13 +270,13 @@ fn draw_stats_panel(
     Ok(())
 }
 
-/// Draw a value indicator
+/// Draw a value indicator on its own line below the statistics boxes
 fn draw_indicator(
     display: &mut SimulatorDisplay<Rgb565>,
     label: &str,
     value: f32,
     color: Rgb565,
-    x: i32,
+    y: i32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use embedded_graphics::{
         mono_font::{ascii::FONT_6X10, MonoTextStyle},
@@ -286,7 +286,7 @@ fn draw_indicator(
     let text_style = MonoTextStyle::new(&FONT_6X10, color);
     Text::new(
         &format!("{label}: {value:.2}"),
-        Point::new(x, 300),
+        Point::new(610, y),
         text_style,
     )
     .draw(display)?;
@@ -319,7 +319,7 @@ fn draw_buffer_visualization(
 
         let color = if filled {
             // Color based on position in buffer
-            let hue = (i as f32 / buffer.len() as f32) * 120.0; // Green to red
+            let hue = (i as f32 / buffer.len() as f32) * 120.0; // Red to green
             let r = ((120.0 - hue) * 2.0).min(255.0) as u8;
             let g = (hue * 2.0).min(255.0) as u8;
             Rgb565::new(r >> 3, g >> 2, 0)
