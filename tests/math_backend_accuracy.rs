@@ -268,6 +268,64 @@ fn needle_tip_is_within_a_pixel() {
     }
 }
 
+/// The same needle, really drawn: its far end at 90 and 180 degrees is within a
+/// pixel of where it belongs.
+#[cfg(feature = "gauge")]
+#[test]
+fn drawn_needle_ends_where_it_should() {
+    use embedded_charts::chart::{
+        traits::{Chart, ChartConfig},
+        GaugeChart, GaugeType, NeedleShape,
+    };
+    use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
+    use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+
+    /// Remembers the needle pixel farthest from the centre.
+    struct FarEnd(Point);
+    impl OriginDimensions for FarEnd {
+        fn size(&self) -> Size {
+            Size::new(320, 240)
+        }
+    }
+    impl DrawTarget for FarEnd {
+        type Color = Rgb565;
+        type Error = core::convert::Infallible;
+        fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
+            &mut self,
+            pixels: I,
+        ) -> Result<(), Self::Error> {
+            let from_centre = |p: Point| (p.x - 160).pow(2) + (p.y - 120).pow(2);
+            for Pixel(p, c) in pixels {
+                if c == Rgb565::BLUE && from_centre(p) > from_centre(self.0) {
+                    self.0 = p;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let chart = GaugeChart::<Rgb565>::builder()
+        .gauge_type(GaugeType::FullCircle)
+        .radius(100)
+        .needle_style(NeedleShape::Line, Rgb565::BLUE, 1.0, 1)
+        .build()
+        .unwrap();
+    for (value, x, y) in [(25.0, 160, 220), (50.0, 60, 120)] {
+        let mut data = StaticDataSeries::<Point2D, 1>::new();
+        data.push(Point2D::new(0.0, value)).unwrap();
+        let mut end = FarEnd(Point::new(160, 120));
+        let area = Rectangle::new(Point::zero(), end.size());
+        chart
+            .draw(&data, &ChartConfig::default(), area, &mut end)
+            .unwrap();
+        assert!(
+            (end.0.x - x).abs() <= 1 && (end.0.y - y).abs() <= 1,
+            "needle for {value} ends at {:?}, should be ({x}, {y})",
+            end.0
+        );
+    }
+}
+
 /// Twelve pie slices of 30 degrees: each edge direction must be right.
 #[test]
 fn thirty_degree_slices_are_thirty_degrees() {

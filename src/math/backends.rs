@@ -307,24 +307,13 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn sin(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Taylor series approximation for sine, on the angle normalized
-        // to [-π, π]
-        let angle = wrap_angle_fixed(x);
-
-        // sin(x) ≈ x - x³/6 + x⁵/120 - x⁷/5040
-        let x2 = angle * angle;
-        let x3 = x2 * angle;
-        let x5 = x3 * x2;
-        let x7 = x5 * x2;
-
-        angle - x3 / 6 + x5 / 120 - x7 / 5040
+        fixed::types::I16F16::from_bits(round_shift(sin_q30(angle_q28(x)), 14) as i32)
     }
 
     #[inline]
     fn cos(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // cos(x) = sin(x + π/2); normalize first so the sum cannot overflow
-        let pi_2 = fixed::types::I16F16::from_num(core::f32::consts::FRAC_PI_2); // π/2
-        self.sin(wrap_angle_fixed(x) + pi_2)
+        let quarter_ahead = angle_q28(x) + FRAC_PI_2_Q28;
+        fixed::types::I16F16::from_bits(round_shift(sin_q30(quarter_ahead), 14) as i32)
     }
 
     #[inline]
@@ -427,18 +416,96 @@ impl FixedPointBackend {
     }
 }
 
-/// Normalize an angle in radians to [-π, π) without overflowing, for any
-/// I16F16 value; angles already in [-π, π] are returned unchanged.
+/// An `I16F16` angle in radians with 28 fraction bits, as [`sin_q30`] takes it.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
-fn wrap_angle_fixed(x: fixed::types::I16F16) -> fixed::types::I16F16 {
-    type F = fixed::types::I16F16;
-    let pi = F::from_num(core::f32::consts::PI);
-    if x >= -pi && x <= pi {
-        return x;
+#[inline]
+fn angle_q28(x: fixed::types::I16F16) -> i64 {
+    (x.to_bits() as i64) << 12
+}
+
+/// π/2 with 28 fraction bits.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+const FRAC_PI_2_Q28: i64 = 421_657_428;
+
+/// Reduce an angle with 28 fraction bits to about [-π, π] by whole turns.
+///
+/// A turn is off by less than 3e-10, so even 2.7 million of them (an angle of
+/// 2^24) add up to less than 0.001 radians.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn wrap_angle_q28(angle: i64) -> i64 {
+    const TAU: i64 = 1_686_629_713;
+    if angle.abs() <= 2 * FRAC_PI_2_Q28 {
+        return angle;
     }
-    let pi_bits = pi.to_bits() as i64;
-    let wrapped = (x.to_bits() as i64 + pi_bits).rem_euclid(2 * pi_bits) - pi_bits;
-    F::from_bits(wrapped as i32)
+    let turn = angle % TAU;
+    if turn > TAU / 2 {
+        turn - TAU
+    } else if turn < -TAU / 2 {
+        turn + TAU
+    } else {
+        turn
+    }
+}
+
+/// Sine of an angle in radians with 28 fraction bits; the result has 30.
+///
+/// The angle is folded into [0, π/2], where the Taylor polynomial up to x^11
+/// is off by less than 1e-7.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn sin_q30(angle: i64) -> i64 {
+    // (-1)^n / (2n + 1)! with 30 fraction bits, highest power first.
+    const TAYLOR: [i32; 6] = [-27, 2_959, -213_044, 8_947_849, -178_956_971, 1 << 30];
+
+    let angle = wrap_angle_q28(angle);
+    let mut a = angle.abs();
+    if a > FRAC_PI_2_Q28 {
+        a = 2 * FRAC_PI_2_Q28 - a; // sin(π - a) = sin(a)
+    }
+    let square = (a * a) >> 28;
+    let sine = (a * polynomial_q30(square, 28, &TAYLOR)) >> 28;
+    if angle < 0 {
+        -sine
+    } else {
+        sine
+    }
+}
+
+/// Evaluate a polynomial whose coefficients (highest power first) have 30
+/// fraction bits at `x`, which has `x_bits`. `|x|` and every partial result
+/// must be below 4.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn polynomial_q30(x: i64, x_bits: u32, coefficients: &[i32]) -> i64 {
+    coefficients
+        .iter()
+        .fold(0, |sum, &c| ((sum * x) >> x_bits) + c as i64)
+}
+
+/// `x / 2^bits` rounded to nearest, halves away from zero.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+#[inline]
+fn round_shift(x: i64, bits: u32) -> i64 {
+    let magnitude = (x.abs() + (1 << (bits - 1))) >> bits;
+    if x < 0 {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 /// Clamp raw I16F16 bits held in an `i64` to the `i32` range.
@@ -806,14 +873,12 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     fn sin(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
         // Use CORDIC for trigonometric functions, on the angle normalized
         // to [-π, π]
-        let (sin_val, _cos_val) = cordic::sin_cos(wrap_angle_fixed(x));
-        sin_val
+        cordic_sin_cos(angle_q28(x)).0
     }
 
     #[inline]
     fn cos(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let (_sin_val, cos_val) = cordic::sin_cos(wrap_angle_fixed(x));
-        cos_val
+        cordic_sin_cos(angle_q28(x)).1
     }
 
     #[inline]
@@ -848,6 +913,13 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
         let fixed_backend = FixedPointBackend;
         fixed_backend.atan2(y, x)
     }
+}
+
+/// CORDIC sine and cosine of an angle in radians with 28 fraction bits.
+#[cfg(feature = "cordic-math")]
+fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
+    let wrapped = wrap_angle_q28(angle) >> 12;
+    cordic::sin_cos(fixed::types::I16F16::from_bits(wrapped as i32))
 }
 
 /// `f32` adapter for the CORDIC backend.
