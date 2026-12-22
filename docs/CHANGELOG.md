@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Legend line markers, patterns and borders
+- **Legend line entries now show their marker and line pattern.** A marker (for example from `StandardLegendBuilder::add_line_entry_with_marker`) is drawn centred on the line symbol in its shape, colour and size, filled or as a 1-pixel outline, and `Dashed`, `Dotted` and `DashDot` leave gaps in the line. Before, both were ignored. Entries without a marker and with a solid pattern look as before; the line `width` is still not used.
+- **Legend bar and pie entries now show their border.** `border_color` and `border_width` (for example from `StandardLegendBuilder::add_bar_entry_with_border`) are drawn inside the symbol rectangle, at most half of its smaller side wide. Before, both were ignored. Entries without a border look as before.
+
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
