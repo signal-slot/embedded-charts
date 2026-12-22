@@ -17,6 +17,12 @@ Also here: `run.sh` (host runner), `run-selftest.sh` (tests the runner without
 a board), [MEASURING.md](MEASURING.md) (the protocol for measuring the
 optimizations on both boards), [CAMERA.md](CAMERA.md),
 [../docs/STACK_DATA_PATHS.md](../docs/STACK_DATA_PATHS.md) (stack use and code size of the data, animation, interaction and memory paths, measured in QEMU).
+The other directories are [camera-check](camera-check/README.md),
+[frdm-shield](frdm-shield/README.md) (frame layout of the FRDM shield),
+`qemu-an505` (runs the MCXA153 commands on an emulated Cortex-M33),
+[host-reference](host-reference/README.md) (superseded), `tests` (a mock test
+of `run.sh`)
+and `runner-tests` (logs that `run-selftest.sh` reads).
 
 Both firmwares write to the board's flash. Back up a board whose firmware you
 want to keep first (for the Core Basic: `espflash read-flash 0 0x1000000
@@ -27,9 +33,15 @@ backup.bin`).
 Send one command per line (`\n`; `\r` is dropped; at most 80 bytes; commands
 and keys are lowercase). The firmware prints `READY board=<board>
 backend=<backend>` at boot (the MCXA153 prints a second line `READY
-frdm-mcxa153` after it), and **every non-empty command ends with the line
-`END`**. An empty line gives no output. A bad command gives `ERR <reason>`
-and then `END`.
+frdm-mcxa153` after it), and **every non-empty command ends with a line that
+starts with `END`**: `END`, or `END n=<n>` after `run <n>`. An empty line
+gives no output. A bad command gives `ERR <reason>` and then `END`. If a draw
+fails during `run <n>`, the MCXA153 prints `ERR draw failed`, stops the runs
+and ends with `END` (no `n=`); the Core Basic prints `ERR draw failed i=<k>`,
+goes on with the next run and ends with `END n=<runs printed>`. After a panic
+(a line starting with `PANIC`) or, on the MCXA153, a hard fault
+(`HARDFAULT ...`), no `END` follows and the firmware answers nothing more
+until it is reset.
 
 | Command | Output |
 |---|---|
@@ -79,7 +91,8 @@ END
 The `draw=` (and `fnv=`, `lit=`) values above are what the host reference
 printed for the given scenario and backend `floating-point`; cycles, `us` and
 `stack` are left for a person to fill in from a run. The Core Basic shows the
-top 16 panel rows as `<name> us=<us> draw=<hex>` of the last `RUN` line.
+top 16 panel rows as `<name> us=<us> draw=<hex>` of the last `RUN` line, and
+after each run of `run <n>` as `<scn> <platform> <renderer> fnv=<hex>`.
 
 ## Line format
 
@@ -104,8 +117,10 @@ Every field is always present, in this order. A field that is not measured is
 
 Before each timed draw the target is prepared (frame buffer cleared, or the
 panel viewport filled black) outside the timing. `draw`, `fnv` and `lit` come
-from one extra untimed draw. Other lines: `SCENARIO`, `INFO`, `ERR`, `END`. The
-formatting is done by hand, without `core::fmt`.
+from one extra untimed draw. Other lines: `SCENARIO`, `INFO`, `ERR`, `END`, and
+those of the MEASURING.md commands (`SCN`, `OPT`, `OK`, `RUN scn=...`; see
+[MEASURING.md](MEASURING.md)). The formatting is done by hand, without
+`core::fmt`.
 
 ## Checksums
 
@@ -202,7 +217,7 @@ hardware/run.sh check frdm-mcxa153 mcxa.log
 hardware/run.sh check m5stack-core-basic core.log
 ```
 
-`check <board> <log> [<reference-file>]` takes every `RUN` line of the log and
+`check <board> <log> [<reference-file>]` takes every `RUN board=` line of the log and
 compares it with the host reference line of the same name on `name kind n
 radius ok draw fnv lit`. It prints `MATCH <name>`, `DIFF <name>
 <field>=<board>/<ref>`, `MISSING <name>` or `NOREF <name>` per line and a
@@ -226,7 +241,9 @@ the reference is given the same command (`... -- <board> <command>`).
 
 Link-time figures from release builds at commit ef98978 (the same numbers came
 out at 83e524c), measured in the task machine image on 2026-12-20. They are not on-board measurements, and they move
-with the compiler version. The MCXA153 firmware and, in an image with the esp
+with the compiler version. "Current" in this section and in the Core Basic
+checklist below means commit ef98978, not the tip of the repository: a build
+of a later commit can differ in size. The MCXA153 firmware and, in an image with the esp
 toolchain (see "Building the Core Basic firmware"), the Core Basic firmware
 were built; **neither was flashed or run on a board**.
 
@@ -303,10 +320,12 @@ backend"), not by a run-time command. The person with the board checks:
    `hardware/run.sh m5stack-core-basic std > core.log`, then `hardware/run.sh
    check m5stack-core-basic core.log`. Its `draw=` values must equal the
    host's. No board results exist yet.
-5. The esp-hal `unstable` feature stays on: the `read_buffered` call needs it.
-6. If reading the port blocks or the board does not answer: `read_buffered`
-   must not be replaced by `read` (which blocks); nothing may call
-   `apply_config`; `Uart::new` (whose set-up resets the TX FIFO that
+5. The firmware needs the esp-hal `unstable` feature, which its `Cargo.toml`
+   enables, for `esp_hal::delay::Delay` (the delay passed to the display
+   set-up). It reads the port with `Uart::read_ready` and `Uart::read`.
+6. If reading the port blocks or the board does not answer: `read` blocks on
+   an empty FIFO, so it must stay behind the `read_ready` check; nothing may
+   call `apply_config`; `Uart::new` (whose set-up resets the TX FIFO that
    esp-println writes to) must stay before the first print, otherwise `READY`
    is missing or garbled; no `with_tx` may claim GPIO1.
 

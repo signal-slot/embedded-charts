@@ -348,9 +348,9 @@ that used the same backend.
 
 ## Tests and builds
 
-Run the host tests (unit tests, plus `tests/protocol.rs` for the protocol,
-the `RUN`/`END` lines and the checksums, and `tests/line_format.rs` for the
-exact grammar of every line it prints):
+Run the host tests (unit tests, plus the files in `tests/`; among them
+`tests/protocol.rs` for the protocol, the `RUN`/`END` lines and the checksums,
+and `tests/line_format.rs` for the exact grammar of every line it prints):
 
 ```sh
 cargo test --manifest-path hardware/chart-bench/Cargo.toml
