@@ -528,7 +528,9 @@ where
                         let one_num = 1.0f32.to_number();
                         let numerator = Math::ln(one_num + norm_num);
                         let denominator = Math::ln(one_num + one_num);
-                        f32::from_number(numerator / denominator)
+                        // Converted first: an `integer-math` quotient loses the
+                        // x1000 scale.
+                        f32::from_number(numerator) / f32::from_number(denominator)
                     } else {
                         0.0
                     }
