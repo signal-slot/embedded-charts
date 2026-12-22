@@ -250,7 +250,7 @@ const EXPECTED: &[(&str, u64, u32)] = &[
     ("pie_clipped", 0xed4310448e6d3941, 1080),
     ("donut_clipped", 0x6c6ca25ce5b412fe, 1080),
     ("pie_config_bg", 0x55e0ef96d12bcde8, 4096),
-    ("donut_config_bg", 0xba054ffe7c8a1c4b, 4096),
+    ("donut_config_bg", 0x3ffbe2e94fd6adc6, 4096),
     ("sc_size1", 0x897db2697fa5c665, 4),
     ("sc_size2", 0x68d21426f3471271, 16),
     ("sc_size5", 0x758640f30caacf35, 100),

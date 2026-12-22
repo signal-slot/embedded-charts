@@ -35,6 +35,9 @@ pub struct PieChartStyle<C: PixelColor> {
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
     ///
+    /// The hole is filled with the background color of the config passed to
+    /// [`draw`](Chart::draw), else the chart's own, or white if neither is set.
+    ///
     /// The hole stays inside the pie: a value equal to or above the outer
     /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
     /// radius of 0 or 1 that leaves no hole.
@@ -46,8 +49,9 @@ pub struct PieChartStyle<C: PixelColor> {
     /// - the outer arc of every slice is blended against the configured
     ///   [`AntiAlias`](crate::render::aa::AntiAlias) background;
     /// - the donut-hole edge is blended between the slice color and the
-    ///   hole color (the chart background color, or white if none is set,
-    ///   as with anti-aliasing off);
+    ///   hole color (the background color of the config passed to `draw`,
+    ///   else the chart's own, or white if neither is set, as with
+    ///   anti-aliasing off);
     /// - the radial edges between neighbouring slices are blended between
     ///   the two slice colors (not against the background, so no seam
     ///   shows between slices).
@@ -309,17 +313,26 @@ where
         self.style.donut_inner_radius.map(|inner| inner.min(limit))
     }
 
+    /// The hole color: `background` (of the config passed to `draw`), else
+    /// the chart's stored background color, else white.
+    fn hole_color(&self, background: Option<C>) -> C {
+        background
+            .or(self.config.background_color)
+            .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into())
+    }
+
     /// Draw the center circle for donut charts
-    fn draw_donut_center<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+    fn draw_donut_center<D>(
+        &self,
+        center: Point,
+        background: Option<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
         if let Some(inner_radius) = self.inner_radius() {
-            // Use background color if available, otherwise use white as default
-            let center_color = self
-                .config
-                .background_color
-                .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into());
+            let center_color = self.hole_color(background);
 
             // embedded-graphics' Circle squares and doubles its diameter and
             // coordinates in i32, so cap the hole at 8192 px and keep the whole
@@ -376,6 +389,7 @@ where
         &self,
         center: Point,
         slices: &[PieSlice],
+        background: Option<C>,
         target: &mut D,
     ) -> ChartResult<bool>
     where
@@ -393,10 +407,7 @@ where
 
         let radius = self.radius as f32;
         let inner = self.inner_radius().unwrap_or(0) as f32;
-        let hole_color = self
-            .config
-            .background_color
-            .unwrap_or_else(|| embedded_graphics::pixelcolor::Rgb565::WHITE.into());
+        let hole_color = self.hole_color(background);
 
         // Seams, blended between two slice colors where the radial
         // coverage is full: from `lo` to `hi` from the centre (the exact
@@ -1144,7 +1155,8 @@ where
 
         // Anti-aliased path (feature-gated); draws slices and donut hole.
         #[cfg(feature = "anti-aliasing")]
-        let drew_anti_aliased = self.draw_slices_anti_aliased(actual_center, &slices, target)?;
+        let drew_anti_aliased =
+            self.draw_slices_anti_aliased(actual_center, &slices, config.background_color, target)?;
         #[cfg(not(feature = "anti-aliasing"))]
         let drew_anti_aliased = false;
 
@@ -1152,7 +1164,7 @@ where
             self.draw_slices_plain(actual_center, &slices, target)?;
 
             // Draw donut center if applicable
-            self.draw_donut_center(actual_center, target)?;
+            self.draw_donut_center(actual_center, config.background_color, target)?;
         }
 
         // Draw title if present
