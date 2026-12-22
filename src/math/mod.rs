@@ -260,10 +260,30 @@ pub(crate) fn floor_f32(x: f32) -> f32 {
 }
 
 /// Type conversion utilities for different numeric types
+///
+/// # `i32` conversions
+///
+/// `i32::from_number` rounds towards zero under every backend: `1.5` gives `1`,
+/// `-1.5` gives `-1` and `-0.5` gives `0`. It does not panic for any
+/// [`Number`]; what differs between backends is the range:
+///
+/// | Active backend | `i32::from_number(value.to_number())` |
+/// |----------------|---------------------------------------|
+/// | `f32` (`floating-point`, `libm-math`, `cordic-math`, none) | The `f32` nearest to `value`: exact up to ±16 777 216 (2^24) |
+/// | `fixed-point` | Saturates to `-32768..=32767` |
+/// | `integer-math` | Saturates to `-2147483..=2147483` (`Number` is the value times 1000) |
+///
+/// A `Number` of the `f32` backends that lies outside the `i32` range saturates
+/// to `i32::MIN` or `i32::MAX`, and NaN gives `0`.
 pub trait NumericConversion<T> {
     /// Convert from the source type to Number
+    ///
+    /// Values outside the range of [`Number`] saturate where the backend's type
+    /// is narrower than the source.
     fn to_number(self) -> Number;
     /// Convert from Number to the target type
+    ///
+    /// Conversion to `i32` rounds towards zero.
     fn from_number(n: Number) -> T;
 }
 
@@ -382,7 +402,9 @@ impl NumericConversion<i32> for i32 {
             feature = "fixed-point",
             not(any(feature = "floating-point", feature = "libm-math"))
         ))]
-        return n.to_num();
+        // Divide the raw bits: `to_num` drops the 16 fraction bits, which rounds
+        // towards minus infinity, while integer division rounds towards zero.
+        return n.to_bits() / (1 << 16);
 
         #[cfg(all(
             feature = "integer-math",
