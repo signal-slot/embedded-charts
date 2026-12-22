@@ -552,7 +552,7 @@ impl GridAxis {
         Self {
             start,
             low: start.max(target - margin).max(i64::from(i32::MIN)),
-            high: (start + i64::from(size))
+            high: (start + i64::from(size) - 1)
                 .min(target_end + margin)
                 .min(i64::from(i32::MAX)),
         }
@@ -821,6 +821,12 @@ impl ChartRenderer {
     /// the top. A spacing of 0 draws no lines in that direction. Lines and parts
     /// of lines that are off the target are skipped, so any `area` and spacing
     /// can be given.
+    ///
+    /// Lines 1 pixel wide stay inside `area`; wider lines are centred on the same
+    /// positions and can reach over its edge. The last column has a line only if
+    /// `area.size.width - 1` is a multiple of `grid_spacing.width`, and the last
+    /// row likewise: for a closed grid of `n` cells, `s` pixels apart, make the
+    /// area `n * s + 1` pixels long. An area without pixels has no grid.
     pub fn draw_grid<C, D>(
         area: Rectangle,
         grid_spacing: Size,
