@@ -25,8 +25,12 @@ frdm-shield = { path = "../frdm-shield", optional = true }
 [features]
 default = ["floating-point"]
 # Math backend of embedded-charts: a build-time choice, printed in the
-# `READY board=... backend=...` banner. Only `floating-point` builds for this
-# bare-metal target: chart-bench's other backends build the library with std.
+# `READY board=... backend=...` banner. `libm-math` and `cordic-math` build
+# too, after editing this file: remove "no_std" from the features of
+# embedded-charts (it enables `floating-point`, which would win), add for
+# example `libm-math = ["chart-bench/libm-math"]` here and make it the
+# default. `fixed-point` and `integer-math` do not compile: the kernel
+# scenarios in src/main.rs need `f32` maths.
 floating-point = ["chart-bench/floating-point"]
 
 # Optional output on the Waveshare 2.8" TFT Touch Shield (ST7789, 320x240) on

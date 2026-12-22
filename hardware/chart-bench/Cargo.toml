@@ -11,10 +11,12 @@ embedded-graphics = { version = "0.8", default-features = false }
 
 [features]
 default = ["floating-point"]
-# Math backend of embedded-charts, a build-time choice. The library's `no_std`
-# feature also makes it `#![no_std]` (and only enables `floating-point` besides),
-# so only `floating-point` builds for bare-metal targets; the other backends
-# build the library with std and are for host runs only.
+# Math backend of embedded-charts, a build-time choice. This crate and the
+# library are `no_std` with every backend (the library whenever its `std`
+# feature is off; its `no_std` feature only selects `floating-point`), so this
+# crate builds for bare-metal targets with each of them. The two firmwares do
+# not compile with `fixed-point` or `integer-math`: their kernel scenarios need
+# `f32` maths.
 floating-point = ["embedded-charts/floating-point", "embedded-charts/no_std"]
 libm-math = ["embedded-charts/libm-math"]
 fixed-point = ["embedded-charts/fixed-point"]
