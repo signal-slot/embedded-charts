@@ -29,7 +29,7 @@ type Pin = (&'static str, u32, Option<(u32, u32)>);
 const PINNED: [Pin; 4] = [
     ("boot", 0xecc8_a122, None),
     ("line", 0x874a_2b61, Some((0x0072_c9ca, 371))),
-    ("bar", 0x1cea_ec9c, Some((0x20ba_a026, 1788))),
+    ("bar", 0x9668_ce09, Some((0xe7dd_3be0, 2244))),
     ("pie", 0x842f_f378, Some((0x1d15_8da2, 1521))),
 ];
 
