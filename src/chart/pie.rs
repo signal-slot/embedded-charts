@@ -36,6 +36,12 @@ const TITLE_BOTTOM: u32 = 18;
 /// rows gets no title either; a title wider than the viewport reaches past its
 /// sides.
 ///
+/// The title is black, or white if the background color of the config passed
+/// to [`draw`](Chart::draw) converts to the same color as black. Only that
+/// color is looked at: not the chart's stored background, nor what the target
+/// already shows. So a title can still be hard to see on a dark background
+/// that is not black, and on a black display if no background is passed.
+///
 /// The exact centre pixel of a solid pie (no donut hole, or a hole radius of
 /// 0) has no direction of its own and takes the colour of one slice: without
 /// anti-aliasing that of the pixel right of it, anti-aliased that of the slice
@@ -1262,7 +1268,12 @@ where
                 text::{Alignment, Text},
             };
 
-            let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+            let black: C = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+            let text_color = if config.background_color == Some(black) {
+                embedded_graphics::pixelcolor::Rgb565::WHITE.into()
+            } else {
+                black
+            };
             let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
 
             let title_x = viewport
