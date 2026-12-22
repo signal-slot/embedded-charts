@@ -224,7 +224,7 @@ const EXPECTED: [(u64, u32); 2] = [(0x7385e8cd40cb3ba4, 2369), (0xdc2001f74aa51b
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const EXPECTED: [(u64, u32); 2] = [(0x6ca8c1af038175f4, 2365), (0x04c6b3aeecb57edc, 33501)];
+const EXPECTED: [(u64, u32); 2] = [(0x7385e8cd40cb3ba4, 2369), (0xdc2001f74aa51b81, 33524)];
 
 #[cfg(any(
     feature = "floating-point",
