@@ -402,6 +402,21 @@ where
         AnimatedStackedBarChartBuilder::new()
     }
 
+    /// Set the chart configuration, used when [`Self::config`] is passed to
+    /// `draw`.
+    pub fn set_config(&mut self, config: ChartConfig<C>) {
+        self.config = config;
+    }
+
+    /// Get the chart configuration: the builder's settings, or the last one
+    /// given to [`Self::set_config`].
+    ///
+    /// `draw` uses only the config passed to it; pass this one to draw with the
+    /// stored settings: `chart.draw(&data, chart.config(), viewport, target)`.
+    pub fn config(&self) -> &ChartConfig<C> {
+        &self.config
+    }
+
     /// Set the bar width configuration
     pub fn set_bar_width(&mut self, width: StackedBarWidth) {
         self.bar_width = width;
@@ -713,18 +728,27 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.config.title = heapless::String::try_from(title).ok();
         self
     }
 
     /// Set the background color
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn background_color(mut self, color: C) -> Self {
         self.config.background_color = Some(color);
         self
     }
 
     /// Set the margins
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
@@ -786,6 +810,21 @@ where
     /// Create a builder for configuring the animated stacked line chart
     pub fn builder() -> AnimatedStackedLineChartBuilder<C> {
         AnimatedStackedLineChartBuilder::new()
+    }
+
+    /// Set the chart configuration, used when [`Self::config`] is passed to
+    /// `draw`.
+    pub fn set_config(&mut self, config: ChartConfig<C>) {
+        self.config = config;
+    }
+
+    /// Get the chart configuration: the builder's settings, or the last one
+    /// given to [`Self::set_config`].
+    ///
+    /// `draw` uses only the config passed to it; pass this one to draw with the
+    /// stored settings: `chart.draw(&data, chart.config(), viewport, target)`.
+    pub fn config(&self) -> &ChartConfig<C> {
+        &self.config
     }
 
     /// Set whether to smooth the lines
@@ -1146,18 +1185,27 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.config.title = heapless::String::try_from(title).ok();
         self
     }
 
     /// Set the background color
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn background_color(mut self, color: C) -> Self {
         self.config.background_color = Some(color);
         self
     }
 
     /// Set the margins
+    ///
+    /// Stored in the chart's config: `draw` uses it only when
+    /// `chart.config()` is the config passed to it.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
