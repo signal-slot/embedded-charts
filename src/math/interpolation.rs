@@ -378,8 +378,18 @@ impl<'a> InterpolationIter<'a> {
                 let p0 = self.points[i];
                 let p1 = self.points[i + 1];
                 let h = p1.x - p0.x;
-                let m0 = h * spline_slope(self.points, i);
-                let m1 = h * spline_slope(self.points, i + 1);
+                // After a tiny step in x the slope can be so steep that it
+                // overflows over this segment; like a repeated x it is 0 then.
+                let tangent = |i| {
+                    let m = h * spline_slope(self.points, i);
+                    if m.is_finite() {
+                        m
+                    } else {
+                        0.0
+                    }
+                };
+                let m0 = tangent(i);
+                let m1 = tangent(i + 1);
                 let t2 = t * t;
                 let t3 = t2 * t;
                 // Cubic Hermite basis functions
