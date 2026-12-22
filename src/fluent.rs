@@ -5,6 +5,16 @@
 //! API maintains all the performance and memory characteristics of the core library
 //! while providing a more developer-friendly interface.
 //!
+//! # Builders configure style only
+//!
+//! The charts returned by these builders and by [`quick`] hold no data and no
+//! title. `data_from_tuples`, `series`, `title` and the `data` argument of the
+//! [`quick`] functions are accepted, but `build` does not carry them
+//! into the chart. Pass the data to
+//! [`Chart::draw`](crate::chart::traits::Chart::draw). Line and bar charts do
+//! not draw a title, so draw it yourself, for example with
+//! `embedded_graphics::text::Text`.
+//!
 //! # Examples
 //!
 //! ## Simple Line Chart
@@ -148,7 +158,9 @@ where
         }
     }
 
-    /// Set data from an array of tuples
+    /// Set data from an array of tuples.
+    ///
+    /// The built chart does not keep it: pass the data to `draw`.
     pub fn data_from_tuples(mut self, tuples: &[(f32, f32)]) -> Self {
         let series =
             StaticDataSeries::from_tuples(tuples).unwrap_or_else(|_| StaticDataSeries::new());
@@ -156,7 +168,9 @@ where
         self
     }
 
-    /// Add a data series with a label
+    /// Add a data series with a label.
+    ///
+    /// The built chart does not keep it: pass the data to `draw`.
     pub fn series(mut self, label: &str, tuples: &[(f32, f32)]) -> Self {
         if self.multi_data.is_none() {
             self.multi_data = Some(MultiSeries::new());
@@ -180,7 +194,11 @@ where
         self
     }
 
-    /// Set the chart title
+    /// Set the chart title.
+    ///
+    /// The built chart does not keep it. Line and bar charts do not draw a
+    /// title, so draw it yourself, for example with
+    /// `embedded_graphics::text::Text`.
     pub fn title(mut self, title: &str) -> Self {
         if let Ok(title_string) = String::try_from(title) {
             self.title = Some(title_string);
@@ -318,7 +336,9 @@ where
         }
     }
 
-    /// Set data from an array of tuples
+    /// Set data from an array of tuples.
+    ///
+    /// The built chart does not keep it: pass the data to `draw`.
     pub fn data_from_tuples(mut self, tuples: &[(f32, f32)]) -> Self {
         let series =
             StaticDataSeries::from_tuples(tuples).unwrap_or_else(|_| StaticDataSeries::new());
@@ -332,7 +352,11 @@ where
         self
     }
 
-    /// Set the chart title
+    /// Set the chart title.
+    ///
+    /// The built chart does not keep it. Line and bar charts do not draw a
+    /// title, so draw it yourself, for example with
+    /// `embedded_graphics::text::Text`.
     pub fn title(mut self, title: &str) -> Self {
         if let Ok(title_string) = String::try_from(title) {
             self.title = Some(title_string);
@@ -422,12 +446,14 @@ where
 
 // Similar implementations for other chart types would follow...
 
-/// Quick creation functions for common chart types
+/// Quick creation functions for common chart types.
+///
+/// The returned charts do not keep `data`: pass it to `draw` as well.
 pub mod quick {
     #[cfg(any(feature = "line", feature = "bar"))]
     use super::*;
 
-    /// Create a simple line chart from data tuples
+    /// Create a simple line chart
     #[cfg(feature = "line")]
     pub fn line_chart<C>(data: &[(f32, f32)]) -> ChartResult<crate::chart::LineChart<C>>
     where
@@ -436,7 +462,7 @@ pub mod quick {
         Chart::line().data_from_tuples(data).build()
     }
 
-    /// Create a professional line chart from data tuples
+    /// Create a professional line chart with markers
     #[cfg(feature = "line")]
     pub fn professional_line_chart<C>(
         data: &[(f32, f32)],
@@ -451,7 +477,7 @@ pub mod quick {
             .build()
     }
 
-    /// Create a simple bar chart from data tuples
+    /// Create a simple bar chart
     #[cfg(feature = "bar")]
     pub fn bar_chart<C>(data: &[(f32, f32)]) -> ChartResult<crate::chart::BarChart<C>>
     where
