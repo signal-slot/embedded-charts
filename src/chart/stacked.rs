@@ -935,7 +935,8 @@ where
         let x_span = (data_point_count - 1).max(1) as f32;
         let width_f32 = draw_area.size.width as f32 - 1.0;
         let height_f32 = draw_area.size.height as f32 - 1.0;
-        let bottom_y = draw_area.top_left.y + draw_area.size.height as i32;
+        // The last row of the plot, where zero values are drawn.
+        let bottom_y = draw_area.top_left.y + draw_area.size.height as i32 - 1;
 
         let screen_x = |point_idx: usize| -> i32 {
             draw_area.top_left.x + ((point_idx as f32 / x_span) * width_f32) as i32
