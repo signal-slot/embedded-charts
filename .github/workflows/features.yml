@@ -46,8 +46,7 @@ jobs:
     - run: rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabi
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     - run: bash scripts/feature_sweep.sh --quick
     - name: Upload sweep logs
       if: failure()
@@ -231,8 +230,7 @@ jobs:
           ${{ runner.os }}-cargo-features-benches-
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     - run: cargo check --benches --all-features
 
   # Weekly / manual only: 15-20 minutes.
@@ -250,6 +248,5 @@ jobs:
         components: clippy
     - name: Install system dependencies
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libsdl2-dev
+        bash scripts/apt_install.sh libsdl2-dev
     - run: bash scripts/backend_combos.sh
