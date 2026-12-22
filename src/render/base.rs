@@ -580,6 +580,81 @@ impl GridAxis {
     }
 }
 
+/// Coordinates up to this size can be handed to the shape code as they are: no
+/// sum of two of them, or of one and a shape size, overflows.
+const SAFE_COORD: i64 = 1 << 29;
+
+/// The largest width or height of a shape that is filled with a gradient or
+/// pattern
+const MAX_PATTERN_EXTENT: i64 = 1 << 20;
+
+/// First and last column and row that a shape may draw to
+#[derive(Clone, Copy)]
+struct Window {
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+}
+
+impl Window {
+    /// The window of a shape with the corners `min` and `max`.
+    ///
+    /// A shape that is not wider or higher than the target is not clipped, so it
+    /// is drawn with the same calls wherever it is. A larger one, or one far
+    /// away, is cut to the target, so that no loop is longer than the target.
+    fn new(min: (i64, i64), max: (i64, i64), bounds: Rectangle) -> Self {
+        let width = i64::from(bounds.size.width);
+        let height = i64::from(bounds.size.height);
+        let near = |v: i64| (-SAFE_COORD..=SAFE_COORD).contains(&v);
+        if max.0 - min.0 < width
+            && max.1 - min.1 < height
+            && near(min.0)
+            && near(min.1)
+            && near(max.0)
+            && near(max.1)
+        {
+            Self {
+                left: i64::MIN,
+                top: i64::MIN,
+                right: i64::MAX,
+                bottom: i64::MAX,
+            }
+        } else {
+            Self::of(bounds)
+        }
+    }
+
+    /// The part of `bounds` with `i32` coordinates, empty if there is none
+    fn of(bounds: Rectangle) -> Self {
+        let left = i64::from(bounds.top_left.x);
+        let top = i64::from(bounds.top_left.y);
+        Self {
+            left,
+            top,
+            right: (left + i64::from(bounds.size.width) - 1).min(i64::from(i32::MAX)),
+            bottom: (top + i64::from(bounds.size.height) - 1).min(i64::from(i32::MAX)),
+        }
+    }
+
+    /// The part of the pixels `first..=last` of row `y` inside the window. Only
+    /// for rows inside it.
+    fn run(&self, first: i64, last: i64, y: i64) -> Option<Rectangle> {
+        let (first, last) = (first.max(self.left), last.min(self.right));
+        (first <= last).then(|| {
+            Rectangle::new(
+                Point::new(first as i32, y as i32),
+                Size::new((last - first) as u32 + 1, 1),
+            )
+        })
+    }
+}
+
+/// The largest length of an outline edge that is drawn without clipping it
+fn line_limit(bounds: Rectangle) -> u64 {
+    (u64::from(bounds.size.width) * u64::from(bounds.size.height)).min(4096)
+}
+
 /// Main renderer for chart components
 pub struct ChartRenderer;
 
@@ -724,6 +799,12 @@ impl ChartRenderer {
     ///
     /// A gradient or pattern spans the bounding box of the circle and covers the
     /// pixels a solid fill covers; the stroke is on top.
+    ///
+    /// Any center, radius and stroke width can be given: of a circle that is
+    /// larger than the target only the rows on the target are visited. A
+    /// gradient or pattern on a circle with a radius above 2^19, or a center
+    /// farther than 2^29 from the origin, draws nothing and returns
+    /// [`RenderError::DrawingFailed`].
     pub fn draw_circle<C, D>(
         center: Point,
         radius: u32,
@@ -735,6 +816,20 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
+        // With the outer half of the stroke
+        let extent = i64::from(radius) + i64::from(stroke_style.map_or(0, |s| s.width) / 2);
+        let (x, y) = (i64::from(center.x), i64::from(center.y));
+        let window = Window::new(
+            (x - extent, y - extent),
+            (x + extent - 1, y + extent - 1),
+            target.bounding_box(),
+        );
+        // `embedded-graphics` visits the whole bounding box and computes squared
+        // distances in `i32`, which limits the diameter it can draw.
+        if window.left != i64::MIN || extent > i64::from(i16::MAX / 2) {
+            return Self::draw_large_circle(center, radius, stroke_style, fill_style, target);
+        }
+
         let circle = Circle::new(
             Point::new(center.x - radius as i32, center.y - radius as i32),
             radius * 2,
@@ -771,6 +866,95 @@ impl ChartRenderer {
             .draw(target)
             .map_err(|_| RenderError::DrawingFailed)?;
 
+        Ok(())
+    }
+
+    /// [`draw_circle`](Self::draw_circle) for circles that are large or far away:
+    /// the same pixels, computed for the rows on the target only.
+    ///
+    /// Not inlined, so that other circles do not pay for its stack frame.
+    #[inline(never)]
+    fn draw_large_circle<C, D>(
+        center: Point,
+        radius: u32,
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_style: Option<&FillStyle<C>>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let (cx, cy) = (i64::from(center.x), i64::from(center.y));
+        let r = i64::from(radius);
+
+        let solid = fill_style.and_then(|fill| fill.solid_color());
+        let mut shape_fill = None;
+        if let Some(fill) = fill_style.filter(|_| solid.is_none()) {
+            let representable =
+                2 * r <= MAX_PATTERN_EXTENT && cx.abs() <= SAFE_COORD && cy.abs() <= SAFE_COORD;
+            let bounds = if representable {
+                Rectangle::new(
+                    Point::new((cx - r) as i32, (cy - r) as i32),
+                    Size::new_equal(2 * radius),
+                )
+            } else {
+                Rectangle::zero()
+            };
+            // A gradient without colours draws nothing, whatever the size.
+            shape_fill = ShapeFill::new(fill, bounds);
+            if shape_fill.is_some() && !representable {
+                return Err(RenderError::DrawingFailed);
+            }
+        }
+
+        // Diameters as `embedded-graphics` has them for a centred stroke
+        let width = stroke_style.map_or(0, |stroke| stroke.width);
+        let stroke = stroke_style.filter(|_| width > 0).map(|s| s.color);
+        let diameter = 2 * u64::from(radius);
+        let outer = diameter + 2 * u64::from(width / 2);
+        let inner = diameter.saturating_sub(2 * u64::from(width / 2 + width % 2));
+
+        // The first and last pixel of a circle of diameter `d` in row `y`
+        let span = |d: u64, y: i64| {
+            let d = u128::from(d);
+            let threshold = if d <= 4 { d * d - d / 2 } else { d * d };
+            // Twice the distances from the center, which is between pixels
+            let v = u128::from((2 * (y - cy) + 1).unsigned_abs());
+            let max_square = threshold.checked_sub(v * v)?.checked_sub(1)?;
+            // The largest odd number whose square is not above `max_square`
+            let u = max_square.isqrt().div_ceil(2);
+            (u > 0).then(|| (cx - u as i64, cx + u as i64 - 1))
+        };
+
+        let window = Window::of(target.bounding_box());
+        let half = (outer / 2) as i64;
+        for y in (cy - half).max(window.top)..=(cy + half - 1).min(window.bottom) {
+            let Some((first, last)) = span(outer, y) else {
+                continue;
+            };
+            let (fill_first, fill_last) = span(inner, y).unwrap_or((last + 1, last));
+            if let (Some(color), Some(area)) = (stroke, window.run(first, fill_first - 1, y)) {
+                target
+                    .fill_solid(&area, color)
+                    .map_err(|_| RenderError::DrawingFailed)?;
+            }
+            if let Some(area) = window.run(fill_first, fill_last, y) {
+                if let Some(color) = solid {
+                    target
+                        .fill_solid(&area, color)
+                        .map_err(|_| RenderError::DrawingFailed)?;
+                } else if let Some(fill) = &shape_fill {
+                    fill.fill_rows(&area, target)
+                        .map_err(|_| RenderError::DrawingFailed)?;
+                }
+            }
+            if let (Some(color), Some(area)) = (stroke, window.run(fill_last + 1, last, y)) {
+                target
+                    .fill_solid(&area, color)
+                    .map_err(|_| RenderError::DrawingFailed)?;
+            }
+        }
         Ok(())
     }
 
@@ -918,18 +1102,25 @@ pub struct ClippingRenderer;
 impl ClippingRenderer {
     /// Check if a point is within the clipping bounds
     pub fn is_point_visible(point: Point, bounds: Rectangle) -> bool {
-        point.x >= bounds.top_left.x
-            && point.x < bounds.top_left.x + bounds.size.width as i32
-            && point.y >= bounds.top_left.y
-            && point.y < bounds.top_left.y + bounds.size.height as i32
+        let (x, y) = (i64::from(point.x), i64::from(point.y));
+        let (left, top) = (i64::from(bounds.top_left.x), i64::from(bounds.top_left.y));
+        x >= left
+            && x < left + i64::from(bounds.size.width)
+            && y >= top
+            && y < top + i64::from(bounds.size.height)
     }
 
     /// Check if a rectangle intersects with the clipping bounds
     pub fn is_rectangle_visible(rect: Rectangle, bounds: Rectangle) -> bool {
-        !(rect.top_left.x >= bounds.top_left.x + bounds.size.width as i32
-            || rect.top_left.x + rect.size.width as i32 <= bounds.top_left.x
-            || rect.top_left.y >= bounds.top_left.y + bounds.size.height as i32
-            || rect.top_left.y + rect.size.height as i32 <= bounds.top_left.y)
+        // Left, top, and the first column and row after the rectangle
+        let edges = |r: Rectangle| {
+            let (x, y) = (i64::from(r.top_left.x), i64::from(r.top_left.y));
+            let size = r.size;
+            (x, y, x + i64::from(size.width), y + i64::from(size.height))
+        };
+        let (left, top, right, bottom) = edges(rect);
+        let (min_x, min_y, max_x, max_y) = edges(bounds);
+        !(left >= max_x || right <= min_x || top >= max_y || bottom <= min_y)
     }
 
     /// Clip a line to the bounds (simplified Cohen-Sutherland algorithm)
@@ -1110,6 +1301,13 @@ impl PrimitiveRenderer {
     ///
     /// A gradient or pattern spans the bounding box of the three points and
     /// covers the pixels a solid fill covers. The stroke is on top of every fill.
+    ///
+    /// Any points can be given: of a triangle that is larger than the target only
+    /// the part on the target is filled. An outline edge that is very long (more
+    /// pixels than the target's area, or than 4096) is cut to the target first,
+    /// which can move its pixels by one. A gradient or pattern on a triangle that
+    /// is wider or higher than 2^20 pixels draws nothing and returns
+    /// [`RenderError::DrawingFailed`].
     pub fn draw_triangle<C, D>(
         p1: Point,
         p2: Point,
@@ -1134,12 +1332,56 @@ impl PrimitiveRenderer {
         // A full implementation would use a proper triangle primitive
         if let Some(stroke) = stroke_style {
             let line_style = LineStyle::solid(stroke.color).width(stroke.width);
-            ChartRenderer::draw_line(p1, p2, &line_style, target)?;
-            ChartRenderer::draw_line(p2, p3, &line_style, target)?;
-            ChartRenderer::draw_line(p3, p1, &line_style, target)?;
+            Self::draw_edge(p1, p2, &line_style, target)?;
+            Self::draw_edge(p2, p3, &line_style, target)?;
+            Self::draw_edge(p3, p1, &line_style, target)?;
         }
 
         Ok(())
+    }
+
+    /// Draw an outline edge of a triangle, of any length
+    fn draw_edge<C, D>(
+        start: Point,
+        end: Point,
+        style: &LineStyle<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let bounds = target.bounding_box();
+        if major_length(start, end) <= line_limit(bounds) {
+            return ChartRenderer::draw_line(start, end, style, target);
+        }
+        // Keep what a wide line has beside the target.
+        let margin = style.width.min(1 << 16) + 1;
+        let around = Rectangle::new(
+            Point::new(
+                bounds.top_left.x.saturating_sub(margin as i32),
+                bounds.top_left.y.saturating_sub(margin as i32),
+            ),
+            Size::new(
+                bounds.size.width.saturating_add(2 * margin),
+                bounds.size.height.saturating_add(2 * margin),
+            ),
+        );
+        match ClippingRenderer::clip_line(start, end, around) {
+            Some((start, end)) => ChartRenderer::draw_line(start, end, style, target),
+            None => Ok(()),
+        }
+    }
+
+    /// The window of the triangle with these corners
+    fn triangle_window([p1, p2, p3]: [Point; 3], bounds: Rectangle) -> Window {
+        let min = p1.component_min(p2).component_min(p3);
+        let max = p1.component_max(p2).component_max(p3);
+        Window::new(
+            (i64::from(min.x), i64::from(min.y)),
+            (i64::from(max.x), i64::from(max.y)),
+            bounds,
+        )
     }
 
     /// Fill a triangle with a solid colour using scanline algorithm
@@ -1158,9 +1400,14 @@ impl PrimitiveRenderer {
             return Ok(());
         };
         let points = Self::sort_by_y([p1, p2, p3]);
-        for y in Self::triangle_rows(points) {
+        let window = Self::triangle_window(points, target.bounding_box());
+        for y in Self::rows_in(Self::triangle_rows(points), window) {
             let (min_x, max_x) = Self::triangle_span(points, y);
-            Self::draw_horizontal_line(min_x, max_x, y, color, target)?;
+            if let Some(row) = window.run(min_x.into(), max_x.into(), y.into()) {
+                target
+                    .fill_solid(&row, color)
+                    .map_err(|_| RenderError::DrawingFailed)?;
+            }
         }
         Ok(())
     }
@@ -1180,17 +1427,26 @@ impl PrimitiveRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        let bounds = Rectangle::with_corners(
-            p1.component_min(p2).component_min(p3),
-            p1.component_max(p2).component_max(p3),
-        );
+        let min = p1.component_min(p2).component_min(p3);
+        let max = p1.component_max(p2).component_max(p3);
+        let too_large = i64::from(max.x) - i64::from(min.x) >= MAX_PATTERN_EXTENT
+            || i64::from(max.y) - i64::from(min.y) >= MAX_PATTERN_EXTENT;
+        let bounds = if too_large {
+            Rectangle::zero()
+        } else {
+            Rectangle::with_corners(min, max)
+        };
         let Some(fill) = ShapeFill::new(fill_style, bounds) else {
             return Ok(());
         };
+        if too_large {
+            return Err(RenderError::DrawingFailed);
+        }
         let points = Self::sort_by_y([p1, p2, p3]);
-        for y in Self::triangle_rows(points) {
+        let window = Self::triangle_window(points, target.bounding_box());
+        for y in Self::rows_in(Self::triangle_rows(points), window) {
             let (min_x, max_x) = Self::triangle_span(points, y);
-            Self::fill_span(min_x, max_x, y, &fill, target)?;
+            Self::fill_span(min_x, max_x, y, window, &fill, target)?;
         }
         Ok(())
     }
@@ -1214,10 +1470,15 @@ impl PrimitiveRenderer {
             return Ok(());
         };
         // The halves share the centre column, so each row is a single run.
-        for y in top.y..=bottom.y {
+        let window = Window::new(
+            (left.x.into(), top.y.into()),
+            (right.x.into(), bottom.y.into()),
+            target.bounding_box(),
+        );
+        for y in Self::rows_in(top.y..=bottom.y, window) {
             let (min_x, _) = Self::triangle_span([top, left, bottom], y);
             let (_, max_x) = Self::triangle_span([top, right, bottom], y);
-            Self::fill_span(min_x, max_x, y, &fill, target)?;
+            Self::fill_span(min_x, max_x, y, window, &fill, target)?;
         }
         Ok(())
     }
@@ -1247,6 +1508,52 @@ impl PrimitiveRenderer {
         }
     }
 
+    /// The rows of `rows` inside the window
+    fn rows_in(
+        rows: core::ops::RangeInclusive<i32>,
+        window: Window,
+    ) -> core::ops::RangeInclusive<i32> {
+        let first = i64::from(*rows.start()).max(window.top);
+        let last = i64::from(*rows.end()).min(window.bottom);
+        if first <= last {
+            first as i32..=last as i32
+        } else {
+            #[allow(clippy::reversed_empty_ranges)]
+            {
+                1..=0
+            }
+        }
+    }
+
+    /// `from` moved `part / whole` of the way to `to`, rounded towards `from`
+    ///
+    /// `part` is not above `whole`, which is not 0.
+    fn along(from: i32, to: i32, part: i64, whole: i64) -> i32 {
+        /// `f32` holds every integer up to this one.
+        const EXACT: i64 = 1 << 24;
+        let length = i64::from(to) - i64::from(from);
+        let offset = if length.abs() <= EXACT && whole <= EXACT {
+            (length as f32 * (part as f32 / whole as f32)) as i64
+        } else {
+            // `length * part / whole` bit by bit, which needs no 64-bit division:
+            // that would add about 1 KB to firmware for a Cortex-M.
+            let (mut quotient, mut remainder) = (0, 0);
+            for bit in (0..32).rev() {
+                quotient <<= 1;
+                remainder <<= 1;
+                if length.unsigned_abs() >> bit & 1 != 0 {
+                    remainder += part;
+                }
+                while remainder >= whole {
+                    remainder -= whole;
+                    quotient += 1;
+                }
+            }
+            quotient * length.signum()
+        };
+        (i64::from(from) + offset) as i32
+    }
+
     /// First and last pixel of a filled triangle in row `y`, which must be one of
     /// its [`triangle_rows`](Self::triangle_rows)
     fn triangle_span([top, mid, bottom]: [Point; 3], y: i32) -> (i32, i32) {
@@ -1258,25 +1565,24 @@ impl PrimitiveRenderer {
             );
         }
 
-        let alpha = (y - top.y) as f32 / (bottom.y - top.y) as f32;
-        let x1 = top.x + ((bottom.x - top.x) as f32 * alpha) as i32;
+        let rows = |from: i32, to: i32| i64::from(to) - i64::from(from);
+        let x1 = Self::along(top.x, bottom.x, rows(top.y, y), rows(top.y, bottom.y));
         let x2 = if y < mid.y {
             // Upper part (from top to mid)
-            let beta = (y - top.y) as f32 / (mid.y - top.y) as f32;
-            top.x + ((mid.x - top.x) as f32 * beta) as i32
+            Self::along(top.x, mid.x, rows(top.y, y), rows(top.y, mid.y))
         } else {
             // Lower part (from mid to bottom)
-            let beta = (y - mid.y) as f32 / (bottom.y - mid.y) as f32;
-            mid.x + ((bottom.x - mid.x) as f32 * beta) as i32
+            Self::along(mid.x, bottom.x, rows(mid.y, y), rows(mid.y, bottom.y))
         };
         (x1.min(x2), x1.max(x2))
     }
 
-    /// Fill the pixels `min_x..=max_x` of row `y`
+    /// Fill the pixels `min_x..=max_x` of row `y` that are inside the window
     fn fill_span<C, D>(
         min_x: i32,
         max_x: i32,
         y: i32,
+        window: Window,
         fill: &ShapeFill<'_, C>,
         target: &mut D,
     ) -> RenderResult<()>
@@ -1284,34 +1590,11 @@ impl PrimitiveRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        let row = Rectangle::new(
-            Point::new(min_x, y),
-            Size::new((max_x - min_x) as u32 + 1, 1),
-        );
+        let Some(row) = window.run(min_x.into(), max_x.into(), y.into()) else {
+            return Ok(());
+        };
         fill.fill_rows(&row, target)
             .map_err(|_| RenderError::DrawingFailed)
-    }
-
-    /// Draw a horizontal line from x1 to x2 at y coordinate
-    fn draw_horizontal_line<C, D>(
-        x1: i32,
-        x2: i32,
-        y: i32,
-        color: C,
-        target: &mut D,
-    ) -> RenderResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        let (lo, hi) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
-        target
-            .fill_solid(
-                &Rectangle::new(Point::new(lo, y), Size::new((hi - lo) as u32 + 1, 1)),
-                color,
-            )
-            .map_err(|_| RenderError::DrawingFailed)?;
-        Ok(())
     }
 
     /// Draw a diamond shape
@@ -1319,6 +1602,12 @@ impl PrimitiveRenderer {
     /// A gradient or pattern spans the bounding box of the whole diamond and covers
     /// the pixels a solid fill covers. The stroke follows the four outer edges and
     /// is on top of every fill.
+    ///
+    /// Any center and size can be given: of a diamond that is larger than the
+    /// target only the part on the target is filled and outlined. A gradient or
+    /// pattern on a diamond with a size above 2^20, or with a corner outside of
+    /// the `i32` range, draws nothing and returns
+    /// [`RenderError::DrawingFailed`].
     pub fn draw_diamond<C, D>(
         center: Point,
         size: u32,
@@ -1330,7 +1619,17 @@ impl PrimitiveRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        let half_size = size as i32 / 2;
+        let half = i64::from(size / 2);
+        let (x, y) = (i64::from(center.x), i64::from(center.y));
+        let fits = |v: i64| i32::try_from(v).is_ok();
+        // The corners below need `i32` and the triangle code rounds in `f32`.
+        if 2 * half > MAX_PATTERN_EXTENT
+            || !(fits(x - half) && fits(x + half) && fits(y - half) && fits(y + half))
+        {
+            return Self::draw_large_diamond(center, half, stroke_style, fill_style, target);
+        }
+
+        let half_size = half as i32;
         let top = Point::new(center.x, center.y - half_size);
         let right = Point::new(center.x + half_size, center.y);
         let bottom = Point::new(center.x, center.y + half_size);
@@ -1347,11 +1646,105 @@ impl PrimitiveRenderer {
 
         if let Some(stroke) = stroke_style {
             let line_style = LineStyle::solid(stroke.color).width(stroke.width);
-            for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
-                ChartRenderer::draw_line(start, end, &line_style, target)?;
+            if half.unsigned_abs() > line_limit(target.bounding_box()) {
+                Self::draw_diamond_edges(center, half, &line_style, target)?;
+            } else {
+                for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
+                    ChartRenderer::draw_line(start, end, &line_style, target)?;
+                }
             }
         }
 
+        Ok(())
+    }
+
+    /// [`draw_diamond`](Self::draw_diamond) for diamonds whose corners or rows
+    /// cannot be handled as usual: exact, and for the rows on the target only.
+    #[inline(never)]
+    fn draw_large_diamond<C, D>(
+        center: Point,
+        half: i64,
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_style: Option<&FillStyle<C>>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if let Some(fill) = fill_style {
+            let Some(color) = fill.solid_color() else {
+                // A gradient without colours draws nothing, whatever the size.
+                if ShapeFill::new(fill, Rectangle::zero()).is_some() {
+                    return Err(RenderError::DrawingFailed);
+                }
+                return Ok(());
+            };
+            let (cx, cy) = (i64::from(center.x), i64::from(center.y));
+            let window = Window::of(target.bounding_box());
+            for y in (cy - half).max(window.top)..=(cy + half).min(window.bottom) {
+                let reach = half - (y - cy).abs();
+                if let Some(row) = window.run(cx - reach, cx + reach, y) {
+                    target
+                        .fill_solid(&row, color)
+                        .map_err(|_| RenderError::DrawingFailed)?;
+                }
+            }
+        }
+
+        if let Some(stroke) = stroke_style {
+            let line_style = LineStyle::solid(stroke.color).width(stroke.width);
+            Self::draw_diamond_edges(center, half, &line_style, target)?;
+        }
+
+        Ok(())
+    }
+
+    /// The four edges of a diamond, each cut to the target. They are at 45
+    /// degrees, so cutting them does not move a pixel.
+    fn draw_diamond_edges<C, D>(
+        center: Point,
+        half: i64,
+        style: &LineStyle<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let (cx, cy) = (i64::from(center.x), i64::from(center.y));
+        // Keep what a wide line has beside the target.
+        let margin = i64::from(style.width.min(1 << 16)) + 1;
+        let mut window = Window::of(target.bounding_box());
+        window.left = (window.left - margin).max(i32::MIN.into());
+        window.top = (window.top - margin).max(i32::MIN.into());
+        window.right = (window.right + margin).min(i32::MAX.into());
+        window.bottom = (window.bottom + margin).min(i32::MAX.into());
+
+        // First corner and direction of each edge, clockwise from the top
+        for (x, y, dx, dy) in [
+            (cx, cy - half, 1, 1),
+            (cx + half, cy, -1, 1),
+            (cx, cy + half, -1, -1),
+            (cx - half, cy, 1, -1),
+        ] {
+            // Steps from the first corner that stay between `low` and `high`
+            let steps = |from: i64, direction: i64, low: i64, high: i64| {
+                if direction > 0 {
+                    (low - from, high - from)
+                } else {
+                    (from - high, from - low)
+                }
+            };
+            let (first_x, last_x) = steps(x, dx, window.left, window.right);
+            let (first_y, last_y) = steps(y, dy, window.top, window.bottom);
+            let first = first_x.max(first_y).max(0);
+            let last = last_x.min(last_y).min(half);
+            if first <= last {
+                let at = |n: i64| Point::new((x + dx * n) as i32, (y + dy * n) as i32);
+                ChartRenderer::draw_line(at(first), at(last), style, target)?;
+            }
+        }
         Ok(())
     }
 }
