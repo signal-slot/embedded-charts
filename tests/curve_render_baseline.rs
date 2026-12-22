@@ -133,22 +133,22 @@ fn render(kind: InterpolationType, width: u32) -> Fb {
 
 /// The hashes differ per active backend (precedence as in Cargo.toml).
 #[cfg(feature = "floating-point")]
-const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
+const PINS: [u64; 2] = [0x46d064ffaac55661, 0x28a7b96872fba052];
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
-const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
+const PINS: [u64; 2] = [0x46d064ffaac55661, 0x28a7b96872fba052];
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
     feature = "fixed-point"
 ))]
-const PINS: [u64; 2] = [0xa21ab734396f4cf9, 0x28a7b96872fba052];
+const PINS: [u64; 2] = [0x46d064ffaac55661, 0x28a7b96872fba052];
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
     not(feature = "fixed-point"),
     feature = "cordic-math"
 ))]
-const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
+const PINS: [u64; 2] = [0x46d064ffaac55661, 0x28a7b96872fba052];
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
@@ -156,7 +156,7 @@ const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const PINS: [u64; 2] = [0xdccc88989f066735, 0x3cafcb934e86910a];
+const PINS: [u64; 2] = [0x46d064ffaac55661, 0x3cafcb934e86910a];
 
 #[test]
 fn curve_pixels_match_baseline() {

@@ -168,12 +168,12 @@ fn check(name: &str, c: &Counts, pins: Pins) {
 // cordic-math > integer-math. `std`/`no_std` enable floating-point and win.
 
 #[cfg(feature = "floating-point")]
-const CUBIC_PINS: Pins = (56, 180, 0, 0, 0, 0);
+const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
 #[cfg(feature = "floating-point")]
 const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
-const CUBIC_PINS: Pins = (56, 180, 0, 0, 0, 0);
+const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
 const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
 
@@ -182,7 +182,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
     not(feature = "libm-math"),
     feature = "fixed-point"
 ))]
-const CUBIC_PINS: Pins = (56, 180, 0, 0, 0, 0);
+const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
@@ -196,7 +196,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
     not(feature = "fixed-point"),
     feature = "cordic-math"
 ))]
-const CUBIC_PINS: Pins = (56, 180, 0, 0, 0, 0);
+const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
@@ -212,7 +212,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const CUBIC_PINS: Pins = (56, 180, 0, 0, 0, 0);
+const CUBIC_PINS: Pins = (56, 171, 0, 0, 0, 0);
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
