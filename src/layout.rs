@@ -120,10 +120,16 @@ impl ChartLayout {
     }
 
     /// Reserve space for a legend
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the legend does not fit in
+    /// the chart area: along the side it takes space from it must be smaller
+    /// than the chart area, and across it no larger.
     pub fn with_legend(mut self, position: LegendPosition, size: Size) -> LayoutResult<Self> {
         match position {
             LegendPosition::Right => {
-                if size.width >= self.chart_area.size.width {
+                if size.width >= self.chart_area.size.width
+                    || size.height > self.chart_area.size.height
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -148,7 +154,9 @@ impl ChartLayout {
                 );
             }
             LegendPosition::Bottom => {
-                if size.height >= self.chart_area.size.height {
+                if size.height >= self.chart_area.size.height
+                    || size.width > self.chart_area.size.width
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -173,7 +181,9 @@ impl ChartLayout {
                 );
             }
             LegendPosition::Top => {
-                if size.height >= self.chart_area.size.height {
+                if size.height >= self.chart_area.size.height
+                    || size.width > self.chart_area.size.width
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 
@@ -192,7 +202,9 @@ impl ChartLayout {
                 );
             }
             LegendPosition::Left => {
-                if size.width >= self.chart_area.size.width {
+                if size.width >= self.chart_area.size.width
+                    || size.height > self.chart_area.size.height
+                {
                     return Err(LayoutError::InsufficientSpace);
                 }
 

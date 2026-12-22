@@ -43,3 +43,34 @@ fn margins_first_are_taken_from_the_total_area() {
         margins.apply_to(total)
     );
 }
+
+#[test]
+fn a_legend_must_fit_in_both_dimensions() {
+    use LegendPosition::{Bottom, Left, Right, Top};
+
+    for (position, size) in [
+        (Right, Size::new(50, 1000)),
+        (Left, Size::new(50, 301)),
+        (Bottom, Size::new(1000, 20)),
+        (Top, Size::new(401, 20)),
+    ] {
+        assert!(
+            matches!(
+                layout().with_legend(position, size),
+                Err(LayoutError::InsufficientSpace)
+            ),
+            "{position:?} {size:?}"
+        );
+    }
+
+    // As long as the chart area across the legend is enough.
+    for (position, size) in [
+        (Right, Size::new(50, 300)),
+        (Left, Size::new(50, 300)),
+        (Bottom, Size::new(400, 20)),
+        (Top, Size::new(400, 20)),
+    ] {
+        let layout = layout().with_legend(position, size).unwrap();
+        assert_eq!(layout.legend_area.unwrap().size, size, "{position:?}");
+    }
+}
