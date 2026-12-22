@@ -280,7 +280,13 @@ fn pad_axis(min: f32, max: f32, percent: f32) -> (f32, f32) {
     let percent = percent.max(-50.0);
     let width = max - min;
     let padding = if width.is_finite() {
-        width * percent / 100.0
+        let product = width * percent;
+        if product.is_finite() {
+            product / 100.0
+        } else {
+            // Only the intermediate overflows; the padding itself may fit.
+            width * (percent / 100.0)
+        }
     } else {
         // The size overflows `f32`; scale the ends before subtracting.
         max * (percent / 100.0) - min * (percent / 100.0)
