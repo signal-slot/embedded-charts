@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Anti-aliased pie: no overflow for a huge radius.** `radius(u32::MAX)` overflowed `reach * reach` in the anti-aliased fill; the products now saturate.
 - **Donut: no overflow for a huge inner radius or extreme centre.** The centre hole is skipped when its radius is 0, above 8192 px, or it would leave a quarter of the `i32` range, because embedded-graphics' `Circle` overflows there.
 - **Pie chart: no `i32` overflow at extreme viewports.** `PieChart::draw` added the viewport origin and half its size without saturating, so a viewport near `i32::MAX` or `i32::MIN` panicked in debug builds.
+- **A dashboard with more panels than grid cells is now an error.** `SimpleDashboard::get_all_viewports` and `DashboardLayout::calculate_viewports` returned `Ok` with fewer rectangles than asked for (a 2x2 grid asked for 6 panels gave 4), so zipping charts with viewports silently dropped charts. They now return `ChartError::InvalidConfiguration` when `panel_count` is larger than `rows * cols`; `MemoryFull` still reports a result that fits the grid but not the output. A `DashboardLayout` grid with 0 `rows` or `cols` counts it as 1 instead of returning no rectangles.
 - **`aggregate` with `Median` no longer panics on NaN values.** The coordinates are sorted with a total order.
 - **`aggregate` no longer overflows with a huge `min_group_size`.** The group end index saturates.
 - **`aggregate` no longer divides by zero when `target_points` is 0.** The target is treated as 1.
