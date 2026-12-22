@@ -80,6 +80,23 @@ where
 
 /// Multi-layer data structure for stacked charts
 ///
+/// # Values in the drawn charts
+///
+/// Both stacked charts add the y values of each point up from the first layer.
+/// The axis starts at 0, and the top of the plot is the largest running total of
+/// any layer at any point.
+///
+/// - A negative value lowers the running total of the layers above it. A running
+///   total below 0 is drawn at the baseline. Nothing is drawn below it, and no
+///   negative segment is shown: the area or bar of the layers beneath keeps its
+///   height.
+/// - A NaN or infinite value counts as 0. The other values are drawn as usual.
+/// - A sum of finite values beyond the range of `f32` stays at `f32::MAX` or
+///   `f32::MIN`.
+///
+/// [`Self::calculate_cumulative`] is stricter and returns an error for
+/// non-finite values and sums.
+///
 /// The value is large, because every layer holds its points inline: with layer
 /// capacity `L` (always 8) and series capacity `N`, `f32` points take about
 /// `L * (8 * N + 82) + 12` bytes on a 32-bit target, which is 17052 bytes for
@@ -216,6 +233,16 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     }
 }
 
+/// Add one value to a drawn running total: a NaN or infinite value adds
+/// nothing, and the total stays finite.
+fn add_to_total(total: f32, value: f32) -> f32 {
+    if value.is_finite() {
+        (total + value).clamp(f32::MIN, f32::MAX)
+    } else {
+        total
+    }
+}
+
 /// Draw-path helpers that compute cumulative values on the fly, so the draw
 /// paths need no `N * layers` sized temporaries on the stack.
 impl<const N: usize> StackedData<crate::data::point::Point2D, N> {
@@ -231,25 +258,36 @@ impl<const N: usize> StackedData<crate::data::point::Point2D, N> {
 
     /// Cumulative value of `layer_idx` at `point_idx`: the sum of the y values
     /// of layers `0..=layer_idx`, added bottom-up in the same order (starting
-    /// from `0.0`) as [`Self::calculate_cumulative`], so results are bit-identical.
+    /// from `0.0`) as [`Self::calculate_cumulative`], so results are bit-identical
+    /// for the data that accepts. Other data follows [`add_to_total`].
     fn cumulative_at(&self, layer_idx: usize, point_idx: usize) -> f32 {
         let mut cumulative_y = 0.0f32;
         for layer in self.layers.iter().take(layer_idx + 1) {
             if let Some(point) = layer.get(point_idx) {
-                cumulative_y += point.y();
+                cumulative_y = add_to_total(cumulative_y, point.y());
             }
         }
         cumulative_y
     }
 
-    /// Largest cumulative value of the top layer (at least `0.0`), the
-    /// scaling reference of both stacked draw paths.
+    /// Largest running total of any layer at any point, the scaling reference of
+    /// both stacked draw paths; `1.0` when no total is above zero, so that it is
+    /// never zero as a divisor.
     fn max_total(&self, point_count: usize) -> f32 {
-        match self.layers.len().checked_sub(1) {
-            Some(top) => (0..point_count).fold(0.0f32, |acc, point_idx| {
-                acc.max(self.cumulative_at(top, point_idx))
-            }),
-            None => 1.0,
+        let mut max = 0.0f32;
+        for point_idx in 0..point_count {
+            let mut total = 0.0f32;
+            for layer in &self.layers {
+                if let Some(point) = layer.get(point_idx) {
+                    total = add_to_total(total, point.y());
+                    max = max.max(total);
+                }
+            }
+        }
+        if max > 0.0 {
+            max
+        } else {
+            1.0
         }
     }
 }
@@ -356,6 +394,9 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
 }
 
 /// Animated stacked bar chart implementation
+///
+/// Bar heights follow the rules for negative and non-finite values described
+/// under [`StackedData`].
 ///
 /// Drawing fills the viewport with the `background_color` of the config passed
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
@@ -610,16 +651,15 @@ where
             // Draw segments from bottom to top
             let mut current_bottom = base_y;
 
-            // Running bottom-up sum: the same additions, in the same order,
-            // as `StackedData::calculate_cumulative`.
+            // Running bottom-up sum, as `StackedData::cumulative_at` adds it.
             let mut cumulative_f32 = 0.0f32;
 
             for (layer_idx, layer) in data.layers.iter().enumerate() {
                 if let Some(point) = layer.get(point_idx) {
-                    cumulative_f32 += point.y();
+                    cumulative_f32 = add_to_total(cumulative_f32, point.y());
 
-                    // Segment height clamped into the draw area: non-finite
-                    // ratios give 0, negative stacks the baseline.
+                    // Segment height clamped into the draw area: negative
+                    // stacks give the baseline.
                     let scaled = ((cumulative_f32 / max_total)
                         * (draw_area.size.height as f32 - 1.0))
                         as i32;
@@ -778,6 +818,9 @@ where
 }
 
 /// Animated stacked line chart (area chart) implementation
+///
+/// Area heights follow the rules for negative and non-finite values described
+/// under [`StackedData`].
 ///
 /// Drawing fills the viewport with the `background_color` of the config passed
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
@@ -940,8 +983,7 @@ where
         // Screen point of a layer's cumulative top edge at `point_idx`.
         let layer_point = |layer_idx: usize, point_idx: usize| -> Point {
             let cumulative_f32 = data.cumulative_at(layer_idx, point_idx);
-            // Clamped into the draw area: non-finite ratios give 0, negative
-            // stacks the baseline.
+            // Clamped into the draw area: negative stacks give the baseline.
             let scaled = (((cumulative_f32 / max_total) * height_f32) as i32)
                 .clamp(0, draw_area.size.height as i32 - 1);
             let y = draw_area.top_left.y + draw_area.size.height as i32 - 1 - scaled;
