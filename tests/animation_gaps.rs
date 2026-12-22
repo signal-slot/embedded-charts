@@ -1,5 +1,7 @@
-//! Behaviour of `src/animation.rs` that a mutation survey found unchecked by
-//! the other animation tests.
+//! Behaviour of `src/animation.rs` that mutation surveys found unchecked by
+//! the other animation tests, including limits: extrapolation, adjacent
+//! keyframes, a full animator, and the `TimeBasedProgress` rules around the
+//! millisecond clock.
 //!
 //! The animation code is plain `f32` arithmetic and every expected value is
 //! exactly representable, so the comparisons are exact on every math backend.
@@ -139,4 +141,114 @@ fn reset_keeps_a_timeline_looping() {
     timeline.reset();
     assert!(timeline.is_looping());
     assert_eq!(timeline.progress_from_elapsed(150), 50);
+}
+
+/// The longest time from the start that the clock can tell.
+const HALF_RANGE: u32 = u32::MAX / 2;
+
+fn clock_at(ms: u32) -> ManualTimeProvider {
+    let mut clock = ManualTimeProvider::new();
+    clock.set_time_ms(ms);
+    clock
+}
+
+#[test]
+fn f32_interpolation_extrapolates_outside_the_unit_range() {
+    assert_eq!(10.0f32.interpolate(20.0, 2.0), Some(30.0));
+    assert_eq!(10.0f32.interpolate(20.0, -0.5), Some(5.0));
+}
+
+#[test]
+fn keyframes_one_percent_apart_are_still_interpolated() {
+    type Values = heapless::Vec<f32, 4>;
+    let mut animator = MultiStateAnimator::<Values, 2>::new();
+    for (progress, values) in [(10, &[1.0, 2.0, 3.0][..]), (11, &[5.0])] {
+        let values = Values::from_slice(values).unwrap();
+        animator
+            .add_keyframe(progress, values, EasingFunction::Linear)
+            .unwrap();
+    }
+
+    // At the first of the pair this is an interpolation at 0, so the result
+    // has the shorter length, as between any two keyframes.
+    assert_eq!(animator.value_at(10).unwrap(), [1.0]);
+    let mut out = Values::new();
+    assert!(animator.value_into(10, &mut out));
+    assert_eq!(out, [1.0]);
+}
+
+#[test]
+fn animator_filled_to_capacity_keeps_every_keyframe() {
+    let keyframes = [0u8, 10, 20, 30, 40, 50, 60, 70];
+    let mut animator = MultiStateAnimator::<f32, 8>::new();
+    for progress in keyframes.into_iter().rev() {
+        animator
+            .add_keyframe(progress, f32::from(progress), EasingFunction::Linear)
+            .unwrap();
+    }
+
+    assert_eq!(animator.keyframe_count(), 8);
+    for progress in keyframes {
+        assert_eq!(animator.value_at(progress), Some(f32::from(progress)));
+    }
+}
+
+/// The documented limit: a loop polled at least every 12 days keeps its phase,
+/// here with 1e9 ms (11.6 days) between polls over three wraps of the clock.
+#[test]
+fn loop_polled_every_eleven_days_keeps_its_phase() {
+    let start = u32::MAX - 10;
+    let mut timeline = TimeBasedProgress::new_looping(1000);
+    timeline.progress_from_time(&clock_at(start));
+
+    // The first poll makes the later ones fall between the multiples of the
+    // step. Every elapsed time is half way through a cycle.
+    let first = 400_000_500u64;
+    for i in 0..13u64 {
+        let elapsed = first + i * 1_000_000_000;
+        let now = start.wrapping_add(elapsed as u32);
+        assert_eq!(
+            timeline.progress_from_time(&clock_at(now)),
+            50,
+            "{elapsed} ms after the start"
+        );
+    }
+}
+
+#[test]
+fn zero_duration_is_not_complete_before_it_starts() {
+    assert!(!TimeBasedProgress::new(0).is_complete(&clock_at(0)));
+}
+
+#[test]
+fn keeping_or_shortening_the_duration_keeps_an_animation_finished() {
+    let start = u32::MAX - 499;
+    let mut timeline = TimeBasedProgress::new(1000);
+    timeline.progress_from_time(&clock_at(start));
+    assert_eq!(timeline.progress_from_time(&clock_at(500)), 100);
+
+    // More than half the clock range after the start only the memory of having
+    // finished can tell that the animation is over.
+    let late = clock_at(start.wrapping_add(HALF_RANGE + 100));
+    for duration in [1000, 400] {
+        timeline.set_duration_ms(duration);
+        assert!(timeline.is_complete(&late), "duration {duration}");
+        assert_eq!(timeline.progress_from_time(&late), 100);
+    }
+}
+
+#[test]
+fn time_since_the_start_is_counted_up_to_half_the_clock_range() {
+    let start = u32::MAX - 99;
+    let last_counted = clock_at(start.wrapping_add(HALF_RANGE));
+    let first_ignored = clock_at(start.wrapping_add(HALF_RANGE + 1));
+
+    let mut longest = TimeBasedProgress::new(HALF_RANGE);
+    longest.progress_from_time(&clock_at(start));
+    assert!(longest.is_complete(&last_counted));
+
+    let mut short = TimeBasedProgress::new(1000);
+    short.progress_from_time(&clock_at(start));
+    assert!(!short.is_complete(&first_ignored));
+    assert_eq!(short.progress_from_time(&first_ignored), 0);
 }
