@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Board session tools
 - **`hardware/run.sh` ignores NUL bytes in board output:** with gawk or mawk, an `END` or `READY` line with a NUL byte was not recognised (the run ended with `no END within ...s`, or the saved log lacked the line), and check mode reported a false `DIFF`. This is a host tool, not part of the published library.
 - **`hardware/run.sh check` passes `RUN_FEATURES` to the reference build:** the option came after `--`, so the reference read it as a board command and the check failed with `NOREF` lines. It now reaches cargo, together with `--no-default-features`, so the reference is built for the named maths backend.
+- **`hardware/run.sh` reports a fault printed right after `END`:** a `PANIC` or `HARDFAULT` line that followed the `END` of a command was never looked at, so the run exited 0 without showing it. It is now printed and ends the run with the same non-zero exit as a fault before `END`. This is a host tool, not part of the published library.
 
 ### Legend line markers, patterns and borders
 - **Legend line entries now show their marker and line pattern.** A marker (for example from `StandardLegendBuilder::add_line_entry_with_marker`) is drawn centred on the line symbol in its shape, colour and size, filled or as a 1-pixel outline, and `Dashed`, `Dotted` and `DashDot` leave gaps in the line. Before, both were ignored. Entries without a marker and with a solid pattern look as before; the line `width` is still not used.
