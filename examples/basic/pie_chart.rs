@@ -3,7 +3,7 @@
 //! This example demonstrates how to create a pie chart that users can actually see
 //! in a window using the embedded-graphics-simulator.
 //!
-//! Run with: cargo run --example pie_chart_visual --features std
+//! Run with: cargo run --example pie_chart --features "std,pie"
 
 use embedded_charts::legend::{
     LegendBuilder, LegendOrientation, LegendPosition, StandardLegendBuilder, StandardLegendRenderer,
