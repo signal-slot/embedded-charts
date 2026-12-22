@@ -3,15 +3,11 @@
 //! What `distance_to` returns depends on the backend that wins the precedence
 //! chain (floating-point > libm-math > fixed-point > cordic-math > integer-math):
 //!
-//! - `floating-point`: Euclidean distance through micromath's `sqrt`, which is a
-//!   bit-level approximation and measurably off: 2.5% at 3-4-5 (5.125), 2.2% at
-//!   5-12-13 (13.28125) and 6.1% on the unit diagonal (sqrt(2) reads 1.5), with
-//!   sqrt(0) returning 8.1e-20 rather than 0. The tolerance is therefore
-//!   relative and 7%, yet still far from the 40% by which the Manhattan
-//!   distance misses the 3-4-5 triangle.
-//! - `libm-math`: Euclidean distance through `libm::sqrtf`, which is exact to
-//!   `f32` rounding. Returning the Manhattan distance here is the regression
-//!   this file exists to catch.
+//! - `floating-point`: Euclidean distance through micromath's `sqrt` refined by
+//!   Newton steps, accurate to better than 0.1%.
+//! - `libm-math`: Euclidean distance through `libm::hypotf`, accurate to `f32`
+//!   rounding. Returning the Manhattan distance here is the regression this
+//!   file exists to catch.
 //! - `fixed-point`, `cordic-math`, `integer-math` (and no backend at all): no
 //!   square root is taken; the result is the documented "simple approximation
 //!   without sqrt", the Manhattan distance. It is exact on axis-aligned
@@ -29,15 +25,11 @@ use embedded_charts::data::Point2D;
 mod expect {
     /// Relative tolerance of the square root in use.
     #[cfg(feature = "floating-point")]
-    const RELATIVE_TOLERANCE: f32 = 0.07; // micromath's approximate sqrt
+    const RELATIVE_TOLERANCE: f32 = 0.001; // refined micromath sqrt
     #[cfg(not(feature = "floating-point"))]
-    const RELATIVE_TOLERANCE: f32 = 1e-6; // libm's correctly rounded sqrtf
+    const RELATIVE_TOLERANCE: f32 = 1e-6; // libm's hypotf
 
-    /// How far from 0 the distance of a point to itself may be: micromath's
-    /// `sqrt(0)` is 8.1e-20, not 0.
-    #[cfg(feature = "floating-point")]
-    pub const ZERO_TOLERANCE: f32 = 1e-6;
-    #[cfg(not(feature = "floating-point"))]
+    /// How far from 0 the distance of a point to itself may be.
     pub const ZERO_TOLERANCE: f32 = 0.0;
 
     /// Assert `actual` is the Euclidean distance `euclidean`, within the
@@ -136,7 +128,7 @@ fn not_the_manhattan_distance() {
     assert!(d < 6.0, "distance {d} looks like the Manhattan distance 7");
 }
 
-/// libm's square root is correctly rounded, so it is exact on perfect squares.
+/// libm's `hypotf` is exact on Pythagorean triples.
 #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
 #[test]
 fn libm_is_exact_on_perfect_squares() {
