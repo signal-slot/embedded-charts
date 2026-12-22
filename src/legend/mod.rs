@@ -257,9 +257,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
         let n = entry_count as u32;
         match self.orientation {
             LegendOrientation::Vertical => {
-                let width = sp
-                    .symbol_width
-                    .saturating_add(sp.symbol_text_gap)
+                let width = crate::legend::traits::label_room(sp)
                     .saturating_add(self.style.text.max_text_width);
                 let height = n
                     .saturating_mul(self.style.text.line_height)
@@ -273,9 +271,11 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
                     .iter()
                     .filter(|e| e.visible)
                     .map(|e| {
-                        sp.symbol_width
-                            .saturating_add(sp.symbol_text_gap)
-                            .saturating_add(text_width(&e.label, self.style.text.char_width))
+                        crate::legend::traits::entry_width(
+                            sp,
+                            self.style.text.char_width,
+                            e.label.chars().count(),
+                        )
                     })
                     .fold(0u32, |a, w| a.saturating_add(w));
                 let spacing_width = (n - 1).saturating_mul(sp.entry_spacing);
@@ -283,11 +283,6 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
             }
         }
     }
-}
-
-/// Width of `label` in a fixed-width font: one `char_width` cell per character.
-pub(crate) fn text_width(label: &str, char_width: u32) -> u32 {
-    (label.chars().count() as u32).saturating_mul(char_width)
 }
 
 impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
@@ -318,12 +313,11 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = text_width(&self.label, style.text.char_width);
-        let total_width = style
-            .spacing
-            .symbol_width
-            .saturating_add(style.spacing.symbol_text_gap)
-            .saturating_add(text_width);
+        let total_width = crate::legend::traits::entry_width(
+            &style.spacing,
+            style.text.char_width,
+            self.label.chars().count(),
+        );
         Size::new(total_width, style.text.line_height)
     }
 
