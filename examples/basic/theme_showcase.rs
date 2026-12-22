@@ -68,6 +68,10 @@ fn main() -> ChartResult<()> {
     })
 }
 
+/// Height of the colour swatch strip at the bottom of each cell
+#[cfg(feature = "std")]
+const PALETTE_HEIGHT: u32 = 8;
+
 #[cfg(feature = "std")]
 struct ThemeGridParams {
     cols: u32,
@@ -102,7 +106,7 @@ fn draw_theme_grid(
     let title_color = Rgb565::new(31, 41, 20); // Dark blue-ish color
     let title_style = MonoTextStyle::new(&FONT_6X10, title_color);
     Text::with_alignment(
-        "🎨 Theme Showcase - Beautiful Eye-Friendly Color Palettes",
+        "Theme Showcase - Beautiful Eye-Friendly Color Palettes",
         Point::new(
             viewport.top_left.x + viewport.size.width as i32 / 2,
             viewport.top_left.y + 15,
@@ -209,13 +213,14 @@ fn draw_theme_cell(
     .draw(display)
     .map_err(|_| ChartError::RenderingError)?;
 
-    // Chart area (split into two parts)
+    // Chart area (split into two parts), ending above the colour swatches
     let chart_margin = 4;
+    let palette_band = PALETTE_HEIGHT + 6;
     let chart_area = Rectangle::new(
         Point::new(area.top_left.x + chart_margin, area.top_left.y + 18),
         Size::new(
             area.size.width - 2 * chart_margin as u32,
-            area.size.height - 18 - chart_margin as u32,
+            area.size.height - 18 - palette_band,
         ),
     );
 
@@ -372,8 +377,7 @@ fn draw_mini_color_palette(
         theme.error,
     ];
 
-    let palette_height = 8;
-    let palette_y = area.top_left.y + area.size.height as i32 - palette_height - 2;
+    let palette_y = area.top_left.y + area.size.height as i32 - PALETTE_HEIGHT as i32 - 2;
     let swatch_width = (area.size.width - 8) / colors.len() as u32;
 
     for (i, color) in colors.iter().enumerate() {
@@ -382,7 +386,7 @@ fn draw_mini_color_palette(
         // Draw color swatch
         Rectangle::new(
             Point::new(x, palette_y),
-            Size::new(swatch_width - 1, palette_height as u32),
+            Size::new(swatch_width - 1, PALETTE_HEIGHT),
         )
         .into_styled(PrimitiveStyle::with_fill(*color))
         .draw(display)

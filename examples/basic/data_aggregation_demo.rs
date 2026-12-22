@@ -11,9 +11,11 @@ use embedded_charts::{
     },
 };
 use embedded_graphics::{
+    mono_font::{ascii::FONT_6X10, MonoTextStyle},
     pixelcolor::Rgb565,
     prelude::*,
-    primitives::{Circle, PrimitiveStyle, Rectangle},
+    primitives::{Line, PrimitiveStyle, Rectangle},
+    text::Text,
 };
 use embedded_graphics_simulator::{OutputSettingsBuilder, SimulatorDisplay, Window};
 
@@ -43,6 +45,51 @@ fn generate_large_dataset() -> StaticDataSeries<Point2D, 1024> {
     }
 
     series
+}
+
+/// Number of points and x range of a series, for the panel labels
+fn describe<const N: usize>(
+    series: &StaticDataSeries<Point2D, N>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let bounds = series.bounds()?;
+    Ok(format!(
+        "{} points, x {:.2} to {:.2}",
+        series.len(),
+        bounds.min_x,
+        bounds.max_x
+    ))
+}
+
+/// Draw a series of any length as a polyline.
+///
+/// `LineChart` takes at most 256 points, so the 1000 original points are drawn
+/// here, scaled to their own bounds inside the same margins the charts use.
+fn draw_all_points<const N: usize>(
+    series: &StaticDataSeries<Point2D, N>,
+    color: Rgb565,
+    area: Rectangle,
+    display: &mut SimulatorDisplay<Rgb565>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bounds = series.bounds()?;
+    let plot = ChartConfig::<Rgb565>::default().margins.apply_to(area);
+    let to_screen = |p: Point2D| {
+        let x = (p.x - bounds.min_x) / (bounds.max_x - bounds.min_x);
+        let y = (p.y - bounds.min_y) / (bounds.max_y - bounds.min_y);
+        Point::new(
+            plot.top_left.x + (x * (plot.size.width - 1) as f32) as i32,
+            plot.top_left.y + plot.size.height as i32
+                - 1
+                - (y * (plot.size.height - 1) as f32) as i32,
+        )
+    };
+
+    for (start, end) in series.iter().zip(series.iter().skip(1)) {
+        Line::new(to_screen(start), to_screen(end))
+            .into_styled(PrimitiveStyle::with_stroke(color, 1))
+            .draw(display)?;
+    }
+
+    Ok(())
 }
 
 /// Generate high-frequency sensor data
@@ -83,29 +130,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rectangle::new(Point::new(650, 490), Size::new(500, 160)), // Uniform downsampling
     ];
 
+    // Panel labels, filled in with the real counts as the panels are drawn
+    let mut labels: [String; 6] = Default::default();
+    let original_len;
+    let (mean_len, minmax_len, lttb_len);
+
     // Demo 1: Large noisy dataset with different aggregation strategies
     {
         let original_data = generate_large_dataset();
-        println!("Original dataset: {} points", original_data.len());
+        original_len = original_data.len();
+        println!("Original dataset: {original_len} points");
 
-        // Chart 1: Original data (first 250 points to fit in display)
-        let mut truncated: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
-        for (i, point) in original_data.iter().enumerate() {
-            if i < 250 {
-                truncated.push(point)?;
-            } else {
-                break;
-            }
-        }
-
-        let chart = LineChart::<Rgb565>::builder()
-            .line_color(Rgb565::BLUE)
-            .line_width(1)
-            .with_title("Original (250/1000 pts)")
-            .build()?;
+        // Chart 1: Original data, all points
+        draw_all_points(&original_data, Rgb565::BLUE, chart_areas[0], &mut display)?;
+        labels[0] = format!("Original: {}", describe(&original_data)?);
 
         let config = ChartConfig::default();
-        chart.draw(&truncated, &config, chart_areas[0], &mut display)?;
 
         // Chart 2: Mean aggregation
         let mean_config = AggregationConfig::new()
@@ -120,10 +160,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let chart = LineChart::<Rgb565>::builder()
             .line_color(Rgb565::GREEN)
             .line_width(2)
-            .with_title("Mean Aggregation (50 pts)")
             .build()?;
 
         chart.draw(&mean_aggregated, &config, chart_areas[1], &mut display)?;
+        mean_len = mean_aggregated.len();
+        labels[1] = format!(
+            "Mean: {} - smooth, keeps trends",
+            describe(&mean_aggregated)?
+        );
 
         // Chart 3: MinMax aggregation (preserves extremes)
         let minmax_config = AggregationConfig::new()
@@ -138,10 +182,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let chart = LineChart::<Rgb565>::builder()
             .line_color(Rgb565::RED)
             .line_width(2)
-            .with_title("MinMax Aggregation (50 pts)")
             .build()?;
 
         chart.draw(&minmax_aggregated, &config, chart_areas[2], &mut display)?;
+        minmax_len = minmax_aggregated.len();
+        labels[2] = format!(
+            "MinMax: {} - keeps peaks and valleys",
+            describe(&minmax_aggregated)?
+        );
 
         // Chart 4: LTTB downsampling (preserves visual characteristics)
         let lttb_config = DownsamplingConfig::new()
@@ -156,44 +204,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let chart = LineChart::<Rgb565>::builder()
             .line_color(Rgb565::MAGENTA)
             .line_width(2)
-            .with_title("LTTB Downsampling (50 pts)")
             .build()?;
 
         chart.draw(&lttb_downsampled, &config, chart_areas[3], &mut display)?;
+        lttb_len = lttb_downsampled.len();
+        labels[3] = format!(
+            "LTTB: {} - keeps the visual shape",
+            describe(&lttb_downsampled)?
+        );
     }
 
     // Demo 2: High-frequency sensor data
+    let (sensor_len, uniform_len);
     {
         let sensor_data = generate_sensor_data();
-        println!("Sensor data: {} points", sensor_data.len());
+        sensor_len = sensor_data.len();
+        println!("Sensor data: {sensor_len} points");
 
         // Chart 5: Original sensor data
         let chart = LineChart::<Rgb565>::builder()
             .line_color(Rgb565::BLUE)
             .line_width(1)
-            .with_title("High-Freq Sensor (250 pts)")
             .build()?;
 
         let config = ChartConfig::default();
         chart.draw(&sensor_data, &config, chart_areas[4], &mut display)?;
+        labels[4] = format!("High-freq sensor, raw: {}", describe(&sensor_data)?);
 
         // Chart 6: Uniform downsampling
         let uniform_config = DownsamplingConfig::new()
-            .with_max_points(40)
+            .with_max_points(39)
             .with_preserve_endpoints(true)
             .with_min_reduction_ratio(1.0);
 
-        let uniform_downsampled: StaticDataSeries<Point2D, 256> =
+        let mut uniform_downsampled: StaticDataSeries<Point2D, 256> =
             sensor_data.downsample_uniform(&uniform_config)?;
+        // Uniform downsampling stops short of the last sample: add it, so both
+        // sensor panels cover the same time range.
+        if let Some(&last) = sensor_data.as_slice().last() {
+            uniform_downsampled.push(last)?;
+        }
         println!("Uniform downsampled: {} points", uniform_downsampled.len());
 
         let chart = LineChart::<Rgb565>::builder()
             .line_color(Rgb565::CYAN)
             .line_width(2)
-            .with_title("Uniform Downsampling (40 pts)")
             .build()?;
 
         chart.draw(&uniform_downsampled, &config, chart_areas[5], &mut display)?;
+        uniform_len = uniform_downsampled.len();
+        labels[5] = format!("Uniform: {}", describe(&uniform_downsampled)?);
     }
 
     // Add labels explaining the benefits
@@ -206,32 +266,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Point::new(650, 670),
     ];
 
-    let labels = [
-        "Shows first 250 of 1000 points",
-        "Smooth, preserves trends",
-        "Preserves peaks and valleys",
-        "Best visual preservation",
-        "Raw high-freq sensor data",
-        "Reduced while preserving trend",
-    ];
-
+    let text_style = MonoTextStyle::new(&FONT_6X10, Rgb565::BLACK);
     for (pos, label) in label_positions.iter().zip(labels.iter()) {
-        // Draw a small indicator dot
-        Circle::with_center(*pos, 3)
-            .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
-            .draw(&mut display)?;
-
-        // Note: In a real implementation, we would render the text labels here
-        println!("Label at {pos:?}: {label}");
+        Text::new(label, *pos, text_style).draw(&mut display)?;
+        println!("{label}");
     }
 
     // Performance comparison
+    let reduction = |from: usize, to: usize| from as f32 / to as f32;
     println!("\n=== Performance Comparison ===");
-    println!("Original data: 1000 points");
-    println!("Mean aggregation: 20x reduction, preserves overall trend");
-    println!("MinMax aggregation: 20x reduction, preserves extremes");
-    println!("LTTB downsampling: 20x reduction, best visual fidelity");
-    println!("Uniform downsampling: 6x reduction, fastest processing");
+    println!("Original data: {original_len} points");
+    println!(
+        "Mean aggregation: {mean_len} points, {:.0}x reduction, preserves overall trend",
+        reduction(original_len, mean_len)
+    );
+    println!(
+        "MinMax aggregation: {minmax_len} points, {:.0}x reduction, preserves extremes",
+        reduction(original_len, minmax_len)
+    );
+    println!(
+        "LTTB downsampling: {lttb_len} points, {:.0}x reduction, best visual fidelity",
+        reduction(original_len, lttb_len)
+    );
+    println!(
+        "Uniform downsampling: {sensor_len} to {uniform_len} points, {:.0}x reduction, fastest processing",
+        reduction(sensor_len, uniform_len)
+    );
 
     // Show the display
     let output_settings = OutputSettingsBuilder::new().build();

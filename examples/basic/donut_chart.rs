@@ -49,7 +49,6 @@ fn main() -> ChartResult<()> {
 
     // 1. Thin donut using convenience method
     let thin_donut = PieChart::builder()
-        .center(Point::new(120, 120))
         .radius(80)
         .thin_donut() // 25% inner radius using helper method
         .colors(&colors[0..5])
@@ -59,7 +58,6 @@ fn main() -> ChartResult<()> {
 
     // 2. Balanced donut using convenience method
     let balanced_donut = PieChart::builder()
-        .center(Point::new(360, 120))
         .radius(80)
         .balanced_donut() // 50% inner radius using helper method
         .colors(&colors[0..5])
@@ -69,7 +67,6 @@ fn main() -> ChartResult<()> {
 
     // 3. Thick donut using convenience method
     let thick_donut = PieChart::builder()
-        .center(Point::new(600, 120))
         .radius(80)
         .thick_donut() // 75% inner radius using helper method
         .colors(&colors[0..5])
@@ -79,7 +76,6 @@ fn main() -> ChartResult<()> {
 
     // 4. Regular pie chart for comparison
     let pie_chart = PieChart::builder()
-        .center(Point::new(240, 320))
         .radius(80)
         // No .donut() call = regular pie chart
         .colors(&colors[0..5])
@@ -88,7 +84,6 @@ fn main() -> ChartResult<()> {
 
     // 5. Donut chart optimized for small embedded displays using percentage method
     let embedded_donut = PieChart::builder()
-        .center(Point::new(480, 320))
         .radius(60) // Smaller radius for constrained displays
         .donut_percentage(50) // 50% inner radius using percentage method
         .colors(&colors[0..5])
@@ -135,17 +130,18 @@ fn main() -> ChartResult<()> {
             .background(Rgb565::WHITE)
             .size(Size::new(800, 480)), // Larger window to show multiple charts
         move |display, _viewport| {
-            // Create separate viewports for each chart
-            let chart_size = Size::new(150, 150);
+            // Each chart centres itself in its viewport, below a 30 px title
+            // band, so the viewport must be at least `2 * radius + 30` high.
+            let chart_size = Size::new(240, 200);
 
             // Top row - donut chart variations
-            let thin_viewport = Rectangle::new(Point::new(20, 20), chart_size);
-            let balanced_viewport = Rectangle::new(Point::new(200, 20), chart_size);
-            let thick_viewport = Rectangle::new(Point::new(380, 20), chart_size);
+            let thin_viewport = Rectangle::new(Point::new(20, 10), chart_size);
+            let balanced_viewport = Rectangle::new(Point::new(280, 10), chart_size);
+            let thick_viewport = Rectangle::new(Point::new(540, 10), chart_size);
 
             // Bottom row - comparison charts
-            let pie_viewport = Rectangle::new(Point::new(110, 200), chart_size);
-            let embedded_viewport = Rectangle::new(Point::new(290, 200), chart_size);
+            let pie_viewport = Rectangle::new(Point::new(150, 220), chart_size);
+            let embedded_viewport = Rectangle::new(Point::new(410, 220), chart_size);
 
             // Draw each chart in its own viewport
             thin_donut.draw(&series, thin_donut.config(), thin_viewport, display)?;
@@ -155,7 +151,7 @@ fn main() -> ChartResult<()> {
             embedded_donut.draw(&series, embedded_donut.config(), embedded_viewport, display)?;
 
             // Draw legend at the bottom center
-            let legend_area = Rectangle::new(Point::new(150, 380), Size::new(500, 60));
+            let legend_area = Rectangle::new(Point::new(195, 430), Size::new(500, 40));
             renderer.render(&legend, legend_area, display)?;
 
             // Add informational text
