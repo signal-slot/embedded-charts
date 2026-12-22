@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`DataBounds::width` and `height` document their integer limit:** a range wider than the type's maximum (for example `i32::MIN..i32::MAX`) panics with overflow checks and wraps without them; use `max_x.abs_diff(min_x)` there.
 - **`FloatBounds::with_padding` never returns reversed bounds.** A negative padding now shrinks to the centre at most (-100 % used to turn 0..10 into 10..0), and a NaN padding returns the bounds unchanged instead of NaN limits.
 - **`calculate_multi_series_bounds` skips series without usable points.** One empty series used to make the whole call return `InsufficientData`; it now does so only when no series has a point.
+- **`MultiSeries::combined_bounds` skips series without usable points.** A series that was added but had no data yet (or only NaN points) used to make the whole call return `InsufficientData`; it now does so only when no series has a usable point.
 
 ### Box plot boxes one row high
 - **`BoxPlotChart` no longer hides a box that is one row high under its median line.** This happens when `q1` and `q3` are equal or round to the same pixel row, in a plot one row high, or when a `value_range` cuts a box down to the edge row. Such a box now shows in the box colour and gets no median line; with the default white median on a white background it used to disappear. Taller boxes look as before.
