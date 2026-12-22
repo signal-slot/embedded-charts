@@ -951,12 +951,31 @@ impl PrimitiveRenderer {
                 Self::fill_span(min_x, max_x, y, &fill, target)?;
             }
         }
+        Self::draw_solid_diamond([top, right, bottom, left], stroke_style, None, target)
+    }
+
+    /// Draw a diamond with a solid fill colour or none
+    fn draw_solid_diamond<C, D>(
+        [top, right, bottom, left]: [Point; 4],
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_color: Option<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if let Some(color) = fill_color {
+            Self::fill_triangle(top, right, bottom, color, target)?;
+            Self::fill_triangle(top, bottom, left, color, target)?;
+        }
         if let Some(stroke) = stroke_style {
             let line_style = LineStyle::solid(stroke.color).width(stroke.width);
             for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
                 ChartRenderer::draw_line(start, end, &line_style, target)?;
             }
         }
+
         Ok(())
     }
 
@@ -1054,8 +1073,9 @@ impl PrimitiveRenderer {
 
     /// Draw a diamond shape
     ///
-    /// A gradient or pattern spans the bounding box of the whole diamond, covers
-    /// the pixels a solid fill covers and has the outline stroke on top.
+    /// A gradient or pattern spans the bounding box of the whole diamond and covers
+    /// the pixels a solid fill covers. The stroke follows the four outer edges and
+    /// is on top of every fill.
     // Inlined for the same reason as `draw_triangle`.
     #[inline(always)]
     pub fn draw_diamond<C, D>(
@@ -1075,14 +1095,13 @@ impl PrimitiveRenderer {
         let bottom = Point::new(center.x, center.y + half_size);
         let left = Point::new(center.x - half_size, center.y);
 
+        let corners = [top, right, bottom, left];
         let fill_color = fill_style.and_then(FillStyle::solid_color);
         if let (Some(fill), None) = (fill_style, fill_color) {
-            let corners = [top, right, bottom, left];
             return Self::draw_diamond_pattern(corners, stroke_style, fill, target);
         }
 
-        Self::draw_solid_triangle(top, right, bottom, stroke_style, fill_color, target)?;
-        Self::draw_solid_triangle(top, bottom, left, stroke_style, fill_color, target)
+        Self::draw_solid_diamond(corners, stroke_style, fill_color, target)
     }
 }
 
