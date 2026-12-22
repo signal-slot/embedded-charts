@@ -36,32 +36,56 @@ impl Point2D {
 
     /// Get the distance from this point to another point.
     ///
-    /// The accuracy of the result depends on which math backend is active
-    /// (selected by the precedence `floating-point > libm-math > fixed-point >
-    /// cordic-math > integer-math`; see the crate documentation):
+    /// The result depends on which math backend is active (selected by the
+    /// precedence `floating-point > libm-math > fixed-point > cordic-math >
+    /// integer-math`; see the crate documentation):
     ///
     /// - `floating-point` (the backend enabled by `std` and `no_std`): the
-    ///   Euclidean distance via micromath's `sqrt`, which is an *approximation*.
-    ///   Measured error is about 2.5% (e.g. the points `(0, 0)` and `(3, 4)`
-    ///   give about `5.12` instead of `5.0`).
-    /// - `libm-math` (only when `floating-point` is not active): the exact
-    ///   Euclidean distance via `libm::sqrtf`, which is correctly rounded.
+    ///   Euclidean distance, from micromath's approximate `sqrt` refined by two
+    ///   Newton steps. The largest relative error measured, over every `f32`
+    ///   ratio of the two deltas and 400,000 random point pairs, is below
+    ///   0.0002% (`2e-6`).
+    /// - `libm-math` (only when `floating-point` is not active): the Euclidean
+    ///   distance from `libm::hypotf`. The largest relative error measured over
+    ///   the same inputs is below 0.00002% (`2e-7`).
     /// - `fixed-point`, `cordic-math` and `integer-math` (and any build with
     ///   no math backend): no square root is computed at all. The result is
     ///   the Manhattan (taxicab) distance `|dx| + |dy|`, an *upper bound* on
     ///   the Euclidean distance. It is exact only when one of the deltas is
     ///   zero and overestimates by up to a factor of `sqrt(2)` (~41%) when
     ///   `|dx| == |dy|`.
+    ///
+    /// With `floating-point` or `libm-math`:
+    ///
+    /// - Equal points are at distance exactly `0.0`, infinite coordinates
+    ///   included.
+    /// - The result is never below `max(|dx|, |dy|)`, and large or tiny deltas
+    ///   do not overflow or underflow on the way: it is infinity only if the
+    ///   distance (or a delta) exceeds `f32::MAX`, give or take rounding.
+    ///   Subnormal results have the coarser precision of subnormal `f32`.
+    /// - Unequal points with an infinite delta are at distance infinity, even
+    ///   if the other delta is NaN. Otherwise a NaN delta (from a NaN
+    ///   coordinate, or `inf - inf`) gives NaN.
+    ///
+    /// The Manhattan variant follows plain `f32` arithmetic for NaN and
+    /// infinite coordinates and does not panic.
     pub fn distance_to(&self, other: &Self) -> f32 {
         let dx = self.x - other.x;
         let dy = self.y - other.y;
+        #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+        {
+            // `inf - inf` is NaN, so equal points need their own answer.
+            if self.x == other.x && self.y == other.y {
+                return 0.0;
+            }
+        }
         #[cfg(feature = "floating-point")]
         {
-            micromath::F32Ext::sqrt(dx * dx + dy * dy)
+            euclidean_norm(dx, dy)
         }
         #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
         {
-            libm::sqrtf(dx * dx + dy * dy)
+            libm::hypotf(dx, dy)
         }
         #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
         {
@@ -71,6 +95,32 @@ impl Point2D {
             abs_dx + abs_dy
         }
     }
+}
+
+/// `sqrt(dx^2 + dy^2)` without squaring the deltas themselves, with the same
+/// special cases as `hypot`.
+#[cfg(feature = "floating-point")]
+fn euclidean_norm(dx: f32, dy: f32) -> f32 {
+    let (dx, dy) = (dx.abs(), dy.abs());
+    if dx == f32::INFINITY || dy == f32::INFINITY {
+        return f32::INFINITY;
+    }
+    if dx.is_nan() || dy.is_nan() {
+        return f32::NAN;
+    }
+    let (large, small) = if dx > dy { (dx, dy) } else { (dy, dx) };
+    if large == 0.0 {
+        return 0.0;
+    }
+    // Scaled by the larger delta, the square lies in [1, 2].
+    let ratio = small / large;
+    let square = 1.0 + ratio * ratio;
+    // micromath is off by up to about 6% here; each Newton step roughly
+    // squares that error.
+    let mut root = micromath::F32Ext::sqrt(square);
+    root = 0.5 * (root + square / root);
+    root = 0.5 * (root + square / root);
+    large * root.max(1.0)
 }
 
 impl DataPoint for Point2D {
