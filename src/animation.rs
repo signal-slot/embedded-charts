@@ -628,6 +628,10 @@ impl TimeBasedProgress {
 
     /// Create a new looping time-based progress calculator.
     ///
+    /// A duration of 0 has no cycle to repeat: the progress is then 100, as for
+    /// a non-looping animation ([`progress_from_time`](Self::progress_from_time)
+    /// still returns 0 on the call that starts it).
+    ///
     /// # Arguments
     /// * `duration_ms` - Animation duration in milliseconds
     pub fn new_looping(duration_ms: Milliseconds) -> Self {
@@ -644,7 +648,9 @@ impl TimeBasedProgress {
     /// * `time_provider` - Time provider to get current time
     ///
     /// # Returns
-    /// Current progress (0-100), or 100 if animation is complete (non-looping)
+    /// 0 on the call that starts the animation, then the current progress
+    /// (0-100): 100 if the animation is complete (non-looping) or the duration
+    /// is 0
     pub fn progress_from_time<T: TimeProvider>(&mut self, time_provider: &T) -> Progress {
         let current_time = time_provider.current_time_ms();
 
@@ -657,12 +663,12 @@ impl TimeBasedProgress {
         let start_time = self.start_time_ms.unwrap();
         let elapsed = current_time.saturating_sub(start_time);
 
-        if self.looping {
+        if self.looping && self.duration_ms != 0 {
             // For looping animations, wrap around
             let cycle_progress = elapsed % self.duration_ms;
             ((cycle_progress as f32 / self.duration_ms as f32) * 100.0) as Progress
         } else {
-            // For non-looping animations, clamp to 100
+            // For non-looping animations (and a zero duration), clamp to 100
             if elapsed >= self.duration_ms {
                 100
             } else {
@@ -677,9 +683,9 @@ impl TimeBasedProgress {
     /// * `elapsed_ms` - Elapsed time in milliseconds
     ///
     /// # Returns
-    /// Current progress (0-100)
+    /// Current progress (0-100); 100 if the duration is 0, looping or not
     pub fn progress_from_elapsed(&self, elapsed_ms: Milliseconds) -> Progress {
-        if self.looping {
+        if self.looping && self.duration_ms != 0 {
             let cycle_progress = elapsed_ms % self.duration_ms;
             ((cycle_progress as f32 / self.duration_ms as f32) * 100.0) as Progress
         } else if elapsed_ms >= self.duration_ms {

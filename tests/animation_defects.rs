@@ -1,8 +1,17 @@
 //! Regression tests for defects in `embedded_charts::animation`.
 #![cfg(feature = "animations")]
 
-use embedded_charts::animation::{EasingFunction, Interpolatable, MultiStateAnimator};
+use embedded_charts::animation::{
+    EasingFunction, Interpolatable, MultiStateAnimator, TimeBasedProgress,
+};
 use embedded_charts::data::IntPoint;
+use embedded_charts::time::ManualTimeProvider;
+
+fn clock(ms: u32) -> ManualTimeProvider {
+    let mut clock = ManualTimeProvider::new();
+    clock.set_time_ms(ms);
+    clock
+}
 
 // --- keyframe easing order -------------------------------------------------
 
@@ -149,4 +158,19 @@ fn ordinary_integer_results_match_the_old_formula() {
             }
         }
     }
+}
+
+// --- zero duration ---------------------------------------------------------
+
+#[test]
+fn looping_with_zero_duration_reports_complete_progress() {
+    let calc = TimeBasedProgress::new_looping(0);
+    assert_eq!(calc.progress_from_elapsed(0), 100);
+    assert_eq!(calc.progress_from_elapsed(1234), 100);
+
+    let mut calc = TimeBasedProgress::new_looping(0);
+    assert_eq!(calc.progress_from_time(&clock(5)), 0);
+    assert_eq!(calc.progress_from_time(&clock(5)), 100);
+    assert_eq!(calc.progress_from_time(&clock(99)), 100);
+    assert!(!calc.is_complete(&clock(99)));
 }
