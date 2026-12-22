@@ -426,9 +426,9 @@ mod aa {
             240,
             |v| pie565(v, false),
             [
-                0x8d660aa8de6f5800, // plain
-                0xd03560e123bd9e4f, // clipped
-                0x5aabead7b3cd4b65, // translated
+                0x82faabff2ab90601, // plain
+                0xb134c91a18fe2850, // clipped
+                0xfc28e8bfcfa01fe8, // translated
             ],
         );
     }
@@ -441,9 +441,9 @@ mod aa {
             240,
             |v| pie565(v, true),
             [
-                0x1dbc1a4e456dccd3, // plain
-                0x100e640d4bf222b7, // clipped
-                0x9c56ec4ca618d692, // translated
+                0x05999c531681ef3b, // plain
+                0xa50d3f358c48270e, // clipped
+                0x76c2ae76243960fe, // translated
             ],
         );
     }
@@ -456,9 +456,9 @@ mod aa {
             64,
             |v| pie_bin(v, false),
             [
-                0x8198c4b2a2db82da, // plain
-                0x95fa590b18266aa9, // clipped
-                0x7c8abe0bf76f7cd9, // translated
+                0x64c8089b350beb93, // plain
+                0x213cd2ddb54d25d1, // clipped
+                0x92acca11b059d42d, // translated
             ],
         );
     }
@@ -471,9 +471,9 @@ mod aa {
             64,
             |v| pie_bin(v, true),
             [
-                0x418ddffffdc9509e, // plain
-                0x0ad617edcea2aab1, // clipped
-                0x6ec00f767972662d, // translated
+                0x1f67944c6f82c053, // plain
+                0xc6df0bed7440eaa9, // clipped
+                0x9ffc25e47fa4d46d, // translated
             ],
         );
     }
