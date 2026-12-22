@@ -161,8 +161,7 @@ fn background_ends_where_the_size_says() {
     }
 }
 
-/// The renderer starts labels at 25 px with a 6 px font whatever the style says,
-/// so the size of a narrow style must still hold them.
+/// The size of a narrow style must hold the labels as the renderer draws them.
 #[test]
 fn size_covers_the_labels_of_narrow_styles() {
     for style in [LegendStyle::compact(), LegendStyle::minimal()] {
@@ -182,8 +181,7 @@ fn horizontal_empty_and_hidden_sizes_are_unchanged() {
     horizontal.set_orientation(LegendOrientation::Horizontal);
     // 52 + 46 + entry spacing 4.
     assert_eq!(horizontal.calculate_size(), Size::new(102, 16));
-    // A narrow style too: the entries side by side, without the floor that the
-    // vertical width has.
+    // A narrow style too: the entries side by side.
     let compact = LegendStyle::compact();
     horizontal.set_style(compact.clone());
     let entries: u32 = Legend::entries(&horizontal)
