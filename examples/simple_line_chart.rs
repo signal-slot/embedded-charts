@@ -1,13 +1,22 @@
-//! Simple line chart example without SDL2 dependency
-//! This example creates a line chart and saves it to a buffer.
+//! Simple line chart example that needs no window
+//! This example draws a line chart into a 320x240 frame buffer.
 
 use embedded_charts::prelude::*;
 use embedded_graphics::prelude::*;
-use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
+use embedded_graphics::{
+    framebuffer::{buffer_size, Framebuffer},
+    image::GetPixel,
+    pixelcolor::{
+        raw::{LittleEndian, RawU16},
+        Rgb565,
+    },
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Create a mock display (no SDL2 required)
-    let mut display = MockDisplay::<Rgb565>::new();
+    // Create a white 320x240 frame buffer in memory (no window is opened)
+    const BYTES: usize = buffer_size::<Rgb565>(320, 240);
+    let mut display = Framebuffer::<Rgb565, RawU16, LittleEndian, 320, 240, BYTES>::new();
+    display.clear(Rgb565::WHITE)?;
 
     // Create sample data
     let mut data = StaticDataSeries::<Point2D, 256>::new();
@@ -25,17 +34,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
 
     // Define viewport
-    let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
+    let viewport = display.bounding_box();
 
     // Draw chart
     chart.draw(&data, chart.config(), viewport, &mut display)?;
 
-    println!("Line chart created successfully!");
-    println!(
-        "Display size: {}x{}",
-        display.size().width,
-        display.size().height
-    );
+    // Check that the chart is really there
+    let drawn = viewport
+        .points()
+        .filter(|&p| display.pixel(p) != Some(Rgb565::WHITE))
+        .count();
+    if drawn == 0 {
+        return Err("nothing was drawn".into());
+    }
+    println!("Line chart drawn: {drawn} pixels differ from the background");
 
     Ok(())
 }
