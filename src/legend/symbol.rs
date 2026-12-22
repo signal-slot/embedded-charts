@@ -25,6 +25,8 @@ pub(crate) type Row = [Option<(i32, i32)>; 2];
 ///
 /// The caller guarantees `is_drawable_coord(center)` and
 /// `size <= MAX_SYMBOL_SIZE`.
+// Out of line: inlined, its locals deepen the stack of the whole legend draw.
+#[inline(never)]
 pub(crate) fn draw_symbol<C, D>(
     shape: SymbolShape,
     center: Point,
