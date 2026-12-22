@@ -737,7 +737,7 @@ mod scatter {
     }
 
     /// The colour follows the distance from the origin, relative to that of
-    /// the corner (largest x, largest y) and at most 1.
+    /// the farthest point of the set.
     fn check_distance(set: &Set) {
         let colors: Vec<Rgb565> = (0..16).map(|i| Rgb565::new(31, i * 4, 0)).collect();
         let chart: ScatterChart<Rgb565> = ScatterChart::builder()
@@ -755,10 +755,10 @@ mod scatter {
         } else {
             f64::INFINITY
         };
-        let corner = min_max(&set.x).1.hypot(min_max(&set.y).1);
+        let distance = |i: usize| f64::from(set.x[i]).hypot(f64::from(set.y[i]));
+        let farthest = (0..set.y.len()).map(distance).fold(0.0, f64::max);
         for (i, (_, color)) in markers.iter().enumerate().take(set.y.len()) {
-            let distance = f64::from(set.x[i]).hypot(f64::from(set.y[i]));
-            let want = (distance / corner).min(1.0) * 15.0;
+            let want = distance(i) / farthest * 15.0;
             let index = colors.iter().position(|c| c == color).unwrap();
             got = f64::max(got, (index as f64 - want).abs());
         }
