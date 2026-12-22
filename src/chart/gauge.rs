@@ -294,7 +294,7 @@ where
             return Ok(());
         }
         if self.segments_drawable(center, bounds) {
-            self.draw_arc_segments(center, bounds, target)
+            self.draw_arc_segments(center, target)
         } else {
             self.draw_arcs_ring(center, target)
         }
@@ -357,6 +357,7 @@ where
     /// square in `i32`. A target wider than the span cache's 8192 columns is
     /// excluded as well, and so is a build without any math backend, whose
     /// sine and cosine are constants.
+    #[inline(never)]
     fn segments_drawable(&self, center: Point, bounds: Rectangle) -> bool {
         if !HAS_MATH_BACKEND {
             return false;
@@ -399,15 +400,13 @@ where
     /// those of the `Line`s, whatever the geometry, and none goes through
     /// `draw_iter`.
     #[inline(never)]
-    fn draw_arc_segments<D>(
-        &self,
-        center: Point,
-        bounds: Rectangle,
-        target: &mut D,
-    ) -> ChartResult<()>
+    fn draw_arc_segments<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
+        // Taken here rather than passed in, so that the caller's frame does
+        // not hold a copy. Not empty: checked by `draw_arcs`.
+        let bounds = target.bounding_box();
         let radius = self.style.arc_style.radius;
         let strokes = self.style.threshold_zones.len();
         // Columns and rows of the target, inclusive. The width is at most
@@ -491,7 +490,11 @@ where
     }
 
     /// Put the pixels of stroke `index` that fall into `band` into `cache`.
-    #[inline(never)]
+    ///
+    /// Inlined into [`Self::draw_arc_segments`]: as a frame of its own it
+    /// would sit with its saved registers and arguments between the band
+    /// cache and the rasteriser, at the deepest point of the gauge's stack.
+    #[inline(always)]
     fn arc_stroke_band<D>(
         &self,
         index: usize,
@@ -580,26 +583,7 @@ where
         let mut before = false;
         loop {
             let (lower, higher) = segment_mask(&line, width, band, left, mask);
-            for (row, bits) in mask.iter_mut().enumerate() {
-                while *bits != 0 {
-                    let from = bits.trailing_zeros();
-                    let len = (!(*bits >> from)).trailing_zeros();
-                    // A pass left of the start only sets bits at or after
-                    // column 0 of the cache.
-                    let column = (left + from as i32) as u32;
-                    cache
-                        .set(
-                            row,
-                            (column, column + len - 1),
-                            index,
-                            band.origin(),
-                            &|index| self.arc_color(index),
-                            target,
-                        )
-                        .map_err(|_| ChartError::RenderingError)?;
-                    *bits &= !((((1u64 << len) - 1) as u32) << from);
-                }
-            }
+            self.mask_to_cache(left, index, band, (mask, &mut *cache), target)?;
             // The columns from the start rightwards first, then leftwards.
             if left == start {
                 before = lower;
@@ -614,6 +598,46 @@ where
                 return Ok(());
             }
         }
+    }
+
+    /// Move the row runs of `mask`, whose bit 0 is cache column `left`,
+    /// into `cache` with colour index `index`, leaving `mask` all zero.
+    ///
+    /// Not inlined: it runs between two rasterisations, so its frame does
+    /// not add to the stack under [`segment_mask`].
+    #[inline(never)]
+    fn mask_to_cache<D>(
+        &self,
+        left: i32,
+        index: u8,
+        band: &ArcBandRows,
+        (mask, cache): (&mut [u32; BAND_ROWS], &mut BandCache),
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        for (row, bits) in mask.iter_mut().enumerate() {
+            while *bits != 0 {
+                let from = bits.trailing_zeros();
+                let len = (!(*bits >> from)).trailing_zeros();
+                // A pass left of the start only sets bits at or after
+                // column 0 of the cache.
+                let column = (left + from as i32) as u32;
+                cache
+                    .set(
+                        row,
+                        (column, column + len - 1),
+                        index,
+                        band.origin(),
+                        &|index| self.arc_color(index),
+                        target,
+                    )
+                    .map_err(|_| ChartError::RenderingError)?;
+                *bits &= !((((1u64 << len) - 1) as u32) << from);
+            }
+        }
+        Ok(())
     }
 
     /// Draw the background arc and the threshold zones as the exact ring, in
@@ -863,14 +887,7 @@ where
             || i64::from(y_max) - i64::from(y_min) > MAX_NEEDLE_MASK_EXTENT
             || bounds.size.width > MAX_BAND_WIDTH
         {
-            let mut spans = SpanTarget::new(target);
-            for &(p, q, width) in strokes {
-                Line::new(p, q)
-                    .into_styled(PrimitiveStyle::with_stroke(color, width))
-                    .draw(&mut spans)
-                    .map_err(|_| ChartError::RenderingError)?;
-            }
-            return spans.finish().map_err(|_| ChartError::RenderingError);
+            return Self::draw_needle_spans(strokes, color, target);
         }
 
         let columns = (
@@ -902,6 +919,29 @@ where
             top = next;
         }
         rects.finish(target).map_err(|_| ChartError::RenderingError)
+    }
+
+    /// Draw the thick lines `strokes` in `color` through a [`SpanTarget`]:
+    /// the needles [`Self::draw_needle_strokes`] does not rasterise into a
+    /// mask. Not inlined, so that the span target and the styled lines take
+    /// no room in the frame of the mask path.
+    #[inline(never)]
+    fn draw_needle_spans<D>(
+        strokes: &[(Point, Point, u32)],
+        color: C,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let mut spans = SpanTarget::new(target);
+        for &(p, q, width) in strokes {
+            Line::new(p, q)
+                .into_styled(PrimitiveStyle::with_stroke(color, width))
+                .draw(&mut spans)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
+        spans.finish().map_err(|_| ChartError::RenderingError)
     }
 
     /// Hand the pixels of `strokes` that fall into `band` to `rects` as row
@@ -1039,13 +1079,7 @@ where
         D: DrawTarget<Color = C>,
     {
         if let Some(bg_color) = config.background_color {
-            // Only the part on the target: embedded-graphics adds a
-            // rectangle's size to its corner in i32.
-            if let Some(area) = clip_rect(viewport, target.bounding_box()) {
-                area.into_styled(PrimitiveStyle::with_fill(bg_color))
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
-            }
+            draw_background(viewport, bg_color, target)?;
         }
 
         // The centre of the viewport inside the margins, in i64 and clamped:
@@ -1312,6 +1346,26 @@ const ACCURATE_TRIG: bool = cfg!(any(
     feature = "libm-math",
     not(any(feature = "fixed-point", feature = "cordic-math"))
 ));
+
+/// Fill the part of `viewport` on the target with `color`.
+///
+/// Not inlined, so that the rectangles take no room in the frame of
+/// [`GaugeChart`]'s `draw`, which stays on the stack under the arcs.
+#[inline(never)]
+fn draw_background<C, D>(viewport: Rectangle, color: C, target: &mut D) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    // Only the part on the target: embedded-graphics adds a rectangle's size
+    // to its corner in i32.
+    if let Some(area) = clip_rect(viewport, target.bounding_box()) {
+        area.into_styled(PrimitiveStyle::with_fill(color))
+            .draw(target)
+            .map_err(|_| ChartError::RenderingError)?;
+    }
+    Ok(())
+}
 
 /// One stroke of the arcs: `segments` thick lines between the points at
 /// `start + k * step` degrees.
