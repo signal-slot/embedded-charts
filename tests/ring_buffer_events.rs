@@ -236,3 +236,32 @@ fn a_refused_push_leaves_every_counter_alone() {
     assert!(none.push(p(0)).is_err());
     assert_eq!(counters(&none), (0, 0));
 }
+
+/// Rate of change of a buffer holding exactly these two points
+fn rate(oldest: (f32, f32), newest: (f32, f32)) -> Option<f32> {
+    let mut b: PointRingBuffer<2> = PointRingBuffer::new();
+    b.push(Point2D::new(oldest.0, oldest.1)).unwrap();
+    b.push(Point2D::new(newest.0, newest.1)).unwrap();
+    b.rate_of_change()
+}
+
+#[test]
+fn rate_of_change_of_x_values_closer_than_epsilon() {
+    let (x0, x1) = (1e-9_f32, 2e-9_f32);
+    assert_eq!(rate((x0, 0.0), (x1, 1.0)), Some(1.0 / (x1 - x0)));
+    assert_eq!(rate((x1, 0.0), (x0, 1.0)), Some(1.0 / (x0 - x1)));
+    assert_eq!(rate((0.0, 0.0), (1e-30, 1e-30)), Some(1.0));
+}
+
+#[test]
+fn rate_of_change_is_none_without_a_finite_result() {
+    // dx is zero
+    assert_eq!(rate((2.0, 0.0), (2.0, 5.0)), None);
+    assert_eq!(rate((0.0, 0.0), (-0.0, 0.0)), None);
+    // the quotient overflows
+    assert_eq!(rate((0.0, 0.0), (1e-30, 1e30)), None);
+    // non-finite input
+    assert_eq!(rate((f32::NAN, 0.0), (1.0, 1.0)), None);
+    assert_eq!(rate((0.0, 0.0), (1.0, f32::NAN)), None);
+    assert_eq!(rate((0.0, 0.0), (1.0, f32::INFINITY)), None);
+}
