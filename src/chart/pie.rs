@@ -669,10 +669,22 @@ where
             let (px, py) = wedge_point(dx, dy);
             // Should rounding leave no slice just clockwise of angle 0, the
             // centre takes the slice left of it, as in the plain path.
+            //
+            // The ray at angle 0 has no slice in the half-open test if an edge
+            // just past 0 snaps onto it: the slice that starts there skips the
+            // ray, and for the one that ends there it is the end ray. It goes
+            // to the slice that ends there, as in the plain path, or to the
+            // last slice if rounding made that end just short of the ray.
             let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
             match slice_at.or_else(|| {
-                let centre = dx == 0 && dy == 0;
-                wedges.iter().rev().find(|w| centre && w.contains(-1, 0))
+                if dx == 0 && dy == 0 {
+                    wedges.iter().rev().find(|w| w.contains(-1, 0))
+                } else if dx > 0 && dy == 0 {
+                    let ends_here = wedges.iter().rev().find(|w| w.contains(px, py));
+                    ends_here.or(wedges.last())
+                } else {
+                    None
+                }
             }) {
                 None => AaPixel::Empty,
                 Some(w) => {
