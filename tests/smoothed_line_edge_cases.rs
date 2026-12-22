@@ -4,8 +4,8 @@
 //! Complements `smoothed_line_backends_baseline.rs` with cases it does not
 //! cover: the 3-point minimum, 2 points (smoothing skipped), a series whose
 //! interpolated length passes the 256-point limit, clipped spikes, markers,
-//! area fill on a small target and (with `anti-aliasing`) AA over the raw
-//! points. Each case pins an FNV-1a hash over (x, y, color) of every pixel and
+//! area fill on a small target and (with `anti-aliasing`) the anti-aliased
+//! curve. Each case pins an FNV-1a hash over (x, y, color) of every pixel and
 //! the lit-pixel count, in a heap-free framebuffer. Expected values are chosen
 //! by cfg with the precedence
 //! `floating-point > libm-math > fixed-point > cordic-math > integer-math`.
@@ -441,12 +441,12 @@ fn smoothed_line_over_256_is_memory_full() {
 
 #[cfg(feature = "anti-aliasing")]
 const AA_EXPECTED: [((u64, u32), Option<&str>); 2] = [
-    ((0xa13d43f3226c7dc1, 2229), None), // rgb smooth + anti_alias
-    ((0x7c827c42f4828db7, 2718), None), // rgb smooth + anti_alias + fill_area
+    ((0x4b896d2732f57641, 2244), None), // rgb smooth + anti_alias
+    ((0xb4f320ed6cf636d1, 2775), None), // rgb smooth + anti_alias + fill_area
 ];
 
-/// With `anti_alias` the curve follows the raw points (not the Catmull-Rom
-/// samples). Anti-aliasing implies `floating-point`.
+/// With `anti_alias` the line follows the Catmull-Rom curve too.
+/// Anti-aliasing implies `floating-point`.
 #[cfg(feature = "anti-aliasing")]
 #[test]
 fn smoothed_line_anti_alias_is_pinned() {
