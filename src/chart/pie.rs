@@ -13,6 +13,10 @@ use embedded_graphics::{
 };
 use heapless::Vec;
 
+/// The default [`PieChartStyle::start_angle`], also used in place of an
+/// angle that is not finite.
+const DEFAULT_START_ANGLE: f32 = 0.0;
+
 /// Pie chart implementation
 #[derive(Debug, Clone)]
 pub struct PieChart<C: PixelColor> {
@@ -32,6 +36,8 @@ pub struct PieChartStyle<C: PixelColor> {
     /// Label style configuration
     pub labels: LabelStyle,
     /// Starting angle in degrees (0 = right, 90 = top)
+    ///
+    /// NaN and infinite values are treated as the default, 0.
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
     ///
@@ -183,7 +189,13 @@ where
         }
 
         // Convert start angle to radians
-        let start_angle_rad = self.style.start_angle.to_radians();
+        let start_angle = self.style.start_angle;
+        let start_angle = if start_angle.is_finite() {
+            start_angle
+        } else {
+            DEFAULT_START_ANGLE
+        };
+        let start_angle_rad = start_angle.to_radians();
         let mut current_angle = start_angle_rad;
 
         // Create slices
@@ -1214,7 +1226,7 @@ where
             colors,
             border: None,
             labels: LabelStyle::default(),
-            start_angle: 0.0,
+            start_angle: DEFAULT_START_ANGLE,
             donut_inner_radius: None,
             #[cfg(feature = "anti-aliasing")]
             anti_alias: None,
@@ -1285,7 +1297,7 @@ where
         self
     }
 
-    /// Set the starting angle
+    /// Set the starting angle in degrees; see [`PieChartStyle::start_angle`]
     pub fn start_angle(mut self, angle: f32) -> Self {
         self.style.start_angle = angle;
         self
