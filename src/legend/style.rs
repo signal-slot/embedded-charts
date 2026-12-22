@@ -431,14 +431,14 @@ impl Padding {
         }
     }
 
-    /// Get total horizontal padding
+    /// Get total horizontal padding, saturating at `u32::MAX`
     pub const fn horizontal(&self) -> u32 {
-        self.left + self.right
+        self.left.saturating_add(self.right)
     }
 
-    /// Get total vertical padding
+    /// Get total vertical padding, saturating at `u32::MAX`
     pub const fn vertical(&self) -> u32 {
-        self.top + self.bottom
+        self.top.saturating_add(self.bottom)
     }
 }
 
@@ -473,14 +473,14 @@ impl Margins {
         }
     }
 
-    /// Get total horizontal margins
+    /// Get total horizontal margins, saturating at `u32::MAX`
     pub const fn horizontal(&self) -> u32 {
-        self.left + self.right
+        self.left.saturating_add(self.right)
     }
 
-    /// Get total vertical margins
+    /// Get total vertical margins, saturating at `u32::MAX`
     pub const fn vertical(&self) -> u32 {
-        self.top + self.bottom
+        self.top.saturating_add(self.bottom)
     }
 }
 
