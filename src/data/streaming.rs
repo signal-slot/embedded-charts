@@ -25,6 +25,12 @@ pub struct StreamingConfig {
     pub auto_scale: bool,
     /// Memory usage threshold for warnings (percentage)
     pub memory_threshold: f32,
+    /// Private to [`UnifiedStreamingBuffer`]: the cached bounds are exactly
+    /// `calculate_bounds` of the window, so a push may update them
+    /// incrementally. It sits here, in the padding next to the other flags, so
+    /// the buffer does not grow. The buffer clears it whenever a config is
+    /// installed; it is false in every config built by this module.
+    bounds_exact: bool,
 }
 
 impl StreamingConfig {
@@ -85,6 +91,7 @@ impl Default for StreamingConfig {
             max_data_age: 0,
             auto_scale: true,
             memory_threshold: 80.0,
+            bounds_exact: false,
         }
     }
 }
@@ -130,7 +137,8 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
     /// Create a new unified streaming buffer with custom configuration
     #[inline(always)]
-    pub fn with_config(config: StreamingConfig) -> Self {
+    pub fn with_config(mut config: StreamingConfig) -> Self {
+        config.bounds_exact = false;
         Self {
             buffer: ManagedSlidingWindow::new(),
             config,
@@ -148,8 +156,10 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     pub fn reset_with_config(&mut self, config: StreamingConfig) {
         self.buffer.reset();
         self.config = config;
+        self.config.bounds_exact = false;
         self.last_update = 0;
         self.bounds = None;
+        self.config.bounds_exact = false;
         self.metrics = StreamingMetrics::default();
     }
 
@@ -171,13 +181,22 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
             return Err(ChartError::DataError(DataError::BufferFull));
         }
 
+        // The oldest point is overwritten by a push into a full window.
+        let evicted = if self.buffer.is_full() {
+            self.buffer.iter().next()
+        } else {
+            None
+        };
+
         // Add the point
         self.buffer.push(point);
         self.metrics.total_points += 1;
 
         // Update bounds if auto-scaling is enabled
         if self.config.auto_scale {
-            self.update_bounds();
+            self.update_bounds(point, evicted);
+        } else {
+            self.config.bounds_exact = false;
         }
 
         // Update performance metrics
@@ -214,6 +233,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     pub fn clear(&mut self) {
         self.buffer.clear();
         self.bounds = None;
+        self.config.bounds_exact = false;
         self.metrics = StreamingMetrics::default();
     }
 
@@ -240,6 +260,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     /// Update streaming configuration
     pub fn update_config(&mut self, config: StreamingConfig) {
         self.config = config;
+        self.config.bounds_exact = false;
     }
 
     /// Get current configuration
@@ -258,10 +279,37 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         Ok(())
     }
 
-    /// Update data bounds for auto-scaling
-    fn update_bounds(&mut self) {
-        if let Ok(bounds) = crate::data::bounds::calculate_bounds(self.buffer.iter()) {
-            self.bounds = Some(bounds);
+    /// Update data bounds for auto-scaling after `added` was pushed and
+    /// `evicted` (if any) was overwritten.
+    ///
+    /// The result is always what `calculate_bounds` over the window gives.
+    /// The cached bounds are extended with the new point; the window is
+    /// rescanned only when they are not known to be exact, or when the
+    /// evicted point lay on a bound (a tie included) or has a NaN coordinate.
+    fn update_bounds(&mut self, added: Point2D, evicted: Option<Point2D>) {
+        // A NaN never compares equal, so NaN points are skipped like
+        // `calculate_bounds` skips them.
+        #[allow(clippy::eq_op)]
+        let valid = |p: &Point2D| p.x == p.x && p.y == p.y;
+        if let (true, Some(mut b)) = (self.config.bounds_exact, self.bounds) {
+            let on_bound = evicted.is_some_and(|e| {
+                !valid(&e) || e.x == b.min_x || e.x == b.max_x || e.y == b.min_y || e.y == b.max_y
+            });
+            if !on_bound {
+                if valid(&added) {
+                    b.expand_to_include(&added);
+                    self.bounds = Some(b);
+                }
+                return;
+            }
+        }
+        match crate::data::bounds::calculate_bounds(self.buffer.iter()) {
+            Ok(bounds) => {
+                self.bounds = Some(bounds);
+                self.config.bounds_exact = true;
+            }
+            // Keep the old bounds, which are not those of the window.
+            Err(_) => self.config.bounds_exact = false,
         }
     }
 
