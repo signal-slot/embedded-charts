@@ -1,7 +1,8 @@
 //! Regression tests for defects in `embedded_charts::animation`.
 #![cfg(feature = "animations")]
 
-use embedded_charts::animation::{EasingFunction, MultiStateAnimator};
+use embedded_charts::animation::{EasingFunction, Interpolatable, MultiStateAnimator};
+use embedded_charts::data::IntPoint;
 
 // --- keyframe easing order -------------------------------------------------
 
@@ -56,4 +57,96 @@ fn rejected_keyframe_leaves_the_easings_alone() {
         .is_err());
     assert_eq!(animator.keyframe_count(), 2);
     assert_eq!(animator.value_at(50), Some(25.0));
+}
+
+// --- integer interpolation -------------------------------------------------
+
+#[test]
+fn i32_interpolation_over_wide_ranges_does_not_overflow() {
+    assert_eq!(i32::MIN.interpolate(i32::MAX, 0.0), Some(i32::MIN));
+    assert_eq!(i32::MIN.interpolate(i32::MAX, 0.5), Some(0));
+    assert_eq!(i32::MIN.interpolate(i32::MAX, 1.0), Some(i32::MAX));
+    assert_eq!(i32::MAX.interpolate(i32::MIN, 0.0), Some(i32::MAX));
+    assert_eq!(i32::MAX.interpolate(i32::MIN, 1.0), Some(i32::MIN));
+}
+
+#[test]
+fn i32_interpolation_outside_the_range_saturates() {
+    assert_eq!(0i32.interpolate(i32::MAX, 2.0), Some(i32::MAX));
+    assert_eq!(0i32.interpolate(i32::MIN, 2.0), Some(i32::MIN));
+    assert_eq!(10i32.interpolate(20, f32::INFINITY), Some(i32::MAX));
+    assert_eq!((-10i32).interpolate(-20, f32::INFINITY), Some(i32::MIN));
+}
+
+#[test]
+fn int_point_interpolation_over_wide_ranges_does_not_overflow() {
+    let from = IntPoint::new(i32::MIN, i32::MAX);
+    let to = IntPoint::new(i32::MAX, i32::MIN);
+    assert_eq!(from.interpolate(to, 0.0), Some(from));
+    assert_eq!(from.interpolate(to, 0.5), Some(IntPoint::new(0, -1)));
+    assert_eq!(from.interpolate(to, 1.0), Some(to));
+}
+
+/// Ordinary inputs give exactly what the previous `i32` formula gave.
+#[test]
+fn ordinary_integer_results_match_the_old_formula() {
+    fn old(from: i32, to: i32, progress: f32) -> i32 {
+        from + ((to - from) as f32 * progress) as i32
+    }
+
+    const VALUES: [i32; 19] = [
+        -1_000_000_000,
+        -100_000_001,
+        -16_777_217,
+        -65_536,
+        -1000,
+        -101,
+        -7,
+        -1,
+        0,
+        1,
+        3,
+        10,
+        99,
+        320,
+        4097,
+        65_535,
+        16_777_219,
+        123_456_789,
+        1_000_000_000,
+    ];
+    let easings = [
+        EasingFunction::Linear,
+        EasingFunction::EaseIn,
+        EasingFunction::EaseOut,
+        EasingFunction::EaseInOut,
+    ];
+    let mut progresses = [0.0f32; 101 * 4 + 3];
+    for (i, progress) in progresses.iter_mut().enumerate().take(101 * 4) {
+        *progress = easings[i / 101].apply((i % 101) as f32 / 100.0);
+    }
+    progresses[404..].copy_from_slice(&[-0.5, 1.0 / 3.0, 1.5]);
+
+    for from in VALUES {
+        for to in VALUES {
+            for progress in progresses {
+                // Extrapolating past `i32` is not ordinary: the old formula
+                // saturated the product before adding `from`.
+                if ((to - from) as f32 * progress).abs() >= i32::MAX as f32 {
+                    continue;
+                }
+                let expected = old(from, to, progress);
+                assert_eq!(
+                    from.interpolate(to, progress),
+                    Some(expected),
+                    "{from} -> {to} at {progress}"
+                );
+                assert_eq!(
+                    IntPoint::new(from, to).interpolate(IntPoint::new(to, from), progress),
+                    Some(IntPoint::new(expected, old(to, from, progress))),
+                    "point {from} <-> {to} at {progress}"
+                );
+            }
+        }
+    }
 }

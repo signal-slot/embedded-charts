@@ -48,6 +48,15 @@ impl EasingFunction {
 }
 
 /// Trait for types that can be interpolated between two values.
+///
+/// # Data sets of different length
+///
+/// The implementations for data series and `heapless::Vec` pair the elements
+/// of the two inputs by index and **keep only the shorter length**. The extra
+/// elements of the longer input are dropped at every progress value, including
+/// 0.0 and 1.0 (progress 0 and 100 of an animator), so the end of an animation
+/// is not necessarily equal to the target. An interpolated series has no label,
+/// even if both inputs have one.
 pub trait Interpolatable: Clone {
     /// Interpolate between two values with the given progress (0.0 to 1.0).
     fn interpolate(self, other: Self, progress: f32) -> Option<Self>;
@@ -79,9 +88,22 @@ impl Interpolatable for f32 {
     }
 }
 
+/// `from + (to - from) * progress`, saturating at the `i32` limits.
+///
+/// The difference and the sum are computed in `i64`, so no range overflows. The
+/// product is computed in `f32` and truncated towards zero, so a difference
+/// above 2^24 is rounded.
+fn lerp_i32(from: i32, to: i32, progress: f32) -> i32 {
+    let delta = (i64::from(to) - i64::from(from)) as f32;
+    i64::from(from)
+        .saturating_add((delta * progress) as i64)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// Results outside the `i32` range saturate at its limits.
 impl Interpolatable for i32 {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
-        Some(self + ((other - self) as f32 * progress) as i32)
+        Some(lerp_i32(self, other, progress))
     }
 }
 
@@ -94,15 +116,18 @@ impl Interpolatable for crate::data::point::Point2D {
     }
 }
 
+/// Each coordinate saturates at the `i32` limits.
 impl Interpolatable for crate::data::point::IntPoint {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         Some(crate::data::point::IntPoint::new(
-            self.x + ((other.x - self.x) as f32 * progress) as i32,
-            self.y + ((other.y - self.y) as f32 * progress) as i32,
+            lerp_i32(self.x, other.x, progress),
+            lerp_i32(self.y, other.y, progress),
         ))
     }
 }
 
+/// Points are paired by index and the result has the **shorter** of the two
+/// lengths, also at progress 0.0 and 1.0. The result has no label.
 impl Interpolatable for crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256> {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         let mut result = crate::data::series::StaticDataSeries::new();
@@ -130,6 +155,8 @@ impl Interpolatable for crate::data::series::StaticDataSeries<crate::data::point
     }
 }
 
+/// Values are paired by index and the result has the **shorter** of the two
+/// lengths, also at progress 0.0 and 1.0.
 impl<const N: usize> Interpolatable for heapless::Vec<f32, N> {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         let mut result = heapless::Vec::new();
