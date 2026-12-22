@@ -119,8 +119,12 @@
 //! ### Line Patterns
 //! Available line patterns:
 //! - `LinePattern::Solid` - Continuous line
-//! - `LinePattern::Dashed(dash_length, gap_length)` - Dashed line
-//! - `LinePattern::Dotted(dot_spacing)` - Dotted line
+//! - `LinePattern::Dashed` - Dashed line
+//! - `LinePattern::Dotted` - Dotted line
+//! - `LinePattern::DashDot` - Dashes and dots in turn
+//! - `LinePattern::Custom` - Not implemented, drawn solid
+//!
+//! See [`LinePattern`] for the dash lengths.
 //!
 //! ### Line Caps and Joins
 //! Line ending and connection styles:
