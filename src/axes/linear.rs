@@ -30,14 +30,14 @@ pub(crate) fn end(origin: i32, size: u32) -> i32 {
     offset_coord(origin, size as i64)
 }
 
-/// Clips an axis-aligned segment to `area` grown by `pad` pixels on every
-/// side (in `i64`, so nothing overflows). Returns `None` if the segment
-/// misses the grown area; a diagonal segment is returned unchanged.
+/// Clips a segment to `area` grown by `pad` pixels on every side (in `i64`,
+/// or `f64` for a diagonal segment, so nothing overflows). Returns `None`
+/// if the segment misses the grown area.
 ///
 /// Drawing only the visible part keeps long lines cheap and keeps the
 /// coordinates handed to embedded-graphics inside the target, away from the
 /// `i32` limits where its primitives overflow.
-pub(crate) fn clip_axis_aligned(
+pub(crate) fn clip_segment(
     start: Point,
     end: Point,
     area: Rectangle,
@@ -72,8 +72,59 @@ pub(crate) fn clip_axis_aligned(
         let (sy, ey) = (clamp(start.y as i64, y0, y1), clamp(end.y as i64, y0, y1));
         Some((Point::new(start.x, sy), Point::new(end.x, ey)))
     } else {
-        Some((start, end))
+        // Liang-Barsky in f64, which holds every i32 difference exactly.
+        // Neither delta is zero here, so no division by zero.
+        let (sx, sy) = (start.x as f64, start.y as f64);
+        let (dx, dy) = (end.x as f64 - sx, end.y as f64 - sy);
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (p, q) in [
+            (-dx, sx - x0 as f64),
+            (dx, x1 as f64 - sx),
+            (-dy, sy - y0 as f64),
+            (dy, y1 as f64 - sy),
+        ] {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                t0 = t0.max(r);
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                t1 = t1.min(r);
+            }
+        }
+        // An end inside the area is kept as it is, so a line that needs no
+        // clipping is drawn exactly as before.
+        let at = |t: f64| Point::new((sx + t * dx) as i32, (sy + t * dy) as i32);
+        Some((
+            if t0 > 0.0 { at(t0) } else { start },
+            if t1 < 1.0 { at(t1) } else { end },
+        ))
     }
+}
+
+/// Stroke width embedded-graphics can draw for the line `start..end`: its
+/// thick-line code squares `2 * width * length`, and an error term up to
+/// `2 * (width + 2) * length`, in `i32`. A wider stroke is halved until that
+/// fits; ordinary widths are returned unchanged.
+pub(crate) fn drawable_stroke_width(start: Point, end: Point, width: u32) -> u32 {
+    // (2 * (w + 2) * len)^2 <= i32::MAX  <=>  (w + 2)^2 * len^2 <= i32::MAX / 4
+    const LIMIT: u64 = (i32::MAX / 4) as u64;
+    let dx = start.x.abs_diff(end.x) as u64;
+    let dy = start.y.abs_diff(end.y) as u64;
+    // Saturating: far-apart end points (not clipped) give a width of 1.
+    let length_squared = dx
+        .saturating_mul(dx)
+        .saturating_add(dy.saturating_mul(dy))
+        .max(1);
+    let mut w = width.min(1 << 15) as u64;
+    while w > 1 && ((w + 2) * (w + 2)).saturating_mul(length_squared) > LIMIT {
+        w /= 2;
+    }
+    w as u32
 }
 
 /// `normalized * (span - 1)` as a pixel offset: NaN gives 0 and the result
@@ -597,8 +648,7 @@ where
     if style.width == 0 {
         return Ok(());
     }
-    let Some((start, end)) =
-        clip_axis_aligned(start, end, target.bounding_box(), style.width / 2 + 1)
+    let Some((start, end)) = clip_segment(start, end, target.bounding_box(), style.width / 2 + 1)
     else {
         return Ok(());
     };
@@ -607,8 +657,9 @@ where
             .fill_solid(&rect, style.color)
             .map_err(|_| crate::error::ChartError::RenderingError);
     }
+    let width = drawable_stroke_width(start, end, style.width);
     Line::new(start, end)
-        .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
+        .into_styled(PrimitiveStyle::with_stroke(style.color, width))
         .draw(target)
         .map_err(|_| crate::error::ChartError::RenderingError)?;
     Ok(())
