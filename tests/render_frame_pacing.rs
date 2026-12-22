@@ -128,3 +128,76 @@ mod frames {
         }
     }
 }
+
+mod grid {
+    use core::convert::Infallible;
+    use embedded_charts::{
+        render::ChartRenderer,
+        style::{LinePattern, LineStyle},
+    };
+    use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+    use std::collections::BTreeSet;
+
+    /// Keeps every pixel drawn, wherever it is
+    #[derive(Default)]
+    struct Canvas(BTreeSet<(i32, i32)>);
+
+    impl Dimensions for Canvas {
+        fn bounding_box(&self) -> Rectangle {
+            Rectangle::new(Point::new(-50, -50), Size::new(200, 200))
+        }
+    }
+
+    impl DrawTarget for Canvas {
+        type Color = Rgb565;
+        type Error = Infallible;
+
+        fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
+            &mut self,
+            pixels: I,
+        ) -> Result<(), Infallible> {
+            self.0.extend(pixels.into_iter().map(|p| (p.0.x, p.0.y)));
+            Ok(())
+        }
+    }
+
+    fn grid(area: Rectangle, spacing: Size, style: &LineStyle<Rgb565>) -> BTreeSet<(i32, i32)> {
+        let mut canvas = Canvas::default();
+        ChartRenderer::draw_grid(area, spacing, style, &mut canvas).unwrap();
+        canvas.0
+    }
+
+    #[test]
+    fn draw_grid_stays_inside_its_area() {
+        let solid = LineStyle::solid(Rgb565::RED).width(1);
+        let sizes = [0, 1, 2, 10, 11, 40, 41];
+        let spacings = [0, 1, 3, 5, 10, 39, 40, 100];
+        for origin in [Point::zero(), Point::new(7, 13), Point::new(-21, -4)] {
+            for (width, height) in sizes.into_iter().flat_map(|w| sizes.map(|h| (w, h))) {
+                for (dx, dy) in spacings.into_iter().flat_map(|x| spacings.map(|y| (x, y))) {
+                    let area = Rectangle::new(origin, Size::new(width, height));
+                    let (width, height) = (width as i32, height as i32);
+                    // Lines every `spacing` pixels, all of them inside the area
+                    let on_line = |at: i32, spacing: u32| spacing > 0 && at % spacing as i32 == 0;
+                    let expected: BTreeSet<_> = (0..width)
+                        .flat_map(|x| (0..height).map(move |y| (x, y)))
+                        .filter(|&(x, y)| on_line(x, dx) || on_line(y, dy))
+                        .map(|(x, y)| (origin.x + x, origin.y + y))
+                        .collect();
+                    let spacing = Size::new(dx, dy);
+                    assert_eq!(grid(area, spacing, &solid), expected, "{area:?} {spacing}");
+
+                    for pattern in [
+                        LinePattern::Dashed,
+                        LinePattern::Dotted,
+                        LinePattern::DashDot,
+                    ] {
+                        let style = solid.pattern(pattern);
+                        let drawn = grid(area, spacing, &style);
+                        assert!(drawn.is_subset(&expected), "{area:?} {spacing}");
+                    }
+                }
+            }
+        }
+    }
+}
