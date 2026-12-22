@@ -16,7 +16,7 @@ Usage:
 
 Reads one or two saved terminal logs of the switch protocol of
 hardware/MEASURING.md and prints the section 4 tables and one result per
-optimization under the section 5 rule. Needs no board; only bash and awk.
+optimization under the section 5 rule. Needs no board; only bash, awk, tr and wc.
 
 Input:
   FRDM-MCXA153:
@@ -93,7 +93,7 @@ Exit codes:
   1  a result is not enough data, a table row has no valid block (refused or
      missing), a chart run failed without a RUN line and no later valid block
      replaces it, or a log has no RUN line
-  2  wrong usage or a log cannot be read
+  2  wrong usage, a log cannot be read or a log has NUL bytes
 EOF
 }
 
@@ -119,6 +119,11 @@ for f in "$@"; do
     esac
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
         die "cannot read log '$f'"
+    fi
+    # Every awk treats a NUL byte differently; some print a cut-off number.
+    # A pipe is refused above, so reading the file here consumes nothing.
+    if [ "$(LC_ALL=C tr -dc '\000' <"$f" | wc -c)" -gt 0 ]; then
+        die "log '$f' has NUL bytes (serial noise?); remove them with: tr -d '\000' <'$f' >cleaned.log"
     fi
     # awk would take a name like a=b.log as an assignment.
     case $f in
