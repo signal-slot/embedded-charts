@@ -1,25 +1,22 @@
-//! Interactive Scatter Chart Demo - True Mouse Interaction
+//! Interactive Scatter Chart Demo - select products with the mouse
 //!
-//! This example demonstrates a fully interactive scatter chart with:
-//! - Clickable data points with visual feedback
-//! - Real-time coordinate display
-//! - Point selection and highlighting
-//! - Mouse hover effects
-//! - Interactive legend
+//! Plots 12 products as a scatter chart, one marker each, coloured by category:
+//! - Moving the pointer over a marker enlarges it and names the product
+//! - Clicking a marker selects it and shows its category and coordinates;
+//!   clicking it again, or clicking elsewhere, clears the selection
+//! - The pointer position in pixels is shown in the top left corner
+//! - A legend names the category colours
 //!
-//! Features demonstrated:
-//! - Mouse event handling with embedded-graphics-simulator
-//! - Point hit detection and selection
-//! - Visual feedback for user interactions
-//! - Real-time coordinate tracking
-//! - Dynamic chart updates based on user input
+//! The chart is drawn by the library. Fixed, hidden axes give it the same data
+//! range that the example uses to find the marker under the pointer.
 //!
-//! Run with: cargo run --example interactive_scatter_demo --features std
+//! Run with: cargo run --example interactive_scatter_demo --features std,scatter
 
+use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::legend::types::SymbolShape;
 use embedded_charts::legend::{
-    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
-    StandardLegend, StandardLegendBuilder, StandardLegendRenderer,
+    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer,
+    StandardLegendBuilder, StandardLegendRenderer,
 };
 use embedded_charts::prelude::*;
 use embedded_graphics::prelude::*;
@@ -30,20 +27,27 @@ use embedded_graphics::{
     text::{Alignment, Text},
 };
 
-// Unused simulator imports - keeping for potential future interactivity
-#[allow(unused_imports)]
 #[cfg(feature = "std")]
 use embedded_graphics_simulator::{
-    BinaryColorTheme, OutputSettingsBuilder, SimulatorEvent, Window,
+    OutputSettingsBuilder, SimulatorDisplay, SimulatorEvent, Window,
 };
 
-#[allow(unused_imports)]
-#[cfg(feature = "std")]
-use std::time::Instant;
+/// Product categories, in legend order
+const CATEGORIES: [(&str, Rgb565); 5] = [
+    ("High Performance", Rgb565::CSS_DARK_GREEN),
+    ("Medium Performance", Rgb565::CSS_ORANGE),
+    ("Budget", Rgb565::CSS_DARK_RED),
+    ("Balanced", Rgb565::CSS_PURPLE),
+    ("Premium", Rgb565::CSS_GOLD),
+];
 
-// Import the common abstraction
-#[path = "../common/mod.rs"]
-mod common;
+/// The colour of a category
+fn category_color(category: &str) -> Rgb565 {
+    CATEGORIES
+        .iter()
+        .find(|(name, _)| *name == category)
+        .map_or(Rgb565::BLUE, |(_, color)| *color)
+}
 
 /// Interactive data point with metadata
 #[derive(Debug, Clone)]
@@ -67,7 +71,6 @@ impl InteractivePoint {
     }
 
     /// Check if a screen coordinate hits this point
-    #[allow(dead_code)]
     fn hit_test(
         &self,
         screen_pos: Point,
@@ -141,14 +144,44 @@ impl InteractiveScatterChart {
         // Calculate data bounds manually for simplicity
         let data_bounds = DataBounds::new(0.0, 10.0, 0.0, 10.0)?;
 
+        // One colour per point, in series order (a palette holds up to 16)
+        let mut colors = heapless::Vec::new();
+        for point in &points {
+            colors
+                .push(category_color(point.category))
+                .map_err(|_| ChartError::MemoryFull)?;
+        }
+
+        // Axes that draw nothing: they fix the chart to `data_bounds`
+        let hidden_axis = |min, max, orientation, position| {
+            LinearAxis::new(min, max, orientation, position)
+                .show_line(false)
+                .show_ticks(false)
+                .show_labels(false)
+        };
+
         // Create the scatter chart
         let chart = ScatterChart::builder()
             .point_shape(PointShape::Circle)
             .point_size(6)
-            .point_color(Rgb565::BLUE)
-            .with_title("Interactive Product Analysis")
+            .with_color_mapping(ColorMapping {
+                colors,
+                strategy: ColorMappingStrategy::IndexBased,
+            })
+            .with_x_axis(hidden_axis(
+                data_bounds.min_x,
+                data_bounds.max_x,
+                AxisOrientation::Horizontal,
+                AxisPosition::Bottom,
+            ))
+            .with_y_axis(hidden_axis(
+                data_bounds.min_y,
+                data_bounds.max_y,
+                AxisOrientation::Vertical,
+                AxisPosition::Left,
+            ))
             .background_color(Rgb565::WHITE)
-            .margins(Margins::new(60, 60, 40, 20)) // Standard margins
+            .margins(Margins::all(20))
             .build()?;
 
         Ok(Self {
@@ -164,7 +197,6 @@ impl InteractiveScatterChart {
     }
 
     /// Handle mouse click events
-    #[allow(dead_code)]
     fn handle_click(&mut self, click_pos: Point, viewport: Rectangle) {
         // Check if any point was clicked
         for (i, point) in self.points.iter_mut().enumerate() {
@@ -191,7 +223,6 @@ impl InteractiveScatterChart {
     }
 
     /// Handle mouse movement for hover effects
-    #[allow(dead_code)]
     fn handle_mouse_move(&mut self, mouse_pos: Point, viewport: Rectangle) {
         self.mouse_position = mouse_pos;
 
@@ -214,69 +245,41 @@ impl InteractiveScatterChart {
         }
     }
 
-    /// Render the interactive chart with pre-created legend objects
-    fn render<D>(
-        &mut self,
-        display: &mut D,
-        viewport: Rectangle,
-        legend: &StandardLegend<Rgb565>,
-        renderer: &StandardLegendRenderer<Rgb565>,
-        calculator: &PositionCalculator,
-    ) -> ChartResult<()>
+    /// The part of `viewport` that the data range covers
+    fn plot_area(&self, viewport: Rectangle) -> Rectangle {
+        self.chart.config().margins.apply_to(viewport)
+    }
+
+    /// Render the chart, the highlighted markers and the side panel
+    fn render<D>(&self, display: &mut D, viewport: Rectangle) -> ChartResult<()>
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        // Use pre-created legend
-        let legend_size = legend.calculate_size();
-        let legend_rect = calculator.calculate_legend_rect(legend.position(), legend_size)?;
-
-        // Adjust chart area to leave space for legend
-        let chart_area = Rectangle::new(
-            viewport.top_left,
-            Size::new(
-                viewport.size.width.saturating_sub(legend_size.width + 20),
-                viewport.size.height,
-            ),
-        );
-
-        // Render the base chart in adjusted area
+        // The chart draws every product once
         self.chart
-            .draw(&self.data_series, self.chart.config(), chart_area, display)?;
+            .draw(&self.data_series, self.chart.config(), viewport, display)?;
 
-        // Render the legend using pre-created renderer
-        renderer.render(legend, legend_rect, display)?;
-
-        // Render interactive overlays using chart area
-        self.render_interactive_points(display, chart_area)?;
-        self.render_info_panel(display, chart_area)?;
+        self.render_highlights(display, self.plot_area(viewport))?;
+        self.render_info_panel(display, viewport)?;
         self.render_coordinates(display)?;
 
         Ok(())
     }
 
-    /// Render interactive point overlays
-    fn render_interactive_points<D>(&self, display: &mut D, viewport: Rectangle) -> ChartResult<()>
+    /// Enlarge the selected and the hovered marker
+    fn render_highlights<D>(&self, display: &mut D, plot_area: Rectangle) -> ChartResult<()>
     where
         D: DrawTarget<Color = Rgb565>,
     {
         for point in &self.points {
-            let screen_pos = point.data_to_screen(viewport, &self.data_bounds);
+            let screen_pos = point.data_to_screen(plot_area, &self.data_bounds);
 
-            // Determine point color and size based on state
             let (color, size) = if point.selected {
                 (Rgb565::RED, 10u32)
             } else if point.hovered {
-                (Rgb565::YELLOW, 8u32)
+                (category_color(point.category), 10u32)
             } else {
-                // Color by category
-                match point.category {
-                    "High Performance" => (Rgb565::CSS_DARK_GREEN, 6u32),
-                    "Medium Performance" => (Rgb565::CSS_ORANGE, 6u32),
-                    "Budget" => (Rgb565::CSS_DARK_RED, 6u32),
-                    "Balanced" => (Rgb565::CSS_PURPLE, 6u32),
-                    "Premium" => (Rgb565::CSS_GOLD, 6u32),
-                    _ => (Rgb565::BLUE, 6u32),
-                }
+                continue;
             };
 
             // Draw the point
@@ -324,16 +327,7 @@ impl InteractiveScatterChart {
         .map_err(|_| ChartError::RenderingError)?;
 
         // Instructions
-        let instructions = [
-            "Click points to select",
-            "Hover for preview",
-            "Categories:",
-            "• Green: High Perf",
-            "• Orange: Medium",
-            "• Red: Budget",
-            "• Purple: Balanced",
-            "• Gold: Premium",
-        ];
+        let instructions = ["Click points to select", "Hover for preview"];
 
         for (i, instruction) in instructions.iter().enumerate() {
             Text::with_alignment(
@@ -346,10 +340,25 @@ impl InteractiveScatterChart {
             .map_err(|_| ChartError::RenderingError)?;
         }
 
+        // Legend: one entry per category, in the colour of its markers
+        let mut legend = StandardLegendBuilder::new()
+            .position(LegendPosition::Right)
+            .orientation(LegendOrientation::Vertical)
+            .professional_style();
+        for (name, color) in CATEGORIES {
+            legend = legend.add_custom_entry(name, color, SymbolShape::Circle, 6)?;
+        }
+        let legend = legend.build()?;
+        StandardLegendRenderer::new().render(
+            &legend,
+            Rectangle::new(Point::new(panel_x, panel_y + 65), legend.calculate_size()),
+            display,
+        )?;
+
         // Selected point info
         if let Some(selected_idx) = self.selected_point {
             if let Some(point) = self.points.get(selected_idx) {
-                let info_y = panel_y + 150;
+                let info_y = panel_y + 250;
 
                 Text::with_alignment(
                     "Selected:",
@@ -404,7 +413,7 @@ impl InteractiveScatterChart {
         if let Some(hovered_idx) = self.hovered_point {
             if self.selected_point != self.hovered_point {
                 if let Some(point) = self.points.get(hovered_idx) {
-                    let hover_y = panel_y + 220;
+                    let hover_y = panel_y + 320;
 
                     Text::with_alignment(
                         "Hover:",
@@ -464,58 +473,43 @@ impl InteractiveScatterChart {
 
 #[cfg(feature = "std")]
 fn main() -> ChartResult<()> {
-    println!("🎯 Interactive Scatter Chart Demo");
-    println!("=================================");
-    println!("Features:");
-    println!("• Click data points to select them");
-    println!("• Hover over points for preview");
-    println!("• Real-time coordinate display");
-    println!("• Color-coded categories");
-    println!("• Visual feedback for interactions");
-    println!();
+    println!("Interactive Scatter Chart Demo");
+    println!("  Move the mouse over a marker to see the product");
+    println!("  Click a marker to select it, click elsewhere to clear");
+    println!("  Close the window to exit");
 
-    // Create interactive chart
-    let mut interactive_chart = InteractiveScatterChart::new()?;
+    let mut chart = InteractiveScatterChart::new()?;
 
-    // Create legend and related objects outside the render loop
-    let legend = StandardLegendBuilder::new()
-        .position(LegendPosition::Right)
-        .orientation(LegendOrientation::Vertical)
-        .add_custom_entry("Product Data", Rgb565::BLUE, SymbolShape::Circle, 6)?
-        .professional_style()
-        .build()?;
-
-    let renderer = StandardLegendRenderer::<Rgb565>::new();
-    let calculator = PositionCalculator::new(
-        Rectangle::new(Point::zero(), Size::new(800, 600)),
-        Rectangle::new(Point::zero(), Size::new(800, 600)),
+    let mut display = SimulatorDisplay::<Rgb565>::new(Size::new(800, 600));
+    let mut window = Window::new(
+        "Interactive Scatter Chart Demo",
+        &OutputSettingsBuilder::new().build(),
     );
+    let chart_viewport = Rectangle::new(Point::new(20, 20), Size::new(560, 560));
 
-    // Create window configuration
-    let window_config = common::WindowConfig::new("Interactive Scatter Chart Demo")
-        .background(Rgb565::WHITE)
-        .size(Size::new(800, 600));
+    // The shared window runner does not pass mouse events on, so run a loop here
+    loop {
+        display
+            .clear(Rgb565::WHITE)
+            .map_err(|_| ChartError::RenderingError)?;
+        chart.render(&mut display, chart_viewport)?;
 
-    // Main viewport for the chart
-    let chart_viewport = Rectangle::new(Point::new(20, 20), Size::new(400, 300));
+        // `update` also limits the frame rate; `events` needs one call to it first
+        window.update(&display);
 
-    println!("🚀 Demo started! Interact with the chart:");
-    println!("  • Click on data points to select");
-    println!("  • Move mouse to see hover effects");
-    println!("  • Check the info panel on the right");
-
-    // Use the common window run function with interactive handling
-    common::window::run(window_config, move |display, _viewport, _elapsed| {
-        // Handle events through the window manager (simplified for this demo)
-        // For now, we'll just render the chart without full interactivity
-
-        // Render the interactive chart with pre-created objects
-        interactive_chart.render(display, chart_viewport, &legend, &renderer, &calculator)?;
-
-        Ok(())
-    })?;
-
-    Ok(())
+        for event in window.events() {
+            match event {
+                SimulatorEvent::Quit => return Ok(()),
+                SimulatorEvent::MouseMove { point } => {
+                    chart.handle_mouse_move(point, chart.plot_area(chart_viewport));
+                }
+                SimulatorEvent::MouseButtonUp { point, .. } => {
+                    chart.handle_click(point, chart.plot_area(chart_viewport));
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 #[cfg(not(feature = "std"))]
