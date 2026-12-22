@@ -138,7 +138,11 @@ where
     /// # Arguments
     ///
     /// * `get_ticks` - Function that returns the current tick count
-    /// * `ticks_per_second` - Number of ticks per second (timer frequency)
+    /// * `ticks_per_second` - Number of ticks per second (timer frequency).
+    ///   With 0 the provider always reports time 0.
+    ///
+    /// The tick count is converted to whole microseconds, rounded down. If the
+    /// result does not fit [`Microseconds`], it stays at `u64::MAX`.
     ///
     /// # Example
     ///
@@ -167,8 +171,16 @@ where
     {
         let timer_fn = move || {
             let ticks = get_ticks();
-            // Convert ticks to microseconds
-            (ticks * 1_000_000) / ticks_per_second as u64
+            let rate = u64::from(ticks_per_second);
+            if rate == 0 {
+                return 0;
+            }
+            // Whole seconds and the remainder are converted separately so that
+            // `ticks * 1_000_000` cannot overflow. The remainder is below
+            // `u32::MAX`, so its product fits in `u64`.
+            (ticks / rate)
+                .saturating_mul(1_000_000)
+                .saturating_add(ticks % rate * 1_000_000 / rate)
         };
 
         let current_us = timer_fn();
@@ -243,13 +255,17 @@ impl ManualTimeProvider {
     }
 
     /// Advance time by the specified number of milliseconds.
+    ///
+    /// The time stops at `u64::MAX` microseconds instead of overflowing.
     pub fn advance_ms(&mut self, delta_ms: Milliseconds) {
-        self.current_us += (delta_ms as Microseconds) * 1000;
+        self.advance_us((delta_ms as Microseconds) * 1000);
     }
 
     /// Advance time by the specified number of microseconds.
+    ///
+    /// The time stops at `u64::MAX` microseconds instead of overflowing.
     pub fn advance_us(&mut self, delta_us: Microseconds) {
-        self.current_us += delta_us;
+        self.current_us = self.current_us.saturating_add(delta_us);
     }
 
     /// Set the current time to the specified value in microseconds.
