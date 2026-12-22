@@ -20,8 +20,12 @@ scope". Fix it by importing `X` from the path in the tables below.
 `use embedded_charts::prelude::*;` now brings in only the chart-user essentials:
 
 - traits `Chart`, `ChartBuilder`, `ChartConfig`, `Margins`
-- every chart type with its builder, style and builder parameters
-  (`InterpolationType`, `InterpolationConfig`, `BarWidth`)
+- the chart types of the `line`, `bar`, `pie`, `scatter`, `gauge`,
+  `stacked-bars`, `stacked-lines`, `heatmap`, `box-plot` and `error-bars`
+  features with their builders, styles and parameter types (such as
+  `InterpolationType`, `InterpolationConfig` and `BarWidth`; the gauge's
+  `TickStyle` is named `GaugeTickStyle` here), except those listed under
+  [Chart types and parameter types to import](#chart-types-and-parameter-types-to-import)
 - `Point2D`, `StaticDataSeries`, `MultiSeries`, `DataBounds`, `DataSeries`, `DataPoint`
 - `LineStyle`, `LinePattern`, `StrokeStyle`, `FillStyle`, `BorderStyle`, `ColorPalette`, `Theme`
 - `ChartError`, `ChartResult`
@@ -51,6 +55,42 @@ use embedded_charts::legend::{LegendPosition, StandardLegend};
 
 let axis = LinearAxis::<f32, Rgb565>::new(0.0, 10.0, AxisOrientation::Horizontal, AxisPosition::Bottom);
 let legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
+```
+
+### Chart types and parameter types to import
+
+The prelude does not have these, so import them by path:
+
+| Names | Path | Features |
+|---|---|---|
+| `AnimatedLineChart`, `AnimatedLineChartBuilder` | `embedded_charts::chart::<Name>` | `line` + `animations` |
+| `AnimatedBarChart`, `AnimatedBarChartBuilder` | `embedded_charts::chart::<Name>` | `bar` + `animations` |
+| `CustomChart`, `CustomChartBuilder` | `embedded_charts::chart::<Name>` | `custom` |
+| `LabelStyle`, `PieSlice` (pie) | `embedded_charts::chart::<Name>` | `pie` |
+| `ConnectionStyle`, `BorderStyle`, `LinePattern` (scatter) | `embedded_charts::chart::<Name>` | `scatter` |
+| `ValueDisplayPosition`, `ValueFormat` (gauge) | `embedded_charts::chart::<Name>` | `gauge` |
+| `LinearAxis` (`with_x_axis`, `with_y_axis`) | `embedded_charts::axes::LinearAxis` | |
+| `GridSystem` (`with_grid`) | `embedded_charts::grid::GridSystem` | |
+| `AntiAlias` (the `anti_alias` field of the line, pie and scatter styles) | `embedded_charts::render::aa::AntiAlias` | `anti-aliasing` |
+| `ChartAnimator`, `EasingFunction`, `Progress`, `StreamingAnimator` (used by the `AnimatedChart` and `StreamingChart` methods and by `AnimatedLineChart::interpolate_with_animator`) | `embedded_charts::animation::<Name>` | `animations` |
+
+The prelude also has a `BorderStyle` and a `LinePattern`, from
+`embedded_charts::style`. They are other types than the scatter chart's, so
+import the scatter ones under another name:
+
+```rust,ignore
+// needs the `line`, `bar`, `pie`, `scatter`, `gauge`, `custom`, `animations` and `anti-aliasing` features
+use embedded_charts::prelude::*;
+use embedded_charts::animation::{ChartAnimator, EasingFunction, Progress, StreamingAnimator};
+use embedded_charts::axes::LinearAxis;
+use embedded_charts::chart::{AnimatedBarChart, AnimatedBarChartBuilder};
+use embedded_charts::chart::{AnimatedLineChart, AnimatedLineChartBuilder};
+use embedded_charts::chart::BorderStyle as ScatterBorderStyle;
+use embedded_charts::chart::LinePattern as ScatterLinePattern;
+use embedded_charts::chart::{ConnectionStyle, CustomChart, CustomChartBuilder};
+use embedded_charts::chart::{LabelStyle, PieSlice, ValueDisplayPosition, ValueFormat};
+use embedded_charts::grid::GridSystem;
+use embedded_charts::render::aa::AntiAlias;
 ```
 
 ### Name to path table
