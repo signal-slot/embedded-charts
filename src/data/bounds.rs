@@ -31,8 +31,15 @@ where
     Y: PartialOrd + Copy,
 {
     /// Create new data bounds
+    ///
+    /// Returns [`DataError::InvalidDataPoint`] if a minimum is greater than its
+    /// maximum or any limit is NaN. The fields are public, so bounds built
+    /// with a struct literal are not checked.
     pub fn new(min_x: X, max_x: X, min_y: Y, max_y: Y) -> DataResult<Self> {
-        if min_x > max_x || min_y > max_y {
+        // Only NaN differs from itself.
+        #[allow(clippy::eq_op)]
+        let nan = min_x != min_x || max_x != max_x || min_y != min_y || max_y != max_y;
+        if nan || min_x > max_x || min_y > max_y {
             return Err(DataError::InvalidDataPoint);
         }
 
