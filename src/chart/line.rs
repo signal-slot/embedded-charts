@@ -1905,6 +1905,27 @@ mod tests {
         assert_eq!(screen_point.y, 50); // Center Y
     }
 
+    /// `draw` rejects such viewports first, so only the function itself can
+    /// show that its offsets do not overflow.
+    #[cfg(feature = "anti-aliasing")]
+    #[test]
+    fn test_transform_point_f32_near_i32_limits() {
+        let chart: LineChart<Rgb565> = LineChart::new();
+        let bounds = DataBounds::<f32, f32> {
+            min_x: 0.0,
+            max_x: 10.0,
+            min_y: 0.0,
+            max_y: 20.0,
+        };
+        let point = Point2D::new(0.0, 0.0);
+        for corner in [i32::MIN, i32::MAX - 5] {
+            let viewport = Rectangle::new(Point::new(corner, corner), Size::new(200, 100));
+            let exact = chart.view().transform_point(&point, &bounds, viewport);
+            let (x, y) = chart.view().transform_point_f32(&point, &bounds, viewport);
+            assert_eq!((x, y), (exact.x as f32, exact.y as f32), "{corner}");
+        }
+    }
+
     #[test]
     fn test_draw_empty_data() {
         let chart: LineChart<Rgb565> = LineChart::new();
