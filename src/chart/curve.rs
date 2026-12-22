@@ -343,6 +343,11 @@ where
 
     /// Enable closed curve (connect last point to first).
     ///
+    /// Adds a segment from the last point back to the first; see
+    /// [`InterpolationConfig::closed`]. The segment counts towards the
+    /// 256-point limit of the interpolated curve. An area fill still covers
+    /// the area below the line, not the inside of the ring.
+    ///
     /// # Arguments
     /// * `closed` - Whether to create a closed curve
     pub fn closed(mut self, closed: bool) -> Self {
@@ -552,12 +557,18 @@ mod tests {
             }
             for interpolation_type in types {
                 for subdivisions in [1, 2, 8, 13] {
-                    for tension in [0.0, 0.5, 0.8] {
+                    for (tension, closed) in [
+                        (0.0, false),
+                        (0.5, false),
+                        (0.8, false),
+                        (0.5, true),
+                        (0.8, true),
+                    ] {
                         let config = InterpolationConfig {
                             interpolation_type,
                             subdivisions,
                             tension,
-                            closed: false,
+                            closed,
                         };
                         let expected =
                             CurveInterpolator::interpolate(data.as_slice(), &config).unwrap();

@@ -51,6 +51,16 @@ pub struct InterpolationConfig {
     /// Tension parameter for splines (0.0 = loose, 1.0 = tight)
     pub tension: f32,
     /// Whether to create a closed curve (connect last point to first)
+    ///
+    /// Adds a segment from the last point back to the first, so the curve ends
+    /// exactly at its first point; a last point equal to the first is not
+    /// connected twice. The neighbours of [`InterpolationType::CatmullRom`]
+    /// wrap around, so the join is smooth.
+    ///
+    /// In a closed curve `y` is not a function of `x`, so a closed
+    /// [`InterpolationType::CubicSpline`] has tangents in x and y in every
+    /// segment: it is the closed Catmull-Rom curve with uniform tangents. For
+    /// evenly spaced `x`, segments away from the ends keep the open shape.
     pub closed: bool,
 }
 
@@ -212,11 +222,13 @@ pub struct InterpolationIter<'a> {
     method: InterpolationType,
     subdivisions: u32,
     tension: f32,
-    /// Index of the current segment (`points[seg]` to `points[seg + 1]`)
+    /// Whether a segment leads from the last point back to the first
+    closed: bool,
+    /// Index of the current segment (`points[seg]` to the point after it)
     seg: usize,
     /// Step inside the segment: 0 = start point, 1.. = subdivision `j`
     j: u32,
-    /// Whether the final input point was already yielded
+    /// Whether the final point was already yielded
     finished: bool,
 }
 
@@ -247,17 +259,28 @@ impl<'a> InterpolationIter<'a> {
         if points.len() < 2 {
             return Err(ChartError::InsufficientData);
         }
-        // Fewer than three points fall back to linear.
-        let method = if points.len() < 3 {
-            InterpolationType::Linear
-        } else {
-            config.interpolation_type
+        let closed = config.closed;
+        // A closed curve that already repeats its first point is a ring
+        // without that repetition.
+        let points = match points {
+            [first, inner @ .., last] if closed && !inner.is_empty() && first == last => {
+                &points[..points.len() - 1]
+            }
+            _ => points,
+        };
+        let method = match config.interpolation_type {
+            // Fewer than three points fall back to linear.
+            _ if points.len() < 3 => InterpolationType::Linear,
+            // The closed spline needs tangents in x and y.
+            InterpolationType::CubicSpline if closed => InterpolationType::CatmullRom,
+            m => m,
         };
         Ok(Self {
             points,
             method,
             subdivisions: config.subdivisions,
             tension: config.clamped_tension(),
+            closed,
             seg: 0,
             j: 0,
             finished: false,
@@ -288,8 +311,19 @@ impl<'a> InterpolationIter<'a> {
         )
     }
 
-    fn interior(&self, t: f32) -> Point2D {
+    /// The point `ahead` places after the start of the current segment. Beyond
+    /// the last point a closed curve starts again, an open one stays there.
+    fn point_after(&self, ahead: usize) -> Point2D {
         let n = self.points.len();
+        let i = self.seg + ahead;
+        match i.checked_sub(n) {
+            None => self.points[i],
+            Some(wrapped) if self.closed => self.points[wrapped],
+            Some(_) => self.points[n - 1],
+        }
+    }
+
+    fn interior(&self, t: f32) -> Point2D {
         let i = self.seg;
         match self.method {
             InterpolationType::CubicSpline => {
@@ -308,18 +342,14 @@ impl<'a> InterpolationIter<'a> {
                 Point2D::new(p0.x + t * h, h00 * p0.y + h10 * m0 + h01 * p1.y + h11 * m1)
             }
             InterpolationType::CatmullRom => {
-                let p0 = if i == 0 {
-                    self.points[0]
-                } else {
-                    self.points[i - 1]
-                };
                 let p1 = self.points[i];
-                let p2 = self.points[i + 1];
-                let p3 = if i + 2 < n {
-                    self.points[i + 2]
-                } else {
-                    self.points[n - 1]
+                let p0 = match i.checked_sub(1) {
+                    Some(before) => self.points[before],
+                    None if self.closed => self.points[self.points.len() - 1],
+                    None => p1,
                 };
+                let p2 = self.point_after(1);
+                let p3 = self.point_after(2);
                 let t2 = t * t;
                 let t3 = t2 * t;
                 let x = 0.5
@@ -336,7 +366,7 @@ impl<'a> InterpolationIter<'a> {
             }
             InterpolationType::Bezier => {
                 let p0 = self.points[i];
-                let p2 = self.points[i + 1];
+                let p2 = self.point_after(1);
                 let mid_x = (p0.x + p2.x) * 0.5;
                 let mid_y = (p0.y + p2.y) * 0.5;
                 let offset_x = (p2.y - p0.y) * self.tension * 0.2;
@@ -351,7 +381,7 @@ impl<'a> InterpolationIter<'a> {
             }
             InterpolationType::Linear => {
                 let p0 = self.points[i];
-                let p1 = self.points[i + 1];
+                let p1 = self.point_after(1);
                 Point2D::new(p0.x + t * (p1.x - p0.x), p0.y + t * (p1.y - p0.y))
             }
         }
@@ -389,13 +419,15 @@ impl Iterator for InterpolationIter<'_> {
     type Item = Point2D;
 
     fn next(&mut self) -> Option<Point2D> {
+        let n = self.points.len();
+        let (segments, end) = if self.closed { (n, 0) } else { (n - 1, n - 1) };
         loop {
-            if self.seg + 1 >= self.points.len() {
+            if self.seg >= segments {
                 if self.finished {
                     return None;
                 }
                 self.finished = true;
-                return self.points.last().copied();
+                return Some(self.points[end]);
             }
             if self.j == 0 {
                 self.j = 1;
@@ -496,14 +528,14 @@ mod tests {
             InterpolationType::Bezier,
         ];
         for kind in kinds {
-            for n in 2..=12 {
+            for (n, closed) in (2..=12).flat_map(|n| [(n, false), (n, true)]) {
                 for subdivisions in [0u32, 1, 2, 3, 8, 16] {
                     let pts = series(n);
                     let config = InterpolationConfig {
                         interpolation_type: kind,
                         subdivisions,
                         tension: 0.7,
-                        closed: false,
+                        closed,
                     };
                     let expected = CurveInterpolator::interpolate(&pts, &config);
                     let it = InterpolationIter::new(&pts, &config).unwrap();
