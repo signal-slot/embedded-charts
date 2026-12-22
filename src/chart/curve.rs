@@ -255,12 +255,12 @@ where
         ..*base.style()
     };
 
-    // Axes and grid are placed with the chart's margins, so the curve has to
-    // be too. Without them it keeps the default margins it was always drawn
-    // with, whatever the chart's margins are.
+    // Axes and grid are placed with the margins of `config`, so the curve has
+    // to be too. Without them it keeps the default margins it was always drawn
+    // with, whatever the configured margins are.
     let default_margins = Margins::default();
     let margins = if base.has_axes_or_grid() {
-        &base.config().margins
+        &config.margins
     } else {
         &default_margins
     };
