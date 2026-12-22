@@ -213,6 +213,7 @@ impl MathBackend<f32> for LibmBackend {
 /// - `to_radians` and `to_degrees` are rounded to nearest: within 0.51 steps
 ///   (0.000008) of the exact product for every value the type holds. Above about
 ///   571.9 radians the degrees do not fit and saturate.
+/// - `ln` and `log10` give -100 for zero and below.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -298,6 +299,10 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn log10(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
+        if x <= fixed::types::I16F16::ZERO {
+            return fixed::types::I16F16::from_num(-100.0); // Approximate -infinity
+        }
+
         // log10(x) = ln(x) / ln(10)
         let ln_x = self.ln(x);
         let ln_10 = fixed::types::I16F16::from_num(core::f32::consts::LN_10); // ln(10)
