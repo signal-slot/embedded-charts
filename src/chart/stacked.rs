@@ -79,6 +79,14 @@ where
 }
 
 /// Multi-layer data structure for stacked charts
+///
+/// The value is large, because every layer holds its points inline: with layer
+/// capacity `L` (always 8) and series capacity `N`, `f32` points take about
+/// `L * (8 * N + 82) + 12` bytes on a 32-bit target, which is 17052 bytes for
+/// 8 layers of 256 points (measured on `thumbv6m`; slightly more on 64-bit).
+/// The size does not depend on how many layers or points are in use. On small
+/// boards fill it in place, or in a `static`, instead of returning it by value
+/// from a function, which can hold two copies at once.
 #[derive(Debug, Clone)]
 pub struct StackedData<T: Copy + Clone + DataPoint, const N: usize> {
     /// Multiple data series, one for each stack layer
