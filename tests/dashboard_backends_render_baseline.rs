@@ -201,7 +201,7 @@ mod pins {
     feature = "fixed-point"
 ))]
 mod pins {
-    pub const FRAME: (u64, u32) = (0xdf9374f9138f7292, 11844);
+    pub const FRAME: (u64, u32) = (0xd2b1b41b4059dac4, 11844);
 }
 
 #[cfg(all(
