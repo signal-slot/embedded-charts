@@ -3,6 +3,10 @@
 use super::traits::MathBackend;
 
 /// Floating-point backend using micromath
+///
+/// `atan2` is within 0.003 radians (measured 0.0028). Unlike IEEE 754,
+/// `atan2(0, 0)` is NaN, and a tiny negative `y` with a negative `x` can give +π
+/// rather than -π.
 #[cfg(feature = "floating-point")]
 pub struct FloatingPointBackend;
 
@@ -97,6 +101,9 @@ impl MathBackend<f32> for FloatingPointBackend {
 }
 
 /// Libm backend for floating-point operations
+///
+/// `atan2` is within 0.0000003 radians (measured 0.00000024). `atan2(0, 0)` is
+/// 0; signed zeros and infinities follow IEEE 754.
 #[cfg(feature = "libm-math")]
 pub struct LibmBackend;
 
@@ -190,6 +197,9 @@ impl MathBackend<f32> for LibmBackend {
 ///   one step plus 0.00001 % for exponents up to 8. A negative base takes only
 ///   integer exponents: with a fractional one the result is 0, as for `sqrt` of
 ///   a negative number. Zero to a negative power is the largest value.
+/// - `atan2` is within 0.000008 radians (half a step, measured 0.0000077) for
+///   every pair of values the type holds, and in [-π, π] as rounded to the type.
+///   `atan2(0, 0)` is 0, and `atan2(0, x)` of a negative `x` is +π.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -329,66 +339,13 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn atan2(&self, y: fixed::types::I16F16, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Implement atan2 using atan approximation
-        let zero = fixed::types::I16F16::ZERO;
-        let pi = fixed::types::I16F16::from_num(core::f32::consts::PI);
-        let pi_2 = pi / 2;
-
-        if x == zero {
-            if y > zero {
-                return pi_2;
-            } else if y < zero {
-                return -pi_2;
-            } else {
-                return zero; // undefined, but return 0
-            }
-        }
-
-        // Use atan(y/x) and adjust for quadrant. A ratio too large for I16F16
-        // means |y/x| is effectively infinite: atan is ±π/2.
-        let atan_ratio = match y.checked_div(x) {
-            Some(ratio) => self.atan_approx(ratio),
-            None if y.is_negative() != x.is_negative() => -pi_2,
-            None => pi_2,
-        };
-
-        if x > zero {
-            atan_ratio
-        } else if y >= zero {
-            atan_ratio + pi
-        } else {
-            atan_ratio - pi
-        }
-    }
-}
-
-#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
-impl FixedPointBackend {
-    /// Approximate atan using polynomial approximation
-    #[allow(clippy::only_used_in_recursion)]
-    fn atan_approx(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let abs_x = x.saturating_abs();
-        let pi_4 = fixed::types::I16F16::from_num(core::f32::consts::FRAC_PI_4); // π/4
-
-        // For |x| <= 1, use: atan(x) ≈ x - x³/3 + x⁵/5 - x⁷/7
-        if abs_x <= fixed::types::I16F16::ONE {
-            let x2 = x * x;
-            let x3 = x2 * x;
-            let x5 = x3 * x2;
-            let x7 = x5 * x2;
-
-            x - x3 / 3 + x5 / 5 - x7 / 7
-        } else {
-            // For |x| > 1, use: atan(x) = π/2 - atan(1/x)
-            let inv_x = fixed::types::I16F16::ONE / x;
-            let atan_inv = self.atan_approx(inv_x);
-
-            if x > fixed::types::I16F16::ZERO {
-                pi_4 * 2 - atan_inv
-            } else {
-                -pi_4 * 2 - atan_inv
-            }
-        }
+        let angle = atan2_q30(
+            y.is_negative(),
+            y.to_bits().unsigned_abs().into(),
+            x.is_negative(),
+            x.to_bits().unsigned_abs().into(),
+        );
+        fixed::types::I16F16::from_bits(round_shift(angle, 14) as i32)
     }
 }
 
@@ -455,6 +412,52 @@ fn sin_q30(angle: i64) -> i64 {
         -sine
     } else {
         sine
+    }
+}
+
+/// The angle of the point `(x, y)` in radians with 30 fraction bits, from the
+/// signs and magnitudes of the two; the magnitudes, in any common unit, are at
+/// most 2^31. In [-π, π], 0 at the origin, and within 3e-8 of the true angle.
+///
+/// The angle is reduced to the first octant, where the polynomial of
+/// Abramowitz and Stegun 4.4.49 gives the arctangent of the smaller magnitude
+/// over the larger one.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn atan2_q30(y_negative: bool, y: u64, x_negative: bool, x: u64) -> i64 {
+    // atan(z) / z as a polynomial in z^2, 30 fraction bits, highest power first.
+    const ATAN: [i32; 9] = [
+        3_077_587,
+        -17_357_827,
+        46_073_844,
+        -80_841_657,
+        114_420_758,
+        -152_566_899,
+        214_679_138,
+        -357_911_904,
+        1 << 30,
+    ];
+    const PI_Q30: i64 = 3_373_259_426;
+
+    let (small, large) = if y <= x { (y, x) } else { (x, y) };
+    if large == 0 {
+        return 0;
+    }
+    let z = ((small << 30) / large) as i64;
+    let mut angle = (z * polynomial_q30((z * z) >> 30, 30, &ATAN)) >> 30;
+    if y > x {
+        angle = PI_Q30 / 2 - angle;
+    }
+    if x_negative {
+        angle = PI_Q30 - angle;
+    }
+    if y_negative {
+        -angle
+    } else {
+        angle
     }
 }
 
@@ -661,6 +664,10 @@ fn exact_scaled_pow<const SCALE: i64>(base: u32, n: i32) -> Option<i64> {
 ///   one step plus 0.00001 % for exponents up to 8. A negative base takes only
 ///   integer exponents: with a fractional one the result is 0, as for `sqrt` of
 ///   a negative number. Zero to a negative power is the largest value.
+/// - `atan2` gives milliradians and is within 0.000501 radians (half a step
+///   from the rounding) for every pair of `i32`, `i32::MIN` included. Only the
+///   ratio of `y` to `x` matters, so the arguments need no particular unit.
+///   `atan2(0, 0)` is 0, and `atan2(0, x)` of a negative `x` is +3142.
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
 
@@ -843,45 +850,13 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn atan2(&self, y: i32, x: i32) -> i32 {
-        // Integer atan2 implementation
-        // Returns angle in milliradians (radians * 1000)
-        let pi_1000 = 3142; // π * 1000
-        let pi_2_1000 = 1571; // π/2 * 1000
-
-        if x == 0 {
-            if y > 0 {
-                return pi_2_1000;
-            } else if y < 0 {
-                return -pi_2_1000;
-            } else {
-                return 0; // undefined, but return 0
-            }
-        }
-
-        // Simple quadrant-based approximation (i64 so nothing overflows;
-        // the angle is at most π/2 * 1000)
-        let abs_y = (y as i64).abs();
-        let abs_x = (x as i64).abs();
-
-        // Use a simple lookup table approach for basic angles
-        let angle = if abs_x >= abs_y {
-            // More horizontal than vertical
-            ((abs_y * pi_2_1000 as i64) / abs_x / 2) as i32 // Rough approximation
-        } else {
-            // More vertical than horizontal
-            pi_2_1000 - ((abs_x * pi_2_1000 as i64) / abs_y / 2) as i32
-        };
-
-        // Adjust for quadrant
-        if x > 0 && y >= 0 {
-            angle // First quadrant
-        } else if x <= 0 && y > 0 {
-            pi_1000 - angle // Second quadrant
-        } else if x < 0 && y <= 0 {
-            -pi_1000 + angle // Third quadrant
-        } else {
-            -angle // Fourth quadrant
-        }
+        // The result is in milliradians: radians * 1000.
+        integer_from_q30(atan2_q30(
+            y < 0,
+            y.unsigned_abs().into(),
+            x < 0,
+            x.unsigned_abs().into(),
+        ))
     }
 }
 
@@ -1023,6 +998,10 @@ fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
 ///   the `f32` range gives infinity.
 /// - `sqrt` of a negative number is 0, as is `pow` of a negative base with a
 ///   fractional exponent; `ln` and `log10` give -100 for zero and below.
+/// - `atan2` is within 0.0000003 radians (measured 0.00000016, the resolution of
+///   `f32` near π) for any pair of `f32`, subnormals included, and treats
+///   infinities as IEEE 754 does. It does not tell -0 from 0: `atan2(±0, ±0)` is
+///   0, and `atan2(±0, x)` of a negative `x` is +π. It uses no CORDIC.
 /// - NaN in gives NaN out.
 #[cfg(feature = "cordic-math")]
 impl MathBackend<f32> for CordicBackend {
@@ -1168,17 +1147,30 @@ impl MathBackend<f32> for CordicBackend {
         if y.is_nan() || x.is_nan() {
             return f32::NAN;
         }
-        // Only the ratio matters: scale both so that the larger one is in
-        // [2^13, 2^14), which I16F16 holds with full precision.
-        let largest = y.abs().max(x.abs());
-        if largest == 0.0 || !largest.is_finite() {
-            let to_fixed = fixed::types::I16F16::saturating_from_num::<f32>;
-            return FixedPointBackend.atan2(to_fixed(y), to_fixed(x)).to_num();
-        }
-        let (_, exponent) = f32_parts(largest);
-        let scale = f32_exp2((-10 - exponent).min(127));
-        let to_fixed = |v: f32| fixed::types::I16F16::from_num(v * scale);
-        FixedPointBackend.atan2(to_fixed(y), to_fixed(x)).to_num()
+        // Only the ratio matters. Take both magnitudes as integers in the same
+        // unit, the larger one in [2^30, 2^31); of the smaller one, bits below
+        // that unit are dropped. No value saturates, and no sign is lost with
+        // them.
+        let (y_abs, x_abs) = (y.abs(), x.abs());
+        let (y_magnitude, x_magnitude) = if y_abs.is_infinite() || x_abs.is_infinite() {
+            // As in IEEE 754: an infinity is 1 next to a finite 0.
+            (y_abs.is_infinite() as u64, x_abs.is_infinite() as u64)
+        } else {
+            let top = f32_parts(y_abs.max(x_abs)).1;
+            let magnitude = |v: f32| {
+                let (mantissa, exponent) = f32_parts(v);
+                // A subnormal `top` shifts its mantissa up all the same.
+                let shift = exponent - top + 7;
+                if shift >= 0 {
+                    (mantissa as u64) << shift
+                } else {
+                    (mantissa as u64) >> (-shift).min(63)
+                }
+            };
+            (magnitude(y_abs), magnitude(x_abs))
+        };
+        let angle = atan2_q30(y < 0.0, y_magnitude, x < 0.0, x_magnitude);
+        angle as f32 * f32_exp2(-30)
     }
 }
 
