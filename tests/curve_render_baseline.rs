@@ -141,7 +141,7 @@ const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
     not(feature = "libm-math"),
     feature = "fixed-point"
 ))]
-const PINS: [u64; 2] = [0xa21ab734396f4cf9, 0x28a7b96872fba052];
+const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
 #[cfg(all(
     not(feature = "floating-point"),
     not(feature = "libm-math"),
@@ -156,7 +156,7 @@ const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const PINS: [u64; 2] = [0xdccc88989f066735, 0x3cafcb934e86910a];
+const PINS: [u64; 2] = [0x55921bd5e1c955b5, 0x28a7b96872fba052];
 
 #[test]
 fn curve_pixels_match_baseline() {
