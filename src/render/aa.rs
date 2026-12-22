@@ -716,8 +716,14 @@ fn screen_direction(angle: f32) -> (f32, f32) {
 /// (`angle = atan2(-dy, dx)`), the convention of the pie chart. The slice
 /// sweeps counter-clockwise from `start_angle` to `end_angle`; an
 /// `end_angle` below `start_angle` wraps past 0 (so `start = 3π/2`,
-/// `end = π/4` covers the quadrant around 0). A sweep of 2π or more is a
-/// full disc or ring with no angular edges; equal angles draw nothing.
+/// `end = π/4` covers the quadrant around 0), however many turns below it
+/// is. A sweep of 2π or more is a full disc or ring with no angular edges;
+/// equal angles draw nothing.
+///
+/// The angles are `f32`, whose spacing grows with their size: from about
+/// 10,000 radians (spacing 0.001) a slice is inexact, with edges a fifth of
+/// a pixel or more off at a radius of 200, and from millions of radians it is
+/// visibly wrong or empty at any size.
 ///
 /// Radial edges are covered as in [`draw_aa_ring`]. Each angular edge
 /// gets coverage `(s + 0.5).clamp(0, 1)` from the signed distance `s` to
@@ -753,11 +759,19 @@ where
         return Ok(());
     }
     if sweep < 0.0 {
-        // Wrap past 0; a bounded loop keeps garbage input cheap.
-        let mut guard = 0;
-        while sweep < 0.0 && guard < 64 {
+        // Wrap past 0. Up to 64 turns by repeated addition, which fixes the
+        // exact rounding of these everyday sweeps.
+        let mut turns = 0;
+        while sweep < 0.0 && turns < 64 {
             sweep += TAU;
-            guard += 1;
+            turns += 1;
+        }
+        // Further turns go in one remainder, so no angle makes a long loop.
+        if sweep < 0.0 {
+            sweep = (end_angle - start_angle) % TAU;
+            if sweep < 0.0 {
+                sweep += TAU;
+            }
         }
     }
     if sweep >= TAU {
