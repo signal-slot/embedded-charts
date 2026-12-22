@@ -19,18 +19,29 @@ pub struct LineStyle<C: PixelColor> {
 }
 
 /// Line pattern types
+///
+/// [`ChartRenderer`](crate::render::ChartRenderer) draws these in `draw_line`,
+/// `draw_polyline` and `draw_grid`. The dash lengths are pixels, given by the line
+/// width `w`. They are counted along the major axis of the line (x if it is more
+/// wide than high, else y), so a diagonal line has longer dashes than a
+/// horizontal one, up to 1.41 times at 45 degrees, and thick diagonal dashes end
+/// in a horizontal or vertical cut. A line starts with the beginning of its
+/// pattern; a polyline carries it on across its points. The pixels of a patterned
+/// line are those of the solid line of the same width without the gaps.
+///
+/// The grid renderer of [`crate::grid`] has dash lengths of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LinePattern {
     /// Solid line
     Solid,
-    /// Dashed line
+    /// Dashes of `4w` pixels with gaps of `2w`
     Dashed,
-    /// Dotted line
+    /// Dots of `w` pixels with gaps of `w`
     Dotted,
-    /// Dash-dot pattern
+    /// A dash of `4w`, a gap of `2w`, a dot of `w` and a gap of `2w`
     DashDot,
-    /// Custom pattern (not implemented in basic version)
+    /// Custom pattern (not implemented in basic version, drawn solid)
     Custom,
 }
 
