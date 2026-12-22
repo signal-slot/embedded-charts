@@ -991,8 +991,9 @@ impl PrimitiveRenderer {
 
     /// Draw a diamond shape
     ///
-    /// A gradient or pattern spans the bounding box of the whole diamond, covers
-    /// the pixels a solid fill covers and has the outline stroke on top.
+    /// A gradient or pattern spans the bounding box of the whole diamond and covers
+    /// the pixels a solid fill covers. The stroke follows the four outer edges and
+    /// is on top of every fill.
     pub fn draw_diamond<C, D>(
         center: Point,
         size: u32,
@@ -1010,19 +1011,21 @@ impl PrimitiveRenderer {
         let bottom = Point::new(center.x, center.y + half_size);
         let left = Point::new(center.x - half_size, center.y);
 
-        if let Some(fill) = fill_style.filter(|fill| fill.solid_color().is_none()) {
-            Self::fill_diamond_pattern([top, right, bottom, left], fill, target)?;
-            if let Some(stroke) = stroke_style {
-                let line_style = LineStyle::solid(stroke.color).width(stroke.width);
-                for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
-                    ChartRenderer::draw_line(start, end, &line_style, target)?;
-                }
+        if let Some(fill) = fill_style {
+            if fill.solid_color().is_some() {
+                Self::fill_triangle(top, right, bottom, fill, target)?;
+                Self::fill_triangle(top, bottom, left, fill, target)?;
+            } else {
+                Self::fill_diamond_pattern([top, right, bottom, left], fill, target)?;
             }
-            return Ok(());
         }
 
-        Self::draw_triangle(top, right, bottom, stroke_style, fill_style, target)?;
-        Self::draw_triangle(top, bottom, left, stroke_style, fill_style, target)?;
+        if let Some(stroke) = stroke_style {
+            let line_style = LineStyle::solid(stroke.color).width(stroke.width);
+            for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
+                ChartRenderer::draw_line(start, end, &line_style, target)?;
+            }
+        }
 
         Ok(())
     }
