@@ -19,11 +19,9 @@
 use embedded_charts::data::streaming::{
     ChartInstanceConfig, ChartType, StreamingChartManager, StreamingConfig, UnifiedStreamingBuffer,
 };
-use embedded_charts::legend::{
-    Legend, LegendBuilder, LegendOrientation, LegendPosition, LegendRenderer, PositionCalculator,
-    StandardLegendBuilder, StandardLegendRenderer,
-};
 use embedded_charts::prelude::*;
+use embedded_graphics::mono_font::{iso_8859_1::FONT_6X10, MonoTextStyle};
+use embedded_graphics::text::{Baseline, Text};
 
 // Import the common abstraction
 #[path = "../common/mod.rs"]
@@ -222,14 +220,19 @@ fn main() -> ChartResult<()> {
     // Create performance monitor
     let mut perf_monitor = PerformanceMonitor::new();
 
-    // Create unified streaming buffers with different configurations
+    // Create unified streaming buffers with different configurations.
+    //
+    // A push is refused with `BufferFull` once the buffer's utilization is
+    // above `memory_threshold`, and age-based pruning does nothing yet. At
+    // 100 % no push is refused: a full buffer overwrites its oldest point, so
+    // the charts keep showing the newest data.
     let temp_config = StreamingConfig::new()
         .with_buffer_capacity(100)
         .with_update_interval(100)
         .with_auto_prune(true)
         .with_max_data_age(10000)
         .with_auto_scale(true)
-        .with_memory_threshold(80.0);
+        .with_memory_threshold(100.0);
 
     let system_config = StreamingConfig::new()
         .with_buffer_capacity(150)
@@ -237,7 +240,7 @@ fn main() -> ChartResult<()> {
         .with_auto_prune(true)
         .with_max_data_age(5000)
         .with_auto_scale(true)
-        .with_memory_threshold(85.0);
+        .with_memory_threshold(100.0);
 
     let mut temp_buffer: UnifiedStreamingBuffer<100> =
         UnifiedStreamingBuffer::with_config(temp_config);
@@ -543,36 +546,14 @@ fn render_streaming_chart<const N: usize>(
 
     // Convert streaming data to series
     let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
-    for point in buffer.data().take(200) {
+    // The buffer also stores the invalid sample the demo injects; a NaN would
+    // be drawn as a spike to the bottom of the plot, so leave it out here.
+    for point in buffer.data().filter(|p| p.y.is_finite()).take(200) {
         // Limit for performance
         series.push(point)?;
     }
 
-    // Create legend for the streaming data
-    let legend = StandardLegendBuilder::new()
-        .position(LegendPosition::Right)
-        .orientation(LegendOrientation::Vertical)
-        .add_line_entry(title, Rgb565::BLUE)?
-        .professional_style()
-        .build()?;
-
-    // Calculate layout with legend
-    let calculator = PositionCalculator::new(viewport, viewport);
-    let legend_size = legend.calculate_size();
-    let legend_rect = calculator.calculate_legend_rect(legend.position(), legend_size)?;
-
-    // Adjust chart area to leave space for legend
-    let chart_area = Rectangle::new(
-        viewport.top_left,
-        Size::new(
-            viewport.size.width.saturating_sub(legend_size.width + 10),
-            viewport.size.height,
-        ),
-    );
-
-    // Create chart config with title
     let config = ChartConfig {
-        title: Some(heapless::String::try_from(title).unwrap_or_default()),
         background_color: Some(Rgb565::WHITE),
         margins: Margins {
             top: 15,
@@ -583,12 +564,18 @@ fn render_streaming_chart<const N: usize>(
         ..Default::default()
     };
 
-    // Render the chart in adjusted area
-    chart.draw(&series, &config, chart_area, display)?;
+    chart.draw(&series, &config, viewport, display)?;
 
-    // Render the legend
-    let renderer = StandardLegendRenderer::new();
-    renderer.render(&legend, legend_rect, display)?;
+    // A short title above the plot, using the whole cell width for the chart.
+    // The ISO 8859-1 font has the degree sign.
+    Text::with_baseline(
+        title,
+        viewport.top_left + Point::new(10, 0),
+        MonoTextStyle::new(&FONT_6X10, Rgb565::BLACK),
+        Baseline::Top,
+    )
+    .draw(display)
+    .map_err(|_| ChartError::RenderingError)?;
 
     Ok(())
 }
