@@ -65,7 +65,10 @@
 //! ```
 //!
 //! ### MultiSeries
-//! Container for multiple data series with automatic color assignment:
+//! Container for several data series. It stores the series only: it assigns no
+//! colors, no chart takes it as data (most charts draw one `StaticDataSeries`, the
+//! stacked charts take `StackedData`), and it does not implement [`DataSeries`].
+//! Read the series with `get_series()` or `iter_series()`:
 //! ```rust
 //! use embedded_charts::prelude::*;
 //!
@@ -95,7 +98,7 @@
 //! println!("X: {} to {}, Y: {} to {}",
 //!          bounds.min_x, bounds.max_x, bounds.min_y, bounds.max_y);
 //!
-//! // For multi-series, bounds are calculated per chart implementation
+//! // For a MultiSeries, use `combined_bounds()`
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
 //!
@@ -136,7 +139,7 @@
 //!
 //! ### Basic Points
 //! - [`Point2D`] - Standard 2D floating-point coordinates
-//! - [`IntPoint`] - Integer coordinates for memory-constrained systems
+//! - [`IntPoint`] - `i32` coordinates, the same size as `Point2D` (8 bytes)
 //! - [`TimestampedPoint`] - Points with timestamp information
 //!
 //! ### Specialized Points
@@ -144,7 +147,7 @@
 //! ```rust
 //! use embedded_charts::data::{IntPoint, TimestampedPoint};
 //!
-//! // Integer points for memory efficiency
+//! // Integer coordinates (no smaller than Point2D)
 //! let int_point = IntPoint::new(10, 25);
 //!
 //! // Timestamped points for time-series data
@@ -153,7 +156,8 @@
 //!
 //! ## Data Series Trait
 //!
-//! All data containers implement the [`DataSeries`] trait:
+//! `StaticDataSeries` and `SlidingWindowSeries` (feature "animations") implement the
+//! [`DataSeries`] trait. `MultiSeries` and `RingBuffer` do not.
 //! ```rust,no_run
 //! use embedded_charts::data::DataSeries;
 //!

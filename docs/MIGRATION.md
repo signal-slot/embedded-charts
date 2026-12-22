@@ -15,16 +15,17 @@ scope". Fix it by importing `X` from the path in the tables below.
 
 - traits `Chart`, `ChartBuilder`, `ChartConfig`, `Margins`
 - every chart type with its builder, style and builder parameters
-  (`InterpolationType`, `InterpolationConfig`, `BarWidth`), and the `interaction` items
+  (`InterpolationType`, `InterpolationConfig`, `BarWidth`)
 - `Point2D`, `StaticDataSeries`, `MultiSeries`, `DataBounds`, `DataSeries`, `DataPoint`
 - `LineStyle`, `LinePattern`, `StrokeStyle`, `FillStyle`, `BorderStyle`, `ColorPalette`, `Theme`
-- `LinearGrid`, `GridSpacing`, `GridOrientation`
 - `ChartError`, `ChartResult`
 - from embedded-graphics: `Rgb565`, `BinaryColor`, `PixelColor`, `RgbColor`, `WebColors`,
   `Point`, `Size`, `DrawTarget`, `Drawable`, `Circle`, `Line`, `Rectangle`
 - the macro `data_points!`
 
-Everything else is still public; import it by module path.
+Everything else is still public; import it by module path. That includes the
+`interaction` items (`embedded_charts::interaction`) and the grid types
+(`embedded_charts::grid::{LinearGrid, GridSpacing, GridOrientation}`).
 
 Before:
 
@@ -37,7 +38,7 @@ let legend = StandardLegend::<Rgb565>::new(LegendPos::Right);
 
 After:
 
-```rust,ignore
+```rust
 use embedded_charts::prelude::*;
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 use embedded_charts::legend::{LegendPosition, StandardLegend};
@@ -53,7 +54,7 @@ with that Cargo feature.
 
 | Names | New path |
 |---|---|
-| `Math`, `Number` | `embedded_charts::math::{Math, Number}` (`Math` is also `embedded_charts::Math`) |
+| `Math`, `Number` | `embedded_charts::math::{Math, Number}` (the crate root no longer re-exports `Math`) |
 | `NumericConversion` | `embedded_charts::math::NumericConversion` |
 | `StandardLegend`, `StandardLegendBuilder`, `StandardLegendRenderer`, `Legend`, `LegendBuilder`, `LegendRenderer`, `LegendEntry`, `LegendEntryType`, `LegendStyle`, `LegendOrientation`, `LegendAlignment`, `PositionCalculator` | `embedded_charts::legend::<Name>` |
 | `LegendPos` (alias) | `embedded_charts::legend::LegendPosition` |
@@ -78,7 +79,7 @@ with that Cargo feature.
 | `TextRenderer` | `embedded_charts::render::text::TextRenderer` |
 | `ChartMemoryManager`, `FixedCapacityCollections`, `LabelStorage`, `ManagedSlidingWindow` | removed with the `memory` module; see [Memory](#memory) |
 | `MemoryStats` | `embedded_charts::data::streaming::MemoryStats` (`animations`; also `embedded_charts::data::MemoryStats`) |
-| `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` (`color-support`) | `embedded_charts::style::<name>` |
+| `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` | `embedded_charts::style::<name>`. Only `rgb565_palettes` needs `color-support` to be named; the `Rgb565` implementation of `ColorInterpolation` and the `ColorUtils` methods (`from_hex`, `contrasting_color`) need it too |
 | `ChartLayout`, `ComponentPositioning`, `Viewport` | `embedded_charts::layout::<Name>` |
 | `DataError`, `DataResult`, `LayoutError`, `LayoutResult`, `RenderError`, `RenderResult` | `embedded_charts::error::<Name>` (`?` still converts them into `ChartError`) |
 | `FluentChart`, `ChartPreset` | `embedded_charts::fluent::{Chart, ChartPreset}` |
@@ -136,11 +137,19 @@ match err {
 
 After:
 
-```rust,ignore
-match err {
-    ChartError::InvalidData => handle_data(),
-    ChartError::RenderingError => handle_render(),
-    _ => handle_other(),
+```rust
+use embedded_charts::error::ChartError;
+
+fn handle_data() {}
+fn handle_render() {}
+fn handle_other() {}
+
+fn handle(err: ChartError) {
+    match err {
+        ChartError::InvalidData => handle_data(),
+        ChartError::RenderingError => handle_render(),
+        _ => handle_other(),
+    }
 }
 ```
 
@@ -174,14 +183,19 @@ if let ChartError::DataError(DataError::BufferFull { .. }) = err { /* ... */ }
 
 After:
 
-```rust,ignore
-use embedded_charts::error::DataError;
+```rust
+use embedded_charts::data::{Point2D, StaticDataSeries};
+use embedded_charts::error::{ChartError, DataError};
+
+type Buf = StaticDataSeries<Point2D, 64>;
 
 fn fill(buf: &mut Buf, p: Point2D) -> Result<(), DataError> {
     buf.push(p).map_err(|_| DataError::BufferFull)
 }
 
-if let ChartError::DataError(DataError::BufferFull) = err { /* ... */ }
+fn check(err: ChartError) {
+    if let ChartError::DataError(DataError::BufferFull) = err { /* ... */ }
+}
 ```
 
 `ChartError::source()` now only returns the wrapped `DataError`. `ChartError`
@@ -212,7 +226,7 @@ public for reading. Use `new()` or `Default` and the `with_*` methods instead.
 Applies to every enum in the table (`AxisScaleType`, `AxisScale`,
 `AggregationStrategy`, `OverflowMode`, `RingBufferEvent`, `LegendPosition`,
 `SymbolQuality`, `LegendOrientation`, `LegendEntryType`, `MarkerShape`,
-`SymbolShape`, `PoolSize`).
+`SymbolShape`).
 
 Before:
 
@@ -225,12 +239,16 @@ let name = match mode {
 
 After:
 
-```rust,ignore
-let name = match mode {
-    OverflowMode::Overwrite => "overwrite",
-    OverflowMode::Reject => "reject",
-    _ => "other",
-};
+```rust
+use embedded_charts::data::ring_buffer::OverflowMode;
+
+fn name(mode: OverflowMode) -> &'static str {
+    match mode {
+        OverflowMode::Overwrite => "overwrite",
+        OverflowMode::Reject => "reject",
+        _ => "other",
+    }
+}
 ```
 
 ### Axes
