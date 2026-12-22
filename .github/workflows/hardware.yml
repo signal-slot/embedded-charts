@@ -129,8 +129,8 @@ jobs:
       run: |
         bash scripts/apt_install.sh qemu-system-arm shellcheck
 
-    - name: shellcheck hardware/run.sh
-      run: shellcheck hardware/run.sh
+    - name: shellcheck hardware/run.sh and hardware/run-selftest.sh
+      run: shellcheck hardware/run.sh hardware/run-selftest.sh
 
     # Board log to tables, on invented (synthetic) logs only.
     - name: measure-tables.sh shellcheck and self-test
@@ -146,6 +146,15 @@ jobs:
       env:
         TMPDIR: ${{ runner.temp }}
       run: bash hardware/tests/run_sh_mock.sh
+
+    # Check mode, the prompt filter and run mode of run.sh (fake probe-rs
+    # under util-linux script, fake usbip). Without a local USB device in
+    # /sys it prints "skip run: attach/detach"; the mock test above covers
+    # attach and detach with a fake sysfs.
+    - name: run.sh self-test (check mode, prompt filter, run mode)
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/run-selftest.sh
 
     # Runs the standard scenarios on QEMU mps2-an505 (Cortex-M33) and
     # compares them with the host reference.
