@@ -934,8 +934,6 @@ mod tests {
 pub struct AnimatedBarChart<C: PixelColor> {
     /// Base bar chart
     base_chart: BarChart<C>,
-    /// Current animated data (interpolated values)
-    current_data: Option<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>>,
 }
 
 #[cfg(feature = "animations")]
@@ -947,7 +945,6 @@ where
     pub fn new() -> Self {
         Self {
             base_chart: BarChart::new(),
-            current_data: None,
         }
     }
 
@@ -984,13 +981,6 @@ where
     /// Get the bar orientation
     pub fn orientation(&self) -> BarOrientation {
         self.base_chart.orientation()
-    }
-
-    /// Get the current animated data or fallback to empty series
-    fn get_render_data(
-        &self,
-    ) -> crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256> {
-        self.current_data.clone().unwrap_or_default()
     }
 
     /// Interpolate between two data series based on animation progress
@@ -1058,13 +1048,7 @@ where
         <<Self::Data as crate::data::DataSeries>::Item as crate::data::DataPoint>::Y:
             Into<f32> + Copy + PartialOrd,
     {
-        // Use animated data if available, otherwise use provided data
-        if self.current_data.is_some() {
-            let render_data = self.get_render_data();
-            self.base_chart.draw(&render_data, config, viewport, target)
-        } else {
-            self.base_chart.draw(data, config, viewport, target)
-        }
+        self.base_chart.draw(data, config, viewport, target)
     }
 }
 
@@ -1189,10 +1173,7 @@ where
     pub fn build(self) -> ChartResult<AnimatedBarChart<C>> {
         let base_chart = self.base_builder.build()?;
 
-        Ok(AnimatedBarChart {
-            base_chart,
-            current_data: None,
-        })
+        Ok(AnimatedBarChart { base_chart })
     }
 }
 
