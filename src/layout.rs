@@ -537,6 +537,10 @@ impl ComponentPositioning {
     }
 
     /// Distribute components evenly in a horizontal layout
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the components with their
+    /// spacing exceed the container's width, if one of them exceeds its height,
+    /// or if there are more than 16.
     pub fn distribute_horizontal(
         component_sizes: &[Size],
         container: Rectangle,
@@ -551,7 +555,11 @@ impl ComponentPositioning {
         let total_width: u64 = component_sizes.iter().map(|s| u64::from(s.width)).sum();
         let total_spacing = u64::from(spacing) * (component_sizes.len() as u64 - 1);
 
-        if total_width + total_spacing > u64::from(container.size.width) {
+        if total_width + total_spacing > u64::from(container.size.width)
+            || component_sizes
+                .iter()
+                .any(|s| s.height > container.size.height)
+        {
             return Err(LayoutError::InsufficientSpace);
         }
 
@@ -576,6 +584,10 @@ impl ComponentPositioning {
     }
 
     /// Distribute components evenly in a vertical layout
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the components with their
+    /// spacing exceed the container's height, if one of them exceeds its width,
+    /// or if there are more than 16.
     pub fn distribute_vertical(
         component_sizes: &[Size],
         container: Rectangle,
@@ -590,7 +602,11 @@ impl ComponentPositioning {
         let total_height: u64 = component_sizes.iter().map(|s| u64::from(s.height)).sum();
         let total_spacing = u64::from(spacing) * (component_sizes.len() as u64 - 1);
 
-        if total_height + total_spacing > u64::from(container.size.height) {
+        if total_height + total_spacing > u64::from(container.size.height)
+            || component_sizes
+                .iter()
+                .any(|s| s.width > container.size.width)
+        {
             return Err(LayoutError::InsufficientSpace);
         }
 

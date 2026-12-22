@@ -101,3 +101,35 @@ fn a_y_axis_does_not_run_into_a_legend_under_the_chart() {
     assert_eq!(layout.y_axis_area, Some(rect(0, 0, 30, 230)));
     assert_eq!(layout.x_axis_area, Some(rect(30, 280, 370, 20)));
 }
+
+#[test]
+fn distribution_rejects_a_component_larger_than_the_container() {
+    let container = rect(10, 20, 100, 50);
+    let small = Size::new(10, 10);
+
+    for large in [Size::new(10, 51), Size::new(101, 10)] {
+        for sizes in [[small, large], [large, small]] {
+            let horizontal = ComponentPositioning::distribute_horizontal(&sizes, container, 0);
+            let vertical = ComponentPositioning::distribute_vertical(&sizes, container, 0);
+            assert!(
+                matches!(horizontal, Err(LayoutError::InsufficientSpace)),
+                "horizontal {sizes:?}: {horizontal:?}"
+            );
+            assert!(
+                matches!(vertical, Err(LayoutError::InsufficientSpace)),
+                "vertical {sizes:?}: {vertical:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn distribution_accepts_a_component_as_large_as_the_container() {
+    let container = rect(10, 20, 100, 50);
+    let sizes = [container.size];
+
+    let horizontal = ComponentPositioning::distribute_horizontal(&sizes, container, 7).unwrap();
+    let vertical = ComponentPositioning::distribute_vertical(&sizes, container, 7).unwrap();
+    assert_eq!(horizontal.as_slice(), [container.top_left]);
+    assert_eq!(vertical.as_slice(), [container.top_left]);
+}
