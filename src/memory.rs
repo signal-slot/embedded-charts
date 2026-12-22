@@ -31,16 +31,24 @@
 use heapless::Vec;
 
 /// Memory usage statistics for monitoring
+///
+/// The values are not measured. They are the numbers given to
+/// [`new`](Self::new) and [`update_usage`](Self::update_usage). The statistics
+/// of a streaming buffer are in bytes and count its point slots only (items
+/// times the size of one item), not the whole buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MemoryStats {
-    /// Total memory allocated for chart data
+    /// The total given to [`new`](Self::new); nothing is allocated. For a
+    /// streaming buffer: the bytes of all its point slots.
     pub total_allocated: usize,
-    /// Memory currently in use
+    /// The value last given to [`update_usage`](Self::update_usage). For a
+    /// streaming buffer: the bytes of the points stored now. The empty slots
+    /// stay reserved.
     pub used: usize,
-    /// Available memory
+    /// `total_allocated - used`, or 0 if `used` is larger
     pub available: usize,
-    /// Peak memory usage
+    /// Largest `used` value since the statistics were created
     pub peak_usage: usize,
 }
 
@@ -79,7 +87,7 @@ impl MemoryStats {
     }
 }
 
-/// Sliding window buffer for real-time data with memory management
+/// Sliding window buffer for real-time data, with memory statistics
 #[derive(Debug, Clone)]
 pub struct ManagedSlidingWindow<T: Copy, const N: usize> {
     /// Occupied slots only; `len()` is the item count. Once full, `head`
@@ -121,7 +129,8 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
             self.buffer[self.head] = item;
             self.head = (self.head + 1) % N;
         } else {
-            // Not full implies buffer.len() < N, so this cannot fail.
+            // For N > 0, not full implies buffer.len() < N, so this cannot
+            // fail. For N == 0 it fails and the `% N` below panics.
             let _ = self.buffer.push(item);
             self.head = (self.head + 1) % N;
             if self.buffer.len() == N {
