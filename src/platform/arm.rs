@@ -1,19 +1,35 @@
-//! ARM Cortex-M specific optimizations
+//! Math and drawing kernels for ARM targets
 //!
-//! Provides optimized implementations for different Cortex-M variants:
-//! - Cortex-M0/M0+: Basic optimization with no DSP extensions
-//! - Cortex-M3: Some optimization with bit manipulation
-//! - Cortex-M4/M7: Full optimization with DSP and optional FPU
+//! This module is compiled for `target_arch = "arm"` (and in host tests). It has
+//! two types, and [`get_platform`](super::get_platform) picks one of them:
+//! - [`CortexM4Platform`] when the target has `target_has_atomic = "32"`: for
+//!   example Cortex-M3, M4, M7, M23 and M33, and also ARM targets that are not
+//!   Cortex-M.
+//! - [`CortexM0Platform`] otherwise, for example Cortex-M0/M0+ (`thumbv6m`).
+//!
+//! Both are plain Rust: no DSP or SIMD intrinsics and no `asm!`. On a
+//! hard-float target (`eabihf`) the compiler may use FPU instructions for the
+//! `f32` arithmetic.
+//!
+//! Lines and rectangles convert coordinates with `as i32`: fractions are cut off
+//! towards zero, NaN becomes 0, and infinite or out-of-range values become
+//! `i32::MIN` or `i32::MAX`. The kernels do not guard against integer overflow
+//! with such extreme values.
 
 use super::PlatformOptimized;
 use crate::data::Point2D;
 
-/// Cortex-M0/M0+ optimizations (no DSP, no FPU)
+/// Kernels picked for ARM targets without 32-bit atomics, such as Cortex-M0/M0+
 pub struct CortexM0Platform;
 
 impl PlatformOptimized for CortexM0Platform {
+    /// Approximate square root.
+    ///
+    /// Returns 0 for `x <= 0`, including negative infinity. Returns NaN for NaN
+    /// and also for positive infinity. For normal positive input the relative
+    /// error is below about 0.0018. Results for subnormal input are far off.
     fn fast_sqrt(x: f32) -> f32 {
-        // Use integer-based Newton-Raphson approximation
+        // Newton-Raphson in `f32` arithmetic
         if x <= 0.0 {
             return 0.0;
         }
@@ -21,12 +37,13 @@ impl PlatformOptimized for CortexM0Platform {
         let mut val = x;
         let mut last;
 
-        // Initial guess using bit manipulation
+        // Initial guess from the bit pattern (roughly halves the exponent)
         let i = val.to_bits();
         let guess = f32::from_bits((i >> 1) + (0x3f800000 >> 1));
         val = guess;
 
-        // Two iterations of Newton-Raphson
+        // At most two Newton-Raphson steps; stops early when a step changes the
+        // value by less than 0.0001
         for _ in 0..2 {
             last = val;
             val = (val + x / val) * 0.5;
@@ -38,9 +55,14 @@ impl PlatformOptimized for CortexM0Platform {
         val
     }
 
+    /// Sine by Bhaskara I's approximation (7th century).
+    ///
+    /// The absolute error is below 0.002 for arguments within ±100 radians. It
+    /// grows for large arguments, because the range reduction uses an `f32`
+    /// value of 2π; around 1e9 the result is meaningless. Returns NaN for
+    /// infinite or NaN input.
     fn fast_sin(x: f32) -> f32 {
-        // Bhaskara I's sine approximation (6th century)
-        // Good accuracy for [0, π]
+        // Reduce to [0, 2π), then use sin(x) = -sin(2π - x) for the upper half
         let mut x = x % (2.0 * core::f32::consts::PI);
         if x < 0.0 {
             x += 2.0 * core::f32::consts::PI;
@@ -57,12 +79,20 @@ impl PlatformOptimized for CortexM0Platform {
         16.0 * p / (5.0 - 4.0 * p)
     }
 
+    /// Computed as `fast_sin(x + π/2)`.
+    ///
+    /// The limits of `fast_sin` apply. For very large `x` the added π/2 is lost
+    /// in `f32` rounding.
     fn fast_cos(x: f32) -> f32 {
         Self::fast_sin(x + core::f32::consts::PI / 2.0)
     }
 
+    /// Bresenham line, both end points included.
+    ///
+    /// Some lines differ by one pixel from `embedded-graphics`, for example
+    /// (0, 0) to (2, 1). Spans above about 2^30 pixels overflow the error term.
     fn draw_line_optimized(start: Point2D, end: Point2D, mut plot: impl FnMut(i32, i32)) {
-        // Integer-only Bresenham's algorithm
+        // Integer arithmetic after the coordinate conversion
         let x0 = start.x as i32;
         let y0 = start.y as i32;
         let x1 = end.x as i32;
@@ -96,6 +126,11 @@ impl PlatformOptimized for CortexM0Platform {
         }
     }
 
+    /// Calls `plot` once for each pixel, row by row.
+    ///
+    /// Draws nothing if `width` or `height` is 0 or above `i32::MAX`. Coordinates
+    /// that reach past `i32::MAX` overflow, and so does a `width` less than 4
+    /// below `i32::MAX`.
     fn fill_rect_optimized(
         top_left: Point2D,
         width: u32,
@@ -107,11 +142,10 @@ impl PlatformOptimized for CortexM0Platform {
         let width = width as i32;
         let height = height as i32;
 
-        // Optimize for word-aligned access when possible
         for y in 0..height {
             let y_coord = y0 + y;
 
-            // Process 4 pixels at a time when aligned
+            // Unrolled by 4; there is no alignment check
             let mut x = 0;
             while x + 4 <= width {
                 plot(x0 + x, y_coord);
@@ -130,18 +164,26 @@ impl PlatformOptimized for CortexM0Platform {
     }
 }
 
-/// Cortex-M4/M7 optimizations with DSP extensions and optional FPU support
+/// Kernels picked for ARM targets with 32-bit atomics (Cortex-M3 and up, among others)
+///
+/// Despite the name, nothing here is specific to Cortex-M4 or M7.
 pub struct CortexM4Platform;
 
 impl PlatformOptimized for CortexM4Platform {
+    /// Same code as [`CortexM0Platform`], with the same limits.
     fn fast_sqrt(x: f32) -> f32 {
-        // Same approximation on every core (no FPU instruction is assumed)
+        // No explicit square-root instruction is used, also on cores with an FPU
         CortexM0Platform::fast_sqrt(x)
     }
 
+    /// Sine by a polynomial of degree 7.
+    ///
+    /// The absolute error is below 0.0005 for arguments within ±100 radians,
+    /// smaller than that of [`CortexM0Platform`]. It grows for large arguments,
+    /// because the range reduction uses an `f32` value of 2π; around 1e9 the
+    /// result is meaningless. Returns NaN for infinite or NaN input.
     fn fast_sin(x: f32) -> f32 {
-        // Use 5th order polynomial approximation
-        // More accurate than Bhaskara but still fast
+        // Reduce to [0, π/2]
         let mut x = x % (2.0 * core::f32::consts::PI);
         if x < 0.0 {
             x += 2.0 * core::f32::consts::PI;
@@ -162,12 +204,19 @@ impl PlatformOptimized for CortexM4Platform {
         sign * x * (1.0 - x2 * (0.16666667 - x2 * (0.00833333 - x2 * 0.00019841)))
     }
 
+    /// Computed as `fast_sin(x + π/2)`.
+    ///
+    /// The limits of `fast_sin` apply. For very large `x` the added π/2 is lost
+    /// in `f32` rounding.
     fn fast_cos(x: f32) -> f32 {
         Self::fast_sin(x + core::f32::consts::PI / 2.0)
     }
 
+    /// Bresenham line, both end points included.
+    ///
+    /// Spans above `i32::MAX` pixels overflow.
     fn draw_line_optimized(start: Point2D, end: Point2D, mut plot: impl FnMut(i32, i32)) {
-        // Use DSP instructions for parallel operations where possible
+        // Plain integer loops, one for each major axis
         let x0 = start.x as i32;
         let y0 = start.y as i32;
         let x1 = end.x as i32;
@@ -177,7 +226,7 @@ impl PlatformOptimized for CortexM4Platform {
         let dy = (y1 - y0).abs();
 
         if dx > dy {
-            // Optimize for horizontal lines using SIMD-like operations
+            // Mostly horizontal: step along x
             let sx = if x0 < x1 { 1 } else { -1 };
             let sy = if y0 < y1 { 1 } else { -1 };
             let mut err = dx >> 1;
@@ -195,7 +244,7 @@ impl PlatformOptimized for CortexM4Platform {
             }
             plot(x1, y1);
         } else {
-            // Optimize for vertical lines
+            // Mostly vertical or diagonal: step along y
             let sx = if x0 < x1 { 1 } else { -1 };
             let sy = if y0 < y1 { 1 } else { -1 };
             let mut err = dy >> 1;
@@ -215,6 +264,11 @@ impl PlatformOptimized for CortexM4Platform {
         }
     }
 
+    /// Calls `plot` once for each pixel, row by row.
+    ///
+    /// Draws nothing if `width` or `height` is 0 or above `i32::MAX`. Coordinates
+    /// that reach past `i32::MAX` overflow, and so does a `width` less than 8
+    /// below `i32::MAX`.
     fn fill_rect_optimized(
         top_left: Point2D,
         width: u32,
@@ -226,15 +280,12 @@ impl PlatformOptimized for CortexM4Platform {
         let width = width as i32;
         let height = height as i32;
 
-        // Use DSP instructions for efficient filling
-        // Process multiple pixels in parallel when possible
         for y in 0..height {
             let y_coord = y0 + y;
 
-            // Process 8 pixels at a time for better cache utilization
+            // Unrolled by 8; the pixels are still plotted one after another
             let mut x = 0;
             while x + 8 <= width {
-                // Unroll loop for better performance
                 plot(x0 + x, y_coord);
                 plot(x0 + x + 1, y_coord);
                 plot(x0 + x + 2, y_coord);

@@ -1,25 +1,39 @@
-//! ESP32 specific optimizations
+//! Math and drawing kernels for Xtensa ESP32 chips
 //!
-//! Provides optimized implementations for ESP32 family processors
-//! including ESP32, ESP32-S2, ESP32-S3, ESP32-C3
+//! This module is compiled for `target_arch = "xtensa"` (ESP32, ESP32-S2,
+//! ESP32-S3) and in host tests. The ESP32-C3 is a RISC-V chip and does not use
+//! it.
+//!
+//! The kernels are plain Rust. They do not call ROM routines and use no DMA,
+//! PSRAM, second core or `asm!`.
+//!
+//! Lines and rectangles convert coordinates with `as i32`: fractions are cut off
+//! towards zero, NaN becomes 0, and infinite or out-of-range values become
+//! `i32::MIN` or `i32::MAX`. The kernels do not guard against integer overflow
+//! with such extreme values.
 
 use super::PlatformOptimized;
 use crate::data::Point2D;
 
-/// ESP32 platform optimizations
+/// Kernels picked by [`get_platform`](super::get_platform) on Xtensa
 pub struct ESP32Platform;
 
 impl PlatformOptimized for ESP32Platform {
+    /// Approximate square root.
+    ///
+    /// Returns 0 for `x <= 0`, including negative infinity. Returns NaN for NaN
+    /// and also for positive infinity. For normal positive input the relative
+    /// error is below 2e-7. Results for subnormal input are far off.
     fn fast_sqrt(x: f32) -> f32 {
-        // Newton-Raphson approximation (always used: `target_cpu` is not a cfg
-        // value rustc knows, so the former FPU branch was dead code)
+        // Newton-Raphson in `f32` arithmetic, the same code on every chip
         if x <= 0.0 {
             return 0.0;
         }
 
         // Bit-trick initial estimate (halve the exponent), then Newton steps.
-        // Starting from y = x diverges slowly for large x; this is within ~6%
-        // of the root, so 3 steps reach f32 precision. No FPU-specific code.
+        // For normal x the estimate is within 5% of the root, so 3 steps reach
+        // about f32 precision. (Starting from y = x would converge slowly for
+        // large x.) No explicit square-root instruction is used.
         let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fbd_1df5);
         for _ in 0..3 {
             y = 0.5 * (y + x / y);
@@ -27,10 +41,13 @@ impl PlatformOptimized for ESP32Platform {
         y
     }
 
+    /// Sine by a Taylor polynomial of degree 9.
+    ///
+    /// The absolute error is below 1e-5 for arguments within ±10 radians. It
+    /// grows for large arguments, because the range reduction uses an `f32`
+    /// value of 2π; around 1e9 the result is meaningless. Near a peak the result
+    /// can exceed 1 by a few millionths. Returns NaN for infinite or NaN input.
     fn fast_sin(x: f32) -> f32 {
-        // ESP32 optimized sine using ROM tables when available
-        // Otherwise use polynomial approximation
-
         let mut x = x % (2.0 * core::f32::consts::PI);
         if x < 0.0 {
             x += 2.0 * core::f32::consts::PI;
@@ -49,7 +66,7 @@ impl PlatformOptimized for ESP32Platform {
             x
         };
 
-        // High precision polynomial for ESP32's FPU
+        // Taylor series up to x^9
         let x2 = x * x;
         let x3 = x2 * x;
         let x5 = x3 * x2;
@@ -59,15 +76,18 @@ impl PlatformOptimized for ESP32Platform {
         sign * (x - x3 / 6.0 + x5 / 120.0 - x7 / 5040.0 + x9 / 362_880.0)
     }
 
+    /// Computed as `fast_sin(x + π/2)`.
+    ///
+    /// The limits of `fast_sin` apply. For very large `x` the added π/2 is lost
+    /// in `f32` rounding.
     fn fast_cos(x: f32) -> f32 {
         Self::fast_sin(x + core::f32::consts::PI / 2.0)
     }
 
+    /// Bresenham line, both end points included.
+    ///
+    /// Spans above about 2^30 pixels overflow.
     fn draw_line_optimized(start: Point2D, end: Point2D, plot: impl FnMut(i32, i32)) {
-        // ESP32 specific optimizations:
-        // - Use dual-core capabilities when available
-        // - Optimize for PSRAM access patterns
-
         let x0 = start.x as i32;
         let y0 = start.y as i32;
         let x1 = end.x as i32;
@@ -76,7 +96,8 @@ impl PlatformOptimized for ESP32Platform {
         let dx = (x1 - x0).abs();
         let dy = (y1 - y0).abs();
 
-        // For ESP32, we can use DMA-friendly patterns for long lines
+        // Lines longer than 32 pixels take a separately named path that runs the
+        // same Bresenham code
         if dx > 32 || dy > 32 {
             Self::draw_line_dma_optimized(x0, y0, x1, y1, plot);
         } else {
@@ -84,6 +105,11 @@ impl PlatformOptimized for ESP32Platform {
         }
     }
 
+    /// Calls `plot` once for each pixel, row by row.
+    ///
+    /// Draws nothing if `width` or `height` is 0 or above `i32::MAX`. Coordinates
+    /// that reach past `i32::MAX` overflow, and so does a `width` less than 32
+    /// below `i32::MAX`.
     fn fill_rect_optimized(
         top_left: Point2D,
         width: u32,
@@ -95,17 +121,17 @@ impl PlatformOptimized for ESP32Platform {
         let width = width as i32;
         let height = height as i32;
 
-        // ESP32 optimization: use DMA-friendly patterns
-        // Process in chunks that align with ESP32's memory architecture
-        const CHUNK_WIDTH: i32 = 32; // Optimize for 32-bit access
+        // The row is walked in chunks of 32 pixels. No DMA is used and the
+        // chunks are not aligned to memory.
+        const CHUNK_WIDTH: i32 = 32;
 
         for y in 0..height {
             let y_coord = y0 + y;
             let mut x = 0;
 
-            // Process aligned chunks
+            // Whole chunks
             while x + CHUNK_WIDTH <= width {
-                // Prefetch next line for better cache usage
+                // Unused value; nothing is prefetched
                 let _prefetch = y + 1 < height;
 
                 // Process chunk
@@ -125,7 +151,7 @@ impl PlatformOptimized for ESP32Platform {
 }
 
 impl ESP32Platform {
-    /// Standard Bresenham's algorithm for short lines
+    /// Standard Bresenham's algorithm, used for lines of every length
     fn draw_line_bresenham(x0: i32, y0: i32, x1: i32, y1: i32, mut plot: impl FnMut(i32, i32)) {
         let dx = (x1 - x0).abs();
         let dy = (y1 - y0).abs();
@@ -155,7 +181,7 @@ impl ESP32Platform {
         }
     }
 
-    /// DMA-optimized line drawing for longer lines
+    /// Path for lines longer than 32 pixels. No DMA: it calls `draw_line_bresenham`.
     fn draw_line_dma_optimized(x0: i32, y0: i32, x1: i32, y1: i32, plot: impl FnMut(i32, i32)) {
         // The former fixed-point DDA truncated towards -inf (misplacing
         // pixels for negative slopes), used different tie-breaking than
@@ -236,7 +262,7 @@ mod tests {
     #[test]
     fn lines_match_embedded_graphics() {
         let cases: &[Seg] = &[
-            // 8 octants, short (bresenham path)
+            // 8 octants, short (up to 32 pixels per axis)
             ((0, 0), (10, 3)),
             ((0, 0), (3, 10)),
             ((0, 0), (-3, 10)),
@@ -245,7 +271,7 @@ mod tests {
             ((0, 0), (-3, -10)),
             ((0, 0), (3, -10)),
             ((0, 0), (10, -3)),
-            // 8 octants, long (dma path)
+            // 8 octants, long (`draw_line_dma_optimized`, same algorithm)
             ((0, 0), (90, 37)),
             ((0, 0), (37, 90)),
             ((0, 0), (-37, 90)),
