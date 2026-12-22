@@ -3,6 +3,8 @@
 //! Run with: cargo run --example error_bar_chart --features error-bars
 
 #[cfg(all(feature = "std", feature = "line"))]
+use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+#[cfg(all(feature = "std", feature = "line"))]
 use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
 #[cfg(all(feature = "std", feature = "line"))]
 use embedded_charts::prelude::*;
@@ -35,12 +37,36 @@ fn main() -> ChartResult<()> {
         ))?;
     }
 
+    // One range for the line and the bars that includes the error extents,
+    // so that no whisker or cap is cut off.
+    let range = bars.bounds()?;
+    // `LineChart` takes its range from its axes when it has them. These draw
+    // nothing; they only set the range.
+    let range_axis = |min, max, orientation, position| {
+        LinearAxis::new(min, max, orientation, position)
+            .show_line(false)
+            .show_ticks(false)
+            .show_labels(false)
+    };
+
     let margins = Margins::all(20);
     let chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .line_width(2)
         .margins(margins)
         .background_color(Rgb565::WHITE)
+        .with_x_axis(range_axis(
+            range.min_x,
+            range.max_x,
+            AxisOrientation::Horizontal,
+            AxisPosition::Bottom,
+        ))
+        .with_y_axis(range_axis(
+            range.min_y,
+            range.max_y,
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        ))
         .build()?;
 
     let renderer = ErrorBarRenderer::<Rgb565>::builder()
@@ -55,11 +81,8 @@ fn main() -> ChartResult<()> {
             .theme(common::WindowTheme::Default)
             .background(Rgb565::WHITE),
         move |display, viewport, _elapsed| {
-            // The line chart derives bounds from its own data, so draw the
-            // bars with those bounds to coincide with the line vertices.
-            let line_bounds = series.bounds()?;
             chart.draw(&series, chart.config(), viewport, display)?;
-            renderer.draw_with_bounds(&bars, viewport, &line_bounds, display)
+            renderer.draw_with_bounds(&bars, viewport, &range, display)
         },
     )
 }
