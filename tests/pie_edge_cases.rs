@@ -163,22 +163,25 @@ fn square(values: &[f32], radius: u32, donut: Option<u32>, start_deg: f32) -> Fb
 // atan2 put it on the wrong side). No other pixel changed. With `libm-math`
 // old and new output are identical in every case except the single 100%
 // slice, which now fills the disc.
+//
+// Re-pinned again when the centre pixel got a slice colour: in the pictures
+// whose hash changed, no other pixel did.
 #[cfg(feature = "floating-point")]
-const SINGLE_FULL: u64 = 12052188768684832861;
+const SINGLE_FULL: u64 = 12077707526416776390;
 #[cfg(feature = "floating-point")]
-const OVER_PI: u64 = 13906259199500131253;
+const OVER_PI: u64 = 7121358834870032875;
 #[cfg(feature = "floating-point")]
-const THIN_ONE_PERCENT: u64 = 16308385130425749489;
+const THIN_ONE_PERCENT: u64 = 17739388055464421127;
 #[cfg(feature = "floating-point")]
-const QUARTERS: u64 = 3402737774798664453;
+const QUARTERS: u64 = 5735108164085844355;
 #[cfg(feature = "floating-point")]
-const QUARTERS_START_90: u64 = 7332477536714166081;
+const QUARTERS_START_90: u64 = 8250591446252539023;
 const DONUT_28: u64 = 18174604452775070281;
 const DONUT_50: u64 = 14350863625831889875;
 #[cfg(feature = "floating-point")]
-const PIE_R50: u64 = 17661016635857433777;
+const PIE_R50: u64 = 12020824274440672853;
 #[cfg(feature = "floating-point")]
-const CLIPPED: u64 = 17949919819879362373;
+const CLIPPED: u64 = 2665662472894082337;
 #[cfg(feature = "floating-point")]
 const BINARY_128X64: u64 = 7330913257955532492;
 
@@ -186,20 +189,20 @@ const BINARY_128X64: u64 = 7330913257955532492;
 fn single_full_slice() {
     // Radius 28: centre of a 64x64 viewport is (32, 32).
     let fb = square(&[100.0], 28, None, 0.0);
-    // Centre skipped.
-    assert_eq!(fb.get(32, 32), UNTOUCHED);
+    // The centre belongs to the disc.
+    assert_eq!(fb.get(32, 32), RED);
 
     #[cfg(feature = "floating-point")]
     {
         // A single 100% slice fills the whole disc: every pixel within
-        // radius + 0.5 of the centre (dx^2 + dy^2 <= r^2 + r), centre excluded.
+        // radius + 0.5 of the centre (dx^2 + dy^2 <= r^2 + r).
         // (Before the span rewrite it drew only the 28 pixels on its start ray.)
         let r2 = 28 * 28 + 28;
         let mut disc = 0;
         for y in 0..64i32 {
             for x in 0..64i32 {
                 let (dx, dy) = (x - 32, y - 32);
-                let inside = dx * dx + dy * dy <= r2 && (dx, dy) != (0, 0);
+                let inside = dx * dx + dy * dy <= r2;
                 let want = if inside { RED } else { UNTOUCHED };
                 assert_eq!(fb.get(x as usize, y as usize), want, "({x}, {y})");
                 disc += inside as usize;
@@ -208,9 +211,9 @@ fn single_full_slice() {
         for x in 33..=60 {
             assert_eq!(fb.get(x, 32), RED, "x={x}");
         }
-        assert_eq!(disc, 2560);
+        assert_eq!(disc, 2561);
         assert_eq!(fb.count(UNTOUCHED), 64 * 64 - disc);
-        assert_eq!(fb.count(RED), 2560);
+        assert_eq!(fb.count(RED), 2561);
     }
     #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), SINGLE_FULL);
@@ -230,10 +233,10 @@ fn slice_larger_than_pi() {
 #[test]
 fn very_thin_slice() {
     let fb = square(&[1.0, 99.0], 28, None, 0.0);
-    assert_eq!(fb.get(32, 32), UNTOUCHED);
-    // With no math backend the fallback atan2 is too coarse to reach a 1 percent
-    // wedge: it draws no red pixels at all, so the "thin but visible" lower
-    // bound only holds when a backend is active.
+    assert_eq!(fb.get(32, 32), fb.get(33, 32)); // centre: as right of it
+                                                // With no math backend the fallback atan2 is too coarse to reach a 1 percent
+                                                // wedge: it draws no red pixels at all, so the "thin but visible" lower
+                                                // bound only holds when a backend is active.
     #[cfg(any(
         feature = "floating-point",
         feature = "libm-math",
@@ -275,7 +278,7 @@ fn boundaries_on_axes() {
 fn boundaries_on_axes_rotated() {
     // Start angle of 90 degrees shifts every boundary by pi/2.
     let fb = square(&[25.0, 25.0, 25.0, 25.0], 28, None, 90.0);
-    assert_eq!(fb.get(32, 32), UNTOUCHED);
+    assert_eq!(fb.get(32, 32), fb.get(33, 32)); // centre: as right of it
     #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), QUARTERS_START_90);
 }
@@ -296,7 +299,7 @@ fn donut_odd_and_even_radius() {
 #[test]
 fn plain_radius_50() {
     let fb = square(&[50.0, 30.0, 20.0], 50, None, 0.0);
-    assert_eq!(fb.get(54, 54), UNTOUCHED); // centre skipped
+    assert_eq!(fb.get(54, 54), fb.get(55, 54)); // centre: as right of it
     #[cfg(feature = "floating-point")]
     assert_eq!(fb.hash(rgb_key), PIE_R50);
 }
@@ -312,7 +315,7 @@ fn clipped_at_left_and_top() {
         vp: (-10, -10, 20, 20),
         fb: (40, 40),
     });
-    assert_eq!(fb.get(0, 0), UNTOUCHED); // centre skipped
+    assert_eq!(fb.get(0, 0), fb.get(1, 0)); // centre: as right of it
     assert_ne!(fb.get(20, 5), UNTOUCHED);
     assert_eq!(fb.get(39, 39), UNTOUCHED);
     #[cfg(feature = "floating-point")]
