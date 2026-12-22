@@ -148,16 +148,6 @@ fn test_float_bounds_with_padding() {
     assert_eq!(padded_neg.max_y, -8.0);
 }
 
-// BUG: with no math backend, nice_bounds() (fallback pow/log10) returns bounds that do
-// not contain the data, e.g. y 2.3..17.8 -> 5.05..15.05 and y -10..10 -> -5..5.
-// Gated on the backends under which it passes until that is fixed in src/data.
-#[cfg(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "integer-math",
-    feature = "cordic-math"
-))]
 #[test]
 fn test_float_bounds_nice_bounds() {
     // Simple case
@@ -352,16 +342,6 @@ fn test_bounds_partial_ord_edge_cases() {
     assert_eq!(bounds.height().0, 20.0);
 }
 
-// BUG: with no math backend, nice_bounds() (fallback pow/log10) returns bounds that do
-// not contain the data, e.g. y 2.3..17.8 -> 5.05..15.05 and y -10..10 -> -5..5.
-// Gated on the backends under which it passes until that is fixed in src/data.
-#[cfg(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "integer-math",
-    feature = "cordic-math"
-))]
 #[test]
 fn test_nice_bounds_edge_cases() {
     // Test with range crossing zero
