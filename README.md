@@ -15,7 +15,7 @@ A production-ready, high-performance chart library for embedded systems and reso
 - 🌊 **Advanced Interpolation**: Cubic spline, Catmull-Rom, and Bezier curve smoothing
 - 🚀 **Real-time Streaming**: Live data updates with smooth animations and transitions
 - 🎨 **Professional Styling**: Themes, gradient fills, pattern fills, and customizable appearance
-- 📈 **Smart Data Handling**: Logarithmic scales, data aggregation, LTTB downsampling
+- 📈 **Smart Data Handling**: Scale transforms (logarithmic, custom) you apply to your data, data aggregation, LTTB downsampling
 - 🏗️ **Dashboard Layouts**: Grid-based composition for multi-chart displays
 - 💾 **Memory Efficient**: Static allocation, configurable capacity, zero heap usage (without the optional `alloc` feature)
 - 🔧 **Fully Configurable**: Modular features, extensive customization options
@@ -33,7 +33,7 @@ A production-ready, high-performance chart library for embedded systems and reso
     <tr>
       <td align="center">
         <img src="docs/assets/line_chart_example.png" width="280" alt="Line Chart"/>
-        <br><b>Line Charts</b><br><sub>Multi-series, markers, area filling</sub>
+        <br><b>Line Charts</b><br><sub>One series per draw, markers, area filling</sub>
       </td>
       <td align="center">
         <img src="docs/assets/temperature_over_time_-_smooth_curve.png" width="280" alt="Smooth Curve Chart"/>
@@ -55,11 +55,11 @@ A production-ready, high-performance chart library for embedded systems and reso
       </td>
       <td align="center">
         <img src="docs/assets/basic_gauge_chart.png" width="280" alt="Gauge Chart"/>
-        <br><b>Gauge Charts</b><br><sub>Semicircle/full circle, threshold zones, needle styles</sub>
+        <br><b>Gauge Charts</b><br><sub>Semicircle/full circle, threshold zones, line or arrow needle</sub>
       </td>
       <td align="center">
         <img src="docs/assets/scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif" width="280" alt="Scatter Chart"/>
-        <br><b>Scatter Charts</b><br><sub>Bubble charts, collision detection, clustering</sub>
+        <br><b>Scatter Charts</b><br><sub>Bubble charts, collision handling</sub>
       </td>
     </tr>
   </table>
@@ -184,6 +184,10 @@ embedded-charts = "0.4.0"
 embedded-graphics = "0.8"
 ```
 
+This README describes the unreleased version in this repository, and some of its examples do not compile against 0.4.0. For the released version, see [docs.rs/embedded-charts/0.4.0](https://docs.rs/embedded-charts/0.4.0).
+
+Line, curve, bar, pie and scatter charts draw one `StaticDataSeries<Point2D, 256>` per draw call, and the gauge draws a `StaticDataSeries<Point2D, 1>`. Stacked charts, heatmaps and box plots have their own data types.
+
 ### Simple Line Chart (30 seconds to working chart)
 
 ```rust
@@ -203,7 +207,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .line_width(2)
-        .with_title("Temperature Over Time")
         .background_color(Rgb565::WHITE)
         .build()?;
 
@@ -214,6 +217,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+Only pie charts draw a title; on other charts `with_title` stores it without drawing it.
 
 ### Smooth Curve Chart (Advanced Interpolation)
 
@@ -250,7 +255,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             color: Rgb565::RED,
             visible: true,
         })
-        .with_title("Temperature Over Time - Smooth Curve")
         .build()?;
 
     // Render smooth interpolated curve
@@ -261,7 +265,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Professional Dashboard (Multi-series with Legend)
+### Line Chart with a Separately Drawn Legend
 
 ```rust
 use embedded_charts::prelude::*;
@@ -275,16 +279,13 @@ fn create_dashboard() -> ChartResult<()> {
     # let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
     # let legend_area = Rectangle::new(Point::zero(), Size::new(100, 40));
     # let mut legend_renderer = embedded_charts::legend::StandardLegendRenderer::new();
-    // Create multiple data series
     let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
-    let humidity_data = data_points![(0.0, 65.0), (1.0, 68.0), (2.0, 72.0), (3.0, 70.0)];
 
-    // Build professional multi-series chart
+    // Build a line chart for one series
     let chart = LineChart::builder()
         .line_color(Rgb565::CSS_STEEL_BLUE)
         .line_width(2)
         .with_markers(MarkerStyle { shape: MarkerShape::Circle, size: 4, color: Rgb565::CSS_CRIMSON, visible: true })
-        .with_title("Environmental Monitoring")
         .background_color(Rgb565::WHITE)
         .build()?;
 
@@ -292,7 +293,6 @@ fn create_dashboard() -> ChartResult<()> {
     let legend = StandardLegendBuilder::new()
         .position(LegendPosition::TopRight)
         .add_line_entry("Temperature", Rgb565::CSS_STEEL_BLUE)?
-        .add_line_entry("Humidity", Rgb565::CSS_ORANGE)?
         .professional_style()
         .build()?;
 
@@ -490,7 +490,7 @@ fn aggregate_large_dataset<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> Ch
 
 ### Embedded System Usage (no_std)
 
-The crate is `no_std` whenever the `std` feature is off, so you do not need the `no_std` feature to build for bare metal. `no_std` is only an alias that enables the `floating-point` (micromath) backend. Items that need `std` or `alloc` (the `std::error::Error` impls, `AxisScale::Custom`) are available only with `std` or `alloc`.
+The crate is `no_std` whenever the `std` feature is off, so you do not need the `no_std` feature to build for bare metal. `no_std` is only an alias that enables the `floating-point` (micromath) backend. The error types implement `core::error::Error` without any feature; only `AxisScale::Custom` needs `alloc` (or `std`).
 
 No global allocator is required. With `default-features = false` and the `no_std` feature the crate never references the `alloc` crate, so a bare-metal binary links without `#[global_allocator]` (this was broken in 0.3.0, see [#50](https://github.com/signal-slot/embedded-charts/issues/50)). CI links an allocator-free binary for `thumbv6m-none-eabi` to guard this (see [`tests/no-alloc-link`](tests/no-alloc-link)).
 
@@ -535,13 +535,13 @@ fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
 
 | Chart Type | Status | Key Features |
 |------------|--------|--------------|
-| **Line Charts** | ✅ | Multi-series, markers, area filling, smooth animations |
+| **Line Charts** | ✅ | One series per draw, markers, area filling, smooth animations |
 | **Smooth Curve Charts** | ✅ | Cubic spline, Catmull-Rom, Bezier interpolation, configurable tension |
 | **Bar Charts** | ✅ | Vertical/horizontal, stacked, gradient fills, pattern support |
 | **Pie Charts** | ✅ | Full circles, custom colors, professional styling |
-| **Donut Charts** | ✅ | Percentage-based sizing, helper methods, center content |
-| **Gauge Charts** | ✅ | Semicircle/full, threshold zones, needle animations |
-| **Scatter Charts** | ✅ | Bubble charts, collision detection, clustering |
+| **Donut Charts** | ✅ | Percentage-based sizing, helper methods, hollow centre you can draw into |
+| **Gauge Charts** | ✅ | Semicircle/full, threshold zones, line or arrow needle |
+| **Scatter Charts** | ✅ | Bubble charts, collision handling |
 | **Heatmaps** | ✅ | Opt-in `heatmap` feature: grid of cells coloured through a value-to-colour ramp |
 | **Box Plots** | ✅ | Opt-in `box-plot` feature: min/quartiles/median/max per category |
 | **Error Bars** | ✅ | Opt-in `error-bars` feature: value ± error whiskers to overlay on line/scatter charts |
@@ -552,9 +552,9 @@ fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
 | **Ring Buffer Streaming** | ✅ | High-performance circular buffers with chronological ordering |
 | **Gradient Fills** | ✅ | Linear/radial gradients, pattern fills, multi-stop support |
 | **Dashboard Layouts** | ✅ | Grid-based composition, flexible positioning, presets |
-| **Advanced Scales** | ✅ | Logarithmic, custom transformations, auto-tick generation |
+| **Advanced Scales** | ✅ | Logarithmic and custom transforms you apply to your data (no chart accepts a scale), auto-tick generation |
 | **Data Aggregation** | ✅ | LTTB downsampling, statistical aggregation, memory-efficient |
-| **Professional Styling** | ✅ | Themes, gradients, patterns, advanced typography |
+| **Professional Styling** | ✅ | Themes, gradients, patterns |
 | **Memory Management** | ✅ | Static allocation, configurable capacity, zero heap (no allocator needed without the `alloc` feature) |
 | **no_std Support** | ✅ | Full embedded compatibility, no global allocator required, minimal dependencies |
 | **Math Backends** | ✅ | Float (micromath/libm), fixed-point, integer-only, CORDIC; one is active, chosen by precedence |
@@ -568,38 +568,36 @@ fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
 Configure the library precisely for your needs:
 
 ```toml
-[dependencies]
-embedded-charts = { 
-    version = "0.4",
-    default-features = false,
-    features = [
-        # Target environment
-        "std",                    # or "no_std" for embedded (no allocator needed)
-        
-        # Chart types (pick what you need)
-        "line",                   # Line charts
-        "bar",                    # Bar charts  
-        "pie",                    # Pie and donut charts
-        "scatter",                # Scatter and bubble charts
-        "gauge",                  # Gauge and dial charts
-        # "heatmap",              # Heatmap: grid of cells coloured through a value-to-colour ramp
-        # "box-plot",             # Box plot: min/quartiles/median/max per category
-        # "error-bars",           # Error bars: value +/- error whiskers, overlay on line/scatter
-        # "interaction",          # Viewport zoom/pan and nearest-point hit testing
-        
-        # Math backend (see "Math backend selection" below)
-        "floating-point",         # Full floating-point via micromath (recommended)
-        # "libm-math",            # Floating-point via libm
-        # "fixed-point",          # Fixed-point arithmetic
-        # "cordic-math",          # CORDIC trigonometry
-        # "integer-math",         # Integer-only (most constrained)
-        
-        # Enhanced features
-        "animations",             # Real-time animations
-        "color-support",          # Professional color palettes
-        "smooth-curves",          # Advanced curve interpolation (cubic spline, Catmull-Rom, Bezier)
-    ]
-}
+[dependencies.embedded-charts]
+version = "0.4"
+default-features = false
+features = [
+    # Target environment
+    "std",                    # or "no_std" for embedded (no allocator needed)
+    
+    # Chart types (pick what you need)
+    "line",                   # Line charts
+    "bar",                    # Bar charts  
+    "pie",                    # Pie and donut charts
+    "scatter",                # Scatter and bubble charts
+    "gauge",                  # Gauge and dial charts
+    # "heatmap",              # Heatmap: grid of cells coloured through a value-to-colour ramp
+    # "box-plot",             # Box plot: min/quartiles/median/max per category
+    # "error-bars",           # Error bars: value +/- error whiskers, overlay on line/scatter
+    # "interaction",          # Viewport zoom/pan and nearest-point hit testing
+    
+    # Math backend (see "Math backend selection" below)
+    "floating-point",         # Full floating-point via micromath (recommended)
+    # "libm-math",            # Floating-point via libm
+    # "fixed-point",          # Fixed-point arithmetic
+    # "cordic-math",          # CORDIC trigonometry
+    # "integer-math",         # Integer-only (most constrained)
+    
+    # Enhanced features
+    "animations",             # Real-time animations
+    "color-support",          # Professional color palettes
+    "smooth-curves",          # No effect on the library; curve charts come with "line"
+]
 ```
 
 #### Math backend selection
@@ -631,11 +629,11 @@ embedded-charts = { version = "0.4", default-features = false, features = ["basi
 |-------|----------|
 | Defaults | `default = ["std", "basic-charts"]` |
 | Environment | `std` (implies `alloc`, `floating-point`, `animations`), `no_std` (alias for `floating-point`), `alloc` (optional, heap-only APIs) |
-| Chart types | `line`, `bar`, `pie` (implies `donut`), `donut`, `scatter`, `gauge`, `custom`, `heatmap`, `box-plot`, `error-bars`, `interaction`, `stacked-bars`, `stacked-lines` |
+| Chart types | `line`, `bar`, `pie` (implies `donut`), `donut` (needs `pie`; enables no chart alone), `scatter`, `gauge`, `custom` (placeholder, draws nothing), `heatmap`, `box-plot`, `error-bars`, `interaction`, `stacked-bars`, `stacked-lines` |
 | Chart bundles | `basic-charts` = `line`, `bar`, `pie`; `advanced-charts` = `scatter`, `gauge`, `custom`, `stacked-charts`, `line`; `stacked-charts` = `stacked-bars`, `stacked-lines` |
 | Math backends | `floating-point` (micromath), `libm-math`, `fixed-point`, `cordic-math`, `integer-math` |
-| Rendering | `color-support` (enables `basic-charts`), `animations`, `anti-aliasing` (implies `floating-point`), `smooth-curves` (implies `floating-point`), `capture` (implies `std`) |
-| Memory | `static-only`, `minimal-memory` (implies `static-only`) |
+| Rendering | `color-support` (enables `basic-charts`), `animations`, `anti-aliasing` (implies `floating-point`), `smooth-curves` (implies `floating-point`; no effect on the library), `capture` (implies `std`; used by the examples only) |
+| Memory | `static-only`, `minimal-memory` (implies `static-only`); no effect on the library |
 
 `heatmap`, `box-plot`, `error-bars`, `interaction`, `custom`, `scatter` and `gauge` are opt-in and not part of the default features. `stacked-bars` and `stacked-lines` can each be used on their own, without `stacked-charts`.
 
@@ -652,6 +650,8 @@ type StandardSeries = StaticDataSeries<Point2D, 256>;
 // High-capacity: 1024 data points for data logging
 type LargeSeries = StaticDataSeries<Point2D, 1024>;
 ```
+
+Of these, charts take only the 256-point series (the gauge takes a 1-point series). The 32- and 1024-point series are for data processing only.
 
 ## 🎯 Use Cases & Examples
 
@@ -797,6 +797,7 @@ fn themed_charts() -> ChartResult<()> {
 The library provides comprehensive error handling:
 
 ```rust
+use embedded_charts::error::DataError;
 use embedded_charts::prelude::*;
 # fn create_chart() -> ChartResult<()> { Ok(()) }
 
@@ -809,7 +810,7 @@ fn robust_chart_creation() {
         Err(ChartError::InsufficientData) => {
             println!("Need more data points to render chart");
         }
-        Err(ChartError::MemoryFull) => {
+        Err(ChartError::DataError(DataError::BufferFull)) => {
             println!("Data series capacity exceeded");
         }
         Err(ChartError::InvalidConfiguration) => {
@@ -829,11 +830,13 @@ fn robust_chart_creation() {
 
 ### Memory Usage Guidelines
 
-| Configuration | Memory Usage | Use Case |
-|--------------|--------------|----------|
-| **Minimal** (32 points, integer-math) | ~1KB | Ultra-constrained MCUs |
-| **Standard** (256 points, floating-point) | ~8KB | Typical embedded systems |
-| **Professional** (1024 points, all features) | ~32KB | High-end embedded systems |
+| Data series | Size on `thumbv6m-none-eabi` | Use |
+|--------------|--------------:|----------|
+| `StaticDataSeries<Point2D, 32>` | 300 bytes | Data processing |
+| `StaticDataSeries<Point2D, 256>` | 2092 bytes | Charts and data processing |
+| `StaticDataSeries<Point2D, 1024>` | 8236 bytes | Data processing |
+
+These are `size_of` values of the series alone. They do not include the chart, the stack, a framebuffer or your program.
 
 ### Link-time size on bare-metal targets
 
@@ -843,12 +846,12 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 - Static RAM does not include stack or heap use at runtime.
 - On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
 - The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
-- Regenerate the table with `scripts/board_sizes.sh`. Toolchain: `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+- Regenerate the table with `scripts/board_sizes.sh`. Run at commit `d47c9e2` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
 
 | example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
 |---|---|---|---|---|---:|---:|---:|
-| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 12944 | 4 | 448 |
-| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 16984 | 4 | 408 |
+| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 16008 | 4 | 448 |
+| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 27940 | 4 | 408 |
 
 ### Performance Optimization Tips
 
@@ -876,7 +879,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 
 ### Example Categories
 - **Basic Charts**: Simple chart creation and styling
-- **Multi-series**: Multi-series charts with legends and animations  
+- **Multi-series**: Several series drawn one at a time, with legends and animations
 - **Real-time**: Streaming data and live updates
 - **Embedded**: no_std examples for constrained systems
 
@@ -884,7 +887,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 
 We welcome contributions! The library is actively maintained with:
 
-- ✅ **Comprehensive test suite** (95%+ coverage)
+- ✅ **Test suite**: 87.6 % line coverage (`cargo llvm-cov --all-features`, doctests not counted; measured 2026-12-22 at commit `d47c9e2`)
 - ✅ **CI/CD pipeline**: the `CI` workflow runs fmt, clippy, tests, MSRV, examples and bare-metal builds. The `Features` workflow ([`features.yml`](.github/workflows/features.yml)) runs the quick forms of the feature sweeps on every push and pull request. That covers each feature alone, each chart with each math backend, and the thumb targets (`scripts/feature_sweep.sh`, a blocking job that uploads its logs on failure), plus `feature_pairs.sh`, `no_alloc_check.sh`, `msrv_sweep.sh`, `rustdoc_sweep.sh`, `target_sweep.sh` and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](docs/CONTRIBUTING.md#feature-combinations) to run them locally
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
