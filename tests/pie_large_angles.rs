@@ -157,3 +157,38 @@ fn angles_too_large_for_single_degrees_still_draw_every_slice() {
         assert_same_picture(-angle, 360.0 - angle % 360.0);
     }
 }
+
+/// The pixels on the ray at angle 0 had no slice if a slice edge lies so close
+/// past it that it snaps onto it.
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn anti_aliased_pie_draws_the_ray_at_angle_0() {
+    for start in [1e-6, 1e-4] {
+        for radius in [1, 10, 40] {
+            let c = radius as i32 + 2;
+            let rim = (c * (2 * c + 1) + c + radius as i32) as usize;
+            let pixel = |values: &[f32], aa| draw(values, radius, 0, start, aa).pixels[rim];
+            // The last slice ends past the ray; the plain path agrees.
+            assert_eq!(pixel(&[1.0, 1.0], false), Some(Rgb565::RED));
+            for values in VALUES {
+                assert!(pixel(values, true).is_some(), "{values:?} {start} {radius}");
+            }
+        }
+    }
+}
+
+/// No pixel of the disc or ring is missing, whichever slice edge is at angle 0.
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn anti_aliased_pie_has_no_gap() {
+    for start in [0.0, 1e-6, 1e-4, 22.5, 45.0, 90.0, 180.0, 270.0, -90.0] {
+        for (radius, hole) in [(1, 0), (10, 0), (10, 5), (40, 0), (40, 20)] {
+            // A single slice covers the full disc and has no edge.
+            let whole = draw(&[3.0], radius, hole, start, true).drawn();
+            for values in VALUES {
+                let drawn = draw(values, radius, hole, start, true).drawn();
+                assert_eq!(drawn, whole, "{values:?} {start} {radius} {hole}");
+            }
+        }
+    }
+}
