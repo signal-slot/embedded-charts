@@ -25,7 +25,7 @@
 use crate::chart::axis_line::axis_line_rect;
 use crate::chart::traits::Margins;
 use crate::data::{DataBounds, Point2D};
-use crate::error::{ChartError, ChartResult};
+use crate::error::{ChartError, ChartResult, DataError};
 use embedded_graphics::{
     draw_target::DrawTarget,
     prelude::*,
@@ -128,17 +128,41 @@ impl<const N: usize> ErrorBarData<N> {
         self.points.iter()
     }
 
-    /// Bounds of the values including their error extents
+    /// Bounds of the values including their error extents. The result is
+    /// always finite.
+    ///
+    /// - A point whose x or y is NaN or infinite is ignored together with its
+    ///   extents, as it is when drawing.
+    /// - A NaN or infinite extent of an otherwise valid point is ignored; the
+    ///   point itself and its other extents still count. This only concerns
+    ///   the range: drawing still uses the extent as given.
+    /// - A value plus or minus an extent that overflows `f32` is clamped to
+    ///   `f32::MIN..=f32::MAX`.
+    ///
+    /// # Errors
+    ///
+    /// [`ChartError::InsufficientData`] if there are no points, and
+    /// [`ChartError::DataError`] with [`DataError::InsufficientData`] if there
+    /// are points but none has a finite x and y. [`ErrorBarRenderer::draw`]
+    /// draws nothing and returns `Ok` in the latter case.
     pub fn bounds(&self) -> ChartResult<DataBounds<f32, f32>> {
-        let mut it = self.points.iter();
-        let first = it.next().ok_or(ChartError::InsufficientData)?;
+        if self.points.is_empty() {
+            return Err(ChartError::InsufficientData);
+        }
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let clamp = |v: f32| v.clamp(f32::MIN, f32::MAX);
+        let mut it = self
+            .points
+            .iter()
+            .filter(|p| p.point.x.is_finite() && p.point.y.is_finite());
+        let first = it.next().ok_or(DataError::InsufficientData)?;
         let ext = |p: &ErrorPoint| {
             let (xl, xh) = p.error.x.unwrap_or((0.0, 0.0));
             (
-                p.point.x - xl,
-                p.point.x + xh,
-                p.point.y - p.error.y_minus,
-                p.point.y + p.error.y_plus,
+                clamp(p.point.x - finite(xl)),
+                clamp(p.point.x + finite(xh)),
+                clamp(p.point.y - finite(p.error.y_minus)),
+                clamp(p.point.y + finite(p.error.y_plus)),
             )
         };
         let (mut min_x, mut max_x, mut min_y, mut max_y) = ext(first);
@@ -266,7 +290,12 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     {
         let bounds = match self.bounds {
             Some(b) => b,
-            None => data.bounds()?,
+            None => match data.bounds() {
+                Ok(b) => b,
+                // No finite point: there is nothing to draw.
+                Err(ChartError::DataError(DataError::InsufficientData)) => return Ok(()),
+                Err(e) => return Err(e),
+            },
         };
         self.draw_with_bounds(data, viewport, &bounds, target)
     }
