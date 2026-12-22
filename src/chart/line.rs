@@ -276,6 +276,11 @@ pub enum MarkerShape {
 ///
 /// [`CurveChart`](crate::chart::CurveChart) draws through it too, with its
 /// own style but the axes and grid of its base chart, so neither is copied.
+///
+/// The drawing helpers take the references they need, not `&self`: the
+/// address of a view passed to a function that is not inlined makes the whole
+/// chart escape, and then the compiler can no longer see that a chart has no
+/// axes, grid or smoothing and links their code into every firmware.
 pub(super) struct LineView<'a, C: PixelColor> {
     /// The chart whose axes and grid are drawn.
     pub(super) chart: &'a LineChart<C>,
@@ -482,6 +487,22 @@ impl<C: PixelColor> LineView<'_, C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
 {
+    /// [`Self::transform_point`] without the address of a view, for the
+    /// drawing code (see [`LineView`]).
+    fn place(
+        chart: &LineChart<C>,
+        margins: &Margins,
+        point: &crate::data::point::Point2D,
+        data_bounds: &DataBounds<f32, f32>,
+        viewport: Rectangle,
+    ) -> Point {
+        LineView {
+            margins,
+            ..chart.view()
+        }
+        .transform_point(point, data_bounds, viewport)
+    }
+
     /// Transform data coordinates to screen coordinates using math abstraction
     pub(super) fn transform_point<P>(
         &self,
@@ -640,7 +661,9 @@ where
 
     /// Draw markers at data points
     fn draw_markers<D>(
-        &self,
+        chart: &LineChart<C>,
+        style: &LineChartStyle<C>,
+        margins: &Margins,
         data: &[crate::data::point::Point2D],
         data_bounds: &DataBounds<f32, f32>,
         viewport: Rectangle,
@@ -649,11 +672,11 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        if let Some(marker_style) = &self.style.markers {
+        if let Some(marker_style) = &style.markers {
             if marker_style.visible {
                 for point in data {
-                    let screen_point = self.transform_point(point, data_bounds, viewport);
-                    self.draw_marker(screen_point, marker_style, target)?;
+                    let screen_point = Self::place(chart, margins, point, data_bounds, viewport);
+                    Self::draw_marker(screen_point, marker_style, target)?;
                 }
             }
         }
@@ -662,7 +685,7 @@ where
 
     /// Draw the line through `points` (screen coordinates), segment by
     /// segment as the points arrive.
-    fn draw_polyline<D, I>(&self, points: I, target: &mut D) -> ChartResult<()>
+    fn draw_polyline<D, I>(style: &LineChartStyle<C>, points: I, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
         I: IntoIterator<Item = Point>,
@@ -672,8 +695,8 @@ where
             return Ok(());
         };
         for p2 in points {
-            if let Some(w) = stroke_width_for(p1, p2, self.style.line_width) {
-                let line_style = PrimitiveStyle::with_stroke(self.style.line_color, w);
+            if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+                let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
                 Line::new(p1, p2)
                     .into_styled(line_style)
                     .draw(target)
@@ -698,8 +721,11 @@ where
     /// [`InterpolationIter`]: crate::math::interpolation::InterpolationIter
     /// [`CurveInterpolator::interpolate`]: crate::math::interpolation::CurveInterpolator::interpolate
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn draw_smoothed<D>(
-        &self,
+        chart: &LineChart<C>,
+        style: &LineChartStyle<C>,
+        margins: &Margins,
         data: &[crate::data::point::Point2D],
         data_bounds: &DataBounds<f32, f32>,
         viewport: Rectangle,
@@ -713,7 +739,7 @@ where
             InterpolationConfig, InterpolationIter, InterpolationType,
         };
 
-        let subdivisions = self.style.smooth_subdivisions;
+        let subdivisions = style.smooth_subdivisions;
         let interpolation_config = InterpolationConfig {
             interpolation_type: InterpolationType::CatmullRom,
             subdivisions,
@@ -732,10 +758,11 @@ where
         }
 
         let to_screen =
-            |p: crate::data::point::Point2D| self.transform_point(&p, data_bounds, viewport);
-        if self.style.fill_area {
-            if let Some(fill_color) = self.style.fill_color {
-                self.draw_area_fill(
+            |p: crate::data::point::Point2D| Self::place(chart, margins, &p, data_bounds, viewport);
+        if style.fill_area {
+            if let Some(fill_color) = style.fill_color {
+                Self::draw_area_fill(
+                    margins,
                     || curve.clone().map(to_screen),
                     fill_color,
                     viewport,
@@ -744,14 +771,13 @@ where
             }
         }
         if draw_line {
-            self.draw_polyline(curve.map(to_screen), target)?;
+            Self::draw_polyline(style, curve.map(to_screen), target)?;
         }
         Ok(())
     }
 
     /// Draw a single marker
     fn draw_marker<D>(
-        &self,
         center: Point,
         marker_style: &MarkerStyle<C>,
         target: &mut D,
@@ -815,7 +841,7 @@ where
     /// is called once per pass, so no point buffer is needed. Each column
     /// is filled from the first segment (in line order) that spans it.
     fn draw_area_fill<D, F, I>(
-        &self,
+        margins: &Margins,
         screen_points: F,
         fill_color: C,
         viewport: Rectangle,
@@ -845,7 +871,7 @@ where
         }
 
         // Get the chart area (with margins applied)
-        let chart_area = self.margins.apply_to(viewport);
+        let chart_area = margins.apply_to(viewport);
         if chart_area.size.width == 0 || chart_area.size.height == 0 {
             return Ok(());
         }
@@ -1000,8 +1026,9 @@ where
         // Lines, area fill and markers are drawn while iterating over the
         // data: no screen-point buffer and no copy of the series, so the
         // draw path's stack use does not grow with the series capacity.
-        let to_screen =
-            |p: &crate::data::point::Point2D| self.transform_point(p, &data_bounds, viewport);
+        let to_screen = |p: &crate::data::point::Point2D| {
+            Self::place(self.chart, self.margins, p, &data_bounds, viewport)
+        };
 
         #[cfg(feature = "anti-aliasing")]
         let anti_alias = self.style.anti_alias.as_ref();
@@ -1011,11 +1038,21 @@ where
         if self.style.smooth && points.len() > 2 {
             // The smoothing buffers live in their own frame, so they only
             // cost stack when smoothing is on.
-            self.draw_smoothed(points, &data_bounds, viewport, anti_alias.is_none(), target)?;
+            Self::draw_smoothed(
+                self.chart,
+                self.style,
+                self.margins,
+                points,
+                &data_bounds,
+                viewport,
+                anti_alias.is_none(),
+                target,
+            )?;
         } else {
             if self.style.fill_area {
                 if let Some(fill_color) = self.style.fill_color {
-                    self.draw_area_fill(
+                    Self::draw_area_fill(
+                        self.margins,
                         || points.iter().map(to_screen),
                         fill_color,
                         viewport,
@@ -1024,7 +1061,7 @@ where
                 }
             }
             if anti_alias.is_none() {
-                self.draw_polyline(points.iter().map(to_screen), target)?;
+                Self::draw_polyline(self.style, points.iter().map(to_screen), target)?;
             }
         }
 
@@ -1044,7 +1081,15 @@ where
         }
 
         // Draw markers
-        self.draw_markers(marker_points, &data_bounds, viewport, target)?;
+        Self::draw_markers(
+            self.chart,
+            self.style,
+            self.margins,
+            marker_points,
+            &data_bounds,
+            viewport,
+            target,
+        )?;
 
         // Finally, draw axis lines, ticks, and labels (foreground layer)
         {
