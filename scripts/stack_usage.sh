@@ -184,12 +184,13 @@ describe() {
 
 # The 0.4.0 baselines (stack/FNV) of the three base scenarios, from the
 # README "before" section. The script fails when the FNV differs or the stack
-# is higher; other rows have no reference.
+# is higher; other rows have no reference. pie5's FNV is newer than 0.4.0
+# (1d158da2): the centre pixel now has a slice colour.
 reference() {
     case "$1" in
         line32) echo "3700/0072c9ca" ;;
         bar6) echo "2352/20baa026" ;;
-        pie5) echo "3424/1d158da2" ;;
+        pie5) echo "3424/0a974213" ;;
         *) echo "-" ;;
     esac
 }
