@@ -351,9 +351,15 @@ pub struct ColorUtils;
 
 impl ColorUtils {
     /// Convert a hex color string to RGB565 (basic implementation)
+    ///
+    /// The string must be `#` followed by exactly six ASCII hex digits, upper
+    /// or lower case. Anything else returns `None`.
     #[cfg(feature = "color-support")]
     pub fn from_hex(hex: &str) -> Option<embedded_graphics::pixelcolor::Rgb565> {
-        if hex.len() != 7 || !hex.starts_with('#') {
+        let digits = hex.strip_prefix('#')?.as_bytes();
+        // All-ASCII input keeps the slices below on character boundaries, and
+        // rules out the sign that `from_str_radix` would accept.
+        if digits.len() != 6 || !digits.iter().all(u8::is_ascii_hexdigit) {
             return None;
         }
 
