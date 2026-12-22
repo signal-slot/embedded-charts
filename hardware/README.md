@@ -155,13 +155,16 @@ Neither firmware compiles with `fixed-point` or `integer-math` (their kernel
 scenarios need `f32` maths); those two work in the host reference only.
 
 `hardware/run.sh` passes `RUN_FEATURES` as `--features` to the firmware build,
-so it accepts only features the firmware crate has (`floating-point` and
-`shield` for `frdm-mcxa153`, none for `m5stack-core-basic`). Leave it unset for
-`check`: the script puts it after the `--` of the reference command, where it
-is read as a board command, so the check fails. Use a reference file instead
-(see "Checking a run without a camera"). Backends can give different `draw=`
-values, so compare a run only with a reference of the same backend. Build the
-reference and the firmware from the same commit.
+so there it accepts only features the firmware crate has (`floating-point` and
+`shield` for `frdm-mcxa153`, none for `m5stack-core-basic`). `check` passes
+them to the host reference too, which it then builds without chart-bench's
+default features: set `RUN_FEATURES` there only to name a maths backend that
+chart-bench has, for example `RUN_FEATURES=libm-math`, or leave it unset for
+the default `floating-point`. A firmware-only feature such as `shield` belongs
+in `RUN_FW_FEATURES`. With a reference file (see "Checking a run without a
+camera") `check` does not use `RUN_FEATURES`. Backends can give different
+`draw=` values, so compare a run only with a reference of the same backend.
+Build the reference and the firmware from the same commit.
 
 ## Running over USB/IP with hardware/run.sh
 
@@ -241,9 +244,15 @@ single-precision FPU; both are IEEE-754 for `+ - * /`), then the commit. A
 reference for the same command (`... -- <board> <command>`) to a file and pass
 it as `<reference-file>`.
 
-For another backend, make the reference file yourself (do not set
-`RUN_FEATURES`; `floating-point` is a default feature of `chart-bench` and has
-to be switched off):
+For another backend, name it in `RUN_FEATURES` and `check` builds that
+reference itself:
+
+```sh
+RUN_FEATURES=libm-math hardware/run.sh check frdm-mcxa153 mcxa.log
+```
+
+Or make the reference file yourself (`floating-point` is a default feature of
+`chart-bench` and has to be switched off):
 
 ```sh
 cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --no-default-features --features libm-math \
