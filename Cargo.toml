@@ -65,7 +65,7 @@ alloc = []
 floating-point = ["micromath"]        # Full floating-point math with micromath
 libm-math = ["libm"]                  # Alternative floating-point with libm
 fixed-point = ["fixed"]               # Fixed-point arithmetic
-integer-math = []                     # Integer-only math (most constrained)
+integer-math = []                     # Integer math backend (i32 scaled by 1000); chart data stays f32
 cordic-math = ["cordic", "fixed"]     # CORDIC-based trigonometric functions
 
 # Chart type features
@@ -74,28 +74,34 @@ advanced-charts = ["scatter", "gauge", "custom", "stacked-charts", "line"]
 line = []
 bar = []
 stacked-charts = ["stacked-bars", "stacked-lines"]
-stacked-bars = []
-stacked-lines = []
+stacked-bars = []                     # Either of these two alone exposes both the
+stacked-lines = []                    # stacked bar and the stacked line charts
 pie = ["donut"]
-donut = []
+donut = []                            # No effect at present (donut charts are part of `pie`); kept so existing manifests still build
 scatter = []
 gauge = []
-custom = []
+custom = []                           # `CustomChart` and its builder: a placeholder with no draw method
 heatmap = []                          # Heatmap chart (value-to-colour ramp)
 box-plot = []                         # Box plot chart (min/quartiles/median/max)
 error-bars = []                       # Error bar renderer (value +/- error whiskers)
 interaction = []                      # Viewport zoom/pan and nearest-point hit testing
 
 # Rendering features
-color-support = ["basic-charts"]     # Color support requires basic chart functionality for doctests
-anti-aliasing = ["floating-point"]    # Requires floating-point math
+color-support = ["basic-charts"]     # RGB565 palettes and colour helpers, gradient colour interpolation and gradient rectangle drawing; also enables `basic-charts`
+anti-aliasing = ["floating-point"]    # `render::aa` and the `anti_alias` chart options; enables `floating-point`
 animations = []
-smooth-curves = ["floating-point"]    # Bezier curves require floating-point
-capture = ["std"]                     # Screenshot and GIF capture functionality
+# `smooth-curves` adds no library code of its own at present: it only enables `floating-point`.
+# Curve charts come with `line`. Kept so that existing manifests still build.
+smooth-curves = ["floating-point"]
+# `capture` adds nothing to the library beyond enabling `std`. Only the repository's
+# examples read it (screenshot and GIF helpers in examples/common).
+capture = ["std"]
 
 # Memory optimization features
-static-only = []                      # Only static allocation, no dynamic features
-minimal-memory = ["static-only"]      # Minimal memory footprint
+# Neither has any effect at present; both are kept so that existing manifests still
+# build. To avoid heap allocation, leave `alloc` and `std` off.
+static-only = []
+minimal-memory = ["static-only"]
 
 
 # Basic examples (visual charts with SimulatorDisplay)
@@ -179,7 +185,7 @@ name = "theme_showcase"
 path = "examples/basic/theme_showcase.rs"
 required-features = ["std", "line", "bar", "pie"]
 
-# Interactive examples (advanced features with animations)
+# Interactive examples
 [[example]]
 name = "multi_series_chart"
 path = "examples/interactive/multi_series_chart.rs"
@@ -205,6 +211,7 @@ name = "interactive_scatter_demo"
 path = "examples/interactive/interactive_scatter_demo.rs"
 required-features = ["std", "scatter"]
 
+# More basic examples
 [[example]]
 name = "time_provider_demo"
 path = "examples/basic/time_provider_demo.rs"
@@ -271,6 +278,7 @@ name = "memory_report"
 path = "examples/memory_report.rs"
 required-features = ["std", "advanced-charts", "animations"]
 
+# Examples of the opt-in features (these open an SDL2 simulator window)
 [[example]]
 name = "heatmap_chart"
 path = "examples/basic/heatmap_chart.rs"
