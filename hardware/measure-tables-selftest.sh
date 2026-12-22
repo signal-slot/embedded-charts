@@ -143,6 +143,132 @@ l=$(sed -n "${k}p" "$frdm")
     tail -n "+$((k + 1))" "$frdm"
 } >"$tmp/nulvalue.log"
 
+# ------------------------------------- built logs (SYNTHETIC: invented values)
+syn() { echo '# SYNTHETIC: invented values, not measurements'; }
+# rep <n> <value>: the value n times.
+rep() {
+    local k=$1
+    while ((k--)); do printf '%s ' "$2"; done
+}
+# frdm <k_scn> <off|on> <fnv> <kept cycles>...: warm-up (stack 999), runs, END.
+frdm() {
+    local s=$1 w=$2 fnv=$3 i=0 c st
+    shift 3
+    for c in 999999 "$@"; do
+        st=100
+        [ "$i" = 0 ] && st=999
+        echo "RUN scn=$s ${s#k_}=$w i=$i cycles=$c stack=$st fnv=$fnv lit=0"
+        i=$((i + 1))
+    done
+    echo "END n=$i"
+}
+# m5b <k_scn> <platform> <renderer> <fnv> <kept us>...
+m5b() {
+    local s=$1 p=$2 r=$3 fnv=$4 i=0 c
+    shift 4
+    for c in 999999 "$@"; do
+        echo "RUN scn=$s platform=$p renderer=$r i=$i us=$c fnv=$fnv"
+        i=$((i + 1))
+    done
+    echo "END n=$i"
+}
+# The usual block: k_sqrt off, 20 kept runs of 1000.
+# shellcheck disable=SC2046 # rep prints one argument per value.
+good() { frdm k_sqrt off 00000001 $(rep 20 1000); }
+noend() { good | sed '$d'; }
+
+# shellcheck disable=SC2046
+{
+    { syn; good; } >"$tmp/g-stack.log"
+    { syn; frdm k_rect off 00000001 $(rep 19 1000); } >"$tmp/g-rect19.log"
+    { syn; frdm k_line off 00000001 $(rep 19 1000); } >"$tmp/g-line19.log"
+    { syn; printf 'ERR unknown command\nEND\n'; good; } >"$tmp/g-errend.log"
+    { syn; echo 'ERR bad value'; noend; frdm k_sqrt on 00000002 $(rep 20 500); } >"$tmp/g-erronce.log"
+    { syn; good | sed '/ i=3 /a ERR uart'; frdm k_sqrt on 00000002 $(rep 20 500); } >"$tmp/g-errblock.log"
+    { syn; good | sed 's/^END n=21$/END n=2/'; } >"$tmp/g-endlow.log"
+    { syn; good | sed 's/ i=20 / i=21 /'; } >"$tmp/g-gap.log"
+    { syn; good | sed 's/ i=5 / i=4 /'; } >"$tmp/g-twice.log"
+    { syn; noend | head -n 12; frdm k_sqrt on 00000001 $(rep 20 1000) | sed '1,12d'; } >"$tmp/g-merge.log"
+    { syn; noend | head -n 5; good; } >"$tmp/g-restart.log"
+    { syn; good | sed '/ i=0 /s/fnv=00000001/fnv=00000002/'; } >"$tmp/g-warmfnv.log"
+    { syn; good | sed '/ i=3 /i RUN scn=k_sqrt sqrt=off i=3'; } >"$tmp/g-fragment.log"
+    { syn; good | sed 's/fnv=00000001/fnv=1/'; } >"$tmp/g-fnvshort.log"
+    { syn; good | sed 's/fnv=00000001/fnv=0000000g/'; } >"$tmp/g-fnvhex.log"
+    { syn; good | sed '/ i=5 /s/ lit=0$//'; } >"$tmp/g-nolit.log"
+    { syn; echo 'ERR x'; echo 'RUN scn=sqrt sqrt=off i=0 cycles=1 stack=1 fnv=00000001 lit=0'; good; } >"$tmp/g-badscn.log"
+    { syn; echo 'ERR x'; echo 'RUN scn=k_sqrt sqrt=of i=0 cycles=1 stack=1 fnv=00000001 lit=0'; good; } >"$tmp/g-badsw.log"
+    {
+        syn
+        echo 'ERR x'
+        echo 'RUN scn=k_sqrt platform=mat renderer=none i=0 us=1 fnv=00000001'
+        m5b k_sqrt math none 00000001 $(rep 20 1000)
+    } >"$tmp/g-badplat.log"
+    { syn; noend; echo 'PANIC at src/main.rs'; } >"$tmp/g-panic.log"
+    { syn; noend; } >"$tmp/g-split1.log"
+    { syn; echo 'END n=21'; } >"$tmp/g-split2.log"
+    { syn; frdm k_sqrt off 00000001 $(rep 10 900) 1000 $(rep 10 1100); } >"$tmp/g-odd.log"
+    { syn; frdm k_sqrt off 00000001 $(rep 20 20000); frdm k_sqrt on 00000002 $(rep 20 19002); } >"$tmp/g-499.log"
+    {
+        syn
+        frdm k_sqrt off 00000001 $(rep 10 950) $(rep 10 1050)
+        frdm k_sqrt on 00000002 $(rep 20 900)
+    } >"$tmp/g-refspread.log"
+    {
+        syn
+        frdm k_sqrt off 00000001 $(rep 10 970) $(rep 10 1030)
+        frdm k_sqrt on 00000002 $(rep 10 870) $(rep 10 930)
+    } >"$tmp/g-twospreads.log"
+    {
+        syn
+        m5b k_line math none aaaaaaaa $(rep 20 1000)
+        m5b k_line generic none bbbbbbbb $(rep 20 500)
+    } >"$tmp/g-genline.log"
+    {
+        syn
+        m5b k_line math none aaaaaaaa $(rep 20 1000)
+        m5b k_line - tft bbbbbbbb $(rep 20 500)
+    } >"$tmp/g-tftline.log"
+    {
+        syn
+        m5b k_sqrt math none 00000001 $(rep 20 1000)
+        m5b k_sqrt native none 00000002 $(rep 20 500)
+        good
+    } >"$tmp/g-frdmhalf.log"
+    {
+        syn
+        good
+        frdm k_sqrt on 00000002 $(rep 20 500)
+        m5b k_sqrt math none 00000001 $(rep 20 1000)
+        m5b k_sqrt native none 00000002 $(rep 20 990)
+    } >"$tmp/g-frdmonly.log"
+    # Both boards: k_rect differs on the M5 only, k_line nowhere.
+    {
+        syn
+        for s in k_line k_rect; do
+            frdm "$s" off aaaaaaaa $(rep 20 1000)
+            frdm "$s" on aaaaaaaa $(rep 20 500)
+            m5b "$s" math none aaaaaaaa $(rep 20 1000)
+        done
+        m5b k_line native none aaaaaaaa $(rep 20 500)
+        m5b k_rect native none bbbbbbbb $(rep 20 500)
+    } >"$tmp/g-pixels.log"
+    # Valid reruns: the checksum changes for k_rect on, not for k_rect off.
+    {
+        syn
+        frdm k_rect off aaaaaaaa $(rep 20 1000)
+        frdm k_rect on bbbbbbbb $(rep 20 500)
+        frdm k_rect off aaaaaaaa $(rep 20 1000)
+        frdm k_rect on aaaaaaaa $(rep 20 500)
+    } >"$tmp/g-fnvrerun.log"
+}
+grep -v '^RUN scn=pie ' "$frdm" >"$tmp/g-nopie.log"
+sed '/scn=k_sqrt .*sqrt=off /s/cycles=[0-9]*/cycles=0/' "$frdm" >"$tmp/g-zeroref.log"
+# A chart rerun with another checksum, after a run that failed as a whole.
+{
+    cat "$frdm" "$frdmfail"
+    grep '^RUN scn=line \|^END n=' "$frdm" | grep -B5 '^END n=5' | sed 's/fnv=0072c9ca/fnv=0072c9cb/'
+} >"$tmp/g-failfnv.log"
+
 # Every awk on the machine, through an `awk` early in PATH.
 awks=()
 for a in awk gawk mawk nawk original-awk "busybox awk"; do
@@ -337,10 +463,86 @@ for a in "${awks[@]}"; do
         fail "standard input: tables differ"
     fi
 
+    # ------------------------------------------------------------ single rules
+    # gap <log> <wanted exit> <fixed string of the output>
+    gap() {
+        run "gap $1" "$2" "${t[@]}" "$tmp/g-$1.log"
+        has "gap $1" "$3"
+    }
+    off20='| FRDM-MCXA153 | k_sqrt | sqrt | off | 20 | 1000 | 1000 | 0 | 100 |'
+    gap stack 1 "$off20"
+    gap rect19 1 'refused FRDM-MCXA153 k_rect off at '
+    has "gap rect19 reason" 'only 19 kept runs, a kernel block needs 20'
+    gap line19 1 'refused FRDM-MCXA153 k_line off at '
+    has "gap line19 reason" 'only 19 kept runs, a kernel block needs 20'
+    gap errend 1 "$off20"
+    gap erronce 1 '| FRDM-MCXA153 | k_sqrt | sqrt | on | 20 | 500 |'
+    gap errblock 1 '| FRDM-MCXA153 | k_sqrt | sqrt | on | 20 | 500 |'
+    has "gap errblock refuses its own block" '- no valid block: FRDM-MCXA153 k_sqrt off: refused, it has an ERR line'
+    gap endlow 1 'END n=2 but 21 RUN lines'
+    gap gap 1 'the run numbers are not 0..20'
+    gap twice 1 '- no valid block: FRDM-MCXA153 k_sqrt off: refused'
+    gap merge 1 '- no valid block: FRDM-MCXA153 k_sqrt off: refused'
+    gap restart 1 "$off20"
+    gap warmfnv 1 'the checksum changes within the block (00000002, 00000001)'
+    gap fragment 1 'refused FRDM-MCXA153 k_sqrt off at '
+    gap fnvshort 1 'not enough data: no RUN scn= line in the logs'
+    gap fnvhex 1 'not enough data: no RUN scn= line in the logs'
+    gap nolit 1 'damaged RUN line'
+    gap badscn 1 'refused FRDM-MCXA153 k_sqrt off at '
+    gap badsw 1 'refused FRDM-MCXA153 k_sqrt off at '
+    gap badplat 1 'refused M5Stack k_sqrt math at '
+    gap panic 1 'the firmware panicked'
+    run "gap split" 1 "${t[@]}" "$tmp/g-split1.log" "$tmp/g-split2.log"
+    has "gap split" 'END n= is missing'
+    gap odd 1 '| FRDM-MCXA153 | k_sqrt | sqrt | off | 21 | 1000 | 900 | 200 |'
+    gap 499 1 '- remove: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: gain 4.99%'
+    gap refspread 1 '- remove: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: gain 10.00% (median ref 1000, opt 900; spread ref 100, opt 0; N 20/20); gain not larger than the spread'
+    gap twospreads 1 '- keep: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: gain 10.00%'
+    gap zeroref 1 '- not enough data: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: the reference median is 0'
+    gap nopie 1 '- no valid block: FRDM-MCXA153 pie: not in the logs'
+    gap genline 1 '- remove: M5Stack k_line GenericPlatform vs math: gain 50.00% (median ref 1000, opt 500; spread ref 0, opt 0; N 20/20); CORRECTNESS FAILURE'
+    gap tftline 1 '- remove: M5Stack k_line TFTRenderer vs renderer=none platform=math: gain 50.00% (median ref 1000, opt 500; spread ref 0, opt 0; N 20/20); CORRECTNESS FAILURE'
+    gap frdmhalf 1 '- not enough data: k_sqrt: FRDM CortexM4Platform not enough data, M5 ESP32Platform keep'
+    gap frdmonly 1 '- keep: k_sqrt: FRDM CortexM4Platform keep, M5 ESP32Platform remove: keep for the FRDM-MCXA153 only'
+
+    # ----------------------------------------- unproven correctness is carried
+    # whole <name> <line>: a line of the last output is exactly this.
+    whole() {
+        if grep -qxF -- "$2" "$tmp/out"; then
+            pass "$1"
+        else
+            fail "$1: no line equal to '$2'"
+        fi
+    }
+    bits='; note: fnv hashes result bits, correctness is not decided by the log'
+    pixels='; note: M5 fnv differs, not a failure by itself: check the pixels (1 px allowed)'
+    run "both boards notes" 0 "${t[@]}" "$frdm" "$m5"
+    whole "both: sqrt is unproven" "- keep: k_sqrt: FRDM CortexM4Platform keep, M5 ESP32Platform keep: passes on both boards$bits"
+    whole "both: sin is unproven" "- remove: k_sin: FRDM CortexM4Platform remove, M5 ESP32Platform remove: fails on both boards$bits"
+    whole "both: cos is unproven" "- keep: k_cos: FRDM CortexM4Platform remove, M5 ESP32Platform keep: keep for the M5Stack only, fails on the other board$bits"
+    whole "both: line asks for pixels" "- keep: k_line: FRDM CortexM4Platform keep, M5 ESP32Platform keep: passes on both boards$pixels"
+    run "both boards, pixels" 1 "${t[@]}" "$tmp/g-pixels.log"
+    whole "both: rect asks for pixels" "- keep: k_rect: FRDM CortexM4Platform keep, M5 ESP32Platform keep: passes on both boards$pixels"
+    whole "both: equal fnv has no note" '- keep: k_line: FRDM CortexM4Platform keep, M5 ESP32Platform keep: passes on both boards'
+    run "both boards, one side without data" 1 "${t[@]}" "$tmp/g-frdmhalf.log"
+    whole "both: the note of the side with data" "- not enough data: k_sqrt: FRDM CortexM4Platform not enough data, M5 ESP32Platform keep: a board has no result$bits"
+    whole "both: no data, no note" '- not enough data: k_sin: FRDM CortexM4Platform not enough data, M5 ESP32Platform not enough data: a board has no result'
+
+    # ------------------------------------------ reruns with another checksum
+    run "rerun with another checksum" 1 "${t[@]}" "$tmp/g-fnvrerun.log"
+    whole "the earlier checksum is said" "- rerun FRDM-MCXA153 k_rect on: using the last valid block, at $tmp/g-fnvrerun.log:68 (not $tmp/g-fnvrerun.log:24); the earlier block at $tmp/g-fnvrerun.log:24 had a different checksum (bbbbbbbb, now aaaaaaaa)"
+    whole "same checksum, plain note" "- rerun FRDM-MCXA153 k_rect off: using the last valid block, at $tmp/g-fnvrerun.log:46 (not $tmp/g-fnvrerun.log:2)"
+    has "the rerun decides" '- keep: FRDM-MCXA153 k_rect CortexM4Platform vs off: gain 50.00%'
+    run "other checksum after a failed run" 0 "${t[@]}" "$tmp/g-failfnv.log"
+    has "said after a failed run" 'had a different checksum (0072c9ca, now 0072c9cb)'
+
     # Every awk prints the same report.
     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
     "${t[@]}" "$frdmfail" "$m5fail" >>"$tmp/this" || true
     "${t[@]}" "$tmp/frdmnoscn.log" "$hardfault" >>"$tmp/this" || true
+    "${t[@]}" "$tmp/g-pixels.log" "$tmp/g-fnvrerun.log" >>"$tmp/this" || true
+    "${t[@]}" "$tmp/g-failfnv.log" >>"$tmp/this" || true
     if [ -z "$first" ]; then
         first=1
         cp "$tmp/this" "$tmp/first"
