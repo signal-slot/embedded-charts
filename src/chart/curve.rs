@@ -334,7 +334,7 @@ where
 
     /// Set the curve tension for spline interpolation.
     ///
-    /// Used by `CatmullRom`, and by `Bezier` as the size of the bulge (larger
+    /// Used by `CatmullRom`, and by `Bezier` as the size of the bend (larger
     /// is rounder); `CubicSpline` and `Linear` ignore it. See
     /// [`InterpolationConfig::tension`].
     ///
