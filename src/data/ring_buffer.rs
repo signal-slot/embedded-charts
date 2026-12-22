@@ -41,6 +41,12 @@
 //!
 //! A value refused in [`Reject`](OverflowMode::Reject) mode causes no event.
 //!
+//! # Counters
+//!
+//! [`stats`](RingBuffer::stats) counts accepted values only. A refused push
+//! (full buffer in `Reject` mode, or a capacity of 0) changes no counter, so
+//! count the `Err` results if the number of refusals is needed.
+//!
 //! # Stability
 //!
 //! [`RingBufferConfig`] and [`OverflowMode`] are `#[non_exhaustive]`, so
@@ -243,11 +249,13 @@ fn rescan_after_removal(
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct RingBufferStats {
-    /// Total writes
+    /// Total writes (accepted values; a refused push is not one)
     pub total_writes: u64,
     /// Total reads
     pub total_reads: u64,
-    /// Overflow count
+    /// Overflow count: values overwritten, in
+    /// [`Overwrite`](OverflowMode::Overwrite) and
+    /// [`Callback`](OverflowMode::Callback) mode
     pub overflow_count: u64,
     /// Peak usage
     pub peak_usage: usize,
@@ -368,22 +376,15 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         if N == 0 {
             return Err(ChartError::DataError(DataError::BufferFull));
         }
-        self.stats.total_writes += 1;
 
         let was_full = self.is_full();
+        if was_full && self.config.overflow_mode == OverflowMode::Reject {
+            return Err(ChartError::DataError(DataError::BufferFull));
+        }
+        self.stats.total_writes += 1;
         if was_full {
-            match self.config.overflow_mode {
-                OverflowMode::Reject => {
-                    return Err(ChartError::DataError(DataError::BufferFull));
-                }
-                OverflowMode::Callback => {
-                    self.trigger_event(RingBufferEvent::DataOverwritten);
-                }
-                OverflowMode::Overwrite => {
-                    self.stats.overflow_count += 1;
-                    self.trigger_event(RingBufferEvent::DataOverwritten);
-                }
-            }
+            self.stats.overflow_count += 1;
+            self.trigger_event(RingBufferEvent::DataOverwritten);
         }
 
         // Handle buffer operations
