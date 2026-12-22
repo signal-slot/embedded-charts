@@ -8,6 +8,7 @@ use embedded_charts::{
         BarChart, BarOrientation, BarWidth,
     },
     data::{point::Point2D, series::StaticDataSeries},
+    error::ChartError,
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
@@ -195,5 +196,51 @@ fn animated_bar_chart_uses_the_passed_margins() {
                 .unwrap();
             assert_eq!(fills.0, expected, "draw_animated, {o:?} {w:?}");
         }
+    }
+}
+
+// The limits documented on `BarWidth` and `BarChartStyle::bar_colors`.
+
+#[test]
+fn at_most_16_colors_are_kept() {
+    let chart: BarChart<Rgb565> = BarChart::builder()
+        .colors(&[Rgb565::RED; 20])
+        .build()
+        .unwrap();
+    assert_eq!(chart.style().bar_colors.len(), 16);
+}
+
+#[test]
+fn an_empty_color_list_fails_only_when_there_is_a_bar_to_draw() {
+    let chart: BarChart<Rgb565> = BarChart::builder().colors(&[]).build().unwrap();
+    let draw = |data: &StaticDataSeries<Point2D, 256>, margins| {
+        chart.draw(data, &config(margins), viewport(), &mut Fills::default())
+    };
+    assert_eq!(
+        draw(&data(), passed()),
+        Err(ChartError::InvalidConfiguration)
+    );
+    assert_eq!(draw(&data(), Margins::all(50)), Ok(()));
+}
+
+#[test]
+fn fixed_and_auto_bars_past_the_draw_area_are_not_drawn() {
+    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+    for i in 0..20 {
+        data.push(Point2D::new(i as f32, i as f32)).unwrap();
+    }
+    // Draw area 40 wide. Fixed: bars 10 wide every 12 pixels. Auto: the slot is
+    // 0, so the 5 pixel minimum applies, every 7 pixels.
+    let area = Rectangle::new(Point::zero(), Size::new(40, 40));
+    for (w, expected) in [
+        (BarWidth::Fixed(10), &[10, 10, 10, 4][..]),
+        (BarWidth::Auto, &[5, 5, 5, 5, 5, 5][..]),
+    ] {
+        let mut fills = Fills::default();
+        chart(BarOrientation::Vertical, w, Margins::all(0))
+            .draw(&data, &config(Margins::all(0)), area, &mut fills)
+            .unwrap();
+        let widths: Vec<u32> = fills.0.iter().map(|r| r.size.width).collect();
+        assert_eq!(widths, expected, "{w:?}");
     }
 }
