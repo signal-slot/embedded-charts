@@ -3,8 +3,20 @@
 //! This module provides a time abstraction that works in both std and no_std environments.
 //! It allows the animation system to work with different timer sources while maintaining
 //! a consistent API.
+//!
+//! # Wraps
+//!
+//! [`Microseconds`] is a `u64`; [`Milliseconds`] is a `u32` and wraps after
+//! 2^32 ms, about 49.7 days. The providers here count in microseconds and give
+//! milliseconds as whole microseconds divided by 1000, keeping the low 32 bits.
+//!
+//! [`TimeProvider::elapsed_ms`] counts across that millisecond wrap if it is
+//! called often enough. A wrap of the raw hardware timer behind a
+//! [`MonotonicTimeProvider`] is not handled: see that type.
 
 /// Time value in milliseconds.
+///
+/// Wraps to 0 after [`u32::MAX`], that is every 2^32 ms (about 49.7 days).
 pub type Milliseconds = u32;
 
 /// Time value in microseconds.
@@ -19,6 +31,8 @@ pub trait TimeProvider {
     ///
     /// The reference point doesn't matter as long as it's consistent.
     /// This is typically used for calculating elapsed time between calls.
+    /// The value wraps to 0 after [`u32::MAX`]; [`elapsed_ms`](Self::elapsed_ms)
+    /// relies on an implementation wrapping there and not stopping.
     fn current_time_ms(&self) -> Milliseconds;
 
     /// Get the current time in microseconds since some reference point.
@@ -29,14 +43,23 @@ pub trait TimeProvider {
 
     /// Calculate elapsed time in milliseconds since the last call.
     ///
-    /// This is a convenience method that handles the delta calculation.
-    /// The implementation should track the last time internally.
+    /// The last time is the one recorded by the previous `elapsed_ms()` or
+    /// [`reset`](Self::reset); before either, the providers in this module
+    /// count from their creation. [`elapsed_us`](Self::elapsed_us) keeps its
+    /// own record, so calling one does not affect the other. Both ends are
+    /// whole milliseconds, so the results of successive calls add up without
+    /// losing the fractions, and a step shorter than 1 ms can give 0 or 1.
     ///
     /// [`Milliseconds`] wraps after about 49.7 days, so the result is the
     /// wrapping difference `current - last` when that is less than half the
     /// `u32` range (2^31 ms, about 24.8 days), and 0 otherwise. A step across
-    /// the wrap is therefore counted, and a clock that is set backwards gives
-    /// 0. Calls 2^31 ms or more apart cannot be told apart from those cases.
+    /// the wrap is therefore counted, as long as the calls are less than
+    /// 2^31 ms apart. After a longer gap the result is wrong: it is 0, or,
+    /// from 2^32 ms on, can be the gap with whole wraps of 2^32 ms removed.
+    /// A clock that goes backwards by up to 2^31 ms gives 0; one that goes
+    /// back further looks like a step across the wrap and gives a positive
+    /// result. Either way the earlier time is recorded, and counting goes on
+    /// from it.
     fn elapsed_ms(&mut self) -> Milliseconds {
         let current = self.current_time_ms();
         let last = self.last_time_ms();
@@ -51,8 +74,15 @@ pub trait TimeProvider {
 
     /// Calculate elapsed time in microseconds since the last call.
     ///
-    /// This is a convenience method that handles the delta calculation.
-    /// The implementation should track the last time internally.
+    /// The last time is the one recorded by the previous `elapsed_us()` or
+    /// [`reset`](Self::reset); before either, the providers in this module
+    /// count from their creation. [`elapsed_ms`](Self::elapsed_ms) keeps its
+    /// own record.
+    ///
+    /// The result is `current - last`, or 0 if the clock has gone backwards,
+    /// for example because a raw timer wrapped. There is no wrap handling: the
+    /// time since the last call is then lost, and counting goes on from the
+    /// earlier time.
     fn elapsed_us(&mut self) -> Microseconds {
         let current = self.current_time_us();
         let last = self.last_time_us();
@@ -72,17 +102,20 @@ pub trait TimeProvider {
 
     /// Update the last recorded time in milliseconds.
     ///
-    /// This is used internally by `elapsed_ms()`.
+    /// This is used internally by `elapsed_ms()` and `reset()`.
     fn update_last_time_ms(&mut self, time: Milliseconds);
 
     /// Update the last recorded time in microseconds.
     ///
-    /// This is used internally by `elapsed_us()`.
+    /// This is used internally by `elapsed_us()` and `reset()`.
     fn update_last_time_us(&mut self, time: Microseconds);
 
     /// Reset the time provider to start fresh timing.
     ///
-    /// This resets any internal state and starts timing from the current moment.
+    /// This records the current time as the last time of both
+    /// [`elapsed_ms`](Self::elapsed_ms) and [`elapsed_us`](Self::elapsed_us),
+    /// which then count from this moment. The clock itself is not changed:
+    /// `current_time_ms()` and `current_time_us()` do not restart at 0.
     fn reset(&mut self) {
         let current_ms = self.current_time_ms();
         let current_us = self.current_time_us();
@@ -95,6 +128,17 @@ pub trait TimeProvider {
 ///
 /// This implementation uses a user-provided timer function to get the current time.
 /// It's designed to work with hardware timers or other monotonic time sources.
+///
+/// The provider keeps no count of its own: every reading is what the timer
+/// function returns at that moment, so the provider needs no polling to keep
+/// time. It does not extend a narrow hardware counter. A 32-bit microsecond
+/// counter wraps after about 71.6 minutes, and the time reported then jumps
+/// back: an elapsed call that sees the lower value returns 0 (see
+/// [`TimeProvider::elapsed_ms`] for steps back of more than 2^31 ms), and one
+/// made a full period or more after the last can return too little. Such a
+/// counter has to be extended to 64 bits inside the timer function, which must
+/// then run at least once per period of the counter: if only the provider calls
+/// it, read the time at least that often.
 #[derive(Debug)]
 pub struct MonotonicTimeProvider<F>
 where
@@ -116,6 +160,8 @@ where
     ///
     /// The timer function should return the current time in microseconds
     /// from a monotonic source (e.g., hardware timer, system tick counter).
+    /// It must not wrap before [`u64::MAX`]. It is called once here and again
+    /// for every reading of the time.
     ///
     /// # Example
     ///
@@ -148,18 +194,27 @@ where
     ///
     /// # Arguments
     ///
-    /// * `get_ticks` - Function that returns the current tick count
-    /// * `ticks_per_second` - Number of ticks per second (timer frequency).
-    ///   With 0 the provider always reports time 0.
+    /// * `get_ticks` - Function that returns the current tick count. It should
+    ///   not wrap before [`u64::MAX`]; a narrower counter has to be extended
+    ///   first, as described for [`MonotonicTimeProvider`].
+    /// * `ticks_per_second` - Number of ticks per second (timer frequency), in
+    ///   whole hertz, so at most `u32::MAX` (about 4.29 GHz). With 0 the
+    ///   provider always reports time 0.
     ///
-    /// The tick count is converted to whole microseconds, rounded down. If the
-    /// result does not fit [`Microseconds`], it stays at `u64::MAX`.
+    /// The tick count is converted to whole microseconds, rounded down. The
+    /// whole count is converted each time, so the rounding does not add up,
+    /// whether or not the frequency divides evenly. If the result does not fit
+    /// [`Microseconds`], it stays at `u64::MAX`, and the time stops there.
+    ///
+    /// A slow timer advances in steps of one tick (at 1 Hz, by a whole second
+    /// at a time). Above 1 MHz several ticks make up one microsecond, so two
+    /// readings can be equal although the counter has moved.
+    ///
+    /// The type parameter of `MonotonicTimeProvider` in front of `from_ticks`
+    /// is not used by it and cannot be inferred, so it has to be written out;
+    /// any function type such as `fn() -> u64` will do.
     ///
     /// # Example
-    ///
-    /// The type in `MonotonicTimeProvider::<fn() -> u64>` is needed because
-    /// this function belongs to an `impl` block whose timer type it does not
-    /// use, so the compiler cannot infer it (any `Fn() -> u64` type will do).
     ///
     /// ```rust
     /// use embedded_charts::time::{MonotonicTimeProvider, TimeProvider};
@@ -177,6 +232,24 @@ where
     /// // Milliseconds since the previous call (here: since creation)
     /// let elapsed_ms = timer.elapsed_ms();
     /// assert_eq!(elapsed_ms, 0); // the stand-in counter does not advance
+    /// ```
+    ///
+    /// A frequency that does not divide into whole microseconds:
+    ///
+    /// ```rust
+    /// use embedded_charts::time::{MonotonicTimeProvider, TimeProvider};
+    ///
+    /// // Mock hardware timer function
+    /// fn hardware_timer_get_ticks() -> u64 {
+    ///     // Mock implementation - in real use, this would read from hardware
+    ///     49_152
+    /// }
+    ///
+    /// // A 32.768 kHz timer (32,768 ticks per second)
+    /// let timer = MonotonicTimeProvider::<fn() -> u64>::from_ticks(hardware_timer_get_ticks, 32_768);
+    ///
+    /// assert_eq!(timer.current_time_us(), 1_500_000);
+    /// assert_eq!(timer.current_time_ms(), 1500);
     /// ```
     pub fn from_ticks<G>(
         get_ticks: G,
@@ -241,6 +314,11 @@ where
 ///
 /// This provider allows manual control of time, useful for testing animations
 /// or when you want to control timing externally.
+///
+/// The time is kept in microseconds. Changing it does not touch the last times
+/// of [`elapsed_ms`](TimeProvider::elapsed_ms) and
+/// [`elapsed_us`](TimeProvider::elapsed_us), so the next call measures from the
+/// previous one, whether the time was advanced or set.
 #[derive(Debug, Clone)]
 pub struct ManualTimeProvider {
     /// Current time in microseconds.
@@ -261,7 +339,8 @@ impl ManualTimeProvider {
         }
     }
 
-    /// Create a new manual time provider starting at the specified time.
+    /// Create a new manual time provider starting at the specified time,
+    /// in microseconds. Elapsed time is counted from there.
     pub fn with_start_time(start_us: Microseconds) -> Self {
         Self {
             current_us: start_us,
@@ -290,6 +369,14 @@ impl ManualTimeProvider {
     }
 
     /// Set the current time to the specified value in milliseconds.
+    ///
+    /// This sets the microsecond time to `time_ms * 1000`, at most `u32::MAX`
+    /// milliseconds. It does not move on past the millisecond wrap: setting a
+    /// small value after a large one puts the clock backwards, which
+    /// [`elapsed_us`](TimeProvider::elapsed_us) reports as 0 and
+    /// [`elapsed_ms`](TimeProvider::elapsed_ms) takes for a step across the
+    /// wrap if it is more than 2^31 ms. Use [`advance_ms`](Self::advance_ms)
+    /// to cross the wrap.
     pub fn set_time_ms(&mut self, time_ms: Milliseconds) {
         self.current_us = (time_ms as Microseconds) * 1000;
     }
@@ -331,6 +418,9 @@ impl TimeProvider for ManualTimeProvider {
 ///
 /// This provider uses the system's monotonic clock and is only available
 /// when the `std` feature is enabled.
+///
+/// Time starts at 0 when the provider is created. The millisecond value wraps
+/// after about 49.7 days, as described for [`Milliseconds`].
 #[cfg(feature = "std")]
 #[derive(Debug)]
 pub struct StdTimeProvider {
