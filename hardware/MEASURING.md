@@ -49,7 +49,9 @@ cargo run --release                     # espflash, once
 ```
 
 Then open the serial port with any terminal that sends `\n` line ends
-(`\r\n` is accepted), for example `picocom -b 115200 /dev/ttyUSB0`. Wait for
+(`\r\n` is accepted), for example
+`picocom --omap crlf -b 115200 /dev/ttyUSB0`. Without `--omap crlf` picocom
+sends a bare `\r` on Enter, which the firmware drops, so no command runs. Wait for
 `READY board=m5stack-core-basic backend=<backend>` (`<backend>` is the math
 backend built in, `floating-point` by default; it is a build-time choice). **Do not send a command while a `run` is in
 progress**: the UART FIFO is 128 bytes and is not read until `END`.
@@ -85,6 +87,12 @@ Common commands (both boards): `help`, `list`, `scn <name>`,
 is chart-bench's). Bad input answers `ERR <reason>` and `END`. `run <n>`
 prints one `RUN scn=...` line per run, then `END n=<n>`.
 
+A draw can fail only in the chart scenarios. On the FRDM the block then stops
+at the failed run with `ERR draw failed` and a bare `END`, without `n=`. On the
+M5 the failed run prints `ERR draw failed i=<k>` instead of its `RUN` line, the
+later runs go on, and `END n=<n>` counts the `RUN` lines printed (it can be
+`END n=0`).
+
 ## 2. What is compared with what
 
 The switches act on the **kernel scenarios** (`k_*`) only. The chart scenarios
@@ -100,6 +108,11 @@ Scenarios on the M5 (320x240 `Rgb565`): `line` (48 points), `bar` (6 bars,
 (2048 inputs each), `k_line` (64 lines), `k_rect` (32 rects). The M5 charts
 differ in size from the FRDM ones: do not compare absolute numbers across boards,
 compare the gain of each switch.
+
+The timer includes the result hashing of the scalar kernels on both boards, and
+also the pixel hashing of `k_line`/`k_rect` on the M5 (the FRDM hashes its frame
+after timing). This work is in both the reference and the optimized time, so it
+lowers the gain that section 5 compares with 5%.
 
 ### FRDM-MCXA153 switches (`opt <name> <value>`, values `off` | `on`, default `off`)
 
@@ -119,7 +132,7 @@ friends are measured only on the M5 (`renderer=tft`).
 | Switch | Values (default first) | Applies to | Compared against | What is checked |
 |---|---|---|---|---|
 | `opt platform` | `native` (default) \| `generic` \| `math` | `k_sqrt`, `k_sin`, `k_cos`, and `k_line`/`k_rect` when `renderer=none` | `native` = `ESP32Platform`; `generic` = `GenericPlatform`; `math` = `Math` (micromath) for the scalar kernels, embedded-graphics primitive for `k_line`/`k_rect` | `us`; fnv (see below) |
-| `opt renderer` | `none` (default) \| `tft` | `k_line`, `k_rect` | `tft` = `TFTRenderer` over embedded-graphics; `none` = platform/math path | `us`; fnv against `none` |
+| `opt renderer` | `none` (default) \| `tft` | `k_line`, `k_rect` | `tft` = `TFTRenderer` over embedded-graphics; `none` = platform/math path | `us` and fnv against `renderer=none` at `platform=math` (`opt platform` does not act on `tft`) |
 
 In RUN lines `platform=-` / `renderer=-` means the switch did not apply.
 
@@ -133,6 +146,9 @@ A host accuracy check of the kernels found:
   them against a pixel-set reference, not fnv. On the board: compare the
   `lit` count (FRDM) and treat a difference of more than 1 px per primitive
   as a failure. A different fnv alone is a finding to note, not yet a failure.
+  A log cannot show the difference per primitive: the FRDM prints one `lit`
+  total for the whole frame (equal totals do not prove equal pixels), and the
+  M5 prints only the fnv. This check needs the pixels themselves.
 - `CortexM0Platform`'s `sin`/`cos` were off by up to 0.75 (a factor-of-4
   bug). **Fixed** (Bhaskara numerator 16; error now about 0.002, host-tested).
   Scalar kernels hash result bits, so fnv cannot show such a bug; the host
@@ -179,7 +195,11 @@ to keep or remove a hardware-sqrt optimization.
 Run counts: use `run 25` for every kernel measurement (the first run `i=0`
 is warm-up and is dropped, leaving N=24 >= 20) and `run 5` for the chart
 baselines. Copy-paste each block, one line at a time, waiting for `END`
-before the next `run`. Save the full terminal log.
+before the next line: each board buffers 128 bytes of input, and input beyond
+that can be lost without any `ERR`. Save the full terminal log. A log made by
+`hardware/run.sh` lacks the FRDM's math backend (it prints only the last
+`READY` line, `READY frdm-mcxa153`): note the backend yourself, or set
+`RUN_RAWLOG=<file>` to keep the raw output as well.
 
 ### FRDM-MCXA153
 
@@ -292,6 +312,11 @@ equal the scenario, `platform`, `renderer` and `fnv` of the last RUN line.
 Record the result in the "camera label confirmed" column.
 
 An `ERR ...` line is a result too: record it and do not retry blindly.
+`PANIC` (on the FRDM also `HARDFAULT pc=...`) is followed by no `END`: the
+firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
+are back at their defaults) and repeat the block. `hardware/run.sh` does not
+pass `HARDFAULT` on: it reports a missing `END` after `RUN_CMD_TIMEOUT`, and
+only the `RUN_RAWLOG` file holds the fault line.
 
 ## 4. Tables to fill in
 
@@ -373,3 +398,57 @@ Judge each optimization on kernel scenarios only.
 
 Record the decision per optimization (keep / remove / fix) with the two tables
 as the evidence.
+
+### Making the tables from a saved log
+
+`hardware/measure-tables.sh` reads saved logs and prints the section 4 tables
+and a result for each optimization. It needs only bash and awk, no board.
+
+To save a log, use your terminal's log function (picocom: add
+`--logfile m5.log`), or append the output of `hardware/run.sh` calls to one
+file with `>> frdm.log`. Then pass the log of one board, or one log of each:
+
+```sh
+hardware/measure-tables.sh m5.log
+hardware/measure-tables.sh frdm.log m5.log
+```
+
+The printed tables have a "Spread" column (max minus min) that the tables in
+section 4 do not have. `hardware/measure-tables.sh --help` gives the details.
+
+**It refuses a block** (the `RUN` lines of one `run <n>`) that has an `ERR`
+line or a panic, no `END n=<n>` or one that does not match the number of `RUN`
+lines, a checksum that changes within it, a damaged `RUN` line, run numbers
+other than 0..n-1, or, for a kernel (`k_*`), fewer than 20 kept runs. A later
+valid block of the same configuration replaces an earlier one. Read "Log notes"
+in the output: when a chart rerun fails in every run, the script still shows the
+earlier block and notes only `ERR line without RUN lines`.
+
+**The three results:**
+
+- `keep`: the gain reaches 5% and exceeds the spread on both sides, and the
+  script found no correctness failure. It can still carry a note that asks you
+  to check correctness; the result is not final until you have.
+- `remove`: the gain is too small or within the spread, or a checksum that must
+  match exactly differs (then: fix before keeping).
+- `not enough data`: a block it needs is missing or refused. Rerun it.
+
+**How the script reads this guide:**
+
+- The 20 kept runs of rule 5 apply to kernel blocks only. Chart blocks
+  (`run 5`, N=4) are baselines and are not judged.
+- `renderer=tft` is compared with `renderer=none` at `platform=math`.
+- A differing `k_line`/`k_rect` fnv is a failure for `CortexM4Platform`,
+  `GenericPlatform` and `TFTRenderer`. For `ESP32Platform` it only adds a note,
+  and the result follows the timing.
+- Rule 3 pairs `CortexM4Platform` (FRDM) with `ESP32Platform` (M5). A board
+  without a result gives `not enough data`, unless the other board has a
+  correctness failure, which gives `remove`. `GenericPlatform` and
+  `TFTRenderer` have results for the M5 only.
+
+**What you still check yourself,** because the log cannot show it:
+
+- `k_sqrt`, `k_sin`, `k_cos`: whether the results are correct. Their fnv hashes
+  result bits, so these are judged on speed only.
+- The 1 px tolerance, wherever a note reports a differing fnv (section 2).
+- The "Camera label confirmed" column, which the script leaves empty.
