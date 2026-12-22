@@ -10,7 +10,7 @@ use embedded_charts::{
 };
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
-    pixelcolor::Rgb565,
+    pixelcolor::{Rgb565, Rgb888},
     prelude::*,
     primitives::Rectangle,
     text::{Alignment, Text},
@@ -115,8 +115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let rect = Rectangle::new(Point::new(240, 140), Size::new(200, 100));
         let gradient: RadialGradient<Rgb565, 8> = RadialGradient::simple(
             Rgb565::WHITE,
-            Rgb565::new(0, 0, 128), // Dark blue
-            Point::new(50, 50),     // Center at 50%, 50%
+            Rgb565::from(Rgb888::new(0, 0, 128)), // Dark blue
+            Point::new(50, 50),                   // Center at 50%, 50%
         )?;
 
         // Use the optimized Rgb565 gradient rendering
@@ -135,8 +135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let rect = Rectangle::new(Point::new(460, 140), Size::new(200, 100));
         let pattern = PatternFill::new(
-            Rgb565::new(255, 128, 0), // Orange
-            Rgb565::new(64, 64, 64),  // Dark gray
+            Rgb565::from(Rgb888::new(255, 128, 0)), // Orange
+            Rgb565::from(Rgb888::new(64, 64, 64)),  // Dark gray
             PatternType::HorizontalLines {
                 spacing: 5,
                 width: 2,
@@ -159,8 +159,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let rect = Rectangle::new(Point::new(20, 260), Size::new(200, 100));
         let pattern = PatternFill::new(
-            Rgb565::new(255, 255, 0), // Yellow
-            Rgb565::new(0, 64, 0),    // Dark green
+            Rgb565::from(Rgb888::new(255, 255, 0)), // Yellow
+            Rgb565::from(Rgb888::new(0, 64, 0)),    // Dark green
             PatternType::Dots {
                 spacing: 10,
                 radius: 3,
@@ -204,8 +204,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let rect = Rectangle::new(Point::new(460, 260), Size::new(200, 100));
         let pattern = PatternFill::new(
-            Rgb565::new(128, 0, 255), // Purple
-            Rgb565::new(32, 32, 32),  // Very dark gray
+            Rgb565::from(Rgb888::new(128, 0, 255)), // Purple
+            Rgb565::from(Rgb888::new(32, 32, 32)),  // Very dark gray
             PatternType::CrossHatch {
                 spacing: 8,
                 width: 2,
@@ -243,8 +243,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Note: In a real implementation, we would modify BarChart to support gradient fills
         // For now, just draw the background with a gradient
         let bg_gradient: LinearGradient<Rgb565, 8> = LinearGradient::simple(
-            Rgb565::new(128, 128, 128), // Gray at top
-            Rgb565::WHITE,              // White at bottom
+            Rgb565::from(Rgb888::new(128, 128, 128)), // Gray at top
+            Rgb565::WHITE,                            // White at bottom
             GradientDirection::Vertical,
         )?;
         // Use the optimized RGB565 gradient rendering for smooth gradients
@@ -270,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Text::with_alignment(
         "Gradient Fills & Advanced Styling Showcase",
         Point::new(400, 10),
-        MonoTextStyle::new(&FONT_6X10, Rgb565::new(255, 255, 0)),
+        MonoTextStyle::new(&FONT_6X10, Rgb565::from(Rgb888::new(255, 255, 0))),
         Alignment::Center,
     )
     .draw(&mut display)?;
