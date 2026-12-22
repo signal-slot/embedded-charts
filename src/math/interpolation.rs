@@ -133,11 +133,16 @@ impl InterpolationConfig {
 
     /// Tension limited to `0.0..=1.0`; NaN counts as `0.0`.
     fn clamped_tension(&self) -> f32 {
-        if self.tension.is_nan() {
-            0.0
-        } else {
-            self.tension.clamp(0.0, 1.0)
-        }
+        clamp_unit(self.tension)
+    }
+}
+
+/// `value` limited to `0.0..=1.0`; NaN counts as `0.0`.
+fn clamp_unit(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
     }
 }
 
@@ -176,6 +181,9 @@ impl CurveInterpolator {
     }
 
     /// Smooth a single point using neighboring points
+    ///
+    /// `smoothing_factor` is limited to `0.0..=1.0`; NaN counts as `0.0`, which
+    /// leaves the point where it is.
     pub fn smooth_point(
         points: &[Point2D],
         index: usize,
@@ -195,7 +203,7 @@ impl CurveInterpolator {
         let next = points[index + 1];
 
         // Apply smoothing using weighted average
-        let factor = smoothing_factor.clamp(0.0, 1.0);
+        let factor = clamp_unit(smoothing_factor);
         let smoothed_x = curr.x * (1.0 - factor) + (prev.x + next.x) * 0.5 * factor;
         let smoothed_y = curr.y * (1.0 - factor) + (prev.y + next.y) * 0.5 * factor;
 
