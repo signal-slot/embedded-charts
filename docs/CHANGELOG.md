@@ -347,6 +347,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/BENCHMARK_TRACKING.md` now lists the `chart_types_draw` benchmark and drops an unverified thumbv7em line; `benches/README.md` links its CI section.
 - docs/CONTRIBUTING.md: corrected the MSRV (1.88.0), the lint and pull request commands, the project layout and the `--no-default-features` instructions (`cargo build`, since three lib tests fail under `cargo test --no-default-features`), and removed the link to the nonexistent docs/RELEASE_CHECKLIST.md.
 - README examples are compiled as doctests (`cargo test --doc`) and updated for the narrowed prelude.
+- **More legend behaviour is under test** (`tests/legend_draw_gaps.rs`): `is_empty`, `visible_entry_count`, borders that draw nothing, the layout rectangles of both renderers and `DefaultLegendRenderer::render_entry`. Nothing changes for users.
 
 ## [0.4.0] - 2026-12-13
 
