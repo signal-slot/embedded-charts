@@ -1259,11 +1259,15 @@ where
         self
     }
 
-    /// Set the chart title
+    /// Set the chart title, replacing an earlier one.
+    ///
+    /// The title holds at most 64 bytes of UTF-8. A longer one is cut to its
+    /// longest prefix of at most 64 bytes that ends between two characters.
+    ///
+    /// The gauge stores the title in its [`ChartConfig`] but does not draw
+    /// it.
     pub fn with_title(mut self, title: &str) -> Self {
-        if let Ok(title_string) = heapless::String::try_from(title) {
-            self.config.title = Some(title_string);
-        }
+        self.config.title = Some(shortened_title(title));
         self
     }
 
@@ -1302,6 +1306,19 @@ where
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The longest prefix of `title` that fits the title buffer and ends at a
+/// character boundary.
+fn shortened_title(title: &str) -> heapless::String<64> {
+    let mut shortened = heapless::String::new();
+    for c in title.chars() {
+        // Fails, leaving the string as it was, when `c` does not fit.
+        if shortened.push(c).is_err() {
+            break;
+        }
+    }
+    shortened
 }
 
 /// Largest radius whose arcs are drawn as line segments (2^14): keeps the
