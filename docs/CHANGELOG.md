@@ -155,6 +155,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`HeatmapChart` no longer panics on extreme gaps, margins or viewport corners:** `cell_size` overflowed `u32` on `cell_gap * (cols - 1)` and `left + right` margins, and `draw` overflowed `i32` placing cells (or filling the background) for viewports near `i32::MAX`. Sizes now saturate and cells that do not fit the `i32` plane are skipped.
 
 - **`calculate_bounds` skips points with a NaN coordinate:** a NaN first point used to make every min/max NaN; a series of only NaN points now returns `InsufficientData`.
+- **`DataBounds::new` rejects NaN limits** with `InvalidDataPoint`, as it does reversed ones. It used to accept them, and `merge` then gave a result that depended on the order of its arguments.
 - **`SlidingWindowSeries::push` no longer panics with capacity 0:** it indexed an empty buffer (and took `% 0`); a zero-capacity window now ignores pushes.
 - **Error bars no longer overflow for viewports or margins near the `i32`/`u32` limits** (`ErrorBarRenderer::to_screen`/`draw` and axis-aligned line rectangles): coordinates now saturate instead of panicking in debug builds.
 - **Error bar whiskers and caps are clipped to the viewport when the data bounds are inverted (`min > max`) or the error is huge:** a whisker used to be drawn billions of pixels long, far outside the viewport.
