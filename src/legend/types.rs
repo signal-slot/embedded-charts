@@ -618,7 +618,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width
@@ -705,7 +705,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width
@@ -886,7 +886,7 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width

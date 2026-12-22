@@ -270,9 +270,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
                     .map(|e| {
                         sp.symbol_width
                             .saturating_add(sp.symbol_text_gap)
-                            .saturating_add(
-                                (e.label.len() as u32).saturating_mul(self.style.text.char_width),
-                            )
+                            .saturating_add(text_width(&e.label, self.style.text.char_width))
                     })
                     .fold(0u32, |a, w| a.saturating_add(w));
                 let spacing_width = (n - 1).saturating_mul(sp.entry_spacing);
@@ -280,6 +278,11 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
             }
         }
     }
+}
+
+/// Width of `label` in a fixed-width font: one `char_width` cell per character.
+pub(crate) fn text_width(label: &str, char_width: u32) -> u32 {
+    (label.chars().count() as u32).saturating_mul(char_width)
 }
 
 impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
@@ -310,7 +313,7 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width
