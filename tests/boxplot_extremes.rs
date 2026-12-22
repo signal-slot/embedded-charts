@@ -71,3 +71,66 @@ fn quartiles_of_the_widest_samples_are_finite_and_ordered() {
         assert_eq!((s.min, s.max), (sorted[0], sorted[sorted.len() - 1]));
     }
 }
+
+// Drawing a span wider than f32::MAX -----------------------------------------
+
+const VIEW: Size = Size::new(60, 41);
+
+fn chart(range: Option<(f32, f32)>) -> BoxPlotChart<Rgb565> {
+    let mut b = BoxPlotChart::<Rgb565>::builder()
+        .margins(Margins::all(0))
+        .background_color(Rgb565::WHITE);
+    if let Some((lo, hi)) = range {
+        b = b.value_range(lo, hi);
+    }
+    b.build().unwrap()
+}
+
+fn render(stats: &[BoxPlotStats], range: Option<(f32, f32)>) -> Vec<(Rectangle, Rgb565)> {
+    let mut data = BoxPlotData::<8>::new();
+    for &s in stats {
+        data.push(s).unwrap();
+    }
+    let mut t = Fills::default();
+    chart(range)
+        .draw(&data, Rectangle::new(Point::zero(), VIEW), &mut t)
+        .unwrap();
+    t.rects
+}
+
+fn stats(v: [f32; 5]) -> BoxPlotStats {
+    BoxPlotStats::new(v[0], v[1], v[2], v[3], v[4]).unwrap()
+}
+
+const HUGE: [[f32; 5]; 3] = [
+    [-3e38, -1.5e38, 0.0, 1.5e38, 3e38],
+    [-2e38, -1e38, 5e37, 2e38, 2.5e38],
+    [0.0, 1e37, 2e37, 1e38, 3e38],
+];
+
+/// 2^-120: an exact scaling that brings 3e38 down to about 226.
+fn small(v: f32) -> f32 {
+    v * f32::from_bits((127 - 120) << 23)
+}
+
+fn assert_same_shape_as_scaled(range: Option<(f32, f32)>) {
+    let huge = HUGE.map(stats);
+    let scaled = HUGE.map(|c| stats(c.map(small)));
+    let scaled_range = range.map(|(lo, hi)| (small(lo), small(hi)));
+    let expected = render(&scaled, scaled_range);
+    // Guard against comparing two flat pictures.
+    assert!(expected[1..].iter().any(|(r, _)| r.top_left.y == 0));
+    assert_eq!(render(&huge, range), expected);
+}
+
+#[test]
+fn huge_automatic_range_has_the_shape_of_scaled_data() {
+    assert_same_shape_as_scaled(None);
+}
+
+#[test]
+fn huge_fixed_range_has_the_shape_of_scaled_data() {
+    assert_same_shape_as_scaled(Some((-3e38, 3e38)));
+    // Narrower than the data: values outside are clipped.
+    assert_same_shape_as_scaled(Some((-2.5e38, 1e38)));
+}

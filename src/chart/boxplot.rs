@@ -336,8 +336,16 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             .y
             .saturating_add(h.min(i32::MAX as u32) as i32 - 1);
         let span = (h - 1) as f32;
+        // `hi - lo` overflows for a range wider than `f32::MAX`. Halving every
+        // term keeps the ratio and brings the differences back in range.
+        let wide = !(hi - lo).is_finite();
         let map_y = |v: f32| -> i32 {
-            let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+            let t = if wide {
+                (v * 0.5 - lo * 0.5) / (hi * 0.5 - lo * 0.5)
+            } else {
+                (v - lo) / (hi - lo)
+            }
+            .clamp(0.0, 1.0);
             bottom.saturating_sub((t * span + 0.5) as i32)
         };
 
