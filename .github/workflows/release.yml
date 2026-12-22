@@ -12,12 +12,12 @@ name: Release
 #    - no_std compatibility
 #    - Feature combinations
 #    - Security audit
+#    - docs.rs build (docs.rs publishes the documentation itself)
 #
 # 2. Release Activities (only if ALL checks pass):
 #    - Create GitHub release with changelog
 #    - Publish to crates.io
 #    - Build and upload release artifacts
-#    - Publish documentation
 #    - Post-release verification
 #
 # IMPORTANT: The release will be completely blocked if ANY check fails.
@@ -154,11 +154,33 @@ jobs:
     - name: Run security audit
       run: cargo audit
 
+  # Verify docs.rs build
+  verify-docs-rs:
+    name: Verify docs.rs Build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+    
+    - name: Install system dependencies
+      run: |
+        bash scripts/apt_install.sh libsdl2-dev
+    
+    - name: Simulate docs.rs build
+      run: |
+        # Simulate the docs.rs environment
+        cargo doc --all-features --no-deps
+      env:
+        RUSTDOCFLAGS: "--cfg docsrs"
+        DOCS_RS: 1
+
   # Consolidated CI check that depends on all quality checks
   all-checks-passed:
     name: All Checks Passed
     runs-on: ubuntu-latest
-    needs: [version-check, formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check]
+    needs: [version-check, formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
     steps:
     - name: All checks passed
       run: echo "✅ All quality checks passed!"
@@ -251,69 +273,6 @@ jobs:
       run: cargo publish --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
       env:
         CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-
-  # Build and upload documentation
-  publish-docs:
-    name: Publish Documentation
-    runs-on: ubuntu-latest
-    needs: [all-checks-passed, create-release]
-    steps:
-    - uses: actions/checkout@v7
-    
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-    
-    - name: Cache cargo registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-docs-release-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-docs-release-
-          ${{ runner.os }}-cargo-
-    
-    - name: Install system dependencies
-      run: |
-        bash scripts/apt_install.sh libsdl2-dev
-    
-    - name: Build documentation
-      run: |
-        cargo doc --all-features --no-deps
-        echo '<meta http-equiv="refresh" content="0; url=embedded_charts">' > target/doc/index.html
-    
-    - name: Deploy to GitHub Pages
-      uses: peaceiris/actions-gh-pages@v4
-      if: github.ref == 'refs/heads/main'
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_dir: ./target/doc
-        destination_dir: docs
-
-  # Verify docs.rs build
-  verify-docs-rs:
-    name: Verify docs.rs Build
-    runs-on: ubuntu-latest
-    needs: all-checks-passed
-    steps:
-    - uses: actions/checkout@v7
-    
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-    
-    - name: Install system dependencies
-      run: |
-        bash scripts/apt_install.sh libsdl2-dev
-    
-    - name: Simulate docs.rs build
-      run: |
-        # Simulate the docs.rs environment
-        cargo doc --all-features --no-deps
-      env:
-        RUSTDOCFLAGS: "--cfg docsrs"
-        DOCS_RS: 1
 
   # Create release artifacts
   build-artifacts:
@@ -449,7 +408,7 @@ jobs:
   release-complete:
     name: Release Complete
     runs-on: ubuntu-latest
-    needs: [create-release, publish-crates, publish-docs, build-artifacts, post-release-check]
+    needs: [create-release, publish-crates, build-artifacts, post-release-check]
     steps:
     - name: Release Summary
       run: |
@@ -457,7 +416,6 @@ jobs:
         echo ""
         echo "✅ All quality checks passed"
         echo "✅ Published to crates.io"
-        echo "✅ Documentation published"
         echo "✅ Release artifacts created for all platforms"
         echo "✅ Post-release verification completed"
         echo ""
