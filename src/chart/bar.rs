@@ -11,7 +11,8 @@
 //! - **Multi-color support**: Up to 16 different bar colors with automatic cycling
 //! - **Customizable spacing**: Configurable spacing between bars
 //! - **Border styling**: Optional borders with customizable styles
-//! - **Stacked bars**: Support for stacked bar charts (feature-gated)
+//! - **Stacked bars**: Not drawn by `BarChart`; use `AnimatedStackedBarChart`
+//!   (feature `stacked-charts`)
 //! - **Memory efficient**: Static allocation with compile-time bounds
 //!
 //! # Anti-aliasing
@@ -60,7 +61,7 @@
 //! let border_style = BorderStyle::new(line_style);
 //! let chart = BarChart::builder()
 //!     .orientation(BarOrientation::Horizontal)
-//!     .bar_width(BarWidth::Percentage(0.8)) // 80% of available space
+//!     .bar_width(BarWidth::Percentage(0.8)) // 80% of each bar's slot
 //!     .spacing(5)
 //!     .with_border(border_style)
 //!     .colors(&[Rgb565::BLUE, Rgb565::RED, Rgb565::GREEN])
@@ -114,7 +115,8 @@ use heapless::Vec;
 /// - Flexible bar width options (fixed, proportional, automatic)
 /// - Multi-color support with automatic color cycling
 /// - Customizable spacing and borders
-/// - Support for stacked bars (feature-gated)
+/// - No stacking: for stacked bars use `AnimatedStackedBarChart` (feature
+///   `stacked-charts`)
 /// - Memory-efficient static allocation
 ///
 /// # Memory Usage
@@ -202,10 +204,9 @@ pub struct BarChartStyle<C: PixelColor> {
     /// When `Some`, draws borders around each bar with the specified style.
     /// When `None`, bars are drawn without borders.
     pub border: Option<BorderStyle<C>>,
-    /// Whether bars should be stacked.
-    ///
-    /// When `true`, multiple data series are stacked on top of each other.
-    /// When `false`, series are displayed side by side.
+    /// Has no effect: `BarChart` draws a single data series, so there is
+    /// nothing to stack. For stacked bars use `AnimatedStackedBarChart`
+    /// (feature `stacked-charts`).
     pub stacked: bool,
 }
 
@@ -252,7 +253,7 @@ pub enum BarOrientation {
 /// // Fixed width bars
 /// let fixed = BarWidth::Fixed(20); // 20 pixels wide
 ///
-/// // Percentage width (80% of available space per bar)
+/// // Percentage width (80% of the slot of each bar)
 /// let percentage = BarWidth::Percentage(0.8);
 ///
 /// // Automatic width calculation
@@ -276,9 +277,16 @@ pub enum BarWidth {
     Fixed(u32),
     /// Percentage of available space per bar (0.0 to 1.0).
     ///
-    /// Each bar will occupy the specified percentage of the space allocated
-    /// to it. For example, 0.8 means each bar uses 80% of its allocated space,
-    /// leaving 20% for spacing.
+    /// Each bar gets a slot of `(available size - total spacing) / number of
+    /// bars` pixels, rounded down, where the available size is the width of the
+    /// draw area for vertical bars and its height for horizontal bars. The bar
+    /// takes this share of its slot, rounded down, and is centred in it. For
+    /// example, 0.8 means each bar uses 80% of its slot, leaving 20% empty.
+    ///
+    /// Values are clamped to `0.0..=1.0`; 0.0 and NaN draw no bar. A share
+    /// above 0 is at least 1 pixel wide. If the slot would be less than 1
+    /// pixel, bars are 1 pixel wide with the spacing between them, and those
+    /// past the end of the draw area are not drawn.
     ///
     /// # Examples
     ///
@@ -447,31 +455,39 @@ where
             return Ok(());
         }
 
-        // Calculate bar width
-        let bar_width = match self.style.bar_width {
-            BarWidth::Fixed(width) => width,
+        // Calculate bar width, its offset from where the bar's space starts,
+        // and the distance from one bar to the next
+        let available_width = match self.orientation {
+            BarOrientation::Vertical => draw_area.size.width,
+            BarOrientation::Horizontal => draw_area.size.height,
+        };
+        let total_spacing = self
+            .style
+            .spacing
+            .saturating_mul((data_count as u32).saturating_sub(1));
+        let slot_width = available_width.saturating_sub(total_spacing) / data_count as u32;
+        let (bar_width, offset, step) = match self.style.bar_width {
+            BarWidth::Fixed(width) => (width, 0, width),
             BarWidth::Percentage(pct) => {
-                let available_width = match self.orientation {
-                    BarOrientation::Vertical => draw_area.size.width,
-                    BarOrientation::Horizontal => draw_area.size.height,
+                let share = pct.clamp(0.0, 1.0);
+                // A share above zero is at least one pixel wide, and then the
+                // slot is too: bars with no whole pixel to share follow each
+                // other and are clipped at the end of the draw area.
+                let (min_width, slot) = if share > 0.0 {
+                    (1, slot_width.max(1))
+                } else {
+                    (0, slot_width)
                 };
-                (available_width as f32 * pct.clamp(0.0, 1.0)) as u32
+                let width = ((slot as f32 * share) as u32).max(min_width).min(slot);
+                (width, (slot - width) / 2, slot)
             }
             BarWidth::Auto => {
-                let available_width = match self.orientation {
-                    BarOrientation::Vertical => draw_area.size.width,
-                    BarOrientation::Horizontal => draw_area.size.height,
-                };
-                let total_spacing = self
-                    .style
-                    .spacing
-                    .saturating_mul((data_count as u32).saturating_sub(1));
-                let calculated_width =
-                    (available_width.saturating_sub(total_spacing)) / data_count as u32;
                 // Ensure minimum bar width for visibility
-                calculated_width.max(5)
+                let width = slot_width.max(5);
+                (width, 0, width)
             }
         };
+        let step = step as i64 + self.style.spacing as i64;
 
         // Nothing to draw in an empty draw area (viewport smaller than margins)
         if draw_area.size.width == 0 || draw_area.size.height == 0 {
@@ -497,14 +513,14 @@ where
             return Ok(());
         }
 
-        let mut current_pos: i64 = 0;
+        let mut current_pos: i64 = offset as i64;
         for (index, point) in data.iter().enumerate() {
             // Normalize Y value (0.0 to 1.0); a bar whose value is not finite
             // (NaN, ±inf) has no height and is skipped.
             let norm_y = match Self::normalize(point.y(), min_y, max_y) {
                 Some(n) => n,
                 None => {
-                    current_pos += bar_width as i64 + self.style.spacing as i64;
+                    current_pos += step;
                     continue;
                 }
             };
@@ -544,7 +560,7 @@ where
             );
 
             self.draw_bar(bar_rect, index, target)?;
-            current_pos += bar_width as i64 + self.style.spacing as i64;
+            current_pos += step;
         }
 
         Ok(())
@@ -758,7 +774,9 @@ where
         self
     }
 
-    /// Enable stacked bars
+    /// Set [`BarChartStyle::stacked`]. It has no effect: the chart draws a
+    /// single data series. For stacked bars use `AnimatedStackedBarChart`
+    /// (feature `stacked-charts`).
     pub fn stacked(mut self, stacked: bool) -> Self {
         self.style.stacked = stacked;
         self
@@ -1083,7 +1101,9 @@ where
         self
     }
 
-    /// Enable stacked bars
+    /// Set [`BarChartStyle::stacked`]. It has no effect: the chart draws a
+    /// single data series. For stacked bars use `AnimatedStackedBarChart`
+    /// (feature `stacked-charts`).
     pub fn stacked(mut self, stacked: bool) -> Self {
         self.base_builder = self.base_builder.stacked(stacked);
         self
