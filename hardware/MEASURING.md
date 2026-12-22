@@ -66,9 +66,11 @@ progress**: the UART FIFO is 128 bytes and is not read until `END`.
 > **Which `END`.** `scn` and `opt` answer with `OK ...` and then a bare `END`;
 > `run <n>` ends with `END n=<n>` (n = runs that printed a line). Every
 > non-empty command ends with a line starting with `END`, so wait for that,
-> not for a bare `END`. `hardware/run.sh` currently waits for a bare `END`,
-> so use it for `list` and `std`, not for `run <n>`, until it accepts
-> `END n=<n>`.
+> not for a bare `END`. `hardware/run.sh` does so (it accepts `END` and
+> `END n=<n>`), so it can send every command here, `run <n>` included. Each
+> call of the script restarts the firmware, so give `scn`, `opt` and their
+> `run` in one call, separated by `;`, for example
+> `hardware/run.sh frdm-mcxa153 'scn k_sqrt; opt sqrt off; run 25'`.
 >
 > **Checksums.** `fnv=` in the `RUN scn=...` lines is described below. The
 > `fnv=` printed by `hardware/camera-check/render` (`REF scn=... fnv=`) is a
