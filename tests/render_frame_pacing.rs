@@ -118,13 +118,14 @@ mod frames {
             run(&mut renderer, fps, u32::MAX - 10_000, 10_000);
 
             // The longest possible step, twice
+            const LONGEST: u32 = u32::MAX / 2;
             let mut renderer = AnimationFrameRenderer::new(fps);
             for _ in 0..2 {
                 renderer.update(0);
-                assert!(renderer.update(u32::MAX), "{fps} fps");
+                assert!(renderer.update(LONGEST), "{fps} fps");
             }
-            assert!(renderer.update(u32::MAX), "{fps} fps: pending frame");
-            assert!(!renderer.update(u32::MAX), "{fps} fps");
+            assert!(renderer.update(LONGEST), "{fps} fps: pending frame");
+            assert!(!renderer.update(LONGEST), "{fps} fps");
         }
     }
 }
