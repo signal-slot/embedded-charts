@@ -9,6 +9,49 @@ fn offset(base: i32, delta: i64) -> i32 {
     (i64::from(base) + delta).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// `value` rounded up, saturated to the `i64` range. `value` must not be NaN.
+/// (`f64::ceil` is not in `core` on the MSRV.)
+fn ceil_to_i64(value: f64) -> i64 {
+    let truncated = value as i64;
+    if (truncated as f64) < value {
+        truncated.saturating_add(1)
+    } else {
+        truncated
+    }
+}
+
+/// One axis of [`Viewport::visible_data_bounds`]: the start and length of the
+/// visible part of the data, and whether nothing of it is visible.
+fn visible_axis(
+    data_start: i32,
+    data_size: u32,
+    area_size: u32,
+    zoom: f32,
+    pan: i32,
+) -> (i32, u32, bool) {
+    if area_size == 0 {
+        return (data_start, 0, true);
+    }
+    if data_size == 0 {
+        return (data_start, 0, false);
+    }
+
+    // Screen pixels covered by the whole zoomed data range.
+    let pixels = f64::from(zoom) * f64::from(area_size);
+    // The data offset that lands `screen` pixels after the start of the area.
+    let data_offset = |screen: i64| {
+        let value = screen as f64 * f64::from(data_size) / pixels;
+        ceil_to_i64(value).clamp(0, i64::from(data_size))
+    };
+    let pan = i64::from(pan);
+    let start = data_offset(-pan);
+    let end = data_offset(i64::from(area_size) - pan);
+
+    // Data coordinates past `i32::MAX` do not exist.
+    let empty = start >= end || i64::from(data_start) + start > i64::from(i32::MAX);
+    (offset(data_start, start), (end - start) as u32, empty)
+}
+
 /// Layout manager for chart components
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -330,10 +373,64 @@ impl Viewport {
     }
 
     /// Get the visible data bounds for the current viewport
+    ///
+    /// The inverse of [`transform_point`](Self::transform_point): the part of
+    /// `full_data_bounds` whose integer data coordinates land on pixels of
+    /// [`area`](Self::area). Each axis is the half-open range `top_left` to
+    /// `top_left + size`, clipped to `full_data_bounds`. A zoom of 1 with no
+    /// offset and a non-empty area gives `full_data_bounds` itself. The result
+    /// does not depend on the selected math backend.
+    ///
+    /// # Special cases
+    ///
+    /// - **Unusable zoom** (NaN, infinite, zero or negative, possible by writing
+    ///   the [`zoom`](Self::zoom) field): `full_data_bounds`, whatever the area
+    ///   and offset, so that a bad zoom never culls data.
+    /// - **Nothing visible** (zero-size area, view panned fully off the data, or
+    ///   a zoom so high that no integer data coordinate is in view): a rectangle
+    ///   of [`Size::zero()`] with its `top_left` inside or on the edge of
+    ///   `full_data_bounds`. This applies even if only one axis shows nothing.
+    /// - **Zero-size data** on an axis: `transform_point` puts such an axis in
+    ///   the middle of the zoomed range, and it is returned unchanged (same
+    ///   `top_left`, size 0) without testing it against the view. The other axis
+    ///   is computed as usual.
+    ///
+    /// # Rounding
+    ///
+    /// `transform_point` computes in `f32`, this method in `f64`, so the two can
+    /// disagree at the edges by up to 1 pixel: a coordinate inside the result
+    /// may map 1 pixel outside the area, and one outside the result may map to
+    /// the outermost pixel of the area. (At a high zoom 1 pixel is less than one
+    /// data unit; at a low zoom it is several.) The tolerance grows beyond
+    /// `f32`'s 24-bit integer precision, that is for data ranges over
+    /// 16,777,216, or when the offset and zoomed positions reach millions of
+    /// pixels.
     pub fn visible_data_bounds(&self, full_data_bounds: Rectangle) -> Rectangle {
-        // This is a simplified implementation
-        // In a full implementation, you'd calculate the actual visible bounds based on zoom and offset
-        full_data_bounds
+        if !(self.zoom > 0.0 && self.zoom.is_finite()) {
+            return full_data_bounds;
+        }
+
+        let (x, width, no_x) = visible_axis(
+            full_data_bounds.top_left.x,
+            full_data_bounds.size.width,
+            self.area.size.width,
+            self.zoom,
+            self.offset.x,
+        );
+        let (y, height, no_y) = visible_axis(
+            full_data_bounds.top_left.y,
+            full_data_bounds.size.height,
+            self.area.size.height,
+            self.zoom,
+            self.offset.y,
+        );
+
+        let size = if no_x || no_y {
+            Size::zero()
+        } else {
+            Size::new(width, height)
+        };
+        Rectangle::new(Point::new(x, y), size)
     }
 }
 

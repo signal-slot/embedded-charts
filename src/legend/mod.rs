@@ -110,6 +110,7 @@
 pub mod builder;
 pub mod position;
 pub mod style;
+mod symbol;
 pub mod traits;
 pub mod types;
 
@@ -324,7 +325,7 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle as EgRectangle};
+        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
 
         match &self.entry_type {
             LegendEntryType::Line { color, .. } => {
@@ -343,24 +344,18 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
                     .draw(target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
-            LegendEntryType::Custom {
-                color,
-                shape: _,
-                size,
-            } => {
+            LegendEntryType::Custom { color, shape, size } => {
                 let symbol_size = (*size)
                     .min(bounds.size.width)
                     .min(bounds.size.height)
                     .min(crate::legend::MAX_SYMBOL_SIZE);
                 let center = crate::legend::center_of(bounds);
                 if !crate::legend::is_drawable_coord(center) {
-                    // embedded-graphics circles overflow `i32` this far out.
+                    // Symbol arithmetic overflows `i32` this far out.
                     return Ok(());
                 }
 
-                Circle::with_center(center, symbol_size)
-                    .into_styled(PrimitiveStyle::with_fill(*color))
-                    .draw(target)
+                crate::legend::symbol::draw_symbol(*shape, center, symbol_size, *color, target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
         }

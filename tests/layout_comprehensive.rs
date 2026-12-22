@@ -418,7 +418,7 @@ fn test_viewport_visible_data_bounds() {
     let full_bounds = Rectangle::new(Point::new(-100, -50), Size::new(400, 200));
     let visible_bounds = viewport.visible_data_bounds(full_bounds);
 
-    // Current implementation just returns full bounds
+    // Zoom 1 without an offset shows all of the data
     assert_eq!(visible_bounds, full_bounds);
 }
 

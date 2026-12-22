@@ -26,12 +26,26 @@ impl SimpleDashboard {
     }
 
     /// Calculate viewport for a specific grid position
+    ///
+    /// The position and span are not checked against the grid. One that lies
+    /// or reaches outside the grid gives a rectangle outside `total_viewport`;
+    /// it is not clipped and no error is reported.
     pub fn get_viewport(&self, position: GridPosition, total_viewport: Rectangle) -> Rectangle {
         self.grid
             .calculate_cell_viewport(total_viewport, position, self.spacing)
     }
 
     /// Calculate all viewports for a given number of panels
+    ///
+    /// Returns one rectangle per panel, filling cells in row-major order. A
+    /// `panel_count` of zero gives an empty list.
+    ///
+    /// # Errors
+    ///
+    /// - `InvalidConfiguration` if `panel_count` is larger than `rows * cols`.
+    /// - `MemoryFull` if the panels fit the grid but `panel_count` exceeds `N`.
+    ///
+    /// When both limits are exceeded the result is `InvalidConfiguration`.
     pub fn get_all_viewports<const N: usize>(
         &self,
         total_viewport: Rectangle,
