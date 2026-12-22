@@ -783,9 +783,8 @@ pub struct PrimitiveRenderer;
 impl PrimitiveRenderer {
     /// Draw a triangle
     ///
-    /// A gradient or pattern spans the bounding box of the three points, covers
-    /// the pixels a solid fill covers and has the stroke on top. A solid fill is
-    /// drawn over the inner half of the stroke.
+    /// A gradient or pattern spans the bounding box of the three points and
+    /// covers the pixels a solid fill covers. The stroke is on top of every fill.
     pub fn draw_triangle<C, D>(
         p1: Point,
         p2: Point,
@@ -798,10 +797,12 @@ impl PrimitiveRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        let mut fill_style = fill_style;
-        if let Some(fill) = fill_style.filter(|fill| fill.solid_color().is_none()) {
-            Self::fill_triangle_pattern(p1, p2, p3, fill, target)?;
-            fill_style = None;
+        if let Some(fill) = fill_style {
+            if fill.solid_color().is_some() {
+                Self::fill_triangle(p1, p2, p3, fill, target)?;
+            } else {
+                Self::fill_triangle_pattern(p1, p2, p3, fill, target)?;
+            }
         }
 
         // For simplicity, draw triangle as three lines
@@ -811,11 +812,6 @@ impl PrimitiveRenderer {
             ChartRenderer::draw_line(p1, p2, &line_style, target)?;
             ChartRenderer::draw_line(p2, p3, &line_style, target)?;
             ChartRenderer::draw_line(p3, p1, &line_style, target)?;
-        }
-
-        // Fill triangle using scanline algorithm
-        if let Some(fill) = fill_style {
-            Self::fill_triangle(p1, p2, p3, fill, target)?;
         }
 
         Ok(())
