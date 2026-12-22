@@ -140,3 +140,67 @@ fn huge_caps_span_the_viewport() {
         assert_eq!(fills[4], rect(10, 0, 1, 41), "cap {cap}");
     }
 }
+
+/// A bound that is NaN or infinite cannot place a point, so nothing is drawn.
+#[test]
+fn bounds_that_are_not_finite_draw_nothing() {
+    let renderer = ErrorBarRenderer::builder()
+        .color(BinaryColor::On)
+        .margins(Margins::all(4))
+        .build();
+    let mut data = ErrorBarData::<1>::new();
+    let error = ErrorValue::symmetric(1.0).with_x(1.0);
+    data.push(ErrorPoint::new(Point2D::new(5.0, 5.0), error))
+        .unwrap();
+    let viewport = Rectangle::new(Point::zero(), Size::new(41, 41));
+    let finite = [0.0, 10.0, 0.0, 10.0];
+    let draw = |[min_x, max_x, min_y, max_y]: [f32; 4]| {
+        let bounds = DataBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        };
+        let mut target = Recorder::default();
+        let result = renderer.draw_with_bounds(&data, viewport, &bounds, &mut target);
+        assert_eq!(result, Ok(()), "{bounds:?}");
+        target.fills
+    };
+    assert!(!draw(finite).is_empty());
+    let invalid = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    for bad in invalid {
+        for side in 0..4 {
+            let mut b = finite;
+            b[side] = bad;
+            assert_eq!(draw(b), [], "{b:?}");
+        }
+    }
+    assert_eq!(draw([f32::NEG_INFINITY, f32::INFINITY, 0.0, 10.0]), []);
+    assert_eq!(draw([0.0, 10.0, f32::NEG_INFINITY, f32::INFINITY]), []);
+}
+
+/// The same for bounds set on the builder and used by `draw`; with no data the
+/// error is still reported.
+#[test]
+fn configured_bounds_that_are_not_finite_draw_nothing() {
+    let renderer = ErrorBarRenderer::builder()
+        .color(BinaryColor::On)
+        .bounds(DataBounds {
+            min_x: f32::NEG_INFINITY,
+            max_x: f32::INFINITY,
+            min_y: 0.0,
+            max_y: 10.0,
+        })
+        .build();
+    let viewport = Rectangle::new(Point::zero(), Size::new(41, 41));
+    let mut target = Recorder::default();
+    let mut data = ErrorBarData::<1>::new();
+    assert!(renderer.draw(&data, viewport, &mut target).is_err());
+    data.push(ErrorPoint::new(
+        Point2D::new(5.0, 5.0),
+        ErrorValue::symmetric(1.0),
+    ))
+    .unwrap();
+    assert_eq!(renderer.draw(&data, viewport, &mut target), Ok(()));
+    assert_eq!(target.fills, []);
+}

@@ -356,6 +356,15 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     /// Draw with explicit data bounds (e.g. those of the chart underneath).
     /// Whiskers and caps, with their whole stroke width, are clipped to the
     /// viewport; a cap whose whisker end is clipped is omitted.
+    ///
+    /// If any of the four bounds is NaN or infinite, no point can be placed:
+    /// nothing is drawn and the result is `Ok`. This holds for
+    /// [`Self::draw`] with configured bounds too.
+    ///
+    /// # Errors
+    ///
+    /// [`ChartError::InsufficientData`] if `data` has no points, and
+    /// [`ChartError::RenderingError`] if the target fails.
     pub fn draw_with_bounds<D, const N: usize>(
         &self,
         data: &ErrorBarData<N>,
@@ -368,6 +377,13 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     {
         if data.is_empty() {
             return Err(ChartError::InsufficientData);
+        }
+        let b = bounds;
+        if [b.min_x, b.max_x, b.min_y, b.max_y]
+            .iter()
+            .any(|v| !v.is_finite())
+        {
+            return Ok(());
         }
         let width = Self::draw_line_width(self.style.line_width);
         let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
