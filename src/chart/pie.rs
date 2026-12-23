@@ -609,7 +609,19 @@ where
             if inner > 0.0 && d <= inner - 0.5 {
                 return None;
             }
-            Some((Some(d), radial_coverage(d, radius, inner)))
+            let coverage = radial_coverage(d, radius, inner);
+            // `d` is a little long, at some radii from about 350 by more than
+            // half a pixel, which would leave pixels at the rim undrawn.
+            // Their true coverage is `(rim_sq - d2) / (radius + 0.5 + d)`,
+            // and `d` is `radius + 0.5` to well within a percent.
+            if coverage <= 0.0 {
+                let rim = radius + 0.5;
+                let exact = (rim * rim - d2) / (2.0 * rim);
+                if exact >= MIN_RIM_COVERAGE {
+                    return Some((Some(d), exact.min(1.0)));
+                }
+            }
+            Some((Some(d), coverage))
         };
         // Offset (dx, dy) in mathematical orientation (y up) for the wedge
         // test. The centre pixel goes with the direction just clockwise of
@@ -764,6 +776,12 @@ where
         Ok(true)
     }
 }
+
+/// Pixels of an anti-aliased pie covered at least this much by its disc are
+/// always drawn. Fainter ones at the rim may be left out where the approximate
+/// square root puts them outside.
+#[cfg(feature = "anti-aliasing")]
+const MIN_RIM_COVERAGE: f32 = 0.125;
 
 /// Fixed-point scale of the slice direction vectors (2^20).
 ///
