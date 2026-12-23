@@ -1,0 +1,90 @@
+name: Stack Usage
+
+# Stack use of the paths that the "Stack Usage (QEMU Cortex-M33)" job in ci.yml
+# does not measure: scripts/stack_usage_data.sh (data, animation, interaction)
+# and scripts/stack_usage_charts.sh (the other chart types). Both run on QEMU,
+# with the default floating-point math backend. A script fails when its crate
+# does not build or run, a scenario reports an error, the number of scenarios
+# changes, or a scenario is over --max. Check values are not compared.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+    - 'src/**'
+    - 'Cargo.toml'
+    - 'scripts/stack_usage_data.sh'
+    - 'scripts/stack_usage_charts.sh'
+    - 'tests/stack-usage-data/**'
+    - 'tests/stack-usage-charts/**'
+    - '.github/workflows/stack-usage.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+    - 'src/**'
+    - 'Cargo.toml'
+    - 'scripts/stack_usage_data.sh'
+    - 'scripts/stack_usage_charts.sh'
+    - 'tests/stack-usage-data/**'
+    - 'tests/stack-usage-charts/**'
+    - '.github/workflows/stack-usage.yml'
+  schedule:
+    # Weekly, so that a new stable Rust or dependency is noticed as well.
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the older run; other runs are
+# never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  stack-usage:
+    name: Stack Usage, data paths and other charts (QEMU Cortex-M33)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          tests/stack-usage-data/target
+          tests/stack-usage-charts/target
+        key: ${{ runner.os }}-cargo-stack-usage-data-charts-${{ hashFiles('tests/stack-usage-data/Cargo.lock', 'tests/stack-usage-charts/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-stack-usage-data-charts-
+
+    - name: Install QEMU
+      run: |
+        bash scripts/apt_install.sh --no-install-recommends qemu-system-arm
+
+    # Each script takes one --max for all of its scenarios: about 10 % above
+    # the largest peak, rounded up to a multiple of 256 bytes. A smaller
+    # scenario can therefore grow unnoticed up to that limit.
+
+    # Limit set by `pipeline` (StreamingDataPipeline<Point2D, 256>):
+    # 18536 bytes at commit 2ca1849.
+    - name: Check stack usage of the data paths
+      run: scripts/stack_usage_data.sh --max 20480
+
+    # Limit set by `stackedline3x16` (stacked lines/area, 3 layers x 16):
+    # 36588 bytes at commit 2ca1849. `stackedbar3x6` is close (36564 bytes).
+    - name: Check stack usage of the other chart types
+      if: ${{ !cancelled() }}
+      run: scripts/stack_usage_charts.sh --max 40448
