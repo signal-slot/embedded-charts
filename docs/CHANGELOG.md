@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Dashed and dotted scatter connections
 - **`ScatterChart` now draws `LinePattern::Dashed` and `LinePattern::Dotted` connections.** Before, every connection line was solid. Dashes are 6 px long with 4 px gaps and dots 2 px with 2 px gaps for line widths up to 2; a wider line of width `w` has dashes of `3w` with gaps of `2w`, and dots of `w` with gaps of `w`. The pattern runs on from one segment to the next and restarts after a point with a NaN or infinite coordinate. Solid lines and markers look as before.
 
+### Scatter chart without a plot area
+- **`ScatterChart` now draws only the background when the margins leave no plot area.** When the margins passed to `draw` use up the width or height of the viewport, markers, connection lines, grid and axes are no longer drawn around the empty area. Errors for empty data and for data without bounds are unchanged.
+
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
