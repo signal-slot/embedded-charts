@@ -5,6 +5,21 @@
 //! after margins. Each category shows a box from `q1` to `q3`, a median line,
 //! whiskers to `min` and `max`, and whisker caps.
 //!
+//! # Boxes one row high
+//!
+//! The median line is one row high and as wide as the box. Over a box that is
+//! itself one row high it would leave nothing of the box, and with the default
+//! white median on a white background the category would vanish. Such a row is
+//! therefore drawn in the box colour only, without the median line. The row
+//! still shows where the median is.
+//!
+//! This goes by the height of the box as drawn: `q1` and `q3` may be equal or
+//! only round to the same row, the plot may be one row high, or a fixed
+//! [`value_range`](BoxPlotChartBuilder::value_range) may have cut a taller box
+//! down to the edge row. Boxes of two or more rows keep their median line. A
+//! median that lies on another row than the box (possible only with unordered
+//! public fields) is drawn too.
+//!
 //! # Whisker caps
 //!
 //! A cap is [`cap_width`](BoxPlotChartBuilder::cap_width) pixels wide, centred
@@ -22,7 +37,8 @@
 //! - a whisker is cut at the plot edge;
 //! - a whisker cap is not drawn if its value (`min` or `max`) is outside;
 //! - the box is cut at the plot edge;
-//! - the median line is drawn only if the median is inside;
+//! - the median line is drawn only if the median is inside (and not over a box
+//!   cut down to one row, see above);
 //! - a category completely outside draws nothing but keeps its slot.
 //!
 //! Values exactly on the range limits count as inside. Nothing marks a clipped
@@ -240,7 +256,7 @@ pub enum BoxWidth {
 pub struct BoxPlotStyle<C: PixelColor> {
     /// Box fill colour
     pub box_color: C,
-    /// Median line colour
+    /// Median line colour (the line is left out on a box one row high)
     pub median_color: C,
     /// Whisker and cap colour
     pub whisker_color: C,
@@ -471,7 +487,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                     self.style.box_color,
                 )?;
             }
-            if !(below(s.median) || above(s.median)) {
+            // The median line would hide all of a box one row high.
+            let hides_box = !outside(s.q1, s.q3) && box_top == box_bottom && y_med == box_top;
+            if !(below(s.median) || above(s.median) || hides_box) {
                 fill(
                     target,
                     Point::new(bx, y_med),
