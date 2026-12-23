@@ -57,6 +57,23 @@ pub trait LegendRenderer<C: PixelColor> {
 
     /// Render the legend to the target display
     ///
+    /// # Entries that do not fit
+    /// [`DefaultLegendRenderer`] and [`StandardLegendRenderer`] place the
+    /// visible entries from the top left of `viewport` and draw an entry only
+    /// if its rectangle lies inside `viewport` in the direction in which the
+    /// entries run: down for a vertical legend, right for a horizontal one.
+    /// The first entry that does not fit ends the legend. This holds for the
+    /// first entry too: in a viewport lower than `style.text.line_height` a
+    /// vertical legend draws its background and border but no entry. A
+    /// viewport at least as large as the legend's
+    /// [`calculate_size`](Legend::calculate_size) holds every visible entry.
+    ///
+    /// Only the running direction is checked, and nothing is clipped: a label
+    /// too long for the width of a vertical legend is not cut, and the entries
+    /// of a horizontal legend are drawn however low the viewport is. The labels
+    /// are 10 px high, so with a `line_height` below 11 a glyph can reach past
+    /// its entry rectangle.
+    ///
     /// # Arguments
     /// * `legend` - The legend to render
     /// * `viewport` - The area to render the legend in
@@ -71,6 +88,14 @@ pub trait LegendRenderer<C: PixelColor> {
         D: DrawTarget<Color = C>;
 
     /// Calculate the layout for legend entries within the viewport
+    ///
+    /// Returns the rectangles of the entries that [`render`](Self::render)
+    /// draws, in order; hidden entries and entries that do not fit have none.
+    ///
+    /// # Errors
+    /// [`ChartError::InvalidConfiguration`](crate::error::ChartError::InvalidConfiguration)
+    /// if more than 8 entries fit, which is all the return value holds.
+    /// `render` has no such limit.
     ///
     /// # Arguments
     /// * `legend` - The legend to calculate layout for
@@ -562,6 +587,9 @@ where
 
 /// Entry bounds computed on the fly (no fixed-capacity buffer), so a legend
 /// of any length is laid out. `calculate_layout` collects them (up to 8).
+///
+/// Ends before the first entry that does not lie inside `viewport` in the
+/// running direction, so `render` and `calculate_layout` use the same entries.
 fn layout_iter<'a>(
     orientation: crate::legend::types::LegendOrientation,
     style: &'a crate::legend::style::LegendStyle<impl PixelColor + 'a>,
@@ -570,24 +598,30 @@ fn layout_iter<'a>(
 ) -> impl Iterator<Item = Rectangle> + 'a {
     use crate::legend::clamp_i32;
     let mut x_offset = 0u64;
-    label_lens.enumerate().map(move |(i, len)| {
+    label_lens.enumerate().map_while(move |(i, len)| {
         let entry_height = style.text.line_height;
         match orientation {
             crate::legend::types::LegendOrientation::Vertical => {
                 let step = entry_height as u64 + style.spacing.entry_spacing as u64;
-                let y_offset = i as u64 * step;
-                Rectangle::new(
-                    Point::new(
-                        viewport.top_left.x,
-                        clamp_i32(
-                            viewport.top_left.y as i64 + y_offset.min(i64::MAX as u64) as i64,
+                let y_offset = (i as u64).saturating_mul(step);
+                let end = y_offset.saturating_add(entry_height as u64);
+                (end <= viewport.size.height as u64).then(|| {
+                    Rectangle::new(
+                        Point::new(
+                            viewport.top_left.x,
+                            clamp_i32(
+                                viewport.top_left.y as i64 + y_offset.min(i64::MAX as u64) as i64,
+                            ),
                         ),
-                    ),
-                    Size::new(viewport.size.width, entry_height),
-                )
+                        Size::new(viewport.size.width, entry_height),
+                    )
+                })
             }
             crate::legend::types::LegendOrientation::Horizontal => {
                 let entry_width = entry_width(&style.spacing, style.text.char_width, len);
+                if x_offset.saturating_add(entry_width as u64) > viewport.size.width as u64 {
+                    return None;
+                }
                 let r = Rectangle::new(
                     Point::new(
                         clamp_i32(
@@ -599,7 +633,7 @@ fn layout_iter<'a>(
                 );
                 x_offset = x_offset
                     .saturating_add(entry_width as u64 + style.spacing.entry_spacing as u64);
-                r
+                Some(r)
             }
         }
     })
@@ -673,16 +707,18 @@ mod entry_cap_tests {
         })
     }
 
+    /// The sixteenth entry would end at row 318, below the viewport's 302.
     #[test]
-    fn sixteen_entries_all_drawn_vertical() {
+    fn sixteen_entries_fifteen_fit_vertical() {
         let (fb, legend) = render(16, LegendOrientation::Vertical);
         let h = legend.style().text.line_height as usize;
         let step = h + legend.style().spacing.entry_spacing as usize;
-        for i in 0..16 {
+        for i in 0..15 {
             let y0 = 2 + i * step;
             let drawn = (y0..y0 + h).any(|y| (2..152).any(|x| fb.0[y * W + x] != 0xFFFF));
             assert!(drawn, "entry {i} has no pixels");
         }
+        assert!(fb.0[302 * W..].iter().all(|&v| v == 0xFFFF));
     }
 
     #[test]
@@ -694,5 +730,6 @@ mod entry_cap_tests {
     }
 
     const PIN_V8: u64 = 0x3eb695af8a636044;
-    const PIN_H8: u64 = 0xf81290e2e15aa02a;
+    /// Three of the eight entries fit the 150 px width.
+    const PIN_H8: u64 = 0x32865816996ff642;
 }
