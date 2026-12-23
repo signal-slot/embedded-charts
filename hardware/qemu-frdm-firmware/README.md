@@ -16,10 +16,11 @@ in the emulator are not measurements.
 ```
 
 Needs `qemu-system-arm` and the Rust target `thumbv8m.main-none-eabi`
-(`rustup target add thumbv8m.main-none-eabi`). Exit status: 0 everything
+(`rustup target add thumbv8m.main-none-eabi`), and Python 3.11 or later. Exit status: 0 everything
 matches; 1 a wrong value, a missing or extra run or answer, a `stack=` value
 missing or over the limit, an unexpected `ERR`, `PANIC`, `HARDFAULT`, a timeout,
-or a build or QEMU failure; 2 a tool is missing.
+a build setting that differs from the firmware's, or a build or QEMU failure; 2
+a tool is missing.
 
 `LOG=<file> ./check.sh` saves the emulator's output, and
 `./check.sh --compare <file>` compares a saved log again without building the
@@ -49,10 +50,13 @@ Different:
   covered.
 - The `shield` feature is declared but not built.
 
-`Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo/config.toml` are copies.
-When the firmware's dependencies, features, profile or flags change, change
-them here too; `check.sh` does not compare them. For the lock file, copy
-`../frdm-mcxa153/Cargo.lock` here and run `cargo build --release` once.
+`Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo/config.toml` are copies, and
+`check.sh` first runs [`settings-check.sh`](settings-check.sh), which names each
+difference from the firmware's settings. Change the copy here to follow the
+firmware (the allowed differences are listed in the script). For a `Cargo.lock`
+difference, for example after a version bump of embedded-charts, run
+`cargo build --release` in `../frdm-mcxa153` if its own lock is out of date,
+then copy that `Cargo.lock` here and run `cargo build --release` once.
 
 ## Charts, stack and over-long line
 
