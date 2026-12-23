@@ -463,7 +463,6 @@ mod line {
         metamorphic!(FILLED);
 
         #[test]
-        #[ignore = "area fill rounds y toward zero, so it differs by a pixel at negative y"]
         fn translation_to_negative_coordinates() {
             check_translation(FILLED, SIZES_AT_NEGATIVE, &NEGATIVE);
         }
@@ -699,7 +698,6 @@ mod curve {
         );
 
         #[test]
-        #[ignore = "area fill rounds y toward zero, so it differs by a pixel at negative y"]
         fn translation_to_negative_coordinates() {
             check_translation(FILLED, SIZES_AT_NEGATIVE, &NEGATIVE);
         }
