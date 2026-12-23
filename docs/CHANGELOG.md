@@ -327,6 +327,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs/CONTRIBUTING.md: corrected the MSRV (1.88.0), the lint and pull request commands, the project layout and the `--no-default-features` instructions (`cargo build`, since three lib tests fail under `cargo test --no-default-features`), and removed the link to the nonexistent docs/RELEASE_CHECKLIST.md.
 - README examples are compiled as doctests (`cargo test --doc`) and updated for the narrowed prelude.
 
+### M5Stack Core Basic firmware start-up
+- **The `hardware/m5stack-core-basic` firmware starts again.** It built, but hung before `main`: with `xtensa-lx-rt` 0.23.0 (through `esp-hal` 1.2.3) and the esp 1.100 toolchain, the code that calls `main` was placed before `Reset` and never reached. Only its `Cargo.lock` changed (`esp-hal` 1.3.0, `esp-bootloader-esp-idf` 0.7.0, `xtensa-lx-rt` 0.24.0); these crates need esp toolchain 1.100 or later. The new `hardware/m5stack-boot-check.sh` boots the firmware in Espressif's QEMU and checks that it answers on the serial port. The evidence is an emulator run, not a board.
+
 ## [0.4.0] - 2026-12-13
 
 ### Breaking changes

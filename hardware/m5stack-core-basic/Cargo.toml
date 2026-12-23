@@ -3,15 +3,19 @@ name = "m5stack-core-basic-demo"
 version = "0.0.0"
 edition = "2021"
 publish = false
-# The installed esp toolchain; the resolver picks crate versions that build on it.
-rust-version = "1.97"
+# The locked esp crates need the esp toolchain 1.100 or newer (espup). With
+# edition 2021, `cargo update` does not use this value to pick versions.
+rust-version = "1.100"
 description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 320x240 over SPI) without an allocator or a frame buffer"
 
 [dependencies]
 # Command protocol, scenarios and the draw-stream checksum, shared with the
-# FRDM-MCXA153 firmware and the host reference. The math backend of
-# embedded-charts is a build-time choice made here: only `floating-point`
-# builds the library as no_std (see hardware/chart-bench/Cargo.toml).
+# FRDM-MCXA153 firmware and the host reference.
+# The math backend is chosen at build time in chart-bench's `features` below
+# (see hardware/chart-bench/Cargo.toml). `floating-point`, `libm-math` and
+# `cordic-math` work here. `fixed-point` and `integer-math` do not compile:
+# src/switches.rs passes Math::sqrt/sin/cos as `f32` functions. Another choice
+# also changes Cargo.lock, so `--locked` fails until the edit is undone.
 chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
 # Already in the graph through chart-bench (same path, features unified there):
 # the `scn`/`opt` switches call `platform`, `render::TFTRenderer` and `Math`
