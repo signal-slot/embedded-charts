@@ -164,15 +164,16 @@ fn horizontal_default_legend_width_counts_characters() {
     }
 }
 
-/// A vertical legend reserves `max_text_width`, so the labels do not matter.
+/// A vertical legend is as wide as its widest label, in characters.
 #[test]
-fn vertical_default_legend_width_does_not_depend_on_labels() {
-    let style: LegendStyle<Rgb565> = LegendStyle::default();
-    let width =
-        style.spacing.symbol_width + style.spacing.symbol_text_gap + style.text.max_text_width;
-    for &(label, _) in LABELS {
+fn vertical_default_legend_width_counts_characters() {
+    for &(label, chars) in LABELS {
         let mut legend = DefaultLegend::<Rgb565>::new(LegendPosition::Right);
         legend.add_entry(label, bar()).unwrap();
-        assert_eq!(legend.calculate_size().width, width, "label {label:?}");
+        assert_eq!(
+            legend.calculate_size().width,
+            expected_width(chars),
+            "label {label:?}"
+        );
     }
 }
