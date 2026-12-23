@@ -257,8 +257,8 @@ mod anti_aliased {
     }
 
     /// The approximate square root is up to an eighth of a percent too long,
-    /// more than half a pixel from about radius 350: pixels on the rim came
-    /// out as beyond it.
+    /// more than half a pixel at some radii from about 350: pixels on the rim
+    /// came out as beyond it.
     #[test]
     fn no_gap_at_the_rim_of_a_large_pie() {
         for radius in [100, 200, 300, 360, 363, 420, 512] {
