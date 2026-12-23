@@ -77,7 +77,7 @@ impl MemoryStats {
         if self.total_allocated == 0 {
             0.0
         } else {
-            (self.used as f32 / self.total_allocated as f32) * 100.0
+            (self.used as f32 * 100.0) / self.total_allocated as f32
         }
     }
 
@@ -594,6 +594,29 @@ mod tests {
             fresh.push(i as i32 * 3 - 7);
             same_window(&reset, &fresh);
         }
+    }
+
+    #[test]
+    fn is_full_only_at_capacity_until_clear_or_reset() {
+        fn run<const N: usize>() {
+            let mut w = ManagedSlidingWindow::<u32, N>::new();
+            for round in 0..2 {
+                for i in 0..2 * N {
+                    assert_eq!(w.is_full(), i >= N, "N={N}, round {round}, push {i}");
+                    w.push(i as u32);
+                }
+                assert!(w.is_full());
+                if round == 0 {
+                    w.clear();
+                } else {
+                    w.reset();
+                }
+                assert!(!w.is_full());
+            }
+        }
+        run::<1>();
+        run::<2>();
+        run::<5>();
     }
 
     #[test]
