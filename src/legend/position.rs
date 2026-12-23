@@ -58,6 +58,9 @@ pub struct LegendMargins {
 }
 
 /// Position calculator for legend layout
+///
+/// Computed corners saturate at `i32::MAX`, so rectangles that reach past it
+/// can overlap.
 #[derive(Debug, Clone)]
 pub struct PositionCalculator {
     /// Chart area (total available space)
@@ -116,6 +119,9 @@ impl PositionCalculator {
     }
 
     /// Calculate the adjusted plot area when legend is positioned outside the chart
+    ///
+    /// A legend and margins larger than the plot area leave it empty along that
+    /// side; for `Top` and `Left` its corner then lies outside the plot area.
     pub fn calculate_adjusted_plot_area(
         &self,
         position: LegendPosition,
@@ -174,6 +180,10 @@ impl PositionCalculator {
     }
 
     /// Check if the legend fits within the available space
+    ///
+    /// Only the edges of the chart area are checked, not the margins to them: a
+    /// legend 92 wide in a chart 100 wide with margins of 8 fits at `Right`,
+    /// leaving nothing of the left margin.
     pub fn validate_legend_fit(
         &self,
         position: LegendPosition,
