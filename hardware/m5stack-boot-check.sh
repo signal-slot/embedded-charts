@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Boots hardware/m5stack-core-basic in Espressif's QEMU (emulated ESP32, chip
-# v3.0) and checks that it starts, answers on the serial port and computes the
-# line, bar and pie scenarios of `std` like the host: the serial log is compared
-# with the reference by hardware/run.sh check, which builds it from
-# hardware/chart-bench with the host's cargo (not the esp toolchain). No board
-# is used. An emulator pass is not an on-board result, and the us= values it
-# prints are not measurements.
+# v3.0) and checks that it starts, answers on the serial port and computes like
+# the host:
+#   - the line, bar and pie scenarios of `std`: that part of the serial log is
+#     compared with the reference by hardware/run.sh check;
+#   - the largest line, bar and pie charts: name, kind, n, radius, ok and draw
+#     of each are compared with the reference;
+#   - k_line: `opt renderer tft` gives the same fnv as `opt renderer none`;
+#   - a line of 81 bytes is refused with `ERR line too long`, and the next
+#     command still answers. Any other ERR fails the check.
+# The references are built during the check from hardware/chart-bench with the
+# host's cargo (not the esp toolchain). No board is used. An emulator pass is
+# not an on-board result, and the us= values it prints are not measurements.
 #
 #   hardware/m5stack-boot-check.sh [ELF]
 #
@@ -187,7 +193,8 @@ mkfifo "$tmp/in"
 exec 3<>"$tmp/in"
 : >"$tmp/serial.log"
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
-timeout --kill-after=5 $((boot_timeout + 4 * answer_timeout + 30)) \
+commands=14 # the number of `send` calls below, those of run_twice included
+timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
     "$qemu" -nographic -machine esp32 \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
@@ -213,7 +220,8 @@ wait_for() {
     done
 }
 
-# send <command>: writes it, waits for its END and leaves the answer in $answer.
+# send <command> [<ERR line>]: writes it, waits for its END and leaves the
+# answer in $answer. The answer must have no ERR line, or exactly the given one.
 send() {
     local first
     first=$(($(wc -l <"$tmp/serial.log") + 1))
@@ -221,13 +229,81 @@ send() {
     wait_for "$answer_timeout" "$first" '^END( n=[0-9]+)?$' ||
         wrong "no END within ${answer_timeout} s after '$1'"
     answer=$(log | tail -n "+$first")
-    if grep -E '^ERR( |$)' <<<"$answer" >/dev/null; then wrong "ERR after '$1'"; fi
+    local errors
+    errors=$(grep -E '^ERR( |$)' <<<"$answer") || true
+    if [ "$errors" != "${2:-}" ]; then
+        [ -n "${2:-}" ] || wrong "ERR after '$1'"
+        wrong "expected '$2' and no other ERR after '$1'"
+    fi
 }
 
 # has <extended regex> <what>
 has() {
     grep -E -- "$1" <<<"$answer" >/dev/null || wrong "$2"
 }
+
+# The compared fields of each chart RUN line on stdin.
+chart_fields() {
+    awk '$1 == "RUN" && $2 ~ /^board=/ {
+        split("", f)
+        for (i = 2; i <= NF; i++) {
+            eq = index($i, "=")
+            if (eq > 1) f[substr($i, 1, eq - 1)] = substr($i, eq + 1)
+        }
+        print "name=" f["name"] " kind=" f["kind"] " n=" f["n"] \
+            " radius=" f["radius"] " ok=" f["ok"] " draw=" f["draw"]
+    }'
+}
+
+# run_twice <renderer>: `run 2` of k_line; leaves the common checksum in $fnv.
+run_twice() {
+    local i sums
+    send 'run 2'
+    for i in 0 1; do
+        has "^RUN scn=k_line platform=[a-z-]+ renderer=$1 i=$i us=[0-9]+ fnv=[0-9a-f]{8}\$" \
+            "'run 2' printed no complete k_line RUN line i=$i with renderer=$1"
+    done
+    [ "$(grep -c '^RUN ' <<<"$answer")" = 2 ] || wrong "'run 2' did not print exactly 2 RUN lines"
+    has '^END n=2$' "'run 2' did not end with END n=2"
+    sums=$(sed -n 's/^RUN .* fnv=//p' <<<"$answer" | sort -u)
+    [[ $sums =~ ^[0-9a-f]{8}$ ]] || wrong "the two k_line runs with renderer=$1 differ"
+    fnv=$sums
+}
+
+# ------------------------------------------------------------- references
+# The host references are built with the normal host toolchain and for the
+# default math backend: whatever in the environment selects another one is
+# dropped.
+host() {
+    env -u RUSTUP_TOOLCHAIN -u RUSTC -u CARGO -u CARGO_BUILD_TARGET -u RUN_FEATURES "$@"
+}
+
+reference_failed() {
+    echo "FAIL: the host reference (hardware/chart-bench) does not build or run" >&2
+    exit 1
+}
+
+# The largest charts. Their values are computed here, not stored: they change
+# with the chart drawing. Done before the emulator starts, so that a build of
+# the reference does not count against its time limit.
+charts=(
+    'run kind=line n=256'
+    'run kind=bar n=256'
+    'run kind=pie n=16 radius=54'
+)
+chart_refs=()
+for c in "${charts[@]}"; do
+    # shellcheck disable=SC2086 # the command's words are separate arguments
+    out=$(cd "$here/.." && host cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
+        --example reference -- m5stack-core-basic $c) || reference_failed
+    ref=$(chart_fields <<<"$out")
+    fields='^name=[^ ]+ kind=[^ ]+ n=[0-9]+ radius=[0-9]+ ok=[01] draw=[0-9a-f]{8}$'
+    [[ $ref =~ $fields ]] || {
+        echo "FAIL: the host reference printed no single complete RUN line for '$c'" >&2
+        exit 1
+    }
+    chart_refs+=("$ref")
+done
 
 wait_for "$boot_timeout" 1 '^READY board=m5stack-core-basic backend=' ||
     wrong "no READY within ${boot_timeout} s"
@@ -249,24 +325,55 @@ has '^END n=2$' "'run 2' did not end with END n=2"
 
 send std
 has '^END$' "'std' did not end with END"
+printf '%s\n' "$answer" >"$tmp/std.log"
 
-if grep -qE 'PANIC |^ERR([[:space:]]|$)' "$tmp/serial.log"; then wrong "PANIC or ERR in the serial log"; fi
+for i in "${!charts[@]}"; do
+    send "${charts[i]}"
+    has '^END$' "'${charts[i]}' did not end with END"
+    got=$(chart_fields <<<"$answer")
+    [ "$got" = "${chart_refs[i]}" ] ||
+        wrong "'${charts[i]}' does not match the host reference: got '$got', want '${chart_refs[i]}'"
+done
+
+# The TFTRenderer path, which no chart runs, against the platform's own.
+send 'opt renderer none'
+has '^OK opt renderer=none$' "'opt renderer none' was not accepted"
+send 'scn k_line'
+has '^OK scn=k_line$' "'scn k_line' was not accepted"
+run_twice none
+fnv_none=$fnv
+send 'opt renderer tft'
+has '^OK opt renderer=tft$' "'opt renderer tft' was not accepted"
+run_twice tft
+[ "$fnv" = "$fnv_none" ] ||
+    wrong "k_line: fnv=$fnv with renderer=tft, fnv=$fnv_none with renderer=none"
+
+# 81 bytes, one more than a command may have.
+printf -v long '%81s' ''
+send "${long// /x}" 'ERR line too long'
+[ "$answer" = $'ERR line too long\nEND' ] ||
+    wrong "the answer to a line of 81 bytes is not just 'ERR line too long' and END"
+send 'scn k_sqrt'
+has '^OK scn=k_sqrt$' "no valid answer after the line of 81 bytes"
+
+# The one ERR of the whole session is the one asked for.
+if grep -q 'PANIC ' "$tmp/serial.log" ||
+    [ "$(log | grep -E '^ERR([[:space:]]|$)')" != 'ERR line too long' ]; then
+    wrong "PANIC or an unexpected ERR in the serial log"
+fi
 
 # ------------------------------------------------------------- comparison
-# The host reference is built with the normal host toolchain and for the default
-# math backend: whatever in the environment selects another one is dropped.
-# run.sh puts its scratch files into TMPDIR.
+# Only the answer to `std`: run.sh counts a RUN line without a reference line as
+# bad. run.sh puts its scratch files into TMPDIR.
 rc=0
-report=$(env -u RUSTUP_TOOLCHAIN -u RUSTC -u CARGO -u CARGO_BUILD_TARGET -u RUN_FEATURES \
-    TMPDIR="$tmp" bash "$here/run.sh" check m5stack-core-basic "$tmp/serial.log") || rc=$?
+report=$(host TMPDIR="$tmp" bash "$here/run.sh" check m5stack-core-basic "$tmp/std.log") || rc=$?
 [ -z "$report" ] || printf '%s\n' "$report"
 # With these arguments, run.sh exits 2 only when the reference fails.
-if [ "$rc" = 2 ]; then
-    echo "FAIL: the host reference (hardware/chart-bench) does not build or run" >&2
-    exit 1
-fi
+[ "$rc" != 2 ] || reference_failed
 if [ "$rc" != 0 ] ||
     ! grep -qxF 'check m5stack-core-basic: 3 match, 0 bad (0 missing)' <<<"$report"; then
     wrong "line, bar and pie do not match the host reference"
 fi
-echo "OK: started, answered list, scn k_sqrt, run 2 and std; line, bar and pie match the host reference (emulator, not a board)"
+echo "OK: started, answered list, scn k_sqrt, run 2 and std; line, bar and pie match the host reference;" \
+    "largest line, bar and pie match it; k_line has the same fnv with renderer tft and none;" \
+    "81 bytes refused and the next command answered (emulator, not a board)"
