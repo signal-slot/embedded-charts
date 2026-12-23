@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Scatter chart without a plot area
 - **`ScatterChart` now draws only the background when the margins leave no plot area.** When the margins passed to `draw` use up the width or height of the viewport, markers, connection lines, grid and axes are no longer drawn around the empty area. Errors for empty data and for data without bounds are unchanged.
 
+### Dashboard spans over empty cells
+- **A spanning dashboard panel no longer sticks out when the spacing does not fit.** If the grid cells are 0 px wide, `GridLayout` and `SimpleDashboard` now return a panel 0 px wide whatever its column span (the same for height and row span). Before, it was as wide as the gaps it spanned, for example 100 px in a 50 px viewport. Layouts with cells of at least 1 px are unchanged.
+
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
