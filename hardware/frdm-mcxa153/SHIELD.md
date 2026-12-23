@@ -39,15 +39,31 @@ the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
 and `draw_boot` at boot, and one `shield::after_command` call after each
 `dispatch`, all under `#[cfg(feature = "shield")]`.
 
-After every command line that ran a scenario, the firmware calls
-`frdm_shield::draw_frame(panel, fb, name)` (layout in
-[`../frdm-shield`](../frdm-shield/README.md)). The drawing comes after the
-timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
-output line are the same as in the default image. `name` is the current `scn`
-entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
-`run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
-bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
-MHz, drawn while the next command waits in the RTT down buffer.
+After a command line, `run_name` in
+[`src/shield/mod.rs`](src/shield/mod.rs) decides from the text of the line
+alone whether the firmware calls `frdm_shield::draw_frame(panel, fb, name)`
+(layout in [`../frdm-shield`](../frdm-shield/README.md)). It does not check
+whether the command succeeded. It splits the line at spaces, ignores empty
+pieces, and redraws if the first word is `run` and either:
+
+- the second word is `kind=line`, `kind=bar` or `kind=pie`, whatever follows
+  it (`name` is that kind), or
+- the second word is a number from 1 to 1000, at most four digits, and there
+  is no third word (`name` is the current `scn` entry).
+
+So some lines answered with `ERR` still redraw the panel: for example
+`run kind=line n=0`, or `run  5` with two spaces (also with a leading or
+trailing space). A rejected line draws nothing into the frame buffer, so the
+panel then shows what the buffer already held, under the label taken from the
+rejected line. Every other line leaves the panel as it was. That includes
+`scn`, `opt`, `help`, `list`, `run 0`, and also `std` and
+`run reps=2 kind=line` (`kind=` not first), although those two do run
+scenarios.
+
+The drawing comes after the timed draw and after the `RUN`/`END` lines, so
+cycles, stack, fnv and every output line are the same as in the default image.
+The blit is one window, about 0.2 s at 6 MHz, drawn while the next command
+waits in the RTT down buffer.
 
 | Command | The panel shows |
 |---|---|
@@ -164,23 +180,22 @@ that line, so the driver sends SWRESET.
 ## Image sizes
 
 Link-time size of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
-from `cargo build --release --locked`, as printed by `llvm-size` (rustc
-1.100.1; `./shield-image-check.sh` rebuilds both and prints
+from `cargo build --release --locked`, as printed by `llvm-size`, at commit
+134a5aa with rustc 1.100.1 (`./shield-image-check.sh` rebuilds both and prints
 these numbers). These are ELF figures computed on the host at link time,
-**not** measurements taken on a board:
+**not** measurements taken on a board. They change with the library and the
+compiler, and builds from different directories have differed by a few bytes:
 
 | Build | text | data | bss |
 |---|---|---|---|
-| default features (no `shield`), before and after wiring `frdm-shield` | 24380 | 0 | 2256 |
-| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 29260 | 0 | 2256 |
+| default features (no `shield`) | 26344 | 0 | 2256 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 31232 | 0 | 2256 |
 
-The shield image is 4880 bytes (4.8 KiB) larger, with no extra static RAM.
-The default image has no `shield`, `frdm_shield` or `St7789` symbols and is
-the same size with the optional dependency in Cargo.lock. Its text+data of
-24380 bytes leaves 4292 bytes under the 28 KiB (28672-byte) flash budget
-cited in `.cargo/config.toml`; the shield image (29260 bytes) is over it.
-(The figure moves with the compiler version; `hardware/README.md` and
-`hardware/MEASURING.md` quote the same 24380/0/2256 for rustc 1.100.1.)
+The shield image is 4888 bytes (4.8 KiB) larger, with no extra static RAM.
+The default image has no `shield`, `frdm_shield` or `St7789` symbols. Its
+text+data of 26344 bytes leaves 2328 bytes under the 28 KiB (28672-byte) flash
+budget cited in `.cargo/config.toml`; the shield image (31232 bytes) is 2560
+bytes over it.
 
 ## Building and flashing (for a person at the board)
 
