@@ -284,7 +284,7 @@ functions the audit named.
 
 O4 was not used (see the id note below).
 
-**Known issues outside stack** (not changed by this plan, left to plan #500):
+**Known issues outside stack** (found by the stack work of plan #522, outside its scope; both fixed by plan #575):
 
 - `UnifiedStreamingBuffer::update_bounds` rescanned the whole buffer
   (`calculate_bounds`) on every push when auto-scaling is on: O(N) per push.
