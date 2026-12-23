@@ -2,20 +2,15 @@
 //!
 //! Short builders for line and bar charts with preset colors. They build the
 //! same `LineChart` and `BarChart` as the core builders, without
-//! heap allocation. The fluent builders themselves are larger than those
-//! charts, because they hold the data they are given until `build`: the line
-//! builder has room for one 256-point series and a further eight, which is
-//! about 19 KB of stack with `Rgb565`.
+//! heap allocation.
 //!
 //! # Builders configure style only
 //!
-//! The charts returned by these builders and by [`quick`] hold no data and no
-//! title. `data_from_tuples`, `series`, `title` and the `data` argument of the
-//! [`quick`] functions are accepted, but `build` does not carry them
-//! into the chart. Pass the data to
-//! [`Chart::draw`](crate::chart::traits::Chart::draw). Line and bar charts do
-//! not draw a title, so draw it yourself, for example with
-//! `embedded_graphics::text::Text`.
+//! The builders and the [`quick`] functions take style settings only, because
+//! the charts they return hold no data. Pass the data to
+//! [`Chart::draw`](crate::chart::traits::Chart::draw), one series per call, as
+//! with the core builders. Line and bar charts do not draw a title, so draw it
+//! yourself, for example with `embedded_graphics::text::Text`.
 //!
 //! # Examples
 //!
@@ -35,7 +30,7 @@
 //! let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
 //! let chart = Chart::line().color(Rgb565::BLUE).build()?;
 //!
-//! // The data goes to `draw`, not to the fluent builder.
+//! // The chart holds the style; the data goes to `draw`.
 //! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
 //! chart.draw(&data, chart.config(), viewport, &mut display)?;
 //! # Ok(())
@@ -61,19 +56,48 @@
 //! # test().unwrap();
 //! # }
 //! ```
+//!
+//! # Removed inputs
+//!
+//! Earlier versions accepted data, series and a title here and discarded them.
+//! Those methods and arguments are gone, so passing them does not compile:
+//!
+//! ```compile_fail,E0599
+//! use embedded_charts::{fluent::Chart, prelude::Rgb565};
+//! let _ = Chart::line::<Rgb565>().data_from_tuples(&[(0.0, 1.0)]);
+//! ```
+//!
+//! ```compile_fail,E0599
+//! use embedded_charts::{fluent::Chart, prelude::Rgb565};
+//! let _ = Chart::line::<Rgb565>().series("label", &[(0.0, 1.0)]);
+//! ```
+//!
+//! ```compile_fail,E0599
+//! use embedded_charts::{fluent::Chart, prelude::Rgb565};
+//! let _ = Chart::line::<Rgb565>().title("title");
+//! ```
+//!
+//! ```compile_fail,E0599
+//! use embedded_charts::{fluent::Chart, prelude::Rgb565};
+//! let _ = Chart::bar::<Rgb565>().data_from_tuples(&[(0.0, 1.0)]);
+//! ```
+//!
+//! ```compile_fail,E0599
+//! use embedded_charts::{fluent::Chart, prelude::Rgb565};
+//! let _ = Chart::bar::<Rgb565>().title("title");
+//! ```
+//!
+//! ```compile_fail,E0061
+//! use embedded_charts::{fluent::quick, prelude::Rgb565};
+//! let _ = quick::line_chart::<Rgb565>(&[(0.0, 1.0)]);
+//! ```
 
 #[cfg(any(feature = "line", feature = "bar"))]
 use crate::chart::traits::ChartBuilder;
-#[allow(unused_imports)]
-use crate::data::MultiSeries;
-#[cfg(any(feature = "line", feature = "bar"))]
-use crate::data::{Point2D, StaticDataSeries};
 #[cfg(any(feature = "line", feature = "bar"))]
 use crate::error::ChartResult;
 #[cfg(any(feature = "line", feature = "bar"))]
 use embedded_graphics::prelude::*;
-#[cfg(any(feature = "line", feature = "bar"))]
-use heapless::String;
 
 /// Chart presets for common styling patterns.
 ///
@@ -120,13 +144,10 @@ impl Chart {
 
 /// Fluent builder for line charts.
 ///
-/// The built chart holds the style only, no data and no title.
+/// It sets the style only; pass the data to `draw` of the built chart.
 #[cfg(feature = "line")]
 pub struct FluentLineChartBuilder<C: PixelColor> {
-    data: Option<StaticDataSeries<Point2D, 256>>,
-    multi_data: Option<MultiSeries<Point2D, 8, 256>>,
     color: Option<C>,
-    title: Option<String<64>>,
     preset: Option<ChartPreset>,
     line_width: Option<u32>,
     show_markers: bool,
@@ -140,10 +161,7 @@ where
 {
     fn new() -> Self {
         Self {
-            data: None,
-            multi_data: None,
             color: None,
-            title: None,
             preset: None,
             line_width: None,
             show_markers: false,
@@ -151,53 +169,9 @@ where
         }
     }
 
-    /// Set data from an array of tuples.
-    ///
-    /// The data is discarded: the built chart does not keep it. Pass the data
-    /// to `draw`.
-    pub fn data_from_tuples(mut self, tuples: &[(f32, f32)]) -> Self {
-        let series =
-            StaticDataSeries::from_tuples(tuples).unwrap_or_else(|_| StaticDataSeries::new());
-        self.data = Some(series);
-        self
-    }
-
-    /// Add a data series with a label.
-    ///
-    /// The series and its label are discarded: the built chart does not keep
-    /// them. `draw` takes one series per call.
-    pub fn series(mut self, label: &str, tuples: &[(f32, f32)]) -> Self {
-        if self.multi_data.is_none() {
-            self.multi_data = Some(MultiSeries::new());
-        }
-
-        if let Some(ref mut multi_data) = self.multi_data {
-            let mut series = StaticDataSeries::with_label(label);
-            for &(x, y) in tuples {
-                if series.push(Point2D::new(x, y)).is_err() {
-                    break; // Stop if buffer is full
-                }
-            }
-            let _ = multi_data.add_series(series);
-        }
-        self
-    }
-
     /// Set the line color, also used for markers
     pub fn color(mut self, color: C) -> Self {
         self.color = Some(color);
-        self
-    }
-
-    /// Set the chart title.
-    ///
-    /// The title is discarded: the built chart does not keep it. Line and bar
-    /// charts do not draw a title, so draw it yourself, for example with
-    /// `embedded_graphics::text::Text`.
-    pub fn title(mut self, title: &str) -> Self {
-        if let Ok(title_string) = String::try_from(title) {
-            self.title = Some(title_string);
-        }
         self
     }
 
@@ -229,10 +203,7 @@ where
         self
     }
 
-    /// Build the line chart.
-    ///
-    /// Only the style settings reach the chart. The data, series and title
-    /// given to this builder are discarded.
+    /// Build the line chart
     pub fn build(self) -> ChartResult<crate::chart::LineChart<C>> {
         let mut builder = crate::chart::LineChart::builder();
 
@@ -314,12 +285,10 @@ where
 
 /// Fluent builder for bar charts.
 ///
-/// The built chart holds the style only, no data and no title.
+/// It sets the style only; pass the data to `draw` of the built chart.
 #[cfg(feature = "bar")]
 pub struct FluentBarChartBuilder<C: PixelColor> {
-    data: Option<StaticDataSeries<Point2D, 256>>,
     color: Option<C>,
-    title: Option<String<64>>,
     preset: Option<ChartPreset>,
     bar_width: Option<u32>,
 }
@@ -331,40 +300,15 @@ where
 {
     fn new() -> Self {
         Self {
-            data: None,
             color: None,
-            title: None,
             preset: None,
             bar_width: None,
         }
     }
 
-    /// Set data from an array of tuples.
-    ///
-    /// The data is discarded: the built chart does not keep it. Pass the data
-    /// to `draw`.
-    pub fn data_from_tuples(mut self, tuples: &[(f32, f32)]) -> Self {
-        let series =
-            StaticDataSeries::from_tuples(tuples).unwrap_or_else(|_| StaticDataSeries::new());
-        self.data = Some(series);
-        self
-    }
-
     /// Set the color of all bars
     pub fn color(mut self, color: C) -> Self {
         self.color = Some(color);
-        self
-    }
-
-    /// Set the chart title.
-    ///
-    /// The title is discarded: the built chart does not keep it. Line and bar
-    /// charts do not draw a title, so draw it yourself, for example with
-    /// `embedded_graphics::text::Text`.
-    pub fn title(mut self, title: &str) -> Self {
-        if let Ok(title_string) = String::try_from(title) {
-            self.title = Some(title_string);
-        }
         self
     }
 
@@ -380,10 +324,7 @@ where
         self
     }
 
-    /// Build the bar chart.
-    ///
-    /// Only the style settings reach the chart. The data and title
-    /// given to this builder are discarded.
+    /// Build the bar chart
     pub fn build(self) -> ChartResult<crate::chart::BarChart<C>> {
         let mut builder = crate::chart::BarChart::builder();
 
@@ -455,116 +396,47 @@ where
 
 /// Quick creation functions for common chart types.
 ///
-/// The functions ignore their `data` argument and the returned charts hold no
-/// data: pass it to `draw`.
+/// The functions return a chart with a fixed style. Pass the data to `draw`.
 pub mod quick {
     #[cfg(any(feature = "line", feature = "bar"))]
     use super::*;
 
     /// Create a simple line chart.
-    ///
-    /// `data` is ignored: the returned chart holds no data. Pass it to `draw`.
     #[cfg(feature = "line")]
-    pub fn line_chart<C>(data: &[(f32, f32)]) -> ChartResult<crate::chart::LineChart<C>>
+    pub fn line_chart<C>() -> ChartResult<crate::chart::LineChart<C>>
     where
         C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
     {
-        Chart::line().data_from_tuples(data).build()
+        Chart::line().build()
     }
 
     /// Create a line chart with the `Professional` preset and markers.
-    ///
-    /// `data` is ignored: the returned chart holds no data. Pass it to `draw`.
     #[cfg(feature = "line")]
-    pub fn professional_line_chart<C>(
-        data: &[(f32, f32)],
-    ) -> ChartResult<crate::chart::LineChart<C>>
+    pub fn professional_line_chart<C>() -> ChartResult<crate::chart::LineChart<C>>
     where
         C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
     {
         Chart::line()
-            .data_from_tuples(data)
             .preset(ChartPreset::Professional)
             .with_markers()
             .build()
     }
 
     /// Create a simple bar chart.
-    ///
-    /// `data` is ignored: the returned chart holds no data. Pass it to `draw`.
     #[cfg(feature = "bar")]
-    pub fn bar_chart<C>(data: &[(f32, f32)]) -> ChartResult<crate::chart::BarChart<C>>
+    pub fn bar_chart<C>() -> ChartResult<crate::chart::BarChart<C>>
     where
         C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
     {
-        Chart::bar().data_from_tuples(data).build()
+        Chart::bar().build()
     }
 
     /// Create a line chart with the `Embedded` preset.
-    ///
-    /// `data` is ignored: the returned chart holds no data. Pass it to `draw`.
     #[cfg(feature = "line")]
-    pub fn embedded_line_chart<C>(data: &[(f32, f32)]) -> ChartResult<crate::chart::LineChart<C>>
+    pub fn embedded_line_chart<C>() -> ChartResult<crate::chart::LineChart<C>>
     where
         C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
     {
-        Chart::line()
-            .data_from_tuples(data)
-            .preset(ChartPreset::Embedded)
-            .build()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[cfg(feature = "line")]
-    use super::*;
-    #[cfg(feature = "line")]
-    use embedded_graphics::pixelcolor::Rgb565;
-
-    #[test]
-    #[cfg(feature = "line")]
-    fn test_fluent_line_chart() {
-        let data = [(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
-        let chart = Chart::line::<Rgb565>()
-            .data_from_tuples(&data)
-            .color(Rgb565::BLUE)
-            .title("Test Chart")
-            .with_markers()
-            .build();
-
-        assert!(chart.is_ok());
-    }
-
-    #[test]
-    #[cfg(feature = "line")]
-    fn test_quick_line_chart() {
-        let data = [(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
-        let chart = quick::line_chart::<Rgb565>(&data);
-        assert!(chart.is_ok());
-    }
-
-    #[test]
-    #[cfg(feature = "line")]
-    fn test_professional_preset() {
-        let data = [(0.0, 10.0), (1.0, 20.0)];
-        let chart = Chart::line::<Rgb565>()
-            .data_from_tuples(&data)
-            .preset(ChartPreset::Professional)
-            .build();
-
-        assert!(chart.is_ok());
-    }
-
-    #[test]
-    #[cfg(feature = "line")]
-    fn test_multi_series() {
-        let chart = Chart::line::<Rgb565>()
-            .series("Series 1", &[(0.0, 10.0), (1.0, 20.0)])
-            .series("Series 2", &[(0.0, 15.0), (1.0, 25.0)])
-            .preset(ChartPreset::Vibrant)
-            .build();
-
-        assert!(chart.is_ok());
+        Chart::line().preset(ChartPreset::Embedded).build()
     }
 }

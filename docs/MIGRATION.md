@@ -489,3 +489,18 @@ let pos = GridPosition::with_span(0, 0, 1, 2);
   or keeps it past the series; a `use ...DataSeries` kept only for `.iter()`
   now warns as unused.
 - The `memory` module is removed; section 3 lists the replacements.
+- The `fluent` builders and `fluent::quick` functions no longer take data,
+  series or a title. They used to discard them, so the built chart is the same
+  without them. Pass the data to `draw`, once per series:
+
+  | Before | After |
+  |---|---|
+  | `Chart::line().data_from_tuples(&points).build()?` | `Chart::line().build()?`, then `chart.draw(&data, chart.config(), viewport, &mut display)?` |
+  | `Chart::line().series("a", &a).series("b", &b)` | one `chart.draw(..)` per series; for labels use a legend (`embedded_charts::legend`) |
+  | `Chart::bar().data_from_tuples(&points)` | as for the line chart |
+  | `.title("Title")` | draw it with `embedded_graphics::text::Text` |
+  | `quick::line_chart(&points)`, `quick::professional_line_chart(&points)`, `quick::embedded_line_chart(&points)`, `quick::bar_chart(&points)` | the same function without the argument |
+
+  `data` is a `StaticDataSeries`, for example `data_points![(0.0, 10.0), (1.0, 20.0)]`
+  or `StaticDataSeries::from_tuples(&points)?`, which returns an error when the
+  points do not fit.
