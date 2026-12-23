@@ -349,7 +349,7 @@ fn shapes_tft(s: Scn, hash: &mut Fnv1a) {
         inner: &mut sink,
         hash,
     });
-    // No begin_batch: in batch mode horizontal lines are only buffered.
+    // No begin_batch: TFTRenderer draws straight through in either mode.
     let _: Result<(), Infallible> = if s == Scn::KLine {
         (0..LINES).try_for_each(|i| {
             let (a, b) = line_pts(i);

@@ -178,8 +178,8 @@ impl Sink for Out {
 // ------------------------------------------------------------------- panel
 
 impl<D: DrawTarget<Color = Rgb565>> Panel<D> {
-    /// Clears the top strip and writes the concatenated `parts` into it
-    /// (cut at the 53 columns that fit; only ASCII reaches here).
+    /// Clears the top strip and writes the concatenated `parts` into it (cut
+    /// at 53 characters: from x = 4 the last runs 2 px off; only ASCII here).
     fn label(&mut self, parts: &[&[u8]]) {
         let _ = self.display.fill_solid(&STRIP, Rgb565::BLACK);
         let mut text = [0u8; 53]; // 320 / 6 columns
@@ -212,7 +212,7 @@ impl<D: DrawTarget<Color = Rgb565>> Panel<D> {
 
 // ------------------------------------------------------------------- probe
 
-/// Microseconds from the esp-hal system timer; the stack is not measured.
+/// Microseconds from esp-hal's `Instant` (TIMG0's LACT); no stack figure.
 struct Clock {
     t0: Instant,
 }

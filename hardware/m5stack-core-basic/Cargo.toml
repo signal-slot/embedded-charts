@@ -3,15 +3,22 @@ name = "m5stack-core-basic-demo"
 version = "0.0.0"
 edition = "2021"
 publish = false
-# The installed esp toolchain; the resolver picks crate versions that build on it.
+# Cargo refuses to build this crate with an older Rust. With edition 2021 the
+# resolver does not look at this when it picks crate versions; Cargo.lock pins
+# them.
 rust-version = "1.97"
 description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 320x240 over SPI) without an allocator or a frame buffer"
 
 [dependencies]
 # Command protocol, scenarios and the draw-stream checksum, shared with the
 # FRDM-MCXA153 firmware and the host reference. The math backend of
-# embedded-charts is a build-time choice made here: only `floating-point`
-# builds the library as no_std (see hardware/chart-bench/Cargo.toml).
+# embedded-charts is a build-time choice made here: this firmware turns on
+# `floating-point`, with which chart-bench enables the library's
+# `floating-point` and `no_std` features. The library is `no_std` with every
+# backend (whenever its `std` feature is off). For `libm-math` or
+# `cordic-math`, change the feature below to that name (Cargo.lock then gains
+# crates, so build without `--locked`). `fixed-point` and `integer-math` do not
+# compile: the kernel scenarios in src/switches.rs need `f32` maths.
 chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
 # Already in the graph through chart-bench (same path, features unified there):
 # the `scn`/`opt` switches call `platform`, `render::TFTRenderer` and `Math`
