@@ -167,6 +167,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     pub fn push_with_timestamp(&mut self, point: Point2D, timestamp: u32) -> ChartResult<()> {
         // A zero-capacity window cannot hold a point (its push indexes `buffer[0]`).
         if N == 0 {
+            self.metrics.dropped_points += 1;
             return Err(ChartError::DataError(DataError::BufferFull));
         }
         let start_time = self.get_current_time_us();
@@ -178,6 +179,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
         // Check memory usage
         if self.buffer.memory_stats().utilization_percent() > self.config.memory_threshold {
+            self.metrics.dropped_points += 1;
             return Err(ChartError::DataError(DataError::BufferFull));
         }
 
@@ -191,6 +193,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         // Add the point
         self.buffer.push(point);
         self.metrics.total_points += 1;
+        self.metrics.dropped_points += u64::from(evicted.is_some());
 
         // Update bounds if auto-scaling is enabled
         if self.config.auto_scale {
