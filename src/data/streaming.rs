@@ -13,18 +13,23 @@ use heapless::Vec;
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct StreamingConfig {
-    /// Buffer capacity for data points
+    /// Buffer capacity for data points.
+    /// Has no effect: the capacity is the buffer's `N`.
     pub buffer_capacity: usize,
-    /// Update interval in milliseconds
+    /// Update interval in milliseconds. Not read.
     pub update_interval: u32,
-    /// Enable automatic data pruning when buffer is full
+    /// Enable automatic data pruning when buffer is full.
+    /// Has no effect: age-based pruning is not implemented.
     pub auto_prune: bool,
-    /// Maximum age of data points in milliseconds (0 = no age limit)
+    /// Maximum age of data points in milliseconds (0 = no age limit).
+    /// Has no effect: age-based pruning is not implemented and the points'
+    /// timestamps are not stored.
     pub max_data_age: u32,
-    /// Enable auto-scaling of chart bounds
+    /// Enable auto-scaling of chart bounds. When off, a push leaves
+    /// [`bounds`](UnifiedStreamingBuffer::bounds) at their last value.
     pub auto_scale: bool,
     /// Fill level, in percent of the buffer's capacity, above which a push is
-    /// refused with [`DataError::BufferFull`].
+    /// refused with [`DataError::BufferFull`]. It is a limit, not a warning.
     ///
     /// The check is made before the point is stored: a push is refused once
     /// utilization is above this value, and it is allowed when utilization
@@ -128,17 +133,21 @@ pub struct UnifiedStreamingBuffer<const N: usize> {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct StreamingMetrics {
-    /// Total number of data points processed
+    /// Number of accepted data points
     pub total_points: u64,
-    /// Number of points dropped due to buffer overflow
+    /// Number of points lost to the buffer limit: refused pushes and
+    /// overwritten oldest points
     pub dropped_points: u64,
-    /// Number of points pruned due to age
+    /// Number of points pruned due to age. Always 0.
     pub pruned_points: u64,
-    /// Average update latency in microseconds
+    /// Average update latency in microseconds. Not a measurement: no clock
+    /// is read, and it is 1000 once a point has been accepted.
     pub avg_latency_us: u32,
-    /// Peak memory usage
+    /// Most bytes of point data in the buffer after an accepted push. Restarts
+    /// on [`clear`](UnifiedStreamingBuffer::clear) and
+    /// [`reset_with_config`](UnifiedStreamingBuffer::reset_with_config).
     pub peak_memory_usage: usize,
-    /// Current update rate (Hz)
+    /// Current update rate (Hz). Always 0.
     pub current_update_rate: f32,
 }
 
@@ -396,6 +405,10 @@ impl<const N: usize> Default for UnifiedStreamingBuffer<N> {
 
 /// Streaming data pipeline that connects data sources to animated charts.
 ///
+/// No point moves from a source to the animator yet, so
+/// [`current_data`](Self::current_data) is always empty. Read the points through
+/// [`source_mut`](Self::source_mut) and [`StreamingDataSource::data`].
+///
 /// # Size
 ///
 /// The pipeline holds up to 8 [`StreamingDataSource<N>`] **inline**, so it is
@@ -419,13 +432,13 @@ pub struct StreamingDataPipeline<T: Copy + Clone + DataPoint, const N: usize> {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct PipelineConfig {
-    /// Maximum number of data sources
+    /// Maximum number of data sources. At most 8 fit, whatever the value.
     pub max_sources: usize,
-    /// Synchronization mode for multiple sources
+    /// Synchronization mode for multiple sources. Not used.
     pub sync_mode: SyncMode,
     /// Error recovery strategy
     pub error_recovery: ErrorRecovery,
-    /// Performance monitoring enabled
+    /// Performance monitoring enabled. Has no observable effect.
     pub monitoring_enabled: bool,
 }
 
@@ -459,15 +472,15 @@ pub enum ErrorRecovery {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct PipelineMetrics {
-    /// Total data points processed across all sources
+    /// Total data points processed across all sources. Always 0.
     pub total_processed: u64,
-    /// Number of synchronization events
+    /// Number of synchronization events. Always 0.
     pub sync_events: u64,
-    /// Number of errors encountered
+    /// Number of errors encountered. Always 0.
     pub error_count: u64,
-    /// Average pipeline latency
+    /// Average pipeline latency. Always 0.
     pub avg_pipeline_latency_us: u32,
-    /// Current throughput (points per second)
+    /// Current throughput (points per second). Always 0.
     pub throughput_pps: f32,
 }
 
@@ -518,12 +531,14 @@ impl Default for PipelineConfig {
 }
 
 impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
-    /// Create a new streaming data pipeline
+    /// Create a new streaming data pipeline.
+    /// `update_rate_hz` is not used.
     pub fn new(update_rate_hz: u32) -> Self {
         Self::with_config(update_rate_hz, PipelineConfig::default())
     }
 
-    /// Create a new streaming data pipeline with custom configuration
+    /// Create a new streaming data pipeline with custom configuration.
+    /// The update rate argument is not used.
     pub fn with_config(_update_rate_hz: u32, config: PipelineConfig) -> Self {
         Self {
             sources: Vec::new(),
@@ -590,7 +605,8 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
         self.sources.get_mut(index)
     }
 
-    /// Update the pipeline with new data
+    /// Update the pipeline with new data.
+    /// `delta_time` is not used.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<bool> {
         let start_time = self.get_current_time_us();
         let mut updated = false;
@@ -647,6 +663,9 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
 }
 
 /// Enhanced streaming data source with improved capabilities
+///
+/// A source cannot be given a [`StreamingConfig`]: its buffer uses the default
+/// one, including `memory_threshold`.
 pub struct StreamingDataSource<const N: usize> {
     /// Unified streaming buffer
     buffer: UnifiedStreamingBuffer<N>,
@@ -662,13 +681,13 @@ pub struct StreamingDataSource<const N: usize> {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct SourceConfig {
-    /// Update interval in milliseconds
+    /// Update interval in milliseconds. Not read.
     pub update_interval: u32,
-    /// Source priority (higher = more important)
+    /// Source priority (higher = more important). Stored only.
     pub priority: u8,
-    /// Enable data validation
+    /// Refuse points with a NaN or infinite coordinate
     pub validate_data: bool,
-    /// Maximum consecutive errors before disabling
+    /// Maximum consecutive errors before disabling. Has no effect.
     pub max_errors: u32,
 }
 
@@ -680,9 +699,9 @@ pub enum SourceState {
     Active,
     /// Source is temporarily paused
     Paused,
-    /// Source has encountered errors
+    /// Source has encountered errors. Set only by the caller.
     Error,
-    /// Source is disabled
+    /// Source is disabled. Set only by the caller.
     Disabled,
 }
 
@@ -846,13 +865,15 @@ pub struct StreamingChartManager<const MAX_CHARTS: usize> {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ManagerConfig {
-    /// Global update rate in Hz
+    /// Global update rate in Hz. Has no effect.
     pub global_update_rate: u32,
-    /// Enable cross-chart synchronization
+    /// Enable cross-chart synchronization. Only makes
+    /// [`update`](StreamingChartManager::update) write
+    /// [`SyncState::last_sync_time`].
     pub enable_sync: bool,
-    /// Memory management strategy
+    /// Memory management strategy. Has no effect.
     pub memory_strategy: MemoryStrategy,
-    /// Performance monitoring level
+    /// Performance monitoring level. `Basic` and `Detailed` do the same.
     pub monitoring_level: MonitoringLevel,
 }
 
@@ -909,7 +930,9 @@ pub enum ChartType {
     Custom,
 }
 
-/// Configuration for a chart instance
+/// Configuration for a chart instance.
+///
+/// The fields are stored only, and the manager does not hand instances out.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ChartInstanceConfig {
@@ -927,20 +950,21 @@ pub struct ChartInstanceConfig {
 pub struct ManagerMetrics {
     /// Total charts managed
     pub total_charts: u32,
-    /// Active charts
+    /// Active charts. Equals `total_charts`.
     pub active_charts: u32,
     /// Total updates processed
     pub total_updates: u64,
-    /// Average update latency across all charts
+    /// Average update latency across all charts. Not a measurement: no clock
+    /// is read.
     pub avg_update_latency_us: u32,
-    /// Memory usage across all charts
+    /// Memory usage across all charts. Always 0.
     pub total_memory_usage: usize,
 }
 
 /// Synchronization state for the manager
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SyncState {
-    /// Last global sync timestamp
+    /// Update count at the last sync, not a time
     last_sync_time: u32,
     /// Number of charts waiting for sync
     pending_sync_count: u32,
@@ -1006,17 +1030,18 @@ impl ChartInstance {
 }
 
 impl SyncState {
-    /// Last global sync timestamp.
+    /// The number of updates before the last synchronizing one. It is a
+    /// count, not a time.
     pub fn last_sync_time(&self) -> u32 {
         self.last_sync_time
     }
 
-    /// Number of charts waiting for sync.
+    /// Number of charts waiting for sync. Always 0.
     pub fn pending_sync_count(&self) -> u32 {
         self.pending_sync_count
     }
 
-    /// Sync drift in microseconds.
+    /// Sync drift in microseconds. Always 0.
     pub fn sync_drift_us(&self) -> i32 {
         self.sync_drift_us
     }

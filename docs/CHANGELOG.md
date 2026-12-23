@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Streaming dropped points are counted
 - **`StreamingMetrics::dropped_points` now counts refused and overwritten points** (each push refused with `DataError::BufferFull`, and each oldest point overwritten by an accepted push). Before, it was always 0.
+- **The rustdoc of the streaming options and metrics says which ones have no effect or are not measured.** No behaviour change.
 
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
