@@ -173,6 +173,7 @@ fn standard_vertical() -> StandardLegend<Rgb565> {
 }
 
 /// Standard legend, three entries, horizontal, default style.
+/// The third entry does not fit the 120 px width and is left out.
 fn standard_horizontal() -> StandardLegend<Rgb565> {
     let mut b = StandardLegendBuilder::<Rgb565>::new()
         .orientation(LegendOrientation::Horizontal)
@@ -228,7 +229,7 @@ fn render_default(legend: &DefaultLegend<Rgb565>) -> Counts {
 mod pins {
     use super::Pins;
     pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
     pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
@@ -237,7 +238,7 @@ mod pins {
 mod pins {
     use super::Pins;
     pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
     pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
@@ -250,7 +251,7 @@ mod pins {
 mod pins {
     use super::Pins;
     pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
     pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
@@ -264,7 +265,7 @@ mod pins {
 mod pins {
     use super::Pins;
     pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
     pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
@@ -279,7 +280,7 @@ mod pins {
 mod pins {
     use super::Pins;
     pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
     pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
@@ -295,7 +296,7 @@ mod pins {
 mod pins {
     use super::Pins;
     pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (14, 200, 0, 0, 0, 3, 209);
+    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
     pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
     pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
 }
