@@ -29,6 +29,24 @@
 //! `draw` returns `ChartError::DataError(DataError::InsufficientData)` and
 //! draws nothing if no point of the series is finite.
 //!
+//! # Data Outside a Fixed Range
+//!
+//! An axis fixes the range of its coordinate. What lies outside it is cut off
+//! at the plot area, for plain, smoothed and anti-aliased lines, and also in a
+//! [`CurveChart`](crate::chart::CurveChart):
+//!
+//! - a segment that leaves the range ends at the edge of the plot area with its
+//!   slope unchanged; one between two points outside is drawn where it crosses
+//!   the plot area;
+//! - a point outside the range has no marker. One exactly on a limit has;
+//! - the area fill stays in the plot area. A column is filled to the top where
+//!   the line is above the range, and only in its lowest row where it is below.
+//!
+//! The cut is made at the centre of the line: a stroke wider than one pixel,
+//! or a marker, at the edge reaches over it by half its size, as it does for
+//! data on the limit. A coordinate without an axis is scaled to all finite
+//! data and is not cut.
+//!
 //! # Basic Usage
 //!
 //! ```rust
@@ -128,6 +146,14 @@ use embedded_graphics::{
 /// purpose. If no point is finite, `draw` returns
 /// [`DataError::InsufficientData`](crate::error::DataError::InsufficientData)
 /// as a [`ChartError::DataError`] and draws nothing.
+///
+/// # Data Outside a Fixed Range
+///
+/// The line and its area fill are cut off at the limits of the axes
+/// ([`LineChartBuilder::with_x_axis`], [`LineChartBuilder::with_y_axis`]): a
+/// segment that leaves the range ends at the edge of the plot area with its
+/// slope unchanged. A point outside the range has no marker. A coordinate
+/// without an axis is scaled to the data.
 ///
 /// # Memory Usage
 ///
@@ -353,6 +379,289 @@ fn finite_runs(
     points: &[crate::data::point::Point2D],
 ) -> impl Iterator<Item = &[crate::data::point::Point2D]> {
     points.split(|p| !is_finite(p))
+}
+
+/// A position as fractions of the x and the y range: 0 is the lower limit, 1
+/// the upper one.
+type Fractions = (f32, f32);
+
+/// Where data goes on the screen. Worked out once per draw; neither generic
+/// nor part of the chart, so that its code exists once.
+struct Mapping {
+    /// Lower and upper limit of the x and the y range: of the axis, or of the
+    /// data without one.
+    ranges: [(f32, f32); 2],
+    /// Which of the two an axis fixes. The line is cut at its limits. The
+    /// range of the data is only left by a smoothed curve, by a little.
+    cut: [bool; 2],
+    plot: Rectangle,
+}
+
+impl Mapping {
+    /// Position of `point` as fractions of the ranges; `0.5` in an empty one.
+    ///
+    /// All of it in `f32`: the fixed-point and integer `Number` types
+    /// saturate large values and drop small steps.
+    #[inline(never)]
+    fn fractions(&self, point: &crate::data::point::Point2D) -> Fractions {
+        let fraction = |value: f32, (min, max): (f32, f32)| {
+            if max > min {
+                (value - min) / (max - min)
+            } else {
+                0.5
+            }
+        };
+        (
+            fraction(point.x, self.ranges[0]),
+            fraction(point.y, self.ranges[1]),
+        )
+    }
+
+    /// The pixel at `(norm_x, norm_y)`.
+    #[inline(never)]
+    fn place(&self, (norm_x, norm_y): Fractions) -> Point {
+        let draw_area = self.plot;
+
+        // Transform to screen coordinates (Y is flipped)
+        // Saturating: the viewport may sit at the `i32` limits.
+        let screen_x = draw_area
+            .top_left
+            .x
+            .saturating_add((norm_x * (draw_area.size.width as f32 - 1.0)) as i32);
+        let screen_y = draw_area
+            .top_left
+            .y
+            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
+            .saturating_sub(1)
+            .saturating_sub((norm_y * (draw_area.size.height as f32 - 1.0)) as i32);
+
+        // Keep far-away or non-finite data within a bounded distance of the
+        // plot area so that line arithmetic cannot overflow `i32`.
+        const SLACK: i32 = 1 << 16;
+        let span = |len: u32| i32::try_from(len).unwrap_or(i32::MAX).min(1 << 20);
+        let x_lo = draw_area.top_left.x.saturating_sub(SLACK);
+        let x_hi = draw_area
+            .top_left
+            .x
+            .saturating_add(span(draw_area.size.width))
+            .saturating_add(SLACK);
+        let y_lo = draw_area.top_left.y.saturating_sub(SLACK);
+        let y_hi = draw_area
+            .top_left
+            .y
+            .saturating_add(span(draw_area.size.height))
+            .saturating_add(SLACK);
+
+        Point::new(screen_x.clamp(x_lo, x_hi), screen_y.clamp(y_lo, y_hi))
+    }
+
+    /// [`Self::place`] without the final rounding, for sub-pixel-accurate
+    /// anti-aliased rendering.
+    #[cfg(feature = "anti-aliasing")]
+    fn place_f32(&self, (norm_x, norm_y): Fractions) -> (f32, f32) {
+        let draw_area = self.plot;
+        let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
+        // Saturating: the viewport may sit at the `i32` limits.
+        let bottom = draw_area
+            .top_left
+            .y
+            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
+            .saturating_sub(1);
+        let screen_y = bottom as f32 - norm_y * (draw_area.size.height as f32 - 1.0);
+        (screen_x, screen_y)
+    }
+
+    /// The line through `points`, cut at the fixed ranges.
+    #[cfg(feature = "anti-aliasing")]
+    fn cut_line<'s>(
+        &'s self,
+        points: impl Iterator<Item = crate::data::point::Point2D> + 's,
+    ) -> CutLine<impl Iterator<Item = Option<Fractions>> + 's> {
+        let points = points.map(|p| is_finite(&p).then(|| self.fractions(&p)));
+        CutLine::new(points, self.cut, false)
+    }
+
+    /// The upper edge of the area fill under the line through the finite
+    /// `points`.
+    fn fill_edge<'s>(
+        &'s self,
+        points: impl Iterator<Item = crate::data::point::Point2D> + 's,
+    ) -> impl Iterator<Item = Point> + 's {
+        let points = points.map(|p| Some(self.fractions(&p)));
+        CutLine::new(points, self.cut, true)
+            .flatten()
+            .map(|at| self.place(at))
+    }
+}
+
+/// Whether `at` is within the range of every coordinate that `cut` names.
+/// A value that rounds onto a limit is, and so is NaN (an infinite range).
+fn in_range(at: Fractions, cut: [bool; 2]) -> bool {
+    let outside = |v: f32| v < 0.0 || v > 1.0;
+    !(cut[0] && outside(at.0) || cut[1] && outside(at.1))
+}
+
+/// The part of the segment `a`-`b` within the range of every coordinate that
+/// `cut` names, in the same direction; an end in range is returned as it is.
+/// `None` if there is none, or only a single point.
+#[inline(never)]
+fn cut_segment(a: Fractions, b: Fractions, cut: [bool; 2]) -> Option<[Fractions; 2]> {
+    // Keeps the differences below finite.
+    const FAR: f32 = f32::MAX / 4.0;
+    let bound = |v: Fractions| [v.0.clamp(-FAR, FAR), v.1.clamp(-FAR, FAR)];
+    let magnitude = |v: Fractions| v.0.abs().max(v.1.abs());
+    // Measure from the end nearer to the range: from a far-away one, rounding
+    // would swallow the difference.
+    let swapped = magnitude(b) < magnitude(a);
+    let (from, to) = if swapped { (b, a) } else { (a, b) };
+    let (start, end) = (bound(from), bound(to));
+
+    // Where the segment enters and leaves the range: how far along it, and
+    // through which limit of which coordinate. No limit: at its end.
+    let (mut enter, mut leave) = ((0.0, None), (1.0, None));
+    for i in 0..2 {
+        if !cut[i] {
+            continue;
+        }
+        let delta = end[i] - start[i];
+        if delta == 0.0 {
+            if start[i] < 0.0 || start[i] > 1.0 {
+                return None;
+            }
+            continue;
+        }
+        let (first, last) = if delta > 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
+        let t = (first - start[i]) / delta;
+        if t > enter.0 {
+            enter = (t, Some((i, first)));
+        }
+        let t = (last - start[i]) / delta;
+        if t < leave.0 {
+            leave = (t, Some((i, last)));
+        }
+    }
+    if enter.0 > leave.0 {
+        return None;
+    }
+
+    let at = |(t, limit): (f32, Option<(usize, f32)>), end_point: Fractions| {
+        let Some((crossed, value)) = limit else {
+            return end_point;
+        };
+        let coordinate = |i: usize| {
+            let v = start[i] + t * (end[i] - start[i]);
+            if i == crossed {
+                value
+            } else if cut[i] {
+                // Rounding must not leave the range.
+                v.clamp(0.0, 1.0)
+            } else {
+                v
+            }
+        };
+        (coordinate(0), coordinate(1))
+    };
+    let (first, last) = (at(enter, from), at(leave, to));
+    if first == last {
+        return None;
+    }
+    Some(if swapped {
+        [last, first]
+    } else {
+        [first, last]
+    })
+}
+
+/// The line through `points`, cut at the limits of the range. `None` is a gap,
+/// in the points and in the result.
+///
+/// Points in range pass unchanged. Where a segment leaves the range, the line
+/// ends at the limit, with its slope unchanged, and a gap follows; where one
+/// enters, the line starts at the limit.
+struct CutLine<I> {
+    points: I,
+    /// Whether x and y have a fixed range; the other coordinate is not cut.
+    cut: [bool; 2],
+    /// For an area fill: where the line is above or below the range, follow
+    /// that limit instead of leaving a gap.
+    along_limits: bool,
+    last: Option<Fractions>,
+    /// Steps that are due before the next point, in order.
+    steps: [Option<Option<Fractions>>; 4],
+}
+
+impl<I: Iterator<Item = Option<Fractions>>> CutLine<I> {
+    fn new(points: I, cut: [bool; 2], along_limits: bool) -> Self {
+        Self {
+            points,
+            cut,
+            along_limits,
+            last: None,
+            steps: [None; 4],
+        }
+    }
+}
+
+/// Fills `steps`, all taken, with those of a [`CutLine`] along the segment
+/// `a`-`b`, which is not wholly in range. `a` may be repeated.
+#[inline(never)]
+fn cut_steps(
+    a: Fractions,
+    b: Fractions,
+    cut: [bool; 2],
+    along_limits: bool,
+    steps: &mut [Option<Option<Fractions>>; 4],
+) {
+    // For a segment that only touches the range with an end: the line goes on
+    // from `b` if that is the one.
+    let from_b = in_range(b, cut).then_some(Some(b));
+    if !along_limits {
+        let gap = (!in_range(b, cut)).then_some(None);
+        *steps = match cut_segment(a, b, cut) {
+            Some([start, end]) => {
+                let start = (!in_range(a, cut)).then_some(Some(start));
+                [start, Some(Some(end)), gap, None]
+            }
+            None => [from_b, gap, None, None],
+        };
+        return;
+    }
+    let Some([a, b]) = cut_segment(a, b, [cut[0], false]) else {
+        steps[0] = from_b;
+        return;
+    };
+    let limit = |at: Fractions| {
+        let y = if cut[1] { at.1.clamp(0.0, 1.0) } else { at.1 };
+        Some(Some((at.0, y)))
+    };
+    *steps = match cut_segment(a, b, [false, cut[1]]) {
+        Some([start, end]) => [limit(a), Some(Some(start)), Some(Some(end)), limit(b)],
+        None => [limit(a), limit(b), None, None],
+    };
+}
+
+impl<I: Iterator<Item = Option<Fractions>>> Iterator for CutLine<I> {
+    type Item = Option<Fractions>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(step) = self.steps.iter_mut().find_map(Option::take) {
+                return Some(step);
+            }
+            let point = self.points.next()?;
+            let previous = core::mem::replace(&mut self.last, point);
+            let Some(b) = point else {
+                return Some(None);
+            };
+            match previous {
+                Some(a) if !(in_range(a, self.cut) && in_range(b, self.cut)) => {
+                    cut_steps(a, b, self.cut, self.along_limits, &mut self.steps);
+                }
+                None if !in_range(b, self.cut) => {}
+                _ => return Some(point),
+            }
+        }
+    }
 }
 
 /// The columns and rows an area fill may cover: the plot area.
@@ -740,127 +1049,47 @@ impl<C: PixelColor> LineView<'_, C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
 {
-    /// Position of `point` within the axis ranges, or the data bounds, as
-    /// fractions of each range; `0.5` for an empty range.
-    ///
-    /// All of it in `f32`: the fixed-point and integer `Number` types
-    /// saturate large values and drop small steps.
-    /// Inlined to add no stack frame to the draw paths.
-    #[inline(always)]
-    fn normalize<P>(&self, point: &P, data_bounds: &DataBounds<P::X, P::Y>) -> (f32, f32)
+    /// The mapping into the plot area: from the axis ranges if available,
+    /// otherwise from the data bounds.
+    fn mapping<X, Y>(&self, data_bounds: &DataBounds<X, Y>, viewport: Rectangle) -> Mapping
     where
-        P: DataPoint,
-        P::X: Into<f32> + Copy,
-        P::Y: Into<f32> + Copy,
+        X: Into<f32> + Copy + PartialOrd,
+        Y: Into<f32> + Copy + PartialOrd,
     {
-        let fraction = |value: f32, min: f32, max: f32| {
-            if max > min {
-                (value - min) / (max - min)
-            } else {
-                0.5
-            }
-        };
-
-        // Use axis ranges if available, otherwise fall back to data bounds
-        let (min_x, max_x) = match self.chart.x_axis {
-            Some(ref x_axis) => (x_axis.min(), x_axis.max()),
-            None => (data_bounds.min_x.into(), data_bounds.max_x.into()),
-        };
-        let (min_y, max_y) = match self.chart.y_axis {
-            Some(ref y_axis) => (y_axis.min(), y_axis.max()),
-            None => (data_bounds.min_y.into(), data_bounds.max_y.into()),
-        };
-
-        (
-            fraction(point.x().into(), min_x, max_x),
-            fraction(point.y().into(), min_y, max_y),
-        )
+        let (x_axis, y_axis) = (&self.chart.x_axis, &self.chart.y_axis);
+        Mapping {
+            ranges: [
+                match x_axis {
+                    Some(axis) => (axis.min(), axis.max()),
+                    None => (data_bounds.min_x.into(), data_bounds.max_x.into()),
+                },
+                match y_axis {
+                    Some(axis) => (axis.min(), axis.max()),
+                    None => (data_bounds.min_y.into(), data_bounds.max_y.into()),
+                },
+            ],
+            cut: [x_axis.is_some(), y_axis.is_some()],
+            plot: self.margins.apply_to(viewport),
+        }
     }
 
     /// Transform data coordinates to screen coordinates
-    pub(super) fn transform_point<P>(
+    #[cfg(test)]
+    pub(super) fn transform_point(
         &self,
-        point: &P,
-        data_bounds: &DataBounds<P::X, P::Y>,
+        point: &crate::data::point::Point2D,
+        data_bounds: &DataBounds<f32, f32>,
         viewport: Rectangle,
-    ) -> Point
-    where
-        P: DataPoint,
-        P::X: Into<f32> + Copy,
-        P::Y: Into<f32> + Copy,
-    {
-        let (norm_x, norm_y) = self.normalize(point, data_bounds);
-
-        // Apply margins to get the actual drawing area
-        let draw_area = self.margins.apply_to(viewport);
-
-        // Transform to screen coordinates (Y is flipped)
-        // Saturating: the viewport may sit at the `i32` limits.
-        let screen_x = draw_area
-            .top_left
-            .x
-            .saturating_add((norm_x * (draw_area.size.width as f32 - 1.0)) as i32);
-        let screen_y = draw_area
-            .top_left
-            .y
-            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
-            .saturating_sub(1)
-            .saturating_sub((norm_y * (draw_area.size.height as f32 - 1.0)) as i32);
-
-        // Keep far-away or non-finite data within a bounded distance of the
-        // plot area so that line arithmetic cannot overflow `i32`.
-        const SLACK: i32 = 1 << 16;
-        let span = |len: u32| i32::try_from(len).unwrap_or(i32::MAX).min(1 << 20);
-        let x_lo = draw_area.top_left.x.saturating_sub(SLACK);
-        let x_hi = draw_area
-            .top_left
-            .x
-            .saturating_add(span(draw_area.size.width))
-            .saturating_add(SLACK);
-        let y_lo = draw_area.top_left.y.saturating_sub(SLACK);
-        let y_hi = draw_area
-            .top_left
-            .y
-            .saturating_add(span(draw_area.size.height))
-            .saturating_add(SLACK);
-
-        Point::new(screen_x.clamp(x_lo, x_hi), screen_y.clamp(y_lo, y_hi))
+    ) -> Point {
+        let mapping = self.mapping(data_bounds, viewport);
+        mapping.place(mapping.fractions(point))
     }
 
-    /// [`Self::transform_point`] without the final rounding, for
-    /// sub-pixel-accurate anti-aliased rendering.
-    #[cfg(feature = "anti-aliasing")]
-    fn transform_point_f32<P>(
-        &self,
-        point: &P,
-        data_bounds: &DataBounds<P::X, P::Y>,
-        viewport: Rectangle,
-    ) -> (f32, f32)
-    where
-        P: DataPoint,
-        P::X: Into<f32> + Copy,
-        P::Y: Into<f32> + Copy,
-    {
-        let (norm_x, norm_y) = self.normalize(point, data_bounds);
-        let draw_area = self.margins.apply_to(viewport);
-
-        let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
-        // Saturating: the viewport may sit at the `i32` limits.
-        let bottom = draw_area
-            .top_left
-            .y
-            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
-            .saturating_sub(1);
-        let screen_y = bottom as f32 - norm_y * (draw_area.size.height as f32 - 1.0);
-        (screen_x, screen_y)
-    }
-
-    /// Draw markers at the finite data points
+    /// Draw markers at the finite data points in range
     fn draw_markers<D>(
         &self,
         data: &[crate::data::point::Point2D],
-        data_bounds: &DataBounds<f32, f32>,
-        viewport: Rectangle,
+        mapping: &Mapping,
         target: &mut D,
     ) -> ChartResult<()>
     where
@@ -869,33 +1098,45 @@ where
         if let Some(marker_style) = &self.style.markers {
             if marker_style.visible {
                 for point in data.iter().filter(|p| is_finite(p)) {
-                    let screen_point = self.transform_point(point, data_bounds, viewport);
-                    self.draw_marker(screen_point, marker_style, target)?;
+                    let at = mapping.fractions(point);
+                    if in_range(at, mapping.cut) {
+                        self.draw_marker(mapping.place(at), marker_style, target)?;
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// Draw the line through `points` (screen coordinates), segment by
-    /// segment as the points arrive. `None` is a gap.
-    fn draw_polyline<D, I>(&self, points: I, target: &mut D) -> ChartResult<()>
+    /// Draw the line through `points`, cut at the fixed ranges, segment by
+    /// segment as the points arrive. A point that is not finite is a gap.
+    fn draw_polyline<D, I>(&self, points: I, mapping: &Mapping, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
-        I: IntoIterator<Item = Option<Point>>,
+        I: IntoIterator<Item = crate::data::point::Point2D>,
     {
+        let cut = mapping.cut;
         let mut previous = None;
         for point in points {
-            if let (Some(p1), Some(p2)) = (previous, point) {
-                if let Some(w) = stroke_width_for(p1, p2, self.style.line_width) {
-                    let line_style = PrimitiveStyle::with_stroke(self.style.line_color, w);
-                    Line::new(p1, p2)
-                        .into_styled(line_style)
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
+            let at = is_finite(&point).then(|| mapping.fractions(&point));
+            if let (Some(a), Some(b)) = (previous, at) {
+                let ends = if in_range(a, cut) && in_range(b, cut) {
+                    Some([a, b])
+                } else {
+                    cut_segment(a, b, cut)
+                };
+                if let Some([a, b]) = ends {
+                    let (p1, p2) = (mapping.place(a), mapping.place(b));
+                    if let Some(w) = stroke_width_for(p1, p2, self.style.line_width) {
+                        let line_style = PrimitiveStyle::with_stroke(self.style.line_color, w);
+                        Line::new(p1, p2)
+                            .into_styled(line_style)
+                            .draw(target)
+                            .map_err(|_| ChartError::RenderingError)?;
+                    }
                 }
             }
-            previous = point;
+            previous = at;
         }
         Ok(())
     }
@@ -944,25 +1185,22 @@ where
     fn draw_smoothed<D>(
         &self,
         data: &[crate::data::point::Point2D],
-        data_bounds: &DataBounds<f32, f32>,
-        viewport: Rectangle,
+        mapping: &Mapping,
         draw_line: bool,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        let to_screen =
-            |p: crate::data::point::Point2D| self.transform_point(&p, data_bounds, viewport);
         // All fills go below all lines, as runs may overlap in x.
         if self.style.fill_area {
             if let Some(fill_color) = self.style.fill_color {
                 for run in finite_runs(data).filter(|run| run.len() > 1) {
                     let curve = self.smoothed_curve(run)?;
                     self.draw_area_fill(
-                        || curve.clone().map(to_screen),
+                        || mapping.fill_edge(curve.clone()),
                         fill_color,
-                        viewport,
+                        mapping,
                         target,
                     )?;
                 }
@@ -971,7 +1209,7 @@ where
         if draw_line {
             for run in finite_runs(data).filter(|run| run.len() > 1) {
                 let curve = self.smoothed_curve(run)?;
-                self.draw_polyline(curve.map(|p| Some(to_screen(p))), target)?;
+                self.draw_polyline(curve, mapping, target)?;
             }
         }
         Ok(())
@@ -987,8 +1225,7 @@ where
     fn draw_smoothed_aa<D>(
         &self,
         data: &[crate::data::point::Point2D],
-        data_bounds: &DataBounds<f32, f32>,
-        viewport: Rectangle,
+        mapping: &Mapping,
         aa: &crate::render::aa::AntiAlias<C>,
         target: &mut D,
     ) -> ChartResult<()>
@@ -997,20 +1234,36 @@ where
     {
         if let Some(fill_color) = self.fill_color() {
             let curve = |run| self.smoothed_curve(run).ok().into_iter().flatten();
-            return self.draw_aa_over_fill(
-                data,
-                curve,
-                data_bounds,
-                viewport,
-                fill_color,
-                aa,
-                target,
-            );
+            return self.draw_aa_over_fill(data, curve, mapping, fill_color, aa, target);
         }
         for run in finite_runs(data).filter(|run| run.len() > 1) {
             let curve = self.smoothed_curve(run)?;
+            self.draw_aa_line(&mut mapping.cut_line(curve), mapping, aa, target)?;
+        }
+        Ok(())
+    }
+
+    /// Draw the pieces of `line` between its gaps anti-aliased.
+    #[cfg(feature = "anti-aliasing")]
+    fn draw_aa_line<D>(
+        &self,
+        line: &mut impl Iterator<Item = Option<Fractions>>,
+        mapping: &Mapping,
+        aa: &crate::render::aa::AntiAlias<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        // Each call takes one piece, with the gap behind it.
+        let mut more = true;
+        while more {
             crate::render::aa::draw_aa_polyline_iter(
-                curve.map(|p| self.transform_point_f32(&p, data_bounds, viewport)),
+                core::iter::from_fn(|| {
+                    let step = line.next();
+                    more = step.is_some();
+                    step?.map(|at| mapping.place_f32(at))
+                }),
                 self.style.line_width as f32,
                 self.style.line_color,
                 aa,
@@ -1039,8 +1292,7 @@ where
         &self,
         data: &'p [crate::data::point::Point2D],
         curve: F,
-        data_bounds: &DataBounds<f32, f32>,
-        viewport: Rectangle,
+        mapping: &Mapping,
         fill_color: C,
         aa: &crate::render::aa::AntiAlias<C>,
         target: &mut D,
@@ -1050,15 +1302,14 @@ where
         F: Fn(&'p [crate::data::point::Point2D]) -> I,
         I: Iterator<Item = crate::data::point::Point2D>,
     {
-        let Some(area) = FillArea::new(self.margins.apply_to(viewport)) else {
+        let Some(area) = FillArea::new(mapping.plot) else {
             return Ok(());
         };
         // Runs may overlap in x; all of them are filled down to the baseline.
         let fill_top = |x: i32| {
             finite_runs(data)
                 .filter_map(|run| {
-                    let points =
-                        curve(run).map(|p| self.transform_point(&p, data_bounds, viewport));
+                    let points = mapping.fill_edge(curve(run));
                     area.column_top(x, Some(segment_over(points, x)?))
                 })
                 .min()
@@ -1077,23 +1328,15 @@ where
             },
         };
         for run in finite_runs(data) {
-            let mut points = curve(run);
-            let points = core::iter::from_fn(|| {
-                let point = points
-                    .next()
-                    .map(|p| self.transform_point_f32(&p, data_bounds, viewport));
+            let mut line = mapping.cut_line(curve(run));
+            let mut line = core::iter::from_fn(|| {
+                // Also at the end, where the renderer draws the last segment.
+                let step = line.next();
                 let [_, b, c] = window.get();
-                window.set([b, c, point]);
-                point
+                window.set([b, c, step.flatten().map(|at| mapping.place_f32(at))]);
+                step
             });
-            crate::render::aa::draw_aa_polyline_iter(
-                points,
-                self.style.line_width as f32,
-                self.style.line_color,
-                aa,
-                &mut over_fill,
-            )
-            .map_err(|_| ChartError::RenderingError)?;
+            self.draw_aa_line(&mut line, mapping, aa, &mut over_fill)?;
         }
         Ok(())
     }
@@ -1166,8 +1409,7 @@ where
     fn draw_straight_fills<D>(
         &self,
         data: &[crate::data::point::Point2D],
-        data_bounds: &DataBounds<f32, f32>,
-        viewport: Rectangle,
+        mapping: &Mapping,
         fill_color: C,
         target: &mut D,
     ) -> ChartResult<()>
@@ -1176,12 +1418,9 @@ where
     {
         for run in finite_runs(data) {
             self.draw_area_fill(
-                || {
-                    run.iter()
-                        .map(|p| self.transform_point(p, data_bounds, viewport))
-                },
+                || mapping.fill_edge(run.iter().copied()),
                 fill_color,
-                viewport,
+                mapping,
                 target,
             )?;
         }
@@ -1200,7 +1439,7 @@ where
         &self,
         screen_points: F,
         fill_color: C,
-        viewport: Rectangle,
+        mapping: &Mapping,
         target: &mut D,
     ) -> ChartResult<()>
     where
@@ -1227,7 +1466,7 @@ where
         }
 
         // Get the chart area (with margins applied)
-        let Some(area) = FillArea::new(self.margins.apply_to(viewport)) else {
+        let Some(area) = FillArea::new(mapping.plot) else {
             return Ok(());
         };
         let line_style = PrimitiveStyle::with_stroke(fill_color, 1);
@@ -1315,8 +1554,8 @@ where
         }
 
         // Margins that leave no plot area: nothing more to draw.
-        let plot = self.margins.apply_to(viewport);
-        if plot.size.width == 0 || plot.size.height == 0 {
+        let mapping = self.mapping(&data_bounds, viewport);
+        if mapping.plot.is_zero_sized() {
             return Ok(());
         }
 
@@ -1344,9 +1583,6 @@ where
         // Lines, area fill and markers are drawn while iterating over the
         // data: no screen-point buffer and no copy of the series, so the
         // draw path's stack use does not grow with the series capacity.
-        let to_screen =
-            |p: &crate::data::point::Point2D| self.transform_point(p, &data_bounds, viewport);
-
         #[cfg(feature = "anti-aliasing")]
         let anti_alias = self.style.anti_alias.as_ref();
         #[cfg(not(feature = "anti-aliasing"))]
@@ -1364,22 +1600,19 @@ where
             }
             // The smoothing buffers live in their own frame, so they only
             // cost stack when smoothing is on.
-            self.draw_smoothed(points, &data_bounds, viewport, anti_alias.is_none(), target)?;
+            self.draw_smoothed(points, &mapping, anti_alias.is_none(), target)?;
             #[cfg(feature = "anti-aliasing")]
             if let Some(aa) = anti_alias {
-                self.draw_smoothed_aa(points, &data_bounds, viewport, aa, target)?;
+                self.draw_smoothed_aa(points, &mapping, aa, target)?;
             }
         } else {
             if self.style.fill_area {
                 if let Some(fill_color) = self.style.fill_color {
-                    self.draw_straight_fills(points, &data_bounds, viewport, fill_color, target)?;
+                    self.draw_straight_fills(points, &mapping, fill_color, target)?;
                 }
             }
             if anti_alias.is_none() {
-                self.draw_polyline(
-                    points.iter().map(|p| is_finite(p).then(|| to_screen(p))),
-                    target,
-                )?;
+                self.draw_polyline(points.iter().copied(), &mapping, target)?;
             }
         }
 
@@ -1391,29 +1624,19 @@ where
                 self.draw_aa_over_fill(
                     points,
                     |run| run.iter().copied(),
-                    &data_bounds,
-                    viewport,
+                    &mapping,
                     fill_color,
                     aa,
                     target,
                 )?;
             } else {
-                for run in finite_runs(points) {
-                    crate::render::aa::draw_aa_polyline_iter(
-                        run.iter()
-                            .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
-                        self.style.line_width as f32,
-                        self.style.line_color,
-                        aa,
-                        target,
-                    )
-                    .map_err(|_| ChartError::RenderingError)?;
-                }
+                let mut line = mapping.cut_line(points.iter().copied());
+                self.draw_aa_line(&mut line, &mapping, aa, target)?;
             }
         }
 
         // Draw markers
-        self.draw_markers(marker_points, &data_bounds, viewport, target)?;
+        self.draw_markers(marker_points, &mapping, target)?;
 
         // Finally, draw axis lines, ticks, and labels (foreground layer)
         {
@@ -2260,7 +2483,10 @@ mod tests {
         for corner in [i32::MIN, i32::MAX - 5] {
             let viewport = Rectangle::new(Point::new(corner, corner), Size::new(200, 100));
             let exact = chart.view().transform_point(&point, &bounds, viewport);
-            let (x, y) = chart.view().transform_point_f32(&point, &bounds, viewport);
+            let (x, y) = {
+                let mapping = chart.view().mapping(&bounds, viewport);
+                mapping.place_f32(mapping.fractions(&point))
+            };
             assert_eq!((x, y), (exact.x as f32, exact.y as f32), "{corner}");
         }
     }
