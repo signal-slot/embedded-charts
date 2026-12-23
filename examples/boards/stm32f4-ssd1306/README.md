@@ -61,6 +61,12 @@ The program unwraps the results of display set-up, chart building and drawing.
 Any error halts it without a message (`panic-halt`); the display is not
 updated after that.
 
+Not every failure becomes an error: the HAL waits for the clock (HSE crystal
+ready, PLL ready) and for the I2C status bits without a timeout. A crystal that
+never starts therefore hangs the program before anything is drawn. A stuck I2C
+bus, for example one without pull-ups, would probably hang it too (inferred from
+the code, not tested).
+
 ## Using a copy of this crate
 
 `Cargo.toml` points at this repository with `path = "../../.."`, which breaks
