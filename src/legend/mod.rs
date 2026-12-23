@@ -134,6 +134,9 @@ use embedded_graphics::{
 use types::{MarkerShape, MarkerStyle, SymbolShape};
 
 /// Default legend configuration
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct DefaultLegend<C: PixelColor> {
     /// Legend entries

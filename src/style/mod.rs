@@ -1,13 +1,15 @@
 //! Styling system for charts.
 //!
 //! This module provides comprehensive styling capabilities for charts including
-//! color palettes, themes, line styles, and typography. All styling is designed
+//! color palettes, themes, line styles, and fill styles. All styling is designed
 //! to work efficiently on embedded systems with limited resources.
 //!
 //! ## Color System
 //!
 //! ### Color Palettes
-//! Pre-defined color palettes optimized for different display types:
+//! Pre-defined color palettes optimized for different display types. The
+//! pre-defined palettes need the `color-support` feature; without it, only the
+//! custom palette part of this example runs.
 //! ```rust
 //! use embedded_charts::prelude::*;
 //! #[cfg(feature = "color-support")]
@@ -34,7 +36,8 @@
 //! ```
 //!
 //! ### Color Utilities
-//! Advanced color manipulation and interpolation:
+//! Advanced color manipulation and interpolation. The calls in this example
+//! need the `color-support` feature; without it, they are left out.
 //! ```rust
 //! use embedded_charts::prelude::*;
 //! use embedded_charts::style::{ColorInterpolation, ColorUtils};
@@ -158,27 +161,36 @@
 //! let border_style = BorderStyle::rounded(line_style, 5);
 //! ```
 //!
-//! ## Typography (feature: "fonts")
+//! ## Chart Titles
 //!
-//! Text styling and font management:
-//! ```rust,no_run
-//! # #[cfg(feature = "fonts")]
+//! The chart config has no font, size or alignment setting for the title. `PieChart`
+//! draws it centred at the top, in a fixed 6x10 pixel black font, so give
+//! it a light background. This example needs the `pie` feature (on by default):
+//! ```rust
+//! # fn main() -> Result<(), embedded_charts::error::ChartError> {
+//! # #[cfg(feature = "pie")]
 //! # {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
+//! use embedded_charts::{chart_config, data_points};
+//! use embedded_graphics::{mock_display::MockDisplay, primitives::Rectangle};
+//! # use embedded_graphics::primitives::PointsIter;
 //!
-//! let text_style = TextStyle {
-//!     font: Font::Medium,
-//!     color: Rgb565::BLACK,
-//!     size: 12,
-//!     alignment: TextAlignment::Center,
-//! };
-//!
-//! // Apply to chart title
+//! let mut display = MockDisplay::<Rgb565>::new();
+//! # display.set_allow_overdraw(true);
+//! # display.set_allow_out_of_bounds_drawing(true);
+//! let area = Rectangle::new(Point::zero(), Size::new(64, 64));
+//! let chart = PieChart::new(area.center(), 15);
 //! let config = chart_config! {
 //!     title: "My Chart",
-//!     title_style: text_style,
+//!     background: Rgb565::CSS_WHITE,
 //! };
+//! chart.draw(&data_points![(0.0, 40.0), (1.0, 60.0)], &config, area, &mut display)?;
+//! # // Black pixels are the title; other non-white ones are the slices.
+//! # let has = |f: fn(Rgb565) -> bool| area.points().any(|p| display.get_pixel(p).is_some_and(f));
+//! # assert!(has(|c| c == Rgb565::BLACK));
+//! # assert!(has(|c| c != Rgb565::BLACK && c != Rgb565::CSS_WHITE));
+//! # }
+//! # Ok(())
 //! # }
 //! ```
 //!
@@ -192,7 +204,7 @@
 //! - `ocean_palette()` - Blue and aqua tones
 //! - `sunset_palette()` - Warm orange and red tones
 //! - `cyberpunk_palette()` - Neon and electric colors
-//! - `minimal_palette()` - Simple black, white, and gray
+//! - `minimal_palette()` - Slate greys with indigo, emerald and red accents
 //! - `retro_palette()` - Vintage-inspired colors
 //!
 //! ### Palette Usage

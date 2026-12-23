@@ -12,6 +12,40 @@
 //! segment, which anti-aliases any line width and gives round joints and
 //! caps for free. A pixel shared by two consecutive segments is written
 //! exactly once, by the segment that covers it most.
+//!
+//! # Extreme input
+//!
+//! No coordinate, radius, width or angle makes these functions panic, and
+//! the clip box saturates instead of overflowing. A target reaching past the
+//! end of the `i32` range is drawn up to column and row `i32::MAX - 1`.
+//!
+//! Non-finite geometry draws nothing: a segment with a NaN or infinite end
+//! point (the rest of the polyline is still drawn), an infinite width, a
+//! NaN or infinite center or outer radius, and a NaN or infinite sweep
+//! angle. A NaN width counts as the minimum width of 1, and a NaN inner
+//! radius as no hole.
+//!
+//! Huge finite values are limited by the `f32` arithmetic done per pixel:
+//!
+//! - A segment longer than about 1.8e19 has an infinite squared length. It
+//!   is drawn as nothing, or only as a dot at one of its ends.
+//! - A segment with one end on or near the display is otherwise accurate,
+//!   whichever end comes first. If both ends are far off the display, the
+//!   position of a pixel along it is lost in rounding: from about 1e7 pixels
+//!   a crossing line is off by pixels, and from about 3e7 it is drawn partly,
+//!   as a few pixels or not at all. Clip such a line to the neighbourhood of
+//!   the display before drawing it.
+//! - The edge of a disc, ring or sector can sit up to about 0.2 % of its
+//!   radius inside the true circle (the error of the `sqrt` used), which is
+//!   pixels from a radius of a few hundred on. When the center and radius
+//!   are both huge the edge may miss the display altogether. A center more
+//!   than about 1.8e19 away draws nothing.
+//! - Sweep angles are subtracted as `f32`, so a sector with angles of
+//!   millions of radians is inaccurate or empty.
+//!
+//! The distances use the `floating-point` backend's `sqrt`, which
+//! `anti-aliasing` enables and which outranks the other math backends, so
+//! fixed-point saturation does not apply here.
 
 use crate::math::{Math, NumericConversion};
 use embedded_graphics::pixelcolor::Rgb888;
@@ -88,6 +122,48 @@ fn distance_to_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
     sqrt(ex * ex + ey * ey)
 }
 
+/// The first and last pixels of `bounds` as `(x0, y0, x1, y1)`. The last
+/// ones stop at `i32::MAX - 1`, so that a loop can step past them.
+fn clip_box(bounds: Rectangle) -> (i32, i32, i32, i32) {
+    if bounds.is_zero_sized() {
+        return (0, 0, -1, -1);
+    }
+    let last = |first: i32, len: u32| {
+        (i64::from(first) + i64::from(len) - 1).min(i64::from(i32::MAX) - 1) as i32
+    };
+    let Point { x, y } = bounds.top_left;
+    (
+        x,
+        y,
+        last(x, bounds.size.width),
+        last(y, bounds.size.height),
+    )
+}
+
+/// The pixels from `low - pad` to `high + pad` that lie in `first..=last`,
+/// as inclusive ends. The float casts and the `+ 1` saturate.
+fn clip_range(low: f32, high: f32, pad: f32, first: i32, last: i32) -> (i32, i32) {
+    (
+        ((low - pad) as i32).max(first),
+        ((high + pad) as i32).saturating_add(1).min(last),
+    )
+}
+
+/// The segment `a`-`b` with the end to measure it from first. Distances
+/// are computed from the first end, and beyond 2^20 the offset of a pixel
+/// from it is rounded to an eighth of a pixel or worse, so a segment that
+/// starts that far out is turned round when its other end is nearer. Other
+/// segments keep their order, and so their exact rounding.
+fn near_end_first(a: (f32, f32), b: (f32, f32)) -> ((f32, f32), (f32, f32)) {
+    const FAR: f32 = 1_048_576.0;
+    let extent = |p: (f32, f32)| p.0.abs().max(p.1.abs());
+    if extent(a) > FAR && extent(b) < extent(a) {
+        (b, a)
+    } else {
+        (a, b)
+    }
+}
+
 fn coverage(p: (f32, f32), a: (f32, f32), b: (f32, f32), half_width: f32) -> f32 {
     // A unit-slope ramp is the box-filter response: the summed coverage
     // across the line is the same for every sub-pixel position, so a
@@ -151,25 +227,29 @@ where
     let Some(mut b) = points.next() else {
         return Ok(());
     };
+    if width == f32::INFINITY {
+        return Ok(());
+    }
     let half = (width.max(1.0)) * 0.5;
     let pad = half + 1.0;
     let bg = (aa.to_rgb)(aa.background);
     let fg = (aa.to_rgb)(color);
-    let bounds = target.bounding_box();
-    let clip_x0 = bounds.top_left.x;
-    let clip_y0 = bounds.top_left.y;
-    let clip_x1 = clip_x0 + bounds.size.width as i32 - 1;
-    let clip_y1 = clip_y0 + bounds.size.height as i32 - 1;
+    let (clip_x0, clip_y0, clip_x1, clip_y1) = clip_box(target.bounding_box());
 
     // Sliding window over the polyline: segment `a`-`b`, with its
     // neighbours `prev`-`a` and `b`-`next` when they exist.
     let mut prev: Option<(f32, f32)> = None;
     let mut next = points.next();
     loop {
-        let x0 = ((a.0.min(b.0) - pad) as i32).max(clip_x0);
-        let x1 = ((a.0.max(b.0) + pad) as i32 + 1).min(clip_x1);
-        let y0 = ((a.1.min(b.1) - pad) as i32).max(clip_y0);
-        let y1 = ((a.1.max(b.1) + pad) as i32 + 1).min(clip_y1);
+        let (x0, x1) = clip_range(a.0.min(b.0), a.0.max(b.0), pad, clip_x0, clip_x1);
+        let (y0, y1) = clip_range(a.1.min(b.1), a.1.max(b.1), pad, clip_y0, clip_y1);
+        // A segment with a non-finite end has no rows to draw.
+        let finite = [a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite());
+        let rows = finite.then_some(y0..=y1);
+        // Both segments at a joint see each other's ends in the same order.
+        let this = near_end_first(a, b);
+        let before = prev.map(|prev| near_end_first(prev, a));
+        let after = next.map(|next| near_end_first(b, next));
 
         // Row-wise emission. Each row goes out through whichever emitter
         // needs fewer calls: [`fill_coverage_spans`] (one `fill_solid` or
@@ -181,10 +261,10 @@ where
         // with the same color, so the output does not depend on the choice.
         // The ownership rule is folded into the per-pixel coverage: a pixel
         // another segment owns counts as uncovered here.
-        for py in y0..=y1 {
+        for py in rows.into_iter().flatten() {
             let cov = |px: i32| {
                 let p = (px as f32, py as f32);
-                let cov = coverage(p, a, b, half);
+                let cov = coverage(p, this.0, this.1, half);
                 // NaN coverage (a non-finite point) counts as uncovered: the
                 // run emitter skipped it, and the span emitter expects no NaN.
                 if cov.is_nan() || cov <= 0.0 {
@@ -193,13 +273,13 @@ where
                 // A pixel in reach of two consecutive segments is drawn
                 // once, by the segment covering it most (ties go to the
                 // later segment, consistently on both sides).
-                if let Some(prev) = prev {
-                    if coverage(p, prev, a, half) > cov {
+                if let Some((from, to)) = before {
+                    if coverage(p, from, to, half) > cov {
                         return 0.0;
                     }
                 }
-                if let Some(next) = next {
-                    if coverage(p, b, next, half) >= cov {
+                if let Some((from, to)) = after {
+                    if coverage(p, from, to, half) >= cov {
                         return 0.0;
                     }
                 }
@@ -255,34 +335,15 @@ where
     D: DrawTarget<Color = C>,
     F: Fn(f32, f32) -> f32,
 {
-    if reach.is_nan() || reach <= 0.0 {
+    if !(center.0.is_finite() && center.1.is_finite() && reach.is_finite()) || reach <= 0.0 {
         return Ok(());
     }
     let bg = (aa.to_rgb)(aa.background);
     let fg = (aa.to_rgb)(color);
-    let bounds = target.bounding_box();
-    let clip_x0 = bounds.top_left.x;
-    let clip_y0 = bounds.top_left.y;
-    let clip_x1 = clip_x0 + bounds.size.width as i32 - 1;
-    let clip_y1 = clip_y0 + bounds.size.height as i32 - 1;
+    let (clip_x0, clip_y0, clip_x1, clip_y1) = clip_box(target.bounding_box());
     let pad = reach + 1.0;
-    let x0 = ((center.0 - pad) as i32).max(clip_x0);
-    let x1 = ((center.0 + pad) as i32 + 1).min(clip_x1);
-    let y0 = ((center.1 - pad) as i32).max(clip_y0);
-    let y1 = ((center.1 + pad) as i32 + 1).min(clip_y1);
-
-    // A non-finite center or reach can give NaN coverage, which the span
-    // emitter treats differently from the run emitter; keep the run
-    // emitter's output for that degenerate input.
-    if !(center.0.is_finite() && center.1.is_finite() && reach.is_finite()) {
-        for py in y0..=y1 {
-            let dy = py as f32 - center.1;
-            fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| {
-                cov(px as f32 - center.0, dy)
-            })?;
-        }
-        return Ok(());
-    }
+    let (x0, x1) = clip_range(center.0, center.0, pad, clip_x0, clip_x1);
+    let (y0, y1) = clip_range(center.1, center.1, pad, clip_y0, clip_y1);
 
     let at = |px: i32, py: i32| cov(px as f32 - center.0, py as f32 - center.1);
     // Consecutive rows whose covered pixels are the same single stretch
@@ -510,7 +571,8 @@ where
         } else {
             target.fill_solid(&span, color)?;
         }
-        px += 1;
+        // `px` may be `i32::MAX` here, see `clip_box`.
+        px = px.saturating_add(1);
     }
     Ok(())
 }

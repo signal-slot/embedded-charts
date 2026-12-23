@@ -11,6 +11,7 @@ use embedded_charts::data::{
     OverflowMode, Point2D, PointRingBuffer, RingBufferConfig, RingBufferEvent,
 };
 use std::cell::RefCell;
+use std::collections::VecDeque;
 
 /// `(min_x, max_x, min_y, max_y)`
 type Bounds = (f32, f32, f32, f32);
@@ -329,4 +330,155 @@ fn push_point_only_matches_a_fresh_scan() {
     matches_fresh_scan::<2>();
     matches_fresh_scan::<3>();
     matches_fresh_scan::<8>();
+}
+
+/// What the documentation of `bounds`, `push`, `push_point`, `extend` and `pop`
+/// promises, computed from a queue of the stored points (oldest first) alone.
+struct Model {
+    queue: VecDeque<Point2D>,
+    capacity: usize,
+    mode: OverflowMode,
+    bounds: Option<Bounds>,
+}
+
+impl Model {
+    fn scan(&self) -> Option<Bounds> {
+        self.queue
+            .iter()
+            .map(|p| (p.x, p.x, p.y, p.y))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3)))
+    }
+
+    /// `removed` is no longer stored: recompute the bounds if it lay on one of
+    /// them, and tell whether it did.
+    fn rescan_without(&mut self, removed: Point2D) -> bool {
+        let on_bound = self.bounds.is_some_and(|b| {
+            removed.x == b.0 || removed.x == b.1 || removed.y == b.2 || removed.y == b.3
+        });
+        if on_bound {
+            self.bounds = self.scan();
+        }
+        on_bound
+    }
+
+    /// `push` (`tracked` false) or `push_point` (`tracked` true). Returns
+    /// whether the point was accepted.
+    fn push(&mut self, p: Point2D, tracked: bool) -> bool {
+        let mut evicted = None;
+        if self.queue.len() == self.capacity {
+            if self.mode == OverflowMode::Reject {
+                return false;
+            }
+            evicted = self.queue.pop_front();
+        }
+        self.queue.push_back(p);
+        let rescanned = evicted.is_some_and(|old| self.rescan_without(old));
+        // A rescan sees the new point. Otherwise only `push_point` adds it.
+        if tracked && !rescanned {
+            self.bounds = Some(match self.bounds {
+                Some(b) => (b.0.min(p.x), b.1.max(p.x), b.2.min(p.y), b.3.max(p.y)),
+                None => (p.x, p.x, p.y, p.y),
+            });
+        }
+        true
+    }
+
+    fn pop(&mut self) -> Option<Point2D> {
+        let p = self.queue.pop_front()?;
+        if self.queue.is_empty() {
+            self.bounds = None;
+        } else {
+            self.rescan_without(p);
+        }
+        Some(p)
+    }
+
+    fn clear(&mut self) {
+        self.queue.clear();
+        self.bounds = None;
+    }
+}
+
+/// Random `push_point`, `push`, `extend`, `pop` and `clear`, compared with the
+/// [`Model`] after every step.
+///
+/// Few distinct coordinates, so duplicates of an extreme are common. No NaN:
+/// the documentation does not say whether a NaN coordinate "lies on" a NaN
+/// bound once plain pushes are mixed in (`matches_fresh_scan` covers NaN).
+fn matches_documented_bounds<const N: usize>() {
+    const VALUES: [f32; 8] = [-9.0, -3.0, -1.0, 0.0, 1.5, 2.0, 7.0, f32::NEG_INFINITY];
+    for mode in [
+        OverflowMode::Overwrite,
+        OverflowMode::Reject,
+        OverflowMode::Callback,
+    ] {
+        for seed in 1..=100u32 {
+            // xorshift32, so a failure is reproducible.
+            let mut state = seed;
+            let mut below = |n: u32| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state % n
+            };
+            let mut ring =
+                PointRingBuffer::<N>::with_config(RingBufferConfig::new().with_overflow_mode(mode));
+            let mut model = Model {
+                queue: VecDeque::new(),
+                capacity: N,
+                mode,
+                bounds: None,
+            };
+            for step in 0..200 {
+                let context = format!("N={N} {mode:?} seed={seed} step={step}");
+                let mut random = || {
+                    let x = VALUES[below(8) as usize];
+                    pt(x, VALUES[below(8) as usize])
+                };
+                let first = random();
+                let more = [first, random(), random(), random()];
+                let name = match below(32) {
+                    0..=9 => {
+                        let accepted = model.push(first, true);
+                        assert_eq!(ring.push_point(first).is_ok(), accepted, "{context}");
+                        "push_point"
+                    }
+                    10..=17 => {
+                        let accepted = model.push(first, false);
+                        assert_eq!(ring.push(first).is_ok(), accepted, "{context}");
+                        "push"
+                    }
+                    18..=21 => {
+                        let points = &more[..1 + below(4) as usize];
+                        let accepted = points.iter().filter(|&&p| model.push(p, false)).count();
+                        let got = ring.extend(points.iter().copied()).unwrap();
+                        assert_eq!(got, accepted, "{context}");
+                        "extend"
+                    }
+                    22..=30 => {
+                        assert_eq!(ring.pop(), model.pop(), "{context}");
+                        "pop"
+                    }
+                    _ => {
+                        ring.clear();
+                        model.clear();
+                        "clear"
+                    }
+                };
+                assert!(
+                    ring.iter_chronological().eq(model.queue.iter()),
+                    "points after {name}, {context}"
+                );
+                let got = bounds(&ring);
+                assert_eq!(got, model.bounds, "bounds after {name}, {context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_pushes_match_the_documented_bounds() {
+    matches_documented_bounds::<1>();
+    matches_documented_bounds::<3>();
+    matches_documented_bounds::<8>();
 }
