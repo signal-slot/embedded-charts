@@ -264,6 +264,89 @@ fn lttb_picks_tiny_and_huge_peaks() {
     assert_eq!(xs(&lttb(&s, 3)), [0.0, 2.0, 4.0]);
 }
 
+// --- Limits and endpoints ---------------------------------------------------
+
+fn uniform(s: &Series, max_points: usize, preserve_endpoints: bool) -> Series {
+    s.downsample_uniform(&down(max_points, preserve_endpoints))
+        .unwrap()
+}
+
+fn ramp(n: usize) -> Series {
+    from_ys(&(0..n).map(|i| i as f32).collect::<Vec<_>>())
+}
+
+#[test]
+fn uniform_keeps_both_endpoints() {
+    let s = ramp(10);
+    assert_eq!(xs(&uniform(&s, 5, true)), [0.0, 2.0, 5.0, 7.0, 9.0]);
+    // The option is on by default.
+    let default = DownsamplingConfig::new().with_max_points(5);
+    let out: Series = s.downsample_uniform(&default).unwrap();
+    assert_eq!(xs(&out), [0.0, 2.0, 5.0, 7.0, 9.0]);
+    assert_eq!(xs(&uniform(&s, 2, true)), [0.0, 9.0]);
+    assert_eq!(xs(&uniform(&s, 1, true)), [0.0]);
+    assert!(uniform(&s, 0, true).is_empty());
+}
+
+#[test]
+fn uniform_with_endpoints_is_evenly_spaced_for_every_size() {
+    for n in 1..=256usize {
+        let s = ramp(n);
+        for max_points in 2..=n + 1 {
+            let out = xs(&uniform(&s, max_points, true));
+            let context = format!("{n} to {max_points}: {out:?}");
+            assert_eq!(out.len(), max_points.min(n), "{context}");
+            assert_eq!(out[0], 0.0, "{context}");
+            assert_eq!(out[out.len() - 1], (n - 1) as f32, "{context}");
+            assert!(out.windows(2).all(|w| w[0] < w[1]), "{context}");
+            // Every point is the nearest one to its ideal position.
+            let step = (n - 1) as f64 / (out.len() - 1).max(1) as f64;
+            for (i, &x) in out.iter().enumerate() {
+                let off = (f64::from(x) - i as f64 * step).abs();
+                assert!(off <= 0.5 + 1e-9, "point {i}: {context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn uniform_without_endpoints_takes_every_nth_point() {
+    let s = ramp(10);
+    assert_eq!(xs(&uniform(&s, 5, false)), [0.0, 2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(xs(&uniform(&s, 1, false)), [0.0]);
+    assert!(uniform(&s, 0, false).is_empty());
+    // Step 16 / 7, rounded to the nearest point.
+    let expected = [0.0, 2.0, 5.0, 7.0, 9.0, 11.0, 14.0];
+    assert_eq!(xs(&uniform(&ramp(16), 7, false)), expected);
+}
+
+#[test]
+fn lttb_limits() {
+    let s = ramp(10);
+    for preserve_endpoints in [true, false] {
+        let run = |max_points| -> Vec<f32> {
+            let out: Series = s
+                .downsample_lttb(&down(max_points, preserve_endpoints))
+                .unwrap();
+            xs(&out)
+        };
+        assert!(run(0).is_empty());
+        assert_eq!(run(1), [0.0]);
+        assert_eq!(run(2), [0.0, 9.0]);
+        // The first point is always kept, the last one only with the option on.
+        let out = run(5);
+        assert_eq!(out[0], 0.0);
+        assert_eq!(out.contains(&9.0), preserve_endpoints);
+        assert_eq!(out.len(), if preserve_endpoints { 5 } else { 4 });
+    }
+    // A zero limit wins over any reduction ratio.
+    for ratio in [0.0, f32::INFINITY, f32::NAN] {
+        let config = down(0, true).with_min_reduction_ratio(ratio);
+        let out: Series = s.downsample_lttb(&config).unwrap();
+        assert!(out.is_empty(), "ratio {ratio}");
+    }
+}
+
 // --- Group statistics -------------------------------------------------------
 
 #[test]
