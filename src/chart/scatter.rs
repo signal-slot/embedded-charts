@@ -25,7 +25,8 @@ use heapless::Vec;
 /// Points, grid and axes are placed in the viewport minus the margins of the
 /// config passed to [`Chart::draw`]. The margins stored in the chart
 /// ([`ScatterChartBuilder::margins`], [`ScatterChart::set_config`]) only take
-/// effect when that stored config is the one passed to `draw`.
+/// effect when that stored config is the one passed to `draw`. If the margins
+/// leave a plot area of zero width or height, only the background is drawn.
 ///
 /// # Points without a place in the plot area
 ///
@@ -1256,6 +1257,9 @@ where
 
         // Grid, points and axes share the plot area of the passed config.
         let chart_area = config.margins.apply_to(viewport);
+        if chart_area.size.width == 0 || chart_area.size.height == 0 {
+            return Ok(());
+        }
 
         // Draw grid if present
         if let Some(ref grid) = self.grid {
