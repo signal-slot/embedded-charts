@@ -1,6 +1,6 @@
 # hardware/frdm-mcxa153/Cargo.toml with one difference: rtt-target is the
 # local semihosting stand-in in rtt-target/. Dependencies, features and the
-# release profile must follow the firmware's; check.sh does not compare them.
+# release profile must follow the firmware's; settings-check.sh compares them.
 [package]
 name = "frdm-mcxa153-qemu"
 version = "0.0.0"
