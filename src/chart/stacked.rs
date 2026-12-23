@@ -1027,7 +1027,15 @@ where
         Ok(())
     }
 
-    /// Draw a filled quadrilateral using horizontal scan lines
+    /// Fill the quadrilateral `p1`, `p2`, `p3`, `p4` with horizontal spans: the
+    /// union of the triangles on both sides of the diagonal `p1`-`p3`.
+    ///
+    /// A row takes one span. Only where opposite edges cross can the triangles
+    /// be apart in a row, which then takes one span for each of them.
+    ///
+    /// Not inlined, so that its locals are off the stack while the outline is
+    /// drawn.
+    #[inline(never)]
     fn draw_filled_quad<D>(
         &self,
         p1: Point,
@@ -1040,65 +1048,23 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Split the quadrilateral into two triangles and fill them
-        // Triangle 1: p1, p2, p3
-        self.draw_filled_triangle(p1, p2, p3, color, target)?;
-        // Triangle 2: p1, p3, p4
-        self.draw_filled_triangle(p1, p3, p4, color, target)?;
+        let min_y = p1.y.min(p2.y).min(p3.y).min(p4.y);
+        let max_y = p1.y.max(p2.y).max(p3.y).max(p4.y);
 
-        Ok(())
-    }
-
-    /// Draw a filled triangle using scan line algorithm
-    fn draw_filled_triangle<D>(
-        &self,
-        p1: Point,
-        p2: Point,
-        p3: Point,
-        color: C,
-        target: &mut D,
-    ) -> ChartResult<()>
-    where
-        D: DrawTarget<Color = C>,
-    {
-        // Find bounding box
-        let min_x = p1.x.min(p2.x).min(p3.x);
-        let max_x = p1.x.max(p2.x).max(p3.x);
-        let min_y = p1.y.min(p2.y).min(p3.y);
-        let max_y = p1.y.max(p2.y).max(p3.y);
-
-        // For each horizontal scan line
         for y in min_y..=max_y {
-            let mut intersections = heapless::Vec::<i32, 8>::new();
+            let crossing = |start, end| self.line_intersection_x(start, end, y);
+            let diagonal = crossing(p1, p3);
+            let first = Self::row_span([crossing(p1, p2), crossing(p2, p3), diagonal]);
+            let second = Self::row_span([diagonal, crossing(p3, p4), crossing(p4, p1)]);
 
-            // Check intersection with each edge of the triangle
-            let edges = [(p1, p2), (p2, p3), (p3, p1)];
-            for (start, end) in edges.iter() {
-                if let Some(x) = self.line_intersection_x(*start, *end, y) {
-                    if x >= min_x && x <= max_x {
-                        intersections.push(x).ok(); // Ignore if buffer is full
-                    }
+            let spans = match (first, second) {
+                // Overlapping or side by side: one span covers the same pixels.
+                (Some(a), Some(b)) if a.0 <= b.1 + 1 && b.0 <= a.1 + 1 => {
+                    [Some((a.0.min(b.0), a.1.max(b.1))), None]
                 }
-            }
-
-            // Remove duplicates and sort
-            intersections.sort_unstable();
-
-            // Manual deduplication for heapless::Vec
-            let mut unique_intersections = heapless::Vec::<i32, 8>::new();
-            let mut last_value: Option<i32> = None;
-            for &value in &intersections {
-                if last_value != Some(value) {
-                    unique_intersections.push(value).ok(); // Ignore if buffer is full
-                    last_value = Some(value);
-                }
-            }
-            let intersections = unique_intersections;
-
-            // Draw horizontal line between the outermost intersection points
-            // Both ends belong to the span, as both rows of an edge do: the
-            // layers below are drawn later and so own a shared boundary pixel.
-            if let (Some(&start_x), Some(&end_x)) = (intersections.first(), intersections.last()) {
+                spans => [spans.0, spans.1],
+            };
+            for (start_x, end_x) in spans.into_iter().flatten() {
                 let rect = Rectangle::new(
                     Point::new(start_x, y),
                     Size::new((end_x - start_x) as u32 + 1, 1),
@@ -1110,6 +1076,21 @@ where
         }
 
         Ok(())
+    }
+
+    /// First and last column of a triangle in one row, from where its three
+    /// edges cross that row; `None` if no edge does.
+    ///
+    /// Both ends belong to the span, as both rows of an edge do: the layers
+    /// below are drawn later and so own a shared boundary pixel.
+    fn row_span(crossings: [Option<i32>; 3]) -> Option<(i32, i32)> {
+        crossings
+            .into_iter()
+            .flatten()
+            .fold(None, |span, x| match span {
+                None => Some((x, x)),
+                Some((start, end)) => Some((x.min(start), x.max(end))),
+            })
     }
 
     /// Find x-coordinate where a line segment intersects a horizontal line at y

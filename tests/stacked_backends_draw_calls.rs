@@ -112,7 +112,7 @@ fn viewport() -> Rectangle {
 /// Expected `[iter calls, iter pixels, solid calls, solid pixels,
 /// contiguous calls, contiguous pixels]`.
 const BARS: [usize; 6] = [0, 0, 18, 51300, 0, 0];
-const LINES: [usize; 6] = [45, 1870, 4237, 45663, 0, 0];
+const LINES: [usize; 6] = [45, 1870, 2401, 43827, 0, 0];
 
 #[test]
 fn stacked_bars_3x6_draw_calls() {
