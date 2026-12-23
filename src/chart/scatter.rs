@@ -1783,9 +1783,13 @@ fn star_row(size: i32, inset: i32, y: i32) -> Option<(i32, i32)> {
 fn floor_mul_div(t: u32, m: i32, d: u32) -> i32 {
     debug_assert!(t < d && d <= 1 << 31);
     let factor = m.unsigned_abs();
+    if factor == 0 {
+        return 0;
+    }
     let (mut quotient, mut rest) = (0u32, 0u32);
-    // Long division of `t * factor`, one bit of `factor` at a time.
-    for bit in (0..u32::BITS).rev() {
+    // Long division of `t * factor`, one bit of `factor` at a time. The leading
+    // zero bits are skipped: they would leave `quotient` and `rest` at 0.
+    for bit in (0..u32::BITS - factor.leading_zeros()).rev() {
         quotient <<= 1;
         rest <<= 1;
         if rest >= d {
@@ -1935,6 +1939,57 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_small_values() {
+        for d in 1..=64u32 {
+            for t in 0..d {
+                for m in -256..=256 {
+                    assert_matches_reference(t, m, d);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_every_factor_length() {
+        // The number of rounds depends on the highest set bit of the factor.
+        for bit in 0..u32::BITS {
+            let power = 1u32 << bit;
+            for factor in [power - 1, power, power.saturating_add(1), u32::MAX >> bit] {
+                // The factors that an `i32` can have, with both signs.
+                let m = factor.min(1 << 31);
+                for m in [m as i32, (m as i32).wrapping_neg()] {
+                    for d in [1, 3, 1 << 20, (1 << 24) - 1, 1 << 31] {
+                        for t in [0, 1, d / 3, d / 2, d - 1] {
+                            if t < d {
+                                assert_matches_reference(t, m, d);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_random_values() {
+        // xorshift32 with a fixed seed.
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        for _ in 0..200_000 {
+            // Shifting by a random amount gives every length of `d` and `m`.
+            let d = ((next() >> (next() % 32)) % (1 << 31)) + 1;
+            let t = next() % d;
+            let m = (next() as i32) >> (next() % 32);
+            assert_matches_reference(t, m, d);
         }
     }
 
