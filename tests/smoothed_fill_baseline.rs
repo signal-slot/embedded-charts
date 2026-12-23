@@ -224,7 +224,7 @@ const EXPECTED: [(u64, u32); 2] = [(0x7385e8cd40cb3ba4, 2369), (0xdc2001f74aa51b
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const EXPECTED: [(u64, u32); 2] = [(0x6ca8c1af038175f4, 2365), (0x04c6b3aeecb57edc, 33501)];
+const EXPECTED: [(u64, u32); 2] = [(0x7385e8cd40cb3ba4, 2369), (0xdc2001f74aa51b81, 33524)];
 
 #[cfg(any(
     feature = "floating-point",
@@ -244,7 +244,7 @@ fn smoothed_fill_pixels_are_pinned() {
 }
 
 #[cfg(feature = "anti-aliasing")]
-const EXPECTED_AA: [(u64, u32); 2] = [(0xb835c02e427bf4fd, 2292), (0x0b4690662efcaba2, 33442)];
+const EXPECTED_AA: [(u64, u32); 2] = [(0x76e749e5e8952db5, 2422), (0x631f3b07f8722cde, 33700)];
 
 #[cfg(feature = "anti-aliasing")]
 #[test]

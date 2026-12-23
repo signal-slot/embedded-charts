@@ -4,8 +4,8 @@
 //! Complements `smoothed_line_backends_baseline.rs` with cases it does not
 //! cover: the 3-point minimum, 2 points (smoothing skipped), a series whose
 //! interpolated length passes the 256-point limit, clipped spikes, markers,
-//! area fill on a small target and (with `anti-aliasing`) AA over the raw
-//! points. Each case pins an FNV-1a hash over (x, y, color) of every pixel and
+//! area fill on a small target and (with `anti-aliasing`) the anti-aliased
+//! curve. Each case pins an FNV-1a hash over (x, y, color) of every pixel and
 //! the lit-pixel count, in a heap-free framebuffer. Expected values are chosen
 //! by cfg with the precedence
 //! `floating-point > libm-math > fixed-point > cordic-math > integer-math`.
@@ -381,15 +381,15 @@ const EXPECTED: [((u64, u32), Option<&str>); BASE] = [
 ))]
 const EXPECTED: [((u64, u32), Option<&str>); BASE] = [
     ((0xc88a81cfabe443c4, 109), None),             // mono 3 points
-    ((0xaac2fa3000b25eed, 850), None),             // rgb 3 points
+    ((0x376ae3da3376e779, 850), None),             // rgb 3 points
     ((0x30885c35de2cb015, 108), None),             // mono 2 points (not smoothed)
     ((0xe3322d28513ef167, 599), None),             // rgb 2 points (not smoothed)
     ((0xc78af9896c038725, 0), Some("MemoryFull")), // mono 40 points x8 (>256 interpolated)
     ((0xbf9dd537b0808ca5, 0), Some("MemoryFull")), // rgb 40 points x8 (>256 interpolated)
-    ((0xafd6dbf79ffabc75, 140), None),             // mono spikes x8 (clipped)
-    ((0x722f40700092776f, 1183), None),            // rgb spikes x4 (clipped)
-    ((0x03256981cdc25a45, 196), None),             // mono circle markers
-    ((0x5f066cb4a2a94ae6, 489), None),             // rgb diamond markers
+    ((0x826438ac4f66b91c, 139), None),             // mono spikes x8 (clipped)
+    ((0x2fcd1db4760352ff, 1183), None),            // rgb spikes x4 (clipped)
+    ((0x3588bc6c45d440a4, 197), None),             // mono circle markers
+    ((0xda95ee9f3948208a, 489), None),             // rgb diamond markers
     ((0x96d654baa4fa9bd7, 297), None),             // rgb 64x32 fill_area
 ];
 
@@ -441,12 +441,12 @@ fn smoothed_line_over_256_is_memory_full() {
 
 #[cfg(feature = "anti-aliasing")]
 const AA_EXPECTED: [((u64, u32), Option<&str>); 2] = [
-    ((0xa13d43f3226c7dc1, 2229), None), // rgb smooth + anti_alias
-    ((0x7c827c42f4828db7, 2718), None), // rgb smooth + anti_alias + fill_area
+    ((0x4b896d2732f57641, 2244), None), // rgb smooth + anti_alias
+    ((0x178de132494d3789, 2777), None), // rgb smooth + anti_alias + fill_area
 ];
 
-/// With `anti_alias` the curve follows the raw points (not the Catmull-Rom
-/// samples). Anti-aliasing implies `floating-point`.
+/// With `anti_alias` the line follows the Catmull-Rom curve too.
+/// Anti-aliasing implies `floating-point`.
 #[cfg(feature = "anti-aliasing")]
 #[test]
 fn smoothed_line_anti_alias_is_pinned() {
