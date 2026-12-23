@@ -69,6 +69,16 @@
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
 //!
+//! # NaN and Infinite Values
+//!
+//! - `Max`, `Min` and `MinMax`, and the `min_*`/`max_*` fields of [`GroupStats`],
+//!   ignore NaN. A group whose y values are all NaN gives its first point.
+//! - `Mean`, and the `mean_*` fields of [`GroupStats`], are NaN for a group that
+//!   contains a NaN in that coordinate.
+//! - LTTB does not pick a point with a NaN or infinite coordinate while its
+//!   bucket has a finite one that is not in the output yet, and leaves such
+//!   points out of the average that it compares with. The first and the last point are kept as they are.
+//!
 //! # Memory Efficiency
 //!
 //! All aggregation operates with bounded memory usage:
@@ -143,7 +153,8 @@ use crate::math::f32ops::F32Ops;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AggregationStrategy {
-    /// Take the mean (average) of X and Y coordinates
+    /// Take the mean (average) of X and Y coordinates; a NaN in one of them makes
+    /// that coordinate of the result NaN
     Mean,
     /// Take the median of X and Y coordinates
     Median,
@@ -153,9 +164,11 @@ pub enum AggregationStrategy {
     First,
     /// Take the last point in each group
     Last,
-    /// Take the point with maximum Y value
+    /// Take the point with maximum Y value, ignoring NaN (the last one of equal
+    /// values; the first point if all are NaN)
     Max,
-    /// Take the point with minimum Y value
+    /// Take the point with minimum Y value, ignoring NaN (the first one of equal
+    /// values; the first point if all are NaN)
     Min,
 }
 
@@ -283,17 +296,17 @@ impl Default for DownsamplingConfig {
 pub struct GroupStats<T: DataPoint> {
     /// Number of points in the group
     pub count: usize,
-    /// Minimum X value
+    /// Minimum X value, ignoring NaN; NaN if all values are NaN
     pub min_x: T::X,
-    /// Maximum X value
+    /// Maximum X value, ignoring NaN; NaN if all values are NaN
     pub max_x: T::X,
-    /// Minimum Y value
+    /// Minimum Y value, ignoring NaN; NaN if all values are NaN
     pub min_y: T::Y,
-    /// Maximum Y value
+    /// Maximum Y value, ignoring NaN; NaN if all values are NaN
     pub max_y: T::Y,
-    /// Mean X value
+    /// Mean X value; NaN if any value is NaN
     pub mean_x: T::X,
-    /// Mean Y value
+    /// Mean Y value; NaN if any value is NaN
     pub mean_y: T::Y,
     /// First point in the group
     pub first: T,
@@ -423,16 +436,16 @@ where
             let x = point.x();
             let y = point.y();
 
-            if x < min_x {
+            if x < min_x || is_nan(min_x) {
                 min_x = x;
             }
-            if x > max_x {
+            if x > max_x || is_nan(max_x) {
                 max_x = x;
             }
-            if y < min_y {
+            if y < min_y || is_nan(min_y) {
                 min_y = y;
             }
-            if y > max_y {
+            if y > max_y || is_nan(max_y) {
                 max_y = y;
             }
 
@@ -503,20 +516,19 @@ where
 
         let mut i = 0;
 
-        // Handle first point specially if preserving endpoints
-        if config.preserve_endpoints && !points.is_empty() {
+        // Groups cover points[i..groups_end]
+        let mut groups_end = points.len();
+
+        // Handle first and last point specially if preserving endpoints
+        if config.preserve_endpoints {
             out.push(points[0])?;
             i = 1;
+            groups_end = (points.len() - 1).max(1);
         }
 
         // Process groups
-        while i < points.len() {
-            let mut end = i.saturating_add(group_size).min(points.len());
-
-            // Skip last group if preserving endpoints and this is the final point
-            if config.preserve_endpoints && end == points.len() && i + 1 < points.len() {
-                end = points.len() - 1;
-            }
+        while i < groups_end {
+            let end = i.saturating_add(group_size).min(groups_end);
 
             if i < end {
                 let group = &points[i..end];
@@ -529,13 +541,9 @@ where
             i = end;
         }
 
-        // Handle last point specially if preserving endpoints
+        // The last point is in no group; a single point is already in `out`
         if config.preserve_endpoints && points.len() > 1 {
-            let last_point = points[points.len() - 1];
-            // Only add if it's different from the last added point
-            if out.is_empty() || out.as_slice()[out.len() - 1].x() != last_point.x() {
-                out.push(last_point)?;
-            }
+            out.push(points[points.len() - 1])?;
         }
 
         Ok(())
@@ -619,21 +627,47 @@ where
                 &points[data_len - 1..] // Use last point if no next bucket
             };
 
-            // Previous selected point; the triangles are measured from it
-            let previous = out.as_slice()[out.len() - 1];
-            let avg_next = Self::average_offset(&previous, next_bucket);
+            // Without a finite candidate the first point of the bucket is kept
+            let candidates = start_idx..end_idx;
+            selected_idx = candidates
+                .clone()
+                .find(|&j| is_finite(&points[j]))
+                .unwrap_or(start_idx);
+
+            // The triangles have the previous selected point as one corner and
+            // the average of the next bucket as another. Points that are not
+            // finite cannot be a corner:
+            // - previous point: take the last finite one selected before it
+            // - next bucket: take the first finite point after this bucket
+            // - only one corner left, or none: compare how far the candidates
+            //   lie above or below it (or the first candidate), which is the
+            //   triangle with a horizontal side
+            const HORIZONTAL: (f32, f32) = (1.0, 0.0);
+            let previous = out.as_slice().iter().rev().find(|p| is_finite(*p));
+            let mut later = points[end_idx..].iter().filter(|p| is_finite(*p));
+            let (corner, side) = match previous {
+                Some(previous) => {
+                    let side = Self::average_offset(previous, next_bucket)
+                        .or_else(|| later.next().map(|p| Self::offset(previous, p)))
+                        .unwrap_or(HORIZONTAL);
+                    (*previous, side)
+                }
+                None => (
+                    later.next().copied().unwrap_or(points[selected_idx]),
+                    HORIZONTAL,
+                ),
+            };
 
             // Find point in current bucket that forms largest triangle
             let mut max_area = -1.0;
-            selected_idx = start_idx;
-
-            for (j_offset, j) in (start_idx..end_idx).enumerate() {
-                let area =
-                    Self::calculate_triangle_area(Self::offset(&previous, &points[j]), avg_next);
-
+            for j in candidates {
+                if !is_finite(&points[j]) {
+                    continue;
+                }
+                let area = Self::calculate_triangle_area(Self::offset(&corner, &points[j]), side);
                 if area > max_area {
                     max_area = area;
-                    selected_idx = start_idx + j_offset;
+                    selected_idx = j;
                 }
             }
 
@@ -758,40 +792,12 @@ where
             }
             AggregationStrategy::MinMax => {
                 // Use the point with extreme Y value for MinMax strategy
-                let point_with_max = points
-                    .iter()
-                    .max_by(|a, b| {
-                        a.y()
-                            .partial_cmp(&b.y())
-                            .unwrap_or(core::cmp::Ordering::Equal)
-                    })
-                    .unwrap();
-                Ok(*point_with_max)
+                Ok(extreme_y(points, |y, best| y >= best))
             }
             AggregationStrategy::First => Ok(points[0]),
             AggregationStrategy::Last => Ok(points[points.len() - 1]),
-            AggregationStrategy::Max => {
-                let max_point = points
-                    .iter()
-                    .max_by(|a, b| {
-                        a.y()
-                            .partial_cmp(&b.y())
-                            .unwrap_or(core::cmp::Ordering::Equal)
-                    })
-                    .unwrap();
-                Ok(*max_point)
-            }
-            AggregationStrategy::Min => {
-                let min_point = points
-                    .iter()
-                    .min_by(|a, b| {
-                        a.y()
-                            .partial_cmp(&b.y())
-                            .unwrap_or(core::cmp::Ordering::Equal)
-                    })
-                    .unwrap();
-                Ok(*min_point)
-            }
+            AggregationStrategy::Max => Ok(extreme_y(points, |y, best| y >= best)),
+            AggregationStrategy::Min => Ok(extreme_y(points, |y, best| y < best)),
         }
     }
 
@@ -802,19 +808,22 @@ where
         (x - ox, y - oy)
     }
 
-    /// Average of `points`, as an offset from `origin`, for LTTB.
+    /// Average of the finite points in `points`, as an offset from `origin`, for
+    /// LTTB; `None` if there are none.
     ///
     /// Averaging the offsets instead of the coordinates keeps the sum small, so
-    /// it stays accurate for points far from zero. `points` must not be empty.
-    fn average_offset(origin: &T, points: &[T]) -> (f32, f32) {
+    /// it stays accurate for points far from zero.
+    fn average_offset(origin: &T, points: &[T]) -> Option<(f32, f32)> {
         let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
-        for point in points {
+        let mut count = 0usize;
+        for point in points.iter().filter(|p| is_finite(*p)) {
             let (dx, dy) = Self::offset(origin, point);
             sum_x += dx;
             sum_y += dy;
+            count += 1;
         }
-        let count = points.len() as f32;
-        (sum_x / count, sum_y / count)
+        let n = count as f32;
+        (count > 0).then(|| (sum_x / n, sum_y / n))
     }
 
     /// Area of the triangle `a`, `b`, `c` for LTTB, with `b` and `c` given as
@@ -825,6 +834,41 @@ where
     fn calculate_triangle_area(b: (f32, f32), c: (f32, f32)) -> f32 {
         (b.0 * c.1 - c.0 * b.1).abs() * 0.5
     }
+}
+
+/// Whether a coordinate is NaN.
+fn is_nan(value: impl Into<f32>) -> bool {
+    value.into().is_nan()
+}
+
+/// Whether both coordinates are neither NaN nor infinite.
+fn is_finite<T>(point: &T) -> bool
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let (x, y): (f32, f32) = (point.x().into(), point.y().into());
+    x.is_finite() && y.is_finite()
+}
+
+/// The point whose y `beats` that of every earlier choice, ignoring NaN; the
+/// first point if every y is NaN. `points` must not be empty.
+///
+/// `beats` decides which of several equal values wins: `>=` keeps the last one,
+/// `<` the first one. It must be false when either value is NaN.
+fn extreme_y<T>(points: &[T], beats: impl Fn(T::Y, T::Y) -> bool) -> T
+where
+    T: DataPoint + Copy,
+    T::Y: Copy + Into<f32>,
+{
+    let mut best = points[0];
+    for &point in &points[1..] {
+        if beats(point.y(), best.y()) || is_nan(best.y()) && !is_nan(point.y()) {
+            best = point;
+        }
+    }
+    best
 }
 
 /// Index of the `k`-th smallest (0-based) element of `points` under the `f32`
