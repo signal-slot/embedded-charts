@@ -570,7 +570,7 @@ where
         // coverage is certain, so no square root is needed: full radial
         // coverage between `solid_in_sq` and `solid_out_sq`, the hole
         // below `hole_solid_sq`. The hole is the disc of radius
-        // `inner - 1` drawn with coverage, i.e. distance below
+        // `inner - 1` drawn with coverage, i.e. distance at most
         // `inner - 0.5`.
         let solid_out_sq = if radius >= 1.0 {
             (radius - 1.0) * (radius - 1.0)
@@ -604,7 +604,9 @@ where
                 return Some((None, 1.0));
             }
             let d = aa_sqrt(d2);
-            if hole_radius > 0.0 && hole_radius + 0.5 - d > 0.0 {
+            // Up to and including `inner - 0.5`, where the slices' coverage
+            // is zero.
+            if inner > 0.0 && d <= inner - 0.5 {
                 return None;
             }
             Some((Some(d), radial_coverage(d, radius, inner)))
