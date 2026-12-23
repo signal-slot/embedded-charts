@@ -165,6 +165,12 @@ pub struct StandardLegendEntry<C: PixelColor> {
 ///
 /// Entries keep the order in which they were added; removing one does not
 /// reorder the others.
+///
+/// [`calculate_size`](Legend::calculate_size) counts the visible entries only,
+/// and is zero when there is none. Each entry has the size its
+/// [`calculate_size`](LegendEntry::calculate_size) gives for the legend's style,
+/// with `spacing.entry_spacing` between entries. No renderer in this crate draws
+/// or lays out this type.
 #[derive(Debug, Clone)]
 pub struct CompactLegend<C: PixelColor> {
     /// Legend entries (limited capacity)
@@ -197,6 +203,11 @@ where
     }
 
     /// Set the legend style
+    ///
+    /// The style affects the result of
+    /// [`calculate_size`](Legend::calculate_size) and nothing else, through
+    /// `text.char_width`, `text.line_height`, `spacing.symbol_width`,
+    /// `spacing.symbol_text_gap` and `spacing.entry_spacing`.
     pub fn set_style(&mut self, style: LegendStyle<C>) {
         self.style = style;
     }
@@ -261,18 +272,14 @@ where
     }
 
     fn calculate_size(&self) -> embedded_graphics::prelude::Size {
-        // Simple size calculation for compact legend
-        let entry_count = self.entries.len() as u32;
-        match self.orientation {
-            LegendOrientation::Vertical => embedded_graphics::prelude::Size::new(
-                80,
-                entry_count.saturating_mul(16).saturating_add(8),
-            ),
-            LegendOrientation::Horizontal => embedded_graphics::prelude::Size::new(
-                entry_count.saturating_mul(60).saturating_add(8),
-                20,
-            ),
-        }
+        arranged_size(
+            self.orientation,
+            self.style.spacing.entry_spacing,
+            self.entries
+                .iter()
+                .filter(|e| e.visible)
+                .map(|e| e.calculate_size(&self.style)),
+        )
     }
 }
 
@@ -307,6 +314,16 @@ impl<C: PixelColor> CompactLegendEntry<C> {
 ///
 /// Entries keep the order in which they were added; removing one does not
 /// reorder the others.
+///
+/// [`calculate_size`](Legend::calculate_size) counts the visible entries only,
+/// and is zero when there is none. Each entry has the size its
+/// [`calculate_size`](LegendEntry::calculate_size) gives for the legend's style,
+/// with [`CustomLayoutParams::entry_spacing`] between entries. A
+/// [`CustomLayoutParams::symbol_size`] above `spacing.symbol_width` widens each
+/// entry by the difference, and one above `text.line_height` makes it that high.
+/// An entry with a size override has exactly that size. `text_offset` and
+/// `auto_layout` do not affect the size. No renderer in this crate draws or
+/// lays out this type.
 #[derive(Debug, Clone)]
 pub struct CustomLegend<C: PixelColor> {
     /// Legend entries
@@ -342,6 +359,12 @@ where
     }
 
     /// Set the legend style
+    ///
+    /// The style affects the result of
+    /// [`calculate_size`](Legend::calculate_size) and nothing else, through
+    /// `text.char_width`, `text.line_height`, `spacing.symbol_width` and
+    /// `spacing.symbol_text_gap`. The gap between entries comes from the layout
+    /// parameters, not from `spacing.entry_spacing`.
     pub fn set_style(&mut self, style: LegendStyle<C>) {
         self.style = style;
     }
@@ -411,28 +434,46 @@ where
     }
 
     fn calculate_size(&self) -> embedded_graphics::prelude::Size {
-        // Size calculation based on layout parameters
-        let entry_count = self.entries.len() as u32;
         let symbol_size = self.layout_params.symbol_size;
-        let entry_spacing = self.layout_params.entry_spacing;
-
-        match self.orientation {
-            LegendOrientation::Vertical => {
-                let width = symbol_size.saturating_add(100); // Symbol + text space
-                let height = entry_count
-                    .saturating_mul(symbol_size.saturating_add(entry_spacing))
-                    .saturating_add(16);
-                embedded_graphics::prelude::Size::new(width, height)
-            }
-            LegendOrientation::Horizontal => {
-                let width = entry_count
-                    .saturating_mul(symbol_size.saturating_add(80).saturating_add(entry_spacing))
-                    .saturating_add(16);
-                let height = symbol_size.saturating_add(16);
-                embedded_graphics::prelude::Size::new(width, height)
-            }
-        }
+        // Widths below 4 count as 4, as in the entry width.
+        let extra_width = symbol_size.saturating_sub(self.style.spacing.symbol_width.max(4));
+        arranged_size(
+            self.orientation,
+            self.layout_params.entry_spacing,
+            self.entries.iter().filter(|e| e.visible).map(|e| {
+                let size = e.calculate_size(&self.style);
+                if e.size_override.is_some() {
+                    size
+                } else {
+                    Size::new(
+                        size.width.saturating_add(extra_width),
+                        size.height.max(symbol_size),
+                    )
+                }
+            }),
+        )
     }
+}
+
+/// Size of entries of the given sizes placed in a column or a row, `gap` apart.
+/// Zero without entries.
+fn arranged_size(
+    orientation: LegendOrientation,
+    gap: u32,
+    sizes: impl Iterator<Item = Size>,
+) -> Size {
+    sizes
+        .reduce(|total, next| match orientation {
+            LegendOrientation::Vertical => Size::new(
+                total.width.max(next.width),
+                total.height.saturating_add(gap).saturating_add(next.height),
+            ),
+            LegendOrientation::Horizontal => Size::new(
+                total.width.saturating_add(gap).saturating_add(next.width),
+                total.height.max(next.height),
+            ),
+        })
+        .unwrap_or(Size::zero())
 }
 
 /// Custom legend entry with additional metadata
@@ -992,5 +1033,33 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod size_override_tests {
+    use super::*;
+    use embedded_graphics::pixelcolor::Rgb565;
+
+    // No public API sets `size_override`, so this cannot be an integration test.
+    #[test]
+    fn size_override_is_the_entry_size() {
+        let mut legend = CustomLegend::<Rgb565>::new(LegendPosition::Right);
+        legend.set_layout_params(CustomLayoutParams::default().with_symbol_size(100));
+        let mut entry = CustomLegendEntry::new(
+            "a long label",
+            LegendEntryType::Bar {
+                color: Rgb565::RED,
+                border_color: None,
+                border_width: 0,
+            },
+        )
+        .unwrap();
+        entry.size_override = Some(Size::new(7, 5));
+        legend.add_entry(entry.clone()).unwrap();
+        legend.add_entry(entry).unwrap();
+        assert_eq!(legend.calculate_size(), Size::new(7, 5 + 8 + 5));
+        legend.set_orientation(LegendOrientation::Horizontal);
+        assert_eq!(legend.calculate_size(), Size::new(7 + 8 + 7, 5));
     }
 }
