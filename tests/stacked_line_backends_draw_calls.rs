@@ -193,8 +193,8 @@ const EXPECTED: Counts = Counts {
     draw_iter_single_calls: 0,
     fill_contiguous_calls: 0,
     fill_contiguous_pixels: 0,
-    fill_solid_calls: 1969,
-    fill_solid_pixels: 59708,
+    fill_solid_calls: 1145,
+    fill_solid_pixels: 58884,
 };
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
@@ -204,8 +204,8 @@ const EXPECTED: Counts = Counts {
     draw_iter_single_calls: 0,
     fill_contiguous_calls: 0,
     fill_contiguous_pixels: 0,
-    fill_solid_calls: 1969,
-    fill_solid_pixels: 59708,
+    fill_solid_calls: 1145,
+    fill_solid_pixels: 58884,
 };
 
 #[cfg(all(
@@ -219,8 +219,8 @@ const EXPECTED: Counts = Counts {
     draw_iter_single_calls: 0,
     fill_contiguous_calls: 0,
     fill_contiguous_pixels: 0,
-    fill_solid_calls: 1969,
-    fill_solid_pixels: 59708,
+    fill_solid_calls: 1145,
+    fill_solid_pixels: 58884,
 };
 
 #[cfg(all(
@@ -235,8 +235,8 @@ const EXPECTED: Counts = Counts {
     draw_iter_single_calls: 0,
     fill_contiguous_calls: 0,
     fill_contiguous_pixels: 0,
-    fill_solid_calls: 1969,
-    fill_solid_pixels: 59708,
+    fill_solid_calls: 1145,
+    fill_solid_pixels: 58884,
 };
 
 #[cfg(all(
@@ -252,8 +252,8 @@ const EXPECTED: Counts = Counts {
     draw_iter_single_calls: 0,
     fill_contiguous_calls: 0,
     fill_contiguous_pixels: 0,
-    fill_solid_calls: 1969,
-    fill_solid_pixels: 59708,
+    fill_solid_calls: 1145,
+    fill_solid_pixels: 58884,
 };
 
 #[cfg(any(
