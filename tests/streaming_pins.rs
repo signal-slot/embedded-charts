@@ -103,7 +103,7 @@ fn buffer_with_config_and_update_config() {
 // ------------------------------------------------------------------ push
 
 /// With the default 100 % threshold no push is refused: a full buffer drops
-/// its oldest point (without counting it as dropped).
+/// its oldest point (each counted as dropped).
 fn default_threshold_limit<const N: usize>(total: usize) {
     let mut b: UnifiedStreamingBuffer<N> = UnifiedStreamingBuffer::new();
     for i in 0..total {
@@ -114,7 +114,7 @@ fn default_threshold_limit<const N: usize>(total: usize) {
     assert_eq!(collect(&b), expected);
     let m = b.metrics();
     assert_eq!(m.total_points, total as u64);
-    assert_eq!(m.dropped_points, 0);
+    assert_eq!(m.dropped_points, (total - N) as u64);
     assert_eq!(m.pruned_points, 0);
     assert_eq!(m.avg_latency_us, 1000);
     assert_eq!(m.peak_memory_usage, N * 8);
@@ -143,7 +143,7 @@ fn push_default_threshold_n256() {
 }
 
 /// With the threshold at 100 % the window fills and then wraps, dropping the
-/// oldest points (without counting them as dropped).
+/// oldest points (each counted as dropped).
 fn wrap_past_capacity<const N: usize>() {
     let cfg = StreamingConfig::new().with_memory_threshold(100.0);
     let mut b: UnifiedStreamingBuffer<N> = UnifiedStreamingBuffer::with_config(cfg);
@@ -159,7 +159,7 @@ fn wrap_past_capacity<const N: usize>() {
     }
     let m = b.metrics();
     assert_eq!(m.total_points, total as u64);
-    assert_eq!(m.dropped_points, 0);
+    assert_eq!(m.dropped_points, (total - N) as u64);
     assert_eq!(m.avg_latency_us, 1000);
     assert_eq!(m.peak_memory_usage, N * 8);
     let s = b.memory_stats();
