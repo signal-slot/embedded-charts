@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Proves that elf-check.sh rejects a bad image: builds the firmware, then
+# patches bytes in copies of its ELF.
+#
+# Exit codes: 0 pass, 1 the check did not behave as expected, 2 a tool or file
+# is missing.
+set -euo pipefail
+export LC_ALL=C
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+check=$here/elf-check.sh
+elf=$here/../frdm-mcxa153/target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The unpatched firmware must pass, or the rejections below prove nothing.
+bash "$check" || {
+    status=$?
+    echo "selftest: FAIL: elf-check.sh does not pass on the firmware" >&2
+    exit "$status"
+}
+
+# Index and file offset of .vector_table, and the section header table offset.
+read -r index offset < <(readelf -S -W "$elf" |
+    sed -n 's/^ *\[ *\([0-9]*\)\] *\.vector_table  *[A-Z_]*  *[0-9a-f]*  *\([0-9a-f]*\) .*/\1 \2/p')
+offset=$((16#$offset))
+shoff=$(readelf -h "$elf" | awk '/Start of section headers:/ { print $5 }')
+shentsize=$(readelf -h "$elf" | awk '/Size of section headers:/ { print $5 }')
+
+# patch FILE OFFSET WORD: writes a 32-bit little-endian word.
+patch() {
+    local bytes
+    printf -v bytes '\\x%02x\\x%02x\\x%02x\\x%02x' \
+        $(($3 & 255)) $(($3 >> 8 & 255)) $(($3 >> 16 & 255)) $(($3 >> 24 & 255))
+    printf '%b' "$bytes" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+
+failed=0
+
+# expect STATUS MESSAGE NAME FILE: runs the check on FILE.
+expect() {
+    local status=0 output
+    output=$(bash "$check" "$4" 2>&1) || status=$?
+    echo "--- $3: exit $status"
+    printf '%s\n' "$output"
+    if [ "$status" -ne "$1" ] || ! grep -qF -- "$2" <<<"$output"; then
+        echo "selftest: FAIL: $3: expected exit $1 and \"$2\"" >&2
+        failed=1
+    fi
+}
+
+# reject NAME MESSAGE OFFSET WORD: patches a copy, which must be rejected.
+reject() {
+    cp "$elf" "$work/bad.elf"
+    patch "$work/bad.elf" "$3" "$4"
+    expect 1 "$2" "$1" "$work/bad.elf"
+}
+
+reject "stack pointer outside RAM" "the stack pointer is outside RAM" \
+    "$offset" $((0x20006008))
+reject "reset vector without the Thumb bit" "has no Thumb bit" \
+    $((offset + 4)) $((0x44))
+# sh_addr is the fourth word of a section header.
+reject "vector table at another address" "is not at address 0x00000000" \
+    $((shoff + index * shentsize + 12)) $((0x100))
+reject "misaligned stack pointer" "is not 8-byte aligned" \
+    "$offset" $((0x20005ffc))
+reject "reset vector outside .text" "is outside .text" \
+    $((offset + 4)) $((0x20000001))
+expect 2 "no readable file" "missing ELF" "$work/absent.elf"
+
+[ "$failed" -eq 0 ] || exit 1
+echo "selftest: PASS"
