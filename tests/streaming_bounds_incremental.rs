@@ -7,12 +7,10 @@ use embedded_charts::data::bounds::calculate_bounds;
 use embedded_charts::data::streaming::*;
 use embedded_charts::data::Point2D;
 
-type B = embedded_charts::data::bounds::DataBounds<f32, f32>;
-
-/// Expected bounds: a fresh `calculate_bounds`, or, when the window has no
-/// valid point (it errs), the previous bounds are kept.
-fn check<const N: usize>(buf: &UnifiedStreamingBuffer<N>, prev: Option<B>) {
-    let want = calculate_bounds(buf.data()).ok().or(prev);
+/// Expected bounds: a fresh `calculate_bounds`, or none when the window has no
+/// valid point (it errs).
+fn check<const N: usize>(buf: &UnifiedStreamingBuffer<N>) {
+    let want = calculate_bounds(buf.data()).ok();
     match (buf.bounds(), want) {
         (Some(a), Some(b)) => {
             assert_eq!(a.min_x.to_bits(), b.min_x.to_bits());
@@ -164,9 +162,8 @@ fn cfg(auto_scale: bool) -> StreamingConfig {
         .with_memory_threshold(101.0)
 }
 
-/// Push, then compare `bounds()` with the oracle (previous bounds read first).
+/// Push, then compare `bounds()` with the oracle.
 fn push_check<const N: usize>(buf: &mut UnifiedStreamingBuffer<N>, x: f32, y: f32) {
-    let prev = buf.bounds();
     buf.push(Point2D::new(x, y)).unwrap();
-    check(buf, prev);
+    check(buf);
 }
