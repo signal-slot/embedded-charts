@@ -2,7 +2,7 @@
 //! and against independent reference models written in this file.
 
 use embedded_charts::data::{
-    aggregation::{DataAggregation, DownsamplingConfig},
+    aggregation::{AggregationConfig, AggregationStrategy, DataAggregation, DownsamplingConfig},
     DataSeries, Point2D, StaticDataSeries,
 };
 
@@ -354,4 +354,184 @@ fn group_stats_min_x_of_unsorted_points() {
     let s = series(&[(5.0, 0.0), (1.0, 0.0), (3.0, 0.0)]);
     let stats = s.calculate_group_stats(s.as_slice()).unwrap();
     assert_eq!((stats.min_x, stats.max_x), (1.0, 5.0));
+}
+
+// --- NaN --------------------------------------------------------------------
+
+const NAN: f32 = f32::NAN;
+const INF: f32 = f32::INFINITY;
+
+/// The whole series as one group.
+fn one_group(s: &Series, strategy: AggregationStrategy) -> (f32, f32) {
+    let config = AggregationConfig::new()
+        .with_strategy(strategy)
+        .with_target_points(1)
+        .with_preserve_endpoints(false);
+    let out: Series = s.aggregate(&config).unwrap();
+    assert_eq!(out.len(), 1);
+    pts(&out)[0]
+}
+
+#[test]
+fn extremes_ignore_nan_wherever_it_sits() {
+    use AggregationStrategy::{Max, Min, MinMax};
+    for ys in [
+        [5.0, NAN, 1.0],
+        [NAN, 5.0, 1.0],
+        [5.0, 1.0, NAN],
+        [1.0, NAN, 5.0],
+        [NAN, 1.0, 5.0],
+        [1.0, 5.0, NAN],
+    ] {
+        let s = from_ys(&ys);
+        let at = |y: f32| (ys.iter().position(|&v| v == y).unwrap() as f32, y);
+        assert_eq!(one_group(&s, Max), at(5.0), "{ys:?}");
+        assert_eq!(one_group(&s, MinMax), at(5.0), "{ys:?}");
+        assert_eq!(one_group(&s, Min), at(1.0), "{ys:?}");
+        let stats = s.calculate_group_stats(s.as_slice()).unwrap();
+        assert_eq!((stats.min_y, stats.max_y), (1.0, 5.0), "{ys:?}");
+        assert_eq!((stats.min_x, stats.max_x), (0.0, 2.0), "{ys:?}");
+        // The mean is documented to stay NaN.
+        assert!(stats.mean_y.is_nan() && stats.mean_x == 1.0, "{ys:?}");
+        assert!(one_group(&s, AggregationStrategy::Mean).1.is_nan());
+
+        // The same values as x coordinates.
+        let points = ys.map(|x| Point2D::new(x, 0.0));
+        let stats = s.calculate_group_stats(&points).unwrap();
+        assert_eq!((stats.min_x, stats.max_x), (1.0, 5.0), "{ys:?}");
+    }
+}
+
+#[test]
+fn extremes_of_only_nan() {
+    let s = from_ys(&[NAN, NAN, NAN]);
+    let stats = s.calculate_group_stats(s.as_slice()).unwrap();
+    assert!(stats.min_y.is_nan() && stats.max_y.is_nan());
+    for strategy in [AggregationStrategy::Max, AggregationStrategy::Min] {
+        let (x, y) = one_group(&s, strategy);
+        assert!(x == 0.0 && y.is_nan(), "{strategy:?}: ({x}, {y})");
+    }
+}
+
+#[test]
+fn equal_extremes_keep_their_winner() {
+    // Max takes the last of equal values and Min the first, with or without NaN.
+    for ys in [[7.0, 7.0, 7.0, 7.0], [NAN, 7.0, 7.0, NAN]] {
+        let s = from_ys(&ys);
+        let first = ys.iter().position(|y| !y.is_nan()).unwrap() as f32;
+        let last = ys.iter().rposition(|y| !y.is_nan()).unwrap() as f32;
+        assert_eq!(one_group(&s, AggregationStrategy::Max), (last, 7.0));
+        assert_eq!(one_group(&s, AggregationStrategy::MinMax), (last, 7.0));
+        assert_eq!(one_group(&s, AggregationStrategy::Min), (first, 7.0));
+    }
+}
+
+#[test]
+fn lttb_keeps_a_peak_next_to_a_nan() {
+    let s = from_ys(&[0.0, 0.0, 10.0, 0.0, NAN, 0.0, 0.0, 0.0]);
+    let out = lttb(&s, 4);
+    assert_eq!(out.len(), 4);
+    assert!(pts(&out).contains(&(2.0, 10.0)), "{:?}", pts(&out));
+}
+
+#[test]
+fn lttb_keeps_a_peak_with_non_finite_points_anywhere() {
+    // Ten points to 4: the buckets cover x = 1..=4 and x = 5..=8.
+    for bad in [NAN, INF, -INF] {
+        for peak in 1..9usize {
+            // Every set of bad points that leaves the peak alone.
+            for mask in 0..1u32 << 10 {
+                // A peak needs a finite point outside its bucket to stand out from.
+                let bucket = if peak <= 4 { 0b1_1110 } else { 0b1_1110_0000 };
+                if mask & (1 << peak) != 0 || (mask | bucket) == 0b11_1111_1111 {
+                    continue;
+                }
+                for bad_x in [false, true] {
+                    let points: Vec<_> = (0..10)
+                        .map(|i| {
+                            let y = if i == peak { 10.0 } else { 0.0 };
+                            match (mask & (1 << i) != 0, bad_x) {
+                                (false, _) => (i as f32, y),
+                                (true, false) => (i as f32, bad),
+                                (true, true) => (bad, y),
+                            }
+                        })
+                        .collect();
+                    let out = pts(&lttb(&series(&points), 4));
+                    assert_eq!(out.len(), 4);
+                    assert!(
+                        out.contains(&(peak as f32, 10.0)),
+                        "peak {peak} lost: {points:?} gave {out:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lttb_picks_a_non_finite_point_only_when_nothing_else_is_left() {
+    let mut rng = Rng(0x0bad_cafe);
+    for n in 4..=24usize {
+        for _ in 0..100 {
+            let ys: Vec<f32> = (0..n)
+                .map(|_| match rng.below(10) {
+                    0 | 1 => NAN,
+                    2 => INF,
+                    _ => rng.below(41) as f32 - 20.0,
+                })
+                .collect();
+            for max_points in 3..n {
+                let out = xs(&lttb(&from_ys(&ys), max_points));
+                let context = format!("{ys:?} to {max_points}: {out:?}");
+                assert_eq!(out.len(), max_points, "{context}");
+                assert!(out.windows(2).all(|w| w[0] < w[1]), "{context}");
+                let buckets = reference_buckets(n, max_points);
+                for i in 1..max_points - 1 {
+                    let (start, end) = buckets[i - 1];
+                    let open = start.max(out[i - 1] as usize + 1)..end.min(n - 1);
+                    if !ys[out[i] as usize].is_finite() {
+                        assert!(!ys[open].iter().any(|y| y.is_finite()), "{context}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lttb_picks_a_peak_shared_by_two_buckets() {
+    // Six points to 5: the first two buckets, x = 1..=2 and x = 2..=3, share the
+    // peak. Without a finite first point it must not be measured from itself.
+    let s = from_ys(&[NAN, 0.0, 10.0, 0.0, 0.0, 0.0]);
+    let out = pts(&lttb(&s, 5));
+    assert_eq!(out[1], (2.0, 10.0), "{out:?}");
+}
+
+#[test]
+fn aggregate_keeps_the_last_point_once() {
+    let run = |points: &[(f32, f32)], target, strategy| {
+        let config = AggregationConfig::new()
+            .with_strategy(strategy)
+            .with_target_points(target);
+        let out: Series = series(points).aggregate(&config).unwrap();
+        pts(&out)
+    };
+    use AggregationStrategy::{Last, Max, Mean};
+
+    let out = run(&[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (NAN, 3.0)], 2, Mean);
+    assert_eq!(out[..2], [(0.0, 0.0), (1.5, 1.5)]);
+    assert!(out.len() == 3 && out[2].0.is_nan() && out[2].1 == 3.0);
+
+    // A different point at the same x as the last one does not replace it.
+    let same_x = [(0.0, 0.0), (1.0, 5.0), (3.0, 9.0), (3.0, 1.0)];
+    assert_eq!(run(&same_x, 2, Max), [(0.0, 0.0), (3.0, 9.0), (3.0, 1.0)]);
+
+    // A single point comes out once, also when its x is NaN.
+    for x in [1.0, NAN] {
+        for target in [0, 1, 2] {
+            let out = run(&[(x, 4.0)], target, Last);
+            assert!(out.len() == 1 && out[0].1 == 4.0, "{x} to {target}");
+        }
+    }
 }
