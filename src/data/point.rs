@@ -1,6 +1,6 @@
 //! Data point types and traits for chart data.
 
-use crate::error::DataResult;
+use crate::error::{DataError, DataResult};
 
 /// Trait for data points that can be used in charts
 pub trait DataPoint: Copy + Clone + PartialEq {
@@ -212,19 +212,55 @@ impl Interpolatable for TimestampedPoint {
 }
 
 /// Validate that a data point has valid coordinates
-pub fn validate_point<P: DataPoint>(_point: &P) -> DataResult<()>
+///
+/// A coordinate is invalid when it is not ordered against itself, that is, when
+/// `partial_cmp` of the value with itself returns `None`. For `f32` and `f64`
+/// this is exactly NaN. Integer coordinates are always ordered, so integer
+/// points such as [`IntPoint`] are always valid. The check is the same under
+/// every feature and math backend.
+///
+/// **Infinity is accepted.** The coordinate types are only known to be
+/// [`PartialOrd`], and an infinite value is ordered like any other. To reject
+/// infinity as well as NaN for `f32` points, check both coordinates with
+/// [`f32::is_finite`]:
+///
+/// ```rust
+/// use embedded_charts::data::point::{validate_point, DataPoint, Point2D};
+///
+/// fn is_usable<P: DataPoint<X = f32, Y = f32>>(point: &P) -> bool {
+///     point.x().is_finite() && point.y().is_finite()
+/// }
+///
+/// let point = Point2D::new(1.0, f32::INFINITY);
+/// assert!(validate_point(&point).is_ok());
+/// assert!(!is_usable(&point));
+/// ```
+///
+/// # Errors
+///
+/// Returns [`DataError::InvalidDataPoint`]
+/// when the x or the y coordinate is NaN.
+///
+/// # Examples
+///
+/// ```rust
+/// use embedded_charts::data::point::{validate_point, Point2D};
+/// use embedded_charts::error::DataError;
+///
+/// assert_eq!(validate_point(&Point2D::new(1.0, 2.0)), Ok(()));
+/// assert_eq!(
+///     validate_point(&Point2D::new(f32::NAN, 2.0)),
+///     Err(DataError::InvalidDataPoint)
+/// );
+/// ```
+pub fn validate_point<P: DataPoint>(point: &P) -> DataResult<()>
 where
     P::X: PartialOrd,
     P::Y: PartialOrd,
 {
-    // For floating point types, check for NaN and infinity
-    #[cfg(feature = "floating-point")]
-    {
-        let (_x, _y) = (_point.x(), _point.y());
-        // This is a simplified check - in a real implementation you'd need
-        // to handle the specific numeric types properly
-        // For now, we'll just return Ok since we can't easily check for NaN
-        // without knowing the exact type
+    let (x, y) = (point.x(), point.y());
+    if x.partial_cmp(&x).is_none() || y.partial_cmp(&y).is_none() {
+        return Err(DataError::InvalidDataPoint);
     }
 
     Ok(())
