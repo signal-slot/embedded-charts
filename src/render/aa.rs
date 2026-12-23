@@ -234,6 +234,8 @@ const CURVE_SEGMENTS: usize = 256;
 /// pixel, so each pixel ends up with the highest coverage of any of them.
 /// Without that a later segment dims what an earlier one covered.
 ///
+/// `on_segment` is told the ends of each segment before it is drawn.
+///
 /// `points` must not hold more than 257 points.
 #[cfg(feature = "line")]
 pub(crate) fn draw_aa_curve<C, D>(
@@ -242,6 +244,7 @@ pub(crate) fn draw_aa_curve<C, D>(
     color: C,
     aa: &AntiAlias<C>,
     target: &mut D,
+    on_segment: impl Fn((f32, f32), (f32, f32)),
 ) -> Result<(), D::Error>
 where
     C: PixelColor,
@@ -253,6 +256,7 @@ where
     let apart = 2.0 * half + 2.0;
     let finite = |p: (f32, f32)| p.0.is_finite() && p.1.is_finite();
     let earlier = |index: usize, a: (f32, f32), b: (f32, f32)| {
+        on_segment(a, b);
         // One bit for each earlier segment in reach of this one. The one
         // just before is left out: the neighbour rule covers it.
         let mut near = [0u32; CURVE_SEGMENTS / 32];
