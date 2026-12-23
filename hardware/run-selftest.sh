@@ -82,6 +82,8 @@ grep -v 'RUN board' "$log" >"$tmp/norun.log"
     cat "$log"
     echo 'END n=3'
 } >"$tmp/legacy.log"
+# A NUL byte, as a serial line can deliver one, behind the last field of every RUN line.
+sed 's/lit=[0-9]*/&\x00/' "$log" >"$tmp/nul.log"
 # The reference itself is a valid log.
 cp "$ref" "$tmp/ref.log"
 
@@ -124,6 +126,8 @@ for a in "${awks[@]}"; do
     if grep -q 'NOREF' "$tmp/out"; then fail "[$a] legacy RUN line reported as NOREF"; fi
     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
+    expect "[$a] check: NUL at the end of a RUN line" 0 '^check frdm-mcxa153: 3 match, 0 bad' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/nul.log" "$ref"
 done
 # Core Basic: a serial log with boot noise and real microsecond timings.
 cbfix_log=$fix/m5stack-core-basic.log
@@ -155,7 +159,7 @@ fwfeat() {
     env FAKE_DIR="$tmp" FAKE_REF="$ref" CARGO="$tmp/cargo" "$@" \
         "$run" check frdm-mcxa153 "$log" >/dev/null 2>&1 || true
     if [ "$(cat "$tmp/cargo.build" 2>/dev/null)" = "$wantb" ] &&
-        [ "$(sed 's/.*--example reference //' "$tmp/cargo.run" 2>/dev/null)" = "$wantr" ]; then
+        [ "$(sed 's/.*chart-bench\/Cargo.toml //; s/--example reference //' "$tmp/cargo.run" 2>/dev/null)" = "$wantr" ]; then
         pass "$name"
     else
         fail "$name: build '$(cat "$tmp/cargo.build" 2>/dev/null)', reference '$(cat "$tmp/cargo.run" 2>/dev/null)'"
@@ -163,12 +167,54 @@ fwfeat() {
 }
 fwfeat "features unset" "build --release" "-- frdm-mcxa153" RUN_FEATURES= RUN_FW_FEATURES=
 fwfeat "RUN_FEATURES only" "build --release --features micromath" \
-    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath
+    "--no-default-features --features micromath -- frdm-mcxa153" RUN_FEATURES=micromath
 fwfeat "RUN_FW_FEATURES only" "build --release --features shield" \
     "-- frdm-mcxa153" RUN_FW_FEATURES=shield
 fwfeat "RUN_FEATURES and RUN_FW_FEATURES" "build --release --features micromath,shield" \
-    "-- frdm-mcxa153 --features micromath" RUN_FEATURES=micromath RUN_FW_FEATURES=shield
+    "--no-default-features --features micromath -- frdm-mcxa153" RUN_FEATURES=micromath RUN_FW_FEATURES=shield
 expect "--help documents RUN_FW_FEATURES" 0 'RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153' "$run" --help
+
+# --------------------------------------- RUN_FEATURES, the real reference
+# The logs here are host output of the reference, not board logs.
+real_cargo=${CARGO:-cargo}
+if command -v "$real_cargo" >/dev/null; then
+    # Runs the real cargo and keeps a copy of what the reference printed.
+    cat >"$tmp/cargo-tee" <<'EOF'
+#!/usr/bin/env bash
+set -o pipefail
+"$REAL_CARGO" "$@" | tee "$FAKE_DIR/reference.out"
+EOF
+    chmod +x "$tmp/cargo-tee"
+    # real_ref <backend> <RUN_FEATURES value> [<cargo feature options>...]
+    real_ref() {
+        local backend=$1 feats=$2 host=$tmp/host-output-$1.log n
+        shift 2
+        if ! (cd "$here/.." && "$real_cargo" run -q --manifest-path hardware/chart-bench/Cargo.toml \
+            "$@" --example reference -- frdm-mcxa153) >"$host" 2>"$tmp/err"; then
+            fail "host reference, $backend: cargo failed"
+            sed 's/^/     | /' "$tmp/err"
+            return
+        fi
+        n=$(grep -c '^RUN ' "$host" || true)
+        rm -f "$tmp/reference.out"
+        expect "check against the host reference, RUN_FEATURES='$feats'" 0 \
+            "^check frdm-mcxa153: $n match, 0 bad" \
+            env FAKE_DIR="$tmp" REAL_CARGO="$real_cargo" CARGO="$tmp/cargo-tee" \
+            RUN_FEATURES="$feats" "$run" check frdm-mcxa153 "$host"
+        if [ "$n" -gt 0 ] && [ "$(grep -c '^MATCH ' "$tmp/out")" = "$n" ] &&
+            [ "$(wc -l <"$tmp/out")" = $((n + 1)) ] &&
+            grep -qx "READY board=frdm-mcxa153 backend=$backend" "$tmp/reference.out"; then
+            pass "RUN_FEATURES='$feats': the reference is backend=$backend, only MATCH lines"
+        else
+            fail "RUN_FEATURES='$feats': wanted backend=$backend and $n MATCH lines"
+        fi
+    }
+    real_ref floating-point ''
+    real_ref floating-point floating-point
+    real_ref libm-math libm-math --no-default-features --features libm-math
+else
+    printf 'skip check against the host reference (no cargo)\n'
+fi
 
 # ----------------------------------------------------------------- run mode
 # A fake probe-rs: like the real one, it reads input for the RTT down channel
@@ -182,7 +228,13 @@ if ! [ -t 0 ] || ! [ -t 1 ]; then echo "no terminal: output only"; exec sleep 60
 trap 'echo "Received SIGTERM, exiting"; echo stopped >"$FAKE_DIR/probe-rs.stopped"; exit 0' TERM
 stty raw -echo
 printf '      Erasing [###      ] 30%%\r      Erasing [#########] 100%%\r\n'
-printf 'READY board=frdm-mcxa153 backend=micromath\r\n'
+# FAKE_NUL=ready or end: a NUL byte behind READY or behind each end marker.
+nul_ready= nul_end=
+case ${FAKE_NUL:-} in
+ready) nul_ready='\0' ;;
+end) nul_end='\0' ;;
+esac
+printf 'READY%b board=frdm-mcxa153 backend=micromath\r\n' "$nul_ready"
 p='Terminal> '
 printf '%s' "$p"
 reply() { printf '\r\033[2K%s\r\n%s' "$1" "$p"; }
@@ -214,7 +266,7 @@ while IFS= read -r -n1 -d '' c; do
             ;;
         *) reply "ERR unknown command: $line" ;;
         esac
-        reply "$endl"
+        printf '\r\033[2K%s%b\r\n%s' "$endl" "$nul_end" "$p"
         endl=END
         line=
         ;;
@@ -341,6 +393,25 @@ if command -v script >/dev/null; then
         sed 's/^/     | /' "$tmp/panic.out" "$tmp/panic.err"
     fi
 
+    # NUL bytes from the board, with every awk.
+    printf 'READY board=frdm-mcxa153 backend=micromath\nSCENARIO name=line32 kind=line n=32 radius=-\nEND\n' \
+        >"$tmp/nul.want"
+    for a in "${awks[@]}"; do
+        printf '#!/bin/sh\nexec %s "$@"\n' "$a" >"$tmp/awkbin/awk"
+        for where in end ready; do
+            rc=0
+            env PATH="$tmp/awkbin:$PATH" FAKE_DIR="$tmp" FAKE_NUL="$where" PROBE_RS="$tmp/probe-rs" \
+                RUN_ELF="$tmp/fake.elf" RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=5 RUN_NO_ATTACH=1 \
+                timeout 60 "$run" frdm-mcxa153 list >"$tmp/nul.out" 2>"$tmp/nul.err" || rc=$?
+            if [ "$rc" = 0 ] && cmp -s "$tmp/nul.out" "$tmp/nul.want"; then
+                pass "[$a] run: NUL in the $where line"
+            else
+                fail "[$a] run: NUL in the $where line (exit $rc)"
+                cat -v "$tmp/nul.out" "$tmp/nul.err" | sed 's/^/     | /'
+            fi
+        done
+    done
+
     # A session that never says READY times out and is cleaned up.
     cat >"$tmp/mute" <<'EOF'
 #!/usr/bin/env bash
@@ -362,6 +433,198 @@ EOF
     fi
 else
     printf 'skip run mode (no util-linux script)\n'
+fi
+
+# ------------------------------------------------- rules not covered above
+# clean(): a keyword counts only as a whole word.
+got=$(printf 'READYX\nENDED\nERRATA x\nRUNNING y\nINFOS\nSCENARIOS\nEND\n' | bash -c '. "$1"; clean' _ "$tmp/clean.sh")
+if [ "$got" = END ]; then
+    pass "clean() keeps whole keywords only"
+else
+    fail "clean() keeps whole keywords only"
+    printf '%s\n' "$got" | sed 's/^/     | /'
+fi
+
+# The default timeouts are the ones --help names.
+for d in RUN_READY_TIMEOUT:900 RUN_CMD_TIMEOUT:300 RUN_BOOT_WAIT:15; do
+    v=${d%:*}
+    if grep -qxF "$v=\${$v:-${d#*:}}" "$run"; then
+        pass "default $v=${d#*:}"
+    else
+        fail "default $v is not ${d#*:}"
+    fi
+done
+
+# check mode: every compared field, one at a time.
+for f in kind n radius fnv lit; do
+    sed "/name=pie5 /s/ $f=[^ ]*/ $f=zz/" "$log" >"$tmp/field.log"
+    expect "check: $f= differs" 1 "^DIFF pie5 $f=zz/" "$run" check frdm-mcxa153 "$tmp/field.log" "$ref"
+done
+sed '/name=pie5 /s/ fnv=[^ ]*//' "$log" >"$tmp/nofield.log"
+expect "check: a field is absent from the log line" 1 '^DIFF pie5 fnv=\(none\)/deadbeef$' \
+    "$run" check frdm-mcxa153 "$tmp/nofield.log" "$ref"
+sed '/name=pie5 /s/ fnv=[^ ]*/ fnv=-/' "$log" >"$tmp/dash.log"
+expect "check: '-' does not match a value" 1 '^DIFF pie5 fnv=-/deadbeef$' \
+    "$run" check frdm-mcxa153 "$tmp/dash.log" "$ref"
+cat "$log" "$log" >"$tmp/twice.log"
+expect "check: a repeated run is compared again" 0 '^check frdm-mcxa153: 6 match, 0 bad' \
+    "$run" check frdm-mcxa153 "$tmp/twice.log" "$ref"
+echo 'INFO nothing measured' >"$tmp/empty.ref"
+expect "check: a reference without RUN line" 1 '^ERROR the reference has no RUN line' \
+    "$run" check frdm-mcxa153 "$log" "$tmp/empty.ref"
+sed 's/board=frdm-mcxa153/board=m5stack-core-basic/' "$log" >"$tmp/foreign.log"
+expect "check: a log of another board is warned about" 0 '^WARN pie5 board=m5stack-core-basic ' \
+    "$run" check frdm-mcxa153 "$tmp/foreign.log" "$ref"
+
+# Usage errors exit 2 (1 means "the check failed").
+expect "check: no log argument" 2 '' "$run" check frdm-mcxa153
+expect "check: one argument too many" 2 '' "$run" check frdm-mcxa153 "$log" "$ref" extra
+expect "check: unreadable reference" 2 '' "$run" check frdm-mcxa153 "$log" "$tmp/none.ref"
+expect "unknown board in run mode" 2 '' "$run" frdm-mcx153 std
+
+# A reference cargo that fails after printing is not trusted.
+# shellcheck disable=SC2016 # expanded by the fake, not here
+printf '#!/bin/sh\ncat "$FAKE_REF"\nexit 101\n' >"$tmp/cargo-fails"
+chmod +x "$tmp/cargo-fails"
+expect "check: the reference cargo fails" 2 '' \
+    env FAKE_REF="$ref" CARGO="$tmp/cargo-fails" "$run" check frdm-mcxa153 "$log"
+
+if command -v script >/dev/null; then
+    # A second fake probe-rs. FW_BOOT: the boot output (one write).
+    # FW_MODE: gone (exits before READY), die (exits on the first command),
+    # hang (never answers). FW_REPLY: the answer to a command (one write).
+    cat >"$tmp/fw" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = --version ] && { echo "probe-rs 0.32.0 (fake)"; exit 0; }
+echo "$$" >"$FAKE_DIR/fw.pid"
+[ "${FW_MODE:-}" = gone ] && exit 1
+stty raw -echo
+printf '%b' "${FW_BOOT:-READY board=frdm-mcxa153 backend=micromath\n}"
+line=
+while IFS= read -r -n1 -d '' c; do
+    case $c in
+    $'\r' | $'\n') ;;
+    *) line+=$c && continue ;;
+    esac
+    echo "$line" >>"$FAKE_DIR/fw.got"
+    line=
+    case ${FW_MODE:-} in
+    die) exit 1 ;;
+    hang) ;;
+    *) printf '%b' "${FW_REPLY:-SCENARIO name=line32\nEND\n}" ;;
+    esac
+done
+while :; do sleep 1; done
+EOF
+    chmod +x "$tmp/fw"
+    fwenv=(FAKE_DIR="$tmp" PROBE_RS="$tmp/fw" RUN_ELF="$tmp/fake.elf" RUN_NO_ATTACH=1
+        RUN_READY_TIMEOUT=10 RUN_CMD_TIMEOUT=10)
+    # fwrun <name> <wanted exit> <wanted stdout> <wanted stderr pattern or ''> <command> <VAR=value...>
+    fwrun() {
+        local name=$1 want=$2 out=$3 err=$4 cmd=$5 rc=0
+        shift 5
+        rm -f "$tmp/fw.pid" "$tmp/fw.got"
+        env "${fwenv[@]}" "$@" timeout 60 "$run" frdm-mcxa153 "$cmd" >"$tmp/fw.out" 2>"$tmp/fw.err" || rc=$?
+        if [ "$rc" = "$want" ] && [ "$(cat "$tmp/fw.out")" = "$(printf '%b' "$out")" ] &&
+            { [ -z "$err" ] || grep -q -- "$err" "$tmp/fw.err"; }; then
+            pass "$name"
+        else
+            fail "$name (exit $rc)"
+            sed 's/^/     | /' "$tmp/fw.out" "$tmp/fw.err"
+        fi
+    }
+    ready='READY board=frdm-mcxa153 backend=micromath'
+    reply='SCENARIO name=line32\nEND'
+    fwrun "run: a fault of an earlier boot does not fail the latest one" 0 "$ready\n$reply" '' list \
+        FW_BOOT="PANIC at old boot\n$ready\n"
+    fwrun "run: two boots back to back, only the latest is shown" 0 \
+        "$ready\nREADY frdm-mcxa153\n$reply" '' list \
+        FW_BOOT="READY board=frdm-mcxa153 backend=earlier\nREADY frdm-mcxa153\n$ready\nREADY frdm-mcxa153\n"
+    fwrun "run: no backend line from an earlier boot" 0 "READY frdm-mcxa153\n$reply" '' list \
+        FW_BOOT="READY board=frdm-mcxa153 backend=earlier\nRUN scn=line\nREADY frdm-mcxa153\n"
+    fwrun "run: the session ends before END" 2 "$ready" 'the session ended before END' list FW_MODE=die
+    fwrun "run: the session ends before READY" 2 '' 'the session ended before READY' list FW_MODE=gone
+    fwrun "run: a command of only ';' is refused" 2 '' 'no command' ';'
+    # A fault behind END, in the same write, fails the run like one before it.
+    for fault in 'HARDFAULT pc=1' 'PANIC at src/main.rs:1:1: late'; do
+        for cmds in list 'list; list'; do
+            fwrun "run: ${fault%% *} after END, commands '$cmds'" 2 "$ready\n$reply\n$fault" "$fault" "$cmds" \
+                FW_REPLY="$reply\n$fault\n"
+            if [ "$(cat "$tmp/fw.got")" != list ]; then
+                fail "run: ${fault%% *} after END: a command was sent after the fault"
+            fi
+        done
+    done
+    # A fault that shows up only when the session is told to stop.
+    cat >"$tmp/late-script" <<'EOF'
+#!/usr/bin/env bash
+trap 'printf "HARDFAULT pc=2\n"; exit 0' TERM
+printf 'READY board=frdm-mcxa153 backend=micromath\n'
+IFS= read -r -d $'\r' line
+printf 'END\n'
+while :; do sleep 0.1; done
+EOF
+    chmod +x "$tmp/late-script"
+    rc=0
+    env "${fwenv[@]}" SCRIPT="$tmp/late-script" timeout 30 "$run" frdm-mcxa153 list \
+        >"$tmp/late.out" 2>"$tmp/late.err" || rc=$?
+    if [ "$rc" = 2 ] && [ "$(cat "$tmp/late.out")" = "$(printf '%b' "$ready\nEND\nHARDFAULT pc=2")" ]; then
+        pass "run: a fault during the shutdown is reported"
+    else
+        fail "run: a fault during the shutdown (exit $rc)"
+        sed 's/^/     | /' "$tmp/late.out" "$tmp/late.err"
+    fi
+    # A session that ignores SIGTERM is killed. util-linux script would end
+    # its child by itself, so the fake stands in for script here.
+    cat >"$tmp/stuck-script" <<'EOF'
+#!/usr/bin/env bash
+trap '' TERM
+echo "$$" >"$FAKE_DIR/stuck.pid"
+printf 'READY board=frdm-mcxa153 backend=micromath\n'
+IFS= read -r -d $'\r' line
+printf 'END\n'
+while :; do sleep 1; done
+EOF
+    chmod +x "$tmp/stuck-script"
+    rc=0
+    env "${fwenv[@]}" SCRIPT="$tmp/stuck-script" timeout 30 "$run" frdm-mcxa153 list \
+        >"$tmp/stuck.out" 2>"$tmp/stuck.err" || rc=$?
+    if [ "$rc" = 0 ] && grep -q 'probe-rs did not stop, killing it' "$tmp/stuck.err" &&
+        ! kill -0 "$(cat "$tmp/stuck.pid")" 2>/dev/null; then
+        pass "run: a session ignoring SIGTERM is killed"
+    else
+        fail "run: a session ignoring SIGTERM (exit $rc)"
+        sed 's/^/     | /' "$tmp/stuck.err"
+        kill -KILL "$(cat "$tmp/stuck.pid")" 2>/dev/null || true
+    fi
+
+    # Ctrl-C. A background job ignores SIGINT unless env restores it
+    # (GNU coreutils 8.31 or later).
+    if env --default-signal=INT true 2>/dev/null; then
+        rm -f "$tmp/fw.got"
+        env --default-signal=INT "${fwenv[@]}" FW_MODE=hang "$run" frdm-mcxa153 list >/dev/null 2>&1 &
+        pid=$!
+        for _ in $(seq 100); do [ -s "$tmp/fw.got" ] && break; sleep 0.2; done
+        kill -INT "$pid" 2>/dev/null || true
+        rc=0
+        wait "$pid" || rc=$?
+        if [ "$rc" = 130 ]; then pass "run: Ctrl-C exits 130"; else fail "run: Ctrl-C exits $rc, wanted 130"; fi
+    else
+        printf 'skip run: Ctrl-C (env has no --default-signal)\n'
+    fi
+
+    # Core Basic without a banner: the command is sent anyway.
+    mkdir -p "$tmp/cbbin"
+    cat >"$tmp/cbbin/espflash" <<'EOF'
+#!/usr/bin/env bash
+(sleep 3; printf 'END\r\n') >"$RUN_PORT" 2>/dev/null </dev/null &
+EOF
+    printf '#!/bin/sh\nexit 0\n' >"$tmp/cbbin/stty"
+    chmod +x "$tmp/cbbin/espflash" "$tmp/cbbin/stty"
+    mkfifo "$tmp/cb.port"
+    expect "run: Core Basic without READY sends anyway" 0 '^END$' \
+        env PATH="$tmp/cbbin:$PATH" ESPFLASH=espflash RUN_PORT="$tmp/cb.port" RUN_ELF="$tmp/fake.elf" \
+        RUN_NO_ATTACH=1 RUN_BOOT_WAIT=1 RUN_CMD_TIMEOUT=10 timeout 30 "$run" m5stack-core-basic list
 fi
 
 if [ "$fails" = 0 ]; then

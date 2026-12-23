@@ -58,7 +58,9 @@ EOF
 
 # probe-rs: "flashes" unless the image's checksum is the one flashed before
 # (what --preverify gives), prints the reference, then runs until killed.
-# Modes: FAKE_MODE=hang answers no command.
+# Modes: FAKE_MODE=hang answers no command. FAKE_MODE=fault answers a command
+# with a hard fault line, written in two pieces as the firmware does, and no END.
+# FAKE_BOOT=<script> replaces the boot output (default: the reference's READY).
 cat >"$fake/probe-rs" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then echo "probe-rs 0.32.0 (fake)"; exit 0; fi
@@ -73,11 +75,18 @@ else
     echo flashed >>"$FAKE_DIR/flash.log"
 fi
 trap 'echo gone >>"$FAKE_DIR/probe-rs.log"; exit 0' TERM
-grep '^READY' "$FAKE_REF"
+if [ -n "${FAKE_BOOT:-}" ]; then . "$FAKE_BOOT"; else grep '^READY' "$FAKE_REF"; fi
 while IFS= read -r line; do
     line=${line%$'\r'}
     echo "got $line" >>"$FAKE_DIR/probe-rs.log"
     [ "${FAKE_MODE:-}" = hang ] && continue
+    if [ "${FAKE_MODE:-}" = fault ]; then
+        echo 'INFO before the fault'
+        printf '> HARDFAULT pc=00001234 lr=000'
+        sleep 0.5
+        printf '05678 cfsr=00008200 bfar=deadbeef frame=20005f00\n'
+        continue
+    fi
     case $line in
     std) grep '^RUN' "$FAKE_REF"; echo END
          echo "after END" ;;   # noise after END must not be collected
@@ -93,6 +102,15 @@ cat >"$fake/espflash" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_DIR/espflash.log"
 [ -z "${FAKE_ESPFLASH_FAIL:-}" ] || { echo "espflash: no device" >&2; exit 1; }
+# FAKE_SERIAL=<fifo>: the board boots into it, and answers one command later.
+if [ -n "${FAKE_SERIAL:-}" ]; then
+    (
+        sleep 0.5
+        printf 'boot noise\r\nREADY board=m5stack-core-basic backend=floating-point\r\n'
+        sleep 5
+        printf 'END\r\n'
+    ) >"$FAKE_SERIAL" 2>/dev/null </dev/null &
+fi
 EOF
 # stty: the port of the Core Basic is a plain file here.
 printf '#!/bin/sh\nexit 0\n' >"$fake/stty"
@@ -251,6 +269,82 @@ if [ "$have_sys" = 1 ]; then
         grep -qx -- "flash --chip esp32 --port $tmp/port $tmp/elf1" "$tmp/w/espflash.log"
     ok "core basic: espflash failure is an error exit" test "$rc" != 0
     ok "core basic: espflash failure detaches" grep -qx 'detach -p 5' "$tmp/w/usbip.log"
+fi
+
+# -------------------------------------------------- boot lines and hard faults
+if [ "$have_sys" = 1 ]; then
+    # An earlier boot, then the latest one: its two READY lines, the second late.
+    cat >"$tmp/boot.frdm" <<'EOF'
+echo 'READY board=frdm-mcxa153 backend=earlier-boot'
+echo 'READY frdm-mcxa153'
+echo 'embedded-charts FRDM-MCXA153 128x64 1bpp clock=dwt msp=20005ff0'
+echo 'RUN scn=line platform=- renderer=- i=0 us=1 fnv=00000000'
+echo 'READY board=frdm-mcxa153 backend=micromath'
+echo 'READY frdm-mcxa153'
+EOF
+    new_state
+    FAKE_BOOT=$tmp/boot.frdm runsh frdm-mcxa153 std
+    rc=$?
+    { echo 'READY board=frdm-mcxa153 backend=micromath'; echo 'READY frdm-mcxa153'
+      grep '^RUN' "$tmp/ref"; echo END; } >"$tmp/want.boot"
+    ok "boot: exit 0" test "$rc" = 0
+    ok "boot: both READY lines of the latest boot, once, in order" cmp -s "$tmp/want.boot" "$tmp/w/out"
+    ok "boot: no warning about another board" bash -c "! grep -q 'another board' '$tmp/w/err'"
+    "$run" check frdm-mcxa153 "$tmp/w/out" "$tmp/ref" >/dev/null 2>&1
+    ok "boot: check mode accepts the two READY lines" test $? = 0
+
+    # The second READY line arrives a moment after the first.
+    sed "s/^echo 'READY frdm-mcxa153'\$/sleep 0.5; &/" "$tmp/boot.frdm" >"$tmp/boot.late"
+    new_state
+    FAKE_BOOT=$tmp/boot.late runsh frdm-mcxa153 std
+    ok "late second READY: same output" cmp -s "$tmp/want.boot" "$tmp/w/out"
+    ok "late second READY: no warning about another board" bash -c "! grep -q 'another board' '$tmp/w/err'"
+
+    cat >"$tmp/boot.other" <<'EOF'
+echo 'READY board=some-other-board backend=micromath'
+echo 'READY some-other-board'
+EOF
+    new_state
+    FAKE_BOOT=$tmp/boot.other runsh frdm-mcxa153 std
+    ok "other board: the warning names the board= line" \
+        grep -q 'another board: READY board=some-other-board backend=micromath$' "$tmp/w/err"
+
+    # A hard fault during a command: no END follows.
+    new_state
+    start=$SECONDS
+    FAKE_MODE=fault CMD_TIMEOUT=30 runsh frdm-mcxa153 'std ; std'
+    rc=$?
+    took=$((SECONDS - start))
+    fault='HARDFAULT pc=00001234 lr=00005678 cfsr=00008200 bfar=deadbeef frame=20005f00'
+    { grep '^READY' "$tmp/ref"; echo 'INFO before the fault'; echo "$fault"; } >"$tmp/want.fault"
+    ok "hard fault: exit status non-zero" test "$rc" != 0
+    ok "hard fault: does not wait for RUN_CMD_TIMEOUT (took ${took}s of 30)" test "$took" -lt 15
+    ok "hard fault: lines up to and including the whole fault line" cmp -s "$tmp/want.fault" "$tmp/w/out"
+    ok "hard fault: the message quotes it" grep -qF "hard fault: $fault" "$tmp/w/err"
+    ok "hard fault: the next command is not sent" test "$(grep -c '^got ' "$tmp/w/probe-rs.log")" = 1
+    ok "hard fault: detached" grep -qx 'detach -p 5' "$tmp/w/usbip.log"
+    ok "hard fault: probe-rs gone" probe_gone
+
+    # A hard fault before READY.
+    echo "echo 'HARDFAULT pc=00000001 lr=00000002 cfsr=00000003 bfar=00000004 frame=00000005'" >"$tmp/boot.fault"
+    new_state
+    start=$SECONDS
+    FAKE_BOOT=$tmp/boot.fault runsh frdm-mcxa153 std
+    rc=$?
+    took=$((SECONDS - start))
+    ok "hard fault at boot: exit status non-zero" test "$rc" != 0
+    ok "hard fault at boot: does not wait for RUN_READY_TIMEOUT (took ${took}s of 20)" test "$took" -lt 10
+    ok "hard fault at boot: the fault line is shown" grep -q '^HARDFAULT pc=00000001 ' "$tmp/w/out"
+
+    # Core Basic: one banner, printed as before.
+    new_state
+    mkfifo "$tmp/serial"
+    FAKE_SERIAL=$tmp/serial RUN_PORT=$tmp/serial runsh m5stack-core-basic std
+    rc=$?
+    printf 'READY board=m5stack-core-basic backend=floating-point\nEND\n' >"$tmp/want.cb"
+    ok "core basic boot: exit 0" test "$rc" = 0
+    ok "core basic boot: the one banner, then the reply" cmp -s "$tmp/want.cb" "$tmp/w/out"
+    ok "core basic boot: no warning" bash -c "! grep -q 'another board' '$tmp/w/err'"
 fi
 
 # ------------------------------------------------------------- check mode
