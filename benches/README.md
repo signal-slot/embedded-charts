@@ -23,6 +23,12 @@ here if it is intended to be one.
 
 The former `platform_benchmarks` groups (`oled_display`, `epaper_display`, `tft_display`, `memory_constrained`, `streaming`, `dashboard`) keep their names inside `chart_benchmarks`, but criterion stores them under that target, so old baselines saved with `--save-baseline` against `platform_benchmarks` do not carry over.
 
+The bar benchmark in `chart_benchmarks` is the group `bar_chart_bar_count`, with
+ids `5`, `10`, `20`, `50` and `100`: the number of bars, each 2 px wide and 1 px
+apart in a 320 px wide viewport. Every size is checked to draw all its bars. The
+group was formerly `bar_chart_rendering`; results saved under that name do not
+carry over.
+
 `aa_smooth_draw` scenarios are `aa_line`, `aa_pie`, `aa_donut`, `aa_scatter` and
 `smooth_line`, each with the suffix `_bw` or `_565`. Host-only numbers (AMD Ryzen 9
 9955HX, Linux, release profile, `--warm-up-time 1 --measurement-time 2`; not
@@ -38,8 +44,9 @@ representative of any MCU), Criterion's central estimate per draw:
 
 Use them only to compare the same scenario before and after a change on one machine.
 
-CI runs no benchmarks on pull requests. The full set and the memory matrix run on
-push to main, on the weekly schedule and on manual dispatch.
+CI runs no benchmarks on pushes or pull requests. The full set and the memory
+matrix run weekly and on manual dispatch. The "Benches build" job of
+`.github/workflows/features.yml` only checks that they compile.
 
 ## Running Benchmarks
 
