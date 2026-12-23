@@ -364,6 +364,52 @@ where
         Ok(())
     }
 
+    /// Draw the title, centred at the top of `viewport`, in a colour that can
+    /// be seen on a black `background`.
+    ///
+    /// Kept out of line, so that it costs charts without a title no stack.
+    #[inline(never)]
+    fn draw_title<D>(
+        title: &str,
+        background: Option<C>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        use embedded_graphics::{
+            mono_font::{ascii::FONT_6X10, MonoTextStyle},
+            text::{Alignment, Text},
+        };
+
+        let black: C = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+        let text_color = if background == Some(black) {
+            embedded_graphics::pixelcolor::Rgb565::WHITE.into()
+        } else {
+            black
+        };
+        let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
+
+        let title_x = viewport
+            .top_left
+            .x
+            .saturating_add((viewport.size.width / 2) as i32);
+        let title_y = viewport.top_left.y.saturating_add(15);
+
+        Text::with_alignment(
+            title,
+            Point::new(title_x, title_y),
+            text_style,
+            Alignment::Center,
+        )
+        // A viewport lower than the title cuts it off; a title wider
+        // than the viewport may still reach past its sides.
+        .draw(target)
+        .map_err(|_| ChartError::RenderingError)?;
+        Ok(())
+    }
+
     /// The radius to draw around `center`: the configured one, limited to
     /// the columns of `viewport` and its rows from `top` down. `None` if the
     /// centre is not among them.
@@ -1362,38 +1408,10 @@ where
         // viewport may still reach past its sides.
         let holds_title = viewport.size.width > 0 && viewport.size.height >= TITLE_BOTTOM;
         if let Some(title) = config.title.as_ref().filter(|_| holds_title) {
-            use embedded_graphics::{
-                mono_font::{ascii::FONT_6X10, MonoTextStyle},
-                text::{Alignment, Text},
-            };
-
-            let black: C = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
-            let text_color = if config.background_color == Some(black) {
-                embedded_graphics::pixelcolor::Rgb565::WHITE.into()
-            } else {
-                black
-            };
             // Copies here and in `colors` let builds without a title drop
             // the text code and the font.
             let title = title.clone();
-            let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
-
-            let title_x = viewport
-                .top_left
-                .x
-                .saturating_add((viewport.size.width / 2) as i32);
-            let title_y = viewport.top_left.y.saturating_add(15);
-
-            Text::with_alignment(
-                &title,
-                Point::new(title_x, title_y),
-                text_style,
-                Alignment::Center,
-            )
-            // A viewport lower than the title cuts it off; a title wider
-            // than the viewport may still reach past its sides.
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)?;
+            Self::draw_title(&title, config.background_color, viewport, target)?;
         }
 
         Ok(())
