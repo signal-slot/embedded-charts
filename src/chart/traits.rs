@@ -280,7 +280,11 @@ pub trait AnimationRenderer<C: PixelColor> {
 /// Common chart configuration
 #[derive(Debug, Clone)]
 pub struct ChartConfig<C: PixelColor> {
-    /// Chart title
+    /// Chart title, at most 64 bytes of UTF-8.
+    ///
+    /// The builders' `with_title` methods cut a longer title at the last
+    /// character boundary within 64 bytes. Only `PieChart` draws the title;
+    /// the other charts only store it.
     pub title: Option<heapless::String<64>>,
     /// Background color
     pub background_color: Option<C>,
@@ -290,6 +294,27 @@ pub struct ChartConfig<C: PixelColor> {
     pub show_grid: bool,
     /// Grid color
     pub grid_color: Option<C>,
+}
+
+/// The longest prefix of `title` that fits `ChartConfig::title` and ends at a
+/// character boundary.
+#[cfg(any(
+    feature = "line",
+    feature = "bar",
+    feature = "pie",
+    feature = "scatter",
+    feature = "stacked-bars",
+    feature = "stacked-lines"
+))]
+pub(crate) fn shortened_title(title: &str) -> heapless::String<64> {
+    let mut shortened = heapless::String::new();
+    for c in title.chars() {
+        // Fails, leaving the string as it was, when `c` does not fit.
+        if shortened.push(c).is_err() {
+            break;
+        }
+    }
+    shortened
 }
 
 /// Chart margins configuration

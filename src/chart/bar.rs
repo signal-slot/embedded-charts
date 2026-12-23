@@ -113,7 +113,7 @@
 //! # Ok::<(), embedded_charts::error::ChartError>(())
 //! ```
 
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
+use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use crate::style::BorderStyle;
@@ -844,10 +844,13 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
-        if let Ok(title_string) = heapless::String::try_from(title) {
-            self.config.title = Some(title_string);
-        }
+        self.config.title = Some(shortened_title(title));
         self
     }
 
@@ -1174,6 +1177,11 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.base_builder = self.base_builder.with_title(title);
         self

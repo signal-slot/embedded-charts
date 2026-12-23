@@ -386,6 +386,11 @@ where
     }
 
     /// Set the chart title.
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.line_builder = self.line_builder.with_title(title);
         self
