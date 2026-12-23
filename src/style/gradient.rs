@@ -107,6 +107,10 @@ impl<C: PixelColor, const N: usize> LinearGradient<C, N> {
         }
 
         let position = position.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if position > last.position {
+            return Some(last.color);
+        }
 
         // Find the two stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -180,6 +184,10 @@ impl<const N: usize> GradientInterpolation<embedded_graphics::pixelcolor::Rgb565
         }
 
         let position = position.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if position > last.position {
+            return Some(last.color);
+        }
 
         // Find the two stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -232,6 +240,10 @@ impl<const N: usize> RadialGradientInterpolation<embedded_graphics::pixelcolor::
         }
 
         let distance = distance.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if distance > last.position {
+            return Some(last.color);
+        }
 
         // Find stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -323,6 +335,10 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
         }
 
         let distance = distance.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if distance > last.position {
+            return Some(last.color);
+        }
 
         // Find stops to interpolate between
         let mut lower_stop = &self.stops[0];
