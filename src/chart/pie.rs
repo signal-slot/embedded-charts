@@ -17,7 +17,36 @@ use heapless::Vec;
 /// angle that is not finite.
 const DEFAULT_START_ANGLE: f32 = 0.0;
 
+/// Rows of the viewport that the title reaches: its baseline is in row 15 and
+/// the descenders of the 6x10 font end two rows below.
+const TITLE_BOTTOM: u32 = 18;
+
 /// Pie chart implementation
+///
+/// The pie is centred in the viewport passed to [`draw`](Chart::draw), or, if
+/// the config has a title, in what is left below the title's 30 rows. It is
+/// drawn with the configured radius if that fits there, else with the largest
+/// radius that does: `(min(width, height) - 1) / 2` of that area. The donut
+/// hole then shrinks in the same proportion, rounding down. The radius and
+/// style stored in the chart do not change.
+///
+/// An area 1 or 2 pixels wide or high holds a single pixel of the pie. One
+/// without any column or row (also a viewport of 30 rows or fewer with a
+/// title) gets no pie, and `draw` still succeeds. A viewport of fewer than 18
+/// rows gets no title either; a title wider than the viewport reaches past its
+/// sides.
+///
+/// The title is black, or white if the background color of the config passed
+/// to [`draw`](Chart::draw) converts to the same color as black. Only that
+/// color is looked at: not the chart's stored background, nor what the target
+/// already shows. So a title can still be hard to see on a dark background
+/// that is not black, and on a black display if no background is passed.
+///
+/// The exact centre pixel of a solid pie (no donut hole, or a hole radius of
+/// 0) has no direction of its own and takes the colour of one slice: without
+/// anti-aliasing that of the pixel right of it, anti-aliased that of the slice
+/// just clockwise of the 0 degree direction. Should rounding leave no slice
+/// there, it takes the colour of the slice left of it.
 #[derive(Debug, Clone)]
 pub struct PieChart<C: PixelColor> {
     style: PieChartStyle<C>,
@@ -37,6 +66,16 @@ pub struct PieChartStyle<C: PixelColor> {
     pub labels: LabelStyle,
     /// Starting angle in degrees (0 = right, 90 = top)
     ///
+    /// Whole turns are dropped: an angle of 360 or more, or of -360 or less,
+    /// draws exactly the picture of the angle in `0.0..360.0` that is equal to
+    /// it modulo 360. This holds for the value the `f32` really has. From
+    /// 2^23 (8,388,608) up an `f32` has no fraction, and beyond 2^24
+    /// (16,777,216) it no longer holds every whole degree: the angle is then
+    /// first rounded to the nearest `f32` (a multiple of 2 degrees, further up
+    /// of 4, 8 and so on), so the pie is still drawn whole but may be turned
+    /// from where it was meant to be. For a pie that keeps turning, wrap the
+    /// angle in your own code before it grows that large.
+    ///
     /// NaN and infinite values are treated as the default, 0.
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
@@ -47,6 +86,11 @@ pub struct PieChartStyle<C: PixelColor> {
     /// The hole stays inside the pie: a value equal to or above the outer
     /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
     /// radius of 0 or 1 that leaves no hole.
+    ///
+    /// Without anti-aliasing the hole has a size and position limit: one with
+    /// a radius (as drawn) over 8192 pixels, or that reaches beyond
+    /// ±536,870,911 (`i32::MAX / 4`) in x or y, is left out. The pie is then
+    /// solid and `draw` still succeeds.
     pub donut_inner_radius: Option<u32>,
     /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
     ///
@@ -155,6 +199,8 @@ where
     }
 
     /// Set the radius
+    ///
+    /// [`draw`](Chart::draw) uses less if the viewport is too small for it.
     pub fn set_radius(&mut self, radius: u32) {
         self.radius = radius;
     }
@@ -189,13 +235,7 @@ where
         }
 
         // Convert start angle to radians
-        let start_angle = self.style.start_angle;
-        let start_angle = if start_angle.is_finite() {
-            start_angle
-        } else {
-            DEFAULT_START_ANGLE
-        };
-        let start_angle_rad = start_angle.to_radians();
+        let start_angle_rad = reduce_turns(self.style.start_angle).to_radians();
         let mut current_angle = start_angle_rad;
 
         // Create slices
@@ -221,8 +261,8 @@ where
     /// Draw all slices without anti-aliasing, as horizontal spans.
     ///
     /// Walks the rows of the disc; each row's x extent comes from integer
-    /// math (`dx² + dy² <= r² + r`, i.e. distance at most `r + 0.5`, the
-    /// exact centre pixel left out). The slice of a pixel is decided with
+    /// math (`dx² + dy² <= r² + r`, i.e. distance at most `r + 0.5`).
+    /// The slice of a pixel is decided with
     /// integer cross products against each slice's start and end direction
     /// vectors, computed once per slice; no trigonometry or square root runs
     /// per pixel. A run of pixels of one colour is emitted as one
@@ -230,9 +270,14 @@ where
     ///
     /// Slice bounds are inclusive at both ends and, where slices touch, the
     /// later slice wins, as when each slice was drawn over the previous one.
+    ///
+    /// The exact centre pixel has no direction of its own: it takes the
+    /// colour of the pixel right of it, so that it does not split the row's
+    /// run.
     fn draw_slices_plain<D>(
         &self,
         center: Point,
+        radius: u32,
         slices: &[PieSlice],
         target: &mut D,
     ) -> ChartResult<()>
@@ -253,9 +298,18 @@ where
         if wedges.is_empty() {
             return Ok(());
         }
+        close_wheel(&mut wedges);
 
         let (cx, cy) = (center.x as i64, center.y as i64);
-        let r = self.radius as i64;
+        let r = radius as i64;
+        // The colour of the pixel at (px, py) from the centre, y up.
+        let color_at = |px: i64, py: i64| {
+            wedges
+                .iter()
+                .rev()
+                .find(|w| w.contains(px, py))
+                .map(|w| w.color)
+        };
         // Pixels whose centre is within `r + 0.5` of the centre.
         let limit = r.saturating_mul(r).saturating_add(r);
 
@@ -288,13 +342,9 @@ where
                 } else {
                     let px = x - cx;
                     if px == 0 && py == 0 {
-                        None
+                        color_at(1, 0)
                     } else {
-                        wedges
-                            .iter()
-                            .rev()
-                            .find(|w| w.contains(px, py))
-                            .map(|w| w.color)
+                        color_at(px, py)
                     }
                 };
                 if color != run {
@@ -314,11 +364,32 @@ where
         Ok(())
     }
 
-    /// The inner radius to draw: [`PieChartStyle::donut_inner_radius`], cut
-    /// to one less than the outer radius so the hole stays inside the pie.
-    fn inner_radius(&self) -> Option<u32> {
+    /// The radius to draw around `center`: the configured one, limited to
+    /// the columns of `viewport` and its rows from `top` down. `None` if the
+    /// centre is not among them.
+    fn fitted_radius(&self, center: Point, viewport: Rectangle, top: i64) -> Option<u32> {
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        let left = viewport.top_left.x as i64;
+        let right = left + viewport.size.width as i64 - 1;
+        let bottom = viewport.top_left.y as i64 + viewport.size.height as i64 - 1;
+        let room = (cx - left).min(right - cx).min(cy - top).min(bottom - cy);
+        u32::try_from(room).ok().map(|room| room.min(self.radius))
+    }
+
+    /// The inner radius to draw at the outer radius `radius`:
+    /// [`PieChartStyle::donut_inner_radius`], cut to one less than the
+    /// configured radius so the hole stays inside the pie, and shrunk in
+    /// proportion if `radius` is smaller than the configured one.
+    fn inner_radius(&self, radius: u32) -> Option<u32> {
         let limit = self.radius.saturating_sub(1);
-        self.style.donut_inner_radius.map(|inner| inner.min(limit))
+        self.style.donut_inner_radius.map(|inner| {
+            let inner = inner.min(limit);
+            if radius < self.radius {
+                (u64::from(inner) * u64::from(radius) / u64::from(self.radius)) as u32
+            } else {
+                inner
+            }
+        })
     }
 
     /// The hole color: `background` (of the config passed to `draw`), else
@@ -333,13 +404,14 @@ where
     fn draw_donut_center<D>(
         &self,
         center: Point,
+        radius: u32,
         background: Option<C>,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        if let Some(inner_radius) = self.inner_radius() {
+        if let Some(inner_radius) = self.inner_radius(radius) {
             let center_color = self.hole_color(background);
 
             // embedded-graphics' Circle squares and doubles its diameter and
@@ -396,6 +468,7 @@ where
     fn draw_slices_anti_aliased<D>(
         &self,
         center: Point,
+        fitted_radius: u32,
         slices: &[PieSlice],
         background: Option<C>,
         target: &mut D,
@@ -413,8 +486,8 @@ where
         let colors = &self.style.colors;
         let color_of = |i: usize| colors[i % colors.len()];
 
-        let radius = self.radius as f32;
-        let inner = self.inner_radius().unwrap_or(0) as f32;
+        let radius = fitted_radius as f32;
+        let inner = self.inner_radius(fitted_radius).unwrap_or(0) as f32;
         let hole_color = self.hole_color(background);
 
         // Seams, blended between two slice colors where the radial
@@ -459,6 +532,7 @@ where
                 wedges.push(wedge).map_err(|_| ChartError::MemoryFull)?;
             }
         }
+        let start_shift = close_wheel(&mut wedges);
         let lo = if inner > 0.0 { inner + 0.5 } else { 1.0 };
         let hi = radius - 0.5;
         let (lo_sq, hi_sq) = (lo * lo, hi * hi);
@@ -468,13 +542,14 @@ where
         // wedge's start direction (scaled by 2^20), the seam's `along` and
         // `across` (from its own `cos`/`sin`, in f32) differ from
         // `dot(S, p) / 2^20` and `cross(S, p) / 2^20` by at most
-        // `L * (seam_error + 3 * 2^-24)`, and `seam_slack * L / 2^20`
+        // `L * (seam_error + 3 * 2^-24)`, plus `L * start_shift / 2^20` where
+        // the first wedge's start moved, and `seam_slack * L / 2^20`
         // bounds that. So a pixel that fails `dot > -slack * L` or
         // `|cross| <= 2^20 + slack * L` is not next to the seam. `None`:
         // no such bound (a backend far off, or a slice without a usable
         // wedge); every seam is then tested directly.
         let seam_slack: Option<i64> = if exact && seam_error <= 1.0 / 64.0 {
-            Some((seam_error * DIRECTION_SCALE) as i64 + 4)
+            Some((seam_error * DIRECTION_SCALE) as i64 + 4 + i64::from(start_shift))
         } else {
             None
         };
@@ -495,7 +570,7 @@ where
         // coverage is certain, so no square root is needed: full radial
         // coverage between `solid_in_sq` and `solid_out_sq`, the hole
         // below `hole_solid_sq`. The hole is the disc of radius
-        // `inner - 1` drawn with coverage, i.e. distance below
+        // `inner - 1` drawn with coverage, i.e. distance at most
         // `inner - 0.5`.
         let solid_out_sq = if radius >= 1.0 {
             (radius - 1.0) * (radius - 1.0)
@@ -529,10 +604,24 @@ where
                 return Some((None, 1.0));
             }
             let d = aa_sqrt(d2);
-            if hole_radius > 0.0 && hole_radius + 0.5 - d > 0.0 {
+            // Up to and including `inner - 0.5`, where the slices' coverage
+            // is zero.
+            if inner > 0.0 && d <= inner - 0.5 {
                 return None;
             }
-            Some((Some(d), radial_coverage(d, radius, inner)))
+            let coverage = radial_coverage(d, radius, inner);
+            // `d` is a little long, at some radii from about 350 by more than
+            // half a pixel, which would leave pixels at the rim undrawn.
+            // Their true coverage is `(rim_sq - d2) / (radius + 0.5 + d)`,
+            // and `d` is `radius + 0.5` to well within a percent.
+            if coverage <= 0.0 {
+                let rim = radius + 0.5;
+                let exact = (rim * rim - d2) / (2.0 * rim);
+                if exact >= MIN_RIM_COVERAGE {
+                    return Some((Some(d), exact.min(1.0)));
+                }
+            }
+            Some((Some(d), coverage))
         };
         // Offset (dx, dy) in mathematical orientation (y up) for the wedge
         // test. The centre pixel goes with the direction just clockwise of
@@ -599,7 +688,18 @@ where
                 return AaPixel::Empty;
             }
             let (px, py) = wedge_point(dx, dy);
-            match wedges.iter().rev().find(|w| w.contains_half_open(px, py)) {
+            // The ray at angle 0 has no slice in the half-open test if an edge
+            // just past 0 snaps onto it: the slice that starts there skips the
+            // ray, and for the one that ends there it is the end ray. It goes
+            // to the slice that ends there, as in the plain path.
+            let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
+            match slice_at.or_else(|| {
+                if dx > 0 && dy == 0 {
+                    wedges.iter().rev().find(|w| w.contains(px, py))
+                } else {
+                    None
+                }
+            }) {
                 None => AaPixel::Empty,
                 Some(w) => {
                     let background = if inner > 0.0 && d2 < mid_sq {
@@ -644,7 +744,7 @@ where
         let (cx, cy) = (center.x as i64, center.y as i64);
         // Rows and columns within `radius + 1` of the centre (coverage is
         // zero from `radius + 0.5`), clipped to the target.
-        let reach = self.radius as i64 + 1;
+        let reach = fitted_radius as i64 + 1;
         let limit = reach.saturating_mul(reach);
         let bounds = target.bounding_box();
         let (x_lo, y_lo) = (bounds.top_left.x as i64, bounds.top_left.y as i64);
@@ -676,6 +776,12 @@ where
         Ok(true)
     }
 }
+
+/// Pixels of an anti-aliased pie covered at least this much by its disc are
+/// always drawn. Fainter ones at the rim may be left out where the approximate
+/// square root puts them outside.
+#[cfg(feature = "anti-aliasing")]
+const MIN_RIM_COVERAGE: f32 = 0.125;
 
 /// Fixed-point scale of the slice direction vectors (2^20).
 ///
@@ -716,6 +822,54 @@ enum WedgeKind {
     Wide,
 }
 
+impl WedgeKind {
+    /// The kind of a partial wedge from `start` to `end`, whose angle is at
+    /// most a half turn if `short`. If the rounded directions are a hair more
+    /// than a half turn apart it counts as wide all the same: the two edge
+    /// half-planes would leave out the pixels between the edges' lines.
+    fn between(start: (i32, i32), end: (i32, i32), short: bool) -> Self {
+        let (s, e) = (wide(start), wide(end));
+        let past_half = s.0 * e.0 + s.1 * e.1 < 0 && s.0 * e.1 - s.1 * e.0 < 0;
+        if short && !past_half {
+            Self::Narrow
+        } else {
+            Self::Wide
+        }
+    }
+}
+
+/// Make the first wedge start on the very edge where the last one ends.
+///
+/// Neighbouring slices share one edge angle, but the end of the last slice is
+/// a sum of rounded spans, and can fall up to a few millionths of a radian
+/// short of the start of the first. A pixel between those two edges would be
+/// in no slice. The first wedge takes it: as later wedges win, moving its
+/// start back changes no pixel that another one holds.
+///
+/// Returns the largest change of a component of the first wedge's start.
+fn close_wheel<C: Copy>(wedges: &mut [Wedge<C>]) -> i32 {
+    // If the first slice starts just past angle 0 and the last one ends just
+    // short of it, both skip the ray at angle 0; the last one takes it.
+    let ray_held = wedges.iter().any(|w| w.contains(1, 0));
+    let [first, .., last] = wedges else {
+        return 0;
+    };
+    if !ray_held {
+        last.end = (1 << 20, 0);
+        last.kind = WedgeKind::between(last.start, last.end, last.kind == WedgeKind::Narrow);
+        last.skips_zero_ray = false;
+    }
+    let (end, start) = (wide(last.end), wide(first.start));
+    let ahead = end.0 * start.0 + end.1 * start.1 > 0;
+    if !ahead || end.0 * start.1 - end.1 * start.0 <= 0 {
+        return 0;
+    }
+    let (dx, dy) = (last.end.0 - first.start.0, last.end.1 - first.start.1);
+    first.start = last.end;
+    first.kind = WedgeKind::between(first.start, first.end, first.kind == WedgeKind::Narrow);
+    dx.abs().max(dy.abs())
+}
+
 impl<C: Copy> Wedge<C> {
     /// Build the wedge of `slice`; `None` if it covers nothing.
     fn new(slice: &PieSlice, color: C) -> Option<Self> {
@@ -743,15 +897,13 @@ impl<C: Copy> Wedge<C> {
         if turn <= 0.0 {
             return None;
         }
-        let kind = if turn <= core::f32::consts::PI {
-            WedgeKind::Narrow
-        } else {
-            WedgeKind::Wide
-        };
+        let short = turn <= core::f32::consts::PI;
+        let from = narrow(direction(start));
+        let to = narrow(direction(end));
         Some(Self {
-            start: narrow(direction(start)),
-            end: narrow(direction(end)),
-            kind,
+            start: from,
+            end: to,
+            kind: WedgeKind::between(from, to, short),
             skips_zero_ray: start <= end && start > 0.0,
             color,
         })
@@ -797,7 +949,30 @@ impl<C: Copy> Wedge<C> {
     }
 }
 
-/// Wrap an angle in radians into `[0, 2π)` (bounded, for garbage input).
+/// The start angle in degrees without its whole turns. Within one turn of 0
+/// either way it is returned as it is, any other finite angle in
+/// `0.0..360.0`; one that is not finite gives [`DEFAULT_START_ANGLE`].
+///
+/// Exact: the `f32` remainder is, and beyond a turn both it and 360 are
+/// multiples of 2^-15, as is every `f32` between 256 and 360, so the sum below
+/// needs no rounding.
+fn reduce_turns(degrees: f32) -> f32 {
+    if !degrees.is_finite() {
+        return DEFAULT_START_ANGLE;
+    }
+    if degrees.abs() < 360.0 {
+        return degrees;
+    }
+    let rest = degrees % 360.0;
+    if rest < 0.0 {
+        rest + 360.0
+    } else {
+        rest
+    }
+}
+
+/// Wrap an angle in radians into `[0, 2π)`. Slice angles are at most a few
+/// turns from it (see [`reduce_turns`]); the loops are bounded all the same.
 fn wrap_angle(angle: f32) -> f32 {
     use core::f32::consts::TAU;
     if !angle.is_finite() {
@@ -1162,28 +1337,48 @@ where
         // Calculate slices
         let slices = self.calculate_slices(data)?;
 
-        // Anti-aliased path (feature-gated); draws slices and donut hole.
-        #[cfg(feature = "anti-aliasing")]
-        let drew_anti_aliased =
-            self.draw_slices_anti_aliased(actual_center, &slices, config.background_color, target)?;
-        #[cfg(not(feature = "anti-aliasing"))]
-        let drew_anti_aliased = false;
+        // Keep the pie inside the viewport, below the title.
+        let area_top = viewport.top_left.y as i64 + title_height as i64;
+        if let Some(radius) = self.fitted_radius(actual_center, viewport, area_top) {
+            // Anti-aliased path (feature-gated); draws slices and donut hole.
+            #[cfg(feature = "anti-aliasing")]
+            let drew_anti_aliased = self.draw_slices_anti_aliased(
+                actual_center,
+                radius,
+                &slices,
+                config.background_color,
+                target,
+            )?;
+            #[cfg(not(feature = "anti-aliasing"))]
+            let drew_anti_aliased = false;
 
-        if !drew_anti_aliased {
-            self.draw_slices_plain(actual_center, &slices, target)?;
+            if !drew_anti_aliased {
+                self.draw_slices_plain(actual_center, radius, &slices, target)?;
 
-            // Draw donut center if applicable
-            self.draw_donut_center(actual_center, config.background_color, target)?;
+                // Draw donut center if applicable
+                self.draw_donut_center(actual_center, radius, config.background_color, target)?;
+            }
+        } else if self.style.colors.is_empty() {
+            // Report it in a viewport of any size.
+            return Err(ChartError::InvalidConfiguration);
         }
 
         // Draw title if present
-        if let Some(title) = &config.title {
+        // A viewport too low for its rows gets none; a title wider than the
+        // viewport may still reach past its sides.
+        let holds_title = viewport.size.width > 0 && viewport.size.height >= TITLE_BOTTOM;
+        if let Some(title) = config.title.as_ref().filter(|_| holds_title) {
             use embedded_graphics::{
                 mono_font::{ascii::FONT_6X10, MonoTextStyle},
                 text::{Alignment, Text},
             };
 
-            let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+            let black: C = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+            let text_color = if config.background_color == Some(black) {
+                embedded_graphics::pixelcolor::Rgb565::WHITE.into()
+            } else {
+                black
+            };
             let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
 
             let title_x = viewport
@@ -1198,6 +1393,8 @@ where
                 text_style,
                 Alignment::Center,
             )
+            // A viewport lower than the title cuts it off; a title wider
+            // than the viewport may still reach past its sides.
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
         }
@@ -1278,6 +1475,8 @@ where
     }
 
     /// Set the radius
+    ///
+    /// [`draw`](Chart::draw) uses less if the viewport is too small for it.
     pub fn radius(mut self, radius: u32) -> Self {
         self.radius = radius;
         self
@@ -1303,7 +1502,9 @@ where
     /// Make this a donut chart with the specified inner radius
     ///
     /// An inner radius equal to or above the outer radius draws a thin ring;
-    /// see [`PieChartStyle::donut_inner_radius`].
+    /// see [`PieChartStyle::donut_inner_radius`], also for the hole's limit:
+    /// without anti-aliasing, one with a radius over 8192, or about 536 million
+    /// pixels away from the origin, is left out and the pie is solid.
     ///
     /// Replaces an earlier [`donut_percentage`](Self::donut_percentage).
     pub fn donut(mut self, inner_radius: u32) -> Self {
@@ -1317,7 +1518,8 @@ where
     /// [`build`](ChartBuilder::build) applies the percentage to the final
     /// radius, so this may come before or after [`radius`](Self::radius).
     /// Replaces an earlier [`donut`](Self::donut). A later
-    /// [`PieChart::set_radius`] does not resize the hole.
+    /// [`PieChart::set_radius`] does not resize the hole. The hole has the same
+    /// size and position limit as with [`donut`](Self::donut).
     ///
     /// # Arguments
     /// * `percentage` - Inner radius as percentage (0-100) of the outer radius;
