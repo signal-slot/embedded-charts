@@ -86,12 +86,11 @@ impl PerformanceBenchmark {
         T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
     {
         let config = super::create_test_config();
-        let mut display = super::create_test_display();
 
         // Simulate performance measurement
         // In a real implementation, this would use proper timing mechanisms
         let start_time = 0;
-        chart.draw(data, &config, viewport, &mut display)?;
+        super::chart_testing::ChartTestSuite::render(chart, data, &config, viewport)?;
         let end_time = 1000; // Simulated 1000ns render time
 
         let mut metrics = PerformanceMetrics::new();
@@ -166,7 +165,7 @@ impl PerformanceBenchmark {
         T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
     {
         let config = super::create_test_config();
-        let mut display = super::create_test_display();
+        let mut display = super::chart_testing::overdraw_display();
 
         let start_time = 0;
 
@@ -197,7 +196,7 @@ impl MemoryProfiler {
         T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
     {
         let config = super::create_test_config();
-        let mut display = super::create_test_display();
+        let mut display = super::chart_testing::overdraw_display();
 
         // Measure memory before rendering
         let before = Self::measure_current_memory();
@@ -282,7 +281,6 @@ mod tests {
 
     #[test]
     #[cfg(feature = "line")]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_performance_benchmark() {
         use embedded_charts::chart::LineChart;
 
@@ -292,8 +290,30 @@ mod tests {
         let result = PerformanceBenchmark::measure_single_render(&chart, &data);
         assert!(result.is_ok());
 
+        // The timing is simulated; the sizes and the picture are real
         let metrics = result.unwrap();
         assert!(metrics.render_time_ns > 0);
+        assert_eq!(
+            metrics.memory_usage.stack_used,
+            core::mem::size_of_val(&data)
+        );
+        assert_eq!(
+            metrics.memory_usage.static_memory,
+            core::mem::size_of_val(&chart)
+        );
+
+        let config = super::super::create_test_config();
+        let display = super::super::chart_testing::ChartTestSuite::render(
+            &chart,
+            &data,
+            &config,
+            TEST_VIEWPORT,
+        )
+        .unwrap();
+        assert_eq!(display.outside(), 0);
+        assert!(!display
+            .positions_of(super::super::TestColors::PRIMARY)
+            .is_empty());
     }
 
     #[test]

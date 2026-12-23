@@ -3,15 +3,19 @@
 //! This test suite provides extensive coverage for CurveChart functionality,
 //! targeting 90%+ code coverage through systematic testing of all interpolation algorithms.
 //!
-//! Note: These tests are designed for development and coverage analysis.
-//! Some tests may fail with MockDisplay due to its strict pixel drawing validation.
-//! Use `cargo test --test curve_chart_comprehensive` to run these tests specifically.
+//! The drawing tests check properties that hold on every maths backend (which
+//! colours appear, that nothing is drawn outside the viewport, that two
+//! configurations differ), not exact pixels.
+//!
+//! A curve chart draws from a series of at most 256 interpolated points,
+//! `(n - 1) * subdivisions + 1` for `n` input points; more is `MemoryFull`.
 
 #![cfg(feature = "line")]
 
 mod common;
 
 mod curve_tests {
+    use embedded_charts::grid::{GridSpacing, GridSystem};
     use embedded_charts::{
         chart::{
             traits::{Chart, ChartConfig, Margins},
@@ -24,9 +28,38 @@ mod curve_tests {
     use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
     use crate::common::{
-        chart_testing::ChartTestSuite, data_generators, performance::PerformanceBenchmark,
-        visual_testing::VisualTester, TestColors, TestDataPattern, TEST_VIEWPORT,
+        chart_testing::{ChartTestSuite, Framebuffer},
+        data_generators,
+        performance::PerformanceBenchmark,
+        visual_testing::VisualTester,
+        TestColors, TestDataPattern, TEST_VIEWPORT,
     };
+
+    const TYPES: [InterpolationType; 4] = [
+        InterpolationType::Linear,
+        InterpolationType::CubicSpline,
+        InterpolationType::CatmullRom,
+        InterpolationType::Bezier,
+    ];
+
+    /// Draw into `TEST_VIEWPORT` with the test configuration and check that
+    /// nothing was drawn outside it.
+    fn render(
+        chart: &CurveChart<Rgb565>,
+        data: &StaticDataSeries<Point2D, 256>,
+    ) -> ChartResult<Framebuffer> {
+        let config = crate::common::create_test_config();
+        let picture = ChartTestSuite::render(chart, data, &config, TEST_VIEWPORT)?;
+        assert_eq!(picture.outside(), 0, "drawn outside the viewport");
+        Ok(picture)
+    }
+
+    /// The line runs across the whole plot area: 64 pixels less the margins of
+    /// 10 on each side leaves 44, of which a few are allowed for rounding.
+    fn assert_spans_plot(picture: &Framebuffer) {
+        let extent = picture.extent_of(TestColors::PRIMARY).size;
+        assert!(extent.width >= 40 && extent.height >= 40, "{extent:?}");
+    }
 
     /// Test CurveChart creation and basic functionality
     #[test]
@@ -114,18 +147,11 @@ mod curve_tests {
 
     /// Test all interpolation types with comprehensive coverage
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_interpolation_types_comprehensive() -> ChartResult<()> {
         let test_data = data_generators::generate_test_data(TestDataPattern::Sine, 8);
+        let mut linear = None;
 
-        let interpolation_types = [
-            InterpolationType::Linear,
-            InterpolationType::CubicSpline,
-            InterpolationType::CatmullRom,
-            InterpolationType::Bezier,
-        ];
-
-        for &interpolation_type in &interpolation_types {
+        for interpolation_type in TYPES {
             let chart = CurveChart::builder()
                 .line_color(TestColors::PRIMARY)
                 .line_width(2)
@@ -134,6 +160,16 @@ mod curve_tests {
                 .build()?;
 
             ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+
+            let picture = render(&chart, &test_data)?;
+            assert_spans_plot(&picture);
+            match &linear {
+                None => linear = Some(picture),
+                Some(linear) => assert_ne!(
+                    &picture, linear,
+                    "{interpolation_type:?} draws the same as Linear"
+                ),
+            }
         }
 
         Ok(())
@@ -141,18 +177,11 @@ mod curve_tests {
 
     /// Test subdivision variations for each interpolation type
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_subdivision_variations() -> ChartResult<()> {
         let test_data = data_generators::generate_test_data(TestDataPattern::Linear, 6);
-        let interpolation_types = [
-            InterpolationType::Linear,
-            InterpolationType::CubicSpline,
-            InterpolationType::CatmullRom,
-            InterpolationType::Bezier,
-        ];
         let subdivision_values = [2, 4, 8, 16, 32];
 
-        for &interpolation_type in &interpolation_types {
+        for interpolation_type in TYPES {
             for &subdivisions in &subdivision_values {
                 let chart = CurveChart::builder()
                     .line_color(TestColors::PRIMARY)
@@ -162,6 +191,7 @@ mod curve_tests {
                     .build()?;
 
                 ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+                assert_spans_plot(&render(&chart, &test_data)?);
             }
         }
 
@@ -170,10 +200,10 @@ mod curve_tests {
 
     /// Test tension parameter effects on spline interpolation
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_tension_variations() -> ChartResult<()> {
         let test_data = data_generators::generate_test_data(TestDataPattern::Sine, 6);
         let tension_values = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let mut pictures = Vec::new();
 
         for &tension in &tension_values {
             let chart = CurveChart::builder()
@@ -185,33 +215,38 @@ mod curve_tests {
                 .build()?;
 
             ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+            pictures.push(render(&chart, &test_data)?);
         }
+
+        assert_ne!(pictures[0], pictures[4], "tension 0 and 1 draw the same");
 
         Ok(())
     }
 
     /// Test closed curve functionality
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_closed_curves() -> ChartResult<()> {
-        let test_data = data_generators::generate_test_data(TestDataPattern::Linear, 5);
-        let interpolation_types = [
-            InterpolationType::Linear,
-            InterpolationType::CubicSpline,
-            InterpolationType::CatmullRom,
-            InterpolationType::Bezier,
-        ];
+        // Points that are not on one line, so the closing segment is visible.
+        let test_data = data_generators::generate_test_data(TestDataPattern::Sine, 5);
 
-        for &interpolation_type in &interpolation_types {
-            let chart = CurveChart::builder()
-                .line_color(TestColors::PRIMARY)
-                .line_width(2)
-                .interpolation_type(interpolation_type)
-                .subdivisions(8)
-                .closed(true)
-                .build()?;
+        for interpolation_type in TYPES {
+            let mut pictures = Vec::new();
+            for closed in [false, true] {
+                let chart = CurveChart::builder()
+                    .line_color(TestColors::PRIMARY)
+                    .line_width(2)
+                    .interpolation_type(interpolation_type)
+                    .subdivisions(8)
+                    .closed(closed)
+                    .build()?;
 
-            ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+                ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+                pictures.push(render(&chart, &test_data)?);
+            }
+            assert_ne!(
+                pictures[0], pictures[1],
+                "{interpolation_type:?}: closed draws the same as open"
+            );
         }
 
         Ok(())
@@ -219,7 +254,6 @@ mod curve_tests {
 
     /// Test curve chart with marker combinations
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_markers_with_curves() -> ChartResult<()> {
         let test_data = data_generators::generate_test_data(TestDataPattern::Sine, 8);
         let marker_shapes = [
@@ -229,8 +263,10 @@ mod curve_tests {
             MarkerShape::Triangle,
         ];
         let marker_sizes = [4, 6, 8, 10];
+        let mut largest = Vec::new();
 
         for &shape in &marker_shapes {
+            let mut previous = 0;
             for &size in &marker_sizes {
                 let marker_style = MarkerStyle {
                     shape,
@@ -248,7 +284,23 @@ mod curve_tests {
                     .build()?;
 
                 ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+
+                let picture = render(&chart, &test_data)?;
+                let pixels = picture.positions_of(TestColors::SECONDARY).len();
+                assert!(pixels > previous, "{shape:?} {size}: {pixels} pixels");
+                previous = pixels;
+                if size == 10 {
+                    largest.push(picture);
+                }
             }
+        }
+
+        for (i, picture) in largest.iter().enumerate() {
+            assert!(
+                !largest[i + 1..].contains(picture),
+                "{:?} draws the same as a later shape",
+                marker_shapes[i]
+            );
         }
 
         Ok(())
@@ -256,17 +308,10 @@ mod curve_tests {
 
     /// Test area fill with curve interpolation
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_area_fill_with_curves() -> ChartResult<()> {
         let test_data = data_generators::generate_test_data(TestDataPattern::Sine, 10);
-        let interpolation_types = [
-            InterpolationType::Linear,
-            InterpolationType::CubicSpline,
-            InterpolationType::CatmullRom,
-            InterpolationType::Bezier,
-        ];
 
-        for &interpolation_type in &interpolation_types {
+        for interpolation_type in TYPES {
             let chart = CurveChart::builder()
                 .line_color(TestColors::PRIMARY)
                 .line_width(2)
@@ -276,6 +321,11 @@ mod curve_tests {
                 .build()?;
 
             ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&test_data))?;
+
+            let picture = render(&chart, &test_data)?;
+            let fill = picture.extent_of(TestColors::ACCENT).size;
+            assert!(fill.width >= 40, "{interpolation_type:?}: fill {fill:?}");
+            assert!(!picture.positions_of(TestColors::PRIMARY).is_empty());
         }
 
         Ok(())
@@ -283,7 +333,6 @@ mod curve_tests {
 
     /// Test curve rendering with different data patterns
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_curve_data_patterns() -> ChartResult<()> {
         let test_patterns = [
             TestDataPattern::Linear,
@@ -293,6 +342,7 @@ mod curve_tests {
             TestDataPattern::Sparse,
             TestDataPattern::Dense,
         ];
+        let mut pictures = Vec::new();
 
         for &pattern in &test_patterns {
             let data = data_generators::generate_test_data(pattern, 12);
@@ -303,7 +353,23 @@ mod curve_tests {
                 .subdivisions(8)
                 .build()?;
 
-            ChartTestSuite::test_chart_rendering(&chart, &[data])?;
+            ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&data))?;
+
+            let picture = render(&chart, &data)?;
+            assert_spans_plot(&picture);
+            pictures.push(picture);
+        }
+
+        // Linear, Sine, Random and Stepped have different shapes. Sparse and
+        // Dense are straight lines like Linear and may look the same.
+        for i in 0..4 {
+            for j in i + 1..4 {
+                assert_ne!(
+                    pictures[i], pictures[j],
+                    "{:?} and {:?} draw the same",
+                    test_patterns[i], test_patterns[j]
+                );
+            }
         }
 
         Ok(())
@@ -311,52 +377,48 @@ mod curve_tests {
 
     /// Test error handling with invalid data scenarios
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_error_handling_comprehensive() -> ChartResult<()> {
         let chart = CurveChart::new();
-        let config = crate::common::create_test_config();
-        let mut display = crate::common::create_test_display();
 
-        // Test with empty data
+        // Empty data is refused
         let empty_data = StaticDataSeries::new();
-        let result = chart.draw(&empty_data, &config, TEST_VIEWPORT, &mut display);
-        match result {
-            Ok(_) => {}                             // Chart handles empty data gracefully
-            Err(ChartError::InsufficientData) => {} // Expected error
-            Err(_) => {} // Other errors are also acceptable for edge cases
-        }
+        assert_eq!(
+            render(&chart, &empty_data).err(),
+            Some(ChartError::InsufficientData)
+        );
 
-        // Test with single point - should fall back to LineChart
+        // A single point is accepted (it falls back to LineChart). Whether it
+        // is visible is not asserted here.
         let mut single_point = StaticDataSeries::new();
         single_point.push(Point2D::new(0.0, 0.0))?;
-        let result = chart.draw(&single_point, &config, TEST_VIEWPORT, &mut display);
-        match result {
-            Ok(_) => {}                             // Chart handles single point gracefully
-            Err(ChartError::InsufficientData) => {} // Expected error
-            Err(_) => {} // Other errors are also acceptable for edge cases
-        }
+        render(&chart, &single_point)?;
 
-        // Test with two points - should work for all interpolation types
+        // Two points draw a line with every interpolation type
         let mut two_points = StaticDataSeries::new();
         two_points.push(Point2D::new(0.0, 0.0))?;
         two_points.push(Point2D::new(1.0, 1.0))?;
-        let result = chart.draw(&two_points, &config, TEST_VIEWPORT, &mut display);
-        // Should succeed or fail gracefully
-        assert!(result.is_ok() || matches!(result, Err(ChartError::RenderingError)));
+        for interpolation_type in TYPES {
+            let chart = CurveChart::builder()
+                .line_color(TestColors::PRIMARY)
+                .interpolation_type(interpolation_type)
+                .build()?;
+            assert_spans_plot(&render(&chart, &two_points)?);
+        }
 
-        // Test with zero-size viewport
+        // A zero-size viewport draws nothing, whether or not it is an error
+        let config = crate::common::create_test_config();
         let valid_data = data_generators::generate_test_data(TestDataPattern::Linear, 5);
         let zero_viewport = Rectangle::new(Point::zero(), Size::zero());
+        let mut display = Framebuffer::new(Size::zero());
         let result = chart.draw(&valid_data, &config, zero_viewport, &mut display);
-        // Should handle gracefully (exact behavior may vary)
         assert!(result.is_ok() || matches!(result, Err(ChartError::InvalidRange)));
+        assert_eq!(display.outside(), 0);
 
         Ok(())
     }
 
     /// Test edge case data scenarios
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_edge_case_data() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -372,18 +434,29 @@ mod curve_tests {
             .build()?;
 
         let edge_cases = data_generators::generate_edge_case_data();
+        assert_eq!(edge_cases.len(), 8);
 
         for (i, data) in edge_cases.iter().enumerate() {
             let result = ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(data));
 
-            // First two cases (empty and single point) should fail
-            if i <= 1 {
-                assert!(result.is_err(), "Edge case {i} should fail");
-            } else {
-                // Other cases should succeed
-                result.unwrap_or_else(|e| {
-                    panic!("Edge case {i} should succeed but failed with: {e:?}")
-                });
+            match i {
+                // Empty data
+                0 => assert_eq!(result, Err(ChartError::InsufficientData)),
+                // A single point: accepted and kept inside the viewport.
+                // Whether it is visible is not asserted here.
+                1 => {
+                    render(&chart, data)?;
+                }
+                _ => {
+                    result.unwrap_or_else(|e| {
+                        panic!("Edge case {i} should succeed but failed with: {e:?}")
+                    });
+                    let picture = render(&chart, data)?;
+                    assert!(
+                        !picture.positions_of(TestColors::SECONDARY).is_empty(),
+                        "Edge case {i} draws no marker"
+                    );
+                }
             }
         }
 
@@ -498,36 +571,40 @@ mod curve_tests {
 
     /// Test grid system integration
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_grid_integration() -> ChartResult<()> {
-        let chart = CurveChart::builder()
-            .line_color(TestColors::PRIMARY)
-            .line_width(2)
-            .interpolation_type(InterpolationType::CubicSpline)
+        let builder = || {
+            CurveChart::builder()
+                .line_color(TestColors::PRIMARY)
+                .line_width(2)
+                .interpolation_type(InterpolationType::CubicSpline)
+        };
+        let plain = builder().build()?;
+        let with_grid = builder()
+            .with_grid(
+                GridSystem::builder()
+                    .horizontal_linear(GridSpacing::Pixels(12))
+                    .vertical_linear(GridSpacing::Pixels(14))
+                    .build(),
+            )
             .build()?;
 
         let data = data_generators::generate_test_data(TestDataPattern::Linear, 8);
 
-        let configs = [
-            ChartConfig {
+        for show_grid in [true, false] {
+            let config = ChartConfig {
                 title: None,
                 background_color: Some(TestColors::BACKGROUND),
                 margins: crate::common::TEST_MARGINS,
                 grid_color: Some(TestColors::GRID),
-                show_grid: true,
-            },
-            ChartConfig {
-                title: None,
-                background_color: Some(TestColors::BACKGROUND),
-                margins: crate::common::TEST_MARGINS,
-                grid_color: Some(TestColors::GRID),
-                show_grid: false,
-            },
-        ];
-
-        for config in &configs {
-            let mut display = crate::common::create_test_display();
-            chart.draw(&data, config, TEST_VIEWPORT, &mut display)?;
+                show_grid,
+            };
+            let without = ChartTestSuite::render(&plain, &data, &config, TEST_VIEWPORT)?;
+            let with = ChartTestSuite::render(&with_grid, &data, &config, TEST_VIEWPORT)?;
+            assert_eq!(without.outside() + with.outside(), 0);
+            assert_spans_plot(&with);
+            if show_grid {
+                assert_ne!(with, without, "the grid changes nothing");
+            }
         }
 
         Ok(())
@@ -563,7 +640,6 @@ mod curve_tests {
 
     /// Test performance characteristics
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_performance_characteristics() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -572,13 +648,28 @@ mod curve_tests {
             .subdivisions(8)
             .build()?;
 
-        PerformanceBenchmark::validate_performance_scaling(&chart)?;
+        // Every size up to the limit draws: 32 points make 249 interpolated
+        // points, 33 would make 257.
+        for size in [5, 10, 25, 32] {
+            let data = data_generators::generate_test_data(TestDataPattern::Linear, size);
+            let metrics = PerformanceBenchmark::measure_single_render(&chart, &data)?;
+            assert_eq!(metrics.draw_calls, 1);
+            assert_spans_plot(&render(&chart, &data)?);
+        }
+        for size in [33, 50, 100, 256] {
+            let data = data_generators::generate_test_data(TestDataPattern::Linear, size);
+            assert_eq!(
+                render(&chart, &data).err(),
+                Some(ChartError::MemoryFull),
+                "{size} points"
+            );
+        }
+
         Ok(())
     }
 
     /// Test memory constraints
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_memory_constraints() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -593,28 +684,33 @@ mod curve_tests {
             })
             .build()?;
 
-        let data = data_generators::generate_test_data(TestDataPattern::Linear, 100);
+        // 16 points make 241 interpolated points, 17 would make 257
+        let data = data_generators::generate_test_data(TestDataPattern::Linear, 16);
 
         // Test that memory usage is reasonable for embedded systems
         PerformanceBenchmark::validate_memory_constraints(&chart, &data, 32768)?; // 32KB limit
+                                                                                  // The markers of 16 points hide most of the line, so measure them
+        let markers = render(&chart, &data)?.extent_of(TestColors::SECONDARY);
+        assert!(
+            markers.size.width >= 44 && markers.size.height >= 44,
+            "{markers:?}"
+        );
+
+        let too_long = data_generators::generate_test_data(TestDataPattern::Linear, 17);
+        assert_eq!(
+            PerformanceBenchmark::validate_memory_constraints(&chart, &too_long, 32768),
+            Err(ChartError::MemoryFull)
+        );
 
         Ok(())
     }
 
     /// Test visual consistency across interpolation types
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_visual_consistency() -> ChartResult<()> {
-        let interpolation_types = [
-            InterpolationType::Linear,
-            InterpolationType::CubicSpline,
-            InterpolationType::CatmullRom,
-            InterpolationType::Bezier,
-        ];
-
         let data = data_generators::generate_test_data(TestDataPattern::Linear, 6);
 
-        for &interpolation_type in &interpolation_types {
+        for interpolation_type in TYPES {
             let chart = CurveChart::builder()
                 .line_color(TestColors::PRIMARY)
                 .line_width(2)
@@ -627,6 +723,11 @@ mod curve_tests {
                 is_consistent,
                 "Chart rendering should be deterministic for {interpolation_type:?}"
             );
+
+            // The snapshots above compare areas only; compare every pixel too
+            let first = render(&chart, &data)?;
+            assert_spans_plot(&first);
+            assert_eq!(first, render(&chart, &data)?, "{interpolation_type:?}");
         }
 
         Ok(())
@@ -634,7 +735,6 @@ mod curve_tests {
 
     /// Test chart with maximum data capacity
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_maximum_data_capacity() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -643,19 +743,33 @@ mod curve_tests {
             .subdivisions(2) // Minimal subdivisions
             .build()?;
 
-        let mut max_data = StaticDataSeries::new();
-        // Fill to maximum capacity
-        for i in 0..256 {
-            max_data.push(Point2D::new(i as f32, (i % 100) as f32))?;
+        let series = |len: usize| -> ChartResult<StaticDataSeries<Point2D, 256>> {
+            let mut data = StaticDataSeries::new();
+            for i in 0..len {
+                data.push(Point2D::new(i as f32, (i % 100) as f32))?;
+            }
+            Ok(data)
+        };
+
+        // 128 points make 255 interpolated points, the most that fit here
+        let largest = series(128)?;
+        ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(&largest))?;
+        assert_spans_plot(&render(&chart, &largest)?);
+
+        // A longer series is refused, not cut short
+        for len in [129, 256] {
+            assert_eq!(
+                render(&chart, &series(len)?).err(),
+                Some(ChartError::MemoryFull),
+                "{len} points"
+            );
         }
 
-        ChartTestSuite::test_chart_rendering(&chart, &[max_data])?;
         Ok(())
     }
 
     /// Test real-world data scenarios with curves
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_real_world_scenarios() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -671,21 +785,41 @@ mod curve_tests {
             })
             .build()?;
 
-        // Temperature monitoring scenario - should show smooth curves
-        let temp_data = data_generators::generate_temperature_data(24);
-        ChartTestSuite::test_chart_rendering(&chart, &[temp_data])?;
+        // At 8 subdivisions 32 points is the most a curve chart draws
+        let scenarios = [
+            // Temperature monitoring
+            data_generators::generate_temperature_data(24),
+            // Stock price movements
+            data_generators::generate_stock_data(30),
+            // Sensor data with spikes
+            data_generators::generate_sensor_data_with_spikes(32),
+            // Memory usage with gradual changes
+            data_generators::generate_memory_usage_data(32),
+        ];
+        let mut pictures = Vec::new();
 
-        // Stock price scenario - smooth price movements
-        let stock_data = data_generators::generate_stock_data(30);
-        ChartTestSuite::test_chart_rendering(&chart, &[stock_data])?;
+        for data in &scenarios {
+            ChartTestSuite::test_chart_rendering(&chart, std::slice::from_ref(data))?;
 
-        // Sensor data with spikes - should smooth out noise
-        let sensor_data = data_generators::generate_sensor_data_with_spikes(50);
-        ChartTestSuite::test_chart_rendering(&chart, &[sensor_data])?;
+            let picture = render(&chart, data)?;
+            for color in [
+                TestColors::PRIMARY,
+                TestColors::SECONDARY,
+                TestColors::ACCENT,
+            ] {
+                assert!(!picture.positions_of(color).is_empty(), "no {color:?}");
+            }
+            assert!(!pictures.contains(&picture));
+            pictures.push(picture);
+        }
 
-        // Memory usage scenario - gradual changes
-        let memory_data = data_generators::generate_memory_usage_data(40);
-        ChartTestSuite::test_chart_rendering(&chart, &[memory_data])?;
+        // The longer series these scenarios would have in use are refused
+        for data in [
+            data_generators::generate_sensor_data_with_spikes(50),
+            data_generators::generate_memory_usage_data(40),
+        ] {
+            assert_eq!(render(&chart, &data).err(), Some(ChartError::MemoryFull));
+        }
 
         Ok(())
     }
@@ -724,7 +858,6 @@ mod curve_tests {
 
     /// Stress test with rapid successive renders
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_stress_rapid_renders() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -740,12 +873,21 @@ mod curve_tests {
         )?;
         assert_eq!(metrics.draw_calls, 5);
 
+        // Drawing five times over gives the same picture as drawing once
+        let once = render(&chart, &data)?;
+        assert_spans_plot(&once);
+        let config = crate::common::create_test_config();
+        let mut repeated = Framebuffer::new(TEST_VIEWPORT.size);
+        for _ in 0..5 {
+            chart.draw(&data, &config, TEST_VIEWPORT, &mut repeated)?;
+        }
+        assert_eq!(repeated, once);
+
         Ok(())
     }
 
     /// Test viewport scaling with curve interpolation
     #[test]
-    #[ignore = "MockDisplay has limitations with viewport scaling"]
     fn test_viewport_scaling() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -757,12 +899,24 @@ mod curve_tests {
         let data = data_generators::generate_test_data(TestDataPattern::Sine, 10);
 
         ChartTestSuite::test_viewport_scaling(&chart, &data)?;
+
+        // The curve grows with the viewport: it spans the width less the
+        // margins of 10 on each side.
+        let config = crate::common::create_test_config();
+        for viewport in ChartTestSuite::SCALING_VIEWPORTS {
+            let picture = ChartTestSuite::render(&chart, &data, &config, viewport)?;
+            let extent = picture.extent_of(TestColors::PRIMARY).size;
+            assert!(
+                extent.width + 24 >= viewport.size.width
+                    && extent.height + 26 >= viewport.size.height,
+                "{viewport:?}: {extent:?}"
+            );
+        }
         Ok(())
     }
 
     /// Test configuration variations with curves
     #[test]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_configuration_variations() -> ChartResult<()> {
         let chart = CurveChart::builder()
             .line_color(TestColors::PRIMARY)
@@ -774,6 +928,23 @@ mod curve_tests {
         let data = data_generators::generate_test_data(TestDataPattern::Sine, 10);
 
         ChartTestSuite::test_color_configurations(&chart, &data)?;
+
+        // With and without a background the curve is the same; only the
+        // background differs.
+        let config = crate::common::create_test_config();
+        let filled = ChartTestSuite::render(&chart, &data, &config, TEST_VIEWPORT)?;
+        let bare_config = ChartConfig {
+            background_color: None,
+            ..config
+        };
+        let bare = ChartTestSuite::render(&chart, &data, &bare_config, TEST_VIEWPORT)?;
+        assert_eq!(filled.outside() + bare.outside(), 0);
+        assert_eq!(
+            filled.positions_of(TestColors::PRIMARY),
+            bare.positions_of(TestColors::PRIMARY)
+        );
+        assert!(!filled.positions_of(TestColors::BACKGROUND).is_empty());
+        assert!(bare.positions_of(TestColors::BACKGROUND).is_empty());
         Ok(())
     }
 }
