@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Box plot boxes one row high
+- **`BoxPlotChart` no longer hides a box that is one row high under its median line.** This happens when `q1` and `q3` are equal or round to the same pixel row, in a plot one row high, or when a `value_range` cuts a box down to the edge row. Such a box now shows in the box colour and gets no median line; with the default white median on a white background it used to disappear. Taller boxes look as before.
+
 ### Legend line markers, patterns and borders
 - **Legend line entries now show their marker and line pattern.** A marker (for example from `StandardLegendBuilder::add_line_entry_with_marker`) is drawn centred on the line symbol in its shape, colour and size, filled or as a 1-pixel outline, and `Dashed`, `Dotted` and `DashDot` leave gaps in the line. Before, both were ignored. Entries without a marker and with a solid pattern look as before; the line `width` is still not used.
 - **Legend bar and pie entries now show their border.** `border_color` and `border_width` (for example from `StandardLegendBuilder::add_bar_entry_with_border`) are drawn inside the symbol rectangle, at most half of its smaller side wide. Before, both were ignored. Entries without a border look as before.
