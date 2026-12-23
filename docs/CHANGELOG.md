@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Scatter points moved by `CollisionStrategy::Offset`
+- **A point moved by the `Offset` collision strategy now stays in the plot area.** It still moves `min_distance` pixels right and down; on an axis where that would leave the plot area it moves left or up instead, and if neither fits it is put on the right or bottom edge. Connection lines follow. Before, points near the right or bottom edge were drawn outside the plot, or off the display. Points whose move already stayed inside are drawn as before, unless they collide differently with a point that now lands elsewhere.
+
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
 
