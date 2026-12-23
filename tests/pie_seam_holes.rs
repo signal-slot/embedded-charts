@@ -209,3 +209,50 @@ fn no_hole_at_any_start_angle() {
         }
     }
 }
+
+#[cfg(feature = "anti-aliasing")]
+mod anti_aliased {
+    use super::*;
+
+    /// The square root of the squared distance came out as exactly half a
+    /// pixel inside the hole edge, which was taken as empty.
+    #[test]
+    fn pixel_at_the_edge_of_the_hole_has_the_hole_colour() {
+        let plain = draw(&[1.0, 1.0], 420, 409, 0.0, false);
+        let smooth = draw(&[1.0, 1.0], 420, 409, 0.0, true);
+        for (dx, dy) in [(66, 403), (66, -403), (189, 362), (-403, 66)] {
+            assert_eq!(smooth.at(dx, dy), Some(Rgb565::WHITE), "({dx}, {dy})");
+        }
+        // As without anti-aliasing.
+        assert_eq!(plain.at(66, 403), Some(Rgb565::WHITE));
+    }
+
+    /// The centre is half a pixel inside the edge of a hole of radius 1.
+    #[test]
+    fn centre_of_the_smallest_hole_has_the_hole_colour() {
+        for radius in [2, 10, 40] {
+            let fb = draw(&[1.0, 1.0], radius, 1, 0.0, true);
+            assert_eq!(fb.at(0, 0), Some(Rgb565::WHITE), "radius {radius}");
+            assert_no_hole(&[1.0, 1.0], radius, 1, 0.0);
+        }
+    }
+
+    /// Pixels at the edges of holes of many sizes; only the first quadrant,
+    /// as the distance does not depend on the signs.
+    #[test]
+    fn no_pinhole_at_the_edge_of_any_hole() {
+        for hole in (1..64).chain((100..500).step_by(67)) {
+            let radius = hole + 5;
+            let fb = draw(&[3.0], radius, hole, 0.0, true);
+            let h = hole as i32;
+            for dy in 0..=h {
+                for dx in 0..=h {
+                    let d2 = dx * dx + dy * dy;
+                    if ((h - 1) * (h - 1)..=h * h).contains(&d2) {
+                        assert!(fb.at(dx, dy).is_some(), "hole {hole}: ({dx}, {dy})");
+                    }
+                }
+            }
+        }
+    }
+}
