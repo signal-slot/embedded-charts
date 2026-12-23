@@ -72,6 +72,15 @@ expect 1 "DIFF extra run" "repeated run" "$check" --compare "$tmp/bad"
 edited "$tmp/log" 's/^\(RUN scn=k_line .*\) i=24 \(.*\)$/&\n\1 i=25 \2/' "$tmp/bad"
 expect 1 "DIFF extra run" "26th run" "$check" --compare "$tmp/bad"
 
+# Gives every on run of a kernel the lowest cycle count of its off runs.
+for kernel in line rect; do
+    off=$(sed -n "s/^RUN scn=k_$kernel .* $kernel=off .*cycles=\([0-9]*\) .*/\1/p" "$tmp/log" |
+        sort -n | sed -n 1p)
+    edited "$tmp/log" "s/^\(RUN scn=k_$kernel .* $kernel=on .*cycles=\)[0-9]*/\1$off/" "$tmp/bad"
+    expect 1 "DIFF k_$kernel: switch without effect" "$kernel switch without effect" \
+        "$check" --compare "$tmp/bad"
+done
+
 for word in "ERR draw failed" "PANIC" "HARDFAULT pc=00000000"; do
     edited "$tmp/log" "\$a $word" "$tmp/bad"
     expect 1 "DIFF the log has: $word" "${word%% *} in the log" "$check" --compare "$tmp/bad"
