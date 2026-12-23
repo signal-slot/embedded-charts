@@ -2,7 +2,8 @@
 # Shows that check.sh fails when it should. It runs check.sh once for a real
 # emulator log, then compares edited copies of that log and of expected.txt.
 # The second group of cases covers the charts, the stack limit and the over-long
-# line.
+# line. The last group changes the firmware crate in a scratch copy of the
+# sources (under TMPDIR) for settings-check.sh.
 # Needs what check.sh needs. Exit status: 0 all cases behave, 1 one does not,
 # 2 a tool is missing.
 set -euo pipefail
@@ -129,6 +130,44 @@ chmod +x "$tmp/qemu-fails" "$tmp/qemu-hangs"
 expect 1 "QEMU failed (exit 1)" "QEMU failure" env QEMU="$tmp/qemu-fails" "$check"
 expect 1 "QEMU timed out" "timeout" env QEMU="$tmp/qemu-hangs" QEMU_TIMEOUT=1 "$check"
 expect 2 "no-such-qemu not found" "missing tool" env QEMU=no-such-qemu "$check"
+
+# Build settings: one kind of drift each, in a scratch copy of what the two
+# crates are built from.
+root=$(cd "$here/../.." && pwd)
+tree=$tmp/tree
+mkdir "$tree"
+tar -C "$root" --exclude=target -cf - Cargo.toml src tests benches examples \
+    hardware/chart-bench hardware/frdm-shield hardware/frdm-mcxa153 \
+    hardware/qemu-frdm-firmware | tar -C "$tree" -xf -
+settings=$tree/hardware/qemu-frdm-firmware/settings-check.sh
+fw=$tree/hardware/frdm-mcxa153
+
+expect 0 "build settings match" "settings of an unchanged copy" "$settings"
+
+# drift NAME FILE TEXT SED-SCRIPT: change FILE of the firmware crate, expect
+# TEXT, then restore FILE.
+drift() {
+    cp "$fw/$2" "$tmp/saved"
+    edited "$tmp/saved" "$4" "$fw/$2"
+    expect 1 "$3" "$1" "$settings"
+    cp "$tmp/saved" "$fw/$2"
+}
+
+drift "changed feature" Cargo.toml "DIFF dependency embedded-charts features:" \
+    '/^embedded-charts = /s/"pie"\]/"pie", "animations"]/'
+drift "changed profile value" Cargo.toml \
+    "DIFF [profile.release] codegen-units: firmware 16, emulator 1" \
+    's/^codegen-units = 1$/codegen-units = 16/'
+drift "changed rustflag" .cargo/config.toml \
+    "DIFF .cargo/config.toml target.thumbv8m.main-none-eabi.rustflags:" \
+    's/inline-threshold=75"/inline-threshold=100"/'
+drift "changed locked version" Cargo.lock "DIFF Cargo.lock cortex-m-rt: firmware 0.0.1" \
+    '/^name = "cortex-m-rt"$/{n;s/^version = .*/version = "0.0.1"/}'
+# check.sh stops on a difference, before it builds.
+edited "$fw/build.rs" '1s/^/\/\/ drift\n/' "$tmp/build.rs"
+cp "$tmp/build.rs" "$fw/build.rs"
+expect 1 "DIFF build.rs" "check.sh runs the settings check" \
+    "$tree/hardware/qemu-frdm-firmware/check.sh"
 
 if [ "$failed" -ne 0 ]; then
     echo "== selftest failed" >&2
