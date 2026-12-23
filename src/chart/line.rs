@@ -15,6 +15,20 @@
 //! - **Animation support**: Real-time data streaming and smooth transitions (feature-gated)
 //! - **Memory efficient**: Static allocation with compile-time bounds
 //!
+//! # Missing Values
+//!
+//! A point whose x or y is NaN or infinite is a gap, whatever the style:
+//!
+//! - it has no marker, and it does not count for the automatic range;
+//! - the segments on both sides of it are not drawn, and the area fill stops
+//!   before it and starts again after it;
+//! - every other segment, fill and marker is drawn. A smoothed line starts a
+//!   new curve after the gap, and a run of two points is joined by a straight
+//!   segment. A point between two gaps has no segment, only its marker.
+//!
+//! `draw` returns `ChartError::DataError(DataError::InsufficientData)` and
+//! draws nothing if no point of the series is finite.
+//!
 //! # Basic Usage
 //!
 //! ```rust
@@ -105,6 +119,15 @@ use embedded_graphics::{
 /// - Area filling under the line
 /// - Integration with grid systems and axes
 /// - Support for animations and real-time data streaming
+///
+/// # Missing Values
+///
+/// A point with a NaN or infinite coordinate is a gap: it has no marker, no
+/// segment and no area fill, it does not count for the automatic range, and
+/// everything else is drawn. Push such a point to interrupt the line on
+/// purpose. If no point is finite, `draw` returns
+/// [`DataError::InsufficientData`](crate::error::DataError::InsufficientData)
+/// as a [`ChartError::DataError`] and draws nothing.
 ///
 /// # Memory Usage
 ///
@@ -202,9 +225,10 @@ pub struct LineChartStyle<C: PixelColor> {
     ///
     /// The line and the area fill follow the curve, with or without
     /// `anti_alias`. Two points or fewer are joined by straight segments.
+    /// A point that is not finite ends the curve; a new one starts after it.
     /// The curve has `(points - 1) * max(smooth_subdivisions, 1) + 1` points;
     /// with more than 256 of them `draw` returns
-    /// [`ChartError::MemoryFull`].
+    /// [`ChartError::MemoryFull`]. Points that are not finite count too.
     pub smooth: bool,
     /// Number of subdivisions for smooth curves (only used when smooth = true)
     pub smooth_subdivisions: u32,
@@ -320,6 +344,19 @@ fn stroke_width_for(a: Point, b: Point, width: u32) -> Option<u32> {
         return None;
     }
     Some(w as u32)
+}
+
+/// Whether both coordinates are finite; a point where one is not is a gap.
+fn is_finite(point: &crate::data::point::Point2D) -> bool {
+    point.x.is_finite() && point.y.is_finite()
+}
+
+/// The runs of finite points of `points`, in order, without the gaps between
+/// them. Some runs may be empty.
+fn finite_runs(
+    points: &[crate::data::point::Point2D],
+) -> impl Iterator<Item = &[crate::data::point::Point2D]> {
+    points.split(|p| !is_finite(p))
 }
 
 impl<C: PixelColor> LineChart<C>
@@ -624,7 +661,7 @@ where
         (screen_x, screen_y)
     }
 
-    /// Draw markers at data points
+    /// Draw markers at the finite data points
     fn draw_markers<D>(
         chart: &LineChart<C>,
         style: &LineChartStyle<C>,
@@ -639,7 +676,7 @@ where
     {
         if let Some(marker_style) = &style.markers {
             if marker_style.visible {
-                for point in data {
+                for point in data.iter().filter(|p| is_finite(p)) {
                     let screen_point = Self::place(chart, margins, point, data_bounds, viewport);
                     Self::draw_marker(screen_point, marker_style, target)?;
                 }
@@ -649,64 +686,57 @@ where
     }
 
     /// Draw the line through `points` (screen coordinates), segment by
-    /// segment as the points arrive.
+    /// segment as the points arrive. `None` is a gap.
     fn draw_polyline<D, I>(style: &LineChartStyle<C>, points: I, target: &mut D) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
-        I: IntoIterator<Item = Point>,
+        I: IntoIterator<Item = Option<Point>>,
     {
-        let mut points = points.into_iter();
-        let Some(mut p1) = points.next() else {
-            return Ok(());
-        };
-        for p2 in points {
-            if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
-                let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
-                Line::new(p1, p2)
-                    .into_styled(line_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+        let mut previous = None;
+        for point in points {
+            if let (Some(p1), Some(p2)) = (previous, point) {
+                if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+                    let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+                    Line::new(p1, p2)
+                        .into_styled(line_style)
+                        .draw(target)
+                        .map_err(|_| ChartError::RenderingError)?;
+                }
             }
-            p1 = p2;
+            previous = point;
         }
         Ok(())
     }
 
-    /// The Catmull-Rom curve through `data` that smoothing draws.
+    /// The Catmull-Rom curve through the points of `run` that smoothing
+    /// draws; a straight segment for two points.
     ///
-    /// Errors: fewer than two points, or a curve of more than 256 points.
+    /// Errors: fewer than two points.
     #[inline(always)]
     fn smoothed_curve<'p>(
         style: &LineChartStyle<C>,
-        data: &'p [crate::data::point::Point2D],
+        run: &'p [crate::data::point::Point2D],
     ) -> ChartResult<crate::math::interpolation::InterpolationIter<'p>> {
         use crate::math::interpolation::{
             InterpolationConfig, InterpolationIter, InterpolationType,
         };
 
-        let subdivisions = style.smooth_subdivisions;
         let interpolation_config = InterpolationConfig {
             interpolation_type: InterpolationType::CatmullRom,
-            subdivisions,
+            subdivisions: if run.len() > 2 {
+                style.smooth_subdivisions
+            } else {
+                1
+            },
             tension: 0.5,
             closed: false,
         };
-        // Fewer than two points: `InsufficientData`, as before.
-        let curve = InterpolationIter::new(data, &interpolation_config)?;
-        // The smoothed curve is limited to the capacity of the chart's
-        // data series, as it always was: (n - 1) segments of
-        // max(subdivisions, 1) points each, plus the last point.
-        let segments = (data.len() - 1) as u64;
-        let curve_points = segments * u64::from(subdivisions.max(1)) + 1;
-        if curve_points > 256 {
-            return Err(ChartError::MemoryFull);
-        }
-        Ok(curve)
+        InterpolationIter::new(run, &interpolation_config)
     }
 
     /// Smoothed rendering: area fill, and the line unless it is drawn
     /// anti-aliased (see `draw_smoothed_aa`), through a Catmull-Rom
-    /// interpolation of `data`.
+    /// interpolation of each run of finite points of `data`.
     ///
     /// The interpolated points are streamed with [`InterpolationIter`]
     /// (bit-identical to [`CurveInterpolator::interpolate`]) instead of being
@@ -733,23 +763,28 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        let curve = Self::smoothed_curve(style, data)?;
-
         let to_screen =
             |p: crate::data::point::Point2D| Self::place(chart, margins, &p, data_bounds, viewport);
+        // All fills go below all lines, as runs may overlap in x.
         if style.fill_area {
             if let Some(fill_color) = style.fill_color {
-                Self::draw_area_fill(
-                    margins,
-                    || curve.clone().map(to_screen),
-                    fill_color,
-                    viewport,
-                    target,
-                )?;
+                for run in finite_runs(data).filter(|run| run.len() > 1) {
+                    let curve = Self::smoothed_curve(style, run)?;
+                    Self::draw_area_fill(
+                        margins,
+                        || curve.clone().map(to_screen),
+                        fill_color,
+                        viewport,
+                        target,
+                    )?;
+                }
             }
         }
         if draw_line {
-            Self::draw_polyline(style, curve.map(to_screen), target)?;
+            for run in finite_runs(data).filter(|run| run.len() > 1) {
+                let curve = Self::smoothed_curve(style, run)?;
+                Self::draw_polyline(style, curve.map(|p| Some(to_screen(p))), target)?;
+            }
         }
         Ok(())
     }
@@ -775,20 +810,23 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        let curve = Self::smoothed_curve(style, data)?;
         // The view stays in this frame (see [`LineView`]).
         let view = LineView {
             margins,
             ..chart.view()
         };
-        crate::render::aa::draw_aa_polyline_iter(
-            curve.map(|p| view.transform_point_f32(&p, data_bounds, viewport)),
-            style.line_width as f32,
-            style.line_color,
-            aa,
-            target,
-        )
-        .map_err(|_| ChartError::RenderingError)
+        for run in finite_runs(data).filter(|run| run.len() > 1) {
+            let curve = Self::smoothed_curve(style, run)?;
+            crate::render::aa::draw_aa_polyline_iter(
+                curve.map(|p| view.transform_point_f32(&p, data_bounds, viewport)),
+                style.line_width as f32,
+                style.line_color,
+                aa,
+                target,
+            )
+            .map_err(|_| ChartError::RenderingError)?;
+        }
+        Ok(())
     }
 
     /// Draw a single marker
@@ -850,11 +888,46 @@ where
         Ok(())
     }
 
+    /// The area fill under the straight segments of each run of finite points
+    /// of `data`.
+    ///
+    /// Kept out of line, so that it costs charts without a fill no stack.
+    #[inline(never)]
+    fn draw_straight_fills<D>(
+        chart: &LineChart<C>,
+        margins: &Margins,
+        data: &[crate::data::point::Point2D],
+        data_bounds: &DataBounds<f32, f32>,
+        viewport: Rectangle,
+        fill_color: C,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        for run in finite_runs(data) {
+            Self::draw_area_fill(
+                margins,
+                || {
+                    run.iter()
+                        .map(|p| Self::place(chart, margins, p, data_bounds, viewport))
+                },
+                fill_color,
+                viewport,
+                target,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Draw area fill under the line.
     ///
     /// `screen_points` yields the line's points in screen coordinates; it
     /// is called once per pass, so no point buffer is needed. Each column
     /// is filled from the first segment (in line order) that spans it.
+    ///
+    /// Kept out of line, so that it costs charts without a fill no stack.
+    #[inline(never)]
     fn draw_area_fill<D, F, I>(
         margins: &Margins,
         screen_points: F,
@@ -978,6 +1051,7 @@ where
     /// `points`, markers at `marker_points`, then the axes on top.
     ///
     /// The markers are mapped with the bounds of `points`, like the line.
+    /// Points that are not finite are gaps in all of them.
     pub(super) fn draw<D>(
         &self,
         points: &[crate::data::point::Point2D],
@@ -991,8 +1065,10 @@ where
         D: DrawTarget<Color = C>,
     {
         // Calculate data bounds (through the slice: `data.bounds()` iterates
-        // over a copy of the whole series)
-        let data_bounds = crate::data::bounds::calculate_bounds(points.iter().copied())?;
+        // over a copy of the whole series). Gaps do not count; without a
+        // finite point this is an error.
+        let data_bounds =
+            crate::data::bounds::calculate_bounds(points.iter().copied().filter(is_finite))?;
 
         // A viewport reaching beyond +-2^20 is not a display: line and
         // arithmetic in embedded-graphics overflow `i32` there. Draw nothing.
@@ -1056,6 +1132,14 @@ where
 
         let smoothed = self.style.smooth && points.len() > 2;
         if smoothed {
+            // The smoothed curve is limited to the capacity of the chart's
+            // data series, as it always was: (n - 1) segments of
+            // max(subdivisions, 1) points each, plus the last point. Gaps
+            // count too, so the limit does not depend on where they are.
+            let segments = (points.len() - 1) as u64;
+            if segments * u64::from(self.style.smooth_subdivisions.max(1)) + 1 > 256 {
+                return Err(ChartError::MemoryFull);
+            }
             // The smoothing buffers live in their own frame, so they only
             // cost stack when smoothing is on.
             Self::draw_smoothed(
@@ -1084,17 +1168,23 @@ where
         } else {
             if self.style.fill_area {
                 if let Some(fill_color) = self.style.fill_color {
-                    Self::draw_area_fill(
+                    Self::draw_straight_fills(
+                        self.chart,
                         self.margins,
-                        || points.iter().map(to_screen),
-                        fill_color,
+                        points,
+                        &data_bounds,
                         viewport,
+                        fill_color,
                         target,
                     )?;
                 }
             }
             if anti_alias.is_none() {
-                Self::draw_polyline(self.style, points.iter().map(to_screen), target)?;
+                Self::draw_polyline(
+                    self.style,
+                    points.iter().map(|p| is_finite(p).then(|| to_screen(p))),
+                    target,
+                )?;
             }
         }
 
@@ -1102,16 +1192,17 @@ where
         // drawn above.
         #[cfg(feature = "anti-aliasing")]
         if let Some(aa) = anti_alias.filter(|_| !smoothed) {
-            crate::render::aa::draw_aa_polyline_iter(
-                points
-                    .iter()
-                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
-                self.style.line_width as f32,
-                self.style.line_color,
-                aa,
-                target,
-            )
-            .map_err(|_| ChartError::RenderingError)?;
+            for run in finite_runs(points) {
+                crate::render::aa::draw_aa_polyline_iter(
+                    run.iter()
+                        .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
+                    self.style.line_width as f32,
+                    self.style.line_color,
+                    aa,
+                    target,
+                )
+                .map_err(|_| ChartError::RenderingError)?;
+            }
         }
 
         // Draw markers
