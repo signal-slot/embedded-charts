@@ -155,7 +155,11 @@ impl From<IntPoint> for (i32, i32) {
 /// A data point with a timestamp for time-series data
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimestampedPoint {
-    /// Timestamp (typically seconds since epoch or relative time)
+    /// Time of this sample, relative to a recent start (for example seconds
+    /// since boot or since the first sample).
+    ///
+    /// Do not store seconds since the Unix epoch: `f32` values near 1.7e9 are
+    /// 128 s apart, so two times a minute apart compare equal.
     pub timestamp: f32,
     /// Value at this timestamp
     pub value: f32,
@@ -199,16 +203,58 @@ pub trait Interpolatable: DataPoint {
     /// # Arguments
     /// * `other` - The target point to interpolate towards
     /// * `t` - Interpolation factor (0.0 = self, 1.0 = other)
+    ///
+    /// The implementation for [`TimestampedPoint`] treats the timestamp and
+    /// the value separately:
+    ///
+    /// - `t` = 0.0 returns `self` and `t` = 1.0 returns `other` exactly, also
+    ///   when the other end is NaN or infinite.
+    /// - For finite ends and `t` between 0.0 and 1.0 the result is finite and
+    ///   lies between the two ends; equal ends give that same number.
+    /// - `t` outside 0.0 to 1.0 is not clamped but extrapolates: from 0 to 10,
+    ///   `t` = 2.0 gives 20 and `t` = -1.0 gives -10.
+    /// - A NaN `t` gives NaN.
     fn interpolate(&self, other: &Self, t: f32) -> Self;
 }
 
 #[cfg(feature = "animations")]
 impl Interpolatable for TimestampedPoint {
     fn interpolate(&self, other: &Self, t: f32) -> Self {
-        let timestamp = self.timestamp + (other.timestamp - self.timestamp) * t;
-        let value = self.value + (other.value - self.value) * t;
+        let timestamp = lerp(self.timestamp, other.timestamp, t);
+        let value = lerp(self.value, other.value, t);
         Self::new(timestamp, value)
     }
+}
+
+/// Linear interpolation from `a` (`t` = 0.0) to `b` (`t` = 1.0).
+#[cfg(feature = "animations")]
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    // The ends are returned as they are: the arithmetic below rounds, and turns
+    // a NaN or infinite other end into NaN (infinity * 0).
+    if t == 0.0 {
+        return a;
+    }
+    if t == 1.0 {
+        return b;
+    }
+    let difference = b - a;
+    let result = if difference.is_finite() {
+        a + difference * t
+    } else {
+        // `b - a` overflows for huge ends of opposite sign.
+        a * (1.0 - t) + b * t
+    };
+    if t > 0.0 && t < 1.0 {
+        // Rounding must not carry the result past an end.
+        let (low, high) = if a <= b { (a, b) } else { (b, a) };
+        if result < low {
+            return low;
+        }
+        if result > high {
+            return high;
+        }
+    }
+    result
 }
 
 /// Validate that a data point has valid coordinates
