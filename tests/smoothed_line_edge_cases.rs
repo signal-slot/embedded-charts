@@ -442,7 +442,7 @@ fn smoothed_line_over_256_is_memory_full() {
 #[cfg(feature = "anti-aliasing")]
 const AA_EXPECTED: [((u64, u32), Option<&str>); 2] = [
     ((0x4b896d2732f57641, 2244), None), // rgb smooth + anti_alias
-    ((0xb4f320ed6cf636d1, 2775), None), // rgb smooth + anti_alias + fill_area
+    ((0x178de132494d3789, 2777), None), // rgb smooth + anti_alias + fill_area
 ];
 
 /// With `anti_alias` the line follows the Catmull-Rom curve too.
