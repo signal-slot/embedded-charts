@@ -88,8 +88,8 @@ The firmware has no allocator and does not use `core::fmt`.
 | Arduino | FRDM header pin | MCXA153 pin | Function here | Shield signal |
 |---|---|---|---|---|
 | D13 | J2-12 | P2_12 | LPSPI1_SCK (ALT2) | SCLK (through SB2) |
-| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB3) |
-| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB1) |
+| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB1) |
+| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB3) |
 | D10 | J2-6 | P2_6 | GPIO2[6] output, active low | LCD_CS |
 | D9 | J2-4 * | P3_14 | GPIO3[14] output, high = on | LCD_BL (NPN Q2 to the LED cathodes) |
 | D8 | J2-2 * | P3_15 | not used | (passes through, unused on the shield) |
@@ -142,7 +142,7 @@ that line, so the driver sends SWRESET.
   and gives "30 MHz writing" for Rev2.1.
   - Schematic: `2.8inch_TFT_Touch_Shield_Schematic_update.pdf`, Rev 2.1.
     CN7 pins 2 to 6 are LCD_BL, LCD_CS, MOSI, MISO and SCLK (D9 to D13).
-    MOSI, MISO and SCLK pass through R35/R36/R34, which are the SB1/SB3/SB2
+    MOSI, MISO and SCLK pass through R36/R35/R34, which are the SB3/SB1/SB2
     pads. CN8 pins 4 to 6 and 8 are TP_IRQ, TP_CS, SD_CS and LCD_DC (D3, D4,
     D5, D7). The 6-pin ICSP header CN6 carries MISO, SCLK, MOSI and RESET.
     The panel's RESET goes to the RESET net. A 74HC245 at 3.3 V buffers the
@@ -286,10 +286,11 @@ named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
 | Blue top-left and red bottom-right, with green top-right as expected and the yellow square cyan | panel wired BGR | `BGR = true` |
 | White background, black border, and corners in cyan, magenta, yellow and blue: every colour inverted | inversion off | `INVERT = true` |
 | Red bottom-right, green bottom-left, blue top-left, yellow top-right (turned 180°) | the other landscape | `MADCTL = 0x60`, if you want that edge up |
-| Red top-right and green top-left (mirrored left to right) | column order | toggle MX: `MADCTL ^ 0x40` |
-| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MY: `MADCTL ^ 0x80` |
+| Red top-right and green top-left (mirrored left to right) | column order | toggle MY: `MADCTL ^ 0x80` (with MV set, MY is the left-right bit) |
+| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MX: `MADCTL ^ 0x40` (with MV set, MX is the top-bottom bit) |
 | Border cut off or doubled on one side, or the corner squares only partly visible | not a 320x240 window (portrait MADCTL) | keep MV (0x20) set |
 | Backlight on, but the panel is white or blank | no SPI reaches the panel | bridge SB1, SB2 and SB3 (see [above](#jumpers-and-wiring)); check the SB pads, and probe D13/D11 for clocks |
+| Backlight on, and the screen stays blank with the pads bridged | the panel was not reset at power-up, or an older shield (derived from the data sheet and schematic, not seen on a panel) | press the shield's reset button K2, and restart the firmware if it does not restart by itself. An older shield revision with an HX8347 controller is not supported |
 | Backlight off | D9 not driven, or no 5 V | check `READY` came, and check the 5V pin |
 | Garbage, or colours shifted by a byte | wrong SPI mode or byte order | the driver sends MSB first, mode 0, and RGB565 big-endian |
 
