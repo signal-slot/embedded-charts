@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs the unchanged FRDM-MCXA153 firmware on an emulated Cortex-M33 (QEMU
 # mps2-an505, FPU and DSP off) and compares fnv and lit of every kernel run
-# with expected.txt. A pass is not an on-board result, and the cycle counts in
-# the log are not measurements.
+# with expected.txt. Then it compares the chart commands with the host reference
+# (chart-bench), limits every stack= value and checks the answer to an over-long
+# line. A pass is not an on-board result, and the cycle counts in the log are
+# not measurements.
 #
 #   check.sh                             build, run in QEMU, compare
 #   check.sh --compare LOG [EXPECTED]    compare a saved log only
@@ -10,18 +12,37 @@
 # Environment: LOG=<file> saves the emulator's output, QEMU=<program> replaces
 # qemu-system-arm, QEMU_TIMEOUT=<seconds> (default 60).
 #
-# Exit status: 0 all variants match; 1 a wrong value, a missing or extra run,
-# ERR, PANIC, HARDFAULT, a timeout, or a build or QEMU failure; 2 a tool is
-# missing, or wrong usage.
+# Exit status: 0 everything matches; 1 a wrong value, a missing or extra run or
+# answer, a stack= value missing or over the limit, an unexpected ERR, PANIC,
+# HARDFAULT, a timeout, or a build or QEMU failure; 2 a tool is missing, or
+# wrong usage.
 #
 # Needs: cargo, the Rust target thumbv8m.main-none-eabi, qemu-system-arm,
-# timeout. --compare needs none of them.
+# timeout. --compare needs only cargo, for the host reference.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 target=thumbv8m.main-none-eabi
 # `run 25` in rtt-target/src/lib.rs.
 runs=25
+# A stack= value of this many bytes or more fails. An overflowing run can still
+# report ok=1, so this and the comparisons are the only signs of an overflow.
+stack_limit=8192
+# One byte longer than the firmware accepts.
+long_line=$(printf 'x%.0s' {1..81})
+# The end of COMMANDS in rtt-target/src/lib.rs, from `std` on, in order.
+chart_commands=(
+    "std"
+    "run kind=line n=1"
+    "run kind=line n=256"
+    "run kind=bar n=256"
+    "run kind=pie n=16 radius=1"
+    "run kind=pie n=16 radius=32"
+    "scn line"
+    "run 2"
+    "$long_line"
+    "run kind=bar n=1"
+)
 
 fail() {
     echo "check.sh: $*" >&2
@@ -43,6 +64,7 @@ usage() {
 compare() {
     local log=$1 expected=$2 status=0 line key i
     local scn opt val fnv lit rest bad variants=0 ready=0 done_=0
+    local cmd="" long_answered=0
     local -A got=() switch=([sqrt]=off [sin]=off [cos]=off [line]=off [rect]=off)
     local run_re='^RUN (scn=[a-z_]+ sqrt=[a-z]+ sin=[a-z]+ cos=[a-z]+ line=[a-z]+ rect=[a-z]+ i=[0-9]+) cycles=[0-9]+ stack=[0-9]+ (fnv=[0-9a-f]{8} lit=[0-9]+)$'
     [ -r "$log" ] || fail "cannot read $log"
@@ -50,6 +72,18 @@ compare() {
 
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
+        # Lines that compare_charts checks. Only one ERR is expected: the
+        # first answer to the over-long line.
+        case $line in
+        "# cmd: "*) cmd=${line#"# cmd: "} ;;
+        "ERR line too long")
+            if [ "$cmd" = "$long_line" ] && [ "$long_answered" -eq 0 ]; then
+                long_answered=1
+                continue
+            fi
+            ;;
+        "RUN scn=line "*) continue ;;
+        esac
         case $line in
         *PANIC* | *HARDFAULT* | *"ERR "*)
             echo "DIFF the log has: $line"
@@ -130,12 +164,192 @@ compare() {
     return "$status"
 }
 
+# reference COMMAND: what the board should print for COMMAND, computed on the
+# host. From hardware/, so that this crate's .cargo/config.toml (the firmware's
+# target) does not apply.
+reference() {
+    local -a words
+    read -r -a words <<<"$1"
+    (cd "$here/.." && cargo run -q --locked --manifest-path chart-bench/Cargo.toml \
+        --example reference -- frdm-mcxa153 "${words[@]}")
+}
+
+board_re='^RUN board=frdm-mcxa153 (name=[a-z0-9]+ kind=[a-z]+ n=[0-9]+ radius=[0-9]+) reps=[0-9]+ (ok=[01]) cycles=[^ ]+ us=[^ ]+ stack=[^ ]+ (draw=[0-9a-f]{8} fnv=[0-9a-f]{8} lit=[0-9]+)$'
+
+# board_fields LINE: the fields of a chart RUN line that must equal the host's.
+board_fields() {
+    [[ $1 =~ $board_re ]] || return 1
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
+}
+
+# check_stack LOG: every RUN line needs a stack= value below stack_limit.
+check_stack() {
+    local line value largest=0 count=0 status=0
+    local stack_re=' stack=([0-9]+)( |$)'
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        [[ $line == *"RUN scn="* || $line == *"RUN board="* ]] || continue
+        if ! [[ $line =~ $stack_re ]]; then
+            echo "DIFF no stack= value: $line"
+            status=1
+            continue
+        fi
+        value=${BASH_REMATCH[1]}
+        count=$((count + 1))
+        if [ "${#value}" -gt 9 ] || [ "$((10#$value))" -ge "$stack_limit" ]; then
+            echo "DIFF stack=$value is not below $stack_limit: $line"
+            status=1
+        elif [ "$((10#$value))" -gt "$largest" ]; then
+            largest=$((10#$value))
+        fi
+    done <"$1"
+    if [ "$count" -eq 0 ]; then
+        echo "DIFF no stack= value in the log"
+        status=1
+    fi
+    if [ "$status" -eq 0 ]; then
+        echo "== all $count stack values are below $stack_limit (largest $largest)"
+    fi
+    return "$status"
+}
+
+# compare_charts LOG: from `# cmd: std` on, the commands must be
+# chart_commands, each with its expected answer.
+compare_charts() {
+    local log=$1 line cmd="" n=-1 i status=0 before bad text ref
+    local line32="" want got
+    local -a answers=() seen=() expected actual
+    [ -r "$log" ] || fail "cannot read $log"
+
+    # answers[n] holds the output lines of seen[n], one per line.
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case $line in
+        "# cmd: "*)
+            cmd=${line#"# cmd: "}
+            if [ "$n" -ge 0 ] || [ "$cmd" = "${chart_commands[0]}" ]; then
+                n=$((n + 1))
+                seen[n]=$cmd
+                answers[n]=""
+            fi
+            ;;
+        "#"*) ;;
+        *)
+            if [ "$n" -ge 0 ]; then
+                answers[n]+=$line$'\n'
+            elif [[ $line == *"RUN board="* ]]; then
+                echo "DIFF chart line before the chart commands: $line"
+                status=1
+            fi
+            ;;
+        esac
+    done <"$log"
+
+    # The standard line chart, for the runs of `scn line`.
+    text=$(reference std) || fail "the host reference failed for: std"
+    while IFS= read -r line; do
+        if [[ $line == *" name=line32 "* && $line =~ $board_re ]]; then
+            line32=${BASH_REMATCH[3]#* }
+        fi
+    done <<<"$text"
+    [ -n "$line32" ] || fail "the host reference has no line32 line"
+
+    for ((i = 0; i < ${#chart_commands[@]}; i++)); do
+        cmd=${chart_commands[i]}
+        before=$status
+        if [ "${seen[i]-}" != "$cmd" ]; then
+            echo "DIFF chart command $((i + 1)): expected '$cmd', got '${seen[i]-nothing}'"
+            status=1
+            continue
+        fi
+        actual=()
+        [ -z "${answers[i]}" ] || mapfile -t actual <<<"${answers[i]%$'\n'}"
+
+        expected=()
+        case $cmd in
+        "scn line") expected=("OK scn=line" "END") ;;
+        "run 2") expected=("RUN scn=line i=0 $line32" "RUN scn=line i=1 $line32" "END n=2") ;;
+        "$long_line") expected=("ERR line too long" "END") ;;
+        *)
+            ref=$(reference "$cmd") || fail "the host reference failed for: $cmd"
+            while IFS= read -r line; do
+                case $line in
+                "READY "*) ;;
+                "RUN "*)
+                    want=$(board_fields "$line") || fail "unexpected reference line: $line"
+                    expected+=("RUN $want")
+                    ;;
+                *) expected+=("$line") ;;
+                esac
+            done <<<"$ref"
+            [[ ${expected[0]-} == "RUN "* ]] ||
+                fail "the host reference draws nothing for: $cmd"
+            ;;
+        esac
+
+        bad=""
+        for ((n = 0; n < ${#expected[@]} || n < ${#actual[@]}; n++)); do
+            want=${expected[n]-nothing}
+            got=${actual[n]-nothing}
+            line=$got
+            if [[ $cmd == "run 2" && $line =~ ^RUN\ scn=line\ .*\ (i=[0-9]+)\ cycles=[0-9]+\ stack=[0-9]+\ (fnv=[0-9a-f]{8}\ lit=[0-9]+)$ ]]; then
+                got="RUN scn=line ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+            elif [[ $line == "RUN board="* ]] && got=$(board_fields "$line"); then
+                got="RUN $got"
+            else
+                got=$line
+            fi
+            if [ "$got" != "$want" ]; then
+                bad="expected '$want', got '$got'"
+                break
+            fi
+        done
+        if [ -n "$bad" ]; then
+            echo "DIFF chart '$cmd': $bad"
+            status=1
+        elif [ "$status" -eq "$before" ]; then
+            if [ "$cmd" = "$long_line" ]; then
+                echo "MATCH line of ${#cmd} bytes: ERR line too long, END"
+            else
+                for want in "${expected[@]}"; do
+                    [[ $want != "RUN "* ]] || echo "MATCH chart '$cmd': ${want#RUN }"
+                done
+            fi
+        fi
+    done
+    for ((i = ${#chart_commands[@]}; i < ${#seen[@]}; i++)); do
+        echo "DIFF extra command: ${seen[i]}"
+        status=1
+    done
+
+    if [ "$status" -eq 0 ]; then
+        echo "== all chart commands match the host reference"
+    else
+        echo "== chart differences found" >&2
+    fi
+    return "$status"
+}
+
+# compare_all LOG EXPECTED: kernels, charts and stack, reported separately.
+compare_all() {
+    local status=0
+    echo "== kernels, compared with ${2##*/}"
+    compare "$1" "$2" || status=1
+    echo "== charts, compared with the host reference"
+    compare_charts "$1" || status=1
+    echo "== stack"
+    check_stack "$1" || status=1
+    return "$status"
+}
+
 if [ "$#" -gt 0 ]; then
     if [ "$1" != --compare ] || [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
         usage
     fi
+    command -v cargo >/dev/null || missing cargo
+    # Relative paths are the caller's; reference() changes directory itself.
     status=0
-    compare "$2" "${3:-$here/expected.txt}" || status=1
+    compare_all "$2" "${3:-$here/expected.txt}" || status=1
     exit "$status"
 fi
 
@@ -178,9 +392,8 @@ timeout -k 5 "$qemu_timeout" "$qemu" -machine mps2-an505 -cpu cortex-m33 \
     -kernel "$elf" </dev/null >"$log" 2>&1 || rc=$?
 cat "$log"
 
-echo "== comparison with expected.txt"
 status=0
-compare "$log" "$here/expected.txt" || status=1
+compare_all "$log" "$here/expected.txt" || status=1
 case $rc in
 0) ;;
 124 | 137) fail "QEMU timed out after $qemu_timeout s" ;;
