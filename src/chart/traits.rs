@@ -347,14 +347,14 @@ impl Margins {
     }
 
     /// Apply margins to a rectangle, returning the inner area
+    ///
+    /// The corner moves right by `left` and down by `top`, saturating at
+    /// `i32::MAX`. The size shrinks by the margins; margins larger than the
+    /// area give a width or height of zero.
     pub fn apply_to(&self, rect: Rectangle) -> Rectangle {
         let top_left = Point::new(
-            rect.top_left
-                .x
-                .saturating_add(self.left.min(i32::MAX as u32) as i32),
-            rect.top_left
-                .y
-                .saturating_add(self.top.min(i32::MAX as u32) as i32),
+            rect.top_left.x.saturating_add_unsigned(self.left),
+            rect.top_left.y.saturating_add_unsigned(self.top),
         );
         let size = Size::new(
             rect.size.width.saturating_sub(self.horizontal()),
