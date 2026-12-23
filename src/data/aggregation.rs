@@ -689,41 +689,32 @@ where
                 Ok(T::new(stats.mean_x, stats.mean_y))
             }
             AggregationStrategy::Median => {
-                // For median, we need to sort the coordinates
-                let mut x_coords: heapless::Vec<T::X, 32> = heapless::Vec::new();
-                let mut y_coords: heapless::Vec<T::Y, 32> = heapless::Vec::new();
-
-                for point in points {
-                    let _ = x_coords.push(point.x());
-                    let _ = y_coords.push(point.y());
-                }
-
-                // Simple sorting for small arrays
-                x_coords.sort_unstable_by(|a, b| {
-                    // total_cmp: NaN must not break the total order the sort requires
-                    let (a, b): (f32, f32) = ((*a).into(), (*b).into());
-                    a.total_cmp(&b)
-                });
-                y_coords.sort_unstable_by(|a, b| {
-                    // total_cmp: NaN must not break the total order the sort requires
-                    let (a, b): (f32, f32) = ((*a).into(), (*b).into());
-                    a.total_cmp(&b)
-                });
-
-                let median_x = if x_coords.len() % 2 == 0 {
-                    let mid = x_coords.len() / 2;
-                    let sum: f32 = x_coords[mid - 1].into() + x_coords[mid].into();
-                    T::X::from(sum / 2.0)
+                // True median of each coordinate for a group of any size: the
+                // k-th smallest is found by counting, so no buffer is needed
+                // and the stack does not grow with the group.
+                let n = points.len();
+                let mid = n / 2;
+                let median_x = if n & 1 == 0 {
+                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.x().into())]
+                        .x()
+                        .into();
+                    let hi: f32 = points[kth_smallest(points, mid, |p| p.x().into())]
+                        .x()
+                        .into();
+                    T::X::from((lo + hi) / 2.0)
                 } else {
-                    x_coords[x_coords.len() / 2]
+                    points[kth_smallest(points, mid, |p| p.x().into())].x()
                 };
-
-                let median_y = if y_coords.len() % 2 == 0 {
-                    let mid = y_coords.len() / 2;
-                    let sum: f32 = y_coords[mid - 1].into() + y_coords[mid].into();
-                    T::Y::from(sum / 2.0)
+                let median_y = if n & 1 == 0 {
+                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.y().into())]
+                        .y()
+                        .into();
+                    let hi: f32 = points[kth_smallest(points, mid, |p| p.y().into())]
+                        .y()
+                        .into();
+                    T::Y::from((lo + hi) / 2.0)
                 } else {
-                    y_coords[y_coords.len() / 2]
+                    points[kth_smallest(points, mid, |p| p.y().into())].y()
                 };
 
                 Ok(T::new(median_x, median_y))
@@ -802,6 +793,31 @@ where
 
         det.abs() * 0.5
     }
+}
+
+/// Index of the `k`-th smallest (0-based) element of `points` under the `f32`
+/// `total_cmp` order of `key`, i.e. the element a full sort would put at `k`.
+///
+/// Picks the candidate `c` with `count(< c) <= k < count(<= c)`; O(n^2)
+/// comparisons, O(1) stack, no buffer. `k` must be below `points.len()`.
+fn kth_smallest<P>(points: &[P], k: usize, key: impl Fn(&P) -> f32) -> usize {
+    for (i, p) in points.iter().enumerate() {
+        let c = key(p);
+        let mut less = 0usize;
+        let mut equal = 0usize;
+        for q in points {
+            match key(q).total_cmp(&c) {
+                core::cmp::Ordering::Less => less += 1,
+                core::cmp::Ordering::Equal => equal += 1,
+                core::cmp::Ordering::Greater => {}
+            }
+        }
+        if less <= k && k < less + equal {
+            return i;
+        }
+    }
+    // unreachable for k < len: some candidate always satisfies the condition
+    0
 }
 
 #[cfg(test)]

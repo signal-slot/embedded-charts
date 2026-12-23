@@ -65,6 +65,21 @@ pub const DEFAULT_MAX_ZOOM: f32 = 100.0;
 /// limited by the zoom limits: at zoom level `z` the visible width is
 /// `full_width / z`, and `z` is kept within `[min_zoom, max_zoom]`
 /// (defaults [`DEFAULT_MIN_ZOOM`] and [`DEFAULT_MAX_ZOOM`]).
+///
+/// # Precision
+///
+/// The window is held in `f32`, whose representable values are a *step* apart
+/// that grows with the magnitude: about `1e-6` near 10, 8 near `1e8` and 128
+/// near `1.7e9` (a Unix timestamp). Along each axis the window is at least 4
+/// steps (at the larger magnitude of its two edges) wide, or the full range
+/// where that is narrower, so it never collapses while the full range is not
+/// zero. This limit wins over the zoom limits: [`Self::zoom_level`] reports
+/// the zoom really reached, and [`Self::pan`] moves by whole steps. A range
+/// wider than [`f32::MAX`] cannot be zoomed.
+///
+/// Subtract an offset from timestamps (or other large values with a small
+/// range) before plotting them, for example seconds since the first sample
+/// instead of since 1970: the steps are then as fine as the values are small.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DataViewport {
     full: FloatBounds,
@@ -135,12 +150,20 @@ impl DataViewport {
 
     /// The current zoom level along X (`full_width / visible_width`).
     ///
-    /// Returns `1.0` when the full X range is degenerate (zero width).
+    /// The result is always finite. It is `1.0` when the full X range is
+    /// degenerate (zero width) or wider than [`f32::MAX`].
     pub fn zoom_level(&self) -> f32 {
         let full_w = self.full.max_x - self.full.min_x;
         let vis_w = self.visible.max_x - self.visible.min_x;
         if full_w > 0.0 && vis_w > 0.0 {
-            full_w / vis_w
+            let zoom = full_w / vis_w;
+            if zoom.is_finite() {
+                zoom
+            } else if full_w.is_finite() {
+                f32::MAX
+            } else {
+                1.0
+            }
         } else {
             1.0
         }
@@ -161,6 +184,10 @@ impl DataViewport {
     /// limits and the window is then shifted back inside the full bounds;
     /// only that shift can move the anchor. Non-positive or non-finite
     /// factors are ignored.
+    ///
+    /// Where `f32` is coarse the window stops at the smallest size described
+    /// under [Precision](Self#precision), and a zoom out grows it by at least
+    /// two steps (within the zoom limits).
     pub fn zoom(&mut self, factor: f32, anchor: Point2D) {
         if !is_zoom_factor(factor) || !anchor.x.is_finite() || !anchor.y.is_finite() {
             return;
@@ -179,7 +206,19 @@ impl DataViewport {
         } else {
             0.5
         };
-        self.apply_window(anchor.x, anchor.y, w / factor, h / factor, fx, fy);
+        // A small zoom out of a window only a few steps wide would round
+        // back to the same window.
+        let target = |size: f32, lo: f32, hi: f32| {
+            let scaled = size / factor;
+            let least = 2.0 * step_at(lo, hi);
+            if factor < 1.0 && scaled - size < least {
+                size + least
+            } else {
+                scaled
+            }
+        };
+        let (w, h) = (target(w, v.min_x, v.max_x), target(h, v.min_y, v.max_y));
+        self.apply_window(anchor.x, anchor.y, w, h, fx, fy);
     }
 
     /// Zoom by `factor` around the screen point `at` inside the plot area
@@ -231,23 +270,17 @@ impl DataViewport {
     }
 
     /// Move the window by `dx`, `dy` data units, clamped to the full bounds.
+    ///
+    /// A delta too small for `f32` to show moves the window by one step in
+    /// its direction instead (see [Precision](Self#precision)), so only a
+    /// window resting on a full bound, or a zero delta, does not move.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         if !dx.is_finite() || !dy.is_finite() {
             return;
         }
         let v = self.visible;
-        let (min_x, max_x) = clamp_axis(
-            v.min_x + dx,
-            v.max_x - v.min_x,
-            self.full.min_x,
-            self.full.max_x,
-        );
-        let (min_y, max_y) = clamp_axis(
-            v.min_y + dy,
-            v.max_y - v.min_y,
-            self.full.min_y,
-            self.full.max_y,
-        );
+        let (min_x, max_x) = pan_axis((v.min_x, v.max_x), dx, (self.full.min_x, self.full.max_x));
+        let (min_y, max_y) = pan_axis((v.min_y, v.max_y), dy, (self.full.min_y, self.full.max_y));
         self.visible = FloatBounds {
             min_x,
             max_x,
@@ -258,7 +291,9 @@ impl DataViewport {
 
     /// Pan by a pointer drag of `dx_px`, `dy_px` pixels over the plot area
     /// `screen`: the content follows the pointer. Dragging right reveals
-    /// smaller X values; dragging down reveals larger Y values.
+    /// smaller X values; dragging down reveals larger Y values. Where `f32`
+    /// is coarse (see [Precision](Self#precision)) the window moves in whole
+    /// steps and can run ahead of the pointer.
     pub fn pan_screen(&mut self, dx_px: i32, dy_px: i32, screen: Rectangle) {
         let (sx, sy) = self.data_per_pixel(screen);
         self.pan(-(dx_px as f32) * sx, dy_px as f32 * sy);
@@ -360,8 +395,8 @@ impl DataViewport {
         let full_h = self.full.max_y - self.full.min_y;
         let w = clamp_size(w, full_w, self.min_zoom, self.max_zoom);
         let h = clamp_size(h, full_h, self.min_zoom, self.max_zoom);
-        let (min_x, max_x) = clamp_axis(ax - fx * w, w, self.full.min_x, self.full.max_x);
-        let (min_y, max_y) = clamp_axis(ay - fy * h, h, self.full.min_y, self.full.max_y);
+        let (min_x, max_x) = open_axis(ax, fx, w, (self.full.min_x, self.full.max_x));
+        let (min_y, max_y) = open_axis(ay, fy, h, (self.full.min_y, self.full.max_y));
         self.visible = FloatBounds {
             min_x,
             max_x,
@@ -691,6 +726,7 @@ fn keep_on_pixel(
                 && hi - m <= limit
                 && m <= full.1
                 && m > lo
+                && wide_enough(lo, m)
                 && pixel_offset(value, span, lo, m) == offset
             {
                 *max = m;
@@ -705,6 +741,7 @@ fn keep_on_pixel(
                 && lo - m <= limit
                 && m >= full.0
                 && m < hi
+                && wide_enough(m, hi)
                 && pixel_offset(value, span, m, hi) == offset
             {
                 *min = m;
@@ -765,6 +802,67 @@ fn first_float(start: f32, up: bool, passes: impl Fn(f32) -> bool) -> Option<f32
         }
     }
     Some(from_ordinal(sign * passed))
+}
+
+/// The fewest `f32` steps a visible window is wide.
+const MIN_WINDOW_STEPS: f32 = 4.0;
+
+/// The distance between neighbouring `f32` values at the larger magnitude of
+/// `lo` and `hi`; zero if either is not finite.
+fn step_at(lo: f32, hi: f32) -> f32 {
+    if !lo.is_finite() || !hi.is_finite() {
+        return 0.0;
+    }
+    let (a, b) = (
+        f32::from_bits(lo.to_bits() & 0x7fff_ffff),
+        f32::from_bits(hi.to_bits() & 0x7fff_ffff),
+    );
+    let magnitude = if a > b { a } else { b };
+    if magnitude < f32::MAX {
+        from_ordinal(ordinal(magnitude) + 1) - magnitude
+    } else {
+        magnitude - from_ordinal(ordinal(magnitude) - 1)
+    }
+}
+
+/// Whether the window `lo..hi` is at least [`MIN_WINDOW_STEPS`] wide.
+fn wide_enough(lo: f32, hi: f32) -> bool {
+    let least = MIN_WINDOW_STEPS * step_at(lo, hi);
+    least == 0.0 || hi - lo >= least
+}
+
+/// [`clamp_axis`] for a window of `size` with `anchor` at the fraction `at`
+/// of it, grown where `f32` is too coarse for that size.
+fn open_axis(anchor: f32, at: f32, size: f32, full: (f32, f32)) -> (f32, f32) {
+    let mut window = clamp_axis(anchor - at * size, size, full.0, full.1);
+    if full.1.partial_cmp(&full.0) != Some(core::cmp::Ordering::Greater) {
+        return window;
+    }
+    let mut size = size;
+    // The size at least doubles each time, up to the full range.
+    while !wide_enough(window.0, window.1) && window != full {
+        let least = MIN_WINDOW_STEPS * step_at(window.0, window.1);
+        size = if least > size { least } else { size * 2.0 };
+        window = clamp_axis(anchor - at * size, size, full.0, full.1);
+    }
+    window
+}
+
+/// The window moved by `delta`, by at least one step if it can move at all.
+fn pan_axis(window: (f32, f32), delta: f32, full: (f32, f32)) -> (f32, f32) {
+    let size = window.1 - window.0;
+    let moved = |d: f32| open_axis(window.0 + d, 0.0, size, full);
+    let result = moved(delta);
+    if result != window || delta == 0.0 {
+        return result;
+    }
+    let step = step_at(window.0, window.1);
+    let small = delta < step && delta > -step;
+    match (small, delta > 0.0) {
+        (false, _) => result,
+        (true, true) => moved(step),
+        (true, false) => moved(-step),
+    }
 }
 
 /// Clamp a window size to the zoom limits for an axis of `full` extent.

@@ -1549,8 +1549,7 @@ fn star_row(size: i32, inset: i32, y: i32) -> Option<(i32, i32)> {
     // Where the edge from vertex `i` to the lower vertex `j` crosses the row.
     let crossing = |i: usize, j: usize| {
         let ((x0, y0), (x1, y1)) = (vertex(i), vertex(j));
-        let run = (row_y - y0) as i64 * (x1 - x0) as i64;
-        x0 + run.div_euclid((y1 - y0) as i64) as i32
+        x0 + floor_mul_div((row_y - y0) as u32, x1 - x0, (y1 - y0) as u32)
     };
 
     let mut gap = first;
@@ -1581,6 +1580,42 @@ fn star_row(size: i32, inset: i32, y: i32) -> Option<(i32, i32)> {
         reach = reach.max(first);
     }
     (reach >= gap).then_some((gap, reach))
+}
+
+/// `(t as i64 * m as i64).div_euclid(d as i64)` in 32-bit arithmetic, so that
+/// scatter programs do not link the 64-bit division routines.
+///
+/// Requires `t < d <= 2^31`, with any `m`: the running remainder stays below
+/// `d`, so no doubled or added value reaches `2 * d`, and the quotient stays
+/// below `|m|`. [`star_row`] only crosses an edge at a row between its ends,
+/// which gives `0 <= t < d`, and marker sizes up to [`MAX_MARKER_SIZE`] keep
+/// `d` below `2^24`.
+fn floor_mul_div(t: u32, m: i32, d: u32) -> i32 {
+    debug_assert!(t < d && d <= 1 << 31);
+    let factor = m.unsigned_abs();
+    let (mut quotient, mut rest) = (0u32, 0u32);
+    // Long division of `t * factor`, one bit of `factor` at a time.
+    for bit in (0..u32::BITS).rev() {
+        quotient <<= 1;
+        rest <<= 1;
+        if rest >= d {
+            rest -= d;
+            quotient += 1;
+        }
+        if factor & (1 << bit) != 0 {
+            rest += t;
+            if rest >= d {
+                rest -= d;
+                quotient += 1;
+            }
+        }
+    }
+    if m < 0 {
+        // Round towards minus infinity, not towards zero.
+        0i32.wrapping_sub_unsigned(quotient + u32::from(rest != 0))
+    } else {
+        quotient as i32
+    }
 }
 
 #[cfg(test)]
@@ -1669,5 +1704,76 @@ mod tests {
             chart.style().collision_detection.strategy,
             CollisionStrategy::Offset
         );
+    }
+
+    fn assert_matches_reference(t: u32, m: i32, d: u32) {
+        let reference = (t as i64 * m as i64).div_euclid(d as i64);
+        assert_eq!(
+            floor_mul_div(t, m, d) as i64,
+            reference,
+            "t={t} m={m} d={d}"
+        );
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_star_edges() {
+        // A debug build takes every 7th size, and the largest one.
+        let step = if cfg!(debug_assertions) { 7 } else { 1 };
+        let max = MAX_MARKER_SIZE as i32;
+        for size in (MIN_STAR_SIZE as i32..max).step_by(step).chain([max]) {
+            for inset in 0..=size / STAR_FILL_FACTOR as i32 {
+                // The vertices and rows as `star_row` computes them.
+                let scale = 16 * size - inset * STAR_INSET_SCALE;
+                let vertex = |i: usize| {
+                    let (vx, vy) = STAR_VERTICES[i];
+                    (
+                        (vx * scale) >> 4,
+                        STAR_CENTER_Y * size + ((vy * scale) >> 4),
+                    )
+                };
+                for (i, j) in [(0, 1), (1, 2), (2, 3), (3, 4), (5, 4)] {
+                    let ((x0, y0), (x1, y1)) = (vertex(i), vertex(j));
+                    for y in 0..size {
+                        let row_y = (2 * y + 1) * STAR_UNIT;
+                        if (y0..y1).contains(&row_y) {
+                            assert_matches_reference(
+                                (row_y - y0) as u32,
+                                x1 - x0,
+                                (y1 - y0) as u32,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_at_range_edges() {
+        let divisors = [1u32, 2, 3, 1024, 65_537, (1 << 31) - 1, 1 << 31];
+        let factors = [
+            i32::MIN,
+            i32::MIN + 1,
+            -65_537,
+            -3,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            3,
+            65_537,
+            i32::MAX - 1,
+            i32::MAX,
+        ];
+        for d in divisors {
+            for t in [0, 1, d / 2, d.saturating_sub(2), d - 1] {
+                if t < d {
+                    for m in factors {
+                        assert_matches_reference(t, m, d);
+                    }
+                }
+            }
+        }
     }
 }

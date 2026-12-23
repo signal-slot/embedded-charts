@@ -27,6 +27,22 @@ fn series(value: f32) -> StaticDataSeries<Point2D, 1> {
     data
 }
 
+/// Builds `builder` with the range `min..max`: `None` for a range that is not
+/// finite or is empty, which must be rejected. Any other range must build.
+fn build_for_range(
+    builder: GaugeChartBuilder<Rgb565>,
+    min: f32,
+    max: f32,
+) -> Option<GaugeChart<Rgb565>> {
+    let result = builder.value_range(min, max).build();
+    if min.is_finite() && max.is_finite() && min != max {
+        Some(result.unwrap())
+    } else {
+        assert!(matches!(result, Err(ChartError::InvalidConfiguration)));
+        None
+    }
+}
+
 fn gauge_type() -> impl Strategy<Value = GaugeType> {
     prop_oneof![
         Just(GaugeType::Semicircle),
@@ -97,36 +113,21 @@ proptest! {
         radius in 0u32..=64,
         viewport in normal_viewport(),
     ) {
-        let chart = GaugeChart::<Rgb565>::builder()
+        let builder = GaugeChart::<Rgb565>::builder()
             .gauge_type(gauge_type)
-            .value_range(min, max)
             .radius(radius)
-            .needle_style(shape, Rgb565::BLUE, 0.8, 2)
-            .build()
-            .unwrap();
-        let mut t = RecordingTarget::<Rgb565>::new();
-        let _ = chart.draw(&series(value), chart.config(), viewport, &mut t);
+            .needle_style(shape, Rgb565::BLUE, 0.8, 2);
+        if let Some(chart) = build_for_range(builder, min, max) {
+            let mut t = RecordingTarget::<Rgb565>::new();
+            let _ = chart.draw(&series(value), chart.config(), viewport, &mut t);
+        }
     }
 
-    /// I4: a zero range (`min == max`), with the value on, below and above it.
+    /// I4: a zero range (`min == max`) is rejected.
     #[test]
-    fn zero_range_does_not_panic(
-        bound in adversarial_f32(),
-        value in adversarial_f32(),
-        gauge_type in gauge_type(),
-        viewport in normal_viewport(),
-    ) {
-        let chart = GaugeChart::<Rgb565>::builder()
-            .gauge_type(gauge_type)
-            .value_range(bound, bound)
-            .radius(30)
-            .add_threshold_zone(bound, bound, Rgb565::RED)
-            .build()
-            .unwrap();
-        let mut t = RecordingTarget::<Rgb565>::new();
-        for v in [value, bound] {
-            let _ = chart.draw(&series(v), chart.config(), viewport, &mut t);
-        }
+    fn zero_range_is_rejected(bound in adversarial_f32()) {
+        let builder = GaugeChart::<Rgb565>::builder().radius(30);
+        prop_assert!(build_for_range(builder, bound, bound).is_none());
     }
 
     /// I5: an empty series draws the gauge at 0.
@@ -136,13 +137,11 @@ proptest! {
         max in adversarial_f32(),
         viewport in normal_viewport(),
     ) {
-        let chart = GaugeChart::<Rgb565>::builder()
-            .value_range(min, max)
-            .radius(30)
-            .build()
-            .unwrap();
-        let mut t = RecordingTarget::<Rgb565>::new();
-        let _ = chart.draw(&StaticDataSeries::new(), chart.config(), viewport, &mut t);
+        let builder = GaugeChart::<Rgb565>::builder().radius(30);
+        if let Some(chart) = build_for_range(builder, min, max) {
+            let mut t = RecordingTarget::<Rgb565>::new();
+            let _ = chart.draw(&StaticDataSeries::new(), chart.config(), viewport, &mut t);
+        }
     }
 
     /// I8-I11: zero, one, huge and extreme-coordinate viewports, with any
@@ -262,20 +261,19 @@ proptest! {
             Point::new(origin.0, origin.1),
             Size::new(side + extra.0, side + extra.1),
         );
-        let chart = GaugeChart::<Rgb565>::builder()
+        let builder = GaugeChart::<Rgb565>::builder()
             .gauge_type(gauge_type)
-            .value_range(min, max)
             .radius(radius)
-            .needle_style(shape, Rgb565::BLUE, length, width)
-            .build()
-            .unwrap();
-        let mut config = chart.config().clone();
-        if background {
-            config.background_color = Some(Rgb565::WHITE);
+            .needle_style(shape, Rgb565::BLUE, length, width);
+        if let Some(chart) = build_for_range(builder, min, max) {
+            let mut config = chart.config().clone();
+            if background {
+                config.background_color = Some(Rgb565::WHITE);
+            }
+            let mut t = RecordingTarget::<Rgb565>::with_allowed(viewport);
+            let _ = chart.draw(&series(value), &config, viewport, &mut t);
+            t.assert_inside();
         }
-        let mut t = RecordingTarget::<Rgb565>::with_allowed(viewport);
-        let _ = chart.draw(&series(value), &config, viewport, &mut t);
-        t.assert_inside();
     }
 }
 

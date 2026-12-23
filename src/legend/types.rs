@@ -25,11 +25,21 @@ pub enum LegendEntryType<C: PixelColor> {
     Line {
         /// Line color
         color: C,
-        /// Line width
+        /// Line width.
+        ///
+        /// Not honoured: the symbol line is always 1 pixel, also for the 2 that
+        /// the builder stores.
         width: u32,
-        /// Line pattern (solid, dashed, etc.)
+        /// Line pattern of the symbol line, as `dash, gap` pixels from its left
+        /// end: `Dashed` 4, 2; `Dotted` 1, 2; `DashDot` 4, 2, 1, 2. `Custom`
+        /// is drawn solid.
+        ///
+        /// The line is 3 pixels shorter than the symbol area is wide (17 in the
+        /// legend renderers), and a pattern is cut off where it ends, so a
+        /// line of 6 pixels or less shows no second dash. Lines over 256 pixels
+        /// are solid. A marker covers the middle of the line.
         pattern: crate::style::LinePattern,
-        /// Optional marker
+        /// Optional marker, centred on the symbol line
         marker: Option<MarkerStyle<C>>,
     },
     /// Bar entry for bar charts
@@ -38,7 +48,8 @@ pub enum LegendEntryType<C: PixelColor> {
         color: C,
         /// Optional border color
         border_color: Option<C>,
-        /// Border width
+        /// Border width, drawn inside the symbol rectangle and limited to half
+        /// of its smaller side. No border without a `border_color`.
         border_width: u32,
     },
     /// Pie entry for pie charts
@@ -47,7 +58,8 @@ pub enum LegendEntryType<C: PixelColor> {
         color: C,
         /// Optional border color
         border_color: Option<C>,
-        /// Border width
+        /// Border width, drawn inside the symbol rectangle and limited to half
+        /// of its smaller side. No border without a `border_color`.
         border_width: u32,
     },
     /// Custom symbol entry
@@ -62,6 +74,13 @@ pub enum LegendEntryType<C: PixelColor> {
 }
 
 /// Marker styles for line entries
+///
+/// The marker fits a `size` x `size` box centred on the line symbol; `size` is
+/// limited to the symbol area and to 256. A marker that is not `filled` is the
+/// 1-pixel edge of the filled one, with the line showing inside it. Below 5
+/// pixels, triangle, diamond, cross and plus are drawn as the square. Below
+/// 8 pixels the arms of cross and plus are 1 pixel wide, so the cross looks the
+/// same filled and outlined and the plus differs only in its centre pixel.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MarkerStyle<C: PixelColor> {
@@ -87,9 +106,9 @@ pub enum MarkerShape {
     Triangle,
     /// Diamond marker
     Diamond,
-    /// Cross marker
+    /// Cross marker: two diagonals
     Cross,
-    /// Plus marker
+    /// Plus marker: upright
     Plus,
 }
 
@@ -116,6 +135,9 @@ pub enum SymbolShape {
 }
 
 /// Standard legend implementation
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct StandardLegend<C: PixelColor> {
     /// Legend entries
@@ -140,6 +162,9 @@ pub struct StandardLegendEntry<C: PixelColor> {
 }
 
 /// Compact legend for space-constrained environments
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct CompactLegend<C: PixelColor> {
     /// Legend entries (limited capacity)
@@ -216,7 +241,7 @@ where
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
         if index < self.entries.len() {
-            self.entries.swap_remove(index);
+            self.entries.remove(index);
             Ok(())
         } else {
             Err(ChartError::InvalidConfiguration)
@@ -279,6 +304,9 @@ impl<C: PixelColor> CompactLegendEntry<C> {
 }
 
 /// Custom legend for specialized layouts
+///
+/// Entries keep the order in which they were added; removing one does not
+/// reorder the others.
 #[derive(Debug, Clone)]
 pub struct CustomLegend<C: PixelColor> {
     /// Legend entries
@@ -363,7 +391,7 @@ where
 
     fn remove_entry(&mut self, index: usize) -> ChartResult<()> {
         if index < self.entries.len() {
-            self.entries.swap_remove(index);
+            self.entries.remove(index);
             Ok(())
         } else {
             Err(ChartError::InvalidConfiguration)
@@ -609,7 +637,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width
@@ -627,26 +655,35 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
-
         match &self.entry_type {
-            LegendEntryType::Line { color, .. } => {
-                // Draw a small line segment
-                crate::legend::draw_symbol_line(bounds, *color, target)
+            LegendEntryType::Line {
+                color,
+                pattern,
+                marker,
+                ..
+            } => {
+                // Draw a small line segment with its marker
+                crate::legend::draw_line_symbol(bounds, *color, *pattern, marker.as_ref(), target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
-            LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
-                // Draw a small rectangle
-                let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
-                if !crate::legend::is_drawable_coord(rect_pos) {
-                    return Ok(());
-                }
-
-                EgRectangle::new(rect_pos, rect_size)
-                    .into_styled(PrimitiveStyle::with_fill(*color))
-                    .draw(target)
-                    .map_err(|_| crate::error::ChartError::RenderingError)?;
+            LegendEntryType::Bar {
+                color,
+                border_color,
+                border_width,
+            }
+            | LegendEntryType::Pie {
+                color,
+                border_color,
+                border_width,
+            } => {
+                crate::legend::draw_box_symbol(
+                    bounds,
+                    *color,
+                    *border_color,
+                    *border_width,
+                    target,
+                )
+                .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
                 let symbol_size = (*size)
@@ -696,7 +733,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width
@@ -714,26 +751,35 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
-
         match &self.entry_type {
-            LegendEntryType::Line { color, .. } => {
-                // Draw a small line segment
-                crate::legend::draw_symbol_line(bounds, *color, target)
+            LegendEntryType::Line {
+                color,
+                pattern,
+                marker,
+                ..
+            } => {
+                // Draw a small line segment with its marker
+                crate::legend::draw_line_symbol(bounds, *color, *pattern, marker.as_ref(), target)
                     .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
-            LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
-                // Draw a small rectangle
-                let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
-                if !crate::legend::is_drawable_coord(rect_pos) {
-                    return Ok(());
-                }
-
-                EgRectangle::new(rect_pos, rect_size)
-                    .into_styled(PrimitiveStyle::with_fill(*color))
-                    .draw(target)
-                    .map_err(|_| crate::error::ChartError::RenderingError)?;
+            LegendEntryType::Bar {
+                color,
+                border_color,
+                border_width,
+            }
+            | LegendEntryType::Pie {
+                color,
+                border_color,
+                border_width,
+            } => {
+                crate::legend::draw_box_symbol(
+                    bounds,
+                    *color,
+                    *border_color,
+                    *border_width,
+                    target,
+                )
+                .map_err(|_| crate::error::ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
                 let symbol_size = (*size)
@@ -877,7 +923,7 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     }
 
     fn calculate_size(&self, style: &LegendStyle<C>) -> Size {
-        let text_width = (self.label.len() as u32).saturating_mul(style.text.char_width);
+        let text_width = crate::legend::text_width(&self.label, style.text.char_width);
         let total_width = style
             .spacing
             .symbol_width
@@ -901,24 +947,34 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        use embedded_graphics::primitives::{PrimitiveStyle, Rectangle as EgRectangle};
-
         match &self.entry_type {
-            LegendEntryType::Line { color, .. } => {
-                crate::legend::draw_symbol_line(bounds, *color, target)
+            LegendEntryType::Line {
+                color,
+                pattern,
+                marker,
+                ..
+            } => {
+                crate::legend::draw_line_symbol(bounds, *color, *pattern, marker.as_ref(), target)
                     .map_err(|_| ChartError::RenderingError)?;
             }
-            LegendEntryType::Bar { color, .. } | LegendEntryType::Pie { color, .. } => {
-                let rect_size = Size::new(bounds.size.width.min(16), bounds.size.height.min(12));
-                let rect_pos = crate::legend::centered_origin(bounds, rect_size);
-                if !crate::legend::is_drawable_coord(rect_pos) {
-                    return Ok(());
-                }
-
-                EgRectangle::new(rect_pos, rect_size)
-                    .into_styled(PrimitiveStyle::with_fill(*color))
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+            LegendEntryType::Bar {
+                color,
+                border_color,
+                border_width,
+            }
+            | LegendEntryType::Pie {
+                color,
+                border_color,
+                border_width,
+            } => {
+                crate::legend::draw_box_symbol(
+                    bounds,
+                    *color,
+                    *border_color,
+                    *border_width,
+                    target,
+                )
+                .map_err(|_| ChartError::RenderingError)?;
             }
             LegendEntryType::Custom { color, shape, size } => {
                 let symbol_size = (*size)

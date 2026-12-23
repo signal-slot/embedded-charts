@@ -1,4 +1,7 @@
-//! Simple benchmark to validate display optimizations
+//! Small smoke benchmark of the OLED and TFT renderers
+//!
+//! Both renderers draw plain `embedded-graphics` lines straight through to the
+//! display; `begin_batch`/`end_batch` buffer nothing.
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use embedded_charts::render::{OLEDRenderer, OptimizedRenderer, TFTRenderer};
@@ -9,8 +12,8 @@ use embedded_graphics::{
 };
 use std::hint::black_box;
 
-fn bench_oled_vertical_lines(c: &mut Criterion) {
-    c.bench_function("oled_vertical_line_batch", |b| {
+fn bench_oled_renderer(c: &mut Criterion) {
+    c.bench_function("oled_renderer_50_vertical_lines", |b| {
         b.iter(|| {
             let mut display = MockDisplay::<BinaryColor>::new();
             display.set_allow_overdraw(true);
@@ -29,15 +32,15 @@ fn bench_oled_vertical_lines(c: &mut Criterion) {
     });
 }
 
-fn bench_tft_horizontal_lines(c: &mut Criterion) {
-    c.bench_function("tft_horizontal_line_batch", |b| {
+fn bench_tft_renderer(c: &mut Criterion) {
+    c.bench_function("tft_renderer_50_horizontal_lines", |b| {
         b.iter(|| {
             let mut display = MockDisplay::<Rgb565>::new();
             display.set_allow_overdraw(true);
             let mut renderer = TFTRenderer::new(display);
 
             renderer.begin_batch();
-            // Draw 50 horizontal lines (optimized for TFT)
+            // Draw 50 horizontal lines
             for y in 0..50 {
                 renderer
                     .draw_line_optimized(Point::new(0, y), Point::new(63, y), Rgb565::BLUE, 1)
@@ -54,8 +57,8 @@ criterion_group! {
     config = Criterion::default()
         .sample_size(20);
     targets =
-        bench_oled_vertical_lines,
-        bench_tft_horizontal_lines
+        bench_oled_renderer,
+        bench_tft_renderer
 }
 
 criterion_main!(simple_display_benches);

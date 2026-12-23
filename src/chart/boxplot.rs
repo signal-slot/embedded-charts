@@ -5,6 +5,14 @@
 //! after margins. Each category shows a box from `q1` to `q3`, a median line,
 //! whiskers to `min` and `max`, and whisker caps.
 //!
+//! # Whisker caps
+//!
+//! A cap is [`cap_width`](BoxPlotChartBuilder::cap_width) pixels wide, centred
+//! on its whisker, and cut at the left and right edges of the plot area (the
+//! viewport after margins), so it never reaches into the margins or past the
+//! viewport. It is not limited to its category slot: a cap wider than the slot
+//! overlaps the neighbouring slots.
+//!
 //! # Values outside a fixed range
 //!
 //! A range derived from the data holds every `min` and `max`. With a fixed
@@ -217,7 +225,9 @@ pub struct BoxPlotStyle<C: PixelColor> {
     pub whisker_color: C,
     /// Box width
     pub box_width: BoxWidth,
-    /// Whisker cap width in pixels
+    /// Whisker cap width in pixels (0 disables caps). A cap is centred on its
+    /// whisker and cut at the edges of the plot area; it may be wider than its
+    /// category slot and then overlaps the neighbouring slots.
     pub cap_width: u32,
     /// Minimum gap in pixels between neighbouring boxes
     pub spacing: u32,
@@ -377,11 +387,19 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 )?;
             }
             // Caps
-            if cap_w > 0 {
-                let x = cx.saturating_sub((cap_w / 2).min(i32::MAX as u32) as i32);
+            // Cut at the plot edges, in `i64` so that no width or position
+            // overflows.
+            let left = i64::from(cx) - i64::from(cap_w / 2);
+            let x0 = left.max(i64::from(area.top_left.x));
+            let x1 = (left + i64::from(cap_w))
+                .min(i64::from(area.top_left.x) + i64::from(area.size.width));
+            if x1 > x0 {
+                // `x0` is at most `cx` or the plot's left edge: it fits.
+                let (x, w) = (x0 as i32, (x1 - x0) as u32);
                 for (v, y) in [(s.max, y_max), (s.min, y_min)] {
-                    if !(below(v) || above(v)) {
-                        fill(target, Point::new(x, y), Size::new(cap_w, 1), wc)?;
+                    // `y` is above the plot only if `bottom` saturated.
+                    if !(below(v) || above(v)) && y >= area.top_left.y {
+                        fill(target, Point::new(x, y), Size::new(w, 1), wc)?;
                     }
                 }
             }
@@ -489,6 +507,10 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChartBuilder<C> {
     }
 
     /// Set the whisker cap width in pixels (0 disables caps).
+    ///
+    /// A cap is centred on its whisker and cut at the edges of the plot area
+    /// (the viewport after margins). It is not limited to its category slot: a
+    /// cap wider than the slot overlaps the neighbouring slots.
     pub fn cap_width(mut self, width: u32) -> Self {
         self.style.cap_width = width;
         self

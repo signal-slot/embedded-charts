@@ -748,48 +748,100 @@ fn test_text_renderer() {
 
 #[test]
 #[cfg(feature = "std")]
-fn test_performance_characteristics() {
-    use std::time::Instant;
-
+fn test_many_lines_rectangles_and_clips_give_expected_results() {
     let mut display = create_test_display();
     let style = LineStyle::solid(Rgb565::RED).width(1);
 
-    // Test rendering many lines
-    let start = Instant::now();
+    // Many lines: exactly the 30 even rows are painted, both end points included
     for i in 0..30 {
         let y = i * 2;
         ChartRenderer::draw_line(Point::new(0, y), Point::new(60, y), &style, &mut display)
             .unwrap();
     }
-    let duration = start.elapsed();
-    println!("30 lines rendered in {duration:?}");
-    assert!(duration.as_millis() < 100); // Should complete quickly
+    for y in 0..64 {
+        for x in 0..64 {
+            let painted = x <= 60 && y <= 58 && y % 2 == 0;
+            let point = Point::new(x, y);
+            assert_eq!(
+                display.get_pixel(point),
+                painted.then_some(Rgb565::RED),
+                "line pixel {point:?}"
+            );
+        }
+    }
 
-    // Test rendering many rectangles
+    // Many rectangles: exactly the 36 squares of 8x8 pixels are painted
     let mut display2 = create_test_display();
     let fill_style = FillStyle::solid(Rgb565::BLUE);
-    let start = Instant::now();
     for x in (0..60).step_by(10) {
         for y in (0..60).step_by(10) {
             let rect = Rectangle::new(Point::new(x, y), Size::new(8, 8));
             ChartRenderer::draw_filled_rectangle(rect, &fill_style, &mut display2).unwrap();
         }
     }
-    let duration = start.elapsed();
-    println!("36 rectangles rendered in {duration:?}");
-    assert!(duration.as_millis() < 200);
+    for y in 0..64 {
+        for x in 0..64 {
+            let painted = x < 60 && y < 60 && x % 10 < 8 && y % 10 < 8;
+            let point = Point::new(x, y);
+            assert_eq!(
+                display2.get_pixel(point),
+                painted.then_some(Rgb565::BLUE),
+                "rectangle pixel {point:?}"
+            );
+        }
+    }
 
-    // Test clipping performance
+    // Many line clips. The random coordinates are in -32..=31, so no line
+    // reaches `bounds`; `window` is inside that range and is crossed.
     let bounds = Rectangle::new(Point::new(50, 50), Size::new(100, 100));
-    let start = Instant::now();
+    let window = Rectangle::new(Point::new(-10, -10), Size::new(20, 20));
+    // Returned points may lie on `top_left + size`, one past the last pixel
+    let range = -10..=10;
+    let pixels = -10..10;
+    let inside = |p: Point| pixels.contains(&p.x) && pixels.contains(&p.y);
+    let (mut clipped, mut rejected) = (0, 0);
     for _ in 0..1000 {
         let p1 = Point::new(rand_coord(), rand_coord());
         let p2 = Point::new(rand_coord(), rand_coord());
-        let _ = ClippingRenderer::clip_line(p1, p2, bounds);
+        assert_eq!(ClippingRenderer::clip_line(p1, p2, bounds), None);
+
+        let result = ClippingRenderer::clip_line(p1, p2, window);
+        let same_side = (p1.x < -10 && p2.x < -10)
+            || (p1.x > 10 && p2.x > 10)
+            || (p1.y < -10 && p2.y < -10)
+            || (p1.y > 10 && p2.y > 10);
+        if inside(p1) || inside(p2) {
+            assert!(result.is_some(), "{p1:?} {p2:?} has a visible end");
+        }
+        if same_side {
+            assert_eq!(result, None, "{p1:?} {p2:?} is outside");
+        }
+        if inside(p1) && inside(p2) {
+            assert_eq!(result, Some((p1, p2)));
+        }
+        let Some((a, b)) = result else {
+            rejected += 1;
+            continue;
+        };
+        clipped += 1;
+        let d = p2 - p1;
+        for q in [a, b] {
+            assert!(
+                range.contains(&q.x) && range.contains(&q.y),
+                "{p1:?} {p2:?} gave {q:?}"
+            );
+            // On the segment, up to 2 pixels of integer rounding
+            assert!((p1.x.min(p2.x)..=p1.x.max(p2.x)).contains(&q.x));
+            assert!((p1.y.min(p2.y)..=p1.y.max(p2.y)).contains(&q.y));
+            let cross = d.x * (q.y - p1.y) - d.y * (q.x - p1.x);
+            assert!(
+                cross.abs() <= 2 * d.x.abs().max(d.y.abs()),
+                "{p1:?} {p2:?} gave {q:?} off the line"
+            );
+        }
     }
-    let duration = start.elapsed();
-    println!("1000 line clips in {duration:?}");
-    assert!(duration.as_millis() < 50);
+    // Both outcomes occur, so the checks above are not vacuous
+    assert!(clipped > 0 && rejected > 0, "{clipped} {rejected}");
 }
 
 // Simple pseudo-random coordinate generator for testing

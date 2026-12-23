@@ -1,0 +1,476 @@
+#!/usr/bin/env bash
+# Turns saved board logs of the hardware/MEASURING.md switch protocol into the
+# section 4 tables and the keep/remove results of section 5.
+#
+#   hardware/measure-tables.sh <log> [<log>]
+#   hardware/measure-tables.sh --help
+set -euo pipefail
+
+prog=measure-tables.sh
+
+usage() {
+    cat <<'EOF'
+Usage:
+  hardware/measure-tables.sh <log> [<log>]
+  hardware/measure-tables.sh --help
+
+Reads one or two saved terminal logs of the switch protocol of
+hardware/MEASURING.md and prints the section 4 tables and one result per
+optimization under the section 5 rule. Needs no board; only bash and awk.
+
+Input:
+  FRDM-MCXA153:
+    RUN scn=<s> sqrt=.. sin=.. cos=.. line=.. rect=.. i=<k> cycles=<n> stack=<bytes> fnv=<8 hex> lit=<n>
+  M5Stack Core Basic:
+    RUN scn=<s> platform=<v> renderer=<v> i=<k> us=<t> fnv=<8 hex>
+  each block ended by "END n=<n>". The board is told by the fields of the RUN
+  line, so the order of the logs does not matter and one log may hold both.
+  Two logs of the same board are read one after the other. CR line ends,
+  prompts, echoed commands, lines starting with '#', OK, SCN, OPT, INFO, READY
+  and bare END lines and chart-bench lines (RUN board=...) are accepted and
+  not measured.
+
+Blocks:
+  A block is the RUN lines of one "run <n>". i=0 (warm-up) is dropped; N is the
+  number of kept runs. The median is the mean of the two middle values when N
+  is even, spread is max - min. Stack is the largest value of the kept runs.
+  A block is refused when it has an ERR line, when "END n=" is missing or does
+  not match the number of RUN lines, when the checksum changes within it, when
+  a RUN line is damaged or the run numbers are not 0..n-1, or when a kernel
+  block (k_*) keeps fewer than 20 runs. When a configuration was run again,
+  the last valid block is used. A configuration is the scenario with the switch
+  that acts on it: the scenario's own opt (FRDM); platform for k_sqrt, k_sin
+  and k_cos, platform with renderer=none, or renderer=tft (M5).
+
+Rule (MEASURING.md section 5):
+  gain = (reference median - optimized median) / reference median. An
+  optimization is removed if the gain is under 5 % or the difference of the
+  medians is not larger than the spread of either side; otherwise it is kept.
+  Chart scenarios (line, bar, pie; "run 5") are baselines and never judged.
+  References: "off" on the FRDM, platform=math renderer=none on the M5.
+  renderer=tft is compared with renderer=none at platform=math (embedded-
+  graphics primitives): TFTRenderer is a wrapper over those same primitives,
+  so this isolates the renderer, and it is the M5 reference of section 5
+  rule 1. (A renderer=tft RUN line itself has platform=-.)
+
+Checksums (how this script reads sections 2 and 5):
+  k_sqrt, k_sin, k_cos hash result bits, which differ legitimately: a note
+  says that correctness is not decided by the log. k_sin/k_cos output that is
+  wrong is not to be kept for speed.
+  k_line, k_rect: section 2 requires an exact fnv for fill_rect and draw_line
+  of GenericPlatform and CortexM4Platform and allows up to 1 px for "the other
+  kernels"; section 5 says the same as "exact fnv for Generic and CortexM4 ...
+  up to 1 px otherwise", and section 5 rule 1 requires renderer=tft to equal
+  renderer=none. So a different fnv removes (or: fix before keeping) for
+  CortexM4Platform (FRDM on/off), GenericPlatform (M5 generic/math) and
+  TFTRenderer (M5 tft/none), whatever the timing. For ESP32Platform (M5
+  native/math), which is neither, a different fnv alone is not a failure: the
+  result carries a note that asks for a pixel check, which the log cannot do.
+
+Both boards (section 5 rule 3), printed when the logs hold RUN lines of both:
+  sqrt, sin, cos, line and rect, comparing CortexM4Platform (FRDM) with
+  ESP32Platform (M5 platform=native). A correctness failure on either board
+  means remove. Otherwise: keep if it passes on both, or on one (that board is
+  named); remove if it fails on both; not enough data if either board has no
+  result. GenericPlatform and TFTRenderer run on the M5 only and have no
+  combined line.
+
+Results: keep, remove, not enough data (a block it needs is missing or
+refused). With the log of one board, the results are per board only.
+
+Exit codes:
+  0  every table row of the boards in the logs has a valid block and every
+     result is keep or remove
+  1  a result is not enough data, a table row has no valid block (refused or
+     missing), or a log has no RUN line
+  2  wrong usage or a log cannot be read
+EOF
+}
+
+die() {
+    printf '%s: %s\n' "$prog" "$*" >&2
+    exit 2
+}
+
+case ${1:-} in
+-h | --help)
+    usage
+    exit 0
+    ;;
+esac
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+    usage >&2
+    exit 2
+fi
+files=()
+for f in "$@"; do
+    case $f in
+    -*) die "unknown option '$f' (try --help)" ;;
+    esac
+    if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+        die "cannot read log '$f'"
+    fi
+    # awk would take a name like a=b.log as an assignment.
+    case $f in
+    /*) files+=("$f") ;;
+    *) files+=("./$f") ;;
+    esac
+done
+
+LC_ALL=C exec awk '
+# ------------------------------------------------------------------ reading
+
+function note(msg) { notes[++nnotes] = msg }
+
+function where(line) { return curfile ":" line }
+
+# Ends the open block. endn is the n of "END n=<n>", or "" when it is missing.
+function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first) {
+    if (!open) return
+    open = 0
+    why = bad
+    if (why == "" && errs) why = "it has an ERR line"
+    if (why == "" && endn == "") why = "END n= is missing"
+    if (why == "" && endn + 0 != nrun)
+        why = "END n=" endn " but " nrun " RUN lines"
+    if (why == "" && (ri[1] != 0 || ri[nrun] != nrun - 1))
+        why = "the run numbers are not 0.." (nrun - 1)
+    for (i = 2; i <= nrun && why == ""; i++)
+        if (("x" rfnv[i]) != ("x" rfnv[1]))
+            why = "the checksum changes within the block (" rfnv[1] ", " rfnv[i] ")"
+    kept = 0
+    for (i = 1; i <= nrun; i++)
+        if (ri[i] != 0) v[++kept] = rt[i] + 0
+    if (why == "" && kscn ~ /^k_/ && kept < 20)
+        why = "only " kept " kept runs, a kernel block needs 20"
+    if (why == "" && kept < 1) why = "no kept run"
+
+    key = kboard SUBSEP kcfg
+    if (why != "") {
+        if (!(key in refused)) { refkey[++nrefkey] = key; refname[key] = kname }
+        refused[key] = refused[key] (refused[key] == "" ? "" : "; ") why " (" where(start) ")"
+        note("refused " kname " at " where(start) ": " why)
+        return
+    }
+    if (key in n) note("rerun " kname ": using the last valid block, at " where(start) " (not " at[key] ")")
+    sort(v, kept)
+    n[key] = kept
+    at[key] = where(start)
+    med[key] = (kept % 2) ? v[(kept + 1) / 2] : (v[kept / 2] + v[kept / 2 + 1]) / 2
+    min[key] = v[1]
+    spread[key] = v[kept] - v[1]
+    fnvof[key] = rfnv[1]
+    stack = ""
+    lit = ""
+    for (i = 1; i <= nrun; i++) {
+        if (ri[i] == 0) continue
+        if (rstack[i] != "" && (stack == "" || rstack[i] + 0 > stack + 0)) stack = rstack[i]
+        lit = rlit[i]
+    }
+    stackof[key] = stack
+    litof[key] = lit
+}
+
+# Insertion sort: not every awk has asort().
+function sort(v, c,    i, j, x) {
+    for (i = 2; i <= c; i++) {
+        x = v[i]
+        for (j = i - 1; j >= 1 && v[j] > x; j--) v[j + 1] = v[j]
+        v[j + 1] = x
+    }
+}
+
+function isnum(s) { return s ~ /^[0-9]+$/ }
+
+function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
+    c = split(s, part, /[ \t]+/)
+    for (i = 2; i <= c; i++) {
+        eq = index(part[i], "=")
+        if (eq > 1) f[substr(part[i], 1, eq - 1)] = substr(part[i], eq + 1)
+    }
+    scn = f["scn"]
+    if ("us" in f || "platform" in f) board = "m5"
+    else if ("cycles" in f || "sqrt" in f) board = "frdm"
+    else board = ""
+
+    why = ""
+    if (scn !~ /^(k_sqrt|k_sin|k_cos|k_line|k_rect|line|bar|pie)$/) why = "unknown scenario"
+    t = (board == "m5") ? f["us"] : f["cycles"]
+    if (board == "" || !isnum(f["i"]) || !isnum(t) ||
+        length(f["fnv"]) != 8 || f["fnv"] ~ /[^0-9a-f]/) why = "damaged RUN line"
+    if (board == "frdm" && (!isnum(f["stack"]) || !isnum(f["lit"]))) why = "damaged RUN line"
+
+    sw = ""
+    cfg = scn
+    if (why == "" && scn ~ /^k_/) {
+        if (board == "frdm") {
+            sw = f[substr(scn, 3)]
+            if (sw != "on" && sw != "off") why = "damaged RUN line"
+        } else if (f["renderer"] == "tft") {
+            sw = "tft"
+        } else {
+            sw = f["platform"]
+            if (sw !~ /^(native|generic|math)$/) why = "damaged RUN line"
+        }
+        cfg = scn " " sw
+    }
+
+    if (why != "") {
+        # Inside a block it refuses the block. Before one, END n= will not match.
+        if (open) { nrun++; bad = why " at " where(FNR); ri[nrun] = ri[nrun - 1]; rfnv[nrun] = rfnv[1] }
+        else note("ignored " why " at " where(FNR))
+        return
+    }
+
+    # A new configuration or a run number that does not rise starts a block.
+    if (open && (board != kboard || cfg != kcfg || f["i"] + 0 <= ri[nrun]))
+        close_block("")
+    if (!open) {
+        open = 1
+        nrun = 0
+        errs = pending_err
+        pending_err = 0
+        bad = ""
+        start = FNR
+    }
+    if (nrun == 0) {
+        kboard = board
+        kcfg = cfg
+        kscn = scn
+        kname = (board == "frdm" ? "FRDM-MCXA153 " : "M5Stack ") cfg
+    }
+    present[board] = 1
+    nrun++
+    ri[nrun] = f["i"] + 0
+    rt[nrun] = t
+    rfnv[nrun] = f["fnv"]
+    rstack[nrun] = (board == "frdm") ? f["stack"] : ""
+    rlit[nrun] = (board == "frdm") ? f["lit"] : ""
+}
+
+function stray_err() {
+    if (pending_err) note("ERR line without RUN lines before " where(FNR))
+    pending_err = 0
+}
+
+FNR == 1 {
+    if (NR > 1) { close_block(""); stray_err() }
+    curfile = FILENAME
+    sub(/^\.\//, "", curfile)
+}
+
+/^#/ { next }
+
+{
+    gsub(/\033\[[0-9;?]*[A-Za-z@~]/, "")
+    pieces = split($0, piece, "\r")
+    for (p = 1; p <= pieces; p++) {
+        s = piece[p]
+        if (!match(s, /(^|[ >])(RUN|END|ERR|OK|SCN|OPT|READY|PANIC)([ \t]|$)/)) continue
+        s = substr(s, RSTART)
+        sub(/^[ >]/, "", s)
+        sub(/[ \t]+$/, "", s)
+        if (s ~ /^RUN board=/) { close_block(""); stray_err() }
+        else if (s ~ /^RUN scn=/) run_line(s)
+        else if (s ~ /^RUN([ \t]|$)/) continue
+        else if (s ~ /^END n=[0-9]+$/) {
+            if (open) close_block(substr(s, 7))
+            stray_err()
+        }
+        else if (s ~ /^ERR([ \t]|$)/) {
+            if (open) errs = 1
+            else pending_err = 1
+        }
+        else if (s ~ /^PANIC/) {
+            if (open) bad = "the firmware panicked"
+            close_block("")
+            stray_err()
+        }
+        else { close_block(""); stray_err() }
+    }
+}
+
+# ------------------------------------------------------------------ results
+
+function num(x) { return (x == int(x)) ? sprintf("%.0f", x) : sprintf("%.1f", x) }
+
+function row(board, scn, label, value, cfg,    key, cells) {
+    key = board SUBSEP cfg
+    cells = "| " (board == "frdm" ? "FRDM-MCXA153" : "M5Stack Core Basic") " | " scn " | " label " | " value " | "
+    if (key in n) {
+        cells = cells n[key] " | " num(med[key]) " | " num(min[key]) " | " num(spread[key]) " | "
+        if (board == "frdm") cells = cells stackof[key] " | " fnvof[key] " | " litof[key] " |"
+        else cells = cells fnvof[key] " |  |"
+    } else {
+        cells = cells (board == "frdm" ? " |  |  |  |  |  |  |" : " |  |  |  |  |  |")
+        unfilled[++nunfilled] = (board == "frdm" ? "FRDM-MCXA153 " : "M5Stack ") cfg ": " \
+            ((key in refused) ? "refused, " refused[key] : "not in the logs")
+    }
+    print cells
+}
+
+function frdm_table(    i, s, sw) {
+    print ""
+    print "### FRDM-MCXA153 (cycles)"
+    print ""
+    print "| Board | Scenario | Switch | Value | N | Median cycles | Min cycles | Spread | Stack | fnv | lit |"
+    print "|---|---|---|---|---|---|---|---|---|---|---|"
+    for (i = 1; i <= 5; i++) {
+        s = "k_" opt[i]
+        row("frdm", s, opt[i], "off", s " off")
+        row("frdm", s, opt[i], "on", s " on")
+    }
+    for (i = 1; i <= 3; i++) row("frdm", chart[i], "-", "-", chart[i])
+}
+
+function m5_table(    i, s, label) {
+    print ""
+    print "### M5Stack Core Basic (us)"
+    print ""
+    print "| Board | Scenario | Switch | Value | N | Median us | Min us | Spread | fnv | Camera label confirmed |"
+    print "|---|---|---|---|---|---|---|---|---|---|"
+    for (i = 1; i <= 5; i++) {
+        s = "k_" opt[i]
+        label = (i <= 3) ? "platform" : "platform (renderer none)"
+        row("m5", s, label, "native", s " native")
+        row("m5", s, label, "generic", s " generic")
+        row("m5", s, label, "math", s " math")
+        if (i > 3) row("m5", s, "renderer", "tft", s " tft")
+    }
+    for (i = 1; i <= 3; i++) row("m5", chart[i], "-", "-", chart[i])
+}
+
+# Judges one optimization on one board. Sets verdict (keep, remove, nodata),
+# wrong (correctness failure) and returns the text of the line.
+# check: "bits" (not decided), "exact" or "pixel".
+function judge(board, scn, refcfg, optcfg, check,    r, o, why, gain, pct, text, extra, speed) {
+    r = board SUBSEP refcfg
+    o = board SUBSEP optcfg
+    wrong = 0
+    if (!(r in n) || !(o in n)) {
+        verdict = "nodata"
+        why = ""
+        if (!(r in n)) why = "reference \"" refcfg "\" " ((r in refused) ? "refused" : "missing")
+        if (!(o in n)) why = why (why == "" ? "" : ", ") "\"" optcfg "\" " ((o in refused) ? "refused" : "missing")
+        return why
+    }
+    if (med[r] <= 0) {
+        verdict = "nodata"
+        return "the reference median is 0"
+    }
+    gain = med[r] - med[o]
+    pct = 100 * gain / med[r]
+    # Exact: medians are multiples of 0.5.
+    speed = (100 * gain >= 5 * med[r] && gain > spread[r] && gain > spread[o])
+    verdict = speed ? "keep" : "remove"
+    text = sprintf("gain %.2f%% (median ref %s, opt %s; spread ref %s, opt %s; N %d/%d)", \
+        pct, num(med[r]), num(med[o]), num(spread[r]), num(spread[o]), n[r], n[o])
+    if (100 * gain < 5 * med[r]) text = text "; gain under 5%"
+    else if (!speed) text = text "; gain not larger than the spread"
+    extra = "fnv ref " fnvof[r] ", opt " fnvof[o]
+    if (board == "frdm") extra = extra "; lit ref " litof[r] ", opt " litof[o]
+    if (check == "bits") {
+        text = text "; note: fnv hashes result bits, correctness is not decided by the log (" extra ")"
+    } else if (("x" fnvof[r]) == ("x" fnvof[o])) {
+        text = text "; fnv equal " fnvof[o]
+    } else if (check == "exact") {
+        wrong = 1
+        verdict = "remove"
+        text = text "; CORRECTNESS FAILURE, exact fnv required (" extra "): fix before keeping"
+    } else {
+        text = text "; note: fnv differs (" extra "), not a failure by itself: check the pixels (1 px allowed)"
+    }
+    return text
+}
+
+function word(v) { return (v == "nodata") ? "not enough data" : v }
+
+function decide(board, boardname, scn, impl, ref, refcfg, optcfg, check,    text) {
+    text = judge(board, scn, refcfg, optcfg, check)
+    printf "- %s: %s %s %s vs %s: %s\n", word(verdict), boardname, scn, impl, ref, text
+    if (verdict == "nodata") undecided = 1
+    res[board, scn, impl] = verdict
+    fail[board, scn, impl] = wrong
+}
+
+function both(scn,    a, b, wa, wb, v, why) {
+    a = res["frdm", scn, "CortexM4Platform"]
+    b = res["m5", scn, "ESP32Platform"]
+    wa = fail["frdm", scn, "CortexM4Platform"]
+    wb = fail["m5", scn, "ESP32Platform"]
+    if (wa || wb) {
+        v = "remove"
+        why = "correctness failure on " (wa && wb ? "both boards" : (wa ? "the FRDM" : "the M5")) " (fix or remove)"
+    } else if (a == "nodata" || b == "nodata") {
+        v = "nodata"
+        why = "a board has no result"
+    } else if (a == "keep" && b == "keep") {
+        v = "keep"
+        why = "passes on both boards"
+    } else if (a == "keep" || b == "keep") {
+        v = "keep"
+        why = "keep for the " (a == "keep" ? "FRDM-MCXA153" : "M5Stack") " only, fails on the other board"
+    } else {
+        v = "remove"
+        why = "fails on both boards"
+    }
+    printf "- %s: %s: FRDM CortexM4Platform %s, M5 ESP32Platform %s: %s\n", word(v), scn, word(a), word(b), why
+    if (v == "nodata") undecided = 1
+}
+
+END {
+    close_block("")
+    stray_err()
+    split("sqrt sin cos line rect", opt, " ")
+    split("line bar pie", chart, " ")
+    for (i = 1; i <= nrefkey; i++)
+        if (refkey[i] in n)
+            note("rerun " refname[refkey[i]] ": using the last valid block, at " at[refkey[i]])
+
+    print "## Measurement tables"
+    if (!present["frdm"] && !present["m5"]) {
+        print ""
+        for (i = 1; i <= nnotes; i++) print "- " notes[i]
+        print "- not enough data: no RUN scn= line in the logs"
+        exit 1
+    }
+    if (present["frdm"]) frdm_table()
+    if (present["m5"]) m5_table()
+
+    print ""
+    print "## Log notes"
+    print ""
+    for (i = 1; i <= nnotes; i++) print "- " notes[i]
+    for (i = 1; i <= nunfilled; i++) print "- no valid block: " unfilled[i]
+    if (nnotes + nunfilled == 0) print "- none"
+
+    print ""
+    print "## Decisions (chart scenarios are baselines and are not judged)"
+    if (present["frdm"]) {
+        print ""
+        for (i = 1; i <= 5; i++) {
+            s = "k_" opt[i]
+            decide("frdm", "FRDM-MCXA153", s, "CortexM4Platform", "off", s " off", s " on", i <= 3 ? "bits" : "exact")
+        }
+    }
+    if (present["m5"]) {
+        print ""
+        for (i = 1; i <= 5; i++) {
+            s = "k_" opt[i]
+            decide("m5", "M5Stack", s, "ESP32Platform", "math", s " math", s " native", i <= 3 ? "bits" : "pixel")
+            decide("m5", "M5Stack", s, "GenericPlatform", "math", s " math", s " generic", i <= 3 ? "bits" : "exact")
+            if (i > 3)
+                decide("m5", "M5Stack", s, "TFTRenderer", "renderer=none platform=math", s " math", s " tft", "exact")
+        }
+    }
+    print ""
+    print "## Both boards (section 5 rule 3)"
+    print ""
+    if (present["frdm"] && present["m5"]) {
+        for (i = 1; i <= 5; i++) both("k_" opt[i])
+    } else {
+        print "- not applied: the logs hold only " (present["frdm"] ? "FRDM-MCXA153" : "M5Stack") " runs; the results above are per board"
+    }
+    exit (undecided || nunfilled > 0) ? 1 : 0
+}
+' "${files[@]}"

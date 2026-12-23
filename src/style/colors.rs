@@ -375,29 +375,65 @@ impl ColorUtils {
     }
 
     /// Get a contrasting color (black or white) for the given color
+    ///
+    /// Returns [`Rgb565::BLACK`] or [`Rgb565::WHITE`], whichever has the higher
+    /// WCAG contrast ratio against `color`. That is black when the relative
+    /// luminance `L` of `color` satisfies `(L + 0.05)^2 > 1.05 * 0.05` (`L`
+    /// above about 0.179), and white otherwise. `L` is computed from linear
+    /// channel values, with 31 (red, blue) and 63 (green) as full brightness.
+    ///
+    /// No `Rgb565` colour has the same ratio against black and white, so there
+    /// is no tie to break.
+    ///
+    /// Only integer arithmetic is used: the result does not depend on the math
+    /// backend.
+    ///
+    /// [`Rgb565::BLACK`]: embedded_graphics::pixelcolor::RgbColor::BLACK
+    /// [`Rgb565::WHITE`]: embedded_graphics::pixelcolor::RgbColor::WHITE
     #[cfg(feature = "color-support")]
     pub fn contrasting_color(
         color: embedded_graphics::pixelcolor::Rgb565,
     ) -> embedded_graphics::pixelcolor::Rgb565 {
-        // Calculate luminance using simplified formula
-        let r = (color.into_storage() >> 11) & 0x1F;
-        let g = (color.into_storage() >> 5) & 0x3F;
-        let b = color.into_storage() & 0x1F;
+        // Relative luminance in units of 1 / (65535 * 10000). The largest sum
+        // is 655_350_000, so it fits in `u32`.
+        let luminance = 2126 * u32::from(LINEAR_5[usize::from(color.r())])
+            + 7152 * u32::from(LINEAR_6[usize::from(color.g())])
+            + 722 * u32::from(LINEAR_5[usize::from(color.b())]);
 
-        // Convert to 8-bit and calculate luminance
-        let r8 = (r << 3) as f32;
-        let g8 = (g << 2) as f32;
-        let b8 = (b << 3) as f32;
-
-        let luminance = 0.299 * r8 + 0.587 * g8 + 0.114 * b8;
-
-        if luminance > 128.0 {
+        if luminance > BLACK_ABOVE {
             embedded_graphics::pixelcolor::Rgb565::BLACK
         } else {
             embedded_graphics::pixelcolor::Rgb565::WHITE
         }
     }
 }
+
+/// Linear-light value (65535 = full) of each 5-bit sRGB channel level.
+#[cfg(feature = "color-support")]
+const LINEAR_5: [u16; 32] = [
+    0, 164, 352, 625, 992, 1461, 2040, 2734, 3550, 4492, 5565, 6775, 8127, 9623, 11269, 13069,
+    15026, 17143, 19426, 21877, 24499, 27295, 30270, 33426, 36766, 40292, 44009, 47918, 52022,
+    56325, 60828, 65535,
+];
+
+/// Linear-light value (65535 = full) of each 6-bit sRGB channel level.
+#[cfg(feature = "color-support")]
+const LINEAR_6: [u16; 64] = [
+    0, 81, 161, 244, 345, 466, 609, 776, 965, 1180, 1420, 1687, 1980, 2301, 2651, 3030, 3439, 3879,
+    4349, 4851, 5386, 5953, 6554, 7189, 7858, 8562, 9302, 10078, 10890, 11739, 12626, 13551, 14513,
+    15515, 16556, 17636, 18757, 19918, 21120, 22363, 23648, 24974, 26344, 27756, 29211, 30710,
+    32253, 33840, 35471, 37148, 38870, 40638, 42452, 44312, 46219, 48173, 50174, 52223, 54320,
+    56465, 58659, 60901, 63193, 65535,
+];
+
+/// Luminance above which black contrasts more than white.
+///
+/// The exact limit, `sqrt(1.05 * 0.05) - 0.05`, is 117_392_049 in these units.
+/// The table entries are rounded, so the value used here lies between the
+/// largest sum of any `Rgb565` colour below the exact limit (117_387_366) and
+/// the smallest sum of any colour above it (117_388_432).
+#[cfg(feature = "color-support")]
+const BLACK_ABOVE: u32 = 117_388_000;
 
 #[cfg(test)]
 mod tests {

@@ -8,6 +8,7 @@ Thank you for your interest in contributing to embedded-charts! This document pr
 
 - Rust 1.88.0 or later (the MSRV, `rust-version` in `Cargo.toml`)
 - Git
+- SDL2 development files (e.g. `libsdl2-dev`), needed by `cargo test` and the desktop examples
 - Basic understanding of embedded systems and graphics programming
 
 ### Development Setup
@@ -103,10 +104,11 @@ scripts/feature_sweep.sh --thumb        # thumbv6m-none-eabi and thumbv8m.main-n
 - `--host` runs the host builds only; `--thumb` runs the two thumb targets only
   (`rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabi` first).
 - `--no-test` skips `cargo test` and only checks; `--quick` runs a reduced set.
-- `-k` keeps going after a failure instead of stopping at the first one.
+- It keeps going after a failure; `-k` is accepted and changes nothing.
 - It prints a summary table of the failing combinations and exits nonzero on any
   failure. Logs are written under `target/feature-sweep/`.
-- The `features.yml` workflow runs it on every push and pull request.
+- The `features.yml` workflow runs it with `--quick` on pushes and pull requests to
+  `main` and `develop`.
 
 ## 🔧 Project Structure
 
@@ -198,12 +200,12 @@ For feature requests, please provide:
 cargo test
 
 # Run tests for specific features
-cargo test --features "line,bar,pie"
+cargo test --no-default-features --features "std,line"
 
 # Check the crate builds without default features
 cargo build --no-default-features
 
-# Run integration tests
+# Run one integration test file (tests/integration_tests.rs)
 cargo test --test integration_tests
 ```
 
@@ -228,15 +230,15 @@ cargo test --test integration_tests
 - Create focused examples for new features
 - Ensure examples compile and run correctly
 - Include comments explaining key concepts
-- Test examples as part of CI
+- CI builds the examples but does not run them, so run new ones yourself
 
 ## 🔄 Release Process
 
 Releases follow semantic versioning:
 
-- **Patch (0.1.x):** Bug fixes, documentation updates
-- **Minor (0.x.0):** New features, non-breaking changes
-- **Major (x.0.0):** Breaking changes
+- **Patch (0.x.y):** Bug fixes, documentation updates
+- **Minor (0.x.0):** New features, non-breaking changes; before 1.0, also breaking changes
+- **Major (x.0.0):** Breaking changes, from 1.0 on
 
 See [release.yml](../.github/workflows/release.yml) for the complete release process.
 
@@ -250,8 +252,7 @@ We are committed to providing a welcoming and inclusive environment for all cont
 
 ## 📞 Getting Help
 
-- **Issues:** Open an issue for bugs or feature requests
-- **Discussions:** Use GitHub Discussions for questions
+- **Issues:** Open an issue for bugs, feature requests or questions
 - **Email:** Contact the maintainers directly for sensitive issues
 
 ## 🙏 Recognition

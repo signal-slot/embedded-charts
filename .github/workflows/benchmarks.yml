@@ -132,7 +132,8 @@ jobs:
       matrix:
         features:
           - "no_std,line,bar,minimal-memory"
-          - "no_std,basic-charts,integer-math"
+          # No no_std here: it enables floating-point, which wins over integer-math.
+          - "basic-charts,integer-math"
           - "std,basic-charts,floating-point"
           - "std,basic-charts,advanced-charts,animations"
     steps:
@@ -209,7 +210,7 @@ jobs:
         echo "" >> benchmark-results.md
 
         echo "### Minimal features performance" >> benchmark-results.md
-        time cargo test --no-default-features --features "no_std,integer-math" --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
+        time cargo test --no-default-features --features "integer-math" --release 2>&1 | grep "finished in" | tee -a benchmark-results.md
 
     - name: Upload test timing results
       uses: actions/upload-artifact@v7
@@ -255,14 +256,14 @@ jobs:
         echo "Example binaries built successfully" >> memory-report.md
         echo "" >> memory-report.md
 
-        echo "### Minimal embedded features (no_std + integer-math)" >> memory-report.md
-        echo "Feature set: no_std, integer-math, minimal-memory" >> memory-report.md
-        cargo check --release --no-default-features --features "no_std,integer-math,minimal-memory" 2>&1 | tee -a memory-report.md
+        echo "### Minimal embedded features (integer-math, crate built no_std)" >> memory-report.md
+        echo "Feature set: integer-math, minimal-memory" >> memory-report.md
+        cargo check --release --no-default-features --features "integer-math,minimal-memory" 2>&1 | tee -a memory-report.md
         echo "" >> memory-report.md
 
-        echo "### Balanced embedded features (no_std + fixed-point)" >> memory-report.md
-        echo "Feature set: no_std, fixed-point, basic-charts" >> memory-report.md
-        cargo check --release --no-default-features --features "no_std,fixed-point,basic-charts" 2>&1 | tee -a memory-report.md
+        echo "### Balanced embedded features (fixed-point, crate built no_std)" >> memory-report.md
+        echo "Feature set: fixed-point, basic-charts" >> memory-report.md
+        cargo check --release --no-default-features --features "fixed-point,basic-charts" 2>&1 | tee -a memory-report.md
         echo "" >> memory-report.md
 
         echo "### Full embedded features (no_std + floating-point)" >> memory-report.md
@@ -272,7 +273,7 @@ jobs:
 
         echo "### Dependency analysis" >> memory-report.md
         echo "Dependency tree for minimal configuration:" >> memory-report.md
-        cargo tree --no-default-features --features "no_std,integer-math,minimal-memory" >> memory-report.md
+        cargo tree --no-default-features --features "integer-math,minimal-memory" >> memory-report.md
 
     - name: Upload memory analysis
       uses: actions/upload-artifact@v7
@@ -322,7 +323,7 @@ jobs:
 
         cargo clean
         echo "### Minimal embedded features" >> compile-time-report.md
-        time cargo build --no-default-features --features "no_std,integer-math,minimal-memory" --timings=html,json 2>&1 | tee -a compile-time-report.md
+        time cargo build --no-default-features --features "integer-math,minimal-memory" --timings=html,json 2>&1 | tee -a compile-time-report.md
         echo "" >> compile-time-report.md
 
         cargo clean

@@ -1,4 +1,4 @@
-//! Span-drawn custom legend symbols, shared by all legend entry types.
+//! Span-drawn legend symbols and marker rows, shared by all legend entry types.
 //!
 //! Integer geometry only, so every math backend draws the same pixels.
 
@@ -11,10 +11,10 @@ use embedded_graphics::{
 
 /// Below this size there is no room for an outline, so triangle, diamond,
 /// star and cross are drawn as the square.
-const MIN_SHAPED_SIZE: u32 = 5;
+pub(crate) const MIN_SHAPED_SIZE: u32 = 5;
 
 /// Up to two `(first, last)` column spans of one symbol row, left to right.
-type Row = [Option<(i32, i32)>; 2];
+pub(crate) type Row = [Option<(i32, i32)>; 2];
 
 /// Draws the filled `shape` of `size` pixels around `center`.
 ///
@@ -25,6 +25,8 @@ type Row = [Option<(i32, i32)>; 2];
 ///
 /// The caller guarantees `is_drawable_coord(center)` and
 /// `size <= MAX_SYMBOL_SIZE`.
+// Out of line: inlined, its locals deepen the stack of the whole legend draw.
+#[inline(never)]
 pub(crate) fn draw_symbol<C, D>(
     shape: SymbolShape,
     center: Point,
@@ -55,15 +57,27 @@ where
     }
 
     let n = size as i32;
-    let mut run: Row = [None; 2];
+    fill_rows(origin, n, color, target, |y| symbol_row(shape, n, y))
+}
+
+/// Fills rows `0..n` below `origin` with the spans `row` returns, one
+/// `fill_solid` per run of equal rows and span.
+pub(crate) fn fill_rows<C, D, const K: usize>(
+    origin: Point,
+    n: i32,
+    color: C,
+    target: &mut D,
+    row: impl Fn(i32) -> [Option<(i32, i32)>; K],
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let mut run = [None; K];
     let mut run_start = 0;
     for y in 0..=n {
-        let row = if y < n {
-            symbol_row(shape, n, y)
-        } else {
-            [None; 2]
-        };
-        if row != run {
+        let next = if y < n { row(y) } else { [None; K] };
+        if next != run {
             for (first, last) in run.into_iter().flatten() {
                 target.fill_solid(
                     &Rectangle::new(
@@ -73,7 +87,7 @@ where
                     color,
                 )?;
             }
-            run = row;
+            run = next;
             run_start = y;
         }
     }
@@ -81,7 +95,7 @@ where
 }
 
 /// Columns of row `y` covered by an `n` x `n` symbol.
-fn symbol_row(shape: SymbolShape, n: i32, y: i32) -> Row {
+pub(crate) fn symbol_row(shape: SymbolShape, n: i32, y: i32) -> Row {
     let inset = |i: i32| [Some((i, n - 1 - i)), None];
     match shape {
         // Apex at the top, full width at the bottom.

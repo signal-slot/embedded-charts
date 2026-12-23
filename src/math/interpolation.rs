@@ -1,7 +1,7 @@
 //! Curve interpolation algorithms for smooth data visualization.
 //!
 //! This module provides various interpolation algorithms optimized for embedded systems:
-//! - Cubic spline interpolation for smooth curves
+//! - Cubic spline (local cubic Hermite) interpolation for smooth curves
 //! - Catmull-Rom spline for balanced smoothness and control
 //! - Bezier curve interpolation for artistic control
 //! - Linear interpolation as a fallback
@@ -23,6 +23,13 @@ pub enum InterpolationType {
     /// Linear interpolation - straight lines between points
     Linear,
     /// Cubic spline interpolation - smooth curves through all points
+    ///
+    /// A local cubic Hermite spline, not a global natural spline: `y` is a
+    /// function of `x`, and the slope at a point comes from its two neighbours
+    /// only (the three-point estimate for uneven spacing). The first and last
+    /// point have the slope of their segment. Straight data stays straight. A
+    /// neighbour at the same `x` does not count for the slope, so repeated `x`
+    /// values give a vertical step.
     CubicSpline,
     /// Catmull-Rom spline - smooth curves with local control
     CatmullRom,
@@ -42,8 +49,28 @@ pub struct InterpolationConfig {
     /// Number of points to generate between each pair of data points
     pub subdivisions: u32,
     /// Tension parameter for splines (0.0 = loose, 1.0 = tight)
+    ///
+    /// Values outside `0.0..=1.0` are limited to it; NaN counts as `0.0`.
+    ///
+    /// - [`InterpolationType::CatmullRom`]: scales the tangents by
+    ///   `1 - tension`. `0.5` is the standard Catmull-Rom curve, `1.0`
+    ///   connects the points with straight lines.
+    /// - [`InterpolationType::Bezier`]: how far each segment bulges to the
+    ///   side; here `0.0` gives straight lines and `1.0` the largest bulge.
+    /// - [`InterpolationType::Linear`] and [`InterpolationType::CubicSpline`]
+    ///   do not use it.
     pub tension: f32,
     /// Whether to create a closed curve (connect last point to first)
+    ///
+    /// Adds a segment from the last point back to the first, so the curve ends
+    /// exactly at its first point; a last point equal to the first is not
+    /// connected twice. The neighbours of [`InterpolationType::CatmullRom`]
+    /// wrap around, so the join is smooth.
+    ///
+    /// In a closed curve `y` is not a function of `x`, so a closed
+    /// [`InterpolationType::CubicSpline`] has tangents in x and y in every
+    /// segment: it is the closed Catmull-Rom curve with uniform tangents. For
+    /// evenly spaced `x`, segments away from the ends keep the open shape.
     pub closed: bool,
 }
 
@@ -73,7 +100,8 @@ impl InterpolationConfig {
         self
     }
 
-    /// Set the spline tension (0.0 = loose, 1.0 = tight)
+    /// Set the spline tension (0.0 = loose, 1.0 = tight); see
+    /// [`InterpolationConfig::tension`] for the types that use it
     #[must_use]
     pub const fn with_tension(mut self, tension: f32) -> Self {
         self.tension = tension;
@@ -124,222 +152,10 @@ impl CurveInterpolator {
         points: &[Point2D],
         config: &InterpolationConfig,
     ) -> ChartResult<Vec<Point2D, MAX_INTERPOLATED_POINTS>> {
-        if points.len() < 2 {
-            return Err(ChartError::InsufficientData);
-        }
-
-        match config.interpolation_type {
-            InterpolationType::Linear => Self::linear_interpolation(points, config),
-            InterpolationType::CubicSpline => Self::cubic_spline_interpolation(points, config),
-            InterpolationType::CatmullRom => Self::catmull_rom_interpolation(points, config),
-            InterpolationType::Bezier => Self::bezier_interpolation(points, config),
-        }
-    }
-
-    /// Linear interpolation - simply subdivides straight lines
-    fn linear_interpolation(
-        points: &[Point2D],
-        config: &InterpolationConfig,
-    ) -> ChartResult<Vec<Point2D, MAX_INTERPOLATED_POINTS>> {
         let mut result = Vec::new();
-
-        for i in 0..points.len() - 1 {
-            let p0 = points[i];
-            let p1 = points[i + 1];
-
-            // Add the starting point
-            result.push(p0).map_err(|_| ChartError::MemoryFull)?;
-
-            // Add subdivided points
-            for j in 1..config.subdivisions {
-                let t = j as f32 / config.subdivisions as f32;
-                let x = p0.x + t * (p1.x - p0.x);
-                let y = p0.y + t * (p1.y - p0.y);
-                result
-                    .push(Point2D::new(x, y))
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
+        for point in InterpolationIter::for_any_type(points, config)? {
+            result.push(point).map_err(|_| ChartError::MemoryFull)?;
         }
-
-        // Add the final point
-        if let Some(last) = points.last() {
-            result.push(*last).map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        Ok(result)
-    }
-
-    /// Cubic spline interpolation for smooth curves
-    fn cubic_spline_interpolation(
-        points: &[Point2D],
-        config: &InterpolationConfig,
-    ) -> ChartResult<Vec<Point2D, MAX_INTERPOLATED_POINTS>> {
-        let mut result = Vec::new();
-        let n = points.len();
-
-        if n < 3 {
-            return Self::linear_interpolation(points, config);
-        }
-
-        // Calculate derivatives for natural cubic spline
-        let mut derivatives = Vec::<f32, 256>::new();
-        for _i in 0..n {
-            derivatives.push(0.0).map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        // Calculate second derivatives using simplified approach
-        for i in 1..n - 1 {
-            let h1 = points[i].x - points[i - 1].x;
-            let h2 = points[i + 1].x - points[i].x;
-            let delta1 = (points[i].y - points[i - 1].y) / h1;
-            let delta2 = (points[i + 1].y - points[i].y) / h2;
-            derivatives[i] = 2.0 * (delta2 - delta1) / (h1 + h2);
-        }
-
-        // Generate interpolated points
-        for i in 0..n - 1 {
-            let p0 = points[i];
-            let p1 = points[i + 1];
-            let d0 = derivatives[i];
-            let d1 = derivatives[i + 1];
-
-            result.push(p0).map_err(|_| ChartError::MemoryFull)?;
-
-            let h = p1.x - p0.x;
-            for j in 1..config.subdivisions {
-                let t = j as f32 / config.subdivisions as f32;
-                let t2 = t * t;
-                let t3 = t2 * t;
-
-                // Cubic Hermite interpolation
-                let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
-                let h10 = t3 - 2.0 * t2 + t;
-                let h01 = -2.0 * t3 + 3.0 * t2;
-                let h11 = t3 - t2;
-
-                let x = p0.x + t * h;
-                let y = h00 * p0.y + h10 * h * d0 + h01 * p1.y + h11 * h * d1;
-
-                result
-                    .push(Point2D::new(x, y))
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-        }
-
-        if let Some(last) = points.last() {
-            result.push(*last).map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        Ok(result)
-    }
-
-    /// Catmull-Rom spline interpolation
-    fn catmull_rom_interpolation(
-        points: &[Point2D],
-        config: &InterpolationConfig,
-    ) -> ChartResult<Vec<Point2D, MAX_INTERPOLATED_POINTS>> {
-        let mut result = Vec::new();
-        let n = points.len();
-
-        if n < 3 {
-            return Self::linear_interpolation(points, config);
-        }
-
-        // Process each segment
-        for i in 0..n - 1 {
-            // Get control points (with boundary handling)
-            let p0 = if i == 0 { points[0] } else { points[i - 1] };
-            let p1 = points[i];
-            let p2 = points[i + 1];
-            let p3 = if i + 2 < n {
-                points[i + 2]
-            } else {
-                points[n - 1]
-            };
-
-            result.push(p1).map_err(|_| ChartError::MemoryFull)?;
-
-            // Generate subdivided points
-            for j in 1..config.subdivisions {
-                let t = j as f32 / config.subdivisions as f32;
-                let t2 = t * t;
-                let t3 = t2 * t;
-
-                // Catmull-Rom basis functions
-                let x = 0.5
-                    * ((2.0 * p1.x)
-                        + (-p0.x + p2.x) * t
-                        + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
-                        + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
-
-                let y = 0.5
-                    * ((2.0 * p1.y)
-                        + (-p0.y + p2.y) * t
-                        + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
-                        + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
-
-                result
-                    .push(Point2D::new(x, y))
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-        }
-
-        if let Some(last) = points.last() {
-            result.push(*last).map_err(|_| ChartError::MemoryFull)?;
-        }
-
-        Ok(result)
-    }
-
-    /// Bezier curve interpolation
-    fn bezier_interpolation(
-        points: &[Point2D],
-        config: &InterpolationConfig,
-    ) -> ChartResult<Vec<Point2D, MAX_INTERPOLATED_POINTS>> {
-        let mut result = Vec::new();
-        let n = points.len();
-
-        if n < 3 {
-            return Self::linear_interpolation(points, config);
-        }
-
-        // Generate control points for quadratic Bezier curves
-        for i in 0..n - 1 {
-            let p0 = points[i];
-            let p2 = points[i + 1];
-
-            // Simple control point calculation
-            let mid_x = (p0.x + p2.x) * 0.5;
-            let mid_y = (p0.y + p2.y) * 0.5;
-
-            // Add some curvature based on tension
-            let offset_x = (p2.y - p0.y) * config.clamped_tension() * 0.2;
-            let offset_y = (p0.x - p2.x) * config.clamped_tension() * 0.2;
-
-            let p1 = Point2D::new(mid_x + offset_x, mid_y + offset_y);
-
-            result.push(p0).map_err(|_| ChartError::MemoryFull)?;
-
-            // Generate quadratic Bezier curve
-            for j in 1..config.subdivisions {
-                let t = j as f32 / config.subdivisions as f32;
-                let one_minus_t = 1.0 - t;
-                let t2 = t * t;
-                let one_minus_t2 = one_minus_t * one_minus_t;
-
-                let x = one_minus_t2 * p0.x + 2.0 * one_minus_t * t * p1.x + t2 * p2.x;
-                let y = one_minus_t2 * p0.y + 2.0 * one_minus_t * t * p1.y + t2 * p2.y;
-
-                result
-                    .push(Point2D::new(x, y))
-                    .map_err(|_| ChartError::MemoryFull)?;
-            }
-        }
-
-        if let Some(last) = points.last() {
-            result.push(*last).map_err(|_| ChartError::MemoryFull)?;
-        }
-
         Ok(result)
     }
 
@@ -409,19 +225,21 @@ impl CurveInterpolator {
 ///
 /// Supported methods: [`InterpolationType::Linear`],
 /// [`InterpolationType::CatmullRom`] and [`InterpolationType::Bezier`].
-/// [`InterpolationType::CubicSpline`] needs a global solve over all points and
-/// is rejected by [`InterpolationIter::new`].
+/// [`InterpolationType::CubicSpline`] is rejected by
+/// [`InterpolationIter::new`]; use [`CurveInterpolator::interpolate`] for it.
 #[derive(Debug, Clone)]
 pub struct InterpolationIter<'a> {
     points: &'a [Point2D],
     method: InterpolationType,
     subdivisions: u32,
     tension: f32,
-    /// Index of the current segment (`points[seg]` to `points[seg + 1]`)
+    /// Whether a segment leads from the last point back to the first
+    closed: bool,
+    /// Index of the current segment (`points[seg]` to the point after it)
     seg: usize,
     /// Step inside the segment: 0 = start point, 1.. = subdivision `j`
     j: u32,
-    /// Whether the final input point was already yielded
+    /// Whether the final point was already yielded
     finished: bool,
 }
 
@@ -435,17 +253,46 @@ impl<'a> InterpolationIter<'a> {
         if points.len() < 2 {
             return Err(ChartError::InsufficientData);
         }
-        let method = match config.interpolation_type {
-            InterpolationType::CubicSpline => return Err(ChartError::InvalidConfiguration),
-            // Like the Vec functions, fewer than three points fall back to linear.
-            _ if points.len() < 3 => InterpolationType::Linear,
-            m => m,
+        if config.interpolation_type == InterpolationType::CubicSpline {
+            return Err(ChartError::InvalidConfiguration);
+        }
+        Self::for_any_type(points, config)
+    }
+
+    /// [`Self::new`] for every interpolation type, `CubicSpline` included.
+    ///
+    /// The single source of interpolated points: [`CurveInterpolator`] and the
+    /// curve chart collect them from here.
+    pub(crate) fn for_any_type(
+        points: &'a [Point2D],
+        config: &InterpolationConfig,
+    ) -> ChartResult<Self> {
+        if points.len() < 2 {
+            return Err(ChartError::InsufficientData);
+        }
+        let closed = config.closed;
+        // A closed curve that already repeats its first point is a ring
+        // without that repetition.
+        let points = match points {
+            [first, inner @ .., last] if closed && !inner.is_empty() && first == last => {
+                &points[..points.len() - 1]
+            }
+            _ => points,
+        };
+        let tension = config.clamped_tension();
+        let (method, tension) = match config.interpolation_type {
+            // Fewer than three points fall back to linear.
+            _ if points.len() < 3 => (InterpolationType::Linear, tension),
+            // The closed spline needs tangents in x and y.
+            InterpolationType::CubicSpline if closed => (InterpolationType::CatmullRom, 0.5),
+            m => (m, tension),
         };
         Ok(Self {
             points,
             method,
             subdivisions: config.subdivisions,
-            tension: config.clamped_tension(),
+            tension,
+            closed,
             seg: 0,
             j: 0,
             finished: false,
@@ -476,23 +323,53 @@ impl<'a> InterpolationIter<'a> {
         )
     }
 
-    fn interior(&self, t: f32) -> Point2D {
+    /// The point `ahead` places after the start of the current segment. Beyond
+    /// the last point a closed curve starts again, an open one stays there.
+    fn point_after(&self, ahead: usize) -> Point2D {
         let n = self.points.len();
+        let i = self.seg + ahead;
+        match i.checked_sub(n) {
+            None => self.points[i],
+            Some(wrapped) if self.closed => self.points[wrapped],
+            Some(_) => self.points[n - 1],
+        }
+    }
+
+    fn interior(&self, t: f32) -> Point2D {
         let i = self.seg;
         match self.method {
+            InterpolationType::CubicSpline => {
+                let p0 = self.points[i];
+                let p1 = self.points[i + 1];
+                let h = p1.x - p0.x;
+                let m0 = h * spline_slope(self.points, i);
+                let m1 = h * spline_slope(self.points, i + 1);
+                let t2 = t * t;
+                let t3 = t2 * t;
+                // Cubic Hermite basis functions
+                let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+                let h10 = t3 - 2.0 * t2 + t;
+                let h01 = -2.0 * t3 + 3.0 * t2;
+                let h11 = t3 - t2;
+                Point2D::new(p0.x + t * h, h00 * p0.y + h10 * m0 + h01 * p1.y + h11 * m1)
+            }
             InterpolationType::CatmullRom => {
-                let p0 = if i == 0 {
-                    self.points[0]
-                } else {
-                    self.points[i - 1]
-                };
                 let p1 = self.points[i];
-                let p2 = self.points[i + 1];
-                let p3 = if i + 2 < n {
-                    self.points[i + 2]
-                } else {
-                    self.points[n - 1]
+                let mut p0 = match i.checked_sub(1) {
+                    Some(before) => self.points[before],
+                    None if self.closed => self.points[self.points.len() - 1],
+                    None => p1,
                 };
+                let p2 = self.point_after(1);
+                let mut p3 = self.point_after(2);
+                // The basis functions below have the tangents (p2 - p0) / 2
+                // and (p3 - p1) / 2. For another tension, move the outer
+                // points so that they become (1 - tension) times the distance.
+                if self.tension != 0.5 {
+                    let k = 2.0 * self.tension - 1.0;
+                    p0 = Point2D::new(p0.x + k * (p2.x - p0.x), p0.y + k * (p2.y - p0.y));
+                    p3 = Point2D::new(p3.x + k * (p1.x - p3.x), p3.y + k * (p1.y - p3.y));
+                }
                 let t2 = t * t;
                 let t3 = t2 * t;
                 let x = 0.5
@@ -509,7 +386,7 @@ impl<'a> InterpolationIter<'a> {
             }
             InterpolationType::Bezier => {
                 let p0 = self.points[i];
-                let p2 = self.points[i + 1];
+                let p2 = self.point_after(1);
                 let mid_x = (p0.x + p2.x) * 0.5;
                 let mid_y = (p0.y + p2.y) * 0.5;
                 let offset_x = (p2.y - p0.y) * self.tension * 0.2;
@@ -522,12 +399,39 @@ impl<'a> InterpolationIter<'a> {
                 let y = one_minus_t2 * p0.y + 2.0 * one_minus_t * t * p1.y + t2 * p2.y;
                 Point2D::new(x, y)
             }
-            _ => {
+            InterpolationType::Linear => {
                 let p0 = self.points[i];
-                let p1 = self.points[i + 1];
+                let p1 = self.point_after(1);
                 Point2D::new(p0.x + t * (p1.x - p0.x), p0.y + t * (p1.y - p0.y))
             }
         }
+    }
+}
+
+/// Slope `dy/dx` of the cubic spline at `points[i]`, from its neighbours.
+///
+/// Inside, the three-point estimate for uneven spacing: the mean of the slopes
+/// to both neighbours, each weighted with the distance to the other one. At
+/// the ends, the slope to the only neighbour. A neighbour at the same x, or so
+/// close that its slope is not finite, does not count; without any the slope
+/// is 0.
+fn spline_slope(points: &[Point2D], i: usize) -> f32 {
+    // Distance and slope between two points.
+    let secant = |a: Point2D, b: Point2D| {
+        let h = b.x - a.x;
+        let slope = (b.y - a.y) / h;
+        slope.is_finite().then_some((h.abs(), slope))
+    };
+    let before = if i > 0 {
+        secant(points[i - 1], points[i])
+    } else {
+        None
+    };
+    let after = points.get(i + 1).and_then(|&next| secant(points[i], next));
+    match (before, after) {
+        (Some((h0, s0)), Some((h1, s1))) => s0 + (s1 - s0) * (h0 / (h0 + h1)),
+        (Some((_, slope)), None) | (None, Some((_, slope))) => slope,
+        (None, None) => 0.0,
     }
 }
 
@@ -535,13 +439,15 @@ impl Iterator for InterpolationIter<'_> {
     type Item = Point2D;
 
     fn next(&mut self) -> Option<Point2D> {
+        let n = self.points.len();
+        let (segments, end) = if self.closed { (n, 0) } else { (n - 1, n - 1) };
         loop {
-            if self.seg + 1 >= self.points.len() {
+            if self.seg >= segments {
                 if self.finished {
                     return None;
                 }
                 self.finished = true;
-                return self.points.last().copied();
+                return Some(self.points[end]);
             }
             if self.j == 0 {
                 self.j = 1;
@@ -642,14 +548,14 @@ mod tests {
             InterpolationType::Bezier,
         ];
         for kind in kinds {
-            for n in 2..=12 {
+            for (n, closed) in (2..=12).flat_map(|n| [(n, false), (n, true)]) {
                 for subdivisions in [0u32, 1, 2, 3, 8, 16] {
                     let pts = series(n);
                     let config = InterpolationConfig {
                         interpolation_type: kind,
                         subdivisions,
                         tension: 0.7,
-                        closed: false,
+                        closed,
                     };
                     let expected = CurveInterpolator::interpolate(&pts, &config);
                     let it = InterpolationIter::new(&pts, &config).unwrap();

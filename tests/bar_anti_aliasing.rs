@@ -38,7 +38,9 @@ fn render(orientation: BarOrientation, border: bool) -> MockDisplay<Rgb888> {
     let chart = builder.build().unwrap();
     let config: ChartConfig<Rgb888> = ChartConfig {
         background_color: Some(BG),
-        margins: Margins::new(0, 0, 0, 0),
+        // The plot area `check` expects. `draw` uses these margins, not the
+        // chart's stored ones.
+        margins: Margins::all(10),
         show_grid: false,
         ..ChartConfig::default()
     };

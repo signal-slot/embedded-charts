@@ -6,24 +6,35 @@
 //!
 //! ## Example
 //!
-//! ```rust,no_run
-//! use embedded_charts::dashboard::{SimpleDashboard, GridPosition};
-//! use embedded_graphics::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
-//! use embedded_graphics::primitives::Rectangle;
+//! Drawing a chart into the panel needs the `line` feature (on by default):
 //!
-//! // Create a 2x2 dashboard
-//! let dashboard = SimpleDashboard::new(2, 2, 10);
-//! let total_viewport = Rectangle::new(Point::new(0, 0), Size::new(400, 300));
+//! ```rust
+//! # fn main() -> Result<(), embedded_charts::error::ChartError> {
+//! # #[cfg(feature = "line")]
+//! # {
+//! use embedded_charts::data_points;
+//! use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
+//! use embedded_charts::prelude::*;
+//! use embedded_graphics::{mock_display::MockDisplay, primitives::Rectangle};
+//! # use embedded_graphics::primitives::PointsIter;
 //!
-//! // Get viewport for top-left position
-//! let chart1_viewport = dashboard.get_viewport(
-//!     GridPosition::new(0, 0),
-//!     total_viewport
-//! );
+//! let mut display = MockDisplay::<Rgb565>::new();
+//! # display.set_allow_overdraw(true);
+//! # display.set_allow_out_of_bounds_drawing(true);
 //!
-//! // Draw your chart in this viewport
-//! // chart.draw(data, config, chart1_viewport, &mut display)?;
+//! // Create a 2x2 dashboard with 4 pixels between the panels
+//! let dashboard = SimpleDashboard::new(2, 2, 4);
+//! let screen = Rectangle::new(Point::zero(), Size::new(64, 64));
+//!
+//! // Get the viewport of the top-left panel and draw a chart into it
+//! let panel = dashboard.get_viewport(GridPosition::new(0, 0), screen);
+//! let chart = LineChart::new();
+//! let data = data_points![(0.0, 1.0), (1.0, 3.0), (2.0, 2.0)];
+//! chart.draw(&data, chart.config(), panel, &mut display)?;
+//! # assert!(panel.points().any(|p| display.get_pixel(p).is_some()));
+//! # }
+//! # Ok(())
+//! # }
 //! ```
 
 mod grid;

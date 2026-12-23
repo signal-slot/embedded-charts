@@ -138,16 +138,30 @@ count of set bits.
 
 The math backend of embedded-charts is a **build-time choice**; no command
 changes it. The `READY board=... backend=<backend>` line says which was built.
-Both firmwares default to `floating-point` (through micromath), the only
-backend that builds embedded-charts as `no_std` for these targets. To try
-another one, build the firmware with a different `chart-bench` feature
-(`floating-point`, `libm-math`, `fixed-point`, `cordic-math`, `integer-math`;
-`frdm-mcxa153` exposes `floating-point` as its feature; for the others edit
-the `chart-bench` dependency in the firmware's `Cargo.toml`). With
-`hardware/run.sh`, `RUN_FEATURES=<feature>` is passed to the firmware build and
-to the host reference. Backends can give different `draw=` values, so compare
-a run only with a reference of the same backend. Build the reference and the
-firmware from the same commit.
+Both firmwares default to `floating-point` (through micromath). The other
+backends are `libm-math`, `fixed-point`, `cordic-math` and `integer-math`. The
+firmwares build with `libm-math` and `cordic-math` after editing their
+`Cargo.toml`:
+
+- **Core Basic:** change `features = ["floating-point"]` of the `chart-bench`
+  dependency to the backend.
+- **MCXA153:** remove `"no_std"` from the features of the `embedded-charts`
+  dependency (it enables `floating-point`, which wins over every other
+  backend, while the `READY` line would still name the other one), add a
+  feature such as `libm-math = ["chart-bench/libm-math"]`, and make it the
+  `default` in place of `floating-point`.
+
+Neither firmware compiles with `fixed-point` or `integer-math` (their kernel
+scenarios need `f32` maths); those two work in the host reference only.
+
+`hardware/run.sh` passes `RUN_FEATURES` as `--features` to the firmware build,
+so it accepts only features the firmware crate has (`floating-point` and
+`shield` for `frdm-mcxa153`, none for `m5stack-core-basic`). Leave it unset for
+`check`: the script puts it after the `--` of the reference command, where it
+is read as a board command, so the check fails. Use a reference file instead
+(see "Checking a run without a camera"). Backends can give different `draw=`
+values, so compare a run only with a reference of the same backend. Build the
+reference and the firmware from the same commit.
 
 ## Running over USB/IP with hardware/run.sh
 
@@ -162,8 +176,9 @@ The boards are reached through serial-over-tailnet adapters over USB/IP:
 attach (an adapter that is already attached is reused and left attached),
 build the release image, flash only what changed, wait for `READY`, send the
 commands, print the protocol lines (`READY`, `SCENARIO`, `RUN`, `INFO`,
-`ERR`) up to each `END` on stdout, stop `probe-rs run` (it never exits on its
-own) or close the serial port, and detach, also on errors and Ctrl-C.
+`ERR`, `OK`, `SCN`, `OPT`) up to each `END` or `END n=<n>` on stdout (a `PANIC`
+line is printed and ends the session with a non-zero exit), stop `probe-rs run`
+(it never exits on its own) or close the serial port, and detach, also on errors and Ctrl-C.
 Progress goes to stderr.
 
 - **MCXA153:** `probe-rs run --chip MCXA153 --preverify <elf>` (needs
@@ -172,8 +187,9 @@ Progress goes to stderr.
   208 s for 21 KiB; the image is now about 24 KiB, so expect a little longer,
   not measured here); later runs with an unchanged image only verify. probe-rs sends input
   to RTT down channel 0 only from its interactive prompt, so the runner runs it
-  under util-linux `script` (a pseudo-terminal) and writes each `<cmd>\n` to
-  it. The firmware must create down channel 0 before `READY`.
+  under util-linux `script` (a pseudo-terminal) and types each command into
+  it, followed by Enter (CR). The firmware must create down channel 0 before
+  `READY`.
 - **Core Basic:** `espflash flash --chip esp32 --port <tty> <elf>` skips
   unchanged regions; the runner then opens the port raw at 115200 8N1, waits
   for `READY` (up to 15 s, then sends anyway) and sends `<cmd>\n`. The esp
@@ -182,14 +198,16 @@ Progress goes to stderr.
 ```sh
 hardware/run.sh --help
 hardware/run.sh frdm-mcxa153 std > mcxa.log
-hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=40 reps=3'
+hardware/run.sh frdm-mcxa153 'list; run kind=pie n=5 radius=30 reps=3'
 . ~/export-esp.sh; hardware/run.sh m5stack-core-basic std reps=2 > core.log
 hardware/run-selftest.sh          # tests the runner; needs no board
 ```
 
-Environment: `RUN_READY_TIMEOUT` (seconds until `READY`, flash included, 900),
-`RUN_CMD_TIMEOUT` (per command until `END`, 300), `RUN_BOOT_WAIT` (Core Basic,
-15), `RUN_FEATURES`, `RUN_ADAPTER`, `RUN_BUSID`, `RUN_PORT`, `RUN_NO_ATTACH=1`
+Environment: `RUN_READY_TIMEOUT` (MCXA153: seconds until `READY`, flash
+included, 900), `RUN_CMD_TIMEOUT` (per command until `END`, 300),
+`RUN_BOOT_WAIT` (Core Basic, 15), `RUN_FEATURES` (see "Math backend"),
+`RUN_FW_FEATURES` (features for the firmware build only, for example `shield`),
+`RUN_ADAPTER`, `RUN_BUSID`, `RUN_PORT`, `RUN_NO_ATTACH=1`
 (probe or port is local), `RUN_KEEP_ATTACHED=1`, `RUN_ELF`, `RUN_RAWLOG`. Without
 the script, in the crate directory: `cargo run --release` (MCXA153, via the
 `probe-rs run` runner, opens RTT) or `. ~/export-esp.sh; cargo run --release`
@@ -210,7 +228,7 @@ summary, and exits 0 only if all match. `cycles`, `us` and `stack` are not
 compared. The reference is made by
 
 ```sh
-cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <board> [--features <backend>]
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <board>
 ```
 
 which prints the READY line, the standard `RUN` lines (`cycles=- us=- stack=-`;
@@ -219,8 +237,19 @@ board. No golden values are committed: build the reference from the same
 commit and backend as the firmware image. If a `draw` or `fnv` differs,
 suspect the backend first (the MCXA153 uses soft-float, the ESP32 a
 single-precision FPU; both are IEEE-754 for `+ - * /`), then the commit. A
-`run kind=...` command with other parameters can be checked the same way if
-the reference is given the same command (`... -- <board> <command>`).
+`run kind=...` command with other parameters can be checked too: write the
+reference for the same command (`... -- <board> <command>`) to a file and pass
+it as `<reference-file>`.
+
+For another backend, make the reference file yourself (do not set
+`RUN_FEATURES`; `floating-point` is a default feature of `chart-bench` and has
+to be switched off):
+
+```sh
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --no-default-features --features libm-math \
+    --example reference -- frdm-mcxa153 > ref.log
+hardware/run.sh check frdm-mcxa153 mcxa.log ref.log
+```
 
 ## Image sizes
 

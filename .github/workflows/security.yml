@@ -6,6 +6,13 @@ on:
     - cron: '0 2 * * *'
   push:
     branches: [ main, develop ]
+    # Same list as pull_request below: the daily schedule finds new advisories,
+    # so other pushes need no run (and no wait for runners).
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'deny.toml'
+      - '.github/workflows/security.yml'
   pull_request:
     branches: [ main, develop ]
     # Only when the dependency set or its policy changes.
@@ -78,6 +85,8 @@ jobs:
 
   supply-chain:
     name: Supply Chain Security
+    # Report only (the analysis has continue-on-error), so once a day is enough.
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7

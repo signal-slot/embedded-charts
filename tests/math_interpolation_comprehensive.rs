@@ -417,9 +417,7 @@ fn test_edge_preservation() {
 
 #[test]
 #[cfg(feature = "std")]
-fn test_performance_characteristics() {
-    use std::time::Instant;
-
+fn test_interpolation_values_at_knots_and_midpoints() {
     // Create test data sets of different sizes
     let sizes = [10, 25, 40];
 
@@ -443,15 +441,51 @@ fn test_performance_characteristics() {
                 .with_tension(0.5)
                 .with_closed(false);
 
-            let start = Instant::now();
             let result = CurveInterpolator::interpolate(&points, &config).unwrap();
-            let duration = start.elapsed();
-
-            println!("{interpolation_type:?} interpolation with {size} points took {duration:?}");
 
             assert!(result.len() > points.len());
-            // Performance assertion: should complete in reasonable time
-            assert!(duration.as_millis() < 100, "Interpolation too slow");
+            assert_eq!(result.len(), (size - 1) * 4 + 1);
+            // Every fourth point is an input point
+            for (i, point) in points.iter().enumerate() {
+                assert_eq!(result[i * 4], *point, "{interpolation_type:?} knot {i}");
+            }
+            // The point halfway through each segment
+            for i in 0..size - 1 {
+                let (p1, p2) = (points[i], points[i + 1]);
+                let mid = result[i * 4 + 2];
+                let (mid_x, mid_y) = ((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
+                let (x, y) = match interpolation_type {
+                    InterpolationType::Linear => (mid_x, mid_y),
+                    InterpolationType::CatmullRom => {
+                        // The end points stand in for the missing neighbours
+                        let p0 = points[i.saturating_sub(1)];
+                        let p3 = points[(i + 2).min(size - 1)];
+                        (
+                            (9.0 * (p1.x + p2.x) - p0.x - p3.x) / 16.0,
+                            (9.0 * (p1.y + p2.y) - p0.y - p3.y) / 16.0,
+                        )
+                    }
+                    // Halfway to the control point, which tension 0.5 puts a
+                    // tenth of the chord away from the middle of the chord
+                    InterpolationType::Bezier => {
+                        (mid_x + (p2.y - p1.y) * 0.05, mid_y - (p2.x - p1.x) * 0.05)
+                    }
+                    // Evenly spaced in x, and close to the sampled sine
+                    _ => (mid_x, (mid_x * 2.0).sin() * 10.0),
+                };
+                let tolerance = match interpolation_type {
+                    InterpolationType::CubicSpline => 0.2,
+                    _ => 1e-4,
+                };
+                // Not checked: y in the end segments of the cubic spline, where
+                // its end slopes pull it away from the sine
+                let check_y = *interpolation_type != InterpolationType::CubicSpline
+                    || (i > 0 && i < size - 2);
+                assert!(
+                    (mid.x - x).abs() < 1e-4 && (!check_y || (mid.y - y).abs() < tolerance),
+                    "{interpolation_type:?} segment {i} of {size}: {mid:?}, expected ({x}, {y})"
+                );
+            }
         }
     }
 }

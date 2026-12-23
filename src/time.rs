@@ -119,7 +119,7 @@ where
     ///
     /// # Example
     ///
-    /// ```rust,no_run
+    /// ```rust
     /// use embedded_charts::time::MonotonicTimeProvider;
     ///
     /// // Example with a hypothetical hardware timer
@@ -157,21 +157,26 @@ where
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use embedded_charts::time::{MonotonicTimeProvider, Microseconds};
+    /// The type in `MonotonicTimeProvider::<fn() -> u64>` is needed because
+    /// this function belongs to an `impl` block whose timer type it does not
+    /// use, so the compiler cannot infer it (any `Fn() -> u64` type will do).
     ///
-    /// // Mock hardware timer function
+    /// ```rust
+    /// use embedded_charts::time::{MonotonicTimeProvider, TimeProvider};
+    ///
+    /// // Stand-in for reading a hardware counter; it always returns 5000 ticks
     /// fn hardware_timer_get_ticks() -> u64 {
-    ///     // Mock implementation - in real use, this would read from hardware
-    ///     1000
+    ///     5_000
     /// }
     ///
-    /// // Example with a 1MHz timer (1,000,000 ticks per second)
-    /// // let get_ticks = || hardware_timer_get_ticks();
-    /// // let timer = MonotonicTimeProvider::from_ticks(get_ticks, 1_000_000);
+    /// // A 1 MHz timer (1,000,000 ticks per second)
+    /// let mut timer =
+    ///     MonotonicTimeProvider::<fn() -> u64>::from_ticks(hardware_timer_get_ticks, 1_000_000);
+    /// assert_eq!(timer.current_time_ms(), 5);
     ///
-    /// // Use the timer to get current time
-    /// // let current_time = timer.now();
+    /// // Milliseconds since the previous call (here: since creation)
+    /// let elapsed_ms = timer.elapsed_ms();
+    /// assert_eq!(elapsed_ms, 0); // the stand-in counter does not advance
     /// ```
     pub fn from_ticks<G>(
         get_ticks: G,
