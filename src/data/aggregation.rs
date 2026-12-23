@@ -56,7 +56,8 @@
 //! ```
 //!
 //! ## Uniform Downsampling
-//! Simple algorithm that takes every Nth point:
+//! Simple algorithm that takes evenly spaced points, by default including the
+//! first and the last one:
 //! ```rust
 //! use embedded_charts::prelude::*;
 //! use embedded_charts::data::aggregation::*;
@@ -223,9 +224,15 @@ impl Default for AggregationConfig {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DownsamplingConfig {
-    /// Maximum number of points in the output
+    /// Maximum number of points in the output; 0 gives an empty output
     pub max_points: usize,
     /// Whether to preserve first and last points exactly
+    ///
+    /// With `max_points` 1 only the first point is kept. When this is off,
+    /// uniform downsampling takes every Nth point from the first one on and
+    /// usually stops short of the last. LTTB always keeps the first point, and
+    /// then leaves out the last one, so it returns one point fewer (with
+    /// `max_points` 2 it returns the first and the last point either way).
     pub preserve_endpoints: bool,
     /// Threshold below which no downsampling is performed
     pub min_reduction_ratio: f32,
@@ -324,7 +331,11 @@ pub trait DataAggregation: DataSeries {
         config: &DownsamplingConfig,
     ) -> DataResult<StaticDataSeries<Self::Item, N>>;
 
-    /// Downsample data using uniform sampling (every Nth point)
+    /// Downsample data using uniform sampling (evenly spaced points)
+    ///
+    /// With [`DownsamplingConfig::preserve_endpoints`] (the default) the output
+    /// holds the first and the last point and evenly spaced points between
+    /// them; without it, every Nth point starting at the first.
     ///
     /// # Arguments
     /// * `config` - Configuration for the downsampling operation
@@ -548,6 +559,10 @@ where
             return self.copy_into(out);
         }
 
+        if config.max_points == 0 {
+            return Ok(());
+        }
+
         // Check reduction ratio
         let reduction_ratio = data_len as f32 / config.max_points as f32;
         if reduction_ratio < config.min_reduction_ratio {
@@ -652,6 +667,28 @@ where
         }
 
         let points = self.as_slice();
+
+        if config.preserve_endpoints && config.max_points > 1 {
+            // Point i is round(i * (len - 1) / (max_points - 1)). Stepping by
+            // the quotient and carrying the remainder keeps this exact and
+            // free of overflow; it ends on the last point.
+            let intervals = config.max_points - 1;
+            let step = (data_len - 1) / intervals;
+            let remainder = (data_len - 1) % intervals;
+            let mut idx = 0;
+            let mut carry = intervals / 2;
+            out.push(points[0])?;
+            for _ in 0..intervals {
+                idx += step;
+                carry += remainder;
+                if carry >= intervals {
+                    carry -= intervals;
+                    idx += 1;
+                }
+                out.push(points[idx])?;
+            }
+            return Ok(());
+        }
 
         // Calculate step size
         let step = data_len as f32 / config.max_points as f32;
