@@ -570,14 +570,13 @@ where
         // Calculate bucket size for intermediate points
         let bucket_size = (data_len - 2) as f32 / (config.max_points - 2) as f32;
         let mut bucket_start = 1.0;
+        let mut selected_idx = 0;
 
         // Process each bucket
         for _i in 1..(config.max_points - 1) {
             let bucket_end = bucket_start + bucket_size;
-            #[cfg(feature = "std")]
-            let start_idx = bucket_start.floor() as usize;
-            #[cfg(not(feature = "std"))]
-            let start_idx = bucket_start.floor() as usize;
+            // Neighbouring buckets can share a point; do not select it twice
+            let start_idx = (bucket_start.floor() as usize).max(selected_idx + 1);
             #[cfg(feature = "std")]
             let end_idx = (bucket_end.ceil() as usize).min(data_len - 1);
             #[cfg(not(feature = "std"))]
@@ -599,22 +598,23 @@ where
             #[cfg(not(feature = "std"))]
             let next_end_idx = (next_bucket_end.ceil() as usize).min(data_len);
 
-            let avg_next = if next_start_idx < next_end_idx && next_end_idx <= data_len {
-                self.calculate_average_point(&points[next_start_idx..next_end_idx])?
+            let next_bucket = if next_start_idx < next_end_idx && next_end_idx <= data_len {
+                &points[next_start_idx..next_end_idx]
             } else {
-                points[data_len - 1] // Use last point if no next bucket
+                &points[data_len - 1..] // Use last point if no next bucket
             };
+
+            // Previous selected point; the triangles are measured from it
+            let previous = out.as_slice()[out.len() - 1];
+            let avg_next = Self::average_offset(&previous, next_bucket);
 
             // Find point in current bucket that forms largest triangle
             let mut max_area = -1.0;
-            let mut selected_idx = start_idx;
+            selected_idx = start_idx;
 
             for (j_offset, j) in (start_idx..end_idx).enumerate() {
-                let area = self.calculate_triangle_area(
-                    &out.as_slice()[out.len() - 1], // Previous selected point
-                    &points[j],                     // Current candidate
-                    &avg_next,                      // Average of next bucket
-                );
+                let area =
+                    Self::calculate_triangle_area(Self::offset(&previous, &points[j]), avg_next);
 
                 if area > max_area {
                     max_area = area;
@@ -758,40 +758,35 @@ where
         }
     }
 
-    /// Calculate the average point of a group for LTTB algorithm
-    fn calculate_average_point(&self, points: &[T]) -> DataResult<T> {
-        if points.is_empty() {
-            return Err(DataError::InsufficientData);
-        }
-
-        let mut sum_x: f32 = points[0].x().into();
-        let mut sum_y: f32 = points[0].y().into();
-
-        for point in points.iter().skip(1) {
-            sum_x += point.x().into();
-            sum_y += point.y().into();
-        }
-
-        let count = points.len() as f32;
-        let avg_x = T::X::from(sum_x / count);
-        let avg_y = T::Y::from(sum_y / count);
-
-        Ok(T::new(avg_x, avg_y))
+    /// `point - origin` as `(dx, dy)`.
+    fn offset(origin: &T, point: &T) -> (f32, f32) {
+        let (ox, oy): (f32, f32) = (origin.x().into(), origin.y().into());
+        let (x, y): (f32, f32) = (point.x().into(), point.y().into());
+        (x - ox, y - oy)
     }
 
-    /// Calculate triangle area for LTTB algorithm
-    fn calculate_triangle_area(&self, a: &T, b: &T, c: &T) -> f32 {
-        let ax: f32 = a.x().into();
-        let ay: f32 = a.y().into();
-        let bx: f32 = b.x().into();
-        let by: f32 = b.y().into();
-        let cx: f32 = c.x().into();
-        let cy: f32 = c.y().into();
+    /// Average of `points`, as an offset from `origin`, for LTTB.
+    ///
+    /// Averaging the offsets instead of the coordinates keeps the sum small, so
+    /// it stays accurate for points far from zero. `points` must not be empty.
+    fn average_offset(origin: &T, points: &[T]) -> (f32, f32) {
+        let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
+        for point in points {
+            let (dx, dy) = Self::offset(origin, point);
+            sum_x += dx;
+            sum_y += dy;
+        }
+        let count = points.len() as f32;
+        (sum_x / count, sum_y / count)
+    }
 
-        // Calculate area using cross product formula: 0.5 * |det([[ax, ay, 1], [bx, by, 1], [cx, cy, 1]])|
-        let det = ax * (by - cy) + bx * (cy - ay) - cx * (ay - by);
-
-        det.abs() * 0.5
+    /// Area of the triangle `a`, `b`, `c` for LTTB, with `b` and `c` given as
+    /// offsets from `a`: half the cross product of the two sides.
+    ///
+    /// Working from offsets makes the result independent of where the triangle
+    /// lies, up to the resolution of the coordinates themselves.
+    fn calculate_triangle_area(b: (f32, f32), c: (f32, f32)) -> f32 {
+        (b.0 * c.1 - c.0 * b.1).abs() * 0.5
     }
 }
 
