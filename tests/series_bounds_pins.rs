@@ -413,12 +413,10 @@ fn multi_series_bounds_function() {
     ];
     let b = calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap();
     assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (-3.0, 5.0, -7.0, 2.0));
-    // an empty series anywhere is an error, even after the first
+    // an empty series is skipped
     let s = vec![vec![Point2D::new(0.0, 0.0)], vec![]];
-    assert_eq!(
-        calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap_err(),
-        DataError::InsufficientData
-    );
+    let b = calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap();
+    assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (0.0, 0.0, 0.0, 0.0));
 }
 
 #[test]
@@ -447,7 +445,7 @@ fn with_padding_exact() {
         b.with_padding(50.0),
         DataBounds::new(-5.0, 15.0, -8.0, 8.0).unwrap()
     );
-    // negative padding shrinks; may produce inverted bounds (no validation)
+    // negative padding shrinks, to the centre at most
     let s = b.with_padding(-50.0);
     assert_eq!((s.min_x, s.max_x, s.min_y, s.max_y), (5.0, 5.0, 0.0, 0.0));
     // degenerate range stays put
@@ -464,17 +462,9 @@ fn nice_bounds_equal_min_max_and_zero() {
     assert_eq!(e.nice_bounds(), e);
 }
 
-// Without any math backend feature nice_bounds uses a degenerate fallback.
-#[cfg(any(
-    feature = "floating-point",
-    feature = "libm-math",
-    feature = "fixed-point",
-    feature = "cordic-math",
-    feature = "integer-math"
-))]
 #[test]
 fn nice_bounds_exact_round_ranges() {
-    // A range that is already 1/2/5/10 * 10^k keeps its width, centred.
+    // A range whose ends are already on the step does not move.
     let b: FloatBounds = DataBounds::new(0.0, 10.0, 0.0, 100.0).unwrap();
     assert_eq!(b.nice_bounds(), b);
     let b: FloatBounds = DataBounds::new(0.0, 2.0, 0.0, 5.0).unwrap();
@@ -482,22 +472,21 @@ fn nice_bounds_exact_round_ranges() {
         b.nice_bounds(),
         DataBounds::new(0.0, 2.0, 0.0, 5.0).unwrap()
     );
-    // Non-round ranges grow to the next 1/2/5/10 step, centred.
+    // Steps of 0.5 and 1: both ends are on them already.
     let b: FloatBounds = DataBounds::new(0.0, 3.0, 0.0, 6.0).unwrap();
+    assert_eq!(b.nice_bounds(), b);
+    // Ends off the step are rounded outwards, each on its own.
+    let b: FloatBounds = DataBounds::new(-100.0, -10.0, -50.0, -5.0).unwrap();
     assert_eq!(
         b.nice_bounds(),
-        DataBounds::new(-1.0, 4.0, -2.0, 8.0).unwrap()
+        DataBounds::new(-100.0, 0.0, -50.0, 0.0).unwrap()
     );
-    let b: FloatBounds = DataBounds::new(-100.0, -10.0, -50.0, -5.0).unwrap();
-    let n = b.nice_bounds();
-    assert_eq!((n.width(), n.height()), (100.0, 50.0));
-    assert_eq!(
-        ((n.min_x + n.max_x) / 2.0, (n.min_y + n.max_y) / 2.0),
-        (-55.0, -27.5)
-    );
-    // crossing zero
+    // crossing zero: the step for -5..5 is 2, for -10..10 it is 5
     let b: FloatBounds = DataBounds::new(-5.0, 5.0, -10.0, 10.0).unwrap();
-    assert_eq!(b.nice_bounds(), b);
+    assert_eq!(
+        b.nice_bounds(),
+        DataBounds::new(-6.0, 6.0, -10.0, 10.0).unwrap()
+    );
 }
 
 #[cfg(feature = "floating-point")]
@@ -518,8 +507,5 @@ fn nice_bounds_awkward_ranges_float_backend() {
     let b: FloatBounds = DataBounds::new(1.2, 8.7, 2.3, 17.8).unwrap();
     let n = b.nice_bounds();
     assert_eq!(w(n), (10.0, 20.0));
-    // the power-of-ten divisor is computed approximately, so allow float noise
-    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    assert!(near(n.min_x, -0.05) && near(n.max_x, 9.95), "{:?}", n);
-    assert!(near(n.min_y, 0.05) && near(n.max_y, 20.05), "{:?}", n);
+    assert_eq!(n, DataBounds::new(0.0, 10.0, 0.0, 20.0).unwrap());
 }
