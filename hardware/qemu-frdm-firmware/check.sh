@@ -5,6 +5,8 @@
 # (chart-bench), limits every stack= value and checks the answer to an over-long
 # line. A pass is not an on-board result, and the cycle counts in the log are
 # not measurements.
+# Before the build, settings-check.sh compares the build settings of this crate
+# with the firmware's.
 #
 #   check.sh                             build, run in QEMU, compare
 #   check.sh --compare LOG [EXPECTED]    compare a saved log only
@@ -18,7 +20,8 @@
 # wrong usage.
 #
 # Needs: cargo, the Rust target thumbv8m.main-none-eabi, qemu-system-arm,
-# timeout. --compare needs only cargo, for the host reference.
+# timeout, python3 3.11 or later. --compare needs only cargo, for the host
+# reference.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -359,6 +362,9 @@ qemu_timeout=${QEMU_TIMEOUT:-60}
 for tool in cargo rustc timeout "$qemu"; do
     command -v "$tool" >/dev/null || missing "$tool"
 done
+
+echo "== build settings, compared with ../frdm-mcxa153"
+"$here/settings-check.sh"
 
 # A relative LOG is relative to the caller's directory, not to this one.
 log=${LOG:-}
