@@ -1,5 +1,8 @@
 use std::path::PathBuf;
 
+use chart_bench::{draw_scenario, M5STACK_CORE_BASIC};
+use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
+
 fn out_dir() -> PathBuf {
     let base = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -60,4 +63,30 @@ fn renders_all_frames() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The line, bar and pie references are the chart-bench scenarios the firmware
+/// draws (profile `M5STACK_CORE_BASIC`), pixel for pixel below the label strip.
+#[test]
+fn chart_references_are_the_chart_bench_scenarios() {
+    let mut differing = Vec::new();
+    for scenario in &M5STACK_CORE_BASIC.standard {
+        let name = scenario.kind.as_str();
+        // chart-bench's own picture of the scenario, on a black panel.
+        let mut want = camera_ref::Frame::new();
+        assert!(
+            draw_scenario(&M5STACK_CORE_BASIC, scenario, &mut want),
+            "{name}"
+        );
+        assert!(want.px.iter().any(|&c| c != Rgb565::BLACK), "{name} empty");
+        let (got, _) = camera_ref::render_scenario(name).unwrap();
+        let first = (camera_ref::STRIP_H * camera_ref::WIDTH) as usize;
+        let n = got.px[first..]
+            .iter()
+            .zip(&want.px[first..])
+            .filter(|(a, b)| a != b)
+            .count();
+        differing.push((name, n));
+    }
+    assert_eq!(differing, [("line", 0), ("bar", 0), ("pie", 0)]);
 }

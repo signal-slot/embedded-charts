@@ -1,8 +1,7 @@
 //! The binary's output, pinned. The M5Stack output (no `--screen`, or
-//! `--screen m5stack-core-basic`) must stay byte-identical to the output from
-//! before `--screen` existed: the stdout text and every PNG file's bytes.
-//! The pie pins were updated since, when the chart's centre pixel got a slice
-//! colour.
+//! `--screen m5stack-core-basic`) must stay byte-identical: the stdout text and
+//! every PNG file's bytes. The pie pins were updated when the chart's centre
+//! pixel got a slice colour.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -53,12 +52,14 @@ fn files(dir: &Path) -> Vec<(String, u32)> {
     v
 }
 
-/// What `camera-ref --out m5` printed before `--screen` was added.
+/// What `camera-ref --out m5` prints. All but `line`, `bar` and `pie` are as
+/// before `--screen` was added; `line` and `bar` changed when they began to be
+/// drawn by chart-bench (see `tests/render.rs`), `pie` with its centre pixel.
 fn m5_stdout(d: &str) -> String {
     [
         ("boot", "00000000"),
-        ("line", "cb6eab4e"),
-        ("bar", "b6d4238d"),
+        ("line", "8915f7c0"),
+        ("bar", "5ac5d1c5"),
         ("pie", "69785164"),
         ("k_sqrt", "e9b91b4a"),
         ("k_sin", "4aed209c"),
@@ -71,17 +72,19 @@ fn m5_stdout(d: &str) -> String {
     .collect()
 }
 
-/// PNG bytes written by `camera-ref --out m5` before `--screen` was added.
-/// `bar.png` is newer: bars now start at zero.
+/// PNG bytes written by `camera-ref --out m5`. `line.png`, `bar.png` and
+/// `pie.png` are newer than the rest: line and bar are chart-bench's charts now,
+/// with 16 px bars and line data that no longer wraps in `u8` from point 37,
+/// and the pie's centre pixel has a slice colour.
 const M5_FILES: [(&str, u32); 9] = [
-    ("bar.png", 0x960b_cdf6),
+    ("bar.png", 0xb595_b553),
     ("boot.png", 0x47b8_e6f0),
     ("k_cos.png", 0x3d1e_ccd1),
     ("k_line.png", 0xd338_6c57),
     ("k_rect.png", 0x58cf_1a7e),
     ("k_sin.png", 0x66d6_67cd),
     ("k_sqrt.png", 0xdcb2_7a25),
-    ("line.png", 0x6305_bd8b),
+    ("line.png", 0x45a7_2bf7),
     ("pie.png", 0xdfa5_97c5),
 ];
 
