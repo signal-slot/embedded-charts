@@ -3,8 +3,9 @@ name = "m5stack-core-basic-demo"
 version = "0.0.0"
 edition = "2021"
 publish = false
-# The installed esp toolchain; the resolver picks crate versions that build on it.
-rust-version = "1.97"
+# The locked esp crates need the esp toolchain 1.100 or newer (espup). With
+# edition 2021, `cargo update` does not use this value to pick versions.
+rust-version = "1.100"
 description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 320x240 over SPI) without an allocator or a frame buffer"
 
 [dependencies]
