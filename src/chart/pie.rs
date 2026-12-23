@@ -1,6 +1,6 @@
 //! Pie chart implementation.
 
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
+use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use crate::math::Math;
@@ -1397,10 +1397,11 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
     pub fn with_title(mut self, title: &str) -> Self {
-        if let Ok(title_string) = heapless::String::try_from(title) {
-            self.config.title = Some(title_string);
-        }
+        self.config.title = Some(shortened_title(title));
         self
     }
 

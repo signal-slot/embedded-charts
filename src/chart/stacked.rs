@@ -7,7 +7,7 @@
 use crate::animation::Interpolatable;
 #[cfg(feature = "animations")]
 use crate::chart::traits::AnimatedChart;
-use crate::chart::traits::{Chart, ChartConfig, Margins};
+use crate::chart::traits::{shortened_title, Chart, ChartConfig, Margins};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use embedded_graphics::{
@@ -728,9 +728,13 @@ where
     /// Set the chart title
     ///
     /// Stored in the chart's config: `draw` uses it only when
-    /// `chart.config()` is the config passed to it.
+    /// `chart.config()` is the config passed to it. This chart does not draw
+    /// the title.
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
     pub fn with_title(mut self, title: &str) -> Self {
-        self.config.title = heapless::String::try_from(title).ok();
+        self.config.title = Some(shortened_title(title));
         self
     }
 
@@ -1184,9 +1188,13 @@ where
     /// Set the chart title
     ///
     /// Stored in the chart's config: `draw` uses it only when
-    /// `chart.config()` is the config passed to it.
+    /// `chart.config()` is the config passed to it. This chart does not draw
+    /// the title.
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
     pub fn with_title(mut self, title: &str) -> Self {
-        self.config.title = heapless::String::try_from(title).ok();
+        self.config.title = Some(shortened_title(title));
         self
     }
 

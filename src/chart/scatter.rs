@@ -6,7 +6,7 @@
 
 use crate::axes::traits::Axis;
 use crate::chart::traits::AxisChart;
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
+use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
 use crate::data::bounds::calculate_bounds;
 use crate::data::{DataBounds, DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
@@ -1424,9 +1424,13 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
-        self.config.title =
-            Some(heapless::String::try_from(title).unwrap_or_else(|_| heapless::String::new()));
+        self.config.title = Some(shortened_title(title));
         self
     }
 
