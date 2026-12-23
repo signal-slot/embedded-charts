@@ -7,11 +7,11 @@
 //! release image must stay within 28 KiB of text+data (see
 //! `.cargo/config.toml` and `[profile.release]`), so reply strings are short.
 //!
-//! Boot output, in this order and nothing else: the clock line, the `sizes`
-//! line, chart-bench's banner `READY board=frdm-mcxa153 backend=<backend>`,
-//! then `READY frdm-mcxa153`. No scenario runs before `READY`, so every
-//! `RUN` line a host sees comes from a command. The 128-byte down channel
-//! holds the longest command (80 bytes plus newline) in one piece.
+//! Boot output, in this order and nothing else: the clock line
+//! (`embedded-charts FRDM-MCXA153 128x64 1bpp clock=<dwt|systick> msp=<hex>`),
+//! chart-bench's `READY board=frdm-mcxa153 backend=<backend>`, then `READY
+//! frdm-mcxa153`. No scenario runs before `READY`, so every `RUN` line comes
+//! from a command. The 128-byte down channel holds 80 bytes plus newline.
 //!
 //! # Two protocols on one line reader
 //!

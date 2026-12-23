@@ -22,9 +22,9 @@ pub fn init() -> St7789 {
     d
 }
 
-/// What a command line drew, as the label for the strip: the scenario name
-/// (`scns[scn]`) after `run <1..=1000>`, the kind after `run kind=<line|bar|pie>`
-/// (further parameters allowed), and `None` for every other line.
+/// What a command line drew, as the strip label: the scenario name (`scns[scn]`)
+/// after `run <1..=1000>`, the kind after `run kind=<line|bar|pie> ...`, else
+/// `None`. Success is not checked: some `run` lines answered `ERR` get one too.
 pub fn run_name<'a>(line: &'a [u8], scns: &[&'a str], scn: usize) -> Option<&'a [u8]> {
     let mut t = line.split(|&b| b == b' ').filter(|t| !t.is_empty());
     if t.next()? != b"run" {
