@@ -434,7 +434,9 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Legend<C> for 
 /// `pattern`, then `marker` centred on it.
 ///
 /// The line covers the pixels of a 1-px stroked `Line` from `(x + 2, y)` to
-/// `(x + width - 2, y)`, where `y` is the vertical centre of `bounds`.
+/// `(x + width - 2, y)`, where `y` is the vertical centre of `bounds`. Bounds
+/// narrower than 3 px get a line over their whole width, and bounds of zero
+/// width or height get none.
 pub(crate) fn draw_line_symbol<C, D>(
     bounds: Rectangle,
     color: C,
@@ -468,9 +470,17 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
+    if bounds.size.width == 0 || bounds.size.height == 0 {
+        return Ok(());
+    }
     let y = clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
-    let a = clamp_i32(bounds.top_left.x as i64 + 2);
-    let b = clamp_i32(bounds.top_left.x as i64 + bounds.size.width as i64 - 2);
+    // The 2-px inset would leave bounds narrower than 3 px.
+    let (from, to) = match bounds.size.width {
+        width @ 1..=2 => (0, i64::from(width) - 1),
+        width => (2, i64::from(width) - 2),
+    };
+    let a = clamp_i32(bounds.top_left.x as i64 + from);
+    let b = clamp_i32(bounds.top_left.x as i64 + to);
     let (left, right) = if a <= b { (a, b) } else { (b, a) };
     let width = (right as i64 - left as i64 + 1).min(u32::MAX as i64) as u32;
     let mut span = |x: i32, len: u32| {
