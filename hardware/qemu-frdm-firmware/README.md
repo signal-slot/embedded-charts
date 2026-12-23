@@ -16,12 +16,14 @@ in the emulator are not measurements.
 ```
 
 Needs `qemu-system-arm` and the Rust target `thumbv8m.main-none-eabi`
-(`rustup target add thumbv8m.main-none-eabi`). Exit status: 0 all ten variants
-match; 1 a wrong value, a missing or extra run, `ERR`, `PANIC`, `HARDFAULT`, a
-timeout, or a build or QEMU failure; 2 a tool is missing.
+(`rustup target add thumbv8m.main-none-eabi`). Exit status: 0 everything
+matches; 1 a wrong value, a missing or extra run or answer, a `stack=` value
+missing or over the limit, an unexpected `ERR`, `PANIC`, `HARDFAULT`, a timeout,
+or a build or QEMU failure; 2 a tool is missing.
 
 `LOG=<file> ./check.sh` saves the emulator's output, and
-`./check.sh --compare <file>` compares a saved log again without building.
+`./check.sh --compare <file>` compares a saved log again without building the
+firmware (it still needs `cargo`, for the host reference of the charts).
 The comparison expects exactly the command list of this check (25 runs per
 variant), so it is not a checker for logs from a board.
 
@@ -45,13 +47,46 @@ Different:
   an MPU and TrustZone, and the boot ROM, clocks, RTT, cycle counter (the
   firmware falls back to SysTick: `clock=systick`) and flashing are not
   covered.
-- Only the `k_*` scenarios run; `line`, `bar` and `pie` do not. The `shield`
-  feature is declared but not built.
+- The `shield` feature is declared but not built.
 
 `Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo/config.toml` are copies.
 When the firmware's dependencies, features, profile or flags change, change
 them here too; `check.sh` does not compare them. For the lock file, copy
 `../frdm-mcxa153/Cargo.lock` here and run `cargo build --release` once.
+
+## Charts, stack and over-long line
+
+After the kernels, the command list runs:
+
+| Command | What it covers |
+|---|---|
+| `std` | the standard line, bar and pie charts |
+| `run kind=line n=1`, `n=256` | the smallest and largest line chart |
+| `run kind=bar n=256` | the largest bar chart |
+| `run kind=pie n=16 radius=1`, `radius=32` | the most slices, at both radius limits |
+| `scn line`, `run 2` | the deepest stack path |
+| a line of 81 bytes | must answer `ERR line too long`, `END` |
+| `run kind=bar n=1` | the firmware still answers after that |
+
+Every `RUN board=` line must equal the host's on `name`, `kind`, `n`, `radius`,
+`ok`, `draw`, `fnv` and `lit`. The check computes the host's lines while it runs,
+with `chart-bench`'s `reference` example from the same commit, so no chart value
+is stored and an intended change to the drawing needs no update here. The runs
+of `scn line` must have the `fnv` and `lit` of the standard `line32` chart.
+
+A comparison like this does not see a change that draws the firmware and the
+host differently from before, but the same as each other.
+
+Every `RUN` line, the kernel ones included, needs a `stack=` value below 8192
+bytes. The exact values depend on the compiler and are not compared. The
+firmware does not notice a stack overflow and can still report `ok=1` with a
+wrong checksum, so this limit and the comparisons are the only signs of one.
+
+The one `ERR line too long` after the 81-byte line is expected; any other `ERR`
+fails. The command list is in [`rtt-target/`](rtt-target/src/lib.rs) and, from
+`std` on, again in `check.sh` (`chart_commands`): change both together. The
+stand-in prints `# cmd: <line>` before each command so that each answer can be
+matched to it.
 
 ## Expected values
 
