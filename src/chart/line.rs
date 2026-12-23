@@ -236,8 +236,9 @@ pub struct LineChartStyle<C: PixelColor> {
     ///
     /// When set, the polyline (the smoothed curve when `smooth` is on) is
     /// drawn with per-pixel coverage blended against the configured
-    /// background color instead of with hard Bresenham strokes. See
-    /// [`crate::render::aa::AntiAlias`].
+    /// background color instead of with hard Bresenham strokes. Where the
+    /// line lies on the area fill of this chart it is blended against
+    /// `fill_color` instead. See [`crate::render::aa::AntiAlias`].
     #[cfg(feature = "anti-aliasing")]
     pub anti_alias: Option<crate::render::aa::AntiAlias<C>>,
 }
@@ -357,6 +358,220 @@ fn finite_runs(
     points: &[crate::data::point::Point2D],
 ) -> impl Iterator<Item = &[crate::data::point::Point2D]> {
     points.split(|p| !is_finite(p))
+}
+
+/// The columns and rows an area fill may cover: the plot area.
+#[derive(Clone, Copy)]
+struct FillArea {
+    left: i32,
+    right: i32,
+    top: i32,
+    /// Last row of every filled column.
+    baseline: i32,
+}
+
+impl FillArea {
+    /// `None` for a plot area without pixels.
+    fn new(plot: Rectangle) -> Option<Self> {
+        if plot.size.width == 0 || plot.size.height == 0 {
+            return None;
+        }
+        // The area is within the viewport, which `draw` bounds, so these
+        // fit `i32`; saturate anyway.
+        let end =
+            |start: i32, len: u32| start.saturating_add(i32::try_from(len - 1).unwrap_or(i32::MAX));
+        Some(Self {
+            left: plot.top_left.x,
+            right: end(plot.top_left.x, plot.size.width),
+            top: plot.top_left.y,
+            baseline: end(plot.top_left.y, plot.size.height),
+        })
+    }
+
+    /// First filled row of column `x` below the segment `p1`-`p2` that spans
+    /// it (only the baseline without one), or `None` if the column is not
+    /// filled.
+    ///
+    /// The one place that decides where the fill ends, for the fill and for
+    /// the anti-aliased line over it.
+    fn column_top(&self, x: i32, segment: Option<(Point, Point)>) -> Option<i32> {
+        if x < self.left || x > self.right {
+            return None;
+        }
+
+        let mut curve_y = self.baseline;
+        if let Some((p1, p2)) = segment {
+            if p1.x == p2.x {
+                curve_y = p1.y.min(p2.y);
+            } else {
+                // Linear interpolation between adjacent points, rounded
+                // towards negative infinity in integers, so that the
+                // edge is the same wherever the chart sits (also above
+                // y = 0).
+                let dx = i64::from(p2.x) - i64::from(p1.x);
+                let num = (i64::from(x) - i64::from(p1.x)) * i64::from(p2.y - p1.y);
+                curve_y = p1.y + (num * dx.signum()).div_euclid(dx.abs()) as i32;
+            }
+        }
+
+        // Clip curve_y to chart area
+        let top = curve_y.clamp(self.top, self.baseline);
+        stroke_width_for(Point::new(x, top), Point::new(x, self.baseline), 1).map(|_| top)
+    }
+}
+
+/// The first segment of the line through `points` that spans column `x`:
+/// the one the area fill of that column follows.
+fn segment_over(mut points: impl Iterator<Item = Point>, x: i32) -> Option<(Point, Point)> {
+    let mut p1 = points.next()?;
+    for p2 in points {
+        if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
+            return Some((p1, p2));
+        }
+        p1 = p2;
+    }
+    None
+}
+
+/// Colours of an anti-aliased line that lies partly on the area fill.
+///
+/// A draw target cannot be read back, so what lies under a pixel comes from
+/// `fill_top`, the edge calculation of the fill itself.
+#[cfg(feature = "anti-aliasing")]
+struct FillBlender<'a, C: PixelColor, F> {
+    /// The three points the line renderer took last. It looks one point
+    /// ahead: the segment it is drawing is the one between the first two.
+    window: &'a core::cell::Cell<[Option<(f32, f32)>; 3]>,
+    /// First filled row of a column, if it is filled.
+    fill_top: F,
+    /// Last row of every filled column.
+    baseline: i32,
+    /// Column and `fill_top` of the columns asked for last, by the low bits
+    /// of the column: neighbouring rows of a segment share their columns.
+    tops: [(i32, Option<i32>); 16],
+    width: f32,
+    line_color: C,
+    /// Blends over the fill colour.
+    aa: crate::render::aa::AntiAlias<C>,
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<C: PixelColor, F: Fn(i32) -> Option<i32>> FillBlender<'_, C, F> {
+    /// The colour for the line pixel `p`, to which the renderer gave `color`
+    /// over the `anti_alias` colour.
+    fn blend(&mut self, p: Point, color: C) -> C {
+        let slot = &mut self.tops[(p.x & 15) as usize];
+        if slot.0 != p.x {
+            *slot = (p.x, (self.fill_top)(p.x));
+        }
+        let on_fill = matches!(slot.1, Some(top) if top <= p.y && p.y <= self.baseline);
+        match self.window.get() {
+            // Ask the renderer for this pixel of this segment again, over the
+            // fill: `color` alone does not tell how much the line covers.
+            [Some(a), Some(b), _] if on_fill => {
+                let mut pixel = OnePixel { at: p, color };
+                let Ok(()) = crate::render::aa::draw_aa_polyline_iter(
+                    [a, b],
+                    self.width,
+                    self.line_color,
+                    &self.aa,
+                    &mut pixel,
+                );
+                pixel.color
+            }
+            _ => color,
+        }
+    }
+}
+
+/// A target of a single pixel that keeps the colour drawn there last.
+#[cfg(feature = "anti-aliasing")]
+struct OnePixel<C> {
+    at: Point,
+    color: C,
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<C> Dimensions for OnePixel<C> {
+    fn bounding_box(&self) -> Rectangle {
+        Rectangle::new(self.at, Size::new(1, 1))
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<C: PixelColor> DrawTarget for OnePixel<C> {
+    type Color = C;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<C>>,
+    {
+        for Pixel(p, color) in pixels {
+            if p == self.at {
+                self.color = color;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The target an anti-aliased line is drawn into when the chart has an area
+/// fill: line pixels on the fill are blended with the fill colour instead of
+/// the `anti_alias` colour. The calls and their pixels stay the same.
+#[cfg(feature = "anti-aliasing")]
+struct OverFill<'a, C: PixelColor, D, F> {
+    target: &'a mut D,
+    blender: FillBlender<'a, C, F>,
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<C: PixelColor, D: Dimensions, F> Dimensions for OverFill<'_, C, D, F> {
+    fn bounding_box(&self) -> Rectangle {
+        self.target.bounding_box()
+    }
+}
+
+#[cfg(feature = "anti-aliasing")]
+impl<C, D, F> DrawTarget for OverFill<'_, C, D, F>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    F: Fn(i32) -> Option<i32>,
+{
+    type Color = C;
+    type Error = D::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<C>>,
+    {
+        let blender = &mut self.blender;
+        self.target.draw_iter(
+            pixels
+                .into_iter()
+                .map(|Pixel(p, color)| Pixel(p, blender.blend(p, color))),
+        )
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = C>,
+    {
+        let blender = &mut self.blender;
+        self.target.fill_contiguous(
+            area,
+            area.points()
+                .zip(colors)
+                .map(|(p, color)| blender.blend(p, color)),
+        )
+    }
+
+    /// Only fully covered pixels arrive here: they have the line colour
+    /// whatever lies below.
+    fn fill_solid(&mut self, area: &Rectangle, color: C) -> Result<(), Self::Error> {
+        self.target.fill_solid(area, color)
+    }
 }
 
 impl<C: PixelColor> LineChart<C>
@@ -810,6 +1025,21 @@ where
     where
         D: DrawTarget<Color = C>,
     {
+        if let Some(fill_color) = Self::fill_color(style) {
+            let curve = |run| Self::smoothed_curve(style, run).ok().into_iter().flatten();
+            return Self::draw_aa_over_fill(
+                chart,
+                style,
+                margins,
+                data,
+                curve,
+                data_bounds,
+                viewport,
+                fill_color,
+                aa,
+                target,
+            );
+        }
         // The view stays in this frame (see [`LineView`]).
         let view = LineView {
             margins,
@@ -823,6 +1053,90 @@ where
                 style.line_color,
                 aa,
                 target,
+            )
+            .map_err(|_| ChartError::RenderingError)?;
+        }
+        Ok(())
+    }
+
+    /// The colour of the area fill, if the chart draws one.
+    #[cfg(feature = "anti-aliasing")]
+    fn fill_color(style: &LineChartStyle<C>) -> Option<C> {
+        style.fill_color.filter(|_| style.fill_area)
+    }
+
+    /// The anti-aliased line of a chart with an area fill, which is drawn
+    /// already: `curve` gives the points of the line through a run of finite
+    /// points of `data`.
+    ///
+    /// Kept out of line, so that it costs charts without a fill no stack.
+    #[cfg(feature = "anti-aliasing")]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_aa_over_fill<'p, D, F, I>(
+        chart: &LineChart<C>,
+        style: &LineChartStyle<C>,
+        margins: &Margins,
+        data: &'p [crate::data::point::Point2D],
+        curve: F,
+        data_bounds: &DataBounds<f32, f32>,
+        viewport: Rectangle,
+        fill_color: C,
+        aa: &crate::render::aa::AntiAlias<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+        F: Fn(&'p [crate::data::point::Point2D]) -> I,
+        I: Iterator<Item = crate::data::point::Point2D>,
+    {
+        let Some(area) = FillArea::new(margins.apply_to(viewport)) else {
+            return Ok(());
+        };
+        // The view stays in this frame (see [`LineView`]).
+        let view = LineView {
+            margins,
+            ..chart.view()
+        };
+        // Runs may overlap in x; all of them are filled down to the baseline.
+        let fill_top = |x: i32| {
+            finite_runs(data)
+                .filter_map(|run| {
+                    let points =
+                        curve(run).map(|p| Self::place(chart, margins, &p, data_bounds, viewport));
+                    area.column_top(x, Some(segment_over(points, x)?))
+                })
+                .min()
+        };
+        let window = core::cell::Cell::new([None; 3]);
+        let mut over_fill = OverFill {
+            target,
+            blender: FillBlender {
+                window: &window,
+                fill_top,
+                baseline: area.baseline,
+                tops: [(i32::MIN, None); 16],
+                width: style.line_width as f32,
+                line_color: style.line_color,
+                aa: aa.with_background(fill_color),
+            },
+        };
+        for run in finite_runs(data) {
+            let mut points = curve(run);
+            let points = core::iter::from_fn(|| {
+                let point = points
+                    .next()
+                    .map(|p| view.transform_point_f32(&p, data_bounds, viewport));
+                let [_, b, c] = window.get();
+                window.set([b, c, point]);
+                point
+            });
+            crate::render::aa::draw_aa_polyline_iter(
+                points,
+                style.line_width as f32,
+                style.line_color,
+                aa,
+                &mut over_fill,
             )
             .map_err(|_| ChartError::RenderingError)?;
         }
@@ -959,50 +1273,16 @@ where
         }
 
         // Get the chart area (with margins applied)
-        let chart_area = margins.apply_to(viewport);
-        if chart_area.size.width == 0 || chart_area.size.height == 0 {
+        let Some(area) = FillArea::new(margins.apply_to(viewport)) else {
             return Ok(());
-        }
-        // The area is within the viewport, which `draw` bounds, so these
-        // fit `i32`; saturate anyway.
-        let area_left = chart_area.top_left.x;
-        let area_right =
-            area_left.saturating_add(i32::try_from(chart_area.size.width - 1).unwrap_or(i32::MAX));
-        let area_top = chart_area.top_left.y;
-        let baseline_y =
-            area_top.saturating_add(i32::try_from(chart_area.size.height - 1).unwrap_or(i32::MAX));
+        };
         let line_style = PrimitiveStyle::with_stroke(fill_color, 1);
 
         // Fill column `x` from the curve, as found on segment `p1`-`p2`
         // (or the baseline when no segment spans it), to the baseline.
         let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
-            if x < area_left || x > area_right {
-                return Ok(());
-            }
-
-            let mut curve_y = baseline_y;
-            if let Some((p1, p2)) = segment {
-                if p1.x == p2.x {
-                    curve_y = p1.y.min(p2.y);
-                } else {
-                    // Linear interpolation between adjacent points, rounded
-                    // towards negative infinity in integers, so that the
-                    // edge is the same wherever the chart sits (also above
-                    // y = 0).
-                    let dx = i64::from(p2.x) - i64::from(p1.x);
-                    let num = (i64::from(x) - i64::from(p1.x)) * i64::from(p2.y - p1.y);
-                    curve_y = p1.y + (num * dx.signum()).div_euclid(dx.abs()) as i32;
-                }
-            }
-
-            // Clip curve_y to chart area
-            curve_y = curve_y.clamp(area_top, baseline_y);
-
-            // Draw vertical line from curve to baseline
-            if curve_y <= baseline_y
-                && stroke_width_for(Point::new(x, curve_y), Point::new(x, baseline_y), 1).is_some()
-            {
-                Line::new(Point::new(x, curve_y), Point::new(x, baseline_y))
+            if let Some(top) = area.column_top(x, segment) {
+                Line::new(Point::new(x, top), Point::new(x, area.baseline))
                     .into_styled(line_style)
                     .draw(target)
                     .map_err(|_| ChartError::RenderingError)?;
@@ -1014,13 +1294,13 @@ where
             // Segments arrive left to right: each column belongs to the
             // first segment reaching it, so walk them once.
             let mut points = screen_points();
-            let (Some(mut p1), mut next_x) = (points.next(), min_x.max(area_left)) else {
+            let (Some(mut p1), mut next_x) = (points.next(), min_x.max(area.left)) else {
                 return Ok(());
             };
             for p2 in points {
                 // Columns outside the chart area are never drawn: stop at
                 // its right edge (also keeps `next_x + 1` from overflowing).
-                while next_x <= p2.x && next_x <= area_right {
+                while next_x <= p2.x && next_x <= area.right {
                     fill_column(next_x, Some((p1, p2)))?;
                     next_x += 1;
                 }
@@ -1028,19 +1308,8 @@ where
             }
         } else {
             // Arbitrary order: search the segments for every column.
-            for x in min_x.max(area_left)..=max_x.min(area_right) {
-                let mut segment = None;
-                let mut points = screen_points();
-                if let Some(mut p1) = points.next() {
-                    for p2 in points {
-                        if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
-                            segment = Some((p1, p2));
-                            break;
-                        }
-                        p1 = p2;
-                    }
-                }
-                fill_column(x, segment)?;
+            for x in min_x.max(area.left)..=max_x.min(area.right) {
+                fill_column(x, segment_over(screen_points(), x))?;
             }
         }
 
@@ -1192,16 +1461,31 @@ where
         // drawn above.
         #[cfg(feature = "anti-aliasing")]
         if let Some(aa) = anti_alias.filter(|_| !smoothed) {
-            for run in finite_runs(points) {
-                crate::render::aa::draw_aa_polyline_iter(
-                    run.iter()
-                        .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
-                    self.style.line_width as f32,
-                    self.style.line_color,
+            if let Some(fill_color) = Self::fill_color(self.style) {
+                Self::draw_aa_over_fill(
+                    self.chart,
+                    self.style,
+                    self.margins,
+                    points,
+                    |run| run.iter().copied(),
+                    &data_bounds,
+                    viewport,
+                    fill_color,
                     aa,
                     target,
-                )
-                .map_err(|_| ChartError::RenderingError)?;
+                )?;
+            } else {
+                for run in finite_runs(points) {
+                    crate::render::aa::draw_aa_polyline_iter(
+                        run.iter()
+                            .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
+                        self.style.line_width as f32,
+                        self.style.line_color,
+                        aa,
+                        target,
+                    )
+                    .map_err(|_| ChartError::RenderingError)?;
+                }
             }
         }
 
@@ -1345,7 +1629,8 @@ where
     }
 
     /// Draw the line anti-aliased, blended against `background` (the
-    /// color the chart line is drawn over). With [`Self::smooth`] the
+    /// color the chart line is drawn over; where it lies on the area fill,
+    /// the fill color is used instead). With [`Self::smooth`] the
     /// anti-aliased line follows the smoothed curve. Requires the
     /// `anti-aliasing` feature; see [`crate::render::aa::AntiAlias::over`].
     #[cfg(feature = "anti-aliasing")]
@@ -1700,7 +1985,8 @@ where
     }
 
     /// Draw the line anti-aliased, blended against `background` (the
-    /// color the chart line is drawn over). With [`Self::smooth`] the
+    /// color the chart line is drawn over; where it lies on the area fill,
+    /// the fill color is used instead). With [`Self::smooth`] the
     /// anti-aliased line follows the smoothed curve. Requires the
     /// `anti-aliasing` feature; see [`crate::render::aa::AntiAlias::over`].
     #[cfg(feature = "anti-aliasing")]
