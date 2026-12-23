@@ -74,8 +74,12 @@ impl GridLayout {
     /// span of zero (only possible by setting the field) gives a zero height
     /// or width at the cell's origin. Zero `rows` or `cols` count as one.
     ///
-    /// Cells lie inside `total_viewport` as long as the spacing between them
-    /// fits in it; a larger spacing is not reduced.
+    /// Where the cells are less than 1 px wide, the result is zero wide
+    /// whatever `col_span` is, and likewise for the height and `row_span`.
+    ///
+    /// Rectangles with pixels lie inside `total_viewport`. A spacing that does
+    /// not fit in it is not reduced: the cells are then empty, but their
+    /// corners stay `spacing` apart and can lie outside `total_viewport`.
     pub fn calculate_cell_viewport(
         &self,
         total_viewport: Rectangle,
@@ -113,8 +117,16 @@ impl GridLayout {
         // Calculate size with span
         let col_span = u64::from(position.col_span).min(cols - u64::from(position.col));
         let row_span = u64::from(position.row_span).min(rows - u64::from(position.row));
-        let width = sat_u32(cell_width * col_span + spacing * col_span.saturating_sub(1));
-        let height = sat_u32(cell_height * row_span + spacing * row_span.saturating_sub(1));
+        // A span over empty cells is empty too, not the gaps between them.
+        let length = |cell: u64, span: u64| {
+            if cell == 0 {
+                0
+            } else {
+                sat_u32(cell * span + spacing * span.saturating_sub(1))
+            }
+        };
+        let width = length(cell_width, col_span);
+        let height = length(cell_height, row_span);
 
         Rectangle::new(Point::new(x, y), Size::new(width, height))
     }
