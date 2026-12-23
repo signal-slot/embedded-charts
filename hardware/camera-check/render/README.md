@@ -73,7 +73,7 @@ and laid out with `frdm_shield::draw_frame(panel, fb, "<scn>")`; boot is
 ```
 REF scn=boot fnv=ecc8a122 file=<dir>/boot.png
 REF scn=line fnv=874a2b61 fb=0072c9ca lit=371 file=<dir>/line.png
-REF scn=bar fnv=1ceaec9c fb=20baa026 lit=1788 file=<dir>/bar.png
+REF scn=bar fnv=9668ce09 fb=e7dd3be0 lit=2244 file=<dir>/bar.png
 REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file=<dir>/pie.png
 ```
 
