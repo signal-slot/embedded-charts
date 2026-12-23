@@ -273,8 +273,7 @@ where
     ///
     /// The exact centre pixel has no direction of its own: it takes the
     /// colour of the pixel right of it, so that it does not split the row's
-    /// run. Should rounding leave no slice there (a sliver between the last
-    /// slice and the first), it takes the colour of the pixel left of it.
+    /// run.
     fn draw_slices_plain<D>(
         &self,
         center: Point,
@@ -299,6 +298,7 @@ where
         if wedges.is_empty() {
             return Ok(());
         }
+        close_wheel(&mut wedges);
 
         let (cx, cy) = (center.x as i64, center.y as i64);
         let r = radius as i64;
@@ -342,7 +342,7 @@ where
                 } else {
                     let px = x - cx;
                     if px == 0 && py == 0 {
-                        color_at(1, 0).or_else(|| color_at(-1, 0))
+                        color_at(1, 0)
                     } else {
                         color_at(px, py)
                     }
@@ -532,6 +532,7 @@ where
                 wedges.push(wedge).map_err(|_| ChartError::MemoryFull)?;
             }
         }
+        let start_shift = close_wheel(&mut wedges);
         let lo = if inner > 0.0 { inner + 0.5 } else { 1.0 };
         let hi = radius - 0.5;
         let (lo_sq, hi_sq) = (lo * lo, hi * hi);
@@ -541,13 +542,14 @@ where
         // wedge's start direction (scaled by 2^20), the seam's `along` and
         // `across` (from its own `cos`/`sin`, in f32) differ from
         // `dot(S, p) / 2^20` and `cross(S, p) / 2^20` by at most
-        // `L * (seam_error + 3 * 2^-24)`, and `seam_slack * L / 2^20`
+        // `L * (seam_error + 3 * 2^-24)`, plus `L * start_shift / 2^20` where
+        // the first wedge's start moved, and `seam_slack * L / 2^20`
         // bounds that. So a pixel that fails `dot > -slack * L` or
         // `|cross| <= 2^20 + slack * L` is not next to the seam. `None`:
         // no such bound (a backend far off, or a slice without a usable
         // wedge); every seam is then tested directly.
         let seam_slack: Option<i64> = if exact && seam_error <= 1.0 / 64.0 {
-            Some((seam_error * DIRECTION_SCALE) as i64 + 4)
+            Some((seam_error * DIRECTION_SCALE) as i64 + 4 + i64::from(start_shift))
         } else {
             None
         };
@@ -672,21 +674,14 @@ where
                 return AaPixel::Empty;
             }
             let (px, py) = wedge_point(dx, dy);
-            // Should rounding leave no slice just clockwise of angle 0, the
-            // centre takes the slice left of it, as in the plain path.
-            //
             // The ray at angle 0 has no slice in the half-open test if an edge
             // just past 0 snaps onto it: the slice that starts there skips the
             // ray, and for the one that ends there it is the end ray. It goes
-            // to the slice that ends there, as in the plain path, or to the
-            // last slice if rounding made that end just short of the ray.
+            // to the slice that ends there, as in the plain path.
             let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
             match slice_at.or_else(|| {
-                if dx == 0 && dy == 0 {
-                    wedges.iter().rev().find(|w| w.contains(-1, 0))
-                } else if dx > 0 && dy == 0 {
-                    let ends_here = wedges.iter().rev().find(|w| w.contains(px, py));
-                    ends_here.or(wedges.last())
+                if dx > 0 && dy == 0 {
+                    wedges.iter().rev().find(|w| w.contains(px, py))
                 } else {
                     None
                 }
@@ -807,6 +802,54 @@ enum WedgeKind {
     Wide,
 }
 
+impl WedgeKind {
+    /// The kind of a partial wedge from `start` to `end`, whose angle is at
+    /// most a half turn if `short`. If the rounded directions are a hair more
+    /// than a half turn apart it counts as wide all the same: the two edge
+    /// half-planes would leave out the pixels between the edges' lines.
+    fn between(start: (i32, i32), end: (i32, i32), short: bool) -> Self {
+        let (s, e) = (wide(start), wide(end));
+        let past_half = s.0 * e.0 + s.1 * e.1 < 0 && s.0 * e.1 - s.1 * e.0 < 0;
+        if short && !past_half {
+            Self::Narrow
+        } else {
+            Self::Wide
+        }
+    }
+}
+
+/// Make the first wedge start on the very edge where the last one ends.
+///
+/// Neighbouring slices share one edge angle, but the end of the last slice is
+/// a sum of rounded spans, and can fall up to a few millionths of a radian
+/// short of the start of the first. A pixel between those two edges would be
+/// in no slice. The first wedge takes it: as later wedges win, moving its
+/// start back changes no pixel that another one holds.
+///
+/// Returns the largest change of a component of the first wedge's start.
+fn close_wheel<C: Copy>(wedges: &mut [Wedge<C>]) -> i32 {
+    // If the first slice starts just past angle 0 and the last one ends just
+    // short of it, both skip the ray at angle 0; the last one takes it.
+    let ray_held = wedges.iter().any(|w| w.contains(1, 0));
+    let [first, .., last] = wedges else {
+        return 0;
+    };
+    if !ray_held {
+        last.end = (1 << 20, 0);
+        last.kind = WedgeKind::between(last.start, last.end, last.kind == WedgeKind::Narrow);
+        last.skips_zero_ray = false;
+    }
+    let (end, start) = (wide(last.end), wide(first.start));
+    let ahead = end.0 * start.0 + end.1 * start.1 > 0;
+    if !ahead || end.0 * start.1 - end.1 * start.0 <= 0 {
+        return 0;
+    }
+    let (dx, dy) = (last.end.0 - first.start.0, last.end.1 - first.start.1);
+    first.start = last.end;
+    first.kind = WedgeKind::between(first.start, first.end, first.kind == WedgeKind::Narrow);
+    dx.abs().max(dy.abs())
+}
+
 impl<C: Copy> Wedge<C> {
     /// Build the wedge of `slice`; `None` if it covers nothing.
     fn new(slice: &PieSlice, color: C) -> Option<Self> {
@@ -834,15 +877,13 @@ impl<C: Copy> Wedge<C> {
         if turn <= 0.0 {
             return None;
         }
-        let kind = if turn <= core::f32::consts::PI {
-            WedgeKind::Narrow
-        } else {
-            WedgeKind::Wide
-        };
+        let short = turn <= core::f32::consts::PI;
+        let from = narrow(direction(start));
+        let to = narrow(direction(end));
         Some(Self {
-            start: narrow(direction(start)),
-            end: narrow(direction(end)),
-            kind,
+            start: from,
+            end: to,
+            kind: WedgeKind::between(from, to, short),
             skips_zero_ray: start <= end && start > 0.0,
             color,
         })
