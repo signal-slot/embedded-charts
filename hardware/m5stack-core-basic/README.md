@@ -33,8 +33,7 @@ not help either: the build still fails.
 If you install a second toolchain with `espup install --name`, note that this
 also moves the shared link `~/.espup/esp-clang` to it.
 
-To flash, see [../README.md](../README.md). Flashing overwrites what is on the
-board; that file also says how to back it up first.
+[Flashing](#flashing) has the commands for the board.
 
 ## Boot check
 
@@ -87,24 +86,65 @@ toolchain did this.
 
 ## Chip revision
 
-The image requires **ESP32 v3.0** or later. This shows the revision of a board:
-
-```sh
-espflash board-info --chip esp32 --port <tty>
-```
-
-On an older chip the bootloader prints `chip revision check failed. Required >=
-v3.0, found ...` and restarts again and again (seen with an emulated v0.0
-chip). Building as follows lowers the required revision:
+The image requires **ESP32 v3.0** or later; `espflash board-info` shows the
+revision of a board ([Flashing](#flashing)). On an older chip espflash stops
+with `Minimum supported revision is 3.0` and writes nothing. Do not add
+`--force`: in the emulator the image was then written, but the bootloader
+printed `chip revision check failed. Required >= v3.0, found ...` and restarted
+again and again (seen with an emulated v0.0 chip). Building as follows lowers
+the required revision:
 
 | Chip | Build with |
 |---|---|
 | v1.x | `ESP_HAL_CONFIG_MIN_CHIP_REVISION=100 cargo build --release --locked` |
 | v0.x | `ESP_HAL_CONFIG_MIN_CHIP_REVISION=0 cargo build --release --locked` |
 
+Give the same variable to the `cargo run` in [Flashing](#flashing), or it
+builds the v3.0 image again.
+
 This removes the bootloader's refusal, but esp-hal says that revisions below
 v3.0 are not supported. Note the revision and the setting next to any
 measurement from such a board.
+
+## Flashing
+
+**None of these commands has been tried on a board.** `<tty>` is the board's
+serial port. You need espflash 4.7.0 ([Toolchain](#toolchain) has the install
+line).
+
+1. Check the chip before writing anything. The revision must be v3.0 or later
+   (see [Chip revision](#chip-revision)):
+
+   ```sh
+   espflash board-info --port <tty>
+   ```
+
+2. Optional: back up the flash, because flashing overwrites what is on the
+   board. `<size>` is the flash size that `board-info` prints (`0x1000000` for
+   16MB, `0x400000` for 4MB):
+
+   ```sh
+   espflash read-flash 0 <size> backup.bin --port <tty>
+   ```
+
+   To restore it:
+
+   ```sh
+   espflash write-bin 0x0 backup.bin --port <tty>
+   ```
+
+   `read-flash` could not be completed in the emulator. Only a 256 KiB file was
+   restored there with `write-bin`, not a full backup. Do not rely on a backup
+   as your only copy of something you need.
+
+3. Build and flash, in this directory:
+
+   ```sh
+   . ~/export-esp.sh
+   cargo run --release --locked -- --port <tty>
+   ```
+
+   It stays in espflash's monitor. Ctrl+C leaves it and frees the port.
 
 ## First look at the screen
 
