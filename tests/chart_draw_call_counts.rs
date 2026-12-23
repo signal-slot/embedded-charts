@@ -617,7 +617,7 @@ fn stacked_lines_draw_calls() {
     check(
         "stacked lines 3 layers x 6 320x240 Rgb565",
         &t.counts,
-        1937,
+        1984,
         1823,
     );
 }

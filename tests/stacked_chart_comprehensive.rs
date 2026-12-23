@@ -498,43 +498,63 @@ fn test_default_trait_implementation() {
 
 #[test]
 #[cfg(feature = "std")]
-fn test_performance_characteristics() {
-    use std::time::Instant;
+fn test_large_dataset_cumulative_and_interpolated_values() {
+    let value = |layer_idx: usize, i: usize| (i as f32 * (layer_idx + 1) as f32).sin() * 10.0;
 
-    // Create large dataset
+    // Create large dataset, and a second one 4.0 higher to interpolate towards
     let mut data = StackedData::<Point2D, 256>::new();
+    let mut data2 = StackedData::<Point2D, 256>::new();
 
     // Add multiple layers with many points
     for layer_idx in 0..5 {
         let mut series = StaticDataSeries::new();
+        let mut series2 = StaticDataSeries::new();
         for i in 0..200 {
-            series
-                .push(Point2D::new(
-                    i as f32,
-                    (i as f32 * (layer_idx + 1) as f32).sin() * 10.0,
-                ))
-                .unwrap();
+            let y = value(layer_idx, i);
+            series.push(Point2D::new(i as f32, y)).unwrap();
+            series2.push(Point2D::new(i as f32, y + 4.0)).unwrap();
         }
-        data.add_layer(series, &format!("Layer {layer_idx}"), Rgb565::BLUE)
-            .unwrap();
+        let label = format!("Layer {layer_idx}");
+        data.add_layer(series, &label, Rgb565::BLUE).unwrap();
+        data2.add_layer(series2, &label, Rgb565::BLUE).unwrap();
     }
 
-    // Test cumulative calculation performance
-    let start = Instant::now();
+    // Each cumulative layer is the sum of its own and all lower layers
     let cumulative = data.calculate_cumulative().unwrap();
-    let duration = start.elapsed();
-    println!("Cumulative calculation for 5x200 points took {duration:?}");
-    assert!(duration.as_millis() < 100); // Increased tolerance for slower machines
     assert_eq!(cumulative.len(), 5);
+    let at_1 = [8.41471, 17.50768, 18.91888, 11.35086, 1.76162];
+    for (layer_idx, (layer, expected)) in cumulative.iter().zip(at_1).enumerate() {
+        assert_eq!(layer.len(), 200);
+        assert!(
+            (layer[1] - expected).abs() < 1e-3,
+            "{layer_idx}: {}",
+            layer[1]
+        );
+        for (i, &sum) in layer.iter().enumerate() {
+            let expected: f32 = (0..=layer_idx).map(|l| value(l, i)).sum();
+            assert!((sum - expected).abs() < 1e-3, "{layer_idx}/{i}: {sum}");
+        }
+    }
 
-    // Test interpolation performance
-    let data2 = data.clone();
-    let start = Instant::now();
+    // Halfway between the datasets every point is 2.0 above the first one
     let interpolated = data.interpolate(data2, 0.5).unwrap();
-    let duration = start.elapsed();
-    println!("Interpolation for 5x200 points took {duration:?}");
-    assert!(duration.as_millis() < 200); // Increased tolerance for slower machines
     assert_eq!(interpolated.layer_count(), 5);
+    for layer_idx in 0..5 {
+        let label = format!("Layer {layer_idx}");
+        assert_eq!(interpolated.label(layer_idx), Some(label.as_str()));
+        assert_eq!(interpolated.color(layer_idx), Some(Rgb565::BLUE));
+        let layer = interpolated.layer(layer_idx).unwrap();
+        assert_eq!(layer.len(), 200);
+        for (i, point) in layer.as_slice().iter().enumerate() {
+            assert_eq!(point.x, i as f32);
+            let expected = value(layer_idx, i) + 2.0;
+            assert!(
+                (point.y - expected).abs() < 1e-3,
+                "{layer_idx}/{i}: {}",
+                point.y
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -711,6 +731,6 @@ fn test_pinned_stacked_mismatched_layers_error() {
     assert_eq!(fb.hash(), PinBuffer::new().hash(), "nothing drawn on error");
 }
 
-const PINNED_AREA_W2: (u64, usize, usize, usize) = (8279345104099044081, 1873, 886, 724);
-const PINNED_AREA_W1: (u64, usize, usize, usize) = (13161956493871668092, 1742, 915, 738);
+const PINNED_AREA_W2: (u64, usize, usize, usize) = (8712977551314688529, 1808, 900, 724);
+const PINNED_AREA_W1: (u64, usize, usize, usize) = (2591356443500786928, 1679, 941, 728);
 const PINNED_BAR: (u64, usize, usize, usize) = (8221661689108562185, 1197, 756, 522);

@@ -935,7 +935,8 @@ where
         let x_span = (data_point_count - 1).max(1) as f32;
         let width_f32 = draw_area.size.width as f32 - 1.0;
         let height_f32 = draw_area.size.height as f32 - 1.0;
-        let bottom_y = draw_area.top_left.y + draw_area.size.height as i32;
+        // The last row of the plot, where zero values are drawn.
+        let bottom_y = draw_area.top_left.y + draw_area.size.height as i32 - 1;
 
         let screen_x = |point_idx: usize| -> i32 {
             draw_area.top_left.x + ((point_idx as f32 / x_span) * width_f32) as i32
@@ -1060,19 +1061,17 @@ where
             }
             let intersections = unique_intersections;
 
-            // Draw horizontal line between the two intersection points
-            if intersections.len() >= 2 {
-                let start_x = intersections[0];
-                let end_x = intersections[intersections.len() - 1];
-                if start_x != end_x {
-                    let rect = Rectangle::new(
-                        Point::new(start_x, y),
-                        Size::new((end_x - start_x) as u32, 1),
-                    );
-                    rect.into_styled(PrimitiveStyle::with_fill(color))
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
-                }
+            // Draw horizontal line between the outermost intersection points
+            // Both ends belong to the span, as both rows of an edge do: the
+            // layers below are drawn later and so own a shared boundary pixel.
+            if let (Some(&start_x), Some(&end_x)) = (intersections.first(), intersections.last()) {
+                let rect = Rectangle::new(
+                    Point::new(start_x, y),
+                    Size::new((end_x - start_x) as u32 + 1, 1),
+                );
+                rect.into_styled(PrimitiveStyle::with_fill(color))
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
             }
         }
 

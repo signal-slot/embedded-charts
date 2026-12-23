@@ -225,7 +225,9 @@ impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
         self.cells.get(row).and_then(|r| r.get(col)).copied()
     }
 
-    /// Smallest non-NaN value; `None` for an empty grid.
+    /// Smallest finite value; NaN and both infinities are ignored. `None` if
+    /// the grid has no finite value: it is empty, or every cell is NaN or
+    /// infinite.
     pub fn min(&self) -> Option<f32> {
         self.cells
             .iter()
@@ -238,7 +240,9 @@ impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
             })
     }
 
-    /// Largest finite value; `None` for an empty grid.
+    /// Largest finite value; NaN and both infinities are ignored. `None` if
+    /// the grid has no finite value: it is empty, or every cell is NaN or
+    /// infinite.
     pub fn max(&self) -> Option<f32> {
         self.cells
             .iter()
@@ -306,8 +310,9 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     }
 
     /// Normalise `value` to 0..=1 over `(min, max)`. A degenerate range
-    /// (constant data) maps to 0.5; NaN maps to 0. Finite bounds whose
-    /// difference overflows `f32` are handled.
+    /// (`max <= min`, as for constant data, or a NaN difference) maps every
+    /// value, NaN included, to 0.5; otherwise NaN maps to 0. Finite bounds
+    /// whose difference overflows `f32` are handled.
     pub fn normalize(value: f32, min: f32, max: f32) -> f32 {
         let span = max - min;
         if span.is_nan() || span <= 0.0 {
@@ -361,8 +366,9 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// set, or the previous content of the target shows there. Infinite values
     /// are clamped to the range: with a non-degenerate range `+inf` gets the
     /// top colour and `-inf` the bottom colour. The automatic range uses the
-    /// finite values only and fails with `InvalidConfiguration` if there are
-    /// none.
+    /// finite values only; if there are none and at least one cell fits the
+    /// viewport, the draw fails with `InvalidConfiguration`. If no cell fits,
+    /// it returns `Ok` without needing a range.
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,

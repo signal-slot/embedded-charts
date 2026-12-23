@@ -125,3 +125,65 @@ fn normalize_handles_an_overflowing_span() {
 }
 
 type BinaryChart = HeatmapChart<BinaryColor, 4>;
+
+#[test]
+fn min_and_max_use_the_finite_values_only() {
+    let data = HeatmapData::from_rows([
+        [f32::NEG_INFINITY, f32::NAN, 3.0],
+        [-2.0, f32::INFINITY, 7.0],
+    ]);
+    assert_eq!(data.min(), Some(-2.0));
+    assert_eq!(data.max(), Some(7.0));
+}
+
+const NO_FINITE_VALUE: [[f32; 3]; 1] = [[f32::INFINITY, f32::NAN, f32::NEG_INFINITY]];
+
+#[test]
+fn min_and_max_are_none_without_a_finite_value() {
+    let data = HeatmapData::from_rows(NO_FINITE_VALUE);
+    assert_eq!(data.min(), None);
+    assert_eq!(data.max(), None);
+    let empty = HeatmapData::<0, 0>::new();
+    assert_eq!(empty.min(), None);
+    assert_eq!(empty.max(), None);
+}
+
+#[test]
+fn automatic_range_without_a_finite_value_is_an_error() {
+    let chart = Chart::builder().ramp(ramp()).build().unwrap();
+    let data = HeatmapData::from_rows(NO_FINITE_VALUE);
+    let vp = Rectangle::new(Point::zero(), Size::new(12, 4));
+    let result = chart.draw(&data, vp, &mut MockDisplay::new());
+    assert_eq!(result, Err(ChartError::InvalidConfiguration));
+}
+
+#[test]
+fn automatic_range_is_not_needed_when_no_cell_fits() {
+    let chart = Chart::builder().ramp(ramp()).build().unwrap();
+    let data = HeatmapData::from_rows(NO_FINITE_VALUE);
+    let vp = Rectangle::new(Point::zero(), Size::new(2, 4));
+    let mut display = MockDisplay::new();
+    assert_eq!(chart.draw(&data, vp, &mut display), Ok(()));
+    assert_eq!(display.affected_area().size, Size::zero());
+}
+
+#[test]
+fn fixed_range_draws_a_grid_without_a_finite_value() {
+    let chart = Chart::builder()
+        .ramp(ramp())
+        .value_range(0.0, 1.0)
+        .build()
+        .unwrap();
+    let display = render(&chart, NO_FINITE_VALUE);
+    assert_eq!(cell_pixels(&display, 0), [Some(Rgb565::RED); 16]);
+    assert_eq!(cell_pixels(&display, 1), [None; 16]);
+    assert_eq!(cell_pixels(&display, 2), [Some(Rgb565::BLUE); 16]);
+}
+
+#[test]
+fn normalize_maps_nan_by_the_kind_of_range() {
+    assert_eq!(BinaryChart::normalize(f32::NAN, 0.0, 1.0), 0.0);
+    for (min, max) in [(1.0, 1.0), (2.0, 1.0), (f32::NAN, 1.0), (0.0, f32::NAN)] {
+        assert_eq!(BinaryChart::normalize(f32::NAN, min, max), 0.5);
+    }
+}

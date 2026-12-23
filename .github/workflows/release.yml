@@ -5,18 +5,19 @@ name: Release
 #
 # Release Process:
 # 1. Quality Checks (ALL must pass):
+#    - Tag matches the version in Cargo.toml
 #    - Formatting check
 #    - Clippy linting
 #    - Test suite
 #    - no_std compatibility
 #    - Feature combinations
 #    - Security audit
+#    - docs.rs build (docs.rs publishes the documentation itself)
 #
 # 2. Release Activities (only if ALL checks pass):
 #    - Create GitHub release with changelog
 #    - Publish to crates.io
 #    - Build and upload release artifacts
-#    - Publish documentation
 #    - Post-release verification
 #
 # IMPORTANT: The release will be completely blocked if ANY check fails.
@@ -31,6 +32,23 @@ env:
 
 jobs:
   # Comprehensive quality checks - ALL must pass before release
+  version-check:
+    name: Tag Matches Cargo.toml Version
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Verify version matches tag
+      run: |
+        CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "embedded-charts") | .version')
+        TAG_VERSION="${GITHUB_REF_NAME#v}"
+        echo "Cargo.toml version: $CARGO_VERSION"
+        echo "Git tag version: $TAG_VERSION"
+        if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
+          echo "Version mismatch between Cargo.toml ($CARGO_VERSION) and git tag ($TAG_VERSION)"
+          exit 1
+        fi
+
   formatting-check:
     name: Formatting Check
     runs-on: ubuntu-latest
@@ -74,11 +92,21 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv6m-none-eabi
     - name: Check no_std builds
       run: |
         cargo build --no-default-features --features "no_std,basic-charts"
         cargo build --no-default-features --features "no_std,advanced-charts"
         cargo build --no-default-features --features "no_std,line,bar,pie"
+    - name: Build for bare metal (thumbv6m-none-eabi)
+      run: |
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,line,bar,pie"
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,basic-charts"
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,minimal-memory"
+        cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,static-only"
+    - name: Check that no feature uses the alloc crate
+      run: scripts/no_alloc_check.sh
 
   feature-combinations-check:
     name: Feature Combinations Check
@@ -107,8 +135,13 @@ jobs:
         cargo check --no-default-features --features "no_std,line"
         cargo check --no-default-features --features "no_std,bar"
         cargo check --no-default-features --features "no_std,basic-charts"
-        cargo check --no-default-features --features "no_std,integer-math"
-        cargo check --no-default-features --features "no_std,fixed-point"
+
+        # Test the other math backends. No std/no_std here: both enable
+        # floating-point, which takes precedence over every other backend.
+        cargo check --no-default-features --features "libm-math"
+        cargo check --no-default-features --features "fixed-point"
+        cargo check --no-default-features --features "integer-math"
+        cargo check --no-default-features --features "cordic-math"
 
   security-check:
     name: Security Audit
@@ -121,11 +154,33 @@ jobs:
     - name: Run security audit
       run: cargo audit
 
+  # Verify docs.rs build
+  verify-docs-rs:
+    name: Verify docs.rs Build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+    
+    - name: Install system dependencies
+      run: |
+        bash scripts/apt_install.sh libsdl2-dev
+    
+    - name: Simulate docs.rs build
+      run: |
+        # Simulate the docs.rs environment
+        cargo doc --all-features --no-deps
+      env:
+        RUSTDOCFLAGS: "--cfg docsrs"
+        DOCS_RS: 1
+
   # Consolidated CI check that depends on all quality checks
   all-checks-passed:
     name: All Checks Passed
     runs-on: ubuntu-latest
-    needs: [formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check]
+    needs: [version-check, formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
     steps:
     - name: All checks passed
       run: echo "✅ All quality checks passed!"
@@ -148,28 +203,29 @@ jobs:
       id: get_version
       run: |
         VERSION=${GITHUB_REF#refs/tags/v}
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         echo "Version: $VERSION"
     
     - name: Generate changelog
       id: changelog
+      env:
+        VERSION: ${{ steps.get_version.outputs.version }}
+        CHANGELOG_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/CHANGELOG.md
       run: |
         # Extract changelog for this version from docs/CHANGELOG.md
         if [ -f "docs/CHANGELOG.md" ]; then
           # Try to extract the section for this version
-          VERSION=${{ steps.get_version.outputs.version }}
           # Print from this version's heading up to (not including) the next version heading
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { p = 1; print; next } p && /^## \[?[0-9]/ { exit } p' docs/CHANGELOG.md > release_notes.md
           
           # If no specific version section found, use a generic message
           if [ ! -s release_notes.md ]; then
-            echo "Release $VERSION" > release_notes.md
-            echo "" >> release_notes.md
-            echo "See [CHANGELOG.md](docs/CHANGELOG.md) for details." >> release_notes.md
+            echo "::warning::docs/CHANGELOG.md has no section for $VERSION; using generic release notes"
+            printf 'Release %s\n\nSee [CHANGELOG.md](%s) for details.\n' "$VERSION" "$CHANGELOG_URL" > release_notes.md
           fi
         else
           # No changelog file, create basic release notes
-          echo "Release ${{ steps.get_version.outputs.version }}" > release_notes.md
+          echo "Release $VERSION" > release_notes.md
           echo "" >> release_notes.md
           echo "## Changes" >> release_notes.md
           echo "" >> release_notes.md
@@ -214,84 +270,10 @@ jobs:
       run: |
         bash scripts/apt_install.sh libsdl2-dev
     
-    - name: Verify version matches tag
-      run: |
-        CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-        TAG_VERSION=${{ needs.create-release.outputs.release_version }}
-        echo "Cargo.toml version: $CARGO_VERSION"
-        echo "Git tag version: $TAG_VERSION"
-        if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
-          echo "Version mismatch between Cargo.toml ($CARGO_VERSION) and git tag ($TAG_VERSION)"
-          exit 1
-        fi
-    
     - name: Publish to crates.io
-      run: cargo publish --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      run: cargo publish
       env:
         CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-
-  # Build and upload documentation
-  publish-docs:
-    name: Publish Documentation
-    runs-on: ubuntu-latest
-    needs: [all-checks-passed, create-release]
-    steps:
-    - uses: actions/checkout@v7
-    
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-    
-    - name: Cache cargo registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-docs-release-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-docs-release-
-          ${{ runner.os }}-cargo-
-    
-    - name: Install system dependencies
-      run: |
-        bash scripts/apt_install.sh libsdl2-dev
-    
-    - name: Build documentation
-      run: |
-        cargo doc --all-features --no-deps
-        echo '<meta http-equiv="refresh" content="0; url=embedded_charts">' > target/doc/index.html
-    
-    - name: Deploy to GitHub Pages
-      uses: peaceiris/actions-gh-pages@v4
-      if: github.ref == 'refs/heads/main'
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_dir: ./target/doc
-        destination_dir: docs
-
-  # Verify docs.rs build
-  verify-docs-rs:
-    name: Verify docs.rs Build
-    runs-on: ubuntu-latest
-    needs: all-checks-passed
-    steps:
-    - uses: actions/checkout@v7
-    
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-    
-    - name: Install system dependencies
-      run: |
-        bash scripts/apt_install.sh libsdl2-dev
-    
-    - name: Simulate docs.rs build
-      run: |
-        # Simulate the docs.rs environment
-        cargo doc --all-features --no-deps
-      env:
-        RUSTDOCFLAGS: "--cfg docsrs"
-        DOCS_RS: 1
 
   # Create release artifacts
   build-artifacts:
@@ -349,37 +331,33 @@ jobs:
           ${{ runner.os }}-cargo-${{ matrix.target }}-
           ${{ runner.os }}-cargo-
     
-    - name: Build library
-      run: |
-        cargo build --release --target ${{ matrix.target }} --no-default-features --features "std,basic-charts"
-    
-    - name: Build basic examples (no SDL2 required)
-      run: |
-        # These examples don't use SDL2 simulator, so they can be built on all platforms
-        cargo build --release --target ${{ matrix.target }} --example simple_line_chart --no-default-features --features "std,line" || echo "simple_line_chart not available"
-        cargo build --release --target ${{ matrix.target }} --example simple_bar_chart --no-default-features --features "std,bar" || echo "simple_bar_chart not available"
-        cargo build --release --target ${{ matrix.target }} --example simple_pie_chart --no-default-features --features "std,pie" || echo "simple_pie_chart not available"
+    # One cargo command, so that any failure fails the step (also under pwsh
+    # on Windows) and the examples link the library that is archived.
+    # The examples do not use the SDL2 simulator, so they build everywhere.
+    - name: Build library and basic examples
+      run: cargo build --release --target ${{ matrix.target }} --no-default-features --features "std,basic-charts" --lib --example simple_line_chart --example simple_bar_chart --example simple_pie_chart
     
     - name: Create artifact archive (Unix)
       if: matrix.os != 'windows-latest'
       run: |
         mkdir -p artifacts
-        # Copy the library
-        cp target/${{ matrix.target }}/release/libembedded_charts.rlib artifacts/ 2>/dev/null || true
-        # Copy any built examples
-        find target/${{ matrix.target }}/release/examples -type f -executable 2>/dev/null | xargs -I {} cp {} artifacts/ 2>/dev/null || true
+        release=target/${{ matrix.target }}/release
+        cp "$release/libembedded_charts.rlib" artifacts/
+        cp "$release/examples/simple_line_chart" "$release/examples/simple_bar_chart" "$release/examples/simple_pie_chart" artifacts/
         # Create archive
-        tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz -C artifacts . || tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz README.md
+        tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz -C artifacts .
     
     - name: Create artifact archive (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
         New-Item -ItemType Directory -Force -Path artifacts
-        # Copy the library
-        Copy-Item target/${{ matrix.target }}/release/embedded_charts.lib artifacts/ -ErrorAction SilentlyContinue
-        # Copy any built examples
-        Get-ChildItem target/${{ matrix.target }}/release/examples -Filter *.exe -ErrorAction SilentlyContinue | Copy-Item -Destination artifacts/
+        # Copy the library (an rlib is named lib*.rlib on Windows too)
+        Copy-Item target/${{ matrix.target }}/release/libembedded_charts.rlib artifacts/ -ErrorAction Stop
+        # Copy the examples
+        foreach ($name in "simple_line_chart", "simple_bar_chart", "simple_pie_chart") {
+          Copy-Item "target/${{ matrix.target }}/release/examples/$name.exe" artifacts/ -ErrorAction Stop
+        }
         # Create archive
         Compress-Archive -Path artifacts/* -DestinationPath embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip -ErrorAction Stop
     
@@ -389,6 +367,7 @@ jobs:
       with:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz
+        fail_on_unmatched_files: true
 
     - name: Upload Release Asset (zip)
       if: matrix.os == 'windows-latest'
@@ -396,6 +375,7 @@ jobs:
       with:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip
+        fail_on_unmatched_files: true
 
   # Post-release verification
   post-release-check:
@@ -427,7 +407,7 @@ jobs:
   release-complete:
     name: Release Complete
     runs-on: ubuntu-latest
-    needs: [create-release, publish-crates, publish-docs, build-artifacts, post-release-check]
+    needs: [create-release, publish-crates, build-artifacts, post-release-check]
     steps:
     - name: Release Summary
       run: |
@@ -435,7 +415,6 @@ jobs:
         echo ""
         echo "✅ All quality checks passed"
         echo "✅ Published to crates.io"
-        echo "✅ Documentation published"
         echo "✅ Release artifacts created for all platforms"
         echo "✅ Post-release verification completed"
         echo ""

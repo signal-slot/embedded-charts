@@ -300,7 +300,15 @@ where
     #[cfg(feature = "capture")]
     let mut gif_capture_started = false;
 
-    // Initial update to show window
+    // Draw the first frame before the window is first shown, so that it never
+    // opens blank and `EG_SIMULATOR_DUMP` saves a drawn chart
+    display
+        .clear(background_color)
+        .map_err(|_| ChartError::RenderingError)?;
+    animation_fn(&mut display, viewport, 0.0)?;
+
+    // Initial update to show window. `should_close` needs it: the simulator
+    // does not allow reading events before the first update
     window_manager.update(&display);
 
     // Run animation loop

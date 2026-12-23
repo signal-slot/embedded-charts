@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build (release) and clippy the Cortex-M hardware crates under hardware/.
-# Runs every row even when one fails, prints a summary table, and exits
-# non-zero if any row failed. The ESP32 crate (m5stack-core-basic) is skipped:
-# it needs the esp toolchain.
+# Build (release) and clippy the Cortex-M hardware crates under hardware/, and
+# build (release) the ESP32 crate (m5stack-core-basic) if the esp toolchain is
+# installed (see hardware/README.md); without it that crate is skipped, which
+# is not a failure. Runs every row even when one fails, prints a summary table,
+# and exits non-zero if any row failed.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,7 +37,16 @@ run_step() { # crate dir, crate, features, step name, command...
   results+=("${crate}|${feat:-default}|${step}|${status}")
 }
 
-echo "SKIP: hardware/m5stack-core-basic (ESP32, needs the esp toolchain)"
+# The linker of the ESP32 build is on the PATH that espup's export file sets.
+# RUSTUP_TOOLCHAIN would override the crate's rust-toolchain.toml.
+# shellcheck disable=SC2317 # called through run_step
+esp_cargo() {
+  if [ -f "${HOME:-}/export-esp.sh" ]; then
+    # shellcheck disable=SC1091 # written by espup, not part of the repository
+    . "$HOME/export-esp.sh"
+  fi
+  env -u RUSTUP_TOOLCHAIN cargo "$@"
+}
 
 for row in "${rows[@]}"; do
   crate=${row%%|*}
@@ -52,11 +62,18 @@ for row in "${rows[@]}"; do
   run_step "$dir" "$crate" "$feat" clippy cargo clippy --locked "${fargs[@]}" -- -D warnings
 done
 
+toolchains=$(rustup toolchain list 2>/dev/null || true)
+if grep -qE '^esp([[:space:]]|$)' <<<"$toolchains"; then
+  run_step "$root/hardware/m5stack-core-basic" m5stack-core-basic "" build esp_cargo build --release --locked
+else
+  echo "SKIP: hardware/m5stack-core-basic not built: no 'esp' toolchain in 'rustup toolchain list' (ESP32, install with espup)"
+fi
+
 echo
-printf '%-16s %-10s %-8s %s\n' CRATE FEATURES STEP RESULT
+printf '%-20s %-10s %-8s %s\n' CRATE FEATURES STEP RESULT
 for r in "${results[@]}"; do
   IFS='|' read -r c f s st <<<"$r"
-  printf '%-16s %-10s %-8s %s\n' "$c" "$f" "$s" "$st"
+  printf '%-20s %-10s %-8s %s\n' "$c" "$f" "$s" "$st"
 done
 echo "logs: $log_dir"
 exit "$failed"
