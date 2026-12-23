@@ -120,13 +120,16 @@ curve 7076 against 7108, box plot 496 against 464, error bars 4396 against
 scenarios were not re-checked here. The gauge rows were re-measured twice
 more at the current tip: first at 86c6b59 (gauge-exact-arcs), then at
 cbe359b (gauge-raw-merge), which the gauge figures below come from: the
-gauge stack peak (2268 B on QEMU `floating-point`) and the two gauge
+gauge stack peak (then 2268 B on QEMU `floating-point`) and the two gauge
 draw-call rows are from the latter run; every other row keeps the value
 noted above. Later, at 7ca8490, all five backends were run again on QEMU
 (see "Stack use under the other math backends"); the gauge, scatter, curve,
 heatmap and dashboard stack figures are from that tip, and the dashboard
 draw-call row is from a `chart_draw_call_counts` run at 0e18fc6; they replace
 the values named for those charts here.
+Last, fa774ab (gauge stack trim) lowered the gauge and dashboard peaks; the
+gauge and dashboard stack figures, on all five backends, and the gauge frame
+list below were re-measured at f98d579 and replace the ones named above.
 
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
@@ -149,7 +152,7 @@ stacked rows are unchanged since c3317c5.
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
-| gauge (semicircle, 3 zones) | 1620 | 2268 | 1776 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0, traded for 6425 -> 261 window set-ups. cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
+| gauge (semicircle, 3 zones) | 1620 | 2100 | 1608 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
 | scatter (32 points) | 7532 | 3624 | 2560 | measured only by this plan; `scatter.rs` was changed by another plan, and the peak fell from 7532 B to 3624 B (7ca8490). The collision buffer was shrunk earlier by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG) |
 | stacked bars (3x6) | 36420 | 36556 | 19504 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
 | stacked lines/area (3x16) | 53724 | 36580 | 19528 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
@@ -158,7 +161,7 @@ stacked rows are unchanged since c3317c5.
 | box plot (5 categories) | 464 | 496 | 372 | already optimal; +32 B against the 6531b89 value is noise-level jitter, not a library change |
 | error bars (8 points over a line) | 4444 | 4340 | 4292 | before = e052dd3^; 4452 at 6531b89, -112 B from the harness scoping f763699 (not the library); the chart's own frames are small (below) |
 | line + axes + grid + 3-entry legend | 4820 | 4104 | 2012 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); 4104 measured at the tip after the scoping and the parts-ELF change (4112 at 7ed242d, same within noise). The -600 B against 4712 is the harness scoping f763699 (the scenario's data, chart and legend temporaries moved into inner blocks; no library code and no scenario draw changed), not the dashed-grid fill 7ed242d, which leaves this scenario's peak and frame hash (cd32200d) unchanged: 4664 B at e15fc90 just before the scoping, 4112 B both at eba775b just before the fill and at 7ed242d, 4104 B in the final run |
-| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 4604 | n/a | `SimpleDashboard` itself is about 184 B; 7756 before the 7ca8490 re-run, which includes the scatter and gauge changes (the drop was not broken down) |
+| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 4444 | n/a | `SimpleDashboard` itself is about 184 B; 7756 before the 7ca8490 re-run, which includes the scatter and gauge changes (the drop was not broken down). fa774ab (gauge stack trim) took it from 4604 to 4436 B; it reads 4444 B at f98d579 |
 
 The same run also reports the parts scenarios from a second image, so the
 cost of each part can be read separately:
@@ -224,7 +227,7 @@ dropped. What the frames hold beyond the data set was not broken down
 here. `stacked.rs` belongs to #709, so this plan measures these two and
 does not change them. Every other scenario stays under 8 KiB; the next
 largest are the curve (7060 B), the line + grid parts scenarios (up to
-5048 B) and the dashboard (4604 B), at 7ca8490.
+5048 B), at 7ca8490, and the dashboard (4444 B at f98d579).
 
 Largest frames of the firmware (`--frames 14`, push + `sub sp` of the
 prologue, listed before 7ca8490 and not re-listed since; LTO inlines chart draws into the scenario functions), re-run on
@@ -245,12 +248,13 @@ not draw a smoothed `LineChart`.
 
 `scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
 with one math backend. All five backends were run once each on the same
-QEMU machine at 7ca8490; no run failed. Peak stack per scenario (bytes;
+QEMU machine at 7ca8490; no run failed. The gauge and dashboard rows are from a
+later run of all five at f98d579 (after fa774ab). Peak stack per scenario (bytes;
 the parts rows come from the second, "parts" image of the same run).
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
 |---|---:|---:|---:|---:|---:|
-| gauge (semicircle, 3 zones) | 2268 | 2292 | 2268 | 2292 | 2268 |
+| gauge (semicircle, 3 zones) | 2100 | 2084 | 2100 | 2084 | 2100 |
 | scatter (32 points) | 3624 | 3624 | 3624 | 3624 | 3624 |
 | stacked bars (3x6) | 36556 | 36556 | 36556 | 36556 | 36556 |
 | stacked lines/area (3x16) | 36580 | 36580 | 36580 | 36580 | 36580 |
@@ -259,7 +263,7 @@ the parts rows come from the second, "parts" image of the same run).
 | box plot (5 categories) | 496 | 496 | 496 | 496 | 496 |
 | error bars (8 points) | 4340 | 4480 | 4340 | 4340 | 4340 |
 | line + axes + grid + legend | 4104 | 4128 | 4144 | 4208 | 4096 |
-| dashboard 2x2 | 4604 | 4628 | 4604 | 4628 | 4604 |
+| dashboard 2x2 | 4444 | 4428 | 4444 | 4428 | 4444 |
 | parts: line chart alone | 3772 | 3952 | 3772 | 3772 | 3772 |
 | parts: line + legend only | 3820 | 4000 | 3820 | 3820 | 3820 |
 | parts: line + axes only | 3976 | 4000 | 3976 | 4080 | 3968 |
@@ -270,11 +274,11 @@ The backends differ by at most a few hundred bytes. `integer-math` and
 `libm-math` match `floating-point` on every scenario except the combined
 line + axes + grid + legend one (`integer-math` +40 B, `libm-math` -8 B) and
 the parts axes-only one (`libm-math` -8 B). `cordic-math` adds at most
-+104 B (the combined and parts axes-only scenarios, +2.5% and +2.6%), and
-+24 B on the gauge and dashboard. `fixed-point` adds at most +180 B: +24 B
-on the gauge and dashboard, +140 B on the curve (+2.0%) and error bars
++104 B (the combined and parts axes-only scenarios, +2.5% and +2.6%).
+`fixed-point` adds at most +180 B: +140 B on the curve (+2.0%) and error bars
 (+3.2%), and +180 B on the parts line-alone and line+legend scenarios
-(+4.8% and +4.7%). The frame hashes do not all agree. The gauge frame hash
+(+4.8% and +4.7%). On the gauge and dashboard both are 16 B *below*
+`floating-point` (at f98d579). The frame hashes do not all agree. The gauge frame hash
 is *not* the same on all five backends: `floating-point` `b08b2c61` (677 lit
 pixels), `libm-math` and `integer-math` `b85952d8` (674), `fixed-point`
 `fd9a487f` (671) and `cordic-math` `b9a54fdd` (667). The dashboard hash is
@@ -323,7 +327,7 @@ grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
 | line + axes + grid (no legend) | 72 | 72 | 6217 | 904 | 25 / 5313, iter 47 calls |
 | line + axes + grid + legend | 88 | 88 | 6391 | 1078 | 28 / 5714, iter 60 calls |
 | legend, 3 entries (standard) | 16 | 16 | 174 | 174 | 3 / 401, iter 13 calls |
-| dashboard 2x2 (host fixture: gauge r40, heatmap, error bars, bar) | 243 | 196 | 0 | 0 | 189 / 25130, contiguous 7 / 76 |
+| dashboard 2x2 (host fixture: gauge r40, heatmap, error bars, bar) | 243 | 196 | 0 | 0 | 189 / 26159, contiguous 7 / 76 |
 
 Sources of the "before" figures:
 
@@ -398,6 +402,19 @@ Sources of the "before" figures:
   raw calls and no `draw_iter` pixels in those four cases. Raw calls fall
   only where zones lie over each other (180 -> 144 with 3 more zones);
   elsewhere they rise, because a row of an arc takes at least one run.
+  Raw calls per colour (`fill_solid` + `fill_contiguous`; grey is the
+  background arc, the other colours are the zones drawn over it):
+
+  | Fixture | grey (background) | green | yellow | red | total |
+  |---|---:|---:|---:|---:|---:|
+  | semicircle, default zones | 0 | 44 + 4 = 48 | 46 + 2 = 48 | 43 + 5 = 48 | 144 |
+  | semicircle, 3 more zones | 0 | 63 + 3 = 66 | 27 + 3 = 30 | 43 + 5 = 48 | 144 |
+  | three-quarter, default zones | 7 + 45 = 52 | 22 + 15 = 37 | 45 + 43 = 88 | 30 + 12 = 42 | 219 |
+  | full circle, default zones | 1 + 20 = 21 | 60 + 1 = 61 | 103 + 26 = 129 | 60 + 4 = 64 | 275 |
+
+  In the semicircle fixtures the zones cover the whole background arc, so no
+  grey call reaches the display. The split is printed by the test; only its
+  sum is checked.
   `gauge_arcs_zones_draw_calls` bounds transactions rather than calls: it
   requires transactions at most a thirtieth of the measured 0.4.0 baseline
   (`after * 30 <= before`) — a bound lower than the baseline itself (208
@@ -428,7 +445,7 @@ Sources of the "before" figures:
   render; that fix changed no pixels of legends of 8 entries or fewer.
 - **Dashboard.** `tests/chart_draw_call_counts.rs` pins that a 2x2 dashboard
   draws exactly the sum of its panels alone (196 calls: 189 `fill_solid` /
-  25130 px and 7 `fill_contiguous` / 76 px; 243 calls and 25102 px before the
+  26159 px and 7 `fill_contiguous` / 76 px at f98d579; 243 calls before the
   gauge changes) and
   that a panel adds no draw call (the 1x2 line + bar dashboard adds none:
   29 calls, 23 of them `draw_iter` from the line chart, 6 `fill_solid`). The
@@ -511,20 +528,25 @@ hide in any of them.
   cache of up to four runs per row (plus the carry state of the groups a
   later band repeats, cbe359b), an arc end point's sine and cosine are
   computed about 4.3 times as often as in 0.4.0, and the needle's strokes
-  are rasterised into their per-band mask about twice per band; the QEMU gauge scenario peaks at 2268 B on
+  are rasterised into their per-band mask about twice per band; the QEMU gauge scenario peaks at 2100 B on
   `floating-point`, against 1620 B for the 0.4.0 Line-segment drawing,
-  2044 B for the ring-span stage and 2260 B at gauge-exact-arcs. In
-  the thumbv8m image measured here (tip with cbe359b, `--frames 60`) the
-  gauge frames are 1088 B `draw_gauge` (scenario function, with the chart
-  inlined), 464 B `draw_arcs_ring` (the fallback), 368 B
-  `draw_needle_strokes` (the needle's per-band mask raster), 328 B
-  `draw_arc_segments`, 248 B `arc_stroke_band`, 208 B `segment_mask`, 208 B
-  `BandCache::new` (not inlined since cbe359b), 176 B `draw_center_hub`,
+  2044 B for the ring-span stage, 2260 B at gauge-exact-arcs and 2268 B
+  before fa774ab. fa774ab inlines the arc-stroke walk into the band loop and
+  makes the mask-to-cache copy, the segment check, the background fill and
+  the needle's span fallback separate calls (`fixed-point` and `cordic-math`:
+  2292 -> 2084 B). The peak path on `floating-point` is 1088 B `draw_gauge`
+  (scenario function, with the chart inlined; it holds the builder and chart
+  copies) -> 48 B `GaugeChart::draw` -> 472 B `draw_arc_segments` (456 B
+  under `fixed-point` and `cordic-math`) -> 208 B `segment_mask` -> 192 B
+  `ThickPoints::new` -> 92 B `next_parallel`, 2100 B in all. Other gauge
+  frames at f98d579 (`--frames 90`): 464 B `draw_arcs_ring` (the fallback),
+  312 B `draw_needle_strokes` (the needle's per-band mask raster), 232 B
+  `draw_needle_spans`, 208 B `BandCache::new`, 176 B `draw_center_hub`,
   152 B `BandCache::set`, 136 B `BandCache::write_carried`, 120 B
-  `draw_needle`, 112 B `BandCache::flush_band`, 112 B `fill_row_part` and
-  112 B `GaugeChart::draw`. The added state of the span paths is the
-  needle's per-band 48-byte mask and run accumulator, the hub's stair
-  state, and the arc's band cache; the `SpanTarget` (target reference,
+  `BandCache::flush_band`, 120 B `draw_needle`, 112 B `fill_row_part` (used
+  by the fallback) and 80 B `mask_to_cache`. The added state of the span
+  paths is the needle's per-band 48-byte mask and run accumulator, the hub's
+  stair state, and the arc's band cache; the `SpanTarget` (target reference,
   clip rectangle, one pending run) remains for needles longer than 384 px.
   The needle mask, hub stairs and arc-row merging of cbe359b cost 3.5–7 %
   more host CPU per gauge frame than without them (e.g. default r100 111.7 -> 118.0 µs,
