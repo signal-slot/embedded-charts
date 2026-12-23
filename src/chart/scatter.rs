@@ -267,7 +267,10 @@ pub enum ColorMappingStrategy {
 pub struct CollisionSettings {
     /// Whether collision detection is enabled
     pub enabled: bool,
-    /// Minimum distance between points to avoid overlap
+    /// Minimum distance between points to avoid overlap.
+    ///
+    /// [`CollisionStrategy::Offset`] also moves a colliding point by this many
+    /// pixels on each axis, keeping its centre in the plot area.
     pub min_distance: u32,
     /// Strategy for handling collisions
     pub strategy: CollisionStrategy,
@@ -285,8 +288,15 @@ pub enum CollisionStrategy {
     Hide,
     /// Move an overlapping point once, by
     /// [`CollisionSettings::min_distance`] pixels to the right and the same
-    /// downwards. The new place is not checked: the point may still overlap
-    /// others, or lie outside the plot area.
+    /// downwards.
+    ///
+    /// The centre of the moved point stays inside the plot area. Each axis is
+    /// treated on its own: if moving right (or down) would leave the area, the
+    /// point moves that far left (or up) instead, and if neither direction
+    /// fits it is put on the right (or bottom) edge. In an empty plot area it
+    /// does not move along the empty axis. The marker may still reach past the
+    /// edge by its radius, as unmoved markers do. Overlap is not checked again:
+    /// the moved point may still overlap others.
     Offset,
     /// **Merging is not implemented:** behaves exactly like
     /// [`CollisionStrategy::Hide`].
@@ -1150,14 +1160,20 @@ where
                             break;
                         }
                         CollisionStrategy::Offset => {
-                            let offset =
-                                self.style
-                                    .collision_detection
-                                    .min_distance
-                                    .min(i32::MAX as u32) as i32;
+                            let offset = self.style.collision_detection.min_distance;
                             let screen_point = Point::new(
-                                screen_point.x.saturating_add(offset),
-                                screen_point.y.saturating_add(offset),
+                                offset_inside(
+                                    screen_point.x,
+                                    offset,
+                                    draw_area.top_left.x,
+                                    draw_area.size.width,
+                                ),
+                                offset_inside(
+                                    screen_point.y,
+                                    offset,
+                                    draw_area.top_left.y,
+                                    draw_area.size.height,
+                                ),
                             );
                             point_data
                                 .push((screen_point, point_size, index as u32))
@@ -1635,6 +1651,24 @@ fn square_root(mut value: u64) -> u64 {
         bit >>= 2;
     }
     root
+}
+
+/// One coordinate of a point moved by [`CollisionStrategy::Offset`].
+///
+/// `at` is moved by `offset` forwards, or backwards if forwards leaves the
+/// `length` pixels from `start`, or else to the last of those pixels.
+fn offset_inside(at: i32, offset: u32, start: i32, length: u32) -> i32 {
+    let last = start.saturating_add_unsigned(length.saturating_sub(1));
+    let forward = at.saturating_add_unsigned(offset);
+    if forward <= last {
+        return forward;
+    }
+    let backward = at.saturating_sub_unsigned(offset);
+    if backward >= start {
+        backward
+    } else {
+        last
+    }
 }
 
 /// Draw a star marker and its border; see [`PointShape::Star`].

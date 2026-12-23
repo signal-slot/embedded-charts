@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Scatter points moved by `CollisionStrategy::Offset`
+- **A point moved by the `Offset` collision strategy now stays in the plot area.** It still moves `min_distance` pixels right and down; on an axis where that would leave the plot area it moves left or up instead, and if neither fits it is put on the right or bottom edge. Connection lines follow. Before, points near the right or bottom edge were drawn outside the plot, or off the display. Points whose move already stayed inside are drawn as before, unless they collide differently with a point that now lands elsewhere.
+
 ### Box plot boxes one row high
 - **`BoxPlotChart` no longer hides a box that is one row high under its median line.** This happens when `q1` and `q3` are equal or round to the same pixel row, in a plot one row high, or when a `value_range` cuts a box down to the edge row. Such a box now shows in the box colour and gets no median line; with the default white median on a white background it used to disappear. Taller boxes look as before.
 
