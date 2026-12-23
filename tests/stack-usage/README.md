@@ -17,13 +17,15 @@ The table lists every scenario with its status (`ok=true`/`ok=false`), peak
 stack, stack beyond the series, frame FNV-1a, lit pixels and, for line32,
 bar6 and pie5, the 0.4.0 reference `stack/FNV` (the "before" numbers
 below); the other rows show `-`. The script fails when one of those three
-rows has a different FNV or a higher peak stack than its reference. Output
-on the tip (abbreviated):
+rows has a different FNV or a higher peak stack than its reference. The bar
+picture changed when bars began to start at zero, so the bar6 reference FNV
+is newer than 0.4.0; `20baa026` and 1788 lit below are earlier measurements
+of the old picture. Output on the tip (abbreviated):
 
 ```text
 | Scenario | OK | Peak stack (bytes) | ... | Frame FNV-1a | Lit pixels | Reference (0.4.0) stack/FNV |
 | line32: line chart, 32 points | ok=true | 3684 | 1592 | 0072c9ca | 371 | 3700/0072c9ca |
-| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | ok=true | 2232 | 140 | 20baa026 | 1788 | 2352/20baa026 |
+| bar6: bar chart, 6 bars, BarWidth::Fixed(12) | ok=true | 2256 | 164 | e7dd3be0 | 2244 | 2352/e7dd3be0 |
 | pie5: pie chart, 5 slices, radius 28 | ok=true | 3360 | 1268 | 1d158da2 | 1521 | 3424/1d158da2 |
 ```
 
@@ -111,6 +113,9 @@ heapless 0.9.4, embedded-graphics 0.8.2, QEMU 8.2.2 (Ubuntu
 `LineChart<BinaryColor>` 1008, `BarChart<BinaryColor>` 148,
 `PieChart<BinaryColor>` 160.
 
+The bar6 row is an earlier measurement: the bar picture changed when bars
+began to start at zero.
+
 ### After
 
 Measured with `scripts/stack_usage.sh` on commit `7171b38` (main with the
@@ -128,7 +133,9 @@ count changed from the baseline (`56d98751`, 1498) because the pie is now
 filled as spans and the disc is exactly the pixels within radius + 0.5
 (see the changelog); line and bar are pixel-identical. The "Board" column
 of the baseline table holds the numbers measured on the board at 0.4.0;
-no board was measured after the changes.
+no board was measured after the changes. The bar6 numbers in this section
+are earlier measurements too: the bar picture changed when bars began to
+start at zero.
 
 Note on the rows of this table against the first "After" run of plan #504
 (commit `e529bba`, which measured line32/bar6/pie5 at 3700/2352/3424
@@ -142,7 +149,7 @@ clipping, saturating sums), which `BarChart` inlines into the scenario
 function, and raised bar6 by 32 bytes to 2384; the notes below say how
 it came down. Bar output is pixel-identical throughout.
 
-bar6 is now 2232 bytes (fnv `20baa026`, 1788 lit), down from 2384 on the
+bar6 then came down to 2232 bytes (fnv `20baa026`, 1788 lit), from 2384 on the
 tip before plan #504's fix-bar6-cold-split item, re-measured with
 `scripts/stack_usage.sh` on QEMU 8.2.2 on 2026-12-20; the row in the
 table above has the new number. `BarChart::draw_bar` now fills each bar
@@ -173,7 +180,7 @@ that moved with the cold-path split and the `fill_solid` change:
 | 2200 | `stack_usage::draw_bars` |
 | 1080 | `stack_usage::__cortex_m_rt_main` |
 
-bar6 (2232 B): `draw_bars` 2200 + 32 for the call chain below it. The
+bar6 (2256 B): `draw_bars` 2200 + 56 for the call chain below it. The
 listing under "(baseline)" is the 0.4.0 state, kept for comparison.
 
 ### Where it goes (baseline, 0.4.0)
@@ -281,7 +288,8 @@ plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 
 In the same run line32/bar6/pie5 measured 3628/2360/3672 bytes with
 fnv 0072c9ca/20baa026/1d158da2 and lit 371/1788/1521, as on `735cdf9`
-without these changes. (The "After" table above has 3684/2232/3360, measured on the tip of
+without these changes. The bar picture has since changed, when bars began to
+start at zero. (The "After" table above has 3684/2232/3360, measured on the tip of
 plan #504, after the later library changes; the hashes and lit counts are
 the same. Against 3628/2360/3672 line32 is 56 bytes higher, which is a
 handful of temporaries more in the inlined draw path; bar6 is 128 bytes
@@ -363,7 +371,8 @@ same before and after in every row.
 The base rows: line32 3628 → 3684, bar6 2360 → 2232, pie5 3672 → 3360
 bytes; their hashes and lit pixels are unchanged (0072c9ca/371,
 20baa026/1788, 1d158da2/1521). (These are the numbers of the "After"
-table above.) `draw_smoothed`'s frame went from 8368 to 264 bytes, and
+table above; the bar picture has since changed, when bars began to start at
+zero.) `draw_smoothed`'s frame went from 8368 to 264 bytes, and
 `interpolate` (5248) and `linear_interpolation` (4192) are no longer
 linked into the build. What is left on the smoothed path is the harness
 frame of `draw_smooth_line` (series 2092 plus `LineChart` 1020) and about
