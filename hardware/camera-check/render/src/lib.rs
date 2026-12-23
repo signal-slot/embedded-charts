@@ -3,7 +3,9 @@
 //! The FRDM-MCXA153 shield screen (also 320x240) is in [`frdm`].
 //!
 //! Mirrors the firmware's picture: same charts, same label strip, default
-//! options (platform=native, renderer=none).
+//! options (platform=native, renderer=none). `line`, `bar` and `pie` are
+//! chart-bench's standard scenarios of the `M5STACK_CORE_BASIC` profile, drawn
+//! by the same `draw_scenario` the firmware runs.
 //!
 //! The `fnv` is render's own picture hash (FNV-1a over the x, y and Rgb565
 //! value of every pixel drawn, in draw order; for `k_*` the result bits,
@@ -25,11 +27,10 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use chart_bench::{draw_scenario, M5STACK_CORE_BASIC};
 use embedded_charts::heapless::String as HString;
 use embedded_charts::platform::{GenericPlatform, PlatformOptimized};
-use embedded_charts::prelude::{
-    BarChart, BarWidth, Chart, ChartBuilder, LineChart, PieChart, Point2D, StaticDataSeries,
-};
+use embedded_charts::prelude::Point2D;
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
     pixelcolor::{raw::RawU16, Rgb565},
@@ -53,8 +54,6 @@ const KERNEL_N: u32 = 2048;
 const LINES: i32 = 64;
 const RECTS: i32 = 32;
 const KCOLOR: Rgb565 = Rgb565::CSS_ORANGE;
-
-type Series = StaticDataSeries<Point2D, 256>;
 
 fn fnv_bytes(mut h: u32, bytes: &[u8]) -> u32 {
     for &b in bytes {
@@ -255,76 +254,6 @@ fn shapes_native(s: &str, hash: &Cell<u32>) {
     }
 }
 
-fn chart_line<D: DrawTarget<Color = Rgb565>>(t: &mut D) -> bool {
-    let mut line = Series::new();
-    for i in 0..48u8 {
-        let x = f32::from(i);
-        let y = f32::from(i.wrapping_mul(7) % 23) + x * 0.5;
-        let _ = line.push(Point2D::new(x, y));
-    }
-    match LineChart::builder().line_color(Rgb565::CSS_ORANGE).build() {
-        Ok(chart) => chart
-            .draw(
-                &line,
-                chart.config(),
-                Rectangle::new(Point::new(8, 16), Size::new(304, 96)),
-                t,
-            )
-            .is_ok(),
-        Err(_) => false,
-    }
-}
-
-fn chart_bar<D: DrawTarget<Color = Rgb565>>(t: &mut D) -> bool {
-    let mut bars = Series::new();
-    for (i, v) in [30.0f32, 50.0, 20.0, 60.0, 40.0, 55.0].iter().enumerate() {
-        let _ = bars.push(Point2D::new(i as f32, *v));
-    }
-    match BarChart::builder()
-        .bar_width(BarWidth::Fixed(12))
-        .colors(&[Rgb565::CSS_DEEP_SKY_BLUE])
-        .build()
-    {
-        Ok(chart) => chart
-            .draw(
-                &bars,
-                chart.config(),
-                Rectangle::new(Point::new(8, 124), Size::new(148, 108)),
-                t,
-            )
-            .is_ok(),
-        Err(_) => false,
-    }
-}
-
-fn chart_pie<D: DrawTarget<Color = Rgb565>>(t: &mut D) -> bool {
-    let mut slices = Series::new();
-    for (i, v) in [30.0f32, 25.0, 20.0, 15.0, 10.0].iter().enumerate() {
-        let _ = slices.push(Point2D::new(i as f32 + 1.0, *v));
-    }
-    match PieChart::builder()
-        .radius(50)
-        .colors(&[
-            Rgb565::CSS_TOMATO,
-            Rgb565::CSS_GOLD,
-            Rgb565::CSS_LIME_GREEN,
-            Rgb565::CSS_DEEP_SKY_BLUE,
-            Rgb565::CSS_ORCHID,
-        ])
-        .build()
-    {
-        Ok(chart) => chart
-            .draw(
-                &slices,
-                chart.config(),
-                Rectangle::new(Point::new(164, 124), Size::new(148, 108)),
-                t,
-            )
-            .is_ok(),
-        Err(_) => false,
-    }
-}
-
 /// Label text in the firmware's layout (default options). Its `fnv=` hex is
 /// render's own picture hash, not the value the board's label shows (see the
 /// module docs).
@@ -370,12 +299,9 @@ pub fn render_scenario(scn: &str) -> Option<(Frame, u32)> {
                 inner: &mut f,
                 hash: &hash,
             };
-            let ok = match scn {
-                "line" => chart_line(&mut t),
-                "bar" => chart_bar(&mut t),
-                _ => chart_pie(&mut t),
-            };
-            if !ok {
+            let standard = &M5STACK_CORE_BASIC.standard;
+            let scenario = standard.iter().find(|s| s.kind.as_str() == scn)?;
+            if !draw_scenario(&M5STACK_CORE_BASIC, scenario, &mut t) {
                 return None;
             }
         }
