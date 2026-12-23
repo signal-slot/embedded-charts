@@ -245,7 +245,9 @@ const EXPECTED: &[(&str, u64, u32)] = &[
     ("pie_one_slice", 0x53baba395e910ef6, 1885),
     ("pie_16_slices", 0xcb256ae5b3861f58, 1885),
     ("pie_zero_slice", 0x322a850db27cadb7, 1885),
-    ("donut_inner1", 0x0d79edf7cc18deeb, 1884),
+    // Re-pinned when the centre, the one pixel of the hole, was no longer left
+    // undrawn (was 0x0d79edf7cc18deeb, 1884); no other pixel changed.
+    ("donut_inner1", 0xbf9be0d8d79b49ca, 1885),
     ("donut_inner_r_minus_2", 0xa49291483d8b70b4, 1885),
     ("pie_clipped", 0xaece31755895845c, 800),
     ("donut_clipped", 0x00138c3d983dfc47, 800),
