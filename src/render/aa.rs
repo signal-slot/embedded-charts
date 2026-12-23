@@ -92,7 +92,7 @@ impl<C: PixelColor> AntiAlias<C> {
 
     /// `fg` blended over `bg` with coverage `t` in `[0, 1]`, as the
     /// renderers in this module blend edge pixels.
-    #[cfg(feature = "pie")]
+    #[cfg(any(feature = "line", feature = "pie"))]
     pub(crate) fn mix(&self, bg: C, fg: C, t: f32) -> C {
         (self.from_rgb)(blend((self.to_rgb)(bg), (self.to_rgb)(fg), t))
     }
@@ -307,6 +307,27 @@ where
 #[cfg(feature = "line")]
 const MAX_CHUNK: usize = 64;
 
+/// The coverages [`draw_aa_polyline_max`] is drawing, by the low bits of the
+/// column.
+#[cfg(feature = "line")]
+pub(crate) struct RowCoverage([core::cell::Cell<f32>; MAX_CHUNK]);
+
+#[cfg(feature = "line")]
+impl RowCoverage {
+    pub(crate) fn new() -> Self {
+        Self([const { core::cell::Cell::new(0.0) }; MAX_CHUNK])
+    }
+
+    fn column(&self, px: i32) -> &core::cell::Cell<f32> {
+        &self.0[px as usize % MAX_CHUNK]
+    }
+
+    /// The coverage of a pixel in column `px` of the row being drawn.
+    pub(crate) fn get(&self, px: i32) -> f32 {
+        self.column(px).get()
+    }
+}
+
 /// [`draw_aa_polyline`] for points that lie close together, such as those of
 /// a smoothed curve: every pixel gets the highest coverage of *any* segment,
 /// and is written once.
@@ -316,12 +337,16 @@ const MAX_CHUNK: usize = 64;
 /// onto itself, a segment further away can overwrite a covered pixel with a
 /// much lower coverage. This one goes row by row instead, holding the
 /// coverage of [`MAX_CHUNK`] columns, and looks at every segment for each.
+///
+/// `row` is the buffer for those. While `target` is being drawn to, it holds
+/// the coverage of the pixels it is given.
 #[cfg(feature = "line")]
 pub(crate) fn draw_aa_polyline_max<C, D>(
     points: &[(f32, f32)],
     width: f32,
     color: C,
     aa: &AntiAlias<C>,
+    row: &RowCoverage,
     target: &mut D,
 ) -> Result<(), D::Error>
 where
@@ -364,18 +389,22 @@ where
             .min()
         {
             let x1 = x0.saturating_add(MAX_CHUNK as i32 - 1).min(clip_x1);
-            let mut row = [0.0f32; MAX_CHUNK];
+            row.0.iter().for_each(|coverage| coverage.set(0.0));
             for (columns, _, (a, b)) in in_row() {
                 for px in columns.0.max(x0)..=columns.1.min(x1) {
                     // `max` passes over the NaN of an overflowing distance.
-                    let highest = &mut row[(px - x0) as usize];
-                    *highest = highest.max(coverage((px as f32, py as f32), a, b, half));
+                    let highest = row.column(px);
+                    highest.set(
+                        highest
+                            .get()
+                            .max(coverage((px as f32, py as f32), a, b, half)),
+                    );
                 }
             }
             // Always spans: a row crosses a dense curve in several places,
             // and the `draw_iter` that `fill_coverage_row` would batch them
             // into costs a window set-up per pixel on many displays.
-            let cov = |px: i32| row[(px - x0) as usize];
+            let cov = |px: i32| row.get(px);
             fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, cov)?;
             // At most `i32::MAX`, see `clip_box`.
             from = x1 + 1;
