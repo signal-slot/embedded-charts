@@ -269,6 +269,9 @@ pub trait ColorInterpolation<C: PixelColor> {
     /// * `from` - Starting color
     /// * `to` - Ending color
     /// * `t` - Interpolation factor (0.0 = from, 1.0 = to)
+    ///
+    /// `t` is clamped to `0.0..=1.0`, so infinities give one of the two colors.
+    /// A NaN `t` gives `from`.
     fn interpolate(from: C, to: C, t: f32) -> C;
 
     /// Create a gradient between multiple colors
@@ -290,6 +293,10 @@ impl ColorInterpolation<embedded_graphics::pixelcolor::Rgb565>
     for embedded_graphics::pixelcolor::Rgb565
 {
     fn interpolate(from: Self, to: Self, t: f32) -> Self {
+        // `clamp` keeps NaN, and the casts below would turn it into black.
+        if t.is_nan() {
+            return from;
+        }
         let t = t.clamp(0.0, 1.0);
 
         // Extract RGB components
