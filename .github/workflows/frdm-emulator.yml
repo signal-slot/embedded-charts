@@ -1,0 +1,83 @@
+name: FRDM emulator
+
+# Runs the unchanged FRDM-MCXA153 firmware source on an emulated Cortex-M33
+# (QEMU mps2-an505, FPU and DSP off) and compares its kernel checksums with
+# the values in hardware/qemu-frdm-firmware/expected.txt.
+#
+# A pass is not an on-board result, and the cycle counts in the log are not
+# measurements. Nothing in this workflow flashes or talks to a board.
+
+on:
+  push:
+    paths:
+      - 'hardware/qemu-frdm-firmware/**'
+      - 'hardware/frdm-mcxa153/**'
+      - 'hardware/chart-bench/**'
+      - 'hardware/frdm-shield/**'
+      - '.github/workflows/frdm-emulator.yml'
+      - 'src/**'
+      - 'Cargo.toml'
+  pull_request:
+    paths:
+      - 'hardware/qemu-frdm-firmware/**'
+      - 'hardware/frdm-mcxa153/**'
+      - 'hardware/chart-bench/**'
+      - 'hardware/frdm-shield/**'
+      - '.github/workflows/frdm-emulator.yml'
+      - 'src/**'
+      - 'Cargo.toml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  emulator:
+    name: firmware on QEMU M33 (shellcheck, check, self-test)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv8m.main-none-eabi
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          hardware/qemu-frdm-firmware/target
+        key: ${{ runner.os }}-cargo-hw-qemu-frdm-firmware-${{ hashFiles('hardware/qemu-frdm-firmware/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-hw-qemu-frdm-firmware-
+
+    - name: Install qemu-system-arm and shellcheck
+      run: |
+        bash scripts/apt_install.sh qemu-system-arm shellcheck
+
+    - name: shellcheck hardware/qemu-frdm-firmware/*.sh
+      run: shellcheck hardware/qemu-frdm-firmware/*.sh
+
+    - name: Run the firmware and compare with expected.txt
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/qemu-frdm-firmware/check.sh
+
+    # Edited values, missing or extra runs and QEMU failures must be noticed.
+    - name: check.sh self-test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/qemu-frdm-firmware/check-selftest.sh
