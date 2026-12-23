@@ -282,7 +282,8 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     /// Update data bounds for auto-scaling after `added` was pushed and
     /// `evicted` (if any) was overwritten.
     ///
-    /// The result is always what `calculate_bounds` over the window gives.
+    /// The result is always what `calculate_bounds` over the window gives,
+    /// or `None` when no point in the window is free of NaN coordinates.
     /// The cached bounds are extended with the new point; the window is
     /// rescanned only when they are not known to be exact, or when the
     /// evicted point lay on a bound (a tie included) or has a NaN coordinate.
@@ -308,8 +309,11 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
                 self.bounds = Some(bounds);
                 self.config.bounds_exact = true;
             }
-            // Keep the old bounds, which are not those of the window.
-            Err(_) => self.config.bounds_exact = false,
+            // The only error is a window without a valid point: no bounds.
+            Err(_) => {
+                self.bounds = None;
+                self.config.bounds_exact = false;
+            }
         }
     }
 
