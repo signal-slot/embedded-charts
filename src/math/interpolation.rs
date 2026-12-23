@@ -39,6 +39,21 @@ pub enum InterpolationType {
     /// point have the slope of their segment. Straight data stays straight. A
     /// neighbour at the same `x` does not count for the slope, so repeated `x`
     /// values give a vertical step.
+    ///
+    /// The curve may overshoot the data at a peak, but not without limit. Where
+    /// one of the two segments at a point is shorter in `x` than an eighth of
+    /// the other, the slope at the point may differ from the slope of the longer
+    /// segment by at most `8 * step / long`: `long` is the length of the longer
+    /// segment in `x`, `step` the larger step in `y` of the two. Below a
+    /// sixteenth this limit shrinks in proportion to the shorter length: the
+    /// nearer two `x` values are, the less their steep connection counts, down
+    /// to nothing for equal ones. Other spacings are not limited, and the limit
+    /// has no effect where it begins, so the curve does not jump when a point
+    /// moves. Therefore
+    ///
+    /// - each segment leaves the `y` range of its two points by at most 2.25
+    ///   times the largest step in `y` among itself and its two neighbours,
+    /// - scaling x or y of the data scales the curve in the same way.
     CubicSpline,
     /// Catmull-Rom spline - smooth curves with local control
     CatmullRom,
@@ -398,8 +413,8 @@ impl<'a> InterpolationIter<'a> {
                 let p0 = self.points[i];
                 let p1 = self.points[i + 1];
                 let h = p1.x - p0.x;
-                // After a tiny step in x the slope can be so steep that it
-                // overflows over this segment; like a repeated x it is 0 then.
+                // Steps in y near the largest f32 can overflow here; the
+                // tangent is 0 then.
                 let tangent = |i| {
                     let m = h * spline_slope(self.points, i);
                     if m.is_finite() {
@@ -482,6 +497,14 @@ impl<'a> InterpolationIter<'a> {
     }
 }
 
+/// Neighbouring segments of the cubic spline whose lengths in x differ by more
+/// than this factor have a limited slope between them, and the limit in units of
+/// `step / long`; see [`spline_slope`].
+const SPLINE_SLOPE_LIMIT: f32 = 8.0;
+
+/// The factor between the lengths from which on the limit shrinks to 0.
+const SPLINE_FADE_RATIO: f32 = 16.0;
+
 /// Slope `dy/dx` of the cubic spline at `points[i]`, from its neighbours.
 ///
 /// Inside, the three-point estimate for uneven spacing: the mean of the slopes
@@ -489,12 +512,23 @@ impl<'a> InterpolationIter<'a> {
 /// the ends, the slope to the only neighbour. A neighbour at the same x, or so
 /// close that its slope is not finite, does not count; without any the slope
 /// is 0.
+///
+/// The steep slope of a short segment would throw the curve far out of the data
+/// in a long one beside it. The slope is therefore kept near that of the longer
+/// segment, by the rule documented at [`InterpolationType::CubicSpline`]. The
+/// three-point estimate differs from the longer segment's slope by at most
+/// `step / short`, which is the limit `8 * step / long` when `short` is an eighth
+/// of `long`: no jump there. The tangent over the longer segment is at most
+/// `9 * step`, and the Hermite basis turns two tangents of at most `m` into a
+/// bend of at most `m / 4`.
 fn spline_slope(points: &[Point2D], i: usize) -> f32 {
-    // Distance and slope between two points.
+    // Distance in x, step in y and slope between two points.
     let secant = |a: Point2D, b: Point2D| {
         let h = b.x - a.x;
         let slope = (b.y - a.y) / h;
-        slope.is_finite().then_some((h.abs(), slope))
+        slope
+            .is_finite()
+            .then_some((h.abs(), (b.y - a.y).abs(), slope))
     };
     let before = if i > 0 {
         secant(points[i - 1], points[i])
@@ -503,8 +537,19 @@ fn spline_slope(points: &[Point2D], i: usize) -> f32 {
     };
     let after = points.get(i + 1).and_then(|&next| secant(points[i], next));
     match (before, after) {
-        (Some((h0, s0)), Some((h1, s1))) => s0 + (s1 - s0) * (h0 / (h0 + h1)),
-        (Some((_, slope)), None) | (None, Some((_, slope))) => slope,
+        (Some((h0, step0, s0)), Some((h1, step1, s1))) => {
+            let slope = s0 + (s1 - s0) * (h0 / (h0 + h1));
+            let (short, long, long_slope) = if h0 < h1 { (h0, h1, s1) } else { (h1, h0, s0) };
+            let ratio = short / long;
+            if ratio * SPLINE_SLOPE_LIMIT < 1.0 {
+                let fade = (ratio * SPLINE_FADE_RATIO).min(1.0);
+                let limit = SPLINE_SLOPE_LIMIT * fade * (step0.max(step1) / long);
+                slope.clamp(long_slope - limit, long_slope + limit)
+            } else {
+                slope
+            }
+        }
+        (Some((_, _, slope)), None) | (None, Some((_, _, slope))) => slope,
         (None, None) => 0.0,
     }
 }
