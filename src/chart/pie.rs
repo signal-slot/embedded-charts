@@ -329,6 +329,39 @@ where
         Ok(())
     }
 
+    /// Draw the title, centred at the top of `viewport`.
+    ///
+    /// Kept out of line, so that it costs charts without a title no stack.
+    #[inline(never)]
+    fn draw_title<D>(title: &str, viewport: Rectangle, target: &mut D) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        use embedded_graphics::{
+            mono_font::{ascii::FONT_6X10, MonoTextStyle},
+            text::{Alignment, Text},
+        };
+
+        let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+        let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
+
+        let title_x = viewport
+            .top_left
+            .x
+            .saturating_add((viewport.size.width / 2) as i32);
+        let title_y = viewport.top_left.y.saturating_add(15);
+
+        Text::with_alignment(
+            title,
+            Point::new(title_x, title_y),
+            text_style,
+            Alignment::Center,
+        )
+        .draw(target)
+        .map_err(|_| ChartError::RenderingError)?;
+        Ok(())
+    }
+
     /// The inner radius to draw: [`PieChartStyle::donut_inner_radius`], cut
     /// to one less than the outer radius so the hole stays inside the pie.
     fn inner_radius(&self) -> Option<u32> {
@@ -1199,28 +1232,7 @@ where
 
         // Draw title if present
         if let Some(title) = &config.title {
-            use embedded_graphics::{
-                mono_font::{ascii::FONT_6X10, MonoTextStyle},
-                text::{Alignment, Text},
-            };
-
-            let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
-            let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
-
-            let title_x = viewport
-                .top_left
-                .x
-                .saturating_add((viewport.size.width / 2) as i32);
-            let title_y = viewport.top_left.y.saturating_add(15);
-
-            Text::with_alignment(
-                title,
-                Point::new(title_x, title_y),
-                text_style,
-                Alignment::Center,
-            )
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)?;
+            Self::draw_title(title, viewport, target)?;
         }
 
         Ok(())
