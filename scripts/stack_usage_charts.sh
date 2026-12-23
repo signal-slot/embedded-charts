@@ -74,8 +74,12 @@ log() { echo "$*" >&2; }
 
 # --- QEMU -------------------------------------------------------------------
 
+# The output is captured first: `grep -q` on a pipe exits at the first match,
+# and under pipefail the writer's SIGPIPE would then read as "not found".
 qemu_works() {
-    "$@" -machine help 2>/dev/null | grep -q '^mps2-an505 '
+    local machines
+    machines="$("$@" -machine help 2>/dev/null)" || return 1
+    grep -q '^mps2-an505 ' <<<"$machines"
 }
 
 # Unpacks qemu-system-arm and the libraries it needs that are not installed
@@ -134,7 +138,9 @@ find_qemu() {
 
 # --- Build ------------------------------------------------------------------
 
-if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx "$TARGET"; then
+# Captured first for the same reason as in qemu_works.
+if command -v rustup >/dev/null &&
+    ! { targets="$(rustup target list --installed)" && grep -qx "$TARGET" <<<"$targets"; }; then
     log "Installing the $TARGET target..."
     rustup target add "$TARGET" >&2
 fi
@@ -252,8 +258,8 @@ if [ -n "$frames" ]; then
             else if ($0 ~ /\tstr(\.w)?\t[a-z0-9]+, \[sp, #-4\]!/) { frame += 4 }
             else if ($0 ~ /\tsubw?(\.w)?\tsp, (sp, )?#0x/) { v = $0; sub(/.*#0x/, "", v); sub(/[^0-9a-fA-F].*/, "", v); frame += hex(v) }
         }
-        END { flush() }' | sort -rn | head -n "$frames" \
-        | awk -F '\t' '{ f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
+        END { flush() }' | sort -rn \
+        | awk -F '\t' -v n="$frames" 'NR <= n { f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
     }
     list_frames "Largest stack frames of the main image (push + sub sp in each prologue; LTO inlines the
 chart's draw into the scenario functions draw_* scenario):" "$ELF"
