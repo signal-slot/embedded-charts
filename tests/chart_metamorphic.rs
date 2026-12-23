@@ -675,7 +675,6 @@ mod curve {
         moves_to_negative_coordinates!(MARKED);
 
         #[test]
-        #[ignore = "curve draws markers around a plot area that the margins leave empty (ROBUSTNESS I10)"]
         fn containment_in_a_viewport_smaller_than_the_margins() {
             check_containment(MARKED, BELOW_MARGINS);
         }
@@ -1284,7 +1283,6 @@ mod zero_margins {
 
     #[cfg(feature = "box-plot")]
     #[test]
-    #[ignore = "a box plot cap wider than its slot reaches past the viewport (ROBUSTNESS R2)"]
     fn containment_of_box_plot_caps() {
         use embedded_charts::chart::{BoxPlotChart, BoxPlotData, BoxPlotStats};
         const CASES: &[Case] = &[Case {
@@ -1319,7 +1317,6 @@ mod zero_margins {
 
     #[cfg(feature = "error-bars")]
     #[test]
-    #[ignore = "wide error bar strokes are not clipped, though documented as clipped to the viewport"]
     fn containment_of_wide_error_bars() {
         const CASES: &[Case] = &[Case {
             name: "error bars, width 3",
