@@ -54,6 +54,9 @@ fn visible_axis(
 }
 
 /// Layout manager for chart components
+///
+/// Area corners saturate at `i32::MAX`, so areas of a layout that reaches past
+/// it can overlap.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ChartLayout {
@@ -88,13 +91,17 @@ impl ChartLayout {
     ///
     /// Called first, the margins are taken from the total area. Space already
     /// reserved for a title, legend or axis stays reserved, and repeated calls
-    /// add up.
+    /// add up. Margins larger than the area leave it empty, and its corner may
+    /// then lie outside the area.
     pub fn with_margins(mut self, margins: Margins) -> Self {
         self.chart_area = margins.apply_to(self.chart_area);
         self
     }
 
     /// Reserve space for a title at the top
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] unless `height` is smaller
+    /// than the chart area's height.
     pub fn with_title(mut self, height: u32) -> LayoutResult<Self> {
         if height >= self.chart_area.size.height {
             return Err(LayoutError::InsufficientSpace);
@@ -229,6 +236,9 @@ impl ChartLayout {
     }
 
     /// Reserve space for X-axis
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] unless `height` is smaller
+    /// than the chart area's height.
     pub fn with_x_axis(mut self, height: u32) -> LayoutResult<Self> {
         if height >= self.chart_area.size.height {
             return Err(LayoutError::InsufficientSpace);
@@ -261,7 +271,12 @@ impl ChartLayout {
     ///
     /// An X-axis area reserved earlier is narrowed to start right of the Y-axis,
     /// so that the order of [`with_x_axis`](Self::with_x_axis) and this method
-    /// does not matter when they follow each other.
+    /// does not matter when they follow each other. This holds for a single
+    /// X-axis: of several reserved earlier, only the last is narrowed and
+    /// reached past.
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] unless `width` is smaller than
+    /// the chart area's width.
     pub fn with_y_axis(mut self, width: u32) -> LayoutResult<Self> {
         if width >= self.chart_area.size.width {
             return Err(LayoutError::InsufficientSpace);
@@ -306,6 +321,9 @@ impl ChartLayout {
     }
 
     /// Validate that the layout has sufficient space
+    ///
+    /// Returns [`LayoutError::InsufficientSpace`] if the chart area is less
+    /// than 10 pixels wide or high.
     pub fn validate(&self) -> LayoutResult<()> {
         if self.chart_area.size.width < 10 || self.chart_area.size.height < 10 {
             return Err(LayoutError::InsufficientSpace);
@@ -476,6 +494,9 @@ impl Viewport {
 }
 
 /// Component positioning utilities
+///
+/// Positions saturate at `i32::MAX`, so components placed beyond it can
+/// overlap.
 pub struct ComponentPositioning;
 
 impl ComponentPositioning {

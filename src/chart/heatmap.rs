@@ -107,6 +107,7 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
 
     /// Stepwise lookup: colour of the last stop at or below `t` (clamped to
     /// 0..=1; below the first stop gives the first colour). `None` if empty.
+    /// Exactly at a position shared by several stops, the one added last wins.
     pub fn color_at(&self, t: f32) -> Option<C> {
         let t = clamp01(t);
         let first = self.stops.first()?;
@@ -122,7 +123,10 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
     }
 
     /// Linear blend between the surrounding stops, in integer RGB arithmetic.
-    /// `None` if the ramp is empty.
+    /// `None` if the ramp is empty. Exactly at a position shared by several
+    /// stops, the one added first wins, unlike [`color_at`](Self::color_at);
+    /// at the last stop's position it is the one added last, unless the first
+    /// stop is there too.
     pub fn color_at_blended(&self, t: f32) -> Option<C>
     where
         C: Into<Rgb888> + From<Rgb888>,
@@ -312,7 +316,8 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// Normalise `value` to 0..=1 over `(min, max)`. A degenerate range
     /// (`max <= min`, as for constant data, or a NaN difference) maps every
     /// value, NaN included, to 0.5; otherwise NaN maps to 0. Finite bounds
-    /// whose difference overflows `f32` are handled.
+    /// whose difference overflows `f32` are handled. With an infinite bound
+    /// and `max > min`, every value maps to 0.
     pub fn normalize(value: f32, min: f32, max: f32) -> f32 {
         let span = max - min;
         if span.is_nan() || span <= 0.0 {
@@ -367,8 +372,12 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// are clamped to the range: with a non-degenerate range `+inf` gets the
     /// top colour and `-inf` the bottom colour. The automatic range uses the
     /// finite values only; if there are none and at least one cell fits the
-    /// viewport, the draw fails with `InvalidConfiguration`. If no cell fits,
-    /// it returns `Ok` without needing a range.
+    /// viewport, the draw fails with `InvalidConfiguration`; the background,
+    /// if set, has been painted by then. If no cell fits, it returns `Ok`
+    /// without needing a range.
+    ///
+    /// A cell that reaches past `i32::MAX` is left out, and so is the
+    /// background if the viewport does; this alone is not an error.
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,

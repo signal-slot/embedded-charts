@@ -80,6 +80,7 @@ impl GridLayout {
     /// Rectangles with pixels lie inside `total_viewport`. A spacing that does
     /// not fit in it is not reduced: the cells are then empty, but their
     /// corners stay `spacing` apart and can lie outside `total_viewport`.
+    /// Corners saturate at `i32::MAX`, so cells beyond it can overlap.
     pub fn calculate_cell_viewport(
         &self,
         total_viewport: Rectangle,
