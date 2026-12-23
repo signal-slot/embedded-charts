@@ -29,6 +29,8 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: bash scripts/check_sweep_coverage.sh
+    - run: bash scripts/test_feature_sweep.sh
+    - run: bash hardware/camera-check/check-selftest.sh
 
   feature-sweep:
     name: Feature sweep
@@ -217,6 +219,12 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-cargo-features-hardware-
     - run: bash scripts/hardware_check.sh
+    # Host tests of the crates that need no board. Each is its own workspace.
+    - run: cargo test --locked --manifest-path hardware/frdm-shield/Cargo.toml
+    - run: cargo test --locked --manifest-path hardware/camera-check/calibrate/Cargo.toml
+    - run: cargo test --locked --manifest-path hardware/camera-check/compare/Cargo.toml
+    - run: cargo test --locked --manifest-path hardware/camera-check/render/Cargo.toml
+    - run: cargo test --locked --manifest-path hardware/chart-bench/Cargo.toml
 
   benches:
     name: Benches build

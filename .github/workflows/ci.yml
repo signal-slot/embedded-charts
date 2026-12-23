@@ -55,6 +55,10 @@ jobs:
     - name: Run tests with all features
       run: cargo test --all-features --verbose
 
+    # The command above builds the examples but does not run their tests.
+    - name: Run the tests inside the examples
+      run: cargo test --all-features --examples
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -132,6 +136,8 @@ jobs:
           # Chart type specific testing
           - "std,pie"                        # Pie and donut chart functionality
           - "pie,fixed-point"                # Embedded pie/donut charts
+          # Integer maths alone compiles a gauge test that no other set does
+          - "gauge,integer-math"
     steps:
     - uses: actions/checkout@v7
     
