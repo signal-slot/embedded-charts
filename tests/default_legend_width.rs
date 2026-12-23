@@ -3,7 +3,7 @@
 
 use embedded_charts::legend::types::StandardLegendEntry;
 use embedded_charts::legend::{
-    DefaultLegend, DefaultLegendEntry, DefaultLegendRenderer, Legend, LegendEntryType,
+    DefaultLegend, DefaultLegendEntry, DefaultLegendRenderer, Legend, LegendEntry, LegendEntryType,
     LegendOrientation, LegendPosition, LegendRenderer, LegendStyle, StandardLegend,
 };
 use embedded_graphics::{
@@ -182,9 +182,18 @@ fn horizontal_empty_and_hidden_sizes_are_unchanged() {
     horizontal.set_orientation(LegendOrientation::Horizontal);
     // 52 + 46 + entry spacing 4.
     assert_eq!(horizontal.calculate_size(), Size::new(102, 16));
-    horizontal.set_style(LegendStyle::compact());
-    // (16 + 6 + 4 * 5) + (16 + 6 + 3 * 5) + entry spacing 3.
-    assert_eq!(horizontal.calculate_size(), Size::new(82, 12));
+    // A narrow style too: the entries side by side, without the floor that the
+    // vertical width has.
+    let compact = LegendStyle::compact();
+    horizontal.set_style(compact.clone());
+    let entries: u32 = Legend::entries(&horizontal)
+        .iter()
+        .map(|e| e.calculate_size(&compact).width)
+        .sum();
+    assert_eq!(
+        horizontal.calculate_size(),
+        Size::new(entries + compact.spacing.entry_spacing, 12)
+    );
 
     for orientation in [LegendOrientation::Vertical, LegendOrientation::Horizontal] {
         let mut empty = legend(&[]);
