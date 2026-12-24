@@ -504,10 +504,10 @@ where
         let mut mean_x = sum_x / count_f;
         let mut mean_y = sum_y / count_f;
         if !sum_x.is_finite() {
-            mean_x = infinite_mean(points, |p| p.x().into()).unwrap_or(mean_x);
+            mean_x = mean_after_overflow(points, |p| p.x().into()).unwrap_or(mean_x);
         }
         if !sum_y.is_finite() {
-            mean_y = infinite_mean(points, |p| p.y().into()).unwrap_or(mean_y);
+            mean_y = mean_after_overflow(points, |p| p.y().into()).unwrap_or(mean_y);
         }
 
         Ok(GroupStats {
@@ -681,55 +681,9 @@ where
                 &points[data_len - 1..] // Use last point if no next bucket
             };
 
-            // Without a finite candidate the first point of the bucket is kept
-            let candidates = start_idx..end_idx;
-            let first_idx = candidates
-                .clone()
-                .find(|&j| is_finite(&points[j]))
-                .unwrap_or(start_idx);
-            selected_idx = first_idx;
-
-            // The triangles have the previous selected point as one corner and
-            // the average of the next bucket as another. Points that are not
-            // finite cannot be a corner:
-            // - previous point: take the last finite one selected before it
-            // - next bucket: take the first finite point after this bucket
-            // - only one corner left, or none: compare how far the candidates
-            //   lie above or below it (or the first candidate), which is the
-            //   triangle with a horizontal side
-            const HORIZONTAL: (f32, f32) = (1.0, 0.0);
-            let previous = out.as_slice().iter().rev().find(|p| is_finite(*p));
-            let mut later = points[end_idx..].iter().filter(|p| is_finite(*p));
-            // `side_points`: the points whose average is the third corner
-            let (corner, side_points): (T, &[T]) = match previous {
-                Some(previous) if next_bucket.iter().any(is_finite) => (*previous, next_bucket),
-                Some(previous) => (*previous, later.next().map_or(&[], core::slice::from_ref)),
-                None => (later.next().copied().unwrap_or(points[first_idx]), &[]),
-            };
-            let side = Self::average_offset(&corner, side_points).unwrap_or(HORIZONTAL);
-
-            // Find point in current bucket that forms largest triangle
-            let mut max_area = -1.0;
-            for j in candidates {
-                if !is_finite(&points[j]) {
-                    continue;
-                }
-                let area = Self::calculate_triangle_area(Self::offset(&corner, &points[j]), side);
-                if area > max_area {
-                    max_area = area;
-                    selected_idx = j;
-                }
-            }
-
-            // Tiny areas cannot be compared if products lost bits below the
-            // normal range (not because the points are on a line): start again
-            // without that limit
-            if max_area < MIN_RELIABLE_AREA
-                && Self::area_underflowed(&corner, &points[first_idx..end_idx], side)
-            {
-                selected_idx =
-                    first_idx + largest_triangle(&corner, side_points, &points[first_idx..end_idx]);
-            }
+            let bucket = &points[start_idx..end_idx];
+            selected_idx = start_idx
+                + select_in_bucket(out.as_slice(), bucket, next_bucket, &points[end_idx..]);
 
             out.push(points[selected_idx])?;
             bucket_start = bucket_end;
@@ -820,35 +774,7 @@ where
                 Ok(T::new(stats.mean_x, stats.mean_y))
             }
             AggregationStrategy::Median => {
-                // True median of each coordinate for a group of any size: the
-                // k-th smallest is found by counting, so no buffer is needed
-                // and the stack does not grow with the group.
-                let n = points.len();
-                let mid = n / 2;
-                let median_x = if n & 1 == 0 {
-                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.x().into())]
-                        .x()
-                        .into();
-                    let hi: f32 = points[kth_smallest(points, mid, |p| p.x().into())]
-                        .x()
-                        .into();
-                    T::X::from((lo + hi) / 2.0)
-                } else {
-                    points[kth_smallest(points, mid, |p| p.x().into())].x()
-                };
-                let median_y = if n & 1 == 0 {
-                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.y().into())]
-                        .y()
-                        .into();
-                    let hi: f32 = points[kth_smallest(points, mid, |p| p.y().into())]
-                        .y()
-                        .into();
-                    T::Y::from((lo + hi) / 2.0)
-                } else {
-                    points[kth_smallest(points, mid, |p| p.y().into())].y()
-                };
-
-                Ok(T::new(median_x, median_y))
+                Ok(T::new(median(points, |p| p.x()), median(points, |p| p.y())))
             }
             AggregationStrategy::MinMax => {
                 // Use the point with extreme Y value for MinMax strategy
@@ -860,53 +786,87 @@ where
             AggregationStrategy::Min => Ok(extreme_y(points, |y, best| y < best)),
         }
     }
+}
 
-    /// `point - origin` as `(dx, dy)`.
-    fn offset(origin: &T, point: &T) -> (f32, f32) {
-        let (ox, oy): (f32, f32) = (origin.x().into(), origin.y().into());
-        let (x, y): (f32, f32) = (point.x().into(), point.y().into());
-        (x - ox, y - oy)
-    }
-
-    /// Average of the finite points in `points`, as an offset from `origin`, for
-    /// LTTB; `None` if there are none.
-    ///
-    /// Averaging the offsets instead of the coordinates keeps the sum small, so
-    /// it stays accurate for points far from zero.
-    fn average_offset(origin: &T, points: &[T]) -> Option<(f32, f32)> {
-        let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
-        let mut count = 0usize;
-        for point in points.iter().filter(|p| is_finite(*p)) {
-            let (dx, dy) = Self::offset(origin, point);
-            sum_x += dx;
-            sum_y += dy;
-            count += 1;
+/// Index in `bucket` of the point that LTTB takes. The arguments are the points
+/// selected so far, this bucket, the next one, and all points after this one.
+///
+/// Not generic over the capacities of the series, so that a program has it once
+/// for all of them.
+fn select_in_bucket<T>(selected: &[T], bucket: &[T], next_bucket: &[T], later: &[T]) -> usize
+where
+    T: DataPoint + Copy,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    // Find the point of the bucket that forms the largest triangle with the
+    // previous selected point and the average of the next bucket. Areas are
+    // compared by their bits, which order as they do; -1 is below all
+    let corner = selected[selected.len() - 1];
+    let side = average_offset(&corner, next_bucket);
+    let mut max_area = -1;
+    let mut unreliable = false;
+    let mut index = 0;
+    for (j, point) in bucket.iter().enumerate() {
+        let (dx, dy) = offset(&corner, point);
+        let (left, right) = (dx * side.1, side.0 * dy);
+        // Twice the area: half the cross product of the two sides
+        let area = (left - right).abs().to_bits() as i32;
+        if area >= f32::INFINITY.to_bits() as i32 {
+            // A point was not finite, or something overflowed on the way
+            unreliable = true;
+            max_area = -1;
+            break;
         }
-        let n = count as f32;
-        (count > 0).then_some((sum_x / n, sum_y / n))
+        if area < MIN_RELIABLE_AREA.to_bits() as i32 {
+            unreliable |= underflowed(dx, side.1, left) || underflowed(side.0, dy, right);
+        }
+        if area > max_area {
+            max_area = area;
+            index = j;
+        }
     }
 
-    /// Area of the triangle `a`, `b`, `c` for LTTB, with `b` and `c` given as
-    /// offsets from `a`: half the cross product of the two sides.
-    ///
-    /// Working from offsets makes the result independent of where the triangle
-    /// lies, up to the resolution of the coordinates themselves.
-    fn calculate_triangle_area(b: (f32, f32), c: (f32, f32)) -> f32 {
-        (b.0 * c.1 - c.0 * b.1).abs() * 0.5
+    // The areas of this bucket cannot be compared if one is not finite, or if
+    // all are tiny because products lost bits below the normal range (not
+    // because the points are on a line): start again without those limits
+    if unreliable && max_area < MIN_RELIABLE_AREA.to_bits() as i32 {
+        index = largest_triangle(selected, bucket, next_bucket, later);
     }
+    index
+}
 
-    /// Whether [`Self::calculate_triangle_area`] may have lost bits below the
-    /// normal range for a point of `candidates`: one of its products is
-    /// tiny although neither factor is zero.
-    fn area_underflowed(corner: &T, candidates: &[T], side: (f32, f32)) -> bool {
-        let lost = |p: f32, q: f32| p != 0.0 && q != 0.0 && (p * q).abs() < MIN_RELIABLE_AREA;
-        // A point that is not finite needs no test: at worst it takes the
-        // bucket to `largest_triangle`, which leaves it out
-        candidates.iter().any(|point| {
-            let (dx, dy) = Self::offset(corner, point);
-            lost(dx, side.1) || lost(side.0, dy)
-        })
+/// `point - origin` as `(dx, dy)`.
+fn offset<T>(origin: &T, point: &T) -> (f32, f32)
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let (ox, oy): (f32, f32) = (origin.x().into(), origin.y().into());
+    let (x, y): (f32, f32) = (point.x().into(), point.y().into());
+    (x - ox, y - oy)
+}
+
+/// Average of `points` as an offset from `origin`, for LTTB; not finite if one
+/// of these points is not.
+///
+/// Averaging the offsets instead of the coordinates keeps the sum small, so
+/// it stays accurate for points far from zero.
+fn average_offset<T>(origin: &T, points: &[T]) -> (f32, f32)
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
+    for point in points {
+        let (dx, dy) = offset(origin, point);
+        sum_x += dx;
+        sum_y += dy;
     }
+    let n = points.len() as f32;
+    (sum_x / n, sum_y / n)
 }
 
 /// Whether a coordinate is NaN.
@@ -925,19 +885,15 @@ where
     x.is_finite() && y.is_finite()
 }
 
-/// Mean of `key` over `points` for a group whose plain sum is not finite, from
-/// the values that are not finite; `None` if the plain result stands.
-///
-/// The finite values can overflow to the opposite infinity and turn an infinite
-/// mean into NaN.
-#[cold]
-#[inline(never)]
-fn infinite_mean<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
-    if points.iter().map(key).all(f32::is_finite) {
-        return None;
+/// `(lo + hi) / 2`, also when the sum of two finite values overflows.
+fn midpoint(lo: f32, hi: f32) -> f32 {
+    let sum = lo + hi;
+    if sum.is_finite() || !lo.is_finite() || !hi.is_finite() {
+        sum / 2.0
+    } else {
+        // Exact: halving loses nothing in values this large
+        lo / 2.0 + hi / 2.0
     }
-    let sum: f32 = points.iter().map(key).filter(|v| !v.is_finite()).sum();
-    (!sum.is_nan()).then_some(sum)
 }
 
 /// 2^`exponent`, for exponents of normal numbers (-126 to 127).
@@ -952,152 +908,180 @@ fn headroom(count: usize) -> i32 {
     (usize::BITS - count.leading_zeros()) as i32 + 2
 }
 
-/// A number that is not negative, as `mantissa` * 2^`exponent` with a mantissa
-/// from 1 to below 2, or [`Wide::ZERO`]: `f32` precision without its limits.
+/// Mean of `key` over `points` for a group whose plain sum is not finite; `None`
+/// if the plain result stands because the mean is NaN.
 ///
-/// The derived order is that of the values, as the exponent comes first.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+/// Compares integer keys and divides instead of multiplying, because that needs
+/// no further floating-point routine on targets without an FPU.
+#[cold]
+#[inline(never)]
+fn mean_after_overflow<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
+    let scale = pow2(headroom(points.len()));
+    let (mut min, mut max) = (i32::MAX, i32::MIN);
+    let (mut sum, mut not_finite) = (0.0, 0.0);
+    for value in points.iter().map(key) {
+        if value.is_finite() {
+            min = min.min(order_key(value));
+            max = max.max(order_key(value));
+            sum += value / scale;
+        } else {
+            not_finite += value;
+        }
+    }
+    if not_finite != 0.0 {
+        // Only the values that are not finite count: the finite ones can
+        // overflow to the opposite infinity and turn an infinite mean into NaN
+        return (!not_finite.is_nan()).then_some(not_finite);
+    }
+    // Rounding can take the mean of values next to f32::MAX past all of them
+    let mean = sum / points.len() as f32 / pow2(-headroom(points.len()));
+    Some(from_order_key(order_key(mean).max(min).min(max)))
+}
+
+/// The finite number `mantissa` * 2^`exponent`: `f32` precision without its
+/// limits. The mantissa has the sign, and is 0 or from 1 to below 2 without it.
+#[derive(Clone, Copy)]
 struct Wide {
     exponent: i32,
     mantissa: f32,
 }
 
 impl Wide {
-    /// Its exponent is below that of any product of other values.
-    const ZERO: Self = Self {
-        exponent: -10_000,
-        mantissa: 0.0,
-    };
-
-    /// |`value`| * 2^`exponent`, for a finite `value`.
-    fn new(value: f32, exponent: i32) -> Self {
-        let value = value.abs();
-        if value == 0.0 {
-            Self::ZERO
-        } else if value < f32::MIN_POSITIVE {
+    /// `value` * 2^`exponent`, for a finite `value`.
+    fn new(mut value: f32, mut exponent: i32) -> Self {
+        if value.abs() < f32::MIN_POSITIVE {
             // Subnormal: make it normal first
-            Self::new(value * pow2(24), exponent - 24)
+            value *= pow2(24);
+            exponent -= 24;
+        }
+        if value == 0.0 {
+            // Below the exponent of any product of other values
+            exponent = -10_000;
         } else {
             let bits = value.to_bits();
-            Self {
-                exponent: exponent + (bits >> 23) as i32 - 127,
-                mantissa: f32::from_bits(bits & 0x007f_ffff | 0x3f80_0000),
+            exponent += (bits >> 23 & 0xff) as i32 - 127;
+            value = f32::from_bits(bits & 0x807f_ffff | 0x3f80_0000);
+        }
+        Self {
+            exponent,
+            mantissa: value,
+        }
+    }
+
+    /// `to - from` of two finite coordinates.
+    fn offset(from: f32, to: f32) -> Self {
+        let mut offset = to - from;
+        let mut exponent = 0;
+        if !offset.is_finite() {
+            offset = to * 0.5 - from * 0.5;
+            exponent = 1;
+        }
+        Self::new(offset, exponent)
+    }
+
+    /// Average offset of the finite points in `points` from `from`, in the
+    /// coordinate `key`. There must be such a point.
+    fn average_offset<T>(from: f32, points: &[T], key: fn(&T) -> f32) -> Self
+    where
+        T: DataPoint,
+        T::X: Into<f32>,
+        T::Y: Into<f32>,
+    {
+        // The plain sum, and again scaled down if that overflows
+        let mut exponent = 0;
+        loop {
+            let scale = pow2(-exponent);
+            let mut sum = 0.0f32;
+            let mut count = 0usize;
+            for value in points.iter().filter(|p| is_finite(*p)).map(key) {
+                sum += value * scale - from * scale;
+                count += 1;
             }
+            if sum.is_finite() {
+                return Self::new(sum / count as f32, exponent);
+            }
+            exponent = headroom(points.len());
         }
     }
 }
 
-/// A signed coordinate difference `value` * 2^`exponent`, with a finite `value`.
-type WideOffset = (f32, i32);
-
-/// `to - from` of two finite coordinates.
-fn wide_offset(from: f32, to: f32) -> WideOffset {
-    let offset = to - from;
-    if offset.is_finite() {
-        (offset, 0)
-    } else {
-        (to / 2.0 - from / 2.0, 1)
-    }
-}
-
-/// Average offset of the finite points in `points` from `from`, in the
-/// coordinate `key`. There must be such a point.
-fn wide_average_offset<T>(from: f32, points: &[T], key: fn(&T) -> f32) -> WideOffset
-where
-    T: DataPoint,
-    T::X: Into<f32>,
-    T::Y: Into<f32>,
-{
-    let shift = headroom(points.len());
-    let scale = pow2(-shift);
-    let (mut sum, mut scaled_sum) = (0.0f32, 0.0f32);
-    let mut count = 0usize;
-    for value in points.iter().filter(|p| is_finite(*p)).map(key) {
-        sum += value - from;
-        scaled_sum += value * scale - from * scale;
-        count += 1;
-    }
-    let n = count as f32;
-    if sum.is_finite() {
-        (sum / n, 0)
-    } else {
-        (scaled_sum / n, shift)
-    }
-}
-
-/// |`b.0 * c.1 - c.0 * b.1`|, twice the area of a triangle with these sides.
-fn wide_cross_product(b: (WideOffset, WideOffset), c: (WideOffset, WideOffset)) -> Wide {
-    let product = |p: WideOffset, q: WideOffset| {
-        let (wide_p, wide_q) = (Wide::new(p.0, p.1), Wide::new(q.0, q.1));
-        let product = Wide::new(
-            wide_p.mantissa * wide_q.mantissa,
-            wide_p.exponent + wide_q.exponent,
-        );
-        (product, (p.0 < 0.0) != (q.0 < 0.0))
-    };
-    let (left, left_negative) = product(b.0, c.1);
-    let (right, right_negative) = product(c.0, b.1);
+/// |`b.0 * c.1 - c.0 * b.1`|, twice the area of a triangle with these sides, as
+/// exponent and mantissa bits, which order as the areas do.
+fn wide_cross_product(b: (Wide, Wide), c: (Wide, Wide)) -> (i32, u32) {
+    let left = b.0.exponent + c.1.exponent;
+    let right = c.0.exponent + b.1.exponent;
     // Relative to the larger one, a product that is more than 2^126 times
     // smaller is lost in rounding anyway
-    let exponent = left.exponent.max(right.exponent);
-    let left = left.mantissa * pow2((left.exponent - exponent).max(-126));
-    let right = right.mantissa * pow2((right.exponent - exponent).max(-126));
-    if left_negative == right_negative {
-        Wide::new(left - right, exponent)
-    } else {
-        Wide::new(left + right, exponent)
-    }
+    let exponent = left.max(right);
+    let left = b.0.mantissa * c.1.mantissa * pow2((left - exponent).max(-126));
+    let right = c.0.mantissa * b.1.mantissa * pow2((right - exponent).max(-126));
+    let area = Wide::new((left - right).abs(), exponent);
+    (area.exponent, area.mantissa.to_bits())
 }
 
-/// Index of the point in `candidates` that forms the largest triangle with
-/// `corner` and the average of `side_points`, or with a horizontal side if there
-/// are none; the first one of equal areas. LTTB uses it when an area
-/// underflows.
+/// Index in `bucket` of the point that forms the largest triangle, for LTTB
+/// when a point is not finite or an `f32` overflows or underflows; the first
+/// one of equal areas. The arguments are the points selected so far, this
+/// bucket, the next one, and all points after this one.
 ///
 /// The steps are those of the plain calculation with the same rounding, but
 /// with an unlimited exponent. So points near the `f32` limit are selected as
 /// the same points scaled down are, and small areas do not vanish either.
 ///
-/// `corner` and the first candidate must be finite.
+/// Points that are not finite are not selected (the first point of the bucket
+/// is if there is no other) and cannot be a corner:
+/// - previous point: take the last finite one selected before it
+/// - next bucket: take the first finite point after this bucket
+/// - only one corner left, or none: compare how far the candidates
+///   lie above or below it (or the first candidate), which is the
+///   triangle with a horizontal side
 #[cold]
 #[inline(never)]
-fn largest_triangle<T>(corner: &T, side_points: &[T], candidates: &[T]) -> usize
+fn largest_triangle<T>(selected: &[T], bucket: &[T], next_bucket: &[T], later: &[T]) -> usize
 where
     T: DataPoint,
     T::X: Into<f32>,
     T::Y: Into<f32>,
 {
+    let mut first_later = later.iter().filter(|p| is_finite(*p));
+    // `side_points`: the points whose average is the third corner
+    let (corner, side_points): (Option<&T>, &[T]) =
+        match selected.iter().rev().find(|p| is_finite(*p)) {
+            None => (first_later.next(), &[]),
+            previous if next_bucket.iter().any(is_finite) => (previous, next_bucket),
+            previous => (
+                previous,
+                first_later.next().map_or(&[], core::slice::from_ref),
+            ),
+        };
+    let finite = bucket.iter().enumerate().filter(|(_, p)| is_finite(*p));
+    let Some((mut index, first)) = finite.clone().next() else {
+        return 0;
+    };
+    let corner = corner.unwrap_or(first);
     let (x, y): (f32, f32) = (corner.x().into(), corner.y().into());
     let side = if side_points.is_empty() {
-        ((1.0, 0), (0.0, 0))
+        (Wide::new(1.0, 0), Wide::new(0.0, 0))
     } else {
         (
-            wide_average_offset(x, side_points, |p| p.x().into()),
-            wide_average_offset(y, side_points, |p| p.y().into()),
+            Wide::average_offset(x, side_points, |p| p.x().into()),
+            Wide::average_offset(y, side_points, |p| p.y().into()),
         )
     };
-    let mut largest = Wide::ZERO;
-    let mut selected = 0;
-    for (i, point) in candidates.iter().enumerate() {
-        if !is_finite(point) {
-            continue;
-        }
+    let mut largest = (i32::MIN, 0);
+    for (i, point) in finite {
         let offset = (
-            wide_offset(x, point.x().into()),
-            wide_offset(y, point.y().into()),
+            Wide::offset(x, point.x().into()),
+            Wide::offset(y, point.y().into()),
         );
         let area = wide_cross_product(offset, side);
         if area > largest {
             largest = area;
-            selected = i;
+            index = i;
         }
     }
-    selected
+    index
 }
-
-/// 2^-100. From here up, what a product loses below the normal range (at most
-/// 2^-149) is far below the rounding of the area.
-const MIN_RELIABLE_AREA: f32 = f32::from_bits(27 << 23);
 
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the
 /// first point if every y is NaN. `points` must not be empty.
@@ -1118,35 +1102,129 @@ where
     best
 }
 
-/// Index of the `k`-th smallest (0-based) element of `points` under the `f32`
-/// `total_cmp` order of `key`, i.e. the element a full sort would put at `k`.
+/// 2^-99. From half of this up, what a product loses below the normal range (at
+/// most 2^-149) is far below the rounding of the area.
+const MIN_RELIABLE_AREA: f32 = f32::from_bits(28 << 23);
+
+/// Whether `product`, of `p` and `q`, may have lost bits below the normal range:
+/// it is tiny although neither factor is zero.
+fn underflowed(p: f32, q: f32, product: f32) -> bool {
+    product.abs() < MIN_RELIABLE_AREA * 0.5 && p != 0.0 && q != 0.0
+}
+
+/// The median of the coordinate `get` over `points`, by the `f32` `total_cmp`
+/// order: the middle one of an odd number of points (the first point's that has
+/// that value), the midpoint of the middle two of an even number.
 ///
-/// Picks the candidate `c` with `count(< c) <= k < count(<= c)`; O(n^2)
-/// comparisons, O(1) stack, no buffer. `k` must be below `points.len()`.
-fn kth_smallest<P>(points: &[P], k: usize, key: impl Fn(&P) -> f32) -> usize {
-    for (i, p) in points.iter().enumerate() {
-        let c = key(p);
-        let mut less = 0usize;
-        let mut equal = 0usize;
-        for q in points {
-            match key(q).total_cmp(&c) {
-                core::cmp::Ordering::Less => less += 1,
-                core::cmp::Ordering::Equal => equal += 1,
-                core::cmp::Ordering::Greater => {}
+/// Halves the range of possible values until the median is found. Every pass over
+/// the points leaves out half the range and at least one value in it, so there
+/// are at most 34 passes for a group of any size, and no buffer.
+///
+/// `points` must not be empty.
+fn median<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    // The number of points up to the lower one of the middle two
+    let rank = points.len() - points.len() / 2;
+    let (mut low, mut high) = (i32::MIN, i32::MAX);
+    let mut pivot = order_key(get(&points[points.len() / 2]).into());
+    let (lower, upper) = loop {
+        let (mut count, mut below, mut above) = (0, i32::MIN, i32::MAX);
+        for point in points {
+            let key = order_key(get(point).into());
+            if key <= pivot {
+                count += 1;
+                below = below.max(key);
+            } else {
+                above = above.min(key);
             }
         }
-        if less <= k && k < less + equal {
-            return i;
+        if count == rank {
+            break (below, above);
         }
+        if low == high {
+            // More than one point has this value
+            break (low, low);
+        }
+        if count > rank {
+            high = below;
+        } else {
+            low = above;
+        }
+        // Rounded down, so below `high` unless they are equal
+        pivot = (low & high) + ((low ^ high) >> 1);
+    };
+    if points.len() & 1 == 0 {
+        V::from(midpoint(from_order_key(lower), from_order_key(upper)))
+    } else {
+        // The point's own coordinate, which may hold more than its `f32`
+        let mut values = points.iter().map(get);
+        values
+            .find(|&value| order_key(value.into()) == lower)
+            .unwrap_or_else(|| get(&points[0]))
     }
-    // unreachable for k < len: some candidate always satisfies the condition
-    0
+}
+
+/// An integer that orders as `f32::total_cmp` orders `value`.
+fn order_key(value: f32) -> i32 {
+    flip_negative(value.to_bits() as i32)
+}
+
+/// The value that [`order_key`] made `key` from, bit for bit.
+fn from_order_key(key: i32) -> f32 {
+    f32::from_bits(flip_negative(key) as u32)
+}
+
+/// Reverses the order of the negative numbers; its own inverse.
+fn flip_negative(bits: i32) -> i32 {
+    bits ^ ((bits >> 31) as u32 >> 1) as i32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::{Point2D, StaticDataSeries};
+
+    /// Median selection reads every coordinate a bounded number of times, not
+    /// once per pair of points.
+    #[test]
+    fn median_takes_a_bounded_number_of_passes() {
+        use core::cell::Cell;
+
+        fn read(point: &(f32, &Cell<usize>)) -> f32 {
+            point.1.set(point.1.get() + 1);
+            point.0
+        }
+
+        const MAX: usize = 1000;
+        // Group sizes of 250 points reduced to 25 and to 5, and large ones
+        for n in [9, 10, 49, 50, 250, MAX - 1, MAX] {
+            // ascending, descending, scrambled, all equal
+            for (step, modulus) in [(1, 1009), (1008, 1009), (389, 1009), (0, 1009)] {
+                // small numbers, and numbers spread over all exponents
+                for spread in [false, true] {
+                    let reads = Cell::new(0);
+                    let mut points = [(0.0, &reads); MAX];
+                    for (i, point) in points.iter_mut().enumerate() {
+                        let value = i * step % modulus;
+                        point.0 = if spread {
+                            f32::from_bits(value as u32 * 0x0040_3001)
+                        } else {
+                            value as f32
+                        };
+                    }
+                    median(&points[..n], read);
+                    // 34 passes, the first pivot and the search for the result
+                    assert!(
+                        reads.get() <= 35 * n + 1,
+                        "{} reads for {n} points",
+                        reads.get()
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_aggregation_config_default() {
