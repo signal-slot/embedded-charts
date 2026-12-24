@@ -55,17 +55,32 @@ pub use scenario::{
 /// The math backend embedded-charts was built with, by the library's
 /// precedence: floating-point > libm-math > fixed-point > cordic-math >
 /// integer-math. A build-time choice (features of this crate).
+///
+/// Each named value also asserts, at compile time, that the library's
+/// `Math::backend` returns that backend: a feature mapped to the wrong library
+/// backend in Cargo.toml does not compile instead of printing a wrong name.
 #[cfg(feature = "floating-point")]
-pub const BACKEND: &str = "floating-point";
+pub const BACKEND: &str = {
+    const _: fn() -> embedded_charts::math::FloatingPointBackend =
+        embedded_charts::math::Math::backend;
+    "floating-point"
+};
 /// The math backend embedded-charts was built with.
 #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
-pub const BACKEND: &str = "libm-math";
+pub const BACKEND: &str = {
+    const _: fn() -> embedded_charts::math::LibmBackend = embedded_charts::math::Math::backend;
+    "libm-math"
+};
 /// The math backend embedded-charts was built with.
 #[cfg(all(
     feature = "fixed-point",
     not(any(feature = "floating-point", feature = "libm-math"))
 ))]
-pub const BACKEND: &str = "fixed-point";
+pub const BACKEND: &str = {
+    const _: fn() -> embedded_charts::math::FixedPointBackend =
+        embedded_charts::math::Math::backend;
+    "fixed-point"
+};
 /// The math backend embedded-charts was built with.
 #[cfg(all(
     feature = "cordic-math",
@@ -75,7 +90,10 @@ pub const BACKEND: &str = "fixed-point";
         feature = "fixed-point"
     ))
 ))]
-pub const BACKEND: &str = "cordic-math";
+pub const BACKEND: &str = {
+    const _: fn() -> embedded_charts::math::CordicBackend = embedded_charts::math::Math::backend;
+    "cordic-math"
+};
 /// The math backend embedded-charts was built with.
 #[cfg(all(
     feature = "integer-math",
@@ -86,7 +104,10 @@ pub const BACKEND: &str = "cordic-math";
         feature = "cordic-math"
     ))
 ))]
-pub const BACKEND: &str = "integer-math";
+pub const BACKEND: &str = {
+    const _: fn() -> embedded_charts::math::IntegerBackend = embedded_charts::math::Math::backend;
+    "integer-math"
+};
 /// The math backend embedded-charts was built with: none selected (the
 /// library then falls back to plain `f32`).
 #[cfg(not(any(
