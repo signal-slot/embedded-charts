@@ -423,3 +423,18 @@ fn background_fill_survives_extreme_viewports() {
         }
     }
 }
+
+#[test]
+fn clipping_target_gauge() {
+    let chart = GaugeChart::<Rgb565>::builder()
+        .value_range(0.0, 3.0)
+        .with_title("T")
+        .add_threshold_zone(0.0, 1.0, Rgb565::GREEN)
+        .build()
+        .unwrap();
+    let mut config = chart.config().clone();
+    config.background_color = Some(Rgb565::BLACK);
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let _ = chart.draw(&clipping_series(), &config, viewport, target);
+    });
+}

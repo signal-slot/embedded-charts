@@ -419,3 +419,27 @@ mod props {
         let _ = draw_one(&pts, vp, 0, 1, Margins::all(10));
     }
 }
+
+#[test]
+fn clipping_target_line() {
+    use embedded_charts::grid::{GridBuilder, GridSpacing};
+    let plain = LineChart::builder()
+        .background_color(Rgb565::BLACK)
+        .with_title("T")
+        .fill_area(Rgb565::BLUE)
+        .smooth(true)
+        .build()
+        .unwrap();
+    let grid = GridBuilder::new()
+        .horizontal_linear(GridSpacing::Auto)
+        .vertical_linear(GridSpacing::Pixels(20));
+    let grid = LineChart::builder()
+        .with_grid(grid.build())
+        .build()
+        .unwrap();
+    for chart in [plain, grid] {
+        assert_draws_clipped::<Rgb565>(CLIPPING_VIEWPORTS, |viewport, target| {
+            let _ = chart.draw(&clipping_series(), chart.config(), viewport, target);
+        });
+    }
+}

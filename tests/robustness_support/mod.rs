@@ -7,7 +7,8 @@
 //! - Gate each file with `#![cfg(feature = "...")]` for the chart it needs, and
 //!   on the math backend where float values are required.
 //! - Tests run in debug, so an integer overflow counts as a panic.
-//! - Draw only into [`RecordingTarget`]; never open an SDL window.
+//! - Draw only into [`RecordingTarget`] or [`ClippingTarget`]; never open an
+//!   SDL window.
 //!
 //! Include it from a test file with `mod robustness_support;`.
 #![allow(dead_code)]
@@ -17,7 +18,7 @@ use embedded_graphics::{
     draw_target::DrawTarget,
     geometry::{Dimensions, OriginDimensions, Point, Size},
     pixelcolor::PixelColor,
-    primitives::Rectangle,
+    primitives::{PointsIter, Rectangle},
     Pixel,
 };
 use proptest::prelude::*;
@@ -230,4 +231,158 @@ pub fn adversarial_viewport() -> impl Strategy<Value = Rectangle> {
 pub fn normal_viewport() -> impl Strategy<Value = Rectangle> {
     (-50i32..200, -50i32..200, 40u32..=600, 40u32..=600)
         .prop_map(|(x, y, w, h)| Rectangle::new(Point::new(x, y), Size::new(w, h)))
+}
+
+/// Draw calls one case may make on a [`ClippingTarget`].
+pub const MAX_CALLS: u32 = 20_000;
+
+/// Pixels one case may hand a [`ClippingTarget`] one at a time.
+pub const MAX_PIXELS: u64 = 500_000;
+
+/// A display that, like many drivers, intersects rectangles with its own area.
+///
+/// embedded-graphics computes that intersection in `i32`, so a rectangle that
+/// does not fit `i32` panics here, also in release builds, while
+/// [`RecordingTarget`] accepts it. A draw that does not end runs into
+/// [`MAX_CALLS`] or [`MAX_PIXELS`] and panics too.
+pub struct ClippingTarget<C> {
+    area: Rectangle,
+    calls: u32,
+    pixels: u64,
+    color: core::marker::PhantomData<C>,
+}
+
+impl<C: PixelColor> ClippingTarget<C> {
+    /// A display covering `area`, which must fit `i32`.
+    pub fn new(area: Rectangle) -> Self {
+        Self {
+            area,
+            calls: 0,
+            pixels: 0,
+            color: core::marker::PhantomData,
+        }
+    }
+
+    fn call(&mut self) {
+        self.calls += 1;
+        assert!(self.calls <= MAX_CALLS, "more than {MAX_CALLS} draw calls");
+    }
+
+    /// Panics for the rectangles on which the intersection of embedded-graphics
+    /// does: it adds the size to the corner in `i32`. Without debug assertions
+    /// it wraps around instead, so the check is made here too.
+    fn assert_fits(area: &Rectangle) {
+        let fits = |start: i32, len: u32| {
+            i32::try_from(len).is_ok_and(|len| start.checked_add(len).is_some())
+        };
+        assert!(
+            area.is_zero_sized()
+                || fits(area.top_left.x, area.size.width)
+                    && fits(area.top_left.y, area.size.height),
+            "{area:?} does not fit i32"
+        );
+    }
+
+    fn pixel(&mut self) {
+        self.pixels += 1;
+        assert!(self.pixels <= MAX_PIXELS, "more than {MAX_PIXELS} pixels");
+    }
+}
+
+impl<C: PixelColor> Dimensions for ClippingTarget<C> {
+    fn bounding_box(&self) -> Rectangle {
+        self.area
+    }
+}
+
+impl<C: PixelColor> DrawTarget for ClippingTarget<C> {
+    type Color = C;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<C>>,
+    {
+        self.call();
+        // A driver drops the points off the display; taking them is what runs
+        // the arithmetic of a lazy iterator.
+        for _ in pixels {
+            self.pixel();
+        }
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = C>,
+    {
+        self.call();
+        Self::assert_fits(area);
+        // A rectangle off the display takes no colours.
+        if !area.intersection(&self.area).is_zero_sized() {
+            for _ in area.points().zip(colors) {
+                self.pixel();
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, _color: C) -> Result<(), Self::Error> {
+        self.call();
+        Self::assert_fits(area);
+        let _ = area.intersection(&self.area);
+        Ok(())
+    }
+}
+
+/// Edge length of the display of [`assert_draws_clipped`].
+const SCREEN: u32 = 240;
+
+/// Calls `draw` for every viewport `(x, y, width, height)`, on a 240 x 240
+/// display at the origin and on one at the viewport's corner, and panics at the
+/// end with the list of the viewports whose draw panicked.
+pub fn assert_draws_clipped<C: PixelColor>(
+    viewports: &[(i32, i32, u32, u32)],
+    draw: impl Fn(Rectangle, &mut ClippingTarget<C>),
+) {
+    let mut failed = Vec::new();
+    for &(x, y, width, height) in viewports {
+        let viewport = Rectangle::new(Point::new(x, y), Size::new(width, height));
+        let near = |v: i32| v.min(i32::MAX - SCREEN as i32);
+        let corners = [Point::zero(), Point::new(near(x), near(y))];
+        for (i, corner) in corners.into_iter().enumerate() {
+            if i == 1 && corner == corners[0] {
+                continue;
+            }
+            let mut target = ClippingTarget::new(Rectangle::new(corner, Size::new_equal(SCREEN)));
+            let call = std::panic::AssertUnwindSafe(|| draw(viewport, &mut target));
+            if std::panic::catch_unwind(call).is_err() {
+                failed.push((x, y, width, height));
+                break;
+            }
+        }
+    }
+    assert!(failed.is_empty(), "panicked for viewports {failed:?}");
+}
+
+/// Viewports at the limits of the coordinates, and an ordinary one.
+pub const CLIPPING_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (0, 0, 240, 240),
+    (i32::MIN, i32::MIN, 40, 40),
+    (i32::MAX - 20, 0, 40, 40),
+    (0, i32::MAX - 20, 40, 40),
+    (i32::MAX, i32::MAX, 40, 40),
+    (i32::MIN, 0, u32::MAX, 40),
+    (0, i32::MIN, 40, u32::MAX),
+    (0, 0, u32::MAX, u32::MAX),
+];
+
+/// Three points, or as many as the series holds.
+pub fn clipping_series<const N: usize>(
+) -> embedded_charts::data::series::StaticDataSeries<Point2D, N> {
+    let mut data = embedded_charts::data::series::StaticDataSeries::new();
+    for (x, y) in [(0.0, 1.0), (1.0, 3.0), (2.0, 2.0)] {
+        let _ = data.push(Point2D::new(x, y));
+    }
+    data
 }

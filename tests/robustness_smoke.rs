@@ -110,3 +110,23 @@ proptest! {
         let _ = chart.draw(&data, chart.config(), viewport, &mut t);
     }
 }
+
+/// embedded-graphics adds the size of a rectangle to its corner in `i32`, so a
+/// driver that intersects cannot take a rectangle that ends past `i32::MAX`.
+#[test]
+#[should_panic(expected = "does not fit i32")]
+fn clipping_target_rejects_a_rectangle_past_i32() {
+    let mut t = ClippingTarget::<Rgb565>::new(Rectangle::new(Point::zero(), Size::new(240, 240)));
+    let past = Rectangle::new(Point::new(i32::MAX - 5, 0), Size::new(10, 10));
+    let _ = t.fill_solid(&past, Rgb565::RED);
+}
+
+/// A draw that does not end is stopped.
+#[test]
+#[should_panic(expected = "draw calls")]
+fn clipping_target_limits_the_draw_calls() {
+    let mut t = ClippingTarget::<Rgb565>::new(Rectangle::new(Point::zero(), Size::new(1, 1)));
+    loop {
+        let _ = Pixel(Point::zero(), Rgb565::RED).draw(&mut t);
+    }
+}

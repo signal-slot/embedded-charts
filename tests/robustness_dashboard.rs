@@ -320,3 +320,27 @@ proptest! {
         }
     }
 }
+
+/// The line and bar panels of a 2x2 dashboard.
+#[cfg(all(feature = "line", feature = "bar"))]
+#[test]
+fn clipping_target_dashboard_line_and_bar() {
+    use embedded_charts::chart::traits::{Chart, ChartBuilder};
+    use embedded_charts::chart::{BarChart, LineChart};
+    use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+    let line = LineChart::<Rgb565>::builder()
+        .background_color(Rgb565::BLACK)
+        .build()
+        .unwrap();
+    let bar = BarChart::<Rgb565>::builder()
+        .background_color(Rgb565::BLACK)
+        .build()
+        .unwrap();
+    let dashboard = SimpleDashboard::new(2, 2, 4);
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let cell = |column| dashboard.get_viewport(GridPosition::new(0, column), viewport);
+        let data = clipping_series();
+        let _ = line.draw(&data, line.config(), cell(0), target);
+        let _ = bar.draw(&data, bar.config(), cell(1), target);
+    });
+}

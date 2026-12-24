@@ -347,3 +347,15 @@ fn infinite_x_in_viewport_at_i32_min() {
         true,
     );
 }
+
+#[test]
+fn clipping_target_curve() {
+    let chart = CurveChart::<Rgb565>::builder()
+        .background_color(Rgb565::BLACK)
+        .with_title("T")
+        .build()
+        .unwrap();
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let _ = chart.draw(&clipping_series(), chart.config(), viewport, target);
+    });
+}
