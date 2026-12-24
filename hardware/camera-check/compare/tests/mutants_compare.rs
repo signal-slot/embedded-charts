@@ -159,6 +159,18 @@ fn colour_distance_is_half_the_l1_distance_of_the_chromaticities() {
 }
 
 #[test]
+fn black_counts_as_grey() {
+    // Only a negative threshold makes black cells lit; they have no colour,
+    // which matches grey and not red.
+    let p = Params {
+        lit_threshold: -1.0,
+        ..params()
+    };
+    assert_eq!(run(&[], &[(6, 5, WHITE)], &p).colour, 1.0);
+    assert_eq!(run(&[], &[(6, 5, RED)], &p).colour, 0.0);
+}
+
+#[test]
 fn colour_is_weighted_by_the_reference_brightness() {
     let r = [
         (2, 5, RED),

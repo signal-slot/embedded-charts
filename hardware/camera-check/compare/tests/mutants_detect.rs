@@ -622,3 +622,26 @@ fn a_notch_open_to_the_frame_border_is_not_a_hole() {
         assert!(detect(&img(hole)).is_ok(), "{r:?}");
     }
 }
+
+#[test]
+fn the_fit_may_move_a_corner_by_9_pixels_at_full_scale() {
+    // As above with a smooth slope of `drop` pixels over the 84 to the left
+    // edge. The light at the end of the glow lifts the line a little: the
+    // corner lands 1.5 pixels less than `drop` under the coarse (43, 41).
+    let top_left = |drop: f32| {
+        let edge = |x: usize| 41.0 - (x as f32 + 0.5 - 127.0).max(0.0) * drop / 84.0;
+        let mut img = glow_above(43..127, |x, y| {
+            inside((43, 20, 120, 106), x, y) && y as f32 >= edge(x).ceil()
+        });
+        for x in 127..163 {
+            let e = edge(x);
+            let y = e.floor() as usize;
+            let v = 0.20 + 0.10 * (y as f32 + 1.0 - e);
+            img.set(x, y, [v; 3]);
+        }
+        detect(&img).unwrap().corners[0]
+    };
+    let [x, y] = top_left(10.0);
+    assert!((x - 43.0).abs() < 0.2 && (y - 49.5).abs() < 0.2, "{x} {y}");
+    assert_eq!(top_left(11.0), [43.0, 41.0]);
+}

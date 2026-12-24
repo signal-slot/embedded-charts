@@ -52,6 +52,15 @@ fn three_points_on_a_line_are_refused_wherever_they_stand() {
         let flat = [[0.0, 0.0], [s, 0.0], [s, 1e-10 * s], [0.0, 1e-10 * s]];
         assert!(Homography::from_points(&flat, &rect).is_none(), "flat {s}");
     }
+    // Size means the distances between the points, along x plus along y: not
+    // where the quad lies, and not less on a diagonal.
+    for (x, y) in [(1e5, 0.0), (0.0, 1e5)] {
+        let q = rect_corners(1, 1).map(|p| [p[0] + x, p[1] + y]);
+        assert!(Homography::from_points(&q, &rect).is_some(), "at {x},{y}");
+    }
+    let e = 1e-9;
+    let diagonal = [[0.0, 0.0], [1.0, 1.0], [1.0 - e, 1.0 + e], [-e, e]];
+    assert!(Homography::from_points(&diagonal, &rect).is_none());
 }
 
 #[test]
