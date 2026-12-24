@@ -5,6 +5,14 @@ edition = "2021"
 publish = false
 description = "Runs chart-bench's frdm-mcxa153 commands on an emulated Cortex-M33 (QEMU mps2-an505) so its lines can be compared with the host reference"
 
+# A bare-metal binary has no test harness: without this, `cargo test` and
+# `cargo clippy --all-targets` fail with "can't find crate for `test`".
+[[bin]]
+name = "qemu-an505-check"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 # Same backend as the FRDM-MCXA153 firmware.
 chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
