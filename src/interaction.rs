@@ -1,11 +1,17 @@
-//! Input-device-independent interaction: [`DataViewport`](crate::interaction::DataViewport) zoom/pan over data
+//! Input-device-independent interaction: [`DataViewport`] zoom/pan over data
 //! bounds and nearest-data-point hit testing.
 //!
 //! Nothing in this module knows about touch panels, mice or buttons. An
 //! application translates its own input events into calls such as
-//! [`DataViewport::zoom_at_screen`](crate::interaction::DataViewport::zoom_at_screen), [`DataViewport::pan_screen`](crate::interaction::DataViewport::pan_screen) and
-//! [`find_nearest_point`](crate::interaction::find_nearest_point), then redraws its chart over
-//! [`DataViewport::visible`](crate::interaction::DataViewport::visible).
+//! [`DataViewport::zoom_at_screen`], [`DataViewport::pan_screen`] and
+//! [`find_nearest_point`], then redraws its chart over
+//! [`DataViewport::visible`].
+//!
+//! [`DataViewport`]: crate::interaction::DataViewport
+//! [`DataViewport::zoom_at_screen`]: crate::interaction::DataViewport::zoom_at_screen
+//! [`DataViewport::pan_screen`]: crate::interaction::DataViewport::pan_screen
+//! [`find_nearest_point`]: crate::interaction::find_nearest_point
+//! [`DataViewport::visible`]: crate::interaction::DataViewport::visible
 //!
 //! # Screen mapping
 //!
@@ -121,8 +127,8 @@ impl DataViewport {
             self.max_zoom = self.min_zoom;
         }
         // Re-apply the limits to the current window, keeping its centre.
-        let cx = (self.visible.min_x + self.visible.max_x) * 0.5;
-        let cy = (self.visible.min_y + self.visible.max_y) * 0.5;
+        let cx = centre(self.visible.min_x, self.visible.max_x);
+        let cy = centre(self.visible.min_y, self.visible.max_y);
         self.apply_window(
             cx,
             cy,
@@ -197,12 +203,12 @@ impl DataViewport {
         let h = v.max_y - v.min_y;
         // Fraction of the window lying left of / below the anchor.
         let fx = if w > 0.0 {
-            (anchor.x - v.min_x) / w
+            fraction(anchor.x, v.min_x, v.max_x)
         } else {
             0.5
         };
         let fy = if h > 0.0 {
-            (anchor.y - v.min_y) / h
+            fraction(anchor.y, v.min_y, v.max_y)
         } else {
             0.5
         };
@@ -296,7 +302,9 @@ impl DataViewport {
     /// steps and can run ahead of the pointer.
     pub fn pan_screen(&mut self, dx_px: i32, dy_px: i32, screen: Rectangle) {
         let (sx, sy) = self.data_per_pixel(screen);
-        self.pan(-(dx_px as f32) * sx, dy_px as f32 * sy);
+        // A drag over more data than `f32` holds ends at the full bounds.
+        let distance = |px: f32, per_px: f32| (px * per_px).clamp(f32::MIN, f32::MAX);
+        self.pan(distance(-(dx_px as f32), sx), distance(dy_px as f32, sy));
     }
 
     /// Show the full bounds again (zoom level 1).
@@ -322,12 +330,12 @@ impl DataViewport {
         let w = v.max_x - v.min_x;
         let h = v.max_y - v.min_y;
         let norm_x = if w > 0.0 {
-            (point.x - v.min_x) / w
+            fraction(point.x, v.min_x, v.max_x)
         } else {
             0.5
         };
         let norm_y = if h > 0.0 {
-            (point.y - v.min_y) / h
+            fraction(point.y, v.min_y, v.max_y)
         } else {
             0.5
         };
@@ -395,8 +403,20 @@ impl DataViewport {
         let full_h = self.full.max_y - self.full.min_y;
         let w = clamp_size(w, full_w, self.min_zoom, self.max_zoom);
         let h = clamp_size(h, full_h, self.min_zoom, self.max_zoom);
-        let (min_x, max_x) = open_axis(ax, fx, w, (self.full.min_x, self.full.max_x));
-        let (min_y, max_y) = open_axis(ay, fy, h, (self.full.min_y, self.full.max_y));
+        // `fx` and `fy` are positions in the window that is being replaced.
+        let v = self.visible;
+        let (min_x, max_x) = open_axis(
+            (ax, fx),
+            w,
+            (v.min_x, v.max_x),
+            (self.full.min_x, self.full.max_x),
+        );
+        let (min_y, max_y) = open_axis(
+            (ay, fy),
+            h,
+            (v.min_y, v.max_y),
+            (self.full.min_y, self.full.max_y),
+        );
         self.visible = FloatBounds {
             min_x,
             max_x,
@@ -652,7 +672,29 @@ fn floor_i32(v: f32) -> i32 {
 /// `value`, for a window `min..max` with `min < max` over `span` pixel steps.
 /// It never decreases as `value` grows.
 fn pixel_offset(value: f32, span: i32, min: f32, max: f32) -> i64 {
-    floor_i32((value - min) / (max - min) * span as f32) as i64
+    floor_i32(fraction(value, min, max) * span as f32) as i64
+}
+
+/// The position of `value` in `min..max`: 0 at `min`, 1 at `max`. A range
+/// wider than `f32::MAX` keeps the plain formula, as `LineChart` does.
+fn fraction(value: f32, min: f32, max: f32) -> f32 {
+    let (distance, size) = (value - min, max - min);
+    if distance.is_finite() || !size.is_finite() {
+        distance / size
+    } else {
+        // Half of a difference of two finite values always fits.
+        (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    }
+}
+
+/// The middle between `a` and `b`.
+fn centre(a: f32, b: f32) -> f32 {
+    let sum = a + b;
+    if sum.is_finite() {
+        sum * 0.5
+    } else {
+        a * 0.5 + b * 0.5
+    }
 }
 
 /// The data value on the pixel `offset` steps from the low end of an axis.
@@ -660,7 +702,13 @@ fn data_at_pixel(offset: i64, span: i32, min: f32, max: f32) -> f32 {
     if span <= 0 {
         return min + 0.5 * (max - min);
     }
-    let value = min + offset as f32 / span as f32 * (max - min);
+    let part = offset as f32 / span as f32;
+    let mut value = min + part * (max - min);
+    if !value.is_finite() {
+        // An intermediate overflowed; the halves only do if the value does.
+        let half = part * (max * 0.5 - min * 0.5);
+        value = min + half + half;
+    }
     // `partial_cmp`: a NaN or empty window has nothing to correct.
     if (max - min).partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
         return value;
@@ -831,10 +879,24 @@ fn wide_enough(lo: f32, hi: f32) -> bool {
     least == 0.0 || hi - lo >= least
 }
 
+/// The low end of a window of `size` with `anchor` at the fraction `at` of
+/// it, where `at` is the position of `anchor` in the window `old`.
+fn window_start(anchor: f32, at: f32, size: f32, old: (f32, f32)) -> f32 {
+    let start = anchor - at * size;
+    if start.is_finite() || !anchor.is_finite() {
+        return start;
+    }
+    // `at` or `at * size` overflowed: scale the halved distance instead, which
+    // only leaves `f32` if the start does too, on the same side.
+    let half = anchor * 0.5 - (anchor * 0.5 - old.0 * 0.5) * (size / (old.1 - old.0));
+    half + half
+}
+
 /// [`clamp_axis`] for a window of `size` with `anchor` at the fraction `at`
-/// of it, grown where `f32` is too coarse for that size.
-fn open_axis(anchor: f32, at: f32, size: f32, full: (f32, f32)) -> (f32, f32) {
-    let mut window = clamp_axis(anchor - at * size, size, full.0, full.1);
+/// of it (see [`window_start`]), grown where `f32` is too coarse for that size.
+fn open_axis((anchor, at): (f32, f32), size: f32, old: (f32, f32), full: (f32, f32)) -> (f32, f32) {
+    let start = |size| window_start(anchor, at, size, old);
+    let mut window = clamp_axis(start(size), size, full.0, full.1);
     if full.1.partial_cmp(&full.0) != Some(core::cmp::Ordering::Greater) {
         return window;
     }
@@ -843,7 +905,7 @@ fn open_axis(anchor: f32, at: f32, size: f32, full: (f32, f32)) -> (f32, f32) {
     while !wide_enough(window.0, window.1) && window != full {
         let least = MIN_WINDOW_STEPS * step_at(window.0, window.1);
         size = if least > size { least } else { size * 2.0 };
-        window = clamp_axis(anchor - at * size, size, full.0, full.1);
+        window = clamp_axis(start(size), size, full.0, full.1);
     }
     window
 }
@@ -851,7 +913,7 @@ fn open_axis(anchor: f32, at: f32, size: f32, full: (f32, f32)) -> (f32, f32) {
 /// The window moved by `delta`, by at least one step if it can move at all.
 fn pan_axis(window: (f32, f32), delta: f32, full: (f32, f32)) -> (f32, f32) {
     let size = window.1 - window.0;
-    let moved = |d: f32| open_axis(window.0 + d, 0.0, size, full);
+    let moved = |d: f32| open_axis((window.0 + d, 0.0), size, window, full);
     let result = moved(delta);
     if result != window || delta == 0.0 {
         return result;
