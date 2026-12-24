@@ -1,6 +1,7 @@
 //! Core traits for legend implementations.
 
 use crate::error::ChartResult;
+use crate::legend::style::SpacingStyle;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Main trait for legend implementations
@@ -81,6 +82,14 @@ pub trait LegendRenderer<C: PixelColor> {
     ) -> ChartResult<heapless::Vec<Rectangle, 8>>;
 
     /// Render a single legend entry
+    ///
+    /// This method takes no legend style, so the implementations in this crate
+    /// draw the label in black here, with the symbol and text positions of the
+    /// default [`SpacingStyle`](crate::legend::style::SpacingStyle): the label
+    /// starts 25 px from the left of `bounds`.
+    /// [`render`](Self::render) uses the legend's `style.text.color` and
+    /// `style.spacing`. Entry bounds computed for a narrower style are too
+    /// narrow for this method.
     ///
     /// # Arguments
     /// * `entry` - The legend entry to render
@@ -239,6 +248,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .map_err(|_| crate::error::ChartError::RenderingError)?;
         }
 
+        draw_border(&legend.style.background, viewport, target)?;
+
         // Render each visible entry
         let bounds_iter = layout_iter(
             legend.orientation,
@@ -248,10 +259,16 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .entries
                 .iter()
                 .filter(|e| e.visible)
-                .map(|e| e.label.len()),
+                .map(|e| e.label.chars().count()),
         );
         for (entry, bounds) in legend.entries.iter().filter(|e| e.visible).zip(bounds_iter) {
-            self.render_entry(entry, bounds, target)?;
+            draw_entry(
+                entry,
+                bounds,
+                &legend.style.spacing,
+                legend.style.text.color,
+                target,
+            )?;
         }
 
         Ok(())
@@ -267,7 +284,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .entries
             .iter()
             .filter(|e| e.visible)
-            .map(|e| e.label.len());
+            .map(|e| e.label.chars().count());
         for bounds in layout_iter(legend.orientation, &legend.style, viewport, label_lens) {
             if layouts.push(bounds).is_err() {
                 return Err(crate::error::ChartError::InvalidConfiguration);
@@ -285,46 +302,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
     where
         D: DrawTarget<Color = C>,
     {
-        // Render symbol
-        let symbol_bounds = Rectangle::new(
-            bounds.top_left,
-            Size::new(bounds.size.width.min(20), bounds.size.height),
-        );
-        entry.render_symbol(
-            symbol_bounds,
-            &crate::legend::style::SymbolStyle::default(),
-            target,
-        )?;
-
-        // Render text label
-        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
-        let text_y =
-            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
-        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
-            return Ok(());
-        }
-
-        // Use embedded-graphics text rendering
-        use embedded_graphics::{
-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
-            text::{Baseline, Text},
-        };
-
-        let text_style = MonoTextStyle::new(
-            &FONT_6X10,
-            C::from(embedded_graphics::pixelcolor::Rgb565::BLACK),
-        );
-
-        Text::with_baseline(
-            entry.label(),
-            Point::new(text_x, text_y),
-            text_style,
-            Baseline::Middle,
-        )
-        .draw(target)
-        .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-        Ok(())
+        let black = C::from(embedded_graphics::pixelcolor::Rgb565::BLACK);
+        draw_entry(entry, bounds, &SpacingStyle::new(), black, target)
     }
 }
 
@@ -383,6 +362,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .map_err(|_| crate::error::ChartError::RenderingError)?;
         }
 
+        draw_border(&legend.style().background, viewport, target)?;
+
         // Render each visible entry
         let bounds_iter = layout_iter(
             legend.orientation(),
@@ -392,7 +373,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .entries()
                 .iter()
                 .filter(|e| e.is_visible())
-                .map(|e| e.label().len()),
+                .map(|e| e.label().chars().count()),
         );
         for (entry, bounds) in legend
             .entries()
@@ -400,7 +381,13 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .filter(|e| e.is_visible())
             .zip(bounds_iter)
         {
-            self.render_entry(entry, bounds, target)?;
+            draw_entry(
+                entry,
+                bounds,
+                &legend.style().spacing,
+                legend.style().text.color,
+                target,
+            )?;
         }
 
         Ok(())
@@ -416,7 +403,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .entries()
             .iter()
             .filter(|e| e.is_visible())
-            .map(|e| e.label().len());
+            .map(|e| e.label().chars().count());
         for bounds in layout_iter(legend.orientation(), legend.style(), viewport, label_lens) {
             if layouts.push(bounds).is_err() {
                 return Err(crate::error::ChartError::InvalidConfiguration);
@@ -434,47 +421,143 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
     where
         D: DrawTarget<Color = C>,
     {
-        // Render symbol
-        let symbol_bounds = Rectangle::new(
-            bounds.top_left,
-            Size::new(bounds.size.width.min(20), bounds.size.height),
-        );
-        entry.render_symbol(
-            symbol_bounds,
-            &crate::legend::style::SymbolStyle::default(),
-            target,
-        )?;
-
-        // Render text label
-        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
-        let text_y =
-            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
-        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
-            return Ok(());
-        }
-
-        // Use embedded-graphics text rendering
-        use embedded_graphics::{
-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
-            text::{Baseline, Text},
-        };
-
-        let text_style = MonoTextStyle::new(
-            &FONT_6X10,
-            C::from(embedded_graphics::pixelcolor::Rgb565::BLACK),
-        );
-
-        Text::with_baseline(
-            entry.label(),
-            Point::new(text_x, text_y),
-            text_style,
-            Baseline::Middle,
-        )
-        .draw(target)
-        .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-        Ok(())
+        let black = C::from(embedded_graphics::pixelcolor::Rgb565::BLACK);
+        draw_entry(entry, bounds, &SpacingStyle::new(), black, target)
     }
+}
+
+/// Width of a glyph of `FONT_6X10`, the font the renderers draw labels in.
+const FONT_CELL: u32 = 6;
+/// Narrowest symbol area: the line symbol leaves 2 px free on both sides.
+const MIN_SYMBOL_WIDTH: u32 = 4;
+/// Label column of the default spacing. It is left of the 28 px that the layout
+/// reserves, and stays there so that default legends look as before.
+const DEFAULT_TEXT_OFFSET: u32 = 25;
+
+/// Width of the area the symbol is drawn in.
+fn symbol_area_width(spacing: &SpacingStyle) -> u32 {
+    spacing.symbol_width.max(MIN_SYMBOL_WIDTH)
+}
+
+/// Room in front of the label: the symbol area and a gap of at least 1 px (a
+/// circle filling an area of even width reaches 1 px beyond it).
+pub(crate) fn label_room(spacing: &SpacingStyle) -> u32 {
+    symbol_area_width(spacing).saturating_add(spacing.symbol_text_gap.max(1))
+}
+
+/// Distance from the left of an entry to its label.
+fn text_offset(spacing: &SpacingStyle) -> u32 {
+    let default = SpacingStyle::new();
+    if spacing.symbol_width == default.symbol_width
+        && spacing.symbol_text_gap == default.symbol_text_gap
+    {
+        DEFAULT_TEXT_OFFSET
+    } else {
+        label_room(spacing)
+    }
+}
+
+/// Width of an entry whose label has `chars` characters. A `char_width` below
+/// the font's glyph width counts as the glyph width.
+pub(crate) fn entry_width(spacing: &SpacingStyle, char_width: u32, chars: usize) -> u32 {
+    label_room(spacing).saturating_add((chars as u32).saturating_mul(char_width.max(FONT_CELL)))
+}
+
+/// Draws one entry: its symbol, then its label in `text_color`.
+fn draw_entry<C, E, D>(
+    entry: &E,
+    bounds: Rectangle,
+    spacing: &SpacingStyle,
+    text_color: C,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>,
+    E: LegendEntry<C>,
+    D: DrawTarget<Color = C>,
+{
+    // Render symbol
+    let symbol_width = symbol_area_width(spacing).min(crate::legend::MAX_SYMBOL_SIZE);
+    let symbol_bounds = Rectangle::new(
+        bounds.top_left,
+        Size::new(bounds.size.width.min(symbol_width), bounds.size.height),
+    );
+    entry.render_symbol(
+        symbol_bounds,
+        &crate::legend::style::SymbolStyle::default(),
+        target,
+    )?;
+
+    // Render text label
+    let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + text_offset(spacing) as i64);
+    let text_y =
+        crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+    if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
+        return Ok(());
+    }
+
+    // Use embedded-graphics text rendering
+    use embedded_graphics::{
+        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        text::{Baseline, Text},
+    };
+
+    let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
+
+    Text::with_baseline(
+        entry.label(),
+        Point::new(text_x, text_y),
+        text_style,
+        Baseline::Middle,
+    )
+    .draw(target)
+    .map_err(|_| crate::error::ChartError::RenderingError)?;
+
+    Ok(())
+}
+
+/// Draws the background border inside `viewport` as filled rectangles.
+///
+/// Nothing is drawn without a border colour, with a zero width, or for a
+/// viewport that does not fit `i32`. A border that would meet itself fills the
+/// whole viewport.
+fn draw_border<C, D>(
+    background: &crate::legend::style::BackgroundStyle<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let width = background.border_width;
+    let Some(color) = background.border_color else {
+        return Ok(());
+    };
+    if width == 0 || viewport.is_zero_sized() || !crate::legend::rect_fits_i32(viewport) {
+        return Ok(());
+    }
+
+    let Size {
+        width: w,
+        height: h,
+    } = viewport.size;
+    let mut fill = |x: u32, y: u32, size: Size| {
+        // `x < w` and `y < h`, and the viewport fits `i32`.
+        let top_left = viewport.top_left + Point::new(x as i32, y as i32);
+        target
+            .fill_solid(&Rectangle::new(top_left, size), color)
+            .map_err(|_| crate::error::ChartError::RenderingError)
+    };
+
+    let twice = width.saturating_mul(2);
+    if twice >= w || twice >= h {
+        return fill(0, 0, viewport.size);
+    }
+    fill(0, 0, Size::new(w, width))?;
+    fill(0, h - width, Size::new(w, width))?;
+    fill(0, width, Size::new(width, h - twice))?;
+    fill(w - width, width, Size::new(width, h - twice))
 }
 
 /// Entry bounds computed on the fly (no fixed-capacity buffer), so a legend
@@ -504,11 +587,7 @@ fn layout_iter<'a>(
                 )
             }
             crate::legend::types::LegendOrientation::Horizontal => {
-                let entry_width = style
-                    .spacing
-                    .symbol_width
-                    .saturating_add(style.spacing.symbol_text_gap)
-                    .saturating_add((len as u32).saturating_mul(style.text.char_width));
+                let entry_width = entry_width(&style.spacing, style.text.char_width, len);
                 let r = Rectangle::new(
                     Point::new(
                         clamp_i32(

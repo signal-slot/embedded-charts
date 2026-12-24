@@ -2038,7 +2038,7 @@ mod axis_builders {
 mod legend_builders {
     use super::*;
     use embedded_charts::legend::types::{
-        CustomLayoutParams, MarkerShape, MarkerStyle, SymbolShape,
+        CustomLayoutParams, CustomLegendEntry, MarkerShape, MarkerStyle, SymbolShape,
     };
     use embedded_charts::legend::{
         CompactLegendBuilder, CustomLegendBuilder, Legend, LegendAlignment, LegendBuilder,
@@ -2211,7 +2211,7 @@ mod legend_builders {
         let known = PARAM_PARTS.map(|p| ("layout_params", p));
         check_methods(Custom::new, |b| b.build().unwrap(), CUSTOM, &[], &known);
 
-        let legend = Custom::new()
+        let mut legend = Custom::new()
             .position(LegendPosition::Bottom)
             .orientation(LegendOrientation::Horizontal)
             .entry_spacing(21)
@@ -2220,9 +2220,17 @@ mod legend_builders {
             .unwrap();
         assert_eq!(legend.position(), LegendPosition::Bottom);
         assert_eq!(legend.orientation(), LegendOrientation::Horizontal);
-        // The layout parameters have no getter; an empty horizontal legend is
-        // `symbol_size + 16` high.
-        assert_eq!(legend.calculate_size().height, 23 + 16);
+        // The layout parameters have no getter; with the default style a
+        // horizontal legend with one entry is `symbol_size` high.
+        let bar = LegendEntryType::Bar {
+            color: Rgb565::RED,
+            border_color: None,
+            border_width: 0,
+        };
+        legend
+            .add_entry(CustomLegendEntry::new("a", bar).unwrap())
+            .unwrap();
+        assert_eq!(legend.calculate_size().height, 23);
     }
 
     #[test]
