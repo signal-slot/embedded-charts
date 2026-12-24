@@ -330,6 +330,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/BENCHMARK_TRACKING.md` now lists the `chart_types_draw` benchmark and drops an unverified thumbv7em line; `benches/README.md` links its CI section.
 - docs/CONTRIBUTING.md: corrected the MSRV (1.88.0), the lint and pull request commands, the project layout and the `--no-default-features` instructions (`cargo build`, since three lib tests fail under `cargo test --no-default-features`), and removed the link to the nonexistent docs/RELEASE_CHECKLIST.md.
 - README examples are compiled as doctests (`cargo test --doc`) and updated for the narrowed prelude.
+- **`AggregationStrategy::MinMax` is documented as it behaves:** the docs said it keeps the minimum and the maximum, but it returns the same point as `Max`, so low values are lost. To keep both, aggregate once with `Min` and once with `Max`. No result changes.
 
 ## [0.4.0] - 2026-12-13
 

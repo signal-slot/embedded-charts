@@ -11,18 +11,29 @@
 //!
 //! Different strategies for combining multiple data points into a single representative point:
 //!
-//! ## Min-Max Aggregation
-//! Preserves extremes in the data, essential for identifying peaks and troughs:
+//! ## Keeping Peaks and Troughs
+//! No single strategy keeps both extremes of a group.
+//! [`AggregationStrategy::MinMax`], despite its name, currently returns the same
+//! point as [`AggregationStrategy::Max`], so the low values are lost. To keep
+//! both, aggregate once with [`AggregationStrategy::Min`] and once with
+//! [`AggregationStrategy::Max`]:
 //! ```rust
 //! use embedded_charts::prelude::*;
 //! use embedded_charts::data::aggregation::*;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 25.0), (2.0, 5.0), (3.0, 20.0)];
+//! // Two groups of two points each
 //! let config = AggregationConfig::new()
-//!     .with_strategy(AggregationStrategy::MinMax)
-//!     .with_target_points(2);
-//! let aggregated: StaticDataSeries<_, 8> = data.aggregate(&config)?;
-//! // Result preserves the minimum (5.0) and maximum (25.0) values
+//!     .with_target_points(2)
+//!     .with_preserve_endpoints(false);
+//!
+//! let min_config = config.clone().with_strategy(AggregationStrategy::Min);
+//! let lows: StaticDataSeries<_, 8> = data.aggregate(&min_config)?;
+//! let max_config = config.with_strategy(AggregationStrategy::Max);
+//! let highs: StaticDataSeries<_, 8> = data.aggregate(&max_config)?;
+//!
+//! assert_eq!(lows.as_slice(), [Point2D::new(0.0, 10.0), Point2D::new(2.0, 5.0)]);
+//! assert_eq!(highs.as_slice(), [Point2D::new(1.0, 25.0), Point2D::new(3.0, 20.0)]);
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
 //!
@@ -158,7 +169,10 @@ pub enum AggregationStrategy {
     Mean,
     /// Take the median of X and Y coordinates
     Median,
-    /// Preserve minimum and maximum Y values, average X coordinates
+    /// Currently the same as [`Self::Max`]: take the point with maximum Y value.
+    /// Despite the name, the minimum is not kept. To keep both extremes,
+    /// aggregate once with [`Self::Min`] and once with [`Self::Max`] (see the
+    /// [module docs](self#keeping-peaks-and-troughs)).
     MinMax,
     /// Take the first point in each group
     First,
@@ -800,7 +814,7 @@ where
                 Ok(T::new(median_x, median_y))
             }
             AggregationStrategy::MinMax => {
-                // Use the point with extreme Y value for MinMax strategy
+                // Same as `Max`: the highest point; the minimum is not kept
                 Ok(extreme_y(points, |y, best| y >= best))
             }
             AggregationStrategy::First => Ok(points[0]),
