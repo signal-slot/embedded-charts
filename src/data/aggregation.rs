@@ -784,7 +784,7 @@ where
                     let hi: f32 = points[kth_smallest(points, mid, |p| p.x().into())]
                         .x()
                         .into();
-                    T::X::from((lo + hi) / 2.0)
+                    T::X::from(midpoint(lo, hi))
                 } else {
                     points[kth_smallest(points, mid, |p| p.x().into())].x()
                 };
@@ -795,7 +795,7 @@ where
                     let hi: f32 = points[kth_smallest(points, mid, |p| p.y().into())]
                         .y()
                         .into();
-                    T::Y::from((lo + hi) / 2.0)
+                    T::Y::from(midpoint(lo, hi))
                 } else {
                     points[kth_smallest(points, mid, |p| p.y().into())].y()
                 };
@@ -1050,6 +1050,17 @@ where
 /// 2^-100. From here up, what a product loses below the normal range (at most
 /// 2^-149) is far below the rounding of the area.
 const MIN_RELIABLE_AREA: f32 = f32::from_bits(27 << 23);
+
+/// `(lo + hi) / 2`, also when the sum of two finite values overflows.
+fn midpoint(lo: f32, hi: f32) -> f32 {
+    let sum = lo + hi;
+    if sum.is_finite() || !lo.is_finite() || !hi.is_finite() {
+        sum / 2.0
+    } else {
+        // Exact: halving loses nothing in values this large
+        lo / 2.0 + hi / 2.0
+    }
+}
 
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the
 /// first point if every y is NaN. `points` must not be empty.
