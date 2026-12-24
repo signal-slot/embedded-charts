@@ -289,11 +289,11 @@ O4 was not used (see the id note below).
 - `UnifiedStreamingBuffer::update_bounds` rescanned the whole buffer
   (`calculate_bounds`) on every push when auto-scaling is on: O(N) per push.
   **Fixed** (plan #575): a push extends the cached bounds with the new point
-  and rescans only when the point it overwrote lay on a bound (ties included)
-  or had a NaN coordinate, or when the cached bounds were not exact (after
-  `clear`, a config change, a push with auto-scale off, or a window with no
-  valid point). Reported bounds are bit-equal to a fresh `calculate_bounds`
-  (`tests/streaming_bounds_incremental.rs`). The exactness flag is a private
+  and rescans only when the point it overwrote lay on a bound (ties included;
+  a point with a NaN coordinate never does), or when the cached bounds were
+  not exact (after `clear`, a config change, a push with auto-scale off, or a
+  window with no valid point). Reported bounds are bit-equal to a fresh
+  `calculate_bounds` (`tests/streaming_bounds_incremental.rs`). The exactness flag is a private
   field of `StreamingConfig`, in padding, so no `size_of` changed. Stack
   peak, same harness run, base vs fix: `streambuffer` 2328 -> 2328 (check
   4261ebc7 unchanged), `streamsource` 2360 -> 2360 (689d3cd7 unchanged).

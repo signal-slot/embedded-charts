@@ -317,7 +317,8 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     /// or `None` when no point in the window is free of NaN coordinates.
     /// The cached bounds are extended with the new point; the window is
     /// rescanned only when they are not known to be exact, or when the
-    /// evicted point lay on a bound (a tie included) or has a NaN coordinate.
+    /// evicted point lay on a bound (a tie included). An evicted point with a
+    /// NaN coordinate never contributed to the bounds, so it causes no rescan.
     fn update_bounds(&mut self, added: Point2D, evicted: Option<Point2D>) {
         // A NaN never compares equal, so NaN points are skipped like
         // `calculate_bounds` skips them.
@@ -325,7 +326,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         let valid = |p: &Point2D| p.x == p.x && p.y == p.y;
         if let (true, Some(mut b)) = (self.config.bounds_exact, self.bounds) {
             let on_bound = evicted.is_some_and(|e| {
-                !valid(&e) || e.x == b.min_x || e.x == b.max_x || e.y == b.min_y || e.y == b.max_y
+                valid(&e) && (e.x == b.min_x || e.x == b.max_x || e.y == b.min_y || e.y == b.max_y)
             });
             if !on_bound {
                 if valid(&added) {
@@ -1274,5 +1275,53 @@ mod tests {
         let metrics = buffer.metrics();
         assert_eq!(metrics.total_points, 5);
         assert_eq!(metrics.dropped_points, 0);
+    }
+}
+
+#[cfg(test)]
+mod nan_eviction_tests {
+    use super::*;
+    use crate::data::bounds::DataBounds;
+
+    /// Whether overwriting `first` rescans the window: the cached bounds are
+    /// set wider than the window, so only a rescan narrows them again.
+    fn rescans_on_evicting(first: Point2D) -> bool {
+        let mut buf = UnifiedStreamingBuffer::<4>::with_config(StreamingConfig::new());
+        for p in [
+            first,
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            Point2D::new(5.0, 5.0),
+        ] {
+            buf.push_with_timestamp(p, 0).unwrap();
+        }
+        let wide = DataBounds {
+            max_x: 100.0,
+            ..buf.bounds.unwrap()
+        };
+        buf.bounds = Some(wide);
+        buf.push_with_timestamp(Point2D::new(6.0, 6.0), 0).unwrap();
+        buf.bounds.unwrap().max_x != 100.0
+    }
+
+    #[test]
+    fn evicting_a_nan_point_does_not_rescan() {
+        // The last two have one coordinate equal to a bound, but a point with a
+        // NaN coordinate never contributed to the bounds.
+        for (x, y) in [
+            (f32::NAN, f32::NAN),
+            (f32::NAN, 5.0),
+            (5.0, f32::NAN),
+            (f32::NAN, 0.0),
+            (0.0, f32::NAN),
+        ] {
+            assert!(!rescans_on_evicting(Point2D::new(x, y)), "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn evicting_a_valid_point_rescans_only_on_a_bound() {
+        assert!(!rescans_on_evicting(Point2D::new(5.0, 5.0)));
+        assert!(rescans_on_evicting(Point2D::new(0.0, 5.0)));
     }
 }
