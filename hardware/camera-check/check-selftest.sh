@@ -49,7 +49,11 @@ case "$*" in
     esac
     [ -z "$warped" ] || printf 'warped %s' "$s" >"$warped"
     [ -z "$diff" ] || printf 'diff %s' "$s" >"$diff"
-    echo "CAMCHECK capture=$cap reference=$ref screen=found layout=0.9 colour=0.9 present=3/3 verdict=$v"
+    echo "CAMCHECK capture=$cap reference=$ref screen=found layout=0.9 colour=0.9 present=3/3 ${FAKE_LAST_WORD:-verdict=$v}"
+    if [ -n "${FAKE_STATUS:-}" ]; then
+        echo "fake compare error" >&2
+        exit "$FAKE_STATUS"
+    fi
     [ "$v" = PASS ] || exit 1
     ;;
 esac
@@ -143,6 +147,47 @@ CAPTURE_CMD='true' run line
 expect "empty capture exits 2" "$([ $rc = 2 ]; echo $?)"
 CAPTURE_CMD='printf JPG' run --no-show line
 expect "CAPTURE_CMD replaces ssh" "$([ $rc = 0 ] && lacks '^ssh'; echo $?)"
+
+# a JPEG (ff d8) must end with its end marker (ff d9)
+CAPTURE_CMD='printf "\\377\\330cut"' run --no-show line
+expect "cut-off JPEG exits 2" "$([ $rc = 2 ] && grep -q 'cut off' "$root/err" && lacks 'compare/Cargo.toml'; echo $?)"
+CAPTURE_CMD='printf "\\377\\330all\\377\\331"' run --no-show line
+expect "complete JPEG is compared" "$([ $rc = 0 ] && has 'compare/Cargo.toml'; echo $?)"
+fixtures=0
+for f in "$here"/fixtures/*.jpg; do
+    [ -f "$f" ] || continue
+    fixtures=$((fixtures + 1))
+    # shellcheck disable=SC2016 # expanded by the sh -c of check.sh
+    FIXTURE=$f CAPTURE_CMD='cat "$FIXTURE"' run --no-show line
+    expect "committed still is complete: ${f##*/}" "$([ $rc = 0 ]; echo $?)"
+done
+expect "there are committed stills to try" "$([ "$fixtures" -gt 0 ]; echo $?)"
+
+# the verdict and the exit status of compare must agree
+for status in 2 101; do
+    FAKE_STATUS=$status run line
+    expect "PASS line with status $status exits 2 and shows stderr" "$([ $rc = 2 ] && grep -q 'fake compare error' "$root/err" && ! grep -q -e '^CAMCHECK' <<<"$out"; echo $?)"
+done
+FAKE_FAIL=line FAKE_STATUS=0 run line
+expect "FAIL line with status 0 exits 2" "$([ $rc = 2 ]; echo $?)"
+for word in present=3/3 verdict=PASSX /x/verdict=PASS; do
+    FAKE_LAST_WORD=$word run line
+    expect "line ending in $word exits 2" "$([ $rc = 2 ]; echo $?)"
+done
+mkdir -p "$root/verdict=PASS"
+: >"$root/verdict=PASS/line.png"
+FAKE_FAIL=line run --refs "$root/verdict=PASS" line
+expect "verdict=PASS in a path does not count" "$([ $rc = 1 ]; echo $?)"
+
+# CDPATH must not redirect the relative cd to the script's own directory
+mkdir -p "$root/decoy/camera-check"
+cd "$here/.."
+real_check=$check
+check=camera-check/check.sh
+CDPATH=$root/decoy run --no-show line
+check=$real_check
+cd "$here"
+expect "CDPATH is ignored" "$([ $rc = 0 ] && has -- "--manifest-path $here/compare/Cargo.toml"; echo $?)"
 
 # scratch stays under TMPDIR and is removed
 run
