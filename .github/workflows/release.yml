@@ -81,8 +81,28 @@ jobs:
     # Before anything is created: later, a missing section is only a warning
     - name: Check that the changelog has a section for this version
       run: |
-        V="${GITHUB_REF_NAME#v}" awk 'index($0, "## [" ENVIRON["V"] "]") == 1 { found = 1 } END { exit !found }' docs/CHANGELOG.md || {
-          echo "::error::docs/CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"
+        # The section needs a line of text before the next version heading.
+        # Headings, blank lines, HTML comments and link references are not text
+        V="${GITHUB_REF_NAME#v}" awk '
+          {
+            line = $0
+            if (comment) {
+              end = index(line, "-->")
+              if (!end) next
+              line = substr(line, end + 3)
+              comment = 0
+            }
+            while ((a = index(line, "<!--")) && (b = index(substr(line, a + 4), "-->")))
+              line = substr(line, 1, a - 1) substr(line, a + b + 6)
+            # Only at the start of a line: an entry may quote the mark
+            if (line ~ /^[ \t]*([-*+][ \t]+)?<!--/) { comment = 1; next }
+          }
+          index(line, "## [" ENVIRON["V"] "]") == 1 { inside = 1; next }
+          inside && line ~ /^## \[?([0-9]|Unreleased)/ { exit }
+          inside && line ~ /[^ \t\r]/ && line !~ /^ ? ? ?(##*([ \t\r]|$)|\[[^]]+\]:)/ { found = 1; exit }
+          END { exit !found }
+        ' docs/CHANGELOG.md || {
+          echo "::error::The section for ${GITHUB_REF_NAME#v} in docs/CHANGELOG.md is missing or empty"
           exit 1
         }
     - name: Test the release notes script
@@ -395,14 +415,16 @@ jobs:
       shell: bash
       run: |
         # Into a file: curl 8.5.0 (Ubuntu 24.04) cannot retry with -o /dev/null
-        status=$(curl -sS --max-time 30 --retry 5 -o "$RUNNER_TEMP/answer.json" -w '%{http_code}' -A "$USER_AGENT" \
+        # --retry-all-errors: also after a lost connection. Without -f, a 404
+        # here is an answer and is not retried
+        status=$(curl -sS --max-time 30 --retry 5 --retry-all-errors -o "$RUNNER_TEMP/answer.json" -w '%{http_code}' -A "$USER_AGENT" \
           "https://crates.io/api/v1/crates/embedded-charts/$VERSION") || status="none, curl exit code $?"
         case "$status" in
           404)
             echo "skip=false" >> "$GITHUB_OUTPUT"
             ;;
           200)
-            curl -sSfL --max-time 60 --retry 5 -A "$USER_AGENT" -o "$RUNNER_TEMP/published.crate" \
+            curl -sSfL --max-time 60 --retry 5 --retry-all-errors -A "$USER_AGENT" -o "$RUNNER_TEMP/published.crate" \
               "https://static.crates.io/crates/embedded-charts/embedded-charts-$VERSION.crate" || {
               echo "::error::embedded-charts $VERSION is published, but its download failed. Re-run this job in a few minutes"
               exit 1
@@ -570,7 +592,7 @@ jobs:
           "release-x86_64-pc-windows-msvc/embedded-charts-$VERSION-x86_64-pc-windows-msvc.zip" \
           "release-x86_64-unknown-linux-gnu/embedded-charts-$VERSION-x86_64-unknown-linux-gnu.tar.gz" > expected.txt
         diff expected.txt found.txt || {
-          echo "::error::The build jobs did not hand over exactly the three expected archives (< missing, > unexpected). Nothing was uploaded"
+          echo "::error::The build jobs did not hand over exactly the three expected archives (< missing, > unexpected). Nothing was uploaded by this attempt; re-run all jobs if an archive has expired"
           exit 1
         }
 
