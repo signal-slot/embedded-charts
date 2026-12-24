@@ -16,7 +16,8 @@ name: Release
 #
 # 2. Release Activities (only if ALL checks pass), in this order:
 #    - Create the GitHub release with its notes, as a draft
-#    - Build the release artifacts and upload them to the draft
+#    - Build the release artifacts (read-only), then upload them to the draft
+#      from a job that runs no code of the repository or its dependencies
 #    - Publish to crates.io (cannot be undone, so it waits for the artifacts)
 #    - Make the GitHub release public
 #    - Post-release verification of the published crate (does not wait for
@@ -340,7 +341,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Publishing cannot be undone, so it comes after everything that can fail
-    needs: [all-checks-passed, create-release, build-artifacts]
+    needs: [all-checks-passed, create-release, build-artifacts, upload-artifacts]
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -402,8 +403,10 @@ jobs:
   build-artifacts:
     name: Build Release Artifacts (${{ matrix.os }})
     needs: [all-checks-passed, create-release]
+    # Read-only: this job runs the build scripts of about 30 dependencies.
+    # upload-artifacts has the write access.
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -446,9 +449,9 @@ jobs:
       run: |
         brew install sdl2
     
-    # No cache in this job: it can write to the release. Any job that runs on
-    # the default branch can save a cache under any key, this job's included,
-    # and a tag run would restore it.
+    # No cache in this job: its archives go to the release. Any job that runs
+    # on the default branch can save a cache under any key, this job's
+    # included, and a tag run would restore it.
     
     # One cargo command, so that any failure fails the step (also under pwsh
     # on Windows) and the examples link the library that is archived.
@@ -484,23 +487,65 @@ jobs:
         # Create archive
         Compress-Archive -Path artifacts/* -DestinationPath "embedded-charts-$env:VERSION-${{ matrix.target }}.zip" -ErrorAction Stop
     
-    - name: Upload Release Asset (tar.gz)
-      if: matrix.os != 'windows-latest'
+    - name: Hand the archive to upload-artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-${{ matrix.target }}
+        path: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.*
+        if-no-files-found: error
+        overwrite: true # on a re-run
+        retention-days: 30 # as long as a run can be re-run
+
+  # The only job that writes the archives to the release. It runs no code from
+  # the repository or its dependencies, so it has no checkout.
+  upload-artifacts:
+    name: Upload Release Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [create-release, build-artifacts]
+    permissions:
+      actions: read # gh run download
+      contents: write # upload to the draft release
+    steps:
+    - name: Download the archives of this run
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        gh run download "$GITHUB_RUN_ID" --pattern 'release-*' --dir archives || {
+          echo "::error::The archives of this run could not be downloaded. Re-run this job; if they have expired, re-run all jobs"
+          exit 1
+        }
+
+    - name: Check that exactly the three expected archives arrived
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
+      run: |
+        find archives ! -type d -printf '%P\n' | LC_ALL=C sort > found.txt
+        printf '%s\n' \
+          "release-x86_64-apple-darwin/embedded-charts-$VERSION-x86_64-apple-darwin.tar.gz" \
+          "release-x86_64-pc-windows-msvc/embedded-charts-$VERSION-x86_64-pc-windows-msvc.zip" \
+          "release-x86_64-unknown-linux-gnu/embedded-charts-$VERSION-x86_64-unknown-linux-gnu.tar.gz" > expected.txt
+        diff expected.txt found.txt || {
+          echo "::error::The build jobs did not hand over exactly the three expected archives (< missing, > unexpected). Nothing was uploaded"
+          exit 1
+        }
+
+    - name: Upload Release Assets (tar.gz)
       uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
-        files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz
+        files: archives/*/*.tar.gz
         fail_on_unmatched_files: true
         # Without this the action publishes the draft after the upload
         draft: true
         prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
 
     - name: Upload Release Asset (zip)
-      if: matrix.os == 'windows-latest'
       uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
-        files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip
+        files: archives/*/*.zip
         fail_on_unmatched_files: true
         # Without this the action publishes the draft after the upload
         draft: true
@@ -511,7 +556,7 @@ jobs:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [create-release, publish-crates, build-artifacts]
+    needs: [create-release, publish-crates, build-artifacts, upload-artifacts]
     permissions:
       contents: write
     steps:
@@ -571,7 +616,7 @@ jobs:
     name: Release Complete
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [create-release, publish-crates, build-artifacts, publish-release, post-release-check]
+    needs: [create-release, publish-crates, build-artifacts, upload-artifacts, publish-release, post-release-check]
     steps:
     - name: Release Summary
       env:
