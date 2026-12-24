@@ -8,7 +8,8 @@
 #   --allow-dirty  run although the working tree has uncommitted changes
 #
 # Steps:
-#   1. `cargo package --list`: internal files are absent, user files present
+#   1. Cargo.lock matches Cargo.toml; `cargo package --list`: internal files
+#      are absent, user files present
 #   2. `cargo package --no-verify`: the .crate is below crates.io's 10 MiB limit
 #   3. unpack it outside the repository and build the library with default
 #      features, all features, and basic-charts with each math backend
@@ -23,7 +24,8 @@
 #
 # Scratch files go to a temporary directory under $TMPDIR, which must be outside
 # the repository and is removed on exit. Build output goes there too, unless
-# CARGO_TARGET_DIR is set; then it goes to that directory, which is kept.
+# CARGO_TARGET_DIR is set; then it goes to that directory, which is kept, and
+# the unpacked crate is built again, not taken from an earlier run.
 set -euo pipefail
 
 TARGET=thumbv6m-none-eabi
@@ -89,6 +91,9 @@ cd "$repo_root"
 
 step="1/5 package contents"
 echo "== $step =="
+# Without this, cargo rewrites an out-of-date Cargo.lock in the repository.
+cargo metadata --locked --format-version 1 >/dev/null ||
+    fail "Cargo.lock cannot be used as it is (see above); if it is out of date, update and commit it"
 cargo package --list "${allow_dirty[@]}" >"$work/list.txt"
 
 # Extended regular expressions over the paths of the list.
@@ -98,10 +103,14 @@ unwanted+='|^(ROADMAP\.md|deny\.toml)$'
 unwanted+='|^(\.github|hardware|scripts|docs/api|docs/assets)/'
 
 problems=0
+# Not in a process substitution: a failure of grep there would be lost.
+status=0
+grep -E "$unwanted" "$work/list.txt" >"$work/unwanted.txt" || status=$?
+[ "$status" -le 1 ] || fail "grep failed with status $status"
 while IFS= read -r file; do
     echo "  must not be packaged: $file" >&2
     problems=$((problems + 1))
-done < <(grep -E "$unwanted" "$work/list.txt" || true)
+done <"$work/unwanted.txt"
 for file in README.md LICENSE-MIT LICENSE-APACHE docs/CHANGELOG.md docs/MIGRATION.md src/lib.rs; do
     if ! grep -qxF "$file" "$work/list.txt"; then
         echo "  missing from the package: $file" >&2
@@ -140,6 +149,9 @@ echo "== $step =="
 mkdir "$work/unpacked"
 tar -xzf "$archive" -C "$work/unpacked"
 crate="$work/unpacked/$name"
+# The packaged files carry a fixed, old modification time, so cargo would take
+# build output left in a reused CARGO_TARGET_DIR as fresh and compile nothing.
+find "$crate" -type f -exec touch {} +
 
 build_lib() { # label, cargo arguments...
     local label="$1"
