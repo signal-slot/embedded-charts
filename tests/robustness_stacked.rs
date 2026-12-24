@@ -360,3 +360,32 @@ fn cumulative_rejects_non_finite() {
     }
     assert!(one_point_layers(&[1.0, 2.0]).calculate_cumulative().is_ok());
 }
+
+fn clipping_stack() -> Data {
+    let mut data = Data::new();
+    data.add_layer(clipping_series(), "a", Rgb565::RED).unwrap();
+    data.add_layer(clipping_series(), "b", Rgb565::BLUE)
+        .unwrap();
+    data
+}
+
+fn clipping_config() -> ChartConfig<Rgb565> {
+    ChartConfig {
+        background_color: Some(Rgb565::BLACK),
+        margins: Margins::all(0),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn clipping_target_stacked() {
+    let (data, config) = (clipping_stack(), clipping_config());
+    let bars = AnimatedStackedBarChart::<Rgb565>::new();
+    let lines = AnimatedStackedLineChart::<Rgb565>::new();
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let _ = bars.draw(&data, &config, viewport, target);
+    });
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let _ = lines.draw(&data, &config, viewport, target);
+    });
+}

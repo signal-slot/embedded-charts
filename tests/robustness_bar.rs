@@ -299,3 +299,18 @@ proptest! {
         t.assert_inside();
     }
 }
+
+#[test]
+fn clipping_target_bar() {
+    for o in [BarOrientation::Vertical, BarOrientation::Horizontal] {
+        let chart = BarChart::<Rgb565>::builder()
+            .orientation(o)
+            .background_color(Rgb565::BLACK)
+            .with_title("T")
+            .build()
+            .unwrap();
+        assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+            let _ = chart.draw(&clipping_series(), chart.config(), viewport, target);
+        });
+    }
+}
