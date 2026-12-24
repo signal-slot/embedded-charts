@@ -75,6 +75,9 @@ jobs:
           echo "Version mismatch between Cargo.toml ($CARGO_VERSION) and git tag ($TAG_VERSION)"
           exit 1
         fi
+    # A version bump that forgets one of the lock files leaves it stale
+    - name: Check that the lock files name this version
+      run: bash scripts/version_lock_check.sh
     # Before anything is created: later, a missing section is only a warning
     - name: Check that the changelog has a section for this version
       run: |
