@@ -16,11 +16,18 @@
 #                    $CONNECTED_DEPS_DIR (or ../an385/target/deps).
 #   QEMU_TIMEOUT     seconds one QEMU run may take (default 300)
 #   JOBS             backends at the same time (default: by cores and memory)
+#   AN385_SELFTEST   for selftest.sh only: panic, hang, checksum or missing
+#                    builds an image with that fault, in target/selftest-<backend>/
+#
+# Cargo runs in ../an385 with an explicit target for both programs, and without
+# the caller's CARGO_BUILD_TARGET, RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS and CDPATH.
 #
 # Exit status: 0 everything matches; 1 a difference, panic, timeout, QEMU error,
 # failed build or wrong image; 2 wrong usage or a missing tool.
 set -euo pipefail
 export LC_ALL=C
+# CDPATH changes where a relative `cd` goes; the others change what is built.
+unset CDPATH CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 
 TARGET=thumbv7m-none-eabi
 ALL_BACKENDS=(floating-point libm-math fixed-point integer-math cordic-math)
@@ -29,6 +36,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 lib=$(cd "$here/.." && pwd)
 image=$lib/an385
 qemu_timeout=${QEMU_TIMEOUT:-300}
+fault=${AN385_SELFTEST:-}
 
 die() {
     echo "check.sh: $*" >&2
@@ -50,6 +58,10 @@ for b in "${backends[@]}"; do
 done
 [[ $qemu_timeout =~ ^[1-9][0-9]*$ ]] || die "QEMU_TIMEOUT must be a number of seconds"
 [[ ${JOBS:-1} =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive number"
+case $fault in
+    "" | panic | hang | checksum | missing) ;;
+    *) die "unknown AN385_SELFTEST '$fault'" ;;
+esac
 
 if [ "$compare_only" -eq 1 ]; then
     failed=0
@@ -85,9 +97,13 @@ fi
 qemu_works "${QEMU[@]}" ||
     die "no QEMU with mps2-an385; set QEMU_SYSTEM_ARM, or run ../an385/check.sh once to fetch one"
 
-if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx "$TARGET"; then
-    rustup target add "$TARGET" >&2
+# rustup and rustc in $image: they must mean the toolchain that builds.
+if command -v rustup >/dev/null &&
+    ! (cd "$image" && rustup target list --installed) | grep -qx "$TARGET"; then
+    (cd "$image" && rustup target add "$TARGET") >&2
 fi
+host_triple=$(cd "$image" && rustc -vV | sed -n 's/^host: //p')
+[ -n "$host_triple" ] || die "rustc -vV names no host target"
 
 # --- One backend -------------------------------------------------------------
 
@@ -96,15 +112,39 @@ fi
 check_backend() {
     local backend=$1 dir=$2 rc=0 failed=0 elf attributes
     local build=(cargo build --quiet --release --locked --jobs "$cargo_jobs"
-        --target-dir "$dir" --no-default-features --features "$backend")
-    if ! "${build[@]}" --manifest-path "$image/Cargo.toml" --target "$TARGET" 2>&1 ||
-        ! "${build[@]}" --manifest-path "$lib/Cargo.toml" --bin host 2>&1; then
+        --target-dir "$dir" --no-default-features)
+    local features=$backend${fault:+,selftest-$fault}
+    local host=$dir/$host_triple/release/host
+    elf=$dir/$TARGET/release/no-std-run-an385
+    # A build that succeeds but puts its program elsewhere must not leave an
+    # older one to be run. Cargo puts these back even without a rebuild.
+    if ! rm -f "$elf" "$host"; then
+        echo "DIFF $backend: cannot delete the old programs"
+        return 1
+    fi
+    # In $image, so that the Cargo configuration and the toolchain do not depend
+    # on the caller's directory.
+    if ! (
+        cd "$image" &&
+            "${build[@]}" --manifest-path "$image/Cargo.toml" --target "$TARGET" \
+                --features "$features" 2>&1 &&
+            "${build[@]}" --manifest-path "$lib/Cargo.toml" --bin host \
+                --target "$host_triple" --features "$backend" 2>&1
+    ); then
         echo "DIFF $backend: the build failed"
         return 1
     fi
+    if [ ! -f "$elf" ]; then
+        echo "DIFF $backend: the build did not make the image $elf"
+        failed=1
+    fi
+    if [ ! -f "$host" ]; then
+        echo "DIFF $backend: the build did not make the host program $host"
+        failed=1
+    fi
+    [ "$failed" -eq 0 ] || return 1
 
     # The point of this check: ARMv7-M code, not the ARMv6-M of ../an385.
-    elf=$dir/$TARGET/release/no-std-run-an385
     attributes=$(readelf -A "$elf")
     grep -E 'Tag_(CPU_name|CPU_arch|CPU_arch_profile|THUMB_ISA_use):' <<<"$attributes"
     if ! grep -qE '^ *Tag_CPU_arch: v7$' <<<"$attributes" ||
@@ -129,7 +169,7 @@ check_backend() {
         tail -n 5 "$dir/target.txt" | sed 's/^/   | /'
     fi
     rc=0
-    "$dir/release/host" >"$dir/host.txt" || rc=$?
+    "$host" >"$dir/host.txt" || rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "DIFF $backend: the host program ended with exit status $rc"
         failed=1
@@ -164,8 +204,11 @@ cargo_jobs=$((cores / jobs))
 echo "== $("${QEMU[@]}" --version | head -n 1), mps2-an385: a Cortex-M3 running $TARGET code"
 echo "== ${#backends[@]} backend(s), $jobs at a time"
 
+# The target directory of a backend. The faulty images have their own.
+dir_of() { echo "$here/target/${fault:+selftest-}$1"; }
+
 for b in "${backends[@]}"; do
-    dir=$here/target/$b
+    dir=$(dir_of "$b")
     mkdir -p "$dir"
     rm -f "$dir/status" "$dir/report.txt" "$dir/target.txt" "$dir/host.txt"
 done
@@ -175,7 +218,7 @@ for b in "${backends[@]}"; do
         wait -n || true
         running=$((running - 1))
     fi
-    job "$b" "$here/target/$b" &
+    job "$b" "$(dir_of "$b")" &
     running=$((running + 1))
 done
 wait
@@ -183,7 +226,7 @@ wait
 failed=0
 summary=()
 for b in "${backends[@]}"; do
-    dir=$here/target/$b
+    dir=$(dir_of "$b")
     echo
     echo "== $b"
     cat "$dir/report.txt"
