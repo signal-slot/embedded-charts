@@ -15,9 +15,9 @@ use embedded_graphics::{
 const BASIS: u32 = 0x811C_9DC5;
 
 fn fnv(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(BASIS, |h, &b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    })
+    bytes
+        .iter()
+        .fold(BASIS, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
 }
 
 fn pixel_rec(x: i32, y: i32, c: u32) -> Vec<u8> {
@@ -125,7 +125,13 @@ fn fill_solid_fully_outside_and_zero_size() {
         let mut fb = FrameBuffer::new();
         let mut t = HashTarget::new(&mut fb);
         t.fill_solid(&r, BinaryColor::On).unwrap();
-        let mut b = area_rec(b'S', r.top_left.x, r.top_left.y, r.size.width, r.size.height);
+        let mut b = area_rec(
+            b'S',
+            r.top_left.x,
+            r.top_left.y,
+            r.size.width,
+            r.size.height,
+        );
         b.extend(1u32.to_le_bytes());
         assert_eq!(t.hash(), fnv(&b), "{r:?}");
         assert_eq!(fb.lit(), lit, "{r:?}");
@@ -167,7 +173,13 @@ fn fill_contiguous_zero_size_consumes_nothing() {
         let h_empty = t.hash();
         assert_eq!(
             h_empty,
-            fnv(&area_rec(b'C', r.top_left.x, r.top_left.y, r.size.width, r.size.height))
+            fnv(&area_rec(
+                b'C',
+                r.top_left.x,
+                r.top_left.y,
+                r.size.width,
+                r.size.height
+            ))
         );
         assert_eq!(fb.lit(), 0);
     }
