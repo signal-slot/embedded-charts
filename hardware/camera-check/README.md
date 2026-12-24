@@ -49,16 +49,19 @@ cargo run --release        # builds xtensa-esp32-none-elf, then `espflash flash 
 The crate's `.cargo/config.toml` sets the target and the runner. `espflash`
 backs nothing up: save the old flash first if you need it
 (`espflash read-flash 0 0x1000000 backup.bin`). Leave the monitor with
-Ctrl-C (or Ctrl-R in espflash's monitor, then reset) before opening the
-console below, so only one program holds the tty.
+Ctrl-C before opening the console below, so only one program holds the tty.
 
 ## 3. Open the console and show each scenario
 
 Open the tty at 115200 8N1; lines end with `\n` (`\r\n` is accepted):
 
 ```sh
-picocom -b 115200 /dev/ttyUSB0      # replace with the tty from step 1; exit: Ctrl-A Ctrl-X
+picocom --omap crlf -b 115200 /dev/ttyUSB0   # replace with the tty from step 1; exit: Ctrl-A Ctrl-X
 ```
+
+Keep `--omap crlf`: without it picocom sends a bare `\r` on Enter, which the
+firmware drops, so no command runs (see
+[`../MEASURING.md`](../MEASURING.md) "Setup").
 
 Press the board's reset button if you missed it, and wait for:
 
@@ -185,6 +188,7 @@ about what the panel shows.
 `check.sh` keep them:
 
 ```sh
+. ~/export-esp.sh   # needed to build the M5Stack firmware (the first command)
 hardware/camera-check/check.sh --keep "$TMPDIR/keep" line bar pie
 hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "$TMPDIR/keep-frdm" line bar pie
 ```
@@ -201,12 +205,13 @@ by eye. This has not been confirmed on a real picture.
 **Shield boot picture: do not rely on `camera-compare`.** With synthetic
 pictures it passed the boot picture mirrored, turned by 180 degrees, or with red
 and blue swapped. Take the boot still ([Shield 6](#shield-6-first-time-calibration-a-person-once-after-flashing),
-step 1) and run:
+step 1) and run, with `x0,y0,x1,y1` replaced by the box around the lit shield
+in that still (Shield 6, step 2):
 
 ```sh
 cd hardware/camera-check/calibrate
 cargo run --release --locked -- --boot-pattern \
-  --capture "$TMPDIR/frdm-boot.jpg" --region 800,610,1220,985
+  --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1
 ```
 
 - Look at the corner squares on the panel or in the still: red top left, green
@@ -270,20 +275,20 @@ tailvision MCP capture is running (same camera).
 cd hardware/camera-check/compare
 cargo run --release --locked -- \
   --capture "$TMPDIR/still.jpg" --reference "$TMPDIR/refs/line.png" \
-  --calibration <calibration-file> --ignore 0,0,320,16 \
+  --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16 \
   --save-warped "$TMPDIR/warped.png" --save-diff "$TMPDIR/diff.png"
 ```
 
 - `--calibration <file>` holds the panel's four corners in capture pixels
-  (a `corners = [x0, y0, ..., y3]` line); `CAMERA.md` ("Calibration") says
-  where the current one is and how it was made. Without `--calibration` or
+  (a `corners = [x0, y0, ..., y3]` line). The M5Stack corners in
+  `../fixtures/tailvision-02.toml` are **stale**: refit them first, as in
+  [`../CAMERA.md`](../CAMERA.md#calibration) ("Redo it"), and write the new
+  ones to that file. Without `--calibration` or
   `--corners`, the tool looks for the lit screen itself and prints the
   `corners = [...]` line it found, which you can save as a calibration file.
   On this rig detection with its default options fails even on a lit panel
-  (`CAMERA.md` "Calibration"), so give the corners. The M5Stack corners in
-  `../fixtures/tailvision-02.toml`, also `check.sh`'s default, are stale
-  (the file says so): refit them (`CAMERA.md`, "Redo it") before trusting a
-  verdict.
+  (`CAMERA.md` "Calibration"), so give the corners. That file is also
+  `check.sh`'s default.
   Re-check the corners (look at `warped.png`) whenever the camera or the board
   has been moved.
 - `--ignore 0,0,320,16` leaves out the top 16 rows, the status strip with
@@ -376,6 +381,7 @@ a dark panel:
 To check a board log, compare it with the host reference, not with `REF`:
 
 ```sh
+. ~/export-esp.sh   # run.sh builds the M5Stack firmware
 hardware/run.sh m5stack-core-basic std > m5.log
 hardware/run.sh check m5stack-core-basic m5.log
 # the expected lines themselves:
@@ -405,30 +411,34 @@ ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
   > "$TMPDIR/line.jpg"
 cargo run --release --locked -- --capture "$TMPDIR/line.jpg" \
-  --reference "$TMPDIR/refs/line.png" --calibration <calibration-file> \
+  --reference "$TMPDIR/refs/line.png" \
+  --calibration ../fixtures/tailvision-02.toml \
   --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png" | tail -n 1
 ```
 
-Repeat with `bar` and `pie`. As a script, once the board shows the scenario:
+Repeat with `bar` and `pie`. As above, `../fixtures/tailvision-02.toml`
+holds stale M5Stack corners until you have refitted them
+([`../CAMERA.md`](../CAMERA.md#calibration)).
 
-```sh
-for s in line bar pie; do
-  read -r -p "reset the board, wait for the boot to finish, then press Enter "
-  printf 'scn %s\nrun 1\n' "$s" > /dev/ttyUSB0   # or type them in picocom
-  sleep 2                                         # let the run finish and the banner draw
-  ssh root@tailvision-02 -- \
-    'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-    > "$TMPDIR/$s.jpg"
-  (cd hardware/camera-check/compare && cargo run -q --release --locked -- \
-    --capture "$TMPDIR/$s.jpg" --reference "$TMPDIR/refs/$s.png" \
-    --calibration <calibration-file> --ignore 0,0,320,16 | tail -n 1)
-done
-```
+Do not send the commands from a script that opens the serial port each time
+(for example `printf ... > /dev/ttyUSB0`): opening the port may reset the
+board, and then a fixed wait may be too short for the boot and the run. Use
+one of these instead. Neither the reset nor these two ways have been confirmed
+on a board.
 
-(Set the tty once with `stty -F /dev/ttyUSB0 115200 raw` and keep no other
-program holding it; run the loop from the repository root.) Take the scenario
-names from `list`. Leave the `k_*` scenarios and the boot frame out: their
-references can never PASS (see above), and the compare ignores the strip.
+- **One open terminal:** leave picocom (step 3) running, type the commands
+  there, and capture from a second shell after `END n=1` has come back.
+- **`check.sh`** (see "Shield 5"; it serves both boards). Close picocom first.
+  From the repository root:
+
+  ```sh
+  . ~/export-esp.sh   # check.sh builds the M5Stack firmware through run.sh
+  hardware/camera-check/check.sh line bar pie
+  ```
+
+Take the scenario names from `list`. Leave the `k_*` scenarios and the boot
+frame out: their references can never PASS (see above), and the compare
+ignores the strip.
 
 ## FRDM-MCXA153 with the Waveshare 2.8" ST7789 shield
 
@@ -625,47 +635,61 @@ since the M5Stack calibration, so those need a refit (see
 
    Use fixed exposure: with automatic exposure the squares blow out to white.
 
-2. Render the references (Shield 4), then find the corners and the orientation
-   from the four coloured squares. `--region` is the capture-pixel box
-   `x0,y0,x1,y1` around the shield: the bounding box of `rough_corners`
-   (x 850..1162, y 658..935) plus a margin:
+2. Render the references (Shield 4). Open the new still and **find the lit
+   shield in it** first. `x0,y0,x1,y1` below is the capture-pixel box around
+   it, with a margin; set it from what you see. Do not take it from
+   `rough_corners` alone: they are from the 2026-12-14 still, and
+   [`../CAMERA.md`](../CAMERA.md#calibration) searched for the shield on
+   2026-12-22 at those corners shifted by about (+50, +175) px. Then find the
+   corners and the orientation from the four coloured squares:
 
    ```sh
    cd hardware/camera-check/calibrate
    cargo run --release --locked -- --boot-pattern \
-     --capture "$TMPDIR/frdm-boot.jpg" --region 800,610,1220,985 \
-     --reference "$TMPDIR/refs-frdm/boot.png" --ignore 0,0,320,16 \
+     --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1 \
      --save-warped "$TMPDIR/frdm-boot-warped.png"
    ```
 
    It prints the four squares, `orientation rotation=... mirrored=...`,
-   which corner is the panel's (0,0), and, because of `--reference`, refined
-   corners. A mirrored result means the panel's MADCTL is wrong
-   (SHIELD.md has the fix table), not that the calibration is wrong. Look at
-   `frdm-boot-warped.png` next to `boot.png`.
+   which corner is the panel's (0,0) and the `corners = [...]` line. A
+   mirrored result means the panel's MADCTL is wrong
+   (SHIELD.md has the fix table), not that the calibration is wrong. Do not
+   add `--reference` to refine these corners: in a study with synthetic
+   pictures that made them worse in 139 of 161 runs.
 
-3. Refine against a chart frame, which has more structure than the boot
-   pattern. Show one (`scn bar`, `run 1`), capture a still, and run, with
-   the corners line from step 2 (panel order, comma-separated):
+3. Check the corners by eye. A refit against a chart frame is not a check: the
+   bar chart gave corners 2 to 4 px wrong (synthetic pictures).
+
+   - In the still, each of the four printed `square ... centre=(x, y)` points
+     must lie on the real square of that colour.
+   - `frdm-boot-warped.png` must reach all four edges of the panel: compare it
+     with `boot.png`. The white border must show on every side, with nothing
+     cut off and no dark margin outside it.
+
+   If either fails, do not use the corners: take a new still and check
+   `--region`.
+
+4. Paste the `corners = [...]` line under `[frdm-mcxa153]` in
+   `fixtures/tailvision-02.toml`, with a comment giving the date and the still.
+   Keep `rough_corners`. Then look at a second scenario. From the repository
+   root, show it and capture it:
 
    ```sh
-   cargo run --release --locked -- \
-     --capture "$TMPDIR/frdm-bar.jpg" --reference "$TMPDIR/refs-frdm/bar.png" \
-     --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
-     --save-warped "$TMPDIR/frdm-bar-warped.png"
+   RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn bar; run 1'
+   sleep 2
+   ssh root@tailvision-02 -- \
+     'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
+     > "$TMPDIR/frdm-bar.jpg"
    ```
 
-   Check that the two fits agree to a pixel or two. See
-   [`calibrate/README.md`](calibrate/README.md) for what the numbers mean
-   (a correlation near 0.8 is a good fit for this rig; the search climbs
-   uphill only and starts that are far off, over about 7 px, are untested).
-
-4. Paste the last `corners = [...]` line under `[frdm-mcxa153]` in
-   `fixtures/tailvision-02.toml`, with a comment giving the date, the still and
-   the frames fitted. Keep `rough_corners`. Run the compare of Shield 4 on the
-   boot still and on a second scenario, then commit the still as a fixture.
-   When `corners` appears, the committed test that pins the section as
-   not yet calibrated (`calibration_screen_has_no_corners_yet` in the compare
-   crate) fails by design: replace it with a PASS test on the new fixture.
+   Run the compare of Shield 4 on this still (`frdm-bar.jpg` against
+   `refs-frdm/bar.png`) and on the boot still (`frdm-boot.jpg` against
+   `refs-frdm/boot.png`), and look at each `--save-warped` picture next to its
+   reference. A `verdict=PASS` does not prove that the calibration is right
+   (see ["What a PASS does not prove"](#what-a-pass-does-not-prove)). Then
+   commit the boot still as a fixture. When `corners` appears, the committed
+   test that pins the section as not yet calibrated
+   (`calibration_screen_has_no_corners_yet` in the compare crate) fails by
+   design: replace it with a test on the new fixture.
 
 Redo it when the camera, the shield or the board moves.
