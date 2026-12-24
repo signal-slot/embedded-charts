@@ -10,6 +10,7 @@ with the host program of the same source tree and maths backend, through
 bash tests/no-std-run/an385-v7m/check.sh                        # all five backends
 bash tests/no-std-run/an385-v7m/check.sh fixed-point libm-math  # only these
 bash tests/no-std-run/an385-v7m/check.sh --compare-only         # outputs of the last run
+bash tests/no-std-run/an385-v7m/selftest.sh [backend]           # does the check fail when it must
 ```
 
 ## What this proves beyond the thumbv6m run
@@ -42,6 +43,16 @@ failed build or an image that is not ARMv7-M; 2 wrong usage or a missing tool.
 It needs `readelf` and QEMU: `QEMU_SYSTEM_ARM`, `qemu-system-arm` on `PATH`, or
 the copy that `../an385/check.sh` unpacks into `$CONNECTED_DEPS_DIR`.
 `QEMU_TIMEOUT` (seconds per run, default 300) and `JOBS` work as in `../an385`.
-The script adds the Rust target with `rustup` if it is missing. Build trees and
+The script adds the Rust target with `rustup` if it is missing. It deletes the
+image and the host program before each build and fails if the build does not
+make them again, and it ignores the caller's `CARGO_BUILD_TARGET`, `RUSTFLAGS`
+and `CARGO_ENCODED_RUSTFLAGS`. Build trees and
 captured outputs are in `target/<backend>/` here. Do not run the script twice at
 the same time for the same backend.
+
+`selftest.sh` (default backend: `integer-math`) needs a clean run that passes.
+It then requires `check.sh` to fail, with the matching message, on a panic, a
+hang (5 s timeout), a changed checksum and a missing scenario, using the faulty
+images of `../an385` (`AN385_SELFTEST`, built in `target/selftest-<backend>/`),
+and on a host program and an image left from an earlier build. The last two
+cases change a copy of the sources under `target/`.
