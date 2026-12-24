@@ -95,6 +95,9 @@ awk '
 ' "$root/docs/CHANGELOG.md" > "$work/current.md"
 [ -s "$work/current.md" ] || fail "no section found"
 run "$work/current.md"
+# Relative links come out longer; take the added start off again to compare.
+sed -e "s|](${url%CHANGELOG.md}|](|g" -e "s|](${url%docs/CHANGELOG.md}|](../|g" "$work/out" > "$work/short_links"
+mv "$work/short_links" "$work/out"
 old_step "$work/current.md" > "$work/old"
 if [ "$(size "$work/old")" -le 124000 ]; then
   echo "newest section: $(size "$work/old") bytes, copied unchanged"
@@ -301,6 +304,154 @@ case_name="unclosed code block before the breaking changes"
   printf '### Breaking changes\n- B.\n'
 } > "$work/unclosed.md"
 before_the_link "$work/unclosed.md" '## [9.9.9]\n### Breaking changes\n- B.'
+
+# Relative links are written for docs/; GitHub reads them from the repository
+# root, so they have to be made absolute. In the expected texts @D/ stands for
+# docs/ at the tag and @R/ for the root of the repository at the tag.
+docs=${url%CHANGELOG.md}
+repo=${docs%docs/}
+
+# links NAME: the section on stdin, then the expected notes after a line "=====".
+links() {
+  case_name=$1
+  cat > "$work/both"
+  sed '/^=====$/,$d' "$work/both" > "$work/links.md"
+  sed -e '1,/^=====$/d' -e "s|@D/|$docs|g" -e "s|@R/|$repo|g" "$work/both" > "$work/expected"
+  run "$work/links.md"
+  cmp -s "$work/expected" "$work/out" ||
+    fail "$(diff "$work/expected" "$work/out" | head -n 20 || true)"
+}
+
+links "links: files, anchors and parent directories" <<'END'
+## [9.9.9]
+- A [file](POLICY.md), an [anchor](MIGRATION.md#7-behaviour-changes) and the [README](../README.md).
+- [Here](./POLICY.md "A title"), [there](<MIGRATION.md>), [up](../examples/) and [root](/LICENSE-MIT).
+- [`code` in the text](POLICY.md) and a [wrapped
+  link](
+  MIGRATION.md).
+| [table](POLICY.md) | ` |
+> Quoted [link](POLICY.md).
+![image](assets/a.png)
+=====
+## [9.9.9]
+- A [file](@D/POLICY.md), an [anchor](@D/MIGRATION.md#7-behaviour-changes) and the [README](@R/README.md).
+- [Here](@D/POLICY.md "A title"), [there](<@D/MIGRATION.md>), [up](@R/examples/) and [root](@R/LICENSE-MIT).
+- [`code` in the text](@D/POLICY.md) and a [wrapped
+  link](
+  @D/MIGRATION.md).
+| [table](@D/POLICY.md) | ` |
+> Quoted [link](@D/POLICY.md).
+![image](@D/assets/a.png?raw=true)
+END
+
+links "links: reference definitions" <<'END'
+## [9.9.9]
+See [the policy][policy].
+
+[policy]: POLICY.md
+[guide]: <MIGRATION.md#x> "The guide"
+   [readme]: ../README.md 'Read me'
+[site]: https://example.com/a.md
+[Note]: this is text, not a definition
+=====
+## [9.9.9]
+See [the policy][policy].
+
+[policy]: @D/POLICY.md
+[guide]: <@D/MIGRATION.md#x> "The guide"
+   [readme]: @R/README.md 'Read me'
+[site]: https://example.com/a.md
+[Note]: this is text, not a definition
+END
+
+# These stay as they are.
+kept() {
+  { cat; echo =====; } > "$work/kept"
+  { sed '$d' "$work/kept"; echo =====; sed '$d' "$work/kept"; } | links "$1"
+}
+kept "links: absolute URLs, mail and anchors" <<'END'
+## [9.9.9]
+- [Web](https://example.com/a.md), [mail](mailto:a@example.com), [anchor](#added), [host](//example.com/x).
+- [Outside the repository](../../elsewhere.md), \[not](POLICY.md) a link, nor is this](POLICY.md).
+END
+kept "links: code spans" <<'END'
+## [9.9.9]
+- `[span](POLICY.md)` and ``a ` [double](POLICY.md)``.
+- A span `over two
+  lines [here](POLICY.md)` too.
+END
+kept "links: fenced code blocks" <<'END'
+## [9.9.9]
+```md
+[fenced](POLICY.md)
+
+[reference]: POLICY.md
+```
+- ~~~
+  [tilde](POLICY.md)
+  ~~~
+> ```
+> [quoted](POLICY.md)
+>
+> [still quoted](POLICY.md)
+> ```
+````
+```
+[four](POLICY.md)
+````
+```
+[never closed](POLICY.md)
+END
+kept "links: HTML comments" <<'END'
+## [9.9.9]
+<!-- [one line](POLICY.md) -->
+<!--
+[block](POLICY.md)
+
+[reference]: POLICY.md
+-->
+Text <!-- [inline](POLICY.md)
+still [inline](POLICY.md) --> text.
+END
+
+links "links: after code and comments" <<'END'
+## [9.9.9]
+- `code` [a](POLICY.md) <!-- comment --> [b](POLICY.md)
+- A stray ` backtick.
+- [c](POLICY.md) and another ` one.
+
+```
+code
+```
+> ```
+> never closed, but the quotation ends
+[d](POLICY.md)
+=====
+## [9.9.9]
+- `code` [a](@D/POLICY.md) <!-- comment --> [b](@D/POLICY.md)
+- A stray ` backtick.
+- [c](@D/POLICY.md) and another ` one.
+
+```
+code
+```
+> ```
+> never closed, but the quotation ends
+[d](@D/POLICY.md)
+END
+
+# The longer links count towards the limit.
+case_name="links push the section over the limit"
+{
+  printf '## [9.9.9]\n\n### Added\n'
+  repeat 1500 'See [the policy](POLICY.md) for this change.'
+} > "$work/grow.md"
+[ "$(size "$work/grow.md")" -le 124000 ] || fail "over the limit before the links are rewritten"
+run "$work/grow.md"
+[ "$(size "$work/out")" -le 124000 ] || fail "$(size "$work/out") bytes is over the limit"
+tail -n 1 "$work/out" | grep -qF "were shortened" || fail "not shortened"
+grep -qF "[the policy](${docs}POLICY.md)" "$work/out" || fail "links not rewritten"
+grep -qF '](POLICY.md)' "$work/out" && fail "left a relative link"
 
 case_name="missing section"
 run "$work/short.md" 1.2.3

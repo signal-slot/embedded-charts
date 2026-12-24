@@ -7,7 +7,11 @@
 # The notes go to OUTPUT, or to stdout. CHANGELOG_URL is the link to the full
 # changelog at the tag.
 #
-# A section that fits is copied unchanged. A longer one is reordered so that
+# Relative link targets are written for the changelog's folder, but GitHub reads
+# them from the repository root in a release body. Outside code and comments
+# they are turned into links to the same file at the tag.
+#
+# A section that fits is otherwise copied unchanged. A longer one is reordered so that
 # the text above its first subsection (the highlights) stays on top and its
 # "Breaking changes" subsection comes next, cut at a line boundary and ended
 # with a link to the full changelog.
@@ -110,6 +114,191 @@ blocks_awk='
   }
 '
 
+# Makes the relative links of the section in $1 absolute. A target that is a
+# full URL or only an anchor, or that leaves the repository, stays as it is.
+absolute_links() {
+  URL=$url awk "$blocks_awk"'
+    BEGIN {
+      # folder is where the changelog lies below root, the repository at the tag.
+      root = ENVIRON["URL"]
+      sub(/[^\/]*$/, "", root)
+      if (match(root, /\/blob\/[^\/]+\//)) {
+        folder = substr(root, RSTART + RLENGTH)
+        root = substr(root, 1, RSTART + RLENGTH - 1)
+      }
+    }
+
+    function resolve(target, image,   path, tail, count, part, i, n, kept, out) {
+      if (target == "" || target ~ /^([#?]|\/\/|[A-Za-z][A-Za-z0-9+.-]*:)/)
+        return target
+      path = target
+      tail = ""
+      if (match(path, /[?#]/)) {
+        tail = substr(path, RSTART)
+        path = substr(path, 1, RSTART - 1)
+      }
+      path = (path ~ /^\//) ? substr(path, 2) : folder path
+      count = split(path, part, "/")
+      n = 0
+      for (i = 1; i <= count; i++) {
+        if (part[i] == "..") {
+          if (!n)
+            return target
+          n--
+        } else if (part[i] != "." && part[i] != "")
+          kept[++n] = part[i]
+      }
+      for (i = 1; i <= n; i++)
+        out = out (i > 1 ? "/" : "") kept[i]
+      if (n && path ~ /(\/|\/\.\.?)$/)
+        out = out "/"
+      # The page about an image file does not show as an image.
+      if (image && tail == "")
+        tail = "?raw=true"
+      return root out tail
+    }
+
+    function spaces(text, i) {
+      while (substr(text, i, 1) ~ /^[ \t\r\n]$/)
+        i++
+      return i
+    }
+
+    # Reads "target "title")" from position i; sets from, size and last.
+    function destination(text, i,   n, c, j, depth, quote) {
+      n = length(text)
+      i = spaces(text, i)
+      if (substr(text, i, 1) == "<") {
+        from = ++i
+        while (i <= n && substr(text, i, 1) !~ /^[>\n]$/)
+          i++
+        if (substr(text, i, 1) != ">")
+          return 0
+        size = i - from
+        i++
+      } else {
+        from = i
+        depth = 0
+        for (; i <= n; i++) {
+          c = substr(text, i, 1)
+          if (c ~ /^[ \t\r\n]$/)
+            break
+          if (c == "\\")
+            i++
+          else if (c == "(")
+            depth++
+          else if (c == ")" && !depth--)
+            break
+        }
+        size = i - from
+      }
+      j = spaces(text, i)
+      c = substr(text, j, 1)
+      if (j > i && (c == "\"" || c == "\047" || c == "(")) {
+        quote = (c == "(") ? ")" : c
+        for (j++; j <= n && substr(text, j, 1) != quote; j++)
+          if (substr(text, j, 1) == "\\")
+            j++
+        j = spaces(text, j + 1)
+      }
+      last = j
+      return substr(text, j, 1) == ")"
+    }
+
+    # The inline links of one paragraph, list item, heading or table row.
+    function relink(text,   n, i, j, c, run, k, depth, image, out, done) {
+      n = length(text)
+      done = 1
+      for (i = 1; i <= n; i++) {
+        c = substr(text, i, 1)
+        if (c == "\\")
+          i++
+        else if (c == "`") {
+          # A code span ends at the next run of as many backticks.
+          for (run = 1; substr(text, i + run, 1) == "`"; run++)
+            ;
+          k = 0
+          for (j = i + run; j <= n && k != run; j++)
+            if (substr(text, j, 1) == "`") {
+              for (k = 1; substr(text, j + k, 1) == "`"; k++)
+                ;
+              j += k - 1
+            }
+          i = (k == run) ? j - 1 : i + run - 1
+        } else if (c == "<" && substr(text, i, 4) == "<!--") {
+          k = index(substr(text, i + 4), "-->")
+          if (k)
+            i += k + 5
+        } else if (c == "[")
+          image[++depth] = (i > 1 && substr(text, i - 1, 1) == "!")
+        else if (c == "]" && depth) {
+          if (substr(text, i + 1, 1) == "(" && destination(text, i + 2)) {
+            out = out substr(text, done, from - done) resolve(substr(text, from, size), image[depth])
+            done = from + size
+            i = last
+          }
+          depth--
+        }
+      }
+      return out substr(text, done)
+    }
+
+    function flush() {
+      if (held)
+        print (index(text, "](") ? relink(text) : text)
+      held = 0
+    }
+
+    {
+      # Look at the line without its quotation marks.
+      body = $0
+      quotes = 0
+      while (match(body, /^ ? ? ?>[ \t]?/)) {
+        body = substr(body, RLENGTH + 1)
+        quotes++
+      }
+      prefix = substr($0, 1, length($0) - length(body))
+
+      # A fence also ends with the quotation it is in.
+      if (fenced && quotes >= fence_quotes) {
+        if (quotes == fence_quotes && closes(body))
+          fenced = 0
+        print
+        next
+      }
+      fenced = 0
+
+      if (opens(body)) {
+        flush()
+        fenced = 1
+        fence_quotes = quotes
+        print
+      } else if (body ~ /^[ \t\r]*$/) {
+        flush()
+        print
+      } else if (!held && match(body, /^ ? ? ?\[[^]]+\]:/) && body !~ /^ *\[\^/ &&
+                 destination(substr(body, RLENGTH + 1) ")", 1) &&
+                 last > length(body) - RLENGTH && size) {
+        # A reference definition; it cannot interrupt a paragraph.
+        rest = substr(body, RLENGTH + 1)
+        print prefix substr(body, 1, RLENGTH) substr(rest, 1, from - 1) \
+          resolve(substr(rest, from, size), 0) substr(rest, from + size)
+      } else {
+        alone = (body ~ /^[ \t]*(#+[ \t]|\|)/)
+        if (alone || quotes > text_quotes || body ~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/)
+          flush()
+        text = held ? text "\n" $0 : $0
+        held = 1
+        text_quotes = quotes
+        if (alone)
+          flush()
+      }
+    }
+
+    END { flush() }
+  ' "$1"
+}
+
 # Reorders and cuts the section in $1.
 shorten() {
   URL=$url awk -v max="$MAX_BYTES" "$blocks_awk"'
@@ -206,6 +395,10 @@ if [ -f "$changelog" ]; then
       }
     }
   ' "$changelog" > "$work/section.md"
+
+  # Before the length is measured, as the links get longer.
+  absolute_links "$work/section.md" > "$work/linked.md"
+  mv "$work/linked.md" "$work/section.md"
 
   if [ ! -s "$work/section.md" ]; then
     warn "$changelog has no section for $version; using generic release notes"
