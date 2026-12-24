@@ -312,10 +312,15 @@ Before pushing the tag:
    ```bash
    git commit -am "chore: release X.Y.Z"
    ```
-   Run the review commands listed under Development Setup. release.yml checks
-   more than they do (see [What the workflow does](#what-the-workflow-does)).
-   Then check the files that will be published, and that the package builds and
-   works for a user:
+   Run the checks of release.yml that neither CI nor the other commands here
+   run. This needs `jq`, updates your stable and nightly Rust to the newest, and
+   takes about 5 minutes longer the first time:
+   ```bash
+   scripts/release_preflight.sh X.Y.Z
+   ```
+   Then run the review commands listed under Development Setup. Last, check the
+   files that will be published, and that the package builds and works for a
+   user:
    ```bash
    scripts/package_check.sh
    ```
@@ -371,6 +376,16 @@ Before pushing the tag:
    `https://github.com/signal-slot/embedded-charts/commits/<commit>` shows its
    checks. `main` has no branch protection, so a commit on it may have failed or
    unfinished checks, or none at all, and release.yml does not look at them.
+
+   CI can take a day. release.yml uses the newest Rust and the newest security
+   advisories, so a check can fail although nothing changed here. Right before
+   the tag, on the release commit, run again:
+   ```bash
+   scripts/release_preflight.sh X.Y.Z
+   cargo +stable clippy --all-targets --all-features -- -D warnings
+   ```
+   If stable Rust is newer than the one CI used (step "Install Rust" of its
+   "Clippy" job), repeat all the review commands too.
 
 9. **Check whether the repository has immutable releases switched on**
    (Settings, "Releases", "Enable release immutability"). If it has, the tag and
