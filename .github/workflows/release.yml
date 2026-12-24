@@ -364,16 +364,17 @@ jobs:
     runs-on: ubuntu-latest
     needs: [publish-crates, create-release]
     steps:
-    - name: Wait for crates.io propagation
-      run: sleep 60
-    
     - name: Verify crates.io publication
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
+        # crates.io refuses (403) requests that only name the HTTP library
+        USER_AGENT: embedded-charts-release (https://github.com/${{ github.repository }})
       run: |
-        VERSION=${{ needs.create-release.outputs.release_version }}
         echo "Checking version: $VERSION"
-        # Try to fetch the crate info from crates.io API
-        curl -f "https://crates.io/api/v1/crates/embedded-charts/$VERSION" || {
-          echo "Failed to verify publication on crates.io"
+        # Retry instead of a fixed wait: up to 10 more tries, 15 s apart
+        curl -sSf -o /dev/null --max-time 30 --retry 10 --retry-delay 15 --retry-all-errors \
+          -A "$USER_AGENT" "https://crates.io/api/v1/crates/embedded-charts/$VERSION" || {
+          echo "::error::crates.io does not report embedded-charts $VERSION"
           exit 1
         }
     
