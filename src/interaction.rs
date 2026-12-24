@@ -740,7 +740,9 @@ fn data_at_pixel(offset: i64, span: i32, min: f32, max: f32) -> f32 {
         return value;
     }
     let got = pixel_offset(value, span, min, max);
-    if got == offset {
+    // In a range wider than `f32::MAX` every value is on offset 0, so the
+    // search below could only fail.
+    if got == offset || max - min == f32::INFINITY {
         return value;
     }
     let up = got < offset;
