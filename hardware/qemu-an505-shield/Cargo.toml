@@ -1,0 +1,40 @@
+[package]
+name = "qemu-an505-shield-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Draws the FRDM-MCXA153 shield's panel pictures on an emulated Cortex-M33 (QEMU mps2-an505) and on the host and compares them"
+
+[dependencies]
+# Same maths backend as the FRDM-MCXA153 firmware: floating-point without std.
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+frdm-shield = { path = "../frdm-shield" }
+embedded-graphics = { version = "0.8", default-features = false }
+
+# The binary is the emulated image on bare metal and the host program elsewhere.
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+# Faults in the emulated image only, for `check.sh --selftest`. Never part of a
+# normal run.
+fault-checksum = []
+fault-missing = []
+fault-panic = []
+fault-hang = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as hardware/frdm-mcxa153.
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+debug = 2
+
+[profile.dev]
+panic = "abort"
