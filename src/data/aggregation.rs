@@ -772,7 +772,7 @@ where
                     let hi: f32 = points[kth_smallest(points, mid, |p| p.x().into())]
                         .x()
                         .into();
-                    T::X::from((lo + hi) / 2.0)
+                    T::X::from(midpoint(lo, hi))
                 } else {
                     points[kth_smallest(points, mid, |p| p.x().into())].x()
                 };
@@ -783,7 +783,7 @@ where
                     let hi: f32 = points[kth_smallest(points, mid, |p| p.y().into())]
                         .y()
                         .into();
-                    T::Y::from((lo + hi) / 2.0)
+                    T::Y::from(midpoint(lo, hi))
                 } else {
                     points[kth_smallest(points, mid, |p| p.y().into())].y()
                 };
@@ -850,6 +850,17 @@ where
 {
     let (x, y): (f32, f32) = (point.x().into(), point.y().into());
     x.is_finite() && y.is_finite()
+}
+
+/// `(lo + hi) / 2`, also when the sum of two finite values overflows.
+fn midpoint(lo: f32, hi: f32) -> f32 {
+    let sum = lo + hi;
+    if sum.is_finite() || !lo.is_finite() || !hi.is_finite() {
+        sum / 2.0
+    } else {
+        // Exact: halving loses nothing in values this large
+        lo / 2.0 + hi / 2.0
+    }
 }
 
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the
