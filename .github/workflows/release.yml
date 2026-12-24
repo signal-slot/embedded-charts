@@ -35,11 +35,21 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Jobs that write ask for it themselves
+permissions:
+  contents: read
+
+# Never two runs for the same tag at once, and never cancel one half-way
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # Comprehensive quality checks - ALL must pass before release
   version-check:
     name: Tag Matches Cargo.toml Version
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -59,6 +69,7 @@ jobs:
   formatting-check:
     name: Formatting Check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -70,6 +81,7 @@ jobs:
   clippy-check:
     name: Clippy Check
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -84,6 +96,7 @@ jobs:
   test-check:
     name: Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -96,6 +109,7 @@ jobs:
   no-std-check:
     name: no_std Compatibility Check
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -118,6 +132,7 @@ jobs:
   feature-combinations-check:
     name: Feature Combinations Check
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -153,6 +168,7 @@ jobs:
   security-check:
     name: Security Audit
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -165,6 +181,7 @@ jobs:
   verify-docs-rs:
     name: Verify docs.rs Build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v7
     
@@ -187,6 +204,7 @@ jobs:
   all-checks-passed:
     name: All Checks Passed
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [version-check, formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
     steps:
     - name: All checks passed
@@ -196,6 +214,7 @@ jobs:
   create-release:
     name: Create Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: all-checks-passed
     permissions:
       contents: write
@@ -234,29 +253,16 @@ jobs:
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Publishing cannot be undone, so it comes after everything that can fail
     needs: [all-checks-passed, create-release, build-artifacts]
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
-    
-    - name: Cache cargo registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-release-
-          ${{ runner.os }}-cargo-
-    
-    - name: Install system dependencies
-      run: |
-        bash scripts/apt_install.sh libsdl2-dev
     
     # A version can be published once. Skip that step on a re-run, but only
     # if what crates.io has was built from this very commit.
@@ -316,8 +322,11 @@ jobs:
             target: x86_64-apple-darwin
             native: true
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -408,6 +417,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [create-release, publish-crates, build-artifacts]
     permissions:
       contents: write
@@ -423,6 +433,7 @@ jobs:
   post-release-check:
     name: Post-Release Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [publish-crates, create-release]
     steps:
     - name: Verify crates.io publication
@@ -456,6 +467,7 @@ jobs:
   release-complete:
     name: Release Complete
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [create-release, publish-crates, build-artifacts, publish-release, post-release-check]
     steps:
     - name: Release Summary
