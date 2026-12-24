@@ -14,7 +14,8 @@ each failing combination with its first error, `no_alloc_check.sh`,
 
 Run times below are approximate, measured on a 4-core machine with debug symbols
 off (`CARGO_PROFILE_DEV_DEBUG=0`, as in the `Features` workflow); warm caches are
-much faster.
+much faster. Take them as a rough guide: several were measured while other sweeps
+were running on the same machine.
 
 `feature_pairs.sh`, `backend_combos.sh`, `target_sweep.sh`, `msrv_sweep.sh` and
 `no_alloc_check.sh` build in their own `target/<name>` directory unless
@@ -30,11 +31,11 @@ floating-point > libm-math > fixed-point > cordic-math > integer-math.
 
 | Script | Covers | Quick form | Time |
 |---|---|---|---|
-| `feature_sweep.sh` | features alone; chart x backend; host and thumb | `--quick` | ~56 min full, host and thumb together |
+| `feature_sweep.sh` | features alone; chart x backend; host and thumb | `--quick` | ~141 min full, host and thumb together |
 | `feature_pairs.sh` | pairs of chart features | `--quick` | ~32 min with `--all-backends` |
-| `backend_combos.sh` | several backends enabled together; each non-float backend alone on the host | none | ~48 min |
+| `backend_combos.sh` | several backends enabled together; each non-float backend alone on the host | none | ~71 min |
 | `target_sweep.sh` | chart x backend on thumbv7em and riscv32imac | `--quick` | ~1 min quick, ~4 min full |
-| `msrv_sweep.sh` | `cargo +1.88.0 check` per feature set | `--quick` | ~2.5 min quick, ~9 min full |
+| `msrv_sweep.sh` | `cargo +1.88.0 check` per feature set | `--quick` | ~2.5 min quick, ~28 min full |
 | `no_alloc_check.sh` | no feature uses `alloc` | default is the shorter form, `--full` | ~2 min with `--full` |
 | `hardware_check.sh` | two Cortex-M crates under `hardware/` | none | not measured |
 | `rustdoc_sweep.sh` | `cargo doc` with `-D warnings`: default, all features, each chart feature alone | `--quick` | under 1 min; exit 0 ok, 1 failed, 2 bad argument |
@@ -85,9 +86,8 @@ that the clean never removes what you built yourself.
 Needs: `rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabi` (the
 script warns if one is missing), clippy, and for the host tests the SDL2
 development package (`libsdl2-dev`). Time: the full run, host and thumb
-together, about 56 min (49 min measured before `pie` and `stacked-charts` were
-added to `chart`, which adds about 7 min). `--quick` took about 35 min from a
-cold build.
+together, about 141 min on 4 cores. `--quick` took about 35 min from a cold
+build.
 
 A failure means that feature set does not build cleanly (a missing cfg gate, an
 import used only under one feature, a test needing a backend it does not gate
@@ -146,10 +146,10 @@ each test run. It does so in its default directory, or when that `debug/` did
 not exist when the script started. A `debug/` that already exists in a
 `CARGO_TARGET_DIR` you set is kept, and grows by the test binaries of every set
 (many GB). Needs `thumbv6m-none-eabi` (the script tries `rustup target add`) and
-`libsdl2-dev`. Time: about 48 min, of which the four single-backend test runs
-are about 6.5 min. A failure means a combination of backends does
-not build or pass its tests, e.g. code gated on a backend without excluding the
-stronger one, or a test that fails when several backends are enabled.
+`libsdl2-dev`. Time: about 71 min on 4 cores. A failure means a combination of
+backends does not build or pass its tests, e.g. code gated on a backend without
+excluding the stronger one, or a test that fails when several backends are
+enabled.
 
 ## scripts/target_sweep.sh
 
@@ -185,8 +185,8 @@ scripts/msrv_sweep.sh --quick    # chart features alone only
 
 Env: `CARGO_TARGET_DIR` (default `target/msrv-sweep`). Installs the 1.88.0
 toolchain (minimal profile) with rustup if missing. Time: `--quick` about
-2.5 min, full about 9 min. A failure means code uses a language or library
-feature newer than the MSRV.
+2.5 min, full about 28 min on 4 cores. A failure means code uses a language or
+library feature newer than the MSRV.
 
 ## scripts/no_alloc_check.sh
 
