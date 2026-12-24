@@ -14,11 +14,16 @@ name: Release
 #    - Security audit
 #    - docs.rs build (docs.rs publishes the documentation itself)
 #
-# 2. Release Activities (only if ALL checks pass):
-#    - Create GitHub release with changelog
-#    - Publish to crates.io
-#    - Build and upload release artifacts
-#    - Post-release verification
+# 2. Release Activities (only if ALL checks pass), in this order:
+#    - Create the GitHub release with its notes, as a draft
+#    - Build the release artifacts and upload them to the draft
+#    - Publish to crates.io (cannot be undone, so it waits for the artifacts)
+#    - Make the GitHub release public
+#    - Post-release verification of the published crate (does not wait for
+#      the GitHub release)
+#
+# If a job fails before the crate is published, only a draft exists, which the
+# public cannot see. Fix the cause and re-run the failed jobs.
 #
 # IMPORTANT: The release will be completely blocked if ANY check fails.
 
@@ -221,14 +226,16 @@ jobs:
         tag_name: ${{ github.ref_name }}
         name: Release v${{ steps.get_version.outputs.version }}
         body_path: release_notes.md
-        draft: false
+        # Draft until the crate is on crates.io (see publish-release)
+        draft: true
         prerelease: ${{ contains(steps.get_version.outputs.version, '-') }}
 
   # Publish to crates.io
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
-    needs: [all-checks-passed, create-release]
+    # Publishing cannot be undone, so it comes after everything that can fail
+    needs: [all-checks-passed, create-release, build-artifacts]
     steps:
     - uses: actions/checkout@v7
     
@@ -349,6 +356,9 @@ jobs:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz
         fail_on_unmatched_files: true
+        # Without this the action publishes the draft after the upload
+        draft: true
+        prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
 
     - name: Upload Release Asset (zip)
       if: matrix.os == 'windows-latest'
@@ -357,6 +367,24 @@ jobs:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip
         fail_on_unmatched_files: true
+        # Without this the action publishes the draft after the upload
+        draft: true
+        prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
+
+  # Make the draft public, now that the crate and all assets exist
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [create-release, publish-crates, build-artifacts]
+    permissions:
+      contents: write
+    steps:
+    - name: Publish the draft release
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ github.ref_name }}
+        draft: false
+        prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
 
   # Post-release verification
   post-release-check:
@@ -389,7 +417,7 @@ jobs:
   release-complete:
     name: Release Complete
     runs-on: ubuntu-latest
-    needs: [create-release, publish-crates, build-artifacts, post-release-check]
+    needs: [create-release, publish-crates, build-artifacts, publish-release, post-release-check]
     steps:
     - name: Release Summary
       run: |
