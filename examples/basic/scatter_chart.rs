@@ -1,9 +1,9 @@
-//! Scatter chart example demonstrating point plotting with different shapes, colors, and clustering.
+//! Scatter chart example demonstrating point plotting with coloured markers and clustering.
 //!
 //! This example shows both basic scatter plots and advanced clustering features, demonstrating:
-//! - Basic point plotting with different shapes and colors
+//! - Basic point plotting with circle markers
 //! - Data clustering with collision detection
-//! - Color mapping strategies for different data groups
+//! - One colour for each cluster
 //! - Professional styling and legends
 //!
 //! Controls:

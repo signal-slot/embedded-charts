@@ -1,7 +1,7 @@
 //! Beautiful Theme Showcase - Visual Category
 //!
-//! This example demonstrates all the beautiful new themes with actual working charts
-//! in a single window with a grid layout. Each theme is showcased with real data visualization.
+//! This example demonstrates all the beautiful new themes in a single window with a
+//! grid layout. Each theme is shown with small line plots drawn from sample data.
 //!
 //! Run with: cargo run --example theme_showcase --features std
 
