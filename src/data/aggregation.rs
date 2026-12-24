@@ -454,8 +454,14 @@ where
         }
 
         let count_f = points.len() as f32;
-        let mean_x = T::X::from(sum_x / count_f);
-        let mean_y = T::Y::from(sum_y / count_f);
+        let mut mean_x = sum_x / count_f;
+        let mut mean_y = sum_y / count_f;
+        if !sum_x.is_finite() {
+            mean_x = mean_after_overflow(points, |p| p.x().into()).unwrap_or(mean_x);
+        }
+        if !sum_y.is_finite() {
+            mean_y = mean_after_overflow(points, |p| p.y().into()).unwrap_or(mean_y);
+        }
 
         Ok(GroupStats {
             count: points.len(),
@@ -463,8 +469,8 @@ where
             max_x,
             min_y,
             max_y,
-            mean_x,
-            mean_y,
+            mean_x: T::X::from(mean_x),
+            mean_y: T::Y::from(mean_y),
             first,
             last,
         })
@@ -861,6 +867,39 @@ fn midpoint(lo: f32, hi: f32) -> f32 {
         // Exact: halving loses nothing in values this large
         lo / 2.0 + hi / 2.0
     }
+}
+
+/// 2^`exponent`, for exponents of normal numbers (-126 to 127).
+fn pow2(exponent: i32) -> f32 {
+    f32::from_bits(((exponent + 127) as u32) << 23)
+}
+
+/// How many powers of two to scale `count` finite values down by, so that
+/// neither their sum nor the sum of their differences from another finite value
+/// can overflow, rounding included.
+fn headroom(count: usize) -> i32 {
+    (usize::BITS - count.leading_zeros()) as i32 + 2
+}
+
+/// Mean of `key` over `points` for a group whose plain sum is not finite; `None`
+/// if that is because of a value that is not finite itself.
+#[cold]
+#[inline(never)]
+fn mean_after_overflow<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
+    let shift = headroom(points.len());
+    let scale = pow2(-shift);
+    let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut sum = 0.0;
+    for value in points.iter().map(key) {
+        if !value.is_finite() {
+            return None;
+        }
+        min = min.min(value);
+        max = max.max(value);
+        sum += value * scale;
+    }
+    // Rounding can take the mean of values next to f32::MAX past all of them
+    Some((sum / points.len() as f32 * pow2(shift)).max(min).min(max))
 }
 
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the

@@ -13,6 +13,7 @@ type Series = StaticDataSeries<Point2D, 256>;
 
 const MAX: f32 = f32::MAX;
 const INF: f32 = f32::INFINITY;
+const NAN: f32 = f32::NAN;
 
 fn series(points: &[(f32, f32)]) -> Series {
     let mut s = Series::new();
@@ -94,4 +95,71 @@ fn median_next_to_an_infinity_is_unchanged() {
     assert_median(&[3e38, INF], INF);
     assert_median(&[-INF, 3e38], -INF);
     assert!(aggregate_one(AggregationStrategy::Median, &[-INF, INF]).is_nan());
+}
+
+// --- Mean -------------------------------------------------------------------
+
+/// Checks the mean of `values` from `aggregate` and `calculate_group_stats`.
+#[track_caller]
+fn mean(values: &[f32]) -> f32 {
+    // Aggregation copies a series that is short enough already
+    let points: Vec<_> = values.iter().map(|&v| (v, v)).collect();
+    let s = series(&points);
+    let stats = s.calculate_group_stats(s.as_slice()).unwrap();
+    assert_eq!(stats.mean_x.to_bits(), stats.mean_y.to_bits());
+    if values.len() > 1 {
+        let aggregated = aggregate_one(AggregationStrategy::Mean, values);
+        assert_eq!(aggregated.to_bits(), stats.mean_x.to_bits());
+    }
+    stats.mean_x
+}
+
+#[test]
+fn mean_near_the_limit_is_finite() {
+    assert_eq!(mean(&[3e38, 3e38]), 3e38);
+    assert_eq!(mean(&[-3e38, -3e38]), -3e38);
+    assert_eq!(mean(&[3e38, 1e38]), 2e38);
+}
+
+#[test]
+fn mean_is_right_when_only_a_partial_sum_overflows() {
+    assert_eq!(mean(&[3e38, 3e38, -3e38, -3e38]), 0.0);
+    assert_eq!(mean(&[3e38, 3e38, -3e38, -3e38, 5.0]), 1.0);
+    // The small value survives the scaling
+    assert_eq!(mean(&[3e38, 3e38, -3e38, -3e38, 5e-30]), 1e-30);
+}
+
+#[test]
+fn mean_of_equal_limits_does_not_round_to_infinity() {
+    for n in 1..=256 {
+        assert_eq!(mean(&vec![MAX; n]), MAX, "{n} values");
+        assert_eq!(mean(&vec![-MAX; n]), -MAX, "{n} values");
+    }
+}
+
+#[test]
+fn mean_near_the_limit_matches_f64() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    for round in 0..2000 {
+        let n = 2 + rng.below(100) as usize;
+        let values: Vec<f32> = (0..n).map(|_| rng.float(127, round % 40)).collect();
+        let exact = values.iter().map(|&v| f64::from(v)).sum::<f64>() / n as f64;
+        // Each addition rounds once, relative to a sum of at most `total`
+        let total = values.iter().map(|&v| f64::from(v.abs())).sum::<f64>();
+        let tolerance = total * f64::from(f32::EPSILON);
+        let got = mean(&values);
+        assert!(
+            (f64::from(got) - exact).abs() <= tolerance,
+            "{got:e} instead of {exact:e} for {values:?}"
+        );
+    }
+}
+
+#[test]
+fn mean_of_a_group_with_nan_or_infinity_is_unchanged() {
+    assert_eq!(mean(&[3e38, 3e38, INF]), INF);
+    assert_eq!(mean(&[3e38, -3e38, -INF]), -INF);
+    assert!(mean(&[INF, -INF]).is_nan());
+    assert!(mean(&[3e38, 3e38, NAN]).is_nan());
+    assert!(mean(&[NAN, 3e38, 3e38]).is_nan());
 }
