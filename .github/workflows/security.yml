@@ -120,8 +120,8 @@ jobs:
         name: supply-chain-report
         path: supply-chain-report.txt
 
-  license-check:
-    name: License Check
+  license-report:
+    name: License Report
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -132,19 +132,10 @@ jobs:
     - name: Install cargo-license
       run: cargo install cargo-license
     
-    - name: Check licenses
-      run: |
-        echo "Checking dependency licenses..."
-        cargo license --json > licenses.json
-        
-        # Check for problematic licenses
-        if cargo license | grep -E "(GPL|AGPL|SSPL|Commons Clause)" && ! cargo license | grep -E "(LGPL|GPL.*linking exception)"; then
-          echo "Found potentially problematic copyleft licenses"
-          cargo license
-          exit 1
-        fi
-        
-        echo "License check passed"
+    # Report only: the cargo-deny job enforces the licences (deny.toml).
+    # The report also lists development dependencies, which are not shipped.
+    - name: Write license report
+      run: cargo license --all-features --json > licenses.json
     
     - name: Upload license report
       uses: actions/upload-artifact@v7
