@@ -117,6 +117,48 @@ check_shortened "$work/long.md"
 grep -qF 'incomplete' "$work/out" && fail "calls complete breaking changes incomplete"
 echo "over-limit section: the script gives $(size "$work/out") bytes"
 
+case_name="highlights that fit"
+printf '## [9.9.9]\n\n> **Highlights.** First.\n\n### Added\n- One.\n\n### Breaking changes\n- Two.\n' > "$work/intro-short.md"
+run "$work/intro-short.md"
+cmp -s "$work/intro-short.md" "$work/out" || fail "a section that fits was not copied byte for byte"
+
+# Text above the first subsection stays on top of shortened notes.
+case_name="text above the first subsection"
+{
+  printf '## [9.9.9]\n\n> **Highlights.** First.\n\n### Added\n'
+  repeat 1800 "$filler"
+  printf '\n### Breaking changes\n- BREAKING one.\n'
+} > "$work/intro.md"
+run "$work/intro.md"
+check_shortened "$work/intro.md"
+[ "$(sed -n '1,6p' "$work/out")" = "$(printf '## [9.9.9]\n\n> **Highlights.** First.\n\n### Breaking changes\n- BREAKING one.')" ] ||
+  fail "does not start with the highlights and then the breaking changes"
+grep -qF 'incomplete' "$work/out" && fail "calls complete breaking changes incomplete"
+
+case_name="highlights and breaking changes over the limit"
+{
+  printf '## [9.9.9]\n\n> **Highlights.** First.\n\n### Added\n- Added.\n\n### Breaking changes\n'
+  repeat 2000 "$filler"
+} > "$work/intro-breaking.md"
+run "$work/intro-breaking.md"
+check_shortened "$work/intro-breaking.md"
+[ "$(sed -n '1,5p' "$work/out")" = "$(printf '## [9.9.9]\n\n> **Highlights.** First.\n\n### Breaking changes')" ] ||
+  fail "does not start with the highlights and then the breaking changes"
+grep -qF 'list of breaking changes is incomplete' "$work/out" || fail "does not say the list is incomplete"
+
+case_name="highlights over the limit"
+{
+  printf '## [9.9.9]\n\n'
+  repeat 2000 "$filler" | sed 's/^/> /'
+  printf '\n### Breaking changes\n- BREAKING one.\n'
+} > "$work/intro-long.md"
+run "$work/intro-long.md"
+check_shortened "$work/intro-long.md"
+[ "$(sed -n '1,3p' "$work/out")" = "$(sed -n '1,3p' "$work/intro-long.md")" ] ||
+  fail "does not start with the highlights"
+grep -qF 'list of breaking changes is incomplete' "$work/out" || fail "does not say the list is incomplete"
+[ "$(size "$work/out")" -gt 123000 ] || fail "cut far too much"
+
 case_name="breaking changes over the limit"
 {
   printf '## [9.9.9]\n\n### Added\n- Added.\n\n### Breaking changes\n'
