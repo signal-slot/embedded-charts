@@ -85,7 +85,7 @@
 //! - `Max`, `Min` and `MinMax`, and the `min_*`/`max_*` fields of [`GroupStats`],
 //!   ignore NaN. A group whose y values are all NaN gives its first point.
 //! - `Mean`, and the `mean_*` fields of [`GroupStats`], are NaN for a group that
-//!   contains a NaN in that coordinate.
+//!   contains a NaN, or both infinities, in that coordinate.
 //! - LTTB does not pick a point with a NaN or infinite coordinate while its
 //!   bucket has a finite one that is not in the output yet, and leaves such
 //!   points out of the average that it compares with. The first and the last point are kept as they are.
@@ -216,7 +216,7 @@ pub struct AggregationConfig {
     /// target of 5 give 6. A capacity of `target_points + 2` is always enough
     /// (3 for a target of 0).
     pub preserve_endpoints: bool,
-    /// Minimum number of source points required for aggregation
+    /// Minimum number of points per group (the last group can be smaller)
     pub min_group_size: usize,
 }
 
@@ -272,7 +272,9 @@ impl Default for AggregationConfig {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DownsamplingConfig {
-    /// Maximum number of points in the output; 0 gives an empty output
+    /// Maximum number of points in the output; 0 gives an empty output. LTTB
+    /// returns all points if the reduction is smaller than
+    /// [`Self::min_reduction_ratio`].
     pub max_points: usize,
     /// Whether to preserve first and last points exactly
     ///
@@ -282,7 +284,8 @@ pub struct DownsamplingConfig {
     /// then leaves out the last one, so it returns one point fewer (with
     /// `max_points` 2 it returns the first and the last point either way).
     pub preserve_endpoints: bool,
-    /// Threshold below which no downsampling is performed
+    /// LTTB returns the data unchanged if `len / max_points` is below this;
+    /// uniform downsampling ignores it
     pub min_reduction_ratio: f32,
 }
 
@@ -320,7 +323,7 @@ impl Default for DownsamplingConfig {
         Self {
             max_points: 1000,
             preserve_endpoints: true,
-            min_reduction_ratio: 1.5, // Only downsample if reducing by at least 50%
+            min_reduction_ratio: 1.5, // LTTB only downsamples if at least a third of the points goes
         }
     }
 }
@@ -339,9 +342,9 @@ pub struct GroupStats<T: DataPoint> {
     pub min_y: T::Y,
     /// Maximum Y value, ignoring NaN; NaN if all values are NaN
     pub max_y: T::Y,
-    /// Mean X value; NaN if any value is NaN
+    /// Mean X value; NaN if any value is NaN, or both infinities occur
     pub mean_x: T::X,
-    /// Mean Y value; NaN if any value is NaN
+    /// Mean Y value; NaN if any value is NaN, or both infinities occur
     pub mean_y: T::Y,
     /// First point in the group
     pub first: T,
@@ -827,7 +830,8 @@ where
         // Twice the area: half the cross product of the two sides
         let area = (left - right).abs().to_bits() as i32;
         if area >= f32::INFINITY.to_bits() as i32 {
-            // A point was not finite, or something overflowed on the way
+            // A point was not finite, something overflowed on the way, or the
+            // next bucket is too small to average here
             unreliable = true;
             max_area = -1;
             break;
@@ -863,7 +867,8 @@ where
 }
 
 /// Average of `points` as an offset from `origin`, for LTTB; not finite if one
-/// of these points is not.
+/// of these points is not, or if their sum is so small that the average could
+/// lose bits below the normal range.
 ///
 /// Averaging the offsets instead of the coordinates keeps the sum small, so
 /// it stays accurate for points far from zero.
@@ -880,7 +885,24 @@ where
         sum_y += dy;
     }
     let n = points.len() as f32;
-    (sum_x / n, sum_y / n)
+    let average = |sum: f32| {
+        if is_tiny(sum) {
+            f32::NAN
+        } else {
+            sum / n
+        }
+    };
+    (average(sum_x), average(sum_y))
+}
+
+/// Whether `sum` is not 0 but below 2^-99, so that dividing it by a number of
+/// points could give a subnormal quotient, which has fewer bits.
+///
+/// Compares the bits without the sign, which needs no floating-point routine on
+/// targets without an FPU.
+fn is_tiny(sum: f32) -> bool {
+    let bits = sum.to_bits() << 1;
+    bits != 0 && bits < MIN_RELIABLE_AREA.to_bits() << 1
 }
 
 /// Whether a coordinate is NaN.
@@ -1012,7 +1034,9 @@ impl Wide {
                 count += 1;
             }
             if sum.is_finite() {
-                return Self::new(sum / count as f32, exponent);
+                // Scale a tiny sum up first: a subnormal quotient would lose bits
+                let up = if is_tiny(sum) { 100 } else { 0 };
+                return Self::new(sum * pow2(up) / count as f32, exponent - up);
             }
             exponent = headroom(points.len());
         }
@@ -1130,9 +1154,9 @@ fn underflowed(p: f32, q: f32, product: f32) -> bool {
 /// order: the middle one of an odd number of points (the first point's that has
 /// that value), the midpoint of the middle two of an even number.
 ///
-/// Halves the range of possible values until the median is found. Every pass over
-/// the points leaves out half the range and at least one value in it, so there
-/// are at most 34 passes for a group of any size, and no buffer.
+/// Halves the range of possible values until the median is found. The first
+/// pass tries the value of a point. Every later pass halves the range at least,
+/// so there are at most 34 passes for a group of any size, and no buffer.
 ///
 /// `points` must not be empty.
 fn median<P, V>(points: &[P], get: fn(&P) -> V) -> V
