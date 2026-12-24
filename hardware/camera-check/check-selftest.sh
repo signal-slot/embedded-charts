@@ -15,10 +15,16 @@ cat >"$fakes/cargo" <<'EOT'
 echo "cargo $*" >>"$FAKE_LOG"
 out=
 ref=
+cap=
+warped=
+diff=
 prev=
 for a in "$@"; do
     [ "$prev" = --out ] && out=$a
     [ "$prev" = --reference ] && ref=$a
+    [ "$prev" = --capture ] && cap=$a
+    [ "$prev" = --save-warped ] && warped=$a
+    [ "$prev" = --save-diff ] && diff=$a
     prev=$a
 done
 case "$*" in
@@ -34,7 +40,16 @@ case "$*" in
     s=$(basename "$ref" .png)
     v=PASS
     case " ${FAKE_FAIL:-} " in *" $s "*) v=FAIL ;; esac
-    echo "CAMCHECK capture=x reference=$s.png screen=found layout=0.9 colour=0.9 present=3/3 verdict=$v"
+    # Like the real tool, write no pictures when the screen is not found.
+    case " ${FAKE_NOT_FOUND:-} " in
+    *" $s "*)
+        echo "CAMCHECK capture=$cap reference=$ref screen=not-found verdict=FAIL"
+        exit 1
+        ;;
+    esac
+    [ -z "$warped" ] || printf 'warped %s' "$s" >"$warped"
+    [ -z "$diff" ] || printf 'diff %s' "$s" >"$diff"
+    echo "CAMCHECK capture=$cap reference=$ref screen=found layout=0.9 colour=0.9 present=3/3 verdict=$v"
     [ "$v" = PASS ] || exit 1
     ;;
 esac
@@ -134,6 +149,91 @@ run
 expect "scratch removed" "$([ -z "$(ls -A "$root/tmp")" ]; echo $?)"
 expect "scratch paths under TMPDIR" "$(! grep -o ' /tmp/[^ ]*' "$log" | grep -q .; echo $?)"
 expect "references rendered under TMPDIR" "$(has -- "--out $root/tmp/camera-check\."; echo $?)"
+
+# --keep
+# The scratch directory has a random name; replace it before comparing runs.
+scratch() { sed "s|$root/tmp/camera-check\.[A-Za-z0-9]*|SCRATCH|g"; }
+compare_calls() { grep 'compare/Cargo.toml' "$log" | scratch; }
+# The exact compare call of check.sh without --keep: <scenario> [<extra>]
+plain_call() {
+    echo "cargo run --release --locked -q --manifest-path $here/compare/Cargo.toml --" \
+        "--capture SCRATCH/$1.jpg --reference SCRATCH/refs/$1.png" \
+        "--calibration $here/fixtures/tailvision-02.toml${2:+ $2} --ignore 0,0,320,16"
+}
+# The same call with --keep <dir>: <scenario> <dir> [<extra>]
+keep_call() {
+    echo "$(plain_call "$1" "${3:-}") --save-warped $2/$1-warped.png --save-diff $2/$1-diff.png"
+}
+# kept <dir> <scenario>: the four files of a compared scenario are there.
+kept() {
+    [ "$(cat "$1/$2.jpg" 2>/dev/null)" = JPEG ] && [ -f "$1/$2-reference.png" ] &&
+        [ "$(cat "$1/$2-warped.png" 2>/dev/null)" = "warped $2" ] &&
+        [ "$(cat "$1/$2-diff.png" 2>/dev/null)" = "diff $2" ]
+}
+listing() { (cd "$1" && LC_ALL=C ls -A | tr '\n' ' '); }
+advised() { # <dir>
+    grep -q -F "pictures kept in $1" "$root/err" &&
+        grep -q 'warped.*next to.*reference.*even after a PASS' "$root/err"
+}
+
+run
+plain_out=$(scratch <<<"$out")
+expect "without --keep the compare arguments are unchanged" "$([ "$(compare_calls)" = "$(plain_call line; plain_call bar; plain_call pie)" ]; echo $?)"
+expect "without --keep no pictures are mentioned" "$(! grep -q -e 'kept' -e 'warped' "$root/err"; echo $?)"
+run --screen frdm-mcxa153 line
+expect "without --keep the frdm compare arguments are unchanged" "$([ "$(compare_calls)" = "$(plain_call line '--screen frdm-mcxa153')" ]; echo $?)"
+
+# after a PASS; the directory and its parents are created
+keep=$root/keep/pass
+run --keep "$keep"
+expect "--keep PASS exits 0" "$([ $rc = 0 ]; echo $?)"
+expect "--keep leaves standard output unchanged" "$([ "$(scratch <<<"$out")" = "$plain_out" ]; echo $?)"
+expect "--keep keeps four files per scenario" "$(kept "$keep" line && kept "$keep" bar && kept "$keep" pie; echo $?)"
+expect "--keep leaves nothing else" "$([ "$(listing "$keep")" = "bar-diff.png bar-reference.png bar-warped.png bar.jpg line-diff.png line-reference.png line-warped.png line.jpg pie-diff.png pie-reference.png pie-warped.png pie.jpg " ]; echo $?)"
+expect "--keep adds only the save options to compare" "$([ "$(compare_calls)" = "$(keep_call line "$keep"; keep_call bar "$keep"; keep_call pie "$keep")" ]; echo $?)"
+expect "--keep names the directory and gives advice" "$(advised "$keep"; echo $?)"
+expect "--keep still removes the scratch directory" "$([ -z "$(ls -A "$root/tmp")" ]; echo $?)"
+
+# after a FAIL
+keep=$root/keep/fail
+FAKE_FAIL=bar run --keep "$keep"
+expect "--keep FAIL exits 1" "$([ $rc = 1 ]; echo $?)"
+expect "--keep FAIL ends with the summary" "$([ "$(tail -n 1 "$root/out")" = "CAMCHECK-SUMMARY screen=m5stack-core-basic pass=2 fail=1" ]; echo $?)"
+expect "--keep FAIL keeps the pictures" "$(kept "$keep" line && kept "$keep" bar && kept "$keep" pie; echo $?)"
+expect "--keep FAIL names the directory and gives advice" "$(advised "$keep"; echo $?)"
+
+# screen not found; pictures of an earlier run must not stay beside the new capture
+keep=$root/keep/notfound
+mkdir -p "$keep"
+for f in line-warped.png line-diff.png line.jpg line-reference.png notes.txt other-warped.png; do
+    printf 'old' >"$keep/$f"
+done
+FAKE_NOT_FOUND=line run --keep "$keep" line bar
+expect "--keep not-found exits 1" "$([ $rc = 1 ]; echo $?)"
+expect "--keep not-found goes on" "$([ "$(grep -c '^CAMCHECK ' <<<"$out")" = 2 ] && kept "$keep" bar; echo $?)"
+expect "--keep not-found keeps capture and reference" "$([ "$(cat "$keep/line.jpg")" = JPEG ] && [ -f "$keep/line-reference.png" ] && [ ! -s "$keep/line-reference.png" ]; echo $?)"
+expect "--keep not-found leaves no stale pictures" "$([ ! -e "$keep/line-warped.png" ] && [ ! -e "$keep/line-diff.png" ]; echo $?)"
+expect "--keep leaves other files alone" "$([ "$(cat "$keep/notes.txt")" = old ] && [ "$(cat "$keep/other-warped.png")" = old ]; echo $?)"
+expect "--keep not-found names the directory" "$(advised "$keep"; echo $?)"
+
+# a relative directory, and a copy of a --refs reference
+printf 'PNG' >"$root/refs/line.png"
+cd "$root"
+run --keep "rel dir" --refs "$root/refs" line
+cd "$here"
+expect "--keep takes a relative directory with a space" "$([ $rc = 0 ] && kept "$root/rel dir" line; echo $?)"
+expect "--keep copies the --refs reference" "$([ "$(cat "$root/rel dir/line-reference.png")" = PNG ]; echo $?)"
+
+# without a usable value
+run --keep
+expect "--keep without a value exits 2" "$([ $rc = 2 ] && grep -q -e '--keep needs a directory' "$root/err"; echo $?)"
+run --keep ''
+expect "--keep with an empty value exits 2" "$([ $rc = 2 ]; echo $?)"
+run --keep --no-show line
+expect "--keep followed by an option exits 2 and runs nothing" "$([ $rc = 2 ] && [ ! -s "$log" ]; echo $?)"
+: >"$root/plainfile"
+run --keep "$root/plainfile" line
+expect "--keep on a file exits 2 and runs nothing" "$([ $rc = 2 ] && [ ! -s "$log" ]; echo $?)"
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"
