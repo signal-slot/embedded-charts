@@ -671,6 +671,15 @@ where
                     continue;
                 }
                 let area = Self::calculate_triangle_area(Self::offset(&corner, &points[j]), side);
+                if !area.is_finite() {
+                    // Something overflowed on the way, so the areas of this
+                    // bucket cannot be compared: start again without a limit
+                    selected_idx = first_idx
+                        + largest_triangle(&corner, side_points, &points[first_idx..end_idx]);
+                    // The choice is final: skip the test for tiny areas below
+                    max_area = f32::INFINITY;
+                    break;
+                }
                 if area > max_area {
                     max_area = area;
                     selected_idx = j;
@@ -1008,7 +1017,7 @@ fn wide_cross_product(b: (WideOffset, WideOffset), c: (WideOffset, WideOffset)) 
 /// Index of the point in `candidates` that forms the largest triangle with
 /// `corner` and the average of `side_points`, or with a horizontal side if there
 /// are none; the first one of equal areas. LTTB uses it when an area
-/// underflows.
+/// overflows or underflows.
 ///
 /// The steps are those of the plain calculation with the same rounding, but
 /// with an unlimited exponent. So points near the `f32` limit are selected as
