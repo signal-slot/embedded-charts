@@ -4,7 +4,9 @@
 #   1  contents   `cargo package --list` holds no internal file, and holds the
 #                 README, licences, changelog, migration guide, sources,
 #                 examples, tests and benches
-#   2  size       the .crate file is below 10 MiB
+#   2  size and   the .crate file is below 10 MiB, its LICENSE-APACHE is the
+#      licences   official text (whitespace and the appendix's copyright line
+#                 aside) and its LICENSE-MIT is not empty
 #   3  builds     the unpacked library builds with default features, all
 #                 features, and basic-charts with each math backend
 #   4  host       a program outside the repository draws a line chart
@@ -23,13 +25,32 @@
 #                        earlier run
 #      TMPDIR            parent of the scratch directory, outside the
 #                        repository (default: /tmp)
-# Needs: the thumbv6m-none-eabi target for step 5.
+# Needs: sha256sum for step 2, the thumbv6m-none-eabi target for step 5.
 # Exit status: 0 passed, 2 usage error, other: failed, with a FAIL (step) line.
 set -euo pipefail
 
 THUMB=thumbv6m-none-eabi
 MAX_BYTES=$((10 * 1024 * 1024))
 BACKENDS=(floating-point libm-math fixed-point integer-math cordic-math)
+
+MIT_URL=https://opensource.org/license/mit
+APACHE_URL=https://www.apache.org/licenses/LICENSE-2.0.txt
+# Made on 2026-12-24 from the file at APACHE_URL (11358 bytes, SHA-256
+# cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30): the output
+# of `apache_words LICENSE-2.0.txt | sha256sum`.
+APACHE_WORDS_SHA256=af4c6942a242f8aabd4125dd1b40bddf0cd268986b7951723fb2e43b03b7436a
+
+# The words of a licence text, one per line, so that whitespace does not count.
+# The first line after "APPENDIX:" that starts with "Copyright" is left out: it
+# is the one that a project fills in.
+apache_words() { # file
+    awk '
+        { gsub(/[\r\f\v]/, " ") }
+        /APPENDIX:/ { appendix = 1 }
+        appendix && !filled_in && $1 == "Copyright" { filled_in = 1; next }
+        { for (i = 1; i <= NF; i++) print $i }
+    ' "$1"
+}
 
 usage() {
     echo "usage: $0 [--list-only] [--allow-dirty]" >&2
@@ -125,6 +146,18 @@ archive="$CARGO_TARGET_DIR/package/$name.crate"
 bytes=$(wc -c <"$archive")
 [ "$bytes" -lt "$MAX_BYTES" ] || fail "$name.crate is $bytes bytes, not below $MAX_BYTES"
 echo "OK: $name.crate is $bytes bytes (limit $MAX_BYTES)"
+
+# The licence texts as they are in the .crate, not as they are in the checkout.
+for file in LICENSE-APACHE LICENSE-MIT; do
+    tar -xzOf "$archive" "$name/$file" >"$work/$file" || fail "$file cannot be read from $name.crate"
+done
+command -v sha256sum >/dev/null 2>&1 || fail "'sha256sum' not found on PATH"
+digest="$(apache_words "$work/LICENSE-APACHE" | sha256sum)"
+[ "${digest%% *}" = "$APACHE_WORDS_SHA256" ] ||
+    fail "LICENSE-APACHE in $name.crate is not the official Apache License 2.0 text: words are changed, missing or added (only whitespace and the appendix's copyright line may differ). Official text: $APACHE_URL"
+grep -q '[^[:space:]]' "$work/LICENSE-MIT" ||
+    fail "LICENSE-MIT in $name.crate is empty. Official text: $MIT_URL"
+echo "OK: LICENSE-APACHE is the official text, LICENSE-MIT is not empty"
 
 step="3/5 library builds of the unpacked crate"
 echo "== $step =="
