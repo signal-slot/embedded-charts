@@ -49,8 +49,9 @@ echo "== host reference"
 host_out=""
 for cmd in "${commands[@]}"; do
     # The command is passed as separate words; the reference joins them.
+    # From $root: this directory's .cargo/config.toml selects the image target.
     # shellcheck disable=SC2086
-    out=$(cargo run -q --manifest-path "$root/hardware/chart-bench/Cargo.toml" \
+    out=$(cd "$root" && cargo run -q --manifest-path "$root/hardware/chart-bench/Cargo.toml" \
         --example reference -- frdm-mcxa153 $cmd)
     printf '%s\n' "$out"
     host_out+="$out"$'\n'
