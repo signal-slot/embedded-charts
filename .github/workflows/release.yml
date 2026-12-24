@@ -112,8 +112,46 @@ jobs:
     - name: Install dependencies
       run: |
         bash scripts/apt_install.sh libsdl2-dev
-    - name: Run tests
+    - name: Run tests with default features
+      run: cargo test
+    - name: Run tests with all features
       run: cargo test --all-features
+
+  msrv-check:
+    name: Minimum Rust Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: "1.88.0"
+    - name: Install dependencies
+      run: |
+        bash scripts/apt_install.sh libsdl2-dev
+    - name: Run tests with default features
+      run: cargo test
+    - name: Run tests with all features
+      run: cargo test --all-features
+
+  # One job, not a matrix, to take one place in the runner queue
+  backend-test-check:
+    name: Math Backend Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
+    - name: Test with libm-math
+      run: cargo test --no-default-features --features "basic-charts,libm-math"
+    - name: Test with fixed-point
+      run: cargo test --no-default-features --features "basic-charts,fixed-point"
+    - name: Test with integer-math
+      run: cargo test --no-default-features --features "basic-charts,integer-math"
+    - name: Test with cordic-math
+      run: cargo test --no-default-features --features "basic-charts,cordic-math"
 
   no-std-check:
     name: no_std Compatibility Check
@@ -124,7 +162,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: stable
-        targets: thumbv6m-none-eabi
+        targets: thumbv6m-none-eabi, thumbv7em-none-eabihf, riscv32imac-unknown-none-elf, thumbv8m.main-none-eabi
     - name: Check no_std builds
       run: |
         cargo build --no-default-features --features "no_std,basic-charts"
@@ -136,6 +174,13 @@ jobs:
         cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,basic-charts"
         cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,minimal-memory"
         cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,static-only"
+    - name: Build for the other no_std targets
+      run: |
+        for target in thumbv7em-none-eabihf riscv32imac-unknown-none-elf thumbv8m.main-none-eabi; do
+          for features in "no_std,basic-charts" "no_std,minimal-memory" "no_std,static-only"; do
+            cargo build --target "$target" --no-default-features --features "$features"
+          done
+        done
     - name: Check that no feature uses the alloc crate
       run: scripts/no_alloc_check.sh
 
@@ -217,12 +262,22 @@ jobs:
         RUSTDOCFLAGS: "--cfg docsrs"
         DOCS_RS: 1
 
+    # The same check as the docs job of ci.yml, so on stable like there
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
+
+    - name: Check documentation without warnings
+      run: cargo doc --all-features --no-deps --document-private-items
+      env:
+        RUSTDOCFLAGS: "-D warnings"
+
   # Consolidated CI check that depends on all quality checks
   all-checks-passed:
     name: All Checks Passed
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [version-check, formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
+    needs: [version-check, formatting-check, clippy-check, test-check, msrv-check, backend-test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
     steps:
     - name: All checks passed
       run: echo "✅ All quality checks passed!"
@@ -379,7 +434,6 @@ jobs:
         key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
           ${{ runner.os }}-cargo-${{ matrix.target }}-
-          ${{ runner.os }}-cargo-
     
     # One cargo command, so that any failure fails the step (also under pwsh
     # on Windows) and the examples link the library that is archived.
