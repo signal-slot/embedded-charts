@@ -12,7 +12,7 @@ name: Release
 #    - no_std compatibility
 #    - Feature combinations
 #    - Security audit
-#    - docs.rs build (docs.rs publishes the documentation itself)
+#    - docs.rs build with nightly, as docs.rs does (docs.rs publishes the documentation itself)
 #
 # 2. Release Activities (only if ALL checks pass), in this order:
 #    - Create the GitHub release with its notes, as a draft
@@ -185,8 +185,9 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     
+    # docs.rs builds with nightly, and --cfg docsrs may enable nightly features
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@nightly
     
     - name: Install system dependencies
       run: |
