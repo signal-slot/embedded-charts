@@ -127,8 +127,8 @@ impl DataViewport {
             self.max_zoom = self.min_zoom;
         }
         // Re-apply the limits to the current window, keeping its centre.
-        let cx = (self.visible.min_x + self.visible.max_x) * 0.5;
-        let cy = (self.visible.min_y + self.visible.max_y) * 0.5;
+        let cx = centre(self.visible.min_x, self.visible.max_x);
+        let cy = centre(self.visible.min_y, self.visible.max_y);
         self.apply_window(
             cx,
             cy,
@@ -203,12 +203,12 @@ impl DataViewport {
         let h = v.max_y - v.min_y;
         // Fraction of the window lying left of / below the anchor.
         let fx = if w > 0.0 {
-            (anchor.x - v.min_x) / w
+            fraction(anchor.x, v.min_x, v.max_x)
         } else {
             0.5
         };
         let fy = if h > 0.0 {
-            (anchor.y - v.min_y) / h
+            fraction(anchor.y, v.min_y, v.max_y)
         } else {
             0.5
         };
@@ -302,7 +302,9 @@ impl DataViewport {
     /// steps and can run ahead of the pointer.
     pub fn pan_screen(&mut self, dx_px: i32, dy_px: i32, screen: Rectangle) {
         let (sx, sy) = self.data_per_pixel(screen);
-        self.pan(-(dx_px as f32) * sx, dy_px as f32 * sy);
+        // A drag over more data than `f32` holds ends at the full bounds.
+        let distance = |px: f32, per_px: f32| (px * per_px).clamp(f32::MIN, f32::MAX);
+        self.pan(distance(-(dx_px as f32), sx), distance(dy_px as f32, sy));
     }
 
     /// Show the full bounds again (zoom level 1).
@@ -328,12 +330,12 @@ impl DataViewport {
         let w = v.max_x - v.min_x;
         let h = v.max_y - v.min_y;
         let norm_x = if w > 0.0 {
-            (point.x - v.min_x) / w
+            fraction(point.x, v.min_x, v.max_x)
         } else {
             0.5
         };
         let norm_y = if h > 0.0 {
-            (point.y - v.min_y) / h
+            fraction(point.y, v.min_y, v.max_y)
         } else {
             0.5
         };
@@ -658,7 +660,29 @@ fn floor_i32(v: f32) -> i32 {
 /// `value`, for a window `min..max` with `min < max` over `span` pixel steps.
 /// It never decreases as `value` grows.
 fn pixel_offset(value: f32, span: i32, min: f32, max: f32) -> i64 {
-    floor_i32((value - min) / (max - min) * span as f32) as i64
+    floor_i32(fraction(value, min, max) * span as f32) as i64
+}
+
+/// The position of `value` in `min..max`: 0 at `min`, 1 at `max`. A range
+/// wider than `f32::MAX` keeps the plain formula, as `LineChart` does.
+fn fraction(value: f32, min: f32, max: f32) -> f32 {
+    let (distance, size) = (value - min, max - min);
+    if distance.is_finite() || !size.is_finite() {
+        distance / size
+    } else {
+        // Half of a difference of two finite values always fits.
+        (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    }
+}
+
+/// The middle between `a` and `b`.
+fn centre(a: f32, b: f32) -> f32 {
+    let sum = a + b;
+    if sum.is_finite() {
+        sum * 0.5
+    } else {
+        a * 0.5 + b * 0.5
+    }
 }
 
 /// The data value on the pixel `offset` steps from the low end of an axis.
@@ -666,7 +690,13 @@ fn data_at_pixel(offset: i64, span: i32, min: f32, max: f32) -> f32 {
     if span <= 0 {
         return min + 0.5 * (max - min);
     }
-    let value = min + offset as f32 / span as f32 * (max - min);
+    let part = offset as f32 / span as f32;
+    let mut value = min + part * (max - min);
+    if !value.is_finite() {
+        // An intermediate overflowed; the halves only do if the value does.
+        let half = part * (max * 0.5 - min * 0.5);
+        value = min + half + half;
+    }
     // `partial_cmp`: a NaN or empty window has nothing to correct.
     if (max - min).partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
         return value;
