@@ -528,7 +528,9 @@ where
                         let one_num = 1.0f32.to_number();
                         let numerator = Math::ln(one_num + norm_num);
                         let denominator = Math::ln(one_num + one_num);
-                        f32::from_number(numerator / denominator)
+                        // Converted first: an `integer-math` quotient loses the
+                        // x1000 scale.
+                        f32::from_number(numerator) / f32::from_number(denominator)
                     } else {
                         0.0
                     }
@@ -586,9 +588,10 @@ where
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
                     // Non-finite values count as 0. All four values are scaled
-                    // by one common factor so their squares fit the fixed-point
-                    // and integer `Number` types (integer-math scales by 1000); the ratio is
-                    // unchanged.
+                    // by one common factor that brings the largest to 20, so
+                    // their squares neither overflow the fixed-point and
+                    // integer `Number` types (integer-math scales by 1000) nor
+                    // vanish in them for tiny data; the ratio is unchanged.
                     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
                     let data_x = finite(point.x().into());
                     let data_y = finite(point.y().into());
@@ -599,7 +602,9 @@ where
                         .max(data_y.abs())
                         .max(max_x.abs())
                         .max(max_y.abs());
-                    let k = if largest > 20.0 { 20.0 / largest } else { 1.0 };
+                    // Not finite for 0 and for the tiniest subnormals.
+                    let k = 20.0 / largest;
+                    let k = if k.is_finite() { k } else { 1.0 };
                     let norm = |x: f32, y: f32| {
                         let x = (x * k).to_number();
                         let y = (y * k).to_number();
@@ -880,7 +885,8 @@ where
         Ok(())
     }
 
-    /// Draw one connection segment if at least one end is near the target
+    /// Draw one connection segment if its bounding box, widened by the stroke
+    /// width, meets the target's bounding box
     fn draw_connection_segment<D>(
         p1: Point,
         p2: Point,
@@ -891,18 +897,15 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        let in_bounds = |p: Point| {
-            let (x, y) = (p.x as i64, p.y as i64);
-            let (bx, by) = (
-                target_bounds.top_left.x as i64,
-                target_bounds.top_left.y as i64,
-            );
-            x >= bx - 10
-                && x < bx + target_bounds.size.width as i64 + 10
-                && y >= by - 10
-                && y < by + target_bounds.size.height as i64 + 10
+        // In `i64`, so that no coordinate or size can overflow. The whole
+        // width is more than the stroke reaches to either side.
+        let margin = line_style.stroke_width as i64;
+        let meets = |a: i32, b: i32, start: i32, length: u32| {
+            a.min(b) as i64 - margin < start as i64 + length as i64
+                && a.max(b) as i64 + margin >= start as i64
         };
-        if in_bounds(p1) || in_bounds(p2) {
+        let Rectangle { top_left, size } = target_bounds;
+        if meets(p1.x, p2.x, top_left.x, size.width) && meets(p1.y, p2.y, top_left.y, size.height) {
             // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
             // for thick lines: skip segments too long for that, and thin the
             // stroke until the product fits.
