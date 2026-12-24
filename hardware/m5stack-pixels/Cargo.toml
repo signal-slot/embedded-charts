@@ -1,0 +1,15 @@
+[package]
+name = "m5stack-pixels"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Compares the panel pixels in a QEMU trace of the M5Stack Core Basic firmware with a host render of the same charts"
+
+[dependencies]
+# The same features as hardware/m5stack-core-basic, so the host draws with the
+# code of the firmware.
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
