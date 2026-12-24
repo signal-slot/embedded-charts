@@ -1,6 +1,6 @@
 # Policy
 
-This document defines the MSRV policy and the policy for dependencies that appear in the public API of `embedded-charts`. It complements [ROADMAP.md](../ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+This document defines the MSRV policy and the policy for dependencies that appear in the public API of `embedded-charts`. It complements [ROADMAP.md](https://github.com/signal-slot/embedded-charts/blob/main/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## MSRV policy
 
@@ -31,7 +31,13 @@ Dependencies that do not appear in the public API (`micromath`, `libm`, `cordic`
 
 ## Feature flags
 
-Removing or renaming a Cargo feature is a breaking change and is listed under "Breaking changes".
+- Removing or renaming a Cargo feature is a breaking change and is listed under "Breaking changes".
+- Enabling a feature may add names to the prelude. This is not a breaking change. If such a name clashes with another glob import, import the name you mean explicitly.
+- Cargo unifies features, so one maths backend is active for the whole program. The order is `floating-point`, `libm-math`, `fixed-point`, `cordic-math`, `integer-math`.
+- Numeric results and pixels may differ between backends, and with `std`.
+- Libraries that use this crate should set `default-features = false`. They should not enable a backend, `std`, `no_std` or `alloc` unless they need it. This includes features that enable one of these: `anti-aliasing`, `smooth-curves` and `capture`.
+- `alloc` needs a global allocator, and `std` needs a target with `std`.
+- Known exception, under review for 1.0: `math::Number`, `Math::backend()`, `math::DefaultBackend` and `math::FallbackBackend` follow the active backend. A library should not rely on their concrete type, or on `FallbackBackend` being there.
 
 ## Public API policy
 
