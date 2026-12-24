@@ -454,8 +454,14 @@ where
         }
 
         let count_f = points.len() as f32;
-        let mean_x = T::X::from(sum_x / count_f);
-        let mean_y = T::Y::from(sum_y / count_f);
+        let mut mean_x = sum_x / count_f;
+        let mut mean_y = sum_y / count_f;
+        if !sum_x.is_finite() {
+            mean_x = infinite_mean(points, |p| p.x().into()).unwrap_or(mean_x);
+        }
+        if !sum_y.is_finite() {
+            mean_y = infinite_mean(points, |p| p.y().into()).unwrap_or(mean_y);
+        }
 
         Ok(GroupStats {
             count: points.len(),
@@ -463,8 +469,8 @@ where
             max_x,
             min_y,
             max_y,
-            mean_x,
-            mean_y,
+            mean_x: T::X::from(mean_x),
+            mean_y: T::Y::from(mean_y),
             first,
             last,
         })
@@ -629,10 +635,11 @@ where
 
             // Without a finite candidate the first point of the bucket is kept
             let candidates = start_idx..end_idx;
-            selected_idx = candidates
+            let first_idx = candidates
                 .clone()
                 .find(|&j| is_finite(&points[j]))
                 .unwrap_or(start_idx);
+            selected_idx = first_idx;
 
             // The triangles have the previous selected point as one corner and
             // the average of the next bucket as another. Points that are not
@@ -645,18 +652,13 @@ where
             const HORIZONTAL: (f32, f32) = (1.0, 0.0);
             let previous = out.as_slice().iter().rev().find(|p| is_finite(*p));
             let mut later = points[end_idx..].iter().filter(|p| is_finite(*p));
-            let (corner, side) = match previous {
-                Some(previous) => {
-                    let side = Self::average_offset(previous, next_bucket)
-                        .or_else(|| later.next().map(|p| Self::offset(previous, p)))
-                        .unwrap_or(HORIZONTAL);
-                    (*previous, side)
-                }
-                None => (
-                    later.next().copied().unwrap_or(points[selected_idx]),
-                    HORIZONTAL,
-                ),
+            // `side_points`: the points whose average is the third corner
+            let (corner, side_points): (T, &[T]) = match previous {
+                Some(previous) if next_bucket.iter().any(is_finite) => (*previous, next_bucket),
+                Some(previous) => (*previous, later.next().map_or(&[], core::slice::from_ref)),
+                None => (later.next().copied().unwrap_or(points[first_idx]), &[]),
             };
+            let side = Self::average_offset(&corner, side_points).unwrap_or(HORIZONTAL);
 
             // Find point in current bucket that forms largest triangle
             let mut max_area = -1.0;
@@ -669,6 +671,16 @@ where
                     max_area = area;
                     selected_idx = j;
                 }
+            }
+
+            // Tiny areas cannot be compared if products lost bits below the
+            // normal range (not because the points are on a line): start again
+            // without that limit
+            if max_area < MIN_RELIABLE_AREA
+                && Self::area_underflowed(&corner, &points[first_idx..end_idx], side)
+            {
+                selected_idx =
+                    first_idx + largest_triangle(&corner, side_points, &points[first_idx..end_idx]);
             }
 
             out.push(points[selected_idx])?;
@@ -834,6 +846,19 @@ where
     fn calculate_triangle_area(b: (f32, f32), c: (f32, f32)) -> f32 {
         (b.0 * c.1 - c.0 * b.1).abs() * 0.5
     }
+
+    /// Whether [`Self::calculate_triangle_area`] may have lost bits below the
+    /// normal range for a point of `candidates`: one of its products is
+    /// tiny although neither factor is zero.
+    fn area_underflowed(corner: &T, candidates: &[T], side: (f32, f32)) -> bool {
+        let lost = |p: f32, q: f32| p != 0.0 && q != 0.0 && (p * q).abs() < MIN_RELIABLE_AREA;
+        // A point that is not finite needs no test: at worst it takes the
+        // bucket to `largest_triangle`, which leaves it out
+        candidates.iter().any(|point| {
+            let (dx, dy) = Self::offset(corner, point);
+            lost(dx, side.1) || lost(side.0, dy)
+        })
+    }
 }
 
 /// Whether a coordinate is NaN.
@@ -851,6 +876,180 @@ where
     let (x, y): (f32, f32) = (point.x().into(), point.y().into());
     x.is_finite() && y.is_finite()
 }
+
+/// Mean of `key` over `points` for a group whose plain sum is not finite, from
+/// the values that are not finite; `None` if the plain result stands.
+///
+/// The finite values can overflow to the opposite infinity and turn an infinite
+/// mean into NaN.
+#[cold]
+#[inline(never)]
+fn infinite_mean<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
+    if points.iter().map(key).all(f32::is_finite) {
+        return None;
+    }
+    let sum: f32 = points.iter().map(key).filter(|v| !v.is_finite()).sum();
+    (!sum.is_nan()).then_some(sum)
+}
+
+/// 2^`exponent`, for exponents of normal numbers (-126 to 127).
+fn pow2(exponent: i32) -> f32 {
+    f32::from_bits(((exponent + 127) as u32) << 23)
+}
+
+/// How many powers of two to scale `count` finite values down by, so that
+/// neither their sum nor the sum of their differences from another finite value
+/// can overflow, rounding included.
+fn headroom(count: usize) -> i32 {
+    (usize::BITS - count.leading_zeros()) as i32 + 2
+}
+
+/// A number that is not negative, as `mantissa` * 2^`exponent` with a mantissa
+/// from 1 to below 2, or [`Wide::ZERO`]: `f32` precision without its limits.
+///
+/// The derived order is that of the values, as the exponent comes first.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Wide {
+    exponent: i32,
+    mantissa: f32,
+}
+
+impl Wide {
+    /// Its exponent is below that of any product of other values.
+    const ZERO: Self = Self {
+        exponent: -10_000,
+        mantissa: 0.0,
+    };
+
+    /// |`value`| * 2^`exponent`, for a finite `value`.
+    fn new(value: f32, exponent: i32) -> Self {
+        let value = value.abs();
+        if value == 0.0 {
+            Self::ZERO
+        } else if value < f32::MIN_POSITIVE {
+            // Subnormal: make it normal first
+            Self::new(value * pow2(24), exponent - 24)
+        } else {
+            let bits = value.to_bits();
+            Self {
+                exponent: exponent + (bits >> 23) as i32 - 127,
+                mantissa: f32::from_bits(bits & 0x007f_ffff | 0x3f80_0000),
+            }
+        }
+    }
+}
+
+/// A signed coordinate difference `value` * 2^`exponent`, with a finite `value`.
+type WideOffset = (f32, i32);
+
+/// `to - from` of two finite coordinates.
+fn wide_offset(from: f32, to: f32) -> WideOffset {
+    let offset = to - from;
+    if offset.is_finite() {
+        (offset, 0)
+    } else {
+        (to / 2.0 - from / 2.0, 1)
+    }
+}
+
+/// Average offset of the finite points in `points` from `from`, in the
+/// coordinate `key`. There must be such a point.
+fn wide_average_offset<T>(from: f32, points: &[T], key: fn(&T) -> f32) -> WideOffset
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let shift = headroom(points.len());
+    let scale = pow2(-shift);
+    let (mut sum, mut scaled_sum) = (0.0f32, 0.0f32);
+    let mut count = 0usize;
+    for value in points.iter().filter(|p| is_finite(*p)).map(key) {
+        sum += value - from;
+        scaled_sum += value * scale - from * scale;
+        count += 1;
+    }
+    let n = count as f32;
+    if sum.is_finite() {
+        (sum / n, 0)
+    } else {
+        (scaled_sum / n, shift)
+    }
+}
+
+/// |`b.0 * c.1 - c.0 * b.1`|, twice the area of a triangle with these sides.
+fn wide_cross_product(b: (WideOffset, WideOffset), c: (WideOffset, WideOffset)) -> Wide {
+    let product = |p: WideOffset, q: WideOffset| {
+        let (wide_p, wide_q) = (Wide::new(p.0, p.1), Wide::new(q.0, q.1));
+        let product = Wide::new(
+            wide_p.mantissa * wide_q.mantissa,
+            wide_p.exponent + wide_q.exponent,
+        );
+        (product, (p.0 < 0.0) != (q.0 < 0.0))
+    };
+    let (left, left_negative) = product(b.0, c.1);
+    let (right, right_negative) = product(c.0, b.1);
+    // Relative to the larger one, a product that is more than 2^126 times
+    // smaller is lost in rounding anyway
+    let exponent = left.exponent.max(right.exponent);
+    let left = left.mantissa * pow2((left.exponent - exponent).max(-126));
+    let right = right.mantissa * pow2((right.exponent - exponent).max(-126));
+    if left_negative == right_negative {
+        Wide::new(left - right, exponent)
+    } else {
+        Wide::new(left + right, exponent)
+    }
+}
+
+/// Index of the point in `candidates` that forms the largest triangle with
+/// `corner` and the average of `side_points`, or with a horizontal side if there
+/// are none; the first one of equal areas. LTTB uses it when an area
+/// underflows.
+///
+/// The steps are those of the plain calculation with the same rounding, but
+/// with an unlimited exponent. So points near the `f32` limit are selected as
+/// the same points scaled down are, and small areas do not vanish either.
+///
+/// `corner` and the first candidate must be finite.
+#[cold]
+#[inline(never)]
+fn largest_triangle<T>(corner: &T, side_points: &[T], candidates: &[T]) -> usize
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let (x, y): (f32, f32) = (corner.x().into(), corner.y().into());
+    let side = if side_points.is_empty() {
+        ((1.0, 0), (0.0, 0))
+    } else {
+        (
+            wide_average_offset(x, side_points, |p| p.x().into()),
+            wide_average_offset(y, side_points, |p| p.y().into()),
+        )
+    };
+    let mut largest = Wide::ZERO;
+    let mut selected = 0;
+    for (i, point) in candidates.iter().enumerate() {
+        if !is_finite(point) {
+            continue;
+        }
+        let offset = (
+            wide_offset(x, point.x().into()),
+            wide_offset(y, point.y().into()),
+        );
+        let area = wide_cross_product(offset, side);
+        if area > largest {
+            largest = area;
+            selected = i;
+        }
+    }
+    selected
+}
+
+/// 2^-100. From here up, what a product loses below the normal range (at most
+/// 2^-149) is far below the rounding of the area.
+const MIN_RELIABLE_AREA: f32 = f32::from_bits(27 << 23);
 
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the
 /// first point if every y is NaN. `points` must not be empty.
