@@ -75,6 +75,16 @@ const ONE_PIXEL: f64 = 1.001;
 /// For the pixels of a line: one pixel for where its ends are put and half a
 /// pixel for the pixel the rasteriser picks between them.
 const LINE: f64 = 1.501;
+/// In palette steps, for distance colours. `floating-point` takes its distances
+/// from `micromath`'s approximate square root: for the corner (5, 8), scaled to
+/// (12.5, 20), it gives 24.69 instead of 23.58. The palette position of the
+/// point (4, 5) then comes out as 9.72 instead of 10.18, and the colour is
+/// 1.18 steps off (small integers); negative values reach 1.24.
+const DISTANCE_STEPS: f64 = if cfg!(feature = "floating-point") {
+    1.3
+} else {
+    ONE_PIXEL
+};
 
 /// Six points. `x` increases by equal steps.
 struct Set {
@@ -765,7 +775,7 @@ mod scatter {
         report(
             "scatter, distance colour",
             set.name,
-            &[("palette index", got, ONE_PIXEL)],
+            &[("palette index", got, DISTANCE_STEPS)],
         );
     }
 
