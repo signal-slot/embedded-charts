@@ -26,6 +26,9 @@ name: Release
 # public cannot see. Fix the cause and re-run the failed jobs.
 #
 # IMPORTANT: The release will be completely blocked if ANY check fails.
+#
+# Actions are pinned to commits, because a tag or branch can be moved to other
+# code. .github/dependabot.yml proposes updates to the pins every week.
 
 on:
   push:
@@ -51,8 +54,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Verify version matches tag
       run: |
         CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "embedded-charts") | .version')
@@ -71,9 +76,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
+        toolchain: stable
         components: rustfmt
     - name: Check formatting
       run: cargo fmt --all -- --check
@@ -83,9 +89,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
+        toolchain: stable
         components: clippy
     - name: Install dependencies
       run: |
@@ -98,8 +105,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Install dependencies
       run: |
         bash scripts/apt_install.sh libsdl2-dev
@@ -111,9 +120,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
+        toolchain: stable
         targets: thumbv6m-none-eabi
     - name: Check no_std builds
       run: |
@@ -134,8 +144,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Install dependencies
       run: |
         bash scripts/apt_install.sh libsdl2-dev
@@ -170,10 +182,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Install cargo-audit
-      run: cargo install cargo-audit
+      run: cargo install cargo-audit --version 0.23.0 --locked
     - name: Run security audit
       run: cargo audit
 
@@ -183,11 +197,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     
     # docs.rs builds with nightly, and --cfg docsrs may enable nightly features
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@nightly
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: nightly
     
     - name: Install system dependencies
       run: |
@@ -222,7 +238,7 @@ jobs:
     outputs:
       release_version: ${{ steps.get_version.outputs.version }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
     
@@ -241,7 +257,7 @@ jobs:
       run: bash scripts/release_notes.sh "$VERSION" docs/CHANGELOG.md "$CHANGELOG_URL" release_notes.md
     
     - name: Create Release
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
         name: Release v${{ steps.get_version.outputs.version }}
@@ -258,12 +274,14 @@ jobs:
     # Publishing cannot be undone, so it comes after everything that can fail
     needs: [all-checks-passed, create-release, build-artifacts]
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     
     # A version can be published once. Skip that step on a re-run, but only
     # if what crates.io has was built from this very commit.
@@ -325,13 +343,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
+        toolchain: stable
         targets: ${{ matrix.target }}
     
     - name: Install system dependencies (Linux)
@@ -351,7 +370,7 @@ jobs:
         brew install sdl2
     
     - name: Cache cargo registry
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/registry
@@ -394,7 +413,7 @@ jobs:
     
     - name: Upload Release Asset (tar.gz)
       if: matrix.os != 'windows-latest'
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz
@@ -405,7 +424,7 @@ jobs:
 
     - name: Upload Release Asset (zip)
       if: matrix.os == 'windows-latest'
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
         files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip
@@ -424,7 +443,7 @@ jobs:
       contents: write
     steps:
     - name: Publish the draft release
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
         draft: false
@@ -452,7 +471,9 @@ jobs:
         }
     
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
 
     - name: Test installation from crates.io
       env:
