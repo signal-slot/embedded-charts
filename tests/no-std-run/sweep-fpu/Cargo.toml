@@ -1,0 +1,50 @@
+[package]
+name = "sweep-fpu"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the seeded chart sweep with a hardware FPU on an emulated Cortex-M4 and on the host"
+
+# One program for the host and for the image, so that they share one lock file.
+[[bin]]
+name = "sweep-fpu"
+path = "src/main.rs"
+test = false
+bench = false
+
+# The cases, the frame and the generator are those of ../sweep-charts. Neither
+# crate enables `std`, `alloc` or `no_std` of embedded-charts, on the host either.
+[dependencies]
+sweep-charts = { path = "../sweep-charts", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["sweep-charts/floating-point"]
+libm-math = ["sweep-charts/libm-math"]
+fixed-point = ["sweep-charts/fixed-point"]
+integer-math = ["sweep-charts/integer-math"]
+cordic-math = ["sweep-charts/cordic-math"]
+# Deliberate faults, for `check.sh --self-test` only.
+fault-checksum = ["sweep-charts/fault-checksum"]
+fault-missing = ["sweep-charts/fault-missing"]
+fault-panic = ["sweep-charts/fault-panic"]
+fault-hang = ["sweep-charts/fault-hang"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as sweep-charts and the board firmware crates.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"
