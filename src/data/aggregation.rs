@@ -676,22 +676,33 @@ where
 
             // Find point in current bucket that forms largest triangle
             let mut max_area = -1.0;
+            let mut overflowed = false;
             for j in candidates {
                 if !is_finite(&points[j]) {
                     continue;
                 }
                 let area = Self::calculate_triangle_area(Self::offset(&corner, &points[j]), side);
                 if !area.is_finite() {
-                    // Something overflowed on the way, so the areas of this
-                    // bucket cannot be compared: start again without a limit
-                    selected_idx = first_idx
-                        + largest_triangle(&corner, side_points, &points[first_idx..end_idx]);
+                    // Something overflowed on the way
+                    overflowed = true;
                     break;
                 }
                 if area > max_area {
                     max_area = area;
                     selected_idx = j;
                 }
+            }
+
+            // The areas of this bucket cannot be compared if one overflowed,
+            // or if all are tiny because products lost bits below the normal
+            // range (not because the points are on a line): start again
+            // without those limits
+            if overflowed
+                || max_area < MIN_RELIABLE_AREA
+                    && Self::area_underflowed(&corner, &points[first_idx..end_idx], side)
+            {
+                selected_idx =
+                    first_idx + largest_triangle(&corner, side_points, &points[first_idx..end_idx]);
             }
 
             out.push(points[selected_idx])?;
@@ -829,6 +840,19 @@ where
     fn calculate_triangle_area(b: (f32, f32), c: (f32, f32)) -> f32 {
         (b.0 * c.1 - c.0 * b.1).abs() * 0.5
     }
+
+    /// Whether [`Self::calculate_triangle_area`] may have lost bits below the
+    /// normal range for a point of `candidates`: one of its products is
+    /// tiny although neither factor is zero.
+    fn area_underflowed(corner: &T, candidates: &[T], side: (f32, f32)) -> bool {
+        let lost = |p: f32, q: f32| p != 0.0 && q != 0.0 && (p * q).abs() < MIN_RELIABLE_AREA;
+        // A point that is not finite needs no test: at worst it takes the
+        // bucket to `largest_triangle`, which leaves it out
+        candidates.iter().any(|point| {
+            let (dx, dy) = Self::offset(corner, point);
+            lost(dx, side.1) || lost(side.0, dy)
+        })
+    }
 }
 
 /// Whether a coordinate is NaN.
@@ -871,7 +895,7 @@ fn headroom(count: usize) -> i32 {
 }
 
 /// Mean of `key` over `points` for a group whose plain sum is not finite; `None`
-/// if that is because of a value that is not finite itself.
+/// if the plain result stands because the mean is NaN.
 #[cold]
 #[inline(never)]
 fn mean_after_overflow<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
@@ -881,7 +905,10 @@ fn mean_after_overflow<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
     let mut sum = 0.0;
     for value in points.iter().map(key) {
         if !value.is_finite() {
-            return None;
+            // Only the values that are not finite count: the finite ones can
+            // overflow to the opposite infinity and turn an infinite mean into NaN
+            let sum: f32 = points.iter().map(key).filter(|v| !v.is_finite()).sum();
+            return (!sum.is_nan()).then_some(sum);
         }
         min = min.min(value);
         max = max.max(value);
@@ -990,7 +1017,8 @@ fn wide_cross_product(b: (WideOffset, WideOffset), c: (WideOffset, WideOffset)) 
 
 /// Index of the point in `candidates` that forms the largest triangle with
 /// `corner` and the average of `side_points`, or with a horizontal side if there
-/// are none; the first one of equal areas. LTTB uses it when an `f32` overflows.
+/// are none; the first one of equal areas. LTTB uses it when an `f32` overflows
+/// or underflows.
 ///
 /// The steps are those of the plain calculation with the same rounding, but
 /// with an unlimited exponent. So points near the `f32` limit are selected as
@@ -1051,6 +1079,10 @@ where
     }
     best
 }
+
+/// 2^-100. From here up, what a product loses below the normal range (at most
+/// 2^-149) is far below the rounding of the area.
+const MIN_RELIABLE_AREA: f32 = f32::from_bits(27 << 23);
 
 /// Largest group whose median is selected in a copy of its keys on the stack
 /// (4 bytes each); larger groups are searched in place.
