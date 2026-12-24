@@ -3,27 +3,27 @@
 //! This example demonstrates platform-specific optimizations by comparing
 //! standard math functions with optimized versions side by side.
 //!
-//! Run with: cargo run --example platform_optimized_chart --features "std,line"
+//! Run with: cargo run --example platform_optimized_chart --features std
 
-#[cfg(all(feature = "std", feature = "line"))]
+#[cfg(feature = "std")]
 use embedded_charts::prelude::*;
-#[cfg(all(feature = "std", feature = "line"))]
+#[cfg(feature = "std")]
 use embedded_graphics::prelude::*;
 
 // Import the common abstraction
 #[path = "common/mod.rs"]
 mod common;
 
-#[cfg(all(feature = "std", feature = "line"))]
+#[cfg(feature = "std")]
 use common::{window, WindowConfig};
 
-#[cfg(not(all(feature = "std", feature = "line")))]
+#[cfg(not(feature = "std"))]
 fn main() {
-    eprintln!("This example requires 'std' and 'line' features.");
-    eprintln!("Run with: cargo run --example platform_optimized_chart --features std,line");
+    eprintln!("This example requires the 'std' feature.");
+    eprintln!("Run with: cargo run --example platform_optimized_chart --features std");
 }
 
-#[cfg(all(feature = "std", feature = "line"))]
+#[cfg(feature = "std")]
 fn main() -> ChartResult<()> {
     use embedded_charts::platform::{self, PlatformOptimized};
 

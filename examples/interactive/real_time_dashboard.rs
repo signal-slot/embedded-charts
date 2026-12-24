@@ -5,7 +5,7 @@
 //! Perfect for industrial monitoring, environmental sensing, or any real-time
 //! data visualization application.
 //!
-//! Run with: cargo run --example real_time_dashboard --features std,line,gauge,animations
+//! Run with: cargo run --example real_time_dashboard --features std,line,animations
 
 use embedded_charts::prelude::*;
 use embedded_graphics::prelude::*;
