@@ -23,7 +23,9 @@
 //! ```
 //!
 //! The runtime crates and linker scripts are chosen per target by
-//! `Cargo.toml`, `.cargo/config.toml` and `build.rs`.
+//! `Cargo.toml`, `.cargo/config.toml` and `build.rs`. Xtensa has no runtime
+//! crate: `xtensa_entry` below is its entry point, so a binary needs no third
+//! attribute on `main`.
 #![allow(dead_code)]
 
 use embedded_graphics::{
@@ -35,6 +37,14 @@ use embedded_graphics::{
 
 pub const W: u32 = 64;
 pub const H: u32 = 48;
+
+/// Entry point of the Xtensa images, exported as `main`, the symbol the other
+/// runtimes emit. For linking only: nothing sets up a stack or `.bss`.
+#[cfg(target_arch = "xtensa")]
+#[export_name = "main"]
+extern "C" fn xtensa_entry() -> ! {
+    crate::main()
+}
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
