@@ -1,11 +1,17 @@
-//! Input-device-independent interaction: [`DataViewport`](crate::interaction::DataViewport) zoom/pan over data
+//! Input-device-independent interaction: [`DataViewport`] zoom/pan over data
 //! bounds and nearest-data-point hit testing.
 //!
 //! Nothing in this module knows about touch panels, mice or buttons. An
 //! application translates its own input events into calls such as
-//! [`DataViewport::zoom_at_screen`](crate::interaction::DataViewport::zoom_at_screen), [`DataViewport::pan_screen`](crate::interaction::DataViewport::pan_screen) and
-//! [`find_nearest_point`](crate::interaction::find_nearest_point), then redraws its chart over
-//! [`DataViewport::visible`](crate::interaction::DataViewport::visible).
+//! [`DataViewport::zoom_at_screen`], [`DataViewport::pan_screen`] and
+//! [`find_nearest_point`], then redraws its chart over
+//! [`DataViewport::visible`].
+//!
+//! [`DataViewport`]: crate::interaction::DataViewport
+//! [`DataViewport::zoom_at_screen`]: crate::interaction::DataViewport::zoom_at_screen
+//! [`DataViewport::pan_screen`]: crate::interaction::DataViewport::pan_screen
+//! [`find_nearest_point`]: crate::interaction::find_nearest_point
+//! [`DataViewport::visible`]: crate::interaction::DataViewport::visible
 //!
 //! # Screen mapping
 //!
