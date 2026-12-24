@@ -10,7 +10,9 @@
 # Steps:
 #   1. Cargo.lock matches Cargo.toml; `cargo package --list`: internal files
 #      are absent, user files present
-#   2. `cargo package --no-verify`: the .crate is below crates.io's 10 MiB limit
+#   2. `cargo package --no-verify`: the .crate is below crates.io's 10 MiB limit,
+#      its LICENSE-APACHE is the official text (whitespace and the appendix's
+#      copyright line aside) and its LICENSE-MIT is not empty
 #   3. unpack it outside the repository and build the library with default
 #      features, all features, and basic-charts with each math backend
 #   4. a host program depending on the unpacked crate draws a line chart and
@@ -18,9 +20,9 @@
 #   5. a no_std program depending on the unpacked crate, with no global
 #      allocator, draws a chart and links for thumbv6m-none-eabi
 #
-# Needs: cargo, tar, git (for a checkout), the thumbv6m-none-eabi target
-# (`rustup target add thumbv6m-none-eabi`) and the crate registry (or a filled
-# cache). Nothing is published.
+# Needs: cargo, tar, sha256sum, git (for a checkout), the thumbv6m-none-eabi
+# target (`rustup target add thumbv6m-none-eabi`) and the crate registry (or a
+# filled cache). Nothing is published.
 #
 # Scratch files go to a temporary directory under $TMPDIR, which must be outside
 # the repository and is removed on exit. Build output goes there too, unless
@@ -31,6 +33,25 @@ set -euo pipefail
 TARGET=thumbv6m-none-eabi
 SIZE_LIMIT=$((10 * 1024 * 1024))
 BACKENDS=(floating-point libm-math fixed-point integer-math cordic-math)
+
+MIT_URL=https://opensource.org/license/mit
+APACHE_URL=https://www.apache.org/licenses/LICENSE-2.0.txt
+# Made on 2026-12-24 from the file at APACHE_URL (11358 bytes, SHA-256
+# cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30): the output
+# of `apache_words LICENSE-2.0.txt | sha256sum`.
+APACHE_WORDS_SHA256=af4c6942a242f8aabd4125dd1b40bddf0cd268986b7951723fb2e43b03b7436a
+
+# The words of a licence text, one per line, so that whitespace does not count.
+# The first line after "APPENDIX:" that starts with "Copyright" is left out: it
+# is the one that a project fills in.
+apache_words() { # file
+    awk '
+        { gsub(/[\r\f\v]/, " ") }
+        /APPENDIX:/ { appendix = 1 }
+        appendix && !filled_in && $1 == "Copyright" { filled_in = 1; next }
+        { for (i = 1; i <= NF; i++) print $i }
+    ' "$1"
+}
 
 usage() {
     sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'
@@ -143,6 +164,18 @@ size="$(wc -c <"$archive")"
 count="$(tar -tzf "$archive" | wc -l)"
 echo "$name.crate: $size bytes, $count files (limit $SIZE_LIMIT bytes)"
 [ "$size" -lt "$SIZE_LIMIT" ] || fail "$name.crate is $size bytes, not below $SIZE_LIMIT"
+
+# The licence texts as they are in the .crate, not as they are in the checkout.
+for file in LICENSE-APACHE LICENSE-MIT; do
+    tar -xzOf "$archive" "$name/$file" >"$work/$file" || fail "$file cannot be read from $name.crate"
+done
+command -v sha256sum >/dev/null 2>&1 || fail "'sha256sum' not found on PATH"
+digest="$(apache_words "$work/LICENSE-APACHE" | sha256sum)"
+[ "${digest%% *}" = "$APACHE_WORDS_SHA256" ] ||
+    fail "LICENSE-APACHE in $name.crate is not the official Apache License 2.0 text: words are changed, missing or added (only whitespace and the appendix's copyright line may differ). Official text: $APACHE_URL"
+grep -q '[^[:space:]]' "$work/LICENSE-MIT" ||
+    fail "LICENSE-MIT in $name.crate is empty. Official text: $MIT_URL"
+echo "OK: LICENSE-APACHE is the official text, LICENSE-MIT is not empty"
 
 step="3/5 library builds of the unpacked crate"
 echo "== $step =="
