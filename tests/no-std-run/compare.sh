@@ -2,7 +2,7 @@
 # Compares the output of an emulated run with the output of the host program
 # built from the same commit with the same maths backend.
 #
-#   tests/no-std-run/compare.sh <target-output> <host-output>
+#   tests/no-std-run/compare.sh <target-output> <host-output> [<required>]
 #
 # Prints one MATCH or DIFF line per scenario and for the BEGIN and END lines,
 # and a DIFF line for everything wrong with one of the two files: a missing or
@@ -10,15 +10,21 @@
 # count, ok=0, a panic, no scenario at all. Other lines (emulator messages) are
 # ignored. Scenarios are matched by name.
 #
+# <required> lists scenarios that must be there, so that one lost on both sides
+# is noticed: one name per line, with an optional second word, a backend name,
+# that limits the line to that backend. A DIFF line is printed for a required
+# name the host output does not have, for a second word that is no backend and
+# for a file that names nothing.
+#
 # Exit status: 0 everything matches, 1 any DIFF, 2 wrong usage.
 set -euo pipefail
 export LC_ALL=C
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: $0 <target-output> <host-output>" >&2
+if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
+    echo "usage: $0 <target-output> <host-output> [<required>]" >&2
     exit 2
 fi
-for f in "$1" "$2"; do
+for f in "$@"; do
     if [ ! -f "$f" ] || [ ! -r "$f" ]; then
         echo "compare.sh: cannot read $f" >&2
         exit 2
@@ -117,6 +123,29 @@ for name in "${target_names[@]}"; do
         diff_line "$name: not in the host output (target: ${runs[target:$name]})"
     fi
 done
+
+# A name lost on the target side only was reported above, so the host is enough.
+if [ "$#" -eq 3 ]; then
+    required=0
+    while read -r name only || [ -n "$name" ]; do
+        name=${name%$'\r'}
+        only=${only%$'\r'}
+        [ -n "$name" ] || continue
+        required=$((required + 1))
+        case $only in
+        "") ;;
+        floating-point | libm-math | fixed-point | cordic-math | integer-math)
+            [ "$only" = "${backend[host]:-}" ] || continue
+            ;;
+        *)
+            diff_line "$name: required for an unknown backend: $only"
+            continue
+            ;;
+        esac
+        [ -n "${runs[host:$name]:-}" ] || diff_line "$name: required, but not in the host output"
+    done <"$3"
+    [ "$required" -ne 0 ] || diff_line "$3 names no scenario"
+fi
 
 if [ -n "${count[target]:-}" ] && [ -n "${count[host]:-}" ]; then
     if [ "${count[target]}" = "${count[host]}" ]; then
