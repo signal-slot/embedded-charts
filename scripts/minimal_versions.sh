@@ -9,7 +9,11 @@
 #          alone. All features include std and cannot build there, so that
 #          configuration is left out.
 #   tests  runs `cargo test --lib --tests`, with proptest as the only
-#          dev-dependency: default, all features and each backend alone
+#          dev-dependency: default, all features and each backend alone, then
+#          the doc examples with all features
+# A dependency that did not resolve to exactly its declared minimum (offline, or
+# a yanked release) is a FAIL too, as is a requirement that is not a plain
+# version such as 0.8 or 0.1.5, which cannot be compared.
 # Every configuration prints PASS or FAIL; a failure does not stop the run.
 # The repository's Cargo.toml and Cargo.lock are not touched.
 #
@@ -124,6 +128,10 @@ first_error() {
         err="$failed; $panic"
     else
         err=$(grep -m1 -E '^error' <<<"$text" || true)
+        # The deepest "Caused by:" says why: no network, a killed test binary.
+        local cause
+        cause=$(awk 'take { sub(/^ +/, ""); last = $0; take = 0 }
+            /^Caused by:$/ { take = 1 } END { print last }' <<<"$text")
         # "error: failed to select a version ..." needs its next lines, and a
         # compile error is clearer with the crate it happened in.
         if [[ $err == 'error: failed to select'* ]]; then
@@ -133,6 +141,9 @@ first_error() {
         crate=$(grep -m1 -E '^error: could not compile' <<<"$text" || true)
         if [ -n "$crate" ] && [ "$crate" != "$err" ]; then
             err="$err; ${crate#error: }"
+        fi
+        if [ -n "$cause" ]; then
+            err="$err; $cause"
         fi
     fi
     if [ -z "$err" ]; then
@@ -172,10 +183,34 @@ resolve() {
     (cd "$work" && CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback \
         cargo "+$NIGHTLY" update -Z direct-minimal-versions) >"$log" 2>&1 || return 1
     devs=$(cd "$work" && cargo "+$NIGHTLY" metadata --no-deps --format-version 1 2>"$log" |
-        { grep -o '"kind":"dev"' || true; } | wc -l)
+        { grep -o '"kind":"dev"' || true; } | wc -l) || return 1
     if [ "$devs" -ne "$([ "$keep" = none ] && echo 0 || echo 1)" ]; then
         echo "error: $devs dev-dependencies left in the scratch manifest (kept: $keep)" >"$log"
         return 1
+    fi
+}
+
+# check_minimum <label> <dependency> <resolved versions>: offline, or with the
+# minimum yanked, cargo takes a higher release and the bound goes untested.
+check_minimum() {
+    local bound
+    bound=$(awk -v name="$2" '
+        /^\[/ { deps = ($0 == "[dependencies]") }
+        deps && $1 == name && $2 == "=" {
+            if ($3 == "{") { if (!sub(/^.*version *= */, "")) next }
+            else sub(/^[^=]*= */, "")
+            split($0, q, "\""); print q[2]
+        }
+    ' "$work/Cargo.toml")
+    if ! [[ $bound =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+        fail "$1: cannot check the minimum of $2" \
+            "cannot read its requirement '$bound' in [dependencies]; only a plain version such as 0.8 or 0.1.5 can be compared"
+        return
+    fi
+    while [[ $bound != *.*.* ]]; do bound+=.0; done
+    if [ "$3" != "$bound " ]; then
+        fail "$1: $2 is not tested at its minimum" \
+            "resolved ${3:-nothing }instead of $bound (offline, or is $bound yanked?)"
     fi
 }
 
@@ -191,6 +226,7 @@ print_versions() {
         versions=$(awk -v name="$name" '$1 == name { print substr($2, 2) }' <<<"$tree" |
             sort -u | tr '\n' ' ')
         echo "  $name ${versions:-(not in the graph)}"
+        check_minimum "$1" "$name" "$versions"
     done
 }
 
@@ -247,6 +283,8 @@ if [[ $only =~ ^(all|tests)$ ]]; then
             # shellcheck disable=SC2086
             run "test ${entry%%|*}" test --lib --tests --no-fail-fast ${entry#*|}
         done
+        # --lib --tests skips the doc examples.
+        run "doc tests all-features" test --doc --all-features
     else
         fail "resolve lowest versions (tests)" "$(first_error "$log")"
     fi
