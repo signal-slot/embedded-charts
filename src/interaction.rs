@@ -90,7 +90,22 @@ pub struct DataViewport {
 
 impl DataViewport {
     /// Create a viewport showing all of `full_bounds`.
+    ///
+    /// The bounds are made finite and ordered first, each axis on its own,
+    /// and [`Self::full_bounds`] returns the result. A NaN limit is ignored:
+    /// the other limit stands for both, or `0.0` if both are NaN. An infinite
+    /// limit stops at [`f32::MIN`] or [`f32::MAX`]. A minimum above its
+    /// maximum gives an axis of zero width at the centre of the two. Finite,
+    /// ordered bounds are kept as they are, zero width included.
     pub fn new(full_bounds: FloatBounds) -> Self {
+        let (min_x, max_x) = sanitise_axis(full_bounds.min_x, full_bounds.max_x);
+        let (min_y, max_y) = sanitise_axis(full_bounds.min_y, full_bounds.max_y);
+        let full_bounds = FloatBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        };
         Self {
             full: full_bounds,
             visible: full_bounds,
@@ -624,6 +639,23 @@ pub fn highlight_bounds<C: PixelColor>(hit: &HitResult, style: &HighlightStyle<C
         ),
         Size::new(2 * s + 1, 2 * s + 1),
     )
+}
+
+/// One axis of the bounds given to [`DataViewport::new`], finite and ordered.
+fn sanitise_axis(min: f32, max: f32) -> (f32, f32) {
+    let lo = if min.is_nan() { max } else { min };
+    if lo.is_nan() {
+        return (0.0, 0.0);
+    }
+    let hi = if max.is_nan() { lo } else { max };
+    let (lo, hi) = (lo.clamp(f32::MIN, f32::MAX), hi.clamp(f32::MIN, f32::MAX));
+    if lo > hi {
+        // Halves, so that the sum cannot overflow.
+        let centre = lo * 0.5 + hi * 0.5;
+        (centre, centre)
+    } else {
+        (lo, hi)
+    }
 }
 
 /// Whether [`DataViewport::zoom`] acts on `factor`: positive and finite.
