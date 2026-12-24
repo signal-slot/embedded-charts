@@ -536,7 +536,9 @@ The jobs run in this order:
 
    `all-checks-passed` waits for all of them.
 2. `create-release` writes the release notes with `scripts/release_notes.sh` and
-   creates a **draft** GitHub release, which the public cannot see.
+   creates a **draft** GitHub release, which the public cannot see. A missing
+   changelog section does not get this far: it stops the release in
+   `version-check`.
 3. `build-artifacts` builds the archives on three platforms, without write
    access. `upload-artifacts` then attaches them to the draft.
 4. `publish-crates` waits for the approval (step 13) and runs `cargo publish`.
