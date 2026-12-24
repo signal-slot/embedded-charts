@@ -255,6 +255,11 @@ removed, only yanked. Before pushing the tag:
      cargo update -p embedded-charts --manifest-path "$(dirname "$lock")/Cargo.toml"
    done
    ```
+   Then check that no lock file, nested ones included, still has the old
+   version. Each `version` line printed here must show the new one:
+   ```bash
+   git grep -A1 '^name = "embedded-charts"$' -- '*Cargo.lock'
+   ```
 
 3. **Date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
    `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
@@ -286,8 +291,18 @@ removed, only yanked. Before pushing the tag:
    check. A failure is a breaking change: list it under "Breaking changes" in
    the changelog, and do not release it as a patch.
 
-6. **Wait for green CI** on the release commit on `main`. release.yml does not
-   check this.
+   Last, with everything committed, build the package from the commit you are
+   going to tag. This fails on uncommitted changes, an out-of-date `Cargo.lock`
+   or a package that does not build:
+   ```bash
+   cargo package --locked
+   ```
+
+6. **Wait for green CI** on the release commit on `main`, and check by hand that
+   it passed on exactly that commit, not on an earlier or later one:
+   `https://github.com/signal-slot/embedded-charts/commits/<commit>` shows its
+   checks. `main` has no branch protection, so a commit on it may have failed or
+   unfinished checks, or none at all, and release.yml does not look at them.
 
 7. **Read the release notes** as the workflow will write them:
    ```bash
@@ -304,11 +319,25 @@ removed, only yanked. Before pushing the tag:
    and attaches the archives afterwards, which an immutable release does not
    allow.
 
-9. **Tag that commit and push the tag:**
-   ```bash
-   git tag vX.Y.Z <commit>
-   git push origin vX.Y.Z
-   ```
+9. **Check the crates.io token.** release.yml does not test it before
+   `cargo publish`, and publishing 0.4.0 probably failed because of it.
+   - In the crates.io account settings, under "API Tokens": it has not expired,
+     it has the `publish-update` scope, and its crate scope, if it has one,
+     includes `embedded-charts`.
+   - In the GitHub repository settings, under "Secrets and variables",
+     "Actions": when `CARGO_REGISTRY_TOKEN` was last set. It must be no older
+     than the token you just checked.
+
+   If in doubt, create a new token and replace the secret.
+
+10. **Look at the [GitHub Actions queue](https://github.com/signal-slot/embedded-charts/actions).**
+    A tag may wait a long time behind other runs before its jobs start.
+
+11. **Tag that commit and push the tag:**
+    ```bash
+    git tag vX.Y.Z <commit>
+    git push origin vX.Y.Z
+    ```
 
 ### Pre-releases
 
@@ -364,7 +393,7 @@ succeeds.
 | `publish-crates`, version not on crates.io | The GitHub release is already public. Follow "Not on crates.io". |
 | `publish-crates`, version on crates.io | Do not re-run it, it can only fail. `post-release-check` is skipped, so do its check by hand: in a new project, run `cargo add embedded-charts@X.Y.Z` and `cargo check`. The file `.cargo_vcs_info.json` in the published crate names its commit; if that is not the tagged one, release a new version. |
 | `build-artifacts` | Look at `publish-crates` too. Choose "Re-run failed jobs" once the crate is published or its failure is understood. If the workflow must change, attach the archives by hand or leave them out. |
-| `post-release-check` | The crate is published. Re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
+| `post-release-check` | The crate is published. The crates.io index can lag behind: wait a few minutes and re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
 | `release-complete` | It only prints text. Re-run it. |
 
 - A re-run uses the old commit, also for the workflow file. A fix to
@@ -373,6 +402,8 @@ succeeds.
 - If the GitHub release of a published version was deleted, create it again by
   hand with the output of step 7. Re-running only the upload jobs would create
   one without these notes.
+- "Re-run all jobs" writes the release notes again from the changelog, so notes
+  edited by hand on GitHub are lost.
 - GitHub allows re-runs for 30 days.
 
 ## 📄 License
