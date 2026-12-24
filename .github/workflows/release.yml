@@ -59,6 +59,8 @@ jobs:
       with:
         toolchain: stable
     - name: Verify version matches tag
+      # An explicit bash adds pipefail, so that a failing cargo is reported as such
+      shell: bash
       run: |
         CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "embedded-charts") | .version')
         TAG_VERSION="${GITHUB_REF_NAME#v}"
@@ -68,6 +70,13 @@ jobs:
           echo "Version mismatch between Cargo.toml ($CARGO_VERSION) and git tag ($TAG_VERSION)"
           exit 1
         fi
+    # Before anything is created: later, a missing section is only a warning
+    - name: Check that the changelog has a section for this version
+      run: |
+        V="${GITHUB_REF_NAME#v}" awk 'index($0, "## [" ENVIRON["V"] "]") == 1 { found = 1 } END { exit !found }' docs/CHANGELOG.md || {
+          echo "::error::docs/CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"
+          exit 1
+        }
     - name: Test the release notes script
       run: bash scripts/test_release_notes.sh
 
@@ -345,17 +354,25 @@ jobs:
       env:
         VERSION: ${{ needs.create-release.outputs.release_version }}
         USER_AGENT: embedded-charts-release (https://github.com/${{ github.repository }})
+      shell: bash
       run: |
-        status=$(curl -sS --max-time 30 --retry 5 -o /dev/null -w '%{http_code}' -A "$USER_AGENT" \
-          "https://crates.io/api/v1/crates/embedded-charts/$VERSION")
+        # Into a file: curl 8.5.0 (Ubuntu 24.04) cannot retry with -o /dev/null
+        status=$(curl -sS --max-time 30 --retry 5 -o "$RUNNER_TEMP/answer.json" -w '%{http_code}' -A "$USER_AGENT" \
+          "https://crates.io/api/v1/crates/embedded-charts/$VERSION") || status="none, curl exit code $?"
         case "$status" in
           404)
             echo "skip=false" >> "$GITHUB_OUTPUT"
             ;;
           200)
             curl -sSfL --max-time 60 --retry 5 -A "$USER_AGENT" -o "$RUNNER_TEMP/published.crate" \
-              "https://static.crates.io/crates/embedded-charts/embedded-charts-$VERSION.crate"
-            published=$(tar -xzOf "$RUNNER_TEMP/published.crate" "embedded-charts-$VERSION/.cargo_vcs_info.json" | jq -r .git.sha1)
+              "https://static.crates.io/crates/embedded-charts/embedded-charts-$VERSION.crate" || {
+              echo "::error::embedded-charts $VERSION is published, but its download failed. Re-run this job in a few minutes"
+              exit 1
+            }
+            published=$(tar -xzOf "$RUNNER_TEMP/published.crate" "embedded-charts-$VERSION/.cargo_vcs_info.json" | jq -er .git.sha1) || {
+              echo "::error::embedded-charts $VERSION is published, but the commit it was built from cannot be read"
+              exit 1
+            }
             here=$(git rev-parse HEAD)
             if [ "$published" != "$here" ]; then
               echo "::error::embedded-charts $VERSION on crates.io was built from $published, not $here"
@@ -365,7 +382,7 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             ;;
           *)
-            echo "::error::crates.io answered HTTP $status"
+            echo "::error::Cannot tell whether embedded-charts $VERSION is published (HTTP status: $status). Nothing was uploaded by this attempt; re-run this job"
             exit 1
             ;;
         esac
@@ -436,17 +453,21 @@ jobs:
     
     - name: Create artifact archive (Unix)
       if: matrix.os != 'windows-latest'
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
         mkdir -p artifacts
         release=target/${{ matrix.target }}/release
         cp "$release/libembedded_charts.rlib" artifacts/
         cp "$release/examples/simple_line_chart" "$release/examples/simple_bar_chart" "$release/examples/simple_pie_chart" artifacts/
         # Create archive
-        tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz -C artifacts .
+        tar -czf "embedded-charts-$VERSION-${{ matrix.target }}.tar.gz" -C artifacts .
     
     - name: Create artifact archive (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
         New-Item -ItemType Directory -Force -Path artifacts
         # Copy the library (an rlib is named lib*.rlib on Windows too)
@@ -456,7 +477,7 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/examples/$name.exe" artifacts/ -ErrorAction Stop
         }
         # Create archive
-        Compress-Archive -Path artifacts/* -DestinationPath embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip -ErrorAction Stop
+        Compress-Archive -Path artifacts/* -DestinationPath "embedded-charts-$env:VERSION-${{ matrix.target }}.zip" -ErrorAction Stop
     
     - name: Upload Release Asset (tar.gz)
       if: matrix.os != 'windows-latest'
@@ -529,7 +550,15 @@ jobs:
         cargo init test-install
         cd test-install
         # "=": a bare version also matches later releases, even from an rc
-        cargo add "embedded-charts@=$VERSION"
+        # The index can lag behind the API: up to 10 more tries, 15 s apart
+        for try in 1 2 3 4 5 6 7 8 9 10 11; do
+          if cargo add "embedded-charts@=$VERSION"; then break; fi
+          if [ "$try" = 11 ]; then
+            echo "::error::The crates.io index does not list embedded-charts $VERSION yet. Re-run this job later"
+            exit 1
+          fi
+          sleep 15
+        done
         cargo check
 
   # Final summary
@@ -540,13 +569,15 @@ jobs:
     needs: [create-release, publish-crates, build-artifacts, publish-release, post-release-check]
     steps:
     - name: Release Summary
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
-        echo "🎉 Release v${{ needs.create-release.outputs.release_version }} completed successfully!"
+        echo "🎉 Release v$VERSION completed successfully!"
         echo ""
         echo "✅ All quality checks passed"
         echo "✅ Published to crates.io"
         echo "✅ Release artifacts created for all platforms"
         echo "✅ Post-release verification completed"
         echo ""
-        echo "View the release: https://github.com/${{ github.repository }}/releases/tag/v${{ needs.create-release.outputs.release_version }}"
-        echo "View on crates.io: https://crates.io/crates/embedded-charts/${{ needs.create-release.outputs.release_version }}"
+        echo "View the release: https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
+        echo "View on crates.io: https://crates.io/crates/embedded-charts/$VERSION"
