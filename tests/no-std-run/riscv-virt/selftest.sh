@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Proves with real images that check.sh fails on a panic, a trap, a hang, a
-# changed checksum and a missing scenario, and that it names each of them.
+# changed checksum and a missing scenario, and that it names each of them; and
+# that it does not run an image or a host program of an earlier build.
 #
 # Usage: selftest.sh [<backend>]      (default: floating-point)
 #
 # Each fault is a crate feature that is off by default (src/fault.rs). The run
 # without a fault comes first: every fault must add its own DIFF lines to those
 # of that run, and nothing else, so a real difference does not disturb the test.
+# The old build products are tried on a copy of the sources under target/.
 set -euo pipefail
 export LC_ALL=C
+unset CDPATH
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 backend=${1:-floating-point}
@@ -73,6 +76,81 @@ expect sum "output differs" "DIFF [a-z0-9_]+: target: $fields host: $fields"
 # With a single scenario in the library none is left.
 expect missing "output differs" \
     "DIFF END count: target=[0-9]+ host=[0-9]+;DIFF [a-z0-9_]+: missing in the target output \(host: $fields\)(;DIFF target: no scenarios)?"
+
+# ------------------------------------------------------- old build products
+
+# A build can succeed and put the new program elsewhere. The program of the
+# build before is then still in target/ and must not be run. The copy links to
+# the library and has its own tests/no-std-run, which these cases change.
+root=$(cd "$here/../../.." && pwd)
+tree=$dir/tree
+lib=$tree/tests/no-std-run
+virt=$lib/riscv-virt
+rm -rf "${tree:?}"
+mkdir -p "$virt"
+for e in "$root"/* "$root"/tests/*; do
+    case ${e#"$root"/} in
+        target | tests | tests/no-std-run) ;;
+        *) ln -s "$e" "$tree/${e#"$root"/}" ;;
+    esac
+done
+for e in "$here"/../*; do
+    case ${e##*/} in
+        target | riscv-virt) ;;
+        *) cp -R "$e" "$lib/" ;;
+    esac
+done
+for e in "$here"/*; do
+    [ "${e##*/}" = target ] || cp -R "$e" "$virt/"
+done
+
+# run_copy <name>: like run, with the copy's check.sh. QEMU stays where the
+# runs above found or put it.
+run_copy() {
+    local rc=0
+    CONNECTED_DEPS_DIR=${CONNECTED_DEPS_DIR:-$here/target} \
+        bash "$virt/check.sh" "$backend" >"$dir/$1.out" 2>&1 || rc=$?
+    echo "$rc" >"$dir/$1.rc"
+}
+
+# expect_copy <name> <verdict, a regex> [<command that must succeed>...]
+expect_copy() {
+    local name=$1 verdict=$2
+    shift 2
+    run_copy "$name"
+    if [ "$(cat "$dir/$name.rc")" -ne 1 ]; then
+        fail "$name" "check.sh exits $(cat "$dir/$name.rc"), wanted 1"
+    elif ! grep -qE "^  $backend +FAIL $verdict" "$dir/$name.out"; then
+        fail "$name" "no verdict '$verdict'"
+    elif [ "$#" -gt 0 ] && ! "$@"; then
+        fail "$name" "not true: $*"
+    else
+        echo "ok   $name: $(sed -nE "s/^  $backend +//p" "$dir/$name.out")"
+    fi
+}
+
+# Puts an image and a host program into the copy's target directory.
+run_copy copy
+if ! grep -qE "^  $backend +(PASS|FAIL output differs from the host's)$" "$dir/copy.out"; then
+    fail copy "the copy does not run to its end"
+    exit 1
+fi
+
+# The image gets another name: there is none to run.
+cp "$virt/Cargo.toml" "$dir/Cargo.toml.orig"
+sed -i '/^\[\[bin\]\]/,/^path/s/^name = .*/name = "renamed"/' "$virt/Cargo.toml"
+grep -qx 'name = "renamed"' "$virt/Cargo.toml"
+expect_copy old-image 'QEMU error'
+cp "$dir/Cargo.toml.orig" "$virt/Cargo.toml"
+
+# The host program now prints nothing, and a configuration sets build.target,
+# which moves what is built without --target.
+echo 'fn main() {}' >"$lib/src/bin/host.rs"
+mkdir "$tree/.cargo"
+printf '[build]\ntarget = "%s"\n' "$(cd "$here" && rustc -vV | sed -n 's/^host: //p')" \
+    >"$tree/.cargo/config.toml"
+# An empty host.out: it was the new program that ran.
+expect_copy old-host 'output differs' test ! -s "$virt/target/$backend/host.out"
 
 if [ "$fails" -ne 0 ]; then
     echo "== $fails fault(s) not found as they should be"
