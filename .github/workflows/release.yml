@@ -61,6 +61,8 @@ jobs:
     - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: stable
+        # scripts/package_check.sh links a program for this target
+        targets: thumbv6m-none-eabi
     - name: Verify version matches tag
       # An explicit bash adds pipefail, so that a failing cargo is reported as such
       shell: bash
@@ -86,6 +88,9 @@ jobs:
     # dependency runs next to the registry token
     - name: Build the package as crates.io users get it
       run: cargo package --locked
+    # The default build above is all cargo verifies. Before anything is created.
+    - name: Check the package as a crates.io user gets it
+      run: bash scripts/package_check.sh
 
   formatting-check:
     name: Formatting Check
