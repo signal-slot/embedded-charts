@@ -1,0 +1,44 @@
+[package]
+name = "no-std-run-colours"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Draws the chart types with five embedded-graphics colour types on an emulated Cortex-M and on the host"
+
+[features]
+# The maths backend; pick exactly one. Neither enables `std` of embedded-charts.
+floating-point = ["embedded-charts/no_std"]
+integer-math = ["embedded-charts/integer-math"]
+# Deliberate faults in the emulator image, for `check.sh --self-test`.
+inject-change = []
+inject-missing = []
+inject-panic = []
+inject-hang = []
+
+[dependencies]
+embedded-charts = { path = "../../..", default-features = false, features = [
+    "line",
+    "bar",
+    "pie",
+    "scatter",
+    "gauge",
+    "stacked-charts",
+    "heatmap",
+    "box-plot",
+    "error-bars",
+] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
