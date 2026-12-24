@@ -1,0 +1,61 @@
+diff --git a/src/axes/scale.rs b/src/axes/scale.rs
+index d3b63f0..2c8a156 100644
+--- a/src/axes/scale.rs
++++ b/src/axes/scale.rs
+@@ -194,6 +194,11 @@ impl LogarithmicScale {
+         #[cfg(not(feature = "std"))]
+         let (log_min, log_max) = (config.min.log(base), config.max.log(base));
+         let log_range = log_max - log_min;
++        // Ends too close for their logarithms to differ, or a base too close
++        // to 1: dividing by this range would turn values into NaN.
++        if log_range == 0.0 || !log_range.is_finite() {
++            return Err(ChartError::InvalidRange);
++        }
+ 
+         Ok(Self {
+             config,
+diff --git a/tests/axis_scales_log_range.rs b/tests/axis_scales_log_range.rs
+new file mode 100644
+index 0000000..ded6bef
+--- /dev/null
++++ b/tests/axis_scales_log_range.rs
+@@ -0,0 +1,39 @@
++//! `LogarithmicScale` never gives NaN: it refuses a range whose ends have the
++//! same `f32` logarithm.
++
++use core::hint::black_box;
++use embedded_charts::axes::scale::{AxisScale, AxisScaleType, ScaleConfig};
++use embedded_charts::error::ChartError;
++
++#[test]
++fn neighbouring_ends_are_refused_or_work() {
++    let mut refused = 0;
++    for n in 1..=2000 {
++        let min = black_box(n as f32);
++        let max = min.next_up();
++        for kind in [AxisScaleType::Log10, AxisScaleType::LogE] {
++            match AxisScale::new(kind, ScaleConfig::new(min, max)) {
++                Ok(scale) => {
++                    for value in [min, max] {
++                        let t = scale.transform(value).unwrap();
++                        assert!((0.0..=1.0).contains(&t), "{min}..{max}: {t}");
++                    }
++                }
++                Err(e) => {
++                    assert_eq!(e, ChartError::InvalidRange);
++                    refused += 1;
++                }
++            }
++        }
++    }
++    assert!(refused > 0);
++}
++
++#[test]
++fn ordinary_and_narrow_ranges_still_work() {
++    for (min, max) in [(1.0, 1000.0), (100.0, 101.0), (f32::MIN_POSITIVE, f32::MAX)] {
++        let scale = AxisScale::new(AxisScaleType::Log10, ScaleConfig::new(min, max)).unwrap();
++        assert!(scale.transform(min).unwrap() < 0.01);
++        assert!(scale.transform(max).unwrap() > 0.99);
++    }
++}

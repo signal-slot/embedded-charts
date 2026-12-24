@@ -1,0 +1,24 @@
+diff --git a/tests/render_frame_clock_overflow.rs b/tests/render_frame_clock_overflow.rs
+new file mode 100644
+index 0000000..bc278a4
+--- /dev/null
++++ b/tests/render_frame_clock_overflow.rs
+@@ -0,0 +1,18 @@
++//! `AnimationFrameRenderer::update` does not overflow when it is called less
++//! often than its frame rate and its clock wraps.
++
++#![cfg(feature = "animations")]
++
++use embedded_charts::render::AnimationFrameRenderer;
++
++#[test]
++fn long_steps_across_the_clock_wrap() {
++    let mut renderer = AnimationFrameRenderer::new(60);
++    let mut now = 0u32;
++    assert!(!renderer.update(now));
++    // The clock wraps in the fifth step
++    for step in 1..=12 {
++        now = now.wrapping_add(1_000_000_000);
++        assert!(renderer.update(now), "step {step}");
++    }
++}

@@ -1,0 +1,73 @@
+diff --git a/src/data/aggregation.rs b/src/data/aggregation.rs
+index ca3c96a..6ae51d3 100644
+--- a/src/data/aggregation.rs
++++ b/src/data/aggregation.rs
+@@ -156,7 +156,7 @@ pub enum AggregationStrategy {
+     /// Take the mean (average) of X and Y coordinates; a NaN in one of them makes
+     /// that coordinate of the result NaN
+     Mean,
+-    /// Take the median of X and Y coordinates
++    /// Take the median of X and Y coordinates; NaN values sort after all numbers
+     Median,
+     /// Preserve minimum and maximum Y values, average X coordinates
+     MinMax,
+@@ -877,6 +877,16 @@ where
+ /// Picks the candidate `c` with `count(< c) <= k < count(<= c)`; O(n^2)
+ /// comparisons, O(1) stack, no buffer. `k` must be below `points.len()`.
+ fn kth_smallest<P>(points: &[P], k: usize, key: impl Fn(&P) -> f32) -> usize {
++    // The sign of a computed NaN differs between processors, and `total_cmp`
++    // orders by it: take every NaN as the same value, after all numbers.
++    let key = |p: &P| {
++        let value = key(p);
++        if value.is_nan() {
++            f32::NAN
++        } else {
++            value
++        }
++    };
+     for (i, p) in points.iter().enumerate() {
+         let c = key(p);
+         let mut less = 0usize;
+diff --git a/tests/aggregation_median_nan.rs b/tests/aggregation_median_nan.rs
+new file mode 100644
+index 0000000..c1a99e3
+--- /dev/null
++++ b/tests/aggregation_median_nan.rs
+@@ -0,0 +1,37 @@
++//! `Median` sorts every NaN after the numbers, whatever its sign bit: that bit
++//! differs between processors for a computed NaN.
++
++use embedded_charts::data::aggregation::{AggregationConfig, AggregationStrategy, DataAggregation};
++use embedded_charts::data::{Point2D, StaticDataSeries};
++
++fn median(values: &[f32]) -> (f32, f32) {
++    let mut series: StaticDataSeries<Point2D, 8> = StaticDataSeries::new();
++    for &v in values {
++        series.push(Point2D::new(v, v)).unwrap();
++    }
++    let config = AggregationConfig::new()
++        .with_strategy(AggregationStrategy::Median)
++        .with_target_points(1)
++        .with_preserve_endpoints(false);
++    let out: StaticDataSeries<Point2D, 8> = series.aggregate(&config).unwrap();
++    let p = out.iter().next().unwrap();
++    (p.x, p.y)
++}
++
++#[test]
++fn both_signs_of_nan_sort_last() {
++    let positive = f32::from_bits(0x7fc0_0000);
++    let negative = f32::from_bits(0xffc0_0000);
++    for nan in [positive, negative] {
++        assert_eq!(median(&[nan, 1.0, 2.0]), (2.0, 2.0));
++        assert_eq!(median(&[1.0, nan, 2.0]), (2.0, 2.0));
++        assert_eq!(median(&[3.0, 1.0, nan, 2.0]), (2.5, 2.5));
++    }
++    assert_eq!(median(&[negative, 1.0, positive, 2.0, 3.0]), (3.0, 3.0));
++}
++
++#[test]
++fn infinities_and_zeros_keep_their_order() {
++    assert_eq!(median(&[f32::INFINITY, f32::NEG_INFINITY, 5.0]), (5.0, 5.0));
++    assert!(median(&[0.0, -0.0, -0.0]).1.is_sign_negative());
++}

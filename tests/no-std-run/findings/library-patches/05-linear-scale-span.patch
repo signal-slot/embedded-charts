@@ -1,0 +1,59 @@
+diff --git a/src/axes/scale.rs b/src/axes/scale.rs
+index 4371e1e..d3b63f0 100644
+--- a/src/axes/scale.rs
++++ b/src/axes/scale.rs
+@@ -93,6 +93,10 @@ impl LinearScale {
+         }
+ 
+         let range = config.max - config.min;
++        // An infinite range would turn values into NaN.
++        if !range.is_finite() {
++            return Err(ChartError::InvalidRange);
++        }
+         Ok(Self { config, range })
+     }
+ }
+diff --git a/tests/axis_scales_span.rs b/tests/axis_scales_span.rs
+new file mode 100644
+index 0000000..1bedb43
+--- /dev/null
++++ b/tests/axis_scales_span.rs
+@@ -0,0 +1,38 @@
++//! `LinearScale` refuses a range whose span is not a finite `f32`.
++
++use core::hint::black_box;
++use embedded_charts::axes::scale::{
++    AxisScale, AxisScaleType, CustomScale, LinearScale, ScaleConfig, ScaleTransform,
++};
++use embedded_charts::error::ChartError;
++
++#[test]
++fn a_span_above_f32_max_is_refused() {
++    let max = black_box(f32::MAX);
++    for (lo, hi) in [(-max, max), (0.0, f32::INFINITY), (f32::NEG_INFINITY, 0.0)] {
++        let config = ScaleConfig::new(lo, hi);
++        assert_eq!(
++            LinearScale::new(config).err(),
++            Some(ChartError::InvalidRange),
++            "{lo}..{hi}"
++        );
++        assert!(AxisScale::new(AxisScaleType::Linear, config).is_err());
++    }
++}
++
++#[test]
++fn the_widest_finite_span_works() {
++    let half = black_box(f32::MAX / 2.0);
++    let scale = LinearScale::new(ScaleConfig::new(-half, half)).unwrap();
++    assert_eq!(scale.transform(0.0), Ok(0.5));
++    assert_eq!(scale.transform(half), Ok(1.0));
++    assert_eq!(scale.inverse(0.0), Ok(-half));
++    assert!(scale.get_ticks(3).unwrap().iter().all(|t| t.is_finite()));
++}
++
++#[test]
++fn a_custom_scale_returns_the_error_for_its_ticks() {
++    let config = ScaleConfig::new(-f32::MAX, f32::MAX);
++    let scale = CustomScale::new(config, Ok, Ok);
++    assert_eq!(scale.get_ticks(3).err(), Some(ChartError::InvalidRange));
++}

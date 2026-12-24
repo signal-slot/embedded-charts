@@ -1,0 +1,29 @@
+diff --git a/src/data/bounds.rs b/src/data/bounds.rs
+index ab06a20..ffd1bf8 100644
+--- a/src/data/bounds.rs
++++ b/src/data/bounds.rs
+@@ -2,6 +2,7 @@
+ 
+ use crate::data::point::DataPoint;
+ use crate::error::{DataError, DataResult};
++use crate::math::{max_f32, min_f32};
+ // Without `std` the trait provides `floor`, `ceil` and `round`; with `std` the
+ // inherent `f32` methods are already available.
+ #[cfg(not(feature = "std"))]
+@@ -230,8 +231,14 @@ fn nice_axis(min: f32, max: f32) -> (f32, f32) {
+     let k_min = in_steps(min);
+     let k_max = in_steps(max);
+     // `min`/`max` keep the data inside after snapping and product rounding.
+-    let lo = from_steps(on_step(k_min).unwrap_or_else(|| k_min.floor())).min(min);
+-    let hi = from_steps(on_step(k_max).unwrap_or_else(|| k_max.ceil())).max(max);
++    let lo = min_f32(
++        from_steps(on_step(k_min).unwrap_or_else(|| k_min.floor())),
++        min,
++    );
++    let hi = max_f32(
++        from_steps(on_step(k_max).unwrap_or_else(|| k_max.ceil())),
++        max,
++    );
+     if lo.is_finite() && hi.is_finite() {
+         (lo, hi)
+     } else {
