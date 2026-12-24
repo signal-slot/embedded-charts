@@ -1,0 +1,133 @@
+diff --git a/src/data/ring_buffer.rs b/src/data/ring_buffer.rs
+index 1865516..83a743b 100644
+--- a/src/data/ring_buffer.rs
++++ b/src/data/ring_buffer.rs
+@@ -97,6 +97,7 @@
+ 
+ use crate::data::{DataPoint, Point2D};
+ use crate::error::{ChartError, ChartResult, DataError};
++use crate::math::{max_f32, min_f32};
+ use heapless::Vec as HeaplessVec;
+ 
+ /// Configuration for ring buffer behavior
+@@ -187,10 +188,10 @@ impl DataBounds {
+ 
+     /// Extend the bounds to `point`; a NaN coordinate is ignored
+     fn include(&mut self, point: &Point2D) {
+-        self.min_x = self.min_x.min(point.x);
+-        self.max_x = self.max_x.max(point.x);
+-        self.min_y = self.min_y.min(point.y);
+-        self.max_y = self.max_y.max(point.y);
++        self.min_x = min_f32(self.min_x, point.x);
++        self.max_x = max_f32(self.max_x, point.x);
++        self.min_y = min_f32(self.min_y, point.y);
++        self.max_y = max_f32(self.max_y, point.y);
+     }
+ 
+     /// Whether `point` lies on one of the four bounds
+diff --git a/src/math/mod.rs b/src/math/mod.rs
+index 77703b9..6b86285 100644
+--- a/src/math/mod.rs
++++ b/src/math/mod.rs
+@@ -237,6 +237,27 @@ impl Math {
+     }
+ }
+ 
++/// The smaller of two numbers, with `-0.0` below `+0.0`; a NaN is ignored.
++///
++/// `f32::min` leaves the sign of a zero result unspecified, and it differs
++/// between x86_64 and soft-float targets.
++pub(crate) fn min_f32(a: f32, b: f32) -> f32 {
++    if b < a || a.is_nan() || (a == b && b.is_sign_negative()) {
++        b
++    } else {
++        a
++    }
++}
++
++/// The larger of two numbers, with `+0.0` above `-0.0`; a NaN is ignored.
++pub(crate) fn max_f32(a: f32, b: f32) -> f32 {
++    if b > a || a.is_nan() || (a == b && b.is_sign_positive()) {
++        b
++    } else {
++        a
++    }
++}
++
+ /// Exact floor of an `f32`, independent of the active math backend.
+ ///
+ /// Gives the same result as `micromath`'s and `libm`'s `floor` for every
+@@ -431,6 +452,20 @@ impl NumericConversion<i32> for i32 {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn min_and_max_order_the_zeros_and_ignore_nan() {
++        for (a, b) in [(0.0, -0.0), (-0.0, 0.0)] {
++            assert!(min_f32(a, b).is_sign_negative());
++            assert!(max_f32(a, b).is_sign_positive());
++        }
++        for (a, b) in [(f32::NAN, 1.0), (1.0, f32::NAN)] {
++            assert_eq!((min_f32(a, b), max_f32(a, b)), (1.0, 1.0));
++        }
++        for (a, b) in [(-2.0, 3.0), (3.0, -2.0)] {
++            assert_eq!((min_f32(a, b), max_f32(a, b)), (-2.0, 3.0));
++        }
++    }
++
+     #[test]
+     #[cfg(not(all(
+         feature = "integer-math",
+diff --git a/tests/ring_buffer_bounds_zero.rs b/tests/ring_buffer_bounds_zero.rs
+new file mode 100644
+index 0000000..5a79c9b
+--- /dev/null
++++ b/tests/ring_buffer_bounds_zero.rs
+@@ -0,0 +1,47 @@
++//! The sign of a zero in `RingBuffer::bounds()` does not depend on the order
++//! of the points, the processor or the compiler.
++
++use core::hint::black_box;
++use embedded_charts::data::{Point2D, PointRingBuffer};
++
++/// Sign bits of min_x, max_x, min_y and max_y.
++fn signs(values: &[f32]) -> [bool; 4] {
++    let mut ring: PointRingBuffer<4> = PointRingBuffer::new();
++    for &v in values {
++        ring.push_point(black_box(Point2D::new(v, v))).unwrap();
++    }
++    let b = ring.bounds().unwrap();
++    [b.min_x, b.max_x, b.min_y, b.max_y].map(|v| {
++        assert_eq!(v, 0.0);
++        v.is_sign_negative()
++    })
++}
++
++#[test]
++fn both_zeros_give_minus_zero_to_plus_zero() {
++    for values in [[0.0, -0.0], [-0.0, 0.0]] {
++        assert_eq!(signs(&values), [true, false, true, false], "{values:?}");
++    }
++}
++
++#[test]
++fn one_kind_of_zero_keeps_its_sign() {
++    assert_eq!(signs(&[0.0, 0.0]), [false; 4]);
++    assert_eq!(signs(&[-0.0, -0.0]), [true; 4]);
++}
++
++#[test]
++fn nan_is_still_ignored() {
++    for values in [
++        [f32::NAN, 1.0, 2.0],
++        [1.0, f32::NAN, 2.0],
++        [1.0, 2.0, f32::NAN],
++    ] {
++        let mut ring: PointRingBuffer<4> = PointRingBuffer::new();
++        for v in values {
++            ring.push_point(Point2D::new(v, v)).unwrap();
++        }
++        let b = ring.bounds().unwrap();
++        assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (1.0, 2.0, 1.0, 2.0));
++    }
++}

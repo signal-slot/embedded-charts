@@ -1,0 +1,142 @@
+diff --git a/tests/render_clip_line_extremes.rs b/tests/render_clip_line_extremes.rs
+new file mode 100644
+index 0000000..4ea916f
+--- /dev/null
++++ b/tests/render_clip_line_extremes.rs
+@@ -0,0 +1,136 @@
++//! `ClippingRenderer::clip_line` returns for end points and bounds at the ends
++//! of `i32`, and agrees with the plain formula in `i64` for small values.
++//!
++//! Run it in release too: a debug build panics where a release build hangs.
++
++use std::{sync::mpsc, thread, time::Duration};
++
++use embedded_charts::render::ClippingRenderer;
++use embedded_graphics::{prelude::*, primitives::Rectangle};
++
++const MIN: i32 = i32::MIN;
++const MAX: i32 = i32::MAX;
++const TIME_LIMIT: Duration = Duration::from_secs(10);
++
++/// Clip on another thread, so that a call that never returns fails the test.
++#[track_caller]
++fn assert_returns(start: (i32, i32), end: (i32, i32), origin: (i32, i32), size: (u32, u32)) {
++    let bounds = Rectangle::new(origin.into(), size.into());
++    let (sender, receiver) = mpsc::channel();
++    thread::spawn(move || {
++        sender.send(ClippingRenderer::clip_line(
++            start.into(),
++            end.into(),
++            bounds,
++        ))
++    });
++    let clipped = match receiver.recv_timeout(TIME_LIMIT) {
++        Ok(clipped) => clipped,
++        Err(mpsc::RecvTimeoutError::Timeout) => panic!("clip_line did not return"),
++        Err(mpsc::RecvTimeoutError::Disconnected) => panic!("clip_line panicked"),
++    };
++    for point in clipped.into_iter().flat_map(|(a, b)| [a, b]) {
++        // The far edge may count as inside
++        let inside = |v: i32, origin: i32, size: u32| {
++            (0..=i64::from(size)).contains(&(i64::from(v) - i64::from(origin)))
++        };
++        assert!(
++            inside(point.x, origin.0, size.0) && inside(point.y, origin.1, size.1),
++            "{point:?} is outside {bounds:?}"
++        );
++    }
++}
++
++#[test]
++fn cut_at_the_last_row() {
++    assert_returns((0, 11), (MIN, 10), (0, 0), (10, 10));
++}
++
++#[test]
++fn cut_at_the_first_row() {
++    assert_returns((0, MIN), (1, MAX), (0, 0), (10, MAX as u32));
++}
++
++#[test]
++fn cut_at_the_last_column() {
++    assert_returns(
++        (11, 1 << 30),
++        (10, -(1 << 30)),
++        (0, -(1 << 30)),
++        (10, 1 << 31),
++    );
++}
++
++#[test]
++fn cut_at_the_first_column() {
++    assert_returns((MIN, 0), (MAX, 1), (0, 0), (MAX as u32, 10));
++}
++
++#[test]
++fn a_line_that_used_to_hang() {
++    assert_returns((-1, 10), (1, MIN), (0, 0), (10, 10));
++}
++
++type Line = [(i64, i64); 2];
++
++/// Cohen-Sutherland as in 0.4.0, but in `i64`; `max` is the last coordinate
++/// that counts as inside.
++fn reference([(mut x1, mut y1), (mut x2, mut y2)]: Line, max: (i64, i64)) -> Option<Line> {
++    let code = |x: i64, y: i64| {
++        [y > max.1, y < 0, x > max.0, x < 0]
++            .iter()
++            .fold(0u8, |code, &out| code << 1 | u8::from(out))
++    };
++    loop {
++        let (code1, code2) = (code(x1, y1), code(x2, y2));
++        if code1 | code2 == 0 {
++            return Some([(x1, y1), (x2, y2)]);
++        }
++        if code1 & code2 != 0 {
++            return None;
++        }
++        let out = if code1 != 0 { code1 } else { code2 };
++        let at_y = |y| (x1 + (x2 - x1) * (y - y1) / (y2 - y1), y);
++        let at_x = |x| (x, y1 + (y2 - y1) * (x - x1) / (x2 - x1));
++        let cut = if out & 8 != 0 {
++            at_y(max.1)
++        } else if out & 4 != 0 {
++            at_y(0)
++        } else if out & 2 != 0 {
++            at_x(max.0)
++        } else {
++            at_x(0)
++        };
++        if out == code1 {
++            (x1, y1) = cut;
++        } else {
++            (x2, y2) = cut;
++        }
++    }
++}
++
++#[test]
++fn small_values_agree_with_the_formula_in_i64() {
++    let (width, height) = (7, 5);
++    let bounds = Rectangle::new(Point::zero(), Size::new(width, height));
++    let clip =
++        |a: (i32, i32), b: (i32, i32)| ClippingRenderer::clip_line(a.into(), b.into(), bounds);
++    // 0.4.0 cut one pixel behind the last column and row, a later fix cuts on them
++    let cut = clip((0, 0), (20, 0)).unwrap().1.x;
++    let beyond = i64::from(cut) - i64::from(width);
++    assert!([-1, 0].contains(&beyond), "cut at column {cut}");
++    let max = (i64::from(width) + beyond, i64::from(height) + beyond);
++
++    let points = || (-9..16).flat_map(|x| (-9..14).map(move |y| (x, y)));
++    for a in points() {
++        for b in points() {
++            let wide = |(x, y): (i32, i32)| (i64::from(x), i64::from(y));
++            let clipped = clip(a, b).map(|(p, q)| [(p.x, p.y), (q.x, q.y)].map(wide));
++            assert_eq!(
++                clipped,
++                reference([wide(a), wide(b)], max),
++                "{a:?} to {b:?}"
++            );
++        }
++    }
++}

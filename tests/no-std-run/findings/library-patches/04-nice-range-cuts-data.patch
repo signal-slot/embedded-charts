@@ -1,0 +1,240 @@
+diff --git a/src/axes/range.rs b/src/axes/range.rs
+index e63e1dd..4f9e91f 100644
+--- a/src/axes/range.rs
++++ b/src/axes/range.rs
+@@ -9,7 +9,10 @@
+ 
+ #![allow(unused_imports)] // Allow unused micromath imports in test/doctest environments
+ 
++use crate::axes::traits::nice_multiple;
+ use crate::data::DataBounds;
++#[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
++use crate::math::floor_f32;
+ 
+ /// Configuration for axis range calculation
+ #[derive(Debug, Clone, Copy)]
+@@ -149,7 +152,7 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig)
+                 }
+             };
+             #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
+-            let _magnitude = 1.0; // Simplified for fixed-point and integer math
++            let magnitude = decade_scale(min * config.far_from_zero_margin);
+ 
+             #[cfg(feature = "std")]
+             let result = (min * config.far_from_zero_margin / magnitude).floor() * magnitude;
+@@ -176,7 +179,7 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig)
+                 }
+             };
+             #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
+-            let result = min * config.far_from_zero_margin; // Simplified for fixed-point and integer math
++            let result = floor_f32(min * config.far_from_zero_margin / magnitude) * magnitude;
+             result
+         }
+     } else {
+@@ -214,18 +217,10 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig)
+         }
+     };
+     #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
+-    let magnitude = 1.0; // Simplified for fixed-point and integer math
++    let magnitude = decade_scale(rough_step);
+ 
+     let normalized_step = rough_step / magnitude;
+-    let nice_step = if normalized_step <= 1.0 {
+-        magnitude
+-    } else if normalized_step <= 2.0 {
+-        2.0 * magnitude
+-    } else if normalized_step <= 5.0 {
+-        5.0 * magnitude
+-    } else {
+-        10.0 * magnitude
+-    };
++    let nice_step = nice_multiple(normalized_step) * magnitude;
+ 
+     // Find the first tick at or beyond max
+     #[cfg(feature = "std")]
+@@ -253,12 +248,43 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig)
+         }
+     };
+     #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
+-    let ticks_from_min = ((max - nice_min) / nice_step + 0.5) as i32 as f32; // Simple ceiling for fixed-point and integer math
++    let ticks_from_min = -floor_f32(-((max - nice_min) / nice_step)); // Ceiling
+     let nice_max = nice_min + (ticks_from_min * nice_step);
+ 
+     (nice_min, nice_max)
+ }
+ 
++/// `10^floor(log10(value))` in plain `f32`, for builds without a float backend.
++///
++/// The backends' `Number` cannot do this: `I16F16` and the scaled `i32` hold
++/// neither very large nor very small values. Zero and non-finite values are
++/// returned unchanged, so that the range comes out as with a float backend.
++#[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
++fn decade_scale(value: f32) -> f32 {
++    if value <= 0.0 || !value.is_finite() {
++        return if value < 0.0 { f32::NAN } else { value };
++    }
++    // 10^39 is not an f32, so lift very small values first.
++    let (value, unit) = if value < 1.0e-30 {
++        (value * 1.0e30, 1.0e-30)
++    } else {
++        (value, 1.0)
++    };
++    // Multiply up and divide once: powers of ten up to 10^10 are exact.
++    let mut power = 1.0f32;
++    if value >= 1.0 {
++        while value >= power * 10.0 {
++            power *= 10.0;
++        }
++        power * unit
++    } else {
++        while value * power < 1.0 {
++            power *= 10.0;
++        }
++        unit / power
++    }
++}
++
+ /// Calculate nice axis ranges for both X and Y axes from data bounds
+ ///
+ /// This is a convenience function that applies nice range calculation to both
+diff --git a/src/axes/traits.rs b/src/axes/traits.rs
+index acb63a9..2e5602c 100644
+--- a/src/axes/traits.rs
++++ b/src/axes/traits.rs
+@@ -195,6 +195,20 @@ pub trait AxisValue: Copy + PartialOrd + core::fmt::Display {
+     fn format(&self) -> heapless::String<16>;
+ }
+ 
++/// The 1, 2, 5 or 10 that a step of `normalized` times a power of ten is
++/// rounded up to. Shared by the tick step and the nice axis limits.
++pub(crate) fn nice_multiple(normalized: f32) -> f32 {
++    if normalized <= 1.0 {
++        1.0
++    } else if normalized <= 2.0 {
++        2.0
++    } else if normalized <= 5.0 {
++        5.0
++    } else {
++        10.0
++    }
++}
++
+ /// A "nice" step (1, 2, 5 or 10 times a power of ten) for `value`, whose
+ /// decade is taken from `log_input` (normally `|value|` as a [`Number`]).
+ ///
+@@ -208,15 +222,7 @@ pub(crate) fn nice_decade_step(log_input: Number, value: f32) -> f32 {
+     let scale = f32::from_number(Math::pow(10.0f32.to_number(), magnitude));
+     let normalized = value / scale;
+ 
+-    let nice_normalized = if normalized <= 1.0 {
+-        1.0
+-    } else if normalized <= 2.0 {
+-        2.0
+-    } else if normalized <= 5.0 {
+-        5.0
+-    } else {
+-        10.0
+-    };
++    let nice_normalized = nice_multiple(normalized);
+ 
+     if magnitude >= 0.0f32.to_number() && magnitude <= 10.0f32.to_number() {
+         nice_normalized * scale
+diff --git a/tests/axes_nice_range.rs b/tests/axes_nice_range.rs
+new file mode 100644
+index 0000000..fbc628f
+--- /dev/null
++++ b/tests/axes_nice_range.rs
+@@ -0,0 +1,93 @@
++//! `calculate_nice_range` gives the same limits with every math backend and
++//! without one.
++
++use embedded_charts::axes::range::{calculate_nice_range, presets, RangeCalculationConfig};
++
++#[track_caller]
++fn assert_range(data: (f32, f32), expected: (f32, f32)) {
++    let got = calculate_nice_range(data.0, data.1, RangeCalculationConfig::default());
++    let tolerance = (expected.1 - expected.0) * 1.0e-5;
++    assert!(
++        (got.0 - expected.0).abs() <= tolerance && (got.1 - expected.1).abs() <= tolerance,
++        "{data:?} gives {got:?} instead of {expected:?}"
++    );
++}
++
++#[test]
++fn ordinary_ranges() {
++    assert_range((105.0, 190.0), (90.0, 190.0));
++    assert_range((8.0, 41.0), (0.0, 50.0));
++    assert_range((520.0, 980.0), (400.0, 1000.0));
++    assert_range((0.0, 1004.0), (0.0, 1500.0));
++    assert_range((20.5, 25.5), (10.0, 30.0));
++    assert_range((16_000.0, 82_000.0), (0.0, 100_000.0));
++    assert_range((100_008.0, 100_041.0), (90_000.0, 105_000.0));
++}
++
++#[test]
++fn ranges_below_one() {
++    assert_range((0.0, 0.09), (0.0, 0.1));
++    assert_range((0.0, 0.00095), (0.0, 0.001));
++    assert_range((0.0008, 0.0041), (0.0, 0.005));
++    assert_range((0.0, 1.0e-20), (0.0, 1.0e-20));
++}
++
++#[test]
++fn huge_ranges() {
++    assert_range((2.0e9, 9.0e9), (0.0, 1.0e10));
++    assert_range((0.0, 1.0e20), (0.0, 1.0e20));
++}
++
++#[test]
++fn negative_ranges_and_ranges_across_zero() {
++    assert_range((-5.0, 5.0), (-5.5, 9.5));
++    assert_range((-0.09, -0.01), (-0.099, 0.001));
++    assert_range((-82_000.0, -16_000.0), (-90_200.0, -10_200.0));
++    assert_range((-0.004, 0.009), (-0.0044, 0.0106));
++    assert_range((-50_000.0, 50_000.0), (-55_000.0, 95_000.0));
++    assert_range((-100.0, 0.0), (-110.0, 40.0));
++}
++
++#[test]
++fn every_range_holds_its_data() {
++    let configs = [
++        RangeCalculationConfig::default(),
++        presets::tight(),
++        presets::loose(),
++        presets::time_series(),
++    ];
++    let mut scale = 1.0e-6f32;
++    while scale < 1.0e12 {
++        for low in -20..20 {
++            for width in 1..40 {
++                let (min, max) = (low as f32 * scale, (low + width) as f32 * scale);
++                for config in configs {
++                    let (lo, hi) = calculate_nice_range(min, max, config);
++                    // Room for the rounding of `lo + ticks * step`
++                    let slack = (max - min) * 1.0e-5;
++                    assert!(
++                        lo <= min + slack && hi >= max - slack && lo < hi,
++                        "{min}..{max} gives {lo}..{hi}"
++                    );
++                }
++            }
++        }
++        scale *= 10.0;
++    }
++}
++
++#[test]
++fn non_finite_data_does_not_give_a_finite_range() {
++    for (min, max) in [
++        (0.0, f32::NAN),
++        (f32::NAN, 10.0),
++        (0.0, f32::INFINITY),
++        (f32::NEG_INFINITY, 10.0),
++    ] {
++        let (lo, hi) = calculate_nice_range(min, max, RangeCalculationConfig::default());
++        assert!(
++            !(lo.is_finite() && hi.is_finite()),
++            "{min}..{max} gives {lo}..{hi}"
++        );
++    }
++}

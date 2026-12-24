@@ -1,0 +1,26 @@
+diff --git a/src/chart/gauge.rs b/src/chart/gauge.rs
+index 62d2b55..40a332e 100644
+--- a/src/chart/gauge.rs
++++ b/src/chart/gauge.rs
+@@ -386,8 +386,8 @@ where
+     /// [`MAX_SEGMENT_ANGLE`], more than [`MAX_ARC_SEGMENTS`] segments, or a
+     /// stroke width times segment length beyond what a thick `Line` can
+     /// square in `i32`. A target wider than the span cache's 8192 columns is
+-    /// excluded as well, and so is a build without any math backend, whose
+-    /// sine and cosine are constants.
++    /// excluded as well, and so is a build without any math backend: it
++    /// always draws exact rings.
+     #[inline(never)]
+     fn segments_drawable(&self, center: Point, bounds: Rectangle) -> bool {
+         if !HAS_MATH_BACKEND {
+@@ -1440,8 +1440,8 @@ const MAX_NEEDLE_MASK_EXTENT: i64 = 32 * BAND_ROWS as i64;
+ /// twice that product in `i32` (see [`stroke_width`]).
+ const MAX_STROKE_PRODUCT: u64 = 23_170;
+ 
+-/// Whether a math backend is enabled. Without one the sine and cosine of
+-/// [`crate::math::Math`] are the constants 0 and 1.
++/// Whether a math backend is enabled. Without one [`crate::math::Math`] uses
++/// its own `core`-only sine and cosine, and the arcs are exact rings.
+ const HAS_MATH_BACKEND: bool = cfg!(any(
+     feature = "floating-point",
+     feature = "libm-math",

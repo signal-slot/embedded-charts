@@ -1,0 +1,74 @@
+--- a/src/data/aggregation.rs
++++ b/src/data/aggregation.rs
+@@ -171,9 +171,9 @@ pub enum AggregationStrategy {
+     /// Take the median of X and Y coordinates, each on its own
+     ///
+     /// The values are compared as `f32`, in the order of [`f32::total_cmp`].
+-    /// NaN is not ignored: it sorts above all numbers, or below them if its
+-    /// sign bit is set, and the median is NaN if the middle value, or one of
+-    /// the two middle values, is NaN.
++    /// NaN is not ignored: it sorts above all numbers, whatever its sign bit,
++    /// and the median is NaN if the middle value, or one of the two middle
++    /// values, is NaN.
+     ///
+     /// A coordinate type that holds more than an `f32`, such as a wrapper
+     /// around `i32`, loses that precision here: values that round to the same
+@@ -1208,12 +1208,15 @@ where
+     }
+ }
+ 
+-/// An integer that orders as `f32::total_cmp` orders `value`.
++/// An integer that orders as `f32::total_cmp` orders `value`, with every NaN
++/// as one value above all numbers: the sign of a computed NaN differs between
++/// processors.
+ fn order_key(value: f32) -> i32 {
++    let value = if value.is_nan() { f32::NAN } else { value };
+     flip_negative(value.to_bits() as i32)
+ }
+ 
+-/// The value that [`order_key`] made `key` from, bit for bit.
++/// The value that [`order_key`] made `key` from, bit for bit except for a NaN.
+ fn from_order_key(key: i32) -> f32 {
+     f32::from_bits(flip_negative(key) as u32)
+ }
+--- a/tests/aggregation_median_order.rs
++++ b/tests/aggregation_median_order.rs
+@@ -83,7 +83,9 @@ const PATTERNS: usize = 10;
+ /// The median of `values` by sorting them all.
+ fn reference(values: &[f32]) -> f32 {
+     let mut v = values.to_vec();
+-    v.sort_by(f32::total_cmp);
++    // Every NaN counts as one value above all numbers, whatever its sign bit
++    let key = |v: f32| if v.is_nan() { f32::NAN } else { v };
++    v.sort_by(|a, b| key(*a).total_cmp(&key(*b)));
+     let mid = v.len() / 2;
+     if v.len() % 2 == 1 {
+         return v[mid];
+@@ -97,11 +99,11 @@ fn reference(values: &[f32]) -> f32 {
+     }
+ }
+ 
+-/// Which NaN an addition of two NaNs gives is not specified, so an even group
+-/// only has to agree on being NaN. An odd group returns one of its values.
++/// Every NaN is the same value to the median, so a NaN only has to agree on
++/// being NaN.
+ #[track_caller]
+-fn assert_same(actual: f32, expected: f32, even: bool, context: &str) {
+-    if even && expected.is_nan() {
++fn assert_same(actual: f32, expected: f32, context: &str) {
++    if expected.is_nan() {
+         assert!(actual.is_nan(), "{context}: {actual} is not NaN");
+     } else {
+         assert_eq!(
+@@ -129,9 +131,8 @@ fn check(xs: &[f32], ys: &[f32], groups: usize, context: &str) {
+     let size = xs.len().div_ceil(groups);
+     assert_eq!(out.len(), xs.len().div_ceil(size), "{context}");
+     for ((point, xs), ys) in out.iter().zip(xs.chunks(size)).zip(ys.chunks(size)) {
+-        let even = xs.len() % 2 == 0;
+-        assert_same(point.x, reference(xs), even, context);
+-        assert_same(point.y, reference(ys), even, context);
++        assert_same(point.x, reference(xs), context);
++        assert_same(point.y, reference(ys), context);
+     }
+ }
+ 
