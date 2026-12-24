@@ -46,7 +46,13 @@ The commands are the lines of `commands.txt`. The image contains that file and
 `check.sh` reads it for the host, so both always run the same list. The board
 profile is `frdm-mcxa153`, with its 128x64 one-bit frame buffer (1 KiB). The
 host lines come from chart-bench's example `reference`. No expected value is
-stored.
+stored. `check.sh` wants at least as many `RUN` lines as these commands print
+today (`min_runs`), so that a lost command fails: raise it when you add one.
+
+The image and the host program of the last build are removed before each build,
+so a build that puts its result elsewhere fails instead of testing old files.
+The script unsets `CARGO_BUILD_TARGET`, `RUSTFLAGS`,
+`CARGO_ENCODED_RUSTFLAGS` and `CDPATH`.
 
 ## Output
 
@@ -72,4 +78,6 @@ not run.
 `--self-test` builds images with a panic, an unaligned load, an endless
 recursion and an endless loop (the `inject-*` features), and edits the output of
 a good run: each compared field, a missing `RUN` line, a missing `END`, another
-backend and no output. Each must fail, for the expected reason.
+backend and no output. It also deletes a command from both sides, cuts the log
+inside its `SIZE` line, and lets a build that writes nothing find the files of
+an earlier one. Each must fail, for the expected reason.
