@@ -148,7 +148,10 @@ A calibration section can carry the rectangle, read with `--screen` like
    for the first crossing of the level halfway between surroundings and panel
    black, fit a line (total least squares, then again without points more
    than 1.5 px off) and intersect neighbouring lines. A refinement that fails
-   or moves a corner too far is dropped and the coarse quad kept.
+   or moves a corner too far is dropped and the coarse quad kept. When that
+   leaves the coarse corners in use, one warning line goes to stderr: do not
+   save them as a calibration; `--calibration` or `--corners` gives a reliable
+   result.
 
 On the synthetic 1280x960 tests the corners come out within about 0.6 px.
 
