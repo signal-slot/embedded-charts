@@ -50,8 +50,8 @@
 use core::fmt::Write;
 use core::hint::black_box;
 
-use embedded_charts::axes::traits::AxisValue;
 use embedded_charts::axes::scale::{LinearScale, ScaleConfig, ScaleTransform};
+use embedded_charts::axes::traits::AxisValue;
 use embedded_charts::data::bounds::DataBounds;
 
 fn run(out: &mut impl Write) -> core::fmt::Result {
