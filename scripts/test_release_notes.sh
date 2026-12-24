@@ -8,6 +8,11 @@
 
 set -euo pipefail
 
+# The caller's locale must not reach the tools run here: bash warns about one
+# that is not installed, and that lands in the messages the tests compare. The
+# last case sets other locales for the script itself.
+export LC_ALL=C
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=$root/scripts/release_notes.sh
 url=https://github.com/signal-slot/embedded-charts/blob/v9.9.9/docs/CHANGELOG.md
@@ -323,11 +328,15 @@ for pad in '' x xx xxx xxxx; do
 done
 
 # The caller's locale must not change the result.
-case_name="locales"
 for changelog in "$work/long.md" "$work/utf8.md"; do
   LC_ALL=C bash "$script" 9.9.9 "$changelog" "$url" > "$work/c" 2> /dev/null || fail "failed under C"
-  LC_ALL=C.UTF-8 bash "$script" 9.9.9 "$changelog" "$url" > "$work/u" 2> /dev/null || fail "failed under C.UTF-8"
-  cmp -s "$work/c" "$work/u" || fail "C and C.UTF-8 differ"
+  # ja_JP.UTF-8 is usually not installed; "" sets no locale variable at all.
+  for locale in LC_ALL=C.UTF-8 LC_ALL=ja_JP.UTF-8 LC_CTYPE=C.UTF-8 LANG=C.UTF-8 ''; do
+    case_name="locale '$locale'"
+    env -u LC_ALL -u LC_CTYPE -u LANG ${locale:+"$locale"} \
+      bash "$script" 9.9.9 "$changelog" "$url" > "$work/other" 2> /dev/null || fail "the script failed"
+    cmp -s "$work/c" "$work/other" || fail "differs from the result under C"
+  done
 done
 
 if [ "$failures" -ne 0 ]; then
