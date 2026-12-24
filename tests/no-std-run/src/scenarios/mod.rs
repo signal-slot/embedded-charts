@@ -8,5 +8,6 @@ pub mod bars;
 pub mod dashboard;
 pub mod data;
 pub mod interact;
+pub mod library;
 pub mod lines;
 pub mod round;
