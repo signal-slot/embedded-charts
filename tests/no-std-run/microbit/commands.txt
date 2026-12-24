@@ -1,0 +1,2 @@
+std
+run kind=pie n=7 radius=20
