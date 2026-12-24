@@ -737,19 +737,45 @@ mod scatter {
     }
 
     /// In palette steps. One for rounding the index down; `floating-point` adds
-    /// the error of `micromath`'s square root, which is between 1 and
-    /// `3 / (2 * sqrt(2))` = 1.0607 times the exact one. The ratio of two such
-    /// roots is off by at most that factor, which is up to
-    /// `15 * (1 - 1 / 1.0607)` = 0.86 steps in a palette of 16.
+    /// the error of `micromath`'s square root, which halves the bit pattern of
+    /// the number. It documents an average deviation of about 5 %; the result
+    /// is between 1 and `3 / (2 * sqrt(2))` = 1.0607 times the exact one. The
+    /// library divides two such roots, so the ratio is off by at most that
+    /// factor either way, which is up to `15 * (1 - 1 / 1.0607)` = 0.86 steps
+    /// in a palette of 16. The other backends keep the limit of one step.
     const DISTANCE_STEPS: f64 = if cfg!(feature = "floating-point") {
         ONE_PIXEL + 15.0 * (1.0 - 2.0 * std::f64::consts::SQRT_2 / 3.0)
     } else {
         ONE_PIXEL
     };
 
+    /// `set` with its largest y moved to its last point, which has the largest
+    /// x. The corner (largest x, largest y) is then a point of the data.
+    fn peak_last(set: &Set) -> Set {
+        let mut y = set.y;
+        let peak = (0..y.len()).max_by(|&a, &b| y[a].total_cmp(&y[b])).unwrap();
+        let last = y.len() - 1;
+        y.swap(peak, last);
+        Set { y, ..*set }
+    }
+
+    /// In place of [`NEGATIVE`], whose x values are all negative: negative
+    /// values on both axes, with the corner still the farthest point.
+    const MIXED_SIGNS: Set = Set {
+        name: "negative values",
+        x: [-6.0, -5.0, -2.0, 0.0, 3.0, 6.0],
+        y: [-4.0, 3.0, -2.0, 1.0, -5.0, 8.0],
+    };
+
     /// The colour follows the distance from the origin, relative to that of
-    /// the corner (largest x, largest y) and at most 1.
+    /// the farthest point and at most 1. In the data sets used here that is
+    /// the point at the corner (largest x, largest y).
     fn check_distance(set: &Set) {
+        let set = &if set.name == NEGATIVE.name {
+            MIXED_SIGNS
+        } else {
+            peak_last(set)
+        };
         let colors: Vec<Rgb565> = (0..16).map(|i| Rgb565::new(31, i * 4, 0)).collect();
         let chart: ScatterChart<Rgb565> = ScatterChart::builder()
             .point_shape(PointShape::Square)
@@ -767,6 +793,15 @@ mod scatter {
             f64::INFINITY
         };
         let corner = min_max(&set.x).1.hypot(min_max(&set.y).1);
+        // Holds for a library that measures against the corner and for one
+        // that measures against the farthest point.
+        let farthest = set
+            .x
+            .iter()
+            .zip(&set.y)
+            .map(|(&x, &y)| f64::from(x).hypot(f64::from(y)))
+            .fold(0.0, f64::max);
+        assert_eq!(corner, farthest, "{}", set.name);
         for (i, (_, color)) in markers.iter().enumerate().take(set.y.len()) {
             let distance = f64::from(set.x[i]).hypot(f64::from(set.y[i]));
             let want = (distance / corner).min(1.0) * 15.0;
