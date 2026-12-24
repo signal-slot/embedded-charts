@@ -18,7 +18,9 @@
 # Usage: scripts/package_check.sh [--list-only] [--allow-dirty]
 #   --list-only    run step 1 only
 #   --allow-dirty  package uncommitted changes too
-# Env: CARGO_TARGET_DIR  target dir, kept (default: in the scratch directory)
+# Env: CARGO_TARGET_DIR  target dir, kept (default: in the scratch directory);
+#                        the unpacked crate is built again, not taken from an
+#                        earlier run
 #      TMPDIR            parent of the scratch directory, outside the
 #                        repository (default: /tmp)
 # Needs: the thumbv6m-none-eabi target for step 5.
