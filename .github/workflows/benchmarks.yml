@@ -191,33 +191,43 @@ jobs:
     - name: Analyze library size and dependencies
       shell: bash
       run: |
-        echo "## Library Size and Dependency Analysis" > memory-report.md
-        echo "" >> memory-report.md
+        {
+          echo "## Library Size and Dependency Analysis"
+          echo ""
+        } > memory-report.md
 
         # Build examples with different feature combinations to analyze memory usage
         echo "### Default features - Example builds" >> memory-report.md
         cargo build --release --examples
-        echo "Example binaries built successfully" >> memory-report.md
-        echo "" >> memory-report.md
+        {
+          echo "Example binaries built successfully"
+          echo ""
 
-        echo "### Minimal embedded features (integer-math, crate built no_std)" >> memory-report.md
-        echo "Feature set: integer-math, minimal-memory" >> memory-report.md
+          echo "### Minimal embedded features (integer-math, crate built no_std)"
+          echo "Feature set: integer-math, minimal-memory"
+        } >> memory-report.md
         cargo check --release --no-default-features --features "integer-math,minimal-memory" 2>&1 | tee -a memory-report.md
-        echo "" >> memory-report.md
+        {
+          echo ""
 
-        echo "### Balanced embedded features (fixed-point, crate built no_std)" >> memory-report.md
-        echo "Feature set: fixed-point, basic-charts" >> memory-report.md
+          echo "### Balanced embedded features (fixed-point, crate built no_std)"
+          echo "Feature set: fixed-point, basic-charts"
+        } >> memory-report.md
         cargo check --release --no-default-features --features "fixed-point,basic-charts" 2>&1 | tee -a memory-report.md
-        echo "" >> memory-report.md
+        {
+          echo ""
 
-        echo "### Full embedded features (no_std + floating-point)" >> memory-report.md
-        echo "Feature set: no_std, floating-point, scatter, gauge" >> memory-report.md
+          echo "### Full embedded features (no_std + floating-point)"
+          echo "Feature set: no_std, floating-point, scatter, gauge"
+        } >> memory-report.md
         cargo check --release --no-default-features --features "no_std,floating-point,scatter,gauge" 2>&1 | tee -a memory-report.md
-        echo "" >> memory-report.md
+        {
+          echo ""
 
-        echo "### Dependency analysis" >> memory-report.md
-        echo "Dependency tree for minimal configuration:" >> memory-report.md
-        cargo tree --no-default-features --features "integer-math,minimal-memory" >> memory-report.md
+          echo "### Dependency analysis"
+          echo "Dependency tree for minimal configuration:"
+          cargo tree --no-default-features --features "integer-math,minimal-memory"
+        } >> memory-report.md
 
     - name: Upload memory analysis
       uses: actions/upload-artifact@v7
