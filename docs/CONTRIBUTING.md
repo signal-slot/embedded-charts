@@ -240,7 +240,69 @@ Releases follow semantic versioning:
 - **Minor (0.x.0):** New features, non-breaking changes; before 1.0, also breaking changes
 - **Major (x.0.0):** Breaking changes, from 1.0 on
 
-See [release.yml](../.github/workflows/release.yml) for the complete release process.
+Pushing a `v*` tag starts [release.yml](../.github/workflows/release.yml),
+which publishes to crates.io. A published version cannot be replaced or
+removed, only yanked. Before pushing the tag:
+
+1. **Choose the version** by [POLICY.md](POLICY.md). A patch release must not
+   contain breaking changes, raise the minimum Rust version or raise the minimum
+   version of a public dependency.
+
+2. **Set the version** in `Cargo.toml`, then update every `Cargo.lock` that
+   records it (the nested crates are built with `--locked`):
+   ```bash
+   for lock in $(git grep -l '^name = "embedded-charts"$' -- '*Cargo.lock'); do
+     cargo update -p embedded-charts --manifest-path "$(dirname "$lock")/Cargo.toml"
+   done
+   ```
+
+3. **Date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
+   `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
+   `## [Unreleased]` above it. The release notes are the section whose heading
+   starts with `## [X.Y.Z]`. Update the comparison links at the end of the file.
+
+4. **Update the other places that name the version.** Find them with:
+   ```bash
+   git grep -nE '\b0\.4(\.0)?"|v0\.4\.0|for 0\.4\.0|0\.4\.0\)|next release' -- README.md src examples docs/MIGRATION.md ':!*.lock'
+   ```
+   Replace `0.4` in the pattern with the last release. At 0.4.0 these are:
+   - `README.md`: the dependency snippets, and the paragraph and docs.rs link
+     about what the released version lacks
+   - `src/lib.rs`: the dependency snippets in the crate documentation
+   - `examples/boards/rp2040-st7789/README.md` and
+     `examples/boards/stm32f4-ssd1306/README.md`
+   - `examples/memory_report.rs`: the printed title
+   - `docs/MIGRATION.md`: the title ("to the next release")
+
+5. **Commit and check.** Run the review commands listed under Development Setup,
+   then look through the files that will be published and compare the API with
+   the last release (`cargo install cargo-semver-checks --locked`):
+   ```bash
+   cargo package --list
+   cargo semver-checks check-release --baseline-version 0.4.0 --release-type minor
+   cargo semver-checks check-release --baseline-version 0.4.0 --release-type minor --all-features
+   ```
+   Keep `--release-type minor`: without it, a new `0.x.0` version skips every
+   check. A failure is a breaking change: list it under "Breaking changes" in
+   the changelog, and do not release it as a patch.
+
+6. **Wait for green CI** on the release commit on `main`. release.yml does not
+   check this.
+
+7. **Tag that commit and push the tag:**
+   ```bash
+   git tag vX.Y.Z <commit>
+   git push origin vX.Y.Z
+   ```
+
+The workflow then:
+
+1. checks that the tag matches `Cargo.toml`, formatting, Clippy, tests, `no_std`
+   builds, feature combinations, the security audit and the docs.rs build
+2. creates the GitHub release from the changelog section (a missing section only
+   warns and gives generic notes)
+3. runs `cargo publish`, and alongside it builds and attaches the release archives
+4. checks that crates.io serves the new version and that a new project can use it
 
 ## 📄 License
 
