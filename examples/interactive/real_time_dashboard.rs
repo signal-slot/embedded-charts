@@ -9,6 +9,10 @@
 
 use embedded_charts::prelude::*;
 use embedded_graphics::prelude::*;
+use embedded_graphics::{
+    mono_font::{iso_8859_1::FONT_6X10, MonoTextStyle},
+    text::Text,
+};
 #[allow(unused_imports)]
 use std::time::Duration;
 use std::time::Instant;
@@ -97,36 +101,32 @@ impl IoTDashboard {
         // Use professional colors from common configuration
         let colors = configs::professional_colors();
 
-        // Create temperature chart (crimson theme) with legend
+        // Create temperature chart (crimson theme)
         let temperature_chart = LineChart::builder()
             .line_color(colors[1]) // Crimson
             .line_width(2)
             .with_title("Temperature (°C)")
-            // Note: Legend support will be added in a future version
             .build()?;
 
-        // Create humidity chart (steel blue theme) with legend
+        // Create humidity chart (steel blue theme)
         let humidity_chart = LineChart::builder()
             .line_color(colors[0]) // Steel Blue
             .line_width(2)
             .with_title("Humidity (%)")
-            // Note: Legend support will be added in a future version
             .build()?;
 
-        // Create pressure chart (lime green theme) with legend
+        // Create pressure chart (lime green theme)
         let pressure_chart = LineChart::builder()
             .line_color(colors[2]) // Lime Green
             .line_width(2)
             .with_title("Pressure (hPa)")
-            // Note: Legend support will be added in a future version
             .build()?;
 
-        // Create air quality chart (dark orange theme) with legend
+        // Create air quality chart (dark orange theme)
         let air_quality_chart = LineChart::builder()
             .line_color(colors[3]) // Dark Orange
             .line_width(2)
             .with_title("Air Quality Index")
-            // Note: Legend support will be added in a future version
             .build()?;
 
         Ok(Self {
@@ -154,18 +154,11 @@ impl IoTDashboard {
         self.air_quality_data
             .push(Point2D::new(reading.timestamp, reading.air_quality))?;
 
-        // Keep only last 50 points for real-time display
-        // Keep only last 50 points for real-time display
-        if self.temperature_data.len() > 50 {
-            // For this demo, we'll just clear when we get too many points
-            // In a real implementation, you'd use a sliding window
-            if self.temperature_data.len() > 100 {
-                self.temperature_data.clear();
-                self.humidity_data.clear();
-                self.pressure_data.clear();
-                self.air_quality_data.clear();
-            }
-        }
+        // Keep only the last 50 points for real-time display
+        keep_last(&mut self.temperature_data, 50)?;
+        keep_last(&mut self.humidity_data, 50)?;
+        keep_last(&mut self.pressure_data, 50)?;
+        keep_last(&mut self.air_quality_data, 50)?;
 
         Ok(())
     }
@@ -209,8 +202,33 @@ impl IoTDashboard {
             )?;
         }
 
+        // The line chart draws no title, so label the panels here
+        let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
+        for (label, viewport) in [
+            ("Temperature (°C)", viewports.temp_viewport),
+            ("Humidity (%)", viewports.humidity_viewport),
+            ("Pressure (hPa)", viewports.pressure_viewport),
+            ("Air Quality Index", viewports.air_quality_viewport),
+        ] {
+            Text::new(label, viewport.top_left - Point::new(0, 6), style)
+                .draw(display)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
+
         Ok(())
     }
+}
+
+/// Drop the oldest points until at most `count` are left
+fn keep_last(series: &mut StaticDataSeries<Point2D, 256>, count: usize) -> ChartResult<()> {
+    if series.len() > count {
+        let mut kept = StaticDataSeries::new();
+        for point in series.iter().skip(series.len() - count) {
+            kept.push(point)?;
+        }
+        *series = kept;
+    }
+    Ok(())
 }
 
 /// Simulate sensor readings with realistic patterns
@@ -286,6 +304,11 @@ fn main() -> ChartResult<()> {
                 viewports = DashboardViewports::new(current_size);
             }
 
+            // After two simulated minutes the last picture stays on screen
+            if time > 120.0 {
+                return dashboard.render(display, &viewports);
+            }
+
             // Generate new sensor reading
             let reading = simulate_sensor_reading(time);
 
@@ -307,7 +330,7 @@ fn main() -> ChartResult<()> {
             // Advance time
             time += time_step;
 
-            // Exit condition (for demo purposes, run for 2 minutes)
+            // Say once that the simulation is over
             if time > 120.0 {
                 println!("\n✅ Dashboard simulation completed!");
                 println!("🎯 Demonstrated features:");
@@ -316,7 +339,6 @@ fn main() -> ChartResult<()> {
                 println!("  • Realistic sensor data simulation");
                 println!("  • 2x2 grid layout");
                 println!("  • Color-coded metrics");
-                return Ok(()); // Stop animation
             }
 
             Ok(()) // Continue animation
@@ -339,6 +361,26 @@ mod tests {
         let dashboard = IoTDashboard::new().unwrap();
         assert_eq!(dashboard.temperature_data.len(), 0);
         assert_eq!(dashboard.humidity_data.len(), 0);
+    }
+
+    #[test]
+    fn test_keeps_the_last_50_readings() {
+        let mut dashboard = IoTDashboard::new().unwrap();
+        for i in 0..120 {
+            let reading = simulate_sensor_reading(i as f32);
+            dashboard.add_reading(reading).unwrap();
+        }
+
+        for series in [
+            &dashboard.temperature_data,
+            &dashboard.humidity_data,
+            &dashboard.pressure_data,
+            &dashboard.air_quality_data,
+        ] {
+            assert_eq!(series.len(), 50);
+            assert_eq!(series.iter().next().unwrap().x, 70.0);
+            assert_eq!(series.iter().last().unwrap().x, 119.0);
+        }
     }
 
     #[test]

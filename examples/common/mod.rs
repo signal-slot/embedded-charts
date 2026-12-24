@@ -212,10 +212,10 @@ pub mod configs {
             Rgb565::new(8, 16, 31), // Blue
             Rgb565::new(8, 31, 8),  // Green
             Rgb565::new(20, 8, 31), // Purple
-            Rgb565::new(31, 20, 8), // Orange
+            Rgb565::new(31, 41, 0), // Orange
             Rgb565::new(8, 31, 31), // Cyan
             Rgb565::new(31, 8, 20), // Magenta
-            Rgb565::new(20, 20, 8), // Yellow
+            Rgb565::new(31, 56, 0), // Yellow
         ]
     }
 
