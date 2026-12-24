@@ -63,9 +63,9 @@ body:
       options:
         - std (desktop/server)
         - no_std (embedded)
-        - small-mcu (<64KB RAM)
-        - medium-mcu (128-512KB RAM)
-        - large-mcu (>512KB RAM)
+        - Board with less than 64 KB RAM
+        - Board with 64-512 KB RAM
+        - Board with more than 512 KB RAM
         - All environments
     validations:
       required: true
