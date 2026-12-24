@@ -48,6 +48,8 @@ jobs:
           echo "Version mismatch between Cargo.toml ($CARGO_VERSION) and git tag ($TAG_VERSION)"
           exit 1
         fi
+    - name: Test the release notes script
+      run: bash scripts/test_release_notes.sh
 
   formatting-check:
     name: Formatting Check
@@ -211,28 +213,7 @@ jobs:
       env:
         VERSION: ${{ steps.get_version.outputs.version }}
         CHANGELOG_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/CHANGELOG.md
-      run: |
-        # Extract changelog for this version from docs/CHANGELOG.md
-        if [ -f "docs/CHANGELOG.md" ]; then
-          # Try to extract the section for this version
-          # Print from this version's heading up to (not including) the next version heading
-          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { p = 1; print; next } p && /^## \[?[0-9]/ { exit } p' docs/CHANGELOG.md > release_notes.md
-          
-          # If no specific version section found, use a generic message
-          if [ ! -s release_notes.md ]; then
-            echo "::warning::docs/CHANGELOG.md has no section for $VERSION; using generic release notes"
-            printf 'Release %s\n\nSee [CHANGELOG.md](%s) for details.\n' "$VERSION" "$CHANGELOG_URL" > release_notes.md
-          fi
-        else
-          # No changelog file, create basic release notes
-          echo "Release $VERSION" > release_notes.md
-          echo "" >> release_notes.md
-          echo "## Changes" >> release_notes.md
-          echo "" >> release_notes.md
-          echo "This release includes various improvements and bug fixes." >> release_notes.md
-          echo "" >> release_notes.md
-          echo "For detailed information, see the commit history." >> release_notes.md
-        fi
+      run: bash scripts/release_notes.sh "$VERSION" docs/CHANGELOG.md "$CHANGELOG_URL" release_notes.md
     
     - name: Create Release
       uses: softprops/action-gh-release@v3
