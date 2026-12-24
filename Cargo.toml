@@ -11,7 +11,7 @@ documentation = "https://docs.rs/embedded-charts"
 keywords = ["embedded", "graphics", "graph", "charts", "no_std"]
 categories = ["embedded", "graphics", "visualization"]
 readme = "README.md"
-# Keep generated reports and README images out of the published crate
+# Keep generated reports, README images and internal documents out of the published crate
 exclude = [
     "coverage_report/",
     "lcov.info",
@@ -23,6 +23,12 @@ exclude = [
     "docs/API_REVIEW.md",
     "deny.toml",
     "ROADMAP.md",
+    ".gitignore",
+    "docs/BENCHMARK_TRACKING.md",
+    "docs/CONTRIBUTING.md",
+    "docs/FEATURE_SWEEP.md",
+    "docs/STACK_AND_DRAW_CALLS.md",
+    "docs/STACK_DATA_PATHS.md",
 ]
 
 [package.metadata.docs.rs]
