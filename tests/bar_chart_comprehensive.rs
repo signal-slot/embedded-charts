@@ -1,5 +1,4 @@
 //! Comprehensive test suite for chart/bar.rs
-//! Target: Increase coverage from 33% to 70%
 //!
 //! This test suite covers:
 //! - Bar chart creation and configuration

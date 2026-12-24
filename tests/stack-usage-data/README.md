@@ -4,7 +4,7 @@ Measures, without a board, how much stack the library's non-drawing paths
 need: the data pipeline in `src/data/` (ring buffer, sliding windows,
 streaming, aggregation and downsampling, bounds), `src/animation.rs` and
 `src/interaction.rs` (hit testing, zoom/pan). It applies the board-run lesson
-(stack use too large for 24 KiB MCUs) to the rest of the library (plan #522).
+(stack use too large for 24 KiB MCUs) to the rest of the library.
 It is a sibling of `tests/stack-usage-charts` with the same method, copied
 rather than shared, so the numbers compare with that crate's tables.
 
@@ -105,7 +105,7 @@ and the candidates'
 
 The config structs are set up as `Default::default()` plus field
 assignments rather than struct literals, so the crate keeps building when
-they become `#[non_exhaustive]` (plan #464).
+they become `#[non_exhaustive]`.
 
 ## Method
 

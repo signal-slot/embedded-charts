@@ -137,7 +137,7 @@ no board was measured after the changes. The bar6 numbers in this section
 are earlier measurements too: the bar picture changed when bars began to
 start at zero.
 
-Note on the rows of this table against the first "After" run of plan #504
+Note on the rows of this table against the first "After" run
 (commit `e529bba`, which measured line32/bar6/pie5 at 3700/2352/3424
 bytes): the frame hashes are unchanged (`0072c9ca`, `20baa026`,
 `1d158da2`), line32 is 16 bytes and pie5 64 bytes lower, and bar6 is
@@ -150,7 +150,7 @@ function, and raised bar6 by 32 bytes to 2384; the notes below say how
 it came down. Bar output is pixel-identical throughout.
 
 bar6 then came down to 2232 bytes (fnv `20baa026`, 1788 lit), from 2384 on the
-tip before plan #504's fix-bar6-cold-split item, re-measured with
+tip before the change below, re-measured with
 `scripts/stack_usage.sh` on QEMU 8.2.2 on 2026-12-20; the row in the
 table above has the new number. `BarChart::draw_bar` now fills each bar
 with `target.fill_solid(&bar_rect, color)` instead of drawing a fill-only
@@ -289,9 +289,8 @@ plus these scenarios, with the toolchain and QEMU of the baseline (rustc
 In the same run line32/bar6/pie5 measured 3628/2360/3672 bytes with
 fnv 0072c9ca/20baa026/1d158da2 and lit 371/1788/1521, as on `735cdf9`
 without these changes. The bar picture has since changed, when bars began to
-start at zero. (The "After" table above has 3684/2232/3360, measured on the tip of
-plan #504, after the later library changes; the hashes and lit counts are
-the same. Against 3628/2360/3672 line32 is 56 bytes higher, which is a
+start at zero. (The "After" table above has 3684/2232/3360, measured after the later
+library changes; the hashes and lit counts are the same. Against 3628/2360/3672 line32 is 56 bytes higher, which is a
 handful of temporaries more in the inlined draw path; bar6 is 128 bytes
 lower (the bars are filled with `fill_solid`, see the note under "After")
 and pie5 312 bytes lower.)
@@ -342,9 +341,8 @@ function's frame holds the series (2092), the chart and whatever of
 ## Anti-aliased and smoothed paths: before and after
 
 Before is commit `6cb671b` (the parent of `6531b89`, the first fix), after
-is the tip of plan #504 (after fix-series-iter-copy, fix-pie-seams and
-fix-aa-line-calls); both measured with `scripts/stack_usage.sh` on the
-same toolchain and QEMU 8.2.2, on 2026-12-20. The fixes: the smoothed line
+is the tip after the three fixes below; both measured with
+`scripts/stack_usage.sh` on the same toolchain and QEMU 8.2.2, on 2026-12-20. The fixes: the smoothed line
 streams its Catmull-Rom points instead of buffering them (`6531b89`), the
 anti-aliased polyline is drawn as row spans (`3fec978`) through whichever
 emitter needs fewer calls per row, the anti-aliased pie and donut draw
