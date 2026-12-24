@@ -1,7 +1,7 @@
 //! Multi-Series Dashboard - Interactive Category
 //!
-//! This example demonstrates advanced features with multiple data series,
-//! real-time updates, and interactive elements.
+//! This example draws four data series on one chart with a legend and
+//! animates them by sliding a 40-point window along the data.
 //!
 //! Run with: cargo run --example multi_series_dashboard --features std
 

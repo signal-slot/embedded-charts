@@ -1,6 +1,6 @@
 //! Memory usage report for embedded-charts
 //!
-//! Run with: cargo run --example memory_report --release
+//! Run with: cargo run --example memory_report --release --features advanced-charts
 
 #![allow(clippy::uninlined_format_args)]
 
