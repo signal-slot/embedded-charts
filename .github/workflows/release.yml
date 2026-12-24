@@ -359,6 +359,10 @@ jobs:
   # Publish to crates.io
   publish-crates:
     name: Publish to crates.io
+    # Protects the registry token only once the owner has given this environment
+    # rules (a reviewer, v* tags only) and moved the secret into it. Without
+    # that, GitHub creates it without rules and the job runs as before.
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Publishing cannot be undone, so it comes after everything that can fail
