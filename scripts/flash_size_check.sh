@@ -17,6 +17,12 @@
 #   line-twice     two line charts, one draw call each
 #   bar            one bar chart
 #   line-bar-pie   a line, a bar and a pie chart
+#   scatter        one scatter chart without axes, grid or connections, built
+#                  before the data is filled
+#
+# The scatter program is built separately, with the library's scatter feature
+# added: enabling it for all programs would change the sizes of the others by a
+# few bytes.
 #
 # Options:
 #
@@ -54,7 +60,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 targets=(thumbv6m-none-eabi thumbv7em-none-eabihf)
 opts=(s z)
-programs=(line line-twice bar line-bar-pie)
+programs=(line line-twice bar line-bar-pie scatter)
 max_names=()
 max_bytes=()
 
@@ -187,6 +193,12 @@ publish = false
 embedded-charts = { path = "$repo_toml", default-features = false, features = ["no_std", "basic-charts"] }
 embedded-graphics = { version = "0.8", default-features = false }
 cortex-m-rt = "0.7"
+
+# Skipped by a build without this feature; see the second build below.
+[[bin]]
+name = "scatter"
+path = "src/bin/scatter.rs"
+required-features = ["embedded-charts/scatter"]
 
 [workspace]
 
@@ -393,6 +405,17 @@ program line-bar-pie <<'EOF'
     let _ = black_box(pie.draw(&data, &config, common::viewport(), &mut fb));
 EOF
 
+program scatter <<'EOF'
+    let Ok(scatter) = ScatterChart::<BinaryColor>::builder()
+        .point_color(BinaryColor::On)
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let _ = black_box(scatter.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
 # Flags and profile overrides from the environment would change the sizes; an
 # inline threshold in particular hides what this script is meant to show. An
 # empty CARGO_ENCODED_RUSTFLAGS also overrides rustflags from cargo config.
@@ -420,6 +443,9 @@ for target in "${targets[@]}"; do
         echo "building for $target at opt-level $opt..." >&2
         CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$work/target" \
             cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" >&2
+        CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$work/target" \
+            cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" \
+            --features embedded-charts/scatter --bin scatter >&2
         out="$work/target/$target/release"
         empty="$(flash_size "$out/empty")" || usage_error "no .text in $out/empty"
         for p in "${programs[@]}"; do
