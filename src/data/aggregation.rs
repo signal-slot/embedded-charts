@@ -89,6 +89,7 @@
 //! - LTTB does not pick a point with a NaN or infinite coordinate while its
 //!   bucket has a finite one that is not in the output yet, and leaves such
 //!   points out of the average that it compares with. The first and the last point are kept as they are.
+//! - `Median` does not ignore NaN: see [`AggregationStrategy::Median`].
 //!
 //! # Memory Efficiency
 //!
@@ -167,7 +168,18 @@ pub enum AggregationStrategy {
     /// Take the mean (average) of X and Y coordinates; a NaN in one of them makes
     /// that coordinate of the result NaN
     Mean,
-    /// Take the median of X and Y coordinates
+    /// Take the median of X and Y coordinates, each on its own
+    ///
+    /// The values are compared as `f32`, in the order of [`f32::total_cmp`].
+    /// NaN is not ignored: it sorts above all numbers, or below them if its
+    /// sign bit is set, and the median is NaN if the middle value, or one of
+    /// the two middle values, is NaN.
+    ///
+    /// A coordinate type that holds more than an `f32`, such as a wrapper
+    /// around `i32`, loses that precision here: values that round to the same
+    /// `f32` count as equal. A group of odd size returns the first of the values
+    /// equal to the middle one, which may not be the exact median; a group of
+    /// even size calculates the midpoint in `f32`.
     Median,
     /// Currently the same as [`Self::Max`]: take the point with maximum Y value.
     /// Despite the name, the minimum is not kept. To keep both extremes,
@@ -192,9 +204,17 @@ pub enum AggregationStrategy {
 pub struct AggregationConfig {
     /// Strategy to use for combining data points
     pub strategy: AggregationStrategy,
-    /// Target number of points after aggregation
+    /// Target number of points after aggregation; 0 counts as 1
+    ///
+    /// With [`Self::preserve_endpoints`] on (the default) the output can hold up
+    /// to two points more than this.
     pub target_points: usize,
     /// Whether to preserve first and last points exactly
+    ///
+    /// The two are added to the groups made from the points between them, so
+    /// the output can hold more than [`Self::target_points`]: 10 points with a
+    /// target of 5 give 6. A capacity of `target_points + 2` is always enough
+    /// (3 for a target of 0).
     pub preserve_endpoints: bool,
     /// Minimum number of source points required for aggregation
     pub min_group_size: usize,
@@ -214,7 +234,8 @@ impl AggregationConfig {
         self
     }
 
-    /// Sets `target_points`.
+    /// Sets `target_points`. The output can hold more points than this, see
+    /// [`Self::preserve_endpoints`](field@Self::preserve_endpoints).
     #[must_use]
     pub fn with_target_points(mut self, target_points: usize) -> Self {
         self.target_points = target_points;
@@ -337,6 +358,32 @@ pub trait DataAggregation: DataSeries {
     ///
     /// # Returns
     /// A new data series with aggregated points
+    ///
+    /// # Errors
+    /// [`DataError::BufferFull`] if the output does not fit in `N` points. With
+    /// [`AggregationConfig::preserve_endpoints`] on (the default) it can need
+    /// up to two more than [`AggregationConfig::target_points`] (3 for a target
+    /// of 0):
+    ///
+    /// ```
+    /// use embedded_charts::prelude::*;
+    /// use embedded_charts::data::aggregation::*;
+    /// use embedded_charts::error::DataError;
+    ///
+    /// let mut data: StaticDataSeries<Point2D, 16> = StaticDataSeries::new();
+    /// for i in 0..15 {
+    ///     data.push(Point2D::new(i as f32, i as f32))?;
+    /// }
+    /// let config = AggregationConfig::new().with_target_points(5);
+    ///
+    /// // The first point, five groups and the last point
+    /// let out: StaticDataSeries<_, 7> = data.aggregate(&config)?;
+    /// assert_eq!(out.len(), 7);
+    ///
+    /// let too_small = data.aggregate::<6>(&config);
+    /// assert_eq!(too_small.err(), Some(DataError::BufferFull));
+    /// # Ok::<(), DataError>(())
+    /// ```
     fn aggregate<const N: usize>(
         &self,
         config: &AggregationConfig,
@@ -510,7 +557,8 @@ where
     /// Aggregate into a caller-owned series; `out` is cleared first.
     ///
     /// Same result as [`DataAggregation::aggregate`] without a by-value return.
-    /// On error `out` holds the points written so far.
+    /// On error `out` holds the points written so far. For the capacity `N` that
+    /// `out` needs, see [`AggregationConfig::preserve_endpoints`].
     pub fn aggregate_into<const N: usize>(
         &self,
         config: &AggregationConfig,
