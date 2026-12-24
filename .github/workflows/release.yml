@@ -439,11 +439,17 @@ jobs:
           exit 1
         }
     
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
     - name: Test installation from crates.io
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
         cargo init test-install
         cd test-install
-        cargo add embedded-charts@${{ needs.create-release.outputs.release_version }}
+        # "=": a bare version also matches later releases, even from an rc
+        cargo add "embedded-charts@=$VERSION"
         cargo check
 
   # Final summary
