@@ -3,6 +3,9 @@
 #
 # Usage: bash scripts/test_release_notes.sh
 
+# The single-quoted backticks are Markdown fences, not commands.
+# shellcheck disable=SC2016
+
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,7 +55,7 @@ check_shortened() {
   tail -n 1 "$work/out" | grep -qF "were shortened" || fail "does not say it was shortened"
   tail -n 1 "$work/out" | grep -qF "($url)." || fail "does not end with the link"
   # Cut only at line boundaries: every other line is a whole line of the input.
-  sed '$d' "$work/out" | { LC_ALL=C grep -vxFf "$1" || true; } > "$work/partial"
+  sed '$d' "$work/out" | sed '$d' | { LC_ALL=C grep -vxFf "$1" || true; } > "$work/partial"
   [ ! -s "$work/partial" ] || fail "holds a line that is not in the changelog"
   # The line before the blank one and the final sentence has content.
   sed '$d' "$work/out" | sed '$d' | tail -n 1 > "$work/last"
@@ -195,6 +198,104 @@ case_name="code block at the cut"
 run "$work/fence.md"
 check_shortened "$work/fence.md"
 grep -q '```' "$work/out" && fail "left a code block open"
+
+# A line that starts with "##" inside a code block or comment is text.
+case_name="F1: heading inside a code block"
+printf '## [9.9.9]\n- Before.\n```\n## 2 is not a heading\n```\n- After.\n' > "$work/f1.md"
+run "$work/f1.md"
+cmp -s "$work/f1.md" "$work/out" || fail "not the whole section"
+
+case_name="F1: version heading inside a code block"
+printf '## [9.9.10]\n```\n## [9.9.9]\n```\n- Other.\n## [9.9.9]\n- Mine.\n' > "$work/f1b.md"
+run "$work/f1b.md"
+[ "$(cat "$work/out")" = "$(printf '## [9.9.9]\n- Mine.')" ] || fail "started in the wrong place"
+
+# before_the_link FILE FORMAT: the shortened notes are exactly the lines of
+# FORMAT, a blank line and the final sentence.
+before_the_link() {
+  run "$1"
+  check_shortened "$1"
+  # shellcheck disable=SC2059 # the format is the expected text
+  printf "$2\n" > "$work/expected"
+  sed '$d' "$work/out" | sed '$d' | cmp -s "$work/expected" - ||
+    fail "wrong lines before the final sentence: $(head -n 8 "$work/out" | cut -c 1-60 | tr '\n' '|')"
+}
+
+# The cut falls inside a block, which must not swallow the link.
+# block_at_the_cut NAME OPENING CLOSING
+block_at_the_cut() {
+  case_name=$1
+  {
+    printf '## [9.9.9]\n- A.\n%s\n' "$2"
+    repeat 2000 "$filler"
+    printf '%s\n' "$3"
+  } > "$work/block.md"
+  before_the_link "$work/block.md" '## [9.9.9]\n- A.'
+}
+block_at_the_cut "F2: tilde fence at the cut" '~~~' '~~~'
+block_at_the_cut "F2: four backticks at the cut" $'````md\n```' '````'
+block_at_the_cut "F2: comment at the cut" '<!--' '-->'
+
+case_name="F3: code block in a list item"
+{
+  printf '## [9.9.9]\n- ```\n  x\n  ```\n```\n'
+  repeat 2000 "$filler"
+  printf '```\n'
+} > "$work/f3.md"
+before_the_link "$work/f3.md" '## [9.9.9]\n- ```\n  x\n  ```'
+
+# breaking_stays_together NAME LINE...: the lines belong to the breaking changes.
+breaking_stays_together() {
+  case_name=$1
+  shift
+  {
+    printf '## [9.9.9]\n### Added\n- A.\n### Breaking changes\n'
+    printf '%s\n' "$@"
+    printf '### Fixed\n'
+    repeat 2000 "$filler"
+  } > "$work/f4.md"
+  run "$work/f4.md"
+  check_shortened "$work/f4.md"
+  printf '%s\n' '## [9.9.9]' '### Breaking changes' "$@" '### Added' > "$work/expected"
+  head -n "$(wc -l < "$work/expected")" "$work/out" | cmp -s "$work/expected" - ||
+    fail "wrong start: $(head -n 8 "$work/out" | cut -c 1-60 | tr '\n' '|')"
+}
+breaking_stays_together "F4: heading in a code block in the breaking changes" '```' '## note' '```' '- B2.'
+breaking_stays_together "F4: ## without a space in the breaking changes" '- B1' '##[warning] text' '- B2'
+
+# starts_with FORMAT: the notes start with the lines of FORMAT.
+starts_with() {
+  # shellcheck disable=SC2059 # the format is the expected text
+  printf "$1\n" > "$work/expected"
+  head -n "$(wc -l < "$work/expected")" "$work/out" | cmp -s "$work/expected" - ||
+    fail "wrong start: $(head -n 8 "$work/out" | cut -c 1-60 | tr '\n' '|')"
+}
+
+# Text before the first subsection is never put under the breaking changes.
+# highlights NAME FORMAT: FORMAT is that text.
+highlights() {
+  case_name=$1
+  {
+    # shellcheck disable=SC2059 # the format is the text
+    printf "## [9.9.9]\n\n$2\n\n### Breaking changes\n- B.\n\n### Added\n"
+    repeat 2000 "$filler"
+  } > "$work/f5.md"
+  run "$work/f5.md"
+  check_shortened "$work/f5.md"
+  starts_with "## [9.9.9]\n\n$2\n\n### Breaking changes\n- B."
+}
+highlights "F5: text before the first subsection" 'Intro.'
+highlights "F5: smaller heading in that text" 'Intro.\n#### Note\nMore.'
+highlights "F5: heading in a code block in that text" '```\n### not a heading\n```\nMore.'
+
+# A block that is never closed hides only what is printed after it.
+case_name="unclosed code block before the breaking changes"
+{
+  printf '## [9.9.9]\n### Added\n```\n'
+  repeat 2000 "$filler"
+  printf '### Breaking changes\n- B.\n'
+} > "$work/unclosed.md"
+before_the_link "$work/unclosed.md" '## [9.9.9]\n### Breaking changes\n- B.'
 
 case_name="missing section"
 run "$work/short.md" 1.2.3
