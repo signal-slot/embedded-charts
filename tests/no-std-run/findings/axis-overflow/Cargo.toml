@@ -1,0 +1,51 @@
+[package]
+name = "axis-overflow"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: integer overflows in embedded-charts' LinearAxis, on the host and on QEMU"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+# One program for the host and for the image, so that they share one lock file.
+[[bin]]
+name = "axis-overflow"
+path = "src/main.rs"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
+# no_std, and one maths backend can be chosen. check.sh rewrites this path to run
+# the calls against another library tree.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# As in a released firmware: overflow wraps. check.sh turns the checks on with
+# CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+overflow-checks = false
+debug-assertions = false
