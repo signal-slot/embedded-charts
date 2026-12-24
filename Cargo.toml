@@ -282,7 +282,12 @@ required-features = ["std", "pie"]
 [[example]]
 name = "memory_report"
 path = "examples/memory_report.rs"
-required-features = ["std", "advanced-charts", "animations"]
+required-features = ["std", "advanced-charts", "animations", "bar", "pie"]
+
+[[example]]
+name = "platform_optimized_chart"
+path = "examples/platform_optimized_chart.rs"
+required-features = ["std", "line"]
 
 # Examples of the opt-in features (these open an SDL2 simulator window)
 [[example]]
@@ -298,7 +303,7 @@ required-features = ["std", "box-plot"]
 [[example]]
 name = "error_bar_chart"
 path = "examples/basic/error_bar_chart.rs"
-required-features = ["std", "error-bars"]
+required-features = ["std", "error-bars", "line"]
 
 [[example]]
 name = "zoom_pan_hit_test"
