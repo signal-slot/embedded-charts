@@ -8,7 +8,6 @@
 //!
 //! Features demonstrated:
 //! - UnifiedStreamingBuffer with configurable parameters
-//! - StreamingDataPipeline connecting sources to charts
 //! - StreamingChartManager coordinating multiple charts
 //! - Real-time performance monitoring and metrics
 //! - Memory pressure handling and optimization
