@@ -258,7 +258,40 @@ jobs:
       run: |
         bash scripts/apt_install.sh libsdl2-dev
     
+    # A version can be published once. Skip that step on a re-run, but only
+    # if what crates.io has was built from this very commit.
+    - name: Check whether this version is already published
+      id: published
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
+        USER_AGENT: embedded-charts-release (https://github.com/${{ github.repository }})
+      run: |
+        status=$(curl -sS --max-time 30 --retry 5 -o /dev/null -w '%{http_code}' -A "$USER_AGENT" \
+          "https://crates.io/api/v1/crates/embedded-charts/$VERSION")
+        case "$status" in
+          404)
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            ;;
+          200)
+            curl -sSfL --max-time 60 --retry 5 -A "$USER_AGENT" -o "$RUNNER_TEMP/published.crate" \
+              "https://static.crates.io/crates/embedded-charts/embedded-charts-$VERSION.crate"
+            published=$(tar -xzOf "$RUNNER_TEMP/published.crate" "embedded-charts-$VERSION/.cargo_vcs_info.json" | jq -r .git.sha1)
+            here=$(git rev-parse HEAD)
+            if [ "$published" != "$here" ]; then
+              echo "::error::embedded-charts $VERSION on crates.io was built from $published, not $here"
+              exit 1
+            fi
+            echo "::notice::embedded-charts $VERSION is already published from this commit"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "::error::crates.io answered HTTP $status"
+            exit 1
+            ;;
+        esac
+
     - name: Publish to crates.io
+      if: steps.published.outputs.skip != 'true'
       run: cargo publish
       env:
         CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
