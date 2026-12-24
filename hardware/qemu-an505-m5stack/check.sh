@@ -9,17 +9,26 @@
 #
 # Every line is compared whole, except the values of cycles=, us= and stack=,
 # which are time and stack measurements. Exits 0 when all lines match, 1 on a
-# difference or a failed run, 2 when a tool is missing.
+# difference or a failed run, 2 when a tool is missing. The charts in
+# 'required' must be there, and floating-point must be the only maths backend
+# of the image and of hardware/chart-bench.
 #
 # Needs: qemu-system-arm, the Rust target thumbv8m.main-none-eabi.
 # Environment: QEMU_SYSTEM_ARM (default qemu-system-arm), QEMU_TIMEOUT
 # (seconds, default 60), CARGO_TARGET_DIR (image build; default ./target).
 set -euo pipefail
 
+# The image must be the one .cargo/config.toml describes and the reference a
+# host build: these would replace the target or the linker flags.
+unset CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
 qemu_timeout=${QEMU_TIMEOUT:-60}
+# A chart lost from the image's commands or from chart-bench is lost on both
+# sides, so it is asked for by name.
+required=(line48 bar6 pie5r50 line200 bar9 pie11r54)
 
 command -v "$qemu" >/dev/null || {
     echo "check.sh: $qemu not found" >&2
@@ -88,9 +97,28 @@ esac
 
 target_dir=$(realpath -m "${CARGO_TARGET_DIR:-$here/target}")
 
+# With another maths backend on both sides the lines would still match.
+check_backend() { # which build, its 'cargo tree -e features -i embedded-charts'
+    local on
+    on=$(grep -oE 'embedded-charts feature "(floating-point|libm-math|fixed-point|integer-math|cordic-math)"' <<<"$2" |
+        cut -d'"' -f2 | sort -u | paste -sd' ' -) || true
+    if [ "$on" != floating-point ]; then
+        echo "DIFF $1: maths backends on: '$on', expected only 'floating-point'"
+        exit 1
+    fi
+}
+tree=(cargo tree --locked -e features -i embedded-charts)
+image_tree=$(cd "$here" && "${tree[@]}" --target thumbv8m.main-none-eabi)
+check_backend image "$image_tree"
+host_tree=$(cd "$root" && "${tree[@]}" --manifest-path hardware/chart-bench/Cargo.toml)
+check_backend hardware/chart-bench "$host_tree"
+
 echo "== build (release, thumbv8m.main-none-eabi)"
-(cd "$here" && cargo build -q --release --locked --target-dir "$target_dir")
 elf="$target_dir/thumbv8m.main-none-eabi/release/qemu-an505-m5stack-check"
+# A build that writes its image elsewhere must not leave an older one to run.
+rm -f "$elf"
+(cd "$here" && cargo build -q --release --locked --target thumbv8m.main-none-eabi \
+    --target-dir "$target_dir")
 
 echo "== QEMU mps2-an505"
 rc=0
@@ -110,6 +138,13 @@ status=0
 for want in 'std' 'run kind=line' 'run kind=bar' 'run kind=pie'; do
     grep -qE "^CMD $want( |\$)" <<<"$qemu_out" || {
         echo "DIFF no '$want' command in the QEMU output"
+        status=1
+    }
+done
+
+for name in "${required[@]}"; do
+    grep -q "^RUN .* name=$name " <<<"$qemu_out" || {
+        echo "DIFF no '$name' chart in the QEMU output"
         status=1
     }
 done
