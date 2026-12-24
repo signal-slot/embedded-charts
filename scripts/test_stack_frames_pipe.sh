@@ -99,7 +99,7 @@ case "$kernel" in
     */paths/*) rows 10 p "fnv=00000000 lit=1" ;;
     */stack-usage) rows 3 b "fnv=00000000 lit=1" ;;
     */stack-usage-charts) rows 15 s "fnv=00000000 lit=1" ;;
-    */stack-usage-data) rows 33 s "check=00000000" ;;
+    */stack-usage-data) rows 34 s "check=00000000" ;;
 esac
 echo DONE
 EOF

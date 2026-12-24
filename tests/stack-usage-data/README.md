@@ -19,7 +19,7 @@ QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 the `--frames` tooling are the same as for `scripts/stack_usage_charts.sh`.
 The script installs the `thumbv8m.main-none-eabi` target with rustup if it
 is missing. It exits non-zero if the firmware does not finish, a scenario
-reports `ok=false`, the number of scenarios is not the expected 33, or (with
+reports `ok=false`, the number of scenarios is not the expected 34, or (with
 `--max`) a scenario exceeds the limit.
 
 To build by hand: `cargo build --release --target thumbv8m.main-none-eabi`
@@ -40,9 +40,10 @@ Capacities: every series, window and buffer uses N = 256, the capacity the
 library uses and documents for `StaticDataSeries` (`data_points!`, the
 `Interpolatable` impl for series) and the largest it names. The ring buffer
 and the windows get 384 points (1.5 x N), so they wrap. Aggregation and
-downsampling take a full 256-point series to 64 points into a
-`StaticDataSeries<Point2D, 256>` (the output capacity is the const parameter
-of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
+downsampling take a full 256-point series to 64 points (`aggmedianlarge`: to
+3) into a `StaticDataSeries<Point2D, 256>` (the output capacity is the const
+parameter of `aggregate::<N>`, `downsample_lttb::<N>`,
+`downsample_uniform::<N>`).
 
 | Scenario | Path |
 |---|---|
@@ -50,10 +51,11 @@ of `aggregate::<N>`, `downsample_lttb::<N>`, `downsample_uniform::<N>`).
 | `ringdownsample` | The same ring, then `downsample(4)`, which returns a `heapless::Vec<Point2D, 256>` by value |
 | `slidingwindow` | `SlidingWindowSeries<Point2D, 256>` (`src/data/series.rs`): 384 `push`, `iter_chronological`, `DataSeries::get` |
 | `slidingseriesiter` | The same window read through `DataSeries::iter`, which collects it into a `heapless::Vec<Point2D, 256>` |
-| `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default, 100.0, lets the window wrap too): 384 `push_with_timestamp` (each recomputes the bounds over the window), `data`, `bounds` |
+| `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default, 100.0, lets the window wrap too): 384 `push_with_timestamp` (a push extends the cached bounds and rescans the window only when they are not known to be exact or when the overwritten point lay on a bound), `data`, `bounds` |
 | `streamsource` | `StreamingDataSource<256>` with the default config: 384 `update` (the full buffer overwrites its oldest point), one rejected NaN point, `data` |
 | `pipeline` | `StreamingDataPipeline<Point2D, 256>`: two `StreamingDataSource<256>` of 64 points each, built in the pipeline with `add_source_with`, the pipeline and the source slot reset in place (`reset_with_config`) and fed through `source_mut`, 4 `update`, `current_data`. The pipeline holds up to 8 sources inline |
 | `aggmean` … `aggmin` | `aggregate_into::<256>` (in-place output) with each `AggregationStrategy` (`Mean`, `Median`, `MinMax`, `First`, `Last`, `Max`, `Min`), `target_points = 64`. All seven share one scenario function (the strategy is a runtime argument, as in an application) |
+| `aggmedianlarge` | `aggregate_into::<256>` with `Median`, `target_points = 1`: the output is the first point, the median of one group of the 254 points between, and the last point. Same scenario function as the seven rows above |
 | `lttb` | `downsample_lttb::<256>`, `max_points = 64` |
 | `uniform` | `downsample_uniform::<256>`, `max_points = 64` |
 | `bounds256` | `calculate_bounds` over 256 points, `StaticDataSeries::bounds`, `calculate_multi_series_bounds` over two halves, `merge`, `with_padding(10.0)`, `nice_bounds`, `expand_to_include`, `contains` |
@@ -125,7 +127,7 @@ far above the board's 24 KiB, such as the pipeline with eight
 `StreamingDataSource<256>` slots inline, is measured instead of crashing.
 
 All scenarios run from one image. They do not share a scenario function
-except the seven aggregation rows, so adding a scenario should not move the
+except the eight aggregation rows, so adding a scenario should not move the
 others; if it ever does, split the image with a cargo feature as
 `tests/stack-usage-charts` does with `parts`.
 
