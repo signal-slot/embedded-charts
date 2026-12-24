@@ -1,0 +1,46 @@
+name: Minimal dependency versions
+
+# CI builds with the committed Cargo.lock, so nothing else notices a bound in
+# Cargo.toml that is lower than what works. See scripts/minimal_versions.sh for
+# what it checks. It installs Rust 1.88.0, nightly and the thumbv6m target
+# itself; the runner only has to provide rustup, git and a host linker. The
+# weekly run catches changes to the code or to indirect dependencies.
+on:
+  schedule:
+    - cron: '30 4 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - Cargo.toml
+      - scripts/minimal_versions.sh
+      - .github/workflows/minimal-versions.yml
+  pull_request:
+    paths:
+      - Cargo.toml
+      - scripts/minimal_versions.sh
+      - .github/workflows/minimal-versions.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  minimal-versions:
+    name: Declared minimum dependency versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Build and test at the declared minimums
+      run: bash scripts/minimal_versions.sh
