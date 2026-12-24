@@ -6,6 +6,10 @@
 # with `cargo tree -e features` that floating-point really is off. aa_smooth
 # needs floating-point and is left out of these builds.
 #
+# A build only counts if every binary in REQUIRED_BINS was built anew and has a
+# `main` symbol: without the linker script an image links but is empty.
+# check-backends-selftest.sh shows that the faults this guards against fail.
+#
 # Usage: check-backends.sh [backend|target]...
 # Without arguments: every backend on every target.
 #
@@ -22,7 +26,15 @@ USAGE="usage: $0 [backend|target]...
   backends: $ALL_BACKENDS
   targets:  $ALL_TARGETS"
 
+# CDPATH can send the cd below to another checkout. Either RUSTFLAGS variable
+# replaces the linker arguments in .cargo/config.toml.
+unset CDPATH RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 cd "$(dirname "$0")"
+
+# The guard's binaries that build with every backend (aa_smooth does not).
+REQUIRED_BINS="no-alloc-link animations color_theme custom_dashboard pie_bar prelude"
+NM=$(command -v llvm-nm || command -v rust-nm || command -v nm) ||
+    { echo "error: no llvm-nm, rust-nm or nm found" >&2; exit 2; }
 
 backends=""
 targets=""
@@ -55,31 +67,52 @@ count=$(echo $backends | wc -w)
 cargo_jobs=$((cores / jobs))
 [ "$cargo_jobs" -ge 1 ] || cargo_jobs=1
 
-# Fails unless embedded-charts has the backend on and floating-point off.
+# Fails unless embedded-charts has the backend on and every other one off.
 check_features() {
-    local backend=$1 target=$2 tree
+    local backend=$1 target=$2 tree other
     tree=$(cargo tree --no-default-features --features "$backend" --target "$target" \
         -e features -i embedded-charts) || return 1
     if ! grep -F -q "embedded-charts feature \"$backend\"" <<<"$tree"; then
         echo "error: embedded-charts feature \"$backend\" is not enabled"
         return 1
     fi
-    if grep -F -q 'embedded-charts feature "floating-point"' <<<"$tree"; then
-        echo "$tree"
-        echo "error: embedded-charts feature \"floating-point\" is enabled (feature tree above)"
-        return 1
-    fi
+    for other in floating-point $ALL_BACKENDS; do
+        [ "$other" != "$backend" ] || continue
+        if grep -F -q "embedded-charts feature \"$other\"" <<<"$tree"; then
+            echo "$tree"
+            echo "error: embedded-charts feature \"$other\" is enabled (feature tree above)"
+            return 1
+        fi
+    done
+}
+
+# Fails unless every required binary is in the directory and has a main symbol.
+check_images() {
+    local b status=0
+    for b in $REQUIRED_BINS; do
+        if [ ! -f "$1/$b" ]; then
+            echo "error: $1/$b was not built"
+            status=1
+        elif ! "$NM" "$1/$b" | grep ' T main$' >/dev/null; then
+            echo "error: $1/$b has no 'T main' symbol; was the linker script applied?"
+            status=1
+        fi
+    done
+    return "$status"
 }
 
 # Checks and links one backend on every target; fails if any of them fails.
 run_backend() {
-    local backend=$1 dir="target/backends/$1" t log status=0
+    local backend=$1 dir="target/backends/$1" t b log status=0
     mkdir -p "$dir"
     for t in $targets; do
         log="$dir/$t.log"
+        # So that a binary left by an earlier run cannot pass for this one.
+        for b in $REQUIRED_BINS; do rm -f "$dir/$t/release/$b"; done
         if check_features "$backend" "$t" >"$log" 2>&1 &&
             cargo build --release --no-default-features --features "$backend" \
-                --target "$t" --target-dir "$dir" --jobs "$cargo_jobs" >>"$log" 2>&1; then
+                --target "$t" --target-dir "$dir" --jobs "$cargo_jobs" >>"$log" 2>&1 &&
+            check_images "$dir/$t/release" >>"$log" 2>&1; then
             echo "ok   $backend $t"
         else
             echo "FAIL $backend $t (log: $PWD/$log)"
