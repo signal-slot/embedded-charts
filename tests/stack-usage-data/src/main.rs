@@ -341,21 +341,22 @@ fn pipeline(c: &mut Check) -> bool {
 
 // --- Aggregation and downsampling ------------------------------------------
 
-/// `aggregate::<N>` of a full 256-point series down to 64 points.
+/// `aggregate::<N>` of a full 256-point series down to `target` points (plus
+/// the preserved endpoints).
 #[inline(never)]
-fn aggregate(c: &mut Check, strategy: AggregationStrategy) -> bool {
+fn aggregate(c: &mut Check, strategy: AggregationStrategy, target: usize) -> bool {
     let mut data = Series::new();
     let mut ok = fill(&mut data, N as u32);
     let mut config = AggregationConfig::default();
     config.strategy = strategy;
-    config.target_points = TARGET;
+    config.target_points = target;
     let mut out = Series::new();
     match data.aggregate_into::<N>(black_box(&config), &mut out) {
         Ok(()) => {
             for p in out.iter() {
                 c.point(p);
             }
-            ok &= out.len() > 2 && out.len() <= TARGET + 2;
+            ok &= out.len() > 2 && out.len() <= target + 2;
         }
         Err(_) => ok = false,
     }
@@ -862,25 +863,29 @@ fn main() -> ! {
     measure("streamsource", stream_source);
     measure("pipeline", pipeline);
     measure("aggmean", |c| {
-        aggregate(c, black_box(AggregationStrategy::Mean))
+        aggregate(c, black_box(AggregationStrategy::Mean), black_box(TARGET))
     });
     measure("aggmedian", |c| {
-        aggregate(c, black_box(AggregationStrategy::Median))
+        aggregate(c, black_box(AggregationStrategy::Median), black_box(TARGET))
     });
     measure("aggminmax", |c| {
-        aggregate(c, black_box(AggregationStrategy::MinMax))
+        aggregate(c, black_box(AggregationStrategy::MinMax), black_box(TARGET))
     });
     measure("aggfirst", |c| {
-        aggregate(c, black_box(AggregationStrategy::First))
+        aggregate(c, black_box(AggregationStrategy::First), black_box(TARGET))
     });
     measure("agglast", |c| {
-        aggregate(c, black_box(AggregationStrategy::Last))
+        aggregate(c, black_box(AggregationStrategy::Last), black_box(TARGET))
     });
     measure("aggmax", |c| {
-        aggregate(c, black_box(AggregationStrategy::Max))
+        aggregate(c, black_box(AggregationStrategy::Max), black_box(TARGET))
     });
     measure("aggmin", |c| {
-        aggregate(c, black_box(AggregationStrategy::Min))
+        aggregate(c, black_box(AggregationStrategy::Min), black_box(TARGET))
+    });
+    // One group of the 254 points between the preserved endpoints.
+    measure("aggmedianlarge", |c| {
+        aggregate(c, black_box(AggregationStrategy::Median), black_box(1))
     });
     measure("downsampleiter", downsample_iter);
     measure("lttb", downsample_lttb);

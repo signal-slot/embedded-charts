@@ -25,7 +25,7 @@
 # tests/stack-usage-charts (scripts/stack_usage_charts.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=33
+EXPECTED_ROWS=34
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -170,6 +170,7 @@ describe() {
         agglast) echo "aggregate_into::<256>, Last, 256 -> 64 points" ;;
         aggmax) echo "aggregate_into::<256>, Max, 256 -> 64 points" ;;
         aggmin) echo "aggregate_into::<256>, Min, 256 -> 64 points" ;;
+        aggmedianlarge) echo "aggregate_into::<256>, Median, 256 -> 3 points (one group of 254 between the endpoints)" ;;
         lttb) echo "downsample_lttb_into::<256>, 256 -> 64 points" ;;
         uniform) echo "downsample_uniform_into::<256>, 256 -> 64 points" ;;
         bounds256) echo "calculate_bounds, series bounds, multi-series bounds, merge, with_padding, nice_bounds over 256 points" ;;
