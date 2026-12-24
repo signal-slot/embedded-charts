@@ -94,12 +94,9 @@ for e in "$root"/* "$root"/tests/*; do
         *) ln -s "$e" "$tree/${e#"$root"/}" ;;
     esac
 done
-for e in "$here"/../*; do
-    case ${e##*/} in
-        target | riscv-virt) ;;
-        *) cp -R "$e" "$lib/" ;;
-    esac
-done
+# No target/ tree of the library or of a sibling: they are large, and another
+# check may be deleting files in them.
+tar -C "$here/.." --exclude=target --exclude=./riscv-virt -cf - . | tar -C "$lib" -xf -
 for e in "$here"/*; do
     [ "${e##*/}" = target ] || cp -R "$e" "$virt/"
 done
