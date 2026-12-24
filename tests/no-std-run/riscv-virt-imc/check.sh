@@ -23,6 +23,9 @@
 # QEMU is found and, if need be, fetched as ../riscv-virt/check.sh does it.
 set -euo pipefail
 export LC_ALL=C
+# The caller must not decide what is built or where it is put. CDPATH would
+# also send the `cd` of HERE below to another checkout.
+unset CARGO_BUILD_TARGET CARGO_BUILD_RUSTFLAGS RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CDPATH
 
 TARGET=riscv32imc-unknown-none-elf
 # Zawrs needs A, so QEMU refuses a=false without switching it off too.
@@ -104,18 +107,20 @@ fi
 
 # -------------------------------------------------------------------- tools
 
+# All from HERE: a toolchain file in the caller's directory must not count.
 if command -v rustup >/dev/null; then
-    if ! rustup target list --installed | grep -x "$TARGET" >/dev/null; then
+    if ! (cd "$HERE" && rustup target list --installed) | grep -x "$TARGET" >/dev/null; then
         log "Installing the $TARGET target..."
-        rustup target add "$TARGET" >&2 || exit 2
+        (cd "$HERE" && rustup target add "$TARGET") >&2 || exit 2
     fi
-    if ! rustup component list --installed | grep '^llvm-tools' >/dev/null; then
+    if ! (cd "$HERE" && rustup component list --installed) | grep '^llvm-tools' >/dev/null; then
         log "Installing the llvm-tools component..."
-        rustup component add llvm-tools >&2 || exit 2
+        (cd "$HERE" && rustup component add llvm-tools) >&2 || exit 2
     fi
 fi
-host_triple=$(rustc -vV | sed -n 's/^host: //p')
-LLVM_BIN=$(rustc --print sysroot)/lib/rustlib/$host_triple/bin
+HOST=$(cd "$HERE" && rustc -vV | sed -n 's/^host: //p')
+[ -n "$HOST" ] || { log "error: rustc does not name its host"; exit 2; }
+LLVM_BIN=$(cd "$HERE" && rustc --print sysroot)/lib/rustlib/$HOST/bin
 if [ ! -x "$LLVM_BIN/llvm-objdump" ]; then
     log "error: no llvm-objdump in $LLVM_BIN (rustup component add llvm-tools)"
     exit 2
@@ -153,8 +158,8 @@ atomics() {
 # The probe shows that the scan finds an atomic instruction and that the
 # emulated CPU traps on one.
 probe=$OUT/atomic-probe
-rustc --edition 2021 --target "$TARGET" -C panic=abort -C link-arg=-Ttext=0x80000000 \
-    -o "$probe" "$HERE/atomic-probe.rs" || exit 2
+(cd "$HERE" && rustc --edition 2021 --target "$TARGET" -C panic=abort \
+    -C link-arg=-Ttext=0x80000000 -o "$probe" atomic-probe.rs) || exit 2
 found=$(atomics "$probe") || { log "error: cannot disassemble $probe"; exit 2; }
 [ -n "$found" ] || { log "error: the scan misses the probe's atomic instruction"; exit 2; }
 rc=0
@@ -172,7 +177,14 @@ echo "probe: atomic instruction found by the scan and trapped by the CPU"
 # build <backend> <dir>: the host program and the image, both in release.
 build() {
     local features=$1 dir=$2
-    (cd "$LIB" && cargo build --release --locked --quiet --bin host \
+    # A build can succeed and put the new program elsewhere, so no program of
+    # an earlier build may be left. Cargo puts it back even without a rebuild.
+    rm -f "${dir:?}/$HOST/release/host" "${dir:?}/$TARGET/release/riscv-virt" || return 1
+    # The host program is the library's, with the library's lock file. Cargo
+    # runs here so that no configuration of the caller's directory applies, and
+    # --target overrides a build.target from any other configuration.
+    (cd "$HERE" && cargo build --release --locked --quiet --bin host --target "$HOST" \
+        --manifest-path "$LIB/Cargo.toml" \
         --no-default-features --features "$features" --target-dir "$dir") || return 1
     if [ -n "$fault" ]; then features+=,fault-$fault; fi
     (cd "$IMAGE" && cargo build --release --locked --quiet --target "$TARGET" \
@@ -189,7 +201,11 @@ run_backend() {
         echo "FAIL build error" | tee "$dir/verdict"
         return
     fi
-    if ! "$dir/release/host" >"$dir/host.out"; then
+    if [ ! -f "$dir/$HOST/release/host" ] || [ ! -f "$image" ]; then
+        echo "FAIL the build did not make both programs" | tee "$dir/verdict"
+        return
+    fi
+    if ! "$dir/$HOST/release/host" >"$dir/host.out"; then
         echo "FAIL host program error" | tee "$dir/verdict"
         return
     fi
@@ -222,9 +238,6 @@ run_backend() {
 }
 
 # --------------------------------------------------------------------- main
-
-# It would move the host program.
-unset CARGO_BUILD_TARGET
 
 for b in "${backends[@]}"; do
     dir=${OUT:?}/${b:?}
