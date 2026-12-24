@@ -783,35 +783,7 @@ where
                 Ok(T::new(stats.mean_x, stats.mean_y))
             }
             AggregationStrategy::Median => {
-                // True median of each coordinate for a group of any size: the
-                // k-th smallest is found by counting, so no buffer is needed
-                // and the stack does not grow with the group.
-                let n = points.len();
-                let mid = n / 2;
-                let median_x = if n & 1 == 0 {
-                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.x().into())]
-                        .x()
-                        .into();
-                    let hi: f32 = points[kth_smallest(points, mid, |p| p.x().into())]
-                        .x()
-                        .into();
-                    T::X::from(midpoint(lo, hi))
-                } else {
-                    points[kth_smallest(points, mid, |p| p.x().into())].x()
-                };
-                let median_y = if n & 1 == 0 {
-                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.y().into())]
-                        .y()
-                        .into();
-                    let hi: f32 = points[kth_smallest(points, mid, |p| p.y().into())]
-                        .y()
-                        .into();
-                    T::Y::from(midpoint(lo, hi))
-                } else {
-                    points[kth_smallest(points, mid, |p| p.y().into())].y()
-                };
-
-                Ok(T::new(median_x, median_y))
+                Ok(T::new(median(points, |p| p.x()), median(points, |p| p.y())))
             }
             AggregationStrategy::MinMax => {
                 // Same as `Max`: the highest point; the minimum is not kept
@@ -1080,6 +1052,117 @@ where
     best
 }
 
+/// Largest group whose median is selected in a copy of its keys on the stack
+/// (4 bytes each); larger groups are searched in place.
+const MEDIAN_BUFFER: usize = 56;
+
+/// The median of the coordinate `get` over `points`, by the `f32` `total_cmp`
+/// order: the middle one of an odd number of points (the first point's that has
+/// that value), the midpoint of the middle two of an even number.
+///
+/// `points` must not be empty.
+fn median<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    if points.len() <= MEDIAN_BUFFER {
+        median_in_buffer(points, get)
+    } else {
+        median_by_counting(points, get)
+    }
+}
+
+/// [`median`] of at most [`MEDIAN_BUFFER`] points, in linear time on average.
+///
+/// Not inlined, so that only the median has the buffer on its stack.
+#[inline(never)]
+fn median_in_buffer<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    let mut buffer = [0; MEDIAN_BUFFER];
+    let keys = &mut buffer[..points.len()];
+    for (key, point) in keys.iter_mut().zip(points) {
+        *key = order_key(get(point).into());
+    }
+    let mid = keys.len() / 2;
+    select(keys, mid);
+    let upper = keys[mid];
+    if keys.len() & 1 == 0 {
+        // `select` leaves nothing larger than `upper` before it
+        let lower = keys[..mid].iter().fold(i32::MIN, |max, &key| max.max(key));
+        V::from(midpoint(from_order_key(lower), from_order_key(upper)))
+    } else {
+        // The point's own coordinate, which may hold more than its `f32`
+        let mut values = points.iter().map(get);
+        values
+            .find(|&value| order_key(value.into()) == upper)
+            .unwrap_or_else(|| get(&points[0]))
+    }
+}
+
+/// An integer that orders as `f32::total_cmp` orders `value`.
+fn order_key(value: f32) -> i32 {
+    flip_negative(value.to_bits() as i32)
+}
+
+/// The value that [`order_key`] made `key` from, bit for bit.
+fn from_order_key(key: i32) -> f32 {
+    f32::from_bits(flip_negative(key) as u32)
+}
+
+/// Reverses the order of the negative numbers; its own inverse.
+fn flip_negative(bits: i32) -> i32 {
+    bits ^ ((bits >> 31) as u32 >> 1) as i32
+}
+
+/// Reorders `keys` so that `keys[k]` is what sorting would put there, with
+/// nothing larger before it and nothing smaller after it (Wirth's selection).
+/// `k` must be below `keys.len()`.
+fn select(keys: &mut [i32], k: usize) {
+    let (mut left, mut right) = (0, keys.len() - 1);
+    while left < right {
+        let pivot = keys[k];
+        let (mut i, mut j) = (left, right);
+        while i <= j {
+            while keys[i] < pivot {
+                i += 1;
+            }
+            while pivot < keys[j] {
+                j -= 1;
+            }
+            if i <= j {
+                keys.swap(i, j);
+                i += 1;
+                if j == 0 {
+                    break;
+                }
+                j -= 1;
+            }
+        }
+        if j < k {
+            left = i;
+        }
+        if k < i {
+            right = j;
+        }
+    }
+}
+
+/// [`median`] without a buffer, for a group of any size.
+fn median_by_counting<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    let kth = |k| get(&points[kth_smallest(points, k, |p| get(p).into())]);
+    let mid = points.len() / 2;
+    if points.len() & 1 == 0 {
+        V::from(midpoint(kth(mid - 1).into(), kth(mid).into()))
+    } else {
+        kth(mid)
+    }
+}
+
 /// Index of the `k`-th smallest (0-based) element of `points` under the `f32`
 /// `total_cmp` order of `key`, i.e. the element a full sort would put at `k`.
 ///
@@ -1109,6 +1192,36 @@ fn kth_smallest<P>(points: &[P], k: usize, key: impl Fn(&P) -> f32) -> usize {
 mod tests {
     use super::*;
     use crate::data::{Point2D, StaticDataSeries};
+
+    /// Median selection of an ordinary group reads every coordinate a fixed
+    /// number of times, not once per pair of points.
+    #[test]
+    fn median_of_an_ordinary_group_takes_linear_work() {
+        use core::cell::Cell;
+
+        fn read(point: &(f32, &Cell<usize>)) -> f32 {
+            point.1.set(point.1.get() + 1);
+            point.0
+        }
+
+        // Group sizes of 250 points reduced to 25 and to 5, and the limit
+        for n in [9, 10, 49, 50, MEDIAN_BUFFER - 1, MEDIAN_BUFFER] {
+            // ascending, descending, scrambled, all equal
+            for (step, modulus) in [(1, 1009), (1008, 1009), (389, 1009), (0, 1009)] {
+                let reads = Cell::new(0);
+                let mut points = [(0.0, &reads); MEDIAN_BUFFER];
+                for (i, point) in points.iter_mut().enumerate() {
+                    point.0 = (i * step % modulus) as f32;
+                }
+                median(&points[..n], read);
+                assert!(
+                    reads.get() <= 2 * n + 1,
+                    "{} reads for {n} points",
+                    reads.get()
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_aggregation_config_default() {
