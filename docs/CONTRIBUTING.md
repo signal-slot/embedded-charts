@@ -289,20 +289,88 @@ removed, only yanked. Before pushing the tag:
 6. **Wait for green CI** on the release commit on `main`. release.yml does not
    check this.
 
-7. **Tag that commit and push the tag:**
+7. **Read the release notes** as the workflow will write them:
+   ```bash
+   bash scripts/release_notes.sh X.Y.Z docs/CHANGELOG.md \
+     https://github.com/signal-slot/embedded-charts/blob/vX.Y.Z/docs/CHANGELOG.md | less
+   ```
+   Check that the highlights and the breaking changes are there, and that there
+   is no warning about a missing section. A section over 124,000 bytes is
+   shortened: the breaking changes move to the front, the text is cut at the end
+   of a line and a link to the full changelog follows.
+
+8. **Check whether the repository has immutable releases switched on**
+   (Settings, "Releases", "Enable release immutability"). If it has, the tag and
+   the assets of a release cannot be changed once it is public, and its tag name
+   cannot be used again. "Re-run all jobs" then fails at the asset uploads after
+   the release is public.
+
+9. **Tag that commit and push the tag:**
    ```bash
    git tag vX.Y.Z <commit>
    git push origin vX.Y.Z
    ```
 
-The workflow then:
+### Pre-releases
 
-1. checks that the tag matches `Cargo.toml`, formatting, Clippy, tests, `no_std`
-   builds, feature combinations, the security audit and the docs.rs build
-2. creates the GitHub release from the changelog section (a missing section only
-   warns and gives generic notes)
-3. runs `cargo publish`, and alongside it builds and attaches the release archives
-4. checks that crates.io serves the new version and that a new project can use it
+For a version such as `0.5.0-rc.1`, the changelog needs its own heading,
+`## [0.5.0-rc.1]`; the `## [0.5.0]` section is not used for it. The GitHub
+release is marked as a pre-release. A requirement of `"0.5.0-rc.1"` also accepts
+later versions, so users who want exactly this one must write `"=0.5.0-rc.1"`.
+
+### What the workflow does
+
+The jobs run in this order:
+
+1. The quality checks, side by side: `version-check` (the tag matches
+   `Cargo.toml`, and the release notes script passes its test),
+   `formatting-check`, `clippy-check`, `test-check`, `no-std-check`,
+   `feature-combinations-check`, `security-check` and `verify-docs-rs`.
+   `all-checks-passed` waits for all of them.
+2. `create-release` writes the release notes with `scripts/release_notes.sh` and
+   creates a **draft** GitHub release, which the public cannot see. A missing
+   changelog section only gives a warning and generic text.
+3. `build-artifacts` builds the archives on three platforms and attaches them to
+   the draft.
+4. `publish-crates` runs `cargo publish`. This cannot be undone.
+5. `publish-release` makes the draft public. At the same time,
+   `post-release-check` checks that crates.io serves the new version and that a
+   new project can use it.
+6. `release-complete` prints a summary.
+
+### If a job fails
+
+First check whether the version is
+[on crates.io](https://crates.io/crates/embedded-charts/versions).
+
+If a job failed before the crate was published, only a draft exists, or nothing:
+
+- For an outside cause (network, token, runner), fix it and choose "Re-run
+  failed jobs".
+- If the code must change, delete the draft and the tag
+  (`git push origin :refs/tags/vX.Y.Z` and `git tag -d vX.Y.Z`), fix, and tag
+  again.
+
+| Failed job | What to do |
+|---|---|
+| A quality check or `all-checks-passed` | Nothing was created. Follow the two points above. |
+| `create-release`, `build-artifacts` | The crate is not published. Follow the two points above. |
+| `publish-crates`, version not on crates.io | Follow the two points above. |
+| `publish-crates`, version on crates.io from the tagged commit | Re-run the failed jobs. This is safe: publishing is skipped. |
+| `publish-crates`, version on crates.io from another commit | Release a new version. |
+| `publish-release` | Re-run the failed jobs, or publish the draft by hand. |
+| `post-release-check` | The crate is published. Re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
+| `release-complete` | It only prints text. Re-run it. |
+
+- A published version can only be yanked
+  (`cargo yank embedded-charts --version X.Y.Z`), never replaced.
+- A re-run uses the old commit, also for the workflow file. A fix to
+  `release.yml` therefore needs a new tag. If the crate is already published,
+  that means a new version.
+- If the draft was deleted by hand, choose "Re-run all jobs". Re-running only the
+  failed jobs can end with `publish-release` creating a public release without
+  notes or assets.
+- GitHub allows re-runs for 30 days.
 
 ## 📄 License
 
