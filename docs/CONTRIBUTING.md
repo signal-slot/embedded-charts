@@ -255,6 +255,11 @@ removed, only yanked. Before pushing the tag:
      cargo update -p embedded-charts --manifest-path "$(dirname "$lock")/Cargo.toml"
    done
    ```
+   Then check that no lock file, nested ones included, still has the old
+   version:
+   ```bash
+   scripts/version_lock_check.sh
+   ```
 
 3. **Date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
    `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
@@ -286,8 +291,18 @@ removed, only yanked. Before pushing the tag:
    check. A failure is a breaking change: list it under "Breaking changes" in
    the changelog, and do not release it as a patch.
 
-6. **Wait for green CI** on the release commit on `main`. release.yml does not
-   check this.
+   Last, with everything committed, build the package from the commit you are
+   going to tag. This fails on uncommitted changes, an out-of-date `Cargo.lock`
+   or a package that does not build:
+   ```bash
+   cargo package --locked
+   ```
+
+6. **Wait for green CI** on the release commit on `main`, and check by hand that
+   it passed on exactly that commit, not on an earlier or later one:
+   `https://github.com/signal-slot/embedded-charts/commits/<commit>` shows its
+   checks. `main` has no branch protection, so a commit on it may have failed or
+   unfinished checks, or none at all, and release.yml does not look at them.
 
 7. **Read the release notes** as the workflow will write them:
    ```bash
@@ -305,11 +320,25 @@ removed, only yanked. Before pushing the tag:
    cannot be used again. "Re-run all jobs" then fails at the asset uploads after
    the release is public.
 
-9. **Tag that commit and push the tag:**
-   ```bash
-   git tag vX.Y.Z <commit>
-   git push origin vX.Y.Z
-   ```
+9. **Check the crates.io token.** release.yml does not test it before
+   `cargo publish`, and publishing 0.4.0 probably failed because of it.
+   - In the crates.io account settings, under "API Tokens": it has not expired,
+     it has the `publish-update` scope, and its crate scope, if it has one,
+     includes `embedded-charts`.
+   - In the GitHub repository settings, under "Secrets and variables",
+     "Actions": when `CARGO_REGISTRY_TOKEN` was last set. It must be no older
+     than the token you just checked.
+
+   If in doubt, create a new token and replace the secret.
+
+10. **Look at the [GitHub Actions queue](https://github.com/signal-slot/embedded-charts/actions).**
+    A tag may wait a long time behind other runs before its jobs start.
+
+11. **Tag that commit and push the tag:**
+    ```bash
+    git tag vX.Y.Z <commit>
+    git push origin vX.Y.Z
+    ```
 
 ### Pre-releases
 
@@ -323,13 +352,16 @@ later versions, so users who want exactly this one must write `"=0.5.0-rc.1"`.
 The jobs run in this order:
 
 1. The quality checks, side by side: `version-check` (the tag matches
-   `Cargo.toml`, and the release notes script passes its test),
-   `formatting-check`, `clippy-check`, `test-check`, `no-std-check`,
+   `Cargo.toml`, the changelog has a section for the version, and the release
+   notes script passes its test), `formatting-check`, `clippy-check`,
+   `test-check`, `msrv-check` (Rust 1.88.0), `backend-test-check` (the other
+   maths backends), `no-std-check`,
    `feature-combinations-check`, `security-check` and `verify-docs-rs`.
    `all-checks-passed` waits for all of them.
 2. `create-release` writes the release notes with `scripts/release_notes.sh` and
    creates a **draft** GitHub release, which the public cannot see. A missing
-   changelog section only gives a warning and generic text.
+   changelog section does not get this far: it stops the release in
+   `version-check`.
 3. `build-artifacts` builds the archives on three platforms and attaches them to
    the draft.
 4. `publish-crates` runs `cargo publish`. This cannot be undone.
@@ -357,9 +389,9 @@ If a job failed before the crate was published, only a draft exists, or nothing:
 | `create-release`, `build-artifacts` | The crate is not published. Follow the two points above. |
 | `publish-crates`, version not on crates.io | Follow the two points above. |
 | `publish-crates`, version on crates.io from the tagged commit | Re-run the failed jobs. This is safe: publishing is skipped. |
-| `publish-crates`, version on crates.io from another commit | Release a new version. |
+| `publish-crates`, version on crates.io from another commit | Delete the draft, whose archives come from the wrong commit, and release a new version. |
 | `publish-release` | Re-run the failed jobs, or publish the draft by hand. |
-| `post-release-check` | The crate is published. Re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
+| `post-release-check` | The crate is published. The crates.io index can lag behind: wait a few minutes and re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
 | `release-complete` | It only prints text. Re-run it. |
 
 - A published version can only be yanked
@@ -370,6 +402,8 @@ If a job failed before the crate was published, only a draft exists, or nothing:
 - If the draft was deleted by hand, choose "Re-run all jobs". Re-running only the
   failed jobs can end with `publish-release` creating a public release without
   notes or assets.
+- "Re-run all jobs" writes the release notes again from the changelog, so notes
+  edited by hand on GitHub are lost.
 - GitHub allows re-runs for 30 days.
 
 ## 📄 License
