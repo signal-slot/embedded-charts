@@ -353,7 +353,7 @@ jobs:
         toolchain: stable
     
     # A version can be published once. Skip that step on a re-run, but only
-    # if what crates.io has was built from this very commit.
+    # if what crates.io has was built from this very commit and has its files.
     - name: Check whether this version is already published
       id: published
       env:
@@ -381,6 +381,16 @@ jobs:
             here=$(git rev-parse HEAD)
             if [ "$published" != "$here" ]; then
               echo "::error::embedded-charts $VERSION on crates.io was built from $published, not $here"
+              exit 1
+            fi
+            # Whoever uploads a crate writes that hash, so compare the files too.
+            # --no-dereference: a link must not pass as the file it points to
+            cargo package --no-verify --locked
+            mkdir "$RUNNER_TEMP/published" "$RUNNER_TEMP/here"
+            tar -xzf "$RUNNER_TEMP/published.crate" -C "$RUNNER_TEMP/published"
+            tar -xzf "target/package/embedded-charts-$VERSION.crate" -C "$RUNNER_TEMP/here"
+            if ! diff -rq --no-dereference "$RUNNER_TEMP/published" "$RUNNER_TEMP/here"; then
+              echo "::error::embedded-charts $VERSION on crates.io names this commit but has other files. Compare them by hand: if only the generated Cargo.toml or Cargo.lock differs, a newer cargo may be the cause; otherwise somebody else published it"
               exit 1
             fi
             echo "::notice::embedded-charts $VERSION is already published from this commit"
