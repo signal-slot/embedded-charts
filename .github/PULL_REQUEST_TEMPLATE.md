@@ -22,11 +22,15 @@
 <!-- Mark all that apply -->
 
 - [ ] Line Chart
+- [ ] Curve Chart
 - [ ] Bar Chart
-- [ ] Pie Chart
+- [ ] Stacked Charts
+- [ ] Pie / Donut Chart
 - [ ] Scatter Chart
 - [ ] Gauge Chart
-- [ ] Stacked Charts
+- [ ] Heatmap Chart
+- [ ] Box Plot Chart
+- [ ] Error Bars
 - [ ] Custom Charts
 - [ ] Not chart-specific
 
@@ -36,9 +40,9 @@
 
 - [ ] std (desktop/server)
 - [ ] no_std (embedded)
-- [ ] small-mcu (<64KB RAM)
-- [ ] medium-mcu (128-512KB RAM)
-- [ ] large-mcu (>512KB RAM)
+- [ ] Board with less than 64 KB RAM
+- [ ] Board with 64-512 KB RAM
+- [ ] Board with more than 512 KB RAM
 
 ## Testing
 
@@ -52,12 +56,15 @@
 
 ### Test Commands Run
 
+<!-- The review commands from docs/CONTRIBUTING.md. Add any other commands you ran. -->
+
 ```bash
-# List the commands you used to test your changes
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 cargo test --all-features
-cargo build --examples
-# Add any specific test commands here
+cargo +1.88.0 check --all-features
+cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts
 ```
 
 ## Performance Impact
@@ -97,7 +104,7 @@ cargo build --examples
 - [ ] Updated inline documentation (doc comments)
 - [ ] Updated README.md (if applicable)
 - [ ] Updated examples (if applicable)
-- [ ] Updated CHANGELOG.md (if applicable)
+- [ ] Updated docs/CHANGELOG.md (if applicable)
 
 ## Code Quality
 
@@ -133,12 +140,12 @@ Related to #(issue number)
 
 ## Checklist
 
-- [ ] I have read the [CONTRIBUTING](../docs/CONTRIBUTING.md) guidelines
+- [ ] I have read the [CONTRIBUTING](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md) guidelines
 - [ ] My code follows the code style of this project
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] All new and existing tests pass
 - [ ] I have updated the documentation accordingly
-- [ ] I have added an entry to CHANGELOG.md (if applicable)
+- [ ] I have added an entry to docs/CHANGELOG.md (if applicable)
 
 ## Screenshots (if applicable)
 
