@@ -22,7 +22,10 @@ jobs:
     steps:
     # Titles only: every bug form has the heading "Feature flags" in its body.
     - name: Label bug reports
-      if: contains(github.event.issue.title, 'bug')
+      if: >-
+        startsWith(github.event.issue.title, 'bug') ||
+        contains(github.event.issue.title, ' bug') ||
+        contains(github.event.issue.title, '[bug')
       uses: actions/github-script@v9
       with:
         script: |
@@ -189,7 +192,7 @@ jobs:
           }
           
           // Check if breaking changes are mentioned
-          if (title.includes('!') || body.toLowerCase().includes('breaking')) {
+          if (/^\w+(\([^)]*\))?!:/.test(title) || body.toLowerCase().includes('breaking')) {
             issues.push('- This appears to contain breaking changes. Please ensure they are well documented');
           }
           
