@@ -5,13 +5,36 @@ edition = "2021"
 publish = false
 description = "Regression guard for #50: links embedded-charts without a global allocator"
 
+# One maths backend at a time. The default is what CI links. Each other backend
+# needs --no-default-features, because floating-point wins by precedence; see
+# check-backends.sh.
+[features]
+default = ["floating-point"]
+# `no_std`, `anti-aliasing` and `smooth-curves` all enable the library's
+# `floating-point` backend, so none of them may be listed under [dependencies].
+floating-point = [
+    "embedded-charts/no_std",
+    "embedded-charts/anti-aliasing",
+    "embedded-charts/smooth-curves",
+]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
 [dependencies]
 embedded-charts = { path = "../..", default-features = false, features = [
-    "no_std", "line", "bar", "heatmap", "box-plot", "error-bars", "interaction", "gauge", "scatter",
-    "stacked-charts", "pie", "custom", "animations", "smooth-curves", "anti-aliasing",
-    "color-support", "advanced-charts",
+    "line", "bar", "heatmap", "box-plot", "error-bars", "interaction", "gauge", "scatter",
+    "stacked-charts", "pie", "custom", "animations", "color-support", "advanced-charts",
 ] }
 embedded-graphics = { version = "0.8", default-features = false }
+
+# Anti-aliasing exists only with floating-point. The other binaries in src/bin/
+# are discovered automatically and are built with every backend.
+[[bin]]
+name = "aa_smooth"
+path = "src/bin/aa_smooth.rs"
+required-features = ["floating-point"]
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
