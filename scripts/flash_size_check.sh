@@ -7,8 +7,9 @@
 # and builds each for thumbv6m-none-eabi and thumbv7em-none-eabihf at opt-level
 # "s" and "z" (LTO, one codegen unit, panic abort, features no_std and
 # basic-charts, no inline-threshold or other rustc flags). It prints a table of
-# .text + .rodata in bytes, with the size of an empty program built the same way
-# subtracted. The numbers are link-time sizes only, NOT on-board measurements.
+# .text + .rodata + .data in bytes, with the size of an empty program built the
+# same way subtracted. The numbers are link-time sizes only, NOT on-board
+# measurements.
 #
 # Programs (128x64 1-bit framebuffer, 16 points read at run time):
 #
@@ -38,8 +39,9 @@
 # The sizes depend on inlining, so they differ a lot between toolchains; a limit
 # must hold on every toolchain it is checked with. No limits are built in.
 #
-# Exit status: 0 success, 1 a program is over its limit, 2 wrong usage or a
-# missing tool; a failed build exits with cargo's status.
+# Exit status: 0 success, 1 a program is over its limit, 2 wrong usage, a
+# missing tool, a cargo configuration with per-package release settings or a work
+# directory that cannot be set up; a failed build exits with cargo's status.
 #
 # Each toolchain needs both targets and llvm-size:
 #   rustup target add --toolchain NAME thumbv6m-none-eabi thumbv7em-none-eabihf
@@ -76,11 +78,12 @@ add_max() {
 while [ $# -gt 0 ]; do
     case "$1" in
         --toolchain)
-            [ $# -ge 2 ] || usage_error "--toolchain needs a value"
+            [ -n "${2-}" ] || usage_error "--toolchain needs a value"
             export RUSTUP_TOOLCHAIN="$2"
             shift 2
             ;;
         --toolchain=*)
+            [ -n "${1#--toolchain=}" ] || usage_error "--toolchain needs a value"
             export RUSTUP_TOOLCHAIN="${1#--toolchain=}"
             shift
             ;;
@@ -107,6 +110,11 @@ done
 # applies and no cargo configuration around the work directory is read.
 cd "$repo_root"
 
+# cargo must compile with the rustc that is asked for and reported below, not
+# with a compiler or wrapper named by the environment or a cargo configuration.
+export RUSTC=rustc RUSTC_WRAPPER=""
+unset RUSTC_WORKSPACE_WRAPPER
+
 for tool in cargo rustc; do
     command -v "$tool" >/dev/null 2>&1 || usage_error "'$tool' not found on PATH"
 done
@@ -123,16 +131,36 @@ for target in "${targets[@]}"; do
     [ -d "$libdir" ] || usage_error "target $target not installed: rustup target add $target (for $rustc_version)"
 done
 
+# Per-package profile tables in a cargo configuration file cannot be overridden
+# (see the exports before the build), so refuse to measure with them. Listing the
+# merged configuration is unstable in cargo; RUSTC_BOOTSTRAP allows it for this
+# one call.
+config="$(RUSTC_BOOTSTRAP=1 cargo -Z unstable-options config get)" ||
+    usage_error "cannot read the cargo configuration"
+# Set only when needed: an empty value alone already shifts a few bytes.
+if grep -q '^build\.rustc-workspace-wrapper ' <<<"$config"; then
+    export RUSTC_WORKSPACE_WRAPPER=""
+fi
+overrides="$(grep '^profile\.release\.package\.' <<<"$config" || true)"
+[ -z "$overrides" ] ||
+    usage_error "a cargo configuration file overrides the release profile of packages, remove: $overrides"
+
+# A failed preparation step must not exit 1, which means "over a limit".
+[ -f "$repo_root/Cargo.lock" ] || usage_error "no Cargo.lock in $repo_root (run: cargo generate-lockfile)"
 base="${TMPDIR:-target}"
-mkdir -p "$base"
-base="$(cd "$base" && pwd)"
-work="$(mktemp -d "$base/flash-size-check.XXXXXX")"
+mkdir -p "$base" || usage_error "cannot create $base"
+base="$(cd "$base" && pwd)" || usage_error "cannot enter $base"
+work="$(mktemp -d "$base/flash-size-check.XXXXXX")" || usage_error "cannot create a directory in $base"
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-mkdir -p "$work/src/bin"
-cp "$repo_root/Cargo.lock" "$work/Cargo.lock"
+mkdir -p "$work/src/bin" || usage_error "cannot create $work/src/bin"
+cp "$repo_root/Cargo.lock" "$work/Cargo.lock" || usage_error "cannot copy $repo_root/Cargo.lock"
+
+# A TOML basic string, so that quotes and backslashes may appear in the path.
+repo_toml="${repo_root//\\/\\\\}"
+repo_toml="${repo_toml//\"/\\\"}"
 
 cat >"$work/Cargo.toml" <<EOF
 [package]
@@ -144,7 +172,7 @@ resolver = "3"
 publish = false
 
 [dependencies]
-embedded-charts = { path = '$repo_root', default-features = false, features = ["no_std", "basic-charts"] }
+embedded-charts = { path = "$repo_toml", default-features = false, features = ["no_std", "basic-charts"] }
 embedded-graphics = { version = "0.8", default-features = false }
 cortex-m-rt = "0.7"
 
@@ -358,12 +386,20 @@ EOF
 # empty CARGO_ENCODED_RUSTFLAGS also overrides rustflags from cargo config.
 unset RUSTFLAGS CARGO_BUILD_RUSTFLAGS "${!CARGO_PROFILE_@}"
 export CARGO_ENCODED_RUSTFLAGS=""
+# Environment variables override a [profile.release] in a cargo configuration
+# file (in the repository, above it or in CARGO_HOME).
+export CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    CARGO_PROFILE_RELEASE_PANIC=abort CARGO_PROFILE_RELEASE_DEBUG=false \
+    CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_INCREMENTAL=false \
+    CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=false \
+    CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=false
 
-# .text + .rodata of a linked ELF.
+# .text + .rodata + .data (the initial values are stored in flash) of an ELF.
 flash_size() {
     "$size_tool" -A "$1" |
         awk '$1 == ".text" { text = $2 } $1 == ".rodata" { ro = $2 }
-             END { if (!text) exit 1; print text + ro }'
+             $1 == ".data" { data = $2 }
+             END { if (!text) exit 1; print text + ro + data }'
 }
 
 declare -A size
@@ -404,7 +440,7 @@ for p in "${programs[@]}" empty; do
     echo "$row"
 done
 echo
-echo "Flash (.text + .rodata) in bytes, built with $rustc_version. Link-time sizes, not on-board measurements."
+echo "Flash (.text + .rodata + .data) in bytes, built with $rustc_version. Link-time sizes, not on-board measurements."
 
 status=0
 for i in "${!max_names[@]}"; do
