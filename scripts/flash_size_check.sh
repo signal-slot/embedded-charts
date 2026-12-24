@@ -1,7 +1,8 @@
 #!/bin/bash
 # Flash size of small chart programs, with optional limits.
 #
-# Usage: scripts/flash_size_check.sh [--toolchain NAME] [--max PROGRAM=BYTES]...
+# Usage: scripts/flash_size_check.sh [--toolchain NAME]
+#            [--max PROGRAM[:TARGET:OPT]=BYTES]...
 #
 # Generates the programs below in a temporary directory under ${TMPDIR:-target}
 # and builds each for thumbv6m-none-eabi and thumbv7em-none-eabihf at opt-level
@@ -11,7 +12,8 @@
 # of an empty program built the same way subtracted. The numbers are link-time
 # sizes only, NOT on-board measurements.
 #
-# Programs (128x64 1-bit framebuffer, 16 points read at run time):
+# Programs (128x64 1-bit framebuffer; 16 points read at run time, one value for
+# a gauge):
 #
 #   line           one line chart
 #   line-twice     two line charts, one draw call each
@@ -19,10 +21,14 @@
 #   line-bar-pie   a line, a bar and a pie chart
 #   scatter        one scatter chart without axes, grid or connections, built
 #                  before the data is filled
+#   gauge          one gauge chart with the default zones
+#   line-gauge     the charts of line and gauge
+#   line-scatter   a line chart with diamond markers and a scatter chart with
+#                  triangle points
 #
-# The scatter program is built separately, with the library's scatter feature
-# added: enabling it for all programs would change the sizes of the others by a
-# few bytes.
+# The programs with a scatter or a gauge chart are built separately, with that
+# library feature added: enabling it for all programs would change the sizes of
+# the others by a few bytes.
 #
 # Options:
 #
@@ -31,19 +37,27 @@
 #   --max PROGRAM=BYTES  fail if PROGRAM is larger than BYTES on any target or
 #                        opt-level. BYTES is compared with the table values
 #                        (empty program subtracted). May be repeated.
+#   --max PROGRAM:TARGET:OPT=BYTES
+#                        the same limit for one target and opt-level only, for
+#                        example line:thumbv6m-none-eabi:s=BYTES. Every --max
+#                        given is checked; a narrow one does not replace a wider
+#                        one.
 #   -h, --help           show this help
 #
 # Without --max the script only reports and exits 0 when everything builds.
 #
-# Setting limits: run the script without --max with each toolchain you care
-# about, take the largest value of each program's row over all tables, add some
-# headroom for compiler updates and pass that, for example
+# Setting limits: a limit belongs to one program, target, opt-level and
+# toolchain. The sizes of one program differ several times over between these (a
+# scatter chart is a few KB in one build and tens of KB in another), so one limit
+# taken from the largest value hides growth in the smaller builds. Run the script
+# without --max with each toolchain you care about, take each table cell, add
+# some headroom for compiler updates and pass it with that toolchain, for example
 #
 #   scripts/flash_size_check.sh --toolchain 1.88.0 \
-#       --max line=BYTES --max bar=BYTES
+#       --max line:thumbv6m-none-eabi:s=BYTES \
+#       --max line:thumbv6m-none-eabi:z=BYTES
 #
-# The sizes depend on inlining, so they differ a lot between toolchains; a limit
-# must hold on every toolchain it is checked with. No limits are built in.
+# No limits are built in.
 #
 # Exit status: 0 success, 1 a program is over its limit, 2 wrong usage, a
 # missing tool, a cargo configuration with release settings that cannot be
@@ -60,8 +74,10 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 targets=(thumbv6m-none-eabi thumbv7em-none-eabihf)
 opts=(s z)
-programs=(line line-twice bar line-bar-pie scatter)
+programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter)
 max_names=()
+max_targets=()
+max_opts=()
 max_bytes=()
 
 usage_error() {
@@ -69,15 +85,33 @@ usage_error() {
     exit 2
 }
 
-add_max() {
-    local name="${1%%=*}" bytes="${1#*=}" p known=""
-    [[ "$1" == *=* && "$bytes" =~ ^[0-9]{1,9}$ ]] ||
-        usage_error "--max needs PROGRAM=BYTES, got '$1'"
-    for p in "${programs[@]}"; do
-        [ "$p" = "$name" ] && known=1
+# contains VALUE LIST...: whether VALUE is one of LIST.
+contains() {
+    local value="$1" item
+    shift
+    for item in "$@"; do
+        [ "$item" = "$value" ] && return 0
     done
-    [ -n "$known" ] || usage_error "unknown program '$name' (programs: ${programs[*]})"
+    return 1
+}
+
+add_max() {
+    local name target opt bytes
+    [[ "$1" =~ ^([^:=]*)(:([^:=]+):([^:=]+))?=([0-9]{1,9})$ ]] ||
+        usage_error "--max needs PROGRAM=BYTES or PROGRAM:TARGET:OPT=BYTES, got '$1'"
+    name="${BASH_REMATCH[1]}"
+    target="${BASH_REMATCH[3]}"
+    opt="${BASH_REMATCH[4]}"
+    bytes="${BASH_REMATCH[5]}"
+    contains "$name" "${programs[@]}" ||
+        usage_error "unknown program '$name' (programs: ${programs[*]})"
+    [ -z "$target" ] || contains "$target" "${targets[@]}" ||
+        usage_error "unknown target '$target' (targets: ${targets[*]})"
+    [ -z "$opt" ] || contains "$opt" "${opts[@]}" ||
+        usage_error "unknown opt-level '$opt' (opt-levels: ${opts[*]})"
     max_names+=("$name")
+    max_targets+=("$target")
+    max_opts+=("$opt")
     max_bytes+=("$((10#$bytes))")
 }
 
@@ -194,10 +228,25 @@ embedded-charts = { path = "$repo_toml", default-features = false, features = ["
 embedded-graphics = { version = "0.8", default-features = false }
 cortex-m-rt = "0.7"
 
-# Skipped by a build without this feature; see the second build below.
+# Skipped by a build without their feature; see the later builds below.
 [[bin]]
 name = "scatter"
 path = "src/bin/scatter.rs"
+required-features = ["embedded-charts/scatter"]
+
+[[bin]]
+name = "gauge"
+path = "src/bin/gauge.rs"
+required-features = ["embedded-charts/gauge"]
+
+[[bin]]
+name = "line-gauge"
+path = "src/bin/line-gauge.rs"
+required-features = ["embedded-charts/gauge"]
+
+[[bin]]
+name = "line-scatter"
+path = "src/bin/line-scatter.rs"
 required-features = ["embedded-charts/scatter"]
 
 [workspace]
@@ -287,6 +336,8 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     loop {}
 }
 
+// Not every program draws a chart of this series.
+#[allow(dead_code)]
 #[inline(always)]
 pub fn data() -> StaticDataSeries<Point2D, 256> {
     let values: [f32; 16] = black_box([
@@ -416,6 +467,61 @@ program scatter <<'EOF'
     let _ = black_box(scatter.draw(&data, &config, common::viewport(), &mut fb));
 EOF
 
+program gauge <<'EOF'
+    let Ok(gauge) = GaugeChart::<BinaryColor>::builder().radius(30).build() else {
+        loop {}
+    };
+    // A gauge takes a series of one value.
+    let mut value: StaticDataSeries<Point2D, 1> = StaticDataSeries::new();
+    let _ = value.push(Point2D::new(0.0, black_box(75.0)));
+    let _ = black_box(gauge.draw(&value, &config, common::viewport(), &mut fb));
+EOF
+
+program line-gauge <<'EOF'
+    let Ok(line) = LineChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .build()
+    else {
+        loop {}
+    };
+    let Ok(gauge) = GaugeChart::<BinaryColor>::builder().radius(30).build() else {
+        loop {}
+    };
+    let data = common::data();
+    // A gauge takes a series of one value.
+    let mut value: StaticDataSeries<Point2D, 1> = StaticDataSeries::new();
+    let _ = value.push(Point2D::new(0.0, black_box(75.0)));
+    let _ = black_box(line.draw(&data, &config, common::viewport(), &mut fb));
+    let _ = black_box(gauge.draw(&value, &config, common::viewport(), &mut fb));
+EOF
+
+program line-scatter <<'EOF'
+    let Ok(line) = LineChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .with_markers(MarkerStyle {
+            shape: MarkerShape::Diamond,
+            size: 5,
+            color: BinaryColor::On,
+            visible: true,
+        })
+        .build()
+    else {
+        loop {}
+    };
+    let Ok(scatter) = ScatterChart::<BinaryColor>::builder()
+        .point_color(BinaryColor::On)
+        .point_shape(PointShape::Triangle)
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let _ = black_box(line.draw(&data, &config, common::viewport(), &mut fb));
+    let _ = black_box(scatter.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
 # Flags and profile overrides from the environment would change the sizes; an
 # inline threshold in particular hides what this script is meant to show. An
 # empty CARGO_ENCODED_RUSTFLAGS also overrides rustflags from cargo config.
@@ -445,7 +551,10 @@ for target in "${targets[@]}"; do
             cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" >&2
         CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$work/target" \
             cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" \
-            --features embedded-charts/scatter --bin scatter >&2
+            --features embedded-charts/scatter --bin scatter --bin line-scatter >&2
+        CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$work/target" \
+            cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" \
+            --features embedded-charts/gauge --bin gauge --bin line-gauge >&2
         out="$work/target/$target/release"
         empty="$(flash_size "$out/empty")" || usage_error "no .text in $out/empty"
         for p in "${programs[@]}"; do
@@ -484,7 +593,9 @@ status=0
 for i in "${!max_names[@]}"; do
     p="${max_names[$i]}"
     for target in "${targets[@]}"; do
+        [ -z "${max_targets[$i]}" ] || [ "${max_targets[$i]}" = "$target" ] || continue
         for opt in "${opts[@]}"; do
+            [ -z "${max_opts[$i]}" ] || [ "${max_opts[$i]}" = "$opt" ] || continue
             if [ "${size["$p $target $opt"]}" -gt "${max_bytes[$i]}" ]; then
                 echo "FAIL: $p is ${size["$p $target $opt"]} bytes on $target at opt-level $opt, limit ${max_bytes[$i]}" >&2
                 status=1
