@@ -457,10 +457,14 @@ where
         let mut mean_x = sum_x / count_f;
         let mut mean_y = sum_y / count_f;
         if !sum_x.is_finite() {
-            mean_x = infinite_mean(points, |p| p.x().into()).unwrap_or(mean_x);
+            mean_x = infinite_mean(points, |p| p.x().into())
+                .or_else(|| mean_after_overflow(points, |p| p.x().into()))
+                .unwrap_or(mean_x);
         }
         if !sum_y.is_finite() {
-            mean_y = infinite_mean(points, |p| p.y().into()).unwrap_or(mean_y);
+            mean_y = infinite_mean(points, |p| p.y().into())
+                .or_else(|| mean_after_overflow(points, |p| p.y().into()))
+                .unwrap_or(mean_y);
         }
 
         Ok(GroupStats {
@@ -1060,6 +1064,27 @@ fn midpoint(lo: f32, hi: f32) -> f32 {
         // Exact: halving loses nothing in values this large
         lo / 2.0 + hi / 2.0
     }
+}
+
+/// Mean of `key` over `points` for a group whose plain sum is not finite; `None`
+/// if that is because of a value that is not finite itself.
+#[cold]
+#[inline(never)]
+fn mean_after_overflow<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
+    let shift = headroom(points.len());
+    let scale = pow2(-shift);
+    let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut sum = 0.0;
+    for value in points.iter().map(key) {
+        if !value.is_finite() {
+            return None;
+        }
+        min = min.min(value);
+        max = max.max(value);
+        sum += value * scale;
+    }
+    // Rounding can take the mean of values next to f32::MAX past all of them
+    Some((sum / points.len() as f32 * pow2(shift)).max(min).min(max))
 }
 
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the
