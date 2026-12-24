@@ -13,6 +13,15 @@
 # The 1.88.0 steps build a small outside crate that depends on the copy by
 # path, so development dependencies, which may need a newer Rust, play no part.
 #
+# One resolution cannot always hold the newest version of every direct
+# dependency: embedded-graphics 0.8.2 keeps az, and with it fixed, older than
+# fixed alone allows, while a user can still get the newest fixed together with
+# embedded-graphics 0.8.1. So for each direct dependency that the stable
+# resolution leaves behind, the stable test with all features runs once more in
+# a resolution that requires its newest version. The script fails, naming the
+# dependency, if the stable steps never used the newest version that the
+# manifest allows.
+#
 # Every failing step is named with its first error, a test step also with all
 # its failed tests, and the exit status is non-zero. The repository's own files
 # are never changed.
@@ -171,6 +180,78 @@ must "print the development dependency versions" \
 
 failed=()
 
+# direct_versions MANIFEST: "name version" of each dependency of the crate, with
+# all features, as locked for MANIFEST. Development dependencies are left out.
+direct_versions() {
+    cargo +stable metadata --locked --all-features --format-version 1 --manifest-path "$1" |
+        jq -r '(.packages | map({(.id): .}) | add) as $p
+            | .resolve.nodes[] | select($p[.id].name == "embedded-charts")
+            | .deps[] | select(any(.dep_kinds[]; .kind == null))
+            | $p[.pkg] | "\(.name) \(.version)"' | sort
+}
+
+# version_of NAME LINES: the version on NAME's line of "name version" lines.
+version_of() {
+    awk -v name="$1" '$1 == name { print $2 }' <<<"$2"
+}
+
+# The newest version each direct dependency's requirement allows: what cargo
+# picks when nothing else is in the graph to hold it back.
+requirements=$(cargo +stable metadata --no-deps --format-version 1 --manifest-path "$copy/Cargo.toml" 2>"$log" |
+    jq -r '.packages[0].dependencies[] | select(.kind == null) | "\(.name) \(.req)"' | sort) || {
+    cat "$log" >&2
+    fatal "read the crate's dependencies" "$log"
+}
+newest=()
+while read -r name req; do
+    probe=$scratch/probe-$name
+    mkdir -p "$probe/src"
+    : >"$probe/src/lib.rs"
+    cat >"$probe/Cargo.toml" <<EOF
+[package]
+name = "newest-versions-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+$name = { version = "$req", default-features = false }
+
+[workspace]
+EOF
+    must "find the newest $name $req" \
+        cargo +stable generate-lockfile --manifest-path "$probe/Cargo.toml"
+    # The probe's only direct dependency; its lock may hold others of the name.
+    version=$(cargo +stable metadata --locked --format-version 1 --manifest-path "$probe/Cargo.toml" 2>"$log" |
+        jq -r '.resolve.root as $root
+            | (.resolve.nodes[] | select(.id == $root) | .deps[0].pkg) as $id
+            | .packages[] | select(.id == $id) | .version') || {
+        cat "$log" >&2
+        fatal "find the newest $name $req" "$log"
+    }
+    newest+=("$name $version")
+done <<<"$requirements"
+
+msrv_versions=$(direct_versions "$consumer/Cargo.toml" 2>"$log") || {
+    cat "$log" >&2
+    fatal "read the versions for Rust $msrv" "$log"
+}
+stable_versions=$(direct_versions "$copy/Cargo.toml" 2>"$log") || {
+    cat "$log" >&2
+    fatal "read the versions for stable" "$log"
+}
+# Every "name version" that the stable steps used.
+tested=$stable_versions
+
+echo
+echo "==> Resolved versions of the direct dependencies"
+printf '%-20s %-10s %-10s %s\n' dependency newest "$msrv" stable
+for entry in "${newest[@]}"; do
+    read -r name version <<<"$entry"
+    printf '%-20s %-10s %-10s %s\n' "$name" "$version" \
+        "$(version_of "$name" "$msrv_versions")" "$(version_of "$name" "$stable_versions")"
+done
+
 # step NAME DIR TOOLCHAIN CARGO-ARGS...
 step() {
     local name=$1 dir=$2 toolchain=$3
@@ -192,6 +273,45 @@ step "build no_std,basic-charts for $thumb, Rust $msrv" "$consumer" "$msrv" \
     build --target "$thumb" --features lib-no-std
 step "test default features, stable" "$copy" stable test --no-fail-fast
 step "test all features, stable" "$copy" stable test --all-features --no-fail-fast
+
+# One more resolution for each dependency that is still behind.
+cp "$copy/Cargo.toml" "$scratch/manifest"
+for entry in "${newest[@]}"; do
+    read -r name version <<<"$entry"
+    have=$(version_of "$name" "$stable_versions")
+    if [ "$have" = "$version" ]; then continue; fi
+    echo
+    echo "==> stable resolves $name $have; requiring $version"
+    cp "$scratch/manifest" "$copy/Cargo.toml"
+    rm -f "$copy/Cargo.lock"
+    # Changes the requirement in the scratch copy's manifest. For an optional
+    # dependency cargo add also spells out its implicit feature, to no effect.
+    if ! { cargo +stable add --manifest-path "$copy/Cargo.toml" "$name@=$version" &&
+        cargo +stable generate-lockfile --manifest-path "$copy/Cargo.toml"; } 2>&1 | tee "$log"; then
+        echo "FAILED: resolve $name $version" >&2
+        failed+=("resolve $name $version: $(first_error "$log")")
+        continue
+    fi
+    versions=$(direct_versions "$copy/Cargo.toml" 2>"$log") || {
+        cat "$log" >&2
+        fatal "read the versions with $name $version" "$log"
+    }
+    echo "Direct dependencies on stable with $name $version:"
+    echo "  ${versions//$'\n'/$'\n'  }"
+    tested+=$'\n'$versions
+    step "test all features, stable, $name $version" "$copy" stable \
+        test --all-features --no-fail-fast
+done
+
+# Whatever happened above, the stable steps must have used every newest version.
+for entry in "${newest[@]}"; do
+    read -r name version <<<"$entry"
+    if ! grep -qxF "$entry" <<<"$tested"; then
+        used=$(awk -v name="$name" '$1 == name { print $2 }' <<<"$tested" | sort -u | tr '\n' ' ')
+        echo "FAILED: $name $version is allowed, but stable only used $name ${used% }" >&2
+        failed+=("$name: the newest allowed version $version was not tested on stable")
+    fi
+done
 
 echo
 if [ "${#failed[@]}" -gt 0 ]; then
