@@ -19,6 +19,11 @@ fault-sum = []
 fault-missing = []
 fault-panic = []
 fault-hang = []
+fault-nan-number = []
+fault-nan-sign = []
+fault-value = []
+fault-value-nan = []
+fault-zero-sign = []
 
 [dependencies]
 # Neither `std` nor `no_std`: both select the floating-point backend.

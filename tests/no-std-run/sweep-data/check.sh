@@ -10,8 +10,9 @@
 # Environment: QEMU_TIMEOUT (seconds per run, 60), QEMU_RISCV32 (path of
 # qemu-system-riscv32).
 #
-# Exit status: 0 every case is equal, 1 a difference, a missing case, a panic, a
-# timeout or a failed build, 2 the check cannot run.
+# Exit status: 0 every case is equal, 1 a value differs, a case is missing, a
+# panic, a timeout or a failed build, 2 the check cannot run, 3 every value
+# matches and only the bits of NaN results differ.
 set -euo pipefail
 export LC_ALL=C
 
@@ -171,20 +172,41 @@ finished() {
     fi
 }
 
-# compare MACHINE BACKEND HOST_PROGRAM PROGRAM: prints what differs.
+# worst STATUS STATUS: 1 before 3 before 0.
+worst() {
+    if [ "$1" -eq 1 ] || [ "$2" -eq 1 ]; then
+        echo 1
+    else
+        echo $(($1 > $2 ? $1 : $2))
+    fi
+}
+
+# compare MACHINE BACKEND HOST_PROGRAM PROGRAM: prints what differs. Returns 0,
+# 1 or 3 as this script does.
 compare() {
     local label="$1 $2"
     finished "host $2" "$3" "$2" || return 1
     finished "$label" "$4" "$2" || return 1
     awk -v label="$label" '
+        # CASE family number result... bits values nan: `values` is the checksum
+        # in which every NaN counts as the same one.
         $1 != "CASE" { next }
-        { key = $2 " " $3 }
+        {
+            key = $2 " " $3
+            result = $4
+            for (f = 5; f <= NF - 3; f++) result = result " " $f
+            bits = $(NF - 2); value = result " " $(NF - 1)
+        }
         NR == FNR {
             if (key in host) { print "TWICE host: " key; bad = 1 }
-            host[key] = $4 " " $5; order[++n] = key; next
+            host[key] = value; hostbits[key] = bits; order[++n] = key
+            hostnan += $NF; next
         }
         key in target { print "TWICE " label ": " key; bad = 1 }
-        { target[key] = $4 " " $5 }
+        {
+            target[key] = value; targetbits[key] = bits
+            if ($NF) { targetnan++; if (!($2 in family)) names[++m] = $2; family[$2]++ }
+        }
         !(key in host) { print "EXTRA " label ": " key; bad = 1 }
         END {
             for (i = 1; i <= n; i++) {
@@ -194,10 +216,26 @@ compare() {
                 } else if (target[key] != host[key]) {
                     print "DIFF " label ": " key ": " target[key] ", host " host[key]
                     bad = 1
+                } else if (targetbits[key] != hostbits[key]) {
+                    print "NANBITS " label ": " key ": bits " targetbits[key] \
+                        ", host " hostbits[key]
+                    nanbits++
                 } else equal++
             }
-            print (bad ? "FAILED " : "MATCH ") label ": " equal + 0 " of " n " cases equal"
-            exit bad
+            for (i = 1; i <= m; i++)
+                list = list (i > 1 ? ", " : " (") names[i] " " family[names[i]]
+            if (m) list = list ")"
+            print "OKNAN " label ": cases that returned Ok(NaN): " targetnan + 0 list \
+                ", on the host " hostnan + 0 "; see ../findings/sweep-data.md"
+            if (bad)
+                print "FAILED " label ": " equal + 0 " of " n " cases equal, " \
+                    nanbits + 0 " differ only in NaN bits"
+            else if (nanbits)
+                print "VALUES " label ": " n " of " n " cases match in every value, " \
+                    nanbits " of them not in the bits of NaN"
+            else
+                print "MATCH " label ": " equal + 0 " of " n " cases equal"
+            exit bad ? 1 : nanbits ? 3 : 0
         }' "$3.txt" "$4.txt"
 }
 
@@ -213,7 +251,7 @@ start_runs() {
 # --------------------------------------------------------------------- modes
 
 check() {
-    local backend machine status=0 failed=""
+    local backend machine code status=0 failed=""
     for backend in "${backends[@]}"; do
         if build "$backend" "$results/$backend"; then
             start_runs "$results/$backend" "$limit" host "${machines[@]}"
@@ -229,17 +267,22 @@ check() {
             continue
         fi
         for machine in "${machines[@]}"; do
+            code=0
             compare "$machine" "$backend" "$results/$backend-host" \
-                "$results/$backend-$machine" || status=1
+                "$results/$backend-$machine" || code=$?
+            status=$(worst "$status" "$code")
         done
     done
     return "$status"
 }
 
-# Each fault built into the image must fail with its own message.
+# Each fault built into the image must fail with its own message and status.
 self_test() {
-    local backend=${backends[0]} machine fault out want seconds code status=0
+    local backend=${backends[0]} machine fault out host want expected base
+    local seconds code status=0
     local faults=(sum missing panic hang)
+    # These change what a case returns, differently on the host and the targets.
+    local value_faults=(nan-number nan-sign value value-nan zero-sign)
     build "$backend" "$results/none" || return 1
     start_runs "$results/none" "$limit" host "${machines[@]}"
     for fault in "${faults[@]}"; do
@@ -249,33 +292,49 @@ self_test() {
         [ "$fault" != hang ] || seconds=10
         start_runs "$results/$fault" "$seconds" "${machines[@]}"
     done
+    for fault in "${value_faults[@]}"; do
+        build "$backend" "$results/$fault" "fault-$fault" || return 1
+        start_runs "$results/$fault" "$limit" host "${machines[@]}"
+    done
     wait
     for machine in "${machines[@]}"; do
         # The library itself may differ: a fault must add its own message.
+        base=0
         compare "$machine" "$backend" "$results/none-host" "$results/none-$machine" \
-            >"$results/none-$machine.verdict" || true
-        if grep -qE '^(DIFF|MATCH) ' "$results/none-$machine.verdict"; then
+            >"$results/none-$machine.verdict" || base=$?
+        if grep -qE '^(DIFF|VALUES|MATCH) ' "$results/none-$machine.verdict"; then
             echo "ok   $machine no fault: $(tail -n 1 "$results/none-$machine.verdict")"
         else
             echo "FAIL $machine no fault:"
             sed 's/^/    /' "$results/none-$machine.verdict"
             status=1
         fi
-        for fault in "${faults[@]}"; do
+        for fault in "${faults[@]}" "${value_faults[@]}"; do
             out=$results/$fault-$machine
+            host=$results/none-host
+            [[ " ${value_faults[*]} " != *" $fault "* ]] || host=$results/$fault-host
+            expected=1
             case $fault in
                 sum) want="^DIFF $machine $backend: lttb 7: " ;;
                 missing) want="^MISSING $machine $backend: lttb 7$" ;;
                 panic) want="^PANIC $machine $backend: panicked at " ;;
                 hang) want="^TIMEOUT $machine $backend: last line 'CASE lttb 6 " ;;
+                nan-number | value | value-nan | zero-sign)
+                    want="^DIFF $machine $backend: lttb 7: "
+                    ;;
+                nan-sign)
+                    want="^NANBITS $machine $backend: lttb 7: "
+                    # 3, unless the library itself has a value difference.
+                    expected=$(worst "$base" 3)
+                    ;;
             esac
             code=0
-            compare "$machine" "$backend" "$results/none-host" "$out" >"$out.verdict" || code=$?
-            if [ "$code" -ne 0 ] && grep -q "$want" "$out.verdict" &&
+            compare "$machine" "$backend" "$host" "$out" >"$out.verdict" || code=$?
+            if [ "$code" -eq "$expected" ] && grep -q "$want" "$out.verdict" &&
                 ! grep -q "$want" "$results/none-$machine.verdict"; then
-                echo "ok   $machine $fault: $(grep -m 1 "$want" "$out.verdict")"
+                echo "ok   $machine $fault, status $code: $(grep -m 1 "$want" "$out.verdict")"
             else
-                echo "FAIL $machine $fault: status $code, output:"
+                echo "FAIL $machine $fault: status $code, not $expected, output:"
                 sed 's/^/    /' "$out.verdict"
                 status=1
             fi
@@ -305,10 +364,14 @@ status=0
 case $mode in
     trace) trace || status=1 ;;
     self-test) self_test || status=1 ;;
-    compare) check || status=1 ;;
+    compare) check || status=$? ;;
 esac
 if [ "$mode" != trace ]; then
-    [ "$status" -eq 0 ] && verdict=passed || verdict=FAILED
+    case $status in
+        0) verdict=passed ;;
+        3) verdict="every value matches, NaN bits differ," ;;
+        *) verdict=FAILED ;;
+    esac
     echo "== $verdict in $((SECONDS - began)) s (outputs: $results)"
 fi
 exit "$status"

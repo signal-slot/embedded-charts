@@ -15,7 +15,9 @@ it was noticed; the NaN is the fault, and it occurs on the host too.
   machine. These are emulator results, not on-board ones.
 - Both targets give the same values, and all five backends are affected.
 
-Of 1320 cases per backend these differ, on each target:
+Of 1320 cases per backend these differ, on each target, only in the bits of NaN,
+so `sweep-data/check.sh` lists them as `NANBITS` and exits 3. Its `OKNAN` lines
+count the same numbers of cases with a NaN result:
 
 | backend | `log-scale` | `linear-scale` |
 |---|---|---|
@@ -112,7 +114,7 @@ already gives. No single position is right for these values, and
 Tried in a copy of d821e47:
 
 - `sweep-data/check.sh` exits 0: 1320 of 1320 cases equal for every backend on
-  both targets;
+  both targets (tried before the check had status 3);
 - `cargo test --all-features`: 3314 passed, 0 failed, 130 ignored;
 - `cargo clippy --all-targets --all-features -- -D warnings` and
   `cargo fmt --check`: clean.

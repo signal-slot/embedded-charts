@@ -1,7 +1,8 @@
 # Data sweep
 
 Passes generated series through the data code of embedded-charts and compares
-every result, bit for bit, between the host and two emulated processors.
+every result, bit for bit, between the host and two emulated processors. The
+bits of NaN results are reported apart from the values.
 
 | Machine | Code | Output and exit |
 |---|---|---|
@@ -23,22 +24,40 @@ measurement.
 
 Host and target use the same backend, and neither the `std` nor the `no_std`
 feature. Expected values come from the host program of the same run; none is
-stored and no difference is tolerated. Exit status: 0 all cases are equal, 1 a
-difference, a missing case, a panic, a timeout or a failed build, 2 the check
-cannot run.
+stored and no difference is tolerated.
 
-**At present the check fails**, because of the two faults described in
+| Status | Meaning |
+|---|---|
+| 0 | every bit matches |
+| 1 | a value differs, a case is missing, or a run panicked, timed out or failed to build |
+| 2 | the check cannot run (a program is missing, wrong arguments) |
+| 3 | every value matches, but NaN results differ in their sign or payload bits |
+
+Rust does not define the sign and payload bits of a NaN that arithmetic
+produces, so status 3 is not a wrong value. It is still not a pass. Each such
+case is listed in a `NANBITS` line, a case with another value in a `DIFF` line.
+NaN against a number, zeros of different sign and `ok` against an error are
+differences in value.
+
+For every backend and target an `OKNAN` line counts the cases in which the
+library returned a NaN as a value instead of an error, whether or not host and
+target agree. It does not change the exit status.
+
+**At present the check exits 3.** The NaN results behind it are faults of the
+library, described in
 [`../findings/sweep-data.md`](../findings/sweep-data.md).
 
 ## Cases
 
 ```text
-CASE lttb 7 ok 0123456789abcdef
+CASE lttb 7 ok 0123456789abcdef 0123456789abcdef 0
 ```
 
 A line has the family, the case number, the result (`ok` or the error that ended
-the case) and the FNV-1a checksum over the bits of all returned values. 1320
-cases run per backend and machine; fewer than 500 fail the check.
+the case), two FNV-1a checksums over all returned values and a flag. The first
+checksum is over their bits; the second counts every NaN as `f32::NAN` and
+decides whether the values match. The flag is 1 if a returned value was NaN.
+1320 cases run per backend and machine; fewer than 500 fail the check.
 
 | Family | Library code |
 |---|---|
