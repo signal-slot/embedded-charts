@@ -111,6 +111,9 @@ scripts/feature_pairs.sh [--backend NAME] [--all-backends] [--target TRIPLE] [--
 - `--quick`: only pairs that include `line` or `bar` (for CI)
 
 Uses `target/feature-pairs` as the target dir unless `CARGO_TARGET_DIR` is set.
+In the default directory it runs `cargo clean -p embedded-charts` after each
+combination; a directory you set is not cleaned and grows with every combination
+(24 GB after about 210 of the 390).
 Time: about 32 min with `--all-backends`. A failure means two features
 interfere (for example an item defined or imported twice, or gated on only one
 of them).
