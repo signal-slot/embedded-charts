@@ -5,7 +5,7 @@ name: Release
 #
 # Release Process:
 # 1. Quality Checks (ALL must pass):
-#    - Tag matches the version in Cargo.toml
+#    - Tag matches the version in Cargo.toml, and the package builds
 #    - Formatting check
 #    - Clippy linting
 #    - Test suite
@@ -79,6 +79,10 @@ jobs:
         }
     - name: Test the release notes script
       run: bash scripts/test_release_notes.sh
+    # publish-crates does not repeat this build, so that no code of a
+    # dependency runs next to the registry token
+    - name: Build the package as crates.io users get it
+      run: cargo package --locked
 
   formatting-check:
     name: Formatting Check
@@ -389,7 +393,8 @@ jobs:
 
     - name: Publish to crates.io
       if: steps.published.outputs.skip != 'true'
-      run: cargo publish
+      # --no-verify: version-check has built the package, without the token
+      run: cargo publish --no-verify --locked
       env:
         CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
