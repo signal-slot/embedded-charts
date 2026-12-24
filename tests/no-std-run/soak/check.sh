@@ -29,10 +29,19 @@ field() {
     sed -n "s/.*\\b$1=\\([0-9]*\\).*/\\1/p" <<<"$2"
 }
 
-# build <backend> <extra cargo arguments...>
+# build <backend> [--target <triple>]
+# Removes the program that it is about to build first, so that an old one cannot
+# run when the new one gets another name or place. Callers test the status:
+# set -e has no effect inside a function that is called in a condition.
 build() {
-    local backend=$1
+    local backend=$1 program=$target_dir/release/soak
     shift
+    case " $* " in
+    *" --target "*) program=$target_dir/$triple/release/soak ;;
+    esac
+    rm -f "$program" || return 1
+    # It would move the host program.
+    unset CARGO_BUILD_TARGET
     cargo build -q --release --locked --manifest-path "$here/Cargo.toml" \
         --target-dir "$target_dir" --no-default-features --features "$backend" "$@"
 }
@@ -81,6 +90,11 @@ compare() {
         bad=1
     fi
 
+    if grep -E '^CHECK .* lit=0( |$)' "$host"; then
+        echo "FAIL empty: the host drew nothing at the checkpoints above"
+        bad=1
+    fi
+
     # Every checkpoint by its number; name the first that differs or is missing.
     for ((n = 1; n <= want; n++)); do
         h=$(grep "^CHECK n=$n " "$host" || true)
@@ -123,8 +137,10 @@ compare() {
 check_backend() {
     local backend=$1 host=$work/$1.host image=$work/$1.target rc=0
     echo "== $backend"
-    build "$backend"
-    build "$backend" --target "$triple"
+    if ! build "$backend" || ! build "$backend" --target "$triple"; then
+        echo "FAIL build: $backend"
+        return 1
+    fi
     run_host "$host" || {
         echo "FAIL host: the reference run failed or timed out"
         return 1
@@ -139,7 +155,10 @@ check_backend() {
 # expect_fail <fault> <pattern that the FAIL lines must match> [seconds]
 expect_fail() {
     local fault=$1 pattern=$2 seconds=${3:-$limit} rc=0 out
-    SOAK_FAULT=$fault build floating-point --target "$triple"
+    SOAK_FAULT=$fault build floating-point --target "$triple" || {
+        echo "SELF-TEST FAILED: the image with $fault does not build"
+        return 1
+    }
     run_qemu "$work/fault" "$seconds" || rc=$?
     if out=$(compare "$work/fault.host" "$work/fault" "$rc"); then
         echo "SELF-TEST FAILED: $fault was not noticed"
@@ -154,9 +173,73 @@ expect_fail() {
     printf '   %s\n' "${out//$'\n'/$'\n'   }"
 }
 
+# faulty_cargo <fault> <cargo arguments...>: cargo, with a fault in the build.
+faulty_cargo() {
+    local fault=$1 side=host
+    shift
+    case " $* " in
+    *" --target "*) side=target ;;
+    esac
+    case $fault in
+    "$side-build-fails") return 101 ;;
+    # It succeeds, but the program is not where the script looks for it.
+    "$side-elsewhere") return 0 ;;
+    # The library's floating-point backend wins over the one that was asked for.
+    wrong-backend) command cargo "$@" --features embedded-charts/no_std ;;
+    *) command cargo "$@" ;;
+    esac
+}
+
+# expect_check_fail <fault> <backend> <pattern>...: with good old programs in
+# place, check_backend must fail with that fault and print every pattern.
+expect_check_fail() {
+    local fault=$1 backend=$2 pattern out
+    shift 2
+    if ! build "$backend" || ! build "$backend" --target "$triple"; then
+        echo "SELF-TEST FAILED: no old programs for $fault"
+        return 1
+    fi
+    if out=$(
+        cargo() { faulty_cargo "$fault" "$@"; }
+        check_backend "$backend" 2>&1
+    ); then
+        echo "SELF-TEST FAILED: $fault was not noticed"
+        return 1
+    fi
+    for pattern; do
+        if ! grep -qE "$pattern" <<<"$out"; then
+            echo "SELF-TEST FAILED: $fault gave the wrong reason:"
+            echo "$out"
+            return 1
+        fi
+    done
+    echo "-- $fault: noticed"
+    grep -E "^FAIL|^error" <<<"$out" | sed 's/^/   /'
+}
+
+# The same empty frame on both sides must not pass.
+expect_empty_fail() {
+    local rc=0 out
+    build floating-point --target "$triple" || return 1
+    run_qemu "$work/clean" "$limit" || rc=$?
+    sed 's/^\(CHECK n=3 .* lit=\)[0-9]*/\10/' "$work/fault.host" >"$work/empty.host"
+    sed 's/^\(CHECK n=3 .* lit=\)[0-9]*/\10/' "$work/clean" >"$work/empty"
+    if out=$(compare "$work/empty.host" "$work/empty" "$rc"); then
+        echo "SELF-TEST FAILED: an empty frame was not noticed"
+        return 1
+    fi
+    if ! grep -q '^FAIL empty' <<<"$out"; then
+        echo "SELF-TEST FAILED: an empty frame gave the wrong reason:"
+        echo "$out"
+        return 1
+    fi
+    echo "-- empty frame: noticed"
+    printf '   %s\n' "${out//$'\n'/$'\n'   }"
+}
+
 self_test() {
     local status=0
-    build floating-point
+    build floating-point || die "the reference build failed"
     run_host "$work/fault.host" || die "the reference run failed"
     expect_fail checksum '^FAIL differs: checkpoint 3 ' || status=1
     expect_fail missing '^FAIL missing: checkpoint 3 ' || status=1
@@ -164,6 +247,20 @@ self_test() {
     # The first two checkpoints take about a second, then the image hangs.
     expect_fail hang '^FAIL timeout' 15 || status=1
     expect_fail stack '^FAIL stack: grew' || status=1
+    expect_empty_fail || status=1
+    expect_check_fail host-build-fails floating-point '^FAIL build' || status=1
+    expect_check_fail target-build-fails floating-point '^FAIL build' || status=1
+    expect_check_fail host-elsewhere floating-point '^FAIL host: the reference run' || status=1
+    expect_check_fail target-elsewhere floating-point '^FAIL exit' '^FAIL missing' || status=1
+    expect_check_fail wrong-backend integer-math '^FAIL build' 'mismatched types' || status=1
+    # A caller's CARGO_BUILD_TARGET must not move the host program.
+    if (CARGO_BUILD_TARGET=$triple && export CARGO_BUILD_TARGET &&
+        build floating-point && [ -x "$target_dir/release/soak" ]); then
+        echo "-- CARGO_BUILD_TARGET: ignored"
+    else
+        echo "SELF-TEST FAILED: CARGO_BUILD_TARGET moved the host program"
+        status=1
+    fi
     return "$status"
 }
 
