@@ -1067,6 +1067,14 @@ where
     T::X: Into<f32>,
     T::Y: Into<f32>,
 {
+    // Leave before searching `selected` and `later` if there is nothing to
+    // choose. A bucket with a finite point selects one, which ends the next
+    // search back, and a search ahead ends at the next such bucket. So a long
+    // run of points that are not finite is not searched once per bucket
+    let finite = bucket.iter().enumerate().filter(|(_, p)| is_finite(*p));
+    let Some((mut index, first)) = finite.clone().next() else {
+        return 0;
+    };
     let mut first_later = later.iter().filter(|p| is_finite(*p));
     // `side_points`: the points whose average is the third corner
     let (corner, side_points): (Option<&T>, &[T]) =
@@ -1078,10 +1086,6 @@ where
                 first_later.next().map_or(&[], core::slice::from_ref),
             ),
         };
-    let finite = bucket.iter().enumerate().filter(|(_, p)| is_finite(*p));
-    let Some((mut index, first)) = finite.clone().next() else {
-        return 0;
-    };
     let corner = corner.unwrap_or(first);
     let (x, y): (f32, f32) = (corner.x().into(), corner.y().into());
     let side = if side_points.is_empty() {
