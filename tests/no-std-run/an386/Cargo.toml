@@ -1,0 +1,44 @@
+[package]
+name = "qemu-an386-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs chart-bench's line, bar and pie on an emulated Cortex-M4 with FPU (QEMU mps2-an386) so its lines can be compared with the host reference"
+
+[dependencies]
+# The maths backend comes from the features below.
+chart-bench = { path = "../../../hardware/chart-bench", default-features = false }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+# The library uses one backend even when several are on, so choose another one
+# with --no-default-features (check.sh does).
+default = ["floating-point"]
+floating-point = ["chart-bench/floating-point"]
+libm-math = ["chart-bench/libm-math"]
+fixed-point = ["chart-bench/fixed-point"]
+cordic-math = ["chart-bench/cordic-math"]
+integer-math = ["chart-bench/integer-math"]
+# Deliberate failures for `check.sh selftest`, which shows that the check
+# notices each one. Never part of a normal run.
+selftest-panic = []
+selftest-fault = []
+selftest-hang = []
+selftest-change = []
+selftest-missing = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as hardware/frdm-mcxa153 and hardware/qemu-an505.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+
+[profile.dev]
+panic = "abort"
