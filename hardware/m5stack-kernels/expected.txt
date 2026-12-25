@@ -1,0 +1,21 @@
+# Kernel checksums of the hardware/m5stack-core-basic firmware.
+# Computed on the host, NOT measured on a board.
+# Valid only for the floating-point math backend (READY ... backend=floating-point).
+# Read by compare.sh. To regenerate after an intended change, see README.md.
+scn=k_sqrt platform=native renderer=- fnv=e8c2fd02
+scn=k_sqrt platform=generic renderer=- fnv=e9b91b4a
+scn=k_sqrt platform=math renderer=- fnv=a773715e
+scn=k_sin platform=native renderer=- fnv=4cbeaaf1
+scn=k_sin platform=generic renderer=- fnv=4aed209c
+scn=k_sin platform=math renderer=- fnv=3f44181a
+scn=k_cos platform=native renderer=- fnv=4ae4f446
+scn=k_cos platform=generic renderer=- fnv=ce4a18ae
+scn=k_cos platform=math renderer=- fnv=c6c1866f
+scn=k_line platform=native renderer=none fnv=5ee293b4
+scn=k_line platform=generic renderer=none fnv=5ee293b4
+scn=k_line platform=math renderer=none fnv=5ee293b4
+scn=k_line platform=- renderer=tft fnv=5ee293b4
+scn=k_rect platform=native renderer=none fnv=f0f84697
+scn=k_rect platform=generic renderer=none fnv=f0f84697
+scn=k_rect platform=math renderer=none fnv=f0f84697
+scn=k_rect platform=- renderer=tft fnv=f0f84697
