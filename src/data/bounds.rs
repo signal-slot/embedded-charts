@@ -143,15 +143,23 @@ pub type IntBounds = DataBounds<i32, i32>;
 
 impl FloatBounds {
     /// Create bounds with some padding around the data
+    ///
+    /// Each end moves by `padding_percent` of the size of its axis, outwards
+    /// for a positive value and inwards for a negative one. Negative padding
+    /// shrinks an axis to its centre at most: on an axis with finite limits, -50
+    /// and anything below it give `min == max`. The result is never reversed.
+    ///
+    /// A NaN padding returns the bounds unchanged. So does an axis whose padded
+    /// ends would be NaN, which can happen with infinite limits or padding.
     pub fn with_padding(&self, padding_percent: f32) -> Self {
-        let x_padding = self.width() * padding_percent / 100.0;
-        let y_padding = self.height() * padding_percent / 100.0;
+        let (min_x, max_x) = pad_axis(self.min_x, self.max_x, padding_percent);
+        let (min_y, max_y) = pad_axis(self.min_y, self.max_y, padding_percent);
 
         Self {
-            min_x: self.min_x - x_padding,
-            max_x: self.max_x + x_padding,
-            min_y: self.min_y - y_padding,
-            max_y: self.max_y + y_padding,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
         }
     }
 
@@ -254,6 +262,37 @@ fn nice_axis(min: f32, max: f32) -> (f32, f32) {
         (lo, hi)
     } else {
         unchanged
+    }
+}
+
+/// Pad one axis, see [`FloatBounds::with_padding`].
+fn pad_axis(min: f32, max: f32, percent: f32) -> (f32, f32) {
+    if percent.is_nan() {
+        return (min, max);
+    }
+    let centre = min * 0.5 + max * 0.5;
+    // Both ends meet in the centre at -50. Subtracting and adding the padding
+    // can miss it by rounding, so finite ends are set to the centre directly.
+    // An axis of zero size is left to the code below, which keeps it as it is.
+    if percent <= -50.0 && min != max && min.is_finite() && max.is_finite() {
+        return (centre, centre);
+    }
+    let percent = percent.max(-50.0);
+    let width = max - min;
+    let padding = if width.is_finite() {
+        width * percent / 100.0
+    } else {
+        // The size overflows `f32`; scale the ends before subtracting.
+        max * (percent / 100.0) - min * (percent / 100.0)
+    };
+    let (lo, hi) = (min - padding, max + padding);
+    if lo.is_nan() || hi.is_nan() {
+        (min, max)
+    } else if lo > hi {
+        // Rounding, or bounds that were already reversed.
+        (centre, centre)
+    } else {
+        (lo, hi)
     }
 }
 
