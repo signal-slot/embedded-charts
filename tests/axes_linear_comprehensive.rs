@@ -22,6 +22,18 @@ fn create_test_display() -> MockDisplay<Rgb565> {
     MockDisplay::new()
 }
 
+/// A display for drawing an axis whose viewport reaches the display edges.
+///
+/// The viewport of an axis is the plot area: ticks and labels go outside it,
+/// into the margins (`LineChart` passes its plot area), so here they fall off
+/// the display and are clipped. Ticks also cross the axis line.
+fn clipping_display<C: PixelColor>() -> MockDisplay<C> {
+    let mut display = MockDisplay::new();
+    display.set_allow_overdraw(true);
+    display.set_allow_out_of_bounds_drawing(true);
+    display
+}
+
 #[test]
 fn test_linear_axis_creation_with_all_orientations() {
     // Test all valid orientation/position combinations
@@ -52,9 +64,9 @@ fn test_with_range_modification() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_basic_axis_draw() {
     let mut display = create_test_display();
+    display.set_allow_overdraw(true); // ticks cross the axis line
     let viewport = Rectangle::new(Point::new(10, 10), Size::new(40, 40));
 
     let axis: LinearAxis<f32, Rgb565> = LinearAxis::new(
@@ -187,9 +199,8 @@ fn test_edge_case_ranges() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_draw_with_different_viewports() {
-    let mut display = create_test_display();
+    let mut display = clipping_display();
     let axis: LinearAxis<f32, Rgb565> = LinearAxis::new(
         0.0,
         100.0,
@@ -210,9 +221,8 @@ fn test_draw_with_different_viewports() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_multiple_axes_rendering() {
-    let mut display = create_test_display();
+    let mut display = clipping_display();
     let viewport = Rectangle::new(Point::new(0, 0), Size::new(64, 64));
 
     // Create multiple axes for a typical chart
@@ -271,9 +281,8 @@ fn test_axis_builder_pattern_chaining() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_grid_line_rendering() {
-    let mut display = create_test_display();
+    let mut display = clipping_display();
     let viewport = Rectangle::new(Point::new(0, 0), Size::new(64, 64));
 
     let style = AxisStyle::new().with_grid_lines(LineStyle::solid(Rgb565::new(200, 200, 200)));
@@ -290,14 +299,13 @@ fn test_grid_line_rendering() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_renderer_custom_implementation() {
     // Test with the default renderer
     let renderer = DefaultAxisRenderer::<Rgb565>::default();
 
     // Mock test data
     let _viewport = Rectangle::new(Point::new(0, 0), Size::new(64, 64));
-    let mock_display = MockDisplay::<Rgb565>::new();
+    let mock_display = clipping_display::<Rgb565>();
 
     // Test individual renderer methods
     // Note: Drawing to mock display requires mutable reference
@@ -326,9 +334,8 @@ fn test_renderer_custom_implementation() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_complex_style_configurations() {
-    let mut display = create_test_display();
+    let mut display = clipping_display();
     let viewport = Rectangle::new(Point::new(10, 10), Size::new(40, 40));
 
     // Create a complex styled axis
@@ -350,12 +357,11 @@ fn test_complex_style_configurations() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_color_compatibility() {
     // Test with different color types
-    let mut display = MockDisplay::<Rgb565>::new();
-    let mut display_binary = MockDisplay::<BinaryColor>::new();
-    let mut display_gray = MockDisplay::<Gray8>::new();
+    let mut display = clipping_display::<Rgb565>();
+    let mut display_binary = clipping_display::<BinaryColor>();
+    let mut display_gray = clipping_display::<Gray8>();
 
     let viewport = Rectangle::new(Point::new(0, 0), Size::new(64, 64));
 
@@ -389,7 +395,7 @@ fn test_color_compatibility() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
+#[ignore = "library fault: LinearAxis::draw paints the axis line, ticks and labels for a 0x0 viewport, from (-1, -2) for one at (0, 0); docs/ROBUSTNESS.md expects nothing"]
 fn test_zero_sized_viewport() {
     let mut display = create_test_display();
     let axis: LinearAxis<f32, Rgb565> = LinearAxis::new(
@@ -407,9 +413,8 @@ fn test_zero_sized_viewport() {
 }
 
 #[test]
-#[ignore] // Temporarily disabled - axis drawing needs bounds checking
 fn test_negative_coordinates() {
-    let mut display = create_test_display();
+    let mut display = clipping_display();
     let axis: LinearAxis<f32, Rgb565> = LinearAxis::new(
         -50.0,
         50.0,
