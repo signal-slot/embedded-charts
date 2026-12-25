@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### `DataBounds` with invalid or extreme input
 - **`DataBounds::new` rejects NaN limits** with `InvalidDataPoint`, as it does reversed ones. It used to accept them, and `merge` then gave a result that depended on the order of its arguments.
 - **`DataBounds::width` and `height` document their integer limit:** a range wider than the type's maximum (for example `i32::MIN..i32::MAX`) panics with overflow checks and wraps without them; use `max_x.abs_diff(min_x)` there.
+- **`FloatBounds::with_padding` never returns reversed bounds.** A negative padding now shrinks to the centre at most (-100 % used to turn 0..10 into 10..0), and a NaN padding returns the bounds unchanged instead of NaN limits.
 
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
