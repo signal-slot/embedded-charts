@@ -180,7 +180,7 @@ fn downsample_factor_zero_does_not_panic() {
 }
 
 // Field assignment instead of struct update: the config structs become
-// `#[non_exhaustive]` (plan #464), which forbids struct-update outside the crate.
+// `#[non_exhaustive]`, which forbids struct-update outside the crate.
 #[cfg(feature = "animations")]
 #[allow(clippy::field_reassign_with_default)]
 mod streaming {

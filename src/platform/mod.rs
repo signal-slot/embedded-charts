@@ -3,7 +3,7 @@
 //! This module provides optimized implementations for different embedded platforms:
 //! - ARM Cortex-M series: `CortexM0Platform` on v6-M, `CortexM4Platform` on v7-M/v7E-M/v8-M
 //!   (see [`get_platform`] for the selection rule)
-//! - RISC-V 32/64-bit
+//! - RISC-V 32-bit (RISC-V 64-bit gets [`GenericPlatform`])
 //! - ESP32 family
 
 use crate::data::Point2D;
@@ -128,7 +128,20 @@ pub fn get_platform() -> impl PlatformOptimized {
 pub struct GenericPlatform;
 
 impl PlatformOptimized for GenericPlatform {
+    /// Approximate square root (one Newton step on the fast inverse square root).
+    ///
+    /// Outside the positive finite numbers `GenericPlatform` returns:
+    /// - `0.0` for `x <= 0.0`, including `-0.0` and negative infinity
+    /// - infinity for infinity
+    /// - NaN for NaN
     fn fast_sqrt(x: f32) -> f32 {
+        if x <= 0.0 {
+            return 0.0;
+        }
+        if !x.is_finite() {
+            return x; // +inf or NaN
+        }
+
         // Fast inverse square root approximation
         let i = x.to_bits();
         let i = 0x5f3759df - (i >> 1);

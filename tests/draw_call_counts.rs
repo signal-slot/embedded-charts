@@ -224,14 +224,14 @@ fn draw_call_counts_are_reported() {
     }
 }
 
-/// Pixels with `1 <= dx² + dy² <= r² + r` (within `r + 0.5` of the centre,
-/// the centre itself left out): the pixels of a plain pie of radius `r`.
+/// Pixels with `dx² + dy² <= r² + r` (within `r + 0.5` of the centre): the
+/// pixels of a plain pie of radius `r`.
 fn disc_pixels(r: i64) -> usize {
     let mut n = 0;
     for dy in -r..=r {
         for dx in -r..=r {
             let d2 = dx * dx + dy * dy;
-            if d2 >= 1 && d2 <= r * r + r {
+            if d2 <= r * r + r {
                 n += 1;
             }
         }
@@ -298,7 +298,7 @@ fn anti_aliased_pie_fills_interior_spans() {
     // draw_iter calls (8432 pixels, with overdraw) for the pie and 4587
     // calls (8260 pixels) for the donut; then 573 and 615 calls as solid
     // runs and blended stretches; now one fill_contiguous per row (101).
-    let disc = disc_pixels(50) + 1; // the centre pixel is drawn too
+    let disc = disc_pixels(50);
     for (name, donut) in [("pie r50 aa", false), ("donut r50/20 aa", true)] {
         let c = pie_r50_aa(donut);
         report(name, &c);
