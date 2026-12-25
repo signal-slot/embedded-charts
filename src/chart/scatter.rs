@@ -568,40 +568,35 @@ where
         }
     }
 
-    /// The finite point farthest from the origin, which gets the last colour of
-    /// [`ColorMappingStrategy::DistanceBased`]. The origin itself for the other
-    /// strategies, which do not need it.
-    fn farthest_point<P>(&self, data: &[P]) -> (f32, f32)
+    /// The square of the largest distance of a finite point from the origin,
+    /// which gets the last colour of [`ColorMappingStrategy::DistanceBased`].
+    /// 0 for the other strategies, which do not need it.
+    fn farthest_squared<P>(&self, data: &[P]) -> f64
     where
         P: DataPoint,
         P::X: Into<f32> + Copy,
         P::Y: Into<f32> + Copy,
     {
-        let mut farthest = (0.0, 0.0);
         let mapping = self.style.color_mapping.as_ref();
-        if mapping.is_some_and(|m| m.strategy == ColorMappingStrategy::DistanceBased) {
-            // `f64` holds the square of every finite `f32`.
-            let mut largest = 0.0f64;
-            for at in data.iter().map(data_position).filter(|&at| is_finite(at)) {
-                let (x, y) = (at.0 as f64, at.1 as f64);
-                let squared = x * x + y * y;
-                if squared > largest {
-                    (largest, farthest) = (squared, at);
-                }
-            }
+        if !mapping.is_some_and(|m| m.strategy == ColorMappingStrategy::DistanceBased) {
+            return 0.0;
         }
-        farthest
+        data.iter()
+            .map(data_position)
+            .filter(|&at| is_finite(at))
+            .map(distance_squared)
+            .fold(0.0, f64::max)
     }
 
     /// Calculate point color based on color mapping
     ///
-    /// `farthest` is the result of [`Self::farthest_point`].
+    /// `farthest_squared` is the result of [`Self::farthest_squared`].
     fn calculate_point_color<P>(
         &self,
         point: &P,
         index: usize,
         data_bounds: &DataBounds<P::X, P::Y>,
-        farthest: (f32, f32),
+        farthest_squared: f64,
     ) -> C
     where
         P: DataPoint,
@@ -632,28 +627,20 @@ where
                 }
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
-                    // The coordinates are scaled by one factor that brings the
-                    // larger one of the farthest point to 20, so their squares
-                    // neither overflow the fixed-point and integer `Number`
-                    // types (integer-math scales by 1000) nor vanish in them
-                    // for tiny data; the ratio is unchanged.
-                    let k = 20.0 / farthest.0.abs().max(farthest.1.abs());
-                    let norm = |(x, y): (f32, f32)| {
-                        let x = (x * k).to_number();
-                        let y = (y * k).to_number();
-                        f32::from_number(Math::sqrt(x * x + y * y))
+                    // Colour `i` of `last` starts at `i / last` of the farthest
+                    // distance. Comparing squares needs no square root, which
+                    // is only approximate in some math backends.
+                    let last = color_mapping.colors.len() - 1;
+                    let squared = distance_squared(data_position(point));
+                    let reached = |i: &usize| {
+                        (i * i) as f64 * farthest_squared <= (last * last) as f64 * squared
                     };
-                    let norm_distance = if k.is_finite() {
-                        norm(data_position(point)) / norm(farthest)
+                    if farthest_squared > 0.0 {
+                        (1..=last).rev().find(reached).unwrap_or(0)
                     } else {
-                        // Every point is at the origin, or within 6e-38 of it.
-                        // Square roots of 0 cannot be divided: micromath's is
-                        // not 0.
-                        0.0
-                    };
-
-                    ((norm_distance * (color_mapping.colors.len() - 1) as f32) as usize)
-                        .min(color_mapping.colors.len() - 1)
+                        // Every point is at the origin.
+                        0
+                    }
                 }
             };
 
@@ -1133,7 +1120,7 @@ where
             self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
-        let farthest = self.farthest_point(data);
+        let farthest_squared = self.farthest_squared(data);
         for (index, point) in data.iter().copied().enumerate() {
             if !self.has_marker(&point) {
                 continue;
@@ -1141,7 +1128,8 @@ where
             let screen_point = self.transform_point(data_position(&point), data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
             let mut point_style = self.style.point_style;
-            point_style.color = self.calculate_point_color(&point, index, data_bounds, farthest);
+            point_style.color =
+                self.calculate_point_color(&point, index, data_bounds, farthest_squared);
             self.draw_point(screen_point, &point_style, point_size, target)?;
         }
         Ok(())
@@ -1227,7 +1215,7 @@ where
             self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
-        let farthest = self.farthest_point(data);
+        let farthest_squared = self.farthest_squared(data);
         // Accepted indices are strictly increasing: walk the data once.
         let mut points = data.iter().copied().enumerate();
         for (screen_point, point_size, src_index) in &point_data {
@@ -1236,7 +1224,8 @@ where
                 break;
             };
             let mut point_style = self.style.point_style;
-            point_style.color = self.calculate_point_color(&point, index, data_bounds, farthest);
+            point_style.color =
+                self.calculate_point_color(&point, index, data_bounds, farthest_squared);
             self.draw_point(*screen_point, &point_style, *point_size, target)?;
         }
         Ok(())
@@ -1558,6 +1547,13 @@ where
     fn y_axis(&self) -> ChartResult<&Self::YAxis> {
         self.y_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
     }
+}
+
+/// The square of a position's distance from the origin. `f64` holds the square
+/// of every finite `f32`.
+fn distance_squared((x, y): (f32, f32)) -> f64 {
+    let (x, y) = (x as f64, y as f64);
+    x * x + y * y
 }
 
 /// Data coordinates of a point
