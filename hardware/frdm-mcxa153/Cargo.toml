@@ -31,6 +31,11 @@ default = ["floating-point"]
 # example `libm-math = ["chart-bench/libm-math"]` here and make it the
 # default. `fixed-point` and `integer-math` do not compile: the kernel
 # scenarios in src/main.rs need `f32` maths.
+# The edit changes Cargo.lock, so build without `--locked`. The `libm-math`
+# image (about 35,070 bytes) is over the 28 KiB limit (see
+# .cargo/config.toml) but still fits the 128 KiB flash. Confirm the backend
+# from the `READY board=... backend=...` line: `hardware/run.sh check` does
+# not compare it.
 floating-point = ["chart-bench/floating-point"]
 
 # Optional output on the Waveshare 2.8" TFT Touch Shield (ST7789, 320x240) on
