@@ -82,6 +82,10 @@ pub trait LegendRenderer<C: PixelColor> {
 
     /// Render a single legend entry
     ///
+    /// This method takes no legend style, so the implementations in this crate
+    /// draw the label in black here. [`render`](Self::render) draws labels in
+    /// the legend's `style.text.color`.
+    ///
     /// # Arguments
     /// * `entry` - The legend entry to render
     /// * `bounds` - The area to render the entry in
@@ -239,6 +243,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .map_err(|_| crate::error::ChartError::RenderingError)?;
         }
 
+        draw_border(&legend.style.background, viewport, target)?;
+
         // Render each visible entry
         let bounds_iter = layout_iter(
             legend.orientation,
@@ -251,7 +257,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .map(|e| e.label.len()),
         );
         for (entry, bounds) in legend.entries.iter().filter(|e| e.visible).zip(bounds_iter) {
-            self.render_entry(entry, bounds, target)?;
+            draw_entry(entry, bounds, legend.style.text.color, target)?;
         }
 
         Ok(())
@@ -285,46 +291,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
     where
         D: DrawTarget<Color = C>,
     {
-        // Render symbol
-        let symbol_bounds = Rectangle::new(
-            bounds.top_left,
-            Size::new(bounds.size.width.min(20), bounds.size.height),
-        );
-        entry.render_symbol(
-            symbol_bounds,
-            &crate::legend::style::SymbolStyle::default(),
-            target,
-        )?;
-
-        // Render text label
-        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
-        let text_y =
-            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
-        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
-            return Ok(());
-        }
-
-        // Use embedded-graphics text rendering
-        use embedded_graphics::{
-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
-            text::{Baseline, Text},
-        };
-
-        let text_style = MonoTextStyle::new(
-            &FONT_6X10,
-            C::from(embedded_graphics::pixelcolor::Rgb565::BLACK),
-        );
-
-        Text::with_baseline(
-            entry.label(),
-            Point::new(text_x, text_y),
-            text_style,
-            Baseline::Middle,
-        )
-        .draw(target)
-        .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-        Ok(())
+        let black = C::from(embedded_graphics::pixelcolor::Rgb565::BLACK);
+        draw_entry(entry, bounds, black, target)
     }
 }
 
@@ -383,6 +351,8 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .map_err(|_| crate::error::ChartError::RenderingError)?;
         }
 
+        draw_border(&legend.style().background, viewport, target)?;
+
         // Render each visible entry
         let bounds_iter = layout_iter(
             legend.orientation(),
@@ -400,7 +370,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .filter(|e| e.is_visible())
             .zip(bounds_iter)
         {
-            self.render_entry(entry, bounds, target)?;
+            draw_entry(entry, bounds, legend.style().text.color, target)?;
         }
 
         Ok(())
@@ -434,47 +404,104 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
     where
         D: DrawTarget<Color = C>,
     {
-        // Render symbol
-        let symbol_bounds = Rectangle::new(
-            bounds.top_left,
-            Size::new(bounds.size.width.min(20), bounds.size.height),
-        );
-        entry.render_symbol(
-            symbol_bounds,
-            &crate::legend::style::SymbolStyle::default(),
-            target,
-        )?;
-
-        // Render text label
-        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
-        let text_y =
-            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
-        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
-            return Ok(());
-        }
-
-        // Use embedded-graphics text rendering
-        use embedded_graphics::{
-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
-            text::{Baseline, Text},
-        };
-
-        let text_style = MonoTextStyle::new(
-            &FONT_6X10,
-            C::from(embedded_graphics::pixelcolor::Rgb565::BLACK),
-        );
-
-        Text::with_baseline(
-            entry.label(),
-            Point::new(text_x, text_y),
-            text_style,
-            Baseline::Middle,
-        )
-        .draw(target)
-        .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-        Ok(())
+        let black = C::from(embedded_graphics::pixelcolor::Rgb565::BLACK);
+        draw_entry(entry, bounds, black, target)
     }
+}
+
+/// Draws one entry: its symbol, then its label in `text_color`.
+fn draw_entry<C, E, D>(
+    entry: &E,
+    bounds: Rectangle,
+    text_color: C,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>,
+    E: LegendEntry<C>,
+    D: DrawTarget<Color = C>,
+{
+    // Render symbol
+    let symbol_bounds = Rectangle::new(
+        bounds.top_left,
+        Size::new(bounds.size.width.min(20), bounds.size.height),
+    );
+    entry.render_symbol(
+        symbol_bounds,
+        &crate::legend::style::SymbolStyle::default(),
+        target,
+    )?;
+
+    // Render text label
+    let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
+    let text_y =
+        crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+    if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
+        return Ok(());
+    }
+
+    // Use embedded-graphics text rendering
+    use embedded_graphics::{
+        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        text::{Baseline, Text},
+    };
+
+    let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
+
+    Text::with_baseline(
+        entry.label(),
+        Point::new(text_x, text_y),
+        text_style,
+        Baseline::Middle,
+    )
+    .draw(target)
+    .map_err(|_| crate::error::ChartError::RenderingError)?;
+
+    Ok(())
+}
+
+/// Draws the background border inside `viewport` as filled rectangles.
+///
+/// Nothing is drawn without a border colour, with a zero width, or for a
+/// viewport that does not fit `i32`. A border that would meet itself fills the
+/// whole viewport.
+fn draw_border<C, D>(
+    background: &crate::legend::style::BackgroundStyle<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let width = background.border_width;
+    let Some(color) = background.border_color else {
+        return Ok(());
+    };
+    if width == 0 || viewport.is_zero_sized() || !crate::legend::rect_fits_i32(viewport) {
+        return Ok(());
+    }
+
+    let Size {
+        width: w,
+        height: h,
+    } = viewport.size;
+    let mut fill = |x: u32, y: u32, size: Size| {
+        // `x < w` and `y < h`, and the viewport fits `i32`.
+        let top_left = viewport.top_left + Point::new(x as i32, y as i32);
+        target
+            .fill_solid(&Rectangle::new(top_left, size), color)
+            .map_err(|_| crate::error::ChartError::RenderingError)
+    };
+
+    let twice = width.saturating_mul(2);
+    if twice >= w || twice >= h {
+        return fill(0, 0, viewport.size);
+    }
+    fill(0, 0, Size::new(w, width))?;
+    fill(0, h - width, Size::new(w, width))?;
+    fill(0, width, Size::new(width, h - twice))?;
+    fill(w - width, width, Size::new(width, h - twice))
 }
 
 /// Entry bounds computed on the fly (no fixed-capacity buffer), so a legend
