@@ -330,6 +330,10 @@ where
 }
 
 /// Calculate bounds for multiple data series
+///
+/// Series without a usable point (empty, or only points with a NaN coordinate)
+/// are skipped. Returns [`DataError::InsufficientData`] only if no series has
+/// one.
 pub fn calculate_multi_series_bounds<P, I, S>(series: S) -> DataResult<DataBounds<P::X, P::Y>>
 where
     P: DataPoint,
@@ -338,19 +342,11 @@ where
     I: Iterator<Item = P>,
     S: Iterator<Item = I>,
 {
-    let mut series_iter = series;
-
-    // Calculate bounds for the first series
-    let first_series = series_iter.next().ok_or(DataError::InsufficientData)?;
-    let mut combined_bounds = calculate_bounds(first_series)?;
-
-    // Merge bounds from all other series
-    for series_data in series_iter {
-        let series_bounds = calculate_bounds(series_data)?;
-        combined_bounds = combined_bounds.merge(&series_bounds);
-    }
-
-    Ok(combined_bounds)
+    series
+        // The only error is a series without a usable point.
+        .filter_map(|points| calculate_bounds(points).ok())
+        .reduce(|combined, bounds| combined.merge(&bounds))
+        .ok_or(DataError::InsufficientData)
 }
 
 #[cfg(test)]
