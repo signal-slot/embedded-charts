@@ -281,6 +281,20 @@ fn distance_colors_do_not_depend_on_the_sign() {
 }
 
 #[test]
+fn distance_colors_change_exactly_at_equal_steps() {
+    // 16 colours, 15 steps: the distance in steps is the palette index.
+    let all: Vec<u8> = (0..16).collect();
+    let on_axis: Vec<_> = (0..16).map(|i| (i as f32, 0.0)).collect();
+    assert_eq!(distance_colors(16, &on_axis), all);
+    let slanted: Vec<_> = (0..16).map(|i| (i as f32 * -3.0, i as f32 * 4.0)).collect();
+    assert_eq!(distance_colors(16, &slanted), all);
+    // Just short of a step is still the colour before it.
+    let short: Vec<_> = (1..16).map(|i| (i as f32 - 0.01, 0.0)).collect();
+    let points: Vec<_> = short.into_iter().chain([(15.0, 0.0)]).collect();
+    assert_eq!(distance_colors(16, &points), all);
+}
+
+#[test]
 fn distance_colors_of_points_at_one_distance() {
     // Nothing is farther away than the origin itself: the first colour.
     assert_eq!(distance_colors(3, &[(0.0, 0.0), (-0.0, 0.0)]), [0, 0]);
@@ -291,7 +305,7 @@ fn distance_colors_of_points_at_one_distance() {
 
 #[test]
 fn distance_colors_of_extreme_values() {
-    for unit in [1e-37, 1e-20, 1e20, f32::MAX] {
+    for unit in [1e-40, 1e-37, 1e-20, 1e20, f32::MAX] {
         let points = [(-unit, -unit), (0.0, 0.0), (0.0, -unit * 0.75)];
         assert_eq!(distance_colors(3, &points), [2, 0, 1], "unit {unit}");
     }
