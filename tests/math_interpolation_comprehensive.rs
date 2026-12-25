@@ -1,5 +1,4 @@
 //! Comprehensive test suite for math/interpolation.rs
-//! Target: Increase coverage from 61% to 85%
 //!
 //! This test suite covers:
 //! - Numerical edge cases for all interpolation algorithms

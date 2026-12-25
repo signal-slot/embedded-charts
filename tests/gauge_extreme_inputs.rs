@@ -8,7 +8,7 @@
 //! The extreme viewport, radius and needle-width cases once panicked
 //! (overflow in `src/chart/gauge.rs`, in embedded-graphics point arithmetic,
 //! Bresenham and thick-line code, and an `exponentiate with overflow` from
-//! radius 8277 / needle width 290 on); plan #500 fixed them, so every case
+//! radius 8277 / needle width 290 on); they are fixed, so every case
 //! runs.
 
 #![cfg(all(

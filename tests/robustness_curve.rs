@@ -2,9 +2,8 @@
 //!
 //! No input may panic. Pixels outside the viewport are not asserted for the
 //! curve chart: the interpolated line is drawn by `LineChart`, whose clipping
-//! is owned by the line item (`robustness_line`); the checks here are about
-//! panics, overflow and out-of-range indexing in the curve and interpolation
-//! code.
+//! is checked in `robustness_line`; the checks here are about panics, overflow
+//! and out-of-range indexing in the curve and interpolation code.
 #![cfg(feature = "line")]
 
 mod robustness_support;
@@ -23,7 +22,7 @@ use proptest::prelude::*;
 use robustness_support::*;
 
 /// Series used by the draw properties. Under the integer, fixed-point and CORDIC
-/// backends the line chart's transform (`src/chart/line.rs`, robust-line) does
+/// backends the line chart's transform (`src/chart/line.rs`) does
 /// its range arithmetic in the backend number type and overflows for huge
 /// values, so there the series is limited to small finite values; float
 /// backends get the full adversarial set.
@@ -93,9 +92,9 @@ fn fill(points: &[Point2D]) -> StaticDataSeries<Point2D, 256> {
 }
 
 /// Adversarial sizes (0, 1, smaller than the margins) with the top-left kept
-/// away from the `i32` limits and the size capped at 4096. Drawing the interpolated line at
-/// the `i32` limits or at sizes near `u32::MAX` fails inside `LineChart::draw` (`src/chart/line.rs`, owned
-/// by the `robust-line` item); see `curve_draw_i32_extreme_viewports`.
+/// away from the `i32` limits and the size capped at 4096. Drawing the
+/// interpolated line at the `i32` limits or at sizes near `u32::MAX` fails inside
+/// `LineChart::draw` (`src/chart/line.rs`); see `curve_draw_i32_extreme_viewports`.
 fn sized_viewport() -> impl Strategy<Value = Rectangle> {
     adversarial_viewport().prop_map(|r| {
         Rectangle::new(
