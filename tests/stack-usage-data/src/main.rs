@@ -676,7 +676,7 @@ fn zoom_pan(c: &mut Check) -> bool {
     viewport.visible() == viewport.full_bounds() && max_zoom <= 50.0
 }
 
-// --- Per-candidate scenarios (plan #522, step 3 'before' numbers) -----------
+// --- Per-candidate scenarios ('before' numbers) -----------
 
 /// `StreamingDataSource::<16>::new`, built by value and passed through
 /// `black_box` as an application does when it hands it on.

@@ -11,8 +11,7 @@
 //! so `--all-features` checks the floating-point table.
 //!
 //! Stacked bars are covered by `tests/stacked_bar_backends_draw_calls.rs`;
-//! this file does not touch them. Measurement only: `src/chart/stacked.rs`
-//! is owned by another plan.
+//! this file does not touch them. Measurement only.
 //!
 //! Run one backend at a time, e.g.
 //! `cargo test --no-default-features --features "fixed-point,stacked-charts,line" --test stacked_line_backends_draw_calls -- --nocapture`.

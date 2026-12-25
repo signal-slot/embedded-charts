@@ -1,5 +1,4 @@
 //! Comprehensive test suite for chart/stacked.rs
-//! Target: Increase coverage from 36% to 80%
 //!
 //! This test suite covers:
 //! - StackedData structure and operations
