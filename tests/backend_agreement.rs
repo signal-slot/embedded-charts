@@ -736,6 +736,17 @@ mod scatter {
         );
     }
 
+    /// In palette steps. One for rounding the index down; `floating-point` adds
+    /// the error of `micromath`'s square root, which is between 1 and
+    /// `3 / (2 * sqrt(2))` = 1.0607 times the exact one. The ratio of two such
+    /// roots is off by at most that factor, which is up to
+    /// `15 * (1 - 1 / 1.0607)` = 0.86 steps in a palette of 16.
+    const DISTANCE_STEPS: f64 = if cfg!(feature = "floating-point") {
+        ONE_PIXEL + 15.0 * (1.0 - 2.0 * std::f64::consts::SQRT_2 / 3.0)
+    } else {
+        ONE_PIXEL
+    };
+
     /// The colour follows the distance from the origin, relative to that of
     /// the corner (largest x, largest y) and at most 1.
     fn check_distance(set: &Set) {
@@ -765,7 +776,7 @@ mod scatter {
         report(
             "scatter, distance colour",
             set.name,
-            &[("palette index", got, ONE_PIXEL)],
+            &[("palette index", got, DISTANCE_STEPS)],
         );
     }
 
