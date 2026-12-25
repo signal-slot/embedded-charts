@@ -1,0 +1,43 @@
+opt renderer none
+scn k_sqrt
+opt platform native
+run 2
+opt platform generic
+run 2
+opt platform math
+run 2
+scn k_sin
+opt platform native
+run 2
+opt platform generic
+run 2
+opt platform math
+run 2
+scn k_cos
+opt platform native
+run 2
+opt platform generic
+run 2
+opt platform math
+run 2
+scn k_line
+opt platform native
+run 2
+opt platform generic
+run 2
+opt platform math
+run 2
+opt renderer tft
+run 2
+scn k_rect
+opt renderer none
+opt platform native
+run 2
+opt platform generic
+run 2
+opt platform math
+run 2
+opt renderer tft
+run 2
+opt renderer none
+opt platform native
