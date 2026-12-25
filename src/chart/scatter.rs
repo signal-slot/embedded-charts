@@ -590,9 +590,8 @@ where
                 ColorMappingStrategy::DistanceBased => {
                     // Non-finite values count as 0. All four values are scaled
                     // by one common factor that brings the largest to 20, so
-                    // their squares neither overflow the fixed-point and
-                    // integer `Number` types (integer-math scales by 1000) nor
-                    // vanish in them for tiny data; the ratio is unchanged.
+                    // their squares neither overflow nor vanish; the ratio is
+                    // unchanged.
                     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
                     let data_x = finite(point.x().into());
                     let data_y = finite(point.y().into());
@@ -606,22 +605,24 @@ where
                     // Not finite for 0 and for the tiniest subnormals.
                     let k = 20.0 / largest;
                     let k = if k.is_finite() { k } else { 1.0 };
-                    let norm = |x: f32, y: f32| {
-                        let x = (x * k).to_number();
-                        let y = (y * k).to_number();
-                        f32::from_number(Math::sqrt(x * x + y * y))
-                    };
-                    let distance = norm(data_x, data_y);
-                    let max_distance = norm(max_x, max_y);
+                    let square = |x: f32, y: f32| (x * k) * (x * k) + (y * k) * (y * k);
+                    let distance = square(data_x, data_y);
+                    let max_distance = square(max_x, max_y);
 
-                    let norm_distance = if max_distance > 0.0 {
-                        distance / max_distance
+                    // The index is the largest `i` with
+                    // `i / last <= sqrt(distance / max_distance)`. Comparing
+                    // the squares needs no square root, whose approximation in
+                    // some maths backends is off by more than a palette step.
+                    let last = color_mapping.colors.len() - 1;
+                    let reached = |i: &usize| {
+                        let (i, last) = (*i as f32, last as f32);
+                        i * i * max_distance <= last * last * distance
+                    };
+                    if max_distance > 0.0 {
+                        (1..=last).take_while(reached).count()
                     } else {
-                        0.0
-                    };
-
-                    ((norm_distance * (color_mapping.colors.len() - 1) as f32) as usize)
-                        .min(color_mapping.colors.len() - 1)
+                        0
+                    }
                 }
             };
 

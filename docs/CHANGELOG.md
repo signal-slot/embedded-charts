@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Scatter distance colours
+- **`ScatterChart` picks the right palette entry with `ColorMappingStrategy::DistanceBased`.** The distance was taken with the maths backend's square root, so a marker could get a colour more than one palette step away from its distance (over 5 steps for data spans below 0.01 under `fixed-point`). The index no longer depends on the backend, so some markers change colour.
+
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
 
@@ -348,6 +351,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/BENCHMARK_TRACKING.md` now lists the `chart_types_draw` benchmark and drops an unverified thumbv7em line; `benches/README.md` links its CI section.
 - docs/CONTRIBUTING.md: corrected the MSRV (1.88.0), the lint and pull request commands, the project layout and the `--no-default-features` instructions (`cargo build`, since three lib tests fail under `cargo test --no-default-features`), and removed the link to the nonexistent docs/RELEASE_CHECKLIST.md.
 - README examples are compiled as doctests (`cargo test --doc`) and updated for the narrowed prelude.
+
+### M5Stack Core Basic firmware start-up
+- **The `hardware/m5stack-core-basic` firmware starts again.** It built, but hung before `main`: with `xtensa-lx-rt` 0.23.0 (through `esp-hal` 1.2.3) and the esp 1.100 toolchain, the code that calls `main` was placed before `Reset` and never reached. Only its `Cargo.lock` changed (`esp-hal` 1.3.0, `esp-bootloader-esp-idf` 0.7.0, `xtensa-lx-rt` 0.24.0); these crates need esp toolchain 1.100 or later. The new `hardware/m5stack-boot-check.sh` boots the firmware in Espressif's QEMU and checks that it answers on the serial port. The evidence is an emulator run, not a board.
 
 ## [0.4.0] - 2026-12-13
 
