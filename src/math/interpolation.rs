@@ -14,6 +14,15 @@ use crate::error::{ChartError, ChartResult};
 use heapless::Vec;
 
 /// Maximum number of interpolated points that can be generated
+///
+/// The limit of [`CurveInterpolator::interpolate`]. A curve has
+/// `segments * max(subdivisions, 1) + 1` points, where an open curve through
+/// `n` points has `n - 1` segments and a closed one has `n`. With the default
+/// 8 subdivisions, 64 points fit in an open curve. A longer curve is not cut:
+/// the result is [`ChartError::MemoryFull`].
+///
+/// [`InterpolationIter`] stores no points and has no limit. `CurveChart` draws
+/// from a series of 256 points, so its limit is 256, not this one.
 pub const MAX_INTERPOLATED_POINTS: usize = 512;
 
 /// Type of curve interpolation to use
@@ -169,6 +178,11 @@ impl CurveInterpolator {
     ///
     /// # Returns
     /// A vector of interpolated points that form a smooth curve
+    ///
+    /// # Errors
+    /// * [`ChartError::InsufficientData`] for fewer than two points
+    /// * [`ChartError::MemoryFull`] if the curve has more than
+    ///   [`MAX_INTERPOLATED_POINTS`] points; no part of it is returned
     pub fn interpolate(
         points: &[Point2D],
         config: &InterpolationConfig,
@@ -262,7 +276,8 @@ impl CurveInterpolator {
 /// order), one at a time, without the 4 KiB result buffer. The iterator keeps
 /// a slice reference and a few counters; the sliding window of at most four
 /// input points is read from the slice on demand, so its state does not grow
-/// with the number of input or output points.
+/// with the number of input or output points. There is no limit on the number
+/// of points it yields, so [`MAX_INTERPOLATED_POINTS`] does not apply.
 ///
 /// Supported methods: [`InterpolationType::Linear`],
 /// [`InterpolationType::CatmullRom`] and [`InterpolationType::Bezier`].

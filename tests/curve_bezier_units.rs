@@ -23,9 +23,12 @@ use embedded_charts::{
         CurveChart, LineChart, MarkerShape, MarkerStyle,
     },
     data::{point::Point2D, series::StaticDataSeries},
-    error::ChartResult,
+    error::{ChartError, ChartResult},
     grid::{GridSpacing, GridSystem},
-    math::interpolation::{CurveInterpolator, InterpolationConfig, InterpolationType},
+    math::interpolation::{
+        CurveInterpolator, InterpolationConfig, InterpolationIter, InterpolationType,
+        MAX_INTERPOLATED_POINTS,
+    },
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
@@ -399,4 +402,61 @@ fn markers_follow_the_passed_margins() {
     // 5 px squares: nothing further out than 2 px.
     assert!(!marked(left - 3, bottom) && !marked(left, bottom + 3));
     assert!(!marked(right + 3, top) && !marked(right, top - 3));
+}
+
+// ------------------------------------------------------------------ limits
+
+/// The documented limits: `segments * max(subdivisions, 1) + 1` points, 512
+/// for the interpolator and 256 for the chart. Above them the result is
+/// `MemoryFull` and nothing is drawn; the iterator has no limit.
+#[test]
+fn point_limits_are_as_documented() {
+    let data: Vec<_> = (0..256)
+        .map(|i| Point2D::new(i as f32, (i % 7) as f32))
+        .collect();
+    let limit = MAX_INTERPOLATED_POINTS;
+    assert_eq!(limit, 512);
+    for kind in KINDS {
+        let config = InterpolationConfig::new(kind).with_subdivisions(7);
+        // 73 segments give 512 points, 74 give 519.
+        assert_eq!(interpolate(&data[..74], &config).len(), limit);
+        assert_eq!(
+            CurveInterpolator::interpolate(&data[..75], &config).err(),
+            Some(ChartError::MemoryFull)
+        );
+        if kind != InterpolationType::CubicSpline {
+            let iter = InterpolationIter::new(&data[..75], &config).unwrap();
+            assert_eq!(iter.count(), 74 * 7 + 1);
+        }
+
+        let chart = |subdivisions| {
+            let mut chart = CurveChart::<Rgb565>::new();
+            chart.set_interpolation_config(
+                InterpolationConfig::new(kind).with_subdivisions(subdivisions),
+            );
+            chart
+        };
+        let margins = Margins::default();
+        // 51 * 5 + 1 = 256 and 255 * 1 + 1 = 256 fit.
+        assert!(draw(&chart(5), &data[..52], margins).is_ok());
+        assert!(draw(&chart(0), &data, margins).is_ok());
+        assert_eq!(
+            draw(&chart(5), &data[..53], margins).err(),
+            Some(ChartError::MemoryFull)
+        );
+
+        // Nothing is drawn above the limit, not even the background.
+        let mut series = StaticDataSeries::new();
+        for p in &data[..53] {
+            series.push(*p).unwrap();
+        }
+        let config = ChartConfig {
+            background_color: Some(Rgb565::WHITE),
+            ..ChartConfig::default()
+        };
+        let mut fb = Fb(vec![None; (W * H) as usize]);
+        let viewport = Rectangle::new(Point::zero(), fb.size());
+        assert!(chart(5).draw(&series, &config, viewport, &mut fb).is_err());
+        assert!(fb.0.iter().all(Option::is_none));
+    }
 }
