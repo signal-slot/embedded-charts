@@ -886,51 +886,6 @@ where
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use embedded_graphics::pixelcolor::Rgb565;
-
-    #[test]
-    fn test_bar_chart_creation() {
-        let chart: BarChart<Rgb565> = BarChart::new();
-        assert_eq!(chart.orientation(), BarOrientation::Vertical);
-        assert!(!chart.style().stacked);
-    }
-
-    #[test]
-    fn test_bar_chart_builder() {
-        let chart: BarChart<Rgb565> = BarChart::builder()
-            .orientation(BarOrientation::Horizontal)
-            .colors(&[Rgb565::RED, Rgb565::BLUE])
-            .bar_width(BarWidth::Fixed(30))
-            .spacing(5)
-            .with_title("Test Bar Chart")
-            .build()
-            .unwrap();
-
-        assert_eq!(chart.orientation(), BarOrientation::Horizontal);
-        assert_eq!(chart.style().bar_colors.len(), 2);
-        assert_eq!(chart.style().spacing, 5);
-        assert_eq!(
-            chart.config().title.as_ref().map(|s| s.as_str()),
-            Some("Test Bar Chart")
-        );
-    }
-
-    #[test]
-    fn test_bar_width_types() {
-        assert_eq!(BarWidth::Fixed(20), BarWidth::Fixed(20));
-
-        let percentage = BarWidth::Percentage(0.8);
-        if let BarWidth::Percentage(pct) = percentage {
-            assert_eq!(pct, 0.8);
-        }
-
-        assert_eq!(BarWidth::Auto, BarWidth::Auto);
-    }
-}
-
 /// Animated bar chart that extends BarChart with animation capabilities
 #[cfg(feature = "animations")]
 #[derive(Debug, Clone)]
@@ -1192,5 +1147,50 @@ where
 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_graphics::pixelcolor::Rgb565;
+
+    #[test]
+    fn test_bar_chart_creation() {
+        let chart: BarChart<Rgb565> = BarChart::new();
+        assert_eq!(chart.orientation(), BarOrientation::Vertical);
+        assert!(!chart.style().stacked);
+    }
+
+    #[test]
+    fn test_bar_chart_builder() {
+        let chart: BarChart<Rgb565> = BarChart::builder()
+            .orientation(BarOrientation::Horizontal)
+            .colors(&[Rgb565::RED, Rgb565::BLUE])
+            .bar_width(BarWidth::Fixed(30))
+            .spacing(5)
+            .with_title("Test Bar Chart")
+            .build()
+            .unwrap();
+
+        assert_eq!(chart.orientation(), BarOrientation::Horizontal);
+        assert_eq!(chart.style().bar_colors.len(), 2);
+        assert_eq!(chart.style().spacing, 5);
+        assert_eq!(
+            chart.config().title.as_ref().map(|s| s.as_str()),
+            Some("Test Bar Chart")
+        );
+    }
+
+    #[test]
+    fn test_bar_width_types() {
+        assert_eq!(BarWidth::Fixed(20), BarWidth::Fixed(20));
+
+        let percentage = BarWidth::Percentage(0.8);
+        if let BarWidth::Percentage(pct) = percentage {
+            assert_eq!(pct, 0.8);
+        }
+
+        assert_eq!(BarWidth::Auto, BarWidth::Auto);
     }
 }
