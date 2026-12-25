@@ -41,6 +41,7 @@ allow = [
     "Apache-2.0",
     "BSD-3-Clause",
     "Zlib",
+    "Unicode-3.0",
 ]
 # Confidence threshold for detecting a license from a license text.
 # [possible values: any between 0.0 and 1.0].
