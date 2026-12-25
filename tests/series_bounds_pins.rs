@@ -447,7 +447,7 @@ fn with_padding_exact() {
         b.with_padding(50.0),
         DataBounds::new(-5.0, 15.0, -8.0, 8.0).unwrap()
     );
-    // negative padding shrinks; may produce inverted bounds (no validation)
+    // negative padding shrinks, to the centre at most
     let s = b.with_padding(-50.0);
     assert_eq!((s.min_x, s.max_x, s.min_y, s.max_y), (5.0, 5.0, 0.0, 0.0));
     // degenerate range stays put
