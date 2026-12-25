@@ -37,36 +37,11 @@ fn main() -> ChartResult<()> {
     // Create a pie chart with appropriate sizing for large display
     let colors = configs::standard_colors();
 
-    // Debug: Print the colors being used (only once)
-    println!("=== PIE CHART COLOR DEBUG ===");
-    println!("Standard colors from configs:");
-    for (i, color) in colors[0..5].iter().enumerate() {
-        println!(
-            "  [{}]: RGB({}, {}, {})",
-            i,
-            color.r(),
-            color.g(),
-            color.b()
-        );
-    }
-
     let chart = PieChart::builder()
         .radius(100) // Larger radius for better visibility
         .colors(&colors[0..5])
         .with_title("Market Share")
         .build()?;
-
-    // Debug: Print the chart's actual colors
-    println!("Chart colors after building:");
-    for (i, color) in chart.style().colors.iter().enumerate() {
-        println!(
-            "  [{}]: RGB({}, {}, {})",
-            i,
-            color.r(),
-            color.g(),
-            color.b()
-        );
-    }
 
     // Create legend and related objects outside the render loop
     let legend = StandardLegendBuilder::new()
