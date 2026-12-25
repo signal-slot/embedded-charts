@@ -465,10 +465,23 @@ fn test_interpolation_values_at_knots_and_midpoints() {
                             (9.0 * (p1.y + p2.y) - p0.y - p3.y) / 16.0,
                         )
                     }
-                    // Halfway to the control point, which tension 0.5 puts a
-                    // tenth of the chord away from the middle of the chord
+                    // Per axis, a sixteenth of the difference of the tangents
+                    // at both ends away from the middle, at tension 0.5
                     InterpolationType::Bezier => {
-                        (mid_x + (p2.y - p1.y) * 0.05, mid_y - (p2.x - p1.x) * 0.05)
+                        // Mean of the steps, at most twice the smaller one, 0
+                        // at a turn; at the ends the step of the segment
+                        let tangent = |k: usize, axis: fn(&Point2D) -> f32| {
+                            let step = |j: usize| axis(&points[j + 1]) - axis(&points[j]);
+                            let before = step(k.saturating_sub(1));
+                            let after = step(k.min(size - 2));
+                            if before * after <= 0.0 {
+                                return 0.0;
+                            }
+                            let limit = 2.0 * before.abs().min(after.abs());
+                            ((before + after) * 0.5).clamp(-limit, limit)
+                        };
+                        let bend = |axis| (tangent(i, axis) - tangent(i + 1, axis)) / 16.0;
+                        (mid_x + bend(|p| p.x), mid_y + bend(|p| p.y))
                     }
                     // Evenly spaced in x, and close to the sampled sine
                     _ => (mid_x, (mid_x * 2.0).sin() * 10.0),
