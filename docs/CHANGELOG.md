@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### `DataBounds` with invalid or extreme input
+- **`DataBounds::new` rejects NaN limits** with `InvalidDataPoint`, as it does reversed ones. It used to accept them, and `merge` then gave a result that depended on the order of its arguments.
+
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
 
