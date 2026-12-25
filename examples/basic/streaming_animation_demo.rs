@@ -1,13 +1,11 @@
 //! Streaming Animation Demo - Real-time Data Updates
 //!
-//! This example demonstrates the new StreamingAnimator capabilities for real-time data visualization.
-//! It shows multiple data series with different update rates and smooth transitions using the new API.
+//! This example uses a `StreamingAnimator` per series as a sliding window over live data.
+//! It shows multiple data series with different update rates.
 //!
 //! Features demonstrated:
 //! - Real-time data streaming with StreamingAnimator
 //! - Multiple data series with different characteristics
-//! - Smooth visual updates with proper timing
-//! - External progress control for interpolation
 //!
 //! Run with: cargo run --example streaming_animation_demo --features "std,animations"
 
@@ -77,32 +75,6 @@ fn main() -> ChartResult<()> {
     let mut cpu_series = StaticDataSeries::<Point2D, 256>::new();
     let mut network_series = StaticDataSeries::<Point2D, 256>::new();
 
-    // Pre-create update rate constants (in seconds)
-    let _temp_update_rate = 0.1; // 10 Hz - every 100ms
-    let _cpu_update_rate = 0.2; // 5 Hz - every 200ms
-    let _network_update_rate = 0.05; // 20 Hz - every 50ms
-    let _frame_delta_ms = 16; // ~60 FPS frame time
-
-    // Pre-create data generation constants
-    let _temp_base = 20.0;
-    let _temp_amplitude_1 = 10.0;
-    let _temp_amplitude_2 = 2.0;
-    let _temp_freq_1 = 0.5;
-    let _temp_freq_2 = 2.0;
-
-    let _cpu_base = 30.0;
-    let _cpu_amplitude = 20.0;
-    let _cpu_freq = 0.3;
-    let _cpu_spike_amplitude = 15.0;
-    let _cpu_spike_interval = 3;
-
-    let _network_base = 10.0;
-    let _network_amplitude_1 = 25.0;
-    let _network_amplitude_2 = 20.0;
-    let _network_freq = 1.5;
-    let _network_burst_multiplier = 10.0;
-    let _network_burst_interval = 7;
-
     // Pre-calculate layout constants outside the render loop
     let chart_height_divisor = 3u32;
     let margin = 5u32;
@@ -151,11 +123,6 @@ fn main() -> ChartResult<()> {
                 network_stream.push_data(Point2D::new(time, network_value.min(100.0)));
                 last_network_update = time;
             }
-
-            // Update streaming animations using delta time (backward compatibility)
-            let _ = temperature_stream.update_with_delta(16); // ~60 FPS frame time
-            let _ = cpu_usage_stream.update_with_delta(16);
-            let _ = network_stream.update_with_delta(16);
 
             // Calculate layout for three charts using pre-calculated constants
             let chart_height = viewport.size.height / chart_height_divisor;
