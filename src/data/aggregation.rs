@@ -11,18 +11,29 @@
 //!
 //! Different strategies for combining multiple data points into a single representative point:
 //!
-//! ## Min-Max Aggregation
-//! Preserves extremes in the data, essential for identifying peaks and troughs:
+//! ## Keeping Peaks and Troughs
+//! No single strategy keeps both extremes of a group.
+//! [`AggregationStrategy::MinMax`], despite its name, currently returns the same
+//! point as [`AggregationStrategy::Max`], so the low values are lost. To keep
+//! both, aggregate once with [`AggregationStrategy::Min`] and once with
+//! [`AggregationStrategy::Max`]:
 //! ```rust
 //! use embedded_charts::prelude::*;
 //! use embedded_charts::data::aggregation::*;
 //!
 //! let data = data_points![(0.0, 10.0), (1.0, 25.0), (2.0, 5.0), (3.0, 20.0)];
+//! // Two groups of two points each
 //! let config = AggregationConfig::new()
-//!     .with_strategy(AggregationStrategy::MinMax)
-//!     .with_target_points(2);
-//! let aggregated: StaticDataSeries<_, 8> = data.aggregate(&config)?;
-//! // Result preserves the minimum (5.0) and maximum (25.0) values
+//!     .with_target_points(2)
+//!     .with_preserve_endpoints(false);
+//!
+//! let min_config = config.clone().with_strategy(AggregationStrategy::Min);
+//! let lows: StaticDataSeries<_, 8> = data.aggregate(&min_config)?;
+//! let max_config = config.with_strategy(AggregationStrategy::Max);
+//! let highs: StaticDataSeries<_, 8> = data.aggregate(&max_config)?;
+//!
+//! assert_eq!(lows.as_slice(), [Point2D::new(0.0, 10.0), Point2D::new(2.0, 5.0)]);
+//! assert_eq!(highs.as_slice(), [Point2D::new(1.0, 25.0), Point2D::new(3.0, 20.0)]);
 //! # Ok::<(), embedded_charts::error::DataError>(())
 //! ```
 //!
@@ -158,7 +169,10 @@ pub enum AggregationStrategy {
     Mean,
     /// Take the median of X and Y coordinates
     Median,
-    /// Preserve minimum and maximum Y values, average X coordinates
+    /// Currently the same as [`Self::Max`]: take the point with maximum Y value.
+    /// Despite the name, the minimum is not kept. To keep both extremes,
+    /// aggregate once with [`Self::Min`] and once with [`Self::Max`] (see the
+    /// [module docs](self#keeping-peaks-and-troughs)).
     MinMax,
     /// Take the first point in each group
     First,
@@ -454,8 +468,14 @@ where
         }
 
         let count_f = points.len() as f32;
-        let mean_x = T::X::from(sum_x / count_f);
-        let mean_y = T::Y::from(sum_y / count_f);
+        let mut mean_x = sum_x / count_f;
+        let mut mean_y = sum_y / count_f;
+        if !sum_x.is_finite() {
+            mean_x = mean_after_overflow(points, |p| p.x().into()).unwrap_or(mean_x);
+        }
+        if !sum_y.is_finite() {
+            mean_y = mean_after_overflow(points, |p| p.y().into()).unwrap_or(mean_y);
+        }
 
         Ok(GroupStats {
             count: points.len(),
@@ -463,8 +483,8 @@ where
             max_x,
             min_y,
             max_y,
-            mean_x,
-            mean_y,
+            mean_x: T::X::from(mean_x),
+            mean_y: T::Y::from(mean_y),
             first,
             last,
         })
@@ -629,10 +649,11 @@ where
 
             // Without a finite candidate the first point of the bucket is kept
             let candidates = start_idx..end_idx;
-            selected_idx = candidates
+            let first_idx = candidates
                 .clone()
                 .find(|&j| is_finite(&points[j]))
                 .unwrap_or(start_idx);
+            selected_idx = first_idx;
 
             // The triangles have the previous selected point as one corner and
             // the average of the next bucket as another. Points that are not
@@ -645,18 +666,13 @@ where
             const HORIZONTAL: (f32, f32) = (1.0, 0.0);
             let previous = out.as_slice().iter().rev().find(|p| is_finite(*p));
             let mut later = points[end_idx..].iter().filter(|p| is_finite(*p));
-            let (corner, side) = match previous {
-                Some(previous) => {
-                    let side = Self::average_offset(previous, next_bucket)
-                        .or_else(|| later.next().map(|p| Self::offset(previous, p)))
-                        .unwrap_or(HORIZONTAL);
-                    (*previous, side)
-                }
-                None => (
-                    later.next().copied().unwrap_or(points[selected_idx]),
-                    HORIZONTAL,
-                ),
+            // `side_points`: the points whose average is the third corner
+            let (corner, side_points): (T, &[T]) = match previous {
+                Some(previous) if next_bucket.iter().any(is_finite) => (*previous, next_bucket),
+                Some(previous) => (*previous, later.next().map_or(&[], core::slice::from_ref)),
+                None => (later.next().copied().unwrap_or(points[first_idx]), &[]),
             };
+            let side = Self::average_offset(&corner, side_points).unwrap_or(HORIZONTAL);
 
             // Find point in current bucket that forms largest triangle
             let mut max_area = -1.0;
@@ -665,6 +681,13 @@ where
                     continue;
                 }
                 let area = Self::calculate_triangle_area(Self::offset(&corner, &points[j]), side);
+                if !area.is_finite() {
+                    // Something overflowed on the way, so the areas of this
+                    // bucket cannot be compared: start again without a limit
+                    selected_idx = first_idx
+                        + largest_triangle(&corner, side_points, &points[first_idx..end_idx]);
+                    break;
+                }
                 if area > max_area {
                     max_area = area;
                     selected_idx = j;
@@ -760,38 +783,10 @@ where
                 Ok(T::new(stats.mean_x, stats.mean_y))
             }
             AggregationStrategy::Median => {
-                // True median of each coordinate for a group of any size: the
-                // k-th smallest is found by counting, so no buffer is needed
-                // and the stack does not grow with the group.
-                let n = points.len();
-                let mid = n / 2;
-                let median_x = if n & 1 == 0 {
-                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.x().into())]
-                        .x()
-                        .into();
-                    let hi: f32 = points[kth_smallest(points, mid, |p| p.x().into())]
-                        .x()
-                        .into();
-                    T::X::from((lo + hi) / 2.0)
-                } else {
-                    points[kth_smallest(points, mid, |p| p.x().into())].x()
-                };
-                let median_y = if n & 1 == 0 {
-                    let lo: f32 = points[kth_smallest(points, mid - 1, |p| p.y().into())]
-                        .y()
-                        .into();
-                    let hi: f32 = points[kth_smallest(points, mid, |p| p.y().into())]
-                        .y()
-                        .into();
-                    T::Y::from((lo + hi) / 2.0)
-                } else {
-                    points[kth_smallest(points, mid, |p| p.y().into())].y()
-                };
-
-                Ok(T::new(median_x, median_y))
+                Ok(T::new(median(points, |p| p.x()), median(points, |p| p.y())))
             }
             AggregationStrategy::MinMax => {
-                // Use the point with extreme Y value for MinMax strategy
+                // Same as `Max`: the highest point; the minimum is not kept
                 Ok(extreme_y(points, |y, best| y >= best))
             }
             AggregationStrategy::First => Ok(points[0]),
@@ -852,6 +847,192 @@ where
     x.is_finite() && y.is_finite()
 }
 
+/// `(lo + hi) / 2`, also when the sum of two finite values overflows.
+fn midpoint(lo: f32, hi: f32) -> f32 {
+    let sum = lo + hi;
+    if sum.is_finite() || !lo.is_finite() || !hi.is_finite() {
+        sum / 2.0
+    } else {
+        // Exact: halving loses nothing in values this large
+        lo / 2.0 + hi / 2.0
+    }
+}
+
+/// 2^`exponent`, for exponents of normal numbers (-126 to 127).
+fn pow2(exponent: i32) -> f32 {
+    f32::from_bits(((exponent + 127) as u32) << 23)
+}
+
+/// How many powers of two to scale `count` finite values down by, so that
+/// neither their sum nor the sum of their differences from another finite value
+/// can overflow, rounding included.
+fn headroom(count: usize) -> i32 {
+    (usize::BITS - count.leading_zeros()) as i32 + 2
+}
+
+/// Mean of `key` over `points` for a group whose plain sum is not finite; `None`
+/// if that is because of a value that is not finite itself.
+#[cold]
+#[inline(never)]
+fn mean_after_overflow<P>(points: &[P], key: fn(&P) -> f32) -> Option<f32> {
+    let shift = headroom(points.len());
+    let scale = pow2(-shift);
+    let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut sum = 0.0;
+    for value in points.iter().map(key) {
+        if !value.is_finite() {
+            return None;
+        }
+        min = min.min(value);
+        max = max.max(value);
+        sum += value * scale;
+    }
+    // Rounding can take the mean of values next to f32::MAX past all of them
+    Some((sum / points.len() as f32 * pow2(shift)).max(min).min(max))
+}
+
+/// A number that is not negative, as `mantissa` * 2^`exponent` with a mantissa
+/// from 1 to below 2, or [`Wide::ZERO`]: `f32` precision without its limits.
+///
+/// The derived order is that of the values, as the exponent comes first.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Wide {
+    exponent: i32,
+    mantissa: f32,
+}
+
+impl Wide {
+    /// Its exponent is below that of any product of other values.
+    const ZERO: Self = Self {
+        exponent: -10_000,
+        mantissa: 0.0,
+    };
+
+    /// |`value`| * 2^`exponent`, for a finite `value`.
+    fn new(value: f32, exponent: i32) -> Self {
+        let value = value.abs();
+        if value == 0.0 {
+            Self::ZERO
+        } else if value < f32::MIN_POSITIVE {
+            // Subnormal: make it normal first
+            Self::new(value * pow2(24), exponent - 24)
+        } else {
+            let bits = value.to_bits();
+            Self {
+                exponent: exponent + (bits >> 23) as i32 - 127,
+                mantissa: f32::from_bits(bits & 0x007f_ffff | 0x3f80_0000),
+            }
+        }
+    }
+}
+
+/// A signed coordinate difference `value` * 2^`exponent`, with a finite `value`.
+type WideOffset = (f32, i32);
+
+/// `to - from` of two finite coordinates.
+fn wide_offset(from: f32, to: f32) -> WideOffset {
+    let offset = to - from;
+    if offset.is_finite() {
+        (offset, 0)
+    } else {
+        (to / 2.0 - from / 2.0, 1)
+    }
+}
+
+/// Average offset of the finite points in `points` from `from`, in the
+/// coordinate `key`. There must be such a point.
+fn wide_average_offset<T>(from: f32, points: &[T], key: fn(&T) -> f32) -> WideOffset
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let shift = headroom(points.len());
+    let scale = pow2(-shift);
+    let (mut sum, mut scaled_sum) = (0.0f32, 0.0f32);
+    let mut count = 0usize;
+    for value in points.iter().filter(|p| is_finite(*p)).map(key) {
+        sum += value - from;
+        scaled_sum += value * scale - from * scale;
+        count += 1;
+    }
+    let n = count as f32;
+    if sum.is_finite() {
+        (sum / n, 0)
+    } else {
+        (scaled_sum / n, shift)
+    }
+}
+
+/// |`b.0 * c.1 - c.0 * b.1`|, twice the area of a triangle with these sides.
+fn wide_cross_product(b: (WideOffset, WideOffset), c: (WideOffset, WideOffset)) -> Wide {
+    let product = |p: WideOffset, q: WideOffset| {
+        let (wide_p, wide_q) = (Wide::new(p.0, p.1), Wide::new(q.0, q.1));
+        let product = Wide::new(
+            wide_p.mantissa * wide_q.mantissa,
+            wide_p.exponent + wide_q.exponent,
+        );
+        (product, (p.0 < 0.0) != (q.0 < 0.0))
+    };
+    let (left, left_negative) = product(b.0, c.1);
+    let (right, right_negative) = product(c.0, b.1);
+    // Relative to the larger one, a product that is more than 2^126 times
+    // smaller is lost in rounding anyway
+    let exponent = left.exponent.max(right.exponent);
+    let left = left.mantissa * pow2((left.exponent - exponent).max(-126));
+    let right = right.mantissa * pow2((right.exponent - exponent).max(-126));
+    if left_negative == right_negative {
+        Wide::new(left - right, exponent)
+    } else {
+        Wide::new(left + right, exponent)
+    }
+}
+
+/// Index of the point in `candidates` that forms the largest triangle with
+/// `corner` and the average of `side_points`, or with a horizontal side if there
+/// are none; the first one of equal areas. LTTB uses it when an `f32` overflows.
+///
+/// The steps are those of the plain calculation with the same rounding, but
+/// with an unlimited exponent. So points near the `f32` limit are selected as
+/// the same points scaled down are, and small areas do not vanish either.
+///
+/// `corner` and the first candidate must be finite.
+#[cold]
+#[inline(never)]
+fn largest_triangle<T>(corner: &T, side_points: &[T], candidates: &[T]) -> usize
+where
+    T: DataPoint,
+    T::X: Into<f32>,
+    T::Y: Into<f32>,
+{
+    let (x, y): (f32, f32) = (corner.x().into(), corner.y().into());
+    let side = if side_points.is_empty() {
+        ((1.0, 0), (0.0, 0))
+    } else {
+        (
+            wide_average_offset(x, side_points, |p| p.x().into()),
+            wide_average_offset(y, side_points, |p| p.y().into()),
+        )
+    };
+    let mut largest = Wide::ZERO;
+    let mut selected = 0;
+    for (i, point) in candidates.iter().enumerate() {
+        if !is_finite(point) {
+            continue;
+        }
+        let offset = (
+            wide_offset(x, point.x().into()),
+            wide_offset(y, point.y().into()),
+        );
+        let area = wide_cross_product(offset, side);
+        if area > largest {
+            largest = area;
+            selected = i;
+        }
+    }
+    selected
+}
+
 /// The point whose y `beats` that of every earlier choice, ignoring NaN; the
 /// first point if every y is NaN. `points` must not be empty.
 ///
@@ -869,6 +1050,117 @@ where
         }
     }
     best
+}
+
+/// Largest group whose median is selected in a copy of its keys on the stack
+/// (4 bytes each); larger groups are searched in place.
+const MEDIAN_BUFFER: usize = 56;
+
+/// The median of the coordinate `get` over `points`, by the `f32` `total_cmp`
+/// order: the middle one of an odd number of points (the first point's that has
+/// that value), the midpoint of the middle two of an even number.
+///
+/// `points` must not be empty.
+fn median<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    if points.len() <= MEDIAN_BUFFER {
+        median_in_buffer(points, get)
+    } else {
+        median_by_counting(points, get)
+    }
+}
+
+/// [`median`] of at most [`MEDIAN_BUFFER`] points, in linear time on average.
+///
+/// Not inlined, so that only the median has the buffer on its stack.
+#[inline(never)]
+fn median_in_buffer<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    let mut buffer = [0; MEDIAN_BUFFER];
+    let keys = &mut buffer[..points.len()];
+    for (key, point) in keys.iter_mut().zip(points) {
+        *key = order_key(get(point).into());
+    }
+    let mid = keys.len() / 2;
+    select(keys, mid);
+    let upper = keys[mid];
+    if keys.len() & 1 == 0 {
+        // `select` leaves nothing larger than `upper` before it
+        let lower = keys[..mid].iter().fold(i32::MIN, |max, &key| max.max(key));
+        V::from(midpoint(from_order_key(lower), from_order_key(upper)))
+    } else {
+        // The point's own coordinate, which may hold more than its `f32`
+        let mut values = points.iter().map(get);
+        values
+            .find(|&value| order_key(value.into()) == upper)
+            .unwrap_or_else(|| get(&points[0]))
+    }
+}
+
+/// An integer that orders as `f32::total_cmp` orders `value`.
+fn order_key(value: f32) -> i32 {
+    flip_negative(value.to_bits() as i32)
+}
+
+/// The value that [`order_key`] made `key` from, bit for bit.
+fn from_order_key(key: i32) -> f32 {
+    f32::from_bits(flip_negative(key) as u32)
+}
+
+/// Reverses the order of the negative numbers; its own inverse.
+fn flip_negative(bits: i32) -> i32 {
+    bits ^ ((bits >> 31) as u32 >> 1) as i32
+}
+
+/// Reorders `keys` so that `keys[k]` is what sorting would put there, with
+/// nothing larger before it and nothing smaller after it (Wirth's selection).
+/// `k` must be below `keys.len()`.
+fn select(keys: &mut [i32], k: usize) {
+    let (mut left, mut right) = (0, keys.len() - 1);
+    while left < right {
+        let pivot = keys[k];
+        let (mut i, mut j) = (left, right);
+        while i <= j {
+            while keys[i] < pivot {
+                i += 1;
+            }
+            while pivot < keys[j] {
+                j -= 1;
+            }
+            if i <= j {
+                keys.swap(i, j);
+                i += 1;
+                if j == 0 {
+                    break;
+                }
+                j -= 1;
+            }
+        }
+        if j < k {
+            left = i;
+        }
+        if k < i {
+            right = j;
+        }
+    }
+}
+
+/// [`median`] without a buffer, for a group of any size.
+fn median_by_counting<P, V>(points: &[P], get: fn(&P) -> V) -> V
+where
+    V: Copy + Into<f32> + From<f32>,
+{
+    let kth = |k| get(&points[kth_smallest(points, k, |p| get(p).into())]);
+    let mid = points.len() / 2;
+    if points.len() & 1 == 0 {
+        V::from(midpoint(kth(mid - 1).into(), kth(mid).into()))
+    } else {
+        kth(mid)
+    }
 }
 
 /// Index of the `k`-th smallest (0-based) element of `points` under the `f32`
@@ -900,6 +1192,36 @@ fn kth_smallest<P>(points: &[P], k: usize, key: impl Fn(&P) -> f32) -> usize {
 mod tests {
     use super::*;
     use crate::data::{Point2D, StaticDataSeries};
+
+    /// Median selection of an ordinary group reads every coordinate a fixed
+    /// number of times, not once per pair of points.
+    #[test]
+    fn median_of_an_ordinary_group_takes_linear_work() {
+        use core::cell::Cell;
+
+        fn read(point: &(f32, &Cell<usize>)) -> f32 {
+            point.1.set(point.1.get() + 1);
+            point.0
+        }
+
+        // Group sizes of 250 points reduced to 25 and to 5, and the limit
+        for n in [9, 10, 49, 50, MEDIAN_BUFFER - 1, MEDIAN_BUFFER] {
+            // ascending, descending, scrambled, all equal
+            for (step, modulus) in [(1, 1009), (1008, 1009), (389, 1009), (0, 1009)] {
+                let reads = Cell::new(0);
+                let mut points = [(0.0, &reads); MEDIAN_BUFFER];
+                for (i, point) in points.iter_mut().enumerate() {
+                    point.0 = (i * step % modulus) as f32;
+                }
+                median(&points[..n], read);
+                assert!(
+                    reads.get() <= 2 * n + 1,
+                    "{} reads for {n} points",
+                    reads.get()
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_aggregation_config_default() {
