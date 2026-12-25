@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Scatter distance colours
+- **`ScatterChart` picks the right palette entry with `ColorMappingStrategy::DistanceBased`.** The distance was taken with the maths backend's square root, so a marker could get a colour more than one palette step away from its distance (over 5 steps for data spans below 0.01 under `fixed-point`). The index no longer depends on the backend, so some markers change colour.
+
 ### Streaming bounds with only NaN points
 - **`UnifiedStreamingBuffer::bounds()` returns `None` when every point in the window has a NaN coordinate.** Before, with `auto_scale` on, it kept reporting the bounds of points that had already been evicted. The next valid point gives bounds again.
 
