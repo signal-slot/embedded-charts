@@ -1,0 +1,35 @@
+[package]
+name = "no-std-run"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Chart and data scenarios without std or alloc, run by a host program and by emulated images so that their output can be compared line by line"
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off, on the host too: with
+# `std` the library uses the platform's maths functions and always the
+# floating-point backend, so the host would not compute what the target does.
+[dependencies]
+embedded-charts = { path = "../..", default-features = false, features = [
+    "line", "bar", "pie", "donut", "scatter", "gauge", "stacked-charts", "custom",
+    "heatmap", "box-plot", "error-bars", "animations", "interaction", "color-support",
+] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one. If several are enabled,
+# the library's precedence decides, and the BEGIN line names the active one.
+# The library's `anti-aliasing` and `smooth-curves` force the floating-point
+# backend, so only this one enables them.
+floating-point = [
+    "embedded-charts/floating-point",
+    "embedded-charts/anti-aliasing",
+    "embedded-charts/smooth-curves",
+]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
