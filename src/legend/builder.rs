@@ -144,12 +144,22 @@ where
     }
 
     /// Set the legend alignment
+    ///
+    /// This currently has no effect: [`build`](LegendBuilder::build) drops the
+    /// value, because `StandardLegend` does not store it. To place a legend with
+    /// alignment, use
+    /// [`PositionCalculator::with_alignment`](crate::legend::PositionCalculator::with_alignment).
     pub fn alignment(mut self, alignment: LegendAlignment) -> Self {
         self.alignment = alignment;
         self
     }
 
     /// Set the legend margins
+    ///
+    /// This currently has no effect: [`build`](LegendBuilder::build) drops the
+    /// value, because `StandardLegend` does not store it. To place a legend with
+    /// margins, use
+    /// [`PositionCalculator::with_margins`](crate::legend::PositionCalculator::with_margins).
     pub fn margins(mut self, margins: LegendMargins) -> Self {
         self.margins = margins;
         self
