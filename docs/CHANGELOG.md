@@ -338,6 +338,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs: refreshed docs/STACK_DATA_PATHS.md after the in-place pipeline path: the `pipeline` scenario of `tests/stack-usage-data` now uses `reset_with_config` and `source_mut` (20728 -> 18544 B), and the static frame and code-size tables are regenerated on the current tip (no longer the pre-cut audit), with a row (O10) for the one library frame over 1 KiB.
 - MSRV and public-dependency policy in docs/POLICY.md.
 - Public API policy in docs/POLICY.md: prelude scope, `#[non_exhaustive]`, what counts as breaking, and release rules.
+- docs/POLICY.md says what Cargo features may change (prelude names and the active maths backend) and what libraries should enable; its roadmap link now also works in the published package.
 - Public API review for v1.0.0 in docs/API_REVIEW.md: what uses each prelude name, crate-root item and error variant, and which ones to keep, move out of the prelude, merge, remove or mark `#[non_exhaustive]`.
 - Removed the outdated planning docs `docs/ADDING_GIF_CAPTURE.md` and `docs/GENERATE_RING_BUFFER_GIF.md` (use `scripts/capture_gifs.sh` and `examples/common/capture.rs`).
 - Removed `docs/EXAMPLES.md` (a stale Feature Guide written before the prelude and error-type changes) and its README link; the `examples/` link remains.
