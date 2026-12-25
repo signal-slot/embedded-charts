@@ -152,7 +152,7 @@ impl Model {
     fn rate_of_change(&self) -> Option<f32> {
         let (old, new) = (self.queue.front()?, self.queue.back()?);
         let dx = new.x - old.x;
-        (dx != 0.0).then(|| (new.y - old.y) / dx)
+        (dx != 0.0).then_some((new.y - old.y) / dx)
     }
 }
 

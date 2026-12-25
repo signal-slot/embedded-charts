@@ -169,7 +169,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             describe(&mean_aggregated)?
         );
 
-        // Chart 3: MinMax aggregation (preserves extremes)
+        // Chart 3: MinMax aggregation. It takes the highest point of each group,
+        // so peaks stay and valleys do not.
         let minmax_config = AggregationConfig::new()
             .with_strategy(AggregationStrategy::MinMax)
             .with_target_points(50)
@@ -187,7 +188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         chart.draw(&minmax_aggregated, &config, chart_areas[2], &mut display)?;
         minmax_len = minmax_aggregated.len();
         labels[2] = format!(
-            "MinMax: {} - keeps peaks and valleys",
+            "MinMax: {} - keeps each group's highest point",
             describe(&minmax_aggregated)?
         );
 
@@ -233,17 +234,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Chart 6: Uniform downsampling
         let uniform_config = DownsamplingConfig::new()
-            .with_max_points(39)
+            .with_max_points(40)
             .with_preserve_endpoints(true)
             .with_min_reduction_ratio(1.0);
 
-        let mut uniform_downsampled: StaticDataSeries<Point2D, 256> =
+        let uniform_downsampled: StaticDataSeries<Point2D, 256> =
             sensor_data.downsample_uniform(&uniform_config)?;
-        // Uniform downsampling stops short of the last sample: add it, so both
-        // sensor panels cover the same time range.
-        if let Some(&last) = sensor_data.as_slice().last() {
-            uniform_downsampled.push(last)?;
-        }
         println!("Uniform downsampled: {} points", uniform_downsampled.len());
 
         let chart = LineChart::<Rgb565>::builder()
@@ -281,7 +277,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         reduction(original_len, mean_len)
     );
     println!(
-        "MinMax aggregation: {minmax_len} points, {:.0}x reduction, preserves extremes",
+        "MinMax aggregation: {minmax_len} points, {:.0}x reduction, preserves peaks",
         reduction(original_len, minmax_len)
     );
     println!(
