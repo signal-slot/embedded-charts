@@ -131,6 +131,15 @@ Last, fa774ab (gauge stack trim) lowered the gauge and dashboard peaks; the
 gauge and dashboard stack figures, on all five backends, and the gauge frame
 list below were re-measured at f98d579 and replace the ones named above.
 
+The acceptance re-run at b8fb395 found that changes merged by other plans
+since these figures were taken moved several of them. The stack tables of
+this section, the parts table and "Outliers that remain" keep the values of
+the stage each one describes; the current stack values, for all five
+backends, are under "Stack use under the other math backends". The draw-call
+table, the per-backend pin list and the per-chart notes give b8fb395 values.
+Runs of `scripts/stack_usage_charts.sh` on all five backends at 51a4044 gave
+the same peaks and frame hashes as b8fb395.
+
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
 own stack. "Beyond data" subtracts that data (series256=2092,
@@ -248,47 +257,39 @@ not draw a smoothed `LineChart`.
 
 `scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
 with one math backend. All five backends were run once each on the same
-QEMU machine at 7ca8490; no run failed. The gauge and dashboard rows are from a
-later run of all five at f98d579 (after fa774ab). Peak stack per scenario (bytes;
-the parts rows come from the second, "parts" image of the same run).
+QEMU machine at b8fb395; no run failed. Peak stack per scenario (bytes; the
+parts rows come from the second, "parts" image of the same run).
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
 |---|---:|---:|---:|---:|---:|
-| gauge (semicircle, 3 zones) | 2100 | 2084 | 2100 | 2084 | 2100 |
-| scatter (32 points) | 3624 | 3624 | 3624 | 3624 | 3624 |
-| stacked bars (3x6) | 36556 | 36556 | 36556 | 36556 | 36556 |
-| stacked lines/area (3x16) | 36580 | 36580 | 36580 | 36580 | 36580 |
-| curve (16 points) | 7060 | 7200 | 7060 | 7060 | 7060 |
+| gauge (semicircle, 3 zones) | 2100 | 2084 | 2100 | 2068 | 2100 |
+| scatter (32 points) | 3696 | 3696 | 3696 | 3696 | 3696 |
+| stacked bars (3x6) | 36564 | 36564 | 36564 | 36564 | 36564 |
+| stacked lines/area (3x16) | 36588 | 36588 | 36588 | 36588 | 36588 |
+| curve (16 points) | 6028 | 6168 | 6028 | 6028 | 6028 |
 | heatmap (8x4) | 584 | 584 | 584 | 584 | 584 |
-| box plot (5 categories) | 496 | 496 | 496 | 496 | 496 |
-| error bars (8 points) | 4340 | 4480 | 4340 | 4340 | 4340 |
-| line + axes + grid + legend | 4104 | 4128 | 4144 | 4208 | 4096 |
-| dashboard 2x2 | 4444 | 4428 | 4444 | 4428 | 4444 |
-| parts: line chart alone | 3772 | 3952 | 3772 | 3772 | 3772 |
-| parts: line + legend only | 3820 | 4000 | 3820 | 3820 | 3820 |
-| parts: line + axes only | 3976 | 4000 | 3976 | 4080 | 3968 |
+| box plot (5 categories) | 560 | 560 | 560 | 560 | 560 |
+| error bars (8 points) | 4556 | 4696 | 4556 | 4556 | 4556 |
+| line + axes + grid + legend | 4432 | 4448 | 4472 | 4424 | 4424 |
+| dashboard 2x2 | 4444 | 4428 | 4444 | 4412 | 4444 |
+| parts: line chart alone | 3764 | 3944 | 3764 | 3764 | 3764 |
+| parts: line + legend only | 4032 | 4032 | 4032 | 4032 | 4032 |
+| parts: line + axes only | 3968 | 3984 | 3968 | 3960 | 3960 |
 | parts: line + grid only | 5008 | 5008 | 5008 | 5008 | 5008 |
 | parts: line + axes + grid + legend | 5048 | 5048 | 5048 | 5048 | 5048 |
 
-The backends differ by at most a few hundred bytes. `integer-math` and
-`libm-math` match `floating-point` on every scenario except the combined
-line + axes + grid + legend one (`integer-math` +40 B, `libm-math` -8 B) and
-the parts axes-only one (`libm-math` -8 B). `cordic-math` adds at most
-+104 B (the combined and parts axes-only scenarios, +2.5% and +2.6%).
-`fixed-point` adds at most +180 B: +140 B on the curve (+2.0%) and error bars
-(+3.2%), and +180 B on the parts line-alone and line+legend scenarios
-(+4.8% and +4.7%). On the gauge and dashboard both are 16 B *below*
-`floating-point` (at f98d579). The frame hashes do not all agree. The gauge frame hash
-is *not* the same on all five backends: `floating-point` `b08b2c61` (677 lit
-pixels), `libm-math` and `integer-math` `b85952d8` (674), `fixed-point`
-`fd9a487f` (671) and `cordic-math` `b9a54fdd` (667). The dashboard hash is
-`918a1b9a` under `floating-point` and `libm-math`, `a5ea555a` under
-`fixed-point`, `5a2a927a` under `cordic-math` and `dd0c75ae` under
-`integer-math`. The curve differs under `fixed-point` (`d41f175f`) and
-`integer-math` (`72d8a937`) from the other three (`9f2f929b`), and
-`integer-math` also renders the line-based parts and combined scenarios with
-its own rounding. Scatter, the stacked charts, heatmap, box plot and error
-bars have the same frame hash on all five.
+The backends differ by at most a few hundred bytes. The largest increase over
+`floating-point` is +180 B (`fixed-point`, the parts line-alone row). The
+frame hashes do not all agree. The gauge frame hash is `b08b2c61` (677 lit
+pixels) under `floating-point`, `b85952d8` (674) under `libm-math` and
+`integer-math`, `37969f45` (657) under `fixed-point` and `b9a54fdd` (667)
+under `cordic-math`. The dashboard hash is `918a1b9a` under `floating-point`
+and `libm-math`, `cfa33ea6` under `fixed-point`, `5a2a927a` under
+`cordic-math` and `dd0c75ae` under `integer-math`. The curve differs only
+under `integer-math` (`407da36c`; `30965fd5` under the other four), which
+also renders the line-based parts and combined scenarios with its own
+rounding. Scatter, the stacked charts, heatmap, box plot and error bars have
+the same frame hash on all five.
 
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
@@ -297,7 +298,7 @@ pixels filled. Every `single_px_calls` count is 0. The "after" columns are
 the output of the test at 6531b89 with `--all-features` (13 tests pass),
 except the stacked bars row, re-measured at c3317c5: the stacked
 clamp/overflow fixes (086bc36, ddeb398, bcfd372) changed its filled pixel
-count from 53715 to 51525, now pinned per backend by
+count from 53715 to 51525 (51300 at b8fb395), now pinned per backend by
 `tests/stacked_bar_backends_draw_calls.rs`. The two gauge rows were
 re-measured at the current tip (14 tests pass with `--all-features`, the
 tip containing cbe359b, gauge-raw-merge): their "after" figures are the
@@ -318,9 +319,9 @@ grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
 | gauge, default r100 | 133 | 188 | 6292 | 0 | 177 / 2806, contiguous 11 / 131 |
 | gauge, 3 threshold zones r100 | 193 | 188 | 9352 | 0 | 177 / 2811, contiguous 11 / 126 |
 | scatter, 32 circles | 160 | 160 | 0 | 0 | 160 / 672 (measured only) |
-| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 51525 (pinned per backend) |
-| stacked lines 3x6 | 1937 | 1937 | 1823 | 1823 | 1922 / 58038, iter 15 calls (pinned per backend) |
-| curve, 8 points, 128x64 BinaryColor | 56 | 56 | 171 | 171 | 0 (measured only; 56 `draw_iter` calls) |
+| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 51300 (pinned per backend) |
+| stacked lines 3x6 | 1937 | 1984 | 1823 | 1823 | 1969 / 59708, iter 15 calls (pinned per backend; moved by the stacked area fill fixes of another plan) |
+| curve, 8 points, 128x64 BinaryColor | 56 | 56 | 171 | 165 | 0 (measured only; 56 `draw_iter` calls) |
 | heatmap 8x4 | 32 | 32 | 0 | 0 | 32 / 76800 |
 | box plot, 5 categories | 30 | 30 | 0 | 0 | 30 / 9984 |
 | error bars, 8 points | 24 | 24 | 0 | 0 | 24 / 491 |
@@ -470,11 +471,11 @@ floating-point table and each single-backend build checks its own):
   tables differ per backend: the `integer-math` one equals the `libm-math`
   one (its arc offsets use the same f32 sine and cosine), while
   `floating-point`, `fixed-point` and `cordic-math` round the arc end
-  points differently (e.g. `semi_min_r40`: 195 calls / 1249 px under
-  `floating-point`, 196 / 1248 under `libm-math` and `integer-math`, 180 /
-  1239 under `fixed-point`, 185 / 1238 under `cordic-math`); without a math
-  backend the arcs are the exact ring in `fill_solid` row spans (138 /
-  1214).
+  points differently (e.g. `semi_min_r40`: 112 calls / 1301 px under
+  `floating-point`, 113 / 1300 under `libm-math` and `integer-math`, 113 /
+  1298 under `fixed-point`, 103 / 1290 under `cordic-math`); without a math
+  backend the arcs are the exact ring in `fill_solid` row spans (107 /
+  1253).
 - `tests/heatmap_backends_draw_calls.rs` — upper bounds equal to the
   measured counts (0 `draw_iter` px; at most 32 and 192 `fill_solid` calls
   for the 8x4 and 16x12 renders); not backend-gated, so the same bounds
@@ -487,21 +488,21 @@ floating-point table and each single-backend build checks its own):
   with error bars required to keep 0 `draw_iter` px; the same bounds under
   every backend.
 - `tests/curve_backends_draw_calls.rs` — cubic spline: 56 `draw_iter`
-  calls / 180 px; Catmull-Rom: 56 / 319 px, except `integer-math`, which
+  calls / 172 px (`integer-math` 171); Catmull-Rom: 56 / 319 px, except `integer-math`, which
   pins 316 px; identical across the other backends.
 - `tests/stacked_bar_backends_draw_calls.rs` — 18 `fill_solid` calls /
-  51525 px, 0 `draw_iter`; identical on all five backends (fixed-point and
+  51300 px, 0 `draw_iter`; identical on all five backends (fixed-point and
   CORDIC rounding may move a segment edge but must not push segments onto
   the per-pixel path).
 - `tests/stacked_line_backends_draw_calls.rs` — 15 `draw_iter` calls /
-  1823 px and 1922 `fill_solid` / 58038 px; identical on all five backends
+  1823 px and 1969 `fill_solid` / 59708 px; identical on all five backends
   (the stacked path rounds to integer pixels and does not go through the
   backend trig).
 - `tests/dashboard_backends_render_baseline.rs` — pixel baseline (FNV-1a
   over x, y and colour, plus the lit-pixel count) of a 128x96 dashboard
   with line and gauge panels, re-pinned by gauge-exact-arcs: all five
   backends are 11844 lit px, and each pins its own hash — `floating-point`
-  `0x53477ece1800319c`, `fixed-point` `0xdf9374f9138f7292`, `cordic-math`
+  `0x53477ece1800319c`, `fixed-point` `0xd2b1b41b4059dac4`, `cordic-math`
   `0x2867e0683eaa19ff` — with `integer-math` sharing the `libm-math` one
   (`0xf0c4955a6e2ce1f9`).
 
@@ -565,15 +566,15 @@ hide in any of them.
   buffer; c34eb98 (another plan) shrank it to 4096 B and the
   `draw_with_collisions` frame went from 10424 B to 6320 B. What is left is
   the 4 KiB buffer itself.
-- **Stacked bars.** Measured only. 18 `fill_solid` calls / 51525 px, no
+- **Stacked bars.** Measured only. 18 `fill_solid` calls / 51300 px, no
   per-pixel work (pinned per backend by
   `tests/stacked_bar_backends_draw_calls.rs`). The stack figure is
   dominated by the 17 KiB data the scenario holds.
-- **Stacked lines.** Measured only. 1937 calls: 1922 `fill_solid` (area fills
+- **Stacked lines.** Measured only. 1984 calls: 1969 `fill_solid` (area fills
   per row) and 15 `draw_iter` calls with 1823 pixels (the lines); pinned per
   backend by `tests/stacked_line_backends_draw_calls.rs`, identical on all
   five backends.
-- **Curve.** Measured only. 56 `draw_iter` calls for 171 pixels at 128x64
+- **Curve.** Measured only. 56 `draw_iter` calls for 165 pixels at 128x64
   (the curve is drawn through `draw_iter`); static frames: `draw_curve` 3232 B (about
   3.3 KiB), the largest library frame on the curve path.
 - **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
@@ -626,7 +627,7 @@ and that `--all-features` builds on 1.88.0 at commit 65b0cd4.
 These were found while measuring and are not changed by this plan.
 
 - **Stacked per-row area fills and the scatter collision buffer (#709).**
-  Stacked lines/area draw one `fill_solid` per row of each layer (1922 calls
+  Stacked lines/area draw one `fill_solid` per row of each layer (1969 calls
   for a 3x6 chart). `ScatterChart::draw_with_collisions` held a 9216 B
   buffer (frame 10424 B); it is now 4096 B (frame 6320 B, c34eb98), so what
   remains is whether 256 entries is the right capacity. Both files belong
