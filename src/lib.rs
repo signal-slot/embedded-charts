@@ -459,7 +459,8 @@ pub mod prelude;
 // Error types
 pub mod error;
 
-/// Viewport zoom/pan and nearest-point hit testing
+// Documented in the module itself; an outer doc comment would make rustdoc
+// resolve the links there from the crate root.
 #[cfg(feature = "interaction")]
 pub mod interaction;
 
