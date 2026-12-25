@@ -52,6 +52,13 @@ where
     }
 
     /// Get the width of the X range
+    ///
+    /// This is `max_x - min_x` in the type `X` itself, so the difference has to
+    /// fit in `X`. For a signed integer that is not so for every pair of limits:
+    /// with `i32`, a range wider than `i32::MAX` (such as `i32::MIN..i32::MAX`)
+    /// panics when overflow checks are on (the default in debug builds) and
+    /// wraps to a wrong value otherwise. For such ranges use
+    /// `max_x.abs_diff(min_x)`, which returns a `u32`.
     pub fn width(&self) -> X
     where
         X: core::ops::Sub<Output = X>,
@@ -60,6 +67,10 @@ where
     }
 
     /// Get the height of the Y range
+    ///
+    /// This is `max_y - min_y` in the type `Y`, with the same limit as
+    /// [`width`](Self::width): use `max_y.abs_diff(min_y)` for an integer range
+    /// that may be wider than the type's maximum.
     pub fn height(&self) -> Y
     where
         Y: core::ops::Sub<Output = Y>,
