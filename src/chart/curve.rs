@@ -5,7 +5,7 @@
 //! with advanced curve generation capabilities.
 
 use crate::chart::line::{LineChart, LineChartBuilder, LineChartStyle, LineView, MarkerStyle};
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
+use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries, Point2D};
 use crate::error::{ChartError, ChartResult};
 use crate::math::interpolation::{InterpolationConfig, InterpolationIter, InterpolationType};
@@ -29,6 +29,12 @@ use embedded_graphics::{
 /// - Memory-efficient implementation suitable for embedded systems
 /// - Integration with existing chart styling and theming
 /// - Support for markers, area fills, and grid systems
+///
+/// # Margins
+///
+/// The curve, its markers, the axes and the grid are placed with the margins
+/// of the config passed to [`Chart::draw`]. Pass [`CurveChart::config`] to use
+/// those set with [`CurveChartBuilder::margins`].
 ///
 /// # Examples
 ///
@@ -213,7 +219,12 @@ where
 
         // Handle case with only one point (can't interpolate)
         if data.len() == 1 {
-            return self.base_chart.draw(data, config, viewport, target);
+            let points = data.as_slice();
+            return LineView {
+                margins: &config.margins,
+                ..self.base_chart.view()
+            }
+            .draw(points, points, config, viewport, target);
         }
 
         // In its own frame: the interpolated series lives there only.
@@ -280,20 +291,14 @@ where
         ..*base.style()
     };
 
-    // Axes and grid are placed with the margins of `config`, so the curve has
-    // to be too. Without them it keeps the default margins it was always drawn
-    // with, whatever the configured margins are.
-    let default_margins = Margins::default();
-    let margins = if base.has_axes_or_grid() {
-        &config.margins
-    } else {
-        &default_margins
-    };
+    // No effect: the margins no longer depend on this. The call keeps `line.rs`
+    // free of a dead-code warning until the method is removed there.
+    let _ = base.has_axes_or_grid();
 
     LineView {
         chart: base,
         style: &style,
-        margins,
+        margins: &config.margins,
     }
     .draw(curve_data.as_slice(), points, config, viewport, target)
 }
@@ -427,7 +432,8 @@ where
         self
     }
 
-    /// Set the chart margins.
+    /// Set the margins of the chart's stored config. `draw` uses those of the
+    /// config passed to it: pass [`CurveChart::config`] to draw with these.
     pub fn margins(mut self, margins: crate::chart::traits::Margins) -> Self {
         self.line_builder = self.line_builder.margins(margins);
         self
@@ -474,6 +480,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chart::traits::Margins;
     use crate::data::series::StaticDataSeries;
     use crate::data::DataBounds;
     use crate::math::interpolation::CurveInterpolator;
