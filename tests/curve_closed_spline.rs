@@ -91,11 +91,6 @@ fn assert_straight(closed: bool, tension: f32) {
             let line = |x: f32| slope * x + offset;
             let data: Vec<_> = xs.iter().map(|&x| Point2D::new(x, line(x))).collect();
             for kind in KINDS {
-                // Bezier bulges to the side by its tension.
-                let tension = match kind {
-                    InterpolationType::Bezier => 0.0,
-                    _ => tension,
-                };
                 let config = InterpolationConfig::new(kind)
                     .with_tension(tension)
                     .with_closed(closed);
@@ -290,8 +285,8 @@ fn closed_iterator_matches_the_interpolator() {
     }
 }
 
-/// Open Linear and Bezier curves, as they were before `closed` was honoured
-/// (FNV-1a over the bits). `catmull_rom_points_baseline.rs` pins Catmull-Rom.
+/// Open Linear curves, as they were before `closed` was honoured, and Bezier
+/// curves with tangents per axis (FNV-1a over the bits). `catmull_rom_points_baseline.rs` pins Catmull-Rom.
 #[test]
 fn open_curves_are_unchanged() {
     for (kind, pin) in [
@@ -317,7 +312,7 @@ fn bits(curve: &[Point2D]) -> Vec<(u32, u32)> {
 }
 
 const LINEAR_PIN: u64 = 0x3a50958b2973902d;
-const BEZIER_PIN: u64 = 0x399898bffa699ba8;
+const BEZIER_PIN: u64 = 0x837d7917c3e9aa2d;
 
 // ----------------------------------------------------------------- tension
 
