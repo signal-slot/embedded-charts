@@ -40,6 +40,12 @@ use heapless::Vec;
 /// and y are both finite, including any that are outside the range of the
 /// other axis.
 ///
+/// An axis whose minimum is greater than its maximum is reversed: its minimum
+/// stays at the left (or bottom), so markers and connection lines are mirrored.
+/// On an axis of zero width everything is in the middle.
+/// The ticks and labels that a reversed [`crate::axes::LinearAxis`] draws itself
+/// are not mirrored.
+///
 /// Connection lines break at a point with a NaN or infinite coordinate. A
 /// segment to a point outside the axis ranges keeps its slope and ends at the
 /// edge of the plot area; a segment between two such points is drawn where it
@@ -162,7 +168,14 @@ pub struct BorderStyle<C: PixelColor> {
 pub struct ConnectionStyle<C: PixelColor> {
     /// Line color
     pub color: C,
-    /// Line width, at most 512. A width of 0 draws no line.
+    /// Line width in pixels, at most 512. A width of 0 draws no line.
+    ///
+    /// **Long thick lines are drawn thinner:** embedded-graphics would
+    /// overflow on them. While a segment's length times the width, both in
+    /// pixels, is above 8192, the width is halved (rounded down) for that
+    /// segment. For example, a segment of 300 pixels keeps widths up to 27, but
+    /// 28 is drawn as 14, 40 as 20, 100 as 25 and 512 as 16. A segment longer
+    /// than 8192 pixels is not drawn at all.
     pub width: u32,
     /// Line pattern
     pub pattern: LinePattern,
@@ -258,7 +271,9 @@ pub enum ColorMappingStrategy {
     ValueBased,
     /// Map based on data point index
     IndexBased,
-    /// Map based on distance from origin
+    /// Map based on distance from the origin (0, 0): the first color at the
+    /// origin, the last one for the farthest point of the data. All points
+    /// whose x and y are finite count, also those outside an axis range.
     DistanceBased,
 }
 
@@ -456,18 +471,19 @@ where
             (data_bounds.min_y.into(), data_bounds.max_y.into())
         };
 
-        // Normalize to 0-1 range
-        let norm_x = if max_x > min_x {
-            (data_x - min_x) / (max_x - min_x)
-        } else {
-            0.5
+        // Position between the ends of the range, 0 to 1. On a reversed axis
+        // (min > max) both differences are negative, which mirrors it. A range
+        // of zero width (or with a NaN limit) has only the middle.
+        let normalize = |value: f32, min: f32, max: f32| {
+            let width = max - min;
+            if width == 0.0 || width.is_nan() {
+                0.5
+            } else {
+                (value - min) / width
+            }
         };
-
-        let norm_y = if max_y > min_y {
-            (data_y - min_y) / (max_y - min_y)
-        } else {
-            0.5
-        };
+        let norm_x = normalize(data_x, min_x, max_x);
+        let norm_y = normalize(data_y, min_y, max_y);
 
         // Transform to screen coordinates (Y is flipped), computed in `i64` so
         // a drawing area at the edge of the `i32` range cannot overflow, and
@@ -552,12 +568,35 @@ where
         }
     }
 
+    /// The square of the largest distance of a finite point from the origin,
+    /// which gets the last colour of [`ColorMappingStrategy::DistanceBased`].
+    /// 0 for the other strategies, which do not need it.
+    fn farthest_squared<P>(&self, data: &[P]) -> f64
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy,
+        P::Y: Into<f32> + Copy,
+    {
+        let mapping = self.style.color_mapping.as_ref();
+        if !mapping.is_some_and(|m| m.strategy == ColorMappingStrategy::DistanceBased) {
+            return 0.0;
+        }
+        data.iter()
+            .map(data_position)
+            .filter(|&at| is_finite(at))
+            .map(distance_squared)
+            .fold(0.0, f64::max)
+    }
+
     /// Calculate point color based on color mapping
+    ///
+    /// `farthest_squared` is the result of [`Self::farthest_squared`].
     fn calculate_point_color<P>(
         &self,
         point: &P,
         index: usize,
         data_bounds: &DataBounds<P::X, P::Y>,
+        farthest_squared: f64,
     ) -> C
     where
         P: DataPoint,
@@ -588,40 +627,20 @@ where
                 }
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
-                    // Non-finite values count as 0. All four values are scaled
-                    // by one common factor that brings the largest to 20, so
-                    // their squares neither overflow the fixed-point and
-                    // integer `Number` types (integer-math scales by 1000) nor
-                    // vanish in them for tiny data; the ratio is unchanged.
-                    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-                    let data_x = finite(point.x().into());
-                    let data_y = finite(point.y().into());
-                    let max_x = finite(data_bounds.max_x.into());
-                    let max_y = finite(data_bounds.max_y.into());
-                    let largest = data_x
-                        .abs()
-                        .max(data_y.abs())
-                        .max(max_x.abs())
-                        .max(max_y.abs());
-                    // Not finite for 0 and for the tiniest subnormals.
-                    let k = 20.0 / largest;
-                    let k = if k.is_finite() { k } else { 1.0 };
-                    let norm = |x: f32, y: f32| {
-                        let x = (x * k).to_number();
-                        let y = (y * k).to_number();
-                        f32::from_number(Math::sqrt(x * x + y * y))
+                    // Colour `i` of `last` starts at `i / last` of the farthest
+                    // distance. Comparing squares needs no square root, which
+                    // is only approximate in some math backends.
+                    let last = color_mapping.colors.len() - 1;
+                    let squared = distance_squared(data_position(point));
+                    let reached = |i: &usize| {
+                        (i * i) as f64 * farthest_squared <= (last * last) as f64 * squared
                     };
-                    let distance = norm(data_x, data_y);
-                    let max_distance = norm(max_x, max_y);
-
-                    let norm_distance = if max_distance > 0.0 {
-                        distance / max_distance
+                    if farthest_squared > 0.0 {
+                        (1..=last).rev().find(reached).unwrap_or(0)
                     } else {
-                        0.0
-                    };
-
-                    ((norm_distance * (color_mapping.colors.len() - 1) as f32) as usize)
-                        .min(color_mapping.colors.len() - 1)
+                        // Every point is at the origin.
+                        0
+                    }
                 }
             };
 
@@ -680,8 +699,14 @@ where
         let size = size.min(MAX_MARKER_SIZE);
         let radius = size / 2;
 
-        // Check if the point is within the target bounds (with some margin for the point size)
-        let (cx, cy, r) = (center.x as i64, center.y as i64, radius as i64);
+        // Check if the marker can reach the target. Half of a border is drawn
+        // outside the marker's size (a star's is all inside, so a star just
+        // outside the target may be drawn in vain).
+        let border_width = point_style
+            .border
+            .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
+        let (cx, cy) = (center.x as i64, center.y as i64);
+        let r = radius as i64 + border_width / 2;
         let (bx, by) = (
             target_bounds.top_left.x as i64,
             target_bounds.top_left.y as i64,
@@ -697,9 +722,6 @@ where
         // embedded-graphics doubles coordinates (`Circle::center_2x`) and adds
         // the marker extent without overflow checks: skip markers that are
         // not well inside the `i32` range.
-        let border_width = point_style
-            .border
-            .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
         let extent = size as i64 + 2 * border_width + 4;
         const LIMIT: i64 = (i32::MAX / 4) as i64;
         if cx.abs() + extent > LIMIT || cy.abs() + extent > LIMIT {
@@ -886,7 +908,8 @@ where
         Ok(())
     }
 
-    /// Draw one connection segment if at least one end is near the target
+    /// Draw one connection segment if its bounding box, widened by the stroke
+    /// width, meets the target's bounding box
     fn draw_connection_segment<D>(
         p1: Point,
         p2: Point,
@@ -897,18 +920,15 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        let in_bounds = |p: Point| {
-            let (x, y) = (p.x as i64, p.y as i64);
-            let (bx, by) = (
-                target_bounds.top_left.x as i64,
-                target_bounds.top_left.y as i64,
-            );
-            x >= bx - 10
-                && x < bx + target_bounds.size.width as i64 + 10
-                && y >= by - 10
-                && y < by + target_bounds.size.height as i64 + 10
+        // In `i64`, so that no coordinate or size can overflow. The whole
+        // width is more than the stroke reaches to either side.
+        let margin = line_style.stroke_width as i64;
+        let meets = |a: i32, b: i32, start: i32, length: u32| {
+            a.min(b) as i64 - margin < start as i64 + length as i64
+                && a.max(b) as i64 + margin >= start as i64
         };
-        if in_bounds(p1) || in_bounds(p2) {
+        let Rectangle { top_left, size } = target_bounds;
+        if meets(p1.x, p2.x, top_left.x, size.width) && meets(p1.y, p2.y, top_left.y, size.height) {
             // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
             // for thick lines: skip segments too long for that, and thin the
             // stroke until the product fits.
@@ -1100,6 +1120,7 @@ where
             self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
+        let farthest_squared = self.farthest_squared(data);
         for (index, point) in data.iter().copied().enumerate() {
             if !self.has_marker(&point) {
                 continue;
@@ -1107,7 +1128,8 @@ where
             let screen_point = self.transform_point(data_position(&point), data_bounds, draw_area);
             let point_size = self.calculate_point_size(&point, data_bounds);
             let mut point_style = self.style.point_style;
-            point_style.color = self.calculate_point_color(&point, index, data_bounds);
+            point_style.color =
+                self.calculate_point_color(&point, index, data_bounds, farthest_squared);
             self.draw_point(screen_point, &point_style, point_size, target)?;
         }
         Ok(())
@@ -1193,6 +1215,7 @@ where
             self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
         }
 
+        let farthest_squared = self.farthest_squared(data);
         // Accepted indices are strictly increasing: walk the data once.
         let mut points = data.iter().copied().enumerate();
         for (screen_point, point_size, src_index) in &point_data {
@@ -1201,7 +1224,8 @@ where
                 break;
             };
             let mut point_style = self.style.point_style;
-            point_style.color = self.calculate_point_color(&point, index, data_bounds);
+            point_style.color =
+                self.calculate_point_color(&point, index, data_bounds, farthest_squared);
             self.draw_point(*screen_point, &point_style, *point_size, target)?;
         }
         Ok(())
@@ -1523,6 +1547,13 @@ where
     fn y_axis(&self) -> ChartResult<&Self::YAxis> {
         self.y_axis.as_ref().ok_or(ChartError::InvalidConfiguration)
     }
+}
+
+/// The square of a position's distance from the origin. `f64` holds the square
+/// of every finite `f32`.
+fn distance_squared((x, y): (f32, f32)) -> f64 {
+    let (x, y) = (x as f64, y as f64);
+    x * x + y * y
 }
 
 /// Data coordinates of a point
