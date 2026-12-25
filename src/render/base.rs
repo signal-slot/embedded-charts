@@ -1712,11 +1712,17 @@ impl PrimitiveRenderer {
         let half = i64::from(size / 2);
         let (x, y) = (i64::from(center.x), i64::from(center.y));
         let fits = |v: i64| i32::try_from(v).is_ok();
+        let fill_color = fill_style.and_then(FillStyle::solid_color);
         // The corners below need `i32` and the triangle code rounds in `f32`.
         if 2 * half > MAX_PATTERN_EXTENT
             || !(fits(x - half) && fits(x + half) && fits(y - half) && fits(y + half))
         {
-            return Self::draw_large_diamond(center, half, stroke_style, fill_style, target);
+            // `fill_style` itself is not passed on with a solid fill: the style
+            // would then stay in the caller's stack frame.
+            if let (Some(fill), None) = (fill_style, fill_color) {
+                return Self::refuse_large_pattern(fill);
+            }
+            return Self::draw_large_diamond(center, half, stroke_style, fill_color, target);
         }
 
         let half_size = half as i32;
@@ -1726,12 +1732,21 @@ impl PrimitiveRenderer {
         let left = Point::new(center.x - half_size, center.y);
 
         let corners = [top, right, bottom, left];
-        let fill_color = fill_style.and_then(FillStyle::solid_color);
         if let (Some(fill), None) = (fill_style, fill_color) {
             return Self::draw_diamond_pattern(corners, stroke_style, fill, target);
         }
 
         Self::draw_solid_diamond(corners, stroke_style, fill_color, target)
+    }
+
+    /// The result for a gradient or pattern on a shape too large to fill with
+    /// one: a gradient without colours draws nothing, whatever the size.
+    #[inline(never)]
+    fn refuse_large_pattern<C: PixelColor>(fill_style: &FillStyle<C>) -> RenderResult<()> {
+        if ShapeFill::new(fill_style, Rectangle::zero()).is_some() {
+            return Err(RenderError::DrawingFailed);
+        }
+        Ok(())
     }
 
     /// [`draw_diamond`](Self::draw_diamond) for diamonds whose corners or rows
@@ -1741,21 +1756,14 @@ impl PrimitiveRenderer {
         center: Point,
         half: i64,
         stroke_style: Option<&StrokeStyle<C>>,
-        fill_style: Option<&FillStyle<C>>,
+        fill_color: Option<C>,
         target: &mut D,
     ) -> RenderResult<()>
     where
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        if let Some(fill) = fill_style {
-            let Some(color) = fill.solid_color() else {
-                // A gradient without colours draws nothing, whatever the size.
-                if ShapeFill::new(fill, Rectangle::zero()).is_some() {
-                    return Err(RenderError::DrawingFailed);
-                }
-                return Ok(());
-            };
+        if let Some(color) = fill_color {
             let (cx, cy) = (i64::from(center.x), i64::from(center.y));
             let window = Window::of(target.bounding_box());
             for y in (cy - half).max(window.top)..=(cy + half).min(window.bottom) {
