@@ -14,6 +14,10 @@ on:
         required: false
         default: 'main'
 
+# No job writes to the repository or to issues and pull requests.
+permissions:
+  contents: read
+
 # A newer run on the same ref replaces the older one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -183,7 +187,9 @@ jobs:
       run: |
         bash scripts/apt_install.sh libsdl2-dev valgrind
 
+    # shell: bash sets pipefail, so a failing cargo check fails the step.
     - name: Analyze library size and dependencies
+      shell: bash
       run: |
         echo "## Library Size and Dependency Analysis" > memory-report.md
         echo "" >> memory-report.md
