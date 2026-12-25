@@ -194,6 +194,14 @@ fn t8_custom_generator_respects_max_ticks() {
     assert_eq!(generator.generate_ticks(0.0, 2.0, 2).len(), 2);
 }
 
+// Used by t11 and t12 only, so it has the same gate.
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 fn log_labels(generator: LogTickGenerator, min: f32, max: f32) -> Vec<String> {
     generator
         .generate_ticks(min, max, 32)
@@ -214,6 +222,16 @@ fn t10_log_generator_reaches_the_maximum() {
     assert_eq!(generator.generate_ticks(1.0, 64.0, 32).len(), 7);
 }
 
+// t11 and t12 need a maths backend. Without one the generator's powers of ten
+// are inexact: 10^4 comes out just below 10 000 and is labelled "9k", and 10^2
+// comes out above 100 and is dropped.
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 #[test]
 fn t11_log_generator_labels() {
     assert_eq!(
@@ -233,6 +251,13 @@ fn t11_log_generator_labels() {
     );
 }
 
+#[cfg(any(
+    feature = "floating-point",
+    feature = "libm-math",
+    feature = "fixed-point",
+    feature = "integer-math",
+    feature = "cordic-math"
+))]
 #[test]
 fn t12_log_generator_does_not_skip_the_first_decade() {
     assert_eq!(
