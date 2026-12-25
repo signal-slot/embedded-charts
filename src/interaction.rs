@@ -43,6 +43,11 @@
 //! assert_eq!(hit.map(|h| h.point_index), Some(0));
 //! ```
 
+// The explicit link targets above are needed up to Rust 1.100, which resolves
+// these docs in the crate root (the `mod` line in `lib.rs` also has a doc
+// comment). Rust 1.101 resolves them here and calls the targets redundant.
+#![allow(rustdoc::redundant_explicit_links)]
+
 use embedded_graphics::{
     prelude::{DrawTarget, PixelColor, Point, Size},
     primitives::Rectangle,
