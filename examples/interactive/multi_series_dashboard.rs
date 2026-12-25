@@ -1,7 +1,7 @@
 //! Multi-Series Dashboard - Interactive Category
 //!
-//! This example demonstrates advanced features with multiple data series,
-//! real-time updates, and interactive elements.
+//! This example draws four data series on one chart with a legend and
+//! animates them by sliding a 40-point window along the data.
 //!
 //! Run with: cargo run --example multi_series_dashboard --features std
 
@@ -70,8 +70,11 @@ fn main() -> ChartResult<()> {
             .fps(30)
             .background(Rgb565::new(248 >> 3, 248 >> 2, 255 >> 3)),
         move |display, viewport, elapsed_time| {
-            // Calculate animation offset based on time
-            let offset = (elapsed_time * 10.0) as usize;
+            // Slide a 40-point window along the data and start over at the
+            // end. The window never wraps inside the chart, which would turn
+            // the rise of the memory series into a cliff.
+            let window = 40.min(cpu_data.len());
+            let offset = (elapsed_time * 10.0) as usize % (cpu_data.len() - window + 1);
 
             // Create animated data by shifting the original data
             let mut animated_cpu = StaticDataSeries::new();
@@ -80,8 +83,8 @@ fn main() -> ChartResult<()> {
             let mut animated_disk = StaticDataSeries::new();
 
             // Add some points with time-based animation
-            for i in 0..40.min(cpu_data.len()) {
-                let idx = (i + offset) % cpu_data.len();
+            for i in 0..window {
+                let idx = i + offset;
                 if let (Some(cpu), Some(mem), Some(net), Some(disk)) = (
                     cpu_data.get(idx),
                     memory_data.get(idx),
@@ -123,7 +126,7 @@ fn main() -> ChartResult<()> {
             // Render the legend using pre-created renderer
             legend_renderer.render(&legend, legend_rect, display)?;
 
-            // Continue animation for 10 seconds
+            // Keep animating until the window is closed
             Ok(())
         },
     )?;

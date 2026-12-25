@@ -1,6 +1,6 @@
 //! Memory usage report for embedded-charts
 //!
-//! Run with: cargo run --example memory_report --release
+//! Run with: cargo run --example memory_report --release --features advanced-charts
 
 #![allow(clippy::uninlined_format_args)]
 
@@ -19,7 +19,10 @@ use std::mem;
 
 fn main() {
     println!("===========================================");
-    println!("Embedded Charts Memory Usage Report v0.4.0");
+    println!(
+        "Embedded Charts Memory Usage Report v{}",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("===========================================\n");
 
     // Chart type sizes
