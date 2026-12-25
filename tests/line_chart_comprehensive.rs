@@ -1,5 +1,4 @@
 //! Comprehensive test suite for chart/line.rs
-//! Target: Increase coverage from 42.25% to 70%
 //!
 //! This test suite covers:
 //! - Grid system integration
