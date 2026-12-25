@@ -5,22 +5,31 @@ name: Release
 #
 # Release Process:
 # 1. Quality Checks (ALL must pass):
-#    - Tag matches the version in Cargo.toml
+#    - Tag matches the version in Cargo.toml, and the package builds
 #    - Formatting check
 #    - Clippy linting
 #    - Test suite
 #    - no_std compatibility
 #    - Feature combinations
 #    - Security audit
-#    - docs.rs build (docs.rs publishes the documentation itself)
+#    - docs.rs build with nightly, as docs.rs does (docs.rs publishes the documentation itself)
 #
-# 2. Release Activities (only if ALL checks pass):
-#    - Create GitHub release with changelog
-#    - Publish to crates.io
-#    - Build and upload release artifacts
-#    - Post-release verification
+# 2. Release Activities (only if ALL checks pass), in this order:
+#    - Create the GitHub release with its notes, as a draft
+#    - Build the release artifacts (read-only), then upload them to the draft
+#      from a job that runs no code of the repository or its dependencies
+#    - Publish to crates.io (cannot be undone, so it waits for the artifacts)
+#    - Make the GitHub release public
+#    - Post-release verification of the published crate (does not wait for
+#      the GitHub release)
+#
+# If a job fails before the crate is published, only a draft exists, which the
+# public cannot see. Fix the cause and re-run the failed jobs.
 #
 # IMPORTANT: The release will be completely blocked if ANY check fails.
+#
+# Actions are pinned to commits, because a tag or branch can be moved to other
+# code. .github/dependabot.yml proposes updates to the pins every week.
 
 on:
   push:
@@ -30,15 +39,31 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Jobs that write ask for it themselves
+permissions:
+  contents: read
+
+# Never two runs for the same tag at once, and never cancel one half-way
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # Comprehensive quality checks - ALL must pass before release
   version-check:
     name: Tag Matches Cargo.toml Version
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Verify version matches tag
+      # An explicit bash adds pipefail, so that a failing cargo is reported as such
+      shell: bash
       run: |
         CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "embedded-charts") | .version')
         TAG_VERSION="${GITHUB_REF_NAME#v}"
@@ -48,14 +73,31 @@ jobs:
           echo "Version mismatch between Cargo.toml ($CARGO_VERSION) and git tag ($TAG_VERSION)"
           exit 1
         fi
+    # Before anything is created: later, a missing section is only a warning
+    - name: Check that the changelog has a section for this version
+      run: |
+        V="${GITHUB_REF_NAME#v}" awk 'index($0, "## [" ENVIRON["V"] "]") == 1 { found = 1 } END { exit !found }' docs/CHANGELOG.md || {
+          echo "::error::docs/CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"
+          exit 1
+        }
+    - name: Test the release notes script
+      run: bash scripts/test_release_notes.sh
+    # publish-crates does not repeat this build, so that no code of a
+    # dependency runs next to the registry token
+    - name: Build the package as crates.io users get it
+      run: cargo package --locked
 
   formatting-check:
     name: Formatting Check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
         components: rustfmt
     - name: Check formatting
       run: cargo fmt --all -- --check
@@ -63,10 +105,14 @@ jobs:
   clippy-check:
     name: Clippy Check
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
         components: clippy
     - name: Install dependencies
       run: |
@@ -77,23 +123,74 @@ jobs:
   test-check:
     name: Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Install dependencies
       run: |
         bash scripts/apt_install.sh libsdl2-dev
-    - name: Run tests
+    - name: Run tests with default features
+      run: cargo test
+    - name: Run tests with all features
       run: cargo test --all-features
+
+  msrv-check:
+    name: Minimum Rust Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: "1.88.0"
+    - name: Install dependencies
+      run: |
+        bash scripts/apt_install.sh libsdl2-dev
+    - name: Run tests with default features
+      run: cargo test
+    - name: Run tests with all features
+      run: cargo test --all-features
+
+  # One job, not a matrix, to take one place in the runner queue
+  backend-test-check:
+    name: Math Backend Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
+    - name: Test with libm-math
+      run: cargo test --no-default-features --features "basic-charts,libm-math"
+    - name: Test with fixed-point
+      run: cargo test --no-default-features --features "basic-charts,fixed-point"
+    - name: Test with integer-math
+      run: cargo test --no-default-features --features "basic-charts,integer-math"
+    - name: Test with cordic-math
+      run: cargo test --no-default-features --features "basic-charts,cordic-math"
 
   no-std-check:
     name: no_std Compatibility Check
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        targets: thumbv6m-none-eabi
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
+        targets: thumbv6m-none-eabi, thumbv7em-none-eabihf, riscv32imac-unknown-none-elf, thumbv8m.main-none-eabi
     - name: Check no_std builds
       run: |
         cargo build --no-default-features --features "no_std,basic-charts"
@@ -105,15 +202,27 @@ jobs:
         cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,basic-charts"
         cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,minimal-memory"
         cargo build --target thumbv6m-none-eabi --no-default-features --features "no_std,static-only"
+    - name: Build for the other no_std targets
+      run: |
+        for target in thumbv7em-none-eabihf riscv32imac-unknown-none-elf thumbv8m.main-none-eabi; do
+          for features in "no_std,basic-charts" "no_std,minimal-memory" "no_std,static-only"; do
+            cargo build --target "$target" --no-default-features --features "$features"
+          done
+        done
     - name: Check that no feature uses the alloc crate
       run: scripts/no_alloc_check.sh
 
   feature-combinations-check:
     name: Feature Combinations Check
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Install dependencies
       run: |
         bash scripts/apt_install.sh libsdl2-dev
@@ -146,11 +255,16 @@ jobs:
   security-check:
     name: Security Audit
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
     - name: Install cargo-audit
-      run: cargo install cargo-audit
+      run: cargo install cargo-audit --version 0.23.0 --locked
     - name: Run security audit
       run: cargo audit
 
@@ -158,11 +272,17 @@ jobs:
   verify-docs-rs:
     name: Verify docs.rs Build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     
+    # docs.rs builds with nightly, and --cfg docsrs may enable nightly features
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: nightly
     
     - name: Install system dependencies
       run: |
@@ -176,11 +296,22 @@ jobs:
         RUSTDOCFLAGS: "--cfg docsrs"
         DOCS_RS: 1
 
+    # The same check as the docs job of ci.yml, so on stable like there
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
+
+    - name: Check documentation without warnings
+      run: cargo doc --all-features --no-deps --document-private-items
+      env:
+        RUSTDOCFLAGS: "-D warnings"
+
   # Consolidated CI check that depends on all quality checks
   all-checks-passed:
     name: All Checks Passed
     runs-on: ubuntu-latest
-    needs: [version-check, formatting-check, clippy-check, test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
+    timeout-minutes: 5
+    needs: [version-check, formatting-check, clippy-check, test-check, msrv-check, backend-test-check, no-std-check, feature-combinations-check, security-check, verify-docs-rs]
     steps:
     - name: All checks passed
       run: echo "✅ All quality checks passed!"
@@ -189,15 +320,17 @@ jobs:
   create-release:
     name: Create Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: all-checks-passed
     permissions:
       contents: write
     outputs:
       release_version: ${{ steps.get_version.outputs.version }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
+        persist-credentials: false
     
     - name: Get version from tag
       id: get_version
@@ -211,67 +344,93 @@ jobs:
       env:
         VERSION: ${{ steps.get_version.outputs.version }}
         CHANGELOG_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/CHANGELOG.md
-      run: |
-        # Extract changelog for this version from docs/CHANGELOG.md
-        if [ -f "docs/CHANGELOG.md" ]; then
-          # Try to extract the section for this version
-          # Print from this version's heading up to (not including) the next version heading
-          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { p = 1; print; next } p && /^## \[?[0-9]/ { exit } p' docs/CHANGELOG.md > release_notes.md
-          
-          # If no specific version section found, use a generic message
-          if [ ! -s release_notes.md ]; then
-            echo "::warning::docs/CHANGELOG.md has no section for $VERSION; using generic release notes"
-            printf 'Release %s\n\nSee [CHANGELOG.md](%s) for details.\n' "$VERSION" "$CHANGELOG_URL" > release_notes.md
-          fi
-        else
-          # No changelog file, create basic release notes
-          echo "Release $VERSION" > release_notes.md
-          echo "" >> release_notes.md
-          echo "## Changes" >> release_notes.md
-          echo "" >> release_notes.md
-          echo "This release includes various improvements and bug fixes." >> release_notes.md
-          echo "" >> release_notes.md
-          echo "For detailed information, see the commit history." >> release_notes.md
-        fi
+      run: bash scripts/release_notes.sh "$VERSION" docs/CHANGELOG.md "$CHANGELOG_URL" release_notes.md
     
     - name: Create Release
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
         name: Release v${{ steps.get_version.outputs.version }}
         body_path: release_notes.md
-        draft: false
+        # Draft until the crate is on crates.io (see publish-release)
+        draft: true
         prerelease: ${{ contains(steps.get_version.outputs.version, '-') }}
 
   # Publish to crates.io
   publish-crates:
     name: Publish to crates.io
+    # Protects the registry token only once the owner has given this environment
+    # rules (a reviewer, v* tags only) and moved the secret into it. Without
+    # that, GitHub creates it without rules and the job runs as before.
+    environment: release
     runs-on: ubuntu-latest
-    needs: [all-checks-passed, create-release]
+    timeout-minutes: 30
+    # Publishing cannot be undone, so it comes after everything that can fail
+    needs: [all-checks-passed, create-release, build-artifacts, upload-artifacts]
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-    
-    - name: Cache cargo registry
-      uses: actions/cache@v6
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-release-
-          ${{ runner.os }}-cargo-
+        toolchain: stable
     
-    - name: Install system dependencies
+    # A version can be published once. Skip that step on a re-run, but only
+    # if what crates.io has was built from this very commit and has its files.
+    - name: Check whether this version is already published
+      id: published
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
+        USER_AGENT: embedded-charts-release (https://github.com/${{ github.repository }})
+      shell: bash
       run: |
-        bash scripts/apt_install.sh libsdl2-dev
-    
+        # Into a file: curl 8.5.0 (Ubuntu 24.04) cannot retry with -o /dev/null
+        status=$(curl -sS --max-time 30 --retry 5 -o "$RUNNER_TEMP/answer.json" -w '%{http_code}' -A "$USER_AGENT" \
+          "https://crates.io/api/v1/crates/embedded-charts/$VERSION") || status="none, curl exit code $?"
+        case "$status" in
+          404)
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            ;;
+          200)
+            curl -sSfL --max-time 60 --retry 5 -A "$USER_AGENT" -o "$RUNNER_TEMP/published.crate" \
+              "https://static.crates.io/crates/embedded-charts/embedded-charts-$VERSION.crate" || {
+              echo "::error::embedded-charts $VERSION is published, but its download failed. Re-run this job in a few minutes"
+              exit 1
+            }
+            published=$(tar -xzOf "$RUNNER_TEMP/published.crate" "embedded-charts-$VERSION/.cargo_vcs_info.json" | jq -er .git.sha1) || {
+              echo "::error::embedded-charts $VERSION is published, but the commit it was built from cannot be read"
+              exit 1
+            }
+            here=$(git rev-parse HEAD)
+            if [ "$published" != "$here" ]; then
+              echo "::error::embedded-charts $VERSION on crates.io was built from $published, not $here"
+              exit 1
+            fi
+            # Whoever uploads a crate writes that hash, so compare the files too.
+            # --no-dereference: a link must not pass as the file it points to
+            cargo package --no-verify --locked
+            mkdir "$RUNNER_TEMP/published" "$RUNNER_TEMP/here"
+            tar -xzf "$RUNNER_TEMP/published.crate" -C "$RUNNER_TEMP/published"
+            tar -xzf "target/package/embedded-charts-$VERSION.crate" -C "$RUNNER_TEMP/here"
+            if ! diff -rq --no-dereference "$RUNNER_TEMP/published" "$RUNNER_TEMP/here"; then
+              echo "::error::embedded-charts $VERSION on crates.io names this commit but has other files. Compare them by hand: if only the generated Cargo.toml or Cargo.lock differs, a newer cargo may be the cause; otherwise somebody else published it"
+              exit 1
+            fi
+            echo "::notice::embedded-charts $VERSION is already published from this commit"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "::error::Cannot tell whether embedded-charts $VERSION is published (HTTP status: $status). Nothing was uploaded by this attempt; re-run this job"
+            exit 1
+            ;;
+        esac
+
     - name: Publish to crates.io
-      run: cargo publish
+      if: steps.published.outputs.skip != 'true'
+      # --no-verify: version-check has built the package, without the token
+      run: cargo publish --no-verify --locked
       env:
         CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
@@ -279,8 +438,10 @@ jobs:
   build-artifacts:
     name: Build Release Artifacts (${{ matrix.os }})
     needs: [all-checks-passed, create-release]
+    # Read-only: this job runs the build scripts of about 30 dependencies.
+    # upload-artifacts has the write access.
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -295,12 +456,16 @@ jobs:
             target: x86_64-apple-darwin
             native: true
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
+        toolchain: stable
         targets: ${{ matrix.target }}
     
     - name: Install system dependencies (Linux)
@@ -319,17 +484,9 @@ jobs:
       run: |
         brew install sdl2
     
-    - name: Cache cargo registry
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-${{ matrix.target }}-
-          ${{ runner.os }}-cargo-
+    # No cache in this job: its archives go to the release. Any job that runs
+    # on the default branch can save a cache under any key, this job's
+    # included, and a tag run would restore it.
     
     # One cargo command, so that any failure fails the step (also under pwsh
     # on Windows) and the examples link the library that is archived.
@@ -339,17 +496,21 @@ jobs:
     
     - name: Create artifact archive (Unix)
       if: matrix.os != 'windows-latest'
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
         mkdir -p artifacts
         release=target/${{ matrix.target }}/release
         cp "$release/libembedded_charts.rlib" artifacts/
         cp "$release/examples/simple_line_chart" "$release/examples/simple_bar_chart" "$release/examples/simple_pie_chart" artifacts/
         # Create archive
-        tar -czf embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz -C artifacts .
+        tar -czf "embedded-charts-$VERSION-${{ matrix.target }}.tar.gz" -C artifacts .
     
     - name: Create artifact archive (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
         New-Item -ItemType Directory -Force -Path artifacts
         # Copy the library (an rlib is named lib*.rlib on Windows too)
@@ -359,64 +520,149 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/examples/$name.exe" artifacts/ -ErrorAction Stop
         }
         # Create archive
-        Compress-Archive -Path artifacts/* -DestinationPath embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip -ErrorAction Stop
+        Compress-Archive -Path artifacts/* -DestinationPath "embedded-charts-$env:VERSION-${{ matrix.target }}.zip" -ErrorAction Stop
     
-    - name: Upload Release Asset (tar.gz)
-      if: matrix.os != 'windows-latest'
-      uses: softprops/action-gh-release@v3
+    - name: Hand the archive to upload-artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-${{ matrix.target }}
+        path: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.*
+        if-no-files-found: error
+        overwrite: true # on a re-run
+        retention-days: 30 # as long as a run can be re-run
+
+  # The only job that writes the archives to the release. It runs no code from
+  # the repository or its dependencies, so it has no checkout.
+  upload-artifacts:
+    name: Upload Release Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [create-release, build-artifacts]
+    permissions:
+      actions: read # gh run download
+      contents: write # upload to the draft release
+    steps:
+    - name: Download the archives of this run
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        gh run download "$GITHUB_RUN_ID" --pattern 'release-*' --dir archives || {
+          echo "::error::The archives of this run could not be downloaded. Re-run this job; if they have expired, re-run all jobs"
+          exit 1
+        }
+
+    - name: Check that exactly the three expected archives arrived
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
+      run: |
+        find archives ! -type d -printf '%P\n' | LC_ALL=C sort > found.txt
+        printf '%s\n' \
+          "release-x86_64-apple-darwin/embedded-charts-$VERSION-x86_64-apple-darwin.tar.gz" \
+          "release-x86_64-pc-windows-msvc/embedded-charts-$VERSION-x86_64-pc-windows-msvc.zip" \
+          "release-x86_64-unknown-linux-gnu/embedded-charts-$VERSION-x86_64-unknown-linux-gnu.tar.gz" > expected.txt
+        diff expected.txt found.txt || {
+          echo "::error::The build jobs did not hand over exactly the three expected archives (< missing, > unexpected). Nothing was uploaded"
+          exit 1
+        }
+
+    - name: Upload Release Assets (tar.gz)
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
-        files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.tar.gz
+        files: archives/*/*.tar.gz
         fail_on_unmatched_files: true
+        # Without this the action publishes the draft after the upload
+        draft: true
+        prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
 
     - name: Upload Release Asset (zip)
-      if: matrix.os == 'windows-latest'
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
       with:
         tag_name: ${{ github.ref_name }}
-        files: embedded-charts-${{ needs.create-release.outputs.release_version }}-${{ matrix.target }}.zip
+        files: archives/*/*.zip
         fail_on_unmatched_files: true
+        # Without this the action publishes the draft after the upload
+        draft: true
+        prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
+
+  # Make the draft public, now that the crate and all assets exist
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [create-release, publish-crates, build-artifacts, upload-artifacts]
+    permissions:
+      contents: write
+    steps:
+    - name: Publish the draft release
+      uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+      with:
+        tag_name: ${{ github.ref_name }}
+        draft: false
+        prerelease: ${{ contains(needs.create-release.outputs.release_version, '-') }}
 
   # Post-release verification
   post-release-check:
     name: Post-Release Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [publish-crates, create-release]
     steps:
-    - name: Wait for crates.io propagation
-      run: sleep 60
-    
     - name: Verify crates.io publication
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
+        # crates.io refuses (403) requests that only name the HTTP library
+        USER_AGENT: embedded-charts-release (https://github.com/${{ github.repository }})
       run: |
-        VERSION=${{ needs.create-release.outputs.release_version }}
         echo "Checking version: $VERSION"
-        # Try to fetch the crate info from crates.io API
-        curl -f "https://crates.io/api/v1/crates/embedded-charts/$VERSION" || {
-          echo "Failed to verify publication on crates.io"
+        # Retry instead of a fixed wait: up to 10 more tries, 15 s apart
+        curl -sSf -o /dev/null --max-time 30 --retry 10 --retry-delay 15 --retry-all-errors \
+          -A "$USER_AGENT" "https://crates.io/api/v1/crates/embedded-charts/$VERSION" || {
+          echo "::error::crates.io does not report embedded-charts $VERSION"
           exit 1
         }
     
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: stable
+
     - name: Test installation from crates.io
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
         cargo init test-install
         cd test-install
-        cargo add embedded-charts@${{ needs.create-release.outputs.release_version }}
+        # "=": a bare version also matches later releases, even from an rc
+        # The index can lag behind the API: up to 10 more tries, 15 s apart
+        for try in 1 2 3 4 5 6 7 8 9 10 11; do
+          if cargo add "embedded-charts@=$VERSION"; then break; fi
+          if [ "$try" = 11 ]; then
+            echo "::error::The crates.io index does not list embedded-charts $VERSION yet. Re-run this job later"
+            exit 1
+          fi
+          sleep 15
+        done
         cargo check
 
   # Final summary
   release-complete:
     name: Release Complete
     runs-on: ubuntu-latest
-    needs: [create-release, publish-crates, build-artifacts, post-release-check]
+    timeout-minutes: 5
+    needs: [create-release, publish-crates, build-artifacts, upload-artifacts, publish-release, post-release-check]
     steps:
     - name: Release Summary
+      env:
+        VERSION: ${{ needs.create-release.outputs.release_version }}
       run: |
-        echo "🎉 Release v${{ needs.create-release.outputs.release_version }} completed successfully!"
+        echo "🎉 Release v$VERSION completed successfully!"
         echo ""
         echo "✅ All quality checks passed"
         echo "✅ Published to crates.io"
         echo "✅ Release artifacts created for all platforms"
         echo "✅ Post-release verification completed"
         echo ""
-        echo "View the release: https://github.com/${{ github.repository }}/releases/tag/v${{ needs.create-release.outputs.release_version }}"
-        echo "View on crates.io: https://crates.io/crates/embedded-charts/${{ needs.create-release.outputs.release_version }}"
+        echo "View the release: https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
+        echo "View on crates.io: https://crates.io/crates/embedded-charts/$VERSION"
