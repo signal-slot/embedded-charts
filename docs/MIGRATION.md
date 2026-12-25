@@ -1,10 +1,16 @@
 # Migrating from 0.4.0 to the next release
 
 This guide covers the breaking API changes since 0.4.0 that concern the
-prelude, the error types and the `#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend, memory, style, interpolation, grid, streaming, animation, fluent, layout and dashboard modules. The full list is under `[Unreleased]` in
+prelude, the chart module paths, the error types and the `#[non_exhaustive]`
+config types of the axes, aggregation, ring-buffer, legend, memory, style,
+interpolation, grid, streaming, animation, fluent, layout and dashboard modules.
+[Section 7](#7-behaviour-changes) lists calls that still compile but fail or
+give another result. The full list of changes is under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md); the reasoning is in [API_REVIEW.md](API_REVIEW.md).
-Other breaking changes (MSRV 1.88, heapless 0.9, default features, math backend
-precedence) are only listed in the changelog.
+
+MSRV 1.88, heapless 0.9, the default features and the math backend precedence
+are not new in the next release. They came with 0.4.0; see the `[0.4.0]` entry
+in [CHANGELOG.md](CHANGELOG.md).
 
 Most breakage is a compile error of the form "cannot find type `X` in this
 scope". Fix it by importing `X` from the path in the tables below.
@@ -14,8 +20,12 @@ scope". Fix it by importing `X` from the path in the tables below.
 `use embedded_charts::prelude::*;` now brings in only the chart-user essentials:
 
 - traits `Chart`, `ChartBuilder`, `ChartConfig`, `Margins`
-- every chart type with its builder, style and builder parameters
-  (`InterpolationType`, `InterpolationConfig`, `BarWidth`)
+- the chart types of the `line`, `bar`, `pie`, `scatter`, `gauge`,
+  `stacked-bars`, `stacked-lines`, `heatmap`, `box-plot` and `error-bars`
+  features with their builders, styles and parameter types (such as
+  `InterpolationType`, `InterpolationConfig` and `BarWidth`; the gauge's
+  `TickStyle` is named `GaugeTickStyle` here), except those listed under
+  [Chart types and parameter types to import](#chart-types-and-parameter-types-to-import)
 - `Point2D`, `StaticDataSeries`, `MultiSeries`, `DataBounds`, `DataSeries`, `DataPoint`
 - `LineStyle`, `LinePattern`, `StrokeStyle`, `FillStyle`, `BorderStyle`, `ColorPalette`, `Theme`
 - `ChartError`, `ChartResult`
@@ -45,6 +55,42 @@ use embedded_charts::legend::{LegendPosition, StandardLegend};
 
 let axis = LinearAxis::<f32, Rgb565>::new(0.0, 10.0, AxisOrientation::Horizontal, AxisPosition::Bottom);
 let legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
+```
+
+### Chart types and parameter types to import
+
+The prelude does not have these, so import them by path:
+
+| Names | Path | Features |
+|---|---|---|
+| `AnimatedLineChart`, `AnimatedLineChartBuilder` | `embedded_charts::chart::<Name>` | `line` + `animations` |
+| `AnimatedBarChart`, `AnimatedBarChartBuilder` | `embedded_charts::chart::<Name>` | `bar` + `animations` |
+| `CustomChart`, `CustomChartBuilder` | `embedded_charts::chart::<Name>` | `custom` |
+| `LabelStyle`, `PieSlice` (pie) | `embedded_charts::chart::<Name>` | `pie` |
+| `ConnectionStyle`, `BorderStyle`, `LinePattern` (scatter) | `embedded_charts::chart::<Name>` | `scatter` |
+| `ValueDisplayPosition`, `ValueFormat` (gauge) | `embedded_charts::chart::<Name>` | `gauge` |
+| `LinearAxis` (`with_x_axis`, `with_y_axis`) | `embedded_charts::axes::LinearAxis` | |
+| `GridSystem` (`with_grid`) | `embedded_charts::grid::GridSystem` | |
+| `AntiAlias` (the `anti_alias` field of the line, pie and scatter styles) | `embedded_charts::render::aa::AntiAlias` | `anti-aliasing` |
+| `ChartAnimator`, `EasingFunction`, `Progress`, `StreamingAnimator` (used by the `AnimatedChart` and `StreamingChart` methods and by `AnimatedLineChart::interpolate_with_animator`) | `embedded_charts::animation::<Name>` | `animations` |
+
+The prelude also has a `BorderStyle` and a `LinePattern`, from
+`embedded_charts::style`. They are other types than the scatter chart's, so
+import the scatter ones under another name:
+
+```rust,ignore
+// needs the `line`, `bar`, `pie`, `scatter`, `gauge`, `custom`, `animations` and `anti-aliasing` features
+use embedded_charts::prelude::*;
+use embedded_charts::animation::{ChartAnimator, EasingFunction, Progress, StreamingAnimator};
+use embedded_charts::axes::LinearAxis;
+use embedded_charts::chart::{AnimatedBarChart, AnimatedBarChartBuilder};
+use embedded_charts::chart::{AnimatedLineChart, AnimatedLineChartBuilder};
+use embedded_charts::chart::BorderStyle as ScatterBorderStyle;
+use embedded_charts::chart::LinePattern as ScatterLinePattern;
+use embedded_charts::chart::{ConnectionStyle, CustomChart, CustomChartBuilder};
+use embedded_charts::chart::{LabelStyle, PieSlice, ValueDisplayPosition, ValueFormat};
+use embedded_charts::grid::GridSystem;
+use embedded_charts::render::aa::AntiAlias;
 ```
 
 ### Name to path table
@@ -504,3 +550,38 @@ let pos = GridPosition::with_span(0, 0, 1, 2);
   `data` is a `StaticDataSeries`, for example `data_points![(0.0, 10.0), (1.0, 20.0)]`
   or `StaticDataSeries::from_tuples(&points)?`, which returns an error when the
   points do not fit.
+
+## 6. The chart submodules are private
+
+The modules `chart::{line, bar, pie, scatter, gauge, stacked, custom, curve}`
+are now private. Every item is at `embedded_charts::chart::<Name>`, under the
+same name.
+
+Before:
+
+```rust,ignore
+use embedded_charts::chart::bar::{BarChart, BarWidth};
+```
+
+After:
+
+```rust
+use embedded_charts::chart::{BarChart, BarWidth};
+```
+
+## 7. Behaviour changes
+
+These calls compile as before. They fail or give another result.
+
+| What you do | What happens now | What to do |
+|---|---|---|
+| Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells | `Err(ChartError::InvalidConfiguration)`. Before, you got only as many rectangles as the grid has cells, or `ChartError::MemoryFull` if the result could not hold that many | Use a larger grid or ask for fewer panels |
+| Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate | `Err(DataError::InsufficientData)`. Before, `Ok` with NaN bounds. Points with a NaN coordinate are now skipped | Handle the error as for empty data |
+| Call `StackedData::calculate_cumulative` with a NaN or infinite value, or with values whose sum overflows | `Err(ChartError::DataError(DataError::InvalidDataPoint))`. Before, `Ok` with values that were not finite | Remove or replace such values first |
+| Draw a `PieChart` with an `f32::INFINITY` value and no finite value above zero | `Err(ChartError::InsufficientData)`. Before, `Ok`, and one colour filled the whole pie (default features). NaN and infinite values are now skipped like negative ones | Handle the error as for a pie of zeros |
+| Use `BarWidth::Percentage` | The share is of each bar's slot, not of the whole chart. Bar widths and positions change | Choose the share of one slot, for example `Percentage(0.8)` |
+| Use `StackedBarWidth::Auto` with a spacing above 0 (the default is 5) | Bars are narrower, so that the spacing fits too. Each bar is at least 1 px wide | Nothing. For the old width, set `StackedBarWidth::Fixed` |
+| Call `donut_percentage` (or `balanced_donut`, `thin_donut`, `thick_donut`) before `radius` | The percentage applies to the final radius, so the call order does not matter. Between `donut` and these, the last call still wins | For a fixed hole size, use `donut(pixels)` |
+| Read a ring buffer that has wrapped with `pop`, `peek`, `peek_newest`, `recent`, `moving_average` or `rate_of_change` | They use time order, oldest to newest. `iter`, `find`, `for_each` and `downsample*` still use storage order | Use `iter_chronological` where you need time order |
+| Set a series label over 32 bytes with `set_label` or `with_label` | The label is cut to at most 32 bytes, at a character boundary. Before, it was ignored | Use a shorter label if the cut text is not enough |
+| Call `Viewport::visible_data_bounds` with a zoom or an offset | The result is the part of the data in view. It has size zero if nothing is in view. Before, you always got the full bounds | Pass the full data bounds, and handle an empty result |

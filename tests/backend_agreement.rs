@@ -797,7 +797,7 @@ mod scatter {
             small,
             offset,
             large,
-            #[cfg_attr(feature = "floating-point", ignore = "known: scatter distance colour, spans below 0.01, floating-point: 1.47 palette steps")] #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: scatter distance colour, spans below 0.01, fixed-point: 5.67 palette steps")] #[cfg_attr(all(feature = "cordic-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point"))), ignore = "known: scatter distance colour, spans below 0.01, cordic-math: 2.31 palette steps")] tiny,
+            tiny,
             negative
         );
     }
