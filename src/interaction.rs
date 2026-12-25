@@ -1,3 +1,5 @@
+//! Viewport zoom/pan and nearest-point hit testing
+//!
 //! Input-device-independent interaction: [`DataViewport`] zoom/pan over data
 //! bounds and nearest-data-point hit testing.
 //!

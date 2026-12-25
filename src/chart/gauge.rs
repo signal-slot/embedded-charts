@@ -1727,7 +1727,7 @@ fn clip_rect(area: Rectangle, bounds: Rectangle) -> Option<Rectangle> {
         let hi = (a as i64 + a_len as i64)
             .min(b as i64 + b_len as i64)
             .min(i32::MAX as i64);
-        (lo < hi).then(|| (lo as i32, (hi - lo) as u32))
+        (lo < hi).then_some((lo as i32, (hi - lo) as u32))
     };
     let (x, width) = span(
         area.top_left.x,
