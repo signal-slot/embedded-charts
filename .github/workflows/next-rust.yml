@@ -1,0 +1,78 @@
+name: Next Rust release
+
+# CI and the release workflow use the newest stable Rust with warnings as
+# errors, so a new Rust release can turn them red without any change here. This
+# weekly run on the beta compiler is the early warning. A failure here does not
+# block a pull request, but should be fixed before the next Rust release.
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/next-rust.yml
+  pull_request:
+    paths:
+      - .github/workflows/next-rust.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Takes precedence over a toolchain file or a directory override.
+  RUSTUP_TOOLCHAIN: beta
+
+jobs:
+  next-rust:
+    name: Beta compiler
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install Rust beta
+      id: rust
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: beta
+        components: clippy
+        targets: thumbv6m-none-eabi
+
+    - name: Show the compiler in use
+      run: |
+        cargo -V
+        cargo clippy -V
+        rustc -vV
+        rustc -V | grep -e '-beta'
+
+    - name: Install system dependencies
+      run: bash scripts/apt_install.sh libsdl2-dev
+
+    # Each check runs even if an earlier one failed, so that one run reports
+    # everything. A failed step still fails the job.
+    - name: Clippy
+      if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+      run: cargo clippy --all-targets --all-features -- -D warnings
+
+    - name: Documentation
+      if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+      run: cargo doc --all-features --no-deps --document-private-items
+      env:
+        RUSTDOCFLAGS: -D warnings
+
+    - name: Tests with all features
+      if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+      run: cargo test --all-features
+
+    - name: Build for thumbv6m-none-eabi
+      if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+      run: cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts
