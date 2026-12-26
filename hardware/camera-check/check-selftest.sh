@@ -147,7 +147,8 @@ expect "CAPTURE_CMD replaces ssh" "$([ $rc = 0 ] && lacks '^ssh'; echo $?)"
 # scratch stays under TMPDIR and is removed
 run
 expect "scratch removed" "$([ -z "$(ls -A "$root/tmp")" ]; echo $?)"
-expect "scratch paths under TMPDIR" "$(! grep -o ' /tmp/[^ ]*' "$log" | grep -q .; echo $?)"
+# Without TMPDIR (CI), $root is itself under /tmp: only other /tmp paths count.
+expect "scratch paths under TMPDIR" "$(! grep -o ' /tmp/[^ ]*' "$log" | grep -v -F " $root/" | grep -q .; echo $?)"
 expect "references rendered under TMPDIR" "$(has -- "--out $root/tmp/camera-check\."; echo $?)"
 
 # --keep

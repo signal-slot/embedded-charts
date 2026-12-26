@@ -21,14 +21,17 @@ env:
 
 jobs:
   # Static check of the sweep's own coverage: fails when a feature or a math
-  # backend in Cargo.toml is missing from scripts/feature_sweep.sh. It builds
-  # nothing, so unlike the jobs below it also runs on the weekly schedule.
+  # backend in Cargo.toml is missing from scripts/feature_sweep.sh, and the
+  # self-test of the camera check script. It builds nothing, so unlike the jobs
+  # below it also runs on the weekly schedule.
   sweep-coverage:
     name: Sweep coverage
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
     - run: bash scripts/check_sweep_coverage.sh
+    # check.sh's own test, with fake cargo, ssh and run.sh: no board or camera.
+    - run: bash hardware/camera-check/check-selftest.sh
 
   feature-sweep:
     name: Feature sweep
