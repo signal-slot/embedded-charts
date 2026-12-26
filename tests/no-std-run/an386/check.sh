@@ -9,16 +9,22 @@
 #   tests/no-std-run/an386/check.sh selftest    show that failures are noticed
 #
 # Prints MATCH or DIFF for each RUN line (the whole line is compared). Exit 0:
-# all match; 1: a difference, a missing line, a fault, a panic, a timeout or a
-# failed build; 2: the check could not be set up.
+# all match; 1: a difference, a missing line, fewer RUN lines than expected, a
+# draw that failed on both sides, a fault, a panic, a timeout or a failed
+# build; 2: the check could not be set up.
 #
 # Needs: qemu-system-arm, the Rust target thumbv7em-none-eabihf and
 # llvm-objdump (rustup component add llvm-tools), or arm-none-eabi-objdump.
 #
 # Environment: QEMU_TIMEOUT (seconds per run, 60), BUILD_TIMEOUT (per cargo
 # build, 900), JOBS (backends at once; default from cores and free memory),
-# AN386_TARGET_DIR (build directory, ./target).
+# AN386_TARGET_DIR (build directory, ./target). CARGO_BUILD_TARGET, RUSTFLAGS,
+# CARGO_ENCODED_RUSTFLAGS and CDPATH are ignored.
 set -euo pipefail
+
+# Each of these would change what is built, where it is put, or which tree
+# `cd` finds. Unset before the first `cd`.
+unset CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CDPATH
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -29,6 +35,10 @@ target_dir=${AN386_TARGET_DIR:-$here/target}
 qemu_timeout=${QEMU_TIMEOUT:-60}
 build_timeout=${BUILD_TIMEOUT:-900}
 triple=thumbv7em-none-eabihf
+# RUN lines of the image's command list today. Commands deleted from that list
+# are lost on both sides, so only this number notices. A lower limit: raise it
+# when commands are added.
+min_runs=33
 all_backends=(floating-point libm-math fixed-point cordic-math integer-math)
 
 die() {
@@ -40,12 +50,16 @@ for tool in cargo qemu-system-arm timeout; do
     command -v "$tool" >/dev/null || die "$tool not found"
 done
 
+# The host reference is built for this triple, whatever a Cargo configuration's
+# build.target says.
+host_triple=$(cd "$here" && rustc -vV | sed -n 's/^host: //p')
+[ -n "$host_triple" ] || die "rustc -vV names no host"
+
 find_objdump() {
-    local sysroot host
+    local sysroot
     sysroot=$(cd "$here" && rustc --print sysroot)
-    host=$(cd "$here" && rustc -vV | sed -n 's/^host: //p')
-    if [ -x "$sysroot/lib/rustlib/$host/bin/llvm-objdump" ]; then
-        echo "$sysroot/lib/rustlib/$host/bin/llvm-objdump"
+    if [ -x "$sysroot/lib/rustlib/$host_triple/bin/llvm-objdump" ]; then
+        echo "$sysroot/lib/rustlib/$host_triple/bin/llvm-objdump"
     else
         command -v llvm-objdump || command -v arm-none-eabi-objdump
     fi
@@ -66,10 +80,35 @@ cargo_jobs=$(nproc)
 
 # build_image <dir> <features>: prints the path of the ELF.
 build_image() {
+    local elf="$1/$triple/release/qemu-an386-check"
+    # Removed first, so an image left by an earlier build cannot be run when
+    # this build puts its result elsewhere.
+    rm -f "$elf" || return 1
     (cd "$here" && timeout "$build_timeout" cargo build -q --locked --release \
         -j "$cargo_jobs" --target "$triple" --target-dir "$1" \
         --no-default-features --features "$2") >&2 || return 1
-    echo "$1/$triple/release/qemu-an386-check"
+    [ -f "$elf" ] || {
+        echo "check.sh: the image build left no $elf" >&2
+        return 1
+    }
+    echo "$elf"
+}
+
+# build_host <dir> <backend>: prints the path of chart-bench's reference. Built
+# from $here like the image, so the caller's directory and its Cargo
+# configuration play no part.
+build_host() {
+    local host="$1/$host_triple/debug/examples/reference"
+    rm -f "$host" || return 1
+    (cd "$here" && timeout "$build_timeout" cargo build -q --locked \
+        -j "$cargo_jobs" --manifest-path "$bench/Cargo.toml" \
+        --target "$host_triple" --target-dir "$1" \
+        --no-default-features --features "$2" --example reference) >&2 || return 1
+    [ -f "$host" ] || {
+        echo "check.sh: the host build left no $host" >&2
+        return 1
+    }
+    echo "$host"
 }
 
 # Prints how many FPU instructions of the image do arithmetic, comparison or
@@ -106,13 +145,10 @@ run_backend() {
         echo "FAIL $backend: image build failed or timed out"
         return 1
     }
-    timeout "$build_timeout" cargo build -q --locked -j "$cargo_jobs" \
-        --manifest-path "$bench/Cargo.toml" --target-dir "$target_dir/host-$backend" \
-        --no-default-features --features "$backend" --example reference || {
+    host=$(build_host "$target_dir/host-$backend" "$backend") || {
         echo "FAIL $backend: host reference build failed or timed out"
         return 1
     }
-    host="$target_dir/host-$backend/debug/examples/reference"
 
     fpu_evidence "$elf" || {
         echo "FAIL $backend: no FPU instructions in the image"
@@ -151,7 +187,7 @@ run_backend() {
     fi
 
     # Compare command by command, so a missing line does not shift the rest.
-    local i host_out host_runs qemu_runs j count matched=0 differed=0
+    local i host_out host_runs qemu_runs j count matched=0 differed=0 failed=0
     for i in "${!commands[@]}"; do
         cmd=${commands[i]}
         # The command is passed as separate words; the reference joins them.
@@ -177,7 +213,12 @@ run_backend() {
         count=${#host_runs[@]}
         [ "${#qemu_runs[@]}" -le "$count" ] || count=${#qemu_runs[@]}
         for ((j = 0; j < count; j++)); do
-            if [ "${qemu_runs[j]:-}" = "${host_runs[j]:-}" ]; then
+            if [ "${qemu_runs[j]:-}" = "${host_runs[j]:-}" ] &&
+                [[ " ${qemu_runs[j]} " != *" ok=1 "* ]]; then
+                echo "FAIL $backend: the draw failed on both sides: ${qemu_runs[j]}"
+                failed=$((failed + 1))
+                status=1
+            elif [ "${qemu_runs[j]:-}" = "${host_runs[j]:-}" ]; then
                 echo "MATCH $backend ${qemu_runs[j]}"
                 matched=$((matched + 1))
             else
@@ -189,12 +230,18 @@ run_backend() {
             fi
         done
     done
-    echo "== $backend: $matched MATCH, $differed DIFF, ${#commands[@]} commands"
+    local compared=$((matched + differed + failed))
+    if [ "$compared" -lt "$min_runs" ]; then
+        echo "FAIL $backend: $compared RUN lines compared, at least $min_runs expected"
+        status=1
+    fi
+    echo "== $backend: $matched MATCH, $differed DIFF, $failed failed draws, ${#commands[@]} commands"
     return "$status"
 }
 
 # Each case builds one deliberately broken image and expects exit 1 and the
-# message that names the failure.
+# message that names the failure. selftest.sh then breaks copies of the tree
+# and of the environment and runs this script on them.
 selftest() {
     local feature want out rc status=0 normal_timeout=$qemu_timeout
     while IFS='|' read -r feature want; do
@@ -217,6 +264,7 @@ selftest-hang|QEMU timed out
 selftest-change|^     qemu: .* ok=0
 selftest-missing|^     qemu: <missing line>
 CASES
+    AN386_TARGET_DIR="$target_dir" bash "$here/selftest.sh" || status=1
     return "$status"
 }
 
