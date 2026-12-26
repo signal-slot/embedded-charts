@@ -523,6 +523,14 @@ fn warn(warning: Option<String>) {
 /// warped view.
 pub fn run(args: &Args) -> Result<(), String> {
     let capture = Image::load(&args.capture)?;
+    // Loaded and checked before anything is printed.
+    let target = match &args.reference {
+        Some(p) => Some(Target::new(&Image::load(p)?, &args.ignore)?),
+        None => None,
+    };
+    if let Some(c) = &args.corners {
+        homography::check_corners(c, capture.width, capture.height)?;
+    }
     let start = if args.boot_pattern {
         let l = boot::locate(&capture, args.region)?;
         for b in &l.blobs {
@@ -548,13 +556,13 @@ pub fn run(args: &Args) -> Result<(), String> {
     } else {
         args.corners.ok_or("--corners is required")?
     };
-    let Some(reference) = &args.reference else {
-        println!("{}", corners_line(&start));
+    let Some(target) = target else {
         if let Some(p) = &args.save_warped {
             homography::warp(&capture, &start, boot::PANEL_WIDTH, boot::PANEL_HEIGHT)
                 .ok_or("corners are degenerate")?
                 .save(p)?;
         }
+        println!("{}", corners_line(&start));
         return Ok(());
     };
     if args.boot_pattern {
@@ -563,8 +571,6 @@ pub fn run(args: &Args) -> Result<(), String> {
             corners_line(&start).replace("corners = ", "corners=")
         );
     }
-    let reference = Image::load(reference)?;
-    let target = Target::new(&reference, &args.ignore)?;
     let luma = capture.luma();
     let r = refine(&luma, &target, &start)?;
     println!(
@@ -576,7 +582,6 @@ pub fn run(args: &Args) -> Result<(), String> {
         "end correlation={:.4} moves={} evaluations={}",
         r.end, r.moves, r.evaluations
     );
-    println!("{}", corners_line(&r.corners));
     if args.boot_pattern {
         warn(boot_move_warning(&start, &r.corners));
     } else {
@@ -591,6 +596,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             .ok_or("refined corners are degenerate")?
             .save(p)?;
     }
+    println!("{}", corners_line(&r.corners));
     Ok(())
 }
 

@@ -4,16 +4,12 @@
 //! boot pattern, and the boot pattern with a reference. The bad files are made
 //! at run time below `CARGO_TARGET_TMPDIR`; the fixtures are only read.
 //!
-//! No run may print a `corners = [...]` line or a `corners=[...]` line, except
-//! where the tool does so today before it fails:
-//! - a bad reference with the boot pattern leaves `boot corners=[...]`,
-//!   printed before the reference is loaded;
-//! - an output file that cannot be written leaves the lines printed before
-//!   the save.
+//! No run may print a `corners = [...]` line. None may print a `corners=[...]`
+//! line either, except that an output file that cannot be written leaves the
+//! `boot corners=[...]` and `start correlation=` lines printed before the save.
 //!
-//! Not run, because the tool exits 0 for them: a JPEG cut off after its
-//! header, and a capture with nothing to correlate (one pixel, all black, or
-//! rough corners outside the picture).
+//! Not run, because the tool exits 0 for it: an all-black capture, which has
+//! nothing to correlate.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -170,9 +166,7 @@ fn refused_as_reference(dir: &Path, bad: &Path, extra: &[&str], names: &[&str]) 
         bad,
     ];
     args.extend(extra);
-    let stdout = refused(&args, names);
-    // `boot corners=[...]` is printed already; the result line must not be.
-    assert!(!stdout.contains("corners ="), "{args:?}: {stdout}");
+    error(&args, names);
 }
 
 fn unreadable_as_either_picture(dir: &Path, bad: &Path, reason: &str) {
@@ -213,6 +207,23 @@ fn a_jpeg_cut_off_in_its_header() {
     let dir = scratch("truncated_jpeg");
     let bad = truncated(&dir, "header.jpg", &capture(), 200);
     unreadable_as_either_picture(&dir, &bad, "Not enough bytes");
+}
+
+/// The decoder fills in the missing part of such a file without an error.
+#[test]
+fn a_jpeg_cut_off_after_its_header() {
+    let dir = scratch("cut_off_jpeg");
+    let whole = std::fs::read(capture()).unwrap().len();
+    for (name, len) in [
+        ("50.jpg", whole / 2),
+        ("75.jpg", whole * 3 / 4),
+        ("90.jpg", whole * 9 / 10),
+        ("99.jpg", whole * 99 / 100),
+        ("no-end.jpg", whole - 2),
+    ] {
+        let bad = truncated(&dir, name, &capture(), len);
+        unreadable_as_either_picture(&dir, &bad, "truncated JPEG (no end-of-image marker)");
+    }
 }
 
 #[test]
@@ -300,7 +311,8 @@ fn an_output_path_in_a_directory_that_does_not_exist() {
     ];
     for mode in modes {
         let args = [mode, &["--save-warped", text(&out)]].concat();
-        refused(&args, &[text(&out), "(os error "]);
+        let stdout = refused(&args, &[text(&out), "(os error "]);
+        assert!(!stdout.contains("corners ="), "{args:?}: {stdout}");
         assert!(!out.exists());
     }
 }
@@ -322,4 +334,43 @@ fn degenerate_corners() {
             &["corners are degenerate"],
         );
     }
+}
+
+/// Rough corners that cannot be a screen in the capture.
+fn corners_refused(capture: &Path, corners: &str, reason: &str) {
+    let reference = reference();
+    error(
+        &[
+            "--capture",
+            text(capture),
+            "--reference",
+            text(&reference),
+            "--corners",
+            corners,
+        ],
+        &[reason],
+    );
+}
+
+#[test]
+fn corners_outside_the_capture() {
+    for corners in [
+        "5000,5000,5320,5000,5320,5240,5000,5240",
+        "-1,226,1052,210,1063,328,907,343",
+        "896,226,1052,210,1063,1297,907,343",
+    ] {
+        corners_refused(&capture(), corners, "outside the 2304x1296 picture");
+    }
+    let dir = scratch("one_pixel_corners");
+    let one = picture(&dir, "one.png", 1, 1);
+    corners_refused(&one, CORNERS, "outside the 1x1 picture");
+}
+
+#[test]
+fn crossed_corners() {
+    corners_refused(
+        &capture(),
+        "896,226,1063,328,1052,210,907,343",
+        "not convex",
+    );
 }
