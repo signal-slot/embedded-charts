@@ -68,10 +68,10 @@ fn run_static_demo() -> ChartResult<()> {
 
     // Define vibrant, distinct colors for each product segment
     let colors = [
-        Rgb565::new(8, 15, 31), // Deep blue for Cloud Services (bottom)
-        Rgb565::new(8, 31, 15), // Deep green for Enterprise Software
-        Rgb565::new(31, 20, 8), // Orange for Mobile Apps
-        Rgb565::new(31, 8, 15), // Purple for Consulting (top)
+        Rgb565::new(8, 15, 31),  // Deep blue for Cloud Services (bottom)
+        Rgb565::new(4, 32, 6),   // Deep green for Enterprise Software
+        Rgb565::new(31, 40, 4),  // Orange for Mobile Apps
+        Rgb565::new(18, 12, 24), // Purple for Consulting (top)
     ];
 
     // Create legend and related objects outside the render loop
@@ -293,10 +293,10 @@ fn run_animated_demo() -> ChartResult<()> {
 
     // Define vibrant, distinct colors for each product segment
     let colors = [
-        Rgb565::new(8, 15, 31), // Deep blue for Cloud Services (bottom)
-        Rgb565::new(8, 31, 15), // Deep green for Enterprise Software
-        Rgb565::new(31, 20, 8), // Orange for Mobile Apps
-        Rgb565::new(31, 8, 15), // Purple for Consulting (top)
+        Rgb565::new(8, 15, 31),  // Deep blue for Cloud Services (bottom)
+        Rgb565::new(4, 32, 6),   // Deep green for Enterprise Software
+        Rgb565::new(31, 40, 4),  // Orange for Mobile Apps
+        Rgb565::new(18, 12, 24), // Purple for Consulting (top)
     ];
 
     // Create initial stacked data
