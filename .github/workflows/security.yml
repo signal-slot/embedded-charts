@@ -21,9 +21,17 @@ on:
       - 'Cargo.lock'
       - 'deny.toml'
       - '.github/workflows/security.yml'
+  # For a fresh audit, for example before a release.
+  workflow_dispatch:
 
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+# The event is part of the group, so that a push, the daily run and a manual
+# start on the same branch do not cancel each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -85,8 +93,9 @@ jobs:
 
   supply-chain:
     name: Supply Chain Security
-    # Report only (the analysis has continue-on-error), so once a day is enough.
-    if: github.event_name == 'schedule'
+    # Report only (the analysis has continue-on-error), so once a day is enough,
+    # and when someone starts the workflow by hand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
