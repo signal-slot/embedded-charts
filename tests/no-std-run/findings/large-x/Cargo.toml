@@ -1,0 +1,26 @@
+[package]
+name = "large-x"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: where a long-running stream stops being drawn correctly"
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["line", "animations"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[features]
+# Enable exactly one (check.sh builds each in turn).
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+[profile.release]
+overflow-checks = true
+debug-assertions = true
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
