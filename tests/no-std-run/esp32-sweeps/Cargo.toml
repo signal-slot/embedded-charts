@@ -1,0 +1,50 @@
+[package]
+name = "esp32-sweeps"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the seeded sweeps on an ESP32 (Xtensa) and prints them on UART0, for comparison with the host programs on QEMU"
+
+[dependencies]
+sweep-charts = { path = "../sweep-charts", default-features = false, optional = true }
+sweep-aa = { path = "../sweep-aa", default-features = false, optional = true }
+sweep-data = { path = "../sweep-data", default-features = false, optional = true }
+sweep-view = { path = "../sweep-view", default-features = false, optional = true }
+esp-hal = { version = "1.3.0", features = ["esp32", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32"] }
+esp-println = { version = "0.19.0", default-features = false, features = ["esp32", "uart", "critical-section"] }
+xtensa-lx-rt = "0.24.0"
+
+[features]
+default = ["charts", "floating-point"]
+# The sweep: check.sh builds one image for each.
+charts = ["dep:sweep-charts"]
+aa = ["dep:sweep-aa"]
+data = ["dep:sweep-data"]
+view = ["dep:sweep-view"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["sweep-charts?/floating-point", "sweep-aa?/floating-point", "sweep-data?/floating-point", "sweep-view?/floating-point"]
+libm-math = ["sweep-charts?/libm-math", "sweep-aa?/libm-math", "sweep-data?/libm-math", "sweep-view?/libm-math"]
+fixed-point = ["sweep-charts?/fixed-point", "sweep-aa?/fixed-point", "sweep-data?/fixed-point", "sweep-view?/fixed-point"]
+integer-math = ["sweep-charts?/integer-math", "sweep-aa?/integer-math", "sweep-data?/integer-math", "sweep-view?/integer-math"]
+cordic-math = ["sweep-charts?/cordic-math", "sweep-aa?/cordic-math", "sweep-data?/cordic-math", "sweep-view?/cordic-math"]
+# Print every returned value; only the data sweep can.
+trace = ["sweep-data?/trace"]
+# The sweeps' own faults, for selftest.sh. Never on in a real check.
+fault-sum = ["sweep-charts?/fault-checksum", "sweep-aa?/fault-checksum", "sweep-data?/fault-sum", "sweep-view?/fault-sum"]
+fault-missing = ["sweep-charts?/fault-missing", "sweep-aa?/fault-missing", "sweep-data?/fault-missing", "sweep-view?/fault-missing"]
+fault-panic = ["sweep-charts?/fault-panic", "sweep-aa?/fault-panic", "sweep-data?/fault-panic", "sweep-view?/fault-panic"]
+fault-hang = ["sweep-charts?/fault-hang", "sweep-aa?/fault-hang", "sweep-data?/fault-hang", "sweep-view?/fault-hang"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# The sweeps' own code generation settings.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"
