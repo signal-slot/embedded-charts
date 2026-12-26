@@ -1,0 +1,13 @@
+diff --git a/examples/simple_pie_chart.rs b/examples/simple_pie_chart.rs
+index c2e2565..ad68d51 100644
+--- a/examples/simple_pie_chart.rs
++++ b/examples/simple_pie_chart.rs
+@@ -1,5 +1,8 @@
+ //! Simple pie chart example that needs no window
+ //! This example draws a pie chart into a 320x240 frame buffer.
++//!
++//! This is a host program: it uses `std` (`println!`, `Box`). For firmware without
++//! `std`, see `examples/boards`.
+ 
+ use embedded_charts::prelude::*;
+ use embedded_graphics::prelude::*;

@@ -1,0 +1,29 @@
+diff --git a/examples/memory_report.rs b/examples/memory_report.rs
+index 2606209..b16873a 100644
+--- a/examples/memory_report.rs
++++ b/examples/memory_report.rs
+@@ -138,20 +138,20 @@ fn main() {
+     // Memory budget scenarios
+     println!("\n💾 Memory Budget Scenarios:");
+ 
+-    // Minimal setup (1KB target)
++    // Minimal setup (2KB target)
+     let minimal_data = mem::size_of::<StaticDataSeries<Point2D, 32>>();
+     #[cfg(feature = "line")]
+     let minimal_chart = mem::size_of::<LineChart<BinaryColor>>();
+     #[cfg(not(feature = "line"))]
+     let minimal_chart = 0;
+     let minimal_total = minimal_data + minimal_chart;
+-    println!("\n1️⃣  Minimal (1KB budget):");
++    println!("\n1️⃣  Minimal (2KB budget):");
+     println!("   ├─ Data (32 points):  {:>6} bytes", minimal_data);
+     println!("   ├─ LineChart:         {:>6} bytes", minimal_chart);
+     println!(
+-        "   └─ Total:             {:>6} bytes ({:.1}% of 1KB)",
++        "   └─ Total:             {:>6} bytes ({:.1}% of 2KB)",
+         minimal_total,
+-        (minimal_total as f32 / 1024.0) * 100.0
++        (minimal_total as f32 / 2048.0) * 100.0
+     );
+ 
+     // Standard setup (4KB target)

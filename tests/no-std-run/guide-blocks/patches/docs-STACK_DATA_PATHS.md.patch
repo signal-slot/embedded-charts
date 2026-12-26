@@ -1,0 +1,99 @@
+diff --git a/docs/STACK_DATA_PATHS.md b/docs/STACK_DATA_PATHS.md
+index cad10fa..0aa8715 100644
+--- a/docs/STACK_DATA_PATHS.md
++++ b/docs/STACK_DATA_PATHS.md
+@@ -52,20 +52,22 @@ $S/llvm-objdump -d --no-show-raw-insn -C $ELF | awk ...   # the awk of scripts/s
+ ## Peak stack per scenario (dynamic)
+ 
+ "Before" is the run on the commit that published this document; "After" is a
+-fresh run of the committed `scripts/stack_usage_data.sh` (tip after all cut
+-items of plan #522 and the in-place harness), all 37 scenarios `ok`, no check changed. The check column is the output fingerprint: a cut that keeps behaviour
++run of the committed `scripts/stack_usage_data.sh` at `b0995fb` (rustc 1.100.1), all 34 scenarios `ok`.
++Six checks differ from the previous edition of this table (`ringpush`, `streamsource`, `lttb`, `uniform`,
++`bounds256`, `zoompan`); the size of every type below is unchanged, and the static
++sizes and the status table further down were not measured again. The check column is the output fingerprint: a cut that keeps behaviour
+ unchanged keeps the check and lowers the stack.
+ 
+ | Scenario | Path | Before (B) | After (B) | Check |
+ |---|---|---:|---:|---|
+-| ringpush | `RingBuffer<Point2D,256>`: 384 push_point, iter_chronological, bounds, moving_average, rate_of_change | 2256 | 2256 | 55dd57b4 |
+-| ringdownsample | the same ring, `downsample_into(4)` filling `heapless::Vec<Point2D,256>` | 6328 | 4280 | 804a62db |
++| ringpush | `RingBuffer<Point2D,256>`: 384 push_point, iter_chronological, bounds, moving_average, rate_of_change | 2256 | 2336 | 60b4bea7 |
++| ringdownsample | the same ring, `downsample_into(4)` filling `heapless::Vec<Point2D,256>` | 6328 | 4368 | 804a62db |
+ | slidingwindow | `SlidingWindowSeries<Point2D,256>`: 384 push, iter_chronological, get | 6304 | 2224 | c3855fb7 |
+ | slidingseriesiter | the same, read through `DataSeries::iter` | 8328 | 6304 | 5d334d42 |
+ | managedwindow | `ManagedSlidingWindow<Point2D,256>`: 384 push, iter, memory_stats | 6264 | 2176 | aef8f9ba |
+-| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2328 | 4261ebc7 |
+-| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2360 | 689d3cd7 |
+-| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18544 | 56a42fa7 |
++| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2320 | 4261ebc7 |
++| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2352 | 09883632 |
++| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18536 | 56a42fa7 |
+ | aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4424 | 1a693a80 |
+ | aggmedian | Median | 6568 | 4424 | 9420d82b |
+ | aggminmax | MinMax | 6568 | 4424 | 87772324 |
+@@ -73,18 +75,19 @@ unchanged keeps the check and lowers the stack.
+ | agglast | Last | 6568 | 4424 | f78bcc00 |
+ | aggmax | Max | 6568 | 4424 | 87772324 |
+ | aggmin | Min | 6568 | 4424 | 48ec5996 |
+-| downsampleiter | the same ring, `downsample_iter(4)` consumed without a buffer (new scenario, no before) | n/a | 2232 | 804a62db |
+-| lttb | `downsample_lttb_into::<256>`, 256 -> 64 | 6472 | 4424 | dca0a463 |
+-| uniform | `downsample_uniform_into::<256>`, 256 -> 64 | 6416 | 4376 | 2668a1de |
+-| bounds256 | calculate_bounds, series/multi-series bounds, merge, with_padding, nice_bounds over 256 points | 2448 | 2456 | d892db70 |
+-| animvec | `ChartAnimator<heapless::Vec<f32,256>>::value_at` | 7308 | 5260 | 57ee004e |
++| aggmedianlarge | Median, 256 -> 3 (one group of 254 points; new scenario, no before) | n/a | 4424 | 3f8c3949 |
++| downsampleiter | the same ring, `downsample_iter(4)` consumed without a buffer (new scenario, no before) | n/a | 2320 | 804a62db |
++| lttb | `downsample_lttb_into::<256>`, 256 -> 64 | 6472 | 4440 | eeb8de7f |
++| uniform | `downsample_uniform_into::<256>`, 256 -> 64 | 6416 | 4376 | e24c0a62 |
++| bounds256 | calculate_bounds, series/multi-series bounds, merge, with_padding, nice_bounds over 256 points | 2448 | 2440 | 95b8d1db |
++| animvec | `ChartAnimator<heapless::Vec<f32,256>>::value_at` | 7308 | 5252 | 57ee004e |
+ | animvecinto | the same through `value_into` | 4228 | 4228 | 57ee004e |
+ | animseries | `ChartAnimator<StaticDataSeries<Point2D,256>>::value_at` | 18888 | 12664 | e94ef573 |
+ | animseriesinto | the same through `value_into` | 8512 | 8512 | e94ef573 |
+ | animkeyframes | ChartAnimator of f32/i32/IntPoint, `MultiStateAnimator<Point2D,8>` | 320 | 320 | 0568ed27 |
+ | animstream | `StreamingAnimator<Point2D>` (100-point window), 150 push_data | 2600 | 1008 | 57a22431 |
+-| hittest256 | `find_nearest_point` over 256 points, 16 queries | 2464 | 2464 | f1e84b3a |
+-| zoompan | `DataViewport` zoom, zoom_at_screen, pan, conversions, reset | 304 | 304 | be43bcfd |
++| hittest256 | `find_nearest_point` over 256 points, 16 queries | 2464 | 2528 | f1e84b3a |
++| zoompan | `DataViewport` zoom, zoom_at_screen, pan, conversions, reset | 304 | 384 | ba5bf6e5 |
+ | pool | `MemoryPool<64,32>`: 33 allocate, 16 deallocate | 136 | 136 | 358e4a3d |
+ | poolmanager | `MemoryPoolManager<16,8,4,2>`: 12 allocate, 6 deallocate, stats | 720 | 720 | 68f2f44d |
+ | streamnew16 | `StreamingDataSource<16>::new` by value | 832 | 312 | 4b95f515 |
+@@ -93,12 +96,12 @@ unchanged keeps the check and lowers the stack.
+ | managedclear | `ManagedSlidingWindow<Point2D,256>::clear` on a full window | 6256 | 2160 | 9be17165 |
+ | sortbyx256 | `StaticDataSeries<IntPoint,256>::sort_by_x`, 256 descending points | 4732 | 3448 | f036567f |
+ | multiaddseries | `MultiSeries<Point2D,4,256>::push_series`, 3 series filled in place | 12712 | 8528 | ec005d15 |
+-| multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 14800 | 67090e30 |
+-| multistateseriesinto | the same through `value_into` into a caller-owned series | n/a | 12728 | 67090e30 |
++| multistateseries | `MultiStateAnimator<StaticDataSeries<Point2D,256>,3>::value_at` | 21024 | 14804 | 67090e30 |
++| multistateseriesinto | the same through `value_into` into a caller-owned series | n/a | 12732 | 67090e30 |
+ 
+ The rows `managedwindow`, `managedclear`, `pool` and `poolmanager`, their
+ `size_of` lines and their static-size lines are kept as the record of the last
+-run. The harness no longer has those scenarios (33 remain): the memory pools
++run. The harness no longer has those scenarios (34 remain): the memory pools
+ were removed and `ManagedSlidingWindow` became private to the crate
+ ([API_REVIEW.md](API_REVIEW.md), section 15). `streambuffer`, `streamsource`
+ and `animstream` still measure the window through its public users.
+@@ -106,7 +109,7 @@ and `animstream` still measure the window through its public users.
+ For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
+ `pipeline` (33416) and `multistateseries` (21024) did not fit or left almost
+ nothing, and `animseries` (18888) and `multiaddseries` (12712) took most of it.
+-After: `pipeline` 18544 and `multistateseries` 14800 (12728 through `value_into`) fit but still take most of
++After: `pipeline` 18536 and `multistateseries` 14804 (12732 through `value_into`) fit but still take most of
+ the RAM; `animseries` is 12664.
+ 
+ **Reading the after column.** Every number is from the committed
+@@ -128,10 +131,10 @@ the check, so the whole pipeline is live: 3680 B (by value) and 3160 B with
+ caller's frame; the pipeline itself is 2992 B, pinned in
+ `tests/data_type_sizes.rs`). The 2992 B stays: it is 8 sources of 264 B
+ inline, sized by `max_sources`, and is the type's storage, not a temporary.
+-`multistateseries` read 16912 in the previous harness and 14800 now with the
++`multistateseries` read 16912 in the previous harness and 14804 now with the
+ same check (adding the `value_into` scenario changed LLVM's inlining of the
+ shared keyframe builder); compare only numbers from one harness run.
+-`multistateseriesinto` (12728) is only 2.1 KiB lower because the animator
++`multistateseriesinto` (12732) is only 2.1 KiB lower because the animator
+ itself (6300 B) and the 2092 B output dominate.
+ 
+ ### size_of on the target

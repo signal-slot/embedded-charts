@@ -1,0 +1,33 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 779f21f..5eb1801 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -117,7 +117,7 @@
+ //!
+ //! ### Gauge Charts
+ //! Semicircle, three-quarter, full-circle, and custom-angle gauges with threshold
+-//! zones and a value needle:
++//! zones and a value needle (feature `gauge`):
+ //! ```rust,no_run
+ //! # #[cfg(feature = "gauge")]
+ //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
+@@ -170,7 +170,7 @@
+ //! ## Professional Styling
+ //!
+ //! ### Themes and Color Palettes
+-//! Built-in color themes and palettes:
++//! Built-in color themes and palettes. The palettes need the `color-support` feature:
+ //! ```rust,no_run
+ //! # #[cfg(feature = "color-support")]
+ //! # {
+@@ -264,6 +264,10 @@
+ //! embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
+ //! ```
+ //!
++//! The snippets in this section are for the unreleased version. With 0.4.0 from
++//! crates.io, a bare-metal build also needs the `no_std` feature, which always selects
++//! `floating-point`; for example `features = ["basic-charts", "no_std"]`.
++//!
+ //! Items that need `alloc` (boxed custom scales) are available only with the
+ //! `alloc` or `std` feature. The error types implement `core::error::Error` without
+ //! any feature.

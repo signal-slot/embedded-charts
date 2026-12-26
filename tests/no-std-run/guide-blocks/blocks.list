@@ -1,0 +1,60 @@
+# What each Rust block of the guides needs to link for a microcontroller.
+#
+#   file | heading of its section | n | features | call
+#
+# - n counts the Rust blocks under that heading, from 1.
+# - features are the library features besides `no_std`; `-` means none.
+# - call is Rust code run after the block, so that the block's functions are
+#   linked and not only type-checked; `-` means none is needed. `display` is a
+#   stand-in display. The closure `|| 21.5` stands in for a sensor.
+# - `BEFORE` instead of features leaves the block out: it shows removed API. The
+#   line above such a block must be `Before:`.
+#
+# A block that is not listed is tried with every chart feature and no call. An
+# entry without a block is a failure.
+
+README.md | 🔄 Real-time Data Streaming with Ring Buffers | 1 | line | stream_sensor_data()?;
+README.md | Simple Line Chart (30 seconds to working chart) | 1 | line | draw_line_chart(&mut display)?;
+README.md | Smooth Curve Chart (Advanced Interpolation) | 1 | line | draw_temperature_curve(&mut display)?;
+README.md | Line Chart with a Separately Drawn Legend | 1 | line | let area = Rectangle::new(Point::zero(), Size::new(128, 64)); create_dashboard(&mut display, area, area)?;
+README.md | Heatmap (opt-in `heatmap` feature) | 1 | heatmap | draw_heatmap(&mut display)?;
+README.md | Zoom, Pan and Hit Testing (opt-in `interaction` feature) | 1 | interaction | handle_touch();
+README.md | Gradient Fills Example | 1 | bar | gradient_chart()?;
+README.md | Chart Animations Example | 1 | line,animations | animated_transitions(&mut display)?;
+README.md | Dashboard Layout Example | 1 | line,bar | create_dashboard_layout(&mut display)?;
+README.md | Data Aggregation Example | 1 | line | aggregate_large_dataset(&mut display)?;
+README.md | Embedded System Usage (no_std) | 1 | line | draw_sensor_chart(&mut display, || 21.5)?;
+README.md | Memory Configuration Examples | 1 | - | core::hint::black_box((SmallSeries::new(), StandardSeries::new(), LargeSeries::new()));
+README.md | Real-time Data Streaming | 1 | line,animations | streaming_dashboard(&mut display)?;
+README.md | Multi-Chart Dashboard | 1 | line,bar,pie | create_multi_chart_dashboard(&mut display)?;
+README.md | Custom Styling and Themes | 1 | line | themed_charts()?;
+README.md | 🛡️ Error Handling & Debugging | 1 | line | robust_chart_creation();
+
+src/lib.rs | Line Charts | 1 | line | -
+src/lib.rs | Bar Charts | 1 | bar | -
+src/lib.rs | Pie Charts | 1 | pie | -
+src/lib.rs | Donut Charts | 1 | pie | -
+src/lib.rs | Gauge Charts | 1 | gauge | -
+src/lib.rs | Static Data Series | 1 | - | -
+src/lib.rs | Multi-Series Data | 1 | - | -
+src/lib.rs | Themes and Color Palettes | 1 | color-support | -
+src/lib.rs | Chart Configuration | 1 | - | -
+src/lib.rs | Streaming Data (requires "animations" feature) | 1 | line,animations | -
+src/lib.rs | no_std Usage | 1 | line | -
+src/lib.rs | Complete Example | 1 | line | -
+
+docs/MIGRATION.md | 1. The prelude is narrower | 1 | BEFORE | -
+docs/MIGRATION.md | 1. The prelude is narrower | 2 | - | -
+docs/MIGRATION.md | `#[non_exhaustive]` enums: add a wildcard arm | 1 | BEFORE | -
+docs/MIGRATION.md | `#[non_exhaustive]` enums: add a wildcard arm | 2 | - | handle(ChartError::InvalidData);
+docs/MIGRATION.md | Removed error items and their replacements | 1 | BEFORE | -
+docs/MIGRATION.md | Removed error items and their replacements | 2 | - | fill(&mut Buf::new(), Point2D::new(0.0, 0.0))?; check(ChartError::InvalidData);
+docs/MIGRATION.md | Match on an enum: add a wildcard arm | 1 | BEFORE | -
+docs/MIGRATION.md | Match on an enum: add a wildcard arm | 2 | - | core::hint::black_box(name(OverflowMode::Reject));
+docs/MIGRATION.md | Axes | 1 | - | -
+docs/MIGRATION.md | Aggregation and ring buffer | 1 | - | -
+docs/MIGRATION.md | Legend | 1 | - | -
+docs/MIGRATION.md | Style and interpolation | 1 | - | -
+docs/MIGRATION.md | Grid | 1 | - | -
+docs/MIGRATION.md | Streaming | 1 | animations | -
+docs/MIGRATION.md | Layout and dashboard | 1 | - | -

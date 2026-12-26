@@ -1,0 +1,46 @@
+diff --git a/docs/MIGRATION.md b/docs/MIGRATION.md
+index d631912..504293c 100644
+--- a/docs/MIGRATION.md
++++ b/docs/MIGRATION.md
+@@ -317,7 +317,6 @@ use embedded_charts::legend::{
+ use embedded_graphics::pixelcolor::Rgb565;
+ use embedded_graphics::prelude::*;
+ 
+-# fn demo() -> embedded_charts::prelude::ChartResult<()> {
+ let entry_type = LegendEntryType::Bar {
+     color: Rgb565::RED,
+     border_color: None,
+@@ -332,9 +331,6 @@ let marker = MarkerStyle::new(MarkerShape::Circle, Rgb565::RED, 6, true);
+ 
+ let legend = DefaultLegend::<Rgb565>::new(LegendPosition::TopRight);
+ let count = legend.entries().len();
+-# let _ = (entry, compact, style, marker, count);
+-# Ok(())
+-# }
+ ```
+ 
+ ### Memory
+@@ -406,7 +402,6 @@ let interp = InterpolationConfig::new(InterpolationType::CatmullRom)
+     .with_subdivisions(16)
+     .with_tension(0.7)
+     .with_closed(true);
+-# let _ = (border, stroke, font, theme, interp);
+ ```
+ 
+ ### Grid
+@@ -430,7 +425,6 @@ let style = GridStyle::<Rgb565>::new()
+     .with_major(major)
+     .with_visibility(GridVisibility::new(true, true, true, false));
+ let line = GridLineStyle::new(LineStyle::dotted(Rgb565::CSS_GRAY)).with_opacity(0.5);
+-# let _ = (style, line);
+ ```
+ 
+ ### Streaming
+@@ -478,7 +472,6 @@ let layout = ChartLayout::new(area).with_title(20).unwrap();
+ let view = Viewport::new(area).with_zoom(2.0).with_offset(Point::new(4, 4));
+ let grid = GridLayout::new(2, 3);
+ let pos = GridPosition::with_span(0, 0, 1, 2);
+-# let _ = (layout, view, grid, pos);
+ ```
+ 
+ ## 5. Smaller changes that can break callers
