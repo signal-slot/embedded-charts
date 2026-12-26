@@ -52,9 +52,11 @@ changelog_section() {
   }
 }
 
+# A database of its own: cargo deny fills ~/.cargo/advisory-db, the default of
+# cargo audit, with folders that make cargo audit refuse to use it.
 audit() {
   cargo +stable install cargo-audit --version 0.23.0 --locked --root "$tools" &&
-    "$tools/bin/cargo-audit" audit
+    "$tools/bin/cargo-audit" audit --db "$tools/advisory-db"
 }
 
 check "newest stable and nightly Rust" \
