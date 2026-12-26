@@ -1,0 +1,112 @@
+# qemu-frdm-firmware
+
+Does the FRDM-MCXA153 firmware start, and do its kernel scenarios compute the
+expected values? This check runs it on an emulated Cortex-M33 (QEMU
+`mps2-an505`) and compares `fnv` and `lit` of every `k_*` run with
+[`expected.txt`](expected.txt).
+
+**A pass is not an on-board result.** The `cycles` and `stack` values printed
+in the emulator are not measurements.
+
+## Run
+
+```sh
+./check.sh            # build, emulate, compare
+./check-selftest.sh   # show that check.sh fails when it should
+```
+
+Needs `qemu-system-arm` and the Rust target `thumbv8m.main-none-eabi`
+(`rustup target add thumbv8m.main-none-eabi`). Exit status: 0 everything
+matches; 1 a wrong value, a missing or extra run or answer, a `stack=` value
+missing or over the limit, an unexpected `ERR`, `PANIC`, `HARDFAULT`, a timeout,
+or a build or QEMU failure; 2 a tool is missing.
+
+`LOG=<file> ./check.sh` saves the emulator's output, and
+`./check.sh --compare <file>` compares a saved log again without building the
+firmware (it still needs `cargo`, for the host reference of the charts).
+The comparison expects exactly the command list of this check (25 runs per
+variant), so it is not a checker for logs from a board.
+
+## What is the real firmware here
+
+Compiled unchanged: [`../frdm-mcxa153/src/main.rs`](../frdm-mcxa153/src/main.rs),
+with its command protocol, switches, kernels and `get_platform()` choice, and
+the library and `chart-bench` it depends on. The target, release profile,
+`-inline-threshold=75`, `build.rs` and locked dependency versions are the
+firmware's.
+
+Different:
+
+- `rtt-target` is replaced by [`rtt-target/`](rtt-target/src/lib.rs): output
+  goes over semihosting, input is a fixed command list, and the emulation ends
+  when the list is used up. It adds `cortex-m-semihosting` to the lock file and
+  drops the dependencies of the real `rtt-target`.
+- [`memory.x`](memory.x) puts the MCXA153's 128 KiB flash and 24 KiB RAM at the
+  AN505's addresses. The image is therefore not the one that gets flashed.
+- The machine is not an MCXA153. FPU and DSP are switched off, but it still has
+  an MPU and TrustZone, and the boot ROM, clocks, RTT, cycle counter (the
+  firmware falls back to SysTick: `clock=systick`) and flashing are not
+  covered.
+- The `shield` feature is declared but not built.
+
+`Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo/config.toml` are copies.
+When the firmware's dependencies, features, profile or flags change, change
+them here too; `check.sh` does not compare them. For the lock file, copy
+`../frdm-mcxa153/Cargo.lock` here and run `cargo build --release` once.
+
+## Charts, stack and over-long line
+
+After the kernels, the command list runs:
+
+| Command | What it covers |
+|---|---|
+| `std` | the standard line, bar and pie charts |
+| `run kind=line n=1`, `n=256` | the smallest and largest line chart |
+| `run kind=bar n=256` | the largest bar chart |
+| `run kind=pie n=16 radius=1`, `radius=32` | the most slices, at both radius limits |
+| `scn line`, `run 2` | the deepest stack path |
+| a line of 81 bytes | must answer `ERR line too long`, `END` |
+| `run kind=bar n=1` | the firmware still answers after that |
+
+Every `RUN board=` line must equal the host's on `name`, `kind`, `n`, `radius`,
+`ok`, `draw`, `fnv` and `lit`. The check computes the host's lines while it runs,
+with `chart-bench`'s `reference` example from the same commit, so no chart value
+is stored and an intended change to the drawing needs no update here. The runs
+of `scn line` must have the `fnv` and `lit` of the standard `line32` chart.
+
+A comparison like this does not see a change that draws the firmware and the
+host differently from before, but the same as each other.
+
+Every `RUN` line, the kernel ones included, needs a `stack=` value below 8192
+bytes. The exact values depend on the compiler and are not compared. The
+firmware does not notice a stack overflow and can still report `ok=1` with a
+wrong checksum, so this limit and the comparisons are the only signs of one.
+
+The one `ERR line too long` after the 81-byte line is expected; any other `ERR`
+fails. The command list is in [`rtt-target/`](rtt-target/src/lib.rs) and, from
+`std` on, again in `check.sh` (`chart_commands`): change both together. The
+stand-in prints `# cmd: <line>` before each command so that each answer can be
+matched to it.
+
+## Expected values
+
+The values are computed on the host by `../kernel-reference`, from the same
+sources as the firmware. They are not board measurements and were not copied
+from the emulator. The check does not need that program.
+
+After an intended change to the kernels (or to what they compute from),
+regenerate the lines below the comment in `expected.txt`, from this directory:
+
+```sh
+cargo run --release --locked --manifest-path ../kernel-reference/Cargo.toml \
+    -- frdm-mcxa153 |
+    sed -n 's/^RUN scn=k_\([a-z]*\).* \1=\(on\|off\) .*fnv=\([0-9a-f]*\) lit=\([0-9]*\).*/k_\1 \1 \2 \3 \4/p'
+```
+
+`kernel-reference` was still in review when this check was written; if
+`../kernel-reference` does not exist, it has not been merged yet. It prints
+each variant with the other switches off, which gives the same values: only the
+switch named after the scenario affects a kernel.
+
+A `DIFF` without an intended change is a finding. Do not paste the emulator's
+value into `expected.txt`.
