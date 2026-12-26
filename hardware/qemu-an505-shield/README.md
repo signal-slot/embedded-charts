@@ -27,7 +27,10 @@ command list of `hardware/qemu-an505` (`std`, `run kind=pie n=7 radius=20`):
 as the firmware writes it after `run <n>` or `run kind=...`. (The firmware
 draws nothing on the panel after `std`; these are the pictures the matching
 `run` lines leave.) The command list is a copy of the one in
-`hardware/qemu-an505/src/main.rs`: change both together.
+`hardware/qemu-an505/src/main.rs`: change both together. `check.sh` builds and
+runs that image too and compares the `CMD` lines it prints with the ones of
+this program; it names each command that only one of them has. Order is not
+compared.
 
 Maths backend: `floating-point` without `std`, as in the FRDM firmware, with
 its release settings (`opt-level = "z"`, LTO). `check.sh` fails if the
@@ -61,14 +64,17 @@ picture itself.
 
 ## What fails
 
-A line that differs, is missing or is extra; `ok=0`; `outside` not 0; a panic;
-an emulator error or timeout. Expected values come from the host program of the
+A line that differs, is missing or is extra; `ok=0`; `outside` not 0; a command
+list that differs from that of `hardware/qemu-an505` or cannot be read from it;
+a panic; an emulator error or timeout. Expected values come from the host program of the
 same commit (the same binary crate built for the host); none is stored.
 
 `--selftest` builds the image with one `fault-*` feature at a time, under
 `target/fault`, and requires exit 1 with the matching message: a stray pixel
 (changed checksum), a picture left out (missing line), a panic and an endless
-loop (timeout).
+loop (timeout). It also alters the captured output: a picture lost on both
+sides, and a command added to, removed from or all commands missing from the
+`hardware/qemu-an505` list.
 
 ## Checks
 

@@ -20,7 +20,8 @@ use embedded_graphics::{
 };
 use frdm_shield::{HEIGHT, WIDTH};
 
-/// The command list of `hardware/qemu-an505`, whose charts are drawn.
+/// The command list of `hardware/qemu-an505`, whose charts are drawn. A copy;
+/// `check.sh` fails when the two differ.
 pub const COMMANDS: [&[u8]; 2] = [b"std", b"run kind=pie n=7 radius=20"];
 
 const PIXELS: usize = (WIDTH * HEIGHT) as usize;
