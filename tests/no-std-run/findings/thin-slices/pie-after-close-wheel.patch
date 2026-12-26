@@ -1,0 +1,204 @@
+diff --git a/src/chart/pie.rs b/src/chart/pie.rs
+index bbfa33a..8ec45b0 100644
+--- a/src/chart/pie.rs
++++ b/src/chart/pie.rs
+@@ -816,6 +816,10 @@ struct Wedge<C> {
+ enum WedgeKind {
+     /// The whole disc (a single slice of 100%).
+     Full,
++    /// So thin that its two edges round to one direction, or cross: only the
++    /// pixels exactly on the start edge. The edge half-planes would also hold
++    /// pixels on the far side of the centre.
++    Ray,
+     /// At most a half turn: inside both edge half-planes.
+     Narrow,
+     /// More than a half turn: inside either edge half-plane.
+@@ -830,7 +834,10 @@ impl WedgeKind {
+     fn between(start: (i32, i32), end: (i32, i32), short: bool) -> Self {
+         let (s, e) = (wide(start), wide(end));
+         let past_half = s.0 * e.0 + s.1 * e.1 < 0 && s.0 * e.1 - s.1 * e.0 < 0;
+-        if short && !past_half {
++        let thin = s.0 * e.0 + s.1 * e.1 > 0 && s.0 * e.1 - s.1 * e.0 <= 0;
++        if short && thin {
++            Self::Ray
++        } else if short && !past_half {
+             Self::Narrow
+         } else {
+             Self::Wide
+@@ -856,7 +863,7 @@ fn close_wheel<C: Copy>(wedges: &mut [Wedge<C>]) -> i32 {
+     };
+     if !ray_held {
+         last.end = (1 << 20, 0);
+-        last.kind = WedgeKind::between(last.start, last.end, last.kind == WedgeKind::Narrow);
++        last.kind = WedgeKind::between(last.start, last.end, last.kind != WedgeKind::Wide);
+         last.skips_zero_ray = false;
+     }
+     let (end, start) = (wide(last.end), wide(first.start));
+@@ -866,7 +873,7 @@ fn close_wheel<C: Copy>(wedges: &mut [Wedge<C>]) -> i32 {
+     }
+     let (dx, dy) = (last.end.0 - first.start.0, last.end.1 - first.start.1);
+     first.start = last.end;
+-    first.kind = WedgeKind::between(first.start, first.end, first.kind == WedgeKind::Narrow);
++    first.kind = WedgeKind::between(first.start, first.end, first.kind != WedgeKind::Wide);
+     dx.abs().max(dy.abs())
+ }
+ 
+@@ -919,8 +926,11 @@ impl<C: Copy> Wedge<C> {
+         if self.skips_zero_ray && py == 0 && px > 0 {
+             return false;
+         }
+-        // cross(start, p) >= 0: p is at or counter-clockwise of the start.
+         let (start, end) = (wide(self.start), wide(self.end));
++        if self.kind == WedgeKind::Ray {
++            return start.0 * py - start.1 * px == 0 && start.0 * px + start.1 * py > 0;
++        }
++        // cross(start, p) >= 0: p is at or counter-clockwise of the start.
+         let after_start = start.0 * py - start.1 * px >= 0;
+         // cross(p, end) >= 0: p is at or clockwise of the end.
+         let before_end = px * end.1 - py * end.0 >= 0;
+diff --git a/tests/pie_thin_slices.rs b/tests/pie_thin_slices.rs
+new file mode 100644
+index 0000000..87c6e5f
+--- /dev/null
++++ b/tests/pie_thin_slices.rs
+@@ -0,0 +1,140 @@
++//! A slice too thin for the math backend to tell its two edges apart is not
++//! drawn on the far side of the centre.
++//!
++//! Every backend has such slices: below about 0.001 radians with
++//! `integer-math`, 0.00001 with `fixed-point` and 0.000001 with the others.
++
++#![cfg(all(
++    feature = "pie",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::{
++    chart::{
++        traits::{Chart, ChartBuilder, ChartConfig},
++        PieChart,
++    },
++    data::{point::Point2D, series::StaticDataSeries},
++};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 72;
++const RADIUS: i32 = 30;
++const UNTOUCHED: Rgb565 = Rgb565::new(1, 2, 3);
++
++struct Fb(Vec<Rgb565>);
++
++impl OriginDimensions for Fb {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Fb {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        for Pixel(p, color) in pixels {
++            if self.bounding_box().contains(p) {
++                self.0[(p.y * SIDE + p.x) as usize] = color;
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Draw a blue slice of `rest` and then a red one of 1, from `start` degrees.
++fn draw(rest: f32, start: f32, inner: Option<u32>, anti_aliased: bool) -> Fb {
++    let mut builder = PieChart::builder()
++        .radius(RADIUS as u32)
++        .colors(&[Rgb565::BLUE, Rgb565::RED])
++        .start_angle(start);
++    if let Some(inner) = inner {
++        builder = builder.donut(inner);
++    }
++    #[cfg(feature = "anti-aliasing")]
++    if anti_aliased {
++        builder = builder.anti_alias(Rgb565::BLACK);
++    }
++    let _ = anti_aliased;
++    let chart = builder.build().unwrap();
++    let mut data = StaticDataSeries::<Point2D, 256>::new();
++    data.push(Point2D::new(0.0, rest)).unwrap();
++    data.push(Point2D::new(1.0, 1.0)).unwrap();
++    let mut fb = Fb(vec![UNTOUCHED; (SIDE * SIDE) as usize]);
++    let view = Rectangle::new(Point::zero(), fb.size());
++    chart
++        .draw(&data, &ChartConfig::default(), view, &mut fb)
++        .unwrap();
++    fb
++}
++
++/// The far half of the disc, seen from the red slice that ends at `start`
++/// degrees, is blue (or the donut's hole) in every pixel.
++fn check(rest: f32, start: f32, inner: Option<u32>, anti_aliased: bool) {
++    let fb = draw(rest, start, inner, anti_aliased);
++    let (sin, cos) = f64::from(start).to_radians().sin_cos();
++    let hole = i32::try_from(inner.unwrap_or(0)).unwrap() + 1;
++    for y in -RADIUS..=RADIUS {
++        for x in -RADIUS..=RADIUS {
++            let d2 = x * x + y * y;
++            let ahead = f64::from(x) * cos - f64::from(y) * sin;
++            if ahead > -2.0 || d2 < hole * hole || d2 > (RADIUS - 1) * (RADIUS - 1) {
++                continue;
++            }
++            let at = (SIDE / 2 + y) * SIDE + SIDE / 2 + x;
++            assert_eq!(
++                fb.0[at as usize],
++                Rgb565::BLUE,
++                "({x}, {y}) of [{rest}, 1] from {start} degrees, hole {inner:?}, \
++                 anti-aliased {anti_aliased}"
++            );
++        }
++    }
++}
++
++fn check_all(anti_aliased: bool) {
++    // Shares of 1/1000 down to 1/10,000,000: with each backend some are too
++    // thin and some are not.
++    for rest in [1e3, 6e3, 1e4, 1e5, 1e6, 3e6, 1e7] {
++        for eighth in -4..=8 {
++            for offset in [0.0, 1e-5, -1e-5, 3e-4, 0.01, -0.01] {
++                let start = eighth as f32 * 45.0 + offset;
++                check(rest, start, None, anti_aliased);
++                check(rest, start, Some(12), anti_aliased);
++            }
++        }
++    }
++}
++
++#[test]
++fn thin_slice_stays_on_its_side_of_the_centre() {
++    check_all(false);
++}
++
++#[cfg(feature = "anti-aliasing")]
++#[test]
++fn thin_slice_stays_on_its_side_of_the_centre_anti_aliased() {
++    check_all(true);
++}
++
++/// The smallest case: 1 of 10,000,001 ends on the ray at 0 degrees.
++#[test]
++fn the_ray_opposite_a_thin_slice_keeps_its_colour() {
++    let fb = draw(1e7, 0.0, None, false);
++    let row = (SIDE / 2 * SIDE) as usize;
++    for x in 1..=RADIUS {
++        let left = fb.0[row + (SIDE / 2 - x) as usize];
++        assert_eq!(left, Rgb565::BLUE, "{x} left of the centre");
++    }
++}
