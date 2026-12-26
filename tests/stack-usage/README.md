@@ -20,7 +20,14 @@ below); the other rows show `-`. The script fails when one of those three
 rows has a different FNV or a higher peak stack than its reference. The bar
 picture changed when bars began to start at zero, so the bar6 reference FNV
 is newer than 0.4.0; `20baa026` and 1788 lit below are earlier measurements
-of the old picture. Output on the tip (abbreviated):
+of the old picture.
+
+The reference stack values are for stable Rust. With 1.88.0 the scenarios
+run, but `scripts/stack_usage.sh` exits 1: line32 (3736 bytes measured,
+reference 3700) and pie5 (3616 measured, reference 3424) are above their
+references.
+
+Output on the tip (abbreviated):
 
 ```text
 | Scenario | OK | Peak stack (bytes) | ... | Frame FNV-1a | Lit pixels | Reference (0.4.0) stack/FNV |

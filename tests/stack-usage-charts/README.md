@@ -14,6 +14,12 @@ scripts/stack_usage_charts.sh --frames 15  # also list the 15 largest stack fram
 scripts/stack_usage_charts.sh --backend integer-math  # another math backend
 ```
 
+The stack values recorded for this crate and the reference values of
+`scripts/stack_usage.sh` are for stable Rust. With 1.88.0 the scenarios run
+but use different amounts of stack; `stack_usage.sh` then exits 1, because
+line32 (3736 bytes measured, reference 3700) and pie5 (3616 measured,
+reference 3424) are above their references.
+
 `--backend` takes `floating-point` (the default), `fixed-point`, `integer-math`,
 `cordic-math` or `libm-math`; it builds the crate with the matching crate
 feature, which forwards to the library feature of the same name.
