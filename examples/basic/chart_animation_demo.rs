@@ -451,7 +451,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("1. Reveal animation - Progressive line drawing");
     println!("2. Fade in animation - Opacity transition effect");
     println!("3. Data transitions - Smooth morphing between datasets");
-    println!("4. Streaming animation - Real-time data updates");
 
     Ok(())
 }
