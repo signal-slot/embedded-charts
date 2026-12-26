@@ -1,0 +1,127 @@
+# Seeded sweep of unusual places
+
+Small displays often show a chart in a part of the screen. This sweep draws
+generated charts into viewports that lie over the edge, beside, or far from the
+frame, or are only a few pixels wide or high, also through embedded-graphics'
+`translated`, `clipped` and `cropped` draw targets. It
+
+1. compares the frames of two emulated processors with those of the host, and
+2. tests two properties of the pictures on the host.
+
+No expected value is stored: all programs are built from this tree in the same
+run, with the same maths backend and without the library's `std` and `no_std`
+features.
+
+```sh
+./check.sh                          # all five backends
+./check.sh fixed-point libm-math    # only these
+./check.sh --self-test              # proves that the check can fail
+SWEEP_CASES=400 ./check.sh          # more cases
+cargo test                          # the generator of the places
+```
+
+| Target | Machine |
+|---|---|
+| `thumbv6m-none-eabi` | QEMU `mps2-an385`: a Cortex-M3 that runs Cortex-M0 code |
+| `riscv32imac-unknown-none-elf` | QEMU riscv32 `virt` with `-bios none` |
+
+An emulator pass is not an on-board result, emulator times are not measurements,
+and the images use far more memory than a small processor has.
+
+## Cases
+
+There are 15 families (`FAMILIES` in `src/cases.rs`): the 13 chart types, axes
+with a grid (`axes_grid`) and the two legends (`legend`). With 40 cases each that
+is 600 per backend and target. The chart and its place come from two xorshift32
+generators, seeded from the seed, the family and the case number, so a case stays
+the same whatever runs before it, and one chart can be drawn at several places.
+
+The place changes with a period of 8 and the adapter with one of 5, so 40 cases
+have each pair once (`src/place.rs`):
+
+| Place | Viewport |
+|---|---|
+| `Inside` | inside the 128x64 frame |
+| `Edge` | over one edge or corner |
+| `Outside` | beside the frame, up to 20 pixels away |
+| `Far` | 200 to 100,000 pixels away; the adapters that translate bring it back into view |
+| `Cover` | larger than the frame on every side |
+| `Narrow`, `Low`, `Tiny` | 1 to 20 pixels wide, high, or both |
+
+| Adapter | Draw target |
+|---|---|
+| `direct` | the frame |
+| `translated` | `frame.translated(d)`, `d` up to 300 pixels, more for `Far` |
+| `clipped` | `frame.clipped(area)`, `area` meets the viewport |
+| `cropped` | `frame.cropped(area)` |
+| `clipped+translated` | `frame.clipped(area).translated(d)` |
+
+Offsets at the ends of `i32` are in [`../extreme`](../extreme/).
+
+A line is `<family> <case> <place> <adapter> <result> sum=<FNV-1a of the frame>
+lit=<pixels>`. The result is `ok` or the library's error. A pixel counts as lit if
+it was drawn at all, also in black. Many cases show nothing, because they are
+outside the frame on purpose.
+
+The `floating-point` backend also draws some cases anti-aliased. The library's
+`anti-aliasing`, `smooth-curves` and `no_std` features force that backend, so the
+other four are built without them.
+
+## Properties
+
+`sweep-place properties` (`src/properties.rs`) draws every case of every family on
+the host into a window that reaches 64 pixels around the viewport:
+
+| Name | Property |
+|---|---|
+| `translated` | the picture through `translated(d)` is the one drawn directly, moved by `d` |
+| `moved` | it is also the one drawn directly into the viewport moved by `d` |
+| `clipped` | the picture through `clipped(area)` is the full picture inside `area`; nothing outside is touched |
+
+`translated` alone holds for every chart that does not read the bounding box of
+its target wrongly. `moved` is the stricter reading: the chart must not depend on
+where its viewport is.
+
+The `outside` lines of the check say how many cases of a family draw outside their
+own viewport, and the most pixels one of them wrote there. That is a report, not a
+failure.
+
+Properties that fail are findings, explained in
+[`../findings/sweep-place.md`](../findings/sweep-place.md). Their cases are listed
+by name at the top of `check.sh` and printed as `known`; every other failure fails
+the check. A listed case that passes gives a `note`: remove it from the list. The
+names belong to the default seed, so with another `SWEEP_SEED` every failure
+counts, and more `SWEEP_CASES` find more cases of the same findings: both fail
+until the library is fixed.
+
+## check.sh
+
+Exit status: 0 all lines match and only listed cases fail a property; 1 a
+difference, missing case, failed property, panic, timeout or failed build; 2 wrong
+usage or an emulator is missing. It also fails if
+
+- a family is lost, has too few cases or draws almost nothing, even if host and
+  target agree, or a backend has fewer than 400 cases in all,
+- a property was not tested for a family,
+- the library uses another maths backend than the one asked for,
+- a build fails: the programs of an earlier build are deleted first.
+
+A first check takes about three minutes on 4 cores, nearly all of it
+compiling. The outputs stay in `target/check/<backend>/` (`host.txt`, `arm.txt`,
+`riscv.txt`, `properties.txt`).
+
+Requirements: both Rust targets, `qemu-system-arm` and `qemu-system-riscv32`
+(tried: 8.2.2). The second is taken from `QEMU_SYSTEM_RISCV32`, then `PATH`, then
+`$CONNECTED_DEPS_DIR/qemu-riscv/root`. Without root on Ubuntu, unpack it there:
+
+```sh
+mkdir -p "$CONNECTED_DEPS_DIR/qemu-riscv" && cd "$CONNECTED_DEPS_DIR/qemu-riscv"
+apt-get download qemu-system-misc
+dpkg-deb -x qemu-system-misc_*.deb root
+```
+
+`QEMU_TIMEOUT` is the limit in seconds for one run of a program (120; in the
+self-test 10 for the image that hangs).
+
+A difference between host and target is a finding: reduce it to the smallest call,
+and do not store or tolerate it.
