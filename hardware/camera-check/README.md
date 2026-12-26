@@ -283,9 +283,11 @@ cargo run --release --locked -- \
   (a `corners = [x0, y0, ..., y3]` line). The M5Stack corners in
   `../fixtures/tailvision-02.toml` are **stale**: refit them first, as in
   [`../CAMERA.md`](../CAMERA.md#calibration) ("Redo it"), and write the new
-  ones to that file. Without `--calibration` or
-  `--corners`, the tool looks for the lit screen itself and prints the
-  `corners = [...]` line it found, which you can save as a calibration file.
+  ones to that file (new M5Stack corners break no test). Without
+  `--calibration` or `--corners`, the tool looks for the lit screen itself and
+  prints the `corners = [...]` line it found, which you can save as a
+  calibration file. Do not save it when the tool warns that the corners are
+  coarse (their refinement failed).
   On this rig detection with its default options fails even on a lit panel
   (`CAMERA.md` "Calibration"), so give the corners. That file is also
   `check.sh`'s default.
@@ -413,8 +415,13 @@ ssh root@tailvision-02 -- \
 cargo run --release --locked -- --capture "$TMPDIR/line.jpg" \
   --reference "$TMPDIR/refs/line.png" \
   --calibration ../fixtures/tailvision-02.toml \
-  --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png" | tail -n 1
+  --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png"
 ```
+
+The `CAMCHECK` line is the verdict, and the last command exits 0 on
+`verdict=PASS` and 1 on `verdict=FAIL` (2 is a usage or file error, not a
+verdict). A pipe, for example into `tail`, hides that status unless
+`set -o pipefail` is on.
 
 Repeat with `bar` and `pie`. As above, `../fixtures/tailvision-02.toml`
 holds stale M5Stack corners until you have refitted them
@@ -467,9 +474,9 @@ usbip port                  # note the port number for the detach
 ```
 
 Flash the image built with the shield feature, once. USB/IP moves about
-21 KiB in 208 s, and the shield image (29260 bytes) is 4.8 KiB larger than the
-default one (`../frdm-mcxa153/SHIELD.md` "Image sizes"), so expect a full
-flash to take about five minutes. From the repository
+21 KiB in 208 s, and the shield image is several KiB larger than the default
+one (`../frdm-mcxa153/shield-image-check.sh` prints both sizes), so expect a
+full flash to take more than five minutes. From the repository
 root:
 
 ```sh
@@ -687,9 +694,10 @@ since the M5Stack calibration, so those need a refit (see
    `refs-frdm/boot.png`), and look at each `--save-warped` picture next to its
    reference. A `verdict=PASS` does not prove that the calibration is right
    (see ["What a PASS does not prove"](#what-a-pass-does-not-prove)). Then
-   commit the boot still as a fixture. When `corners` appears, the committed
-   test that pins the section as not yet calibrated
-   (`calibration_screen_has_no_corners_yet` in the compare crate) fails by
-   design: replace it with a test on the new fixture.
+   commit the boot still as a fixture. New shield corners break one test,
+   `calibration_screen_has_no_corners_yet` in the compare crate
+   (`compare/tests/frdm_fixture.rs`). It pins the section as not yet
+   calibrated, so it fails by design: replace it with a test on the new
+   fixture.
 
 Redo it when the camera, the shield or the board moves.
