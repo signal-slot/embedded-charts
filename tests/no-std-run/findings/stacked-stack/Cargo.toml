@@ -1,0 +1,56 @@
+[package]
+name = "stacked-stack"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: animated and stacked charts in 16 KiB of RAM, on the host and on QEMU's microbit machine"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+# One program for the host and for the images, so that they share one lock file.
+[[bin]]
+name = "stacked-stack"
+path = "src/main.rs"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
+# no_std, and one maths backend can be chosen.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["line", "stacked-charts", "animations"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+# Which image is built; without any of these it is the 16 KiB example. The host
+# program always runs every case and ignores them.
+image-24k = []            # the library's stacked charts, data in a static
+image-24k-trap = ["image-24k"] # a filled value moved into the static: overflows
+image-256k = []           # every case, to measure its stack
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as tests/no-std-run/microbit and the firmware.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"
