@@ -72,6 +72,13 @@ done
 
 log() { echo "$*" >&2; }
 
+# For a firmware that did not finish: without link.x all code is
+# garbage-collected and QEMU boots an empty image, which locks up.
+check_linker_script() {
+    grep -aq '\.vector_table' "$1" ||
+        log "error: $1 has no .vector_table section: the image was linked without cortex-m-rt's linker script link.x."
+}
+
 # --- QEMU -------------------------------------------------------------------
 
 # The output is captured first: `grep -q` on a pipe exits at the first match,
@@ -146,8 +153,8 @@ if command -v rustup >/dev/null &&
 fi
 
 log "Building tests/stack-usage-charts (release, $TARGET)..."
-# The crate's .cargo/config.toml (target, linker script) is found from the
-# working directory, so build from inside the crate.
+# The crate's .cargo/config.toml (target) is found from the working directory,
+# so build from inside the crate. The linker script comes from its build.rs.
 (cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend" >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage-charts"
 # The legend/axes/grid part scenarios are a second image (feature "parts"):
@@ -170,6 +177,7 @@ set -e
 if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$OUT"; then
     log "error: the firmware did not finish (qemu exit status $status). Output:"
     log "$OUT"
+    check_linker_script "$ELF"
     exit 1
 fi
 set +e
@@ -181,6 +189,7 @@ set -e
 if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$POUT"; then
     log "error: the parts firmware did not finish (qemu exit status $status). Output:"
     log "$POUT"
+    check_linker_script "$PARTS_ELF"
     exit 1
 fi
 OUT="$OUT"$'\n'"$POUT"
