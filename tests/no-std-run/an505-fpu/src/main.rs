@@ -20,6 +20,18 @@ mod sum;
 
 use core::fmt::{self, Write};
 
+// The build stops when a feature does not select the backend of its name.
+#[cfg(feature = "floating-point")]
+const _: fn() -> embedded_charts::math::FloatingPointBackend = embedded_charts::math::Math::backend;
+#[cfg(feature = "libm-math")]
+const _: fn() -> embedded_charts::math::LibmBackend = embedded_charts::math::Math::backend;
+#[cfg(feature = "fixed-point")]
+const _: fn() -> embedded_charts::math::FixedPointBackend = embedded_charts::math::Math::backend;
+#[cfg(feature = "integer-math")]
+const _: fn() -> embedded_charts::math::IntegerBackend = embedded_charts::math::Math::backend;
+#[cfg(feature = "cordic-math")]
+const _: fn() -> embedded_charts::math::CordicBackend = embedded_charts::math::Math::backend;
+
 fn run(out: &mut impl Write) -> fmt::Result {
     for (i, (name, case)) in cases::CASES.iter().enumerate() {
         let mut sum = sum::Sum::new();

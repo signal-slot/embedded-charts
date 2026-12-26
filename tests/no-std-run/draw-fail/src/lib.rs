@@ -9,6 +9,12 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 mod cases;
 
+// The build stops when a feature does not select the backend of its name.
+#[cfg(feature = "floating-point")]
+const _: fn() -> embedded_charts::math::FloatingPointBackend = embedded_charts::math::Math::backend;
+#[cfg(feature = "integer-math")]
+const _: fn() -> embedded_charts::math::IntegerBackend = embedded_charts::math::Math::backend;
+
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 120;
 /// Pixels of the frame buffer [`run`] draws into.

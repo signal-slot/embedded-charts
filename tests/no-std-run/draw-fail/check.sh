@@ -31,6 +31,11 @@ die() {
 build() {
     local backend=$1
     shift
+    # Else an old program runs when the new one goes elsewhere.
+    case " $* " in
+    *" --target "*) rm -f "$target_dir/$triple/release/draw-fail" ;;
+    *) rm -f "$target_dir/release/draw-fail" ;;
+    esac
     cargo build -q --release --locked --manifest-path "$here/Cargo.toml" \
         --target-dir "$target_dir" --no-default-features --features "$backend" "$@"
 }
@@ -195,6 +200,8 @@ self_test() {
 command -v qemu-system-arm >/dev/null || die "qemu-system-arm not found"
 # A fault left in the environment must not reach a normal build.
 unset DRAW_FAIL_FAULT
+# It would move the host program.
+unset CARGO_BUILD_TARGET
 mkdir -p "$target_dir"
 work=$(mktemp -d "$target_dir/check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
