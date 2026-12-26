@@ -549,7 +549,6 @@ adapter_tests!(
 adapter_tests!(
     #[cfg(feature = "pie")]
     pie,
-    ignore offset_bounding_box_negative: #[ignore = "known: the solid pie rasteriser never draws at negative x or y, so slices are cut off there"],
     |vp, t| {
         use embedded_charts::chart::PieChart;
         PieChart::<Rgb565>::builder()
@@ -568,7 +567,6 @@ adapter_tests!(
 adapter_tests!(
     #[cfg(feature = "pie")]
     pie_donut,
-    ignore offset_bounding_box_negative: #[ignore = "known: the solid pie rasteriser never draws at negative x or y, so slices are cut off there"],
     |vp, t| {
         use embedded_charts::{
             chart::PieChart,
