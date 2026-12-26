@@ -118,6 +118,12 @@ fn one_long_nan_run() {
     });
 }
 
+/// All values the same, so that no triangle has an area.
+#[test]
+fn flat_data() {
+    assert_linear("flat", |_, _| 0.0);
+}
+
 /// Four runs of a fifth of the data, with ordinary data between them.
 #[test]
 fn several_long_nan_runs() {
