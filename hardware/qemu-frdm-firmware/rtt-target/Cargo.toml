@@ -1,0 +1,10 @@
+[package]
+name = "rtt-target"
+# The version the firmware locks.
+version = "0.6.2"
+edition = "2021"
+publish = false
+description = "Stand-in for rtt-target under QEMU: output over semihosting, input from a fixed command list"
+
+[dependencies]
+cortex-m-semihosting = "0.5"

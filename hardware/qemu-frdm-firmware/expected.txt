@@ -1,0 +1,20 @@
+# Checksums the FRDM-MCXA153 kernel scenarios should print.
+#
+# COMPUTED ON THE HOST by hardware/kernel-reference from the firmware and
+# library sources. Not measured on a board, and not copied from the emulator:
+# if check.sh reports a DIFF, find the cause; do not paste in what QEMU printed.
+# To regenerate after an intended change, see README.md.
+#
+# Order matters: a switch set on one line stays on for the lines below it.
+#
+# scenario switch value fnv lit
+k_sqrt sqrt off a3bc43c1 0
+k_sqrt sqrt on ca96d0ad 0
+k_sin sin off 41c7e2fe 0
+k_sin sin on 25296c42 0
+k_cos cos off 837729ad 0
+k_cos cos on 9c5f5bce 0
+k_line line off 96f8a899 820
+k_line line on 96f8a899 820
+k_rect rect off f989beb3 864
+k_rect rect on f989beb3 864
