@@ -805,11 +805,11 @@ mod scatter {
     mod logarithmic_size {
         use super::*;
         data_sets!(check_logarithmic:
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: scatter logarithmic size, small integers, integer-math: marker width 12.00 px")] small,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: scatter logarithmic size, large offset, small span, integer-math: marker width 12.00 px")] offset,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: scatter logarithmic size, above 32767, integer-math: marker width 12.00 px")] large,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: scatter logarithmic size, spans below 0.01, integer-math: marker width 12.00 px")] tiny,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: scatter logarithmic size, negative values, integer-math: marker width 12.00 px")] negative
+            small,
+            offset,
+            large,
+            tiny,
+            negative
         );
     }
     mod distance_colour {
@@ -1032,14 +1032,14 @@ mod stacked {
         use super::*;
         stacked_sets!(check_bar_set, check_bars:
             negative_bottom,
-            #[ignore = "known: stacked bar, negative values (middle layer), every backend: segment tops 33.00 px"] negative_middle
+            negative_middle
         );
     }
     mod lines {
         use super::*;
         stacked_sets!(check_line_set, check_lines:
             negative_bottom,
-            #[ignore = "known: stacked line, negative values (middle layer), every backend: layer edges 33.00 px"] negative_middle
+            negative_middle
         );
     }
 }
@@ -1139,10 +1139,10 @@ mod pie {
     }
 
     data_sets!(check:
-        #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: pie, small integers, integer-math: slice boundary 6.93 px at the rim")] small,
-        #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: pie, large offset, small span, integer-math: slice boundary 6.78 px at the rim")] offset,
-        #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: pie, above 32767, integer-math: slice boundary 6.79 px at the rim")] large,
-        #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: pie, spans below 0.01, integer-math: slice boundary 6.74 px at the rim")] tiny,
-        #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: pie, negative values, integer-math: slice boundary 6.78 px at the rim")] negative
+        small,
+        offset,
+        large,
+        tiny,
+        negative
     );
 }
