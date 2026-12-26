@@ -186,7 +186,10 @@ fn bounds_changed_is_emitted_at_most_once_per_operation() {
     // Popping the last point resets the bounds without a scan.
     ring.pop().unwrap();
     assert_eq!(bounds(&ring), None);
-    assert_eq!(events(), [RingBufferEvent::BufferEmpty]);
+    assert_eq!(
+        events(),
+        [RingBufferEvent::BufferEmpty, RingBufferEvent::BoundsChanged]
+    );
 }
 
 #[test]

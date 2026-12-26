@@ -5,9 +5,6 @@
 //! a fresh scan of the stored points after every step. Nothing here depends on
 //! the math backend.
 //!
-//! The tests marked `known:` state what the documentation says where the code
-//! does otherwise.
-//!
 //! [`bounds`]: embedded_charts::data::RingBuffer::bounds
 
 use embedded_charts::data::{
@@ -120,10 +117,8 @@ fn run<const N: usize>(
 }
 
 /// [`run`] one call and check the bounds against a fresh scan and
-/// `BoundsChanged` against the difference in `bounds()`.
-///
-/// A call that leaves no bounds (the buffer is emptied) is expected to send no
-/// `BoundsChanged` here, so the `known:` tests for that use [`run`].
+/// `BoundsChanged` against the difference in `bounds()`, including a change to
+/// `None`.
 #[track_caller]
 fn step<const N: usize>(
     ring: &mut PointRingBuffer<N>,
@@ -136,7 +131,7 @@ fn step<const N: usize>(
         "bounds {:?}, fresh scan {scan:?}",
         step.after
     );
-    let expected = step.after.is_some() && !same(step.before, step.after);
+    let expected = !same(step.before, step.after);
     assert_eq!(
         step.events.iter().filter(|&&e| e == BoundsChanged).count(),
         usize::from(expected),
@@ -323,8 +318,7 @@ fn a_first_nan_point_reports_the_new_bounds() {
     assert!(!push(&mut ring, pt(NAN, NAN)).reported());
 }
 
-/// The bounds themselves are right after NaN; only the event is missing (see
-/// the `known:` tests).
+/// The bounds themselves after NaN; the event is checked further down.
 #[test]
 fn a_finite_point_after_nan_updates_the_bounds() {
     let mut ring = recording::<3>(OverflowMode::Overwrite);
@@ -453,7 +447,6 @@ fn tracking_off_never_reports() {
 }
 
 #[test]
-#[ignore = "known: no BoundsChanged when the first number replaces NaN bounds without a rescan"]
 fn first_finite_point_after_nan_reports_a_change() {
     let mut ring = recording::<3>(OverflowMode::Overwrite);
     push(&mut ring, pt(NAN, NAN));
@@ -461,7 +454,6 @@ fn first_finite_point_after_nan_reports_a_change() {
 }
 
 #[test]
-#[ignore = "known: no BoundsChanged when the first x replaces NaN x bounds without a rescan"]
 fn first_x_after_nan_x_reports_a_change() {
     let mut ring = recording::<3>(OverflowMode::Overwrite);
     push(&mut ring, pt(NAN, 3.0));
@@ -470,17 +462,14 @@ fn first_x_after_nan_x_reports_a_change() {
 }
 
 #[test]
-#[ignore = "known: no BoundsChanged when the first y replaces NaN y bounds without a rescan"]
 fn first_y_after_nan_y_reports_a_change() {
     let mut ring = recording::<3>(OverflowMode::Overwrite);
     push(&mut ring, pt(2.0, NAN));
     assert!(push(&mut ring, pt(2.0, 3.0)).reported());
 }
 
-/// `bounds()` goes from `Some` to `None`, but only `BufferEmpty` is sent.
-/// `tests/ring_buffer_bounds.rs` pins that, so it may be intended.
+/// `bounds()` goes from `Some` to `None`.
 #[test]
-#[ignore = "known: no BoundsChanged when pop empties the buffer and bounds() becomes None"]
 fn pop_of_the_last_point_reports_a_change() {
     let mut ring = recording::<2>(OverflowMode::Overwrite);
     push(&mut ring, p(INSIDE));
@@ -492,7 +481,6 @@ fn pop_of_the_last_point_reports_a_change() {
 }
 
 #[test]
-#[ignore = "known: no BoundsChanged when clear drops the bounds"]
 fn clear_of_a_bounded_buffer_reports_a_change() {
     let mut ring = recording::<2>(OverflowMode::Overwrite);
     push(&mut ring, p(INSIDE));
