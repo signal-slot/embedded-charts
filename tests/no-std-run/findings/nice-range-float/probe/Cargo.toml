@@ -1,0 +1,24 @@
+[package]
+name = "nice-range-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Neither `std`, `no_std` nor a dev-dependency of the library, so that the
+# chosen backend's maths is what runs.
+[dependencies]
+embedded-charts = { path = "../../../../..", default-features = false, features = ["line", "scatter"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[features]
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+[profile.release]
+overflow-checks = false
+debug-assertions = false
+
+[workspace]
