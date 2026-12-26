@@ -81,10 +81,14 @@ fn refused(args: &[&str], status: i32, names: &[&str]) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let context = format!("{args:?}\nstdout: {stdout}\nstderr: {stderr}");
     assert_eq!(out.status.code(), Some(status), "{context}");
-    // With --screen a note on the section comes before the message.
+    // With --screen a note on the section comes before the message, and with
+    // coarse detected corners a warning does.
     let message = stderr
         .lines()
-        .find(|l| !l.starts_with("camera-compare: screen section ["))
+        .find(|l| {
+            !l.starts_with("camera-compare: screen section [")
+                && !l.starts_with("camera-compare: warning: ")
+        })
         .unwrap_or("");
     for name in names {
         assert!(message.contains(name), "no `{name}` in message: {context}");
