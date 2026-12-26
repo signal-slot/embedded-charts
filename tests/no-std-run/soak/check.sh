@@ -39,6 +39,8 @@ field() {
 build() {
     local backend=$1 copy=$2 triple=${3:-} dir=$target_root/$1 binary
     binary=$dir/${triple:+$triple/}release/soak
+    # It would move the host program.
+    unset CARGO_BUILD_TARGET
     if ! rm -f "$binary" "$copy" ||
         ! cargo build -q --release --locked --manifest-path "$here/Cargo.toml" \
             --target-dir "$dir" --no-default-features --features "$backend" \
@@ -93,6 +95,11 @@ compare() {
     # A missing figure counts as 0: `[ "" -lt 1 ]` is an error, not a failure.
     if [ "${samples:-0}" -lt "$min_samples" ] || [ "${wraps:-0}" -lt 1 ]; then
         echo "FAIL host: fewer than $min_samples samples or no clock wrap"
+        bad=1
+    fi
+
+    if grep -E '^CHECK .* lit=0( |$)' "$host"; then
+        echo "FAIL empty: the host drew nothing at the checkpoints above"
         bad=1
     fi
 
@@ -175,6 +182,71 @@ expect_fail() {
     noticed "$fault" "$2" "$rc" "$out"
 }
 
+# faulty_cargo <fault> <cargo arguments...>: cargo, with a fault in the build.
+faulty_cargo() {
+    local fault=$1 side=host
+    shift
+    case " $* " in
+    *" --target "*) side=target ;;
+    esac
+    case $fault in
+    "$side-build-fails") return 101 ;;
+    # It succeeds, but the program is not where the script looks for it.
+    "$side-elsewhere") return 0 ;;
+    # The library's floating-point backend wins over the one that was asked for.
+    wrong-backend) command cargo "$@" --features embedded-charts/no_std ;;
+    *) command cargo "$@" ;;
+    esac
+}
+
+# expect_check_fail <fault> <backend> <pattern>...: with good old programs in
+# place, check_backend must fail with that fault and print every pattern.
+expect_check_fail() {
+    local fault=$1 backend=$2 pattern out
+    shift 2
+    if ! build "$backend" "$work/old.host.bin" ||
+        ! build "$backend" "$work/old.target.bin" "$triple"; then
+        echo "SELF-TEST FAILED: no old programs for $fault"
+        return 1
+    fi
+    if out=$(
+        cargo() { faulty_cargo "$fault" "$@"; }
+        check_backend "$backend" 2>&1
+    ); then
+        echo "SELF-TEST FAILED: $fault was not noticed"
+        return 1
+    fi
+    for pattern; do
+        if ! grep -qE "$pattern" <<<"$out"; then
+            echo "SELF-TEST FAILED: $fault gave the wrong reason:"
+            echo "$out"
+            return 1
+        fi
+    done
+    echo "-- $fault: noticed"
+    grep -E "^FAIL|^error" <<<"$out" | sed 's/^/   /'
+}
+
+# The same empty frame on both sides must not pass.
+expect_empty_fail() {
+    local rc=0 out
+    build floating-point "$work/clean.bin" "$triple" || return 1
+    run_qemu "$work/clean.bin" "$work/clean" "$limit" || rc=$?
+    sed 's/^\(CHECK n=3 .* lit=\)[0-9]*/\10/' "$work/reference.host" >"$work/empty.host"
+    sed 's/^\(CHECK n=3 .* lit=\)[0-9]*/\10/' "$work/clean" >"$work/empty"
+    if out=$(compare "$work/empty.host" "$work/empty" "$rc"); then
+        echo "SELF-TEST FAILED: an empty frame was not noticed"
+        return 1
+    fi
+    if ! grep -q '^FAIL empty' <<<"$out"; then
+        echo "SELF-TEST FAILED: an empty frame gave the wrong reason:"
+        echo "$out"
+        return 1
+    fi
+    echo "-- empty frame: noticed"
+    printf '   %s\n' "${out//$'\n'/$'\n'   }"
+}
+
 self_test() {
     local status=0 fault pattern seconds rc out i pids=() faults=(
         "checksum|^FAIL differs: checkpoint 3 |$limit"
@@ -212,6 +284,22 @@ self_test() {
         [ "$fault" = build-host ] || pattern="^FAIL build: floating-point for $triple"
         noticed "$fault" "$pattern" "$rc" "$out" || status=1
     done
+    expect_empty_fail || status=1
+    expect_check_fail host-build-fails floating-point '^FAIL build' || status=1
+    expect_check_fail target-build-fails floating-point '^FAIL build' || status=1
+    expect_check_fail host-elsewhere floating-point \
+        '^FAIL build: floating-point for the host' || status=1
+    expect_check_fail target-elsewhere floating-point \
+        "^FAIL build: floating-point for $triple" || status=1
+    expect_check_fail wrong-backend integer-math '^FAIL build' 'mismatched types' || status=1
+    # A caller's CARGO_BUILD_TARGET must not move the host program.
+    if (CARGO_BUILD_TARGET=$triple && export CARGO_BUILD_TARGET &&
+        build floating-point "$work/moved.bin" && [ -x "$work/moved.bin" ]); then
+        echo "-- CARGO_BUILD_TARGET: ignored"
+    else
+        echo "SELF-TEST FAILED: CARGO_BUILD_TARGET moved the host program"
+        status=1
+    fi
     return "$status"
 }
 
