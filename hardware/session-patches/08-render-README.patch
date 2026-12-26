@@ -1,0 +1,12 @@
+diff --git a/hardware/camera-check/render/README.md b/hardware/camera-check/render/README.md
+--- a/hardware/camera-check/render/README.md
++++ b/hardware/camera-check/render/README.md
+@@ -74,7 +74,7 @@ and laid out with `frdm_shield::draw_frame(panel, fb, "<scn>")`; boot is
+ REF scn=boot fnv=ecc8a122 file=<dir>/boot.png
+ REF scn=line fnv=874a2b61 fb=0072c9ca lit=371 file=<dir>/line.png
+ REF scn=bar fnv=9668ce09 fb=e7dd3be0 lit=2244 file=<dir>/bar.png
+-REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file=<dir>/pie.png
++REF scn=pie fnv=5aa5e979 fb=0a974213 lit=1522 file=<dir>/pie.png
+ ```
+ 
+ - `fb` and `lit` are chart-bench's `FrameBuffer::fnv` / `lit`: what the

@@ -1,0 +1,55 @@
+diff --git a/hardware/frdm-mcxa153/SHIELD.md b/hardware/frdm-mcxa153/SHIELD.md
+--- a/hardware/frdm-mcxa153/SHIELD.md
++++ b/hardware/frdm-mcxa153/SHIELD.md
+@@ -163,24 +163,24 @@ that line, so the driver sends SWRESET.
+ 
+ ## Image sizes
+ 
+-Link-time size of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
+-from `cargo build --release --locked`, as printed by `llvm-size` (rustc
+-1.100.1; `./shield-image-check.sh` rebuilds both and prints
+-these numbers). These are ELF figures computed on the host at link time,
+-**not** measurements taken on a board:
+-
+-| Build | text | data | bss |
+-|---|---|---|---|
+-| default features (no `shield`), before and after wiring `frdm-shield` | 24380 | 0 | 2256 |
+-| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 29260 | 0 | 2256 |
+-
+-The shield image is 4880 bytes (4.8 KiB) larger, with no extra static RAM.
+-The default image has no `shield`, `frdm_shield` or `St7789` symbols and is
+-the same size with the optional dependency in Cargo.lock. Its text+data of
+-24380 bytes leaves 4292 bytes under the 28 KiB (28672-byte) flash budget
+-cited in `.cargo/config.toml`; the shield image (29260 bytes) is over it.
+-(The figure moves with the compiler version; `hardware/README.md` and
+-`hardware/MEASURING.md` quote the same 24380/0/2256 for rustc 1.100.1.)
++From the repository root,
++
++```sh
++hardware/frdm-mcxa153/shield-image-check.sh
++```
++
++builds both images of the checked-out commit and prints an `IMAGE default` line,
++an `IMAGE shield` line (`flash=` is text + data in bytes) and their `DIFF`. No
++sizes are listed here: they change with the library and the compiler, and by a
++few bytes with the build directory. They are link-time figures, **not**
++measurements taken on a board.
++
++At commit b0995fb with rustc 1.100.1 the shield image (driver, `draw_boot`,
++`draw_frame`, font) was under 5 KiB larger than the default one, with no extra
++static RAM. The default image was less than 100 bytes under the 28 KiB
++(28672-byte) flash budget cited in `.cargo/config.toml`, and the shield image
++was over it; the chip has 128 KiB of flash. The script fails if the default
++image has a `shield`, `frdm_shield` or `St7789` symbol.
+ 
+ ## Building and flashing (for a person at the board)
+ 
+@@ -240,7 +240,7 @@ RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
+ Do not use `RUN_FEATURES=shield`: it also goes to chart-bench's reference
+ build, which has no `shield` feature.
+ 
+-The shield image is 4.8 KiB larger than the measurement image. probe-rs
++The shield image is larger than the measurement image ([sizes](#image-sizes)). probe-rs
+ `--preverify` (run.sh) rewrites only the flash sectors that changed. To go
+ back to the measurement image, build and flash without `--features shield`.
+ 

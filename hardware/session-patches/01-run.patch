@@ -1,0 +1,108 @@
+diff --git a/hardware/run.sh b/hardware/run.sh
+--- a/hardware/run.sh
++++ b/hardware/run.sh
+@@ -87,9 +87,19 @@ Check mode (check <board> <logfile> [<reference-file>]):
+   "MISSING <name>" (a reference line absent from the log) or "NOREF <name>" (a
+   log line without a reference line), then a summary. Exits 0 when all lines
+   match, 1 on any DIFF, MISSING or NOREF (or no RUN line at all), 2 on usage
+-  errors. Legacy RUN lines (no board= field) and OK, SCN, OPT, INFO lines are
+-  ignored. Needs no board; only bash, coreutils and awk (and cargo without a
+-  reference file).
++  errors. Legacy RUN lines (no board= field) are not compared.
++  An "ERROR" line and exit 1 also follow from a run that failed or was cut off,
++  wherever it is in the log and even if it was repeated later:
++    - a PANIC or HARDFAULT line
++    - "ERR draw failed", or any ERR line between a RUN line and its END
++    - RUN lines without their END (or END n=<n>)
++  Any other ERR line answers a command that the firmware refused before it ran
++  anything. It is printed as "WARN refused command: ..." and does not change
++  the exit status; send the corrected command. "WARN backend=<log> (reference
++  <ref>)" says that a READY line of the log names another math backend than
++  the reference; that does not change the exit status either.
++  Needs no board; only bash, coreutils and awk (and cargo without a reference
++  file).
+ 
+ Environment:
+   RUN_READY_TIMEOUT  seconds from the start of flashing until READY (900; a full
+@@ -165,8 +175,8 @@ clean() {
+         n = split($0, part, "\r")
+         for (i = 1; i <= n; i++) {
+             s = part[i]
+-            if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END)( |$)/) ||
+-                match(s, /(^|> )(OK|SCN|OPT|PANIC|HARDFAULT)( |$)/)) {
++            if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END|PANIC|HARDFAULT)( |$)/) ||
++                match(s, /(^|> )(OK|SCN|OPT)( |$)/)) {
+                 s = substr(s, RSTART)
+                 sub(/^(> |[ >])/, "", s)
+                 sub(/[ \t]+$/, "", s)
+@@ -238,8 +248,27 @@ check_mode() {
+             if (eq > 1) f[substr(kv[i], 1, eq - 1)] = substr(kv[i], eq + 1)
+         }
+     }
++    function backend(line) {
++        if (line !~ /^READY board=/ || !match(line, / backend=[^ ]+/)) return ""
++        return substr(line, RSTART + 9, RLENGTH - 9)
++    }
++    function error(msg) { print "ERROR " msg; errors++ }
++    # A RUN block is open from its first RUN line to its END.
++    function unfinished() {
++        if (open != "") error("no END after: " open)
++        open = ""
++    }
++    # Whether this RUN line cannot follow the last one in the same block: std
++    # prints each name once, run <n> one configuration with rising i=.
++    function restarts(line, f,    cfg) {
++        if ("board" in f) return !lastboard || (f["name"] in inblock)
++        cfg = line
++        sub(/ i=.*/, "", cfg)
++        return lastboard || cfg != lastcfg || f["i"] + 0 <= lasti
++    }
+     BEGIN { nf = split("name kind n radius ok draw fnv lit", field, " ") }
+     FNR == NR {
++        if (backend($0) != "") refbackend = backend($0)
+         if ($1 == "RUN") {
+             parse($0, r)
+             if (!("name" in r) || !("board" in r)) next
+@@ -250,8 +279,28 @@ check_mode() {
+         }
+         next
+     }
++    # The firmware prints these only before or after a block.
++    $1 ~ /^(READY|OK|SCN|SCENARIO)$/ { unfinished() }
++    backend($0) != "" && refbackend != "" && backend($0) != refbackend && !(backend($0) in warned) {
++        printf "WARN backend=%s (reference %s)\n", backend($0), refbackend
++        warned[backend($0)] = 1
++    }
++    $1 == "PANIC" || $1 == "HARDFAULT" { error("the firmware stopped: " $0); open = "" }
++    $1 == "ERR" {
++        if (open != "" || /^ERR draw failed/) error("failed run: " $0)
++        else print "WARN refused command: " $0
++    }
++    $1 == "END" { open = "" }
+     $1 == "RUN" {
+         parse($0, b)
++        if (open != "" && restarts($0, b)) unfinished()
++        if (open == "") split("", inblock)
++        open = $0
++        lastboard = ("board" in b)
++        if (lastboard) inblock[b["name"]] = 1
++        lastcfg = $0
++        sub(/ i=.*/, "", lastcfg)
++        lasti = b["i"] + 0
+         if (!("board" in b)) next   # legacy RUN line without chart-bench fields
+         nm = ("name" in b) ? b["name"] : "(none)"
+         nlog++
+@@ -271,9 +320,10 @@ check_mode() {
+         if (nref == 0) { print "ERROR the reference has no RUN line"; exit 1 }
+         for (i = 1; i <= nref; i++)
+             if (!(order[i] in seen)) { print "MISSING " order[i]; bad++; missing++ }
+-        if (nlog == 0) print "ERROR the log has no RUN line"
+-        printf "check %s: %d match, %d bad (%d missing)\n", board, good, bad, missing
+-        exit (bad > 0 || nlog == 0) ? 1 : 0
++        unfinished()
++        if (nlog == 0) error("the log has no RUN line")
++        printf "check %s: %d match, %d bad (%d missing), %d errors\n", board, good, bad, missing, errors
++        exit (bad > 0 || errors > 0) ? 1 : 0
+     }' "$tmp/ref" "$tmp/log"
+ }
+ 
