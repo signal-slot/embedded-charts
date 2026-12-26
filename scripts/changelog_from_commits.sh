@@ -5,7 +5,8 @@
 #
 #   list     print the entries by section, each with its commit
 #   missing  print the feat, fix and perf commits, and the commits marked as
-#            breaking ("!" or "BREAKING CHANGE"), that have no entry
+#            breaking ("!" or "BREAKING CHANGE"), that have no entry; also the
+#            breaking commits none of whose entries is a breaking one
 #   write    write one fragment per commit to docs/changelog.d/
 #
 # DIR is the repository to work on (default: the one that holds this script).
@@ -18,19 +19,26 @@
 # message. The commit type gives the section: feat Added, fix Fixed, perf
 # Performance, docs Documentation, any other Changed. A section name at the end
 # of the bold title wins: "- **Title (Fixed):** text". Breaking entries always
-# go to Breaking changes.
+# go to Breaking changes. A commit that is marked as breaking but has no
+# breaking entry, only a plain "Changelog:" block, is named in a warning. Its
+# entries stay in their normal sections until a person moves them.
 #
 # write commits nothing and never changes docs/CHANGELOG.md or an existing
 # fragment. If it fails, docs/changelog.d is as before. Afterwards review the
 # fragments, correct them, and run scripts/changelog_fragments.sh check and
 # assemble. docs/changelog.d/README.md describes these steps.
 #
-# A title that occurs twice: if the title of an entry is already in
-# [Unreleased] or in an earlier entry of the range, both places are printed and
-# write still writes both. Decide which text is right; a later commit can hold
-# the corrected text of an earlier one. Delete the other entry from its
-# fragment (or from docs/CHANGELOG.md), or give one of them a new title.
-# "changelog_fragments.sh check" fails until that is done.
+# A title or text that occurs twice is reported, and write still writes every
+# entry. Entries are compared bullet by bullet. There are two kinds of report:
+#
+#   in the range     both commits are named, and whether the text is the same
+#                    or other. Normally keep the text of the later commit.
+#   in [Unreleased]  of docs/CHANGELOG.md: the entry is a double, or it corrects
+#                    the entry there. Delete a double from its fragment. Put a
+#                    correction in place of the old entry, and delete it from
+#                    its fragment.
+#
+# docs/changelog.d/README.md says more.
 #
 # A faulty block, for example one without a bullet, is printed with its commit,
 # and write writes nothing. Leave that commit out with two runs, first
@@ -161,10 +169,13 @@ gather() {
         return -1
     }
 
-    # The title of an entry, by the rules of changelog_fragments.sh.
+    # The title of an entry, by the rules of changelog_fragments.sh. A prefix
+    # such as "perf: " does not count, before the bold text or at its start.
     function title(s) {
-        if (bold(s) == 1) s = substr(s, bold_from, bold_to - bold_from)
-        else sub(/^- */, "", s)
+        if (bold(s) == 1) {
+            s = substr(s, bold_from, bold_to - bold_from)
+            sub(/^[a-z]+(\([^)]*\))?!?: +/, "", s)
+        } else sub(/^- */, "", s)
         gsub(/[ \t]+/, " ", s)
         sub(/^ /, "", s)
         sub(/ $/, "", s)
@@ -209,7 +220,7 @@ gather() {
     }
 
     # Completes the open entry: title on one line, section, repeated title.
-    function end_entry(    i, k, s, t, name, end, section, text) {
+    function end_entry(    i, k, s, t, name, end, section, text, flat, other, how) {
         if (!size) return
         s = entry[1]
         k = 1
@@ -240,6 +251,7 @@ gather() {
             }
         }
         if (breaking) section = number["Breaking changes"]
+        if (section == number["Breaking changes"]) has_breaking = 1
 
         text = s "\n"
         for (i = k + 1; i <= size; i++) text = text entry[i] "\n"
@@ -252,14 +264,21 @@ gather() {
         if (ENVIRON["CC_MODE"] == "missing") return
         if (t in listed) {
             tell("commit " id ": title already present in [Unreleased] (docs/CHANGELOG.md:" listed[t] "): " shown(t))
+            present++
+        }
+        # The same text is found also when the lines of an entry without a
+        # bold title are broken in other places, which changes its title.
+        flat = text
+        gsub(/[ \t\n]+/, " ", flat)
+        how = ""
+        if (text in same_text) { other = same_text[text]; how = "same text" }
+        else if (flat in same_words) { other = same_words[flat]; how = "same text, other line breaks or spaces" }
+        else if (t in used) { other = used[t]; how = "other text" }
+        if (how != "") {
+            tell("commit " id ": title already used by commit " other " (" how "): " shown(t))
             repeated++
         }
-        if (t in used) {
-            tell("commit " id ": title already used by commit " used[t] (used_text[t] == text ? " (same text)" : " (other text)") ": " shown(t))
-            repeated++
-        }
-        used[t] = id
-        used_text[t] = text
+        used[t] = same_text[text] = same_words[flat] = id
     }
 
     function end_message(    i, j, k, s, mark, wide, squash, tail, known, in_block, bullets, gap, first, base, shift, file, text) {
@@ -271,14 +290,15 @@ gather() {
         marked = type ~ /!:$/
         sub(/[^a-z].*/, "", type)
         split("", found)
-        entries = size = empty = 0
+        entries = size = empty = has_breaking = 0
 
         # "git merge --squash" indents the messages by four spaces.
         squash = 0
         for (i = 1; i <= n; i++) {
             if (squash) sub(/^    /, "", line[i])
             else if (line[i] == "Squashed commit of the following:") squash = 1
-            if (line[i] ~ /^BREAKING[ -]CHANGE:/) marked = 1
+            # Also a footer, or the subject of a commit that was squashed in.
+            if (line[i] ~ /^BREAKING[ -]CHANGE:/ || line[i] ~ /^\* [a-z]+(\([^)]*\))?!: /) marked = 1
         }
 
         # Code blocks: 1 for the line that opens one, 2 for the lines after it.
@@ -361,8 +381,15 @@ gather() {
             if (!entries && (marked || type == "feat" || type == "fix" || type == "perf")) {
                 print id " " shown(subject) (marked ? " [breaking]" : "")
                 absent++
+            } else if (marked && entries && !has_breaking) {
+                print id " " shown(subject) " [breaking, but no breaking entry]"
+                unfiled++
             }
         } else if (entries) {
+            if (marked && !has_breaking) {
+                tell("commit " id ": warning: marked as breaking, but it has no \"Changelog (breaking):\" block; no entry of it is under Breaking changes: " shown(subject))
+                unfiled++
+            }
             text = ""
             for (k = 1; k <= count; k++) {
                 if (!(k in found)) continue
@@ -411,10 +438,14 @@ gather() {
             }
         }
         if (!commits) tell("no commits in " ENVIRON["CC_RANGE"])
-        else if (mode == "missing") tell("commits without an entry: " (absent + 0) " of " commits)
-        else {
+        else if (mode == "missing") {
+            tell("commits without an entry: " (absent + 0) " of " commits)
+            if (unfiled) tell("breaking commits without a breaking entry: " unfiled)
+        } else {
             tell("commits: " commits ", entries: " (total + 0))
-            if (repeated) tell("repeated titles: " repeated "; keep one text of each (see --help)")
+            if (unfiled) tell("breaking commits without a breaking entry: " unfiled)
+            if (repeated) tell("repeated in the range: " repeated "; normally keep the later text (see --help)")
+            if (present) tell("already in [Unreleased]: " present "; each is a double or a correction (see --help)")
         }
         if (faults) tell("faults: " faults " (see --help)")
         close("cat 1>&2")
