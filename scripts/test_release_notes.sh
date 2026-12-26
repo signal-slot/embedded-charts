@@ -94,18 +94,40 @@ awk '
   text
 ' "$root/docs/CHANGELOG.md" > "$work/current.md"
 [ -s "$work/current.md" ] || fail "no section found"
-run "$work/current.md"
-# Relative links come out longer; take the added start off again to compare.
-sed -e "s|](${url%CHANGELOG.md}|](|g" -e "s|](${url%docs/CHANGELOG.md}|](../|g" "$work/out" > "$work/short_links"
-mv "$work/short_links" "$work/out"
-old_step "$work/current.md" > "$work/old"
-if [ "$(size "$work/old")" -le 124000 ]; then
-  echo "newest section: $(size "$work/old") bytes, copied unchanged"
-  same_as_old "$work/current.md"
-else
-  echo "newest section: $(size "$work/old") bytes, shortened to $(size "$work/out")"
-  check_shortened "$work/current.md"
-fi
+
+# real_section FILE: the notes of a section taken from docs/CHANGELOG.md, copied
+# if it fits and shortened if not. $work/full is the whole section with its links
+# rewritten, whose size is what the script goes by.
+real_section() {
+  sed 's/^MAX_BYTES=.*/MAX_BYTES=999999999/' "$script" > "$work/unlimited.sh"
+  bash "$work/unlimited.sh" 9.9.9 "$1" "$url" > "$work/full" 2> "$work/err" ||
+    fail "the script failed without a limit: $(cat "$work/err")"
+  run "$1"
+  [ "$(size "$work/out")" -le "$limit" ] || fail "$(size "$work/out") bytes is over the limit"
+  # Relative links come out longer; take the added start off again to compare.
+  # The closing sentence of shortened notes has its own link, which stays.
+  sed -e "/^These release notes were shortened /!s|](${url%CHANGELOG.md}|](|g" \
+    -e "/^These release notes were shortened /!s|](${url%docs/CHANGELOG.md}|](../|g" \
+    "$work/out" > "$work/short_links"
+  mv "$work/short_links" "$work/out"
+  if [ "$(size "$work/full")" -le 124000 ]; then
+    echo "$case_name: $(size "$work/full") bytes, copied unchanged"
+    same_as_old "$1"
+  else
+    echo "$case_name: $(size "$work/full") bytes, shortened to $(size "$work/out")"
+    check_shortened "$1"
+  fi
+}
+real_section "$work/current.md"
+
+# The same section grown over the limit, however long it is today.
+case_name="newest section, lengthened"
+{
+  cat "$work/current.md"
+  repeat 1800 "$filler"
+} > "$work/lengthened.md"
+real_section "$work/lengthened.md"
+[ "$(size "$work/full")" -gt 124000 ] || fail "not over the limit"
 
 case_name="section over the limit"
 {
