@@ -3309,10 +3309,10 @@ pub type embedded_charts::error::LayoutResult<T> = core::result::Result<T, embed
 pub type embedded_charts::error::RenderResult<T> = core::result::Result<T, embedded_charts::error::RenderError>
 pub mod embedded_charts::fluent
 pub mod embedded_charts::fluent::quick
-pub fn embedded_charts::fluent::quick::bar_chart<C>(&[(f32, f32)]) -> embedded_charts::error::ChartResult<embedded_charts::chart::BarChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
-pub fn embedded_charts::fluent::quick::embedded_line_chart<C>(&[(f32, f32)]) -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
-pub fn embedded_charts::fluent::quick::line_chart<C>(&[(f32, f32)]) -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
-pub fn embedded_charts::fluent::quick::professional_line_chart<C>(&[(f32, f32)]) -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
+pub fn embedded_charts::fluent::quick::bar_chart<C>() -> embedded_charts::error::ChartResult<embedded_charts::chart::BarChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
+pub fn embedded_charts::fluent::quick::embedded_line_chart<C>() -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
+pub fn embedded_charts::fluent::quick::line_chart<C>() -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
+pub fn embedded_charts::fluent::quick::professional_line_chart<C>() -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>> where C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + 'static
 #[non_exhaustive] pub enum embedded_charts::fluent::ChartPreset
 pub embedded_charts::fluent::ChartPreset::Dark
 pub embedded_charts::fluent::ChartPreset::Embedded
@@ -3337,19 +3337,14 @@ impl<C> embedded_charts::fluent::FluentBarChartBuilder<C> where C: core::convert
 pub fn embedded_charts::fluent::FluentBarChartBuilder<C>::bar_width(self, u32) -> Self
 pub fn embedded_charts::fluent::FluentBarChartBuilder<C>::build(self) -> embedded_charts::error::ChartResult<embedded_charts::chart::BarChart<C>>
 pub fn embedded_charts::fluent::FluentBarChartBuilder<C>::color(self, C) -> Self
-pub fn embedded_charts::fluent::FluentBarChartBuilder<C>::data_from_tuples(self, &[(f32, f32)]) -> Self
 pub fn embedded_charts::fluent::FluentBarChartBuilder<C>::preset(self, embedded_charts::fluent::ChartPreset) -> Self
-pub fn embedded_charts::fluent::FluentBarChartBuilder<C>::title(self, &str) -> Self
 pub struct embedded_charts::fluent::FluentLineChartBuilder<C: embedded_graphics_core::pixelcolor::PixelColor>
 impl<C> embedded_charts::fluent::FluentLineChartBuilder<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor + 'static
 pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::build(self) -> embedded_charts::error::ChartResult<embedded_charts::chart::LineChart<C>>
 pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::color(self, C) -> Self
-pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::data_from_tuples(self, &[(f32, f32)]) -> Self
 pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::line_width(self, u32) -> Self
 pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::marker_size(self, u32) -> Self
 pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::preset(self, embedded_charts::fluent::ChartPreset) -> Self
-pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::series(self, &str, &[(f32, f32)]) -> Self
-pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::title(self, &str) -> Self
 pub fn embedded_charts::fluent::FluentLineChartBuilder<C>::with_markers(self) -> Self
 pub mod embedded_charts::grid
 pub mod embedded_charts::grid::builder

@@ -1,13 +1,13 @@
 //! chart-bench's `run_command`, drawing through the one [`Panel`] type.
 //!
-//! `chart_bench::run_command` draws the timed repetitions on its target and
-//! the checksum draw on `HashTarget<target>`, which builds every chart twice
-//! into the image. This copy writes the same lines byte for byte (`ERR`,
-//! `SCENARIO`, `INFO`, `RUN`, `END`; see chart-bench's `run.rs`) but takes
-//! the checksum with [`Panel::start_hash`] on the same type, so each chart
-//! is built once. Only the parser, the scenarios and the profile come from
-//! chart-bench. Nothing here depends on esp-hal, so it can be compared with
-//! `chart_bench::run_command` on the host.
+//! `chart_bench::run_command` draws every repetition on `HashTarget<target>`
+//! (timed ones unhashed), so its charts are built for that type, not for the
+//! [`Panel`] that the switches draw on. This copy writes the same lines byte
+//! for byte (`ERR`, `SCENARIO`, `INFO`, `RUN`, `END`; see chart-bench's
+//! `run.rs`) but draws on the `Panel` itself and takes the checksum with
+//! [`Panel::start_hash`], so each chart is built once. Only the parser, the
+//! scenarios and the profile come from chart-bench. Nothing here depends on
+//! esp-hal, so it can be compared with `chart_bench::run_command` on the host.
 
 use crate::panel::Panel;
 use chart_bench::{

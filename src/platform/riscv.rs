@@ -9,7 +9,6 @@ use crate::data::Point2D;
 pub struct RiscVPlatform;
 
 /// Square root for RV32I without an FPU (fast inverse square root + Newton).
-#[cfg_attr(target_feature = "f", allow(dead_code))]
 fn sqrt_no_fpu(x: f32) -> f32 {
     if x <= 0.0 {
         return 0.0;
@@ -29,17 +28,7 @@ fn sqrt_no_fpu(x: f32) -> f32 {
 
 impl PlatformOptimized for RiscVPlatform {
     fn fast_sqrt(x: f32) -> f32 {
-        // RISC-V often has hardware FPU support
-        #[cfg(target_feature = "f")]
-        {
-            // If F extension is available, use hardware sqrt
-            x.sqrt()
-        }
-
-        #[cfg(not(target_feature = "f"))]
-        {
-            sqrt_no_fpu(x)
-        }
+        sqrt_no_fpu(x)
     }
 
     fn fast_sin(x: f32) -> f32 {

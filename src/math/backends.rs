@@ -179,6 +179,17 @@ impl MathBackend<f32> for LibmBackend {
 }
 
 /// Fixed-point backend using the fixed crate
+///
+/// Values are `I16F16`: steps of 1/65536 between -32768 and just under 32768.
+/// A number outside that range cannot be held, so `to_number` saturates and
+/// `abs`, `floor` or `sqrt` of 40000 work on 32767.99998. Results saturate the
+/// same way.
+///
+/// - `sin` and `cos` are within 0.00002 over the whole range.
+/// - `pow` is exact for integer powers the type can hold and otherwise within
+///   one step plus 0.00001 % for exponents up to 8. A negative base takes only
+///   integer exponents: with a fractional one the result is 0, as for `sqrt` of
+///   a negative number. Zero to a negative power is the largest value.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -235,42 +246,7 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn pow(&self, x: fixed::types::I16F16, y: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Integer power by squaring. I16F16 only holds about ±32768, so the
-        // products saturate instead of overflowing (which panics in debug
-        // builds); the fractional part of `y` is ignored.
-        type F = fixed::types::I16F16;
-        if y == F::ZERO {
-            return F::ONE;
-        }
-
-        let y_int: i32 = y.to_num();
-        if y_int < 0 {
-            // x^-n = 1 / x^n. A result too small to represent divides to
-            // +/-infinity, which saturates to the largest value.
-            let positive = self.pow(x, y.saturating_neg());
-            return F::ONE
-                .checked_div(positive)
-                .unwrap_or(if positive.is_negative() {
-                    F::MIN
-                } else {
-                    F::MAX
-                });
-        }
-
-        let mut result = F::ONE;
-        let mut base = x;
-        let mut exp = y_int as u32;
-
-        while exp > 0 {
-            if exp & 1 == 1 {
-                result = result.saturating_mul(base);
-            }
-            exp >>= 1;
-            if exp > 0 {
-                base = base.saturating_mul(base);
-            }
-        }
-        result
+        fixed::types::I16F16::from_bits(scaled_pow::<{ 1 << 16 }>(x.to_bits(), y.to_bits()))
     }
 
     #[inline]
@@ -307,24 +283,13 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn sin(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // Taylor series approximation for sine, on the angle normalized
-        // to [-π, π]
-        let angle = wrap_angle_fixed(x);
-
-        // sin(x) ≈ x - x³/6 + x⁵/120 - x⁷/5040
-        let x2 = angle * angle;
-        let x3 = x2 * angle;
-        let x5 = x3 * x2;
-        let x7 = x5 * x2;
-
-        angle - x3 / 6 + x5 / 120 - x7 / 5040
+        fixed::types::I16F16::from_bits(round_shift(sin_q30(angle_q28(x)), 14) as i32)
     }
 
     #[inline]
     fn cos(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        // cos(x) = sin(x + π/2); normalize first so the sum cannot overflow
-        let pi_2 = fixed::types::I16F16::from_num(core::f32::consts::FRAC_PI_2); // π/2
-        self.sin(wrap_angle_fixed(x) + pi_2)
+        let quarter_ahead = angle_q28(x) + FRAC_PI_2_Q28;
+        fixed::types::I16F16::from_bits(round_shift(sin_q30(quarter_ahead), 14) as i32)
     }
 
     #[inline]
@@ -427,18 +392,96 @@ impl FixedPointBackend {
     }
 }
 
-/// Normalize an angle in radians to [-π, π) without overflowing, for any
-/// I16F16 value; angles already in [-π, π] are returned unchanged.
+/// An `I16F16` angle in radians with 28 fraction bits, as [`sin_q30`] takes it.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
-fn wrap_angle_fixed(x: fixed::types::I16F16) -> fixed::types::I16F16 {
-    type F = fixed::types::I16F16;
-    let pi = F::from_num(core::f32::consts::PI);
-    if x >= -pi && x <= pi {
-        return x;
+#[inline]
+fn angle_q28(x: fixed::types::I16F16) -> i64 {
+    (x.to_bits() as i64) << 12
+}
+
+/// π/2 with 28 fraction bits.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+const FRAC_PI_2_Q28: i64 = 421_657_428;
+
+/// Reduce an angle with 28 fraction bits to about [-π, π] by whole turns.
+///
+/// A turn is off by less than 3e-10, so even 2.7 million of them (an angle of
+/// 2^24) add up to less than 0.001 radians.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn wrap_angle_q28(angle: i64) -> i64 {
+    const TAU: i64 = 1_686_629_713;
+    if angle.abs() <= 2 * FRAC_PI_2_Q28 {
+        return angle;
     }
-    let pi_bits = pi.to_bits() as i64;
-    let wrapped = (x.to_bits() as i64 + pi_bits).rem_euclid(2 * pi_bits) - pi_bits;
-    F::from_bits(wrapped as i32)
+    let turn = angle % TAU;
+    if turn > TAU / 2 {
+        turn - TAU
+    } else if turn < -TAU / 2 {
+        turn + TAU
+    } else {
+        turn
+    }
+}
+
+/// Sine of an angle in radians with 28 fraction bits; the result has 30.
+///
+/// The angle is folded into [0, π/2], where the Taylor polynomial up to x^11
+/// is off by less than 1e-7.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn sin_q30(angle: i64) -> i64 {
+    // (-1)^n / (2n + 1)! with 30 fraction bits, highest power first.
+    const TAYLOR: [i32; 6] = [-27, 2_959, -213_044, 8_947_849, -178_956_971, 1 << 30];
+
+    let angle = wrap_angle_q28(angle);
+    let mut a = angle.abs();
+    if a > FRAC_PI_2_Q28 {
+        a = 2 * FRAC_PI_2_Q28 - a; // sin(π - a) = sin(a)
+    }
+    let square = (a * a) >> 28;
+    let sine = (a * polynomial_q30(square, 28, &TAYLOR)) >> 28;
+    if angle < 0 {
+        -sine
+    } else {
+        sine
+    }
+}
+
+/// Evaluate a polynomial whose coefficients (highest power first) have 30
+/// fraction bits at `x`, which has `x_bits`. `|x|` and every partial result
+/// must be below 4.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn polynomial_q30(x: i64, x_bits: u32, coefficients: &[i32]) -> i64 {
+    coefficients
+        .iter()
+        .fold(0, |sum, &c| ((sum * x) >> x_bits) + c as i64)
+}
+
+/// `x / 2^bits` rounded to nearest, halves away from zero.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+#[inline]
+fn round_shift(x: i64, bits: u32) -> i64 {
+    let magnitude = (x.abs() + (1 << (bits - 1))) >> bits;
+    if x < 0 {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 /// Clamp raw I16F16 bits held in an `i64` to the `i32` range.
@@ -470,7 +513,154 @@ fn isqrt_u64(n: u64) -> u64 {
     }
 }
 
+/// Base-2 logarithm of `x > 0`, rounded down to 26 fraction bits.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn log2_q26(x: u32) -> i64 {
+    let zeros = x.leading_zeros();
+    // x = m * 2^(31 - zeros) with m in [1, 2), held with 31 fraction bits.
+    // Squaring m doubles its logarithm, which yields one bit at a time.
+    let mut m = x << zeros;
+    let mut log = 31 - zeros as i64;
+    for _ in 0..26 {
+        let square = m as u64 * m as u64;
+        let carry = (square >> 63) as u32;
+        m = (square >> (31 + carry)) as u32;
+        log = (log << 1) | carry as i64;
+    }
+    log
+}
+
+/// `2^f` for a fraction `f` in [0, 1) with 26 fraction bits; the result, in
+/// [1, 2), has 30.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn exp2_fraction_q30(f: i64) -> i64 {
+    // ln(2)^n / n! with 30 fraction bits, highest power first.
+    const TAYLOR: [i32; 10] = [
+        109,
+        1_419,
+        16_377,
+        165_394,
+        1_431_680,
+        10_327_387,
+        59_597_083,
+        257_941_248,
+        744_261_118,
+        1 << 30,
+    ];
+    polynomial_q30(f, 26, &TAYLOR)
+}
+
+/// `x^y` for numbers held as integers scaled by `SCALE`, saturating to the
+/// `i32` range.
+///
+/// Integer powers that the type can hold are exact. Every other power of a
+/// positive base is `2^(y * log2(x))`, with a relative error of about
+/// `2e-8 * (1 + |y|)` before rounding to nearest. A negative base takes only
+/// integer exponents; with a fractional one the result is 0. A zero base with
+/// a negative exponent gives the largest value.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn scaled_pow<const SCALE: i64>(x: i32, y: i32) -> i32 {
+    // Magnitudes are capped here, so that `i32::MIN` can still be reached.
+    const CAP: i64 = 1 << 31;
+
+    let scale = SCALE as i32;
+    if y == 0 {
+        return scale;
+    }
+    let is_integer = y % scale == 0;
+    if x < 0 && !is_integer {
+        return 0;
+    }
+    if x == 0 {
+        return if y < 0 { i32::MAX } else { 0 };
+    }
+
+    let base = x.unsigned_abs();
+    let exact = if is_integer {
+        exact_scaled_pow::<SCALE>(base, y / scale)
+    } else {
+        None
+    };
+    let magnitude = exact.unwrap_or_else(|| {
+        // Both factors are below 2^31.
+        let log = y as i64 * (log2_q26(base) - log2_q26(scale as u32)) / SCALE;
+        let mantissa = exp2_fraction_q30(log & ((1 << 26) - 1)) * SCALE;
+        // The value is mantissa * 2^(log >> 26 - 30).
+        let shift = 30 - (log >> 26);
+        if shift < 1 {
+            CAP
+        } else if shift > 62 {
+            0
+        } else {
+            ((mantissa + (1 << (shift - 1))) >> shift).min(CAP)
+        }
+    });
+
+    let odd = (y / scale) % 2 != 0;
+    let signed = if x < 0 && odd { -magnitude } else { magnitude };
+    signed.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+/// `base^n` by squaring, or `None` if a product does not fit the scaled type
+/// exactly.
+#[cfg(any(
+    feature = "fixed-point",
+    feature = "cordic-math",
+    feature = "integer-math"
+))]
+fn exact_scaled_pow<const SCALE: i64>(base: u32, n: i32) -> Option<i64> {
+    let multiply = |a: i64, b: i64| {
+        let product = a * b;
+        (product % SCALE == 0 && product <= SCALE << 31).then_some(product / SCALE)
+    };
+
+    let mut base = base as i64;
+    if n < 0 {
+        // x^-n = (1 / x)^n
+        if SCALE * SCALE % base != 0 {
+            return None;
+        }
+        base = SCALE * SCALE / base;
+        if base > 1 << 31 {
+            return None;
+        }
+    }
+    let mut exp = n.unsigned_abs();
+    let mut result = SCALE;
+    loop {
+        if exp & 1 == 1 {
+            result = multiply(result, base)?;
+        }
+        exp >>= 1;
+        if exp == 0 {
+            return Some(result);
+        }
+        base = multiply(base, base)?;
+    }
+}
+
 /// Integer-only backend for the most constrained environments
+///
+/// Values are `i32` thousandths: steps of 0.001 between about -2 147 483 and
+/// 2 147 483. Results outside that range saturate.
+///
+/// - `sin` and `cos` take milliradians and are within one step (0.001).
+/// - `pow` is exact for integer powers the type can hold and otherwise within
+///   one step plus 0.00001 % for exponents up to 8. A negative base takes only
+///   integer exponents: with a fractional one the result is 0, as for `sqrt` of
+///   a negative number. Zero to a negative power is the largest value.
 #[cfg(feature = "integer-math")]
 pub struct IntegerBackend;
 
@@ -509,6 +699,20 @@ fn integer_ln_micro(x: i32) -> Option<i64> {
 #[inline]
 fn round_div(a: i64, b: i64) -> i64 {
     (a + a.signum() * (b / 2)) / b
+}
+
+/// A `Number` in milliradians as an angle with 28 fraction bits.
+#[cfg(feature = "integer-math")]
+#[inline]
+fn integer_angle_q28(x: i32) -> i64 {
+    ((x as i64) << 28) / INTEGER_SCALE as i64
+}
+
+/// A value with 30 fraction bits as a `Number` scaled by 1000.
+#[cfg(feature = "integer-math")]
+#[inline]
+fn integer_from_q30(x: i64) -> i32 {
+    round_div(x * INTEGER_SCALE as i64, 1 << 30) as i32
 }
 
 /// Clamp an `i64` to the `i32` range, keeping it as `i64`.
@@ -575,37 +779,7 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn pow(&self, x: i32, y: i32) -> i32 {
-        // x and y are scaled by 1000; the fractional part of y is ignored
-        // (truncated toward zero). Products are formed in i64 and saturate
-        // to the i32 range.
-        let scale = INTEGER_SCALE as i64;
-        let n = y / INTEGER_SCALE;
-        if n == 0 {
-            return INTEGER_SCALE;
-        }
-
-        let mut result = scale;
-        let mut base = x as i64;
-        let mut exp = n.unsigned_abs();
-        while exp > 0 {
-            if exp & 1 == 1 {
-                result = saturate_i32(result * base / scale);
-            }
-            exp >>= 1;
-            if exp > 0 {
-                base = saturate_i32(base * base / scale);
-            }
-        }
-
-        if n < 0 {
-            // x^-n = 1 / x^n; too small a power divides to +/-infinity,
-            // which saturates.
-            if result == 0 {
-                return i32::MAX;
-            }
-            return saturate_i32(scale * scale / result) as i32;
-        }
-        result as i32
+        scaled_pow::<{ INTEGER_SCALE as i64 }>(x, y)
     }
 
     #[inline]
@@ -628,39 +802,14 @@ impl MathBackend<i32> for IntegerBackend {
 
     #[inline]
     fn sin(&self, x: i32) -> i32 {
-        // Very rough integer sine approximation using lookup table
-        // Input is assumed to be in milliradians (radians * 1000)
-        let pi_1000 = 3142; // π * 1000
-        let two_pi_1000 = 6284; // 2π * 1000
-
-        // Normalize to [0, 2π)
-        let mut angle = x % two_pi_1000;
-        if angle < 0 {
-            angle += two_pi_1000;
-        }
-
-        // Simple piecewise linear approximation
-        if angle <= pi_1000 / 2 {
-            // First quadrant: sin increases from 0 to 1
-            (angle * 1000) / (pi_1000 / 2)
-        } else if angle <= pi_1000 {
-            // Second quadrant: sin decreases from 1 to 0
-            ((pi_1000 - angle) * 1000) / (pi_1000 / 2)
-        } else if angle <= 3 * pi_1000 / 2 {
-            // Third quadrant: sin decreases from 0 to -1
-            -((angle - pi_1000) * 1000) / (pi_1000 / 2)
-        } else {
-            // Fourth quadrant: sin increases from -1 to 0
-            -((two_pi_1000 - angle) * 1000) / (pi_1000 / 2)
-        }
+        // Angles are in milliradians: radians * 1000.
+        integer_from_q30(sin_q30(integer_angle_q28(x)))
     }
 
     #[inline]
     fn cos(&self, x: i32) -> i32 {
-        // cos(x) = sin(x + π/2). `sin` reduces modulo 2π anyway; reducing
-        // first keeps the sum in range.
-        let pi_2_1000 = 1571; // π/2 * 1000
-        self.sin(x % 6284 + pi_2_1000)
+        // cos(x) = sin(x + π/2)
+        integer_from_q30(sin_q30(integer_angle_q28(x) + FRAC_PI_2_Q28))
     }
 
     #[inline]
@@ -806,30 +955,18 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     fn sin(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
         // Use CORDIC for trigonometric functions, on the angle normalized
         // to [-π, π]
-        let (sin_val, _cos_val) = cordic::sin_cos(wrap_angle_fixed(x));
-        sin_val
+        cordic_sin_cos(angle_q28(x)).0
     }
 
     #[inline]
     fn cos(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let (_sin_val, cos_val) = cordic::sin_cos(wrap_angle_fixed(x));
-        cos_val
+        cordic_sin_cos(angle_q28(x)).1
     }
 
     #[inline]
     fn tan(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        let sin_x = self.sin(x);
-        let cos_x = self.cos(x);
-
-        if cos_x.abs() < fixed::types::I16F16::from_num(0.001) {
-            if sin_x >= fixed::types::I16F16::ZERO {
-                fixed::types::I16F16::from_num(100.0)
-            } else {
-                fixed::types::I16F16::from_num(-100.0)
-            }
-        } else {
-            sin_x / cos_x
-        }
+        let (sin_x, cos_x) = cordic_sin_cos(angle_q28(x));
+        cordic_tan(sin_x, cos_x)
     }
 
     #[inline]
@@ -850,21 +987,71 @@ impl MathBackend<fixed::types::I16F16> for CordicBackend {
     }
 }
 
-/// `f32` adapter for the CORDIC backend.
+/// Tangent from sine and cosine, ±100 where the cosine is about zero.
+#[cfg(feature = "cordic-math")]
+fn cordic_tan(sin_x: fixed::types::I16F16, cos_x: fixed::types::I16F16) -> fixed::types::I16F16 {
+    if cos_x.abs() < fixed::types::I16F16::from_num(0.001) {
+        if sin_x >= fixed::types::I16F16::ZERO {
+            fixed::types::I16F16::from_num(100.0)
+        } else {
+            fixed::types::I16F16::from_num(-100.0)
+        }
+    } else {
+        sin_x / cos_x
+    }
+}
+
+/// CORDIC sine and cosine of an angle in radians with 28 fraction bits.
+#[cfg(feature = "cordic-math")]
+fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
+    let wrapped = round_shift(wrap_angle_q28(angle), 12);
+    cordic::sin_cos(fixed::types::I16F16::from_bits(wrapped as i32))
+}
+
+/// `f32` operations of the CORDIC backend.
 ///
-/// With `cordic-math` as the active backend, [`crate::math::Number`] is `f32`;
-/// these operations convert to `I16F16` (saturating), run the CORDIC/fixed-point
-/// implementation above and convert back.
+/// With `cordic-math` as the active backend, [`crate::math::Number`] is `f32`.
+/// Nothing saturates at the `I16F16` range: every function takes any finite
+/// `f32`.
+///
+/// - `sin` and `cos` run CORDIC in `I16F16` on the angle reduced to one turn and
+///   are within 0.0004. Above 2^24 radians neighbouring `f32` values are more
+///   than one radian apart, so the result has no meaning there. `tan` is their
+///   quotient, and ±100 where the cosine is below 0.001.
+/// - `pow`, `sqrt`, `ln` and `log10` are within a few units in the last place
+///   for moderate exponents. A power below about 1e-38 gives 0 and one above
+///   the `f32` range gives infinity.
+/// - `sqrt` of a negative number is 0, as is `pow` of a negative base with a
+///   fractional exponent; `ln` and `log10` give -100 for zero and below.
+/// - NaN in gives NaN out.
 #[cfg(feature = "cordic-math")]
 impl MathBackend<f32> for CordicBackend {
     #[inline]
     fn sqrt(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::sqrt(self, v))
+        if x <= 0.0 {
+            return 0.0;
+        }
+        if !x.is_finite() {
+            return x;
+        }
+        // x = mantissa * 2^exponent with an even exponent; 30 more bits make
+        // the integer root more precise than an f32.
+        let (mut mantissa, mut exponent) = f32_parts(x);
+        if exponent % 2 != 0 {
+            mantissa <<= 1;
+            exponent -= 1;
+        }
+        let root = isqrt_u64((mantissa as u64) << 30);
+        root as f32 * f32_exp2(exponent / 2 - 15)
     }
 
     #[inline]
     fn abs(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::abs(self, v))
+        if x < 0.0 {
+            -x
+        } else {
+            x
+        }
     }
 
     #[inline]
@@ -887,42 +1074,83 @@ impl MathBackend<f32> for CordicBackend {
 
     #[inline]
     fn floor(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::floor(self, v))
+        super::floor_f32(x)
     }
 
     #[inline]
     fn ceil(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::ceil(self, v))
+        -super::floor_f32(-x)
     }
 
     #[inline]
     fn pow(&self, x: f32, y: f32) -> f32 {
-        cordic_f32_binary(x, y, |a, b| MathBackend::pow(self, a, b))
+        if x.is_nan() || y.is_nan() {
+            return f32::NAN;
+        }
+        if y == 0.0 {
+            return 1.0;
+        }
+        if y == super::floor_f32(y) {
+            // Integer power by squaring. From 2^24 on every f32 is even, and
+            // so is the cap.
+            let mut exp = (y.abs() as u32).min(1 << 30);
+            let (mut result, mut base) = (1.0, x);
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    result *= base;
+                }
+                base *= base;
+                exp >>= 1;
+            }
+            return if y < 0.0 { 1.0 / result } else { result };
+        }
+        if x <= 0.0 {
+            return if x == 0.0 && y < 0.0 {
+                f32::INFINITY
+            } else {
+                0.0
+            };
+        }
+
+        // x^y = 2^(y * log2(x)). The product is at most 128 * f32::MAX; the
+        // cast saturates.
+        let log = (y * f32_log2_q26(x) as f32) as i64;
+        let exponent = log >> 26;
+        if exponent > 127 {
+            f32::INFINITY
+        } else if exponent < -126 {
+            0.0
+        } else {
+            let mantissa = exp2_fraction_q30(log & ((1 << 26) - 1));
+            mantissa as f32 * f32_exp2(-30) * f32_exp2(exponent as i32)
+        }
     }
 
     #[inline]
     fn ln(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::ln(self, v))
+        const LN_2_Q30: i64 = 744_261_118;
+        cordic_f32_log(x, LN_2_Q30)
     }
 
     #[inline]
     fn log10(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::log10(self, v))
+        const LOG10_2_Q30: i64 = 323_228_497;
+        cordic_f32_log(x, LOG10_2_Q30)
     }
 
     #[inline]
     fn sin(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::sin(self, v))
+        cordic_f32_trig(x, |sin_x, _| sin_x)
     }
 
     #[inline]
     fn cos(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::cos(self, v))
+        cordic_f32_trig(x, |_, cos_x| cos_x)
     }
 
     #[inline]
     fn tan(&self, x: f32) -> f32 {
-        cordic_f32_unary(x, |v| MathBackend::tan(self, v))
+        cordic_f32_trig(x, cordic_tan)
     }
 
     #[inline]
@@ -937,35 +1165,76 @@ impl MathBackend<f32> for CordicBackend {
 
     #[inline]
     fn atan2(&self, y: f32, x: f32) -> f32 {
-        cordic_f32_binary(y, x, |a, b| MathBackend::atan2(self, a, b))
+        if y.is_nan() || x.is_nan() {
+            return f32::NAN;
+        }
+        // Only the ratio matters: scale both so that the larger one is in
+        // [2^13, 2^14), which I16F16 holds with full precision.
+        let largest = y.abs().max(x.abs());
+        if largest == 0.0 || !largest.is_finite() {
+            let to_fixed = fixed::types::I16F16::saturating_from_num::<f32>;
+            return FixedPointBackend.atan2(to_fixed(y), to_fixed(x)).to_num();
+        }
+        let (_, exponent) = f32_parts(largest);
+        let scale = f32_exp2((-10 - exponent).min(127));
+        let to_fixed = |v: f32| fixed::types::I16F16::from_num(v * scale);
+        FixedPointBackend.atan2(to_fixed(y), to_fixed(x)).to_num()
     }
 }
 
+/// A function of the CORDIC sine and cosine of an `f32` angle.
 #[cfg(feature = "cordic-math")]
-#[inline]
-fn cordic_f32_unary(x: f32, f: impl FnOnce(fixed::types::I16F16) -> fixed::types::I16F16) -> f32 {
-    // `saturating_from_num` panics on NaN; NaN in gives NaN out, as with f32.
+fn cordic_f32_trig(
+    x: f32,
+    f: impl FnOnce(fixed::types::I16F16, fixed::types::I16F16) -> fixed::types::I16F16,
+) -> f32 {
     if x.is_nan() {
         return f32::NAN;
     }
-    f(fixed::types::I16F16::saturating_from_num(x)).to_num::<f32>()
+    // Exact for every f32 that has a meaningful sine; the cast saturates, and
+    // `max` keeps the value negatable.
+    let angle = ((x * (1u32 << 28) as f32) as i64).max(-i64::MAX);
+    let (sin_x, cos_x) = cordic_sin_cos(angle);
+    f(sin_x, cos_x).to_num()
 }
 
+/// `factor * log2(x)`, `factor` having 30 fraction bits; -100 for `x <= 0`.
+#[cfg(feature = "cordic-math")]
+fn cordic_f32_log(x: f32, factor: i64) -> f32 {
+    if x <= 0.0 {
+        return -100.0; // Approximate -infinity
+    }
+    if !x.is_finite() {
+        return x;
+    }
+    // |log2(x)| < 150, so the product stays below 2^63 for factors up to
+    // ln(2). Rounding only once makes the logarithm of a power of ten exact.
+    (f32_log2_q26(x) * factor) as f32 * f32_exp2(-56)
+}
+
+/// Base-2 logarithm of a positive, finite `f32`, with 26 fraction bits.
+#[cfg(feature = "cordic-math")]
+fn f32_log2_q26(x: f32) -> i64 {
+    let (mantissa, exponent) = f32_parts(x);
+    log2_q26(mantissa) + ((exponent as i64) << 26)
+}
+
+/// `(m, e)` with `x = m * 2^e` for a positive, finite `f32`.
+#[cfg(feature = "cordic-math")]
+fn f32_parts(x: f32) -> (u32, i32) {
+    let bits = x.to_bits();
+    let fraction = bits & 0x007f_ffff;
+    match (bits >> 23) as i32 {
+        0 => (fraction, -149), // subnormal
+        exponent => (fraction | 0x0080_0000, exponent - 150),
+    }
+}
+
+/// `2^e` for `e` in -126..=127.
 #[cfg(feature = "cordic-math")]
 #[inline]
-fn cordic_f32_binary(
-    a: f32,
-    b: f32,
-    f: impl FnOnce(fixed::types::I16F16, fixed::types::I16F16) -> fixed::types::I16F16,
-) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        return f32::NAN;
-    }
-    f(
-        fixed::types::I16F16::saturating_from_num(a),
-        fixed::types::I16F16::saturating_from_num(b),
-    )
-    .to_num::<f32>()
+fn f32_exp2(e: i32) -> f32 {
+    f32::from_bits(((e + 127) as u32) << 23)
 }
 
 // Default backend selection with priority order

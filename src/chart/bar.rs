@@ -113,7 +113,7 @@
 //! # Ok::<(), embedded_charts::error::ChartError>(())
 //! ```
 
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
+use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use crate::style::BorderStyle;
@@ -844,10 +844,13 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
-        if let Ok(title_string) = heapless::String::try_from(title) {
-            self.config.title = Some(title_string);
-        }
+        self.config.title = Some(shortened_title(title));
         self
     }
 
@@ -880,51 +883,6 @@ where
 {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use embedded_graphics::pixelcolor::Rgb565;
-
-    #[test]
-    fn test_bar_chart_creation() {
-        let chart: BarChart<Rgb565> = BarChart::new();
-        assert_eq!(chart.orientation(), BarOrientation::Vertical);
-        assert!(!chart.style().stacked);
-    }
-
-    #[test]
-    fn test_bar_chart_builder() {
-        let chart: BarChart<Rgb565> = BarChart::builder()
-            .orientation(BarOrientation::Horizontal)
-            .colors(&[Rgb565::RED, Rgb565::BLUE])
-            .bar_width(BarWidth::Fixed(30))
-            .spacing(5)
-            .with_title("Test Bar Chart")
-            .build()
-            .unwrap();
-
-        assert_eq!(chart.orientation(), BarOrientation::Horizontal);
-        assert_eq!(chart.style().bar_colors.len(), 2);
-        assert_eq!(chart.style().spacing, 5);
-        assert_eq!(
-            chart.config().title.as_ref().map(|s| s.as_str()),
-            Some("Test Bar Chart")
-        );
-    }
-
-    #[test]
-    fn test_bar_width_types() {
-        assert_eq!(BarWidth::Fixed(20), BarWidth::Fixed(20));
-
-        let percentage = BarWidth::Percentage(0.8);
-        if let BarWidth::Percentage(pct) = percentage {
-            assert_eq!(pct, 0.8);
-        }
-
-        assert_eq!(BarWidth::Auto, BarWidth::Auto);
     }
 }
 
@@ -1158,6 +1116,11 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
         self.base_builder = self.base_builder.with_title(title);
         self
@@ -1184,5 +1147,50 @@ where
 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_graphics::pixelcolor::Rgb565;
+
+    #[test]
+    fn test_bar_chart_creation() {
+        let chart: BarChart<Rgb565> = BarChart::new();
+        assert_eq!(chart.orientation(), BarOrientation::Vertical);
+        assert!(!chart.style().stacked);
+    }
+
+    #[test]
+    fn test_bar_chart_builder() {
+        let chart: BarChart<Rgb565> = BarChart::builder()
+            .orientation(BarOrientation::Horizontal)
+            .colors(&[Rgb565::RED, Rgb565::BLUE])
+            .bar_width(BarWidth::Fixed(30))
+            .spacing(5)
+            .with_title("Test Bar Chart")
+            .build()
+            .unwrap();
+
+        assert_eq!(chart.orientation(), BarOrientation::Horizontal);
+        assert_eq!(chart.style().bar_colors.len(), 2);
+        assert_eq!(chart.style().spacing, 5);
+        assert_eq!(
+            chart.config().title.as_ref().map(|s| s.as_str()),
+            Some("Test Bar Chart")
+        );
+    }
+
+    #[test]
+    fn test_bar_width_types() {
+        assert_eq!(BarWidth::Fixed(20), BarWidth::Fixed(20));
+
+        let percentage = BarWidth::Percentage(0.8);
+        if let BarWidth::Percentage(pct) = percentage {
+            assert_eq!(pct, 0.8);
+        }
+
+        assert_eq!(BarWidth::Auto, BarWidth::Auto);
     }
 }

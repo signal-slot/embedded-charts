@@ -436,6 +436,32 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// Push multiple values efficiently
     ///
     /// Treats the [`bounds`](Self::bounds) like [`push`](Self::push).
+    ///
+    /// Returns the number of values accepted, which is not the number stored at
+    /// the end. In [`Overwrite`](OverflowMode::Overwrite) and
+    /// [`Callback`](OverflowMode::Callback) mode the whole iterator is taken and
+    /// the number can be larger than the capacity, because newer values evict
+    /// older ones. In [`Reject`](OverflowMode::Reject) mode it stops at the
+    /// first value that is refused and returns `Ok` with the count so far: no
+    /// error is reported, that value is dropped, and nothing more is taken from
+    /// the iterator. With a capacity of 0 every value is refused, so the result
+    /// is `Ok(0)` in every mode.
+    ///
+    /// ```
+    /// use embedded_charts::data::{OverflowMode, Point2D, RingBuffer, RingBufferConfig};
+    ///
+    /// let points = [1.0, 2.0, 3.0].map(|x| Point2D::new(x, x));
+    ///
+    /// let mut overwrite = RingBuffer::<Point2D, 2>::new();
+    /// assert_eq!(overwrite.extend(points)?, 3);
+    /// assert_eq!(overwrite.len(), 2);
+    ///
+    /// let config = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
+    /// let mut reject = RingBuffer::<Point2D, 2>::with_config(config);
+    /// assert_eq!(reject.extend(points)?, 2);
+    /// assert_eq!(reject.len(), 2);
+    /// # Ok::<(), embedded_charts::error::ChartError>(())
+    /// ```
     pub fn extend<I>(&mut self, iter: I) -> ChartResult<usize>
     where
         I: IntoIterator<Item = T>,
@@ -684,6 +710,10 @@ impl<const N: usize> RingBuffer<Point2D, N> {
 
     /// Calculate moving average over the newest n points (time order, see
     /// [`recent`](Self::recent))
+    ///
+    /// The coordinates are summed in `f32` before dividing, so values near
+    /// `f32::MAX` can overflow: the average of two points with
+    /// `x == f32::MAX` has an infinite `x`.
     pub fn moving_average(&self, window_size: usize) -> Option<Point2D> {
         let window_size = window_size.min(self.len());
         if window_size == 0 {
@@ -747,16 +777,23 @@ impl<const N: usize> RingBuffer<Point2D, N> {
 
     /// Get the rate of change from the oldest to the newest point (time order)
     ///
-    /// `None` when the buffer is empty, when both points have the same `x`
-    /// (as with a single point), or when the result is not finite (a NaN
-    /// coordinate, or a quotient too large for `f32`). However close two
-    /// different `x` values are, the rate is returned.
+    /// The slope `(newest.y - oldest.y) / (newest.x - oldest.x)`. Any `x`
+    /// difference other than zero counts, however small.
+    ///
+    /// `None` when
+    /// - the buffer holds fewer than two points,
+    /// - both points have the same `x`,
+    /// - the `x` difference is not finite: either `x` is NaN or infinite, or
+    ///   the difference overflows `f32`, as from `-f32::MAX` to `f32::MAX`, or
+    /// - the slope is not finite: a `y` is NaN or infinite, or the quotient or
+    ///   the `y` difference is too large for `f32`.
     pub fn rate_of_change(&self) -> Option<f32> {
         let oldest = self.peek()?;
         let newest = self.peek_newest()?;
 
+        // With a single point both ends are the same, so `dx` is 0 or NaN.
         let dx = newest.x - oldest.x;
-        if dx == 0.0 {
+        if dx == 0.0 || !dx.is_finite() {
             return None;
         }
         Some((newest.y - oldest.y) / dx).filter(|rate| rate.is_finite())

@@ -7,7 +7,7 @@
 use crate::animation::Interpolatable;
 #[cfg(feature = "animations")]
 use crate::chart::traits::AnimatedChart;
-use crate::chart::traits::{Chart, ChartConfig, Margins};
+use crate::chart::traits::{shortened_title, Chart, ChartConfig, Margins};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
 use embedded_graphics::{
@@ -79,6 +79,14 @@ where
 }
 
 /// Multi-layer data structure for stacked charts
+///
+/// The value is large, because every layer holds its points inline: with layer
+/// capacity `L` (always 8) and series capacity `N`, `f32` points take about
+/// `L * (8 * N + 82) + 12` bytes on a 32-bit target, which is 17052 bytes for
+/// 8 layers of 256 points (measured on `thumbv6m`; slightly more on 64-bit).
+/// The size does not depend on how many layers or points are in use. On small
+/// boards fill it in place, or in a `static`, instead of returning it by value
+/// from a function, which can hold two copies at once.
 #[derive(Debug, Clone)]
 pub struct StackedData<T: Copy + Clone + DataPoint, const N: usize> {
     /// Multiple data series, one for each stack layer
@@ -353,8 +361,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> DataSeries for StackedData<T, 
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedBarChart<C: PixelColor> {
-    /// Current animated data (interpolated cumulative values)
-    current_data: Option<StackedData<crate::data::point::Point2D, 256>>,
     /// Chart configuration
     config: ChartConfig<C>,
     /// Bar width configuration
@@ -390,7 +396,6 @@ where
     /// Create a new animated stacked bar chart
     pub fn new() -> Self {
         Self {
-            current_data: None,
             config: ChartConfig::default(),
             bar_width: StackedBarWidth::Auto,
             spacing: 5,
@@ -527,11 +532,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use animated data if available, otherwise use provided data.
-        // Borrowed, not cloned: a StackedData<Point2D, 256> is ~17 KiB.
-        let render_data = self.current_data.as_ref().unwrap_or(data);
-
-        self.draw_stacked_bars(render_data, config, viewport, target)
+        self.draw_stacked_bars(data, config, viewport, target)
     }
 }
 
@@ -728,9 +729,13 @@ where
     /// Set the chart title
     ///
     /// Stored in the chart's config: `draw` uses it only when
-    /// `chart.config()` is the config passed to it.
+    /// `chart.config()` is the config passed to it. This chart does not draw
+    /// the title.
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
     pub fn with_title(mut self, title: &str) -> Self {
-        self.config.title = heapless::String::try_from(title).ok();
+        self.config.title = Some(shortened_title(title));
         self
     }
 
@@ -778,8 +783,6 @@ where
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
 pub struct AnimatedStackedLineChart<C: PixelColor> {
-    /// Current animated data (interpolated cumulative values)
-    current_data: Option<StackedData<crate::data::point::Point2D, 256>>,
     /// Chart configuration
     config: ChartConfig<C>,
     /// Requested line smoothing; stored but not used yet
@@ -797,7 +800,6 @@ where
     /// Create a new animated stacked line chart
     pub fn new() -> Self {
         Self {
-            current_data: None,
             config: ChartConfig::default(),
             smooth_lines: false,
             line_width: 2,
@@ -875,11 +877,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use animated data if available, otherwise use provided data.
-        // Borrowed, not cloned: a StackedData<Point2D, 256> is ~17 KiB.
-        let render_data = self.current_data.as_ref().unwrap_or(data);
-
-        self.draw_stacked_areas(render_data, config, viewport, target)
+        self.draw_stacked_areas(data, config, viewport, target)
     }
 }
 
@@ -1184,9 +1182,13 @@ where
     /// Set the chart title
     ///
     /// Stored in the chart's config: `draw` uses it only when
-    /// `chart.config()` is the config passed to it.
+    /// `chart.config()` is the config passed to it. This chart does not draw
+    /// the title.
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
     pub fn with_title(mut self, title: &str) -> Self {
-        self.config.title = heapless::String::try_from(title).ok();
+        self.config.title = Some(shortened_title(title));
         self
     }
 

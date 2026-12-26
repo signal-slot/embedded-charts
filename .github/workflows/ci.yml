@@ -6,10 +6,11 @@ on:
   pull_request:
     branches: [ main, develop ]
 
-# A newer push to the same pull request replaces the older run; runs for
-# pushes to main are never cancelled.
+# A newer push to the same pull request replaces the older run. A run in
+# progress on main finishes, and only the newest waiting run is kept, so some
+# intermediate commits on main get no run of their own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

@@ -202,6 +202,13 @@ where
     }
 
     /// Add an entry to the legend
+    ///
+    /// The legend holds at most 8 entries, visible and hidden ones together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if the legend already has 8
+    /// entries. The legend stays unchanged, and `entry` is dropped.
     pub fn add_entry(&mut self, entry: CompactLegendEntry<C>) -> ChartResult<()> {
         self.entries
             .push(entry)
@@ -232,6 +239,14 @@ where
         &mut self.entries
     }
 
+    /// Add an entry to the legend
+    ///
+    /// The legend holds at most 8 entries, visible and hidden ones together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if the legend already has 8
+    /// entries. The legend stays unchanged, and `entry` is dropped.
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
@@ -290,6 +305,36 @@ pub struct CompactLegendEntry<C: PixelColor> {
 
 impl<C: PixelColor> CompactLegendEntry<C> {
     /// Create a new compact legend entry
+    ///
+    /// The label holds at most 16 bytes of UTF-8. The limit counts bytes, not
+    /// characters, so a label with non-ASCII characters fits fewer of them.
+    /// A longer label is refused, not truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if `label` is longer than 16
+    /// bytes. No entry is created.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use embedded_charts::error::ChartError;
+    /// use embedded_charts::legend::types::{CompactLegendEntry, LegendEntryType};
+    /// use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+    ///
+    /// let bar = LegendEntryType::Bar {
+    ///     color: Rgb565::RED,
+    ///     border_color: None,
+    ///     border_width: 0,
+    /// };
+    /// // 8 characters of 2 bytes each fill the 16 bytes.
+    /// assert!(CompactLegendEntry::new("éééééééé", bar.clone()).is_ok());
+    /// // 9 characters are 18 bytes.
+    /// assert!(matches!(
+    ///     CompactLegendEntry::new("ééééééééé", bar),
+    ///     Err(ChartError::InvalidConfiguration)
+    /// ));
+    /// ```
     pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
         let mut label_string = heapless::String::new();
         label_string
@@ -352,6 +397,13 @@ where
     }
 
     /// Add an entry to the legend
+    ///
+    /// The legend holds at most 12 entries, visible and hidden ones together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if the legend already has 12
+    /// entries. The legend stays unchanged, and `entry` is dropped.
     pub fn add_entry(&mut self, entry: CustomLegendEntry<C>) -> ChartResult<()> {
         self.entries
             .push(entry)
@@ -382,6 +434,14 @@ where
         &mut self.entries
     }
 
+    /// Add an entry to the legend
+    ///
+    /// The legend holds at most 12 entries, visible and hidden ones together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if the legend already has 12
+    /// entries. The legend stays unchanged, and `entry` is dropped.
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
@@ -453,6 +513,15 @@ pub struct CustomLegendEntry<C: PixelColor> {
 
 impl<C: PixelColor> CustomLegendEntry<C> {
     /// Create a new custom legend entry
+    ///
+    /// The label holds at most 32 bytes of UTF-8. The limit counts bytes, not
+    /// characters, so a label with non-ASCII characters fits fewer of them.
+    /// A longer label is refused, not truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if `label` is longer than 32
+    /// bytes. No entry is created.
     pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
         let mut label_string = heapless::String::new();
         label_string
@@ -518,6 +587,14 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
         &mut self.entries
     }
 
+    /// Add an entry to the legend
+    ///
+    /// The legend holds at most 16 entries, visible and hidden ones together.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if the legend already has 16
+    /// entries. The legend stays unchanged, and `entry` is dropped.
     fn add_entry(&mut self, entry: Self::Entry) -> ChartResult<()> {
         self.entries
             .push(entry)
@@ -599,6 +676,15 @@ impl<C: PixelColor> Legend<C> for StandardLegend<C> {
 // Implementation for StandardLegendEntry
 impl<C: PixelColor> StandardLegendEntry<C> {
     /// Create a new standard legend entry
+    ///
+    /// The label holds at most 64 bytes of UTF-8. The limit counts bytes, not
+    /// characters, so a label with non-ASCII characters fits fewer of them.
+    /// A longer label is refused, not truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if `label` is longer than 64
+    /// bytes. No entry is created.
     pub fn new(label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
         let label_string = heapless::String::try_from(label)
             .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
@@ -616,6 +702,16 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
         &self.label
     }
 
+    /// Set the label text for this entry
+    ///
+    /// The label holds at most 64 bytes of UTF-8. The limit counts bytes, not
+    /// characters, so a label with non-ASCII characters fits fewer of them.
+    /// A longer label is refused, not truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if `label` is longer than 64
+    /// bytes. The entry keeps its old label.
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
             .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
@@ -712,6 +808,16 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
         &self.label
     }
 
+    /// Set the label text for this entry
+    ///
+    /// The label holds at most 16 bytes of UTF-8. The limit counts bytes, not
+    /// characters, so a label with non-ASCII characters fits fewer of them.
+    /// A longer label is refused, not truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if `label` is longer than 16
+    /// bytes. The entry keeps its old label.
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label = heapless::String::try_from(label)
             .map_err(|_| crate::error::ChartError::InvalidConfiguration)?;
@@ -902,6 +1008,16 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
         &self.label
     }
 
+    /// Set the label text for this entry
+    ///
+    /// The label holds at most 32 bytes of UTF-8. The limit counts bytes, not
+    /// characters, so a label with non-ASCII characters fits fewer of them.
+    /// A longer label is refused, not truncated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChartError::InvalidConfiguration`] if `label` is longer than 32
+    /// bytes. The entry keeps its old label.
     fn set_label(&mut self, label: &str) -> ChartResult<()> {
         self.label =
             heapless::String::try_from(label).map_err(|_| ChartError::InvalidConfiguration)?;

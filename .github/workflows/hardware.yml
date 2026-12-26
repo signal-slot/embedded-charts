@@ -13,6 +13,7 @@ name: Hardware
 
 on:
   push:
+    branches: [ main, develop ]
     paths:
       - 'hardware/**'
       - '.github/workflows/hardware.yml'
@@ -23,7 +24,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -61,6 +62,11 @@ jobs:
 
     - name: Build for thumbv6m-none-eabi
       run: cargo build --manifest-path hardware/chart-bench/Cargo.toml --target thumbv6m-none-eabi
+
+    # Expected checksums of the kernel scenarios, computed on the host from
+    # the firmware sources.
+    - name: Run kernel-reference host tests
+      run: cargo test --manifest-path hardware/kernel-reference/Cargo.toml
 
   frdm-mcxa153:
     name: frdm-mcxa153 (release build, image size)

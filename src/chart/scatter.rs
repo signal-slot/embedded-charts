@@ -6,7 +6,7 @@
 
 use crate::axes::traits::Axis;
 use crate::chart::traits::AxisChart;
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
+use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
 use crate::data::bounds::calculate_bounds;
 use crate::data::{DataBounds, DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
@@ -25,7 +25,8 @@ use heapless::Vec;
 /// Points, grid and axes are placed in the viewport minus the margins of the
 /// config passed to [`Chart::draw`]. The margins stored in the chart
 /// ([`ScatterChartBuilder::margins`], [`ScatterChart::set_config`]) only take
-/// effect when that stored config is the one passed to `draw`.
+/// effect when that stored config is the one passed to `draw`. If the margins
+/// leave a plot area of zero width or height, only the background is drawn.
 ///
 /// # Points without a place in the plot area
 ///
@@ -528,7 +529,9 @@ where
                         let one_num = 1.0f32.to_number();
                         let numerator = Math::ln(one_num + norm_num);
                         let denominator = Math::ln(one_num + one_num);
-                        f32::from_number(numerator / denominator)
+                        // Converted first: an `integer-math` quotient loses the
+                        // x1000 scale.
+                        f32::from_number(numerator) / f32::from_number(denominator)
                     } else {
                         0.0
                     }
@@ -586,9 +589,10 @@ where
                 ColorMappingStrategy::IndexBased => index % color_mapping.colors.len(),
                 ColorMappingStrategy::DistanceBased => {
                     // Non-finite values count as 0. All four values are scaled
-                    // by one common factor so their squares fit the fixed-point
-                    // and integer `Number` types (integer-math scales by 1000); the ratio is
-                    // unchanged.
+                    // by one common factor that brings the largest to 20, so
+                    // their squares neither overflow the fixed-point and
+                    // integer `Number` types (integer-math scales by 1000) nor
+                    // vanish in them for tiny data; the ratio is unchanged.
                     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
                     let data_x = finite(point.x().into());
                     let data_y = finite(point.y().into());
@@ -599,7 +603,9 @@ where
                         .max(data_y.abs())
                         .max(max_x.abs())
                         .max(max_y.abs());
-                    let k = if largest > 20.0 { 20.0 / largest } else { 1.0 };
+                    // Not finite for 0 and for the tiniest subnormals.
+                    let k = 20.0 / largest;
+                    let k = if k.is_finite() { k } else { 1.0 };
                     let norm = |x: f32, y: f32| {
                         let x = (x * k).to_number();
                         let y = (y * k).to_number();
@@ -1256,6 +1262,9 @@ where
 
         // Grid, points and axes share the plot area of the passed config.
         let chart_area = config.margins.apply_to(viewport);
+        if chart_area.size.width == 0 || chart_area.size.height == 0 {
+            return Ok(());
+        }
 
         // Draw grid if present
         if let Some(ref grid) = self.grid {
@@ -1419,9 +1428,13 @@ where
     }
 
     /// Set the chart title
+    ///
+    /// At most 64 bytes are kept: a longer title is cut at the last character
+    /// boundary that fits.
+    ///
+    /// The title is stored in the chart's config; this chart does not draw it.
     pub fn with_title(mut self, title: &str) -> Self {
-        self.config.title =
-            Some(heapless::String::try_from(title).unwrap_or_else(|_| heapless::String::new()));
+        self.config.title = Some(shortened_title(title));
         self
     }
 
@@ -1783,9 +1796,13 @@ fn star_row(size: i32, inset: i32, y: i32) -> Option<(i32, i32)> {
 fn floor_mul_div(t: u32, m: i32, d: u32) -> i32 {
     debug_assert!(t < d && d <= 1 << 31);
     let factor = m.unsigned_abs();
+    if factor == 0 {
+        return 0;
+    }
     let (mut quotient, mut rest) = (0u32, 0u32);
-    // Long division of `t * factor`, one bit of `factor` at a time.
-    for bit in (0..u32::BITS).rev() {
+    // Long division of `t * factor`, one bit of `factor` at a time. The leading
+    // zero bits are skipped: they would leave `quotient` and `rest` at 0.
+    for bit in (0..u32::BITS - factor.leading_zeros()).rev() {
         quotient <<= 1;
         rest <<= 1;
         if rest >= d {
@@ -1935,6 +1952,57 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_small_values() {
+        for d in 1..=64u32 {
+            for t in 0..d {
+                for m in -256..=256 {
+                    assert_matches_reference(t, m, d);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_every_factor_length() {
+        // The number of rounds depends on the highest set bit of the factor.
+        for bit in 0..u32::BITS {
+            let power = 1u32 << bit;
+            for factor in [power - 1, power, power.saturating_add(1), u32::MAX >> bit] {
+                // The factors that an `i32` can have, with both signs.
+                let m = factor.min(1 << 31);
+                for m in [m as i32, (m as i32).wrapping_neg()] {
+                    for d in [1, 3, 1 << 20, (1 << 24) - 1, 1 << 31] {
+                        for t in [0, 1, d / 3, d / 2, d - 1] {
+                            if t < d {
+                                assert_matches_reference(t, m, d);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_floor_mul_div_on_random_values() {
+        // xorshift32 with a fixed seed.
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        for _ in 0..200_000 {
+            // Shifting by a random amount gives every length of `d` and `m`.
+            let d = ((next() >> (next() % 32)) % (1 << 31)) + 1;
+            let t = next() % d;
+            let m = (next() as i32) >> (next() % 32);
+            assert_matches_reference(t, m, d);
         }
     }
 

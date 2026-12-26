@@ -17,9 +17,19 @@ pub struct StreamingConfig {
     pub buffer_capacity: usize,
     /// Update interval in milliseconds
     pub update_interval: u32,
-    /// Enable automatic data pruning when buffer is full
+    /// Has no effect today: the value is stored, and nothing reads it to
+    /// change the data.
+    ///
+    /// It was meant to switch on pruning by
+    /// [`max_data_age`](Self::max_data_age), which is not implemented. It does
+    /// not control what a full buffer does, which is decided by
+    /// [`memory_threshold`](Self::memory_threshold).
     pub auto_prune: bool,
-    /// Maximum age of data points in milliseconds (0 = no age limit)
+    /// Has no effect today: the value is stored, and no point is ever removed
+    /// because of its age, whatever [`auto_prune`](Self::auto_prune) says.
+    ///
+    /// It was meant as the maximum age of a data point in milliseconds (0 = no
+    /// age limit).
     pub max_data_age: u32,
     /// Enable auto-scaling of chart bounds
     pub auto_scale: bool,
@@ -62,6 +72,8 @@ impl StreamingConfig {
     }
 
     /// Set `auto_prune`.
+    ///
+    /// Has no effect today. See [`auto_prune`](Self::auto_prune).
     #[must_use]
     pub fn with_auto_prune(mut self, auto_prune: bool) -> Self {
         self.auto_prune = auto_prune;
@@ -69,6 +81,9 @@ impl StreamingConfig {
     }
 
     /// Set `max_data_age`.
+    ///
+    /// Has no effect today: points are not removed by age. See
+    /// [`max_data_age`](Self::max_data_age).
     #[must_use]
     pub fn with_max_data_age(mut self, max_data_age: u32) -> Self {
         self.max_data_age = max_data_age;
@@ -132,7 +147,8 @@ pub struct StreamingMetrics {
     pub total_points: u64,
     /// Number of points dropped due to buffer overflow
     pub dropped_points: u64,
-    /// Number of points pruned due to age
+    /// Has no effect today: always 0, because no point is removed by age (see
+    /// [`StreamingConfig::max_data_age`]).
     pub pruned_points: u64,
     /// Average update latency in microseconds
     pub avg_latency_us: u32,
@@ -192,11 +208,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
             return Err(ChartError::DataError(DataError::BufferFull));
         }
         let start_time = self.get_current_time_us();
-
-        // Check if we should prune old data
-        if self.config.auto_prune && self.config.max_data_age > 0 {
-            self.prune_old_data(timestamp)?;
-        }
 
         // Check memory usage
         if self.buffer.memory_stats().utilization_percent() > self.config.memory_threshold {
@@ -297,17 +308,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     /// Get current configuration
     pub fn config(&self) -> &StreamingConfig {
         &self.config
-    }
-
-    /// Prune old data points based on age
-    fn prune_old_data(&mut self, _current_time: u32) -> ChartResult<()> {
-        // For now, we'll implement a simple approach since we can't easily remove
-        // specific items from the sliding window. In a real implementation,
-        // we might need a different data structure for age-based pruning.
-
-        // This is a placeholder - the sliding window automatically handles
-        // overflow by removing the oldest items
-        Ok(())
     }
 
     /// Update data bounds for auto-scaling after `added` was pushed and
@@ -659,17 +659,28 @@ pub struct StreamingDataSource<const N: usize> {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct SourceConfig {
-    /// Update interval in milliseconds
+    /// Update interval in milliseconds.
+    ///
+    /// Stored, but has no effect: the source takes a point whenever
+    /// [`update`](StreamingDataSource::update) is called.
     pub update_interval: u32,
-    /// Source priority (higher = more important)
+    /// Source priority.
+    ///
+    /// Stored, but has no effect: no source is preferred over another.
     pub priority: u8,
     /// Enable data validation
     pub validate_data: bool,
-    /// Maximum consecutive errors before disabling
+    /// Stored, but has no effect: errors are not counted and a source never
+    /// changes its state by itself.
     pub max_errors: u32,
 }
 
 /// State of a streaming data source
+///
+/// Only `Active` accepts points. `Paused`, `Error` and `Disabled` behave the
+/// same: [`update`](StreamingDataSource::update) returns
+/// [`DataError::InvalidDataPoint`]. The library never changes the state by
+/// itself; use [`set_state`](StreamingDataSource::set_state).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum SourceState {
@@ -677,7 +688,7 @@ pub enum SourceState {
     Active,
     /// Source is temporarily paused
     Paused,
-    /// Source has encountered errors
+    /// Marked as failed by the caller.
     Error,
     /// Source is disabled
     Disabled,
@@ -690,6 +701,8 @@ impl SourceConfig {
     }
 
     /// Set `update_interval`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_update_interval(mut self, update_interval: u32) -> Self {
         self.update_interval = update_interval;
@@ -697,6 +710,8 @@ impl SourceConfig {
     }
 
     /// Set `priority`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_priority(mut self, priority: u8) -> Self {
         self.priority = priority;
@@ -711,6 +726,8 @@ impl SourceConfig {
     }
 
     /// Set `max_errors`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_max_errors(mut self, max_errors: u32) -> Self {
         self.max_errors = max_errors;
@@ -827,7 +844,9 @@ impl<const N: usize> StreamingDataSource<N> {
     }
 }
 
-/// Manager for coordinating multiple streaming charts
+/// A registry of up to `MAX_CHARTS` chart entries with update counters.
+///
+/// It holds no data and draws, animates and synchronizes nothing.
 pub struct StreamingChartManager<const MAX_CHARTS: usize> {
     /// Active streaming charts
     charts: Vec<ChartInstance, MAX_CHARTS>,
@@ -843,25 +862,35 @@ pub struct StreamingChartManager<const MAX_CHARTS: usize> {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ManagerConfig {
-    /// Global update rate in Hz
+    /// Intended update rate in Hz.
+    ///
+    /// Stored, but has no effect.
     pub global_update_rate: u32,
-    /// Enable cross-chart synchronization
+    /// Cross-chart synchronization flag.
+    ///
+    /// Nothing is synchronized. If true (the default),
+    /// [`update`](StreamingChartManager::update) only writes
+    /// [`SyncState::last_sync_time`].
     pub enable_sync: bool,
-    /// Memory management strategy
+    /// Memory management strategy.
+    ///
+    /// Stored, but has no effect.
     pub memory_strategy: MemoryStrategy,
     /// Performance monitoring level
     pub monitoring_level: MonitoringLevel,
 }
 
 /// Memory management strategy
+///
+/// The manager stores this value, but it has no effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum MemoryStrategy {
-    /// Conservative - prioritize memory efficiency
+    /// Stored, but has no effect.
     Conservative,
-    /// Balanced - balance memory and performance
+    /// Stored, but has no effect.
     Balanced,
-    /// Performance - prioritize update speed
+    /// Stored, but has no effect.
     Performance,
 }
 
@@ -877,7 +906,9 @@ pub enum MonitoringLevel {
     Detailed,
 }
 
-/// Chart instance in the manager
+/// The manager's record of one chart.
+///
+/// The manager does not currently give access to these records.
 #[derive(Debug)]
 pub struct ChartInstance {
     /// Chart identifier
@@ -891,6 +922,8 @@ pub struct ChartInstance {
 }
 
 /// Type of chart
+///
+/// The manager records it with the chart; it has no effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum ChartType {
@@ -910,11 +943,17 @@ pub enum ChartType {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ChartInstanceConfig {
-    /// Update priority
+    /// Update priority.
+    ///
+    /// Stored, but has no effect.
     pub priority: u8,
-    /// Enable animations
+    /// Animation flag.
+    ///
+    /// Stored, but has no effect: the manager animates nothing.
     pub animations_enabled: bool,
-    /// Memory limit for this chart
+    /// Memory limit for this chart.
+    ///
+    /// Stored, but has no effect: no limit is enforced.
     pub memory_limit_bytes: usize,
 }
 
@@ -924,13 +963,16 @@ pub struct ChartInstanceConfig {
 pub struct ManagerMetrics {
     /// Total charts managed
     pub total_charts: u32,
-    /// Active charts
+    /// Number of charts added.
+    ///
+    /// Charts cannot be removed or deactivated, so this equals
+    /// [`total_charts`](Self::total_charts).
     pub active_charts: u32,
-    /// Total updates processed
+    /// Number of [`update`](StreamingChartManager::update) calls.
     pub total_updates: u64,
     /// Average update latency across all charts
     pub avg_update_latency_us: u32,
-    /// Memory usage across all charts
+    /// Not measured; always 0.
     pub total_memory_usage: usize,
 }
 
@@ -952,6 +994,8 @@ impl ManagerConfig {
     }
 
     /// Set `global_update_rate`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_global_update_rate(mut self, global_update_rate: u32) -> Self {
         self.global_update_rate = global_update_rate;
@@ -959,6 +1003,9 @@ impl ManagerConfig {
     }
 
     /// Set `enable_sync`.
+    ///
+    /// Nothing is synchronized. See
+    /// [`enable_sync`](Self::enable_sync).
     #[must_use]
     pub fn with_enable_sync(mut self, enable_sync: bool) -> Self {
         self.enable_sync = enable_sync;
@@ -966,6 +1013,8 @@ impl ManagerConfig {
     }
 
     /// Set `memory_strategy`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_memory_strategy(mut self, memory_strategy: MemoryStrategy) -> Self {
         self.memory_strategy = memory_strategy;
@@ -1008,12 +1057,12 @@ impl SyncState {
         self.last_sync_time
     }
 
-    /// Number of charts waiting for sync.
+    /// Not implemented; always 0.
     pub fn pending_sync_count(&self) -> u32 {
         self.pending_sync_count
     }
 
-    /// Sync drift in microseconds.
+    /// Not implemented; always 0.
     pub fn sync_drift_us(&self) -> i32 {
         self.sync_drift_us
     }
@@ -1037,6 +1086,8 @@ impl ChartInstanceConfig {
     }
 
     /// Set `priority`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_priority(mut self, priority: u8) -> Self {
         self.priority = priority;
@@ -1044,6 +1095,8 @@ impl ChartInstanceConfig {
     }
 
     /// Set `animations_enabled`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_animations_enabled(mut self, animations_enabled: bool) -> Self {
         self.animations_enabled = animations_enabled;
@@ -1051,6 +1104,8 @@ impl ChartInstanceConfig {
     }
 
     /// Set `memory_limit_bytes`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_memory_limit_bytes(mut self, memory_limit_bytes: usize) -> Self {
         self.memory_limit_bytes = memory_limit_bytes;
@@ -1085,6 +1140,8 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
     }
 
     /// Add a chart to the manager
+    ///
+    /// `pipeline_id` is stored, but has no effect.
     pub fn add_chart(
         &mut self,
         chart_type: ChartType,
@@ -1113,7 +1170,9 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         Ok(chart_id)
     }
 
-    /// Update all managed charts
+    /// Count one update.
+    ///
+    /// No chart is updated and `delta_time` is ignored. Always returns `Ok`.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<()> {
         let start_time = self.get_current_time_us();
 
@@ -1139,7 +1198,9 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         &self.metrics
     }
 
-    /// Get number of active charts
+    /// Number of charts added.
+    ///
+    /// Charts cannot be removed or deactivated.
     pub fn active_chart_count(&self) -> usize {
         self.metrics.active_charts as usize
     }

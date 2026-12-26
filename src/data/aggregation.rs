@@ -823,7 +823,7 @@ where
             count += 1;
         }
         let n = count as f32;
-        (count > 0).then(|| (sum_x / n, sum_y / n))
+        (count > 0).then_some((sum_x / n, sum_y / n))
     }
 
     /// Area of the triangle `a`, `b`, `c` for LTTB, with `b` and `c` given as

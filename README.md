@@ -120,48 +120,49 @@ The library includes a high-performance ring buffer implementation for efficient
 
 ```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_charts::data::{PointRingBuffer, RingBuffer, RingBufferConfig};
-# use embedded_charts::data::{OverflowMode, RingBufferEvent};
-# fn read_sensor() -> f32 { 0.0 }
-# fn display_average(_avg: Point2D) {}
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-# let timestamp = 0.0;
+use embedded_charts::data::{OverflowMode, RingBuffer, RingBufferConfig, RingBufferEvent};
 
-// Create ring buffer with 100-point capacity
-let mut data_buffer: PointRingBuffer<100> = PointRingBuffer::new();
+// Stand-ins for your sensor driver and your display code
+fn read_sensor() -> f32 {
+    21.5
+}
+fn display_average(_average: Point2D) {}
 
-// Configure for real-time streaming
-let mut config = RingBufferConfig::default();
-config.overflow_mode = OverflowMode::Overwrite;  // Overwrite oldest data
-config.enable_events = true;                      // Event notifications
-config.track_bounds = true;                       // Auto bounds tracking
+fn stream_sensor_data() -> ChartResult<()> {
+    // Configure for real-time streaming
+    let mut config = RingBufferConfig::default();
+    config.overflow_mode = OverflowMode::Overwrite;  // Overwrite oldest data
+    config.enable_events = true;                      // Event notifications
+    config.track_bounds = true;                       // Auto bounds tracking
 
-let mut streaming_buffer: RingBuffer<Point2D, 100> = RingBuffer::with_config(config);
+    // Ring buffer with 100-point capacity
+    let mut streaming_buffer: RingBuffer<Point2D, 100> = RingBuffer::with_config(config);
 
-// Set up event handler
-streaming_buffer.set_event_handler(|event| match event {
-    RingBufferEvent::BufferFull => println!("Buffer is now full!"),
-    RingBufferEvent::BoundsChanged => println!("Data bounds have changed"),
-    _ => {}
-});
+    // Set up event handler
+    streaming_buffer.set_event_handler(|event| match event {
+        RingBufferEvent::BufferFull => println!("Buffer is now full!"),
+        RingBufferEvent::BoundsChanged => println!("Data bounds have changed"),
+        _ => {}
+    });
 
-// Stream data through the buffer
-loop {
-    let sensor_value = read_sensor();
-    streaming_buffer.push_point(Point2D::new(timestamp, sensor_value))?;
-    
-    // Use chronological iterator for proper time ordering
-    let mut chart_data = StaticDataSeries::<Point2D, 256>::new();
-    for point in streaming_buffer.iter_chronological() {
-        chart_data.push(*point)?;
-    }
-    
-    // Calculate moving average
-    if let Some(avg) = streaming_buffer.moving_average(20) {
-        display_average(avg);
+    // Stream data through the buffer
+    let mut timestamp = 0.0;
+    loop {
+        streaming_buffer.push_point(Point2D::new(timestamp, read_sensor()))?;
+        timestamp += 1.0;
+
+        // Use chronological iterator for proper time ordering
+        let mut chart_data = StaticDataSeries::<Point2D, 256>::new();
+        for point in streaming_buffer.iter_chronological() {
+            chart_data.push(*point)?;
+        }
+
+        // Calculate moving average
+        if let Some(average) = streaming_buffer.moving_average(20) {
+            display_average(average);
+        }
     }
 }
-# }
 ```
 
 **Key Features:**
@@ -184,22 +185,24 @@ embedded-charts = "0.4.0"
 embedded-graphics = "0.8"
 ```
 
-This README describes the unreleased version in this repository, and some of its examples do not compile against 0.4.0. For the released version, see [docs.rs/embedded-charts/0.4.0](https://docs.rs/embedded-charts/0.4.0).
+This README describes the unreleased version in this repository. The following does not hold for 0.4.0 from crates.io:
+
+- The `heatmap`, `box-plot`, `error-bars` and `interaction` features do not exist.
+- The data aggregation, theme and error handling examples do not compile.
+- Bare-metal builds need the `no_std` feature, which always selects `floating-point`. So the `line,integer-math` and `basic-charts,fixed-point` feature sets shown under [Math backend selection](#math-backend-selection) do not build for a microcontroller.
+
+For the released version, see [docs.rs/embedded-charts/0.4.0](https://docs.rs/embedded-charts/0.4.0).
 
 Line, curve, bar, pie and scatter charts draw one `StaticDataSeries<Point2D, 256>` per draw call, and the gauge draws a `StaticDataSeries<Point2D, 1>`. Stacked charts, heatmaps and box plots have their own data types.
 
 ### Simple Line Chart (30 seconds to working chart)
 
-```rust
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
-# use embedded_graphics::mock_display::MockDisplay;
-# #[cfg(not(feature = "line"))] fn main() {}
+use embedded_graphics::pixelcolor::Rgb565;
 
-# #[cfg(feature = "line")]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    # let mut display = MockDisplay::<Rgb565>::new();
-    # display.set_allow_out_of_bounds_drawing(true);
+// Call this with any embedded-graphics display
+fn draw_line_chart<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // Create sample data
     let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0), (3.0, 25.0)];
 
@@ -210,11 +213,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .background_color(Rgb565::WHITE)
         .build()?;
 
-    // Render to any embedded-graphics display
     let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-    chart.draw(&data, chart.config(), viewport, &mut display)?;
-    
-    Ok(())
+    chart.draw(&data, chart.config(), viewport, display)
 }
 ```
 
@@ -222,22 +222,16 @@ Only pie charts draw a title; on other charts `with_title` stores it without dra
 
 ### Smooth Curve Chart (Advanced Interpolation)
 
-```rust
+```rust,no_run
 use embedded_charts::prelude::*;
-# #[cfg(feature = "line")]
 use embedded_charts::chart::CurveChart;
 use embedded_charts::math::interpolation::InterpolationType;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
-# use embedded_graphics::mock_display::MockDisplay;
-# #[cfg(not(feature = "line"))] fn main() {}
+use embedded_graphics::pixelcolor::Rgb565;
 
-# #[cfg(feature = "line")]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    # let mut display = MockDisplay::<Rgb565>::new();
-    # display.set_allow_out_of_bounds_drawing(true);
+fn draw_temperature_curve<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // Temperature data over 24 hours
     let data = data_points![
-        (0.0, 20.0), (3.0, 15.0), (6.0, 25.0), (9.0, 35.0), 
+        (0.0, 20.0), (3.0, 15.0), (6.0, 25.0), (9.0, 35.0),
         (12.0, 40.0), (15.0, 30.0), (18.0, 22.0), (21.0, 18.0), (24.0, 20.0)
     ];
 
@@ -259,26 +253,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Render smooth interpolated curve
     let viewport = Rectangle::new(Point::zero(), Size::new(800, 600));
-    chart.draw(&data, chart.config(), viewport, &mut display)?;
-    
-    Ok(())
+    chart.draw(&data, chart.config(), viewport, display)
 }
 ```
 
 ### Line Chart with a Separately Drawn Legend
 
-```rust
+```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_charts::legend::{LegendBuilder, LegendPosition, LegendRenderer, StandardLegendBuilder};
-# use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use embedded_charts::legend::{
+    LegendBuilder, LegendPosition, LegendRenderer, StandardLegendBuilder, StandardLegendRenderer,
+};
+use embedded_graphics::pixelcolor::Rgb565;
 
-# #[cfg(feature = "line")]
-fn create_dashboard() -> ChartResult<()> {
-    # let mut display = MockDisplay::<Rgb565>::new();
-    # display.set_allow_out_of_bounds_drawing(true);
-    # let viewport = Rectangle::new(Point::zero(), Size::new(320, 240));
-    # let legend_area = Rectangle::new(Point::zero(), Size::new(100, 40));
-    # let mut legend_renderer = embedded_charts::legend::StandardLegendRenderer::new();
+fn create_dashboard<D: DrawTarget<Color = Rgb565>>(
+    display: &mut D,
+    viewport: Rectangle,
+    legend_area: Rectangle,
+) -> ChartResult<()> {
     let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
 
     // Build a line chart for one series
@@ -297,9 +289,10 @@ fn create_dashboard() -> ChartResult<()> {
         .build()?;
 
     // Render both chart and legend
-    chart.draw(&temp_data, chart.config(), viewport, &mut display)?;
-    legend_renderer.render(&legend, legend_area, &mut display)?;
-    
+    chart.draw(&temp_data, chart.config(), viewport, display)?;
+    let legend_renderer = StandardLegendRenderer::new();
+    legend_renderer.render(&legend, legend_area, display)?;
+
     Ok(())
 }
 ```
@@ -308,9 +301,8 @@ fn create_dashboard() -> ChartResult<()> {
 
 ```rust,no_run
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use embedded_graphics::pixelcolor::Rgb565;
 
-# #[cfg(feature = "heatmap")]
 fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // 3 columns x 2 rows, row-major
     let data = HeatmapData::<3, 2>::from_rows([[0.0, 5.0, 10.0], [10.0, 5.0, 0.0]]);
@@ -333,11 +325,8 @@ fn draw_heatmap<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<(
 ```rust,no_run
 use embedded_charts::prelude::*;
 use embedded_charts::data::FloatBounds;
-# #[cfg(feature = "interaction")]
 use embedded_charts::interaction::{find_nearest_point, DataViewport};
-use embedded_graphics::{prelude::*, primitives::Rectangle};
 
-# #[cfg(feature = "interaction")]
 fn handle_touch() {
     let full = FloatBounds::new(0.0, 10.0, 0.0, 10.0).unwrap();
     let mut viewport = DataViewport::new(full);
@@ -359,10 +348,8 @@ fn handle_touch() {
 
 ```rust,no_run
 use embedded_charts::prelude::*;
-# #[cfg(feature = "color-support")]
 use embedded_charts::style::{GradientDirection, LinearGradient, PatternFill, PatternType};
 
-# #[cfg(feature = "color-support")]
 fn gradient_chart() -> ChartResult<()> {
     // Create a beautiful gradient
     let gradient: LinearGradient<Rgb565, 2> = LinearGradient::simple(
@@ -402,10 +389,8 @@ fn gradient_chart() -> ChartResult<()> {
 
 ```rust,no_run
 use embedded_charts::prelude::*;
-# #[cfg(feature = "animations")]
 use embedded_charts::animation::{ChartAnimator, EasingFunction};
 
-# #[cfg(all(feature = "animations", feature = "line"))]
 fn animated_transitions<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     let chart: LineChart<Rgb565> = LineChart::builder().build()?;
     let viewport = Rectangle::new(Point::zero(), Size::new(240, 160));
@@ -418,6 +403,9 @@ fn animated_transitions<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> Chart
     // Render animation frames; progress runs from 0 to 100
     for progress in (0..=100u8).step_by(5) {
         if let Some(frame) = animator.value_at(progress) {
+            display
+                .clear(Rgb565::BLACK)
+                .map_err(|_| ChartError::RenderingError)?;
             chart.draw(&frame, chart.config(), viewport, display)?;
         }
         // wait for your frame timer here (about 16 ms for 60 FPS)
@@ -433,7 +421,6 @@ fn animated_transitions<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> Chart
 use embedded_charts::prelude::*;
 use embedded_charts::dashboard::SimpleDashboard;
 
-# #[cfg(all(feature = "line", feature = "bar"))]
 fn create_dashboard_layout<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // 2x2 grid with 4 px spacing, filling a 240x160 display
     let dashboard = SimpleDashboard::new(2, 2, 4);
@@ -461,7 +448,6 @@ use embedded_charts::data::{
     AggregationConfig, AggregationStrategy, DataAggregation, DownsamplingConfig,
 };
 
-# #[cfg(feature = "line")]
 fn aggregate_large_dataset<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // Large dataset with 1,000 points
     let mut large_data = StaticDataSeries::<Point2D, 1024>::new();
@@ -505,7 +491,6 @@ use embedded_charts::prelude::*;
 
 // Call this from your `#![no_std]` / `#![no_main]` firmware with your own
 // display driver (any `DrawTarget<Color = Rgb565>`).
-# #[cfg(feature = "line")]
 fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
     display: &mut D,
     mut read_temperature_sensor: impl FnMut() -> f32,
@@ -596,7 +581,7 @@ features = [
     # Enhanced features
     "animations",             # Real-time animations
     "color-support",          # Professional color palettes
-    "smooth-curves",          # Enables "floating-point" only; curve charts come with "line"
+    "smooth-curves",          # Only turns on "floating-point" (overrides other backends); curve charts come with "line"
 ]
 ```
 
@@ -640,7 +625,8 @@ embedded-charts = { version = "0.4", default-features = false, features = ["basi
 ### Memory Configuration Examples
 
 ```rust
-# use embedded_charts::prelude::*;
+use embedded_charts::prelude::*;
+
 // Ultra-constrained: 32 data points, minimal features
 type SmallSeries = StaticDataSeries<Point2D, 32>;
 
@@ -678,7 +664,7 @@ Medical and health monitoring:
 
 ### 🚗 Automotive Displays
 Vehicle dashboard and infotainment:
-- Instrument clusters
+- Vehicle dashboards
 - Performance monitoring
 - Navigation route display
 - Vehicle diagnostics
@@ -690,10 +676,8 @@ Vehicle dashboard and infotainment:
 
 ```rust,no_run
 use embedded_charts::prelude::*;
-# #[cfg(feature = "animations")]
 use embedded_charts::data::SlidingWindowSeries;
 
-# #[cfg(all(feature = "animations", feature = "line"))]
 fn streaming_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // Sliding window for continuous data: old points drop out automatically
     let mut stream = SlidingWindowSeries::<Point2D, 100>::new();
@@ -717,6 +701,9 @@ fn streaming_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartR
         for point in stream.iter_chronological() {
             frame.push(point)?;
         }
+        display
+            .clear(Rgb565::BLACK)
+            .map_err(|_| ChartError::RenderingError)?;
         chart.draw(&frame, chart.config(), viewport, display)?;
 
         // Wait for your timer here, e.g. 100 ms between samples
@@ -731,7 +718,6 @@ fn streaming_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartR
 ```rust,no_run
 use embedded_charts::prelude::*;
 
-# #[cfg(all(feature = "line", feature = "bar", feature = "pie"))]
 fn create_multi_chart_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
     // Divide a 480x320 display into quadrants
     let chart_size = Size::new(240, 160);
@@ -763,7 +749,6 @@ fn create_multi_chart_dashboard<D: DrawTarget<Color = Rgb565>>(display: &mut D) 
 ```rust,no_run
 use embedded_charts::prelude::*;
 
-# #[cfg(feature = "line")]
 fn themed_charts() -> ChartResult<()> {
     // Built-in dark theme for OLED displays
     let dark_theme = Theme::<Rgb565>::dark();
@@ -799,11 +784,15 @@ The library provides comprehensive error handling:
 ```rust
 use embedded_charts::error::DataError;
 use embedded_charts::prelude::*;
-# fn create_chart() -> ChartResult<()> { Ok(()) }
+use embedded_graphics::pixelcolor::Rgb565;
+
+fn create_chart() -> ChartResult<LineChart<Rgb565>> {
+    LineChart::builder().build()
+}
 
 fn robust_chart_creation() {
     match create_chart() {
-        Ok(chart) => {
+        Ok(_) => {
             // Chart created successfully
             println!("Chart ready for rendering");
         }
@@ -846,7 +835,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 - Static RAM does not include stack or heap use at runtime.
 - On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
 - The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
-- Regenerate the table with `scripts/board_sizes.sh`. Run at commit `77ce6f9` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `77ce6f9` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
 
 | example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
 |---|---|---|---|---|---:|---:|---:|
@@ -888,7 +877,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 We welcome contributions! The library is actively maintained with:
 
 - ✅ **Test suite**: 87.6 % line coverage (`cargo llvm-cov --all-features`, doctests not counted; measured 2026-12-22 at commit `d47c9e2`)
-- ✅ **CI/CD pipeline**: the `CI` workflow runs fmt, clippy, tests, MSRV, examples and bare-metal builds. The `Features` workflow ([`features.yml`](.github/workflows/features.yml)) runs the quick forms of the feature sweeps on every push and pull request. That covers each feature alone, each chart with each math backend, and the thumb targets (`scripts/feature_sweep.sh`, a blocking job that uploads its logs on failure), plus `feature_pairs.sh`, `no_alloc_check.sh`, `msrv_sweep.sh`, `rustdoc_sweep.sh`, `target_sweep.sh` and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](docs/CONTRIBUTING.md#feature-combinations) to run them locally
+- ✅ **CI/CD pipeline**: the `CI` workflow runs fmt, clippy, tests, MSRV, examples and bare-metal builds; on pushes it also tests `basic-charts` with each of `libm-math`, `fixed-point`, `integer-math` and `cordic-math`, and builds `basic-charts` and `advanced-charts` with each of them for two thumb targets. The `Features` workflow ([`features.yml`](.github/workflows/features.yml)) runs on pushes and pull requests to `main` and `develop`. CI does not test each chart with each math backend: `scripts/feature_sweep.sh --quick` (a blocking job that uploads its logs on failure) takes each feature alone, and each chart feature except `pie` with only one of `libm-math`, `fixed-point`, `integer-math` or `cordic-math`, in turn; it runs clippy and tests on the host and clippy for two thumb targets. The same workflow runs `feature_pairs.sh --quick`, `no_alloc_check.sh`, `msrv_sweep.sh --quick`, `rustdoc_sweep.sh --quick`, `target_sweep.sh --quick` (no backend beside the chart features) and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](docs/CONTRIBUTING.md#feature-combinations) to run them locally
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
 

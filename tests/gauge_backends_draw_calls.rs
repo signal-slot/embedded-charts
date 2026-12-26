@@ -273,18 +273,18 @@ const LIBM: Table = [
     feature = "fixed-point"
 ))]
 const FIXED: Table = [
-    ("semi_min_r40", [0, 0, 8, 84, 90, 1207]),
-    ("semi_mid_bg_r40", [0, 0, 8, 84, 92, 13495]),
-    ("semi_mid_zone_r40", [0, 0, 13, 202, 87, 1089]),
-    ("threeq_max_bg_zone_r40", [0, 0, 37, 655, 118, 13650]),
-    ("full_mid_r40", [0, 0, 42, 920, 116, 1552]),
-    ("full_max_bg_r40", [0, 0, 42, 920, 115, 13840]),
-    ("semi_min_r24", [0, 0, 10, 98, 52, 695]),
-    ("semi_mid_bg_r24", [0, 0, 10, 98, 53, 12983]),
-    ("semi_mid_zone_r24", [0, 0, 12, 162, 52, 638]),
-    ("threeq_max_bg_zone_r24", [0, 0, 45, 754, 72, 12955]),
-    ("full_mid_r24", [0, 0, 54, 878, 59, 705]),
-    ("full_max_bg_r24", [0, 0, 54, 878, 58, 12993]),
+    ("semi_min_r40", [0, 0, 8, 82, 105, 1216]),
+    ("semi_mid_bg_r40", [0, 0, 8, 82, 110, 13504]),
+    ("semi_mid_zone_r40", [0, 0, 13, 202, 105, 1096]),
+    ("threeq_max_bg_zone_r40", [0, 0, 43, 700, 135, 13644]),
+    ("full_mid_r40", [0, 0, 55, 944, 144, 1703]),
+    ("full_max_bg_r40", [0, 0, 55, 944, 148, 13991]),
+    ("semi_min_r24", [0, 0, 11, 99, 59, 694]),
+    ("semi_mid_bg_r24", [0, 0, 11, 99, 60, 12982]),
+    ("semi_mid_zone_r24", [0, 0, 14, 162, 58, 638]),
+    ("threeq_max_bg_zone_r24", [0, 0, 46, 638, 86, 12996]),
+    ("full_mid_r24", [0, 0, 56, 821, 88, 877]),
+    ("full_max_bg_r24", [0, 0, 56, 821, 89, 13165]),
 ];
 
 #[cfg(all(
@@ -369,7 +369,7 @@ const NO_BACKEND: Table = [
 /// before the test calls it an outlier. The backends round the arc end points
 /// differently, which moves the edges of the line segments and with them the
 /// number of runs: observed worst cases are 5 calls under `libm-math` and
-/// `integer-math`, 29 under `cordic-math`, 41 under `fixed-point` and 27
+/// `integer-math`, 29 under `cordic-math`, 9 under `fixed-point` and 27
 /// without a backend (which draws the exact ring instead), out of 61..202.
 /// A per-pixel fallback would be thousands of calls.
 const MAX_CALL_DRIFT: usize = 64;

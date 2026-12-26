@@ -1243,7 +1243,7 @@ Facts checked: `fluent` has no consumer outside `src/fluent.rs` and docs; the RE
 
 ### 15.2 Decisions
 
-**`fluent`: keep public, documented, semver-covered (POLICY.md "Public API policy").** Reasons: it is user-facing, not an internal helper (section 9 said so); it is small (528 lines, four unit tests, `ChartPreset` is already `#[non_exhaustive]`, builders have private fields, `Chart` is a fieldless namespace); 0.4.0 documented the paths `fluent::{Chart, ChartPreset, quick}` (CHANGELOG, MIGRATION.md 84-85 and 351-356), so removal would be a second break for users who just moved to those paths, for no code that depends on it. The cost is that nothing outside its own unit tests exercises it, so 1.0 would freeze an unpinned API. The follow-up pins it. No breaking change, nothing to remove, no `src/data/` interaction, no alloc.
+**`fluent`: keep public, documented, semver-covered (POLICY.md "Public API policy").** Reasons: it is user-facing, not an internal helper (section 9 said so); it is small (528 lines, four unit tests, `ChartPreset` is already `#[non_exhaustive]`, builders have private fields, `Chart` is a fieldless namespace); 0.4.0 documented the paths `fluent::{Chart, ChartPreset, quick}` (CHANGELOG, MIGRATION.md 84-85 and 351-356), so removal would be a second break for users who just moved to those paths, for no code that depends on it. The cost is that nothing outside its own unit tests exercises it, so 1.0 would freeze an unpinned API. The follow-up pins it. No breaking change, nothing to remove, no `src/data/` interaction, no alloc. *(Later, 2026-12-23: the inputs that `build()` discarded are removed, which is breaking; see 15.4.)*
 
 **`memory`: narrowed.** Decisions:
 
@@ -1259,7 +1259,17 @@ Facts checked: `fluent` has no consumer outside `src/fluent.rs` and docs; the RE
 
 ### 15.4 Exact change list: `fluent-impl`
 
-**Status: done (2026-12-22, `a84c5fe`).** `fluent` stays public and unchanged in behaviour: `tests/fluent_api.rs` pins it, and its doc comments now say what the builders drop. `src/lib.rs`, `src/prelude.rs` and the CHANGELOG are unchanged (nothing removed or renamed). Open for the 1.0 owner: `build()` discards `data_from_tuples`, `series` and `title`, because `LineChart` and `BarChart` hold neither data nor a title; this list did not cover it. Setting `ChartConfig::title` does not draw a title for these two chart types either (their `draw` never reads it), so there is no built-in way to title a `fluent` chart.
+**Status: done (2026-12-22, `a84c5fe`), then narrowed (2026-12-23, below).** `a84c5fe` pinned the surface in `tests/fluent_api.rs` and documented that `build()` discards `data_from_tuples`, `series` and `title`, which the list below did not cover.
+
+**Decision on the discarded inputs (2026-12-23): narrow (option a).** The builders and `fluent::quick` configure style only, and the caller passes the data to `draw`, as with the core builders.
+
+- Removed: `FluentLineChartBuilder::{data_from_tuples, series, title}`, `FluentBarChartBuilder::{data_from_tuples, title}`, and the `data` argument of `quick::{line_chart, professional_line_chart, embedded_line_chart, bar_chart}`. The four functions stay, without arguments.
+- Why: `LineChart` and `BarChart` hold no data and `draw` takes it as an argument, so nothing is lost and no input is ignored. The API to keep through 1.x gets smaller. With no input left that has a capacity, there is no overflow to report (`data_from_tuples` replaced too much data by an empty series, `series` dropped the points and series beyond its capacity, and `title` dropped a title over 64 bytes). `size_of` on x86_64 with `Rgb565` goes from 19,056 to 24 bytes for the line builder and from 2,200 to 16 for the bar builder; the old line builder alone took most of a 24 KiB RAM. No alloc.
+- Rejected: deliver (option b), a terminal method or return type that hands back the chart with its data and draws the title. It needs new public types with fixed capacities, an overflow error and a second way to draw, all frozen for 1.x. It copies data the caller already has into a buffer on the stack. The title needs new text drawing (font, position, reserved space), because line and bar `draw` never read `ChartConfig::title`, and changing `draw` was out of scope. Nothing in the crate, the examples or the board crates uses these inputs (15.1). Such a type can still be added in a 1.x release without a break.
+- Also rejected: removing `quick`. MIGRATION.md already sends `prelude::fluent_quick` users there, and without arguments the functions ignore nothing.
+- Pinned by `tests/fluent_api.rs` (surface, style, drawn output equal to the core builders, builder size) and by `compile_fail` doctests in `src/fluent.rs` for the removed inputs. A line or bar chart still has no built-in title: draw it with `embedded_graphics::text::Text`.
+
+The original list of `fluent-impl`, kept as a record (its point 1 names the inputs removed since):
 
 No `src/` behaviour change, no removal. Files:
 

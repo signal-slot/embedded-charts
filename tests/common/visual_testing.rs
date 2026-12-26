@@ -13,7 +13,7 @@ use embedded_graphics::{
     mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,
 };
 
-use super::{create_test_display, TEST_VIEWPORT};
+use super::{chart_testing::overdraw_display, TEST_VIEWPORT};
 
 /// Visual testing framework for chart output validation
 pub struct VisualTester;
@@ -28,7 +28,7 @@ impl VisualTester {
         T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
     {
         let config = super::create_test_config();
-        let mut display = create_test_display();
+        let mut display = overdraw_display();
 
         chart.draw(data, &config, TEST_VIEWPORT, &mut display)?;
 
@@ -164,7 +164,7 @@ impl VisualTester {
         let mut snapshots = heapless::Vec::new();
 
         for theme in &themes {
-            let mut display = create_test_display();
+            let mut display = overdraw_display();
             chart.draw(data, theme, TEST_VIEWPORT, &mut display)?;
 
             snapshots
@@ -320,15 +320,29 @@ mod tests {
 
     #[test]
     #[cfg(feature = "line")]
-    #[ignore = "MockDisplay has limitations with pixel overlap detection"]
     fn test_visual_capture() {
         use embedded_charts::chart::LineChart;
 
         let chart = LineChart::new();
         let data = data_generators::generate_test_data(super::super::TestDataPattern::Linear, 5);
 
-        let result = VisualTester::capture_chart_output(&chart, &data);
-        assert!(result.is_ok());
+        // The background fills the viewport and nothing lies outside it
+        let snapshot = VisualTester::capture_chart_output(&chart, &data).unwrap();
+        assert_eq!(snapshot.affected_area, TEST_VIEWPORT);
+        assert_eq!(snapshot.pixel_count, 64 * 64);
+
+        // The line itself is on top of that background
+        let config = super::super::create_test_config();
+        let display = super::super::chart_testing::ChartTestSuite::render(
+            &chart,
+            &data,
+            &config,
+            TEST_VIEWPORT,
+        )
+        .unwrap();
+        assert!(!display
+            .positions_of(super::super::TestColors::PRIMARY)
+            .is_empty());
     }
 
     #[test]
