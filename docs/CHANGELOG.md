@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Dashed and dotted scatter connections
 - **`ScatterChart` now draws `LinePattern::Dashed` and `LinePattern::Dotted` connections.** Before, every connection line was solid. Dashes are 6 px long with 4 px gaps and dots 2 px with 2 px gaps for line widths up to 2; a wider line of width `w` has dashes of `3w` with gaps of `2w`, and dots of `w` with gaps of `w`. The pattern runs on from one segment to the next and restarts after a point with a NaN or infinite coordinate. Solid lines and markers look as before.
 
+### Curve chart stays inside its viewport
+- **`CurveChart` no longer draws outside its viewport.** Axis lines, ticks, labels and markers at small margins, a y axis label wider than the left margin, and cubic spline or Catmull-Rom overshoot past a fixed axis range are now cut at the viewport edge (labels are not moved). Pixels inside the viewport are unchanged.
+
 ### Scatter chart without a plot area
 - **`ScatterChart` now draws only the background when the margins leave no plot area.** When the margins passed to `draw` use up the width or height of the viewport, markers, connection lines, grid and axes are no longer drawn around the empty area. Errors for empty data and for data without bounds are unchanged.
 
