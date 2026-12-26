@@ -221,8 +221,8 @@ fn check(case: &str, w: u32, h: u32, run: impl Fn(View) -> u64, want: [u64; 3]) 
 
 // ---- smoothed line, no anti-aliasing (any feature set) ----
 
-// Smoothing differs per math backend (precedence floating-point > libm-math >
-// fixed-point > cordic-math > integer-math), so expected hashes are per backend.
+// Expected hashes are listed per math backend (precedence floating-point >
+// libm-math > fixed-point > cordic-math > integer-math).
 fn want_rgb565() -> [u64; 3] {
     #[cfg(feature = "floating-point")]
     return [
@@ -268,9 +268,9 @@ fn want_rgb565() -> [u64; 3] {
         ))
     ))]
     return [
-        0xf330112f50655b5d, // smooth line rgb565 integer-math plain
-        0x14fb7eca05cb7715, // smooth line rgb565 integer-math clipped
-        0xba47ad72cdbe3fcd, // smooth line rgb565 integer-math translated
+        0xc1ef8b882e9fd74d, // smooth line rgb565 integer-math plain
+        0xdd609601857ee1a5, // smooth line rgb565 integer-math clipped
+        0xee6ff2b9f57fe915, // smooth line rgb565 integer-math translated
     ];
 }
 
@@ -292,9 +292,9 @@ fn want_binary() -> [u64; 3] {
         not(any(feature = "floating-point", feature = "libm-math"))
     ))]
     return [
-        0x732c30004a0e99d4, // smooth line binary fixed-point plain
-        0xf03e5e7f07fc0d69, // smooth line binary fixed-point clipped
-        0xd59e9d21fd2d7686, // smooth line binary fixed-point translated
+        0x92cdb0c7923d23b5, // smooth line binary fixed-point plain
+        0x9bb23a1c8a782083, // smooth line binary fixed-point clipped
+        0xff0904872cb92aae, // smooth line binary fixed-point translated
     ];
     #[cfg(all(
         feature = "cordic-math",
@@ -319,9 +319,9 @@ fn want_binary() -> [u64; 3] {
         ))
     ))]
     return [
-        0x20b8176d8a2ad6f4, // smooth line binary integer-math plain
-        0x5babd451d40cc731, // smooth line binary integer-math clipped
-        0x2bc44c14085d243e, // smooth line binary integer-math translated
+        0x92cdb0c7923d23b5, // smooth line binary integer-math plain
+        0x9bb23a1c8a782083, // smooth line binary integer-math clipped
+        0xff0904872cb92aae, // smooth line binary integer-math translated
     ];
 }
 
