@@ -5,7 +5,9 @@
 # The crate is copied (without target/) into a new directory under $TMPDIR, with
 # the path to embedded-charts made absolute, and built there for each target:
 #
-#   unchanged   the copy as it is: must link.
+#   unchanged   the copy as it is: must link, and the image of the crate's main
+#               binary must have a `main` symbol (without the linker arguments
+#               the link succeeds with an empty image).
 #   alloc-use   the library's `alloc` feature on, plus a binary that builds
 #               AxisScale::Custom(Box<dyn ScaleTransform>): must fail, and the
 #               missing global allocator must be the only error. That binary has
@@ -19,7 +21,9 @@
 #
 # Usage: check-negative.sh [target...]
 # KEEP=1 keeps the copy, its build trees and the logs.
+# Needs llvm-nm, rust-nm or nm; exits 2 if there is none.
 set -eu
+unset CDPATH
 
 DEFAULT_TARGETS="thumbv6m-none-eabi riscv32imac-unknown-none-elf"
 CASES="unchanged alloc-use alloc-only"
@@ -39,6 +43,7 @@ targets=${*:-$DEFAULT_TARGETS}
 
 [ -n "${TMPDIR:-}" ] || die "TMPDIR is not set; the copy and its build trees go there"
 [ -d "$TMPDIR" ] || die "TMPDIR is not a directory: $TMPDIR"
+NM=$(command -v llvm-nm || command -v rust-nm || command -v nm) || die "no llvm-nm, rust-nm or nm found"
 
 crate=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$crate/../.." && pwd -P)
@@ -143,6 +148,17 @@ only_allocator_error() {
     return "$found"
 }
 
+# True if the image holds the program; otherwise says why. A link without the
+# linker script succeeds, but keeps no code.
+has_code() {
+    local syms
+    [ -f "$1" ] || { echo "error: empty image: $1 was not built"; return 1; }
+    [ -s "$1" ] || { echo "error: empty image: $1 has 0 bytes"; return 1; }
+    syms=$("$NM" "$1") || { echo "error: $NM cannot read $1"; return 1; }
+    grep ' T main$' >/dev/null <<<"$syms" ||
+        { echo "error: empty image: $1 has no 'T main' symbol; was the linker script applied?"; return 1; }
+}
+
 show_log() {
     echo "--- last lines of $1 ---"
     tail -n 30 "$1"
@@ -163,6 +179,7 @@ done
 wait "${pids[@]}"
 pids=()
 
+main_bin=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$crate/Cargo.toml" | head -n 1)
 failed=0
 fail() {
     echo "FAIL $1" >&2
@@ -172,10 +189,12 @@ fail() {
 
 for t in $targets; do
     log="$work/logs/unchanged-$t.log"
-    if [ "$(cat "$work/logs/unchanged-$t.status")" -eq 0 ]; then
-        echo "ok   $t unchanged: links"
-    else
+    if [ "$(cat "$work/logs/unchanged-$t.status")" -ne 0 ]; then
         fail "$t unchanged: the copy does not link" "$log"
+    elif ! has_code "$work/target/unchanged-$t/$t/release/$main_bin" >>"$log"; then
+        fail "$t unchanged: links, but the image is empty" "$log"
+    else
+        echo "ok   $t unchanged: links"
     fi
 
     log="$work/logs/alloc-use-$t.log"
