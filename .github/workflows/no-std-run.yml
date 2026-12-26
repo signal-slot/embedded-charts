@@ -1,0 +1,89 @@
+name: No-std Run (QEMU Cortex-M)
+
+# Draws the scenarios of tests/no-std-run as thumbv6m-none-eabi (Cortex-M0)
+# code on QEMU mps2-an385, which is a Cortex-M3 running that code, and compares
+# every line with a host build of the same commit, for all five maths backends.
+# See tests/no-std-run/an385/README.md for what a pass does not mean.
+#
+# Not run on pull requests, because the CI queue is long.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+    - 'src/**'
+    - 'Cargo.toml'
+    - 'tests/no-std-run/**'
+    - '.github/workflows/no-std-run.yml'
+  schedule:
+    # Weekly, so that a new stable Rust, QEMU or dependency is noticed as well.
+    - cron: '41 4 * * 1'
+
+permissions:
+  contents: read
+
+# Runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  an385:
+    name: Scenarios, target against host (mps2-an385)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        # With pipefail, so that `| tee` keeps the exit status.
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: thumbv6m-none-eabi
+
+    # Only the downloads: no target directory is cached, so every program that
+    # runs here was built from this checkout.
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ runner.os }}-cargo-no-std-run-${{ hashFiles('tests/no-std-run/Cargo.lock', 'tests/no-std-run/an385/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-no-std-run-
+
+    - name: Install QEMU
+      run: |
+        mkdir -p "$RUNNER_TEMP/no-std-run-logs"
+        bash scripts/apt_install.sh --no-install-recommends qemu-system-arm
+
+    - name: Host tests of the scenario library
+      run: cargo test --manifest-path tests/no-std-run/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/no-std-run-logs/cargo-test.log"
+
+    - name: Self-test of the comparison script
+      run: bash tests/no-std-run/compare-selftest.sh 2>&1 | tee "$RUNNER_TEMP/no-std-run-logs/compare-selftest.log"
+
+    - name: Compare mps2-an385 with the host, all maths backends
+      run: bash tests/no-std-run/an385/check.sh 2>&1 | tee "$RUNNER_TEMP/no-std-run-logs/check.log"
+
+    - name: Self-test of the mps2-an385 check
+      run: bash tests/no-std-run/an385/selftest.sh 2>&1 | tee "$RUNNER_TEMP/no-std-run-logs/selftest.log"
+
+    # The step outputs, and what check.sh keeps per backend (report.txt,
+    # target.txt, host.txt).
+    - name: Upload logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: no-std-run-logs
+        path: |
+          ${{ runner.temp }}/no-std-run-logs
+          tests/no-std-run/an385/target/*/*.txt
+        retention-days: 7
