@@ -85,7 +85,6 @@ use crate::chart::traits::AxisChart;
 use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
 use crate::data::{DataBounds, DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
-use crate::math::NumericConversion;
 use embedded_graphics::{
     draw_target::DrawTarget,
     prelude::*,
@@ -503,7 +502,44 @@ where
         .transform_point(point, data_bounds, viewport)
     }
 
-    /// Transform data coordinates to screen coordinates using math abstraction
+    /// Position of `point` within the axis ranges, or the data bounds, as
+    /// fractions of each range; `0.5` for an empty range.
+    ///
+    /// All of it in `f32`: the fixed-point and integer `Number` types
+    /// saturate large values and drop small steps.
+    /// Inlined to add no stack frame to the draw paths.
+    #[inline(always)]
+    fn normalize<P>(&self, point: &P, data_bounds: &DataBounds<P::X, P::Y>) -> (f32, f32)
+    where
+        P: DataPoint,
+        P::X: Into<f32> + Copy,
+        P::Y: Into<f32> + Copy,
+    {
+        let fraction = |value: f32, min: f32, max: f32| {
+            if max > min {
+                (value - min) / (max - min)
+            } else {
+                0.5
+            }
+        };
+
+        // Use axis ranges if available, otherwise fall back to data bounds
+        let (min_x, max_x) = match self.chart.x_axis {
+            Some(ref x_axis) => (x_axis.min(), x_axis.max()),
+            None => (data_bounds.min_x.into(), data_bounds.max_x.into()),
+        };
+        let (min_y, max_y) = match self.chart.y_axis {
+            Some(ref y_axis) => (y_axis.min(), y_axis.max()),
+            None => (data_bounds.min_y.into(), data_bounds.max_y.into()),
+        };
+
+        (
+            fraction(point.x().into(), min_x, max_x),
+            fraction(point.y().into(), min_y, max_y),
+        )
+    }
+
+    /// Transform data coordinates to screen coordinates
     pub(super) fn transform_point<P>(
         &self,
         point: &P,
@@ -512,75 +548,26 @@ where
     ) -> Point
     where
         P: DataPoint,
-        P::X: NumericConversion<P::X> + Into<f32> + Copy,
-        P::Y: NumericConversion<P::Y> + Into<f32> + Copy,
+        P::X: Into<f32> + Copy,
+        P::Y: Into<f32> + Copy,
     {
-        // Convert to our math abstraction layer
-        let data_x = point.x().into().to_number();
-        let data_y = point.y().into().to_number();
-
-        // Use axis ranges if available, otherwise fall back to data bounds
-        let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
-            let axis_min: f32 = x_axis.min();
-            let axis_max: f32 = x_axis.max();
-            (axis_min.to_number(), axis_max.to_number())
-        } else {
-            (
-                data_bounds.min_x.into().to_number(),
-                data_bounds.max_x.into().to_number(),
-            )
-        };
-
-        let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
-            let axis_min: f32 = y_axis.min();
-            let axis_max: f32 = y_axis.max();
-            (axis_min.to_number(), axis_max.to_number())
-        } else {
-            (
-                data_bounds.min_y.into().to_number(),
-                data_bounds.max_y.into().to_number(),
-            )
-        };
+        let (norm_x, norm_y) = self.normalize(point, data_bounds);
 
         // Apply margins to get the actual drawing area
         let draw_area = self.margins.apply_to(viewport);
 
-        // Normalize to 0-1 range using math abstraction
-        let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
-            // Subtract in `f32`: the fixed-point `Number` overflows on a
-            // range wider than its integer part.
-            let range_x = f32::from_number(max_x) - f32::from_number(min_x);
-            let offset_x = f32::from_number(data_x) - f32::from_number(min_x);
-            (offset_x / range_x).to_number()
-        } else {
-            0.5f32.to_number()
-        };
-
-        let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
-            // Subtract in `f32`: the fixed-point `Number` overflows on a
-            // range wider than its integer part.
-            let range_y = f32::from_number(max_y) - f32::from_number(min_y);
-            let offset_y = f32::from_number(data_y) - f32::from_number(min_y);
-            (offset_y / range_y).to_number()
-        } else {
-            0.5f32.to_number()
-        };
-
         // Transform to screen coordinates (Y is flipped)
-        let norm_x_f32 = f32::from_number(norm_x);
-        let norm_y_f32 = f32::from_number(norm_y);
-
         // Saturating: the viewport may sit at the `i32` limits.
         let screen_x = draw_area
             .top_left
             .x
-            .saturating_add((norm_x_f32 * (draw_area.size.width as f32 - 1.0)) as i32);
+            .saturating_add((norm_x * (draw_area.size.width as f32 - 1.0)) as i32);
         let screen_y = draw_area
             .top_left
             .y
             .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
             .saturating_sub(1)
-            .saturating_sub((norm_y_f32 * (draw_area.size.height as f32 - 1.0)) as i32);
+            .saturating_sub((norm_y * (draw_area.size.height as f32 - 1.0)) as i32);
 
         // Keep far-away or non-finite data within a bounded distance of the
         // plot area so that line arithmetic cannot overflow `i32`.
@@ -613,49 +600,20 @@ where
     ) -> (f32, f32)
     where
         P: DataPoint,
-        P::X: NumericConversion<P::X> + Into<f32> + Copy,
-        P::Y: NumericConversion<P::Y> + Into<f32> + Copy,
+        P::X: Into<f32> + Copy,
+        P::Y: Into<f32> + Copy,
     {
-        let data_x = point.x().into().to_number();
-        let data_y = point.y().into().to_number();
-
-        let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
-            let axis_min: f32 = x_axis.min();
-            let axis_max: f32 = x_axis.max();
-            (axis_min.to_number(), axis_max.to_number())
-        } else {
-            (
-                data_bounds.min_x.into().to_number(),
-                data_bounds.max_x.into().to_number(),
-            )
-        };
-        let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
-            let axis_min: f32 = y_axis.min();
-            let axis_max: f32 = y_axis.max();
-            (axis_min.to_number(), axis_max.to_number())
-        } else {
-            (
-                data_bounds.min_y.into().to_number(),
-                data_bounds.max_y.into().to_number(),
-            )
-        };
-
+        let (norm_x, norm_y) = self.normalize(point, data_bounds);
         let draw_area = self.margins.apply_to(viewport);
 
-        let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
-            f32::from_number(data_x - min_x) / f32::from_number(max_x - min_x)
-        } else {
-            0.5
-        };
-        let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
-            f32::from_number(data_y - min_y) / f32::from_number(max_y - min_y)
-        } else {
-            0.5
-        };
-
         let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
-        let screen_y = (draw_area.top_left.y + draw_area.size.height as i32 - 1) as f32
-            - norm_y * (draw_area.size.height as f32 - 1.0);
+        // Saturating: the viewport may sit at the `i32` limits.
+        let bottom = draw_area
+            .top_left
+            .y
+            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
+            .saturating_sub(1);
+        let screen_y = bottom as f32 - norm_y * (draw_area.size.height as f32 - 1.0);
         (screen_x, screen_y)
     }
 
@@ -1145,7 +1103,13 @@ where
         }
 
         let points = data.as_slice();
-        self.view().draw(points, points, config, viewport, target)
+        // The data goes where the grid and axes go: by the config passed
+        // here, not the one the chart stores.
+        LineView {
+            margins: &config.margins,
+            ..self.view()
+        }
+        .draw(points, points, config, viewport, target)
     }
 }
 
@@ -1262,7 +1226,10 @@ where
         self
     }
 
-    /// Set the chart margins
+    /// Set the margins of the chart's stored config.
+    ///
+    /// `draw` places data, grid and axes with the margins of the config
+    /// passed to it: pass [`LineChart::config`] to draw with these.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
@@ -1911,6 +1878,27 @@ mod tests {
         // Should center the point
         assert_eq!(screen_point.x, 99); // Center X
         assert_eq!(screen_point.y, 50); // Center Y
+    }
+
+    /// `draw` rejects such viewports first, so only the function itself can
+    /// show that its offsets do not overflow.
+    #[cfg(feature = "anti-aliasing")]
+    #[test]
+    fn test_transform_point_f32_near_i32_limits() {
+        let chart: LineChart<Rgb565> = LineChart::new();
+        let bounds = DataBounds::<f32, f32> {
+            min_x: 0.0,
+            max_x: 10.0,
+            min_y: 0.0,
+            max_y: 20.0,
+        };
+        let point = Point2D::new(0.0, 0.0);
+        for corner in [i32::MIN, i32::MAX - 5] {
+            let viewport = Rectangle::new(Point::new(corner, corner), Size::new(200, 100));
+            let exact = chart.view().transform_point(&point, &bounds, viewport);
+            let (x, y) = chart.view().transform_point_f32(&point, &bounds, viewport);
+            assert_eq!((x, y), (exact.x as f32, exact.y as f32), "{corner}");
+        }
     }
 
     #[test]
