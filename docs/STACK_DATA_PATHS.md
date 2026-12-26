@@ -63,11 +63,12 @@ unchanged keeps the check and lowers the stack.
 | slidingwindow | `SlidingWindowSeries<Point2D,256>`: 384 push, iter_chronological, get | 6304 | 2224 | c3855fb7 |
 | slidingseriesiter | the same, read through `DataSeries::iter` | 8328 | 6304 | 5d334d42 |
 | managedwindow | `ManagedSlidingWindow<Point2D,256>`: 384 push, iter, memory_stats | 6264 | 2176 | aef8f9ba |
-| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2328 | 4261ebc7 |
-| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2360 | 689d3cd7 |
+| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2320 | 4261ebc7 |
+| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2352 | 09883632 |
 | pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18544 | 56a42fa7 |
 | aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4424 | 1a693a80 |
 | aggmedian | Median | 6568 | 4424 | 9420d82b |
+| aggmedianlarge | Median, 256 -> 3 (one group of 254 points between the endpoints; new scenario, no before) | n/a | 4424 | 3f8c3949 |
 | aggminmax | MinMax | 6568 | 4424 | 87772324 |
 | aggfirst | First | 6568 | 4424 | d9e5f6b5 |
 | agglast | Last | 6568 | 4424 | f78bcc00 |
@@ -98,10 +99,16 @@ unchanged keeps the check and lowers the stack.
 
 The rows `managedwindow`, `managedclear`, `pool` and `poolmanager`, their
 `size_of` lines and their static-size lines are kept as the record of the last
-run. The harness no longer has those scenarios (33 remain): the memory pools
+run. The harness no longer has those scenarios (34 remain): the memory pools
 were removed and `ManagedSlidingWindow` became private to the crate
 ([API_REVIEW.md](API_REVIEW.md), section 15). `streambuffer`, `streamsource`
 and `animstream` still measure the window through its public users.
+
+The `aggmedianlarge`, `streambuffer` and `streamsource` rows are from a
+later run than the rest of the table; the `streamsource` check differs from
+the earlier `689d3cd7` because a full default buffer now evicts its oldest
+point instead of refusing new ones (commit `aebde0f`), so the scenario takes
+all 384 updates.
 
 For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
 `pipeline` (33416) and `multistateseries` (21024) did not fit or left almost
@@ -271,10 +278,10 @@ functions the audit named.
 | Id | Status | Before -> after | Change (commit subject) |
 |---|---|---|---|
 | O1 | cut | `animseries` 18888 -> 12664, `animvec` 7308 -> 5260, `multistateseries` 21024 -> 14800, `multistateseriesinto` 12728 (check unchanged) | `perf: value_at of ChartAnimator/MultiStateAnimator fills one clone in place`. Remaining: `value_at` still returns a whole series by value; removing that needs callers to use `value_into` (`animseriesinto` 8512, `animvecinto` 4228, `multistateseriesinto` 12728; the by-value `value_at` is kept for compatibility) |
-| O2 | cut (partly) | `pipeline` 33416 -> 18544 (20728 before the in-place `reset_with_config` path); `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` (3680) and `pipelineaddwith16` (3160) have no valid before (see above). Still 18.1 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. |
+| O2 | cut (partly) | `pipeline` 33416 -> 18544 (20728 before the in-place `reset_with_config` path); `size_of` pipeline 26944 -> 18352, source 3208 -> 2184; `streamnew16` 832 -> 312; `streambuffer` 6432 -> 2328; `streamsource` 6456 -> 2360 (both stream figures are from the run of that cut) | `perf: build streaming sources in place with StreamingDataPipeline::add_source_with`, plus the `ManagedSlidingWindow`/streaming storage cut below. `pipelineadd16` (3680) and `pipelineaddwith16` (3160) have no valid before (see above). Still 18.1 KiB at N = 256: the pipeline itself is 18352 B inline; fitting 24 KiB comfortably needs a smaller N or boxed sources, a design change not made here. |
 | O8 | cut | `multiaddseries` 12712 -> 8528 with `push_series` (check `ec005d15`) | `perf: in-place SlidingWindowSeries::clear and MultiSeries::push_series`. Reproduced by the committed harness |
 | O6 | cut | `ringdownsample` 6328 -> 4280 (check `804a62db`) | `perf: add RingBuffer::downsample_into and downsample_iter`. Reproduced by the committed harness |
-| O3 | cut (API added) | `aggregate`/lttb/uniform 6568/6472/6416 -> 4656/4424/4376 with the `_into` variants (same checks) | `perf: add aggregate_into/downsample_lttb_into/downsample_uniform_into`. The by-value functions are kept as wrappers (not smaller). Reproduced by the committed harness |
+| O3 | cut (API added) | `aggregate`/lttb/uniform 6568/6472/6416 -> 4656/4424/4376 with the `_into` variants (same checks; 4656 is from the run of that cut) | `perf: add aggregate_into/downsample_lttb_into/downsample_uniform_into`. The by-value functions are kept as wrappers (not smaller). Reproduced by the committed harness |
 | O5 | cut | `sortbyx256` 4732 -> 3448 (check `f036567f`) | `perf: sort series in place without a full-capacity scratch Vec (O5)`. Reproduced |
 | O2b | stays (partly) | `slidingseriesiter` 8328 -> 6304 (the window cut of O2c; the iterator buffer itself is unchanged) | `DataSeries::iter` must return one iterator type for the trait, so the sliding window collects into a `heapless::Vec` (the ~4 KiB left above the window in `slidingseriesiter`); needs a trait API change, deferred to the v1.0 API review (#463/#464). `iter_chronological` (no copy) is the cheap path |
 | O2c | cut | `ManagedSlidingWindow<Point2D,256>` `size_of` 3100 -> 2076; `SlidingWindowSeries<Point2D,256>` `size_of` 3124 -> 2096, `slidingwindow` 6304 -> 2224 | `perf: store ManagedSlidingWindow items without Option`, `perf: store SlidingWindowSeries points without Option` |
@@ -297,6 +304,16 @@ O4 was not used (see the id note below).
   field of `StreamingConfig`, in padding, so no `size_of` changed. Stack
   peak, same harness run, base vs fix: `streambuffer` 2328 -> 2328 (check
   4261ebc7 unchanged), `streamsource` 2360 -> 2360 (689d3cd7 unchanged).
+  These stack figures and checks are from the run of that fix.
+
+  Remaining cost: with increasing x the evicted oldest point always lies on
+  `min_x`, so a full buffer still reads all N points on each push (100 % of
+  pushes at N = 16, 64 and 256 when no point is NaN). A tried patch that takes
+  `min_x` from the oldest point of a sorted window and stops the search for a
+  lost y bound early reads about 1 to 3.3 points per push on average for most
+  such inputs at N = 64 and 256, but raised both peaks by 56 B, so it was not
+  applied. These figures come from the read-only item `stream-evict-cost` of
+  plan #575.
 - `aggregate` with `Median` kept only the first 32 points of a group
   (`heapless::Vec<_, 32>` for the coordinates); larger groups silently dropped
   the rest. **Fixed**: `aggregate_group` now finds the k-th smallest of each
@@ -306,8 +323,9 @@ O4 was not used (see the id note below).
   up to the series capacity. Stack, same harness run base vs fix: `aggmedian`
   4656 -> 4424 B (check `9420d82b` unchanged: the harness groups are 4 points);
   every `aggregate_into` scenario fell to 4424 B because they share the
-  function. With `target_points = 1` set temporarily in the harness (large
-  groups) every `agg*` scenario still peaks at 4424 B. Regression test: `tests/aggregation_median_large_group.rs`.
+  function. With a large group, the `aggmedianlarge` scenario (`Median` over
+  one group of 254 points) also peaks at 4424 B (check `3f8c3949`). Regression
+  test: `tests/aggregation_median_large_group.rs`.
 
 Candidates with no measured cost:
 
