@@ -417,6 +417,9 @@ where
         if !self.config.show_grid || self.style.grid_lines.is_none() {
             return Ok(());
         }
+        if viewport.is_zero_sized() || chart_area.is_zero_sized() {
+            return Ok(());
+        }
 
         let grid_style = self.style.grid_lines.as_ref().unwrap();
 
@@ -440,6 +443,11 @@ where
     where
         D: DrawTarget<Color = C>,
     {
+        // An empty viewport has no plot area to put an axis around
+        if viewport.is_zero_sized() {
+            return Ok(());
+        }
+
         // Draw the main axis line
         if self.config.show_line {
             let (start, end) = self.calculate_axis_line(viewport);
@@ -543,16 +551,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Draw the main axis line
-        if self.config.show_line {
-            let (start, end) = self.calculate_axis_line(viewport);
-            self.renderer
-                .draw_axis_line(start, end, &self.style.axis_line, target)?;
-        }
-
-        self.draw_ticks_and_labels(viewport, target)?;
-
-        Ok(())
+        self.draw_axis_only(viewport, target)
     }
 
     fn required_space(&self) -> u32 {
