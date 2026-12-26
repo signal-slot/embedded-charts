@@ -1,0 +1,46 @@
+[package]
+name = "an505-fpu-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the data and scale code and five charts on an emulated Cortex-M33 with FPU (QEMU mps2-an505) and on the host, so that the results can be compared"
+
+[dependencies]
+# The maths backend comes from the features below. Never `std`: it would replace
+# the backend by the standard library's maths on the host.
+embedded-charts = { path = "../../..", default-features = false, features = ["animations", "line", "scatter", "gauge", "heatmap", "box-plot"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+# The library uses one backend even when several are on, so choose another one
+# with --no-default-features (check.sh does).
+default = ["floating-point"]
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+# Deliberate failures of the image for `check.sh selftest`, which shows that
+# the check notices each one. Never part of a normal run.
+selftest-change = []
+selftest-missing = []
+selftest-panic = []
+selftest-hang = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as hardware/qemu-an505, without its debug info.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"

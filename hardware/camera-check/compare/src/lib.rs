@@ -388,28 +388,41 @@ pub fn check_with(
     params: &Params,
     detect_opts: &detect::DetectOptions,
 ) -> Result<Verdict, String> {
+    check_reporting(capture, reference, corners, params, detect_opts).map(|(v, _)| v)
+}
+
+/// [`check_with`], also saying whether the verdict rests on coarse corners:
+/// detected ones whose refinement failed.
+fn check_reporting(
+    capture: &Image,
+    reference: &Image,
+    corners: Option<[Pt; 4]>,
+    params: &Params,
+    detect_opts: &detect::DetectOptions,
+) -> Result<(Verdict, bool), String> {
     if (reference.width, reference.height) != (PANEL_WIDTH, PANEL_HEIGHT) {
         return Err(format!(
             "reference is {}x{}, expected {PANEL_WIDTH}x{PANEL_HEIGHT}",
             reference.width, reference.height
         ));
     }
-    let (corners, detected) = match corners {
-        Some(c) => (c, false),
+    let (corners, detected, coarse) = match corners {
+        Some(c) => (c, false, false),
         None => match detect::detect_with(capture, detect_opts) {
-            Ok(d) => (d.corners, true),
-            Err(why) => return Ok(Verdict::NotFound(why)),
+            Ok(d) => (d.corners, true, !d.refined),
+            Err(why) => return Ok((Verdict::NotFound(why), false)),
         },
     };
     let warped = homography::warp(capture, &corners, PANEL_WIDTH, PANEL_HEIGHT)
         .ok_or("corners are degenerate (three of them on a line)")?;
     let outcome = compare::compare(&warped, reference, params);
-    Ok(Verdict::Compared {
+    let verdict = Verdict::Compared {
         corners,
         detected,
         outcome: Box::new(outcome),
         warped,
-    })
+    };
+    Ok((verdict, coarse))
 }
 
 /// Run the CLI; returns the exit status.
@@ -440,7 +453,15 @@ pub fn run(args: &Args) -> Result<i32, String> {
         }
         Screen::Detect => None,
     };
-    let verdict = check_with(&capture, &reference, corners, &args.params, &detect_opts)?;
+    let (verdict, coarse) =
+        check_reporting(&capture, &reference, corners, &args.params, &detect_opts)?;
+    if coarse {
+        eprintln!(
+            "camera-compare: warning: the corners are coarse (their refinement failed); \
+             do not save them as a calibration; \
+             --calibration or --corners gives a reliable result"
+        );
+    }
     match &verdict {
         Verdict::NotFound(why) => eprintln!("screen not found: {why}"),
         Verdict::Compared {

@@ -1,0 +1,47 @@
+[package]
+name = "sweep-data"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Seeded sweep of embedded-charts' data code, to compare emulated processors with the host"
+
+[features]
+# Exactly one maths backend; check.sh builds each in turn.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+# Print every returned value under its case.
+trace = []
+# Deliberate faults for `check.sh --self-test`; never on in a normal run.
+fault-sum = []
+fault-missing = []
+fault-panic = []
+fault-hang = []
+
+[dependencies]
+# Neither `std` nor `no_std`: both select the floating-point backend.
+# `animations` adds no dependency; data::streaming needs it.
+embedded-charts = { path = "../../..", default-features = false, features = ["animations"] }
+heapless = { version = "0.9.4", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[target.'cfg(all(target_arch = "riscv32", target_os = "none"))'.dependencies]
+riscv-rt = "0.16"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

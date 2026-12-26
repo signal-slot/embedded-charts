@@ -16,7 +16,9 @@
 #
 # Failures are collected and printed as a table at the end (one line per
 # combination with its first error line). Exit status is 1 if any failed.
-# All builds share one CARGO_TARGET_DIR (default target/feature-pairs).
+# All builds share one CARGO_TARGET_DIR (default target/feature-pairs). In that
+# default directory the crate's own artifacts are removed after each
+# combination; a CARGO_TARGET_DIR you set is not cleaned.
 
 set -euo pipefail
 
@@ -60,7 +62,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         -h | --help)
-            sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -76,7 +78,15 @@ for b in "${backends[@]}"; do
     esac
 done
 
+# Only a target dir of our own is cleaned between combinations (see below).
+own_target=0
+[ -n "${CARGO_TARGET_DIR:-}" ] || own_target=1
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/target/feature-pairs}"
+# Keep intermediate artifacts there too: a build-dir from your cargo config would
+# otherwise receive them, and the clean below would reach into it.
+if [ "$own_target" -eq 1 ]; then
+    export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
+fi
 
 if [ -n "$target" ]; then
     if ! rustup target list --installed | grep -qx "$target"; then
@@ -84,6 +94,10 @@ if [ -n "$target" ]; then
         rustup target add "$target"
     fi
 fi
+
+clean_args=(clean -p embedded-charts)
+# Without --target, cargo clean leaves the target triple's directory alone.
+[ -z "$target" ] || clean_args+=(--target "$target")
 
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
@@ -144,6 +158,11 @@ for backend in "${backends[@]}"; do
                 first="$(first_error_line "$log")"
                 failures+=("$feats | $first")
                 echo "  FAILED: $first"
+            fi
+            # Each combination leaves its own artifacts of this crate behind
+            # (tens of GB with --all-backends); keep only the dependencies.
+            if [ "$own_target" -eq 1 ] && ! cargo "${clean_args[@]}" >"$log" 2>&1; then
+                echo "  warning: cargo ${clean_args[*]} failed: $(first_error_line "$log")" >&2
             fi
         done
     done

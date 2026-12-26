@@ -1,0 +1,57 @@
+name: Newest dependency versions
+
+# CI builds with the committed Cargo.lock, but a user gets the newest compatible
+# versions of the dependencies. A new release of one of them can break users on
+# the minimum supported Rust version without any change here, hence the weekly
+# run. See scripts/newest_versions.sh for what it checks.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - scripts/newest_versions.sh
+      - .github/workflows/newest-versions.yml
+  pull_request:
+    paths:
+      - scripts/newest_versions.sh
+      - .github/workflows/newest-versions.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  newest-versions:
+    name: Newest versions, Rust 1.88.0 and stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install Rust 1.88.0
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: 1.88.0
+        targets: thumbv6m-none-eabi
+
+    - name: Install Rust stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: stable
+
+    - name: Install system dependencies
+      run: bash scripts/apt_install.sh libsdl2-dev
+
+    - name: Check with the newest dependency versions
+      run: bash scripts/newest_versions.sh

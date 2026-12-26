@@ -192,27 +192,62 @@ that reference (0.61 at the rough corners, 0.85 at the end). Two more stills
 peak just inside the right edge, the bars' bottoms and the pie's bottom just
 inside the bottom edge, as in the reference.
 
-**Redo it when the camera or the board moves** (or after a refocus):
+**Redo it when the camera or the board moves** (or after a refocus).
 
-1. Take a fixed-exposure still as in "Access".
-2. Show a known frame on the panel: a bright one is easiest (e.g. `scn bar`
-   then `run 1` after a reset, so no earlier chart is left on the panel, see
-   [camera-check/README.md](camera-check/README.md)), and render its
-   reference.
-3. Run `camera-compare` with `--corners` set to the old corners (from
-   `tailvision-02.toml`) and `--save-warped warped.png --save-diff diff.png`.
-   Look at `warped.png` next to the reference: content cut off at an edge
-   means that edge must move outward, a black margin inward. In `diff.png`
-   red cells are missing (move toward them) and blue ones extra. Move the
-   corners a pixel or two at a time until the layout score stops rising and
-   the view lines up; at 0.49 camera px per panel px, 1 camera px is about
-   2 panel px.
-4. Check against a second scenario, then write the corners to
-   `tailvision-02.toml` with the date.
-5. If the camera moved so much that the rough box is lost, `capture_debug`
+The figures in this section and the next one come from a study with synthetic
+pictures (some of them drawn into real stills), not from a run on a lit board.
+Errors are in capture pixels, the largest of the four corners.
+
+**A chart frame does not fix the corners well.** The bar chart's bars fill
+only part of the panel, so nothing holds the other corners: the fit was 8 px
+wrong at a correlation of 0.98. The line and pie charts were 2 to 6 px wrong.
+A high correlation does not prove that the corners are right. One below about
+0.6 means that something is wrong. The M5Stack Core Basic shows no pattern
+with four corner squares, so a chart frame has to be used there, with the
+checks below.
+
+1. Focus first. Take a fixed-exposure still as in "Access", with the whole
+   panel and a margin around it in the picture, and no reflection on a panel
+   corner. Check that the still is sharp.
+2. Show a known chart frame on the panel: `scn line` or `scn pie`, not `bar`,
+   then `run 1` after a reset, so no earlier chart is left on the panel (see
+   [camera-check/README.md](camera-check/README.md)). Render its reference.
+3. Read rough corners off this still. Do this again whenever the board or the
+   camera has moved; do not start from the old corners then. Give them in
+   panel order (top-left is the panel's pixel (0,0)).
+4. Fit twice with `camera-calibrate`, from rough corners offset in opposite
+   directions: for example, every corner about 4 px outward for one run and
+   about 4 px inward for the other. Give each run its own `--save-warped`
+   file:
+
+   ```sh
+   cd hardware/camera-check/calibrate
+   cargo run --release --locked -- --capture still.jpg --reference ref.png \
+     --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
+     --save-warped warped.png
+   ```
+
+   Trust the result only if the two `corners = [...]` lines agree within 1 px
+   at every corner.
+5. If they do not agree, combine the fit with the by-hand method, which looks
+   at all four edges of the straightened picture. Run `camera-compare` with
+   `--corners` set to a fitted result, `--ignore 0,0,320,16`,
+   `--save-warped warped.png` and `--save-diff diff.png`. Look at `warped.png`
+   next to the reference on the left, right, top and bottom: content cut off
+   at an edge means that edge must move outward, a margin wider than the
+   reference's means inward. In `diff.png` red cells are missing (move toward
+   them) and blue ones extra. Move the corners a pixel or two at a time until
+   all four edges line up. At 0.49 camera px per panel px, 1 camera px is
+   about 2 panel px.
+6. Check against a second scenario by looking at all four edges of its
+   straightened picture, then write the corners to `tailvision-02.toml` with
+   the date. **A PASS of `camera-compare` does not confirm a calibration:**
+   with corners more than 3 px wrong it still passed in 81 % of the cases.
+7. If the camera moved so much that the panel is hard to find, `capture_debug`
    of the tailvision MCP server with `region=[860,170,1100,410]` shows where
-   the M5Stack's face is (lens-corrected coordinates, so only roughly the
-   same as `cvi-still`'s).
+   the M5Stack's face was at the 2026-12-13 position (lens-corrected
+   coordinates, so only roughly the same as `cvi-still`'s). Widen or move the
+   region if the face is not in it.
 
 ### Calibration of the FRDM shield (not done yet)
 
@@ -233,11 +268,22 @@ BR blue, BL yellow); a person captures it and runs the tools, as in
 [camera-check/README.md](camera-check/README.md) "FRDM-MCXA153 with the
 Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
 
-- [`camera-check/calibrate`](camera-check/calibrate/README.md)
-  (`camera-calibrate --boot-pattern`) finds the corners and the orientation
-  from the squares, then refines against the rendered reference
-  (`camera-ref --screen frdm-mcxa153`); a chart frame is used for a second
-  fit.
+- [`camera-check/calibrate`](camera-check/calibrate/README.md) finds the
+  corners and the orientation from the squares. Use
+  `camera-calibrate --boot-pattern` **without `--reference`** (add `--region`
+  around the lit shield if needed): it was within about 0.2 px on normal
+  synthetic pictures. Do not refine that result against `boot.png` or a chart
+  frame. Refining it against `boot.png` with `--ignore 0,0,320,16` made it
+  worse in 139 of 161 runs on synthetic pictures, because the ignored strip
+  hides the top squares.
+- For the still: focus first, keep the whole panel with a margin in the
+  picture and avoid any reflection on a corner square. If the board or the
+  camera moved, find the shield in the new still and read the region (and any
+  rough corners) again.
+- Check the result by eye, with `--save-warped`: the four printed square
+  centres must lie on the real squares of those colours, and the straightened
+  picture must reach all four edges of the panel. A PASS of `camera-compare`
+  does not confirm a calibration (see "Redo it" above).
 - The result is a `corners = [...]` line under `[frdm-mcxa153]`, in panel
   order, with the date. Then `camera-compare --calibration ... --screen
   frdm-mcxa153` and [`camera-check/check.sh`](camera-check/check.sh) work for

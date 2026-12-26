@@ -70,6 +70,38 @@ maximum), or the reference has too little structure. The tested starts
 are 3 to 5 px off (synthetic) and up to 7 px off (the real still), at about
 0.5 capture px per panel px, the scale of both screens on tailvision-02.
 
+## Warnings
+
+The tool can return wrong corners with exit status 0, and a later
+`camera-compare` seldom notices. It therefore warns on standard error, in
+lines that start with `camera-calibrate: warning:`. Standard output, the
+corners and the exit status are the same with or without a warning, so a
+script must read standard error to see them. No warning does not prove that
+the corners are right: still look at the warped picture.
+
+| mode | warns when | what to do |
+|------|------------|------------|
+| `--corners` | a second search ends more than 1 capture px from the first at any corner | do not trust either result without looking at `warped.png`; use a reference with content up to all edges, or better rough corners |
+| `--boot-pattern` with `--reference` | refinement moves a corner more than 2 capture px | take the corners on the `boot corners=` line, which are then normally the better ones |
+| `--boot-pattern` | the found panel's width / height is outside 1.0 to 1.8, or two opposite sides differ by more than a factor of 1.45 | look at the warped picture; a good still taken at a tilt of 45 degrees or more warns too |
+| with `--reference` | the final correlation is below 0.6 | treat the corners as wrong |
+
+**The second search** starts on the other side of each fitted corner: the
+corner's movement from its start is applied once more (start `s`, result
+`f`, second start `f + (f - s)`). A movement shorter than 4 px is lengthened
+to 4 px in the same direction, and a corner that did not move starts 4 px
+further from the middle of the quad, so a start that was already right is
+tested too. A corner that the reference's content does not hold stays where
+its search started, so the two results differ there. The second result is
+printed in the warning. It only serves as a check: the `corners = [...]` line
+is always the first search's, even if the second correlates better. It makes
+a `--corners` run take two searches instead of one: on the committed M5Stack
+stills about 1 to 3 s instead of 0.2 to 1 s.
+
+Shape is judged on the corners found from the squares, in panel order (the
+width is the panel's x direction, however the panel is turned), before any
+refinement.
+
 ## Boot pattern: find the FRDM shield without rough corners
 
     camera-calibrate --boot-pattern --capture <still.(jpg|png)>
@@ -223,6 +255,8 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
   mirroring and origin corner. The file also covers coloured objects
   outside the panel, the error naming missing colours, `--region` and the
   binary's output with and without `--reference`.
+* `tests/fit_warnings.rs`: each warning's decision on plain numbers, and the
+  binary on synthetic stills with it and without it.
 * `tests/fixture.rs`: reproduces the committed M5Stack calibration in
   `../fixtures/tailvision-02.toml` within 1.5 px. It starts from the rough
   corners in `../fixtures/README.md`, and the correlation must end above

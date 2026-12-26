@@ -54,10 +54,11 @@ Run mode (<board> <command...>):
                            is then opened raw at 115200.
   4. Waits for the boot banner "READY board=<b> backend=<x>".
   5. Sends each command (commands separated by ';' run one after the other in
-     the same session) and prints the READY line and the protocol lines
+     the same session) and prints the READY lines of the latest boot (the
+     MCXA153 has two) and the protocol lines
      (SCENARIO, RUN, INFO, ERR, OK, SCN, OPT) up to and including each end marker
-     ("END" or "END n=<n>") on stdout. A line starting with PANIC is printed
-     and ends the session with a non-zero exit.
+     ("END" or "END n=<n>") on stdout. A line starting with PANIC or HARDFAULT
+     is printed and ends the session with a non-zero exit.
   6. Stops probe-rs (it never exits on its own) or closes the serial port, and
      detaches the adapter (sudo usbip detach -p <port>). This also happens on
      errors and Ctrl-C.
@@ -165,7 +166,7 @@ clean() {
         for (i = 1; i <= n; i++) {
             s = part[i]
             if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END)( |$)/) ||
-                match(s, /(^|> )(OK|SCN|OPT|PANIC)( |$)/)) {
+                match(s, /(^|> )(OK|SCN|OPT|PANIC|HARDFAULT)( |$)/)) {
                 s = substr(s, RSTART)
                 sub(/^(> |[ >])/, "", s)
                 sub(/[ \t]+$/, "", s)
@@ -417,16 +418,34 @@ show_raw_tail() {
     tail -n 20 "$work/raw" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' >&2 || true
 }
 
+# The line number of the first PANIC or HARDFAULT line after line $1, if any.
+fault_line() {
+    awk -v from="$1" 'NR > from && /^(PANIC|HARDFAULT)/ { print NR; exit }' "$work/clean"
+}
+
+# Dies with the fault on line $2, after printing the lines from line $1 up to it.
+die_on_fault() {
+    local from=$1 at=$2 line what="the firmware panicked"
+    # The fault handler writes HARDFAULT in pieces: let the rest of it arrive.
+    if sed -n "${at}p" "$work/clean" | grep -q '^HARDFAULT'; then
+        what="the firmware hit a hard fault"
+        sleep 1
+        clean <"$work/raw" >"$work/clean"
+    fi
+    line=$(sed -n "${at}p" "$work/clean")
+    sed -n "${from},${at}p" "$work/clean"
+    die "$what: $line"
+}
+
 # Waits until the clean output has a READY line; returns 1 on timeout.
 wait_ready() {
     local limit=$1 start=$SECONDS
     while :; do
         clean <"$work/raw" >"$work/clean"
         grep -q '^READY' "$work/clean" && return 0
-        if grep -q '^PANIC' "$work/clean"; then
-            grep '^PANIC' "$work/clean"
-            die "the firmware panicked before READY"
-        fi
+        local fault
+        fault=$(fault_line 0)
+        [ -z "$fault" ] || die_on_fault "$fault" "$fault"
         session_alive || { show_raw_tail; die "the session ended before READY"; }
         [ $((SECONDS - start)) -lt "$limit" ] || return 1
         sleep 0.2
@@ -457,7 +476,7 @@ send_line() {
 
 # Sends one command and prints its lines up to and including END.
 run_command() {
-    local cmd=$1 before start end panic
+    local cmd=$1 before start end fault
     before=$(wc -l <"$work/clean")
     say "> $cmd"
     send_line "$cmd"
@@ -465,10 +484,9 @@ run_command() {
     while :; do
         clean <"$work/raw" >"$work/clean"
         end=$(awk -v from="$before" 'NR > from && /^END( |$)/ { print NR; exit }' "$work/clean")
-        panic=$(awk -v from="$before" 'NR > from && /^PANIC/ { print NR; exit }' "$work/clean")
-        if [ -n "$panic" ] && { [ -z "$end" ] || [ "$panic" -lt "$end" ]; }; then
-            sed -n "$((before + 1)),${panic}p" "$work/clean"
-            die "the firmware panicked: $(sed -n "${panic}p" "$work/clean")"
+        fault=$(fault_line "$before")
+        if [ -n "$fault" ] && { [ -z "$end" ] || [ "$fault" -lt "$end" ]; }; then
+            die_on_fault "$((before + 1))" "$fault"
         fi
         if [ -n "$end" ]; then
             sed -n "$((before + 1)),${end}p" "$work/clean"
@@ -513,8 +531,9 @@ start_mcxa() {
     session_pid=$!
     wait_ready "$RUN_READY_TIMEOUT" ||
         { show_raw_tail; die "no READY within ${RUN_READY_TIMEOUT}s (RUN_READY_TIMEOUT)"; }
-    # Let the prompt for the down channel come up.
-    sleep 1
+    # The second READY line may follow a moment later. This also gives the
+    # prompt for the down channel time to come up.
+    settle_ready
 }
 
 start_corebasic() {
@@ -566,13 +585,19 @@ run_mode() {
         start_corebasic
     fi
 
-    local ready
-    ready=$(grep '^READY' "$work/clean" | tail -n 1 || true)
+    # The latest boot: the last run of consecutive READY lines, from its last
+    # board= line on (an earlier boot's lines are not printed).
+    local ready named
+    ready=$(awk '
+        /^READY/ { if (!open || / board=/) n = 0; open = 1; line[++n] = $0; next }
+        { open = 0 }
+        END { for (i = 1; i <= n; i++) print line[i] }' "$work/clean")
     if [ -n "$ready" ]; then
         printf '%s\n' "$ready"
-        case " $ready " in
+        named=$(grep -m 1 ' board=' <<<"$ready" || head -n 1 <<<"$ready")
+        case " $named " in
         *" board=$board "*) ;;
-        *) say "warning: the firmware reports another board: $ready" ;;
+        *) say "warning: the firmware reports another board: $named" ;;
         esac
     fi
     local c

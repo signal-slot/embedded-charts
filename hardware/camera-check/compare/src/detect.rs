@@ -28,6 +28,9 @@ pub const MIN_FILL: f64 = 0.85;
 pub struct Detection {
     /// TL, TR, BR, BL outer corners in capture pixels.
     pub corners: [Pt; 4],
+    /// False when the refinement was dropped and `corners` are the coarse
+    /// ones.
+    pub refined: bool,
     /// Luma of the surroundings and of the panel's black (0..1).
     pub background: f32,
     pub panel_black: f32,
@@ -186,11 +189,13 @@ fn detect_in(capture: &Image, min_area: f64, frame_px: usize) -> Result<Detectio
     let mid = 0.5 * (bg + panel_black);
     let smooth = luma.box_blur(1);
     let mut corners = coarse;
+    let mut refined = false;
     let mut radius = 2.0 * ff + 4.0;
     for _ in 0..2 {
         match refine(&smooth, &corners, mid, radius) {
             Some(r) if check_aspect(&r).is_ok() && max_shift(&r, &coarse) <= 3.0 * ff + 6.0 => {
                 corners = r;
+                refined = true;
             }
             _ => break,
         }
@@ -198,6 +203,7 @@ fn detect_in(capture: &Image, min_area: f64, frame_px: usize) -> Result<Detectio
     }
     Ok(Detection {
         corners,
+        refined,
         background: bg,
         panel_black,
     })

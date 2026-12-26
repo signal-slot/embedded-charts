@@ -155,9 +155,11 @@ fn pie5_frame() {
     // disc gained the 40 rim pixels (within radius + 0.5) that micromath's
     // approximate per-pixel sqrt used to leave out (23 more pixels lit). No
     // pixel was removed and no pixel changed slice.
+    // Was (0x1d15_8da2, 1521) until the centre pixel got a slice colour (one
+    // more pixel lit, no other pixel changed).
     let frame = run(draw_pie);
     #[cfg(feature = "floating-point")]
-    assert_eq!(frame, (0x1d15_8da2, 1521));
+    assert_eq!(frame, (0x0a97_4213, 1522));
     #[cfg(not(feature = "floating-point"))]
     let _ = frame;
 }

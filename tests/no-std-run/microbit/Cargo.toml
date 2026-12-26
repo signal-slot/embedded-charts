@@ -1,0 +1,43 @@
+[package]
+name = "microbit-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs chart-bench's frdm-mcxa153 commands on QEMU's microbit machine (a Cortex-M0 model) so its lines can be compared with the host reference"
+
+[dependencies]
+chart-bench = { path = "../../../hardware/chart-bench", default-features = false }
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts, passed through chart-bench. Select one,
+# with --no-default-features for any other than floating-point.
+floating-point = ["chart-bench/floating-point"]
+libm-math = ["chart-bench/libm-math"]
+fixed-point = ["chart-bench/fixed-point"]
+cordic-math = ["chart-bench/cordic-math"]
+integer-math = ["chart-bench/integer-math"]
+# Faults for `check.sh --self-test`, never set in a normal check. Each one
+# strikes after the first command, when part of the output is already there.
+inject-panic = []
+inject-fault = []
+inject-overflow = []
+inject-hang = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as hardware/qemu-an505 and the FRDM firmware.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+# Line tables are enough to look up the pc of a HARDFAULT line, and build faster.
+debug = "line-tables-only"
+
+[profile.dev]
+panic = "abort"

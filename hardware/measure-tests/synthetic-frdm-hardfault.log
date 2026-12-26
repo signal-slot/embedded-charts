@@ -1,0 +1,11 @@
+# SYNTHETIC log: every value here is invented, these are not measurements.
+# A kernel block cut off by a hard fault.
+READY frdm-mcxa153
+scn k_sqrt
+OK scn=k_sqrt
+END
+run 25
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=0 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=1 cycles=2000 stack=512 fnv=00000001 lit=0
+RUN scn=k_sqrt sqrt=off sin=off cos=off line=off rect=off i=2 cycles=2000 stack=512 fnv=00000001 lit=0
+HARDFAULT pc=00000000 lr=00000000 cfsr=00000000 bfar=00000000 frame=00000000

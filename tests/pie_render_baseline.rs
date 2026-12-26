@@ -116,19 +116,22 @@ fn render(donut: Option<u32>) -> Fb {
 // pixels whose centre is within `radius + 0.5` of the centre (integer test),
 // where the per-pixel micromath `sqrt` of the default backend used to leave
 // out 40 rim pixels. No pixel changed slice.
+//
+// PIE_HASH was re-pinned again when the centre pixel got a slice colour (was
+// 0x9c1a_4b48_e4af_cb13); no other pixel changed.
 #[cfg(feature = "floating-point")]
-const PIE_HASH: u64 = 0x9c1a_4b48_e4af_cb13;
+const PIE_HASH: u64 = 0x21c1_693a_602d_7177;
 #[cfg(feature = "floating-point")]
 const DONUT_HASH: u64 = 0x38e8_c2c2_6c35_43b9;
 
-/// Pixels with `1 <= dx² + dy² <= r² + r` (distance at most `r + 0.5`,
-/// centre left out) around the viewport centre (32, 32).
+/// Pixels with `dx² + dy² <= r² + r` (distance at most `r + 0.5`)
+/// around the viewport centre (32, 32).
 fn disc_pixels(r: i32) -> usize {
     let mut n = 0;
     for y in 0..H as i32 {
         for x in 0..W as i32 {
             let d2 = (x - 32) * (x - 32) + (y - 32) * (y - 32);
-            if d2 >= 1 && d2 <= r * r + r {
+            if d2 <= r * r + r {
                 n += 1;
             }
         }
@@ -143,7 +146,7 @@ fn pie_pixels_are_pinned() {
     assert_eq!(fb.get(48, 28), RED); // right, upper half: slice 0
     assert_eq!(fb.get(16, 40), GREEN); // left/lower-left: slice 1
     assert_eq!(fb.get(40, 48), BLUE); // lower-right: slice 2
-    assert_eq!(fb.get(32, 32), UNTOUCHED); // exact center is skipped
+    assert_eq!(fb.get(32, 32), fb.get(33, 32)); // center: as right of it
     assert_eq!(fb.get(2, 2), UNTOUCHED); // outside radius
     assert_eq!(fb.get(32, 3), UNTOUCHED); // just outside radius 28
     let drawn = fb.px.iter().filter(|&&c| c != UNTOUCHED).count();

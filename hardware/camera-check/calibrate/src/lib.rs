@@ -31,6 +31,26 @@ pub const MAX_MOVES_PER_STEP: usize = 200;
 /// A move must raise the correlation by more than this to be taken.
 pub const MIN_GAIN: f64 = 1e-7;
 
+/// The second search of `--corners` starts at least this far (capture
+/// pixels) from every fitted corner.
+pub const RESTART_MIN_OFFSET: f64 = 4.0;
+
+/// The two searches of `--corners` may differ by this much at a corner.
+pub const RESTART_TOLERANCE: f64 = 1.0;
+
+/// Refinement may move a `--boot-pattern` corner by this much.
+pub const BOOT_MOVE_MAX: f64 = 2.0;
+
+/// Width / height a located panel may have (the panel itself is 4:3).
+pub const ASPECT: std::ops::RangeInclusive<f64> = 1.0..=1.8;
+
+/// The larger of two opposite sides of a located panel may be this many
+/// times the smaller.
+pub const OPPOSITE_SIDES_MAX: f64 = 1.45;
+
+/// A final correlation below this is a poor fit.
+pub const CORRELATION_MIN: f64 = 0.6;
+
 pub const USAGE: &str = "\
 camera-calibrate: refine a screen's four corners in a camera still by
 correlating the straightened view with a known reference frame.
@@ -80,6 +100,12 @@ OUTPUT:
     panel (0,0) is the <top-left|top-right|bottom-right|bottom-left> corner
     boot corners=[...]                              (only with --reference)
   The last line is always the `corners = [...]` line.
+
+WARNINGS (standard error; the output and exit status stay the same):
+    with --corners, if a second search from the opposite side ends more
+    than 1 px away; with --boot-pattern, if refinement moves a corner more
+    than 2 px or the panel's shape is unlikely; with --reference, if the
+    final correlation is below 0.6.
 
 EXIT STATUS: 0 done, 2 error (bad arguments, unreadable image, degenerate
 corners, fewer than four boot squares found: the message names the missing
@@ -398,8 +424,103 @@ pub fn refine(capture: &Gray, target: &Target, start: &[Pt; 4]) -> Result<Refine
     })
 }
 
-/// Run the CLI: load, (locate,) refine, print, optionally save the warped
-/// view.
+fn distance(a: Pt, b: Pt) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// The largest distance between the same corner of `a` and of `b`.
+fn largest_shift(a: &[Pt; 4], b: &[Pt; 4]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(&a, &b)| distance(a, b))
+        .fold(0.0, f64::max)
+}
+
+/// Start corners on the opposite side of `fitted` from `start`: every
+/// corner's movement from its start is applied once more. A movement shorter
+/// than [`RESTART_MIN_OFFSET`] is lengthened to it, and a corner that did not
+/// move goes that far away from the middle of the quad, so that a start that
+/// was already right is tested too.
+pub fn restart_start(start: &[Pt; 4], fitted: &[Pt; 4]) -> [Pt; 4] {
+    let middle = [0, 1].map(|k| fitted.iter().map(|p| p[k]).sum::<f64>() / 4.0);
+    std::array::from_fn(|i| {
+        let (s, f) = (start[i], fitted[i]);
+        let mut v = [f[0] - s[0], f[1] - s[1]];
+        if v == [0.0, 0.0] {
+            v = [f[0] - middle[0], f[1] - middle[1]];
+        }
+        let len = v[0].hypot(v[1]);
+        let moved = distance(s, f);
+        let scale = if len > 0.0 {
+            moved.max(RESTART_MIN_OFFSET) / len
+        } else {
+            0.0
+        };
+        [f[0] + v[0] * scale, f[1] + v[1] * scale]
+    })
+}
+
+/// A warning if the searches from the two starts ended apart.
+pub fn restart_warning(fitted: &[Pt; 4], second: &[Pt; 4]) -> Option<String> {
+    let d = largest_shift(fitted, second);
+    (d > RESTART_TOLERANCE).then(|| {
+        format!(
+            "a second start, offset the opposite way, ended up to {d:.1} px \
+             away (second {}): the reference may not hold every corner, or \
+             the start was too far off; do not trust these corners without \
+             checking the warped picture",
+            corners_line(second).replace("corners = ", "corners=")
+        )
+    })
+}
+
+/// A warning if the refinement moved the boot pattern's corners far.
+pub fn boot_move_warning(boot: &[Pt; 4], refined: &[Pt; 4]) -> Option<String> {
+    let d = largest_shift(boot, refined);
+    (d > BOOT_MOVE_MAX).then(|| {
+        format!(
+            "refinement moved the boot corners by up to {d:.1} px; the \
+             corners on the `boot corners=` line are then normally the \
+             better ones"
+        )
+    })
+}
+
+/// A warning if the panel `c` (TL TR BR BL in panel order) is far from the
+/// shape of a 4:3 panel seen from the front. A steep view does that too.
+pub fn shape_warning(c: &[Pt; 4]) -> Option<String> {
+    let [top, right, bottom, left] = std::array::from_fn(|i| distance(c[i], c[(i + 1) % 4]));
+    let aspect = (top + bottom) / (left + right);
+    let ratio = |a: f64, b: f64| a.max(b) / a.min(b);
+    let opposite = ratio(top, bottom).max(ratio(left, right));
+    (!ASPECT.contains(&aspect) || opposite > OPPOSITE_SIDES_MAX).then(|| {
+        format!(
+            "the panel found does not look like a 4:3 screen seen from the \
+             front (aspect ratio {aspect:.2}, opposite sides differ by a \
+             factor of {opposite:.2}); please look at the warped picture \
+             (--save-warped), which is right if the view is just steep"
+        )
+    })
+}
+
+/// A warning if the refinement ended with a low correlation.
+pub fn correlation_warning(end: f64) -> Option<String> {
+    (end < CORRELATION_MIN).then(|| {
+        format!(
+            "final correlation {end:.4} is below {CORRELATION_MIN}: the \
+             corners are probably wrong"
+        )
+    })
+}
+
+fn warn(warning: Option<String>) {
+    if let Some(w) = warning {
+        eprintln!("camera-calibrate: warning: {w}");
+    }
+}
+
+/// Run the CLI: load, (locate,) refine, print, warn, optionally save the
+/// warped view.
 pub fn run(args: &Args) -> Result<(), String> {
     let capture = Image::load(&args.capture)?;
     let start = if args.boot_pattern {
@@ -422,6 +543,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             if o.mirrored { "yes" } else { "no" }
         );
         println!("panel (0,0) is the {} corner", o.origin);
+        warn(shape_warning(&l.corners));
         l.corners
     } else {
         args.corners.ok_or("--corners is required")?
@@ -443,7 +565,8 @@ pub fn run(args: &Args) -> Result<(), String> {
     }
     let reference = Image::load(reference)?;
     let target = Target::new(&reference, &args.ignore)?;
-    let r = refine(&capture.luma(), &target, &start)?;
+    let luma = capture.luma();
+    let r = refine(&luma, &target, &start)?;
     println!(
         "start correlation={:.4} {}",
         r.start,
@@ -454,6 +577,15 @@ pub fn run(args: &Args) -> Result<(), String> {
         r.end, r.moves, r.evaluations
     );
     println!("{}", corners_line(&r.corners));
+    if args.boot_pattern {
+        warn(boot_move_warning(&start, &r.corners));
+    } else {
+        match refine(&luma, &target, &restart_start(&start, &r.corners)) {
+            Ok(second) => warn(restart_warning(&r.corners, &second.corners)),
+            Err(e) => warn(Some(format!("no second search: {e}"))),
+        }
+    }
+    warn(correlation_warning(r.end));
     if let Some(p) = &args.save_warped {
         homography::warp(&capture, &r.corners, target.width, target.height)
             .ok_or("refined corners are degenerate")?

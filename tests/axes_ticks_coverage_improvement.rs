@@ -1,5 +1,4 @@
 //! Test coverage improvement for axes/ticks.rs module
-//! Target: Increase coverage from 44.74% to 80%
 //!
 //! This test suite specifically targets uncovered code paths in the ticks module,
 //! including edge cases in calculate_nice_step(), safety checks, minor tick generation,

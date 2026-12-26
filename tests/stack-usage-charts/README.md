@@ -4,8 +4,8 @@ Measures, without a board, how much stack embedded-charts needs to draw the
 chart types that `tests/stack-usage` (the line/bar/pie replica of the
 FRDM-MCXA153 board harness) does not cover. It is a sibling crate with the
 same method, so the numbers compare with the board table in
-`tests/stack-usage/README.md`. These are the "before" numbers for the fixes
-of plan #717.
+`tests/stack-usage/README.md`. These are the "before" numbers for the later
+stack fixes.
 
 ```sh
 scripts/stack_usage_charts.sh              # build, run, print the table

@@ -57,11 +57,15 @@ body:
       description: Which chart type is affected?
       options:
         - Line Chart
+        - Curve Chart
         - Bar Chart
-        - Pie Chart
+        - Stacked Charts
+        - Pie / Donut Chart
         - Scatter Chart
         - Gauge Chart
-        - Stacked Charts
+        - Heatmap Chart
+        - Box Plot Chart
+        - Error Bars
         - Custom Chart
         - Not chart-specific
         - Other
@@ -76,9 +80,9 @@ body:
       options:
         - std (desktop/server)
         - no_std (embedded)
-        - small-mcu (<64KB RAM)
-        - medium-mcu (128-512KB RAM)
-        - large-mcu (>512KB RAM)
+        - Board with less than 64 KB RAM
+        - Board with 64-512 KB RAM
+        - Board with more than 512 KB RAM
         - Not sure
     validations:
       required: true
@@ -88,7 +92,7 @@ body:
     attributes:
       label: Rust version
       description: What version of Rust are you using?
-      placeholder: "1.70.0"
+      placeholder: "output of rustc --version"
     validations:
       required: true
 
@@ -97,7 +101,7 @@ body:
     attributes:
       label: embedded-charts version
       description: What version of embedded-charts are you using?
-      placeholder: "0.1.0"
+      placeholder: "version from Cargo.lock"
     validations:
       required: true
 
@@ -107,9 +111,30 @@ body:
       label: Feature flags
       description: Which feature flags are you using?
       placeholder: |
-        default = ["std", "basic-charts", "integer-math"]
+        features = ["std", "basic-charts"]  # the default
         # or
-        features = ["small-mcu", "line", "bar"]
+        default-features = false
+        features = ["no_std", "line", "bar"]
+
+  - type: dropdown
+    id: math-backend
+    attributes:
+      label: Maths backend
+      description: Which maths backend is active? If several are enabled, the first one listed here wins.
+      options:
+        - floating-point (also selected by std and no_std)
+        - libm-math
+        - fixed-point
+        - cordic-math
+        - integer-math
+        - Not sure
+
+  - type: input
+    id: display
+    attributes:
+      label: Display size and colour type
+      description: For wrong pictures, as the result depends on both.
+      placeholder: "320x240, Rgb565"
 
   - type: textarea
     id: additional-context

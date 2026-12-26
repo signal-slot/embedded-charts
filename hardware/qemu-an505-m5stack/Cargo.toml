@@ -1,0 +1,27 @@
+[package]
+name = "qemu-an505-m5stack-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs chart-bench's m5stack-core-basic commands on an emulated Cortex-M33 (QEMU mps2-an505) so its lines can be compared with the host reference"
+
+[dependencies]
+# Same backend as the M5Stack Core Basic firmware.
+chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as hardware/m5stack-core-basic.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = false
+
+[profile.dev]
+panic = "abort"

@@ -23,7 +23,8 @@ usage() {
     cat <<'EOT'
 Usage:
   hardware/camera-check/check.sh [--screen <screen>] [--no-show] [--refs <dir>]
-                                 [--calibration <toml>] [<scenario>...]
+                                 [--calibration <toml>] [--keep <dir>]
+                                 [<scenario>...]
   hardware/camera-check/check.sh --help
 
 Screens (the board name is the screen name):
@@ -58,6 +59,17 @@ Options:
   --refs <dir>         use these references, skip rendering
   --calibration <toml> calibration file (default
                        hardware/camera-check/fixtures/tailvision-02.toml)
+  --keep <dir>         keep the pictures in <dir> (created if needed), for
+                       every scenario <s>:
+                         <s>.jpg            the capture
+                         <s>-reference.png  a copy of the reference
+                         <s>-warped.png     the straightened capture
+                         <s>-diff.png       the difference picture
+                       Only files with these names are replaced. There is no
+                       warped or diff picture when the screen is not found; ones
+                       left in <dir> by an earlier run are removed. A PASS can
+                       miss faults: look at <s>-warped.png next to
+                       <s>-reference.png even then.
   -h, --help           this text
 
 Exit status: 0 when every scenario passes, 1 when any fails, 2 on usage or
@@ -82,6 +94,7 @@ die() { say "$*"; exit 2; }
 screen=m5stack-core-basic
 show=1
 refs=
+keep=
 calibration=$repo/hardware/camera-check/fixtures/tailvision-02.toml
 scenarios=()
 
@@ -103,6 +116,13 @@ while [ $# -gt 0 ]; do
     --refs)
         [ $# -ge 2 ] || die "--refs needs a directory"
         refs=$2
+        shift 2
+        ;;
+    --keep)
+        case ${2:-} in
+        '' | -*) die "--keep needs a directory" ;;
+        esac
+        keep=$2
         shift 2
         ;;
     --calibration)
@@ -140,6 +160,7 @@ done
 case $CHECK_SETTLE in
 '' | *[!0-9.]*) die "CHECK_SETTLE must be a number of seconds" ;;
 esac
+[ -z "$keep" ] || mkdir -p -- "$keep" || die "--keep: cannot create directory '$keep'"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/camera-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -184,10 +205,18 @@ for s in "${scenarios[@]}"; do
             >"$jpg" || die "capture over ssh failed"
     fi
     [ -s "$jpg" ] || die "capture of '$s' is empty"
+    keep_args=()
+    if [ -n "$keep" ]; then
+        # compare gets the scratch capture, so its CAMCHECK line stays the same.
+        { cp -- "$jpg" "$keep/$s.jpg" && cp -- "$ref" "$keep/$s-reference.png" &&
+            rm -f -- "$keep/$s-warped.png" "$keep/$s-diff.png"; } || die "--keep: cannot write to '$keep'"
+        keep_args=(--save-warped "$keep/$s-warped.png" --save-diff "$keep/$s-diff.png")
+    fi
     # The compare tool exits non-zero on FAIL; the verdict is read from its line.
     out=$("$CARGO" run --release --locked -q --manifest-path "$here/compare/Cargo.toml" -- \
         --capture "$jpg" --reference "$ref" --calibration "$calibration" \
-        ${compare_args[@]+"${compare_args[@]}"} --ignore 0,0,320,16 2>"$work/compare.err") || true
+        ${compare_args[@]+"${compare_args[@]}"} --ignore 0,0,320,16 \
+        ${keep_args[@]+"${keep_args[@]}"} 2>"$work/compare.err") || true
     line=$(grep '^CAMCHECK ' <<<"$out" | tail -n 1 || true)
     if [ -z "$line" ]; then
         cat "$work/compare.err" >&2
@@ -201,4 +230,8 @@ for s in "${scenarios[@]}"; do
 done
 
 printf 'CAMCHECK-SUMMARY screen=%s pass=%d fail=%d\n' "$screen" "$pass" "$fail"
+if [ -n "$keep" ]; then
+    say "pictures kept in $keep"
+    say "look at <scenario>-warped.png next to <scenario>-reference.png, even after a PASS"
+fi
 [ "$fail" -eq 0 ]
