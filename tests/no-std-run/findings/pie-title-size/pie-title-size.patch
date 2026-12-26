@@ -1,0 +1,44 @@
+diff --git a/src/chart/pie.rs b/src/chart/pie.rs
+index 307b773..6460b63 100644
+--- a/src/chart/pie.rs
++++ b/src/chart/pie.rs
+@@ -1205,6 +1205,10 @@ where
+             };
+ 
+             let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
++            // A local copy: a pointer into the chart that reaches code which
++            // is not inlined keeps a title that is never set from being
++            // optimised away, and with it the text code and the font.
++            let title = title.clone();
+             let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
+ 
+             let title_x = viewport
+@@ -1214,7 +1218,7 @@ where
+             let title_y = viewport.top_left.y.saturating_add(15);
+ 
+             Text::with_alignment(
+-                title,
++                &title,
+                 Point::new(title_x, title_y),
+                 text_style,
+                 Alignment::Center,
+@@ -1305,14 +1309,15 @@ where
+     }
+ 
+     /// Set slice colors
+-    pub fn colors(mut self, colors: &[C]) -> Self {
+-        self.style.colors.clear();
++    pub fn colors(self, colors: &[C]) -> Self {
++        let mut style = self.style;
++        style.colors.clear();
+         for &color in colors {
+-            if self.style.colors.push(color).is_err() {
++            if style.colors.push(color).is_err() {
+                 break; // Reached capacity
+             }
+         }
+-        self
++        Self { style, ..self }
+     }
+ 
+     /// Set the starting angle in degrees; see [`PieChartStyle::start_angle`]
