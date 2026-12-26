@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Box plot values outside a fixed range
 - **`BoxPlotChart` with a `value_range` no longer draws outside values on its edge.** Whiskers and boxes are now cut at the plot edge, a whisker cap or median line whose value is outside the range is not drawn, and a category completely outside draws nothing while keeping its slot. Before, a maximum of 50 in a range of 0..10 looked like a maximum of 10. Charts without a fixed range, or with all values inside it, look as before.
 
+### Bar borders stay inside the viewport
+- **`BarChart` and `AnimatedBarChart` no longer paint outside the viewport passed to `draw`.** Half of a border lies outside its bar, so a border of 2 px or more with a margin narrower than that half used to spill next to the chart; it is now cut off at the viewport edge. Pixels inside the viewport are unchanged.
+
 ### Long chart titles
 - **`with_title` on the line, curve, bar, pie, scatter and stacked chart builders (also the animated ones) now shortens a title over 64 bytes** at the last character boundary that fits. Before, line, curve, bar and pie builders ignored it and kept the old title, the stacked builders removed the title and the scatter builder set an empty one. `PieChart` is the only one of these that draws its title, so a pie that was given only an over-long title now shows the shortened one and moves down to make room for it.
 

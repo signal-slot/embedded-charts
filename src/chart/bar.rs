@@ -540,11 +540,17 @@ where
         let area_left = draw_area.top_left.x as i64;
         let area_top = draw_area.top_left.y as i64;
         // Sizes above i32::MAX cannot be converted to a Point by
-        // embedded-graphics, so the area is capped at i32::MAX.
-        let area_right =
-            (area_left + draw_area.size.width.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+        // embedded-graphics, so the area is capped at i32::MAX, less the border
+        // width: a border reaches past its bar, and the clip in `draw` cannot
+        // take a rectangle that ends past i32::MAX or is wider than that.
+        let border = match &self.style.border {
+            Some(border) if border.visible => border.line.width,
+            _ => 0,
+        };
+        let limit = (i32::MAX as u32).saturating_sub(border);
+        let area_right = (area_left + draw_area.size.width.min(limit) as i64).min(i64::from(limit));
         let area_bottom =
-            (area_top + draw_area.size.height.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+            (area_top + draw_area.size.height.min(limit) as i64).min(i64::from(limit));
         if area_right <= area_left || area_bottom <= area_top {
             return Ok(());
         }
@@ -749,6 +755,9 @@ where
 
         // A series of NaN points only is an error, like an empty one
         data.bounds()?;
+
+        // Half of a border lies outside its bar: cut it off at the viewport.
+        let target = &mut super::clip::clipped_to(target, viewport);
 
         // Compute and draw each bar in turn
         self.draw_bars(target, data, config, viewport)
