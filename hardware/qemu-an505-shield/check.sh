@@ -5,16 +5,24 @@
 # board) and on the host, built from the same commit, and compares the lines.
 # No expected value is stored.
 #
+# Also runs hardware/qemu-an505's image and compares the commands it prints
+# ('CMD' lines) with the ones this check's program prints, so that a chart
+# added there alone cannot go undrawn here.
+#
 #   hardware/qemu-an505-shield/check.sh              compare
 #   hardware/qemu-an505-shield/check.sh --selftest   compare, then prove that a
 #                                                    changed checksum, a missing
 #                                                    line, a picture lost on
-#                                                    both sides, a panic and a
-#                                                    hang each fail the check
+#                                                    both sides, a panic, a
+#                                                    hang, a command added or
+#                                                    removed there and no list
+#                                                    from there each fail the
+#                                                    check
 #
 # Fails on a differing, missing or extra line, a required picture the host did
-# not print, a picture that failed to draw or drew outside the panel, a panic, and a timeout (QEMU_TIMEOUT seconds per
-# emulator run, default 60).
+# not print, a picture that failed to draw or drew outside the panel, a command
+# list that differs from hardware/qemu-an505's or cannot be read, a panic, and
+# a timeout (QEMU_TIMEOUT seconds per emulator run, default 60).
 #
 # Needs: qemu-system-arm, the Rust target thumbv8m.main-none-eabi.
 # RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS are ignored.
@@ -29,7 +37,8 @@ qemu_timeout=${QEMU_TIMEOUT:-60}
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 
 usage() {
-    echo "usage: check.sh [--selftest | --fault <checksum|missing|lost|panic|hang>]" >&2
+    echo "usage: check.sh [--selftest | --fault <checksum|missing|lost|panic|hang|" \
+        "command-added|command-removed|no-list>]" >&2
     exit 2
 }
 
@@ -46,6 +55,7 @@ case "${1:-}" in
 esac
 case "$fault" in
 "" | checksum | missing | lost | panic | hang) ;;
+command-added | command-removed | no-list) ;;
 *) usage ;;
 esac
 
@@ -64,7 +74,10 @@ if [ "$selftest" -eq 1 ]; then
         'missing:^MISSING pie5r28' \
         'lost:^MISSING pie5r28: no line from the host' \
         'panic:^PANIC$' \
-        'hang:timed out'; do
+        'hang:timed out' \
+        'command-added:^COMMANDS missing here .*: run kind=bar n=3$' \
+        'command-removed:^COMMANDS extra here .*: std$' \
+        'no-list:^check.sh: no command list from hardware/qemu-an505'; do
         name=${spec%%:*}
         want=${spec#*:}
         limit=$qemu_timeout
@@ -101,11 +114,13 @@ done
 # Faulted images get their own build directory.
 build="$here/target"
 features=()
-# "lost" is injected into the output below, not built into the image.
-if [ -n "$fault" ] && [ "$fault" != lost ]; then
+case "$fault" in
+# The other faults are injected into the output below, not built into the image.
+checksum | missing | panic | hang)
     build="$here/target/fault"
     features=(--features "fault-$fault")
-fi
+    ;;
+esac
 
 echo "== build (release, $target)"
 elf="$build/$target/release/qemu-an505-shield-check"
@@ -135,8 +150,54 @@ if [ "$fault" = lost ]; then
     qemu_out=$(grep -v '^PIC name=pie5r28 ' <<<"$qemu_out")
 fi
 
+# The other check's list is what its image prints, not a copy of its source.
+echo "== QEMU mps2-an505: the commands of hardware/qemu-an505"
+an505="$here/../qemu-an505"
+an505_elf="$here/target/an505/$target/release/qemu-an505-check"
+rm -f "$an505_elf"
+# Built from its directory, for its .cargo/config.toml.
+if ! (cd "$an505" && cargo build --locked -q --release --target "$target" \
+    --target-dir "$here/target/an505"); then
+    echo "check.sh: no command list from hardware/qemu-an505: it does not build" >&2
+    exit 1
+fi
+rc=0
+an505_out=$(timeout -k 5 "$qemu_timeout" qemu-system-arm -machine mps2-an505 -cpu cortex-m33 \
+    -nographic -semihosting-config enable=on,target=native -kernel "$an505_elf" 2>&1 </dev/null) || rc=$?
+if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$an505_out"
+    echo "check.sh: no command list from hardware/qemu-an505: QEMU exit $rc" >&2
+    exit 1
+fi
+case "$fault" in
+command-added) an505_out+=$'\nCMD run kind=bar n=3' ;;
+command-removed) an505_out=$(grep -vx 'CMD std' <<<"$an505_out") ;;
+no-list) an505_out=$(grep -v '^CMD ' <<<"$an505_out" || true) ;;
+esac
+
 echo "== comparison"
 status=0
+
+theirs=$(sed -n 's/^CMD //p' <<<"$an505_out" | LC_ALL=C sort)
+ours=$(sed -n 's/^CMD //p' <<<"$host_out" | LC_ALL=C sort)
+if [ -z "$theirs" ]; then
+    echo "check.sh: no command list from hardware/qemu-an505: its image printed no CMD line" >&2
+    exit 1
+fi
+if [ -z "$ours" ]; then
+    echo "check.sh: the host program printed no CMD line" >&2
+    exit 1
+fi
+while read -r cmd; do
+    [ -n "$cmd" ] || continue
+    echo "COMMANDS missing here (in hardware/qemu-an505, not in src/lib.rs): $cmd"
+    status=1
+done < <(LC_ALL=C comm -23 <(printf '%s\n' "$theirs") <(printf '%s\n' "$ours"))
+while read -r cmd; do
+    [ -n "$cmd" ] || continue
+    echo "COMMANDS extra here (in src/lib.rs, not in hardware/qemu-an505): $cmd"
+    status=1
+done < <(LC_ALL=C comm -13 <(printf '%s\n' "$theirs") <(printf '%s\n' "$ours"))
 declare -A host_line=() qemu_line=()
 names=()
 while read -r line; do
