@@ -6,6 +6,8 @@
 #
 # Run hardware/camera-check/check.sh --help for the details.
 set -euo pipefail
+# With CDPATH set, the 'cd' below may go elsewhere and print the directory.
+unset CDPATH
 
 prog=check.sh
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -73,7 +75,8 @@ Options:
   -h, --help           this text
 
 Exit status: 0 when every scenario passes, 1 when any fails, 2 on usage or
-tool errors (no render, capture or compare result).
+tool errors (no render, capture or compare result, a JPEG that is cut off, or a
+compare verdict that does not agree with its exit status).
 
 Environment:
   CHECK_SETTLE   seconds between show and capture (2)
@@ -205,6 +208,11 @@ for s in "${scenarios[@]}"; do
             >"$jpg" || die "capture over ssh failed"
     fi
     [ -s "$jpg" ] || die "capture of '$s' is empty"
+    # The decoder accepts a JPEG that stops early, so look for its end marker.
+    if [ "$(head -c 2 "$jpg" | od -An -tx1 | tr -d ' ')" = ffd8 ] &&
+        [ "$(tail -c 2 "$jpg" | od -An -tx1 | tr -d ' ')" != ffd9 ]; then
+        die "capture of '$s' is cut off"
+    fi
     keep_args=()
     if [ -n "$keep" ]; then
         # compare gets the scratch capture, so its CAMCHECK line stays the same.
@@ -212,21 +220,27 @@ for s in "${scenarios[@]}"; do
             rm -f -- "$keep/$s-warped.png" "$keep/$s-diff.png"; } || die "--keep: cannot write to '$keep'"
         keep_args=(--save-warped "$keep/$s-warped.png" --save-diff "$keep/$s-diff.png")
     fi
-    # The compare tool exits non-zero on FAIL; the verdict is read from its line.
+    # The line has the verdict; the exit status (0 PASS, 1 FAIL) must agree.
+    rc=0
     out=$("$CARGO" run --release --locked -q --manifest-path "$here/compare/Cargo.toml" -- \
         --capture "$jpg" --reference "$ref" --calibration "$calibration" \
         ${compare_args[@]+"${compare_args[@]}"} --ignore 0,0,320,16 \
-        ${keep_args[@]+"${keep_args[@]}"} 2>"$work/compare.err") || true
+        ${keep_args[@]+"${keep_args[@]}"} 2>"$work/compare.err") || rc=$?
     line=$(grep '^CAMCHECK ' <<<"$out" | tail -n 1 || true)
     if [ -z "$line" ]; then
         cat "$work/compare.err" >&2
         die "compare printed no CAMCHECK line for '$s'"
     fi
-    printf '%s\n' "$line"
-    case $line in
-    *"verdict=PASS"*) pass=$((pass + 1)) ;;
-    *) fail=$((fail + 1)) ;;
+    # Only the last word is the verdict: the paths in the line may hold anything.
+    case "$rc ${line##* }" in
+    "0 verdict=PASS") pass=$((pass + 1)) ;;
+    "1 verdict=FAIL") fail=$((fail + 1)) ;;
+    *)
+        cat "$work/compare.err" >&2
+        die "compare ended with status $rc after '${line##* }' for '$s'"
+        ;;
     esac
+    printf '%s\n' "$line"
 done
 
 printf 'CAMCHECK-SUMMARY screen=%s pass=%d fail=%d\n' "$screen" "$pass" "$fail"
