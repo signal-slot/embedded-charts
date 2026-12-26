@@ -1,0 +1,44 @@
+[package]
+name = "small-range"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: the smallest data range each embedded-charts chart draws correctly with each maths backend"
+
+[[bin]]
+name = "small-range"
+path = "src/main.rs"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
+# no_std, and one maths backend can be chosen.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = [
+    "line",
+    "bar",
+    "pie",
+    "scatter",
+    "gauge",
+    "stacked-charts",
+    "heatmap",
+    "box-plot",
+    "error-bars",
+] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true
