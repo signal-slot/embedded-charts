@@ -33,6 +33,12 @@ use embedded_charts::{
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
+// The build stops when a feature does not select the backend of its name.
+#[cfg(feature = "floating-point")]
+const _: fn() -> embedded_charts::math::FloatingPointBackend = embedded_charts::math::Math::backend;
+#[cfg(feature = "integer-math")]
+const _: fn() -> embedded_charts::math::IntegerBackend = embedded_charts::math::Math::backend;
+
 /// Samples fed in one run.
 pub const STEPS: u32 = 40_000;
 /// Steps between two redraws.
