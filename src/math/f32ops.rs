@@ -105,6 +105,8 @@ mod fallback {
         series + e as f32 * LN_2
     }
 
+    /// `e^x`. Results below `f32::MIN_POSITIVE` (`x` under about -87.3365),
+    /// which std returns as subnormals, are 0.
     pub(super) fn exp(x: f32) -> f32 {
         if x.is_nan() {
             return x;
@@ -113,7 +115,8 @@ mod fallback {
         if x > 89.0 {
             return f32::INFINITY;
         }
-        if x < -87.0 {
+        // ln(f32::MIN_POSITIVE): from here up `2^k` below is a normal number.
+        if x < -87.336_55 {
             return 0.0;
         }
         let k = F32Ops::round(x / LN_2);
@@ -194,21 +197,26 @@ mod fallback {
             ln(self) / core::f32::consts::LN_10
         }
         fn powf(self, n: f32) -> f32 {
-            if n == 0.0 {
+            if n == 0.0 || self == 1.0 {
                 return 1.0;
             }
-            if self == 0.0 {
-                return if n > 0.0 { 0.0 } else { f32::INFINITY };
+            // Only integral exponents are defined for negative bases. `floor`
+            // leaves infinities and everything from 2^23 up unchanged.
+            if self < 0.0 && n != F32Ops::floor(n) {
+                return f32::NAN;
             }
-            if self < 0.0 {
-                // Only integral exponents are defined for negative bases.
-                if n != F32Ops::floor(n) || n.abs() >= INT_LIMIT {
-                    return f32::NAN;
-                }
-                let mag = exp(n * ln(-self));
-                return if (n as i32) % 2 != 0 { -mag } else { mag };
+            // ln(0) = -inf, so a zero base gives 0, inf or (for NaN) NaN.
+            // Only -1 can be 1 here, and 1 to an infinite power is 1.
+            let base = self.abs();
+            let magnitude = if base == 1.0 { 1.0 } else { exp(n * ln(base)) };
+            // Odd integers keep the sign of the base, -0.0 included. From 2^24
+            // up every f32 is even.
+            let odd = n.abs() < 2.0 * INT_LIMIT && n == F32Ops::floor(n) && (n as i32) & 1 != 0;
+            if odd && self.is_sign_negative() {
+                -magnitude
+            } else {
+                magnitude
             }
-            exp(n * ln(self))
         }
     }
 }
@@ -337,6 +345,132 @@ mod fallback_tests {
         assert_eq!(exp(-1.0e30), 0.0);
         assert_eq!(exp(f32::NEG_INFINITY), 0.0);
         assert!(exp(f32::NAN).is_nan());
+    }
+
+    /// `got` is what std returns: the same NaN, zero or infinity, sign
+    /// included, or a finite value within 2e-5.
+    #[track_caller]
+    fn assert_like_std(x: f32, y: f32) {
+        let got = F32Ops::powf(x, y);
+        let std = f32::powf(x, y);
+        let same = if std.is_nan() {
+            got.is_nan()
+        } else if std == 0.0 || std.is_infinite() {
+            got.to_bits() == std.to_bits()
+        } else {
+            (got - std).abs() <= std.abs() * 2e-5
+        };
+        assert!(same, "powf({x:?}, {y:?}) = {got:?}, std gives {std:?}");
+    }
+
+    #[test]
+    fn exp_keeps_every_normal_result() {
+        // Each f32 from -87 down to the last one with a normal result.
+        let mut x = -87.0f32;
+        while f64::from(x).exp() >= f64::from(f32::MIN_POSITIVE) {
+            assert_relative(exp(x), f64::from(x).exp(), 5e-6, (x, 0.0));
+            x = f32::from_bits(x.to_bits() + 1);
+        }
+        assert!(x < -87.336);
+    }
+
+    #[test]
+    fn exp_returns_zero_for_subnormal_results() {
+        // std returns subnormals from here down to about -103.97.
+        for x in [-87.336_56, -88.0, -100.0, -103.0] {
+            assert!(f32::exp(x) > 0.0 && f32::exp(x) < f32::MIN_POSITIVE);
+            assert_eq!(exp(x), 0.0, "exp({x})");
+        }
+    }
+
+    #[test]
+    fn powf_of_a_negative_base_with_a_huge_or_infinite_exponent() {
+        // Around 2^23, where `floor` stops looking, and 2^24, from where on
+        // every f32 is even.
+        let exponents = [
+            8_388_607.0,
+            8_388_608.0,
+            8_388_609.0,
+            1.0e7,
+            16_777_214.0,
+            16_777_215.0,
+            16_777_216.0,
+            16_777_218.0,
+            1.0e30,
+            f32::MAX,
+            f32::INFINITY,
+        ];
+        let next_to_one = [f32::from_bits(0x3f7f_ffff), f32::from_bits(0x3f80_0001)];
+        for y in exponents {
+            for x in [-1.0, -0.5, -2.0, f32::NEG_INFINITY] {
+                assert_like_std(x, y);
+                assert_like_std(x, -y);
+            }
+        }
+        // Finite results other than 1: (1 - 2^-24)^(2^23) is about e^-0.5.
+        for x in next_to_one {
+            for y in [8_388_608.0, 8_388_609.0] {
+                assert_like_std(-x, y);
+                assert_like_std(-x, -y);
+            }
+        }
+    }
+
+    #[test]
+    fn powf_of_a_signed_zero() {
+        for x in [0.0, -0.0] {
+            for y in [
+                1.0,
+                2.0,
+                3.0,
+                0.5,
+                2.5,
+                8_388_609.0,
+                16_777_215.0,
+                16_777_216.0,
+                f32::INFINITY,
+                f32::NAN,
+            ] {
+                assert_like_std(x, y);
+                assert_like_std(x, -y);
+            }
+        }
+    }
+
+    #[test]
+    fn powf_of_one_is_one() {
+        for y in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, -3.0] {
+            assert_eq!(F32Ops::powf(1.0, y), 1.0, "powf(1, {y})");
+            assert_like_std(1.0, y);
+        }
+    }
+
+    #[test]
+    fn powf_of_special_values_matches_std() {
+        let values = [
+            0.0,
+            0.5,
+            1.0,
+            2.0,
+            3.0,
+            8_388_607.0,
+            8_388_608.0,
+            8_388_609.0,
+            16_777_215.0,
+            16_777_216.0,
+            f32::INFINITY,
+            f32::NAN,
+        ];
+        for x in values.iter().flat_map(|&v| [v, -v]) {
+            for y in values.iter().flat_map(|&v| [v, -v]) {
+                // Known difference: std gives +inf or +0 for (-inf)^y with a
+                // finite fraction y, this helper NaN.
+                if x == f32::NEG_INFINITY && y.is_finite() && y != F32Ops::floor(y) {
+                    continue;
+                }
+                assert_like_std(x, y);
+            }
+        }
     }
 
     #[test]

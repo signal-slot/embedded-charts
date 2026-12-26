@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Powers at the edges without a maths backend
+- **`Math::pow` in a build without a maths backend feature now agrees with std in more edge cases.** 1 to any power is 1, also for NaN and infinite exponents (was NaN). A negative base with an infinite exponent or one of 2^23 and more gives a result instead of NaN (`pow(-1.0, 1e7)` is 1). A base of -0.0 with an odd exponent keeps its sign (`pow(-0.0, -1.0)` is -inf, was inf), and `pow(0.0, NaN)` stays NaN. Results between about 1.2e-38 and 1.6e-38 are no longer 0; this also applies to `LogarithmicScale` in builds without `floating-point` and `libm-math`. Smaller (subnormal) results are still 0.
+
 ### Box plot boxes one row high
 - **`BoxPlotChart` no longer hides a box that is one row high under its median line.** This happens when `q1` and `q3` are equal or round to the same pixel row, in a plot one row high, or when a `value_range` cuts a box down to the edge row. Such a box now shows in the box colour and gets no median line; with the default white median on a white background it used to disappear. Taller boxes look as before.
 
