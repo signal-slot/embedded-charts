@@ -1,0 +1,42 @@
+Fill the running totals of StackedData::calculate_cumulative in the result
+
+Each layer's totals were built beside the result and then moved into it, which
+put one more layer of values (1 KB with 256 points) on the stack. Same result
+and same errors, no API change.
+
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -180,7 +180,7 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
+     where
+         T::Y: Copy + Clone + core::ops::Add<Output = T::Y> + Default,
+     {
+-        let mut cumulative_layers = heapless::Vec::new();
++        let mut cumulative_layers: heapless::Vec<heapless::Vec<T::Y, N>, 8> = heapless::Vec::new();
+ 
+         if self.layers.is_empty() {
+             return Ok(cumulative_layers);
+@@ -197,7 +197,12 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
+ 
+         // Calculate cumulative values for each layer
+         for layer_idx in 0..self.layers.len() {
+-            let mut cumulative_values = heapless::Vec::new();
++            // Filled in the result: beside it, one more layer of values would be
++            // on the stack.
++            cumulative_layers
++                .push(heapless::Vec::new())
++                .map_err(|_| ChartError::MemoryFull)?;
++            let cumulative_values: &mut heapless::Vec<T::Y, N> = &mut cumulative_layers[layer_idx];
+ 
+             for point_idx in 0..data_length {
+                 let mut cumulative_y = T::Y::default();
+@@ -223,10 +228,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
+                     .push(cumulative_y)
+                     .map_err(|_| ChartError::MemoryFull)?;
+             }
+-
+-            cumulative_layers
+-                .push(cumulative_values)
+-                .map_err(|_| ChartError::MemoryFull)?;
+         }
+ 
+         Ok(cumulative_layers)
