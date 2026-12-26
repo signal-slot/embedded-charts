@@ -23,26 +23,33 @@ Co-Authored-By: A Name <name@example.com>
 
 - For a breaking change, write `Changelog (breaking):` instead of `Changelog:`. A message can have both blocks.
 - Below that line, write only Markdown bullets, in the style described under [Entries](#entries).
+- Do not start a line of ordinary text with `Changelog:`. The script reads it as the start of a block.
 - The commit type gives the section: `feat` Added, `fix` Fixed, `perf` Performance, `docs` Documentation, any other type Changed.
 - To choose another section, name it at the end of the bold title: `- **Title (Security):** text`. The script takes the name out of the title. A breaking entry always goes to "Breaking changes".
+- If you want a heading of your own, make it the bold title of an entry in one of the seven [sections](#sections).
 
 ## Gather the entries for a release
 
 Work on the release branch, in a clone with the full history and the tags. Replace `v0.4.0` by the tag of the last release.
 
-1. `scripts/changelog_from_commits.sh missing v0.4.0..HEAD` prints the `feat`, `fix`, `perf` and breaking commits without an entry. Decide for each whether users must know of it. If so, write a fragment for it by hand. Commits from before this rule can have their entry in `docs/CHANGELOG.md` already.
+1. `scripts/changelog_from_commits.sh missing v0.4.0..HEAD` prints the `feat`, `fix`, `perf` and breaking commits without an entry. Decide for each whether users must know of it. If so, write a fragment for it by hand. Commits from before this rule can have their entry in `docs/CHANGELOG.md` already. It also prints the breaking commits that have entries but no breaking one.
 2. `scripts/changelog_from_commits.sh write v0.4.0..HEAD` writes one fragment for each commit with an entry. It never overwrites a fragment, and it commits nothing.
-3. Review the fragments and correct them: the section, the text, and entries of commits that were reverted later.
+3. Read all fragments and correct them: the section, the text, and entries of commits that were reverted later. Move a breaking entry to `### Breaking changes` if its commit had only a plain `Changelog:` block. The script warns of such commits.
 4. `scripts/changelog_fragments.sh check`, then `preview`, then `assemble`.
 5. Review `docs/CHANGELOG.md` with `git diff` and commit it.
 
 `list` instead of `write` only prints the entries. `--help` prints all rules of the script.
 
-**If a title occurs twice**, `list` and `write` name both places, and `write` still writes both entries. `check` fails until you decide:
+**If a title or text occurs twice**, `list` and `write` report it, and `write` still writes every entry. `check` fails on a repeated title until you decide.
 
-- Two commits have the entry: keep the right text and delete the other entry from its fragment. A later commit can hold the corrected text of an earlier one.
-- The entry is already in `[Unreleased]`: delete it from the fragment, after you have moved any better text to `docs/CHANGELOG.md`.
-- They are two different changes: give one of them a new title.
+- Two commits of the range have it. The report names both, and says whether the text is the same or other. Normally keep the text of the later commit, and delete the other entry from its fragment. If they are two different changes, give one of them a new title.
+- The same text with other line breaks can get another title, if it has no bold title. `check` does not find that, so delete one of them.
+- The title is already in `[Unreleased]`. The entry is a double, or it corrects the entry there. Delete a double from its fragment. For a correction, see [Correct an entry](#correct-an-entry).
+
+**The reports do not find everything, so read all fragments:**
+
+- A later commit can replace an earlier entry under a changed title. For example, "… does less work" can become "… does less work on ordinary data". Keep only the later one.
+- A bullet can be an instruction instead of an entry, such as "In the entry X, drop these words". Do what it says, and delete the bullet.
 
 **If a block is faulty**, for example without a bullet, the script names the commit, and `write` writes nothing. Go around that commit with two runs, and write its fragment by hand:
 
@@ -50,6 +57,12 @@ Work on the release branch, in a clone with the full history and the tags. Repla
 scripts/changelog_from_commits.sh write 'v0.4.0..<commit>^'
 scripts/changelog_from_commits.sh write '<commit>..HEAD'
 ```
+
+### Special cases
+
+- **Commits merged after `[Unreleased]` was renamed to the version:** run `write` for the new commits only, from the last commit that you gathered to `HEAD`. Run `assemble`. Then move these entries by hand from `[Unreleased]` into the section of the version, before you set the tag.
+- **A patch release from an old tag:** copy its entries into `docs/CHANGELOG.md` on `main`. They must not be listed again at the next release, although their commits have them. `check` refuses an entry whose whole text stands in a released section. Delete it from the fragments.
+- **The first release under this rule:** some entries can be both in `docs/CHANGELOG.md` and in a commit message, because older branches still edited the file. Delete such a double from the fragments. The text or the title can differ a little, so compare them yourself.
 
 ## The format of a fragment
 
@@ -96,6 +109,7 @@ Other headings are not allowed. If you want a heading of your own, put its text 
 - Write a bold title first and then the text: `- **Title.** Text`.
 - Nested bullets, paragraphs, code blocks, links and non-ASCII text are allowed. Indent the lines after the first one by two spaces.
 - Close every code block. Inside a code block, `- ` and `#` have no special meaning.
+- A line that starts with three backticks counts as a code fence, however deeply it is indented, also inside an indented code block. To show such a line, do not use an indented code block. Use a fenced block, with `~~~` around the backticks.
 - The script copies an entry byte for byte. It drops only the blank lines after an entry.
 - Links are not changed. Write a relative link as it must be in `docs/CHANGELOG.md`, so relative to `docs/`.
 - End lines with LF, not CR LF.
@@ -103,9 +117,11 @@ Other headings are not allowed. If you want a heading of your own, put its text 
 ### Titles
 
 The title of an entry is the bold text at its start.
-A prefix such as `perf: ` before the bold text does not count.
+A prefix such as `perf: ` does not count, before the bold text or at its start.
 If the entry does not start with bold text, or the bold text does not end on the first line, the whole first line is the title.
 A `.` or `:` at the end of the title and the amount of white space do not count.
+
+The title must say what changed. Do not use only a label such as `**Box plot:**`; write `**Box plot: a NaN median draws nothing.**`.
 
 A title must be new. It must not be the title of an entry in `[Unreleased]` or of another fragment entry.
 Titles that already occur twice in `docs/CHANGELOG.md` are not a fault.
@@ -121,7 +137,8 @@ Therefore gather the entries before every release. Until then, `changelog_from_c
 
 - **The entry is only in a commit message:** do not rewrite the commit. Correct the fragment at release time, or give the corrected text in the `Changelog:` block of a later commit. Keep the title in the later commit, so that the script reports the two entries together.
 - **The entry is still a fragment:** edit that fragment. To remove the entry, delete it there. Delete the file if no entry is left.
-- **The entry is already in `docs/CHANGELOG.md`:** edit or remove it there directly. Do not write a fragment for the correction.
+- **The entry is already in `docs/CHANGELOG.md`:** the change does not edit the file. It puts the full corrected entry, with the same title, into its commit message. On the release branch, the person who prepares the release replaces the old entry with it, and removes it from the fragment.
+- **An entry in `docs/CHANGELOG.md` must only be removed:** write a bullet in the commit message that says which one. The person removes the entry, and deletes the bullet from the fragment.
 
 ## Commands
 
