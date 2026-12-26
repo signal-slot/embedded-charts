@@ -14,12 +14,15 @@
 #
 # Environment: JOBS (backends at once), QEMU_TIMEOUT (seconds per run, 60),
 # QEMU_RISCV32 (path of qemu-system-riscv32), CARGO_TARGET_DIR (default: target/
-# here).
+# here), CHECK_SCRIPT (--self-test: the script its scratch copy runs, default
+# this one).
 #
 # Exit status: 0 no difference, 1 a value differs or a run failed, 2 cannot run,
 # 3 only the bits of NaN results differ (sign or payload).
 set -euo pipefail
 
+# An exported CDPATH would make `cd` enter another checkout.
+unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")"
 library=../../..
 
@@ -31,6 +34,12 @@ declare -A types=(
     [cordic-math]=CordicBackend
 )
 all_backends=(floating-point libm-math fixed-point integer-math cordic-math)
+# Result lines the host prints today: a group lost on both sides would compare
+# equal. Lower limits, so raise them when functions or groups are added.
+declare -A min_lines=(
+    [floating-point]=181 [libm-math]=181 [cordic-math]=181
+    [fixed-point]=164 [integer-math]=164
+)
 # Targets and their machines: thumbv6m code runs on an emulated Cortex-M3.
 declare -A triples=(
     [mps2-an385]=thumbv6m-none-eabi
@@ -111,14 +120,16 @@ build() {
     local features="$backend $*" dir=$target_root/$backend sub=$profile
     local args=(--quiet --locked --profile "$profile" --features "$features")
     [ "$profile" != dev ] || sub=debug
-    if [ "$machine" = host ]; then
-        CARGO_TARGET_DIR=$dir cargo build "${args[@]}" &&
-            cp "$dir/$sub/maths-probe" "$output"
-    else
-        local triple=${triples[$machine]}
-        CARGO_TARGET_DIR=$dir cargo build "${args[@]}" --target "$triple" &&
-            cp "$dir/$triple/$sub/maths-probe" "$output"
+    local program=$dir/$sub/maths-probe
+    if [ "$machine" != host ]; then
+        args+=(--target "${triples[$machine]}")
+        program=$dir/${triples[$machine]}/$sub/maths-probe
     fi
+    # Removed first: a build that puts its result elsewhere (renamed binary,
+    # build.target in a Cargo configuration) must not leave an old one to copy.
+    rm -f "$program" &&
+        CARGO_TARGET_DIR=$dir cargo build "${args[@]}" &&
+        cp "$program" "$output"
 }
 
 # run MACHINE PROGRAM OUTPUT TIMEOUT: runs it; the exit status goes to
@@ -231,6 +242,17 @@ covered() {
 }
 
 # shellcheck disable=SC2317 # called through check_backend
+# enough OUTPUT BACKEND: the host printed at least today's number of results.
+enough() {
+    local lines
+    lines=$(grep -cE '^[A-Za-z0-9_]+::[a-z0-9_]+ ' "$1") || true
+    if [ "$lines" -lt "${min_lines[$2]}" ]; then
+        echo "MISSING $2: $lines lines, at least ${min_lines[$2]} expected"
+        return 1
+    fi
+}
+
+# shellcheck disable=SC2317 # called through check_backend
 # single_inputs BACKEND LOG: after a difference, runs the detail build and
 # prints the first differing inputs of each function and group.
 single_inputs() {
@@ -282,6 +304,7 @@ check_backend() {
         run "$machine" "$dir/$machine" "$dir/$machine.txt" "$qemu_timeout"
     done
     covered "$dir/host.txt" || status=1
+    enough "$dir/host.txt" "$backend" || status=1
     for machine in "${machines[@]}"; do
         code=0
         compare "$machine $backend" "$dir/host.txt" "$dir/$machine.txt" "$backend" \
@@ -319,7 +342,89 @@ in_parallel() {
     return "$status"
 }
 
-# A fault built into the target program must give its own message.
+# scratch_copy DIR: a checkout with the library and this probe, to break.
+scratch_copy() {
+    local probe=$1/tests/no-std-run/maths
+    mkdir -p "$probe"
+    # The manifest names the examples and benches, so cargo wants them too.
+    cp -R "$library"/{Cargo.toml,src,examples,benches} "$1/"
+    cp -R Cargo.toml Cargo.lock build.rs src "$probe/"
+    cp "${CHECK_SCRIPT:-check.sh}" "$probe/check.sh"
+}
+
+# expect NAME STATUSES PATTERN [VARIABLE=VALUE...]: runs the script of the scratch
+# copy in $tree for one backend, by a relative path as a user would.
+expect() {
+    local name=$1 statuses=$2 want=$3 code=0 out=$results/scratch.log args=()
+    shift 3
+    [ "$profile" != dev ] || args=(--dev)
+    (
+        cd "$tree/tests/no-std-run" &&
+            env -u CARGO_TARGET_DIR QEMU_RISCV32="$qemu_riscv" "$@" \
+                bash maths/check.sh "${args[@]}" integer-math
+    ) >"$out" 2>&1 || code=$?
+    if [[ " $statuses " == *" $code "* ]] && grep -qE "$want" "$out"; then
+        echo "ok   $name, status $code: $(grep -m 1 -E "$want" "$out")"
+    else
+        echo "FAIL $name: status $code, last output:"
+        tail -n 8 "$out" | sed 's/^/    /'
+        return 1
+    fi
+}
+
+# Faults that the script once passed, each put into a copy of the checkout whose
+# old programs are still there.
+self_test_scratch() {
+    local tree=$results/tree decoy=$results/decoy probe machine triple real shim
+    local status=0
+    probe=$tree/tests/no-std-run/maths
+    scratch_copy "$tree"
+    expect "copy without a fault" "0 3" "^(MATCH|VALUES) riscv32-virt " || return 1
+
+    # A build that succeeds and leaves no new program for one target.
+    real=$(command -v cargo)
+    shim=$results/shim
+    mkdir -p "$shim"
+    for machine in "${machines[@]}"; do
+        triple=${triples[$machine]}
+        # shellcheck disable=SC2016 # the shim expands "$a", not this shell
+        printf '#!/bin/sh\nfor a; do [ "$a" != %s ] || exit 0; done\nexec %q "$@"\n' \
+            "$triple" "$real" >"$shim/cargo"
+        chmod +x "$shim/cargo"
+        expect "old $machine image" 1 "^FAILED $machine integer-math: build" \
+            "PATH=$shim:$PATH" || status=1
+    done
+
+    cp "$probe/Cargo.toml" "$results/Cargo.toml.kept"
+    printf '\n[[bin]]\nname = "renamed"\npath = "src/main.rs"\n' >>"$probe/Cargo.toml"
+    expect "renamed binary" 1 "^FAILED host integer-math: build" || status=1
+    cp "$results/Cargo.toml.kept" "$probe/Cargo.toml"
+
+    mkdir -p "$probe/.cargo"
+    printf '[build]\ntarget = "%s"\n' "$(rustc -vV | sed -n 's/^host: //p')" \
+        >"$probe/.cargo/config.toml"
+    expect "build.target in a configuration" 1 "^FAILED host integer-math: build" ||
+        status=1
+    rm -r "$probe/.cargo"
+
+    # A group that neither the host nor a target prints.
+    cp "$probe/src/report.rs" "$results/report.rs.kept"
+    sed -i 's/if cfg!(feature = "fault-missing") && faulty {/if group == "ordinary" {/' \
+        "$probe/src/report.rs"
+    expect "group lost on both sides" 1 "^MISSING integer-math: [0-9]+ lines, at least " ||
+        status=1
+    cp "$results/report.rs.kept" "$probe/src/report.rs"
+
+    # CDPATH leads to a good copy while the current one does not compile.
+    scratch_copy "$decoy"
+    echo 'compile_error!("broken tree");' >>"$probe/src/main.rs"
+    expect "exported CDPATH" 1 "^FAILED host integer-math: build" \
+        "CDPATH=$decoy/tests/no-std-run" || status=1
+    return "$status"
+}
+
+# A fault built into the target program must give its own message; then the
+# faults around it, see self_test_scratch.
 self_test() {
     local backend=integer-math dir=$results machine fault out want limit status=0
     echo "== self-test with $backend"
@@ -372,6 +477,7 @@ self_test() {
         echo "FAIL coverage: a removed function was not noticed"
         status=1
     fi
+    self_test_scratch || status=1
     return "$status"
 }
 
