@@ -1,0 +1,115 @@
+diff --git a/README.md b/README.md
+index ae651b2..fdb08e3 100644
+--- a/README.md
++++ b/README.md
+@@ -127,6 +127,7 @@ fn read_sensor() -> f32 {
+     21.5
+ }
+ fn display_average(_average: Point2D) {}
++fn report_event(_message: &str) {}
+ 
+ fn stream_sensor_data() -> ChartResult<()> {
+     // Configure for real-time streaming
+@@ -140,8 +141,8 @@ fn stream_sensor_data() -> ChartResult<()> {
+ 
+     // Set up event handler
+     streaming_buffer.set_event_handler(|event| match event {
+-        RingBufferEvent::BufferFull => println!("Buffer is now full!"),
+-        RingBufferEvent::BoundsChanged => println!("Data bounds have changed"),
++        RingBufferEvent::BufferFull => report_event("Buffer is now full!"),
++        RingBufferEvent::BoundsChanged => report_event("Data bounds have changed"),
+         _ => {}
+     });
+ 
+@@ -185,6 +186,8 @@ embedded-charts = "0.4.0"
+ embedded-graphics = "0.8"
+ ```
+ 
++The default features enable `std` and do not build for bare-metal targets. For a microcontroller, use the manifest under [Embedded System Usage](#embedded-system-usage-no_std).
++
+ This README describes the unreleased version in this repository. The following does not hold for 0.4.0 from crates.io:
+ 
+ - The `heatmap`, `box-plot`, `error-bars` and `interaction` features do not exist.
+@@ -387,6 +390,8 @@ fn gradient_chart() -> ChartResult<()> {
+ 
+ ### Chart Animations Example
+ 
++This needs the `animations` feature (enabled by `std`).
++
+ ```rust,no_run
+ use embedded_charts::prelude::*;
+ use embedded_charts::animation::{ChartAnimator, EasingFunction};
+@@ -558,7 +563,7 @@ version = "0.4"
+ default-features = false
+ features = [
+     # Target environment
+-    "std",                    # or "no_std" for embedded (no allocator needed)
++    "no_std",                 # bare metal, no allocator; on a hosted target use "std" instead
+     
+     # Chart types (pick what you need)
+     "line",                   # Line charts
+@@ -674,6 +679,8 @@ Vehicle dashboard and infotainment:
+ 
+ ### Real-time Data Streaming
+ 
++`SlidingWindowSeries` needs the `animations` feature (enabled by `std`).
++
+ ```rust,no_run
+ use embedded_charts::prelude::*;
+ use embedded_charts::data::SlidingWindowSeries;
+@@ -786,6 +793,9 @@ use embedded_charts::error::DataError;
+ use embedded_charts::prelude::*;
+ use embedded_graphics::pixelcolor::Rgb565;
+ 
++// Stand-in for your logger
++fn log(_message: &str) {}
++
+ fn create_chart() -> ChartResult<LineChart<Rgb565>> {
+     LineChart::builder().build()
+ }
+@@ -794,22 +804,23 @@ fn robust_chart_creation() {
+     match create_chart() {
+         Ok(_) => {
+             // Chart created successfully
+-            println!("Chart ready for rendering");
++            log("Chart ready for rendering");
+         }
+         Err(ChartError::InsufficientData) => {
+-            println!("Need more data points to render chart");
++            log("Need more data points to render chart");
+         }
+         Err(ChartError::DataError(DataError::BufferFull)) => {
+-            println!("Data series capacity exceeded");
++            log("Data series capacity exceeded");
+         }
+         Err(ChartError::InvalidConfiguration) => {
+-            println!("Chart configuration invalid");
++            log("Chart configuration invalid");
+         }
+         Err(ChartError::RenderingError) => {
+-            println!("Display rendering failed");
++            log("Display rendering failed");
+         }
+         Err(e) => {
+-            println!("Unexpected error: {:?}", e);
++            let _ = e; // or format it with `{:?}`
++            log("Unexpected error");
+         }
+     }
+ }
+@@ -835,12 +846,12 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
+ - Static RAM does not include stack or heap use at runtime.
+ - On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
+ - The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
+-- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `77ce6f9` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
++- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `b0995fb` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+ 
+ | example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
+ |---|---|---|---|---|---:|---:|---:|
+-| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 16008 | 4 | 448 |
+-| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 27940 | 4 | 408 |
++| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 16808 | 4 | 448 |
++| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 20208 | 4 | 408 |
+ 
+ ### Performance Optimization Tips
+ 

@@ -1,0 +1,13 @@
+diff --git a/examples/simple_line_chart.rs b/examples/simple_line_chart.rs
+index e76214c..8d55db7 100644
+--- a/examples/simple_line_chart.rs
++++ b/examples/simple_line_chart.rs
+@@ -1,5 +1,8 @@
+ //! Simple line chart example that needs no window
+ //! This example draws a line chart into a 320x240 frame buffer.
++//!
++//! This is a host program: it uses `std` (`println!`, `Box`). For firmware without
++//! `std`, see `examples/boards`.
+ 
+ use embedded_charts::prelude::*;
+ use embedded_graphics::prelude::*;
