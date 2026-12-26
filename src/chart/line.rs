@@ -642,20 +642,28 @@ where
 
         let draw_area = self.margins.apply_to(viewport);
 
+        // Subtract in `f32`, as `transform_point` does.
         let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
-            f32::from_number(data_x - min_x) / f32::from_number(max_x - min_x)
+            (f32::from_number(data_x) - f32::from_number(min_x))
+                / (f32::from_number(max_x) - f32::from_number(min_x))
         } else {
             0.5
         };
         let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
-            f32::from_number(data_y - min_y) / f32::from_number(max_y - min_y)
+            (f32::from_number(data_y) - f32::from_number(min_y))
+                / (f32::from_number(max_y) - f32::from_number(min_y))
         } else {
             0.5
         };
 
         let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
-        let screen_y = (draw_area.top_left.y + draw_area.size.height as i32 - 1) as f32
-            - norm_y * (draw_area.size.height as f32 - 1.0);
+        // Saturating: the viewport may sit at the `i32` limits.
+        let bottom = draw_area
+            .top_left
+            .y
+            .saturating_add(i32::try_from(draw_area.size.height).unwrap_or(i32::MAX))
+            .saturating_sub(1);
+        let screen_y = bottom as f32 - norm_y * (draw_area.size.height as f32 - 1.0);
         (screen_x, screen_y)
     }
 
@@ -1145,7 +1153,13 @@ where
         }
 
         let points = data.as_slice();
-        self.view().draw(points, points, config, viewport, target)
+        // The data goes where the grid and axes go: by the config passed
+        // here, not the one the chart stores.
+        LineView {
+            margins: &config.margins,
+            ..self.view()
+        }
+        .draw(points, points, config, viewport, target)
     }
 }
 
@@ -1262,7 +1276,10 @@ where
         self
     }
 
-    /// Set the chart margins
+    /// Set the margins of the chart's stored config.
+    ///
+    /// `draw` places data, grid and axes with the margins of the config
+    /// passed to it: pass [`LineChart::config`] to draw with these.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
@@ -1911,6 +1928,27 @@ mod tests {
         // Should center the point
         assert_eq!(screen_point.x, 99); // Center X
         assert_eq!(screen_point.y, 50); // Center Y
+    }
+
+    /// `draw` rejects such viewports first, so only the function itself can
+    /// show that its offsets do not overflow.
+    #[cfg(feature = "anti-aliasing")]
+    #[test]
+    fn test_transform_point_f32_near_i32_limits() {
+        let chart: LineChart<Rgb565> = LineChart::new();
+        let bounds = DataBounds::<f32, f32> {
+            min_x: 0.0,
+            max_x: 10.0,
+            min_y: 0.0,
+            max_y: 20.0,
+        };
+        let point = Point2D::new(0.0, 0.0);
+        for corner in [i32::MIN, i32::MAX - 5] {
+            let viewport = Rectangle::new(Point::new(corner, corner), Size::new(200, 100));
+            let exact = chart.view().transform_point(&point, &bounds, viewport);
+            let (x, y) = chart.view().transform_point_f32(&point, &bounds, viewport);
+            assert_eq!((x, y), (exact.x as f32, exact.y as f32), "{corner}");
+        }
     }
 
     #[test]
