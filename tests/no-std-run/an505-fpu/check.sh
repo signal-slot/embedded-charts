@@ -28,6 +28,9 @@ build_timeout=${BUILD_TIMEOUT:-900}
 triple=thumbv8m.main-none-eabihf
 name=an505-fpu-check
 all_backends=(floating-point libm-math fixed-point integer-math cordic-math)
+# CASE lines the host must print. Raise this number when cases are added.
+min_cases=32
+lose="" # set by `selftest` only
 
 die() {
     echo "check.sh: $*" >&2
@@ -44,8 +47,10 @@ objdump="$(rustc --print sysroot)/lib/rustlib/$host_triple/bin/llvm-objdump"
 
 # build <target directory> <features> <target triple>…
 build() {
-    local dir=$1 features=$2
+    local dir=$1 features=$2 t
     shift 2
+    # Else an old program runs when the new one gets another name.
+    for t in "$@"; do rm -f "$dir/$t/release/$name"; done
     timeout "$build_timeout" cargo build -q --locked --release -j "$cargo_jobs" \
         "${@/#/--target=}" --target-dir "$dir" --no-default-features --features "$features"
 }
@@ -77,9 +82,10 @@ fpu_enabled() {
 
 # compare <host output> <image output>: MATCH or DIFF per CASE line, by name,
 # so a missing line does not shift the rest. Fails on any difference, on
-# ok=0, and on repeated or additional lines.
+# ok=0, on repeated or additional lines, and on fewer than min_cases host
+# cases.
 compare() {
-    awk '
+    awk -v min="$min_cases" '
         FNR == 1 { file++ }
         $1 != "CASE" && $1 != "DONE" { next }
         { key = $1 == "DONE" ? "DONE" : $2 }
@@ -101,7 +107,9 @@ compare() {
                     bad = 1
                 }
             }
-            if (!("DONE" in host) || n < 2) { print "FAIL incomplete host output"; bad = 1 }
+            if (!("DONE" in host)) { print "FAIL incomplete host output"; bad = 1 }
+            cases = n - ("DONE" in host)
+            if (cases < min) { print "FAIL the host printed " cases " cases, at least " min " expected"; bad = 1 }
             exit bad
         }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
@@ -143,6 +151,11 @@ run_backend() {
         status=1
     fi
 
+    # For `selftest`: a case that is lost on both sides.
+    if [ -n "${lose:-}" ]; then
+        host_out=$(grep -v "^CASE $lose " <<<"$host_out")
+        image_out=$(grep -v "^CASE $lose " <<<"$image_out")
+    fi
     compare "$host_out" "$image_out" || status=1
     # Known differences, for information only.
     sed -n 's/^INFO /INFO host:  /p' <<<"$host_out"
@@ -176,17 +189,19 @@ in_parallel() {
     return "$status"
 }
 
-# selftest_case <feature>: the image is broken on purpose; the check has to
-# fail with the message for that failure.
+# selftest_case <name>: the image is broken on purpose (selftest-lost: a case is
+# removed from both outputs); the check has to fail with the message for that
+# failure.
 selftest_case() {
-    local want out rc=0
+    local want out rc=0 extra=$1 lose=""
     case $1 in
         selftest-change) want='^     image: CASE .* sum=' ;;
         selftest-missing) want='^     image: <missing line>' ;;
         selftest-panic) want='^PANIC ' ;;
         selftest-hang) want='QEMU timed out' qemu_timeout=5 ;;
+        selftest-lost) want='^FAIL the host printed [0-9]+ cases' extra="" lose=lttb ;;
     esac
-    out=$(run_backend floating-point "$1" 2>&1) || rc=$?
+    out=$(run_backend floating-point "$extra" 2>&1) || rc=$?
     grep -E -m6 '^(FAIL|PANIC|DIFF|     (host|image): )' <<<"$out" || true
     if [ "$rc" -eq 1 ] && grep -qE "$want" <<<"$out"; then
         echo "SELFTEST PASS $1: exit $rc"
@@ -208,7 +223,7 @@ cargo_jobs=$((cores > jobs ? cores / jobs : 1))
 
 if [ "${1:-}" = selftest ]; then
     [ $# -eq 1 ] || die "selftest takes no other arguments"
-    in_parallel selftest_case selftest-change selftest-missing selftest-panic selftest-hang ||
+    in_parallel selftest_case selftest-change selftest-missing selftest-panic selftest-hang selftest-lost ||
         { echo "== selftest failed" >&2; exit 1; }
     echo "== selftest passed"
     exit 0
