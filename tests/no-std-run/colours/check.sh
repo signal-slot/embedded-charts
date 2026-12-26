@@ -28,21 +28,37 @@ cases=(line smooth-line curve bar pie donut scatter gauge stacked-bar
     stacked-line heatmap box-plot error-bars axes grid legend)
 colours=(binary gray4 gray8 rgb565 rgb888)
 
+# It would move the host program.
+unset CARGO_BUILD_TARGET
+
 command -v qemu-system-arm >/dev/null || {
     echo "check.sh: qemu-system-arm not found" >&2
     exit 2
 }
 
+# built PROGRAM: the build put it where this script runs it from.
+built() {
+    [ -f "$1" ] && return
+    echo "check.sh: $1 is missing after the build;" \
+        "a Cargo config (build.target, build.target-dir) may have moved it" >&2
+    return 1
+}
+
 # build_host BACKEND
 build_host() {
+    # Else an old program runs when the new one goes elsewhere.
+    rm -f "$here/target/release/host"
     cargo build -q --release --target-dir "$here/target" \
-        --features "$1" --bin host
+        --features "$1" --bin host || return 1
+    built "$here/target/release/host"
 }
 
 # build_image BACKEND [FAULT_FEATURE]
 build_image() {
+    rm -f "$here/target/$target/release/image"
     cargo build -q --release --target-dir "$here/target" \
-        --target "$target" --features "$1${2:+,$2}" --bin image
+        --target "$target" --features "$1${2:+,$2}" --bin image || return 1
+    built "$here/target/$target/release/image"
 }
 
 # Runs the built image; prints its output and returns QEMU's exit status

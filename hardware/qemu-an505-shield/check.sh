@@ -8,14 +8,16 @@
 #   hardware/qemu-an505-shield/check.sh              compare
 #   hardware/qemu-an505-shield/check.sh --selftest   compare, then prove that a
 #                                                    changed checksum, a missing
-#                                                    line, a panic and a hang
-#                                                    each fail the check
+#                                                    line, a picture lost on
+#                                                    both sides, a panic and a
+#                                                    hang each fail the check
 #
-# Fails on a differing, missing or extra line, a picture that failed to draw or
-# drew outside the panel, a panic, and a timeout (QEMU_TIMEOUT seconds per
+# Fails on a differing, missing or extra line, a required picture the host did
+# not print, a picture that failed to draw or drew outside the panel, a panic, and a timeout (QEMU_TIMEOUT seconds per
 # emulator run, default 60).
 #
 # Needs: qemu-system-arm, the Rust target thumbv8m.main-none-eabi.
+# RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS are ignored.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -23,9 +25,11 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$here"
 target=thumbv8m.main-none-eabi
 qemu_timeout=${QEMU_TIMEOUT:-60}
+# They would drop the linker script that .cargo/config.toml names.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 
 usage() {
-    echo "usage: check.sh [--selftest | --fault <checksum|missing|panic|hang>]" >&2
+    echo "usage: check.sh [--selftest | --fault <checksum|missing|lost|panic|hang>]" >&2
     exit 2
 }
 
@@ -41,7 +45,7 @@ case "${1:-}" in
 *) usage ;;
 esac
 case "$fault" in
-"" | checksum | missing | panic | hang) ;;
+"" | checksum | missing | lost | panic | hang) ;;
 *) usage ;;
 esac
 
@@ -58,6 +62,7 @@ if [ "$selftest" -eq 1 ]; then
     for spec in \
         'checksum:^DIFF line32: .*wsum' \
         'missing:^MISSING pie5r28' \
+        'lost:^MISSING pie5r28: no line from the host' \
         'panic:^PANIC$' \
         'hang:timed out'; do
         name=${spec%%:*}
@@ -86,19 +91,27 @@ for t in "$host" "$target"; do
         echo "check.sh: embedded-charts has its std feature on for $t" >&2
         exit 1
     fi
+    if ! grep -q 'embedded-charts feature "floating-point"' <<<"$tree" ||
+        grep -qE 'embedded-charts feature "(libm-math|fixed-point|integer-math|cordic-math)"' <<<"$tree"; then
+        echo "check.sh: floating-point is not the only maths backend for $t" >&2
+        exit 1
+    fi
 done
 
 # Faulted images get their own build directory.
 build="$here/target"
 features=()
-if [ -n "$fault" ]; then
+# "lost" is injected into the output below, not built into the image.
+if [ -n "$fault" ] && [ "$fault" != lost ]; then
     build="$here/target/fault"
     features=(--features "fault-$fault")
 fi
 
 echo "== build (release, $target)"
-cargo build --locked -q --release --target "$target" --target-dir "$build" "${features[@]}"
 elf="$build/$target/release/qemu-an505-shield-check"
+# Else an old image runs when the new one gets another name.
+rm -f "$elf"
+cargo build --locked -q --release --target "$target" --target-dir "$build" "${features[@]}"
 
 echo "== host ($host)"
 host_out=$(cargo run --locked -q --release --target "$host" --target-dir "$here/target")
@@ -115,6 +128,11 @@ if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
 elif [ "$rc" -ne 0 ]; then
     echo "check.sh: QEMU failed (exit $rc)" >&2
     exit 1
+fi
+
+if [ "$fault" = lost ]; then
+    host_out=$(grep -v '^PIC name=pie5r28 ' <<<"$host_out")
+    qemu_out=$(grep -v '^PIC name=pie5r28 ' <<<"$qemu_out")
 fi
 
 echo "== comparison"
@@ -141,6 +159,14 @@ if [ "${#names[@]}" -eq 0 ]; then
     echo "DIFF the host printed no PIC lines"
     exit 1
 fi
+
+# Every picture there is today: one lost on both sides would not differ.
+for want in boot line32 bar6 pie5r28 pie7r20; do
+    if [ -z "${host_line[$want]+x}" ]; then
+        echo "MISSING $want: no line from the host"
+        status=1
+    fi
+done
 
 for name in "${names[@]}"; do
     h=${host_line[$name]}
