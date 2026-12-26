@@ -4,8 +4,7 @@
 //! Each scenario renders a `LineChart` with `.smooth(true)` into a
 //! framebuffer and pins an FNV-1a hash over (x, y, color) of every pixel plus
 //! the lit-pixel count (pixels that differ from the untouched sentinel). The
-//! Catmull-Rom interpolation differs between math backends, so the expected
-//! values are chosen by cfg with the backend precedence
+//! expected values are chosen by cfg with the backend precedence
 //! `floating-point > libm-math > fixed-point > cordic-math > integer-math`.
 //!
 //! The long series is the 32 points of the `line32` scenario in
@@ -198,9 +197,8 @@ fn all() -> [(u64, u32); 6] {
 
 // ---- Pinned values, one table per active math backend ----
 //
-// The Catmull-Rom interpolation uses no trigonometry, so the floating-point,
-// libm, fixed-point and cordic tables are identical; integer-math rounds
-// differently and has its own.
+// The Catmull-Rom interpolation and the mapping to pixels are done in `f32`,
+// so all the tables are identical.
 
 #[cfg(feature = "floating-point")]
 const EXPECTED: [(u64, u32); 6] = [
@@ -259,12 +257,12 @@ const EXPECTED: [(u64, u32); 6] = [
     feature = "integer-math"
 ))]
 const EXPECTED: [(u64, u32); 6] = [
-    (0xbe5354174838f065, 402),   // mono 32 points
-    (0x77b9e4d2efc0777d, 2000),  // rgb 32 points
-    (0xd99a5fe62ba85b4d, 37086), // rgb 32 points fill_area
-    (0x068acc9846596cb6, 1149),  // rgb 16 points subdivisions 16
+    (0x0319b762bb64dc2c, 403),   // mono 32 points
+    (0x1462d0e6fc146f8d, 2000),  // rgb 32 points
+    (0x23cf9e67ea72d73d, 37188), // rgb 32 points fill_area
+    (0x64acb4a2d73284cd, 1148),  // rgb 16 points subdivisions 16
     (0x9a22a1edd6522645, 108),   // mono 3 points
-    (0x9e76869f955139d5, 300),   // rgb 3 points
+    (0xc110fff952c188b5, 300),   // rgb 3 points
 ];
 
 #[test]
