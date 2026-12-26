@@ -105,6 +105,8 @@ mod fallback {
         series + e as f32 * LN_2
     }
 
+    /// `e^x`. Results below `f32::MIN_POSITIVE` (`x` under about -87.3365),
+    /// which std returns as subnormals, are 0.
     pub(super) fn exp(x: f32) -> f32 {
         if x.is_nan() {
             return x;
@@ -113,7 +115,8 @@ mod fallback {
         if x > 89.0 {
             return f32::INFINITY;
         }
-        if x < -87.0 {
+        // ln(f32::MIN_POSITIVE): from here up `2^k` below is a normal number.
+        if x < -87.336_55 {
             return 0.0;
         }
         let k = F32Ops::round(x / LN_2);
@@ -194,21 +197,26 @@ mod fallback {
             ln(self) / core::f32::consts::LN_10
         }
         fn powf(self, n: f32) -> f32 {
-            if n == 0.0 {
+            if n == 0.0 || self == 1.0 {
                 return 1.0;
             }
-            if self == 0.0 {
-                return if n > 0.0 { 0.0 } else { f32::INFINITY };
+            // Only integral exponents are defined for negative bases. `floor`
+            // leaves infinities and everything from 2^23 up unchanged.
+            if self < 0.0 && n != F32Ops::floor(n) {
+                return f32::NAN;
             }
-            if self < 0.0 {
-                // Only integral exponents are defined for negative bases.
-                if n != F32Ops::floor(n) || n.abs() >= INT_LIMIT {
-                    return f32::NAN;
-                }
-                let mag = exp(n * ln(-self));
-                return if (n as i32) % 2 != 0 { -mag } else { mag };
+            // ln(0) = -inf, so a zero base gives 0, inf or (for NaN) NaN.
+            // Only -1 can be 1 here, and 1 to an infinite power is 1.
+            let base = self.abs();
+            let magnitude = if base == 1.0 { 1.0 } else { exp(n * ln(base)) };
+            // Odd integers keep the sign of the base, -0.0 included. From 2^24
+            // up every f32 is even.
+            let odd = n.abs() < 2.0 * INT_LIMIT && n == F32Ops::floor(n) && (n as i32) & 1 != 0;
+            if odd && self.is_sign_negative() {
+                -magnitude
+            } else {
+                magnitude
             }
-            exp(n * ln(self))
         }
     }
 }
