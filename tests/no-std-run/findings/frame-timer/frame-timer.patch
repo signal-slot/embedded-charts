@@ -1,0 +1,36 @@
+diff --git a/src/render/base.rs b/src/render/base.rs
+index 9e0b4ee..a4de9e5 100644
+--- a/src/render/base.rs
++++ b/src/render/base.rs
+@@ -853,7 +853,7 @@ impl AnimationFrameRenderer {
+ 
+         if let Some(last_time) = self.last_frame_time {
+             let delta = current_time.saturating_sub(last_time);
+-            self.time_accumulator += delta;
++            self.time_accumulator = self.time_accumulator.saturating_add(delta);
+         }
+ 
+         self.last_frame_time = Some(current_time);
+diff --git a/tests/animation_frame_overflow.rs b/tests/animation_frame_overflow.rs
+new file mode 100644
+index 0000000..ba7acf2
+--- /dev/null
++++ b/tests/animation_frame_overflow.rs
+@@ -0,0 +1,17 @@
++//! `AnimationFrameRenderer::update` does not overflow its time accumulator.
++
++#![cfg(feature = "animations")]
++
++use embedded_charts::render::AnimationFrameRenderer;
++
++#[test]
++fn a_full_accumulator_still_reports_frames() {
++    for fps in [1, 30, 60, 120] {
++        let mut frames = AnimationFrameRenderer::new(fps);
++        frames.update(0);
++        frames.update(u32::MAX); // fills the accumulator
++        frames.update(0); // the clock goes back: no time
++        assert!(frames.update(2001), "{fps} fps");
++        assert!(frames.update(u32::MAX), "{fps} fps");
++    }
++}
