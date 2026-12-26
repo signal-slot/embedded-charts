@@ -1,0 +1,30 @@
+[package]
+name = "maths-accuracy"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Compares embedded-charts' maths backends with f64 results on the host"
+
+[features]
+# Exactly one maths backend; check.sh builds each in turn without the default,
+# which is only for a plain `cargo clippy` or `cargo run`.
+default = ["libm-math"]
+# `anti-aliasing` (which enables floating-point) is for `--examples`.
+floating-point = ["embedded-charts/floating-point", "embedded-charts/anti-aliasing"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+[dependencies]
+# Neither `std`, `alloc` nor `no_std`: `std` and `no_std` select floating-point.
+embedded-charts = { path = "../../../..", default-features = false, features = ["scatter"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.release]
+# An overflow that a firmware build would wrap silently is a panic here.
+overflow-checks = true
+debug-assertions = true
