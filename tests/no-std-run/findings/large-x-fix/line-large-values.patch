@@ -1,0 +1,150 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index c94943b..1bc9fba 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -316,6 +316,21 @@ fn stroke_width_for(a: Point, b: Point, width: u32) -> Option<u32> {
+     Some(w as u32)
+ }
+ 
++/// `value` at the precision of the maths backend, or unchanged from 2^15 on:
++/// there `fixed-point` saturates, and further up `integer-math` rounds even
++/// whole numbers.
++#[inline]
++fn plot_value(value: f32) -> f32 {
++    // Compared as bits, which needs no soft-float call. Infinity and NaN are
++    // above the range and take the value that the backend gives them.
++    const LARGE: core::ops::Range<u32> = 32_768.0f32.to_bits()..f32::INFINITY.to_bits();
++    if LARGE.contains(&value.abs().to_bits()) {
++        value
++    } else {
++        f32::from_number(value.to_number())
++    }
++}
++
+ impl<C: PixelColor> LineChart<C>
+ where
+     C: From<embedded_graphics::pixelcolor::Rgb565>,
+@@ -515,30 +530,25 @@ where
+         P::X: NumericConversion<P::X> + Into<f32> + Copy,
+         P::Y: NumericConversion<P::Y> + Into<f32> + Copy,
+     {
+-        // Convert to our math abstraction layer
+-        let data_x = point.x().into().to_number();
+-        let data_y = point.y().into().to_number();
++        let data_x = plot_value(point.x().into());
++        let data_y = plot_value(point.y().into());
+ 
+         // Use axis ranges if available, otherwise fall back to data bounds
+         let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
+-            let axis_min: f32 = x_axis.min();
+-            let axis_max: f32 = x_axis.max();
+-            (axis_min.to_number(), axis_max.to_number())
++            (plot_value(x_axis.min()), plot_value(x_axis.max()))
+         } else {
+             (
+-                data_bounds.min_x.into().to_number(),
+-                data_bounds.max_x.into().to_number(),
++                plot_value(data_bounds.min_x.into()),
++                plot_value(data_bounds.max_x.into()),
+             )
+         };
+ 
+         let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
+-            let axis_min: f32 = y_axis.min();
+-            let axis_max: f32 = y_axis.max();
+-            (axis_min.to_number(), axis_max.to_number())
++            (plot_value(y_axis.min()), plot_value(y_axis.max()))
+         } else {
+             (
+-                data_bounds.min_y.into().to_number(),
+-                data_bounds.max_y.into().to_number(),
++                plot_value(data_bounds.min_y.into()),
++                plot_value(data_bounds.max_y.into()),
+             )
+         };
+ 
+@@ -546,21 +556,17 @@ where
+         let draw_area = self.margins.apply_to(viewport);
+ 
+         // Normalize to 0-1 range using math abstraction
+-        let norm_x = if f32::from_number(max_x) > f32::from_number(min_x) {
+-            // Subtract in `f32`: the fixed-point `Number` overflows on a
+-            // range wider than its integer part.
+-            let range_x = f32::from_number(max_x) - f32::from_number(min_x);
+-            let offset_x = f32::from_number(data_x) - f32::from_number(min_x);
++        let norm_x = if max_x > min_x {
++            let range_x = max_x - min_x;
++            let offset_x = data_x - min_x;
+             (offset_x / range_x).to_number()
+         } else {
+             0.5f32.to_number()
+         };
+ 
+-        let norm_y = if f32::from_number(max_y) > f32::from_number(min_y) {
+-            // Subtract in `f32`: the fixed-point `Number` overflows on a
+-            // range wider than its integer part.
+-            let range_y = f32::from_number(max_y) - f32::from_number(min_y);
+-            let offset_y = f32::from_number(data_y) - f32::from_number(min_y);
++        let norm_y = if max_y > min_y {
++            let range_y = max_y - min_y;
++            let offset_y = data_y - min_y;
+             (offset_y / range_y).to_number()
+         } else {
+             0.5f32.to_number()
+diff --git a/tests/line_large_values.rs b/tests/line_large_values.rs
+new file mode 100644
+index 0000000..a1486f1
+--- /dev/null
++++ b/tests/line_large_values.rs
+@@ -0,0 +1,51 @@
++//! A line chart draws the same picture for large x or y values as for small
++//! ones, up to 2^24, where `f32` no longer tells whole numbers apart.
++#![cfg(feature = "line")]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*};
++
++const SAMPLES: u32 = 32;
++
++fn draw(x0: u32, y0: u32) -> MockDisplay<Rgb565> {
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for i in 0..SAMPLES {
++        let y = y0 + (i % 8).min(8 - i % 8);
++        data.push(Point2D::new((x0 + i) as f32, y as f32)).unwrap();
++    }
++    let chart = LineChart::builder()
++        .margins(Margins::all(0))
++        .build()
++        .unwrap();
++    let mut display = MockDisplay::new();
++    display.set_allow_overdraw(true);
++    let viewport = display.bounding_box();
++    chart
++        .draw(&data, chart.config(), viewport, &mut display)
++        .unwrap();
++    display
++}
++
++/// Around the limits of the `fixed-point` and `integer-math` number types.
++const OFFSETS: [u32; 6] = [
++    32_750,
++    40_000,
++    134_219,
++    1_000_000,
++    3_000_000,
++    (1 << 24) - SAMPLES,
++];
++
++#[test]
++fn large_x_draws_like_small_x() {
++    for x0 in OFFSETS {
++        assert!(draw(x0, 0) == draw(0, 0), "x from {x0}");
++    }
++}
++
++#[test]
++fn large_y_draws_like_small_y() {
++    for y0 in OFFSETS {
++        assert!(draw(0, y0) == draw(0, 0), "y from {y0}");
++    }
++}

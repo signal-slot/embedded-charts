@@ -1,0 +1,55 @@
+[package]
+name = "large-x-fix"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: a patch that lets LineChart draw large x and y values with every maths backend"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+# The measuring program, for the host and for QEMU mps2-an385.
+[[bin]]
+name = "large-x-fix"
+path = "src/main.rs"
+test = false
+bench = false
+
+# A firmware that only draws one line chart, for the image size.
+[[bin]]
+name = "size"
+path = "src/bin/size.rs"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
+# no_std, and one maths backend can be chosen. check.sh rewrites this path to
+# build against a copy of the library, without and with the patch.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["line"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
