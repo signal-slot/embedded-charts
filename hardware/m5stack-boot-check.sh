@@ -30,6 +30,12 @@
 #   BOOT_TIMEOUT    seconds to wait for READY (default 30)
 #   ANSWER_TIMEOUT  seconds to wait for each END (default 60)
 #   BOOT_LOG        file that receives a copy of the serial log
+#   PIXEL_TRACE     file that receives QEMU's trace of all register writes (about
+#                   45 MB, overwritten; the caller removes it). If set, the
+#                   session ends 2 s after the END of `std` and exit code 0 only
+#                   says that the firmware got that far: none of the comparisons
+#                   above is made and nothing after `std` is sent.
+#                   hardware/m5stack-pixels/check.sh uses it.
 set -euo pipefail
 
 qemu_tag=esp-develop-9.2.2-20261109
@@ -240,6 +246,10 @@ mkfifo "$tmp/in"
 # Read-write, so that neither this open nor QEMU's blocks.
 exec 3<>"$tmp/in"
 : >"$tmp/serial.log"
+trace_args=()
+if [ -n "${PIXEL_TRACE:-}" ]; then
+    trace_args=(-trace memory_region_ops_write -D "$PIXEL_TRACE")
+fi
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
 commands=14 # the number of `send` calls below, those of run_twice included
 timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
@@ -248,6 +258,7 @@ timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
     -global driver=nvram.esp32.efuse,property=drive,value=efuse \
     -serial stdio -monitor none \
+    ${trace_args[@]+"${trace_args[@]}"} \
     <"$tmp/in" >"$tmp/serial.log" 2>&1 3>&- &
 qemu_pid=$!
 
@@ -325,6 +336,14 @@ has '^END n=2$' "'run 2' did not end with END n=2"
 
 send std
 has '^END$' "'std' did not end with END"
+if [ -n "${PIXEL_TRACE:-}" ]; then
+    # `std` draws its label after END. A later chart would draw over these.
+    sleep 2
+    if grep -q 'PANIC ' "$tmp/serial.log"; then wrong "the firmware panicked"; fi
+    kill -0 "$qemu_pid" 2>/dev/null || wrong "the emulator stopped by itself"
+    echo "OK: started and answered std; pixel trace recorded, nothing compared (emulator, not a board)"
+    exit 0
+fi
 printf '%s\n' "$answer" >"$tmp/std.log"
 
 for i in "${!charts[@]}"; do
