@@ -52,6 +52,32 @@ fn degenerate(p: &[Pt; 4]) -> bool {
     })
 }
 
+/// Refuse corners that cannot be a screen in a `width` x `height` picture:
+/// outside it, three of them on a line, or not convex (crossed or dented).
+/// Either direction round is allowed: a mirrored view goes the other way.
+pub fn check_corners(corners: &[Pt; 4], width: usize, height: usize) -> Result<(), String> {
+    let (w, h) = (width as f64, height as f64);
+    if let Some([x, y]) = corners
+        .iter()
+        .find(|[x, y]| !(0.0..=w).contains(x) || !(0.0..=h).contains(y))
+    {
+        return Err(format!(
+            "corner ({x}, {y}) is outside the {width}x{height} picture"
+        ));
+    }
+    if degenerate(corners) {
+        return Err("corners are degenerate (three of them on a line)".into());
+    }
+    let turns: [bool; 4] = std::array::from_fn(|i| {
+        let [a, b, c] = [0, 1, 2].map(|k| corners[(i + k) % 4]);
+        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) > 0.0
+    });
+    if turns.iter().any(|&t| t != turns[0]) {
+        return Err("corners are not convex (give them as TL, TR, BR, BL of the panel)".into());
+    }
+    Ok(())
+}
+
 /// Gauss-Jordan elimination with partial pivoting on an 8x9 augmented matrix.
 fn solve8(a: &mut [[f64; 9]; 8]) -> Option<[f64; 8]> {
     for col in 0..8 {
