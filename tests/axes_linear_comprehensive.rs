@@ -395,7 +395,6 @@ fn test_color_compatibility() {
 }
 
 #[test]
-#[ignore = "library fault: LinearAxis::draw paints the axis line, ticks and labels for a 0x0 viewport, from (-1, -2) for one at (0, 0); docs/ROBUSTNESS.md expects nothing"]
 fn test_zero_sized_viewport() {
     let mut display = create_test_display();
     let axis: LinearAxis<f32, Rgb565> = LinearAxis::new(
@@ -408,8 +407,9 @@ fn test_zero_sized_viewport() {
     // Test with zero-sized viewport
     let zero_viewport = Rectangle::new(Point::new(0, 0), Size::new(0, 0));
 
-    // Should handle gracefully without panic
+    // Draws nothing: the strict mock display also rejects any pixel outside it
     assert!(axis.draw(zero_viewport, &mut display).is_ok());
+    assert_eq!(display, MockDisplay::new());
 }
 
 #[test]
