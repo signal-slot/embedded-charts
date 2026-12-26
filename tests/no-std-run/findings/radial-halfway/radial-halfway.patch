@@ -1,0 +1,69 @@
+diff --git a/src/style/gradient.rs b/src/style/gradient.rs
+index 026c3df..57c7d93 100644
+--- a/src/style/gradient.rs
++++ b/src/style/gradient.rs
+@@ -306,9 +306,8 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
+     /// to 1.0)
+     ///
+     /// This does not blend: between two stops it returns one of their two
+-    /// colors. Exactly half way it returns the one with the higher position
+-    /// with the `color-support` feature and the lower one without it. For a
+-    /// blended color use
++    /// colors. Exactly half way it returns the one with the higher position.
++    /// For a blended color use
+     /// `RadialGradientInterpolation::interpolated_color_at_distance` (feature
+     /// `color-support`, `Rgb565`).
+     ///
+@@ -336,26 +335,12 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
+             }
+         }
+ 
+-        #[cfg(feature = "color-support")]
+-        {
+-            if lower_stop.position == upper_stop.position {
+-                Some(lower_stop.color)
+-            } else {
+-                // Simple nearest-neighbor interpolation for generic colors
+-                let t =
+-                    (distance - lower_stop.position) / (upper_stop.position - lower_stop.position);
+-                if t < 0.5 {
+-                    Some(lower_stop.color)
+-                } else {
+-                    Some(upper_stop.color)
+-                }
+-            }
+-        }
+-
+-        #[cfg(not(feature = "color-support"))]
+-        {
+-            let mid = (lower_stop.position + upper_stop.position) / 2.0;
+-            if distance <= mid {
++        if lower_stop.position == upper_stop.position {
++            Some(lower_stop.color)
++        } else {
++            // Simple nearest-neighbor interpolation for generic colors
++            let t = (distance - lower_stop.position) / (upper_stop.position - lower_stop.position);
++            if t < 0.5 {
+                 Some(lower_stop.color)
+             } else {
+                 Some(upper_stop.color)
+diff --git a/tests/gradient_values.rs b/tests/gradient_values.rs
+index 07ece5b..3cdd30d 100644
+--- a/tests/gradient_values.rs
++++ b/tests/gradient_values.rs
+@@ -113,13 +113,8 @@ fn radial_color_at_distance_picks_the_nearer_stop() {
+     assert_eq!(gradient.color_at_distance(0.3), Some(G));
+     assert_eq!(gradient.color_at_distance(0.8), Some(B));
+ 
+-    // Exactly half way: the documented result depends on `color-support`
+-    let half_way = if cfg!(feature = "color-support") {
+-        G
+-    } else {
+-        R
+-    };
+-    assert_eq!(gradient.color_at_distance(0.25), Some(half_way));
++    // Exactly half way: the stop with the higher position
++    assert_eq!(gradient.color_at_distance(0.25), Some(G));
+ }
+ 
+ // Case 4
