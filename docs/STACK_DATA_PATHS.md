@@ -338,10 +338,10 @@ point. The 32-point `heapless::Vec` truncation of `Median` in `aggregate_group`
 (`aggregation.rs`) is **gone**: `kth_smallest` (`aggregation.rs:803`) needs no
 buffer. The full rescan in `update_bounds` (`streaming.rs:289`) is **fixed**: it
 is not a capacity, and `calculate_bounds` (`streaming.rs:306`) now runs only
-when the cached bounds cannot be extended (see Known issues above). Two limits
-remain for later plans: the 32-byte series labels, truncated as documented, and
-the default 80 % memory threshold of the streaming buffer, which is reported as
-an error but is lower than `N` suggests.
+when the cached bounds cannot be extended (see Known issues above). One limit
+remains for later plans: the 32-byte series labels, truncated as documented. The
+memory threshold of the streaming buffer limited a default buffer at `b097d6c`
+(default 80 %); `aebde0f` fixed that by making the default 100.0.
 
 ### Sites matched by the three greps
 
@@ -368,15 +368,21 @@ an error but is lower than `N` suggests.
 | `src/data/ring_buffer.rs:336`, `:417` | `RingBuffer<T,N>` | points | by `overflow_mode`: overwrites the oldest, or `Reject` (`push`: error `BufferFull`; `extend`: stops and returns the number stored) | by design or reported | none |
 | `src/data/streaming.rs:371` | `Vec<StreamingDataSource<N>,8>` | pipeline sources | error `BufferFull`, also when `max_sources > 8` | reported | document the hard limit of 8 on `max_sources` |
 | `src/data/streaming.rs:788` | `Vec<ChartInstance,MAX_CHARTS>` | charts | error `BufferFull` | reported | none |
-| `src/data/streaming.rs:93`, `:180` | `memory_threshold = 80.0` (% of `N`) | streaming points | error `BufferFull` once the fill is above the threshold: the buffer stops at `floor(0.8 N) + 1` points (at most `N`) and keeps the oldest data | **reported, but a hidden capacity limit**; `StreamingDataSource` offers no way to change it | default to 100, or make the threshold a warning only |
+| `src/data/streaming.rs:93`, `:180` | `memory_threshold` (% of `N`), default 100.0 since `aebde0f` (80.0 at `b097d6c`) | streaming points | default: none refused, a full buffer overwrites its oldest point. A threshold below 100.0 set by the user: error `BufferFull` once the fill is above it; the buffer stops at `floor(threshold / 100 * N) + 1` points (at most `N`) and keeps the oldest data | the hidden limit of the 80 % default was real at `b097d6c`; **fixed** by `aebde0f`. A lower threshold is the user's choice and is reported | none |
 | `src/data/bounds.rs:293`, `streaming.rs:1164`, `series.rs:756`, `:763` | `Vec<_,8>`, `<_,10>`, `<_,3>` | test data | test only | no truncation | none |
 | `.min(..)` in `aggregation.rs:503-664`, `series.rs:95`, `ring_buffer.rs:666` | clamps to a length (`series.rs:95`: the label capacity above) | indices, window sizes | no stored points are cut off (`ring_buffer.rs:162`, `:164` are float minimums) | no truncation | none |
 
-With the default threshold and `N = 256`, a `UnifiedStreamingBuffer` accepts
-205 points and rejects the rest, so it never evicts. The `streamsource` stack
-scenario above pushes 384 points with this default, so it does not measure the
-eviction path. The `streambuffer` scenario raises the threshold to 101 % and
-does evict.
+At `b097d6c` the limit was real: with the default of 80.0 and `N = 256`, a
+`UnifiedStreamingBuffer` accepted 205 points and rejected the rest, so it never
+evicted. The `streamsource` stack scenario pushes 384 points with the default
+config, so it did not measure the eviction path then. `aebde0f` fixed this: a
+default buffer now takes all 256 points and then overwrites its oldest one
+(`tests/streaming_eviction.rs`), and `streamsource` expects all 384 updates to be
+accepted and a full window, so it does run the eviction path. A threshold below
+100.0 set by the user with `with_memory_threshold` or the `memory_threshold`
+field still gives the `BufferFull` error; `StreamingDataSource` offers no way to
+set one. The `streambuffer` scenario sets the threshold to 101 %, which evicts,
+as the default now does.
 
 ### Grep commands
 
