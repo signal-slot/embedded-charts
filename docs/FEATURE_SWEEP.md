@@ -300,5 +300,5 @@ add it to the sweep lists.
    list of `feature_sweep.sh` and not in the script's `allowlist` array.
 5. Never add a use of `alloc`. Run `scripts/no_alloc_check.sh`.
 6. Check the MSRV with `scripts/msrv_sweep.sh --quick`.
-7. Add a line under Unreleased in `docs/CHANGELOG.md` if the change is
-   user-visible.
+7. If the change is user-visible, write a `Changelog:` entry in the commit
+   message ([CONTRIBUTING.md](CONTRIBUTING.md#changelog-entries)).

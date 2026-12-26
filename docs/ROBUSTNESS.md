@@ -328,7 +328,7 @@ They draw into an in-memory `DrawTarget` and never open an SDL window.
 | Backend gate | in each file | Tests that need real floating-point values (NaN, inf, `f32::MAX`) use `#[cfg(any(feature = "floating-point", feature = "libm-math"))]`. Tests for fixed-point, integer and CORDIC run the integer-safe strategies only. |
 | Matrix runner | `scripts/robustness_matrix.sh` | Runs `cargo test --test 'robustness_*'` for: default features, `--all-features`, and each math backend (`--no-default-features --features "<chart features>,fixed-point"`, `integer-math`, `cordic-math`, `libm-math`). |
 | Case count | `PROPTEST_CASES` | Default is the proptest default (256). Raise for deeper runs, for example `PROPTEST_CASES=10000 scripts/robustness_matrix.sh`. A failing case is stored in `proptest-regressions/` next to the test and replayed first. |
-| Regression tests | the same `robustness_<module>.rs` | Every fix adds a plain `#[test]` with the minimal failing input, in addition to the property. Each fix is a `fix:` commit with a `docs/CHANGELOG.md` line under Unreleased. |
+| Regression tests | the same `robustness_<module>.rs` | Every fix adds a plain `#[test]` with the minimal failing input, in addition to the property. Each fix is a `fix:` commit with a `Changelog:` entry in its message. |
 
 Run one module quickly:
 
