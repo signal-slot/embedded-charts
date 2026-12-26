@@ -384,6 +384,33 @@ fn regression_required_space_saturates() {
     assert_eq!(axis.required_space(), u32::MAX);
 }
 
+/// An empty viewport still got an axis line, ticks and labels around it, and
+/// grid lines were drawn across an empty chart area.
+#[test]
+fn regression_empty_viewport_draws_nothing() {
+    let style = AxisStyle::new().with_grid_lines(LineStyle::solid(Rgb565::BLACK));
+    let plot = Rectangle::new(Point::new(100, 100), Size::new(50, 50));
+    for (o, p) in [
+        (AxisOrientation::Horizontal, AxisPosition::Bottom),
+        (AxisOrientation::Horizontal, AxisPosition::Top),
+        (AxisOrientation::Vertical, AxisPosition::Left),
+        (AxisOrientation::Vertical, AxisPosition::Right),
+    ] {
+        let axis = LinearAxis::<i32, Rgb565>::new(0, 10, o, p)
+            .with_style(style.clone())
+            .show_grid(true);
+        for size in [Size::new(0, 0), Size::new(0, 50), Size::new(50, 0)] {
+            let empty = Rectangle::new(plot.top_left, size);
+            let mut t = DisplayTarget::new();
+            axis.draw(empty, &mut t).unwrap();
+            axis.draw_axis_only(empty, &mut t).unwrap();
+            axis.draw_grid_lines(empty, plot, &mut t).unwrap();
+            axis.draw_grid_lines(plot, empty, &mut t).unwrap();
+            assert_eq!(t.pixels, 0, "{o:?} {p:?} {size:?}");
+        }
+    }
+}
+
 /// Grid line positions (`start + spacing`, then `+= spacing`) and the far
 /// end of each grid line (`origin + size`) were computed in `i32` and
 /// overflowed for a huge spacing or a viewport at the `i32` limits.
