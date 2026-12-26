@@ -39,15 +39,31 @@ the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
 and `draw_boot` at boot, and one `shield::after_command` call after each
 `dispatch`, all under `#[cfg(feature = "shield")]`.
 
-After every command line that ran a scenario, the firmware calls
-`frdm_shield::draw_frame(panel, fb, name)` (layout in
-[`../frdm-shield`](../frdm-shield/README.md)). The drawing comes after the
-timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
-output line are the same as in the default image. `name` is the current `scn`
-entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
-`run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
-bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
-MHz, drawn while the next command waits in the RTT down buffer.
+After a command line, `run_name` in
+[`src/shield/mod.rs`](src/shield/mod.rs) decides from the text of the line
+alone whether the firmware calls `frdm_shield::draw_frame(panel, fb, name)`
+(layout in [`../frdm-shield`](../frdm-shield/README.md)). It does not check
+whether the command succeeded. It splits the line at spaces, ignores empty
+pieces, and redraws if the first word is `run` and either:
+
+- the second word is `kind=line`, `kind=bar` or `kind=pie`, whatever follows
+  it (`name` is that kind), or
+- the second word is a number from 1 to 1000, at most four digits, and there
+  is no third word (`name` is the current `scn` entry).
+
+So some lines answered with `ERR` still redraw the panel: for example
+`run kind=line n=0`, or `run  5` with two spaces (also with a leading or
+trailing space). A rejected line draws nothing into the frame buffer, so the
+panel then shows what the buffer already held, under the label taken from the
+rejected line. Every other line leaves the panel as it was. That includes
+`scn`, `opt`, `help`, `list`, `run 0`, and also `std` and
+`run reps=2 kind=line` (`kind=` not first), although those two do run
+scenarios.
+
+The drawing comes after the timed draw and after the `RUN`/`END` lines, so
+cycles, stack, fnv and every output line are the same as in the default image.
+The blit is one window, about 0.2 s at 6 MHz, drawn while the next command
+waits in the RTT down buffer.
 
 | Command | The panel shows |
 |---|---|
@@ -72,8 +88,8 @@ The firmware has no allocator and does not use `core::fmt`.
 | Arduino | FRDM header pin | MCXA153 pin | Function here | Shield signal |
 |---|---|---|---|---|
 | D13 | J2-12 | P2_12 | LPSPI1_SCK (ALT2) | SCLK (through SB2) |
-| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB3) |
-| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB1) |
+| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB1) |
+| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB3) |
 | D10 | J2-6 | P2_6 | GPIO2[6] output, active low | LCD_CS |
 | D9 | J2-4 * | P3_14 | GPIO3[14] output, high = on | LCD_BL (NPN Q2 to the LED cathodes) |
 | D8 | J2-2 * | P3_15 | not used | (passes through, unused on the shield) |
@@ -126,7 +142,7 @@ that line, so the driver sends SWRESET.
   and gives "30 MHz writing" for Rev2.1.
   - Schematic: `2.8inch_TFT_Touch_Shield_Schematic_update.pdf`, Rev 2.1.
     CN7 pins 2 to 6 are LCD_BL, LCD_CS, MOSI, MISO and SCLK (D9 to D13).
-    MOSI, MISO and SCLK pass through R35/R36/R34, which are the SB1/SB3/SB2
+    MOSI, MISO and SCLK pass through R36/R35/R34, which are the SB3/SB1/SB2
     pads. CN8 pins 4 to 6 and 8 are TP_IRQ, TP_CS, SD_CS and LCD_DC (D3, D4,
     D5, D7). The 6-pin ICSP header CN6 carries MISO, SCLK, MOSI and RESET.
     The panel's RESET goes to the RESET net. A 74HC245 at 3.3 V buffers the
@@ -164,23 +180,22 @@ that line, so the driver sends SWRESET.
 ## Image sizes
 
 Link-time size of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
-from `cargo build --release --locked`, as printed by `llvm-size` (rustc
-1.100.1; `./shield-image-check.sh` rebuilds both and prints
+from `cargo build --release --locked`, as printed by `llvm-size`, at commit
+134a5aa with rustc 1.100.1 (`./shield-image-check.sh` rebuilds both and prints
 these numbers). These are ELF figures computed on the host at link time,
-**not** measurements taken on a board:
+**not** measurements taken on a board. They change with the library and the
+compiler, and builds from different directories have differed by a few bytes:
 
 | Build | text | data | bss |
 |---|---|---|---|
-| default features (no `shield`), before and after wiring `frdm-shield` | 24380 | 0 | 2256 |
-| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 29260 | 0 | 2256 |
+| default features (no `shield`) | 26344 | 0 | 2256 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 31232 | 0 | 2256 |
 
-The shield image is 4880 bytes (4.8 KiB) larger, with no extra static RAM.
-The default image has no `shield`, `frdm_shield` or `St7789` symbols and is
-the same size with the optional dependency in Cargo.lock. Its text+data of
-24380 bytes leaves 4292 bytes under the 28 KiB (28672-byte) flash budget
-cited in `.cargo/config.toml`; the shield image (29260 bytes) is over it.
-(The figure moves with the compiler version; `hardware/README.md` and
-`hardware/MEASURING.md` quote the same 24380/0/2256 for rustc 1.100.1.)
+The shield image is 4888 bytes (4.8 KiB) larger, with no extra static RAM.
+The default image has no `shield`, `frdm_shield` or `St7789` symbols. Its
+text+data of 26344 bytes leaves 2328 bytes under the 28 KiB (28672-byte) flash
+budget cited in `.cargo/config.toml`; the shield image (31232 bytes) is 2560
+bytes over it.
 
 ## Building and flashing (for a person at the board)
 
@@ -271,10 +286,11 @@ named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
 | Blue top-left and red bottom-right, with green top-right as expected and the yellow square cyan | panel wired BGR | `BGR = true` |
 | White background, black border, and corners in cyan, magenta, yellow and blue: every colour inverted | inversion off | `INVERT = true` |
 | Red bottom-right, green bottom-left, blue top-left, yellow top-right (turned 180°) | the other landscape | `MADCTL = 0x60`, if you want that edge up |
-| Red top-right and green top-left (mirrored left to right) | column order | toggle MX: `MADCTL ^ 0x40` |
-| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MY: `MADCTL ^ 0x80` |
+| Red top-right and green top-left (mirrored left to right) | column order | toggle MY: `MADCTL ^ 0x80` (with MV set, MY is the left-right bit) |
+| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MX: `MADCTL ^ 0x40` (with MV set, MX is the top-bottom bit) |
 | Border cut off or doubled on one side, or the corner squares only partly visible | not a 320x240 window (portrait MADCTL) | keep MV (0x20) set |
 | Backlight on, but the panel is white or blank | no SPI reaches the panel | bridge SB1, SB2 and SB3 (see [above](#jumpers-and-wiring)); check the SB pads, and probe D13/D11 for clocks |
+| Backlight on, and the screen stays blank with the pads bridged | the panel was not reset at power-up, or an older shield (derived from the data sheet and schematic, not seen on a panel) | press the shield's reset button K2, and restart the firmware if it does not restart by itself. An older shield revision with an HX8347 controller is not supported |
 | Backlight off | D9 not driven, or no 5 V | check `READY` came, and check the 5V pin |
 | Garbage, or colours shifted by a byte | wrong SPI mode or byte order | the driver sends MSB first, mode 0, and RGB565 big-endian |
 
