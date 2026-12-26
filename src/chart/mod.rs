@@ -229,6 +229,8 @@
 // `embedded_charts::chart::<Name>` re-export below (API review D5).
 #[cfg(feature = "bar")]
 mod bar;
+#[cfg(feature = "bar")]
+mod clip;
 #[cfg(feature = "line")]
 mod line;
 #[cfg(feature = "pie")]
