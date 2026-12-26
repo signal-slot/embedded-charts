@@ -41,7 +41,7 @@ heapless = { version = "0.9.4", default-features = false }
 # Math backend dependencies
 micromath = { version = "2.2", optional = true, default-features = false }
 libm = { version = "0.2", optional = true, default-features = false }
-fixed = { version = "1.8", optional = true, default-features = false }
+fixed = { version = "1.11", optional = true, default-features = false }
 cordic = { version = "0.1.5", optional = true, default-features = false }
 
 [dev-dependencies]
