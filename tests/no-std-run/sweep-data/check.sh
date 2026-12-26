@@ -15,6 +15,8 @@
 set -euo pipefail
 export LC_ALL=C
 
+# It could make cd enter another checkout.
+unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 declare -A types=(
@@ -34,6 +36,9 @@ declare -A triples=(
 machines=(mps2-an385 riscv32-virt)
 # Fewer cases than this mean that the sweep itself is broken.
 min_cases=500
+# The least cases of each family; at least half of them must be ok.
+families="ring=120 mean=60 median=60 min-max=60 first=60 last=60 max=60 min=60 group-stats=60
+    lttb=120 uniform=60 stream-buffer=60 pipeline=60 bounds=120 log-scale=180 linear-scale=120"
 
 die() {
     echo "check.sh: $*" >&2
@@ -116,6 +121,8 @@ build() {
         --features "$backend $feature")
     for machine in "${!triples[@]}"; do
         args+=(--target "${triples[$machine]}")
+        # Else an old program is copied when the new one gets another name.
+        rm -f "target/build/${triples[$machine]}/release/sweep-data"
     done
     cargo build "${args[@]}" || return 1
     for machine in "${!triples[@]}"; do
@@ -142,6 +149,26 @@ run() {
     timeout --kill-after=5 "$seconds" "${command[@]}" \
         >"$program.txt" 2>"$program.stderr" </dev/null || status=$?
     echo "$status" >"$program.status"
+}
+
+# complete LABEL HOST_OUTPUT: every family has its cases, and at least half of
+# them are ok. compare() holds the targets to the host's cases.
+complete() {
+    awk -v label="$1" -v list="${families//$'\n'/ }" '
+        $1 == "CASE" { n[$2]++; if ($4 == "ok") ok[$2]++ }
+        END {
+            count = split(list, wanted, " ")
+            for (i = 1; i <= count; i++) {
+                split(wanted[i], want, "=")
+                name = want[1]
+                if (n[name] + 0 < want[2] + 0) {
+                    print "FAILED " label ": " n[name] + 0 " cases of " name ", fewer than " want[2]; bad = 1
+                } else if (2 * ok[name] < n[name]) {
+                    print "FAILED " label ": only " ok[name] + 0 " of " n[name] " cases of " name " are ok"; bad = 1
+                }
+            }
+            exit bad
+        }' "$2"
 }
 
 # finished LABEL PROGRAM BACKEND: fails unless the run ended well and complete.
@@ -233,6 +260,11 @@ check() {
                 "$results/$backend-$machine" || status=1
         done
     done
+    # A family that is lost on both sides does not show in the comparison.
+    for backend in "${backends[@]}"; do
+        [[ $failed == *" $backend "* ]] ||
+            complete "host $backend" "$results/$backend-host.txt" || status=1
+    done
     return "$status"
 }
 
@@ -281,6 +313,15 @@ self_test() {
             fi
         done
     done
+    grep -v '^CASE ring ' "$results/none-host.txt" >"$results/lost.txt"
+    out=$(complete "host $backend" "$results/lost.txt") || true
+    if complete "host $backend" "$results/none-host.txt" &&
+        [ "$out" = "FAILED host $backend: 0 cases of ring, fewer than 120" ]; then
+        echo "ok   lost family: $out"
+    else
+        echo "FAIL lost family: '$out'"
+        status=1
+    fi
     return "$status"
 }
 

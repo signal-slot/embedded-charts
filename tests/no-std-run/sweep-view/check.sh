@@ -17,6 +17,8 @@
 set -euo pipefail
 export LC_ALL=C
 
+# It could make cd enter another checkout.
+unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 declare -A types=(
@@ -35,6 +37,10 @@ declare -A triples=(
 machines=(mps2-an385 riscv32-virt)
 # Fewer cases than this mean that something was lost on both sides.
 least_cases=200
+# The least cases of each family; at least half of them must be ok and, if the
+# line has a lit count, light a pixel.
+families="axis_f32=96 axis_i32=48 ticks_log=32 nice_range=48 grid=80 grid_axes=48 legend=96
+    dashboard=80 cells=48 interact=112"
 
 usage() {
     sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' check.sh
@@ -86,6 +92,27 @@ now() { date +%s%3N; }
 seconds() { printf '%d.%d s' $((($2 - $1) / 1000)) $((($2 - $1) % 1000 / 100)); }
 begin=$(now)
 
+# complete BACKEND HOST_OUTPUT: every family has its cases, and at least half of
+# them are useful. compare() holds the targets to the host's lines.
+complete() {
+    awk -v label="$1" -v list="${families//$'\n'/ }" '
+        /^(BACKEND|END) / { next }
+        { n[$1]++; if ($3 == "ok" && $NF != "lit=0") good[$1]++ }
+        END {
+            count = split(list, wanted, " ")
+            for (i = 1; i <= count; i++) {
+                split(wanted[i], want, "=")
+                name = want[1]
+                if (n[name] + 0 < want[2] + 0) {
+                    print "FAILED host " label ": " n[name] + 0 " cases of " name ", fewer than " want[2]; bad = 1
+                } else if (2 * good[name] < n[name]) {
+                    print "FAILED host " label ": only " good[name] + 0 " useful cases of " n[name] " of " name; bad = 1
+                }
+            }
+            exit bad
+        }' "$2"
+}
+
 # --------------------------------------------------------------- self-test
 
 # Runs this script with each fault and expects status 1 and, for both machines,
@@ -128,6 +155,17 @@ if [ "$self_test" -eq 1 ]; then
             failed=1
         fi
     done
+    # A family that is lost on both sides does not show in the comparison.
+    host=$target_root/results/$backend/host.txt
+    grep -v '^legend ' "$host" >"$dir/lost-host.txt"
+    lost=$(complete "$backend" "$dir/lost-host.txt") || true
+    if complete "$backend" "$host" &&
+        [ "$lost" = "FAILED host $backend: 0 cases of legend, fewer than 96" ]; then
+        echo "ok   lost family: $lost"
+    else
+        echo "FAIL lost family: '$lost'"
+        failed=1
+    fi
     if [ "$failed" -eq 0 ]; then
         echo "== the check finds every fault; $(seconds "$begin" "$(now)")"
     else
@@ -184,6 +222,10 @@ build() {
     local args=(--quiet --locked --release --no-default-features --target-dir "$target_root")
     for machine in "${machines[@]}"; do
         images+=(--target "${triples[$machine]}")
+    done
+    # Else an old program is copied when the new one gets another name.
+    for triple in "$host_triple" "${triples[@]}"; do
+        rm -f "$target_root/$triple/release/sweep-view"
     done
     if [ -z "$fault" ]; then
         cargo build "${args[@]}" --features "$backend" --target "$host_triple" "${images[@]}"
@@ -283,6 +325,7 @@ run_and_compare() {
     wait
     echo "TIME $backend: runs $(seconds "$start" "$(now)")"
     finished host "$backend" "$dir" || return 1
+    complete "$backend" "$dir/host.txt" || status=1
     for machine in "${machines[@]}"; do
         compare "$machine" "$backend" "$dir" || status=1
     done
