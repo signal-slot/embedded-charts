@@ -9,10 +9,11 @@ updates:
       time: "09:00"
     open-pull-requests-limit: 10
     # The versions in Cargo.toml are the lowest ones this library works with:
-    # do not raise them without need. A release they already allow changes only
-    # Cargo.lock; one outside them (e.g. 0.3 for "0.2") still opens a pull
-    # request that edits Cargo.toml. "lockfile-only" would hide that release.
-    versioning-strategy: increase-if-necessary
+    # do not raise them without need. With "auto", a release they already allow
+    # changes only Cargo.lock; one outside them (e.g. 0.3 for "0.2") still opens
+    # a pull request that edits Cargo.toml. "lockfile-only" would hide that
+    # release. GitHub accepts no other value for cargo.
+    versioning-strategy: auto
     commit-message:
       prefix: "deps"
       include: "scope"
