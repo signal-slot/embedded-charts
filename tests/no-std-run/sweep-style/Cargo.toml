@@ -1,0 +1,47 @@
+[package]
+name = "sweep-style"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Seeded sweep of embedded-charts' themes, colours, time, presets, series iterators and text, to compare emulated processors with the host"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one; check.sh builds each.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+# Deliberate faults for `check.sh --self-test`; never on in a normal run.
+fault-sum = []
+fault-missing = []
+fault-lost = []
+fault-panic = []
+fault-hang = []
+
+[dependencies]
+# Neither `std` nor `no_std`, on the host too: both select the floating-point
+# backend, and `std` also the platform's maths functions.
+embedded-charts = { path = "../../..", default-features = false, features = ["line", "bar", "color-support", "animations"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[target.'cfg(all(target_arch = "riscv32", target_os = "none"))'.dependencies]
+riscv-rt = "0.16"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
