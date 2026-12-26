@@ -43,6 +43,11 @@
 //! assert_eq!(hit.map(|h| h.point_index), Some(0));
 //! ```
 
+// The module docs above are also merged with the doc comment on `pub mod
+// interaction`, and rustdoc before 1.101 resolves their links from the crate
+// root, so they need the full paths that 1.101 reports as redundant.
+#![allow(rustdoc::redundant_explicit_links)]
+
 use embedded_graphics::{
     prelude::{DrawTarget, PixelColor, Point, Size},
     primitives::Rectangle,
