@@ -96,26 +96,46 @@ awk '
 [ -s "$work/current.md" ] || fail "no section found"
 
 # real_section FILE: the notes of a section taken from docs/CHANGELOG.md, copied
-# if it fits and shortened if not. $work/full is the whole section with its links
-# rewritten, whose size is what the script goes by.
+# if it fits and shortened if not.
 real_section() {
+  # First the text as it is, which the release job will be given. $work/full is
+  # the whole section with its links rewritten, whose size is what the script
+  # goes by.
   sed 's/^MAX_BYTES=.*/MAX_BYTES=999999999/' "$script" > "$work/unlimited.sh"
   bash "$work/unlimited.sh" 9.9.9 "$1" "$url" > "$work/full" 2> "$work/err" ||
     fail "the script failed without a limit: $(cat "$work/err")"
   run "$1"
   [ "$(size "$work/out")" -le "$limit" ] || fail "$(size "$work/out") bytes is over the limit"
-  # Relative links come out longer; take the added start off again to compare.
-  # The closing sentence of shortened notes has its own link, which stays.
+  if [ "$(size "$work/full")" -le 124000 ]; then
+    echo "$case_name: $(size "$work/full") bytes, not shortened"
+    cmp -s "$work/full" "$work/out" || fail "a section that fits was not copied whole"
+    [ ! -s "$work/err" ] || fail "unexpected message: $(cat "$work/err")"
+  else
+    echo "$case_name: $(size "$work/full") bytes, shortened to $(size "$work/out")"
+    check_shortened "$work/full"
+  fi
+  # Relative links come out longer; take the added start off again to compare
+  # with the changelog. The closing sentence of shortened notes has its own
+  # link, which stays.
   sed -e "/^These release notes were shortened /!s|](${url%CHANGELOG.md}|](|g" \
     -e "/^These release notes were shortened /!s|](${url%docs/CHANGELOG.md}|](../|g" \
     "$work/out" > "$work/short_links"
   mv "$work/short_links" "$work/out"
   if [ "$(size "$work/full")" -le 124000 ]; then
-    echo "$case_name: $(size "$work/full") bytes, copied unchanged"
     same_as_old "$1"
   else
-    echo "$case_name: $(size "$work/full") bytes, shortened to $(size "$work/out")"
     check_shortened "$1"
+  fi
+  # Undoing the rewriting cannot tell a link the changelog writes in full from a
+  # rewritten one, so the lines are also compared, with nothing undone, on a copy
+  # in which a space keeps every link from being one.
+  sed -e 's/](/] (/g' -e 's/]:/] :/g' "$1" > "$work/plain.md"
+  run "$work/plain.md"
+  old_step "$work/plain.md" > "$work/old"
+  if [ "$(size "$work/old")" -le 124000 ]; then
+    same_as_old "$work/plain.md"
+  else
+    check_shortened "$work/plain.md"
   fi
 }
 real_section "$work/current.md"
