@@ -12,7 +12,9 @@ updates:
     # do not raise them without need. A release they already allow changes only
     # Cargo.lock; one outside them (e.g. 0.3 for "0.2") still opens a pull
     # request that edits Cargo.toml. "lockfile-only" would hide that release.
-    versioning-strategy: increase-if-necessary
+    # For cargo, GitHub accepts only "auto" and "lockfile-only" here, and "auto"
+    # behaves as described above.
+    versioning-strategy: auto
     commit-message:
       prefix: "deps"
       include: "scope"
