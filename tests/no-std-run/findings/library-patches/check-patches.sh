@@ -13,7 +13,8 @@
 # uses the same `f32` functions as on a processor without `std`.
 #
 # Exit status: 0 if every fault is either fixed by its patch or already fixed in
-# src/, 1 if a check failed, 2 if the script could not run.
+# src/, 1 if a check failed, 2 if the script could not run or a build failed
+# without an error in the code.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -50,7 +51,13 @@ port=03-median-nan.port-for-aggregation-rewrite
 base="${TMPDIR:-$root/target}"
 mkdir -p "$base"
 work="$(mktemp -d "$base/library-patches.XXXXXX")"
+# Absolute, also for a relative TMPDIR: `git apply` below silently skips every
+# patch if its ceiling is a relative path inside a repository
+work="$(cd "$work" && pwd)"
 trap 'rm -rf "$work"' EXIT
+# Cargo and rustup take their configuration from the directories above the
+# current one, not above the manifest: the caller's may set another target
+cd "$work"
 mkdir "$work/out" "$work/target"
 # Smaller and faster builds; several of them run side by side
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
@@ -69,8 +76,13 @@ make_tree() {
     git -C "$root" archive "$2" Cargo.toml Cargo.lock README.md src tests benches examples |
         tar -x -C "$work/$1"
     awk '/^\[/ { skip = ($0 == "[dev-dependencies]") } !skip' \
-        "$work/$1/Cargo.toml" >"$work/Cargo.toml"
-    mv "$work/Cargo.toml" "$work/$1/Cargo.toml"
+        "$work/$1/Cargo.toml" >"$work/$1/Cargo.toml.new"
+    # Written inside the tree: a cargo running in another tree would take a
+    # Cargo.toml above the trees, even a short-lived one, for its workspace
+    mv "$work/$1/Cargo.toml.new" "$work/$1/Cargo.toml"
+    # A workspace of its own: cargo must not join one above the scratch directory,
+    # such as the repository's when this is under target/
+    grep -q '^\[workspace\]' "$work/$1/Cargo.toml" || printf '\n[workspace]\n' >>"$work/$1/Cargo.toml"
     # Settle Cargo.lock once: the parallel runs must not rewrite it
     cargo metadata --format-version 1 --manifest-path "$work/$1/Cargo.toml" >/dev/null 2>"$work/out/metadata.log" || {
         cat "$work/out/metadata.log" >&2
@@ -125,13 +137,17 @@ run() {
     done
     log="$work/out/$tag.$1.build.log"
     # A build directory of its own: cargo gives the same names to the builds of
-    # two trees, so one could take the other's
+    # two trees, so one could take the other's. The second variable overrides a
+    # build directory that the caller's cargo settings share between builds.
     export CARGO_TARGET_DIR="$work/target/$tag.$1"
+    export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
     cp -a "$work/target/dependencies" "$CARGO_TARGET_DIR"
     options+=(--manifest-path "$work/$tree/Cargo.toml" --no-default-features --features "$features")
     if ! cargo test --no-run "${options[@]}" "${targets[@]}" >"$log" 2>&1; then
         for t in "$@"; do echo "ERROR does not build" >"$work/out/$tag.$t"; done
         tail -n 30 "$log" >&2
+        # Without an error in the code this says nothing about the library
+        grep -Eq '^ *--> (src|tests)/' "$log" || echo "$tag" >>"$work/out/broken"
         return
     fi
     for t in "$@"; do
@@ -201,7 +217,8 @@ probe after
 # Build the dependencies once, for the runs to copy. No run enables all the
 # backends, so none takes over this build of the library.
 warm_up() {
-    CARGO_TARGET_DIR="$work/target/dependencies" cargo build --quiet "$@" \
+    CARGO_TARGET_DIR="$work/target/dependencies" CARGO_BUILD_BUILD_DIR="$work/target/dependencies" \
+        cargo build --quiet "$@" \
         --manifest-path "$work/before/Cargo.toml" --no-default-features \
         --features "basic-charts,animations,$(IFS=, && echo "${backends[*]:0:5}")"
 }
@@ -368,5 +385,9 @@ else
 fi
 
 echo
+if [ -e "$work/out/broken" ]; then
+    echo "error: builds failed without an error in the code, see above; no verdict" >&2
+    exit 2
+fi
 if [ "$bad" = 0 ]; then echo "PASS ($SECONDS s)"; else echo "FAIL ($SECONDS s)"; fi
 exit "$bad"
