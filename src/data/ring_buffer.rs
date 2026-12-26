@@ -36,10 +36,21 @@
 //! 2. [`DataAdded`](RingBufferEvent::DataAdded): for every accepted value.
 //! 3. [`BufferFull`](RingBufferEvent::BufferFull): only when this value made
 //!    the buffer full, not for the overwrites that follow.
-//! 4. [`BoundsChanged`](RingBufferEvent::BoundsChanged): the
-//!    [`bounds`](RingBuffer::bounds) changed.
+//! 4. [`BoundsChanged`](RingBufferEvent::BoundsChanged): see below.
 //!
 //! A value refused in [`Reject`](OverflowMode::Reject) mode causes no event.
+//!
+//! [`BoundsChanged`](RingBufferEvent::BoundsChanged) is sent, at most once per
+//! value or call, whenever [`bounds`](RingBuffer::bounds) differs before and
+//! after it (a NaN bound counts as equal to a NaN bound). This includes the
+//! change to `None` when [`pop`](RingBuffer::pop) removes the last value or
+//! [`clear`](RingBuffer::clear) drops the bounds. It is not sent when nothing
+//! changed, for example by `pop` or `clear` on a buffer without bounds, or
+//! with [`track_bounds`](RingBufferConfig::track_bounds) off.
+//!
+//! [`BufferEmpty`](RingBufferEvent::BufferEmpty) is sent when `pop` removes the
+//! last value, and by every `clear`, also on a buffer that is already empty. It
+//! comes before `BoundsChanged`.
 //!
 //! # Counters
 //!
@@ -141,7 +152,7 @@ pub enum RingBufferEvent {
     BufferFull,
     /// Buffer became empty
     BufferEmpty,
-    /// Bounds changed significantly
+    /// [`bounds`](RingBuffer::bounds) changed, also to `None`
     BoundsChanged,
 }
 
@@ -257,7 +268,9 @@ pub struct RingBufferStats {
     /// [`Overwrite`](OverflowMode::Overwrite) and
     /// [`Callback`](OverflowMode::Callback) mode
     pub overflow_count: u64,
-    /// Peak usage
+    /// Peak usage: the largest length seen after a successful push. After
+    /// [`reset_stats`](RingBuffer::reset_stats) it stays 0 until the next
+    /// successful push, even if the buffer holds values.
     pub peak_usage: usize,
 }
 
@@ -500,8 +513,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         let value = self.data.remove(0);
 
         if self.is_empty() {
+            let had_bounds = self.bounds.take().is_some();
             self.trigger_event(RingBufferEvent::BufferEmpty);
-            self.bounds = None; // Reset bounds when empty
+            if had_bounds {
+                self.trigger_event(RingBufferEvent::BoundsChanged);
+            }
         } else {
             self.rescan_bounds_without(&value);
         }
@@ -553,12 +569,20 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     }
 
     /// Clear all data from the buffer
+    ///
+    /// Sends [`BufferEmpty`](RingBufferEvent::BufferEmpty), also when the buffer
+    /// is already empty, then
+    /// [`BoundsChanged`](RingBufferEvent::BoundsChanged) if there were
+    /// [`bounds`](Self::bounds) to drop.
     pub fn clear(&mut self) {
         self.data.clear();
         self.write_pos = 0;
-        self.bounds = None;
+        let had_bounds = self.bounds.take().is_some();
 
         self.trigger_event(RingBufferEvent::BufferEmpty);
+        if had_bounds {
+            self.trigger_event(RingBufferEvent::BoundsChanged);
+        }
     }
 
     /// Get the number of elements in the buffer
@@ -618,6 +642,9 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     }
 
     /// Reset performance statistics
+    ///
+    /// [`peak_usage`](RingBufferStats::peak_usage) stays 0 until the next
+    /// successful push.
     pub fn reset_stats(&mut self) {
         self.stats = RingBufferStats::default();
     }
@@ -669,14 +696,12 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     fn update_bounds_for_point(&mut self, point: &Point2D) {
         match &mut self.bounds {
             Some(TrackedBounds { bounds, .. }) => {
-                let changed = point.x < bounds.min_x
-                    || point.x > bounds.max_x
-                    || point.y < bounds.min_y
-                    || point.y > bounds.max_y;
-
+                // Not `<` and `>`: those are false against a NaN bound, which
+                // the first number replaces.
+                let before = *bounds;
                 bounds.include(point);
 
-                if changed {
+                if !bounds.matches(&before) {
                     self.trigger_event(RingBufferEvent::BoundsChanged);
                 }
             }
