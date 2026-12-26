@@ -1,0 +1,60 @@
+diff --git a/hardware/measure-tables-selftest.sh b/hardware/measure-tables-selftest.sh
+--- a/hardware/measure-tables-selftest.sh
++++ b/hardware/measure-tables-selftest.sh
+@@ -119,6 +119,20 @@ sed 's/^ERR draw failed i=0$/READY board=m5stack-core-basic backend=floating-poi
+ grep -v '^RUN scn=\|^END n=[1-9]' "$m5fail" >"$tmp/m5only.log"
+ # Other ERR lines outside a block.
+ sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/otherr.log"
++# A refused rerun of a configuration that has a valid block: cut off, or with a
++# checksum that changes.
++sqrt=$(grep 'RUN scn=k_sqrt sqrt=off' "$frdm")
++{ cat "$frdm"; printf '%s\n' "$sqrt"; } >"$tmp/recut.log"
++{ cat "$frdm"; printf '%s\nEND n=25\n' "$sqrt" | sed '/ i=9 /s/fnv=00000001/fnv=00000002/'; } >"$tmp/refnv.log"
++# The firmware stops when no block is open.
++{ cat "$frdm"; echo PANIC; } >"$tmp/panicend.log"
++{ cat "$m5"; echo 'PANIC src/main.rs:1'; } >"$tmp/m5panicend.log"
++{ cat "$frdm"; echo 'HARDFAULT pc=00000000 lr=00000000 cfsr=00000000 bfar=00000000 frame=00000000'; } >"$tmp/faultend.log"
++{ echo PANIC; cat "$frdm"; } >"$tmp/panicfirst.log"
++# READY lines of the wrong board: instead of the right ones, or as well.
++sed 's/^READY .*/READY board=m5stack-core-basic backend=floating-point/' "$frdm" >"$tmp/frdmasm5.log"
++sed 's/^READY .*/READY frdm-mcxa153/' "$m5" >"$tmp/m5asfrdm.log"
++{ cat "$frdm"; echo 'READY board=m5stack-core-basic backend=floating-point'; } >"$tmp/readyend.log"
+ 
+ # Every awk on the machine, through an `awk` early in PATH.
+ awks=()
+@@ -158,7 +172,7 @@ for a in "${awks[@]}"; do
+ 
+     # --------------------------------------------------------------------- M5
+     run "M5" 0 "${t[@]}" "$m5"
+-    has "table head" '| Board | Scenario | Switch | Value | N | Median us | Min us | Spread | fnv | Camera label confirmed |'
++    has "table head" '| Board | Scenario | Switch | Value | N | Median us | Min us | Spread | fnv | Label read on the panel |'
+     has "tft row" '| M5Stack Core Basic | k_line | renderer | tft | 24 | 4111.5 | 4100 | 23 | aaaa0000 |  |'
+     has "shape row" '| M5Stack Core Basic | k_rect | platform (renderer none) | math | 24 | 8011.5 | 8000 | 23 | bbbb0000 |  |'
+     has "keep, ESP32" '- keep: M5Stack k_sqrt ESP32Platform vs math: gain 49.43%'
+@@ -276,6 +290,26 @@ for a in "${awks[@]}"; do
+     has "hard fault reason" 'refused FRDM-MCXA153 k_sqrt off at '
+     has "hard fault named" ': the firmware hit a hard fault'
+ 
++    # ----------------------------------------- a refused rerun of a valid block
++    run "rerun without END" 1 "${t[@]}" "$tmp/recut.log"
++    run "rerun with a changing checksum" 1 "${t[@]}" "$tmp/refnv.log"
++
++    # ----------------------------------------------- a fault outside a block
++    run "PANIC after all blocks" 1 "${t[@]}" "$tmp/panicend.log"
++    has "PANIC after all blocks: warning" '- WARNING: the firmware panicked at '
++    run "M5 PANIC after all blocks" 1 "${t[@]}" "$tmp/m5panicend.log"
++    run "HARDFAULT after all blocks" 1 "${t[@]}" "$tmp/faultend.log"
++    has "HARDFAULT after all blocks: warning" '- WARNING: the firmware hit a hard fault at '
++    run "PANIC before all blocks" 1 "${t[@]}" "$tmp/panicfirst.log"
++
++    # ------------------------------------------------- READY of another board
++    run "FRDM blocks after an M5 READY" 1 "${t[@]}" "$tmp/frdmasm5.log"
++    has "FRDM blocks after an M5 READY: reason" 'the READY line before it is of another board'
++    run "M5 blocks after an FRDM READY" 1 "${t[@]}" "$tmp/m5asfrdm.log"
++    has "M5 blocks after an FRDM READY: reason" 'the READY line before it is of another board'
++    run "READY of a board without RUN lines" 1 "${t[@]}" "$tmp/readyend.log"
++    has "READY of a board without RUN lines: warning" 'but no RUN scn= line of that board'
++
+     # Every awk prints the same report.
+     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
+     "${t[@]}" "$frdmfail" "$m5fail" >>"$tmp/this" || true

@@ -1,0 +1,162 @@
+diff --git a/hardware/README.md b/hardware/README.md
+--- a/hardware/README.md
++++ b/hardware/README.md
+@@ -84,13 +84,15 @@ Example session on the Core Basic (serial port, 115200):
+ ```text
+ READY board=m5stack-core-basic backend=floating-point
+ > run kind=bar
+-RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=<n> stack=- draw=65148d25 fnv=- lit=-
++RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=<n> stack=- draw=b94cbaa5 fnv=- lit=-
+ END
+ ```
+ 
+ The `draw=` (and `fnv=`, `lit=`) values above are what the host reference
+-printed for the given scenario and backend `floating-point`; cycles, `us` and
+-`stack` are left for a person to fill in from a run. The Core Basic shows the
++printed for the given scenario and backend `floating-point` at commit b0995fb;
++cycles, `us` and `stack` are left for a person to fill in from a run. They
++change with the drawing code, so compare a board with `run.sh check` (below),
++not with this text. The Core Basic shows the
+ top 16 panel rows as `<name> us=<us> draw=<hex>` of the last `RUN` line, and
+ after each run of `run <n>` as `<scn> <platform> <renderer> fnv=<hex>`.
+ 
+@@ -166,6 +168,10 @@ firmwares build with `libm-math` and `cordic-math` after editing their
+   feature such as `libm-math = ["chart-bench/libm-math"]`, and make it the
+   `default` in place of `floating-point`.
+ 
++Build such an image without `--locked`: the other backends need crates that the
++committed `Cargo.lock` of the firmware crates does not have, so cargo has to
++update it.
++
+ Neither firmware compiles with `fixed-point` or `integer-math` (their kernel
+ scenarios need `f32` maths); those two work in the host reference only.
+ 
+@@ -199,8 +205,8 @@ Progress goes to stderr.
+ - **MCXA153:** `probe-rs run --chip MCXA153 --preverify <elf>` (needs
+   probe-rs-tools >= 0.32.0). `--preverify` skips the flash when the image
+   already on the chip matches. The first flash over the link is slow (about
+-  208 s for 21 KiB; the image is now about 24 KiB, so expect a little longer,
+-  not measured here); later runs with an unchanged image only verify. probe-rs sends input
++  208 s for 21 KiB; the image is larger now, see "Image sizes", so expect
++  longer, not measured here); later runs with an unchanged image only verify. probe-rs sends input
+   to RTT down channel 0 only from its interactive prompt, so the runner runs it
+   under util-linux `script` (a pseudo-terminal) and types each command into
+   it, followed by Enter (CR). The firmware must create down channel 0 before
+@@ -235,12 +241,19 @@ hardware/run.sh check frdm-mcxa153 mcxa.log
+ hardware/run.sh check m5stack-core-basic core.log
+ ```
+ 
++Run these and the `cargo run --manifest-path hardware/...` commands below in the
++repository root.
++
+ `check <board> <log> [<reference-file>]` takes every `RUN board=` line of the log and
+ compares it with the host reference line of the same name on `name kind n
+ radius ok draw fnv lit`. It prints `MATCH <name>`, `DIFF <name>
+ <field>=<board>/<ref>`, `MISSING <name>` or `NOREF <name>` per line and a
+-summary, and exits 0 only if all match. `cycles`, `us` and `stack` are not
+-compared. The reference is made by
++summary, and exits 0 only if all match and no run failed or was cut off:
++a `PANIC` or `HARDFAULT` line, `ERR draw failed`, an `ERR` line inside a block of
++`RUN` lines and `RUN` lines without their `END` each give an `ERROR` line and
++exit 1. A command that the firmware refused (any other `ERR`) and a `READY`
++line with another `backend=` than the reference's only give a `WARN` line.
++`cycles`, `us` and `stack` are not compared. The reference is made by
+ 
+ ```sh
+ cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <board>
+@@ -270,15 +283,23 @@ A reference file for another backend needs the same switches:
+ 
+ ## Image sizes
+ 
+-Link-time figures from release builds at commit ef98978 (the same numbers came
+-out at 83e524c), measured in the task machine image on 2026-12-20. They are not on-board measurements, and they move
+-with the compiler version. "Current" in this section and in the Core Basic
+-checklist below means commit ef98978, not the tip of the repository: a build
+-of a later commit can differ in size. The MCXA153 firmware and, in an image with the esp
++**For the size of the commit you flash, build it**, from the repository root:
++
++```sh
++hardware/frdm-mcxa153/shield-image-check.sh   # MCXA153: read flash= in "IMAGE default"
++(cd hardware/m5stack-core-basic && . ~/export-esp.sh && cargo build --release --locked &&
++    espflash save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo target/app.bin &&
++    wc -c target/app.bin)                     # Core Basic: the app image
++```
++
++The figures below are a record of commit ef98978 and earlier ones, made in the
++task machine image on 2026-12-20. Later commits give larger images. All are
++link-time figures, not on-board measurements; they move with the library and the
++compiler version, and by a few bytes with the build directory. The MCXA153 firmware and, in an image with the esp
+ toolchain (see "Building the Core Basic firmware"), the Core Basic firmware
+ were built; **neither was flashed or run on a board**.
+ 
+-MCXA153 (`cd hardware/frdm-mcxa153 && cargo build --release --locked`,
++MCXA153 (`cargo build --release --locked` in `hardware/frdm-mcxa153`,
+ `thumbv8m.main-none-eabi`, `opt-level = "z"`, LTO; `size` text/data/bss in
+ bytes):
+ 
+@@ -287,19 +308,22 @@ bytes):
+ | before the command port (commit ca5e5e9) | stable, version not recorded | 21516 | 0 | 2124 |
+ | first command firmware, before the shrink | stable, version not recorded | 56388 | 0 | 2196 |
+ | after the shrink (earlier tip) | 1.100.1 | 30144 | 0 | 2196 |
+-| current, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
+-| current, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
++| commit ef98978, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
++| commit ef98978, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
++
++The 1.88.0 build needs the target for that toolchain first:
++`rustup target add --toolchain 1.88.0 thumbv8m.main-none-eabi`.
+ 
+-The current image is about 3.0 KiB of text larger than the one before the
+-command port. Its 24612 bytes of text+data leave 4060 bytes under the
+-28672-byte (28 KiB) budget.
++The image of ef98978 has about 3.0 KiB more text than the one before the
++command port, and is 4060 bytes under the 28672-byte (28 KiB) budget. Later
++commits leave less: compare the `flash=` of your build with 28672.
+ 
+ **The 1.88.0 row is not a shippable size.** With the linker-script fix the
+ 1.88.0 build links, but at 36812 bytes of text it is about 36.8 KiB and exceeds
+ the 28 KiB budget. Build the firmware to flash with the stable toolchain.
+ 
+-Core Basic (`cd hardware/m5stack-core-basic && cargo +esp build --release
+---locked`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
++Core Basic (`cargo +esp build --release --locked` in
++`hardware/m5stack-core-basic`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
+ app image is the file written by `espflash save-image --chip esp32 <elf>
+ app.bin` (espflash 4.7.0):
+ 
+@@ -308,10 +332,10 @@ app.bin` (espflash 4.7.0):
+ | before the commands (2026-12-13) | esp | about 114 KiB | | | |
+ | command firmware, before the shrink (task image 20261214-1445) | esp | 137904 | | | |
+ | after the shrink (task image 20261214-1445) | esp | 129152 | 80945 | 1748 | 194860 |
+-| current | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
++| commit ef98978 | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
+ 
+ Most of `bss` is the `.stack` region (194744 bytes); real `.bss` is 116 bytes.
+-The current image is 14928 bytes larger than the one measured after the
++The image of ef98978 is 14928 bytes larger than the one measured after the
+ shrink; what was added in between was not traced here.
+ 
+ ## Building the Core Basic firmware
+@@ -334,15 +358,15 @@ backend"), not by a run-time command. The person with the board checks:
+ 
+ 1. Install the esp toolchain with espup (`espup install`, channel `esp`, target
+    `xtensa-esp32-none-elf`, build-std), then
+-   `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
+-   builds it. Flash and monitor it through `hardware/run.sh` with adapter
++   `(. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release)`
++   builds it. Run this and the commands of the other steps in the repository
++   root; the parentheses keep the shell there. Flash and monitor it through `hardware/run.sh` with adapter
+    `m5stack-core-basic-console` (it runs `espflash flash --chip esp32 --port
+    <tty> <elf>`), or run `espflash` by hand.
+-2. The image size espflash prints (`App/part. size`) against the 144080 bytes
+-   of the table above (129152 after the shrink, 137904 before it, about
+-   114 KiB before the commands); `espflash save-image --chip esp32
+-   target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin` gives
+-   the same number without a board. Report it if it differs.
++2. The image size espflash prints (`App/part. size`) against the size of the
++   file that `espflash save-image` writes for your own build of the same commit
++   (command under "Image sizes"). Report it if they differ. Do not compare it
++   with the table above, which records older commits.
+ 3. The boot banner and the `READY board=m5stack-core-basic backend=<backend>`
+    line appear on the serial port at 115200.
+ 4. Run the standard set and compare the `RUN` lines with the host reference
