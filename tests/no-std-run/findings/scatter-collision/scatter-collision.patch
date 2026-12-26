@@ -1,0 +1,119 @@
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index b25a70c..18c596f 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -648,9 +648,9 @@ where
+         // every backend (`integer-math` scales by 1000). Further apart,
+         // compare squared distances in `u64`, which cannot overflow.
+         if dx <= 20 && dy <= 20 {
+-            let dx_num = (dx as f32).to_number();
+-            let dy_num = (dy as f32).to_number();
+-            let distance_squared = dx_num * dx_num + dy_num * dy_num;
++            // Squared before the conversion: the product of two `integer-math`
++            // numbers carries the scale twice.
++            let distance_squared = ((dx * dx + dy * dy) as f32).to_number();
+             let distance = f32::from_number(Math::sqrt(distance_squared)) as u32;
+             (distance as u64) < min_distance
+         } else {
+diff --git a/tests/scatter_collision_distance.rs b/tests/scatter_collision_distance.rs
+new file mode 100644
+index 0000000..0652da1
+--- /dev/null
++++ b/tests/scatter_collision_distance.rs
+@@ -0,0 +1,96 @@
++//! Two markers collide if their centres are closer than half the sum of their
++//! sizes plus `min_distance`, under every math backend.
++#![cfg(feature = "scatter")]
++
++use embedded_charts::chart::traits::{Chart, Margins};
++use embedded_charts::chart::{CollisionSettings, CollisionStrategy, PointShape, ScatterChart};
++use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++/// Remembers the place of every square marker.
++struct Markers(Vec<Point>);
++
++impl OriginDimensions for Markers {
++    fn size(&self) -> Size {
++        Size::new(64, 64)
++    }
++}
++
++impl DrawTarget for Markers {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        _: I,
++    ) -> Result<(), Self::Error> {
++        panic!("a square marker is one fill_solid");
++    }
++
++    fn fill_solid(&mut self, area: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
++        self.0.push(area.top_left);
++        Ok(())
++    }
++}
++
++/// Draws two one-pixel markers `(dx, dy)` pixels apart that must be `required`
++/// pixels apart.
++fn draw(dx: u32, dy: u32, required: u32, strategy: CollisionStrategy) -> Vec<Point> {
++    let chart = ScatterChart::builder()
++        .point_shape(PointShape::Square)
++        .point_size(1)
++        .margins(Margins::all(0))
++        .with_collision_detection(CollisionSettings {
++            enabled: true,
++            min_distance: required - 1,
++            strategy,
++        })
++        .build()
++        .unwrap();
++    let mut data = StaticDataSeries::<Point2D, 256>::new();
++    data.push(Point2D::new(0.0, 0.0)).unwrap();
++    data.push(Point2D::new(dx as f32, dy as f32)).unwrap();
++    let viewport = Rectangle::new(Point::zero(), Size::new(dx + 1, dy + 1));
++    let mut markers = Markers(Vec::new());
++    chart
++        .draw(&data, chart.config(), viewport, &mut markers)
++        .unwrap();
++    markers.0
++}
++
++#[test]
++fn a_point_closer_than_the_minimum_distance_is_hidden() {
++    let mut wrong = Vec::new();
++    for dx in 0..=24 {
++        for dy in 0..=24 {
++            for required in 1..=40 {
++                let hidden = draw(dx, dy, required, CollisionStrategy::Hide).len() == 1;
++                let square = dx * dx + dy * dy;
++                // `floating-point` has an approximate square root: it misses
++                // some points less than 1.4 pixels too close.
++                let near = f64::from(required) - f64::from(square).sqrt() < 1.4;
++                if cfg!(feature = "floating-point") && !hidden && near {
++                    continue;
++                }
++                if hidden != (square < required * required) {
++                    wrong.push((dx, dy, required));
++                }
++            }
++        }
++    }
++    let first = &wrong[..wrong.len().min(3)];
++    assert!(
++        wrong.is_empty(),
++        "{} wrong, first (dx, dy, required) {first:?}",
++        wrong.len()
++    );
++}
++
++#[test]
++fn a_point_closer_than_the_minimum_distance_is_moved() {
++    // 3 pixels right and 4 up are 5 pixels: too close for 6, not for 5.
++    let close = draw(3, 4, 6, CollisionStrategy::Offset);
++    assert_eq!(close, [Point::new(0, 4), Point::new(3 + 5, 5)]);
++    let apart = draw(3, 4, 5, CollisionStrategy::Offset);
++    assert_eq!(apart, [Point::new(0, 4), Point::new(3, 0)]);
++}
