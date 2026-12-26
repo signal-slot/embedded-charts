@@ -1,0 +1,45 @@
+[package]
+name = "riscv-virt"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the no-std-run scenarios as riscv32imac code on QEMU's virt machine"
+
+[[bin]]
+name = "riscv-virt"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+no-std-run = { path = "..", default-features = false }
+embedded-graphics = { version = "0.8", default-features = false }
+riscv-rt = "0.16"
+
+[features]
+default = ["floating-point"]
+# Maths backend, passed on to the scenario library: enable exactly one.
+floating-point = ["no-std-run/floating-point"]
+libm-math = ["no-std-run/libm-math"]
+fixed-point = ["no-std-run/fixed-point"]
+integer-math = ["no-std-run/integer-math"]
+cordic-math = ["no-std-run/cordic-math"]
+# Deliberate faults for selftest.sh: enable at most one, and never for a check.
+# `fault` is what they share; it does nothing on its own.
+fault = []
+fault-panic = ["fault"]
+fault-trap = ["fault"]
+fault-hang = ["fault"]
+fault-sum = ["fault"]
+fault-missing = ["fault"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
