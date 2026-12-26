@@ -1,5 +1,5 @@
 //! Seeded sweep of the data code of embedded-charts: the same calls on the host
-//! and on emulated processors, one checksum line per case. See README.md.
+//! and on emulated processors, one line with two checksums per case. See README.md.
 #![no_std]
 
 mod families;
@@ -27,7 +27,7 @@ const FAULT_AT: (&str, u32) = ("lttb", 7);
 ///
 /// ```text
 /// BACKEND LibmBackend
-/// CASE lttb 7 ok 0123456789abcdef
+/// CASE lttb 7 ok 0123456789abcdef 0123456789abcdef 0
 /// END cases=1
 /// ```
 pub fn run(out: &mut dyn Write) -> fmt::Result {
@@ -62,14 +62,48 @@ fn run_case(family: &Family, case: u32, out: &mut dyn Write) -> Result<bool, fmt
     }
     let mut sum = Sum::new(out);
     let result = (family.run)(&mut input, &mut sum);
-    let value = sum.value() ^ u64::from(cfg!(feature = "fault-sum") && faulty);
+    if faulty {
+        inject(&mut sum);
+    }
+    let (mut bits, mut values) = sum.checksums();
+    let nan = u8::from(sum.returned_nan());
+    if cfg!(feature = "fault-sum") && faulty {
+        bits ^= 1;
+        values ^= 1;
+    }
     write!(out, "CASE {} {case} ", family.name)?;
     match result {
         Ok(()) => write!(out, "ok")?,
         Err(e) => write!(out, "{e:?}")?,
     }
-    writeln!(out, " {value:016x}")?;
+    writeln!(out, " {bits:016x} {values:016x} {nan}")?;
     Ok(true)
+}
+
+/// Deliberate faults in what a case returns. The host and the targets get other
+/// values from the same build, so `check.sh --self-test` compares the two
+/// programs of one fault.
+fn inject(sum: &mut Sum) {
+    let target = cfg!(target_os = "none");
+    // Quiet NaNs that differ only in their sign.
+    let nan = f32::from_bits(if target { 0x7fc0_0000 } else { 0xffc0_0000 });
+    let changed = if target { 2.0 } else { 1.0 };
+    if cfg!(feature = "fault-nan-number") {
+        sum.f32("fault", if target { 1.0 } else { nan });
+    }
+    if cfg!(feature = "fault-nan-sign") {
+        sum.f32("fault", nan);
+    }
+    if cfg!(feature = "fault-value") {
+        sum.f32("fault", changed);
+    }
+    if cfg!(feature = "fault-value-nan") {
+        sum.f32("fault", changed);
+        sum.f32("fault", nan);
+    }
+    if cfg!(feature = "fault-zero-sign") {
+        sum.f32("fault", if target { -0.0 } else { 0.0 });
+    }
 }
 
 /// The active backend by its type, so that check.sh sees which one was built.
