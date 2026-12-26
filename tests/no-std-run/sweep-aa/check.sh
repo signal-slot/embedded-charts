@@ -27,6 +27,16 @@ limit=${QEMU_TIMEOUT:-600}
 out=$here/target/check
 min_fills=100
 min_marks=200
+fill_families=(fill_linear fill_linear_blend fill_radial fill_radial_blend fill_pattern fill_palette)
+mark_families=(aa_line aa_polyline aa_polyline_iter aa_circle aa_ring aa_sector aa_line_chart
+    aa_smoothed_chart aa_animated_chart aa_pie_chart aa_donut_chart aa_scatter_chart)
+declare -A types=(
+    [floating-point]=FloatingPointBackend
+    [libm-math]=LibmBackend
+    [fixed-point]=FixedPointBackend
+    [integer-math]=IntegerBackend
+    [cordic-math]=CordicBackend
+)
 
 die() {
     echo "check.sh: $*" >&2
@@ -83,7 +93,11 @@ seconds() { printf '%d.%d s' $((($2 - $1) / 1000)) $((($2 - $1) % 1000 / 100)); 
 build() {
     local dir=$1 features=$2 t flags=()
     shift 2
-    for t in "$@"; do flags+=(--target "$t"); done
+    for t in "$@"; do
+        flags+=(--target "$t")
+        # Else an old program is copied when the new one gets another name.
+        rm -f "$out/cargo/$t/release/sweep-aa"
+    done
     (cd "$here" && cargo build --quiet --release --locked --no-default-features \
         --features "$features" --target-dir "$out/cargo" "${flags[@]}") || return 1
     for t in "$@"; do cp "$out/cargo/$t/release/sweep-aa" "$dir/$t" || return 1; done
@@ -126,6 +140,33 @@ compare() {
     return "$bad"
 }
 
+# complete <backend> <host file>: the host used that backend and ran SWEEP_CASES
+# cases of every family, and at least half of each family is ok and lights a
+# pixel. The targets are compared with the host line by line, so this holds for
+# them too.
+complete() {
+    local names="${fill_families[*]}"
+    [ "$1" != floating-point ] || names+=" ${mark_families[*]}"
+    awk -v label="$1" -v type="${types[$1]}" -v cases="${SWEEP_CASES:-40}" -v list="$names" '
+        $1 == "BEGIN" { right = $NF ~ ("::" type "$"); next }
+        $1 == "END" { next }
+        { n[$1]++ }
+        $3 == "ok" && $NF != "lit=0" { drawn[$1]++ }
+        END {
+            if (!right) { print "FAIL " label ": the host does not use " type; bad = 1 }
+            count = split(list, names, " ")
+            for (i = 1; i <= count; i++) {
+                name = names[i]
+                if (n[name] + 0 != cases + 0) {
+                    print "FAIL " label ": " n[name] + 0 " of " cases + 0 " cases of " name; bad = 1
+                } else if (2 * drawn[name] < n[name]) {
+                    print "FAIL " label ": only " drawn[name] + 0 " of " n[name] " cases of " name " drew something"; bad = 1
+                }
+            }
+            exit bad
+        }' "$2"
+}
+
 # run <backend> <directory>: runs the built programs and prints a report;
 # leaves the verdict in <directory>/verdict.
 run() {
@@ -143,6 +184,7 @@ run() {
     if [ "$backend" = floating-point ] && [ "$marks" -lt "$min_marks" ]; then
         echo "FAIL $backend: only $marks anti-aliased cases, fewer than $min_marks" && bad=1
     fi
+    complete "$backend" "$dir/host.txt" || bad=1
     timeout -k 5 "$limit" "$arm" -machine mps2-an385 -nographic -monitor none -serial none \
         -semihosting-config enable=on,target=native -kernel "$dir/thumbv6m-none-eabi" \
         </dev/null >"$dir/arm.txt" 2>"$dir/arm.err" &
@@ -221,6 +263,14 @@ if [ "$self_test" -eq 1 ]; then
     expect missing 'missing: fill_linear 1$' || failed=1
     expect panic 'PANIC .*deliberate fault' || failed=1
     expect hang 'timeout after' || failed=1
+    # A family that is lost on both sides does not show in the comparison.
+    grep -v '^fill_pattern ' "$out/none/host.txt" >"$out/none/lost.txt"
+    lost=$(complete "$b" "$out/none/lost.txt") || true
+    if [ "$lost" = "FAIL $b: 0 of ${SWEEP_CASES:-40} cases of fill_pattern" ]; then
+        echo "ok lost: $lost"
+    else
+        echo "not ok lost: '$lost'" && failed=1
+    fi
 else
     for b in "${backends[@]}"; do
         prepare "$b"
