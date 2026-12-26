@@ -150,6 +150,88 @@ the timing measurements in `hardware/MEASURING.md`.
 
 Capture the screen (step below) before sending the next `scn`.
 
+## What a PASS does not prove
+
+`camera-compare` can print `verdict=PASS` for a wrong picture, and `FAIL` for a
+good one. The faults and figures below come from **synthetic pictures**, not
+from a camera or a board: the reference frames of commit `bf78c87`, edited, and
+compared with the corners given, `--ignore 0,0,320,16` and the default
+thresholds, once as they are and once blurred and dimmed. Real pictures may
+score differently.
+
+**A PASS can miss these.** All are results from synthetic pictures:
+
+- any one bar missing, at half height or in red, green or orange, on both
+  boards;
+- the 20 %, 15 % or 10 % pie slice missing on the M5Stack;
+- a gap in the FRDM shield's line as wide as 4/19 of the line;
+- a chart turned or mirrored in place: the bar chart on both boards, and on the
+  shield also the line (mirrored left to right, or turned by 180 degrees) and
+  the pie (mirrored top to bottom, or turned by 180 degrees);
+- a chart shifted by 8 pixels, and several charts shifted by 16 or 24 pixels.
+
+**First, compare the checksum.** Check out the commit you flashed and, from the
+repository root, print the host reference for your board:
+
+```sh
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- m5stack-core-basic
+cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- frdm-mcxa153
+```
+
+The board's `READY` line and the reference's must name the same `backend`.
+Compare the board's `RUN scn=... fnv=` line for each chart with the reference
+line of the same kind. On the M5Stack, `fnv=` must equal the reference's
+`draw=`. On the shield, `fnv=` and `lit=` must equal the reference's `fnv=` and
+`lit=`. A match shows that the board computed the right drawing. It says nothing
+about what the panel shows.
+
+**Then look at the pictures, even after a PASS.** `--keep <dir>` makes
+`check.sh` keep them:
+
+```sh
+hardware/camera-check/check.sh --keep "$TMPDIR/keep" line bar pie
+hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "$TMPDIR/keep-frdm" line bar pie
+```
+
+For each scenario `<s>`, open `<s>-warped.png` (the straightened capture) next
+to `<s>-reference.png`. Count the bars, the pie slices and the line's peaks, and
+check the colours and the direction of each chart.
+
+**M5Stack line chart: a FAIL may be a good panel.** The line is only one pixel
+wide. In synthetic pictures, the good frame, blurred and dimmed, failed with
+`layout=0.567`, `colour=1.000` and `present=3/3`. Judge this chart by its
+checksum and by eye. This has not been confirmed on a real picture.
+
+**Shield boot picture: do not rely on `camera-compare`.** With synthetic
+pictures it passed the boot picture mirrored, turned by 180 degrees, or with red
+and blue swapped. Take the boot still ([Shield 6](#shield-6-first-time-calibration-a-person-once-after-flashing),
+step 1) and run:
+
+```sh
+cd hardware/camera-check/calibrate
+cargo run --release --locked -- --boot-pattern \
+  --capture "$TMPDIR/frdm-boot.jpg" --region 800,610,1220,985
+```
+
+- Look at the corner squares on the panel or in the still: red top left, green
+  top right, blue bottom right, yellow bottom left, with the panel's text
+  upright. Do not judge this from a `--save-warped` picture of this tool: it is
+  straightened by the colours, so a turned or mirrored panel looks right in it.
+- A mirrored panel is reported as `mirrored=yes`.
+- With red and blue swapped the tool finds no yellow square and exits with
+  status 2.
+- A panel turned by 180 degrees still gives exit status 0 and `mirrored=no`.
+  The `panel (0,0) is the ... corner` line names the opposite corner of the
+  still (the `rotation` and `quarter` values also change by 180). Note which
+  corner of the board's screen is red, and compare it each time. Which edge
+  should be up is not known yet (see
+  [`../frdm-mcxa153/SHIELD.md`](../frdm-mcxa153/SHIELD.md)).
+
+**Do not tighten the thresholds instead.** In synthetic pictures
+`--layout-min 0.90` and `--colour-min 0.95` miss fewer faults, but they are no
+remedy: they also reject the good real pictures of 2026-12-13 in
+[`fixtures/`](fixtures/README.md).
+
 ## Capture and compare
 
 These steps run on the node that has `ssh` access to `tailvision-02` and a Rust
@@ -235,8 +317,10 @@ CAMCHECK capture=<file> reference=<file> screen=<found|given> layout=<0..1> colo
 
 What the verdicts mean:
 
-- **`verdict=PASS`** (exit 0): the right layout, colours and charts are on the
-  screen. It is a coarse check, not pixel-exact.
+- **`verdict=PASS`** (exit 0): the scores reached their minimums and every
+  region has light. It is a coarse check that can miss real faults, so it does
+  not prove that the layout, colours or charts are right. Read
+  ["What a PASS does not prove"](#what-a-pass-does-not-prove).
 - **`screen=not-found verdict=FAIL`** (exit 1): with no corners given, no
   plausible screen was found. On this rig that also happens with a lit panel
   (`lit area too small`), so it does not tell you that the panel is dark.
