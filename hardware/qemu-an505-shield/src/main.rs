@@ -1,11 +1,12 @@
 //! One binary for both sides: on bare metal the image for QEMU's mps2-an505
 //! (Cortex-M33, output through semihosting), elsewhere the host program. Both
-//! print `READY`, one `PIC` line per picture and `END pictures=<n>`.
+//! print `READY`, one `CMD` line per command of [`COMMANDS`], one `PIC` line
+//! per picture and `END pictures=<n>`.
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
 use chart_bench::{write_banner, write_dec, FrameBuffer, Sink, FRDM_MCXA153};
-use qemu_an505_shield_check::{report, Buffers, Panel, Picture};
+use qemu_an505_shield_check::{report, Buffers, Panel, Picture, COMMANDS};
 
 /// Draws and reports every picture. `before` runs ahead of a picture's report
 /// and returns false to leave the line out; only the self-test's faults use it.
@@ -15,6 +16,12 @@ fn run<S: Sink>(
     mut before: impl FnMut(&[u8], &mut Panel<'_>) -> bool,
 ) {
     write_banner(FRDM_MCXA153.board, out);
+    // check.sh compares these with the lines of `hardware/qemu-an505`.
+    for cmd in COMMANDS {
+        out.write(b"CMD ");
+        out.write(cmd);
+        out.write(b"\n");
+    }
     let mut fb = FrameBuffer::new();
     let mut lines = 0u32;
     for picture in Picture::all() {
