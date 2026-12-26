@@ -5,7 +5,6 @@
 #![no_std]
 #![no_main]
 
-use cortex_m_rt::entry;
 use embedded_charts::prelude::*;
 use embedded_graphics::{pixelcolor::Rgb565, primitives::Rectangle};
 use embedded_hal::delay::DelayNs;
@@ -17,6 +16,8 @@ use mipidsi::{
     options::{ColorInversion, Orientation, Rotation},
     Builder,
 };
+// Not cortex_m_rt::entry: this one also releases the spinlocks, which a software reset leaves held.
+use rp2040_hal::entry;
 use rp2040_hal::{
     clocks::init_clocks_and_plls, gpio::FunctionSpi, pac, Clock, Sio, Spi, Timer, Watchdog,
 };
