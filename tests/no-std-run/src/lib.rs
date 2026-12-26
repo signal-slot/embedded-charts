@@ -108,6 +108,38 @@ pub const BACKEND: &str = if cfg!(feature = "floating-point") {
     "integer-math"
 };
 
+// The library must have selected the backend that `BACKEND` names. A wrong
+// feature mapping in Cargo.toml would change the host and the target alike, so
+// comparing their outputs cannot show it. These lines then do not compile.
+#[cfg(feature = "floating-point")]
+const _: fn() -> embedded_charts::math::FloatingPointBackend = embedded_charts::math::Math::backend;
+#[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
+const _: fn() -> embedded_charts::math::LibmBackend = embedded_charts::math::Math::backend;
+#[cfg(all(
+    feature = "fixed-point",
+    not(any(feature = "floating-point", feature = "libm-math"))
+))]
+const _: fn() -> embedded_charts::math::FixedPointBackend = embedded_charts::math::Math::backend;
+#[cfg(all(
+    feature = "cordic-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point"
+    ))
+))]
+const _: fn() -> embedded_charts::math::CordicBackend = embedded_charts::math::Math::backend;
+#[cfg(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+))]
+const _: fn() -> embedded_charts::math::IntegerBackend = embedded_charts::math::Math::backend;
+
 #[cfg(test)]
 mod tests {
     use super::*;

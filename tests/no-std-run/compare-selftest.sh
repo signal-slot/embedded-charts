@@ -102,6 +102,9 @@ changed twoend '/^END/p'
 expect "repeated END" 1 "DIFF target: more than one END line" "$tmp/twoend" "$good"
 changed earlyend '/ring_c/{h;d}; /^END/{s/3/2/;G}'
 expect "a scenario after END" 1 "DIFF target: ring_c comes after END" "$tmp/earlyend" "$good"
+# Nothing else is wrong with these two files, so only that message can fail them.
+expect "a scenario after END on both sides" 1 "DIFF target: ring_c comes after END" \
+    "$tmp/earlyend" "$tmp/earlyend"
 changed count 's/count=3/count=4/'
 expect "wrong count" 1 "DIFF target: END count=4, but 3 RUN lines" "$tmp/count" "$good"
 expect "wrong count on both sides" 1 "DIFF host: END count=4, but 3 RUN lines" "$tmp/count" "$tmp/count"
@@ -116,6 +119,12 @@ expect "panic on both sides" 1 "DIFF host: panic: PANIC in the exit code" \
 changed malformed 's/sum=0123abcd/sum=123abcd/'
 expect "malformed line on both sides" 1 \
     "DIFF host: malformed line: RUN name=line_a ok=1 sum=123abcd lit=77" "$tmp/malformed" "$tmp/malformed"
+{
+    cat "$good"
+    echo "RUN name=late ok=1 sum=12"
+} >"$tmp/extra"
+expect "malformed line after complete output" 1 \
+    "DIFF target: malformed line: RUN name=late ok=1 sum=12" "$tmp/extra" "$good"
 changed cut '/ring_c/s/ sum.*//; /^END/d'
 expect "output cut off inside a line" 1 "DIFF target: malformed line: RUN name=ring_c ok=1" \
     "$tmp/cut" "$good"
@@ -124,9 +133,26 @@ expect "no scenarios on either side" 1 "DIFF target: no scenarios" "$tmp/zero" "
 : >"$tmp/empty"
 expect "empty files" 1 "DIFF host: no scenarios" "$tmp/empty" "$tmp/empty"
 
+# ------------------------------------------------------- required scenarios
+# aa_x is not in the log: its line is for another backend than the log's.
+printf 'line_a\n\npie_b libm-math\naa_x floating-point\nring_c' >"$tmp/required"
+expect "required scenarios are there" 0 "== all 3 scenarios match" "$good" "$good" "$tmp/required"
+expect "a required scenario is missing on both sides" 1 \
+    "DIFF pie_b: required, but not in the host output" "$tmp/missing" "$tmp/missing" "$tmp/required"
+sed 's/$/\r/' "$tmp/required" >"$tmp/required-crlf"
+expect "a list with CR line ends" 1 \
+    "DIFF pie_b: required, but not in the host output" \
+    "$tmp/missing" "$tmp/missing" "$tmp/required-crlf"
+echo "line_a libm_math" >"$tmp/required-typo"
+expect "an unknown backend in the list" 1 \
+    "DIFF line_a: required for an unknown backend: libm_math" "$good" "$good" "$tmp/required-typo"
+expect "an empty list of required scenarios" 1 "DIFF $tmp/empty names no scenario" \
+    "$good" "$good" "$tmp/empty"
+
 # -------------------------------------------------------------------- usage
-expect "one argument" 2 "usage: $here/compare.sh <target-output> <host-output>" "$good"
+expect "one argument" 2 "usage: $here/compare.sh <target-output> <host-output> [<required>]" "$good"
 expect "unreadable file" 2 "compare.sh: cannot read $tmp/none" "$tmp/none" "$good"
+expect "unreadable list" 2 "compare.sh: cannot read $tmp/none" "$good" "$good" "$tmp/none"
 
 if [ "$fails" -ne 0 ]; then
     echo "== $fails check(s) failed"
