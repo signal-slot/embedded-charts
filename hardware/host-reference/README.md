@@ -36,14 +36,15 @@ commit. If the scenarios in `hardware/chart-bench` change, update
 
 ## Current values
 
-The `line` and `pie` values were recorded at commit `2d06214`, and the program
-prints the same at commit `a5ed6ed`. The `bar` values were measured at commit
-`443fc21`, where bars start at zero. Firmware built before that change draws
-the old bar frame, so its checksum and photos must not be compared with the
-new values. All three equal the `fnv=` and `lit=` of the `line32`,
-`bar6` and `pie5r28` lines of the chart-bench host reference
-(`floating-point`):
+The `line` values were recorded at commit `2d06214`, and the program prints
+the same at commit `a5ed6ed`. The `bar` values were measured at commit
+`443fc21`, where bars start at zero. The `pie` values were measured at commit
+`3586856`; they include commit `be0eb53`, which gives the centre pixel of a
+solid pie a slice colour. Firmware built before the bar or pie change draws
+the old frame, so its checksum and photos must not be compared with the new
+values. All three equal the `fnv=` and `lit=` of the `line32`, `bar6` and
+`pie5r28` lines of the chart-bench host reference (`floating-point`):
 
     REF scn=line fnv=0072c9ca lit=371
     REF scn=bar fnv=e7dd3be0 lit=2244
-    REF scn=pie fnv=1d158da2 lit=1521
+    REF scn=pie fnv=0a974213 lit=1522
