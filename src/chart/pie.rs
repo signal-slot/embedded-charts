@@ -66,6 +66,16 @@ pub struct PieChartStyle<C: PixelColor> {
     pub labels: LabelStyle,
     /// Starting angle in degrees (0 = right, 90 = top)
     ///
+    /// Whole turns are dropped: an angle of 360 or more, or of -360 or less,
+    /// draws exactly the picture of the angle in `0.0..360.0` that is equal to
+    /// it modulo 360. This holds for the value the `f32` really has. From
+    /// 2^23 (8,388,608) up an `f32` has no fraction, and beyond 2^24
+    /// (16,777,216) it no longer holds every whole degree: the angle is then
+    /// first rounded to the nearest `f32` (a multiple of 2 degrees, further up
+    /// of 4, 8 and so on), so the pie is still drawn whole but may be turned
+    /// from where it was meant to be. For a pie that keeps turning, wrap the
+    /// angle in your own code before it grows that large.
+    ///
     /// NaN and infinite values are treated as the default, 0.
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
@@ -76,6 +86,11 @@ pub struct PieChartStyle<C: PixelColor> {
     /// The hole stays inside the pie: a value equal to or above the outer
     /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
     /// radius of 0 or 1 that leaves no hole.
+    ///
+    /// Without anti-aliasing the hole has a size and position limit: one with
+    /// a radius (as drawn) over 8192 pixels, or that reaches beyond
+    /// ±536,870,911 (`i32::MAX / 4`) in x or y, is left out. The pie is then
+    /// solid and `draw` still succeeds.
     pub donut_inner_radius: Option<u32>,
     /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
     ///
@@ -220,13 +235,7 @@ where
         }
 
         // Convert start angle to radians
-        let start_angle = self.style.start_angle;
-        let start_angle = if start_angle.is_finite() {
-            start_angle
-        } else {
-            DEFAULT_START_ANGLE
-        };
-        let start_angle_rad = start_angle.to_radians();
+        let start_angle_rad = reduce_turns(self.style.start_angle).to_radians();
         let mut current_angle = start_angle_rad;
 
         // Create slices
@@ -665,10 +674,22 @@ where
             let (px, py) = wedge_point(dx, dy);
             // Should rounding leave no slice just clockwise of angle 0, the
             // centre takes the slice left of it, as in the plain path.
+            //
+            // The ray at angle 0 has no slice in the half-open test if an edge
+            // just past 0 snaps onto it: the slice that starts there skips the
+            // ray, and for the one that ends there it is the end ray. It goes
+            // to the slice that ends there, as in the plain path, or to the
+            // last slice if rounding made that end just short of the ray.
             let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
             match slice_at.or_else(|| {
-                let centre = dx == 0 && dy == 0;
-                wedges.iter().rev().find(|w| centre && w.contains(-1, 0))
+                if dx == 0 && dy == 0 {
+                    wedges.iter().rev().find(|w| w.contains(-1, 0))
+                } else if dx > 0 && dy == 0 {
+                    let ends_here = wedges.iter().rev().find(|w| w.contains(px, py));
+                    ends_here.or(wedges.last())
+                } else {
+                    None
+                }
             }) {
                 None => AaPixel::Empty,
                 Some(w) => {
@@ -867,7 +888,30 @@ impl<C: Copy> Wedge<C> {
     }
 }
 
-/// Wrap an angle in radians into `[0, 2π)` (bounded, for garbage input).
+/// The start angle in degrees without its whole turns. Within one turn of 0
+/// either way it is returned as it is, any other finite angle in
+/// `0.0..360.0`; one that is not finite gives [`DEFAULT_START_ANGLE`].
+///
+/// Exact: the `f32` remainder is, and beyond a turn both it and 360 are
+/// multiples of 2^-15, as is every `f32` between 256 and 360, so the sum below
+/// needs no rounding.
+fn reduce_turns(degrees: f32) -> f32 {
+    if !degrees.is_finite() {
+        return DEFAULT_START_ANGLE;
+    }
+    if degrees.abs() < 360.0 {
+        return degrees;
+    }
+    let rest = degrees % 360.0;
+    if rest < 0.0 {
+        rest + 360.0
+    } else {
+        rest
+    }
+}
+
+/// Wrap an angle in radians into `[0, 2π)`. Slice angles are at most a few
+/// turns from it (see [`reduce_turns`]); the loops are bounded all the same.
 fn wrap_angle(angle: f32) -> f32 {
     use core::f32::consts::TAU;
     if !angle.is_finite() {
@@ -1397,7 +1441,9 @@ where
     /// Make this a donut chart with the specified inner radius
     ///
     /// An inner radius equal to or above the outer radius draws a thin ring;
-    /// see [`PieChartStyle::donut_inner_radius`].
+    /// see [`PieChartStyle::donut_inner_radius`], also for the hole's limit:
+    /// without anti-aliasing, one with a radius over 8192, or about 536 million
+    /// pixels away from the origin, is left out and the pie is solid.
     ///
     /// Replaces an earlier [`donut_percentage`](Self::donut_percentage).
     pub fn donut(mut self, inner_radius: u32) -> Self {
@@ -1411,7 +1457,8 @@ where
     /// [`build`](ChartBuilder::build) applies the percentage to the final
     /// radius, so this may come before or after [`radius`](Self::radius).
     /// Replaces an earlier [`donut`](Self::donut). A later
-    /// [`PieChart::set_radius`] does not resize the hole.
+    /// [`PieChart::set_radius`] does not resize the hole. The hole has the same
+    /// size and position limit as with [`donut`](Self::donut).
     ///
     /// # Arguments
     /// * `percentage` - Inner radius as percentage (0-100) of the outer radius;
