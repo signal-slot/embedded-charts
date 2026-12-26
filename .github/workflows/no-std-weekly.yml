@@ -1,0 +1,170 @@
+name: No-std Weekly Checks
+
+# The standalone checks that compare an emulated processor with the host (QEMU,
+# no board). Each directory's README says what its check covers; an emulator
+# pass is not an on-board result.
+#
+# Left out on purpose: tests/no-std-run/sweep-data and tests/no-std-run/maths.
+# They report known differences until library patches land, so they would be red
+# every week. Add them here once those patches are in.
+#
+# Not run on pull requests or on source changes, to keep the CI queue short.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+    - '.github/workflows/no-std-weekly.yml'
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - check: sweep-charts
+          dir: tests/no-std-run/sweep-charts
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 30
+        - check: sweep-view
+          dir: tests/no-std-run/sweep-view
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 30
+        - check: sweep-aa
+          dir: tests/no-std-run/sweep-aa
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 45
+        - check: soak
+          dir: tests/no-std-run/soak
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        - check: draw-fail
+          dir: tests/no-std-run/draw-fail
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        - check: colours
+          dir: tests/no-std-run/colours
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        - check: extreme
+          dir: tests/no-std-run/extreme
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 30
+        - check: an505-fpu
+          dir: tests/no-std-run/an505-fpu
+          run: ./check.sh
+          selftest: ./check.sh selftest
+          targets: thumbv8m.main-none-eabihf
+          components: llvm-tools
+          packages: qemu-system-arm
+          minutes: 30
+        - check: microbit
+          dir: tests/no-std-run/microbit
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        - check: an386
+          dir: tests/no-std-run/an386
+          run: ./check.sh
+          selftest: ./check.sh selftest
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+          packages: qemu-system-arm
+          minutes: 30
+        - check: no-backend
+          dir: tests/no-std-run/no-backend
+          run: ./check.sh
+          selftest: ./selftest.sh
+          targets: thumbv6m-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        - check: qemu-an505-m5stack
+          dir: hardware/qemu-an505-m5stack
+          run: ./check.sh
+          selftest: ./check.sh --selftest
+          targets: thumbv8m.main-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        # --selftest of this check does the comparison first.
+        - check: qemu-an505-shield
+          dir: hardware/qemu-an505-shield
+          run: ./check.sh --selftest
+          targets: thumbv8m.main-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.targets }}
+        components: ${{ matrix.components }}
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ${{ matrix.dir }}/target
+        key: ${{ runner.os }}-cargo-no-std-weekly-${{ matrix.check }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.dir)) }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-no-std-weekly-${{ matrix.check }}-
+
+    - name: Install QEMU
+      run: |
+        bash scripts/apt_install.sh --no-install-recommends ${{ matrix.packages }}
+
+    - name: Run the check
+      working-directory: ${{ matrix.dir }}
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: ${{ matrix.run }}
+
+    - name: Prove that the check can fail
+      if: ${{ !cancelled() && matrix.selftest }}
+      working-directory: ${{ matrix.dir }}
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: ${{ matrix.selftest }}
