@@ -1,0 +1,39 @@
+Fill the copy of a StaticDataSeries in place
+
+The derived Clone builds the points beside the result, which puts a series
+(2 KB with 256 points) on the stack a second time in every caller that clones
+one, ChartAnimator::value_at among them. Same result, no API change.
+
+--- a/src/data/series.rs
++++ b/src/data/series.rs
+@@ -102,7 +102,7 @@ fn truncated_label(label: &str) -> heapless::String<32> {
+ }
+ 
+ /// A static data series with compile-time capacity bounds
+-#[derive(Debug, Clone)]
++#[derive(Debug)]
+ pub struct StaticDataSeries<T, const N: usize>
+ where
+     T: DataPoint,
+@@ -111,6 +111,21 @@ where
+     label: Option<heapless::String<32>>,
+ }
+ 
++impl<T, const N: usize> Clone for StaticDataSeries<T, N>
++where
++    T: DataPoint,
++{
++    /// Fills the copy in place: the derived implementation builds the points
++    /// beside the result, which puts them on the stack a second time.
++    fn clone(&self) -> Self {
++        let mut out = Self::new();
++        // Cannot fail: both have capacity `N`.
++        let _ = out.data.extend_from_slice(&self.data);
++        out.label.clone_from(&self.label);
++        out
++    }
++}
++
+ impl<T, const N: usize> StaticDataSeries<T, N>
+ where
+     T: DataPoint,
