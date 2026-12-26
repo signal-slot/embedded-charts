@@ -72,8 +72,10 @@ pub fn run(out: &mut dyn Write) {
             if cfg!(feature = "fault-panic") && faulty {
                 panic!("deliberate fault");
             }
-            while cfg!(feature = "fault-hang") && faulty {
-                core::hint::spin_loop();
+            if cfg!(feature = "fault-hang") && faulty {
+                loop {
+                    core::hint::spin_loop();
+                }
             }
             let (ok, mut sum) = run_case(family, number, frame);
             if cfg!(feature = "fault-sum") && faulty {
