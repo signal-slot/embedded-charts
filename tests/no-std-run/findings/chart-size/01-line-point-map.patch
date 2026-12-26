@@ -1,0 +1,201 @@
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -483,26 +483,19 @@
+     }
+ }
+ 
+-impl<C: PixelColor> LineView<'_, C>
+-where
+-    C: From<embedded_graphics::pixelcolor::Rgb565>,
+-{
+-    /// [`Self::transform_point`] without the address of a view, for the
+-    /// drawing code (see [`LineView`]).
+-    fn place(
+-        chart: &LineChart<C>,
+-        margins: &Margins,
+-        point: &crate::data::point::Point2D,
+-        data_bounds: &DataBounds<f32, f32>,
+-        viewport: Rectangle,
+-    ) -> Point {
+-        LineView {
+-            margins,
+-            ..chart.view()
+-        }
+-        .transform_point(point, data_bounds, viewport)
+-    }
++/// What maps data to the screen: the axis ranges and the margins, by value.
++///
++/// Not a reference to the chart: closures and functions that are not inlined
++/// would keep its address, and the compiler could no longer see that the chart
++/// has no axes or grid.
++#[derive(Clone, Copy)]
++struct PointMap {
++    x_range: Option<(f32, f32)>,
++    y_range: Option<(f32, f32)>,
++    margins: Margins,
++}
+ 
++impl PointMap {
+     /// Transform data coordinates to screen coordinates using math abstraction
+     pub(super) fn transform_point<P>(
+         &self,
+@@ -520,9 +513,7 @@
+         let data_y = point.y().into().to_number();
+ 
+         // Use axis ranges if available, otherwise fall back to data bounds
+-        let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
+-            let axis_min: f32 = x_axis.min();
+-            let axis_max: f32 = x_axis.max();
++        let (min_x, max_x) = if let Some((axis_min, axis_max)) = self.x_range {
+             (axis_min.to_number(), axis_max.to_number())
+         } else {
+             (
+@@ -531,9 +522,7 @@
+             )
+         };
+ 
+-        let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
+-            let axis_min: f32 = y_axis.min();
+-            let axis_max: f32 = y_axis.max();
++        let (min_y, max_y) = if let Some((axis_min, axis_max)) = self.y_range {
+             (axis_min.to_number(), axis_max.to_number())
+         } else {
+             (
+@@ -601,6 +590,48 @@
+ 
+         Point::new(screen_x.clamp(x_lo, x_hi), screen_y.clamp(y_lo, y_hi))
+     }
++}
++
++impl<C: PixelColor> LineView<'_, C>
++where
++    C: From<embedded_graphics::pixelcolor::Rgb565>,
++{
++    /// [`Self::transform_point`] without the address of a view, for the
++    /// drawing code (see [`LineView`]).
++    fn place(
++        map: &PointMap,
++        point: &crate::data::point::Point2D,
++        data_bounds: &DataBounds<f32, f32>,
++        viewport: Rectangle,
++    ) -> Point {
++        map.transform_point(point, data_bounds, viewport)
++    }
++
++    /// The axis ranges and margins, copied out of the chart.
++    fn point_map(&self) -> PointMap {
++        PointMap {
++            x_range: self.chart.x_axis.as_ref().map(|a| (a.min(), a.max())),
++            y_range: self.chart.y_axis.as_ref().map(|a| (a.min(), a.max())),
++            margins: *self.margins,
++        }
++    }
++
++    /// [`PointMap::transform_point`] with this view's axes and margins
++    #[cfg(test)]
++    pub(super) fn transform_point<P>(
++        &self,
++        point: &P,
++        data_bounds: &DataBounds<P::X, P::Y>,
++        viewport: Rectangle,
++    ) -> Point
++    where
++        P: DataPoint,
++        P::X: NumericConversion<P::X> + Into<f32> + Copy,
++        P::Y: NumericConversion<P::Y> + Into<f32> + Copy,
++    {
++        self.point_map()
++            .transform_point(point, data_bounds, viewport)
++    }
+ 
+     /// [`Self::transform_point`] without the final rounding, for
+     /// sub-pixel-accurate anti-aliased rendering.
+@@ -661,9 +692,8 @@
+ 
+     /// Draw markers at data points
+     fn draw_markers<D>(
+-        chart: &LineChart<C>,
++        map: &PointMap,
+         style: &LineChartStyle<C>,
+-        margins: &Margins,
+         data: &[crate::data::point::Point2D],
+         data_bounds: &DataBounds<f32, f32>,
+         viewport: Rectangle,
+@@ -675,7 +705,7 @@
+         if let Some(marker_style) = &style.markers {
+             if marker_style.visible {
+                 for point in data {
+-                    let screen_point = Self::place(chart, margins, point, data_bounds, viewport);
++                    let screen_point = Self::place(map, point, data_bounds, viewport);
+                     Self::draw_marker(screen_point, marker_style, target)?;
+                 }
+             }
+@@ -723,9 +753,8 @@
+     #[inline(never)]
+     #[allow(clippy::too_many_arguments)]
+     fn draw_smoothed<D>(
+-        chart: &LineChart<C>,
++        map: &PointMap,
+         style: &LineChartStyle<C>,
+-        margins: &Margins,
+         data: &[crate::data::point::Point2D],
+         data_bounds: &DataBounds<f32, f32>,
+         viewport: Rectangle,
+@@ -758,11 +787,11 @@
+         }
+ 
+         let to_screen =
+-            |p: crate::data::point::Point2D| Self::place(chart, margins, &p, data_bounds, viewport);
++            |p: crate::data::point::Point2D| Self::place(map, &p, data_bounds, viewport);
+         if style.fill_area {
+             if let Some(fill_color) = style.fill_color {
+                 Self::draw_area_fill(
+-                    margins,
++                    &map.margins,
+                     || curve.clone().map(to_screen),
+                     fill_color,
+                     viewport,
+@@ -1026,9 +1055,9 @@
+         // Lines, area fill and markers are drawn while iterating over the
+         // data: no screen-point buffer and no copy of the series, so the
+         // draw path's stack use does not grow with the series capacity.
+-        let to_screen = |p: &crate::data::point::Point2D| {
+-            Self::place(self.chart, self.margins, p, &data_bounds, viewport)
+-        };
++        let map = self.point_map();
++        let to_screen =
++            |p: &crate::data::point::Point2D| Self::place(&map, p, &data_bounds, viewport);
+ 
+         #[cfg(feature = "anti-aliasing")]
+         let anti_alias = self.style.anti_alias.as_ref();
+@@ -1039,9 +1068,8 @@
+             // The smoothing buffers live in their own frame, so they only
+             // cost stack when smoothing is on.
+             Self::draw_smoothed(
+-                self.chart,
++                &map,
+                 self.style,
+-                self.margins,
+                 points,
+                 &data_bounds,
+                 viewport,
+@@ -1052,7 +1080,7 @@
+             if self.style.fill_area {
+                 if let Some(fill_color) = self.style.fill_color {
+                     Self::draw_area_fill(
+-                        self.margins,
++                        &map.margins,
+                         || points.iter().map(to_screen),
+                         fill_color,
+                         viewport,
+@@ -1082,9 +1110,8 @@
+ 
+         // Draw markers
+         Self::draw_markers(
+-            self.chart,
++            &map,
+             self.style,
+-            self.margins,
+             marker_points,
+             &data_bounds,
+             viewport,

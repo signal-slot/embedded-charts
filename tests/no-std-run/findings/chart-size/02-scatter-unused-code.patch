@@ -1,0 +1,118 @@
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -310,6 +310,7 @@
+     C: From<embedded_graphics::pixelcolor::Rgb565>,
+ {
+     /// Create a new scatter chart with default styling
++    #[inline(always)]
+     pub fn new() -> Self {
+         Self {
+             style: ScatterChartStyle::default(),
+@@ -321,6 +322,7 @@
+     }
+ 
+     /// Create a builder for configuring the scatter chart
++    #[inline(always)]
+     pub fn builder() -> ScatterChartBuilder<C> {
+         ScatterChartBuilder::new()
+     }
+@@ -962,6 +964,7 @@
+     }
+ 
+     /// Connection line style, if connections are enabled
++    #[inline(always)]
+     fn connection_line_style(&self) -> Option<PrimitiveStyle<C>> {
+         if !self.style.show_connections {
+             return None;
+@@ -1078,6 +1081,30 @@
+         Ok(())
+     }
+ 
++    /// [`Self::draw_connections`] through every data point.
++    ///
++    /// Kept out of line so that the caller does little with `self`: the compiler
++    /// can then see that a chart has no connections and leave this code out.
++    #[inline(never)]
++    fn draw_all_connections<P, D>(
++        &self,
++        data: &[P],
++        data_bounds: &DataBounds<P::X, P::Y>,
++        draw_area: Rectangle,
++        line_style: PrimitiveStyle<C>,
++        target: &mut D,
++    ) -> ChartResult<()>
++    where
++        P: DataPoint,
++        P::X: Into<f32> + Copy + PartialOrd,
++        P::Y: Into<f32> + Copy + PartialOrd,
++        D: DrawTarget<Color = C>,
++    {
++        let marker =
++            |_, point: &P| Some(self.transform_point(data_position(point), data_bounds, draw_area));
++        self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)
++    }
++
+     /// Streaming draw path (no collision detection): every data point is
+     /// transformed again per pass, so no intermediate buffer is needed.
+     fn draw_streaming<P, D>(
+@@ -1094,10 +1121,7 @@
+         D: DrawTarget<Color = C>,
+     {
+         if let Some(line_style) = self.connection_line_style() {
+-            let marker = |_, point: &P| {
+-                Some(self.transform_point(data_position(point), data_bounds, draw_area))
+-            };
+-            self.draw_connections(data, data_bounds, draw_area, line_style, marker, target)?;
++            self.draw_all_connections(data, data_bounds, draw_area, line_style, target)?;
+         }
+ 
+         for (index, point) in data.iter().copied().enumerate() {
+@@ -1105,9 +1129,14 @@
+                 continue;
+             }
+             let screen_point = self.transform_point(data_position(&point), data_bounds, draw_area);
+-            let point_size = self.calculate_point_size(&point, data_bounds);
+             let mut point_style = self.style.point_style;
+-            point_style.color = self.calculate_point_color(&point, index, data_bounds);
++            let mut point_size = point_style.size;
++            if self.style.size_mapping.is_some() {
++                point_size = self.calculate_point_size(&point, data_bounds);
++            }
++            if self.style.color_mapping.is_some() {
++                point_style.color = self.calculate_point_color(&point, index, data_bounds);
++            }
+             self.draw_point(screen_point, &point_style, point_size, target)?;
+         }
+         Ok(())
+@@ -1352,6 +1381,7 @@
+     C: From<embedded_graphics::pixelcolor::Rgb565>,
+ {
+     /// Create a new scatter chart builder
++    #[inline(always)]
+     pub fn new() -> Self {
+         Self {
+             style: ScatterChartStyle::default(),
+@@ -1388,6 +1418,7 @@
+     }
+ 
+     /// Set the point color
++    #[inline(always)]
+     pub fn point_color(mut self, color: C) -> Self {
+         self.style.point_style.color = color;
+         self
+@@ -1469,6 +1500,7 @@
+     }
+ 
+     /// Build the scatter chart
++    #[inline(always)]
+     pub fn build(self) -> ChartResult<ScatterChart<C>> {
+         Ok(ScatterChart {
+             style: self.style,
+@@ -1487,6 +1519,7 @@
+     type Chart = ScatterChart<C>;
+     type Error = ChartError;
+ 
++    #[inline(always)]
+     fn build(self) -> Result<Self::Chart, Self::Error> {
+         self.build()
+     }

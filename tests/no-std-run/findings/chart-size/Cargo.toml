@@ -1,0 +1,72 @@
+[package]
+name = "chart-size"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "One small image per chart type, to see which code a plain chart links"
+
+# One chart type and one maths backend per build; see check.sh. The library's
+# `no_std` feature is only another name for floating-point.
+[features]
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+line = ["embedded-charts/line"]
+scatter = ["embedded-charts/scatter"]
+stacked_lines = ["embedded-charts/stacked-lines"]
+options = ["line", "scatter", "stacked_lines"]
+
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false }
+embedded-graphics = { version = "0.8", default-features = false }
+heapless = "0.9"
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[[bin]]
+name = "empty"
+test = false
+bench = false
+
+[[bin]]
+name = "line"
+required-features = ["line"]
+test = false
+bench = false
+
+[[bin]]
+name = "scatter"
+required-features = ["scatter"]
+test = false
+bench = false
+
+[[bin]]
+name = "stacked_lines"
+required-features = ["stacked_lines"]
+test = false
+bench = false
+
+[[bin]]
+name = "options"
+required-features = ["options"]
+test = false
+bench = false
+
+[lib]
+test = false
+doctest = false
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# As in tests/no-alloc-link.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+
+[profile.dev]
+panic = "abort"
