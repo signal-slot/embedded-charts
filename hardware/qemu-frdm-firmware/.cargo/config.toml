@@ -1,0 +1,7 @@
+[build]
+target = "thumbv8m.main-none-eabi"
+
+[target."thumbv8m.main-none-eabi"]
+# As in ../../frdm-mcxa153/.cargo/config.toml (see the comment there). There is
+# no runner: check.sh starts QEMU itself.
+rustflags = ["-C", "llvm-args=-inline-threshold=75"]
