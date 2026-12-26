@@ -1,0 +1,45 @@
+[package]
+name = "large-y"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: the largest y values each embedded-charts chart draws correctly with each maths backend"
+
+[lib]
+path = "src/canvas.rs"
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "large-y"
+path = "src/main.rs"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: with any of them the
+# library would select the floating-point backend. The program itself uses std.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = [
+    "line", "bar", "pie", "scatter", "gauge", "stacked-charts",
+    "heatmap", "box-plot", "error-bars", "color-support",
+] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Overflow checks on: an overflow in the library then shows as a panic, which
+# the search counts as a wrong value.
+[profile.release]
+overflow-checks = true
+debug-assertions = true
