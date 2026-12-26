@@ -1,0 +1,123 @@
+name: M5Stack Boot
+
+# Builds hardware/m5stack-core-basic (ESP32, xtensa) with the esp toolchain and
+# boots it in Espressif's QEMU with hardware/m5stack-boot-check.sh, to catch a
+# firmware that builds but does not start or gives wrong answers.
+#
+# Nothing in this workflow flashes or talks to a board. An emulator pass is not
+# an on-board result, and the times the firmware prints are not measurements.
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'hardware/m5stack-core-basic/**'
+      - 'hardware/chart-bench/**'
+      - 'hardware/m5stack-boot-check.sh'
+      - 'hardware/run.sh'
+      - '.github/workflows/m5stack-boot.yml'
+      - 'src/**'
+      - 'Cargo.toml'
+  pull_request:
+    paths:
+      - 'hardware/m5stack-core-basic/**'
+      - 'hardware/chart-bench/**'
+      - 'hardware/m5stack-boot-check.sh'
+      - 'hardware/run.sh'
+      - '.github/workflows/m5stack-boot.yml'
+      - 'src/**'
+      - 'Cargo.toml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  m5stack-core-basic:
+    name: m5stack-core-basic (build, boot in QEMU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+      ESP_TOOLCHAIN: 1.100.0.0
+      QEMU_CACHE_DIR: ${{ github.workspace }}/.cache/esp-qemu
+    steps:
+    - uses: actions/checkout@v7
+
+    # The host toolchain stays the default (it builds hardware/chart-bench for
+    # the host reference); the firmware is built with `cargo +esp`.
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache the esp toolchain
+      id: esp
+      uses: actions/cache@v6
+      with:
+        path: ~/.rustup/toolchains/esp
+        key: ${{ runner.os }}-esp-toolchain-esp32-${{ env.ESP_TOOLCHAIN }}
+
+    - name: Install the esp toolchain
+      if: steps.esp.outputs.cache-hit != 'true'
+      env:
+        # espup asks the GitHub API; shared runners hit the anonymous limit.
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL -o espup.zip https://github.com/esp-rs/espup/releases/download/v0.19.0/espup-x86_64-unknown-linux-gnu.zip
+        echo "e7ebeaa9085a9a4c0d4eedb6cd4d6e030d9a17c64c3534004f7b444dc5212a5e  espup.zip" | sha256sum -c
+        unzip -o espup.zip espup
+        chmod +x espup
+        ./espup install --targets esp32 --toolchain-version "$ESP_TOOLCHAIN" -f export-esp.sh
+
+    # export-esp.sh is not written on a cache hit, so the GCC is put on PATH
+    # from inside the toolchain directory.
+    - name: Install espflash and put the Xtensa GCC on PATH
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL -o espflash.zip https://github.com/esp-rs/espflash/releases/download/v4.7.0/espflash-x86_64-unknown-linux-gnu.zip
+        echo "8ab3bafeb212ccb1d7a9c422936b9bc86f8b00fe2731053ed8ab875c8d2f0c4d  espflash.zip" | sha256sum -c
+        unzip -o espflash.zip espflash -d "$HOME/.cargo/bin"
+        chmod +x "$HOME/.cargo/bin/espflash"
+        gcc=("$HOME"/.rustup/toolchains/esp/xtensa-esp-elf/*/xtensa-esp-elf/bin)
+        echo "${gcc[0]}" >> "$GITHUB_PATH"
+
+    - name: Install QEMU's libraries and shellcheck
+      run: bash scripts/apt_install.sh libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0 shellcheck
+
+    - name: shellcheck hardware/m5stack-boot-check.sh
+      run: shellcheck hardware/m5stack-boot-check.sh
+
+    - name: Cache cargo registry, build output and QEMU archive
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          hardware/m5stack-core-basic/target
+          hardware/chart-bench/target
+          .cache/esp-qemu
+        key: ${{ runner.os }}-cargo-hw-m5stack-${{ env.ESP_TOOLCHAIN }}-${{ hashFiles('hardware/m5stack-core-basic/Cargo.lock', 'hardware/chart-bench/Cargo.lock', 'hardware/m5stack-boot-check.sh') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-hw-m5stack-${{ env.ESP_TOOLCHAIN }}-
+
+    - name: Build and boot in the emulator
+      env:
+        TMPDIR: ${{ runner.temp }}
+        BOOT_LOG: ${{ runner.temp }}/m5stack-serial.log
+      run: bash hardware/m5stack-boot-check.sh
+
+    - name: Keep the serial log of a failed boot
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: m5stack-serial-log
+        path: ${{ runner.temp }}/m5stack-serial.log
+        if-no-files-found: ignore
