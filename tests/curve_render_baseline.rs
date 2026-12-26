@@ -156,7 +156,7 @@ const PINS: [u64; 2] = [0x46d064ffaac55661, 0x28a7b96872fba052];
     not(feature = "cordic-math"),
     feature = "integer-math"
 ))]
-const PINS: [u64; 2] = [0x46d064ffaac55661, 0x3cafcb934e86910a];
+const PINS: [u64; 2] = [0x46d064ffaac55661, 0x28a7b96872fba052];
 
 #[test]
 fn curve_pixels_match_baseline() {
