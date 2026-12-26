@@ -1,0 +1,46 @@
+# hardware/frdm-mcxa153/Cargo.toml with one difference: rtt-target is the
+# local semihosting stand-in in rtt-target/. Dependencies, features and the
+# release profile must follow the firmware's; check.sh does not compare them.
+[package]
+name = "frdm-mcxa153-qemu"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the unchanged FRDM-MCXA153 firmware source on an emulated Cortex-M33 (QEMU mps2-an505) and compares its kernel checksums"
+
+[dependencies]
+embedded-charts = { path = "../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = { version = "0.7", features = ["set-sp", "set-vtor", "device"] }
+rtt-target = { path = "rtt-target" }
+chart-bench = { path = "../chart-bench", default-features = false }
+frdm-shield = { path = "../frdm-shield", optional = true }
+
+[features]
+default = ["floating-point"]
+floating-point = ["chart-bench/floating-point"]
+# Off by default, as in the firmware. check.sh does not build it.
+shield = ["dep:frdm-shield"]
+
+# The firmware source itself, not a copy.
+[[bin]]
+name = "frdm-mcxa153-measure"
+path = "../frdm-mcxa153/src/main.rs"
+test = false
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+debug = 2
+
+[profile.release.package.rtt-target]
+opt-level = "z"
+
+[profile.release.package.cortex-m]
+opt-level = "z"
