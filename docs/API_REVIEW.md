@@ -1309,3 +1309,114 @@ Gates for both: `cargo fmt --check`, `cargo clippy --all-features -- -D warnings
 `current_data()` is always empty: the sources hold `Point2D`, the animator holds the generic `T: DataPoint`, and nothing converts one into the other. For now the rustdoc says so and `tests/streaming_pipeline_data.rs` pins it. No way was found to pass the points on without changing the public API or using `unsafe`, which the crate denies.
 
 To decide before 1.0, which freezes the method: either add a conversion from `Point2D` (a method on `DataPoint`, a `T: From<Point2D>` bound, which breaks other `T`, or a method for `StreamingDataPipeline<Point2D, N>` only), or remove `current_data` and the animator (breaking). Forwarding every new point, not only the newest, also needs a read position per source, which grows the pipeline.
+
+## 17. Open for the 1.0 owner: animation, streaming and gauge questions (2026-12-26)
+
+Nothing here is decided. Each statement about the code was checked at `3970164`. "Breaks API" means that code using the public API could stop compiling; "pictures" means the pixels a chart draws. Changes of behaviour that do neither are named where they matter. The streaming types draw nothing themselves.
+
+### 17.1 Which way does the semicircle gauge open?
+
+`src/chart/gauge.rs`, `GaugeChart::get_angle_range`: the question, the current behaviour and the choice are in [section 13.2](#132-open-follow-ups).
+
+### 17.2 `StreamingDataPipeline`: tie the type to `Point2D`, or convert?
+
+`src/data/streaming.rs`, `StreamingDataPipeline::current_data`: see [section 16](#16-open-for-the-10-owner-streamingdatapipelinecurrent_data-2026-12-22). One option to add to those listed there: drop the parameter `T` and always animate `Point2D`. That breaks API for every user who names the type.
+
+### 17.3 Options that are stored and have no effect: implement, deprecate or remove?
+
+For all of them, `#[deprecated]` breaks no API and changes no pictures (users get warnings, which fail a build that denies them). Removal breaks API: the gauge style structs have public fields and are not `#[non_exhaustive]`, and the streaming fields, setters and enums are public.
+
+**Gauge** (`src/chart/gauge.rs`). `GaugeChartBuilder` has no method that sets any of these: `GaugeChart::style` only reads them.
+
+| Option | Now | Implementing it: API | Implementing it: pictures |
+|---|---|---|---|
+| `GaugeChartStyle::value_display` (`ValueDisplayStyle`) | no value text is drawn; `Some` by default | a builder method to set it would be an addition | every default gauge changes, unless the default becomes `None` |
+| `GaugeChartStyle::tick_style` (`TickStyle`) | no tick marks are drawn; `Some` by default | as above | as above |
+| `NeedleStyle::animated` | `draw` shows the value it is given; `true` by default | needs a new way to pass time or the previous value to the gauge | first and final frames can stay; frames in between are new |
+| `ThresholdZone::label` | not drawn; `None` in the default zones and in zones added with `GaugeChartBuilder::add_threshold_zone` | setting it needs a new builder method, an addition | gauges without labels stay the same |
+
+`ArcStyle::value_color` (no value arc is drawn) and the title set with `GaugeChartBuilder::with_title` (stored, not drawn) are in the same position.
+
+**Streaming** (`src/data/streaming.rs`), the items whose rustdoc says they have no effect or are not implemented:
+
+- `StreamingConfig::auto_prune` and `StreamingConfig::max_data_age`, and the count `StreamingMetrics::pruned_points`;
+- `SourceConfig::update_interval`, `SourceConfig::priority` and `SourceConfig::max_errors`;
+- `ManagerConfig::global_update_rate`, `ManagerConfig::enable_sync` (nothing is synchronized; it only controls the write in 17.4) and `ManagerConfig::memory_strategy` (`MemoryStrategy`);
+- `ChartType`, the `pipeline_id` argument of `StreamingChartManager::add_chart`, and `ChartInstanceConfig::priority`, `animations_enabled` and `memory_limit_bytes`;
+- `ManagerMetrics::total_memory_usage`, `SyncState::pending_sync_count` and `SyncState::sync_drift_us`;
+- `ErrorRecovery`: see 17.7.
+
+`StreamingConfig::buffer_capacity`, `StreamingConfig::update_interval` and `PipelineConfig::sync_mode` are not read either, although their rustdoc does not say so.
+
+Implementing one adds behaviour and need not break API. Age pruning and anything timed need a clock: `UnifiedStreamingBuffer::push_with_timestamp` takes a time, but `push` and `StreamingDataSource::update` do not.
+
+### 17.4 The ignored update rate and `SyncState::last_sync_time`
+
+`src/data/streaming.rs`:
+
+- `StreamingDataPipeline::with_config` ignores its `update_rate_hz` argument, and so does `StreamingDataPipeline::new`, which calls it.
+- `SyncState::last_sync_time` is not a time. `StreamingChartManager::update` writes to it (in `update_sync_state`, only if `enable_sync` is set) the number of `update` calls made before this one. Its `delta_time` argument is ignored.
+
+| Option | Breaks API | Pictures |
+|---|---|---|
+| Keep both and document them | no | no |
+| Rate: remove the argument from `new` and `with_config` | yes | no |
+| Rate: use it, for example to limit how often `update` does work | no, but the behaviour changes | no |
+| Sync time: add up `delta_time` in `update` | no, but the value changes | no |
+| Sync time: rename or remove the accessor | yes | no |
+
+### 17.5 `MonotonicTimeProvider::from_ticks` needs an unrelated type parameter
+
+`src/time.rs`, `MonotonicTimeProvider::from_ticks`: it sits in the generic `impl<F>`, does not use `F`, and `F` cannot be inferred, so a call reads `MonotonicTimeProvider::<fn() -> u64>::from_ticks(..)`. The rustdoc says so and shows it.
+
+| Option | Breaks API | Pictures |
+|---|---|---|
+| Keep it as documented | no | no |
+| Add a constructor or free function that needs no parameter, and deprecate `from_ticks` | no | no |
+| Move `from_ticks` to `impl MonotonicTimeProvider<fn() -> Microseconds>`, so that the plain path resolves | yes, for callers that wrote another type for `F`; `::<fn() -> u64>` keeps working | no |
+
+### 17.6 Should `MultiStateAnimator` clamp like `ChartAnimator`?
+
+`src/animation.rs`: `ChartAnimator::value_at` and `value_into` treat a progress above 100 as 100. `MultiStateAnimator::add_keyframe`, `value_at` and `value_into` do not: `Progress` is a `u8`, a keyframe can sit at any value up to 255, and a query between keyframes above 100 interpolates between them. A query past the last keyframe gives the last state.
+
+| Option | Breaks API | Effect |
+|---|---|---|
+| Keep and document the difference | no | none |
+| Clamp the query to 100 | no | keyframes above 100 are never reached |
+| Clamp in both `add_keyframe` and the queries | no | a keyframe above 100 is moved to 100 |
+| Make `add_keyframe` return an error above 100 | no signature change | calls that succeed today fail |
+
+None changes the pictures of a chart by itself; a program that draws the animator's values sees the new values.
+
+### 17.7 `ErrorRecovery` and `PipelineConfig`
+
+`src/data/streaming.rs`: see [section 15.3](#153-errorrecovery--pipelineconfig-recommendation-only).
+
+### 17.8 A gauge larger than its viewport draws outside it
+
+`src/chart/gauge.rs`, `Chart::draw` for `GaugeChart`: the radius is used as set and nothing is clipped to the viewport. Rule R2 of [ROBUSTNESS.md](ROBUSTNESS.md) forbids this; the two `containment_in_a_viewport_smaller_than_the_radius` tests of the gauge in `tests/chart_metamorphic.rs` are ignored for it and still fail.
+
+The figures below are from the study `gauge-clip-study` (host and QEMU, floating-point, commit `0101e5a`, no board). Its patch is not in the repository and the figures were not measured again here. None of the options breaks API, and A to C gave identical pixels inside the viewport.
+
+| Option | Pictures | Gauge stack (2092 B before) | Code, one gauge on thumbv6m (21,968 B before) | Draw calls of gauges that fit |
+|---|---|---|---|---|
+| A: always draw through a clipped target | oversized gauges are cut | +204 B | +4,468 B | up to 6 more in 370 of 20,683 cases |
+| B: clip only if the gauge does not fit | oversized gauges are cut | +196 B | +13,628 B | up to 6 more in 298 cases |
+| C: clip inside the gauge's own drawing code (the study's recommendation) | oversized gauges are cut | -32 B | +676 B | unchanged |
+| Document the exception to R2 | unchanged | 0 | 0 | unchanged |
+
+A gauge that is cut can lose its arcs altogether: a radius of 80 on a full circle in a 100 by 100 viewport leaves only the hub and part of the needle. With C the study saw no other change, except that on a target wider than 8192 px with a narrower viewport the arcs would take the other drawing path (not tested).
+
+### 17.9 Custom gauge angles that are not finite or very large
+
+`src/chart/gauge.rs`, `GaugeType::Custom`, `GaugeChartBuilder::build` (and `check_value_range`): `build` checks the value range only and accepts any angle. The rustdoc of `GaugeType::Custom` states no limit. Internally, angles that are not finite or beyond ±36,000 degrees (`MAX_SEGMENT_ANGLE`) switch the arcs to the exact-ring drawing (`GaugeChart::segments_drawable`). The `GaugeChartBuilder::build()` row of the inventory in [ROBUSTNESS.md](ROBUSTNESS.md) lists a NaN or huge start or sweep angle among its inputs and accepts either an error (`InvalidRange`) or a clamp, which the inventory defines as saturating to a valid value. `build` does neither for an angle. For a bad value range it returns `InvalidConfiguration`, not `InvalidRange`.
+
+Seen on the host with a radius of 24 and a 180 degree sweep from the start angle, under `floating-point` and `fixed-point`: `draw` returns `Ok` in every case. With a NaN or infinite start no arc is drawn; `floating-point` shows only the hub, `fixed-point` also a needle pointing at 0 degrees. At 3,600,000 degrees the needle is still right under `floating-point` and wrong under `fixed-point`, whose number type cannot hold that many radians.
+
+| Option | Breaks API | Pictures |
+|---|---|---|
+| `build` returns `InvalidConfiguration` for an angle that is not finite | no signature change; calls that succeed today fail | those gauges are no longer built |
+| The same, and also beyond a fixed limit | as above | gauges with large angles that draw today are refused |
+| `build` clamps: a huge angle is saturated to a fixed limit, and NaN or infinity, which have no nearest valid value, becomes a chosen angle | no | gauges with angles beyond the limit or not finite can change |
+| Keep accepting them and document the limit (finite, within ±36,000 degrees) | no | unchanged |
+| Reduce large finite angles to one turn before use (does not cover NaN or infinity) | no | can move pixels of gauges with large angles; must keep the sweep |
