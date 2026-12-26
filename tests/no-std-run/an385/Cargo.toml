@@ -1,0 +1,42 @@
+[package]
+name = "no-std-run-an385"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runs the no-std-run scenarios as thumbv6m-none-eabi code on QEMU mps2-an385 (Cortex-M3) so that the output can be compared with the host program"
+
+[dependencies]
+no-std-run = { path = "..", default-features = false }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["no-std-run/floating-point"]
+libm-math = ["no-std-run/libm-math"]
+fixed-point = ["no-std-run/fixed-point"]
+integer-math = ["no-std-run/integer-math"]
+cordic-math = ["no-std-run/cordic-math"]
+
+# Faults for selftest.sh, which proves that check.sh finds them. Enable at most
+# one, and never for a real check.
+selftest-panic = []
+selftest-hang = []
+selftest-checksum = []
+selftest-missing = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# Same code generation settings as the board firmware crates.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+
+[profile.dev]
+panic = "abort"
