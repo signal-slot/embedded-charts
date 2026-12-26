@@ -6,13 +6,10 @@
 //! only read.
 //!
 //! Exit status 2 comes with a message that names the problem and no corners
-//! line, except that detection prints the corners before an output file fails
-//! to be written. A one-pixel capture at given corners, and corners outside
-//! the capture, only have to end without a PASS: today that is a FAIL verdict
-//! without a message.
+//! line.
 //!
-//! Not run, because the tool can print PASS for them: a JPEG cut off after its
-//! header, and a reference of one lit colour.
+//! Not run, because the tool can print PASS for it: a reference of one lit
+//! colour.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -81,10 +78,13 @@ fn refused(args: &[&str], status: i32, names: &[&str]) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let context = format!("{args:?}\nstdout: {stdout}\nstderr: {stderr}");
     assert_eq!(out.status.code(), Some(status), "{context}");
-    // With --screen a note on the section comes before the message.
+    // A note on the section (--screen) or a warning can come first.
     let message = stderr
         .lines()
-        .find(|l| !l.starts_with("camera-compare: screen section ["))
+        .find(|l| {
+            !l.starts_with("camera-compare: screen section [")
+                && !l.starts_with("camera-compare: warning:")
+        })
         .unwrap_or("");
     for name in names {
         assert!(message.contains(name), "no `{name}` in message: {context}");
@@ -92,20 +92,6 @@ fn refused(args: &[&str], status: i32, names: &[&str]) -> String {
     assert!(!stdout.contains("verdict=PASS"), "{context}");
     assert!(!stderr.contains("panicked"), "{context}");
     stdout
-}
-
-/// A FAIL verdict or an error, whichever the tool gives.
-fn never_passes(args: &[&str]) {
-    let out = Command::new(env!("CARGO_BIN_EXE_camera-compare"))
-        .args(args)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let context = format!("{args:?}\nstdout: {stdout}\nstderr: {stderr}");
-    assert!(matches!(out.status.code(), Some(1 | 2)), "{context}");
-    assert!(!stdout.contains("verdict=PASS"), "{context}");
-    assert!(!stderr.contains("panicked"), "{context}");
 }
 
 /// Exit status 2: an error, so no verdict line and no corners line.
@@ -178,6 +164,23 @@ fn a_jpeg_cut_off_in_its_header() {
     unreadable_as_either_picture(&dir, &bad, "Not enough bytes");
 }
 
+/// The decoder fills in the missing part of such a file without an error.
+#[test]
+fn a_jpeg_cut_off_after_its_header() {
+    let dir = scratch("cut_off_jpeg");
+    let whole = std::fs::read(capture()).unwrap().len();
+    for (name, len) in [
+        ("50.jpg", whole / 2),
+        ("75.jpg", whole * 3 / 4),
+        ("90.jpg", whole * 9 / 10),
+        ("99.jpg", whole * 99 / 100),
+        ("no-end.jpg", whole - 2),
+    ] {
+        let bad = truncated(&dir, name, &capture(), len);
+        unreadable_as_either_picture(&dir, &bad, "truncated JPEG (no end-of-image marker)");
+    }
+}
+
 #[test]
 fn text_with_an_image_extension() {
     let dir = scratch("text");
@@ -204,21 +207,62 @@ fn a_one_pixel_capture() {
     not_found(&detect, "capture too small");
     not_found(&search, "capture too small");
     for mode in [corners, calibration] {
-        never_passes(&command(&one, &reference(), &mode));
+        error(
+            &command(&one, &reference(), &mode),
+            &["outside the 1x1 picture"],
+        );
+    }
+}
+
+/// Given corners that cannot be a screen, on the command line and in a
+/// calibration file.
+fn corners_refused(test: &str, corners: &str, reason: &str) {
+    let dir = scratch(test);
+    let (capture, reference) = (capture(), reference());
+    let line = format!("corners = [{corners}]\n");
+    let calibration = file(&dir, "corners.toml", line.as_bytes());
+    for [option, value] in [
+        ["--corners", corners],
+        ["--calibration", text(&calibration)],
+    ] {
+        let mode = [option.to_string(), value.to_string()];
+        error(&command(&capture, &reference, &mode), &[reason]);
     }
 }
 
 #[test]
 fn corners_outside_the_capture() {
+    for (test, corners) in [
+        ("far_outside", "5000,5000,5320,5000,5320,5240,5000,5240"),
+        ("left_of_it", "-1,222,1045,206.2,1058.8,321.5,905.8,339"),
+        ("below_it", "891.8,222,1045,206.2,1058.8,1297,905.8,339"),
+    ] {
+        corners_refused(test, corners, "outside the 2304x1296 picture");
+    }
+}
+
+#[test]
+fn crossed_corners() {
+    corners_refused(
+        "crossed",
+        "891.8,222,1058.8,321.5,1045,206.2,905.8,339",
+        "not convex",
+    );
+}
+
+/// A mirrored view goes round the other way and is documented.
+#[test]
+fn mirrored_corners_still_get_a_verdict() {
     let (capture, reference) = (capture(), reference());
-    never_passes(&[
-        "--capture",
-        text(&capture),
-        "--reference",
-        text(&reference),
-        "--corners",
-        "5000,5000,5100,5000,5100,5100,5000,5100",
-    ]);
+    let mirrored = "1045,206.2,891.8,222,905.8,339,1058.8,321.5";
+    let out = Command::new(env!("CARGO_BIN_EXE_camera-compare"))
+        .args(["--capture", text(&capture), "--reference", text(&reference)])
+        .args(["--corners", mirrored])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(matches!(out.status.code(), Some(0 | 1)), "{stdout}");
+    assert!(stdout.contains("CAMCHECK "), "{stdout}");
 }
 
 #[test]
@@ -359,8 +403,7 @@ fn an_output_path_in_a_directory_that_does_not_exist() {
         for option in ["--save-warped", "--save-diff"] {
             let mut args = command(capture, &reference, &mode);
             args.extend([option, text(&out)]);
-            let stdout = refused(&args, 2, &[text(&out), "(os error "]);
-            assert!(!stdout.contains("CAMCHECK"), "{args:?}: {stdout}");
+            error(&args, &[text(&out), "(os error "]);
             assert!(!out.exists());
         }
     }

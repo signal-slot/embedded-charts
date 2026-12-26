@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Camera tools refuse unusable input
+- **`camera-compare` and `camera-calibrate` now exit with status 2 on a cut-off JPEG and on impossible corners.** A JPEG without its end-of-image marker used to be decoded and judged (even `verdict=PASS`), and given corners outside the picture or crossed were accepted. Neither tool prints a `corners = [...]` line any more when saving a picture fails, and `camera-calibrate` checks the reference before it prints anything.
+
 ### Box plot boxes one row high
 - **`BoxPlotChart` no longer hides a box that is one row high under its median line.** This happens when `q1` and `q3` are equal or round to the same pixel row, in a plot one row high, or when a `value_range` cuts a box down to the edge row. Such a box now shows in the box colour and gets no median line; with the default white median on a white background it used to disappear. Taller boxes look as before.
 
