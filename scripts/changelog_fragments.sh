@@ -101,6 +101,11 @@ if [ "${#fragments[@]}" -eq 0 ] && [ "$command" != preview ]; then
     echo "no changelog fragments"
     exit 0
 fi
+# assemble renames a new file over the changelog, which would replace a link.
+if [ -L "$changelog" ]; then
+    echo "docs/CHANGELOG.md:1: is a symbolic link; make it a regular file" >&2
+    exit 1
+fi
 if [ ! -f "$changelog" ] || [ ! -r "$changelog" ]; then
     echo "docs/CHANGELOG.md:1: file is missing or cannot be read" >&2
     exit 1
@@ -163,6 +168,7 @@ gather() {
                 if (substr(bold, i, 1) == "`") code = !code
                 else if (!code && substr(bold, i, 2) == "**") {
                     s = substr(bold, 1, i - 1)
+                    sub(/^[a-z]+(\([^)]*\))?!?: +/, "", s)
                     break
                 }
             }
@@ -172,6 +178,39 @@ gather() {
         sub(/ $/, "", s)
         sub(/[.:]$/, "", s)
         return s
+    }
+
+    # Follows HTML comments through line s, which starts inside one if open
+    # is 1. Returns 1 if a comment is open at its end. "<!--" in a code span
+    # does not open one.
+    function comment_after(s, open,    found) {
+        while (1) {
+            if (open) {
+                if (!(found = index(s, "-->"))) return 1
+                s = substr(s, found + 3)
+                open = 0
+            }
+            if (!match(s, /``[^`]*``|`[^`]*`|<!--/)) return 0
+            open = substr(s, RSTART, 1) == "<"
+            # Two characters of "<!--" stay, so that "<!-->" closes itself.
+            s = substr(s, RSTART + (open ? 2 : RLENGTH))
+        }
+    }
+
+    # The line of the changelog at which the entry text stands as a whole
+    # entry in a released section, else 0. A whole entry is not followed by
+    # an indented line.
+    function released_at(text,    part, n, i, k) {
+        n = split(text, part, "\n")
+        for (i = 1; i <= lines; i++) {
+            if (!(i in released)) continue
+            for (k = 1; k <= n; k++)
+                if (i + k - 1 > lines || line[i + k - 1] != part[k]) break
+            if (k <= n) continue
+            for (k = i + n; k <= lines && blank(line[k]); k++) {}
+            if (k > lines || line[k] !~ /^[ \t]/) return i
+        }
+        return 0
     }
 
     function heading_section(s) {
@@ -194,6 +233,8 @@ gather() {
             if (state == 1) to = lines
             if (fence != "" && state == 1)
                 fault(file, fence_at, "unclosed code block in [Unreleased]")
+            if (comment && state == 1)
+                fault(file, comment_at, "unclosed HTML comment in [Unreleased]")
             if (!state)
                 fault(file, 1, "no \"## [Unreleased]\" heading")
         } else {
@@ -207,6 +248,9 @@ gather() {
     # those at the end of an entry are dropped.
     function add(s) {
         if (blank(s)) { pending = pending "\n" s; return }
+        # The text of the entry alone, to compare it with released ones.
+        if (gathered in text) text[gathered] = text[gathered] pending "\n" s
+        else text[gathered] = s
         # Not with "?:": some awks create body[section] before they test it.
         if (section in body) body[section] = body[section] pending "\n" s
         else body[section] = s
@@ -229,8 +273,20 @@ gather() {
     # docs/CHANGELOG.md. state: 0 before, 1 in, 2 after [Unreleased].
     path == ARGV[1] {
         line[++lines] = $0
-        if (state == 2) next
-        if (!in_code($0)) {
+        # assemble would add LF lines to it.
+        if (!cr && $0 ~ /\r$/) { fault(file, lines, "line ends with CR LF; use LF"); cr = 1 }
+        if (state == 2) {
+            if (!in_code($0) && /^##?([ \t]|$)/) heading = $0
+            released[lines] = heading
+            next
+        }
+        if (comment) {
+            # Such a line is no heading, and text added there would be hidden.
+            if (state == 1 && /^##?#?([ \t]|$)/)
+                fault(file, lines, "heading inside an HTML comment in [Unreleased]; move it out of the comment or remove it")
+            comment = comment_after($0, 1)
+            if (!comment) comment_at = 0
+        } else if (!in_code($0)) {
             if (state == 0 && /^## \[Unreleased\][ \t\r]*$/) {
                 state = 1
                 from = lines
@@ -239,6 +295,7 @@ gather() {
                 state = 2
                 to = lines - 1
                 fence = ""
+                heading = released[lines] = $0
                 next
             } else if (state == 1 && /^###([ \t]|$)/) {
                 # Of two sections with one name, the first one is used.
@@ -249,7 +306,10 @@ gather() {
                 t = title($0)
                 if (!(t in listed)) listed[t] = file ":" lines
             }
+            # The line that opens a code block opens no comment.
+            if (fence == "") comment = comment_after($0, 0)
         }
+        if (comment && !comment_at) comment_at = lines
         if (state == 1 && !blank($0)) {
             last = lines
             if (current) tail[current] = lines
@@ -258,6 +318,10 @@ gather() {
     }
 
     # A fragment.
+    FNR == 1 && index($0, "\357\273\277") == 1 {
+        fault(file, FNR, "starts with a UTF-8 byte order mark; save the file without it")
+        $0 = substr($0, 4)
+    }
     /\r$/ && !cr { fault(file, FNR, "line ends with CR LF; use LF"); cr = 1 }
     !blank($0) { has_text = 1; seen[path] = 1 }
     in_code($0) { if (section != "" && entries) add($0); next }
@@ -279,9 +343,11 @@ gather() {
         gathered++
         add($0)
         if (blank(substr($0, 2))) { fault(file, FNR, "empty entry"); next }
+        entry_at[gathered] = FNR
+        entry_file[gathered] = file
         t = title($0)
         if (t in listed)
-            fault(file, FNR, "title already present in [Unreleased] (" listed[t] "): " t)
+            fault(file, FNR, "title already present in [Unreleased] (" listed[t] "): " t "; to correct that entry, see \047Correct an entry\047 in docs/changelog.d/README.md")
         else if (t in used)
             fault(file, FNR, "title already used by another fragment entry (" used[t] "): " t)
         else
@@ -300,6 +366,13 @@ gather() {
         for (i = 2; i < ARGC; i++)
             if (!(ARGV[i] in seen))
                 fault(substr(ARGV[i], length(ENVIRON["CF_ROOT"]) + 2), 1, "empty file")
+        for (i = 1; i <= gathered; i++) {
+            if (!(i in entry_at) || !(at = released_at(text[i]))) continue
+            heading = released[at]
+            sub(/^##?[ \t]*/, "", heading)
+            sub(/[ \t\r]+$/, "", heading)
+            fault(entry_file[i], entry_at[i], "entry already released in " heading " (docs/CHANGELOG.md:" at "); remove it from the fragment")
+        }
         close("cat 1>&2")
         if (faults) exit 1
         if (ENVIRON["CF_MODE"] == "check") {
