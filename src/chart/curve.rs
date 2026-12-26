@@ -9,7 +9,11 @@ use crate::chart::traits::{Chart, ChartBuilder, ChartConfig, Margins};
 use crate::data::{DataPoint, DataSeries, Point2D};
 use crate::error::{ChartError, ChartResult};
 use crate::math::interpolation::{InterpolationConfig, InterpolationIter, InterpolationType};
-use embedded_graphics::{draw_target::DrawTarget, prelude::*};
+use embedded_graphics::{
+    draw_target::{DrawTarget, DrawTargetExt},
+    prelude::*,
+    primitives::Rectangle,
+};
 
 /// A smooth curve chart that uses interpolation to create fluid curves from discrete data points.
 ///
@@ -203,6 +207,10 @@ where
             return Err(ChartError::InsufficientData);
         }
 
+        // Axis lines, labels, markers and spline overshoot can all reach past
+        // the viewport: cut everything there.
+        let target = &mut target.clipped(&clip_area(viewport));
+
         // Handle case with only one point (can't interpolate)
         if data.len() == 1 {
             return self.base_chart.draw(data, config, viewport, target);
@@ -217,6 +225,23 @@ where
             viewport,
             target,
         )
+    }
+}
+
+/// The area a curve chart may draw in: `viewport`, or nothing if it reaches
+/// beyond +-2^20. That is not a display (the line chart draws nothing there
+/// either), and clipping can overflow `i32` in `embedded-graphics`.
+fn clip_area(viewport: Rectangle) -> Rectangle {
+    const LIMIT: i64 = 1 << 20;
+    let fits = |start: i32, size: u32| {
+        i64::from(start) >= -LIMIT && i64::from(start) + i64::from(size) <= LIMIT
+    };
+    if fits(viewport.top_left.x, viewport.size.width)
+        && fits(viewport.top_left.y, viewport.size.height)
+    {
+        viewport
+    } else {
+        Rectangle::zero()
     }
 }
 
