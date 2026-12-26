@@ -172,6 +172,25 @@ embedded-charts/
 - **Breaking Changes:** Clearly mark any breaking changes
 - **Documentation:** Update relevant documentation
 
+### Changelog entries
+
+Do not edit [CHANGELOG.md](CHANGELOG.md) in a pull request. If users can see the
+change, write its entry at the end of the commit message body: a line
+`Changelog:`, or `Changelog (breaking):` for a breaking change, followed by
+Markdown bullets. Trailers such as `Co-Authored-By:` may follow after a blank
+line.
+
+```text
+fix: keep the last tick label inside the chart
+
+Changelog:
+- The last tick label of an axis is no longer cut off.
+```
+
+Pull requests are squashed or rebased when they are merged. When squashing, keep
+these lines in the message of the squashed commit. The entries are added to the
+changelog at release.
+
 ## 🐛 Bug Reports
 
 When reporting bugs, please include:
@@ -256,10 +275,19 @@ removed, only yanked. Before pushing the tag:
    done
    ```
 
-3. **Date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
+3. **Write and date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
    `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
-   `## [Unreleased]` above it. The release notes are the section whose heading
-   starts with `## [X.Y.Z]`. Update the comparison links at the end of the file.
+   `## [Unreleased]` above it. Move the note about commit messages back under
+   the new heading. Then print the entries of the commits since the last release
+   tag, and paste them at the end of the `## [X.Y.Z]` section:
+   ```bash
+   git fetch --tags
+   bash scripts/changelog_entries.sh
+   ```
+   Check any warning it prints. The release notes are the section whose heading
+   starts with `## [X.Y.Z]`, so it must be complete in the commit you tag. The
+   release workflow does not write it. Update the comparison links at the end of
+   the file.
 
 4. **Update the other places that name the version.** Find them with:
    ```bash
@@ -283,8 +311,9 @@ removed, only yanked. Before pushing the tag:
    cargo semver-checks check-release --baseline-version 0.4.0 --release-type minor --all-features
    ```
    Keep `--release-type minor`: without it, a new `0.x.0` version skips every
-   check. A failure is a breaking change: list it under "Breaking changes" in
-   the changelog, and do not release it as a patch.
+   check. A failure is a breaking change: make sure it is listed under
+   "Breaking changes" in the `## [X.Y.Z]` section, and do not release it as a
+   patch.
 
 6. **Wait for green CI** on the release commit on `main`. release.yml does not
    check this.
