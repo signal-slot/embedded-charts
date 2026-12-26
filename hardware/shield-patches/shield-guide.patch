@@ -1,0 +1,167 @@
+diff --git a/hardware/frdm-mcxa153/SHIELD.md b/hardware/frdm-mcxa153/SHIELD.md
+index 017bcfe..3d77fff 100644
+--- a/hardware/frdm-mcxa153/SHIELD.md
++++ b/hardware/frdm-mcxa153/SHIELD.md
+@@ -33,8 +33,9 @@ runs before them), it:
+ 5. turns on the backlight (D9 high).
+ 6. draws the [boot pattern](#what-the-test-frame-should-look-like) with `frdm_shield::draw_boot`.
+ 
+-This adds about 0.6 s to the boot: two full-screen fills at 6 MHz, plus the
+-reset waits. The RTT protocol, the command loop and every output line stay
++This makes the boot at least 0.7 s longer (two full-screen fills and the
++reset waits, calculated for 6 MHz). The RTT protocol, the command loop and
++every output line stay
+ the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
+ and `draw_boot` at boot, and one `shield::after_command` call after each
+ `dispatch`, all under `#[cfg(feature = "shield")]`.
+@@ -46,8 +47,9 @@ timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
+ output line are the same as in the default image. `name` is the current `scn`
+ entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
+ `run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
+-bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
+-MHz, drawn while the next command waits in the RTT down buffer.
++bad `run`) leave the panel as it was. The redraw takes about 0.2 s, of which
++the blit window is about 0.09 s (both calculated for 6 MHz, not measured). It
++happens while the next command waits in the RTT down buffer.
+ 
+ | Command | The panel shows |
+ |---|---|
+@@ -72,22 +74,25 @@ The firmware has no allocator and does not use `core::fmt`.
+ | Arduino | FRDM header pin | MCXA153 pin | Function here | Shield signal |
+ |---|---|---|---|---|
+ | D13 | J2-12 | P2_12 | LPSPI1_SCK (ALT2) | SCLK (through SB2) |
+-| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB3) |
+-| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB1) |
++| D12 | J2-10 | P2_16 | LPSPI1_SDI (ALT2); not read | MISO (through SB1) |
++| D11 | J2-8 | P2_13 | LPSPI1_SDO (ALT2) | MOSI (through SB3) |
+ | D10 | J2-6 | P2_6 | GPIO2[6] output, active low | LCD_CS |
+-| D9 | J2-4 * | P3_14 | GPIO3[14] output, high = on | LCD_BL (NPN Q2 to the LED cathodes) |
+-| D8 | J2-2 * | P3_15 | not used | (passes through, unused on the shield) |
+-| D7 | J1-16 * | P3_1 | GPIO3[1] output, low = command | LCD_DC |
+-| D5 | J1-12 * | P3_12 | GPIO3[12], held high | SD_CS (deselected). This pin is also the FRDM's red LED, which is active low, so the LED stays off. |
+-| D4 | J1-10 * | P2_5 | GPIO2[5], held high | TP_CS (XPT2046 deselected) |
+-| D3 | | P3_0 | not used | TP_IRQ |
++| D9 | J2-4 | P3_14 | GPIO3[14] output, high = on | LCD_BL (NPN Q2 to the LED cathodes) |
++| D8 | J2-2 | P3_15 | not used | (passes through, unused on the shield) |
++| D7 | J1-16 | P3_1 | GPIO3[1] output, low = command | LCD_DC |
++| D5 | J1-12 | P3_12 | GPIO3[12], held high | SD_CS (deselected). This pin is also the FRDM's red LED, which is active low, so the LED stays off. |
++| D4 | J1-10 | P2_5 | GPIO2[5], held high | TP_CS (XPT2046 deselected) |
++| D3 | J1-8 | P3_0 | not used. This pin also drives the FRDM's blue LED. | TP_IRQ |
+ | RESET | | RESET_B | | LCD RESET (with a 10 k pull-up on the shield) |
+ 
+-\* Only J2-6, J2-8, J2-10 and J2-12 are confirmed, from the SDK example
+-readme. The other connector numbers follow the usual FRDM Arduino layout
+-(J1 even pins = D0 to D7, J2 even pins = D8 to D15) and have not been checked
+-against the board schematic. Plug the shield in by its Arduino outline, and
+-the connector numbers do not matter.
++The connector numbers are those of NXP's UM12012 Rev. 2.0, figure 11. The
++FRDM's Arduino sockets have **two rows** of pins. The shield goes into the
++**outer, even-numbered** pins of J1 to J4; the odd-numbered inner pins carry
++other signals. J2 pins 2 to 12 are D8 to D13, pin 14 is GND, pin 16 is
++VDDA_MCU, and pins 18 and 20 are D18 and D19. 5 V is J3-10 and RESET is J3-6.
++
++D9, D7, D5, D4 and D8 also go to the mikroBUS socket (J5, J6), and D7 also to
++the Pmod footprint (J7). Remove any add-on board there.
+ 
+ The firmware drives LCD_CS as a GPIO rather than as LPSPI1_PCS1, which the
+ Zephyr pin mux uses for D10. The D/CX line has to change between a command
+@@ -126,7 +131,7 @@ that line, so the driver sends SWRESET.
+   and gives "30 MHz writing" for Rev2.1.
+   - Schematic: `2.8inch_TFT_Touch_Shield_Schematic_update.pdf`, Rev 2.1.
+     CN7 pins 2 to 6 are LCD_BL, LCD_CS, MOSI, MISO and SCLK (D9 to D13).
+-    MOSI, MISO and SCLK pass through R35/R36/R34, which are the SB1/SB3/SB2
++    MOSI, MISO and SCLK pass through R36/R35/R34, which are the SB3/SB1/SB2
+     pads. CN8 pins 4 to 6 and 8 are TP_IRQ, TP_CS, SD_CS and LCD_DC (D3, D4,
+     D5, D7). The 6-pin ICSP header CN6 carries MISO, SCLK, MOSI and RESET.
+     The panel's RESET goes to the RESET net. A 74HC245 at 3.3 V buffers the
+@@ -136,24 +141,46 @@ that line, so the driver sends SWRESET.
+     `lcd_init`, with the ST7789 tuning table copied into `src/shield/st7789.rs`,
+     and `setRotation`, with MADCTL 0x00/0xA0/0xC0/0x60. The STM32 demo's
+     `spi.c` uses CPOL low and CPHA first edge (mode 0).
+-- Not used: the NXP FRDM-MCXA153 board user manual and schematic, which are
+-  on nxp.com behind a login and could not be fetched from here. A person with
+-  access should check the starred connector numbers and the 5 V pin (below)
+-  against them.
++- **Board:** NXP UM12012, *FRDM-MCXA153 Board User Manual*, Rev. 2.0: the
++  power supplies (pages 12-13), the Arduino connector pinout (figure 11, page
++  19), and the mikroBUS and Pmod pinouts (page 20). Read from a distributor's
++  copy,
++  <https://akizukidenshi.com/goodsaffix/FRDM-MCXA153_User%20Manual.pdf>.
++  The blue LED on P3_0 is from the Zephyr `.dts` above (node `blue_led`) and
++  the SDK's `_boards/frdmmcxa153/board.h`.
++- Not used: the NXP board schematic (SPF-90829_A1), which needs an NXP login.
+ 
+ ## Jumpers and wiring
+ 
+-- **SB1, SB2 and SB3 on the shield must be bridged** (0 Ω or a solder blob).
+-  The Waveshare wiki says: "When using the Arduino board without an ICSP
+-  interface, the jumpers SB1, SB2, and SB3 on the module should be connected
+-  with a 0R resistor". The FRDM-MCXA153 has no 6-pin ICSP header. With the
+-  pads open, SPI reaches the panel only through CN6, so the panel stays blank
+-  even though the backlight is on. If you cannot solder, run three wires on
+-  the shield from CN6 to D11/D12/D13 instead: CN6-4 MOSI to D11, CN6-1 MISO
+-  to D12, CN6-3 SCLK to D13.
+-- **Power:** the shield's regulator runs from the Arduino **5V** pin. Check
+-  that the FRDM supplies 5 V there when it is powered over USB. (Not checked
+-  here: see the user-manual note under Sources.)
++Set the shield up in this order:
++
++1. **Unplug both USB cables** of the FRDM and **detach the shield** from it.
++   Remove any mikroBUS or Pmod add-on board.
++2. **Bridge SB2 (SCLK) and SB3 (MOSI)** on the shield (0 Ω or a solder blob).
++   SB1 (MISO) is optional, because the firmware never reads.
++3. **Check with a meter**, with the shield still detached. CN7 pin 6 must
++   conduct to CN6 pin 3 (SCLK), and CN7 pin 4 to CN6 pin 4 (MOSI). Neither
++   CN7 pin 6 nor pin 4 may conduct to a neighbouring pin (7 and 5, or 5 and
++   3). CN7 pins 4, 5 and 6 are the shield's MOSI, MISO and SCLK pins; on CN6,
++   pin 6 is GND and pin 2 is 5 V.
++4. **Plug the shield into the outer socket rows** (the even-numbered pins of J1
++   to J4).
++5. **Connect USB.**
++6. **Flash** the shield image ([below](#building-and-flashing-for-a-person-at-the-board)).
++
++The Waveshare wiki says: "When using the Arduino board without an ICSP
++interface, the jumpers SB1, SB2, and SB3 on the module should be connected
++with a 0R resistor". The FRDM-MCXA153 has no 6-pin ICSP header. With SB2 or
++SB3 open, SPI reaches the panel only through CN6, so the panel stays blank
++even though the backlight is on. If you cannot solder, then at step 2 run two
++wires on the shield instead: CN6 pin 4 (MOSI) to D11 and CN6 pin 3 (SCLK) to
++D13. A third, CN6 pin 1 (MISO) to D12, is optional. Keep them off CN6 pin 2
++(5 V). The checks of step 3 then apply to the wires: D13 to CN6 pin 3 and D11
++to CN6 pin 4.
++
++- **Power:** the shield's regulator runs from the Arduino **5V** pin, J3-10.
++  UM12012 (pages 12-13) says that the board's 5 V rail comes from either USB
++  connector and supplies J3. This has not been measured on a board.
+ - **Old revisions:** shields before Rev2.1 carry an HX8347 controller. This
+   driver does not support them. Waveshare's demo tells the two apart by
+   reading register 0xDC.
+@@ -271,10 +298,10 @@ named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
+ | Blue top-left and red bottom-right, with green top-right as expected and the yellow square cyan | panel wired BGR | `BGR = true` |
+ | White background, black border, and corners in cyan, magenta, yellow and blue: every colour inverted | inversion off | `INVERT = true` |
+ | Red bottom-right, green bottom-left, blue top-left, yellow top-right (turned 180°) | the other landscape | `MADCTL = 0x60`, if you want that edge up |
+-| Red top-right and green top-left (mirrored left to right) | column order | toggle MX: `MADCTL ^ 0x40` |
+-| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MY: `MADCTL ^ 0x80` |
++| Red top-right and green top-left (mirrored left to right) | column order | toggle MY: `MADCTL ^ 0x80` (with MV set, MY is the left-right bit) |
++| Red bottom-left and yellow top-left (mirrored top to bottom) | row order | toggle MX: `MADCTL ^ 0x40` (with MV set, MX is the top-bottom bit) |
+ | Border cut off or doubled on one side, or the corner squares only partly visible | not a 320x240 window (portrait MADCTL) | keep MV (0x20) set |
+-| Backlight on, but the panel is white or blank | no SPI reaches the panel | bridge SB1, SB2 and SB3 (see [above](#jumpers-and-wiring)); check the SB pads, and probe D13/D11 for clocks |
++| Backlight on, but the panel is white or blank | no SPI reaches the panel | bridge SB2 and SB3 (see [above](#jumpers-and-wiring)); check the SB pads; probe D13 for the clock and D11 for data |
+ | Backlight off | D9 not driven, or no 5 V | check `READY` came, and check the 5V pin |
+ | Garbage, or colours shifted by a byte | wrong SPI mode or byte order | the driver sends MSB first, mode 0, and RGB565 big-endian |
+ 
+diff --git a/hardware/frdm-mcxa153/src/shield/st7789.rs b/hardware/frdm-mcxa153/src/shield/st7789.rs
+index edd224f..ead06b0 100644
+--- a/hardware/frdm-mcxa153/src/shield/st7789.rs
++++ b/hardware/frdm-mcxa153/src/shield/st7789.rs
+@@ -26,8 +26,8 @@ use embedded_graphics::{
+ ///
+ /// `0xA0` (MY | MV) is Waveshare's `Rotation_90_D`: landscape, 320x240.
+ /// Landscape turned by 180 degrees is `0x60` (MX | MV), Waveshare's
+-/// `Rotation_270_D`. Mirrored images: toggle MX (left-right) or MY
+-/// (top-bottom). Portrait (`0x00` or `0xC0`) also makes the target 240x320
++/// `Rotation_270_D`. Mirrored images, with MV set: toggle MY (left-right)
++/// or MX (top-bottom). Portrait (`0x00` or `0xC0`) also makes the target 240x320
+ /// (the size follows MV), but the chart layout expects 320x240.
+ pub const MADCTL: u8 = 0xA0;
+ 
