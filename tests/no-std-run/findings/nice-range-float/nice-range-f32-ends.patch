@@ -1,0 +1,118 @@
+diff --git a/src/axes/range.rs b/src/axes/range.rs
+index 4f9e91f..9a7c9a4 100644
+--- a/src/axes/range.rs
++++ b/src/axes/range.rs
+@@ -86,6 +86,12 @@ impl RangeCalculationConfig {
+ ///
+ /// A tuple of (nice_min, nice_max) representing the calculated axis range
+ ///
++/// For finite `min` and `max` both limits are finite. Where rounding one
++/// would overflow, or has no step to use (near `f32::MAX`, or for data only
++/// a few subnormals wide), the data value itself is that limit. The width
++/// `nice_max - nice_min` can still exceed `f32::MAX`. For NaN or infinite
++/// input at least one limit is not finite.
++///
+ /// # Examples
+ ///
+ /// ```rust
+@@ -105,12 +111,16 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig)
+     if max <= min {
+         // Handle edge case where max <= min
+         if min == max {
++            let mut widened = min * 1.2;
++            if min.is_finite() && widened.is_infinite() {
++                widened = f32::MAX.copysign(min);
++            }
+             if min == 0.0 {
+                 return (0.0, 1.0);
+             } else if min > 0.0 {
+-                return (0.0, min * 1.2);
++                return (0.0, widened);
+             } else {
+-                return (min * 1.2, 0.0);
++                return (widened, 0.0);
+             }
+         } else {
+             return (max, min); // Swap them
+@@ -251,7 +261,13 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig)
+     let ticks_from_min = -floor_f32(-((max - nice_min) / nice_step)); // Ceiling
+     let nice_max = nice_min + (ticks_from_min * nice_step);
+ 
+-    (nice_min, nice_max)
++    if min.is_finite() && max.is_finite() {
++        // A limit lost to overflow or a zero step gives way to the data.
++        let or_data = |limit: f32, data: f32| if limit.is_finite() { limit } else { data };
++        (or_data(nice_min, min), or_data(nice_max, max))
++    } else {
++        (nice_min, nice_max)
++    }
+ }
+ 
+ /// `10^floor(log10(value))` in plain `f32`, for builds without a float backend.
+diff --git a/tests/axes_nice_range_f32_ends.rs b/tests/axes_nice_range_f32_ends.rs
+new file mode 100644
+index 0000000..29637b0
+--- /dev/null
++++ b/tests/axes_nice_range_f32_ends.rs
+@@ -0,0 +1,61 @@
++//! `calculate_nice_range` gives finite limits that hold the data for every
++//! finite input, also at the ends of `f32`.
++
++use embedded_charts::axes::range::{calculate_nice_range, presets, RangeCalculationConfig};
++
++#[track_caller]
++fn assert_finite_and_holds(min: f32, max: f32, config: RangeCalculationConfig) {
++    let (lo, hi) = calculate_nice_range(min, max, config);
++    let (low, high) = (min.min(max), min.max(max));
++    // Room for the rounding of `lo + ticks * step`
++    let slack = lo.abs().max(hi.abs()) * f32::EPSILON;
++    assert!(
++        lo.is_finite() && hi.is_finite() && lo < hi && lo <= low + slack && hi >= high - slack,
++        "{min:e}..{max:e} gives {lo:e}..{hi:e} with {config:?}"
++    );
++}
++
++#[test]
++fn smallest_calls() {
++    let config = RangeCalculationConfig::default();
++    assert_finite_and_holds(0.0, f32::from_bits(1), config);
++    assert_finite_and_holds(0.0, 3.0e38, config);
++    assert_finite_and_holds(3.0e38, 3.0e38, config);
++    assert_finite_and_holds(f32::MIN, f32::MAX, config);
++}
++
++#[test]
++fn every_pair_of_edge_values() {
++    let tiny = f32::from_bits(1);
++    let values = [
++        0.0,
++        tiny,
++        -tiny,
++        1.0e-40,
++        f32::MIN_POSITIVE,
++        1.0e-20,
++        -0.1,
++        1.0,
++        -100.0,
++        1.0e30,
++        1.0e38,
++        -1.0e38,
++        3.0e38,
++        -3.0e38,
++        f32::MAX,
++        f32::MIN,
++    ];
++    for min in values {
++        for max in values {
++            for config in [
++                presets::standard(),
++                presets::tight(),
++                presets::loose(),
++                presets::time_series(),
++                presets::percentage(),
++            ] {
++                assert_finite_and_holds(min, max, config);
++            }
++        }
++    }
++}
