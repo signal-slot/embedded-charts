@@ -50,9 +50,11 @@ Integer overflow checks are on in both programs.
 | `STACK` | Target only: the free stack, painted at the start, and the deepest use so far at each checkpoint |
 | `END` | Totals |
 
-The check fails on a failed build, a differing or missing line, a `FAULT`, a panic, a hard
-fault, a timeout, and if the stack use at the last checkpoint is above that at
-the first. Expected lines come from the host build of the same commit; none are
+The check fails on a failed build, a differing or missing line, a host
+checkpoint that drew nothing (`lit=0`), a `FAULT`, a panic, a hard fault, a
+timeout, and if the stack use at the last checkpoint is above that at the first.
+The build stops if a backend feature does not select the maths backend of its
+name. Expected lines come from the host build of the same commit; none are
 stored.
 
 `used` counts from the call of `soak::run`, so it includes this crate's own
