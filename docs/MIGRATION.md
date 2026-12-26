@@ -1,10 +1,16 @@
 # Migrating from 0.4.0 to the next release
 
 This guide covers the breaking API changes since 0.4.0 that concern the
-prelude, the error types and the `#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend, memory, style, interpolation, grid, streaming, animation, fluent, layout and dashboard modules. The full list is under `[Unreleased]` in
+prelude, the chart module paths, the error types and the `#[non_exhaustive]`
+config types of the axes, aggregation, ring-buffer, legend, memory, style,
+interpolation, grid, streaming, animation, fluent, layout and dashboard modules.
+[Section 7](#7-behaviour-changes) lists calls that still compile but fail or
+give another result. The full list of changes is under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md); the reasoning is in [API_REVIEW.md](API_REVIEW.md).
-Other breaking changes (MSRV 1.88, heapless 0.9, default features, math backend
-precedence) are only listed in the changelog.
+
+MSRV 1.88, heapless 0.9, the default features and the math backend precedence
+are not new in the next release. They came with 0.4.0; see the `[0.4.0]` entry
+in [CHANGELOG.md](CHANGELOG.md).
 
 Most breakage is a compile error of the form "cannot find type `X` in this
 scope". Fix it by importing `X` from the path in the tables below.
@@ -504,3 +510,56 @@ let pos = GridPosition::with_span(0, 0, 1, 2);
   `data` is a `StaticDataSeries`, for example `data_points![(0.0, 10.0), (1.0, 20.0)]`
   or `StaticDataSeries::from_tuples(&points)?`, which returns an error when the
   points do not fit.
+
+## 6. The chart submodules are private
+
+The modules `chart::{line, bar, pie, scatter, gauge, stacked, custom, curve}`
+are now private. Every item is at `embedded_charts::chart::<Name>`, under the
+same name.
+
+Before:
+
+```rust,ignore
+use embedded_charts::chart::bar::{BarChart, BarWidth};
+```
+
+After:
+
+```rust
+use embedded_charts::chart::{BarChart, BarWidth};
+```
+
+## 7. Behaviour changes
+
+These calls compile as before. They fail or give another result. Fixes that
+only change pixels are listed under `Fixed` in [CHANGELOG.md](CHANGELOG.md).
+
+| What you do | What happens now | What to do |
+|---|---|---|
+| Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells | `Err(ChartError::InvalidConfiguration)`. Before, you got only as many rectangles as the grid has cells, or `ChartError::MemoryFull` if the result could not hold that many | Use a larger grid or ask for fewer panels |
+| Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate | `Err(DataError::InsufficientData)`. Before, `Ok` with NaN bounds. Points with a NaN coordinate are now skipped as a whole, so their other coordinate no longer counts and bounds can shrink | Handle the error as for empty data |
+| Draw line, bar, curve or scatter data in which every point has a NaN y value | `Err(ChartError::DataError(DataError::InsufficientData))` and nothing is drawn. Before, `Ok` | Handle the error as for empty data |
+| Call `validate_point` with a NaN coordinate | `Err(DataError::InvalidDataPoint)`. Before, `Ok` | Remove or replace such points |
+| Build a gauge with `value_range` where both ends are equal, or one is NaN or infinite | `Err(ChartError::InvalidConfiguration)`. Before, `Ok` | Give two different finite values |
+| Call `StackedData::calculate_cumulative` with a NaN or infinite value, or with values whose sum overflows | `Err(ChartError::DataError(DataError::InvalidDataPoint))`. Before, `Ok` with values that were not finite | Remove or replace such values first |
+| Draw a `PieChart` with an `f32::INFINITY` value and no finite value above zero | `Err(ChartError::InsufficientData)`. Before, `Ok`, and one colour filled the whole pie (default features). NaN and infinite values are now skipped like negative ones | Handle the error as for a pie of zeros |
+| Use `BarWidth::Percentage` | The share is of each bar's slot, not of the whole chart. Bar widths and positions change | Choose the share of one slot, for example `Percentage(0.8)` |
+| Use `StackedBarWidth::Auto` with a spacing above 0 (the default is 5) | Bars are narrower, so that the spacing fits too. Each bar is at least 1 px wide | Nothing. For the old width, set `StackedBarWidth::Fixed` |
+| Call `donut_percentage` (or `balanced_donut`, `thin_donut`, `thick_donut`) before `radius` | The percentage applies to the final radius, so the call order does not matter. Between `donut` and these, the last call still wins | For a fixed hole size, use `donut(pixels)` |
+| Read a ring buffer that has wrapped with `pop`, `peek`, `peek_newest`, `recent`, `moving_average` or `rate_of_change` | They use time order, oldest to newest. `iter`, `find`, `for_each` and `downsample*` still use storage order, which a `pop` after a wrap puts into time order | Use `iter_chronological` where you need time order |
+| Read `bounds()` of a ring buffer filled with `push_point` after points were overwritten or popped | The bounds shrink when a lowest or highest point leaves. Before, they kept it | Keep your own minimum and maximum if you need all values ever pushed |
+| Count ring-buffer events or `stats` | With events enabled, `DataAdded` is sent for every stored point and `DataOverwritten` for every replaced one. A push refused by `OverflowMode::Reject` no longer counts in `total_writes` | Check counters in your event handler and statistics |
+| Call `rate_of_change` | Very close `x` values now give a value instead of `None`. A result that is not finite gives `None` | Handle `None` |
+| Set a series label over 32 bytes with `set_label` or `with_label` | The label is cut to at most 32 bytes, at a character boundary. Before, it was ignored | Use a shorter label if the cut text is not enough |
+| Call `StackedData::add_layer` with a label over 32 bytes | It still returns an error, and now adds no layer. Before, it returned the error but left the layer behind, without its label and colour | Use a shorter label |
+| Call `Viewport::visible_data_bounds` with a zoom, an offset or a zero-size area | The result is the part of the data in view. It has size zero if nothing is in view. Before, you always got the full bounds | Pass the full data bounds, and handle an empty result |
+| Call `Viewport::transform_point` just left of or above the data bounds | The result rounds away from the area, for example -1 instead of 0, so `is_point_visible` is false | Nothing |
+| Ask `SimpleDashboard::get_viewport` for a position outside the grid, or a span past its edge | A position outside gives a zero-size rectangle and a span is cut at the edge. Before, the rectangle reached outside the panel | Keep positions and spans inside the grid |
+| Pass such a position or span to `GridLayout::calculate_viewports` | `Err(ChartError::InvalidConfiguration)` | Keep positions and spans inside the grid |
+| Call `ChartLayout::with_legend` with a legend larger than the area | `Err(LayoutError::InsufficientSpace)`. Before, `Ok` | Handle the error |
+| Call `ComponentPositioning::distribute_horizontal` or `distribute_vertical` with a component larger than the container across the direction of distribution | `Err(LayoutError::InsufficientSpace)`. Before, `Ok` | Handle the error |
+| Call `ChartLayout::with_margins` after `with_title` | The space for the title is kept, so the chart area is smaller | Do not allow for the title twice |
+| Set margins on a line or bar chart and pass another config to `draw` | The margins of the config passed to `draw` place the data | Pass `chart.config()`, or set the margins in the config you pass |
+| Draw a line, bar or curve chart whose margins leave no plot area | No data is drawn. Before, a few pixels were | Reduce the margins or enlarge the viewport |
+| Draw a `PieChart` with a radius that does not fit the viewport | It is drawn with the largest radius that fits | Enlarge the viewport for a larger pie |
+| Call `ColorUtils::contrasting_color`, or `gradient` with three or more colours | `contrasting_color` gives black for more colours, such as red and grey. A gradient reaches its last colour | Check the colours |
