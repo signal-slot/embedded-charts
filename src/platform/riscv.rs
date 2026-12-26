@@ -8,7 +8,10 @@ use crate::data::Point2D;
 /// RISC-V platform optimizations
 pub struct RiscVPlatform;
 
-/// Square root for RV32I without an FPU (fast inverse square root + Newton).
+/// Square root in plain `f32` arithmetic (fast inverse square root + Newton).
+///
+/// It is the only path on every RISC-V 32-bit target, including those with an FPU such as
+/// `riscv32imafc`.
 fn sqrt_no_fpu(x: f32) -> f32 {
     if x <= 0.0 {
         return 0.0;
@@ -403,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn sqrt_non_f_branch_accuracy() {
+    fn sqrt_software_accuracy() {
         let mut x = 1.0e-3f32;
         while x <= 10000.0 {
             let y = sqrt_no_fpu(x);
