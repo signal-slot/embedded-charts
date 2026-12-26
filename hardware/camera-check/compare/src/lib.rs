@@ -453,6 +453,9 @@ pub fn run(args: &Args) -> Result<i32, String> {
         }
         Screen::Detect => None,
     };
+    if let Some(c) = &corners {
+        homography::check_corners(c, capture.width, capture.height)?;
+    }
     let (verdict, coarse) =
         check_reporting(&capture, &reference, corners, &args.params, &detect_opts)?;
     if coarse {
@@ -470,14 +473,15 @@ pub fn run(args: &Args) -> Result<i32, String> {
             outcome,
             warped,
         } => {
-            if *detected {
-                println!("{}", calibration_line(corners));
-            }
             if let Some(p) = &args.save_warped {
                 warped.save(p)?;
             }
             if let Some(p) = &args.save_diff {
                 compare::diff_image(outcome, &reference, args.params.cell).save(p)?;
+            }
+            // Only after the saves: a run that fails prints no corners.
+            if *detected {
+                println!("{}", calibration_line(corners));
             }
         }
     }

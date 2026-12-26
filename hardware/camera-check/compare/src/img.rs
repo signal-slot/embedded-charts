@@ -26,6 +26,14 @@ impl Image {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // The JPEG decoder fills in a missing tail without an error.
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if bytes.starts_with(&[0xFF, 0xD8]) && !bytes.ends_with(&[0xFF, 0xD9]) {
+            return Err(format!(
+                "{}: truncated JPEG (no end-of-image marker)",
+                path.display()
+            ));
+        }
         let rgb = img.to_rgb8();
         let (w, h) = rgb.dimensions();
         let pixels = rgb
