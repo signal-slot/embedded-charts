@@ -1,0 +1,136 @@
+# M5Stack Core Basic measurement firmware
+
+Standalone crate that draws embedded-charts on an M5Stack Core Basic (ESP32,
+ILI9342C 320x240 on SPI) and reports draw times and checksums on the serial
+port. [../README.md](../README.md) has the commands and the line format,
+[../MEASURING.md](../MEASURING.md) the measurement session.
+
+## Toolchain
+
+You need the `esp` Rust toolchain **1.100.0.0**, installed with espup (newer
+releases have not been tried), and espflash:
+
+```sh
+cargo install espup --locked
+cargo install espflash --version 4.7.0 --locked
+espup install --targets esp32 --toolchain-version 1.100.0.0
+```
+
+Then build in this directory:
+
+```sh
+. ~/export-esp.sh
+cargo build --release --locked
+```
+
+With an older toolchain cargo stops with `rustc ... is not supported by the
+following packages`. Update the toolchain with the `espup install` command
+above. Do not downgrade packages, although cargo suggests it. The earlier
+package set (esp-hal 1.2.3) gave an image that hung before `main` with esp 1.99
+and 1.100 (see [A failed start](#a-failed-start)). `--ignore-rust-version` does
+not help either: the build still fails.
+
+If you install a second toolchain with `espup install --name`, note that this
+also moves the shared link `~/.espup/esp-clang` to it.
+
+To flash, see [../README.md](../README.md). Flashing overwrites what is on the
+board; that file also says how to back it up first.
+
+## Boot check
+
+[../m5stack-boot-check.sh](../m5stack-boot-check.sh) builds the firmware, boots
+it in Espressif's QEMU (an emulated ESP32, chip v3.0) and sends it commands
+over the emulated serial port. No board is used. From this directory:
+
+```sh
+../m5stack-boot-check.sh
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | good |
+| 1 | failed: did not build, did not start or gave a wrong answer |
+| 2 | a tool is missing, or the arguments are wrong |
+
+It also runs the standard line, bar and pie scenarios and compares them with
+the host reference. The header of the script lists the exact commands it sends,
+its environment variables and where it gets QEMU (it downloads it on x86_64
+Linux only).
+
+A pass is not an on-board result, and the times printed in the emulator are not
+measurements.
+
+## Lock and toolchain updates
+
+A successful build does not show that the firmware starts. Run the boot check
+after every change of `Cargo.lock` or of the toolchain.
+
+## A failed start
+
+A good start prints this on the serial port, after the bootloader's lines:
+
+```text
+READY board=m5stack-core-basic backend=floating-point
+```
+
+(`backend=` names the math backend that was built in.) In a failed start the
+last line is
+
+```text
+boot: Loaded app from partition at offset 0x10000
+```
+
+with neither `READY` nor `PANIC` after it. In the emulator, an older
+`Cargo.lock` (esp-hal 1.2.3 with xtensa-lx-rt 0.23.0) built with the esp 1.100
+toolchain did this.
+
+## Chip revision
+
+The image requires **ESP32 v3.0** or later. This shows the revision of a board:
+
+```sh
+espflash board-info --chip esp32 --port <tty>
+```
+
+On an older chip the bootloader prints `chip revision check failed. Required >=
+v3.0, found ...` and restarts again and again (seen with an emulated v0.0
+chip). Building as follows lowers the required revision:
+
+| Chip | Build with |
+|---|---|
+| v1.x | `ESP_HAL_CONFIG_MIN_CHIP_REVISION=100 cargo build --release --locked` |
+| v0.x | `ESP_HAL_CONFIG_MIN_CHIP_REVISION=0 cargo build --release --locked` |
+
+This removes the bootloader's refusal, but esp-hal says that revisions below
+v3.0 are not supported. Note the revision and the setting next to any
+measurement from such a board.
+
+## First look at the screen
+
+After `READY`, expect a **black screen with the backlight on**. The firmware
+only clears to black and draws nothing until it gets a command. In a dim room
+the black screen should still glow faintly.
+
+The first visible test is this command:
+
+```text
+run kind=bar
+```
+
+It should draw light blue bars (the profile's deep sky blue,
+[../chart-bench/src/profile.rs](../chart-bench/src/profile.rs)) at the bottom
+left, on black, with a white label along the top.
+
+**This table is derived from the code and data sheets. It has not been
+confirmed on a board.**
+
+| What you see | Likely meaning |
+|---|---|
+| Light blue bars on black, white label along the top | Panel set-up is right |
+| Orange-red bars on **white** | Inversion is wrong, probably an older TN panel (M5Stack's documentation says the panel changed from TN to IPS in July 2019) |
+| Orange or gold bars on black | Red and blue are swapped |
+| Label mirrored, upside down or sideways | The MADCTL setting (rotation and mirroring) is wrong |
+| Backlight on, still black, but `RUN` and `END` lines arrive | The panel does not take commands or pixels: check reset, CS, DC and SPI, then try a lower SPI clock |
+| Noise, stripes or partial drawing | Possibly the 40 MHz SPI clock or the wiring: try 10 MHz |
+| White and unchanging | The panel was probably never initialised |
+| No glow at all in a dim room | The backlight is off: check GPIO32 and power |
