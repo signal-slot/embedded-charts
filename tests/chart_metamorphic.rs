@@ -562,7 +562,6 @@ mod scatter {
     moves_to_negative_coordinates!(CASES);
 
     #[test]
-    #[ignore = "scatter draws markers around a plot area that the margins leave empty (ROBUSTNESS I10)"]
     fn containment_in_a_viewport_smaller_than_the_margins() {
         check_containment(CASES, BELOW_MARGINS);
     }
@@ -770,7 +769,6 @@ mod pie {
 
     /// Positions at which the disc crosses x = 0, y = 0 or both.
     #[test]
-    #[ignore = "pie drops slice pixels at negative coordinates, even if the target has them"]
     fn translation_to_negative_coordinates() {
         check_translation(CASES, SIZES_AT_NEGATIVE, &NEGATIVE);
     }

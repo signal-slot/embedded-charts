@@ -344,7 +344,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: LineChartBuilder::with_title drops a title over 64 bytes"]
     fn long_title_is_kept() {
         let built = LineChart::<Rgb565>::builder()
             .with_title(LONG_TITLE)
@@ -541,7 +540,6 @@ mod bar {
     }
 
     #[test]
-    #[ignore = "known: BarChartBuilder::with_title drops a title over 64 bytes"]
     fn long_title_is_kept() {
         let built = BarChart::<Rgb565>::builder()
             .with_title(LONG_TITLE)
@@ -778,7 +776,6 @@ mod pie {
     }
 
     #[test]
-    #[ignore = "known: PieChartBuilder::with_title drops a title over 64 bytes"]
     fn long_title_is_kept() {
         let built = PieChart::<Rgb565>::builder()
             .with_title(LONG_TITLE)
@@ -960,7 +957,6 @@ mod scatter {
     }
 
     #[test]
-    #[ignore = "known: ScatterChartBuilder::with_title stores an empty title for one over 64 bytes"]
     fn long_title_is_kept() {
         let built = ScatterChart::<Rgb565>::builder()
             .with_title(LONG_TITLE)
@@ -1092,7 +1088,6 @@ mod curve {
     }
 
     #[test]
-    #[ignore = "known: CurveChartBuilder::with_title drops a title over 64 bytes"]
     fn long_title_is_kept() {
         let built = CurveChart::<Rgb565>::builder()
             .with_title(LONG_TITLE)
@@ -1388,7 +1383,6 @@ mod gauge {
     }
 
     #[test]
-    #[ignore = "known: GaugeChartBuilder::with_title drops a title over 64 bytes"]
     fn long_title_is_kept() {
         let built = GaugeChart::<Rgb565>::builder()
             .with_title(LONG_TITLE)
