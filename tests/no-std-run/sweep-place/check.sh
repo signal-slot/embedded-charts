@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# Draws generated charts at unusual places on the host and on two emulated
+# processors and compares every line; then tests on the host that translated()
+# and clipped() draw targets show the same picture. Nothing is stored: all sides
+# are built from this tree.
+#
+#   check.sh [<backend>...]      default: all five maths backends
+#   check.sh --self-test         proves that the check can fail
+#
+# Targets: thumbv6m-none-eabi on QEMU mps2-an385 (a Cortex-M3 that runs
+# Cortex-M0 code) and riscv32imac-unknown-none-elf on QEMU's riscv32 virt.
+#
+# Environment:
+#   SWEEP_SEED, SWEEP_CASES   other cases (default: seed 595, 40 per chart type)
+#   QEMU_TIMEOUT              seconds for one run of a program (default 120)
+#   QEMU_SYSTEM_ARM, QEMU_SYSTEM_RISCV32   the emulators to use
+#
+# Exit status: 0 all lines match and no property fails but for the findings
+# listed below; 1 a difference, missing case, failed property, panic, timeout or
+# failed build; 2 wrong usage or an emulator is missing.
+set -euo pipefail
+export LC_ALL=C
+
+# Properties that fail because of a fault in the library, for the default seed.
+# Each is explained in ../findings/sweep-place.md; any other failure fails the
+# check. Line: <finding> <backend or *> <property> <chart type> <case>.
+known='
+1 * clipped scatter 12
+3 * moved curve 9
+3 * moved curve 28
+4 floating-point moved line 8
+4 floating-point moved line 16
+4 floating-point moved smoothed_line 0
+4 floating-point moved smoothed_line 2
+4 floating-point moved smoothed_line 16
+'
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+all=(floating-point libm-math fixed-point integer-math cordic-math)
+declare -A types=(
+    [floating-point]=FloatingPointBackend
+    [libm-math]=LibmBackend
+    [fixed-point]=FixedPointBackend
+    [integer-math]=IntegerBackend
+    [cordic-math]=CordicBackend
+)
+families=(line smoothed_line curve bar stacked_bars stacked_lines pie donut scatter gauge
+    heatmap box_plot error_bars axes_grid legend)
+properties=(translated moved clipped)
+limit=${QEMU_TIMEOUT:-120}
+out=$here/target/check
+min_cases=400
+seed=${SWEEP_SEED:-595}
+per_family=${SWEEP_CASES:-40}
+
+die() {
+    echo "check.sh: $*" >&2
+    exit 2
+}
+
+self_test=0
+backends=()
+for arg in "$@"; do
+    case $arg in
+        --self-test) self_test=1 ;;
+        -h | --help)
+            sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
+            exit 0
+            ;;
+        *)
+            [[ " ${all[*]} " == *" $arg "* ]] || die "unknown backend '$arg' (${all[*]})"
+            [[ " ${backends[*]} " == *" $arg "* ]] || backends+=("$arg")
+            ;;
+    esac
+done
+[ "${#backends[@]}" -gt 0 ] || backends=("${all[@]}")
+[[ $limit =~ ^[1-9][0-9]*$ ]] || die "QEMU_TIMEOUT is not a positive number"
+[[ $seed =~ ^(0|[1-9][0-9]*)$ ]] || die "SWEEP_SEED is not a decimal number"
+[[ $per_family =~ ^[1-9][0-9]*$ ]] || die "SWEEP_CASES is not a positive number"
+# The names in the list are cases of the default seed.
+[ "$seed" = 595 ] || known=
+
+# ---------------------------------------------------------------- emulators
+
+arm=${QEMU_SYSTEM_ARM:-qemu-system-arm}
+"$arm" -machine help 2>/dev/null | grep '^mps2-an385 ' >/dev/null ||
+    die "$arm does not run or has no mps2-an385 machine (Debian/Ubuntu: qemu-system-arm)"
+
+riscv_works() { "$1" -machine help 2>/dev/null | grep '^virt ' >/dev/null; }
+unpacked=${CONNECTED_DEPS_DIR:-$here/target}/qemu-riscv/root/usr/bin/qemu-system-riscv32
+if [ -n "${QEMU_SYSTEM_RISCV32:-}" ]; then
+    riscv=$QEMU_SYSTEM_RISCV32
+elif riscv_works qemu-system-riscv32; then
+    riscv=qemu-system-riscv32
+else
+    riscv=$unpacked
+fi
+riscv_works "$riscv" || die "no usable qemu-system-riscv32; see README.md for how to unpack one"
+
+# -------------------------------------------------------------- one backend
+
+now() { date +%s%3N; }
+seconds() { printf '%d.%d s' $((($2 - $1) / 1000)) $((($2 - $1) % 1000 / 100)); }
+
+# build <directory> <features> <target>...: the programs go to
+# <directory>/<target>. All builds share one cargo directory and so the
+# dependencies; cargo runs the targets of one build in parallel.
+build() {
+    local dir=$1 features=$2 t flags=()
+    shift 2
+    for t in "$@"; do
+        flags+=(--target "$t")
+        # Else an old program is copied when the new one gets another name.
+        rm -f "$out/cargo/$t/release/sweep-place"
+    done
+    (cd "$here" && cargo build --quiet --release --locked --no-default-features \
+        --features "$features" --target-dir "$out/cargo" "${flags[@]}") || return 1
+    for t in "$@"; do cp "$out/cargo/$t/release/sweep-place" "$dir/$t" || return 1; done
+}
+
+# status <label> <exit status> <output file>: prints a timeout, a failed run or a
+# panic; the status is 1 if there is one.
+status() {
+    local label=$1 rc=$2 bad=0
+    case $rc in
+        0) ;;
+        124 | 137) echo "FAIL $label: timeout after $limit s" && bad=1 ;;
+        *) echo "FAIL $label: the program ended with status $rc" && bad=1 ;;
+    esac
+    if grep '^PANIC' "$3" | sed "s/^/FAIL $label: /" | grep .; then bad=1; fi
+    return "$bad"
+}
+
+# compare <label> <host file> <target file>: prints every line that differs, is
+# missing or is unexpected; the status is 1 if there is one.
+compare() {
+    # Lines are matched by chart type and case number, so that a missing one
+    # does not shift the others.
+    awk -v label="$1" '
+        { key = $1 ~ /^(BEGIN|END)$/ ? $1 : $1 " " $2 }
+        FILENAME == ARGV[1] { want[key] = $0; order[++n] = key; next }
+        key in seen || !(key in want) {
+            if ($0 != "" && $1 != "PANIC") { print "DIFF " label ": unexpected line: " $0; bad = 1 }
+            next
+        }
+        { seen[key] = $0 }
+        END {
+            for (i = 1; i <= n; i++) {
+                key = order[i]
+                if (!(key in seen)) { missing++; if (missing <= 5) print "DIFF " label ": missing: " key }
+                else if (seen[key] != want[key]) {
+                    print "DIFF " label ": host   " want[key]
+                    print "DIFF " label ": target " seen[key]
+                    bad = 1
+                }
+            }
+            if (missing) print "DIFF " label ": " missing " of " n " lines missing"
+            exit (bad || missing || !n) ? 1 : 0
+        }' "$2" "$3"
+}
+
+# complete <backend> <host file>: the host used that backend and seed, ran every
+# case of every chart type, and at least a fifth of each drew something: many
+# cases are outside the frame on purpose. The targets are compared with the host
+# line by line, so this holds for them too.
+complete() {
+    awk -v label="$1" -v begin="BEGIN seed=$seed backend=${types[$1]}" \
+        -v cases="$per_family" -v least="$min_cases" -v list="${families[*]}" '
+        $1 == "BEGIN" { right = $0 == begin; next }
+        $1 == "END" { next }
+        !(($1, $2) in seen) { seen[$1, $2]; n[$1]++; total++ }
+        $5 == "ok" && $NF != "lit=0" { drawn[$1]++ }
+        END {
+            if (!right) { print "FAIL " label ": the host output does not start with " begin; bad = 1 }
+            if (total < least) { print "FAIL " label ": " total + 0 " cases, fewer than " least; bad = 1 }
+            count = split(list, names, " ")
+            for (i = 1; i <= count; i++) {
+                name = names[i]
+                if (n[name] + 0 != cases + 0) {
+                    print "FAIL " label ": " n[name] + 0 " of " cases " cases of " name; bad = 1
+                } else if (5 * drawn[name] < cases) {
+                    print "FAIL " label ": only " drawn[name] + 0 " of " cases " cases of " name " drew something"; bad = 1
+                }
+            }
+            exit bad
+        }' "$2"
+}
+
+# judge <backend> <file>: every property was tested for every chart type, with a
+# picture to compare in at least a quarter of the cases, and fails only where
+# the list allows it.
+judge() {
+    awk -v label="$1" -v begin="BEGIN seed=$seed backend=${types[$1]}" \
+        -v cases="$per_family" -v known="$known" -v kinds="${properties[*]}" \
+        -v list="${families[*]}" '
+        BEGIN {
+            lines = split(known, line, "\n")
+            for (i = 1; i <= lines; i++) {
+                if (split(line[i], f, " ") != 5 || (f[2] != "*" && f[2] != label)) continue
+                if (f[5] < cases) finding[f[3] " " f[4] " " f[5]] = f[1]
+            }
+        }
+        $1 == "BEGIN" { right = $0 == begin; next }
+        $1 == "END" { ended = 1; next }
+        $1 == "OUTSIDE" { print "outside " label ": " $2 " " $3 " " $4 " " $5; next }
+        $1 == "FAILED" {
+            key = $2 " " $3 " " $4
+            failures[$2 " " $3]++
+            failed[key]
+            if (key in finding) print "known " label ": finding " finding[key] ": " substr($0, 8)
+            else { print "FAIL " label ": property " substr($0, 8); bad = 1 }
+            next
+        }
+        $1 == "PROPERTY" {
+            split($4 "=" $5 "=" $6, v, "=")
+            key = $2 " " $3
+            done[key]
+            if (v[2] + 0 != cases + 0 || 4 * v[4] < cases || v[6] + 0 != failures[key] + 0) {
+                print "FAIL " label ": not enough was tested: " $0; bad = 1
+            }
+            next
+        }
+        { print "FAIL " label ": unexpected line: " $0; bad = 1 }
+        END {
+            if (!right || !ended) { print "FAIL " label ": the properties do not start with " begin " or do not end"; bad = 1 }
+            m = split(kinds, kind, " ")
+            n = split(list, name, " ")
+            for (i = 1; i <= m; i++) for (j = 1; j <= n; j++) {
+                if (!((kind[i] " " name[j]) in done)) {
+                    print "FAIL " label ": property " kind[i] " was not tested for " name[j]; bad = 1
+                }
+            }
+            for (key in finding) {
+                if (!(key in failed)) print "note " label ": " key " passes now: remove it from the list"
+            }
+            exit bad
+        }' "$2"
+}
+
+# run <backend> <directory>: runs the built programs and prints a report;
+# leaves the verdict in <directory>/verdict.
+run() {
+    local backend=$1 dir=$2 bad=0 rc=0 arm_rc=0 riscv_rc=0 start end arm_pid
+    start=$(now)
+    timeout -k 5 "$limit" "$dir/$host" >"$dir/host.txt" || rc=$?
+    status "$backend host" "$rc" "$dir/host.txt" || bad=1
+    complete "$backend" "$dir/host.txt" || bad=1
+    rc=0
+    timeout -k 5 "$limit" "$dir/$host" properties >"$dir/properties.txt" || rc=$?
+    status "$backend properties" "$rc" "$dir/properties.txt" || bad=1
+    judge "$backend" "$dir/properties.txt" || bad=1
+    timeout -k 5 "$limit" "$arm" -machine mps2-an385 -nographic -monitor none -serial none \
+        -semihosting-config enable=on,target=native -kernel "$dir/thumbv6m-none-eabi" \
+        </dev/null >"$dir/arm.txt" 2>"$dir/arm.err" &
+    arm_pid=$!
+    timeout -k 5 "$limit" "$riscv" -M virt -bios none -nodefaults -display none \
+        -monitor none -serial stdio -kernel "$dir/riscv32imac-unknown-none-elf" \
+        </dev/null >"$dir/riscv.txt" 2>"$dir/riscv.err" || riscv_rc=$?
+    wait "$arm_pid" || arm_rc=$?
+    end=$(now)
+    sed 's/^/qemu: /' "$dir/arm.err" "$dir/riscv.err"
+    status "$backend thumbv6m" "$arm_rc" "$dir/arm.txt" || bad=1
+    compare "$backend thumbv6m" "$dir/host.txt" "$dir/arm.txt" || bad=1
+    status "$backend riscv32imac" "$riscv_rc" "$dir/riscv.txt" || bad=1
+    compare "$backend riscv32imac" "$dir/host.txt" "$dir/riscv.txt" || bad=1
+    echo "$backend: $(sed -n 's/^END cases=//p' "$dir/host.txt") cases on each target," \
+        "all runs $(seconds "$start" "$end")"
+    if [ "$bad" -eq 0 ]; then echo PASS; else echo FAIL; fi >"$dir/verdict"
+}
+
+mkdir -p "$out"
+exec 9>"$out/lock"
+flock -n 9 || die "another check runs in this tree"
+begin=$(now)
+
+host=$(rustc -vV | sed -n 's/^host: //p')
+targets=(thumbv6m-none-eabi riscv32imac-unknown-none-elf)
+# They would change the settings or the place of the programs.
+unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
+
+# prepare <name>: an empty $out/<name>
+prepare() {
+    rm -rf "${out:?}/${1:?}"
+    mkdir -p "$out/$1"
+}
+
+# --------------------------------------------------------------- self-test
+
+# expect <name> <pattern>...: the verdict of the run must be FAIL, and its report
+# must have a line for each pattern: the reason that the fault gives.
+expect() {
+    local name=$1 pattern
+    if [ "$(cat "$out/$name/verdict" 2>/dev/null)" != FAIL ]; then
+        echo "not ok $name: the check did not fail"
+        failed=1
+        return
+    fi
+    shift
+    for pattern in "$@"; do
+        if ! grep -E "$pattern" "$out/$name/report" | sed "s/^/ok $name: /" | head -n 1 | grep .; then
+            echo "not ok $name: no line '$pattern'"
+            cat "$out/$name/report"
+            failed=1
+        fi
+    done
+}
+
+failed=0
+if [ "$self_test" -eq 1 ]; then
+    # One backend is enough: the faults are in the sweep, not in the maths.
+    b=${backends[0]}
+    prepare none
+    build "$out/none" "$b" "$host" "${targets[@]}" || die "the sweep does not build"
+    run "$b" "$out/none" >"$out/none/report" 2>&1 9>&- &
+    for fault in checksum missing panic hang property; do
+        prepare "$fault"
+        changed=("${targets[@]}")
+        # The properties are tested on the host only.
+        [ "$fault" != property ] || changed=("$host")
+        cp "$out/none"/*-* "$out/$fault/"
+        build "$out/$fault" "$b,fault-$fault" "${changed[@]}" || die "the fault does not build"
+        # Only the hanging image gets the short limit: a busy machine can need
+        # more for a run that should reach its end.
+        (
+            [ "$fault" != hang ] || [ -n "${QEMU_TIMEOUT:-}" ] || limit=10
+            run "$b" "$out/$fault"
+        ) >"$out/$fault/report" 2>&1 9>&- &
+    done
+    wait
+    # Without a fault everything must pass, or the rest proves nothing.
+    echo "no fault: $(cat "$out/none/verdict")"
+    [ "$(cat "$out/none/verdict")" = PASS ] || { cat "$out/none/report" && failed=1; }
+    for t in thumbv6m riscv32imac; do
+        expect checksum "$t: target line 1 "
+        expect missing "$t: missing: line 1$"
+        expect panic "$t: PANIC .*deliberate fault"
+        expect hang "$t: timeout after"
+    done
+    expect property 'property clipped line 1 '
+
+    # A chart type that is lost everywhere: programs that leave out every pie.
+    prepare lost
+    cp "$out/none"/*-* "$out/lost/"
+    # shellcheck disable=SC2016 # $0 and $@ are for the written script
+    printf '#!/bin/sh\n"${0%%/*}/../none/%s" "$@" | grep -v "^pie \\|^PROPERTY clipped pie "\n' \
+        "$host" >"$out/lost/$host"
+    run "$b" "$out/lost" >"$out/lost/report" 2>&1 9>&-
+    expect lost "0 of $per_family cases of pie" 'property clipped was not tested for pie'
+
+    # The programs of this backend under the name of another one.
+    other=fixed-point
+    [ "$b" != "$other" ] || other=libm-math
+    prepare backend
+    cp "$out/none"/*-* "$out/backend/"
+    run "$other" "$out/backend" >"$out/backend/report" 2>&1 9>&-
+    expect backend "the host output does not start with .*${types[$other]}"
+
+    # A build that fails must not leave the programs of an earlier one.
+    prepare old
+    if (export SWEEP_CASES=none && build "$out/old" "$b" "$host" "${targets[@]}") 2>/dev/null ||
+        [ -n "$(ls "$out/old")" ]; then
+        echo "not ok old: a failed build gave programs" && failed=1
+    else
+        echo "ok old: a failed build gives no program"
+    fi
+else
+    for b in "${backends[@]}"; do
+        prepare "$b"
+        if build "$out/$b" "$b" "$host" "${targets[@]}" 2>"$out/$b/build.err"; then
+            run "$b" "$out/$b" >"$out/$b/report" 2>&1 9>&- &
+        else
+            cat "$out/$b/build.err" >"$out/$b/report"
+            echo "FAIL build error" >"$out/$b/verdict"
+        fi
+    done
+    built=$(now)
+    wait
+    for b in "${backends[@]}"; do
+        cat "$out/$b/report"
+        verdict=$(cat "$out/$b/verdict" 2>/dev/null || echo "FAIL did not finish")
+        echo "$b: $verdict"
+        [ "$verdict" = PASS ] || failed=1
+    done
+    echo "Build $(seconds "$begin" "$built")"
+fi
+echo "Wall time $(seconds "$begin" "$(now)")"
+exit "$failed"
