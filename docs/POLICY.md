@@ -8,7 +8,7 @@ This document defines the MSRV policy and the policy for dependencies that appea
 - CI checks it with the `1.88.0` entry of the matrix in `.github/workflows/ci.yml` and with the MSRV job of `.github/workflows/features.yml`, which runs `scripts/msrv_sweep.sh`. These and `rust-version` must always be changed together.
 - Before 1.0, the MSRV may be raised in a minor release. After 1.0, it may be raised only in a minor release, and only when the new toolchain has been stable for at least 6 months, or when a public dependency requires it (as heapless 0.9.4 did for 1.83 -> 1.88 in 0.4.0).
 - The MSRV is never raised in a patch release.
-- Every MSRV raise is listed under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md).
+- Every MSRV raise is a breaking change for the changelog (see [Breaking changes](#breaking-changes)).
 
 ## Public dependency policy
 
@@ -20,7 +20,7 @@ These dependencies appear in the public API:
 
 heapless and embedded-graphics are re-exported at the crate root (`embedded_charts::heapless`, `embedded_charts::embedded_graphics`). fixed is not re-exported.
 
-- A major (or semver-incompatible 0.x) upgrade of a public dependency is a breaking change of `embedded-charts`. It is released as a semver-breaking version and listed under "Breaking changes" in the changelog, naming the old and new versions.
+- A major (or semver-incompatible 0.x) upgrade of a public dependency is a breaking change of `embedded-charts`. It is released as a semver-breaking version and marked `Changelog (breaking):`, naming the old and new versions.
 - Compatible upgrades (same major, or same 0.x minor) are allowed in any release.
 - Users must use a version of each dependency compatible with the one `embedded-charts` depends on, otherwise their types are distinct from ours. For heapless and embedded-graphics, prefer the re-exports (`embedded_charts::heapless`, `embedded_charts::embedded_graphics`), which always match.
 - Raising the minimum version of a public dependency within its compatible range is allowed in a minor release.
@@ -31,7 +31,7 @@ Dependencies that do not appear in the public API (`micromath`, `libm`, `cordic`
 
 ## Feature flags
 
-Removing or renaming a Cargo feature is a breaking change and is listed under "Breaking changes".
+Removing or renaming a Cargo feature is a breaking change and is marked `Changelog (breaking):`.
 
 ## Public API policy
 
@@ -39,14 +39,14 @@ Removing or renaming a Cargo feature is a breaking change and is listed under "B
 
 - `embedded_charts::prelude` holds what a typical chart user needs: chart types and builders, data series and points, the core chart traits, styles, common embedded-graphics types, and the error and result types.
 - Specialised items (platform code, optimized renderers, optional-feature internals, rarely used helpers) are reached by their module path, not through the prelude.
-- Adding a name to the prelude is a minor change. Removing one is a breaking change and is listed under "Breaking changes".
+- Adding a name to the prelude is a minor change. Removing one is a breaking change and is marked `Changelog (breaking):`.
 - The prelude stays small because glob imports (`use embedded_charts::prelude::*`) collide with user names and with each other, and every added name can break a downstream crate.
 
 ### `#[non_exhaustive]`
 
 - Public enums that may grow are `#[non_exhaustive]`: error enums, error kinds and configuration enums.
 - Adding a variant to a `#[non_exhaustive]` enum is not a breaking change.
-- Adding `#[non_exhaustive]` to an existing enum or struct is a breaking change, because downstream `match` and struct-literal code stops compiling. It is listed under "Breaking changes".
+- Adding `#[non_exhaustive]` to an existing enum or struct is a breaking change, because downstream `match` and struct-literal code stops compiling. It is marked `Changelog (breaking):`.
 - Public structs with public fields that may grow are `#[non_exhaustive]`, or have private fields and constructors or builders.
 
 #### Convention for the v1.0.0 pass
@@ -55,7 +55,7 @@ Removing or renaming a Cargo feature is a breaking change and is listed under "B
 - Config and output structs are `#[non_exhaustive]` and offer a constructor (`new`), a builder or `Default`, so downstream code can still create them. Fields stay readable and writable; only struct literals outside the crate are lost.
 - Plain value types (points, colors) may stay exhaustive. Users build them with struct literals and their shape is not expected to change. Keep a type exhaustive on purpose, not by omission.
 - Adding a field to a `#[non_exhaustive]` struct is not a breaking change, as for variants.
-- Marking an existing type `#[non_exhaustive]` is breaking and needs a bullet under "Breaking changes" in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
+- Marking an existing type `#[non_exhaustive]` is breaking and needs a `Changelog (breaking):` bullet.
 - Any change to the prelude also updates `tests/prelude_api.rs`.
 
 ### Breaking changes
@@ -67,7 +67,7 @@ These are breaking changes of the public API:
 - Removing a trait impl.
 - A behaviour change that callers depend on.
 
-Every breaking change is listed under "Breaking changes" in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
+Every breaking change is marked `Changelog (breaking):` in its commit message, followed by the entry as Markdown bullets. At release it goes under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md); changes do not edit that file ([CONTRIBUTING.md](CONTRIBUTING.md#changelog-entries)).
 
 ### Releases
 

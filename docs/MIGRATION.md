@@ -2,7 +2,8 @@
 
 This guide covers the breaking API changes since 0.4.0 that concern the
 prelude, the error types and the `#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend, memory, style, interpolation, grid, streaming, animation, fluent, layout and dashboard modules. The full list is under `[Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md); the reasoning is in [API_REVIEW.md](API_REVIEW.md).
+[CHANGELOG.md](CHANGELOG.md) and in the `Changelog (breaking):` entries of
+newer commit messages; the reasoning is in [API_REVIEW.md](API_REVIEW.md).
 Other breaking changes (MSRV 1.88, heapless 0.9, default features, math backend
 precedence) are only listed in the changelog.
 

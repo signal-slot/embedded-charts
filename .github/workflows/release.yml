@@ -50,6 +50,8 @@ jobs:
         fi
     - name: Test the release notes script
       run: bash scripts/test_release_notes.sh
+    - name: Test the changelog entries script
+      run: bash scripts/test_changelog_entries.sh
 
   formatting-check:
     name: Formatting Check
