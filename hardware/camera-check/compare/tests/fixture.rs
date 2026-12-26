@@ -1,5 +1,5 @@
 //! Real camera data: the committed tailvision-02 stills in
-//! `../fixtures/`, straightened with the committed calibration.
+//! `../fixtures/`, straightened with that day's calibration.
 //!
 //! On 2026-12-13 the panel showed the old static three-chart frame of commit
 //! `0fa795b`, not a scenario of the current firmware, so the frame that
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use camera_compare::compare::Params;
 use camera_compare::homography::Pt;
 use camera_compare::img::Image;
-use camera_compare::{check, parse_calibration, Verdict, PANEL_HEIGHT, PANEL_WIDTH};
+use camera_compare::{check, Verdict, PANEL_HEIGHT, PANEL_WIDTH};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
@@ -20,10 +20,15 @@ fn load(name: &str) -> Image {
     Image::load(&fixtures().join(name)).unwrap()
 }
 
-fn calibration() -> [Pt; 4] {
-    let text = std::fs::read_to_string(fixtures().join("tailvision-02.toml")).unwrap();
-    parse_calibration(&text).unwrap()
-}
+/// The M5Stack corners (TL TR BR BL) that belong to the committed
+/// 2026-12-13 still. Not read from `tailvision-02.toml`: its corners are
+/// replaced whenever the camera or the board moves, the still is not.
+const CORNERS_2026_12_13: [Pt; 4] = [
+    [891.8, 222.0],
+    [1045.0, 206.2],
+    [1058.8, 321.5],
+    [905.8, 339.0],
+];
 
 /// The board's status strip (top 16 rows) is left out, as on the board.
 fn params() -> Params {
@@ -43,7 +48,7 @@ fn run(capture: &Image, reference: &Image, corners: [Pt; 4]) -> Verdict {
 fn calibrated_still_straightens_and_matches_the_frame_on_the_panel() {
     let capture = load("tailvision-02-2026-12-13-dark.jpg");
     assert_eq!((capture.width, capture.height), (2304, 1296));
-    let corners = calibration();
+    let corners = CORNERS_2026_12_13;
     let old = load("old-frame-0fa795b.png");
 
     let v = run(&capture, &old, corners);
