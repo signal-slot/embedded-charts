@@ -467,7 +467,7 @@ fn test_line_clipping_comprehensive() {
     assert!(cross_right.is_some());
     if let Some((p1, p2)) = cross_right {
         assert_eq!(p1, Point::new(50, 40));
-        assert_eq!(p2.x, 90); // Should be clipped to right boundary
+        assert_eq!(p2.x, 89); // Should be clipped to the last visible column
     }
 
     // Test line crossing top boundary
@@ -483,7 +483,7 @@ fn test_line_clipping_comprehensive() {
     assert!(cross_bottom.is_some());
     if let Some((p1, p2)) = cross_bottom {
         assert_eq!(p1, Point::new(50, 40));
-        assert_eq!(p2.y, 70); // Should be clipped to bottom boundary
+        assert_eq!(p2.y, 69); // Should be clipped to the last visible row
     }
 
     // Test diagonal line crossing multiple boundaries
@@ -648,7 +648,8 @@ fn test_animation_frame_renderer() {
     assert!(!renderer.update(10));
     assert!(!renderer.update(20));
     assert!(!renderer.update(30));
-    assert!(renderer.update(33)); // Should trigger frame at 30 FPS
+    assert!(!renderer.update(33));
+    assert!(renderer.update(34)); // A frame is due after 33.33ms at 30 FPS
     assert!(!renderer.update(40));
 
     // Test set_frame_rate
