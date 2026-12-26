@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Collects the changelog entries from the commit messages of a range, for a
+# release.
+#
+# Usage: scripts/changelog_entries.sh [--no-ids] START
+#        scripts/changelog_entries.sh [--no-ids] FROM..TO
+#
+# START is short for START..HEAD. The range holds what `git log FROM..TO` lists,
+# so the start commit itself is left out. Run it in the repository whose history
+# is to be read. It changes no file.
+#
+# Choosing the start commit: it is the commit of the previous release. With a
+# release tag, that is the tag (`git tag --list 'v*'`). Without one, take the
+# first commit that this prints, with the previous version filled in:
+#
+#   git log --reverse --format='%h %ad %s' -G'^version = "0.4.0"' -- Cargo.toml
+#
+# Commits from before the entries moved into commit messages hold none; they
+# edited docs/CHANGELOG.md themselves and are listed as such.
+#
+# An entry starts at a line that is exactly "Changelog:" or
+# "Changelog (breaking):" and holds Markdown bullets. It ends at the next such
+# line, at the trailers (Co-Authored-By: and the like) or with the message.
+#
+# Entries go to stdout as Markdown: the breaking ones first, then the others by
+# the commit type of the subject, the oldest first. The comment above each entry
+# names its commits; --no-ids leaves the comments out. The same entry in two
+# commits is printed once.
+#
+# stderr gets warnings (a marker without a bullet, a breaking commit without a
+# breaking entry) and the commits that changed docs/CHANGELOG.md themselves,
+# whose lines are already in the file. Warnings do not change the exit status:
+# 0, also without any entry, 1 for an invalid range and 2 for wrong usage.
+
+set -euo pipefail
+
+# Treat commit messages as bytes, whatever the caller's locale is.
+export LC_ALL=C
+
+usage() {
+  echo "usage: $0 [--no-ids] START | FROM..TO" >&2
+  exit 2
+}
+
+die() {
+  printf 'changelog_entries: %s\n' "$1" >&2
+  exit 1
+}
+
+ids=1
+if [ "${1:-}" = --no-ids ]; then
+  ids=0
+  shift
+fi
+[ "$#" -eq 1 ] || usage
+range=$1
+case $range in
+  '' | -*) usage ;;
+  *...*) die "invalid range '$range': use FROM..TO, not three dots" ;;
+  *..*)
+    from=${range%%..*}
+    to=${range#*..}
+    ;;
+  *)
+    from=$range
+    to=HEAD
+    ;;
+esac
+
+git rev-parse --git-dir > /dev/null 2>&1 || die "not in a git repository"
+
+# Prints the commit that $1 names; an empty name is HEAD, as in git.
+resolve() {
+  git rev-parse --verify --quiet --end-of-options "${1:-HEAD}^{commit}" ||
+    die "invalid range '$range': '${1:-HEAD}' is not a commit"
+}
+
+from_id=$(resolve "$from")
+to_id=$(resolve "$to")
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+git rev-list --reverse --topo-order --parents "$from_id..$to_id" > "$work/commits"
+
+# For each commit a line "=ID", a line "M" if it is a merge, and the lines of
+# its message behind ">".
+: > "$work/messages"
+: > "$work/edited"
+while read -r commit _ second; do
+  git log -1 --no-show-signature --encoding=UTF-8 --format='%h%n%B' "$commit" -- |
+    sed -e '1s/^/=/' -e '1!s/^/>/' >> "$work/messages"
+  if [ -n "$second" ]; then
+    echo M >> "$work/messages"
+  fi
+  # --cc shows a merge only where it differs from all of its parents.
+  git diff-tree --cc -p --root --no-commit-id "$commit" -- ':(top)docs/CHANGELOG.md' > "$work/diff"
+  if grep -q '^@@' "$work/diff"; then
+    git log -1 --no-show-signature --encoding=UTF-8 --format='  %h %s' "$commit" -- |
+      tr -d '\000-\010\013-\037\177' >> "$work/edited"
+  fi
+done < "$work/commits"
+
+awk -v ids="$ids" '
+  function warn(text) {
+    print "changelog_entries: warning: commit " id " " text > "/dev/stderr"
+  }
+
+  function blank(text) { return text ~ /^[ \t]*$/ }
+
+  function trailer(text) {
+    return text ~ /^[A-Z][A-Za-z0-9]*(-[A-Za-z0-9]+)+:[ \t]/ ||
+      text ~ /^(Fixes|Closes|Resolves|Refs|Link|Cc|Bug):[ \t]/ ||
+      text ~ /^BREAKING[ -]CHANGE(:|$)/ ||
+      text ~ /^🤖 Generated with /
+  }
+
+  # Stores the entry that runs from line "first" to line "last".
+  function store(first, last, breaking,    i, start, marker, text, key, dropped) {
+    marker = breaking ? "Changelog (breaking):" : "Changelog:"
+    for (i = first; i <= last; i++) {
+      if (line[i] ~ /^ ? ? ?[-*+][ \t]+[^ \t]/) {
+        start = i
+        break
+      }
+      if (!blank(line[i]))
+        dropped = 1
+    }
+    if (!start) {
+      warn("has a \"" marker "\" line without any bullet")
+      return
+    }
+    if (dropped)
+      warn("has text between \"" marker "\" and the first bullet, which is left out")
+    while (blank(line[last]))
+      last--
+    text = line[start]
+    for (i = start + 1; i <= last; i++)
+      text = text "\n" line[i]
+
+    if (breaking)
+      has_breaking = 1
+    key = text
+    if (!(key in seen)) {
+      seen[key] = ++count
+      entry[count] = text
+      group[count] = type
+    }
+    i = seen[key]
+    if (breaking)
+      group[i] = "breaking"
+    if (!((i, id) in named)) {
+      named[i, id] = 1
+      commits[i] = commits[i] (commits[i] == "" ? "" : " ") id
+    }
+  }
+
+  # Reads the message of one commit.
+  function finish(    i, open, first, breaking, bang, footer) {
+    if (id == "")
+      return
+    type = "other"
+    if (line[1] ~ /^[A-Za-z]+(\([^)]*\))?!?:/) {
+      i = line[1]
+      sub(/[(!:].*/, "", i)
+      i = tolower(i)
+      if (i == "feat" || i == "fix" || i == "perf")
+        type = i
+    }
+    bang = line[1] ~ /^[A-Za-z]+(\([^)]*\))?!:/
+    has_breaking = 0
+
+    for (i = 1; i <= lines; i++) {
+      if (line[i] == "Changelog:" || line[i] == "Changelog (breaking):") {
+        if (open)
+          store(first, i - 1, breaking)
+        open = 1
+        first = i + 1
+        breaking = (line[i] != "Changelog:")
+        continue
+      }
+      if (line[i] ~ /^BREAKING[ -]CHANGE(:|$)/)
+        footer = 1
+      if (open && trailer(line[i])) {
+        store(first, i - 1, breaking)
+        open = 0
+      }
+    }
+    if (open)
+      store(first, lines, breaking)
+
+    if (!merge && !has_breaking && (bang || footer))
+      warn("is marked as breaking but has no \"Changelog (breaking):\" entry")
+  }
+
+  # Prints the entries of one group.
+  function section(name, title,    i, any) {
+    for (i = 1; i <= count; i++) {
+      if (group[i] != name)
+        continue
+      if (!any) {
+        if (printed++)
+          print ""
+        print "### " title
+        print ""
+        any = 1
+      }
+      if (ids)
+        print "<!-- commits: " commits[i] " -->"
+      print entry[i]
+    }
+  }
+
+  /^=/ { finish(); id = substr($0, 2); lines = 0; merge = 0; next }
+  /^M$/ { merge = 1; next }
+  {
+    text = substr($0, 2)
+    # No control characters in what reaches the terminal.
+    gsub(/[\001-\010\013-\037\177]/, "", text)
+    sub(/[ \t]+$/, "", text)
+    line[++lines] = text
+  }
+
+  END {
+    finish()
+    section("breaking", "Breaking changes")
+    section("feat", "Added")
+    section("fix", "Fixed")
+    section("perf", "Performance")
+    section("other", "Other")
+    if (!count)
+      print "changelog_entries: no changelog entries in this range" > "/dev/stderr"
+  }
+' "$work/messages"
+
+if [ -s "$work/edited" ]; then
+  {
+    echo "changelog_entries: these commits changed docs/CHANGELOG.md themselves; their lines are already in the file:"
+    cat "$work/edited"
+  } >&2
+fi
