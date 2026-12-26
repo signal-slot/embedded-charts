@@ -3,25 +3,97 @@
 #
 # LTO drops code that is never called, so the guard only covers paths whose
 # symbols survive in the linked binaries. This script builds the guard for each
-# target and fails unless every required embedded_charts module still has
-# symbols in the union of the crate's binaries.
+# target and fails unless every required embedded_charts module and symbol name
+# still occurs in the symbols of the union of the crate's binaries.
 #
 # Usage: check-coverage.sh [--list] [target...]
 set -eu
 
 # Required modules (paths below the embedded_charts crate root). Extend here.
+# A module is found if its path occurs anywhere in a symbol, so `grid`,
+# `legend` and `platform` are also satisfied by their submodules. Do not anchor
+# the search to the start of the symbol: data::aggregation and math::f32ops
+# appear only inside `<... as ...>` names and would be reported missing.
+#
+# Not listed, because a symbol search cannot require them on all four targets:
+#   called, but inlined (no symbols): axes::style, chart::custom (zero-sized;
+#       custom_dashboard compiling and linking covers CustomChart),
+#       chart::heatmap (main.rs draws one), dashboard::simple, grid::style,
+#       math::backends, style::line
+#   inlined on thumbv7em only: memory (private; streaming.rs reaches it through
+#       StreamingDataBuffer::memory_stats)
+#   own code on thumbv6m and thumbv7em only: chart::traits (elsewhere the name
+#       occurs only in the chart types' trait impls)
+#   no own code, only generic arguments of other functions: time
+#   built only for their own architecture: platform::arm, platform::riscv,
+#       platform::esp32 (xtensa)
+#   not called, or no code of its own: math::traits, style::fonts, the
+#       functions in lib.rs
+#
+# This script checks the default backend only; see check-backends.sh.
 REQUIRED_MODULES=(
-    chart::pie
-    chart::bar
-    # chart::custom has no symbols of its own after LTO (zero-sized/inlined);
-    # CustomChart is covered by custom_dashboard compiling and linking.
-    dashboard
     animation
-    render::aa
+    axes::builder
+    axes::linear
+    axes::range
+    axes::scale
+    axes::ticks
+    axes::traits
+    chart::axis_line
+    chart::bar
+    chart::boxplot
     chart::curve
+    chart::error_bar
+    chart::gauge
+    chart::gauge_spans
+    chart::line
+    chart::pie
+    chart::scatter
+    chart::stacked
+    dashboard::grid
+    dashboard::layout
+    data::aggregation
+    data::bounds
+    data::point
+    data::ring_buffer
+    data::series
+    data::streaming
+    error
+    fluent
+    grid
+    grid::builder
+    grid::traits
+    grid::types
+    interaction
+    layout
+    legend
+    legend::builder
+    legend::position
+    legend::style
+    legend::symbol
+    legend::traits
+    legend::types
+    math::f32ops
     math::interpolation
-    # memory (private: the window behind StreamingAnimator) has no symbols of
-    # its own after LTO; animations.rs calls it through StreamingAnimator.
+    platform
+    render::aa
+    render::base
+    render::optimized
+    style::colors
+    style::gradient
+    style::themes
+)
+
+# Required symbol names, for code whose module check cannot notice its removal:
+# platform_render also has style::gradient code, and the names data::point and
+# data::series occur inside other binaries' symbols. These names depend on the
+# compiler keeping the functions separate, so a toolchain change can cause a
+# false failure here although the calls are still there.
+REQUIRED_SYMBOLS=(
+    'embedded_charts::style::gradient::PatternFill<'   # fills.rs
+    'embedded_charts::style::gradient::RadialGradient<' # fills.rs
+    'embedded_charts::data::point::lerp'               # series_time.rs
+    'embedded_charts::data::bounds::nice_axis'         # series_time.rs
 )
 
 DEFAULT_TARGETS="thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf"
@@ -86,13 +158,21 @@ for t in $targets; do
             missing="$missing $m"
         fi
     done
+    for sym in "${REQUIRED_SYMBOLS[@]}"; do
+        if grep -F -q "$sym" "$syms"; then
+            [ "$list" -eq 0 ] || echo "   found:   $sym"
+        else
+            [ "$list" -eq 0 ] || echo "   MISSING: $sym"
+            missing="$missing $sym"
+        fi
+    done
     rm -f "$syms"
 
     if [ -n "$missing" ]; then
-        echo "FAIL $t: no symbols for module(s):$missing" >&2
+        echo "FAIL $t: no symbols for module(s) or name(s):$missing" >&2
         status=1
     else
-        echo "ok   $t: all required modules present"
+        echo "ok   $t: all required modules and symbols present"
     fi
 done
 exit "$status"
