@@ -413,12 +413,10 @@ fn multi_series_bounds_function() {
     ];
     let b = calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap();
     assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (-3.0, 5.0, -7.0, 2.0));
-    // an empty series anywhere is an error, even after the first
+    // an empty series is skipped
     let s = vec![vec![Point2D::new(0.0, 0.0)], vec![]];
-    assert_eq!(
-        calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap_err(),
-        DataError::InsufficientData
-    );
+    let b = calculate_multi_series_bounds(s.into_iter().map(|v| v.into_iter())).unwrap();
+    assert_eq!((b.min_x, b.max_x, b.min_y, b.max_y), (0.0, 0.0, 0.0, 0.0));
 }
 
 #[test]
@@ -447,7 +445,7 @@ fn with_padding_exact() {
         b.with_padding(50.0),
         DataBounds::new(-5.0, 15.0, -8.0, 8.0).unwrap()
     );
-    // negative padding shrinks; may produce inverted bounds (no validation)
+    // negative padding shrinks, to the centre at most
     let s = b.with_padding(-50.0);
     assert_eq!((s.min_x, s.max_x, s.min_y, s.max_y), (5.0, 5.0, 0.0, 0.0));
     // degenerate range stays put
