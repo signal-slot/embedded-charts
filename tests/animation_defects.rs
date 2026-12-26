@@ -96,7 +96,9 @@ fn int_point_interpolation_over_wide_ranges_does_not_overflow() {
     assert_eq!(from.interpolate(to, 1.0), Some(to));
 }
 
-/// Ordinary inputs give exactly what the previous `i32` formula gave.
+/// Ordinary inputs give exactly what the previous `i32` formula gave. At
+/// progress 1.0 only where that was exact: it could miss the target when the
+/// difference exceeds 2^24.
 #[test]
 fn ordinary_integer_results_match_the_old_formula() {
     fn old(from: i32, to: i32, progress: f32) -> i32 {
@@ -145,6 +147,9 @@ fn ordinary_integer_results_match_the_old_formula() {
                     continue;
                 }
                 let expected = old(from, to, progress);
+                if progress == 1.0 && (expected != to || old(to, from, progress) != from) {
+                    continue;
+                }
                 assert_eq!(
                     from.interpolate(to, progress),
                     Some(expected),
