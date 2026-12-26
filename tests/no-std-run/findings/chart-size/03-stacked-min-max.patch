@@ -1,0 +1,30 @@
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -1085,24 +1085,12 @@
+                 }
+             }
+ 
+-            // Remove duplicates and sort
+-            intersections.sort_unstable();
+-
+-            // Manual deduplication for heapless::Vec
+-            let mut unique_intersections = heapless::Vec::<i32, 8>::new();
+-            let mut last_value: Option<i32> = None;
+-            for &value in &intersections {
+-                if last_value != Some(value) {
+-                    unique_intersections.push(value).ok(); // Ignore if buffer is full
+-                    last_value = Some(value);
+-                }
+-            }
+-            let intersections = unique_intersections;
+-
+             // Draw horizontal line between the outermost intersection points
+             // Both ends belong to the span, as both rows of an edge do: the
+             // layers below are drawn later and so own a shared boundary pixel.
+-            if let (Some(&start_x), Some(&end_x)) = (intersections.first(), intersections.last()) {
++            if let (Some(&start_x), Some(&end_x)) =
++                (intersections.iter().min(), intersections.iter().max())
++            {
+                 let rect = Rectangle::new(
+                     Point::new(start_x, y),
+                     Size::new((end_x - start_x) as u32 + 1, 1),
