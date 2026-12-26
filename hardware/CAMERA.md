@@ -42,12 +42,14 @@ camera check uses it.
    # fixed exposure: the panel's colours survive (see "Observed image")
    ssh root@tailvision-02 -- \
      'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71' \
-     > still.jpg
+     > "${TMPDIR:-/tmp}/still.jpg"
 
    # automatic exposure, focus and white balance (the panel blows out)
-   ssh root@tailvision-02 -- 'cvi-still --output - --quality 90' > still-auto.jpg
+   ssh root@tailvision-02 -- 'cvi-still --output - --quality 90' \
+     > "${TMPDIR:-/tmp}/still-auto.jpg"
    ```
 
+   - `${TMPDIR:-/tmp}` is `$TMPDIR`, or `/tmp` where it is not set.
    - Add `2>/dev/null` inside the quotes to drop the ISP log on stderr.
    - `--metadata FILE` writes the exposure the frame was taken with as JSON:
      ExposureTime, AnalogueGain, ColourGains, ColourTemperature, LensPosition,
@@ -206,33 +208,54 @@ A high correlation does not prove that the corners are right. One below about
 with four corner squares, so a chart frame has to be used there, with the
 checks below.
 
-1. Focus first. Take a fixed-exposure still as in "Access", with the whole
-   panel and a margin around it in the picture, and no reflection on a panel
-   corner. Check that the still is sharp.
+1. Focus first. Take a fixed-exposure still as in "Access" (it saves
+   `${TMPDIR:-/tmp}/still.jpg`), with the whole panel and a margin around it
+   in the picture, and no reflection on a panel corner. Check that the still
+   is sharp.
 2. Show a known chart frame on the panel: `scn line` or `scn pie`, not `bar`,
    then `run 1` after a reset, so no earlier chart is left on the panel (see
-   [camera-check/README.md](camera-check/README.md)). Render its reference.
+   [camera-check/README.md](camera-check/README.md)). Render its reference,
+   from the repository root:
+
+   ```sh
+   (cd hardware/camera-check/render &&
+     cargo run --release --locked -- --out "${TMPDIR:-/tmp}/refs")
+   ```
 3. Read rough corners off this still. Do this again whenever the board or the
    camera has moved; do not start from the old corners then. Give them in
    panel order (top-left is the panel's pixel (0,0)).
 4. Fit twice with `camera-calibrate`, from rough corners offset in opposite
    directions: for example, every corner about 4 px outward for one run and
    about 4 px inward for the other. Give each run its own `--save-warped`
-   file:
+   file (the command is for `line`, from the repository root; use `pie.png`
+   for `pie`, and `warped-b.png` in the second run):
 
    ```sh
    cd hardware/camera-check/calibrate
-   cargo run --release --locked -- --capture still.jpg --reference ref.png \
+   cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/still.jpg" \
+     --reference "${TMPDIR:-/tmp}/refs/line.png" \
      --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
-     --save-warped warped.png
+     --save-warped "${TMPDIR:-/tmp}/warped-a.png"
    ```
 
    Trust the result only if the two `corners = [...]` lines agree within 1 px
-   at every corner.
+   at every corner. Expect that they do not, and that you need step 5: in a
+   synthetic rehearsal neither recommended frame met this rule (the two runs
+   differed by 10.2 px for `line` and 5.0 px for `pie`).
+
+   Also read standard error. `camera-calibrate` prints lines that start with
+   `camera-calibrate: warning:` when its corners are not trustworthy (see
+   [camera-check/calibrate/README.md](camera-check/calibrate/README.md)), and
+   `camera-compare` warns when detection leaves it with coarse corners, which
+   must not be saved. Neither changes the exit status. A run without a warning
+   does not replace the two-run check: one synthetic `pie` fit was 3.0 px
+   wrong with no warning.
 5. If they do not agree, combine the fit with the by-hand method, which looks
-   at all four edges of the straightened picture. Run `camera-compare` with
-   `--corners` set to a fitted result, `--ignore 0,0,320,16`,
-   `--save-warped warped.png` and `--save-diff diff.png`. Look at `warped.png`
+   at all four edges of the straightened picture. Run `camera-compare` (in
+   `hardware/camera-check/compare`) with the same `--capture` and
+   `--reference`, `--corners` set to a fitted result, `--ignore 0,0,320,16`,
+   `--save-warped "${TMPDIR:-/tmp}/warped.png"` and
+   `--save-diff "${TMPDIR:-/tmp}/diff.png"`. Look at `warped.png`
    next to the reference on the left, right, top and bottom: content cut off
    at an edge means that edge must move outward, a margin wider than the
    reference's means inward. In `diff.png` red cells are missing (move toward
@@ -280,6 +303,10 @@ Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
   picture and avoid any reflection on a corner square. If the board or the
   camera moved, find the shield in the new still and read the region (and any
   rough corners) again.
+- Read standard error. Without `--reference`, the one
+  `camera-calibrate: warning:` line to expect is about the panel's shape: the
+  panel found does not look like a 4:3 screen seen from the front. No warning
+  does not replace the check below.
 - Check the result by eye, with `--save-warped`: the four printed square
   centres must lie on the real squares of those colours, and the straightened
   picture must reach all four edges of the panel. A PASS of `camera-compare`
@@ -367,9 +394,11 @@ How to read them:
   check.sh's own still (01:46:5x UTC). That is expected when nothing is
   lit: there are no lit cells (layout 0.000, present 0/5).
 - **To do:** when the M5Stack shows a known lit frame again (the old frame,
-  or a current scenario after a person flashes it), refit with
-  `camera-calibrate` starting from the shifted corners above. Then check
-  the fit on a second still and write the corners to `tailvision-02.toml`.
+  or a current scenario after a person flashes it), refit as in
+  "Calibration" ("Redo it when the camera or the board moves"): read new
+  rough corners off a new still, and do not start from the 2026-12-13
+  corners or the shifted ones above. Write the corners to
+  `tailvision-02.toml` only after the checks there.
 
 ### 2026-12-13
 
