@@ -519,7 +519,7 @@ where
         // and every bar is clipped to the draw area, so no coordinate overflows
         // (the viewport corner may sit at the i32 limits) and no rectangle can
         // be wider or taller than the draw area.
-        let Some([area_left, area_top, area_right, area_bottom]) = Self::pixel_edges(draw_area)
+        let Some([area_left, area_top, area_right, area_bottom]) = self.pixel_edges(draw_area)
         else {
             return Ok(());
         };
@@ -592,15 +592,26 @@ where
         Ok(())
     }
 
+    /// The width of the border stroked around each bar, 0 without one.
+    fn border_width(&self) -> u32 {
+        match &self.style.border {
+            Some(border) if border.visible => border.line.width,
+            _ => 0,
+        }
+    }
+
     /// The left, top, right and bottom edges of the pixels of `area` that a
     /// bar can cover (right and bottom exclusive), or `None` if there is none.
-    fn pixel_edges(area: Rectangle) -> Option<[i64; 4]> {
+    fn pixel_edges(&self, area: Rectangle) -> Option<[i64; 4]> {
         let left = area.top_left.x as i64;
         let top = area.top_left.y as i64;
         // Sizes above i32::MAX cannot be converted to a Point by
-        // embedded-graphics, so the area is capped at i32::MAX.
-        let right = (left + area.size.width.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
-        let bottom = (top + area.size.height.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+        // embedded-graphics, so the area is capped at i32::MAX, less the border
+        // width: a border reaches past its bar, and the clip in `draw` cannot
+        // take a rectangle that ends past i32::MAX or is wider than that.
+        let limit = (i32::MAX as u32).saturating_sub(self.border_width());
+        let right = (left + area.size.width.min(limit) as i64).min(i64::from(limit));
+        let bottom = (top + area.size.height.min(limit) as i64).min(i64::from(limit));
         (right > left && bottom > top).then_some([left, top, right, bottom])
     }
 
@@ -715,7 +726,9 @@ where
         // Without a colour no bar can be drawn: say so before painting. Only a
         // finite value in a draw area with pixels makes a bar.
         if self.style.bar_colors.is_empty()
-            && Self::pixel_edges(config.margins.apply_to(viewport)).is_some()
+            && self
+                .pixel_edges(config.margins.apply_to(viewport))
+                .is_some()
             && data.iter().any(|point| point.y().is_finite())
         {
             return Err(ChartError::InvalidConfiguration);
@@ -743,8 +756,15 @@ where
             .map_err(|_| ChartError::RenderingError)?;
         }
 
-        // Compute and draw each bar in turn
-        self.draw_bars(target, data, config, viewport)
+        // Compute and draw each bar in turn. The bars themselves stay inside
+        // the draw area, but half of a border lies outside its bar: cut that
+        // off at the viewport.
+        if self.border_width() > 0 {
+            let target = &mut super::clip::clipped_to(target, viewport);
+            self.draw_bars(target, data, config, viewport)
+        } else {
+            self.draw_bars(target, data, config, viewport)
+        }
     }
 }
 
