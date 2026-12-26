@@ -9,10 +9,12 @@ updates:
       time: "09:00"
     open-pull-requests-limit: 10
     # The versions in Cargo.toml are the lowest ones this library works with:
-    # do not raise them without need. A release they already allow changes only
+    # do not raise them without need. Dependabot does that for Cargo by itself
+    # ("increase-if-necessary"): a release they already allow changes only
     # Cargo.lock; one outside them (e.g. 0.3 for "0.2") still opens a pull
-    # request that edits Cargo.toml. "lockfile-only" would hide that release.
-    versioning-strategy: increase-if-necessary
+    # request that edits Cargo.toml. Do not set versioning-strategy to that
+    # value: GitHub's check of this file rejects it for Cargo. "lockfile-only"
+    # would hide the newer release.
     commit-message:
       prefix: "deps"
       include: "scope"
