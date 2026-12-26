@@ -114,15 +114,13 @@ fn bars() -> Image {
 }
 
 /// On a black still nothing moves, so the second start is the first one
-/// pushed 4 px from the middle. For this arrowhead that puts its top three
-/// corners on one line. Its shape gets no warning with `--corners`.
+/// pushed 4 px from the middle. For this thin, still convex shape that puts
+/// three corners on one line. Its shape gets no warning with `--corners`.
 #[test]
 fn a_second_start_that_is_degenerate_warns() {
-    // a = 25 * sqrt(15), so that a pushed corner drops by exactly 1 px.
-    let a = 25.0 * 15f64.sqrt();
-    let corners = format!("{},150,200,147,{},150,200,53", 200.0 - a, 200.0 + a);
+    let corners = "125,100,205,116,398,261,41.2023,85";
     let black = Image::new(400, 300);
-    let (stdout, warnings) = run("degenerate", &black, &bars(), &["--corners", &corners]);
+    let (stdout, warnings) = run("degenerate", &black, &bars(), &["--corners", corners]);
     assert_eq!(stdout.lines().count(), 3, "{stdout}");
     assert_eq!(
         warnings,
