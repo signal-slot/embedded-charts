@@ -1,0 +1,393 @@
+#!/usr/bin/env bash
+# Runs the generated operation sequences on the host and on two emulated
+# processors, for all five maths backends, and compares every sequence. See
+# README.md.
+#
+#   check.sh [backend...]                       compare (default: all five)
+#   check.sh --self-test [backend]              prove that the check can fail
+#   check.sh --trace "TYPE NUMBER" [backend]    print the operations of one
+#                                               sequence up to the first
+#                                               difference, or all of them
+#
+# Environment: QEMU_TIMEOUT (seconds per run, 120), QEMU_RISCV32 (path of
+# qemu-system-riscv32).
+#
+# Exit status: 0 every sequence is equal, 1 a difference, a missing sequence or
+# type, a wrong backend, a panic, a timeout or a failed build, 2 the check
+# cannot run.
+set -euo pipefail
+export LC_ALL=C
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+declare -A backend_types=(
+    [floating-point]=FloatingPointBackend
+    [libm-math]=LibmBackend
+    [fixed-point]=FixedPointBackend
+    [integer-math]=IntegerBackend
+    [cordic-math]=CordicBackend
+)
+all_backends=(floating-point libm-math fixed-point integer-math cordic-math)
+# thumbv6m code runs on an emulated Cortex-M3.
+declare -A triples=(
+    [host]=$(rustc -vV | sed -n 's/^host: //p')
+    [mps2-an385]=thumbv6m-none-eabi
+    [riscv32-virt]=riscv32imac-unknown-none-elf
+)
+machines=(mps2-an385 riscv32-virt)
+# Not taken from the program, so that a type cannot get lost on both sides.
+types="ring stream-buffer source pipeline manager value-animator multi-state"
+types+=" stream-animator time-based viewport"
+min_sequences=100
+
+die() {
+    echo "check.sh: $*" >&2
+    exit 2
+}
+
+mode=compare
+traced=""
+backends=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --self-test) mode=self-test ;;
+        --trace)
+            mode=trace
+            [ $# -ge 2 ] || die '--trace needs "TYPE NUMBER"'
+            traced=$2
+            shift
+            ;;
+        -h | --help)
+            sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' check.sh
+            exit 0
+            ;;
+        *)
+            [ -n "${backend_types[$1]:-}" ] || die "unknown option or backend: $1"
+            # Twice the same one would share its files.
+            [[ " ${backends[*]} " == *" $1 "* ]] || backends+=("$1")
+            ;;
+    esac
+    shift
+done
+if [ "${#backends[@]}" -eq 0 ]; then
+    backends=("${all_backends[@]}")
+    [ "$mode" = compare ] || backends=(libm-math)
+fi
+[ "$mode" = compare ] || [ "${#backends[@]}" -eq 1 ] || die "--$mode takes one backend"
+if [ "$mode" = trace ]; then
+    [[ $traced =~ ^([a-z-]+)\ [0-9]{1,9}$ && " $types " == *" ${BASH_REMATCH[1]} "* ]] ||
+        die "--trace needs \"TYPE NUMBER\", with a type of: $types"
+fi
+
+limit=${QEMU_TIMEOUT:-120}
+[[ $limit =~ ^[1-9][0-9]*$ ]] || die "QEMU_TIMEOUT must be whole seconds"
+
+# ---------------------------------------------------------------------- QEMU
+
+# Ubuntu's package, unpacked without root.
+qemu_dir=${CONNECTED_DEPS_DIR:-$PWD/target}/qemu-system-misc
+
+fetch_qemu() {
+    local new
+    echo "unpacking qemu-system-misc into $qemu_dir" >&2
+    mkdir -p "$(dirname "$qemu_dir")"
+    new=$(mktemp -d "$qemu_dir.XXXXXX")
+    (cd "$new" && apt-get download qemu-system-misc) >&2 &&
+        dpkg-deb -x "$new"/qemu-system-misc_*.deb "$new/root" &&
+        mv -T "$new/root" "$qemu_dir" &&
+        rm -rf "${new:?}"
+}
+
+qemu_arm=$(command -v qemu-system-arm) || die "qemu-system-arm not found"
+qemu_riscv=${QEMU_RISCV32:-$(command -v qemu-system-riscv32 || true)}
+if [ -z "$qemu_riscv" ]; then
+    qemu_riscv=$qemu_dir/usr/bin/qemu-system-riscv32
+    [ -x "$qemu_riscv" ] || fetch_qemu || die "cannot get qemu-system-riscv32"
+fi
+"$qemu_riscv" --version >/dev/null || die "$qemu_riscv does not run"
+
+# ------------------------------------------------------------- build and run
+
+unset CARGO_BUILD_TARGET CARGO_TARGET_DIR SWEEP_TRACE
+mkdir -p target
+exec 9>target/check.lock
+flock 9 # two checks at once would overwrite each other's files
+results=$PWD/target/results/$mode
+rm -rf "$results"
+mkdir -p "$results"
+
+# build NAME FEATURES: the programs NAME-<machine>. One cargo call and one
+# target directory for everything: the dependencies are compiled once, and
+# cargo spreads the three targets over the cores.
+build() {
+    local name=$1 features=$2 machine
+    local args=(--quiet --locked --release --target-dir target/build --features "$features")
+    for machine in "${!triples[@]}"; do
+        args+=(--target "${triples[$machine]}")
+        # Cargo must make each program anew, or there is none to copy.
+        rm -f "target/build/${triples[$machine]}/release/sweep-ops" "$name-$machine"
+    done
+    cargo build "${args[@]}" || return 1
+    for machine in "${!triples[@]}"; do
+        cp "target/build/${triples[$machine]}/release/sweep-ops" "$name-$machine" || return 1
+    done
+}
+
+# run MACHINE PROGRAM SECONDS: output to PROGRAM.txt, exit status to
+# PROGRAM.status.
+run() {
+    local machine=$1 program=$2 seconds=$3 status=0 command
+    case $machine in
+        host) command=("$program") ;;
+        mps2-an385)
+            command=("$qemu_arm" -machine mps2-an385 -cpu cortex-m3 -display none
+                -monitor none -serial none
+                -semihosting-config "enable=on,target=native" -kernel "$program")
+            ;;
+        riscv32-virt)
+            command=("$qemu_riscv" -M virt -bios none -display none
+                -monitor none -serial stdio -kernel "$program")
+            ;;
+    esac
+    timeout --kill-after=5 "$seconds" "${command[@]}" \
+        >"$program.txt" 2>"$program.stderr" </dev/null || status=$?
+    echo "$status" >"$program.status"
+}
+
+# ended LABEL PROGRAM BACKEND: fails unless the run ended well, with the right
+# backend and as many lines as it says.
+ended() {
+    local label=$1 out=$2.txt status cases
+    status=$(cat "$2.status")
+    if grep -a -m 1 '^PANIC ' "$out" | sed "s|^PANIC|PANIC $label:|" | grep .; then
+        echo "    in: $(grep -a '^CASE ' "$out" | tail -n 1)"
+        return 1
+    elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+        echo "TIMEOUT $label: last line '$(tail -n 1 "$out")'"
+        return 1
+    elif [ "$status" -ne 0 ]; then
+        echo "FAILED $label: exit status $status, last lines:"
+        cat "$out" "$2.stderr" | tail -n 4 | sed 's/^/    /'
+        return 1
+    elif [ "$(head -n 1 "$out")" != "BACKEND ${backend_types[$3]}" ]; then
+        echo "FAILED $label: wrong backend: $(head -n 1 "$out")"
+        return 1
+    fi
+    cases=$(grep -c '^CASE ' "$out" || true)
+    if [ "$(tail -n 1 "$out")" != "END cases=$cases" ]; then
+        echo "FAILED $label: $cases cases, last line '$(tail -n 1 "$out")'"
+        return 1
+    fi
+}
+
+# complete LABEL PROGRAM: fails unless each type has enough sequences, each with
+# its own seed and 50 to 200 operations.
+complete() {
+    awk -v label="$1" -v types="$types" -v least="$min_sequences" '
+        $1 != "CASE" { next }
+        {
+            count[$2]++
+            ops = $5
+            named = sub(/^ops=/, "", ops)
+            ops += 0
+            if (NF != 6 || !named || ops < 50 || ops > 200 || seen[$4]++) {
+                print "FAILED " label ": bad line: " $0; bad = 1
+            }
+        }
+        END {
+            n = split(types, name, " ")
+            for (i = 1; i <= n; i++) {
+                if (count[name[i]] < least) {
+                    print "LOST " label ": " name[i] " has " count[name[i]] + 0 \
+                        " sequences, fewer than " least
+                    bad = 1
+                }
+                delete count[name[i]]
+            }
+            for (type in count) {
+                print "FAILED " label ": unknown type " type; bad = 1
+            }
+            exit bad
+        }' "$2.txt"
+}
+
+# compare MACHINE BACKEND HOST_PROGRAM PROGRAM: prints what differs.
+compare() {
+    local label="$1 $2"
+    ended "host $2" "$3" "$2" || return 1
+    complete "host $2" "$3" || return 1
+    ended "$label" "$4" "$2" || return 1
+    awk -v label="$label" '
+        $1 != "CASE" { next }
+        { key = $2 " " $3; value = $4 " " $5 " " $6 }
+        NR == FNR {
+            if (key in host) { print "TWICE host: " key; bad = 1 }
+            host[key] = value; order[++n] = key; next
+        }
+        key in target { print "TWICE " label ": " key; bad = 1 }
+        { target[key] = value }
+        !(key in host) { print "EXTRA " label ": " key; bad = 1 }
+        END {
+            for (i = 1; i <= n; i++) {
+                key = order[i]
+                if (!(key in target)) {
+                    print "MISSING " label ": " key; bad = 1
+                } else if (target[key] != host[key]) {
+                    print "DIFF " label ": " key ": " target[key] ", host " host[key]
+                    bad = 1
+                } else equal++
+            }
+            print (bad ? "FAILED " : "MATCH ") label ": " equal + 0 " of " n " sequences equal"
+            exit bad
+        }' "$3.txt" "$4.txt"
+}
+
+# start_runs NAME SECONDS MACHINE...: programs of one build, in the background
+start_runs() {
+    local name=$1 seconds=$2 machine
+    shift 2
+    for machine in "$@"; do
+        run "$machine" "$name-$machine" "$seconds" 9>&- &
+    done
+}
+
+# --------------------------------------------------------------------- modes
+
+check() {
+    local backend machine status=0 failed=""
+    for backend in "${backends[@]}"; do
+        if build "$results/$backend" "$backend"; then
+            start_runs "$results/$backend" "$limit" host "${machines[@]}"
+        else
+            failed+=" $backend "
+        fi
+    done
+    wait
+    for backend in "${backends[@]}"; do
+        if [[ $failed == *" $backend "* ]]; then
+            echo "FAILED $backend: build"
+            status=1
+            continue
+        fi
+        for machine in "${machines[@]}"; do
+            compare "$machine" "$backend" "$results/$backend-host" \
+                "$results/$backend-$machine" || status=1
+        done
+    done
+    return "$status"
+}
+
+# expect WHAT WANTED STATUS OUTPUT: a fault must fail with its own message.
+expect() {
+    if [ "$3" -ne 0 ] && grep -q "$2" "$4"; then
+        echo "ok   $1: $(grep -m 1 "$2" "$4")"
+    else
+        echo "FAIL $1: status $3, output:"
+        sed 's/^/    /' "$4"
+        return 1
+    fi
+}
+
+self_test() {
+    local backend=${backends[0]} other=fixed-point machine fault name host want seconds code status=0
+    local faults=(value missing type panic hang backend)
+    [ "$backend" != "$other" ] || other=libm-math
+    build "$results/none" "$backend" || return 1
+    start_runs "$results/none" "$limit" host "${machines[@]}"
+    for fault in "${faults[@]}"; do
+        if [ "$fault" = backend ]; then
+            build "$results/backend" "$other" || return 1
+        else
+            build "$results/$fault" "$backend fault-$fault" || return 1
+        fi
+        seconds=$limit
+        # The run ends within seconds, except for the endless loop.
+        [ "$fault" != hang ] || seconds=20
+        start_runs "$results/$fault" "$seconds" "${machines[@]}"
+        # Only here the host program is needed too.
+        [ "$fault" != type ] || start_runs "$results/$fault" "$seconds" host
+    done
+    wait
+
+    # The last build left programs behind. A failed one must not use them.
+    code=0
+    build "$results/stale" no-such-backend 2>"$results/stale.verdict" || code=$?
+    if [ "$code" -ne 0 ] && ! compgen -G "$results/stale-*" >/dev/null &&
+        ! compgen -G "target/build/*/release/sweep-ops" >/dev/null; then
+        echo "ok   failed build: leaves no program to run"
+    else
+        echo "FAIL failed build: status $code, or an old program is still there"
+        status=1
+    fi
+
+    for machine in "${machines[@]}"; do
+        if compare "$machine" "$backend" "$results/none-host" "$results/none-$machine" \
+            >"$results/none-$machine.verdict"; then
+            echo "ok   $machine no fault: $(tail -n 1 "$results/none-$machine.verdict")"
+        else
+            echo "FAIL $machine no fault:"
+            sed 's/^/    /' "$results/none-$machine.verdict"
+            status=1
+        fi
+        for fault in "${faults[@]}"; do
+            name=$results/$fault-$machine
+            host=$results/none-host
+            case $fault in
+                value) want="^DIFF $machine $backend: viewport 7: " ;;
+                missing) want="^MISSING $machine $backend: viewport 7$" ;;
+                type) want="^MISSING $machine $backend: manager 0$" ;;
+                panic) want="^PANIC $machine $backend: panicked at .*src/lib.rs" ;;
+                hang) want="^TIMEOUT $machine $backend: last line 'CASE viewport 7 " ;;
+                backend) want="^FAILED $machine $backend: wrong backend: " ;;
+            esac
+            code=0
+            compare "$machine" "$backend" "$host" "$name" >"$name.verdict" || code=$?
+            expect "$machine $fault" "$want" "$code" "$name.verdict" || status=1
+        done
+        # Equal programs that have both lost the type.
+        name=$results/type-$machine
+        code=0
+        compare "$machine" "$backend" "$results/type-host" "$name" >"$name.both" || code=$?
+        want="^LOST host $backend: manager has 0 sequences"
+        expect "$machine type, also lost on the host" "$want" "$code" "$name.both" || status=1
+    done
+    return "$status"
+}
+
+trace() {
+    local backend=${backends[0]} machine line status=0
+    export SWEEP_TRACE=$traced
+    build "$results/trace" "$backend" || return 1
+    start_runs "$results/trace" "$limit" host "${machines[@]}"
+    wait
+    ended "host $backend" "$results/trace-host" "$backend" || return 1
+    for machine in "${machines[@]}"; do
+        ended "$machine $backend" "$results/trace-$machine" "$backend" || return 1
+        cmp -s "$results/trace-host.txt" "$results/trace-$machine.txt" && continue
+        status=1
+        line=$(diff --unchanged-line-format= --old-line-format='%dn
+' --new-line-format= "$results/trace-host.txt" "$results/trace-$machine.txt" | head -n 1 || true)
+        echo "== $machine differs from the host in line ${line:-?}, after these operations:"
+        head -n "${line:-1}" "$results/trace-host.txt" | grep -E '^(CASE|OP) '
+        echo "host:       $(sed -n "${line:-1}p" "$results/trace-host.txt")"
+        echo "$machine: $(sed -n "${line:-1}p" "$results/trace-$machine.txt")"
+    done
+    if [ "$status" -eq 0 ]; then
+        grep -E '^(BACKEND|CASE|OP|ops)' "$results/trace-host.txt"
+        echo "== equal on the host, ${machines[*]}; every value: $results/trace-host.txt"
+    fi
+    return "$status"
+}
+
+began=$SECONDS
+status=0
+case $mode in
+    trace) trace || status=1 ;;
+    self-test) self_test || status=1 ;;
+    compare) check || status=1 ;;
+esac
+if [ "$mode" != trace ]; then
+    [ "$status" -eq 0 ] && verdict=passed || verdict=FAILED
+    echo "== $verdict in $((SECONDS - began)) s (outputs: $results)"
+fi
+exit "$status"
