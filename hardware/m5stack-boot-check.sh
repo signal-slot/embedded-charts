@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Boots hardware/m5stack-core-basic in Espressif's QEMU (emulated ESP32, chip
-# v3.0) and checks that it starts and answers on the serial port. No board is
-# used. An emulator pass is not an on-board result, and the us= values it
+# v3.0) and checks that it starts, answers on the serial port and computes the
+# line, bar and pie scenarios of `std` like the host: the serial log is compared
+# with the reference by hardware/run.sh check, which builds it from
+# hardware/chart-bench with the host's cargo (not the esp toolchain). No board
+# is used. An emulator pass is not an on-board result, and the us= values it
 # prints are not measurements.
 #
 #   hardware/m5stack-boot-check.sh [ELF]
 #
 # Without ELF the firmware is built first (cargo +esp build --release --locked).
+# The host's cargo is needed with and without ELF.
 #
-# Exit codes: 0 started and answered; 1 did not build, did not start or gave a
-# wrong answer; 2 a tool is missing or the arguments are wrong.
+# Exit codes: 0 started, answered and matched; 1 did not build (firmware or
+# reference), did not start or gave a wrong answer; 2 a tool is missing or the
+# arguments are wrong.
 #
 # Environment (all optional):
 #   QEMU_XTENSA     qemu-system-xtensa to use; otherwise the pinned release is
@@ -89,14 +94,15 @@ for t in "$boot_timeout" "$answer_timeout"; do
 done
 
 # ------------------------------------------------------------------ tools
-for t in timeout mkfifo tail tr dd grep; do
+for t in timeout mkfifo tail tr dd grep awk; do
     command -v "$t" >/dev/null || missing "$t" "install GNU coreutils and grep"
 done
 command -v espflash >/dev/null ||
     missing espflash "cargo install espflash --version 4.7.0 --locked"
+# For the host reference, and to build the firmware.
+command -v cargo >/dev/null || missing cargo "https://rustup.rs"
 
 if [ -z "$elf" ]; then
-    command -v cargo >/dev/null || missing cargo "https://rustup.rs"
     cargo +esp --version >/dev/null 2>&1 ||
         missing "the esp Rust toolchain" "cargo install espup --locked && espup install"
     if ! command -v xtensa-esp32-elf-gcc >/dev/null; then
@@ -181,7 +187,7 @@ mkfifo "$tmp/in"
 exec 3<>"$tmp/in"
 : >"$tmp/serial.log"
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
-timeout --kill-after=5 $((boot_timeout + 3 * answer_timeout + 30)) \
+timeout --kill-after=5 $((boot_timeout + 4 * answer_timeout + 30)) \
     "$qemu" -nographic -machine esp32 \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
@@ -241,5 +247,26 @@ done
 [ "$(grep -c '^RUN ' <<<"$answer")" = 2 ] || wrong "'run 2' did not print exactly 2 RUN lines"
 has '^END n=2$' "'run 2' did not end with END n=2"
 
+send std
+has '^END$' "'std' did not end with END"
+
 if grep -qE 'PANIC |^ERR([[:space:]]|$)' "$tmp/serial.log"; then wrong "PANIC or ERR in the serial log"; fi
-echo "OK: started, answered list, scn k_sqrt and run 2 (emulator, not a board)"
+
+# ------------------------------------------------------------- comparison
+# The host reference is built with the normal host toolchain and for the default
+# math backend: whatever in the environment selects another one is dropped.
+# run.sh puts its scratch files into TMPDIR.
+rc=0
+report=$(env -u RUSTUP_TOOLCHAIN -u RUSTC -u CARGO -u CARGO_BUILD_TARGET -u RUN_FEATURES \
+    TMPDIR="$tmp" bash "$here/run.sh" check m5stack-core-basic "$tmp/serial.log") || rc=$?
+[ -z "$report" ] || printf '%s\n' "$report"
+# With these arguments, run.sh exits 2 only when the reference fails.
+if [ "$rc" = 2 ]; then
+    echo "FAIL: the host reference (hardware/chart-bench) does not build or run" >&2
+    exit 1
+fi
+if [ "$rc" != 0 ] ||
+    ! grep -qxF 'check m5stack-core-basic: 3 match, 0 bad (0 missing)' <<<"$report"; then
+    wrong "line, bar and pie do not match the host reference"
+fi
+echo "OK: started, answered list, scn k_sqrt, run 2 and std; line, bar and pie match the host reference (emulator, not a board)"
