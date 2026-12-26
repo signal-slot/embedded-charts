@@ -1,0 +1,241 @@
+diff --git a/src/legend/traits.rs b/src/legend/traits.rs
+index 3b59556..9bb3661 100644
+--- a/src/legend/traits.rs
++++ b/src/legend/traits.rs
+@@ -251,7 +251,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
+                 .map(|e| e.label.len()),
+         );
+         for (entry, bounds) in legend.entries.iter().filter(|e| e.visible).zip(bounds_iter) {
+-            self.render_entry(entry, bounds, target)?;
++            draw_entry(entry, bounds, legend.style().text.color, target)?;
+         }
+ 
+         Ok(())
+@@ -285,46 +285,9 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        // Render symbol
+-        let symbol_bounds = Rectangle::new(
+-            bounds.top_left,
+-            Size::new(bounds.size.width.min(20), bounds.size.height),
+-        );
+-        entry.render_symbol(
+-            symbol_bounds,
+-            &crate::legend::style::SymbolStyle::default(),
+-            target,
+-        )?;
+-
+-        // Render text label
+-        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
+-        let text_y =
+-            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+-        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
+-            return Ok(());
+-        }
+-
+-        // Use embedded-graphics text rendering
+-        use embedded_graphics::{
+-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
+-            text::{Baseline, Text},
+-        };
+-
+-        let text_style = MonoTextStyle::new(
+-            &FONT_6X10,
+-            C::from(embedded_graphics::pixelcolor::Rgb565::BLACK),
+-        );
+-
+-        Text::with_baseline(
+-            entry.label(),
+-            Point::new(text_x, text_y),
+-            text_style,
+-            Baseline::Middle,
+-        )
+-        .draw(target)
+-        .map_err(|_| crate::error::ChartError::RenderingError)?;
+-
+-        Ok(())
++        // `render_entry` takes no legend style: black, as before.
++        let black = C::from(embedded_graphics::pixelcolor::Rgb565::BLACK);
++        draw_entry(entry, bounds, black, target)
+     }
+ }
+ 
+@@ -400,7 +363,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
+             .filter(|e| e.is_visible())
+             .zip(bounds_iter)
+         {
+-            self.render_entry(entry, bounds, target)?;
++            draw_entry(entry, bounds, legend.style().text.color, target)?;
+         }
+ 
+         Ok(())
+@@ -434,47 +397,56 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        // Render symbol
+-        let symbol_bounds = Rectangle::new(
+-            bounds.top_left,
+-            Size::new(bounds.size.width.min(20), bounds.size.height),
+-        );
+-        entry.render_symbol(
+-            symbol_bounds,
+-            &crate::legend::style::SymbolStyle::default(),
+-            target,
+-        )?;
+-
+-        // Render text label
+-        let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
+-        let text_y =
+-            crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
+-        if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
+-            return Ok(());
+-        }
++        // `render_entry` takes no legend style: black, as before.
++        let black = C::from(embedded_graphics::pixelcolor::Rgb565::BLACK);
++        draw_entry(entry, bounds, black, target)
++    }
++}
++
++/// Draws the symbol of `entry` and its label in `color`.
++fn draw_entry<C, E, D>(entry: &E, bounds: Rectangle, color: C, target: &mut D) -> ChartResult<()>
++where
++    C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>,
++    E: LegendEntry<C>,
++    D: DrawTarget<Color = C>,
++{
++    // Render symbol
++    let symbol_bounds = Rectangle::new(
++        bounds.top_left,
++        Size::new(bounds.size.width.min(20), bounds.size.height),
++    );
++    entry.render_symbol(
++        symbol_bounds,
++        &crate::legend::style::SymbolStyle::default(),
++        target,
++    )?;
++
++    // Render text label
++    let text_x = crate::legend::clamp_i32(bounds.top_left.x as i64 + 25); // Symbol width + gap
++    let text_y =
++        crate::legend::clamp_i32(bounds.top_left.y as i64 + (bounds.size.height / 2) as i64);
++    if !crate::legend::is_drawable_coord(Point::new(text_x, text_y)) {
++        return Ok(());
++    }
+ 
+-        // Use embedded-graphics text rendering
+-        use embedded_graphics::{
+-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
+-            text::{Baseline, Text},
+-        };
++    // Use embedded-graphics text rendering
++    use embedded_graphics::{
++        mono_font::{ascii::FONT_6X10, MonoTextStyle},
++        text::{Baseline, Text},
++    };
+ 
+-        let text_style = MonoTextStyle::new(
+-            &FONT_6X10,
+-            C::from(embedded_graphics::pixelcolor::Rgb565::BLACK),
+-        );
++    let text_style = MonoTextStyle::new(&FONT_6X10, color);
+ 
+-        Text::with_baseline(
+-            entry.label(),
+-            Point::new(text_x, text_y),
+-            text_style,
+-            Baseline::Middle,
+-        )
+-        .draw(target)
+-        .map_err(|_| crate::error::ChartError::RenderingError)?;
++    Text::with_baseline(
++        entry.label(),
++        Point::new(text_x, text_y),
++        text_style,
++        Baseline::Middle,
++    )
++    .draw(target)
++    .map_err(|_| crate::error::ChartError::RenderingError)?;
+ 
+-        Ok(())
+-    }
++    Ok(())
+ }
+ 
+ /// Entry bounds computed on the fly (no fixed-capacity buffer), so a legend
+diff --git a/tests/legend_text_colour.rs b/tests/legend_text_colour.rs
+new file mode 100644
+index 0000000..006db43
+--- /dev/null
++++ b/tests/legend_text_colour.rs
+@@ -0,0 +1,69 @@
++//! Both legend renderers draw labels in `LegendStyle::text.color`.
++
++use embedded_charts::legend::types::StandardLegendEntry;
++use embedded_charts::legend::{
++    DefaultLegend, DefaultLegendRenderer, Legend, LegendEntryType, LegendPosition, LegendRenderer,
++    LegendStyle, StandardLegend, StandardLegendRenderer, TextStyle,
++};
++use embedded_graphics::{
++    mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,
++};
++
++const AREA: Rectangle = Rectangle::new(Point::zero(), Size::new(64, 16));
++/// Labels start here; the symbol is left of it.
++const TEXT_X: i32 = 25;
++
++fn entry() -> LegendEntryType<Rgb565> {
++    LegendEntryType::Bar {
++        color: Rgb565::RED,
++        border_color: None,
++        border_width: 0,
++    }
++}
++
++fn style(ink: Rgb565) -> LegendStyle<Rgb565> {
++    LegendStyle::new().with_text(TextStyle::new().with_color(ink))
++}
++
++fn check(ink: Rgb565, draw: impl Fn(&mut MockDisplay<Rgb565>)) {
++    let mut display = MockDisplay::new();
++    display.set_allow_overdraw(true);
++    draw(&mut display);
++    let text = display
++        .bounding_box()
++        .points()
++        .filter(|p| p.x >= TEXT_X)
++        .filter_map(|p| display.get_pixel(p));
++    assert!(text.clone().count() > 0, "{ink:?}: no label pixel");
++    assert!(text.clone().all(|c| c == ink), "{ink:?}: another colour");
++}
++
++#[test]
++fn default_renderer_uses_the_text_colour() {
++    for ink in [Rgb565::WHITE, Rgb565::GREEN, Rgb565::BLACK] {
++        check(ink, |display| {
++            let mut legend = DefaultLegend::new(LegendPosition::TopRight);
++            legend.set_style(style(ink));
++            legend.add_entry("Temp", entry()).unwrap();
++            DefaultLegendRenderer::new()
++                .render(&legend, AREA, display)
++                .unwrap();
++        });
++    }
++}
++
++#[test]
++fn standard_renderer_uses_the_text_colour() {
++    for ink in [Rgb565::WHITE, Rgb565::GREEN, Rgb565::BLACK] {
++        check(ink, |display| {
++            let mut legend = StandardLegend::new(LegendPosition::TopRight);
++            legend.set_style(style(ink));
++            legend
++                .add_entry(StandardLegendEntry::new("Temp", entry()).unwrap())
++                .unwrap();
++            StandardLegendRenderer::new()
++                .render(&legend, AREA, display)
++                .unwrap();
++        });
++    }
++}
