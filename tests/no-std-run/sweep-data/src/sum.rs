@@ -7,33 +7,53 @@ use embedded_charts::data::Point2D;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-/// FNV-1a over the added values. With the `trace` feature each one is also
-/// printed with its label.
+/// Two FNV-1a checksums over the added values: of their bits, and with every NaN
+/// counted as `f32::NAN`. With the `trace` feature each value is also printed
+/// with its label.
 pub struct Sum<'a> {
-    hash: u64,
+    bits: u64,
+    values: u64,
+    /// Whether the library returned a NaN as a value, not as an error.
+    nan: bool,
     out: &'a mut dyn Write,
+}
+
+fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+    }
+    hash
 }
 
 impl<'a> Sum<'a> {
     pub fn new(out: &'a mut dyn Write) -> Self {
         Self {
-            hash: FNV_OFFSET,
+            bits: FNV_OFFSET,
+            values: FNV_OFFSET,
+            nan: false,
             out,
         }
     }
 
-    pub fn value(&self) -> u64 {
-        self.hash
+    /// The checksum of the bits and the one of the values.
+    pub fn checksums(&self) -> (u64, u64) {
+        (self.bits, self.values)
+    }
+
+    pub fn returned_nan(&self) -> bool {
+        self.nan
     }
 
     fn bytes(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.hash = (self.hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
-        }
+        self.bits = fnv(self.bits, bytes);
+        self.values = fnv(self.values, bytes);
     }
 
     pub fn f32(&mut self, label: &str, x: f32) {
-        self.bytes(&x.to_bits().to_le_bytes());
+        let value = if x.is_nan() { f32::NAN } else { x };
+        self.bits = fnv(self.bits, &x.to_bits().to_le_bytes());
+        self.values = fnv(self.values, &value.to_bits().to_le_bytes());
+        self.nan |= x.is_nan();
         if cfg!(feature = "trace") {
             let _ = writeln!(self.out, "  {label} {:08x} {x:e}", x.to_bits());
         }
