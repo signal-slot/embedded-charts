@@ -1,0 +1,131 @@
+diff --git a/hardware/MEASURING.md b/hardware/MEASURING.md
+--- a/hardware/MEASURING.md
++++ b/hardware/MEASURING.md
+@@ -13,7 +13,9 @@ One flash per board serves all runs: the USB/IP link moves about 21 KiB in
+ 
+ ## 1. Setup
+ 
+-Both boards sit behind USB/IP adapters. Attach, then flash once.
++Both boards sit behind USB/IP adapters. Attach, then flash once. Each block
++below starts in the repository root; go back there afterwards, because the
++`hardware/...` commands in this file expect it.
+ 
+ | Board | Adapter | Attach |
+ |---|---|---|
+@@ -28,10 +30,11 @@ cargo build --release --locked          # thumbv8m.main-none-eabi (set in .cargo
+ cargo run --release                     # flashes once and attaches RTT
+ ```
+ 
+-Link-time size of the release image (`cargo build --release --locked`, then
+-`size`): text 24380, data 0, bss 2256 bytes (rustc 1.100.1; text+data
+-24380 bytes, 4292 bytes under the 28672-byte limit). This is a link-time
+-figure, not an on-board measurement, and it moves with the compiler version.
++The image should stay within 28672 bytes (28 KiB). For the size of the commit
++you flash, run `hardware/frdm-mcxa153/shield-image-check.sh` and read `flash=`
++in its `IMAGE default` line. No size is given here: it changes with the library
++and the compiler, and by a few bytes with the build directory. It is a link-time
++figure, not an on-board measurement.
+ 
+ Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
+ it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
+@@ -200,11 +203,24 @@ that can be lost without any `ERR`. Save the full terminal log. A log made by
+ `hardware/run.sh` has both of the FRDM's `READY` lines, so it names the math
+ backend; set `RUN_RAWLOG=<file>` to keep the raw output as well.
+ 
++The `std` line near the top of each block draws the standard charts and prints
++one `RUN board=...` line for each. They are the only lines whose checksums are
++compared with the host, so check every saved log, from the repository root:
++
++```sh
++hardware/run.sh check frdm-mcxa153 frdm.log
++hardware/run.sh check m5stack-core-basic m5.log
++```
++
++`check` also fails on a run that stopped or was cut off. `measure-tables.sh`
++(section 5) does not compare any checksum with the host.
++
+ ### FRDM-MCXA153
+ 
+ ```
+ help
+ list
++std
+ scn k_sqrt
+ opt sqrt off
+ run 25
+@@ -249,6 +265,7 @@ for every other scenario it is FNV-1a over the 1024 bytes of the 128x64 frame
+ ```
+ help
+ list
++std
+ scn k_sqrt
+ opt platform native
+ run 25
+@@ -305,16 +322,20 @@ the kernels it hashes result bits or pixels. The M5 prints no stack or `lit` fie
+ firmware draws the label `<scn> <platform> <renderer> fnv=<8 hex>` in the top
+ 16 rows of the panel.
+ 
+-**Camera (tailvision-02, once the Core Basic is plugged in).** After the last
+-`run` of each block, take one frame of the panel and read the label. It must
+-equal the scenario, `platform`, `renderer` and `fnv` of the last RUN line.
+-Record the result in the "camera label confirmed" column.
++**Panel label (Core Basic).** After the last `run` of each scenario, read the
++label on the panel yourself. It must equal the scenario, `platform`, `renderer`
++and `fnv` of the last RUN line. Record the result in the "label read on the
++panel" column. The camera (tailvision-02) cannot do this: it shows the label as
++a line of text that cannot be read (see [CAMERA.md](CAMERA.md), "Resolution and
++format").
+ 
+ An `ERR ...` line is a result too: record it and do not retry blindly.
+ `PANIC` (on the FRDM also `HARDFAULT pc=...`) is followed by no `END`: the
+-firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
+-are back at their defaults) and repeat the block. `hardware/run.sh` prints the
+-`PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`.
++firmware has stopped. Keep this log as a finding, reset the board, and repeat
++the whole command block into a **new** log file (the switches are back at their
++defaults). `run.sh check` fails on a log with such a line whatever follows it.
++`hardware/run.sh` prints the `PANIC` or `HARDFAULT` line and exits non-zero
++without waiting for `END`.
+ 
+ ## 4. Tables to fill in
+ 
+@@ -341,7 +362,7 @@ min over those runs. Leave nothing prefilled.
+ 
+ ### M5Stack Core Basic (us)
+ 
+-| Board | Scenario | Switch | Value | N | Median us | Min us | fnv | Camera label confirmed |
++| Board | Scenario | Switch | Value | N | Median us | Min us | fnv | Label read on the panel |
+ |---|---|---|---|---|---|---|---|---|
+ | M5Stack Core Basic | k_sqrt | platform | native | | | | | |
+ | M5Stack Core Basic | k_sqrt | platform | generic | | | | | |
+@@ -414,6 +435,10 @@ hardware/measure-tables.sh frdm.log m5.log
+ The printed tables have a "Spread" column (max minus min) that the tables in
+ section 4 do not have. `hardware/measure-tables.sh --help` gives the details.
+ 
++**It does not compare checksums with the host.** A chart that is wrong in every
++run still gets its table row. `hardware/run.sh check` compares the `std` lines
++of the same log (section 3); do both.
++
+ **It refuses a block** (the `RUN` lines of one `run <n>`) that has an `ERR`
+ line, a panic or a `HARDFAULT` line, no `END n=<n>` or one that does not match
+ the number of `RUN` lines, a checksum that changes within it, a damaged `RUN`
+@@ -423,7 +448,11 @@ one. A chart rerun that fails in every run prints no `RUN` line: if the log has
+ the `OK scn=<s>` reply for it (since the last `READY`), the earlier row of `<s>`
+ is no longer valid and the scenario is refused until a later valid block;
+ otherwise "Log notes" warns that a chart row may be out of date. The exit code
+-is 1 in both cases. Read "Log notes" in the output.
++is 1 in both cases. It is also 1 if a later block of a configuration was refused
++and an older one is used, if a `PANIC` or `HARDFAULT` line stands outside a
++block, or if a `READY` line names a board that has no `RUN scn=` line. Blocks
++that follow the `READY` line of another board are refused. Read "Log notes" in
++the output.
+ 
+ **The three results:**
+ 
+@@ -452,4 +481,5 @@ is 1 in both cases. Read "Log notes" in the output.
+ - `k_sqrt`, `k_sin`, `k_cos`: whether the results are correct. Their fnv hashes
+   result bits, so these are judged on speed only.
+ - The 1 px tolerance, wherever a note reports a differing fnv (section 2).
+-- The "Camera label confirmed" column, which the script leaves empty.
++- The checksums of the charts against the host (`hardware/run.sh check`).
++- The "Label read on the panel" column, which the script leaves empty.
