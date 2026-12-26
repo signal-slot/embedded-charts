@@ -1,0 +1,134 @@
+diff --git a/src/chart/gauge.rs b/src/chart/gauge.rs
+index 4241715..4e08ea3 100644
+--- a/src/chart/gauge.rs
++++ b/src/chart/gauge.rs
+@@ -1786,6 +1786,10 @@ struct ArcBand<C> {
+ enum BandKind {
+     /// A whole turn or more: every direction.
+     Full,
++    /// So thin that its two edges round to one direction, or cross: only the
++    /// pixels exactly on the start edge. The edge half-planes would also hold
++    /// pixels on the far side of the centre.
++    Ray,
+     /// At most a half turn: inside both edge half-planes.
+     Narrow,
+     /// More than a half turn: inside either edge half-plane.
+@@ -1812,12 +1816,16 @@ impl<C: Copy> ArcBand<C> {
+         let (start_dir, end_dir, kind) = if sweep >= 360.0 {
+             ((0, 0), (0, 0), BandKind::Full)
+         } else {
+-            let kind = if sweep <= 180.0 {
++            let (s, e) = (direction(start), direction(end));
++            let cross = s.0 as i64 * e.1 as i64 - s.1 as i64 * e.0 as i64;
++            let kind = if sweep < 60.0 && cross <= 0 {
++                BandKind::Ray
++            } else if sweep <= 180.0 {
+                 BandKind::Narrow
+             } else {
+                 BandKind::Wide
+             };
+-            (direction(start), direction(end), kind)
++            (s, e, kind)
+         };
+         Some(Self {
+             inner,
+@@ -1843,6 +1851,10 @@ impl<C: Copy> ArcBand<C> {
+         let after_start = self.start.0 as i64 * dy - self.start.1 as i64 * dx >= 0;
+         // cross(p, end) >= 0: p is at or anticlockwise of the end.
+         let before_end = dx * self.end.1 as i64 - dy * self.end.0 as i64 >= 0;
++        if self.kind == BandKind::Ray {
++            let ahead = self.start.0 as i64 * dx + self.start.1 as i64 * dy > 0;
++            return self.start.0 as i64 * dy == self.start.1 as i64 * dx && ahead;
++        }
+         if self.kind == BandKind::Narrow {
+             after_start && before_end
+         } else {
+diff --git a/tests/gauge_thin_zones.rs b/tests/gauge_thin_zones.rs
+new file mode 100644
+index 0000000..c6ced02
+--- /dev/null
++++ b/tests/gauge_thin_zones.rs
+@@ -0,0 +1,83 @@
++//! A threshold zone too thin for the math backend to tell its two edges apart
++//! is not drawn on the far side of the gauge.
++//!
++//! This concerns the exact ring, which draws the arcs on a target wider than
++//! 8192 columns; the line segments used on smaller targets have no such edges.
++
++#![cfg(all(
++    feature = "gauge",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::{
++    chart::{
++        traits::{Chart, ChartConfig},
++        GaugeChart, GaugeType,
++    },
++    data::{point::Point2D, series::StaticDataSeries},
++};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++/// Keeps where the red zone was drawn, from the gauge's centre.
++struct Zone(Vec<Point>);
++
++const CENTER: Point = Point::new(100, 100);
++
++impl OriginDimensions for Zone {
++    fn size(&self) -> Size {
++        Size::new(8200, 200)
++    }
++}
++
++impl DrawTarget for Zone {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        self.0.extend(
++            pixels
++                .into_iter()
++                .filter(|p| p.1 == Rgb565::RED)
++                .map(|p| p.0 - CENTER),
++        );
++        Ok(())
++    }
++}
++
++#[test]
++fn thin_zone_stays_on_its_side_of_the_gauge() {
++    let next = f32::from_bits(180.0f32.to_bits() + 1);
++    // The value is the angle: 180 degrees is left of the centre.
++    for end in [next, 180.00005, 180.0002, 180.01, 181.0] {
++        let chart = GaugeChart::builder()
++            .gauge_type(GaugeType::FullCircle)
++            .value_range(0.0, 360.0)
++            .radius(60)
++            .clear_threshold_zones()
++            .add_threshold_zone(180.0, end, Rgb565::RED)
++            .build()
++            .unwrap();
++        let mut data = StaticDataSeries::<Point2D, 1>::new();
++        data.push(Point2D::new(0.0, 0.0)).unwrap();
++        let mut zone = Zone(Vec::new());
++        let config = ChartConfig {
++            margins: embedded_charts::prelude::Margins::all(0),
++            ..ChartConfig::default()
++        };
++        let view = Rectangle::new(Point::zero(), Size::new(200, 200));
++        chart.draw(&data, &config, view, &mut zone).unwrap();
++        assert!(!zone.0.is_empty(), "zone 180 to {end} is not drawn");
++        for p in &zone.0 {
++            assert!(p.x < 0, "zone 180 to {end} is drawn at {p:?}");
++        }
++    }
++}
