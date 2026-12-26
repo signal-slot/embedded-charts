@@ -104,8 +104,9 @@ OUTPUT:
 WARNINGS (standard error; the output and exit status stay the same):
     with --corners, if a second search from the opposite side ends more
     than 1 px away; with --boot-pattern, if refinement moves a corner more
-    than 2 px or the panel's shape is unlikely; with --reference, if the
-    final correlation is below 0.6.
+    than 2 px, the panel's shape is unlikely or one square has more than
+    twice the pixels of another; with --reference, if the final correlation
+    is below 0.6.
 
 EXIT STATUS: 0 done, 2 error (bad arguments, unreadable image, degenerate
 corners, fewer than four boot squares found: the message names the missing
@@ -503,6 +504,51 @@ pub fn shape_warning(c: &[Pt; 4]) -> Option<String> {
     })
 }
 
+/// A warning if the largest of the boot pattern's squares has more than
+/// twice the pixels of the smallest: a coloured object touching a square
+/// grows its blob and moves its centre, and so the corners.
+///
+/// A tilted view makes an undisturbed panel's squares differ too. In
+/// synthetic pinhole views (the camera of `tests/square_sizes.rs`, panel
+/// about 140 to 290 px wide, tilt up to 70 degrees) the warning first
+/// appeared at these tilts; the distance is in panel widths:
+///
+/// | distance | first warning, degrees |
+/// |----------|------------------------|
+/// | 1.5      | 14 to 30               |
+/// | 2        | 19 to 41               |
+/// | 3        | 30 to 60, or never     |
+/// | 5        | 47 to 70, or never     |
+/// | 9        | never                  |
+///
+/// Tipped about an axis along a panel side, that is where one side looks
+/// about 1.2 to 1.3 times as long as the opposite one; tipped about a
+/// diagonal, about 1.1 times (distance up to 3).
+pub fn size_warning(blobs: &[boot::Blob; 4]) -> Option<String> {
+    let [a, b, c, d] = blobs;
+    let (mut small, mut large) = (a, a);
+    for blob in [b, c, d] {
+        if blob.pixels < small.pixels {
+            small = blob;
+        }
+        if blob.pixels > large.pixels {
+            large = blob;
+        }
+    }
+    (large.pixels > 2 * small.pixels).then(|| {
+        format!(
+            "the {} square has {} pixels, more than twice the {} of the {} \
+             square: a coloured object may touch a corner; please look at the \
+             warped picture (--save-warped) and take the still again if the \
+             corners do not fit",
+            large.colour.name(),
+            large.pixels,
+            small.pixels,
+            small.colour.name()
+        )
+    })
+}
+
 /// A warning if the refinement ended with a low correlation.
 pub fn correlation_warning(end: f64) -> Option<String> {
     (end < CORRELATION_MIN).then(|| {
@@ -552,6 +598,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         );
         println!("panel (0,0) is the {} corner", o.origin);
         warn(shape_warning(&l.corners));
+        warn(size_warning(&l.blobs));
         l.corners
     } else {
         args.corners.ok_or("--corners is required")?
