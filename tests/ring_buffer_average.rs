@@ -96,15 +96,15 @@ fn average_of_finite_values_near_the_limit_is_finite() {
 }
 
 #[test]
-fn average_of_non_finite_values_is_unchanged() {
+fn average_of_non_finite_values() {
     const INF: f32 = f32::INFINITY;
     let max = f32::MAX;
     for (values, expected) in [
         (&[1.0, INF][..], INF),
         (&[INF, 1.0], INF),
         (&[-INF, -INF], -INF),
-        (&[max, max, -INF], f32::NAN),
-        (&[-max, -max, INF], f32::NAN),
+        (&[max, max, -INF], -INF),
+        (&[-max, -max, INF], INF),
         (&[INF, -INF], f32::NAN),
         (&[1.0, f32::NAN, 2.0], f32::NAN),
         (&[f32::NAN], f32::NAN),

@@ -816,7 +816,9 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     ///
     /// `x` and `y` are averaged separately. For finite values the result lies
     /// between the smallest and the largest value of the window, also where
-    /// their sum does not fit in `f32`, and equal values give that value.
+    /// their sum does not fit in `f32`, and equal values give that value. An
+    /// infinity in the window is the average, whatever the finite values are; a
+    /// NaN or infinities of both signs give NaN.
     pub fn moving_average(&self, window_size: usize) -> Option<Point2D> {
         let window_size = window_size.min(self.len());
         if window_size == 0 {
@@ -945,9 +947,16 @@ fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
         }
     }
     if largest == 0xFF {
-        // NaN and infinities: what the plain sum gives.
+        // Finite values do not matter next to an infinity. A NaN or infinities
+        // of both signs give NaN.
         let values = parts.into_iter().flatten().map(value_of);
-        return values.fold(0.0, |sum, value| sum + value);
+        let mut decisive = values.filter(|value| !value.is_finite()).map(f32::to_bits);
+        let first = decisive.next().unwrap_or_default();
+        return if decisive.all(|bits| bits == first) {
+            f32::from_bits(first)
+        } else {
+            f32::NAN
+        };
     }
 
     // No unit below the smallest `f32`, of which all values are multiples.
