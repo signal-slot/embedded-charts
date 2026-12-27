@@ -123,6 +123,9 @@ for dir in common robustness_support; do
 done
 # tests/migration_examples.rs includes this file.
 cp "$repo_root/docs/MIGRATION.md" "$work/docs/"
+# A test of the private module in src/memory.rs reads the file with #[path].
+# The empty lib.rs does not name it, so Cargo builds it only for such a test.
+cp "$repo_root/src/memory.rs" "$work/src/"
 # The same dependency versions as in the repository.
 [ ! -f "$repo_root/Cargo.lock" ] || cp "$repo_root/Cargo.lock" "$work/"
 
