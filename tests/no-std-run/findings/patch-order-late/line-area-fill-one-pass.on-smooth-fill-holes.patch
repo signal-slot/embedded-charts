@@ -1,0 +1,36 @@
+Correction 2 of the report patches-newest-2 (agent 01a2b6e3-9202-7058-a949-5157afa2e02c).
+For the test of fill-cost/line-area-fill-one-pass.patch after
+smooth-fill-holes/on-fill-cost.patch, which fills each column from its highest
+segment and no longer from its first one.
+
+diff --git a/tests/line_area_fill_order.rs b/tests/line_area_fill_order.rs
+--- a/tests/line_area_fill_order.rs
++++ b/tests/line_area_fill_order.rs
+@@ -1,5 +1,5 @@
+ //! Which segment gives the height of a filled column where a line runs over
+-//! it more than once: the first one in the order of the data.
++//! it more than once: the highest one, whatever the order of the data.
+ #![cfg(all(
+     feature = "line",
+     any(
+@@ -36,15 +36,15 @@ fn draw(points: &[(f32, f32)]) -> MockDisplay<Rgb565> {
+ }
+ 
+ #[test]
+-fn a_line_that_steps_back_fills_each_column_from_its_first_segment() {
+-    // Columns 2 to 4 belong to the first segment, 5 to 8 to the second and 0
+-    // and 1 to the third.
++fn a_line_that_steps_back_fills_each_column_from_its_highest_segment() {
++    // Every column from 2 to 8 is passed two or three times. In columns 2
++    // and 5 the third segment is the highest, though others span them first.
+     let display = draw(&[(4.0, 4.0), (2.0, 6.0), (8.0, 2.0), (0.0, 8.0), (0.0, 0.0)]);
+     display.assert_pattern(&[
+         "GR       ",
+-        "GG       ",
++        "GGR      ",
+         "GRGG     ",
+-        "GRRGG    ",
++        "GRRGGR   ",
+         "GRRRGGR  ",
+         "GRRRRRGG ",
+         "GRRRRRRRG",

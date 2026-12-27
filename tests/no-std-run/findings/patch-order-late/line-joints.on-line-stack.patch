@@ -1,0 +1,44 @@
+Text for step 59 of the report full-tree-stack (agent 01a2b8fb-d5cd-74a7-bfbc-a5ec582cbda4).
+The src/chart/line.rs part of line-joints/line-joints.patch, for a tree that
+already has line-stack/line-stack.patch.
+
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -81,6 +81,7 @@
+ //! ```
+ 
+ use crate::axes::traits::Axis;
++use crate::chart::joint::draw_joint;
+ use crate::chart::traits::AxisChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
+ use crate::data::{DataBounds, DataPoint, DataSeries};
+@@ -713,7 +714,7 @@ where
+     }
+ 
+     /// Draw the line through `points` (screen coordinates), segment by
+-    /// segment as the points arrive.
++    /// segment as the points arrive, and close the joints of a wide one.
+     fn draw_polyline<D, I>(style: &LineChartStyle<C>, points: I, target: &mut D) -> ChartResult<()>
+     where
+         D: DrawTarget<Color = C>,
+@@ -723,10 +724,20 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
++        // The start of the last segment that has a direction.
++        let mut p0 = p1;
+         for p2 in points {
+             if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+                 Self::draw_segment(Line::new(p1, p2), style.line_color, w, target)
+                     .map_err(|_| ChartError::RenderingError)?;
++                if let Some(before) = stroke_width_for(p0, p1, w) {
++                    draw_joint([p0, p1, p2], before, style.line_color, target)
++                        .map_err(|_| ChartError::RenderingError)?;
++                }
++            }
++            // A repeated point has no direction: the joint waits for the next.
++            if p1 != p2 {
++                p0 = p1;
+             }
+             p1 = p2;
+         }

@@ -1,0 +1,55 @@
+Merged text C of the report patches-newest-3 (agent 01a2b7f9-f2a1-7749-8a64-3e1e90397484).
+For grid-cost/pattern_tests.rs after small-display/grid-inside-area.patch: the
+test compares draw calls with the old calculation, which did not clip.
+Changed from the report: `clip_area` of commit b968053e also takes the bounds of
+the target.
+
+diff --git a/src/grid/traits/pattern_tests.rs b/src/grid/traits/pattern_tests.rs
+--- a/src/grid/traits/pattern_tests.rs
++++ b/src/grid/traits/pattern_tests.rs
+@@ -70,7 +70,11 @@ impl OldLine {
+     }
+ }
+ 
+-fn old_dot(center: Point, color: Rgb565, target: &mut Recorder) -> ChartResult<()> {
++fn old_dot<D: DrawTarget<Color = Rgb565>>(
++    center: Point,
++    color: Rgb565,
++    target: &mut D,
++) -> ChartResult<()> {
+     const LIMIT: i32 = 1 << 29;
+     if center.x.unsigned_abs() > LIMIT as u32 || center.y.unsigned_abs() > LIMIT as u32 {
+         return Ok(());
+@@ -82,11 +86,11 @@ fn old_dot(center: Point, color: Rgb565, target: &mut Recorder) -> ChartResult<(
+ }
+ 
+ /// `DefaultGridRenderer::draw_grid_line` before the integer steps.
+-fn old_grid_line(
++fn old_grid_line<D: DrawTarget<Color = Rgb565>>(
+     start: Point,
+     end: Point,
+     style: &LineStyle<Rgb565>,
+-    target: &mut Recorder,
++    target: &mut D,
+ ) -> ChartResult<()> {
+     let Some((clipped_start, clipped_end)) =
+         crate::axes::linear::clip_segment(start, end, target.bounding_box(), style.width / 2 + 1)
+@@ -409,6 +413,9 @@ fn random_grids_make_the_same_calls() {
+         grid.set_style(grid_style);
+ 
+         let mut old = Recorder::new(area, accepts);
++        // A grid clips its lines to the viewport
++        let clip = crate::grid::types::clip_area(viewport, old.bounding_box());
++        let mut old_clipped = old.clipped(&clip);
+         let far = viewport.top_left + viewport.size;
+         let old_result = grid
+             .calculate_positions(viewport)
+@@ -419,7 +426,7 @@ fn random_grids_make_the_same_calls() {
+                 } else {
+                     (Point::new(at, viewport.top_left.y), Point::new(at, far.y))
+                 };
+-                old_grid_line(start, end, &style, &mut old)
++                old_grid_line(start, end, &style, &mut old_clipped)
+             });
+         let mut new = Recorder::new(area, accepts);
+         let new_result = grid.draw(viewport, &mut new);
