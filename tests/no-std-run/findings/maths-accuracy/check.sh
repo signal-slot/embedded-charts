@@ -10,11 +10,20 @@
 #   check.sh --examples [backend...]   print the smallest call of each fault and
 #                                      what charts make of it
 #   check.sh --self-test               prove that the check can fail
+#   check.sh --patch PART [...]        run one of the above, without --self-test,
+#                                      on a scratch copy with a patch of this
+#                                      directory applied, and say for each backend
+#                                      which listed faults are gone. PART is
+#                                      atan2-pow-ceil, sqrt-zero or large-angles
+#                                      (not recommended); --patch can be repeated.
 #
-# Environment: CARGO_TARGET_DIR (default: target/ here).
+# Environment: CARGO_TARGET_DIR (default: target/ here). With --patch, the copy
+# and its build go to $TMPDIR (default: target/ here) and are removed at the end,
+# and CARGO_TARGET_DIR is not used.
 #
 # Exit status: 0 only listed faults, 1 an unlisted fault, a grown error, a lost
-# function or a failed build or run, 2 wrong arguments.
+# function, a patch that does not apply or a failed build or run, 2 wrong
+# arguments.
 set -euo pipefail
 export LC_ALL=C
 
@@ -28,10 +37,29 @@ declare -A types=(
     [integer-math]=IntegerBackend
     [cordic-math]=CordicBackend
 )
+declare -A patches=(
+    [atan2-pow-ceil]=atan2-pow-ceil.patch
+    [sqrt-zero]=sqrt-zero.patch
+    [large-angles]=large-angles.not-recommended.patch
+)
 backends=()
+parts=()
+passed_on=() # the arguments without --patch
 mode=check
 faults=0
-for argument in "$@"; do
+while [ "$#" -gt 0 ]; do
+    argument=$1
+    shift
+    if [ "$argument" = --patch ]; then
+        if [ "$#" -eq 0 ] || [ -z "$1" ] || [ -z "${patches[$1]:-}" ]; then
+            echo "check.sh: --patch needs one of: ${!patches[*]}" >&2
+            exit 2
+        fi
+        parts+=("$1")
+        shift
+        continue
+    fi
+    passed_on+=("$argument")
     case $argument in
         --faults) faults=1 ;;
         --examples) mode=examples ;;
@@ -50,8 +78,42 @@ for argument in "$@"; do
             ;;
     esac
 done
+if [ "${#parts[@]}" -gt 0 ] && [ "$mode" = self-test ]; then
+    echo "check.sh: --self-test does not take --patch" >&2
+    exit 2
+fi
 [ "${#backends[@]}" -gt 0 ] ||
     backends=(floating-point libm-math fixed-point integer-math cordic-math)
+
+# With --patch: copy the tracked files, with their uncommitted changes, apply the
+# patches there and run the check.sh of the copy.
+if [ "${#parts[@]}" -gt 0 ]; then
+    parent=${TMPDIR:-$PWD/target}
+    mkdir -p "$parent"
+    scratch=$(mktemp -d "$parent/maths-accuracy.XXXXXX")
+    trap 'rm -rf "${scratch:?}"' EXIT
+    scratch=$(cd "$scratch" && pwd) # absolute, also with a relative TMPDIR
+    tree=$scratch/tree
+    mkdir "$tree"
+    git -C "$library" ls-files -z |
+        tar -C "$library" --null -T - -cf - |
+        tar -C "$tree" -xf -
+    # Without its own repository, `git apply` below a checkout skips every file.
+    git init --quiet "$tree"
+    for part in "${parts[@]}"; do
+        if ! git -C "$tree" apply "$PWD/${patches[$part]}"; then
+            echo "FAILED patch $part: ${patches[$part]} does not apply"
+            echo "== FAILED"
+            exit 1
+        fi
+        echo "applied ${patches[$part]} to a scratch copy"
+    done
+    code=0
+    MATHS_ACCURACY_PATCHED=1 CARGO_TARGET_DIR=$scratch/target \
+        "$tree/tests/no-std-run/findings/maths-accuracy/check.sh" \
+        ${passed_on[@]+"${passed_on[@]}"} || code=$?
+    exit "$code"
+fi
 
 target=${CARGO_TARGET_DIR:-$PWD/target}
 unset CARGO_BUILD_TARGET
@@ -127,10 +189,30 @@ judge() {
 # gone BACKEND OUTPUT: listed faults that were not found. Not a failure, so that
 # a fix in the library does not break the check.
 gone() {
-    listed README.md | awk -v backend="$1" '
+    local advice="not found any more, take it off README.md"
+    [ -z "${MATHS_ACCURACY_PATCHED:-}" ] || advice="not found with the patch"
+    listed README.md | awk -v backend="$1" -v advice="$advice" '
         FILENAME != "-" { if ($1 == "FAULT") found[$2, $3, $4] = 1; next }
         $1 == backend && !(($1, $2, $3) in found) {
-            print "GONE " $1 " " $2 " " $3 " (" $7 "): not found any more, take it off README.md"
+            print "GONE " $1 " " $2 " " $3 " (" $7 "): " advice
+        }' "$2" -
+}
+
+# summary BACKEND OUTPUT: the ids of its listed faults, sorted into gone and
+# present. An id with several rows is gone only if none of them is found.
+summary() {
+    listed README.md | sort -k7,7V | awk -v backend="$1" '
+        FILENAME != "-" { if ($1 == "FAULT") found[$2, $3, $4] = 1; next }
+        $1 == backend {
+            if (!($7 in present)) { order[++n] = $7; present[$7] = 0 }
+            if (($1, $2, $3) in found) present[$7] = 1
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                if (present[order[i]]) there = there " " order[i]
+                else away = away " " order[i]
+            print "PATCHED " backend ": gone" (away == "" ? " none" : away) \
+                "; present" (there == "" ? " none" : there)
         }' "$2" -
 }
 
@@ -195,6 +277,7 @@ check_backend() {
     fi
     judge "$backend" "$output" README.md || status=1
     gone "$backend" "$output"
+    [ -z "${MATHS_ACCURACY_PATCHED:-}" ] || summary "$backend" "$output"
     return "$status"
 }
 

@@ -1,0 +1,30 @@
+diff --git a/src/math/backends.rs b/src/math/backends.rs
+index 84e31b2..6e9bc34 100644
+--- a/src/math/backends.rs
++++ b/src/math/backends.rs
+@@ -10,6 +10,10 @@ pub struct FloatingPointBackend;
+ impl MathBackend<f32> for FloatingPointBackend {
+     #[inline]
+     fn sqrt(&self, x: f32) -> f32 {
++        // micromath gives 2.8e19 for -0.0 and 8.1e-20 for 0.0.
++        if x == 0.0 {
++            return x;
++        }
+         micromath::F32Ext::sqrt(x)
+     }
+ 
+diff --git a/src/math/f32ops.rs b/src/math/f32ops.rs
+index a4fe6fa..14a45c2 100644
+--- a/src/math/f32ops.rs
++++ b/src/math/f32ops.rs
+@@ -30,6 +30,10 @@ impl F32Ops for f32 {
+         micromath::F32Ext::round(self)
+     }
+     fn sqrt(self) -> f32 {
++        // micromath gives 2.8e19 for -0.0 and 8.1e-20 for 0.0.
++        if self == 0.0 {
++            return self;
++        }
+         micromath::F32Ext::sqrt(self)
+     }
+     fn log(self, base: f32) -> f32 {
