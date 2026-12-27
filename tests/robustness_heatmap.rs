@@ -281,3 +281,19 @@ fn regression_cell_position_overflow_at_i32_corner() {
     ch.draw(&HeatmapData::<1, 1>::from_rows([[f32::MAX]]), vp, &mut Sink)
         .unwrap();
 }
+
+#[test]
+fn clipping_target_heatmap() {
+    let data = grid::<2, 2>(&[1.0, 2.0, 3.0, 4.0]);
+    for border in [None, Some(1)] {
+        let chart = chart(None, 0, Margins::all(0), border, true).unwrap();
+        // The errors below are ignored, so make sure that there is a drawing.
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let ordinary = Rectangle::new(Point::zero(), Size::new(240, 240));
+        chart.draw(&data, ordinary, &mut t).unwrap();
+        assert!(t.pixels() > 0);
+        assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+            let _ = chart.draw(&data, viewport, target);
+        });
+    }
+}
