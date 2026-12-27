@@ -368,6 +368,31 @@ fn regression_symbol_line_at_extreme_coordinates() {
     }
 }
 
+/// The line symbol was filled as rectangles that do not fit `i32`, on which a
+/// display that clips with `Rectangle::intersection` overflows.
+#[test]
+fn regression_symbol_line_fits_a_clipping_display() {
+    use embedded_charts::style::LinePattern;
+    let st = embedded_charts::legend::SymbolStyle::<Rgb565>::default();
+    for pattern in [
+        LinePattern::Solid,
+        LinePattern::Dashed,
+        LinePattern::Dotted,
+        LinePattern::DashDot,
+    ] {
+        let line = LegendEntryType::Line {
+            color: Rgb565::RED,
+            width: 1,
+            pattern,
+            marker: None,
+        };
+        let entry = StandardLegendEntry::new("x", line).unwrap();
+        assert_draws_clipped(CLIPPING_VIEWPORTS, |bounds, target| {
+            entry.render_symbol(bounds, &st, target).unwrap();
+        });
+    }
+}
+
 #[test]
 fn regression_entry_symbols_at_extreme_coordinates() {
     let st = embedded_charts::legend::SymbolStyle::<Rgb565>::default();
