@@ -172,6 +172,25 @@ embedded-charts/
 - **Breaking Changes:** Clearly mark any breaking changes
 - **Documentation:** Update relevant documentation
 
+### Changelog entries
+
+Do not edit [CHANGELOG.md](CHANGELOG.md) in a pull request. If users can see the
+change, write its entry at the end of the commit message body: a line
+`Changelog:`, or `Changelog (breaking):` for a breaking change, followed by
+Markdown bullets. Trailers such as `Co-Authored-By:` may follow after a blank
+line.
+
+```text
+fix: keep the last tick label inside the chart
+
+Changelog:
+- The last tick label of an axis is no longer cut off.
+```
+
+Pull requests are squashed or rebased when they are merged. When squashing, keep
+these lines in the message of the squashed commit. The entries are added to the
+changelog at release.
+
 ## 🐛 Bug Reports
 
 When reporting bugs, please include:
@@ -278,10 +297,24 @@ Before pushing the tag:
    scripts/version_lock_check.sh
    ```
 
-3. **Date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
+3. **Write and date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
    `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
-   `## [Unreleased]` above it. The release notes are the section whose heading
-   starts with `## [X.Y.Z]`. You may write highlights directly under that
+   `## [Unreleased]` above it. Move the note about commit messages back under
+   the new heading. Then print the entries of the commits since the last
+   release tag, and paste them at the end of the `## [X.Y.Z]` section:
+   ```bash
+   git fetch --tags
+   bash scripts/changelog_entries.sh --no-ids
+   ```
+   Check any warning it prints. To correct the entries as fragments first, you
+   may instead follow [changelog.d](changelog.d/README.md) before you rename
+   the heading. Use only one of the two ways, or entries appear twice. If
+   changelog.d holds other fragments, run
+   `scripts/changelog_fragments.sh assemble` before you rename the heading.
+
+   The release notes are the section whose heading starts with `## [X.Y.Z]`, so
+   it must be complete in the commit you tag. The release workflow does not
+   write it. You may write highlights directly under that
    heading, above the first `###` subsection; shortened release notes keep them
    on top. At the end of the file, change the `[Unreleased]` link to compare
    `vX.Y.Z...HEAD` and add this line below it:
