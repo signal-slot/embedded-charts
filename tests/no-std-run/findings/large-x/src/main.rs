@@ -366,6 +366,7 @@ fn wrap() {
         stamped.push_with_timestamp(point, k as u32).unwrap();
         for m in [buffer.metrics(), source.metrics(), stamped.metrics()] {
             assert_eq!(m.total_points, k + 1);
+            // Points that a newer one overwrote in the full buffer count too.
             assert_eq!(m.dropped_points, (k + 1).saturating_sub(N as u64));
             latency = (
                 latency.0.min(m.avg_latency_us),
