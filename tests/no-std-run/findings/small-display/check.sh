@@ -68,7 +68,7 @@ fail() {
 # After an intended edit: sha256sum -- *.patch
 if ! (cd "$here" && sha256sum --check --quiet --strict) <<'SUMS'
 b690d3370a1ecf62cf5d74a1189aa8a258ea69ac0539fd639a657da4644b83e7  docs.patch
-f20cacde10ca67a07293380bc62d9b00189c10204ff6c3e4d5347f7aa31a3872  grid-inside-area.patch
+e39f249ceadc756afedba2a30063824c0f770fee1062efd9d617f4898ac1bed8  grid-inside-area.patch
 4599af6929a3a2d5d19bc922501d4568b453ce1289065466a72247b4a4cb8c0d  smoothed-line-inside.after-93acec7.patch
 0862fbfb6ae19fee524c6f0052b9dd1881513a27ff28844b71de1e2e289047a3  smoothed-line-inside.patch
 SUMS
@@ -139,12 +139,16 @@ fi
 # viewports in robustness_axes need a dev-dependency: see the README.
 new_tests=(grid_inside_area smoothed_line_inside_viewport)
 old_tests=(axes_grid_render_baseline)
+# Faults that a clipping patch can bring in itself: the library passes these
+# without it, so they run with the patch only
+limit_tests=(grid_clip_limits)
+all_tests=("${new_tests[@]}" "${old_tests[@]}" "${limit_tests[@]}")
 
 # run <tree> <backend>: builds the tests that the tree has, runs each and leaves
 # "<passed> <failed>" in <tree>.<backend>.<test>
 run() {
     local tree=$1 backend=$2 name program status targets=() dir=$work/target-$1-$2
-    for name in "${new_tests[@]}" "${old_tests[@]}"; do
+    for name in "${all_tests[@]}"; do
         [ ! -e "$tree/tests/$name.rs" ] || targets+=(--test "$name")
     done
     if ! cargo test --no-run --manifest-path "$tree/Cargo.toml" --target-dir "$dir" \
@@ -153,7 +157,7 @@ run() {
         tail -n 30 "$tree.$backend.build" >&2
         return
     fi
-    for name in "${new_tests[@]}" "${old_tests[@]}"; do
+    for name in "${all_tests[@]}"; do
         program=$(sed -n "s|^ *Executable tests/$name\.rs (\(.*\))\$|\1|p" "$tree.$backend.build")
         [ -n "$program" ] || continue
         # cargo prints a path below the current directory without that directory
@@ -221,6 +225,17 @@ for name in "${old_tests[@]}"; do
                 fail "$name $backend, $tree: $passed passed, $failed failed"
             fi
         done
+    done
+done
+
+for name in "${limit_tests[@]}"; do
+    for backend in "${backends[@]}"; do
+        result with "$backend" "$name"
+        if [ "$failed" = 0 ] && [ "$passed" != 0 ]; then
+            echo "ok    $name $backend, with: $passed passed"
+        else
+            fail "$name $backend, with: $passed passed, $failed failed"
+        fi
     done
 done
 
