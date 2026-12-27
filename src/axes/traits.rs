@@ -296,24 +296,42 @@ pub(crate) fn nice_decade_step(value: f32) -> f32 {
 /// Most decimals a label can have; `10^9` is the largest power of ten in `u32`.
 const MAX_DECIMALS: i32 = 9;
 
-/// Decimals needed to write every multiple of `step`: 0 from 1 upwards, 1 for
-/// 0.5, 2 for 0.05. `None` when that is more than [`MAX_DECIMALS`].
-pub(crate) fn step_decimals(step: f32) -> Option<i32> {
-    (0..=MAX_DECIMALS).find(|&d| step * powi_f32(10.0, d) >= 0.999)
+/// Decimals needed to write every multiple of `step`: 1 for 0.5, 2 for 0.05,
+/// 0 for 1 and -3 for 5000, whose multiples end in three zeros. `step` must
+/// be positive and finite.
+pub(crate) fn step_decimals(step: f32) -> i32 {
+    // The tolerance is for a step that f32 holds just below its decimal value
+    -decade(step * 1.001).1
+}
+
+/// The digits of `fraction` (in `0.0..1.0`) after the point, read as an
+/// integer and rounded: `fraction * scale`, 250 for 0.25 and a `scale` of
+/// 1000. `scale` is at most 10^9.
+///
+/// Exact, in integers: `f32` cannot hold the product from 2^24 on, so
+/// neighbouring ticks with seven or more decimals got equal digits.
+fn fraction_digits(fraction: f32, scale: u32) -> u32 {
+    let bits = fraction.to_bits();
+    let exponent = (bits >> 23) & 0xff;
+    let mantissa = (bits & 0x7f_ffff) | if exponent == 0 { 0 } else { 0x80_0000 };
+    // fraction = mantissa / 2^shift; the product is below 2^54
+    let shift = 150 - exponent.clamp(1, 126);
+    if shift > 54 {
+        return 0;
+    }
+    let product = u64::from(mantissa) * u64::from(scale);
+    ((product + (1 << (shift - 1))) >> shift) as u32
 }
 
 /// `value` rounded to `decimals` (0..=9) places. The integer part saturates
 /// to the `i32` range.
 fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
     let magnitude = value.abs();
-    let scale = powi_f32(10.0, decimals);
+    let scale = powi_f32(10.0, decimals) as u32;
     let mut integer = (value as i32).unsigned_abs();
-    // Adding 0.5 before the cut would itself round from 2^23 on
-    let scaled = (magnitude - floor_f32(magnitude)) * scale;
-    let whole = floor_f32(scaled);
-    let mut fraction = whole as u32 + u32::from(scaled - whole >= 0.5);
-    if fraction >= scale as u32 {
-        fraction -= scale as u32;
+    let mut fraction = fraction_digits(magnitude - floor_f32(magnitude), scale);
+    if fraction >= scale {
+        fraction -= scale;
         integer = integer.saturating_add(1);
     }
 
@@ -357,6 +375,11 @@ fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     while decimals < MAX_DECIMALS && value.abs() * powi_f32(10.0, decimals) < limit {
         decimals += 1;
     }
+    format_without_zeros(value, decimals)
+}
+
+/// `value` rounded to `decimals` (0..=9) places, without trailing zeros.
+fn format_without_zeros(value: f32, decimals: i32) -> heapless::String<16> {
     let mut result = format_fixed(value, decimals);
     if decimals > 0 {
         while result.ends_with('0') {
@@ -369,11 +392,30 @@ fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     result
 }
 
+/// Most decimals of the number before the `e`: `f32` has no more digits.
+const MAX_MANTISSA_DECIMALS: i32 = 8;
+
+/// How many digits a label in exponent form gets.
+#[derive(Clone, Copy)]
+enum Digits {
+    /// As many as [`format_trimmed`] gives for this limit
+    Limit(f32),
+    /// Down to the last digit of a tick step with this many
+    /// [`step_decimals`], so that neighbouring ticks differ
+    Step(i32),
+}
+
 /// `value` as `1e11` or `-2.5e-7`, for magnitudes that do not fit a plain
 /// decimal label. `value` must be finite and not zero.
-fn format_scientific(value: f32, limit: f32) -> heapless::String<16> {
+fn format_scientific(value: f32, digits: Digits) -> heapless::String<16> {
     let (mantissa, mut exponent) = decade(value.abs());
-    let mut digits = format_trimmed(mantissa, limit);
+    let mut digits = match digits {
+        Digits::Limit(limit) => format_trimmed(mantissa, limit),
+        Digits::Step(decimals) => format_without_zeros(
+            mantissa,
+            (exponent + decimals).clamp(0, MAX_MANTISSA_DECIMALS),
+        ),
+    };
     if digits == "10" {
         // Rounded up to the next decade
         digits.pop();
@@ -403,7 +445,7 @@ fn format_significant(value: f32, limit: f32) -> heapless::String<16> {
         return heapless::String::try_from(text).unwrap_or_default();
     }
     if magnitude >= 2_147_483_648.0 || (magnitude > 0.0 && magnitude < 1.0e-6) {
-        format_scientific(value, limit)
+        format_scientific(value, Digits::Limit(limit))
     } else {
         format_trimmed(value, limit)
     }
@@ -416,17 +458,30 @@ pub(crate) fn format_short(value: f32) -> heapless::String<16> {
     format_significant(value, TWO_DIGITS)
 }
 
-/// Label of the tick `value` on an axis whose major step needs `decimals`
-/// places, so that all labels of one axis line up: `0.0`, `0.5`, `1.0`.
+/// Label of the tick `value` on an axis whose major step has `decimals`
+/// [`step_decimals`], so that all labels of one axis line up (`0.0`, `0.5`,
+/// `1.0`) and neighbouring ticks never share a label.
 ///
-/// Only labels that read like the plain number are padded; a type with its
+/// Values from 2^31 and steps with more than nine decimals are written in
+/// exponent form with the digits the step needs: `3.454605e9` on an axis in
+/// steps of 5000, where six digits gave `3.45461e9` for two ticks.
+///
+/// Only labels that read like the plain number are changed; a type with its
 /// own [`AxisValue::format`] (a unit, a percentage) keeps its text.
 pub(crate) fn tick_label<T: AxisValue>(value: T, decimals: i32) -> heapless::String<16> {
     let label = value.format();
     let number = value.to_f32();
-    if decimals > 0 && label == number.format() {
+    let exponent_form = number != 0.0
+        && number.is_finite()
+        && (number.abs() >= 2_147_483_648.0 || decimals > MAX_DECIMALS);
+    if !(exponent_form || decimals > 0) || label != number.format() {
+        label
+    } else if exponent_form {
+        format_scientific(number, Digits::Step(decimals))
+    } else if decimals <= MAX_DECIMALS {
         format_fixed(number, decimals)
     } else {
+        // Zero on an axis with tiny steps
         label
     }
 }
