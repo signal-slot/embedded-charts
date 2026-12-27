@@ -128,6 +128,21 @@ grep -v '^RUN scn=\|^END n=[1-9]' "$m5fail" >"$tmp/m5only.log"
 # Other ERR lines outside a block.
 sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/otherr.log"
 
+# NUL bytes (serial noise), before the last RUN line of the line block and
+# inside its lit=371, which is the value the table prints.
+k=$(grep -n '^RUN scn=line ' "$frdm" | tail -n 1 | cut -d: -f1)
+l=$(sed -n "${k}p" "$frdm")
+{
+    head -n "$((k - 1))" "$frdm"
+    printf '\000'
+    tail -n "+$k" "$frdm"
+} >"$tmp/nulrun.log"
+{
+    head -n "$((k - 1))" "$frdm"
+    printf '%s\000%s\n' "${l%%lit=371*}lit=3" "71${l#*lit=371}"
+    tail -n "+$((k + 1))" "$frdm"
+} >"$tmp/nulvalue.log"
+
 # Every awk on the machine, through an `awk` early in PATH.
 awks=()
 for a in awk gawk mawk nawk original-awk "busybox awk"; do
@@ -293,6 +308,34 @@ for a in "${awks[@]}"; do
     cp "$tmp/out" "$tmp/barecr"
     run "the same log with LF" 1 "${t[@]}" "$tmp/barecr-lf.log"
     if cmp -s "$tmp/out" "$tmp/barecr"; then pass "bare CR and LF agree"; else fail "bare CR and LF differ"; fi
+
+    # --------------------------------------------------------------- NUL bytes
+    "${t[@]}" "$frdm" >"$tmp/clean"
+    for x in nulrun nulvalue; do
+        run "$x" 2 "${t[@]}" "$tmp/$x.log"
+        if grep -qF -- "log '$tmp/$x.log' has NUL bytes" "$tmp/err" &&
+            grep -qF -- "tr -d '\000'" "$tmp/err" && [ ! -s "$tmp/out" ]; then
+            pass "$x: the message names the file and the removal command"
+        else
+            fail "$x: wrong message, or a report was printed"
+        fi
+        tr -d '\000' <"$tmp/$x.log" >"$tmp/$x-clean.log"
+        run "$x without the NUL" 0 "${t[@]}" "$tmp/$x-clean.log"
+        if cmp -s "$tmp/out" "$tmp/clean"; then
+            pass "$x: same tables as the fixture"
+        else
+            fail "$x: tables differ from the fixture"
+        fi
+    done
+    run "NUL in the second log" 2 "${t[@]}" "$m5" "$tmp/nulrun.log"
+    # A redirected standard input is checked and then still read in full.
+    run "NUL on standard input" 2 "${t[@]}" /dev/stdin <"$tmp/nulvalue.log"
+    run "clean standard input" 0 "${t[@]}" /dev/stdin <"$frdm"
+    if cmp -s "$tmp/out" "$tmp/clean"; then
+        pass "standard input: same tables"
+    else
+        fail "standard input: tables differ"
+    fi
 
     # Every awk prints the same report.
     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
