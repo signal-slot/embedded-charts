@@ -99,6 +99,8 @@ case "$kernel" in
     */paths/*) rows 10 p "fnv=00000000 lit=1" ;;
     */stack-usage) rows 3 b "fnv=00000000 lit=1" ;;
     */stack-usage-charts) rows 15 s "fnv=00000000 lit=1" ;;
+    */stack-usage-charts-parts) ;; # its rows are counted in the 15 above
+    */stack-usage-charts-*) rows 1 "${kernel##*-}" "fnv=00000000 lit=1" ;;
     */stack-usage-data) rows 34 s "check=00000000" ;;
 esac
 echo DONE
