@@ -1,0 +1,394 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index b5559f6..09f2ed9 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -1,6 +1,8 @@
+ //! Tick generation algorithms for axes.
+ 
+-use crate::axes::traits::{nice_decade_step, AxisValue, Tick, TickGenerator};
++use crate::axes::traits::{
++    fraction_label, nice_decade_step, push_digits, AxisValue, Tick, TickGenerator,
++};
+ use crate::math::{floor_f32, Math, NumericConversion};
+ use heapless::Vec;
+ 
+@@ -470,44 +472,7 @@ impl TickGenerator<f32> for LogTickGenerator {
+                 break;
+             }
+             if value >= min && value <= max {
+-                // Simple no_std formatting
+-                let mut label = heapless::String::new();
+-                if value >= 1000.0 {
+-                    let k_val = (value / 1000.0) as i32;
+-                    // Simple integer to string conversion
+-                    let mut val = k_val;
+-                    let mut digits = heapless::Vec::<u8, 8>::new();
+-                    if val == 0 {
+-                        let _ = digits.push(b'0');
+-                    } else {
+-                        while val > 0 {
+-                            let _ = digits.push((val % 10) as u8 + b'0');
+-                            val /= 10;
+-                        }
+-                    }
+-                    for &digit in digits.iter().rev() {
+-                        let _ = label.push(digit as char);
+-                    }
+-                    let _ = label.push('k');
+-                } else if value >= 1.0 {
+-                    let int_val = value as i32;
+-                    let mut val = int_val;
+-                    let mut digits = heapless::Vec::<u8, 8>::new();
+-                    if val == 0 {
+-                        let _ = digits.push(b'0');
+-                    } else {
+-                        while val > 0 {
+-                            let _ = digits.push((val % 10) as u8 + b'0');
+-                            val /= 10;
+-                        }
+-                    }
+-                    for &digit in digits.iter().rev() {
+-                        let _ = label.push(digit as char);
+-                    }
+-                } else {
+-                    // For small values, just show "0.x"
+-                    let _ = label.push_str("0.1");
+-                }
++                let label = log_label(value);
+ 
+                 let _ = ticks.push(Tick {
+                     value,
+@@ -535,6 +500,53 @@ impl Default for LogTickGenerator {
+     }
+ }
+ 
++/// The label of a logarithmic tick. `value` is above 0.
++///
++/// Whole thousands are shortened ("5k"), other values are shown like
++/// [`AxisValue::format`]. Values that would not fit, or that would lose their
++/// digits, use an exponent ("1e15", "2.5e-8").
++fn log_label(value: f32) -> heapless::String<16> {
++    let mut label = heapless::String::new();
++    if !value.is_finite() {
++        let _ = label.push_str("inf");
++        return label;
++    }
++    if !(5.0e-7..1.0e15).contains(&value) {
++        let (mut mantissa, mut exponent) = (value, 0i32);
++        while mantissa >= 10.0 {
++            mantissa /= 10.0;
++            exponent += 1;
++        }
++        while mantissa < 1.0 {
++            mantissa *= 10.0;
++            exponent -= 1;
++        }
++        // Three decimals: the divisions above are not exact.
++        let mut rounded = (mantissa * 1000.0 + 0.5) as i32;
++        if rounded >= 10_000 {
++            rounded = 1000;
++            exponent += 1;
++        }
++        let _ = label.push_str(&(rounded as f32 / 1000.0).format());
++        let _ = label.push('e');
++        let _ = label.push_str(&exponent.format());
++        return label;
++    }
++
++    if let Some(fraction) = fraction_label(value) {
++        return fraction;
++    }
++    // Whole, and below 1e15 here
++    let thousands = value / 1000.0;
++    if value >= 1000.0 && fraction_label(thousands).is_none() {
++        push_digits(&mut label, thousands as u64, 1);
++        let _ = label.push('k');
++    } else {
++        push_digits(&mut label, value as u64, 1);
++    }
++    label
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/axes/traits.rs b/src/axes/traits.rs
+index acb63a9..11f71bf 100644
+--- a/src/axes/traits.rs
++++ b/src/axes/traits.rs
+@@ -240,58 +240,8 @@ impl AxisValue for f32 {
+     }
+ 
+     fn format(&self) -> heapless::String<16> {
+-        // Simple formatting for no_std
+-        let self_num = self.to_number();
+-        let fract_part = self_num - Math::floor(self_num);
+-        let zero = 0.0f32.to_number();
+-
+-        if fract_part == zero {
+-            // Integer formatting
+-            let int_val = *self as i32;
+-            let mut result = heapless::String::new();
+-            if int_val == 0 {
+-                let _ = result.push('0');
+-            } else {
+-                // `unsigned_abs`: `abs` overflows for values that saturate
+-                // to i32::MIN.
+-                let mut val = int_val.unsigned_abs();
+-                let mut digits = heapless::Vec::<u8, 16>::new();
+-                while val > 0 {
+-                    let _ = digits.push((val % 10) as u8 + b'0');
+-                    val /= 10;
+-                }
+-                if int_val < 0 {
+-                    let _ = result.push('-');
+-                }
+-                for &digit in digits.iter().rev() {
+-                    let _ = result.push(digit as char);
+-                }
+-            }
+-            result
+-        } else {
+-            // For floating point, just show as integer for simplicity in no_std
+-            let int_val = *self as i32;
+-            let mut result = heapless::String::new();
+-            if int_val == 0 {
+-                let _ = result.push('0');
+-            } else {
+-                // `unsigned_abs`: `abs` overflows for values that saturate
+-                // to i32::MIN.
+-                let mut val = int_val.unsigned_abs();
+-                let mut digits = heapless::Vec::<u8, 16>::new();
+-                while val > 0 {
+-                    let _ = digits.push((val % 10) as u8 + b'0');
+-                    val /= 10;
+-                }
+-                if int_val < 0 {
+-                    let _ = result.push('-');
+-                }
+-                for &digit in digits.iter().rev() {
+-                    let _ = result.push(digit as char);
+-                }
+-            }
+-            result
+-        }
++        // A whole number (and NaN or an infinity) is shown as an `i32`.
++        fraction_label(*self).unwrap_or_else(|| (*self as i32).format())
+     }
+ }
+ 
+@@ -335,6 +285,76 @@ impl AxisValue for i32 {
+     }
+ }
+ 
++/// The label of a finite `value` that has a fraction, `None` for any other.
++///
++/// Shows six significant digits, never fewer than two or more than ten
++/// decimals, without trailing zeros: 0.5, 42.7, 100000.5. A value that rounds
++/// to zero is "0", without a sign.
++///
++/// Integer arithmetic on the bits of the `f32`: exact with every maths
++/// backend, and without the code size of `core`'s float formatting.
++pub(crate) fn fraction_label(value: f32) -> Option<heapless::String<16>> {
++    let bits = value.to_bits();
++    let exponent = (bits >> 23) & 0xff;
++    let fraction_bits = bits & 0x007f_ffff;
++    let mantissa = u64::from(if exponent == 0 {
++        fraction_bits
++    } else {
++        fraction_bits | 0x0080_0000
++    });
++    // `value` is `mantissa / 2^shift`. From exponent 150 on (which includes
++    // NaN and the infinities) there is no fraction.
++    let shift = 150u32.checked_sub(exponent.max(1))?;
++    if mantissa == 0 || mantissa.trailing_zeros() >= shift {
++        return None;
++    }
++
++    // `mantissa` has 24 bits and `scale` at most 34: no overflow.
++    let mut decimals = 2;
++    let mut scale = 100u64;
++    while decimals < 10 && (mantissa * scale) >> shift.min(63) < 100_000 {
++        decimals += 1;
++        scale *= 10;
++    }
++    let rounded = if shift < 63 {
++        (mantissa * scale + (1 << (shift - 1))) >> shift
++    } else {
++        0
++    };
++
++    let mut label = heapless::String::new();
++    if rounded != 0 && value < 0.0 {
++        let _ = label.push('-');
++    }
++    push_digits(&mut label, rounded / scale, 1);
++    let fraction = rounded % scale;
++    if fraction != 0 {
++        let _ = label.push('.');
++        push_digits(&mut label, fraction, decimals);
++        while label.ends_with('0') {
++            let _ = label.pop();
++        }
++    }
++    Some(label)
++}
++
++/// Appends `number` in decimal, with leading zeros up to `width` digits.
++pub(crate) fn push_digits(label: &mut heapless::String<16>, mut number: u64, width: usize) {
++    let mut digits = [b'0'; 20];
++    let mut len = 0;
++    for digit in digits.iter_mut() {
++        if number == 0 && len >= width {
++            break;
++        }
++        *digit = b'0' + (number % 10) as u8;
++        number /= 10;
++        len += 1;
++    }
++    for &digit in digits.iter().take(len).rev() {
++        let _ = label.push(char::from(digit));
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/tests/axes_ticks_comprehensive.rs b/tests/axes_ticks_comprehensive.rs
+index e51e674..e7d2c02 100644
+--- a/tests/axes_ticks_comprehensive.rs
++++ b/tests/axes_ticks_comprehensive.rs
+@@ -347,7 +347,9 @@ fn test_log_tick_generator_label_formatting() {
+             if tick.value >= 1000.0 {
+                 assert!(label_str.contains('k')); // Should use 'k' suffix
+             } else if tick.value < 1.0 {
+-                assert!(label_str == "0.1"); // Small values
++                // Small values: the label says the value
++                let shown: f32 = label_str.parse().unwrap();
++                assert!((shown - tick.value).abs() <= tick.value * 1.0e-5);
+             } else {
+                 // Should be integer format
+                 assert!(!label_str.contains('.'));
+diff --git a/tests/axes_ticks_coverage_improvement.rs b/tests/axes_ticks_coverage_improvement.rs
+index a52adde..681cbb1 100644
+--- a/tests/axes_ticks_coverage_improvement.rs
++++ b/tests/axes_ticks_coverage_improvement.rs
+@@ -277,7 +277,9 @@ fn test_log_tick_generator_label_formatting() {
+     assert!(small_tick.is_some());
+     if let Some(tick) = small_tick {
+         if let Some(ref label) = tick.label {
+-            assert!(label.contains("0.1"));
++            // Within what six significant digits keep
++            let shown: f32 = label.parse().unwrap();
++            assert!((shown - tick.value).abs() <= tick.value * 1.0e-5);
+         }
+     }
+ }
+diff --git a/tests/axes_traits_comprehensive.rs b/tests/axes_traits_comprehensive.rs
+index 7610ad0..c37462e 100644
+--- a/tests/axes_traits_comprehensive.rs
++++ b/tests/axes_traits_comprehensive.rs
+@@ -27,9 +27,9 @@ fn test_axis_value_f32_comprehensive() {
+     assert_eq!(42.0f32.format(), "42");
+     assert_eq!((-42.0f32).format(), "-42");
+ 
+-    // Test fractional values (truncated in no_std)
+-    assert_eq!(42.7f32.format(), "42");
+-    assert_eq!((-42.7f32).format(), "-42");
++    // Test fractional values
++    assert_eq!(42.7f32.format(), "42.7");
++    assert_eq!((-42.7f32).format(), "-42.7");
+ }
+ 
+ #[test]
+@@ -69,7 +69,7 @@ fn test_axis_value_edge_cases() {
+     // Test very small f32 values
+     let small = 0.00001f32;
+     assert_eq!(small.to_f32(), 0.00001);
+-    assert_eq!(small.format(), "0"); // Fractional part truncated
++    assert_eq!(small.format(), "0.00001");
+ 
+     // Test special float values
+     let inf = f32::INFINITY;
+diff --git a/tests/axis_tick_labels.rs b/tests/axis_tick_labels.rs
+new file mode 100644
+index 0000000..1aee293
+--- /dev/null
++++ b/tests/axis_tick_labels.rs
+@@ -0,0 +1,76 @@
++//! A tick's label must say the tick's value.
++
++use embedded_charts::axes::{AxisValue, LogTickGenerator, TickGenerator};
++
++/// The number a label stands for.
++fn parse(label: &str) -> f64 {
++    match label.strip_suffix('k') {
++        Some(thousands) => thousands.parse::<f64>().unwrap() * 1000.0,
++        None => label.parse().unwrap(),
++    }
++}
++
++fn assert_labels(base: f32, min: f32, max: f32) {
++    let ticks = LogTickGenerator::with_base(base).generate_ticks(min, max, 32);
++    for tick in &ticks {
++        let label = tick.label.as_deref().unwrap();
++        let value = f64::from(tick.value);
++        assert!(
++            (parse(label) - value).abs() <= value * 2.0e-3,
++            "base {base}, {min:e}..{max:e}: {value:e} is labelled {label:?}"
++        );
++    }
++}
++
++#[test]
++fn a_fraction_is_shown() {
++    for (value, label) in [
++        (0.5, "0.5"),
++        (-0.5, "-0.5"),
++        (2.5, "2.5"),
++        (0.05, "0.05"),
++        (0.001, "0.001"),
++        (0.3, "0.3"),
++        (-42.7, "-42.7"),
++        (1000.05, "1000.05"),
++        (100_000.5, "100000.5"),
++        (-1_234_567.5, "-1234567.5"),
++        (1.0 / 3.0, "0.333333"),
++        (2.0e-10, "0.0000000002"),
++    ] {
++        assert_eq!((value as f32).format(), label);
++    }
++}
++
++#[test]
++fn rounding_reaches_a_whole_number_or_zero_without_a_sign() {
++    assert_eq!(0.999_999_94f32.format(), "1");
++    assert_eq!((-0.999_999_94f32).format(), "-1");
++    assert_eq!((-1.0e-12f32).format(), "0");
++    assert_eq!(f32::from_bits(1).format(), "0");
++}
++
++#[test]
++fn logarithmic_labels_below_one() {
++    assert_labels(10.0, 0.01, 1.0);
++    assert_labels(10.0, 1.0e-6, 1.0e-3);
++    assert_labels(2.0, 0.1, 1.0);
++}
++
++#[test]
++fn logarithmic_labels_of_a_thousand_and_more() {
++    assert_labels(2.0, 1000.0, 5000.0);
++    assert_labels(core::f32::consts::E, 1000.0, 3000.0);
++}
++
++#[test]
++fn logarithmic_labels_of_large_values() {
++    assert_labels(10.0, 1.0e6, 1.0e13);
++}
++
++#[test]
++fn logarithmic_labels_with_an_exponent() {
++    assert_labels(10.0, 1.0e-9, 1.0e-7);
++    assert_labels(10.0, 1.0e15, 1.0e20);
++    assert_labels(2.0, 1.0e30, f32::MAX);
++}
