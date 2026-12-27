@@ -71,6 +71,28 @@ impl Scenario {
             dec(sink, u64::from(self.radius));
         }
     }
+
+    /// The config [`draw_pie`] passes to the chart: the same values as
+    /// `chart.config()` of a `PieChart::builder()` chart without a title
+    /// (`tests/pie_config.rs` compares every field).
+    ///
+    /// It is not taken from the chart because the compiler cannot see that
+    /// the chart's own title is `None`, and would link the title's text
+    /// drawing and font: about 5 KB of flash that never runs. For the same
+    /// reason it is a reference to a constant: with a config built on the
+    /// stack the text drawing stays in the image.
+    #[must_use]
+    pub const fn pie_config<C: PixelColor + 'static>() -> &'static ChartConfig<C> {
+        const {
+            &ChartConfig {
+                title: None,
+                background_color: None,
+                margins: Margins::all(10),
+                show_grid: false,
+                grid_color: None,
+            }
+        }
+    }
 }
 
 const BARS: [f32; 6] = [30.0, 50.0, 20.0, 60.0, 40.0, 55.0];
@@ -162,7 +184,7 @@ where
         Ok(chart) => chart
             .draw(
                 black_box(&data),
-                chart.config(),
+                Scenario::pie_config(),
                 profile.pie_viewport,
                 black_box(target),
             )
