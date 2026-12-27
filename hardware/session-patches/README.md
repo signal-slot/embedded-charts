@@ -10,7 +10,8 @@ host reference, and the run-mode tests use fake tools. No board was used.
 
 Made for `main` at `b0995fb` (2026-12-26). Checked against `main` at `d6257b8`
 (2026-12-27), with 03 and 04 remade after `ea6d0f1` changed how a CR-separated
-log is read.
+log is read. 07 was remade at `252c986`, after `37d059d7` rewrote "Image
+sizes" in `SHIELD.md`; the new text is the same. All nine patches apply there.
 
 ## Apply and check
 
@@ -25,7 +26,9 @@ hardware/session-patches/check-patches.sh [commit]      # default: HEAD
 to a copy of the commit under `$TMPDIR` and runs the three self-tests there. It
 also checks that each new case fails without its script patch, that a good log
 of each board passes both scripts, and that shellcheck is silent. It takes about
-two minutes, because the mock test waits for timeouts. A patch that has landed
+two minutes, because the mock test waits for timeouts. The mock test builds
+chart-bench in a target directory of its own, and the script checks that it did.
+A patch that has landed
 is a `note`. It exits 0 if all is well, 1 if a check failed and 2 if it could
 not run (no such commit, or the host reference does not build). Delete this
 directory when all have landed.
@@ -111,6 +114,8 @@ One log may still hold both boards. The column "Camera label confirmed" becomes
   commands say that they start in the repository root. The size table stays as a
   record of commit `ef98978`, and the command for today's size comes first.
 - `SHIELD.md`: the size table is replaced by the command that prints the sizes.
+  This includes the figures of `95f90c8` that `37d059d7` put there (default
+  28660, shield 33500); 09 adds the later ones of `bcdae5d`.
 - `render/README.md`: pie is `fnv=5aa5e979 fb=0a974213 lit=1522`.
 
 ## 09: image sizes of `bcdae5d`
@@ -119,7 +124,9 @@ Apply after 06 and 07, whose text it extends. Dated figures of older commits
 stay; those of `bcdae5d` are added beside them. **None of these numbers was
 measured on a board.** They are link-time sizes of host builds of 2026-12-27
 (rustc 1.100.1 and 1.88.0; esp rustc 1.100.0-nightly `860c29730`, espflash
-4.7.0). The build directory can move them by a few bytes.
+4.7.0). The build directory can move them by a few bytes. All figures in the
+table below were built again at `252c986` with the same toolchains, and are the
+same there.
 
 | Number | Command, from the repository root |
 |---|---|
