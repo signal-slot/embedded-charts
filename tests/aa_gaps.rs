@@ -286,9 +286,45 @@ fn narrow_half_turn_and_nearly_full_sectors_match_the_documented_coverage() {
     }
 }
 
+/// The red level of every pixel of a `SIDE` x `SIDE` target at the origin, row
+/// by row. For pictures too large to compare through a [`Picture`].
+struct Grid(Vec<u8>);
+
+impl Grid {
+    const SIDE: usize = 408;
+}
+
+impl OriginDimensions for Grid {
+    fn size(&self) -> Size {
+        Size::new_equal(Self::SIDE as u32)
+    }
+}
+
+impl DrawTarget for Grid {
+    type Color = Rgb888;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb888>>,
+    {
+        for Pixel(p, c) in pixels {
+            let (x, y) = (p.x as usize, p.y as usize);
+            if x < Self::SIDE && y < Self::SIDE {
+                self.0[y * Self::SIDE + x] = c.r();
+            }
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn sector_mirrored_in_the_diagonal_is_the_mirrored_sector() {
-    let full = |start, end| sector(408, (204.0, 204.0), 200.0, start, end).px;
+    let full = |start, end| {
+        let mut t = Grid(vec![0; Grid::SIDE * Grid::SIDE]);
+        fill_aa_sector((204.0, 204.0), 200.0, 0.0, start, end, FG, &aa(), &mut t).unwrap();
+        t.0
+    };
     let mut worst = 0;
     for i in 0..72 {
         let s = i as f32 * TAU / 72.0 + 0.013;
@@ -297,9 +333,10 @@ fn sector_mirrored_in_the_diagonal_is_the_mirrored_sector() {
         // Screen y points down, so swapping x and y turns angle θ into
         // 3π/2 - θ.
         let b = full(3.0 * FRAC_PI_2 - e, 3.0 * FRAC_PI_2 - s);
-        for y in 0..408 {
-            for x in 0..408 {
-                worst = worst.max(level(&a, x, y).abs_diff(level(&b, y, x)));
+        for (y, row) in a.chunks(Grid::SIDE).enumerate() {
+            let column = b[y..].iter().step_by(Grid::SIDE);
+            for (&va, &vb) in row.iter().zip(column) {
+                worst = worst.max(va.abs_diff(vb));
             }
         }
     }
