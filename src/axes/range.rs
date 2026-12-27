@@ -3,7 +3,7 @@
 //! This module provides functions for calculating intuitive and visually appealing
 //! axis ranges based on data bounds. The goal is to create axis ranges that:
 //! - Start from meaningful values (often 0 for positive data)
-//! - Extend slightly beyond the data to provide visual breathing room
+//! - Contain all of the data, often with some room to spare
 //! - Use "nice" step sizes that are easy to read (1, 2, 5, 10, etc.)
 //! - Accommodate proper tick placement
 
@@ -17,7 +17,8 @@ pub struct RangeCalculationConfig {
     /// Target number of major ticks (default: 5)
     pub target_tick_count: usize,
     /// Threshold for starting from zero (default: 0.3)
-    /// If min value is less than max * threshold, start from 0
+    /// For data with `min >= 0` and `max > 0`: start from 0 if
+    /// `min <= max * threshold`
     pub zero_threshold: f32,
     /// Margin factor for negative data (default: 1.1)
     pub negative_margin: f32,
@@ -71,6 +72,10 @@ impl RangeCalculationConfig {
 ///
 /// This function takes a minimum and maximum value and returns a "nice" range
 /// that is visually appealing and mathematically convenient.
+///
+/// Equal limits give `(0.0, 1.0)` for zero, else the range between 0 and 1.2
+/// times the value. If `max` is below `min`, the two are returned swapped,
+/// without rounding.
 ///
 /// # Arguments
 ///
