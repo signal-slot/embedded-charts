@@ -25,10 +25,15 @@
 # "# Conflicts:") are left out too. Markers, trailers and revert lines in a
 # code block are not read.
 #
+# A marker with its text on the same line, as in "Changelog (breaking): text", is
+# not read; a warning names the commit. The subject, lines in a code block and
+# indented lines of an entry are not meant here.
+#
 # Known limits of telling a trailer from the text of an entry:
 #  - A "Word-word:" line that is the last line of an entry after a blank line,
 #    or a last line that starts "Fixes:" (also Closes:, Resolves:, Refs:,
-#    Link:, Cc:, Bug:), is read as a trailer and left out.
+#    Link:, Cc:, Bug:), is read as a trailer and left out. The latter is named in
+#    a warning when it stands right below the text of the entry.
 #  - A "Word-word:" trailer that does not end in "-by:" or "-Id:" and stands
 #    right below the last bullet, with no blank line, stays in the entry.
 #
@@ -38,8 +43,9 @@
 # commits is printed once.
 #
 # stderr gets warnings (a marker without a bullet or one that is not read, a
-# breaking commit without a breaking entry, a reverted commit whose entry is
-# still listed, swapped range ends) and the commits that changed
+# line right below an entry that is left out as a trailer, a breaking commit
+# without a breaking entry, a reverted commit whose entry is still listed,
+# swapped range ends) and the commits that changed
 # docs/CHANGELOG.md themselves, whose lines are already in the file. Warnings do
 # not change the exit status: 0, also without any entry, 1 for an invalid range
 # or a shallow clone that cuts it off and 2 for wrong usage.
@@ -196,9 +202,16 @@ awk -v ids="$ids" '
     }
   }
 
-  # Warns about a line that was probably meant as a marker.
-  function near_miss(i,    low, j) {
+  # Warns about a line that was probably meant as a marker. "open" says that the
+  # line is in an entry, where an indented line is its text.
+  function near_miss(i, open,    low, j) {
     low = tolower(line[i])
+    # The text on the line of the marker.
+    if (i > 1 && !(open && line[i] ~ /^[ \t]/) &&
+        low ~ /^[ \t]*(#+ )?[*_]*changelog ?(\(breaking( change)?\))? ?[*_]* ?:[*_]*[ \t]*[^ \t*_]/) {
+      warn("has a line \"" line[i] "\" that is not read as a marker")
+      return
+    }
     if (low !~ /^(#+ )?[*_]*changelog ?(\(breaking( change)?\))? ?[*_]*:?[*_]*$/ &&
         low !~ /^[ \t]+changelog ?\(breaking/ &&
         line[i] !~ /^    Changelog:$/)
@@ -210,9 +223,13 @@ awk -v ids="$ids" '
   }
 
   # Stores the entry that runs from line "first" to line "last".
-  function store(first, last, breaking,    i, start, marker, text, key, dropped) {
+  function store(first, last, breaking,    i, start, marker, text, key, dropped, end) {
     marker = breaking ? "Changelog (breaking):" : "Changelog:"
-    last = closing(first, last)
+    end = closing(first, last)
+    # Right below the text of the entry, it may be its last line, wrapped.
+    if (end < last && end >= first && !blank(line[end]) && footer_name(line[end + 1]))
+      warn("has a line \"" line[end + 1] "\" that is left out of the entry as a trailer")
+    last = end
     for (i = first; i <= last; i++) {
       if (line[i] ~ /^ ? ? ?[-*+][ \t]+[^ \t]/) {
         start = i
@@ -281,7 +298,7 @@ awk -v ids="$ids" '
         continue
       }
       if (!(i in fenced))
-        near_miss(i)
+        near_miss(i, open)
       if (!(i in fenced) && line[i] ~ /^This reverts commit [0-9a-f]+/) {
         target = line[i]
         sub(/^This reverts commit /, "", target)
