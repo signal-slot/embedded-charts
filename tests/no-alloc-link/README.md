@@ -78,6 +78,11 @@ handler, a small 1-bit frame buffer and an `Rgb565` checksum target.
 
 Exit status 0 means passed. Any other status means failed or not run.
 
+The nightly (`scripts/ci/nightly.sh`) runs `check-coverage-selftest.sh`,
+`check-backends.sh`, `check-backends-selftest.sh` and `check-negative.sh`; only
+the weekly set (Mondays or by hand) gives the first one `--all`. It also runs
+`check-coverage.sh` for `thumbv7m-none-eabi` and `riscv32imc-unknown-none-elf`.
+
 ### `check-coverage.sh`: are the modules still in the images?
 
 ```sh
