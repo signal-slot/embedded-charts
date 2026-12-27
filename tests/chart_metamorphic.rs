@@ -696,7 +696,6 @@ mod pie {
     metamorphic!(CASES, translation: &SIZES, containment: HOLDING, scaling: &SIZES);
 
     #[test]
-    #[ignore = "pie draws its fixed radius outside a smaller viewport (ROBUSTNESS R2)"]
     fn containment_in_a_viewport_smaller_than_the_radius() {
         check_containment(CASES, SMALLER);
     }
