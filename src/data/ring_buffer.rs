@@ -205,6 +205,9 @@ impl DataBounds {
     }
 
     /// Extend the bounds to every point of `points`
+    ///
+    /// Not inlined, as a rescan calls it four times.
+    #[inline(never)]
     fn include_all(&mut self, points: &[Point2D]) {
         for point in points {
             self.include(point);
@@ -297,7 +300,13 @@ impl BoundsCache {
             // Leaving out this many costs the fewest visits per removal: about
             // `len / older` for this scan and `older / 2` for the ones between.
             // It is never more than `len`.
-            let older = (2 * stored.len()).isqrt();
+            //
+            // The square root is counted up, as `isqrt` links a table and, on
+            // chips without a divider, a division. The scan is longer anyway.
+            let mut older = 0;
+            while (older + 1) * (older + 1) <= 2 * stored.len() {
+                older += 1;
+            }
             self.older = older as u32;
         }
         let in_front = front.len().min(self.older as usize);
@@ -479,7 +488,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
             // Buffer full, overwrite oldest
             let oldest = self.write_pos as usize;
             evicted = Some(core::mem::replace(&mut self.data[oldest], value));
-            self.write_pos = ((oldest + 1) % N) as u32;
+            let next = oldest + 1;
+            self.write_pos = if next == N { 0 } else { next as u32 };
         }
 
         // Update statistics
