@@ -13,7 +13,9 @@
 # Exits non-zero on a different, missing or blank picture, a byte the decoder
 # does not know, a panic and a timeout. No expected checksum is stored.
 #
-# Needs: qemu-system-arm, timeout, the Rust target thumbv6m-none-eabi.
+# A second run in the same checkout waits for the first one and says so.
+#
+# Needs: qemu-system-arm, timeout, flock, the Rust target thumbv6m-none-eabi.
 # QEMU_TIMEOUT sets the limit of one host or emulator run in seconds (default
 # 60; a run takes less than one).
 set -euo pipefail
@@ -30,10 +32,12 @@ pictures=("ssd1306 line" "ssd1306 bar" "ssd1306 pie"
 # It would move the host program.
 unset CARGO_BUILD_TARGET
 
-command -v qemu-system-arm >/dev/null || {
-    echo "check.sh: qemu-system-arm not found" >&2
-    exit 2
-}
+for tool in qemu-system-arm flock; do
+    command -v "$tool" >/dev/null || {
+        echo "check.sh: $tool not found" >&2
+        exit 2
+    }
+done
 
 # The name the BACKEND line carries.
 backend_name() {
@@ -263,11 +267,20 @@ self_test() {
     return "$status"
 }
 
-case ${1:-} in
-"") check ;;
---self-test) self_test ;;
+case "$#:${1:-}" in
+0: | 1:) mode=check ;;
+1:--self-test) mode=self_test ;;
 *)
     echo "usage: check.sh [--self-test]" >&2
     exit 2
     ;;
 esac
+mkdir -p "$here/target"
+# Two checks at once would remove and rebuild each other's programs. Each of the
+# time limits starts with its program, so none of them counts the waiting.
+exec 9>"$here/target/check.lock"
+if ! flock -n 9; then
+    echo "check.sh: waiting for another check.sh in this checkout" >&2
+    flock 9
+fi
+"$mode"
