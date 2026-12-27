@@ -163,6 +163,9 @@ publish = false
 embedded-charts = { path = "$toml_root", default-features = false }
 EOF
     table dependencies | grep -E '^(embedded-graphics|heapless)[ \t]*='
+    # Tests also name types of `fixed`. It is optional in the library, but the
+    # outside crate needs it under every backend that such a file builds for.
+    table dependencies | grep -E '^fixed[ \t]*=' | sed -E 's/,[ \t]*optional[ \t]*=[ \t]*true//'
     table dev-dependencies | grep -E '^proptest[ \t]*='
     printf '\n[features]\n'
     forward_features
