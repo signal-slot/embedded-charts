@@ -1,0 +1,42 @@
+[package]
+name = "no-std-run-drivers"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Draws the board examples' charts through the ssd1306 and mipidsi drivers on a simulated bus, on an emulated Cortex-M and on the host"
+
+[features]
+default = ["floating-point"]
+# The maths backend; pick exactly one. Neither enables `std` of embedded-charts.
+floating-point = ["embedded-charts/no_std"]
+integer-math = ["embedded-charts/integer-math"]
+# Lets the emulator image take the name of a deliberate fault from QEMU's
+# semihosting command line, for `check.sh --self-test`.
+inject = []
+
+[dependencies]
+# The features of examples/boards/*/Cargo.toml, without the maths backend.
+embedded-charts = { path = "../../..", default-features = false, features = [
+    "line",
+    "bar",
+    "pie",
+] }
+embedded-graphics = { version = "0.8", default-features = false }
+embedded-hal = "1.0"
+# The versions that the examples' Cargo.lock files name.
+mipidsi = "0.10"
+ssd1306 = "0.10"
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# As in the examples.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
