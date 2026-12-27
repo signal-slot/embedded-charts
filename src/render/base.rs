@@ -1,9 +1,13 @@
 //! Rendering utilities for chart components.
 
 use crate::error::{RenderError, RenderResult};
-use crate::style::{FillStyle, GradientDirection, LineStyle, StrokeStyle};
+use crate::style::{
+    FillPattern, FillStyle, GradientDirection, LineStyle, LinearGradient, PatternFill,
+    RadialGradient, StrokeStyle,
+};
 use embedded_graphics::{
     draw_target::DrawTarget,
+    pixelcolor::BinaryColor,
     prelude::*,
     primitives::{Circle, Line, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle},
 };
@@ -13,6 +17,344 @@ use embedded_graphics::{
 #[allow(unused_imports)]
 #[cfg(not(feature = "std"))]
 use crate::math::f32ops::F32Ops;
+
+/// `n / d`, or 0 (the first stop) for a gradient that is only one pixel long.
+fn gradient_position(n: u32, d: u32) -> f32 {
+    if d == 0 {
+        0.0
+    } else {
+        n as f32 / d as f32
+    }
+}
+
+/// Fill `area` with one `fill_contiguous` call per row.
+///
+/// `color_at` gets coordinates relative to `bounds`, which contains `area`. It is
+/// asked once per `step` pixels of a row, for the top-left pixel of each
+/// `step` x `step` block, and must return `Some` for every pixel.
+fn fill_rows<C, D>(
+    area: &Rectangle,
+    bounds: &Rectangle,
+    step: u32,
+    color_at: impl Fn(u32, u32) -> Option<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let offset = area.top_left - bounds.top_left;
+    let (left, top) = (offset.x.max(0) as u32, offset.y.max(0) as u32);
+    for row in 0..area.size.height {
+        let y = (top + row) / step * step;
+        let mut color = None;
+        let colors = (left..left + area.size.width).filter_map(|x| {
+            let in_block = x % step;
+            if in_block == 0 || x == left {
+                color = color_at(x - in_block, y);
+            }
+            color
+        });
+        target.fill_contiguous(
+            &Rectangle::new(
+                area.top_left + Point::new(0, row as i32),
+                Size::new(area.size.width, 1),
+            ),
+            colors,
+        )?;
+    }
+    Ok(())
+}
+
+/// Geometry of a linear gradient that spans `bounds`.
+struct LinearSpan {
+    bounds: Rectangle,
+    direction: GradientDirection,
+    /// Block size of diagonal gradients
+    step: u32,
+}
+
+impl LinearSpan {
+    /// Fill the rectangle `area` inside the bounds: one call per column for a
+    /// horizontal gradient, one per row for the others.
+    fn fill_rect<C, D>(
+        &self,
+        area: &Rectangle,
+        color_at: impl Fn(f32) -> Option<C>,
+        target: &mut D,
+    ) -> Result<(), D::Error>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if self.direction != GradientDirection::Horizontal {
+            return self.fill_rows(area, color_at, target);
+        }
+        if area.is_zero_sized() {
+            return Ok(());
+        }
+        let left = (area.top_left.x - self.bounds.top_left.x).max(0) as u32;
+        for column in 0..area.size.width {
+            let t = gradient_position(left + column, self.bounds.size.width - 1);
+            if let Some(color) = color_at(t) {
+                target.fill_solid(
+                    &Rectangle::new(
+                        area.top_left + Point::new(column as i32, 0),
+                        Size::new(1, area.size.height),
+                    ),
+                    color,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fill `area` inside the bounds with one call per row.
+    fn fill_rows<C, D>(
+        &self,
+        area: &Rectangle,
+        color_at: impl Fn(f32) -> Option<C>,
+        target: &mut D,
+    ) -> Result<(), D::Error>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if area.is_zero_sized() {
+            return Ok(());
+        }
+        // Not empty, because it contains `area`.
+        let Size { width, height } = self.bounds.size;
+        let diagonal = width - 1 + (height - 1);
+        match self.direction {
+            GradientDirection::Horizontal => fill_rows(
+                area,
+                &self.bounds,
+                1,
+                |x, _| color_at(gradient_position(x, width - 1)),
+                target,
+            ),
+            GradientDirection::Vertical => {
+                let top = (area.top_left.y - self.bounds.top_left.y).max(0) as u32;
+                for row in 0..area.size.height {
+                    if let Some(color) = color_at(gradient_position(top + row, height - 1)) {
+                        target.fill_solid(
+                            &Rectangle::new(
+                                area.top_left + Point::new(0, row as i32),
+                                Size::new(area.size.width, 1),
+                            ),
+                            color,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            GradientDirection::Diagonal => fill_rows(
+                area,
+                &self.bounds,
+                self.step,
+                |x, y| color_at(gradient_position(x + y, diagonal)),
+                target,
+            ),
+            GradientDirection::ReverseDiagonal => fill_rows(
+                area,
+                &self.bounds,
+                self.step,
+                |x, y| {
+                    color_at(gradient_position(
+                        (width - 1).saturating_sub(x) + y,
+                        diagonal,
+                    ))
+                },
+                target,
+            ),
+        }
+    }
+}
+
+/// Geometry of a radial gradient that spans `bounds`.
+struct RadialSpan {
+    bounds: Rectangle,
+    /// Centre relative to the top-left corner of the bounds
+    center: Point,
+    /// Distance from the centre to the farthest corner
+    max_dist: f32,
+    /// Block size
+    step: u32,
+}
+
+impl RadialSpan {
+    /// `center` is in percent of the bounds, as in `RadialGradient`.
+    fn new(bounds: Rectangle, center: Point, step: u32) -> Self {
+        let (width, height) = (bounds.size.width as i32, bounds.size.height as i32);
+        let center = if bounds.size == Size::new(1, 1) {
+            // A single pixel has the first colour wherever the centre is.
+            Point::zero()
+        } else {
+            Point::new(width * center.x / 100, height * center.y / 100)
+        };
+        let max_dx = center.x.abs().max((width - center.x).abs()) as f32;
+        let max_dy = center.y.abs().max((height - center.y).abs()) as f32;
+        Self {
+            bounds,
+            center,
+            max_dist: (max_dx * max_dx + max_dy * max_dy).sqrt(),
+            step,
+        }
+    }
+
+    /// Fill `area` inside the bounds with one call per row.
+    fn fill_rows<C, D>(
+        &self,
+        area: &Rectangle,
+        color_at: impl Fn(f32) -> Option<C>,
+        target: &mut D,
+    ) -> Result<(), D::Error>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if area.is_zero_sized() {
+            return Ok(());
+        }
+        fill_rows(
+            area,
+            &self.bounds,
+            self.step,
+            |x, y| {
+                let dx = (x as i32 - self.center.x) as f32;
+                let dy = (y as i32 - self.center.y) as f32;
+                let dist = (dx * dx + dy * dy).sqrt();
+                color_at((dist / self.max_dist).clamp(0.0, 1.0))
+            },
+            target,
+        )
+    }
+}
+
+/// A gradient or pattern fill laid out over the bounding box of a shape.
+enum ShapeFill<'a, C: PixelColor> {
+    Linear(&'a LinearGradient<C>, LinearSpan),
+    Radial(&'a RadialGradient<C>, RadialSpan),
+    Pattern(&'a PatternFill<C>, Rectangle),
+}
+
+impl<'a, C: PixelColor> ShapeFill<'a, C> {
+    /// `None` for a solid fill and for a gradient with fewer than two stops,
+    /// which has no colours to draw.
+    fn new(fill_style: &'a FillStyle<C>, bounds: Rectangle) -> Option<Self> {
+        match &fill_style.pattern {
+            FillPattern::Solid(_) => None,
+            FillPattern::LinearGradient(gradient) => gradient.is_valid().then(|| {
+                // Coarser blocks for large diagonal gradients
+                let Size { width, height } = bounds.size;
+                let step = if width.saturating_add(height) > 102 {
+                    2
+                } else {
+                    1
+                };
+                Self::Linear(
+                    gradient,
+                    LinearSpan {
+                        bounds,
+                        direction: gradient.direction(),
+                        step,
+                    },
+                )
+            }),
+            FillPattern::RadialGradient(gradient) => gradient
+                .is_valid()
+                .then(|| Self::Radial(gradient, RadialSpan::new(bounds, gradient.center(), 1))),
+            FillPattern::Pattern(pattern) => Some(Self::Pattern(pattern, bounds)),
+        }
+    }
+
+    /// Fill a rectangle inside the bounds.
+    fn fill_rect<D>(&self, area: &Rectangle, target: &mut D) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        match self {
+            Self::Linear(gradient, span) => span.fill_rect(area, |t| gradient.color_at(t), target),
+            _ => self.fill_rows(area, target),
+        }
+    }
+
+    /// Fill an area inside the bounds with one call per row.
+    fn fill_rows<D>(&self, area: &Rectangle, target: &mut D) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        match self {
+            Self::Linear(gradient, span) => span.fill_rows(area, |t| gradient.color_at(t), target),
+            Self::Radial(gradient, span) => {
+                span.fill_rows(area, |t| gradient.color_at_distance(t), target)
+            }
+            Self::Pattern(pattern, bounds) => fill_rows(
+                area,
+                bounds,
+                1,
+                |x, y| Some(pattern.color_at(x as i32, y as i32)),
+                target,
+            ),
+        }
+    }
+}
+
+/// Turns the runs of a styled primitive into fill and stroke calls on `target`:
+/// `On` runs go to `fill`, `Off` runs are drawn in the stroke colour. The filled
+/// pixels are therefore the ones a solid fill of the same primitive has.
+struct FillTarget<'a, D: DrawTarget, F> {
+    target: &'a mut D,
+    fill: F,
+    stroke: Option<D::Color>,
+}
+
+impl<D: DrawTarget, F> Dimensions for FillTarget<'_, D, F> {
+    fn bounding_box(&self) -> Rectangle {
+        self.target.bounding_box()
+    }
+}
+
+impl<D, F> DrawTarget for FillTarget<'_, D, F>
+where
+    D: DrawTarget,
+    F: Fn(&Rectangle, &mut D) -> Result<(), D::Error>,
+{
+    type Color = BinaryColor;
+    type Error = D::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<BinaryColor>>,
+    {
+        for Pixel(point, color) in pixels {
+            self.fill_solid(&Rectangle::new(point, Size::new(1, 1)), color)?;
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: BinaryColor) -> Result<(), Self::Error> {
+        match (color, self.stroke) {
+            (BinaryColor::On, _) => (self.fill)(area, self.target),
+            (BinaryColor::Off, Some(stroke)) => self.target.fill_solid(area, stroke),
+            (BinaryColor::Off, None) => Ok(()),
+        }
+    }
+}
+
+/// Style that draws the fill `On` and the stroke `Off`, for [`FillTarget`].
+fn fill_target_style<C: PixelColor>(
+    stroke_style: Option<&StrokeStyle<C>>,
+) -> PrimitiveStyle<BinaryColor> {
+    let mut builder = PrimitiveStyleBuilder::new().fill_color(BinaryColor::On);
+    if let Some(stroke) = stroke_style {
+        builder = builder
+            .stroke_color(BinaryColor::Off)
+            .stroke_width(stroke.width);
+    }
+    builder.build()
+}
 
 /// Main renderer for chart components
 pub struct ChartRenderer;
@@ -75,29 +417,21 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        use crate::style::FillPattern;
-
-        match &fill_style.pattern {
-            FillPattern::Solid(color) => {
-                let primitive_style = PrimitiveStyle::with_fill(*color);
-                rect.into_styled(primitive_style)
-                    .draw(target)
-                    .map_err(|_| RenderError::DrawingFailed)?;
-            }
-            FillPattern::LinearGradient(gradient) => {
-                Self::draw_linear_gradient_rect(rect, gradient, target)?;
-            }
-            FillPattern::RadialGradient(gradient) => {
-                Self::draw_radial_gradient_rect(rect, gradient, target)?;
-            }
-            FillPattern::Pattern(pattern) => {
-                Self::draw_pattern_rect(rect, pattern, target)?;
-            }
+        if let Some(color) = fill_style.solid_color() {
+            rect.into_styled(PrimitiveStyle::with_fill(color))
+                .draw(target)
+                .map_err(|_| RenderError::DrawingFailed)?;
+        } else if let Some(fill) = ShapeFill::new(fill_style, rect) {
+            fill.fill_rect(&rect, target)
+                .map_err(|_| RenderError::DrawingFailed)?;
         }
         Ok(())
     }
 
     /// Draw a rectangle with stroke and optional fill
+    ///
+    /// A gradient or pattern spans the whole rectangle and covers the pixels a
+    /// solid fill covers; the stroke is on top.
     pub fn draw_rectangle<C, D>(
         rect: Rectangle,
         stroke_style: Option<&StrokeStyle<C>>,
@@ -108,6 +442,10 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
+        if let Some(fill) = fill_style.filter(|fill| fill.solid_color().is_none()) {
+            return Self::draw_rectangle_pattern(rect, stroke_style, fill, target);
+        }
+
         let mut style_builder = PrimitiveStyleBuilder::new();
 
         if let Some(fill) = fill_style {
@@ -129,7 +467,37 @@ impl ChartRenderer {
         Ok(())
     }
 
+    /// Draw a rectangle with a gradient or pattern fill
+    ///
+    /// Not inlined, so that solid fills do not pay for its stack frame.
+    #[inline(never)]
+    fn draw_rectangle_pattern<C, D>(
+        rect: Rectangle,
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_style: &FillStyle<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let fill = ShapeFill::new(fill_style, rect);
+        rect.into_styled(fill_target_style(stroke_style))
+            .draw(&mut FillTarget {
+                target,
+                fill: |area: &Rectangle, target: &mut D| match &fill {
+                    Some(fill) => fill.fill_rect(area, target),
+                    None => Ok(()),
+                },
+                stroke: stroke_style.map(|stroke| stroke.color),
+            })
+            .map_err(|_| RenderError::DrawingFailed)
+    }
+
     /// Draw a circle
+    ///
+    /// A gradient or pattern spans the bounding box of the circle and covers the
+    /// pixels a solid fill covers; the stroke is on top.
     pub fn draw_circle<C, D>(
         center: Point,
         radius: u32,
@@ -141,6 +509,15 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
+        let circle = Circle::new(
+            Point::new(center.x - radius as i32, center.y - radius as i32),
+            radius * 2,
+        );
+
+        if let Some(fill) = fill_style.filter(|fill| fill.solid_color().is_none()) {
+            return Self::draw_circle_pattern(circle, stroke_style, fill, target);
+        }
+
         let mut style_builder = PrimitiveStyleBuilder::new();
 
         if let Some(fill) = fill_style {
@@ -155,17 +532,40 @@ impl ChartRenderer {
                 .stroke_width(stroke.width);
         }
 
-        let circle = Circle::new(
-            Point::new(center.x - radius as i32, center.y - radius as i32),
-            radius * 2,
-        );
-
         circle
             .into_styled(style_builder.build())
             .draw(target)
             .map_err(|_| RenderError::DrawingFailed)?;
 
         Ok(())
+    }
+
+    /// Draw a circle with a gradient or pattern fill
+    ///
+    /// Not inlined, so that solid fills do not pay for its stack frame.
+    #[inline(never)]
+    fn draw_circle_pattern<C, D>(
+        circle: Circle,
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_style: &FillStyle<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let fill = ShapeFill::new(fill_style, circle.bounding_box());
+        circle
+            .into_styled(fill_target_style(stroke_style))
+            .draw(&mut FillTarget {
+                target,
+                fill: |area: &Rectangle, target: &mut D| match &fill {
+                    Some(fill) => fill.fill_rows(area, target),
+                    None => Ok(()),
+                },
+                stroke: stroke_style.map(|stroke| stroke.color),
+            })
+            .map_err(|_| RenderError::DrawingFailed)
     }
 
     /// Draw a grid
@@ -210,173 +610,6 @@ impl ChartRenderer {
         Self::draw_filled_rectangle(area, &fill_style, target)
     }
 
-    /// Draw a rectangle filled with a linear gradient
-    fn draw_linear_gradient_rect<C, D, const N: usize>(
-        rect: Rectangle,
-        gradient: &crate::style::LinearGradient<C, N>,
-        target: &mut D,
-    ) -> RenderResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        if !gradient.is_valid() {
-            return Ok(());
-        }
-
-        match gradient.direction() {
-            GradientDirection::Horizontal => {
-                // Draw vertical lines with interpolated colors
-                for x in 0..rect.size.width {
-                    let t = x as f32 / (rect.size.width - 1) as f32;
-                    if let Some(color) = gradient.color_at(t) {
-                        let line_start = Point::new(rect.top_left.x + x as i32, rect.top_left.y);
-                        target
-                            .fill_solid(
-                                &Rectangle::new(line_start, Size::new(1, rect.size.height)),
-                                color,
-                            )
-                            .map_err(|_| RenderError::DrawingFailed)?;
-                    }
-                }
-            }
-            GradientDirection::Vertical => {
-                // Draw horizontal lines with interpolated colors
-                for y in 0..rect.size.height {
-                    let t = y as f32 / (rect.size.height - 1) as f32;
-                    if let Some(color) = gradient.color_at(t) {
-                        Self::draw_horizontal_line(
-                            Point::new(rect.top_left.x, rect.top_left.y + y as i32),
-                            rect.size.width,
-                            color,
-                            target,
-                        )?;
-                    }
-                }
-            }
-            GradientDirection::Diagonal | GradientDirection::ReverseDiagonal => {
-                // Use the same diagonal line approach as the optimized version
-                let total = rect.size.width + rect.size.height - 2;
-                let step_size = if total > 100 { 2 } else { 1 }; // Skip pixels for large gradients
-
-                for y in (0..rect.size.height).step_by(step_size as usize) {
-                    for x in (0..rect.size.width).step_by(step_size as usize) {
-                        let t = if gradient.direction() == GradientDirection::Diagonal {
-                            (x + y) as f32 / total as f32
-                        } else {
-                            (rect.size.width - 1 - x + y) as f32 / total as f32
-                        };
-
-                        if let Some(color) = gradient.color_at(t) {
-                            // Draw a small filled rectangle instead of single pixel
-                            let pixel_rect = Rectangle::new(
-                                Point::new(rect.top_left.x + x as i32, rect.top_left.y + y as i32),
-                                Size::new(step_size, step_size),
-                            );
-                            pixel_rect
-                                .into_styled(PrimitiveStyle::with_fill(color))
-                                .draw(target)
-                                .map_err(|_| RenderError::DrawingFailed)?;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Draw a rectangle filled with a radial gradient
-    fn draw_radial_gradient_rect<C, D, const N: usize>(
-        rect: Rectangle,
-        gradient: &crate::style::RadialGradient<C, N>,
-        target: &mut D,
-    ) -> RenderResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        if !gradient.is_valid() {
-            return Ok(());
-        }
-
-        let center = gradient.center();
-        let center_x = rect.top_left.x + (rect.size.width as i32 * center.x / 100);
-        let center_y = rect.top_left.y + (rect.size.height as i32 * center.y / 100);
-
-        // Calculate maximum distance from center to corners
-        let max_dist = {
-            let dx1 = (rect.top_left.x - center_x).abs();
-            let dx2 = (rect.top_left.x + rect.size.width as i32 - center_x).abs();
-            let dy1 = (rect.top_left.y - center_y).abs();
-            let dy2 = (rect.top_left.y + rect.size.height as i32 - center_y).abs();
-            let max_dx = dx1.max(dx2) as f32;
-            let max_dy = dy1.max(dy2) as f32;
-            (max_dx * max_dx + max_dy * max_dy).sqrt()
-        };
-
-        // One fill_contiguous call per row; the colours match the per-pixel loop.
-        // `is_valid()` guarantees `color_at_distance` returns `Some`.
-        for y in 0..rect.size.height {
-            let py = rect.top_left.y + y as i32;
-            let dy = (py - center_y) as f32;
-            let colors = (0..rect.size.width).filter_map(|x| {
-                let dx = (rect.top_left.x + x as i32 - center_x) as f32;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let t = (dist / max_dist).clamp(0.0, 1.0);
-                gradient.color_at_distance(t)
-            });
-            let row = Rectangle::new(
-                Point::new(rect.top_left.x, py),
-                Size::new(rect.size.width, 1),
-            );
-            target
-                .fill_contiguous(&row, colors)
-                .map_err(|_| RenderError::DrawingFailed)?;
-        }
-        Ok(())
-    }
-
-    /// Draw a rectangle filled with a pattern
-    fn draw_pattern_rect<C, D>(
-        rect: Rectangle,
-        pattern: &crate::style::PatternFill<C>,
-        target: &mut D,
-    ) -> RenderResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        // One fill_contiguous call per row.
-        for y in 0..rect.size.height {
-            let colors = (0..rect.size.width).map(|x| pattern.color_at(x as i32, y as i32));
-            let row = Rectangle::new(
-                Point::new(rect.top_left.x, rect.top_left.y + y as i32),
-                Size::new(rect.size.width, 1),
-            );
-            target
-                .fill_contiguous(&row, colors)
-                .map_err(|_| RenderError::DrawingFailed)?;
-        }
-        Ok(())
-    }
-
-    /// Draw a horizontal line (optimized for gradient rendering)
-    fn draw_horizontal_line<C, D>(
-        start: Point,
-        width: u32,
-        color: C,
-        target: &mut D,
-    ) -> RenderResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        target
-            .fill_solid(&Rectangle::new(start, Size::new(width, 1)), color)
-            .map_err(|_| RenderError::DrawingFailed)?;
-        Ok(())
-    }
-
     /// Draw a rectangle filled with a linear gradient (Rgb565 optimized version)
     #[cfg(feature = "color-support")]
     pub fn draw_linear_gradient_rect_rgb565<D, const N: usize>(
@@ -393,64 +626,13 @@ impl ChartRenderer {
             return Ok(());
         }
 
-        match gradient.direction() {
-            GradientDirection::Horizontal => {
-                // Draw vertical lines with interpolated colors
-                for x in 0..rect.size.width {
-                    let t = x as f32 / (rect.size.width - 1) as f32;
-                    if let Some(color) = gradient.interpolated_color_at(t) {
-                        let line_start = Point::new(rect.top_left.x + x as i32, rect.top_left.y);
-                        target
-                            .fill_solid(
-                                &Rectangle::new(line_start, Size::new(1, rect.size.height)),
-                                color,
-                            )
-                            .map_err(|_| RenderError::DrawingFailed)?;
-                    }
-                }
-            }
-            GradientDirection::Vertical => {
-                // Draw horizontal lines with interpolated colors
-                for y in 0..rect.size.height {
-                    let t = y as f32 / (rect.size.height - 1) as f32;
-                    if let Some(color) = gradient.interpolated_color_at(t) {
-                        Self::draw_horizontal_line(
-                            Point::new(rect.top_left.x, rect.top_left.y + y as i32),
-                            rect.size.width,
-                            color,
-                            target,
-                        )?;
-                    }
-                }
-            }
-            GradientDirection::Diagonal | GradientDirection::ReverseDiagonal => {
-                // Draw diagonal gradient using small rectangles
-                let step = 3; // Size of each rectangle
-
-                for y in (0..rect.size.height).step_by(step) {
-                    for x in (0..rect.size.width).step_by(step) {
-                        // Calculate position along diagonal
-                        let t = if gradient.direction() == GradientDirection::Diagonal {
-                            (x + y) as f32 / (rect.size.width + rect.size.height - 2) as f32
-                        } else {
-                            (rect.size.width - 1 - x + y) as f32
-                                / (rect.size.width + rect.size.height - 2) as f32
-                        };
-
-                        if let Some(color) = gradient.interpolated_color_at(t) {
-                            Rectangle::new(
-                                Point::new(rect.top_left.x + x as i32, rect.top_left.y + y as i32),
-                                Size::new(step as u32, step as u32),
-                            )
-                            .into_styled(PrimitiveStyle::with_fill(color))
-                            .draw(target)
-                            .map_err(|_| RenderError::DrawingFailed)?;
-                        }
-                    }
-                }
-            }
+        LinearSpan {
+            bounds: rect,
+            direction: gradient.direction(),
+            step: 3,
         }
-        Ok(())
+        .fill_rect(&rect, |t| gradient.interpolated_color_at(t), target)
+        .map_err(|_| RenderError::DrawingFailed)
     }
 
     /// Draw a rectangle filled with a radial gradient (Rgb565 optimized version)
@@ -469,46 +651,14 @@ impl ChartRenderer {
             return Ok(());
         }
 
-        let center = gradient.center();
-        let center_x = rect.top_left.x + (rect.size.width as i32 * center.x / 100);
-        let center_y = rect.top_left.y + (rect.size.height as i32 * center.y / 100);
-
-        // Calculate maximum distance from center to corners
-        let max_dist = {
-            let dx1 = (rect.top_left.x - center_x).abs();
-            let dx2 = (rect.top_left.x + rect.size.width as i32 - center_x).abs();
-            let dy1 = (rect.top_left.y - center_y).abs();
-            let dy2 = (rect.top_left.y + rect.size.height as i32 - center_y).abs();
-            let max_dx = dx1.max(dx2) as f32;
-            let max_dy = dy1.max(dy2) as f32;
-            (max_dx * max_dx + max_dy * max_dy).sqrt()
-        };
-
-        // Draw radial gradient using filled rectangles for better performance
-        // We'll use a lower resolution for speed
-        let step_size = 3;
-
-        for y in (0..rect.size.height).step_by(step_size) {
-            for x in (0..rect.size.width).step_by(step_size) {
-                let px = rect.top_left.x + x as i32;
-                let py = rect.top_left.y + y as i32;
-                let dx = (px - center_x) as f32;
-                let dy = (py - center_y) as f32;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let t = (dist / max_dist).clamp(0.0, 1.0);
-
-                if let Some(color) = gradient.interpolated_color_at_distance(t) {
-                    Rectangle::new(
-                        Point::new(px, py),
-                        Size::new(step_size as u32, step_size as u32),
-                    )
-                    .into_styled(PrimitiveStyle::with_fill(color))
-                    .draw(target)
-                    .map_err(|_| RenderError::DrawingFailed)?;
-                }
-            }
-        }
-        Ok(())
+        // 3x3 blocks of one colour for speed
+        RadialSpan::new(rect, gradient.center(), 3)
+            .fill_rows(
+                &rect,
+                |t| gradient.interpolated_color_at_distance(t),
+                target,
+            )
+            .map_err(|_| RenderError::DrawingFailed)
     }
 }
 
@@ -672,12 +822,39 @@ pub struct PrimitiveRenderer;
 
 impl PrimitiveRenderer {
     /// Draw a triangle
+    ///
+    /// A gradient or pattern spans the bounding box of the three points, covers
+    /// the pixels a solid fill covers and has the stroke on top. A solid fill is
+    /// drawn over the inner half of the stroke.
+    // Inlined so that a caller with a solid fill drops the gradient code; otherwise
+    // the style stays in the caller's stack frame.
+    #[inline(always)]
     pub fn draw_triangle<C, D>(
         p1: Point,
         p2: Point,
         p3: Point,
         stroke_style: Option<&StrokeStyle<C>>,
         fill_style: Option<&FillStyle<C>>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let fill_color = fill_style.and_then(FillStyle::solid_color);
+        if let (Some(fill), None) = (fill_style, fill_color) {
+            Self::fill_triangle_pattern(p1, p2, p3, fill, target)?;
+        }
+        Self::draw_solid_triangle(p1, p2, p3, stroke_style, fill_color, target)
+    }
+
+    /// Draw a triangle with a solid fill colour or none
+    fn draw_solid_triangle<C, D>(
+        p1: Point,
+        p2: Point,
+        p3: Point,
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_color: Option<C>,
         target: &mut D,
     ) -> RenderResult<()>
     where
@@ -694,15 +871,38 @@ impl PrimitiveRenderer {
         }
 
         // Fill triangle using scanline algorithm
-        if let Some(fill) = fill_style {
-            Self::fill_triangle(p1, p2, p3, fill, target)?;
+        if let Some(color) = fill_color {
+            Self::fill_triangle(p1, p2, p3, color, target)?;
         }
 
         Ok(())
     }
 
-    /// Fill a triangle using scanline algorithm
+    /// Fill a triangle with a solid colour using scanline algorithm
     fn fill_triangle<C, D>(
+        p1: Point,
+        p2: Point,
+        p3: Point,
+        color: C,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let points = Self::sort_by_y([p1, p2, p3]);
+        for y in Self::triangle_rows(points) {
+            let (min_x, max_x) = Self::triangle_span(points, y);
+            Self::draw_horizontal_line(min_x, max_x, y, color, target)?;
+        }
+        Ok(())
+    }
+
+    /// Fill a triangle with a gradient or pattern
+    ///
+    /// Not inlined, so that solid fills do not pay for its stack frame.
+    #[inline(never)]
+    fn fill_triangle_pattern<C, D>(
         p1: Point,
         p2: Point,
         p3: Point,
@@ -713,8 +913,56 @@ impl PrimitiveRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        // Sort points by Y coordinate (p1.y <= p2.y <= p3.y)
-        let mut points = [p1, p2, p3];
+        let bounds = Rectangle::with_corners(
+            p1.component_min(p2).component_min(p3),
+            p1.component_max(p2).component_max(p3),
+        );
+        let Some(fill) = ShapeFill::new(fill_style, bounds) else {
+            return Ok(());
+        };
+        let points = Self::sort_by_y([p1, p2, p3]);
+        for y in Self::triangle_rows(points) {
+            let (min_x, max_x) = Self::triangle_span(points, y);
+            Self::fill_span(min_x, max_x, y, &fill, target)?;
+        }
+        Ok(())
+    }
+
+    /// Draw a diamond with one gradient or pattern across both halves
+    ///
+    /// Not inlined, so that solid fills do not pay for its stack frame.
+    #[inline(never)]
+    fn draw_diamond_pattern<C, D>(
+        [top, right, bottom, left]: [Point; 4],
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_style: &FillStyle<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let bounds =
+            Rectangle::with_corners(Point::new(left.x, top.y), Point::new(right.x, bottom.y));
+        if let Some(fill) = ShapeFill::new(fill_style, bounds) {
+            // The halves share the centre column, so each row is a single run.
+            for y in top.y..=bottom.y {
+                let (min_x, _) = Self::triangle_span([top, left, bottom], y);
+                let (_, max_x) = Self::triangle_span([top, right, bottom], y);
+                Self::fill_span(min_x, max_x, y, &fill, target)?;
+            }
+        }
+        if let Some(stroke) = stroke_style {
+            let line_style = LineStyle::solid(stroke.color).width(stroke.width);
+            for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
+                ChartRenderer::draw_line(start, end, &line_style, target)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sort the corners of a triangle by Y coordinate
+    fn sort_by_y(mut points: [Point; 3]) -> [Point; 3] {
         // Manual sorting for no_std compatibility
         if points[0].y > points[1].y {
             points.swap(0, 1);
@@ -725,57 +973,62 @@ impl PrimitiveRenderer {
         if points[0].y > points[1].y {
             points.swap(0, 1);
         }
-        let [top, mid, bottom] = points;
+        points
+    }
 
-        // Handle degenerate cases
+    /// Rows a filled triangle covers. The bottom row of a triangle with a flat
+    /// bottom edge is not filled.
+    fn triangle_rows([top, mid, bottom]: [Point; 3]) -> core::ops::RangeInclusive<i32> {
+        if mid.y == bottom.y && top.y != bottom.y {
+            top.y..=bottom.y - 1
+        } else {
+            top.y..=bottom.y
+        }
+    }
+
+    /// First and last pixel of a filled triangle in row `y`, which must be one of
+    /// its [`triangle_rows`](Self::triangle_rows)
+    fn triangle_span([top, mid, bottom]: [Point; 3], y: i32) -> (i32, i32) {
         if top.y == bottom.y {
             // All points on same horizontal line
-            let min_x = top.x.min(mid.x).min(bottom.x);
-            let max_x = top.x.max(mid.x).max(bottom.x);
-            if let Some(color) = fill_style.solid_color() {
-                Self::draw_horizontal_line(min_x, max_x, top.y, color, target)?;
-            }
-            return Ok(());
+            return (
+                top.x.min(mid.x).min(bottom.x),
+                top.x.max(mid.x).max(bottom.x),
+            );
         }
 
-        // Calculate slopes for the three edges
-        let total_height = bottom.y - top.y;
+        let alpha = (y - top.y) as f32 / (bottom.y - top.y) as f32;
+        let x1 = top.x + ((bottom.x - top.x) as f32 * alpha) as i32;
+        let x2 = if y < mid.y {
+            // Upper part (from top to mid)
+            let beta = (y - top.y) as f32 / (mid.y - top.y) as f32;
+            top.x + ((mid.x - top.x) as f32 * beta) as i32
+        } else {
+            // Lower part (from mid to bottom)
+            let beta = (y - mid.y) as f32 / (bottom.y - mid.y) as f32;
+            mid.x + ((bottom.x - mid.x) as f32 * beta) as i32
+        };
+        (x1.min(x2), x1.max(x2))
+    }
 
-        // Draw upper part of triangle (from top to mid)
-        if mid.y > top.y {
-            let segment_height = mid.y - top.y;
-            for y in top.y..mid.y {
-                let alpha = (y - top.y) as f32 / total_height as f32;
-                let beta = (y - top.y) as f32 / segment_height as f32;
-
-                let x1 = top.x + ((bottom.x - top.x) as f32 * alpha) as i32;
-                let x2 = top.x + ((mid.x - top.x) as f32 * beta) as i32;
-
-                let (min_x, max_x) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
-                if let Some(color) = fill_style.solid_color() {
-                    Self::draw_horizontal_line(min_x, max_x, y, color, target)?;
-                }
-            }
-        }
-
-        // Draw lower part of triangle (from mid to bottom)
-        if bottom.y > mid.y {
-            let segment_height = bottom.y - mid.y;
-            for y in mid.y..=bottom.y {
-                let alpha = (y - top.y) as f32 / total_height as f32;
-                let beta = (y - mid.y) as f32 / segment_height as f32;
-
-                let x1 = top.x + ((bottom.x - top.x) as f32 * alpha) as i32;
-                let x2 = mid.x + ((bottom.x - mid.x) as f32 * beta) as i32;
-
-                let (min_x, max_x) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
-                if let Some(color) = fill_style.solid_color() {
-                    Self::draw_horizontal_line(min_x, max_x, y, color, target)?;
-                }
-            }
-        }
-
-        Ok(())
+    /// Fill the pixels `min_x..=max_x` of row `y`
+    fn fill_span<C, D>(
+        min_x: i32,
+        max_x: i32,
+        y: i32,
+        fill: &ShapeFill<'_, C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let row = Rectangle::new(
+            Point::new(min_x, y),
+            Size::new((max_x - min_x) as u32 + 1, 1),
+        );
+        fill.fill_rows(&row, target)
+            .map_err(|_| RenderError::DrawingFailed)
     }
 
     /// Draw a horizontal line from x1 to x2 at y coordinate
@@ -801,6 +1054,11 @@ impl PrimitiveRenderer {
     }
 
     /// Draw a diamond shape
+    ///
+    /// A gradient or pattern spans the bounding box of the whole diamond, covers
+    /// the pixels a solid fill covers and has the outline stroke on top.
+    // Inlined for the same reason as `draw_triangle`.
+    #[inline(always)]
     pub fn draw_diamond<C, D>(
         center: Point,
         size: u32,
@@ -818,10 +1076,14 @@ impl PrimitiveRenderer {
         let bottom = Point::new(center.x, center.y + half_size);
         let left = Point::new(center.x - half_size, center.y);
 
-        Self::draw_triangle(top, right, bottom, stroke_style, fill_style, target)?;
-        Self::draw_triangle(top, bottom, left, stroke_style, fill_style, target)?;
+        let fill_color = fill_style.and_then(FillStyle::solid_color);
+        if let (Some(fill), None) = (fill_style, fill_color) {
+            let corners = [top, right, bottom, left];
+            return Self::draw_diamond_pattern(corners, stroke_style, fill, target);
+        }
 
-        Ok(())
+        Self::draw_solid_triangle(top, right, bottom, stroke_style, fill_color, target)?;
+        Self::draw_solid_triangle(top, bottom, left, stroke_style, fill_color, target)
     }
 }
 
