@@ -145,22 +145,30 @@ pub struct UnifiedStreamingBuffer<const N: usize> {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct StreamingMetrics {
-    /// Number of accepted data points
+    /// Number of points stored by pushes since the buffer was created, cleared
+    /// or reset, including points that were evicted later.
     pub total_points: u64,
-    /// Number of points lost to the buffer limit: refused pushes and
-    /// overwritten oldest points
+    /// Number of points lost to a full buffer: 1 for each point evicted by a
+    /// push into a full buffer, and 1 for each push refused with
+    /// [`DataError::BufferFull`] (by
+    /// [`memory_threshold`](StreamingConfig::memory_threshold), or because `N`
+    /// is 0).
+    ///
+    /// Points that a [`StreamingDataSource`] rejects (inactive source,
+    /// non-finite value) are not counted, and neither are points removed by
+    /// [`clear`](UnifiedStreamingBuffer::clear) or
+    /// [`reset_with_config`](UnifiedStreamingBuffer::reset_with_config), which
+    /// both set this back to 0.
     pub dropped_points: u64,
     /// Has no effect today: always 0, because no point is removed by age (see
     /// [`StreamingConfig::max_data_age`]).
     pub pruned_points: u64,
-    /// Average update latency in microseconds. Not a measurement: no clock
-    /// is read, and it is 1000 once a point has been accepted.
+    /// Not measured: the library has no microsecond clock, so this is always 0.
     pub avg_latency_us: u32,
-    /// Most bytes of point data in the buffer after an accepted push. Restarts
-    /// on [`clear`](UnifiedStreamingBuffer::clear) and
-    /// [`reset_with_config`](UnifiedStreamingBuffer::reset_with_config).
+    /// Largest number of bytes taken by stored points since the buffer was
+    /// created, cleared or reset.
     pub peak_memory_usage: usize,
-    /// Current update rate (Hz). Always 0.
+    /// Not measured: the buffer has no clock, so this is always 0.0.
     pub current_update_rate: f32,
 }
 
@@ -214,8 +222,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
             self.metrics.dropped_points += 1;
             return Err(ChartError::DataError(DataError::BufferFull));
         }
-        let start_time = self.get_current_time_us();
-
         // Check memory usage
         if self.buffer.memory_stats().utilization_percent() > self.config.memory_threshold {
             self.metrics.dropped_points += 1;
@@ -242,8 +248,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         }
 
         // Update performance metrics
-        let end_time = self.get_current_time_us();
-        self.update_latency_metrics(end_time.wrapping_sub(start_time));
         self.update_memory_metrics();
 
         self.last_update = timestamp;
@@ -358,21 +362,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         }
     }
 
-    /// Update latency metrics
-    fn update_latency_metrics(&mut self, latency_us: u32) {
-        // Simple moving average for latency
-        if self.metrics.avg_latency_us == 0 {
-            self.metrics.avg_latency_us = latency_us;
-        } else {
-            self.metrics.avg_latency_us = (self
-                .metrics
-                .avg_latency_us
-                .saturating_mul(7)
-                .saturating_add(latency_us))
-                / 8;
-        }
-    }
-
     /// Update memory usage metrics
     fn update_memory_metrics(&mut self) {
         let current_usage = self.buffer.memory_stats().used;
@@ -386,12 +375,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         // In a real embedded system, this would use a hardware timer
         // For now, we'll use a simple counter based on updates
         self.metrics.total_points as u32
-    }
-
-    /// Get current time in microseconds (placeholder implementation)
-    fn get_current_time_us(&self) -> u32 {
-        // In a real embedded system, this would use a high-resolution timer
-        self.get_current_time_ms().wrapping_mul(1000)
     }
 }
 
@@ -441,7 +424,9 @@ pub struct PipelineConfig {
     pub sync_mode: SyncMode,
     /// Error recovery strategy
     pub error_recovery: ErrorRecovery,
-    /// Performance monitoring enabled. Has no observable effect.
+    /// Performance monitoring enabled. When false,
+    /// [`update`](StreamingDataPipeline::update) does not set
+    /// [`PipelineMetrics::total_processed`].
     pub monitoring_enabled: bool,
 }
 
@@ -475,15 +460,23 @@ pub enum ErrorRecovery {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct PipelineMetrics {
-    /// Total data points processed across all sources. Always 0.
+    /// Number of points accepted by the current sources as of the last
+    /// [`update`](StreamingDataPipeline::update): the sum of their
+    /// [`total_points`](StreamingMetrics::total_points). It can fall when a
+    /// source is reset. With
+    /// [`monitoring_enabled`](PipelineConfig::monitoring_enabled) false,
+    /// `update` does not set it.
     pub total_processed: u64,
-    /// Number of synchronization events. Always 0.
+    /// Not measured: the pipeline does not synchronize its sources, so this is
+    /// always 0.
     pub sync_events: u64,
-    /// Number of errors encountered. Always 0.
+    /// Not measured: errors are returned to the caller and not counted, so
+    /// this is always 0.
     pub error_count: u64,
-    /// Average pipeline latency. Always 0.
+    /// Not measured: the library has no microsecond clock, so this is always 0.
     pub avg_pipeline_latency_us: u32,
-    /// Current throughput (points per second). Always 0.
+    /// Not measured: the pipeline keeps no elapsed time, so this is always
+    /// 0.0.
     pub throughput_pps: f32,
 }
 
@@ -619,7 +612,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     /// [`current_data`](Self::current_data) stays empty. `delta_time` changes
     /// no data, and the result is always `Ok(false)`.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<bool> {
-        let start_time = self.get_current_time_us();
         let mut updated = false;
 
         // Update animation
@@ -629,8 +621,8 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
 
         // Update metrics if monitoring is enabled
         if self.config.monitoring_enabled {
-            let end_time = self.get_current_time_us();
-            self.update_pipeline_metrics(end_time.wrapping_sub(start_time));
+            self.metrics.total_processed =
+                self.sources.iter().map(|s| s.metrics().total_points).sum();
         }
 
         Ok(updated)
@@ -656,27 +648,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     /// Get number of active sources
     pub fn source_count(&self) -> usize {
         self.sources.len()
-    }
-
-    /// Update pipeline performance metrics
-    fn update_pipeline_metrics(&mut self, latency_us: u32) {
-        // Update average latency using exponential moving average
-        if self.metrics.avg_pipeline_latency_us == 0 {
-            self.metrics.avg_pipeline_latency_us = latency_us;
-        } else {
-            self.metrics.avg_pipeline_latency_us = (self
-                .metrics
-                .avg_pipeline_latency_us
-                .saturating_mul(7)
-                .saturating_add(latency_us))
-                / 8;
-        }
-    }
-
-    /// Get current time in microseconds (placeholder)
-    fn get_current_time_us(&self) -> u32 {
-        // In a real system, this would use hardware timers
-        self.metrics.total_processed as u32
     }
 }
 
@@ -916,7 +887,9 @@ pub struct ManagerConfig {
     ///
     /// Stored, but has no effect.
     pub memory_strategy: MemoryStrategy,
-    /// Performance monitoring level. `Basic` and `Detailed` do the same.
+    /// Performance monitoring level.
+    ///
+    /// Stored, but has no effect.
     pub monitoring_level: MonitoringLevel,
 }
 
@@ -935,14 +908,16 @@ pub enum MemoryStrategy {
 }
 
 /// Performance monitoring level
+///
+/// The manager stores this value, but it has no effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum MonitoringLevel {
-    /// No monitoring
+    /// Stored, but has no effect.
     None,
-    /// Basic metrics only
+    /// Stored, but has no effect.
     Basic,
-    /// Detailed performance tracking
+    /// Stored, but has no effect.
     Detailed,
 }
 
@@ -1012,8 +987,7 @@ pub struct ManagerMetrics {
     pub active_charts: u32,
     /// Number of [`update`](StreamingChartManager::update) calls.
     pub total_updates: u64,
-    /// Average update latency across all charts. Not a measurement: no clock
-    /// is read.
+    /// Not measured: the library has no microsecond clock, so this is always 0.
     pub avg_update_latency_us: u32,
     /// Not measured; always 0.
     pub total_memory_usage: usize,
@@ -1065,6 +1039,8 @@ impl ManagerConfig {
     }
 
     /// Set `monitoring_level`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_monitoring_level(mut self, monitoring_level: MonitoringLevel) -> Self {
         self.monitoring_level = monitoring_level;
@@ -1095,8 +1071,9 @@ impl ChartInstance {
 }
 
 impl SyncState {
-    /// The number of updates before the last synchronizing one. It is a
-    /// count, not a time.
+    /// Not a time: the number of earlier
+    /// [`update`](StreamingChartManager::update) calls (truncated to `u32`)
+    /// at the last update with [`enable_sync`](ManagerConfig::enable_sync) set.
     pub fn last_sync_time(&self) -> u32 {
         self.last_sync_time
     }
@@ -1218,8 +1195,6 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
     ///
     /// No chart is updated and `delta_time` is ignored. Always returns `Ok`.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<()> {
-        let start_time = self.get_current_time_us();
-
         // Update synchronization state if enabled
         if self.config.enable_sync {
             self.update_sync_state(delta_time)?;
@@ -1227,12 +1202,6 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
 
         // Update metrics
         self.metrics.total_updates += 1;
-
-        // Update performance metrics if monitoring is enabled
-        if self.config.monitoring_level != MonitoringLevel::None {
-            let end_time = self.get_current_time_us();
-            self.update_manager_metrics(end_time.wrapping_sub(start_time));
-        }
 
         Ok(())
     }
@@ -1261,29 +1230,9 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         Ok(())
     }
 
-    /// Update manager performance metrics
-    fn update_manager_metrics(&mut self, latency_us: u32) {
-        // Update average latency using exponential moving average
-        if self.metrics.avg_update_latency_us == 0 {
-            self.metrics.avg_update_latency_us = latency_us;
-        } else {
-            self.metrics.avg_update_latency_us = (self
-                .metrics
-                .avg_update_latency_us
-                .saturating_mul(7)
-                .saturating_add(latency_us))
-                / 8;
-        }
-    }
-
     /// Get current time in milliseconds (placeholder)
     fn get_current_time_ms(&self) -> u32 {
         self.metrics.total_updates as u32
-    }
-
-    /// Get current time in microseconds (placeholder)
-    fn get_current_time_us(&self) -> u32 {
-        self.get_current_time_ms().wrapping_mul(1000)
     }
 }
 

@@ -1,8 +1,7 @@
 # A long-running stream: where the line chart stops being right
 
 A device that uses a running sample number as x draws a wrong line chart after a
-while. How soon depends on the maths backend. The streaming buffer's internal
-microsecond counter wraps too, but that changes nothing.
+while. How soon depends on the maths backend.
 
 ```sh
 tests/no-std-run/findings/large-x/check.sh   # all five backends, about 3 minutes
@@ -138,35 +137,29 @@ Caveats:
   `i as f32 * 0.1` (the streaming example in the root `README.md`) was not
   measured.
 
-## The microsecond counter: the wrap changes no result
-
-`UnifiedStreamingBuffer` computes a time as `total_points as u32 * 1000`
-(`src/data/streaming.rs:381-384`, `wrapping_mul`), so it wraps at push
-4 294 968. Its only use that reaches a caller is the difference
-`end_time.wrapping_sub(start_time)` (line 237), which stays 1000 across the wrap.
-There is **no fault and no patch**.
+## A long run of the streaming buffer
 
 `large-x wrap` pushes 4 394 968 samples into two buffers (`push` and
 `push_with_timestamp`) and a `StreamingDataSource`, with integer overflow checks
-on. `counter_us` is computed by the test with the library's formula; the counter
-itself is private.
+on. Nothing changes on the way.
 
 ```text
-AT push=4294968 counter_us=4294967000 total_points=4294968 len=64 avg_latency_us=1000/1000 x=4294904..4294967 columns=108 from=10 to=117
-AT push=4294969 counter_us=704 total_points=4294969 len=64 avg_latency_us=1000/1000 x=4294905..4294968 columns=108 from=10 to=117
-WRAP pushes=4394968 wrap_at_push=4294968 states_checked=4044 avg_latency_us_min=1000 max=1000 result_changed=false
+AT push=4294968 total_points=4294968 dropped_points=4294904 len=64 avg_latency_us=0/0 x=4294904..4294967 columns=108 from=10 to=117
+AT push=4294969 total_points=4294969 dropped_points=4294905 len=64 avg_latency_us=0/0 x=4294905..4294968 columns=108 from=10 to=117
+WRAP pushes=4394968 wrap_at_push=4294968 states_checked=4044 avg_latency_us_min=0 max=0 result_changed=false
 ```
 
-`total_points`, `dropped_points` and the latency were checked after every push;
-the window, the bounds and the picture at every push within 2000 of the wrap and
-every 100 000th push.
+`total_points`, `dropped_points` (the pushes beyond the 64 held) and
+`avg_latency_us` (0: not measured) were checked after every push; the window, the
+bounds and the picture at every push within 2000 of push 4 294 968 and every
+100 000th push.
 
-Not run: 2^32 pushes, where `total_points as u32` itself wraps (13 years at 10
-per second). From the code, the difference is still 1000.
+The run was made for an internal microsecond counter, `total_points * 1000` in
+`u32`, which wrapped at that push. The wrap changed no result. The counter and
+the invented latency of 1000 that came from it have since been removed, and
+`dropped_points`, which stayed 0 then, now counts the evictions.
 
-Seen on the way: `StreamingMetrics::avg_latency_us` is not a measurement. It is
-1000 after every push, although line 153 calls it "Average update latency in
-microseconds".
+Not run: 2^32 pushes (13 years at 10 per second).
 
 ## Where the documentation should say it
 
@@ -187,7 +180,3 @@ The files are held by other work, so these are proposals only.
    > long-running stream pass x relative to the start of the window (within one
    > window at most 32 767 with `fixed-point` and 2 147 483 with
    > `integer-math`).
-
-3. `StreamingMetrics::avg_latency_us` (`src/data/streaming.rs:153`):
-
-   > Not measured: there is no timer, and the value is 1000 after any push.
