@@ -8,8 +8,16 @@ set -euo pipefail
 export LC_ALL=C
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-tmp=$(mktemp -d "${TMPDIR:-$here}/no-backend-selftest.XXXXXX")
+mkdir -p "$here/target"
+tmp=$(mktemp -d "${TMPDIR:-$here/target}/no-backend-selftest.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+# check.sh turns Ctrl-C into a normal exit, so bash would go on without this.
+trap 'exit 130' INT
+
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$here/target/check.lock"
+flock 9
+export NOBACKEND_LOCKED=1
 
 fails=0
 

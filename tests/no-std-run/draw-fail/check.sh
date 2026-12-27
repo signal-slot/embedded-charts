@@ -147,10 +147,10 @@ check_backend() {
     build "$backend" --target "$triple" || return 1
 
     rc=0
-    timeout --kill-after=5 "$limit" "$target_dir/release/draw-fail" >"$host" || rc=$?
+    timeout --foreground --kill-after=5 "$limit" "$target_dir/release/draw-fail" >"$host" || rc=$?
     run_status host "$rc" || bad=1
     rc=0
-    timeout --kill-after=5 "$limit" qemu-system-arm -machine mps2-an385 -cpu cortex-m3 \
+    timeout --foreground --kill-after=5 "$limit" qemu-system-arm -machine mps2-an385 -cpu cortex-m3 \
         -nographic -semihosting-config enable=on,target=native \
         -kernel "$target_dir/$triple/release/draw-fail" >"$image" </dev/null || rc=$?
     run_status target "$rc" || bad=1
@@ -203,8 +203,13 @@ unset DRAW_FAIL_FAULT
 # It would move the host program.
 unset CARGO_BUILD_TARGET
 mkdir -p "$target_dir"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$target_dir/check.lock"
+flock 9
 work=$(mktemp -d "$target_dir/check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# With --foreground above, so that Ctrl-C stops the emulator and the check.
+trap 'exit 130' INT
 
 status=0
 case "${1:-}" in
