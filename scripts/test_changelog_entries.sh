@@ -275,6 +275,16 @@ expect "$work/err" "$warning $typo has a line \" Changelog (breaking):\" that is
   "$warning $typo has a line \"**Changelog:**\" that is not read as a marker" \
   "$warning $typo has a line \"    Changelog:\" that is not read as a marker" "$none"
 
+start_case "revert of a commit with an entry"
+commit 'feat: taken back' '' 'Changelog:' '- Taken back.'
+taken=$id
+commit 'docs: how git words it' '' '```' "This reverts commit $(git rev-parse HEAD)." '```'
+commit 'Revert "feat: taken back"' '' "This reverts commit $(git rev-parse HEAD~1)."
+revert=$id
+run "$base"
+expect "$work/out" '### Added' '' "<!-- commits: $taken -->" '- Taken back.'
+expect "$work/err" "$warning $revert reverts commit $taken, whose entry is still listed"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1
