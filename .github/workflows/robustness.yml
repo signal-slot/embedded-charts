@@ -14,6 +14,8 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   PROPTEST_CASES: 1024
+  # Release builds wrap integer overflow silently; keep the panic in the tests.
+  CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
 
 jobs:
   robustness:
@@ -37,9 +39,9 @@ jobs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        key: ${{ runner.os }}-cargo-robustness-${{ matrix.variant }}-${{ hashFiles('**/Cargo.lock') }}
+        key: ${{ runner.os }}-cargo-robustness-checked-${{ matrix.variant }}-${{ hashFiles('**/Cargo.lock') }}
         restore-keys: |
-          ${{ runner.os }}-cargo-robustness-${{ matrix.variant }}-
+          ${{ runner.os }}-cargo-robustness-checked-${{ matrix.variant }}-
 
     - name: Install system dependencies
       run: |
@@ -50,7 +52,7 @@ jobs:
     - name: Run robustness tests
       run: |
         set -euo pipefail
-        FEATURES="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction"
+        FEATURES="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction,animations"
         tests=()
         for f in tests/robustness_*.rs; do
           f=${f##*/}
