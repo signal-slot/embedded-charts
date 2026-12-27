@@ -303,6 +303,87 @@ where
     }
 }
 
+/// Columns of a row that [`draw_aa_polyline_max`] collects at a time.
+#[cfg(feature = "line")]
+const MAX_CHUNK: usize = 64;
+
+/// [`draw_aa_polyline`] for points that lie close together, such as those of
+/// a smoothed curve: every pixel gets the highest coverage of *any* segment,
+/// and is written once.
+///
+/// [`draw_aa_polyline_iter`] compares a segment with its two neighbours
+/// only, so where points are under a pixel apart, or a polyline comes back
+/// onto itself, a segment further away can overwrite a covered pixel with a
+/// much lower coverage. This one goes row by row instead, holding the
+/// coverage of [`MAX_CHUNK`] columns, and looks at every segment for each.
+#[cfg(feature = "line")]
+pub(crate) fn draw_aa_polyline_max<C, D>(
+    points: &[(f32, f32)],
+    width: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    if width == f32::INFINITY {
+        return Ok(());
+    }
+    let half = (width.max(1.0)) * 0.5;
+    let pad = half + 1.0;
+    let bg = (aa.to_rgb)(aa.background);
+    let fg = (aa.to_rgb)(color);
+    let (clip_x0, clip_y0, clip_x1, clip_y1) = clip_box(target.bounding_box());
+
+    // The segments that reach the clip box, each with its columns and rows.
+    let segments = || {
+        points.windows(2).filter_map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            if ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            let columns = clip_range(a.0.min(b.0), a.0.max(b.0), pad, clip_x0, clip_x1);
+            let rows = clip_range(a.1.min(b.1), a.1.max(b.1), pad, clip_y0, clip_y1);
+            (columns.0 <= columns.1 && rows.0 <= rows.1)
+                .then(|| (columns, rows, near_end_first(a, b)))
+        })
+    };
+    let (top, bottom) = segments().fold((i32::MAX, i32::MIN), |(top, bottom), (_, rows, _)| {
+        (top.min(rows.0), bottom.max(rows.1))
+    });
+
+    for py in top..=bottom {
+        let in_row = || segments().filter(move |(_, rows, _)| rows.0 <= py && py <= rows.1);
+        let mut from = clip_x0;
+        // The next chunk starts at the leftmost column still to be drawn.
+        while let Some(x0) = in_row()
+            .filter(|(columns, _, _)| columns.1 >= from)
+            .map(|(columns, _, _)| columns.0.max(from))
+            .min()
+        {
+            let x1 = x0.saturating_add(MAX_CHUNK as i32 - 1).min(clip_x1);
+            let mut row = [0.0f32; MAX_CHUNK];
+            for (columns, _, (a, b)) in in_row() {
+                for px in columns.0.max(x0)..=columns.1.min(x1) {
+                    // `max` passes over the NaN of an overflowing distance.
+                    let highest = &mut row[(px - x0) as usize];
+                    *highest = highest.max(coverage((px as f32, py as f32), a, b, half));
+                }
+            }
+            // Always spans: a row crosses a dense curve in several places,
+            // and the `draw_iter` that `fill_coverage_row` would batch them
+            // into costs a window set-up per pixel on many displays.
+            let cov = |px: i32| row[(px - x0) as usize];
+            fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, cov)?;
+            // At most `i32::MAX`, see `clip_box`.
+            from = x1 + 1;
+        }
+    }
+    Ok(())
+}
+
 /// Coverage of a pixel at `dist` from the center by a disc of `radius`
 /// (unit-slope ramp across the edge).
 fn outer_coverage(dist: f32, radius: f32) -> f32 {
