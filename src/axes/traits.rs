@@ -318,11 +318,17 @@ fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
     result
 }
 
-/// `value` with at most six significant digits and no trailing zeros. The
-/// integer part is always written in full.
-fn format_trimmed(value: f32) -> heapless::String<16> {
+/// Limit for [`format_significant`]: at most six significant digits.
+const SIX_DIGITS: f32 = 99_999.5;
+
+/// Limit for [`format_significant`]: at most two significant digits.
+const TWO_DIGITS: f32 = 9.95;
+
+/// `value` without trailing zeros. Decimals are added until the digits, read
+/// as an integer, reach `limit`. The integer part is always written in full.
+fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     let mut decimals = 0;
-    while decimals < MAX_DECIMALS && value.abs() * powi_f32(10.0, decimals) < 99_999.5 {
+    while decimals < MAX_DECIMALS && value.abs() * powi_f32(10.0, decimals) < limit {
         decimals += 1;
     }
     let mut result = format_fixed(value, decimals);
@@ -339,16 +345,49 @@ fn format_trimmed(value: f32) -> heapless::String<16> {
 
 /// `value` as `1e11` or `-2.5e-7`, for magnitudes that do not fit a plain
 /// decimal label. `value` must be finite and not zero.
-pub(crate) fn format_scientific(value: f32) -> heapless::String<16> {
-    let (mut mantissa, mut exponent) = decade(value.abs());
-    if mantissa >= 9.999_995 {
-        mantissa = 1.0;
+fn format_scientific(value: f32, limit: f32) -> heapless::String<16> {
+    let (mantissa, mut exponent) = decade(value.abs());
+    let mut digits = format_trimmed(mantissa, limit);
+    if digits == "10" {
+        // Rounded up to the next decade
+        digits.pop();
         exponent += 1;
     }
-    let mut result = format_trimmed(if value < 0.0 { -mantissa } else { mantissa });
+    let mut result = heapless::String::new();
+    if value < 0.0 {
+        let _ = result.push('-');
+    }
+    let _ = result.push_str(digits.as_str());
     let _ = result.push('e');
     let _ = result.push_str(exponent.format().as_str());
     result
+}
+
+/// `value` as a plain number, or as `1e11` outside `1e-6..2^31`.
+fn format_significant(value: f32, limit: f32) -> heapless::String<16> {
+    let magnitude = value.abs();
+    if !magnitude.is_finite() {
+        let text = if value.is_nan() {
+            "NaN"
+        } else if value > 0.0 {
+            "inf"
+        } else {
+            "-inf"
+        };
+        return heapless::String::try_from(text).unwrap_or_default();
+    }
+    if magnitude >= 2_147_483_648.0 || (magnitude > 0.0 && magnitude < 1.0e-6) {
+        format_scientific(value, limit)
+    } else {
+        format_trimmed(value, limit)
+    }
+}
+
+/// `value` with at most two significant digits below 10: `0.05`, `2.5e-7`,
+/// `3e38`. For labels of logarithmic axes, whose ticks are far apart and carry
+/// the rounding errors of the math backend.
+pub(crate) fn format_short(value: f32) -> heapless::String<16> {
+    format_significant(value, TWO_DIGITS)
 }
 
 /// Label of the tick `value` on an axis whose major step needs `decimals`
@@ -381,16 +420,10 @@ impl AxisValue for f32 {
 
     /// At most six significant digits without trailing zeros: `0.5`, `2.75`,
     /// `100`. The integer part is written in full up to the `i32` range;
-    /// larger magnitudes, and those below `1e-6`, are written as `1e11`.
+    /// larger magnitudes, and those below `1e-6`, are written as `1e11`. A
+    /// value that is not finite is written as `NaN`, `inf` or `-inf`.
     fn format(&self) -> heapless::String<16> {
-        let magnitude = self.abs();
-        if magnitude.is_finite()
-            && (magnitude >= 2_147_483_648.0 || (magnitude > 0.0 && magnitude < 1.0e-6))
-        {
-            format_scientific(*self)
-        } else {
-            format_trimmed(*self)
-        }
+        format_significant(*self, SIX_DIGITS)
     }
 }
 
