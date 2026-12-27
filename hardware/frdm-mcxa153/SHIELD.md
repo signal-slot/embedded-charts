@@ -39,15 +39,27 @@ the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
 and `draw_boot` at boot, and one `shield::after_command` call after each
 `dispatch`, all under `#[cfg(feature = "shield")]`.
 
-After every command line that ran a scenario, the firmware calls
+After each command line, the firmware may call
 `frdm_shield::draw_frame(panel, fb, name)` (layout in
-[`../frdm-shield`](../frdm-shield/README.md)). The drawing comes after the
-timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
-output line are the same as in the default image. `name` is the current `scn`
-entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
-`run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
-bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
-MHz, drawn while the next command waits in the RTT down buffer.
+[`../frdm-shield`](../frdm-shield/README.md)). `run_name` in
+[`src/shield/mod.rs`](src/shield/mod.rs) decides from the text of the line
+alone, not from whether the command succeeded. Words are separated by spaces:
+
+- `run <n>` (n = 1..1000, at most four digits, no further word) redraws, and
+  `name` is the current `scn` entry.
+- `run kind=<line|bar|pie>`, with anything after it, redraws, and `name` is the
+  kind.
+- Every other line leaves the panel as it was. That includes `std` and
+  `run reps=2 kind=line`, which do run scenarios.
+
+So some lines that answer `ERR` redraw too, for example `run kind=line n=0`,
+`run kind=bar bogus`, `run  5` (two spaces) and `run 5 ` (trailing space). The
+panel then shows what the frame buffer already held under the new name.
+
+The drawing comes after the timed draw and after the `RUN`/`END` lines, so
+cycles, stack, fnv and every output line are the same as in the default image.
+The blit is one window, about 0.2 s at 6 MHz, drawn while the next command
+waits in the RTT down buffer.
 
 | Command | The panel shows |
 |---|---|
@@ -164,23 +176,22 @@ that line, so the driver sends SWRESET.
 ## Image sizes
 
 Link-time size of `target/thumbv8m.main-none-eabi/release/frdm-mcxa153-measure`
-from `cargo build --release --locked`, as printed by `llvm-size` (rustc
-1.100.1; `./shield-image-check.sh` rebuilds both and prints
-these numbers). These are ELF figures computed on the host at link time,
+from `cargo build --release --locked`, as printed by `llvm-size`, at commit
+`95f90c8` with rustc 1.100.1 (`./shield-image-check.sh` rebuilds both and
+prints these numbers). These are ELF figures computed on the host at link time,
 **not** measurements taken on a board:
 
 | Build | text | data | bss |
 |---|---|---|---|
-| default features (no `shield`), before and after wiring `frdm-shield` | 24380 | 0 | 2256 |
-| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 29260 | 0 | 2256 |
+| default features (no `shield`) | 28660 | 0 | 2256 |
+| `--features shield` (driver, `draw_boot`, `draw_frame`, font) | 33500 | 0 | 2256 |
 
-The shield image is 4880 bytes (4.8 KiB) larger, with no extra static RAM.
-The default image has no `shield`, `frdm_shield` or `St7789` symbols and is
-the same size with the optional dependency in Cargo.lock. Its text+data of
-24380 bytes leaves 4292 bytes under the 28 KiB (28672-byte) flash budget
-cited in `.cargo/config.toml`; the shield image (29260 bytes) is over it.
-(The figure moves with the compiler version; `hardware/README.md` and
-`hardware/MEASURING.md` quote the same 24380/0/2256 for rustc 1.100.1.)
+The shield image is 4840 bytes (4.7 KiB) larger, with no extra static RAM.
+The default image has no `shield`, `frdm_shield` or `St7789` symbols. Its
+text+data leaves only 12 bytes under the 28 KiB (28672-byte) flash budget
+cited in `.cargo/config.toml`; the shield image is 4828 bytes over it. Sizes
+move with the library, the compiler version and, by a few bytes, the build
+directory: rustc 1.101.0 gave the same default size and 33492 with `shield`.
 
 ## Building and flashing (for a person at the board)
 
@@ -240,7 +251,7 @@ RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
 Do not use `RUN_FEATURES=shield`: it also goes to chart-bench's reference
 build, which has no `shield` feature.
 
-The shield image is 4.8 KiB larger than the measurement image. probe-rs
+The shield image is 4.7 KiB larger than the measurement image. probe-rs
 `--preverify` (run.sh) rewrites only the flash sectors that changed. To go
 back to the measurement image, build and flash without `--features shield`.
 
