@@ -106,7 +106,11 @@ pub struct ScaleConfig {
     pub min: f32,
     /// Maximum value of the scale domain
     pub max: f32,
-    /// Stored only: no scale reads it
+    /// Whether a [`LinearScale`] widens its limits to include zero: a `min`
+    /// above zero or a `max` below zero becomes zero.
+    ///
+    /// It has no effect on the other scales. A logarithmic scale cannot contain
+    /// zero, and a [`CustomScale`] maps values with its own functions.
     pub include_zero: bool,
     /// Stored only: no scale reads it, so it does not round or pad `min` and
     /// `max`
@@ -136,7 +140,8 @@ impl ScaleConfig {
         }
     }
 
-    /// Set [`include_zero`](Self::include_zero), which no scale reads
+    /// Set [`include_zero`](Self::include_zero), which only [`LinearScale`]
+    /// reads
     pub fn with_include_zero(mut self, include_zero: bool) -> Self {
         self.include_zero = include_zero;
         self
@@ -174,12 +179,26 @@ pub struct LinearScale {
 impl LinearScale {
     /// Create a new linear scale
     ///
+    /// With [`include_zero`](ScaleConfig::include_zero), the limits are widened
+    /// to include zero, and the scale works with these limits throughout. The
+    /// limits as given are checked first.
+    ///
     /// # Errors
     ///
     /// `InvalidRange` if a limit is NaN or infinite, or if `min` is not below
     /// `max`.
-    pub fn new(config: ScaleConfig) -> ChartResult<Self> {
+    pub fn new(mut config: ScaleConfig) -> ChartResult<Self> {
         check_limits(&config)?;
+
+        // Compared, so that a limit of -0.0 keeps its sign
+        if config.include_zero {
+            if config.min > 0.0 {
+                config.min = 0.0;
+            }
+            if config.max < 0.0 {
+                config.max = 0.0;
+            }
+        }
 
         // Infinite if the limits are more than `f32::MAX` apart
         let range = config.max - config.min;
@@ -314,6 +333,8 @@ impl ScaleTransform for LinearScale {
 }
 
 /// Logarithmic scale transformation
+///
+/// It cannot contain zero, so [`ScaleConfig::include_zero`] has no effect on it.
 ///
 /// Limits may be as small as `f32` allows. But with the `fixed-point`,
 /// `integer-math` and `cordic-math` backends, or with none, powers below
@@ -635,6 +656,7 @@ where
     /// The limits are not checked here. `transform` and `inverse` only call
     /// the functions, but `get_ticks` uses the limits: it returns
     /// `InvalidRange` for limits that [`LinearScale::new`] refuses.
+    /// [`ScaleConfig::include_zero`] has no effect on a custom scale.
     pub fn new(config: ScaleConfig, transform_fn: F, inverse_fn: I) -> Self {
         Self {
             config,
@@ -659,7 +681,7 @@ where
 
     fn get_ticks(&self, count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
         // For custom scales, use linear tick generation in the domain
-        LinearScale::new(self.config)?.get_ticks(count)
+        LinearScale::new(self.config.with_include_zero(false))?.get_ticks(count)
     }
 
     fn format_value(&self, value: f32) -> heapless::String<16> {
