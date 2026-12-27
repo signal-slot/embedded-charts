@@ -1,0 +1,164 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 2ab1ec7..30d23f0 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -643,2 +643,73 @@ where
+ 
++    /// Draw a segment `width` pixels wide.
++    #[inline(always)]
++    fn draw_segment<D>(line: Line, color: C, width: u32, target: &mut D) -> Result<(), D::Error>
++    where
++        D: DrawTarget<Color = C>,
++    {
++        if width == 1 {
++            Self::draw_thin_segment(line, color, target)
++        } else {
++            Self::draw_wide_segment(line, color, width, target)
++        }
++    }
++
++    /// Draw a segment of any width.
++    ///
++    /// The styled [`Line`] keeps about 300 bytes of state on the stack. Out of
++    /// line, or the compiler may put them into the frame of the whole chart,
++    /// also for a line of one pixel.
++    #[inline(never)]
++    fn draw_wide_segment<D>(
++        line: Line,
++        color: C,
++        width: u32,
++        target: &mut D,
++    ) -> Result<(), D::Error>
++    where
++        D: DrawTarget<Color = C>,
++    {
++        line.into_styled(PrimitiveStyle::with_stroke(color, width))
++            .draw(target)
++    }
++
++    /// Draw a segment one pixel wide: the pixels of the styled [`Line`], in the
++    /// same order and also in one call.
++    ///
++    /// The styled line keeps the state for a stroke of any width on the stack,
++    /// about 300 bytes at the deepest point of a chart. The steps are written
++    /// out because `Line::points` shares code with the styled line, which then
++    /// needs more stack for wide segments. Out of line so that those do not pay
++    /// for this one.
++    ///
++    /// [`stroke_width_for`] bounds the length, so nothing here overflows.
++    #[inline(never)]
++    fn draw_thin_segment<D>(line: Line, color: C, target: &mut D) -> Result<(), D::Error>
++    where
++        D: DrawTarget<Color = C>,
++    {
++        let delta = line.end - line.start;
++        let (dx, dy) = (delta.x.abs(), delta.y.abs());
++        let (step_x, step_y) = (
++            Point::new(delta.x.signum(), 0),
++            Point::new(0, delta.y.signum()),
++        );
++        let (long, short, along, across) = if dx > dy {
++            (dx, dy, step_x, step_y)
++        } else {
++            (dy, dx, step_y, step_x)
++        };
++        let (mut at, mut error) = (line.start, 0);
++        target.draw_iter((0..=long).map(|_| {
++            if error > long {
++                at += across;
++                error -= 2 * long;
++            }
++            let pixel = Pixel(at, color);
++            at += along;
++            error += 2 * short;
++            pixel
++        }))
++    }
++
+     /// Draw the line through `points` (screen coordinates), segment by
+@@ -656,6 +727,3 @@ where
+             if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+-                let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+-                Line::new(p1, p2)
+-                    .into_styled(line_style)
+-                    .draw(target)
++                Self::draw_segment(Line::new(p1, p2), style.line_color, w, target)
+                     .map_err(|_| ChartError::RenderingError)?;
+diff --git a/tests/line_thin_segments.rs b/tests/line_thin_segments.rs
+new file mode 100644
+index 0000000..7c25769
+--- /dev/null
++++ b/tests/line_thin_segments.rs
+@@ -0,0 +1,72 @@
++//! A line one pixel wide draws the pixels of the styled `Line` of
++//! embedded-graphics, in the same order and with one call per segment.
++
++#![cfg(feature = "line")]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{
++    prelude::*,
++    primitives::{Line, PrimitiveStyle, Rectangle},
++};
++
++/// A display that keeps every call and its pixels in order.
++#[derive(Default)]
++struct Calls(Vec<Vec<Point>>);
++
++impl OriginDimensions for Calls {
++    fn size(&self) -> Size {
++        Size::new(64, 64)
++    }
++}
++
++impl DrawTarget for Calls {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        self.0.push(pixels.into_iter().map(|p| p.0).collect());
++        Ok(())
++    }
++}
++
++/// Two points in opposite corners of every plot area up to 40x40: each slope,
++/// each direction, vertical, horizontal and a single pixel.
++#[test]
++fn thin_segments_are_styled_lines() {
++    let corner = Point::new(5, 7);
++    for (w, h) in (1..=40).flat_map(|w| (1..=40).map(move |h| (w, h))) {
++        let far = corner + Point::new(w - 1, h - 1);
++        // Distinct values also where both points share a column or a row.
++        for (a, b) in [(corner, far), (far, corner)] {
++            for (a, b) in [(a, b), (Point::new(a.x, b.y), Point::new(b.x, a.y))] {
++                let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++                for p in [a, b] {
++                    let right = if w == 1 { p == b } else { p.x == far.x };
++                    let top = if h == 1 { p == b } else { p.y == corner.y };
++                    data.push(Point2D::new(f32::from(right), f32::from(top)))
++                        .unwrap();
++                }
++                let chart = LineChart::builder()
++                    .line_color(Rgb565::BLUE)
++                    .margins(Margins::all(0))
++                    .build()
++                    .unwrap();
++                let mut drawn = Calls::default();
++                let viewport = Rectangle::new(corner, Size::new(w as u32, h as u32));
++                chart
++                    .draw(&data, chart.config(), viewport, &mut drawn)
++                    .unwrap();
++
++                let mut expected = Calls::default();
++                Line::new(a, b)
++                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::BLUE, 1))
++                    .draw(&mut expected)
++                    .unwrap();
++                assert_eq!(drawn.0, expected.0, "{a:?} to {b:?}");
++            }
++        }
++    }
++}
