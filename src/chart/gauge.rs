@@ -571,7 +571,10 @@ where
         let mut a = stroke.point(center, radius, 0);
         while i < stroke.segments {
             let j = (i + group).min(stroke.segments);
-            let b = stroke.point(center, radius, j);
+            let mut b = stroke.point(center, radius, j);
+            if stroke.segments == 1 {
+                b = across_the_ring(center, a, b);
+            }
             if j - i == 1 || band.reached(a, b, group_margin) {
                 let mut p = a;
                 for k in i + 1..=j {
@@ -1562,6 +1565,25 @@ impl ArcStroke {
     }
 }
 
+/// `b`, moved where the segment `a`-`b` of a zone about a pixel long would be
+/// stroked along the ring instead of across it.
+///
+/// Rounded to whole pixels such a segment has no length, which
+/// embedded-graphics strokes as a horizontal line, or it is a step in the
+/// wrong direction. It must be upright left and right of `center` and
+/// horizontal above and below. Diagonal and longer segments are kept.
+fn across_the_ring(center: Point, a: Point, b: Point) -> Point {
+    let (step, out) = (b - a, a - center);
+    if out.x.abs() > out.y.abs() {
+        if step.y == 0 && step.x.abs() <= 1 {
+            return Point::new(a.x, a.y + 1);
+        }
+    } else if step.x == 0 && step.y.abs() == 1 {
+        return a;
+    }
+    b
+}
+
 /// The rows and columns one [`BandCache`] band covers on the target.
 struct ArcBandRows {
     /// Row 0 of the band.
@@ -2360,16 +2382,18 @@ mod tests {
                     continue;
                 };
                 for k in 0..stroke.segments {
-                    Line::new(
-                        stroke.point(center, radius, k),
-                        stroke.point(center, radius, k + 1),
-                    )
-                    .into_styled(PrimitiveStyle::with_stroke(
-                        chart.arc_color(index as u8),
-                        stroke.width,
-                    ))
-                    .draw(&mut want)
-                    .unwrap();
+                    let from = stroke.point(center, radius, k);
+                    let mut to = stroke.point(center, radius, k + 1);
+                    if stroke.segments == 1 {
+                        to = across_the_ring(center, from, to);
+                    }
+                    Line::new(from, to)
+                        .into_styled(PrimitiveStyle::with_stroke(
+                            chart.arc_color(index as u8),
+                            stroke.width,
+                        ))
+                        .draw(&mut want)
+                        .unwrap();
                 }
             }
             for (y, (g, w)) in got.px.iter().zip(want.px.iter()).enumerate() {

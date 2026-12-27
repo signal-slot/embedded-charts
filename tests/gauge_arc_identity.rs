@@ -1,9 +1,12 @@
 //! The gauge's background arc and threshold zones are, pixel for pixel, the
-//! thick `Line` segments 0.4.0 drew.
+//! thick `Line` segments 0.4.0 drew, with one exception: a zone of a single
+//! segment about a pixel long is stroked across the ring, where 0.4.0 could
+//! stroke it along the ring (`across_the_ring` below,
+//! `gauge_short_zones.rs`).
 //!
 //! `reference_arcs` below is the arc and zone drawing of 0.4.0 (commit
 //! 83278e8, `draw_background_arc` and `draw_threshold_zones`), copied with
-//! its arithmetic unchanged: 60 segments for the background, one per 3
+//! its arithmetic otherwise unchanged: 60 segments for the background, one per 3
 //! degrees or more for each zone, every segment one embedded-graphics `Line`
 //! with a stroke, the zones over the background and a later zone over an
 //! earlier one. Each fixture renders the chart and the reference and compares
@@ -120,7 +123,7 @@ impl DrawTarget for Fb {
     }
 }
 
-// ---- The arc and zone drawing of 0.4.0 (83278e8), unchanged ----
+// ---- The arc and zone drawing of 0.4.0 (83278e8), with one exception ----
 
 fn get_angle_range(gauge_type: GaugeType) -> (f32, f32) {
     match gauge_type {
@@ -220,7 +223,11 @@ fn draw_threshold_zones(chart: &GaugeChart<Rgb565>, center: Point, target: &mut 
             let x2 = center.x + f32::from_number(radius_num * Math::cos(angle2_num)) as i32;
             let y2 = center.y + f32::from_number(radius_num * Math::sin(angle2_num)) as i32;
 
-            Line::new(Point::new(x1, y1), Point::new(x2, y2))
+            let (from, mut to) = (Point::new(x1, y1), Point::new(x2, y2));
+            if segments == 1 {
+                to = across_the_ring(center, from, to);
+            }
+            Line::new(from, to)
                 .into_styled(PrimitiveStyle::with_stroke(
                     zone.color,
                     style.arc_style.value_width,
@@ -228,6 +235,17 @@ fn draw_threshold_zones(chart: &GaugeChart<Rgb565>, center: Point, target: &mut 
                 .draw(target)
                 .unwrap();
         }
+    }
+}
+
+/// The exception to 0.4.0: the end of a zone's only segment from `a` to `b`.
+/// With no length or as a one-pixel step it could lie along the ring.
+fn across_the_ring(center: Point, a: Point, b: Point) -> Point {
+    let sideways = (a.x - center.x).abs() > (a.y - center.y).abs();
+    match (sideways, b.x - a.x, b.y - a.y) {
+        (true, -1..=1, 0) => a + Point::new(0, 1),
+        (false, 0, -1 | 1) => a,
+        _ => b,
     }
 }
 
