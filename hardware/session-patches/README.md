@@ -8,7 +8,9 @@ hold these files, so the fixes are kept here as patches for their owners.
 **Nothing here was verified on hardware.** The logs are invented or come from the
 host reference, and the run-mode tests use fake tools. No board was used.
 
-Made for `main` at `b0995fb` (2026-12-26).
+Made for `main` at `b0995fb` (2026-12-26). Checked against `main` at `d6257b8`
+(2026-12-27), with 03 and 04 remade after `ea6d0f1` changed how a CR-separated
+log is read.
 
 ## Apply and check
 
@@ -24,7 +26,9 @@ to a copy of the commit under `$TMPDIR` and runs the three self-tests there. It
 also checks that each new case fails without its script patch, that a good log
 of each board passes both scripts, and that shellcheck is silent. It takes about
 two minutes, because the mock test waits for timeouts. A patch that has landed
-is a `note`. Delete this directory when all have landed.
+is a `note`. It exits 0 if all is well, 1 if a check failed and 2 if it could
+not run (no such commit, or the host reference does not build). Delete this
+directory when all have landed.
 
 ## The patches
 
@@ -114,11 +118,46 @@ has fixed that: both lines are printed, and `run_sh_mock.sh` tests it.
 
 ## Conflicts with results in review
 
-On 2026-12-26 a trial merge with these branches showed conflicts:
+Trial merges of the patched `d6257b8` with the branches `connected/...` in a
+clone of 2026-12-27. The clone did not hold every branch.
 
 | Branch `connected/...` | Conflicts with | What to do |
 |---|---|---|
-| `01a2b04b-0893-75e4-a9b4-796f764a296c` | 03, 04 | Its `121d749` has the same fix for a refused rerun (`passed_over`). Keep the branch's version and add the rest of 03 |
-| `01a2b00d-99ea-7724-9453-bc52c7410422` | 02 | Both add cases; keep both |
-| `01a2adea-1cfa-7384-80ae-b27563c9dcff` | 07 | It writes the sizes of `51a4044` into the same section, which are old again. Prefer 07 there |
-| `01a2ae24-f37f-7041-85d9-99921e1e0a59` | 07 | The same section |
+| `01a2b333-fc25-7676-8bff-36b1973625d0`, `01a2b04b-0893-75e4-a9b4-796f764a296c` | 03, 04 | Their `07d4a3b` or `121d749` also fixes the refused rerun. See below |
+| `01a29f40-1028-...`, `01a2b003-1c64-...`, `01a2b033-fd1c-...`, `01a2b2c8-0b8e-...`, `01a2b2fe-78a8-...` | 03, 04 | Earlier commits of the same series, without that fix. Keep both sides |
+| `01a2b00d-99ea-...`, `01a2a119-2823-...`, `01a2b2d8-ad1a-...`, `01a2b30d-2eea-...` | 02 | Both add cases; keep both |
+| `01a2b4da-5d5b-7487-b596-04372bc29b14` | 07 | It writes new sizes where 07 removes the table. Prefer 07 in "Image sizes" and in the sentence on the larger image; keep its other changes |
+| `01a2b105-c276-...` | 01, 03, 04, 05 | It holds older forms of fixes that are on `main` (`cd7005f`, `87141e6`). Not resolved here |
+
+Two branches named on 2026-12-26, `01a2adea-...` and `01a2ae24-...`, were not in
+the clone and were not checked again. Both conflicted with 07.
+
+### If `07d4a3b` lands before patch 03
+
+It lands with `f8f4837`, `e0b23c9` and `8387a8b` before it. Drop from patch 03,
+because `main` then has it:
+
+- `if (key in n) passed_over[key] = 1` and `delete passed_over[key]` in
+  `close_block`
+- the `for (key in passed_over)` loop at the end
+- the two phrases of the `--help` text on a refused rerun
+
+Drop from patch 04, because these cases then pass without patch 03 and
+`check-patches.sh` fails on that:
+
+- `recut.log`, `refnv.log` and the `sqrt=` line that builds them
+- the cases `rerun without END` and `rerun with a changing checksum`
+
+The rest of both patches is still needed, but it no longer applies and has to be
+remade. Where they overlap, keep both:
+
+- `--help`: the sentences on `READY` lines and faults outside a block, next to
+  the new rules of the branch
+- `close_block`: the branch's `why =` line, followed by the patch's `READY` check;
+  the branch's rerun note stays
+- `END`: the branch's rerun note, then the patch's `stale = ...` block. Remove
+  the branch's later `stale = unnamed_failure`, which would reset it
+- the self-test: the branch's cases and the patch's cases
+
+A scratch merge made this way, without the two cases, passed
+`measure-tables-selftest.sh` and shellcheck on 2026-12-27.
