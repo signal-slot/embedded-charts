@@ -96,7 +96,7 @@ fi
 : > "$work/messages"
 : > "$work/edited"
 while read -r commit _ second; do
-  git log -1 --no-show-signature --encoding=UTF-8 --format='%h%n%B' "$commit" -- |
+  git log -1 --no-show-signature --encoding=UTF-8 --format='%h %H%n%B' "$commit" -- |
     sed -e '1s/^/=/' -e '1!s/^/>/' >> "$work/messages"
   if [ -n "$second" ]; then
     echo M >> "$work/messages"
@@ -225,6 +225,7 @@ awk -v ids="$ids" '
       entry[count] = text
       group[count] = type
     }
+    listed[full] = id
     i = seen[key]
     if (breaking)
       group[i] = "breaking"
@@ -235,7 +236,7 @@ awk -v ids="$ids" '
   }
 
   # Reads the message of one commit.
-  function finish(    i, open, first, breaking, bang, footer_seen) {
+  function finish(    i, open, first, breaking, bang, footer_seen, target) {
     if (id == "")
       return
     type = "other"
@@ -265,6 +266,13 @@ awk -v ids="$ids" '
       }
       if (!(i in fenced))
         near_miss(i)
+      if (!(i in fenced) && line[i] ~ /^This reverts commit [0-9a-f]+/) {
+        target = line[i]
+        sub(/^This reverts commit /, "", target)
+        sub(/[^0-9a-f].*/, "", target)
+        if (target in listed)
+          warn("reverts commit " listed[target] ", whose entry is still listed")
+      }
       if (!(i in fenced) && line[i] ~ /^BREAKING[ -]CHANGE(:|$)/)
         footer_seen = 1
       if (open && !(i in fenced) && trailer(line[i])) {
@@ -297,7 +305,7 @@ awk -v ids="$ids" '
     }
   }
 
-  /^=/ { finish(); id = substr($0, 2); lines = 0; merge = 0; next }
+  /^=/ { finish(); id = substr($1, 2); full = $2; lines = 0; merge = 0; next }
   /^M$/ { merge = 1; next }
   {
     text = substr($0, 2)
