@@ -31,11 +31,7 @@ NO_WINDOW=(
 # Examples whose first frame is of one colour. A panic, an error or a missing
 # picture still fails them; only the check of the picture is left out.
 MAY_BE_BLANK=(
-    real_time_dashboard    # first frame holds one reading; nothing shows yet
     unified_streaming_demo # no data has arrived at time 0
-    # Opens its own window and updates it before it draws anything. Remove
-    # this line once the demo draws its data first.
-    ring_buffer_demo
 )
 
 limit=${EXAMPLE_TIMEOUT:-30}

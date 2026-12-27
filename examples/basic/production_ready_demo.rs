@@ -74,9 +74,16 @@ fn render_all_demos(
     display: &mut embedded_graphics_simulator::SimulatorDisplay<Rgb565>,
     viewport: Rectangle,
 ) -> ChartResult<()> {
-    demo_complex_markers(display, viewport)?;
-    demo_area_filling(display, viewport)?;
-    demo_grid_integration(display, viewport)?;
+    // One band per demo: drawn over the same area, the filled charts would
+    // hide the ones drawn before them.
+    let band = Size::new(viewport.size.width, viewport.size.height / 3);
+    let area = |row: i32| {
+        let offset = Point::new(0, row * band.height as i32);
+        Rectangle::new(viewport.top_left + offset, band)
+    };
+    demo_complex_markers(display, area(0))?;
+    demo_area_filling(display, area(1))?;
+    demo_grid_integration(display, area(2))?;
     Ok(())
 }
 
