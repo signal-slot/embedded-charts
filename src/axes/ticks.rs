@@ -147,7 +147,37 @@ enum MajorTicks<T> {
 
 impl<T: AxisValue> MajorTicks<T> {
     fn new(min: T, max: T, preferred_count: usize) -> Self {
-        let step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
+        let first_step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
+        let mut step = first_step;
+
+        // A step can be rounded up so far that only one multiple of it (or
+        // none) lies on the axis: 50 on -45..45. It is at most 2.5 times the
+        // range, so the second smaller nice step fits twice.
+        for _ in 0..3 {
+            let ticks = Self::with_step(min, max, step);
+            if ticks.has_two() {
+                return ticks;
+            }
+            // 0.35 of 1, 2, 5 or 10 rounds up to the next smaller nice step
+            // and stays clear of the limits between the steps.
+            let smaller = T::from_f32(f32::nice_step(step.to_f32() * 0.35));
+            // Not below the steps `with_step` takes: there the ticks would be
+            // `min` and `max`, also for a step an integer axis cuts to 0.
+            if smaller < step && smaller.to_f32() >= 1e-10 {
+                step = smaller;
+            } else {
+                break;
+            }
+        }
+        Self::with_step(min, max, first_step)
+    }
+
+    /// Whether at least two ticks lie on the axis.
+    fn has_two(&self) -> bool {
+        self.clone().nth(1).is_some()
+    }
+
+    fn with_step(min: T, max: T, step: T) -> Self {
         let step_f32 = step.to_f32();
 
         // Safety check: prevent infinite loops from zero or very small steps
