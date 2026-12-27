@@ -21,7 +21,7 @@ CASES=(
     'axis_scales axes::scale'
     'fills embedded_charts::style::gradient::PatternFill<'
     'fluent_errors fluent'
-    'legends legend::builder'
+    'legends embedded_charts::legend::types::CustomLegend<'
     'axes_grid axes::builder'
     'series_time embedded_charts::data::point::lerp'
     'platform_render render::optimized'
