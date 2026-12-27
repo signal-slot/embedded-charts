@@ -94,7 +94,7 @@ impl LinearTickGenerator {
         let cap = max_ticks.min(32);
         let all_majors = MajorTicks::new(min, max, self.preferred_count);
         let decimals = match &all_majors {
-            MajorTicks::Stepped { step, .. } => step_decimals(*step).unwrap_or(0),
+            MajorTicks::Stepped { step, .. } => step_decimals(*step),
             MajorTicks::Fallback { .. } => 0,
         };
         let kept_majors = if self.include_minor_ticks {
@@ -359,7 +359,7 @@ pub(crate) struct LinearTicks<T> {
     minors: Option<MinorTicks<T>>,
     next_major: Option<T>,
     next_minor: Option<T>,
-    /// Decimals the major step needs
+    /// Decimals the major step needs; negative for steps from 10 up
     decimals: i32,
 }
 
