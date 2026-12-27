@@ -3,9 +3,8 @@
 //! Axis-aligned dashes are drawn as `fill_solid` rectangles; dots stay
 //! circles. Each scenario renders a horizontal and a vertical grid through a
 //! target that counts `draw_iter` / `fill_contiguous` / `fill_solid` calls and
-//! keeps a frame buffer. The FNV-1a hash of the frame buffer is pinned; the
-//! one-pixel cut shift of the `floating-point` backend (see `grid_dashed.rs`)
-//! gives it its own pins. Numbers are printed with `--nocapture`.
+//! keeps a frame buffer. The FNV-1a hash of the frame buffer is pinned, the
+//! same for every maths backend. Numbers are printed with `--nocapture`.
 
 #![allow(dead_code, unused_imports)]
 
@@ -128,8 +127,8 @@ fn render(pattern: LinePattern, width: u32, horizontal: bool, vertical: bool) ->
     t
 }
 
-/// (name, pattern, width, horizontal, vertical, hash on floating-point, hash otherwise)
-type Case = (&'static str, LinePattern, u32, bool, bool, u64, u64);
+/// (name, pattern, width, horizontal, vertical, hash)
+type Case = (&'static str, LinePattern, u32, bool, bool, u64);
 
 const CASES: &[Case] = &[
     (
@@ -139,7 +138,6 @@ const CASES: &[Case] = &[
         true,
         false,
         0x0e713d11bb5988b9,
-        0x0e713d11bb5988b9,
     ),
     (
         "dashed v w1",
@@ -147,7 +145,6 @@ const CASES: &[Case] = &[
         1,
         false,
         true,
-        0xb725464af92eeeb5,
         0xe5b7e3f694c74eb5,
     ),
     (
@@ -156,7 +153,6 @@ const CASES: &[Case] = &[
         1,
         true,
         true,
-        0x80a48249f373cf48,
         0x1bbecc4651026f48,
     ),
     (
@@ -165,7 +161,6 @@ const CASES: &[Case] = &[
         2,
         true,
         true,
-        0xe46cf0e7004e0b31,
         0x970a8101ad6fe030,
     ),
     (
@@ -174,7 +169,6 @@ const CASES: &[Case] = &[
         3,
         true,
         true,
-        0x16d85be3503daf34,
         0xe250e4d7142a6855,
     ),
     (
@@ -183,7 +177,6 @@ const CASES: &[Case] = &[
         1,
         true,
         true,
-        0x501fbd4b0fe41a41,
         0x6b22579dcbef0901,
     ),
     (
@@ -192,7 +185,6 @@ const CASES: &[Case] = &[
         1,
         true,
         true,
-        0xbb24ad16a72dc184,
         0x41e2f43907caeb40,
     ),
     (
@@ -201,14 +193,13 @@ const CASES: &[Case] = &[
         2,
         true,
         true,
-        0x4fe761f7eeba6b28,
         0x939dc20f81d841b9,
     ),
 ];
 
 #[test]
 fn dashed_grid_pixels_and_draw_calls() {
-    for &(name, pattern, w, h, v, hash_fp, hash_other) in CASES {
+    for &(name, pattern, w, h, v, hash) in CASES {
         let t = render(pattern, w, h, v);
         let c = t.counts;
         eprintln!(
@@ -227,13 +218,6 @@ fn dashed_grid_pixels_and_draw_calls() {
         assert_eq!(c.draw_iter_calls, 0, "{name}: draw_iter still used");
         assert_eq!(c.draw_iter_pixels, 0, "{name}: draw_iter still used");
         assert!(c.fill_solid_calls > 0, "{name}: no fills");
-        #[cfg(feature = "floating-point")]
-        let _ = hash_other;
-        #[cfg(not(feature = "floating-point"))]
-        let _ = hash_fp;
-        #[cfg(feature = "floating-point")]
-        assert_eq!(t.hash(), hash_fp, "{name}: pixels changed");
-        #[cfg(not(feature = "floating-point"))]
-        assert_eq!(t.hash(), hash_other, "{name}: pixels changed");
+        assert_eq!(t.hash(), hash, "{name}: pixels changed");
     }
 }
