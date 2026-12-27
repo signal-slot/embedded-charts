@@ -103,7 +103,7 @@ fn draw_theme_grid(
     // Themes are now passed as a parameter instead of being created here
 
     // Draw main title
-    let title_color = Rgb565::new(31, 41, 20); // Dark blue-ish color
+    let title_color = Rgb565::new(31, 41, 20); // Light pink
     let title_style = MonoTextStyle::new(&FONT_6X10, title_color);
     Text::with_alignment(
         "Theme Showcase - Beautiful Eye-Friendly Color Palettes",
