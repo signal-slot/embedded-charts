@@ -5,6 +5,12 @@ edition = "2021"
 publish = false
 description = "Runs the processor-specific code of src/platform as target code on emulated processors"
 
+[[bin]]
+name = "platform-run"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 embedded-charts = { path = "../../..", default-features = false, features = ["no_std"] }
 embedded-graphics = { version = "0.8", default-features = false }
