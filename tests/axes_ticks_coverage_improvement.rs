@@ -277,7 +277,8 @@ fn test_log_tick_generator_label_formatting() {
     assert!(small_tick.is_some());
     if let Some(tick) = small_tick {
         if let Some(ref label) = tick.label {
-            assert!(label.contains("0.1"));
+            // Math backends that miss 0.01 by a little start at 0.1
+            assert!(label == "0.01" || label == "0.1");
         }
     }
 }
