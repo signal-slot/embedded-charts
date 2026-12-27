@@ -10,17 +10,41 @@
 # An edit that no longer matches the script fails the test: update it with the
 # script. Exits 1 if a case fails.
 #
+# Needs bash 3.2 or later; the script under test runs with the same bash. An
+# older bash for the version check of the script is taken from OLD_BASH, else
+# from $CONNECTED_DEPS_DIR/portability-bin/bash-3.0 if it is there.
+#
 # The case functions are called by name, through "case_is" and "detects".
 # The single-quoted texts of "detects" are lines of the script, not expansions.
 # shellcheck disable=SC2016,SC2317,SC2329
+
+# Only syntax that an old bash can parse, down to this check.
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 3 ] ||
+    { [ "${BASH_VERSINFO[0]}" -eq 3 ] && [ "${BASH_VERSINFO[1]}" -lt 2 ]; }; then
+    echo "error: $0 needs bash 3.2 or later, this is bash ${BASH_VERSION:-unknown}" >&2
+    exit 1
+fi
 set -euo pipefail
+# A locale of the caller that is not installed would add warnings to stderr.
+export LC_ALL=C
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 original="$here/changelog_fragments.sh"
 tool="$original"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/changelog-fragments-test.XXXXXX")"
 tmp="$(cd "$tmp" && pwd)"
-trap 'rm -rf "$tmp"' EXIT
+finished=0
+# An old bash can leave with status 0 after an error such as an unset variable.
+cleanup() {
+    local status=$?
+    rm -rf "$tmp"
+    if [ "$finished" -eq 0 ] && [ "$status" -eq 0 ]; then
+        echo "error: the test stopped before its end" >&2
+        status=1
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
 work="$tmp/case" # emptied before every case
 repo="$work/repo"
 awk_dir=""       # holds the "awk" link of the awk under test
@@ -60,7 +84,7 @@ wrong() { bad+="$1"$'\n'; }
 run_tool() { # ARG...: sets rc; output in $work/out and $work/err
     rc=0
     env PATH="${awk_dir:+$awk_dir:}$PATH" ${env_run[@]+"${env_run[@]}"} \
-        bash "$tool" "$@" > "$work/out" 2> "$work/err" || rc=$?
+        "$BASH" "$tool" "$@" > "$work/out" 2> "$work/err" || rc=$?
 }
 
 run() { run_tool --root "$repo" "$1"; } # COMMAND
@@ -76,13 +100,16 @@ same() { # LABEL WANT GOT: two files or directories have the same bytes
 
 # stderr has exactly one line for each argument, and each line starts with it.
 want_err() { # PREFIX...
-    local lines=() i=0 prefix
-    mapfile -t lines < "$work/err"
+    local lines i=0 prefix line
+    lines=()
+    while IFS= read -r line || [ -n "$line" ]; do
+        lines[${#lines[@]}]="$line"
+    done < "$work/err"
     if [ "${#lines[@]}" -ne "$#" ]; then
         wrong "want $# line(s) on stderr, got: $(cat "$work/err")"
         return
     fi
-    for prefix in "$@"; do
+    for prefix in ${1+"$@"}; do # bash 4.0: an empty "$@" is unset
         [[ ${lines[i]} == "$prefix"* ]] || wrong "want '$prefix...', got '${lines[i]}'"
         i=$((i + 1))
     done
@@ -96,6 +123,14 @@ unchanged() { same "${1:-the repository}" "$work/before-run" "$repo"; }
 
 # The [Unreleased] section of a changelog, up to the next release.
 section_of() { sed -n '/^## \[Unreleased\]/,/^## \[0/p' "$1" | sed '$d'; }
+
+# Every line of OLD is in NEW, in the same order. The output formats of diff
+# differ, so this does not use diff.
+only_adds() { # OLD NEW
+    awk 'FILENAME == ARGV[1] { old[++n] = $0; next }
+         i < n && $0 "" == old[i + 1] "" { i++ }
+         END { exit !(i == n) }' "$1" "$2" || wrong "existing lines were changed or removed"
+}
 
 # --- Fixtures ----------------------------------------------------------------
 new_repo() { # a repository with a changelog and no fragments
@@ -159,11 +194,7 @@ gathers() {
     assemble_gives_want
     section_of "$repo/docs/CHANGELOG.md" > "$work/section"
     same "preview and the assembled section" "$work/section" "$work/preview"
-    # The existing lines stay: diff reports added lines only.
-    if diff "$work/before-run/docs/CHANGELOG.md" "$repo/docs/CHANGELOG.md" |
-        grep -E '^[0-9,]+[cd][0-9,]+$' > /dev/null; then
-        wrong "existing lines were changed or removed"
-    fi
+    only_adds "$work/before-run/docs/CHANGELOG.md" "$repo/docs/CHANGELOG.md"
     snapshot
     run assemble
     want_rc 0
@@ -749,6 +780,173 @@ case_killed_earlier() {
     unchanged
 }
 
+# --- A full disk and wrong output --------------------------------------------
+# No file can grow over 3 KiB: the fragment and its copy fit, the new
+# changelog does not. Some awks report success when their last write fails.
+limited() { # COMMAND: run it under that limit
+    rc=0
+    (
+        trap '' XFSZ
+        ulimit -f 3
+        PATH="${awk_dir:+$awk_dir:}$PATH" exec "$BASH" "$tool" --root "$repo" "$1"
+    ) > "$work/out" 2> "$work/err" || rc=$?
+}
+case_full_disk() { # COMMAND
+    local long
+    new_repo
+    long="$(printf '%03000d' 0)"
+    fragment big.md "### Added\n- **Big.** $long\n"
+    snapshot
+    limited "$1"
+    want_rc 1
+    unchanged
+}
+
+# An awk that reports success although its output is not what it should be.
+bad_awk() { # FILTER
+    local program
+    rollback_repo
+    program="$(PATH="${awk_dir:+$awk_dir:}$PATH" command -v awk)"
+    stub awk "if [ \"\${CF_MODE:-}\" = assemble ]; then
+    '$program' \"\$@\" | $1
+    : > '$work/hit'
+    exit 0
+fi
+exec '$program' \"\$@\""
+    run assemble
+    [ -e "$work/hit" ] || wrong "the stub awk did not run"
+    want_rc 1
+    grep -q '^error: the new changelog is not complete' "$work/err" ||
+        wrong "stderr: $(cat "$work/err")"
+    unchanged
+}
+# An added line is cut, and every old line is there.
+case_short_output() { bad_awk "sed 's/^- \\*\\*Good.*/- **Go/'"; }
+case_changed_output() { bad_awk "sed 's/Old added entry/Old added entrY/'"; }
+
+case_tail_fails() {
+    new_repo
+    valid_fragment
+    printf '## [Unreleased]' > "$repo/docs/CHANGELOG.md"
+    stub tail "exit 1"
+    rejects 'error: cannot read the end of docs/CHANGELOG.md'
+}
+
+# --- Directories -------------------------------------------------------------
+case_closed_directory() { # DIRECTORY MODE
+    local command
+    new_repo
+    valid_fragment
+    chmod "$2" "$repo/$1"
+    for command in check preview assemble; do
+        run "$command"
+        want_rc 1
+        want_err "$1:1: cannot be read"
+    done
+    chmod 755 "$repo/$1"
+    [ -f "$repo/docs/changelog.d/good.md" ] || wrong "a fragment was removed"
+}
+case_linked_directory() { # DIRECTORY
+    new_repo
+    valid_fragment
+    mv "$repo/$1" "$work/outside"
+    ln -s "$work/outside" "$repo/$1"
+    cp -Rp "$work/outside" "$work/outside-before"
+    rejects "$1:1: is a symbolic link"
+    same "the directory outside" "$work/outside-before" "$work/outside"
+}
+case_not_a_directory() {
+    new_repo
+    rm -rf "$repo/docs/changelog.d"
+    echo x > "$repo/docs/changelog.d"
+    rejects 'docs/changelog.d:1: is not a directory'
+}
+case_commits_killed() {
+    new_repo
+    mkdir "$repo/docs/.changelog-commits.abc123"
+    snapshot
+    run assemble # also without any fragment
+    want_rc 1
+    valid_fragment
+    snapshot
+    run assemble
+    want_rc 1
+    want_err 'error: changelog_from_commits.sh is running or was killed' \
+        'when it no longer runs, delete that directory and the fragments it wrote'
+    unchanged
+    run check
+    want_rc 0
+}
+
+# --- Comments, headings and untitled entries in fragments --------------------
+case_fragment_comment() {
+    bad_fragment '### Added\n- **One.** `a` <!-- x\n  more\n' \
+        'docs/changelog.d/bad.md:2: unclosed HTML comment'
+}
+# It must close in its own entry: the next one would be hidden.
+case_comment_over_entries() {
+    bad_fragment '### Added\n- **One.** Text.\n  <!--\n- **Two.** -->\n' \
+        'docs/changelog.d/bad.md:3: unclosed HTML comment'
+}
+case_indented_heading() {
+    bad_fragment '### Added\n- **One.** Text.\n\n  ## [9.0.0]\n' \
+        'docs/changelog.d/bad.md:4: indented "## " heading'
+}
+case_hidden_text_accepted() {
+    new_repo
+    cat > "$repo/docs/changelog.d/a.md" <<'EOF'
+### Added
+- **Spans `<!--`.** And ``a ` <!-- b`` and `  ## x` too. <!-- closed --> <!-->
+  <!-- over
+  ```
+  ## in a comment
+  -->
+  ```
+  <!--
+  ## in a code block
+  ```
+  Text.
+EOF
+    cp "$repo/docs/changelog.d/a.md" "$work/a.md"
+    run assemble
+    want_rc 0
+    want_err
+    [ "$(grep -c '## in a' "$repo/docs/CHANGELOG.md")" -eq 2 ] || wrong "not gathered"
+}
+
+case_wrapped_in_two_fragments() {
+    new_repo
+    fragment a.md '### Added\n- same words\n  and  more here\n'
+    fragment b.md '### Fixed\n- same\n  words and more\n\n  here\n'
+    rejects 'docs/changelog.d/b.md:2: text already used by another fragment entry (docs/changelog.d/a.md:2)'
+}
+case_wrapped_in_unreleased() {
+    new_repo
+    printf '## [Unreleased]\n\n### Added\n- same words\nand more\n  here\n\nFree text.\n' \
+        > "$repo/docs/CHANGELOG.md"
+    fragment bad.md '### Fixed\n- same\n  words and more here\n'
+    rejects "docs/changelog.d/bad.md:2: text already present in [Unreleased] (docs/CHANGELOG.md:4); to correct that entry, see 'Correct an entry' in docs/changelog.d/README.md"
+}
+case_untitled_differ() {
+    new_repo
+    fragment a.md '### Added\n- same words\n  here\n- same\n  words there\n'
+    run check
+    want_rc 0
+    want_err
+}
+
+# --- An old bash -------------------------------------------------------------
+case_old_bash() {
+    new_repo
+    valid_fragment
+    snapshot
+    rc=0
+    "$old_bash" "$tool" --root "$repo" assemble > "$work/out" 2> "$work/err" || rc=$?
+    want_rc 1
+    want_err "error: $tool needs bash 3.1 or later, this is bash "
+    unchanged
+}
+
 # --- Usage -------------------------------------------------------------------
 usage_error() { # ARG...
     new_repo
@@ -773,11 +971,9 @@ case_real_changelog() { # FILE
     snapshot
     run assemble
     want_rc 0
-    diff "$1" "$repo/docs/CHANGELOG.md" > "$work/diff" || true
-    if grep -qE '^[0-9,]+[cd][0-9,]+$' "$work/diff"; then
-        wrong "existing lines were changed or removed"
-    fi
-    [ "$(grep -c '^> - \*\*Self-test entry' "$work/diff")" -eq 3 ] || wrong "entries missing"
+    only_adds "$1" "$repo/docs/CHANGELOG.md"
+    [ "$(grep -c '^- \*\*Self-test entry' "$repo/docs/CHANGELOG.md")" -eq 3 ] ||
+        wrong "entries missing"
 }
 
 # --- Run ---------------------------------------------------------------------
@@ -793,9 +989,13 @@ awk_cases() { # LABEL
         empty_changelog no_unreleased unclosed_code_in_changelog \
         comments not_released title_prefix_in_bold title_prefix_in_changelog \
         released_entry released_last_entry heading_in_comment section_in_comment \
-        unclosed_comment crlf_changelog byte_order_mark; do
+        unclosed_comment crlf_changelog byte_order_mark short_output changed_output \
+        fragment_comment comment_over_entries indented_heading hidden_text_accepted \
+        wrapped_in_two_fragments wrapped_in_unreleased untitled_differ; do
         case_is "$1 $c" "case_$c"
     done
+    case_is "$1 full disk, assemble" case_full_disk assemble
+    case_is "$1 full disk, preview" case_full_disk preview
 }
 
 awks=0
@@ -826,6 +1026,25 @@ else
 fi
 case_is "missing changelog" case_missing_changelog
 case_is "symbolic link as changelog" case_symlinked_changelog
+case_is "symbolic link as docs" case_linked_directory docs
+case_is "symbolic link as docs/changelog.d" case_linked_directory docs/changelog.d
+case_is "docs/changelog.d is a file" case_not_a_directory
+if [ "$(id -u)" -ne 0 ]; then
+    case_is "unlistable docs/changelog.d" case_closed_directory docs/changelog.d 333
+    case_is "unsearchable docs/changelog.d" case_closed_directory docs/changelog.d 644
+    case_is "unsearchable docs" case_closed_directory docs 644
+else
+    echo "skip closed directories: root can read every directory"
+fi
+case_is "failing tail" case_tail_fails
+case_is "killed changelog_from_commits.sh" case_commits_killed
+old_bash="${OLD_BASH:-${CONNECTED_DEPS_DIR:-/nonexistent}/portability-bin/bash-3.0}"
+if [ -x "$old_bash" ]; then
+    case_is "bash older than 3.1" case_old_bash
+else
+    echo "skip bash older than 3.1: none found; set OLD_BASH"
+    old_bash=""
+fi
 
 # Another locale, preferably one that collates differently from C.
 locales="$(locale -a 2> /dev/null || true)"
@@ -866,7 +1085,7 @@ fi
 # A copy of the script, with the one place that reads OLD replaced by NEW,
 # must still check a valid fragment and must fail the case.
 detects() { # CHECK OLD NEW FUNCTION [ARG...]
-    local name="$1" old="$2" new="$3" text rest
+    local name="$1" old="$2" new="$3" text rest before
     shift 3
     text="$(cat "$original")"
     rest="${text#*"$old"}"
@@ -876,7 +1095,9 @@ detects() { # CHECK OLD NEW FUNCTION [ARG...]
         return
     fi
     mkdir -p "$tmp/mutant"
-    printf '%s\n' "${text/"$old"/"$new"}" > "$tmp/mutant/changelog_fragments.sh"
+    # Not "${text/.../...}": bash before 4.3 keeps the quotes of the new text.
+    before="${text%%"$old"*}"
+    printf '%s\n' "$before$new$rest" > "$tmp/mutant/changelog_fragments.sh"
     tool="$tmp/mutant/changelog_fragments.sh"
     attempt sound
     if [ -n "$bad" ]; then
@@ -939,8 +1160,10 @@ detects "no [Unreleased] heading" 'if (!state)
 ' 'if (0)
 ' case_no_unreleased
 detects "unclosed code block in [Unreleased]" 'if (fence != "" && state == 1)' 'if (0)' case_unclosed_code_in_changelog
-detects "faults stop assemble" 'gather assemble > "$work/new" || exit 1' 'gather assemble > "$work/new" || true' case_unknown_section
-detects "leftover of a killed assemble" '[ -d "$left" ] || continue' 'continue' case_killed_earlier
+detects "faults stop assemble" '} || exit 1' '} || true' case_unknown_section
+detects "leftover of a killed assemble" '[ -d "$left" ] || continue
+        echo "error: an earlier' 'continue
+        echo "error: an earlier' case_killed_earlier
 detects "rollback" 'trap finish EXIT' ':' case_rm_fails
 detects "rollback of the changelog" 'put_back "$work/before/CHANGELOG.md" "$changelog" || ok=0' ':' case_mv_last_fails
 detects "rollback of the fragments" 'put_back "$work/before/changelog.d/${path##*/}" "$path" || ok=0' ':' case_rm_fails
@@ -958,6 +1181,35 @@ detects "unknown argument" '*) wrong_usage "unknown argument '\''$1'\''" ;;' '*)
 detects "--root without a value" '[ $# -ge 2 ] || wrong_usage' 'true || wrong_usage' case_root_without_value
 detects "no such root directory" '[ -d "$root" ] || wrong_usage' 'true || wrong_usage' case_no_such_root
 
+detects "length of the new changelog" '[ "$size" -eq "$1" ]' 'true' case_short_output
+detects "old lines in the new changelog" 'END { exit !(i == n) }' 'END { exit 0 }' case_changed_output
+# Only an awk that loses the failure of its last write shows a missing "cat".
+for name in gawk busybox; do
+    [ -d "$tmp/awk-$name" ] || continue
+    awk_dir="$tmp/awk-$name"
+    detects "failed write of the preview ($name)" 'gather "$command" | cat ||' 'gather "$command" ||' case_full_disk preview
+    awk_dir=""
+done
+detects "symbolic link as directory" 'if [ -L "$root/$dir" ]; then' 'if false; then' case_linked_directory docs/changelog.d
+detects "not a directory" 'if [ ! -d "$root/$dir" ]; then' 'if false; then' case_not_a_directory
+if [ "$(id -u)" -ne 0 ]; then
+    detects "closed directory" 'if [ ! -x "$root/$dir" ] ||' 'if false &&' case_closed_directory docs/changelog.d 333
+fi
+detects "failing tail" 'if ! end="$(tail -c 1 "$changelog")"; then' 'if end="$(tail -c 1 "$changelog")" && false; then' case_tail_fails
+detects "leftover of changelog_from_commits.sh" 'for left in "$root"/docs/.changelog-commits.*; do' 'for left in; do' case_commits_killed
+detects "unclosed comment in a fragment" 'if (hidden)
+' 'if (0)
+' case_fragment_comment
+detects "indented heading" '/^[ \t]+##([ \t\r]|$)/ {' '0 {' case_indented_heading
+detects "untitled text in two fragments" 'else if (t in used_whole)' 'else if (0)' case_wrapped_in_two_fragments
+detects "untitled text in [Unreleased]" 'if (t in listed_whole)
+' 'if (0)
+' case_wrapped_in_unreleased
+if [ -n "$old_bash" ]; then
+    detects "bash version" '[ "${BASH_VERSINFO[1]}" -lt 1 ]' 'false' case_old_bash
+fi
+
+finished=1
 echo
 if [ "$fails" -gt 0 ]; then
     echo "$fails test(s) failed"
