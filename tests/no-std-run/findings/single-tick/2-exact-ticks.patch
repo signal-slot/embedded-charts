@@ -1,0 +1,224 @@
+diff --git a/src/axes/range.rs b/src/axes/range.rs
+index e63e1dd..528cf56 100644
+--- a/src/axes/range.rs
++++ b/src/axes/range.rs
+@@ -99,6 +99,43 @@ impl RangeCalculationConfig {
+ /// assert_eq!(max, 10.0);
+ /// ```
+ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) -> (f32, f32) {
++    let (nice_min, nice_max) = nice_limits(min, max, config);
++    if max <= min {
++        return (nice_min, nice_max);
++    }
++    (
++        without_noise(nice_min, nice_min, nice_max),
++        // Still holds the data
++        without_noise(nice_max, nice_min, nice_max).max(max.min(nice_max)),
++    )
++}
++
++/// The `limit` of a range `min..max` without the rounding of its calculation.
++///
++/// Four steps of 0.1 can add up to 0.39999998, and an axis that ends there has
++/// no tick at 0.4. A limit this close to a short decimal number becomes the
++/// `f32` nearest to that number, which is also the value of the tick.
++fn without_noise(limit: f32, min: f32, max: f32) -> f32 {
++    let width = max - min;
++    // Two digits more than the width has. 10^10 is the last power of ten that
++    // is exact in f32; ticks are not closer than that either.
++    let mut per_unit = 1.0f32;
++    while width * per_unit < 100.0 && per_unit < 1.0e10 {
++        per_unit *= 10.0;
++    }
++    let scaled = limit * per_unit;
++    // Above 2^22 f32 cannot round to the nearest whole number.
++    if width.is_finite() && scaled.abs() < 4_194_304.0 {
++        let decimal = crate::math::floor_f32(scaled + 0.5) / per_unit;
++        if (decimal - limit).abs() <= 4.0 * f32::EPSILON * min.abs().max(max.abs()) {
++            return decimal;
++        }
++    }
++    limit
++}
++
++/// The limits of [`calculate_nice_range`], as they come out of the calculation.
++fn nice_limits(min: f32, max: f32, config: RangeCalculationConfig) -> (f32, f32) {
+     if max <= min {
+         // Handle edge case where max <= min
+         if min == max {
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index 6667715..21b6c74 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -134,11 +134,20 @@ fn first_multiple(min: f32, step: f32) -> f32 {
+ 
+ /// The multiple of `step` after `value`.
+ ///
+-/// Below 1 a step is not exact in f32 and adding it up drifts: ten steps of
+-/// 0.1 end above 1, which would lose the last tick. Dividing a whole number
+-/// gives the f32 nearest to the tick instead.
++/// Adding the step up drifts where the sums are not exact in f32, which would
++/// lose the last tick: ten steps of 0.1 end above 1, and two steps of 5e10 from
++/// -1e11 end above 0. So the number of the multiple is counted up instead. Below
++/// 1 the step itself is not exact; dividing a whole number gives the f32 nearest
++/// to the tick.
+ fn next_multiple(value: f32, step: f32) -> f32 {
++    // Up to here f32 can round a quotient to the nearest whole number.
++    const EXACT: f32 = 4_194_304.0;
++
+     if step >= 1.0 {
++        let multiple = floor_f32(value / step + 0.5);
++        if multiple.abs() < EXACT {
++            return (multiple + 1.0) * step;
++        }
+         return value + step;
+     }
+     let per_unit = steps_per_unit(step);
+@@ -152,7 +161,8 @@ enum MajorTicks<T> {
+     Fallback { min: T, max: T, emitted: u8 },
+     /// Evenly spaced ticks starting at the first step multiple below `min`.
+     Stepped {
+-        current: T,
++        /// In f32: the first multiple can lie outside an integer type.
++        current: f32,
+         min: T,
+         max: T,
+         step: f32,
+@@ -207,7 +217,7 @@ impl<T: AxisValue> MajorTicks<T> {
+ 
+         // Find the first tick position (rounded down to nearest step)
+         // (in f32: the quotient easily exceeds the fixed-point range)
+-        let first_tick_value = T::from_f32(first_multiple(min.to_f32(), step_f32));
++        let first_tick_value = first_multiple(min.to_f32(), step_f32);
+ 
+         Self::Stepped {
+             current: first_tick_value,
+@@ -245,26 +255,21 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
+                 done,
+             } => {
+                 // Safety limits: at most 32 ticks and 100 iterations
+-                while !*done
+-                    && current.to_f32() <= max.to_f32()
+-                    && *emitted < 32
+-                    && *iterations < 100
+-                {
++                while !*done && *current <= max.to_f32() && *emitted < 32 && *iterations < 100 {
+                     let value = *current;
+-                    let keep = value.to_f32() >= min.to_f32();
++                    let keep = value >= min.to_f32();
+ 
+-                    let prev_value = current.to_f32();
+-                    *current = T::from_f32(next_multiple(current.to_f32(), *step));
++                    *current = next_multiple(value, *step);
+                     *iterations += 1;
+ 
+                     // Safety check: stop when the step makes no progress
+-                    if current.to_f32() <= prev_value {
++                    if *current <= value {
+                         *done = true;
+                     }
+ 
+                     if keep {
+                         *emitted += 1;
+-                        return Some(value);
++                        return Some(T::from_f32(value));
+                     }
+                 }
+                 None
+diff --git a/tests/axis_exact_ticks.rs b/tests/axis_exact_ticks.rs
+new file mode 100644
+index 0000000..1bf84c1
+--- /dev/null
++++ b/tests/axis_exact_ticks.rs
+@@ -0,0 +1,91 @@
++//! Linear ticks are whole multiples of their step, up to the last one, and the
++//! limits of `calculate_nice_range` do not miss them by a rounding error.
++//!
++//! `fixed-point` and `integer-math` can give a large axis the full 32 ticks,
++//! which end long before the axis does, and with them and `cordic-math` the
++//! nice limits can cut the data. Those are other faults. The tests accept them,
++//! so that they hold whichever fix comes first.
++
++#![cfg(any(
++    feature = "floating-point",
++    feature = "libm-math",
++    feature = "fixed-point",
++    feature = "integer-math",
++    feature = "cordic-math"
++))]
++
++use embedded_charts::axes::{
++    range::{calculate_nice_range, RangeCalculationConfig},
++    traits::AxisValue,
++    LinearTickGenerator, TickGenerator,
++};
++
++fn ticks<T: AxisValue>(min: T, max: T) -> Vec<T> {
++    LinearTickGenerator::new(5)
++        .generate_ticks(min, max, 32)
++        .iter()
++        .map(|tick| tick.value)
++        .collect()
++}
++
++#[test]
++fn first_tick_of_a_large_i32_axis_is_not_saturated() {
++    let ticks = ticks(-2_000_000_128i32, 2_000_000_128);
++    assert_eq!(ticks[0], -2_000_000_000);
++    assert!(
++        ticks == [-2_000_000_000, 0, 2_000_000_000] || ticks.len() == 32,
++        "{ticks:?}"
++    );
++}
++
++#[test]
++fn adding_up_the_step_does_not_drift() {
++    let below_zero = ticks(-1.0000001e11f32, 0.0);
++    assert!(
++        below_zero == [-1.0e11, -5.0e10, 0.0] || below_zero.len() == 32,
++        "{below_zero:?}"
++    );
++    let band = ticks(2.4e9f32, 2.5e9);
++    assert!(band.last() == Some(&2.5e9) || band.len() == 32, "{band:?}");
++}
++
++#[test]
++fn nice_limits_are_ticks() {
++    // (data, limits)
++    for ((min, max), nice) in [
++        ((0.0, 0.39), (0.0, 0.4)),
++        ((0.0, 0.085), (0.0, 0.1)),
++        ((0.75, 0.88), (0.6, 0.9)),
++    ] {
++        let limits = calculate_nice_range(min, max, RangeCalculationConfig::default());
++        if limits.0 > min || limits.1 < max || limits.1 > max * 2.0 {
++            continue; // The nice limits do not fit the data at all
++        }
++        assert_eq!(limits, nice, "{min}..{max}");
++        let ticks = ticks(limits.0, limits.1);
++        assert_eq!(
++            (ticks.first(), ticks.last()),
++            (Some(&nice.0), Some(&nice.1)),
++            "{min}..{max}: {ticks:?}"
++        );
++    }
++}
++
++#[test]
++fn nice_limits_hold_the_data() {
++    for low in -50..50 {
++        for width in 1..200 {
++            let (min, max) = (low as f32 * 0.01, (low + width) as f32 * 0.01);
++            let limits = calculate_nice_range(min, max, RangeCalculationConfig::default());
++            // Room for the rounding of the calculation, as before the change
++            let slack = 4.0 * f32::EPSILON * limits.0.abs().max(limits.1.abs());
++            // Without a float backend the limits can cut the data
++            if cfg!(any(feature = "floating-point", feature = "libm-math")) {
++                assert!(
++                    limits.0 <= min + slack && limits.1 >= max - slack,
++                    "{min}..{max}: {limits:?}"
++                );
++            }
++        }
++    }
++}

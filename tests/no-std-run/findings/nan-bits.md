@@ -101,6 +101,12 @@ and target should treat every NaN as equal.
 
 ## Recommended patch: `Median` treats every NaN alike
 
+**Apply [library-patches/03-median-nan.patch](library-patches/03-median-nan.patch),
+not the diff below:** it has the same change to the code, with the documentation
+sentence and a test, and applies on `d6257b8`. The diff below is history; `git
+apply` refuses it because its header holds an absolute path. The fault is still
+on `main`.
+
 ```diff
 --- src/data/aggregation.rs	2026-12-24 09:57:41.000000000 +0000
 +++ /home/orion/connected-work/task.tmp/nb/patched/src/data/aggregation.rs	2026-12-24 09:59:18.244696887 +0000

@@ -31,8 +31,15 @@ where
     Y: PartialOrd + Copy,
 {
     /// Create new data bounds
+    ///
+    /// Returns [`DataError::InvalidDataPoint`] if a minimum is greater than its
+    /// maximum or any limit is NaN. The fields are public, so bounds built
+    /// with a struct literal are not checked.
     pub fn new(min_x: X, max_x: X, min_y: Y, max_y: Y) -> DataResult<Self> {
-        if min_x > max_x || min_y > max_y {
+        // Only NaN differs from itself.
+        #[allow(clippy::eq_op)]
+        let nan = min_x != min_x || max_x != max_x || min_y != min_y || max_y != max_y;
+        if nan || min_x > max_x || min_y > max_y {
             return Err(DataError::InvalidDataPoint);
         }
 
@@ -45,6 +52,13 @@ where
     }
 
     /// Get the width of the X range
+    ///
+    /// This is `max_x - min_x` in the type `X` itself, so the difference has to
+    /// fit in `X`. For a signed integer that is not so for every pair of limits:
+    /// with `i32`, a range wider than `i32::MAX` (such as `i32::MIN..i32::MAX`)
+    /// panics when overflow checks are on (the default in debug builds) and
+    /// wraps to a wrong value otherwise. For such ranges use
+    /// `max_x.abs_diff(min_x)`, which returns a `u32`.
     pub fn width(&self) -> X
     where
         X: core::ops::Sub<Output = X>,
@@ -53,6 +67,10 @@ where
     }
 
     /// Get the height of the Y range
+    ///
+    /// This is `max_y - min_y` in the type `Y`, with the same limit as
+    /// [`width`](Self::width): use `max_y.abs_diff(min_y)` for an integer range
+    /// that may be wider than the type's maximum.
     pub fn height(&self) -> Y
     where
         Y: core::ops::Sub<Output = Y>,
@@ -125,15 +143,23 @@ pub type IntBounds = DataBounds<i32, i32>;
 
 impl FloatBounds {
     /// Create bounds with some padding around the data
+    ///
+    /// Each end moves by `padding_percent` of the size of its axis, outwards
+    /// for a positive value and inwards for a negative one. Negative padding
+    /// shrinks an axis to its centre at most: on an axis with finite limits, -50
+    /// and anything below it give `min == max`. The result is never reversed.
+    ///
+    /// A NaN padding returns the bounds unchanged. So does an axis whose padded
+    /// ends would be NaN, which can happen with infinite limits or padding.
     pub fn with_padding(&self, padding_percent: f32) -> Self {
-        let x_padding = self.width() * padding_percent / 100.0;
-        let y_padding = self.height() * padding_percent / 100.0;
+        let (min_x, max_x) = pad_axis(self.min_x, self.max_x, padding_percent);
+        let (min_y, max_y) = pad_axis(self.min_y, self.max_y, padding_percent);
 
         Self {
-            min_x: self.min_x - x_padding,
-            max_x: self.max_x + x_padding,
-            min_y: self.min_y - y_padding,
-            max_y: self.max_y + y_padding,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
         }
     }
 
@@ -239,6 +265,37 @@ fn nice_axis(min: f32, max: f32) -> (f32, f32) {
     }
 }
 
+/// Pad one axis, see [`FloatBounds::with_padding`].
+fn pad_axis(min: f32, max: f32, percent: f32) -> (f32, f32) {
+    if percent.is_nan() {
+        return (min, max);
+    }
+    let centre = min * 0.5 + max * 0.5;
+    // Both ends meet in the centre at -50. Subtracting and adding the padding
+    // can miss it by rounding, so finite ends are set to the centre directly.
+    // An axis of zero size is left to the code below, which keeps it as it is.
+    if percent <= -50.0 && min != max && min.is_finite() && max.is_finite() {
+        return (centre, centre);
+    }
+    let percent = percent.max(-50.0);
+    let width = max - min;
+    let padding = if width.is_finite() {
+        width * percent / 100.0
+    } else {
+        // The size overflows `f32`; scale the ends before subtracting.
+        max * (percent / 100.0) - min * (percent / 100.0)
+    };
+    let (lo, hi) = (min - padding, max + padding);
+    if lo.is_nan() || hi.is_nan() {
+        (min, max)
+    } else if lo > hi {
+        // Rounding, or bounds that were already reversed.
+        (centre, centre)
+    } else {
+        (lo, hi)
+    }
+}
+
 /// Calculate bounds for a collection of data points
 pub fn calculate_bounds<P, I>(points: I) -> DataResult<DataBounds<P::X, P::Y>>
 where
@@ -273,6 +330,10 @@ where
 }
 
 /// Calculate bounds for multiple data series
+///
+/// Series without a usable point (empty, or only points with a NaN coordinate)
+/// are skipped. Returns [`DataError::InsufficientData`] only if no series has
+/// one.
 pub fn calculate_multi_series_bounds<P, I, S>(series: S) -> DataResult<DataBounds<P::X, P::Y>>
 where
     P: DataPoint,
@@ -281,19 +342,11 @@ where
     I: Iterator<Item = P>,
     S: Iterator<Item = I>,
 {
-    let mut series_iter = series;
-
-    // Calculate bounds for the first series
-    let first_series = series_iter.next().ok_or(DataError::InsufficientData)?;
-    let mut combined_bounds = calculate_bounds(first_series)?;
-
-    // Merge bounds from all other series
-    for series_data in series_iter {
-        let series_bounds = calculate_bounds(series_data)?;
-        combined_bounds = combined_bounds.merge(&series_bounds);
-    }
-
-    Ok(combined_bounds)
+    series
+        // The only error is a series without a usable point.
+        .filter_map(|points| calculate_bounds(points).ok())
+        .reduce(|combined, bounds| combined.merge(&bounds))
+        .ok_or(DataError::InsufficientData)
 }
 
 #[cfg(test)]

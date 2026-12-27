@@ -1,0 +1,189 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index b5559f6..64bf1e9 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -71,7 +71,12 @@ impl LinearTickGenerator {
+             return T::from_f32(range / target_count as f32); // Simple fallback
+         }
+ 
+-        T::from_f32(step_f32)
++        let step = T::from_f32(step_f32);
++        if step.to_f32() <= 0.0 {
++            // An integer axis has no steps below 1
++            return T::from_f32(1.0);
++        }
++        step
+     }
+ 
+     /// Iterate the ticks `generate_ticks` would return, in the same order,
+@@ -112,6 +117,34 @@ impl LinearTickGenerator {
+     }
+ }
+ 
++/// Steps per unit for a step below 1. The nice steps 0.5, 0.2, 0.1, 0.05, ...
++/// all divide 1, so this is a whole number.
++fn steps_per_unit(step: f32) -> f32 {
++    floor_f32(1.0 / step + 0.5)
++}
++
++/// The largest multiple of `step` that is not above `min`.
++fn first_multiple(min: f32, step: f32) -> f32 {
++    if step >= 1.0 {
++        return floor_f32(min / step) * step;
++    }
++    let per_unit = steps_per_unit(step);
++    floor_f32(min * per_unit) / per_unit
++}
++
++/// The multiple of `step` after `value`.
++///
++/// Below 1 a step is not exact in f32 and adding it up drifts: ten steps of
++/// 0.1 end above 1, which would lose the last tick. Dividing a whole number
++/// gives the f32 nearest to the tick instead.
++fn next_multiple(value: f32, step: f32) -> f32 {
++    if step >= 1.0 {
++        return value + step;
++    }
++    let per_unit = steps_per_unit(step);
++    (floor_f32(value * per_unit + 0.5) + 1.0) / per_unit
++}
++
+ /// Major tick values of a [`LinearTickGenerator`], produced lazily.
+ #[derive(Debug, Clone)]
+ enum MajorTicks<T> {
+@@ -145,7 +178,7 @@ impl<T: AxisValue> MajorTicks<T> {
+ 
+         // Find the first tick position (rounded down to nearest step)
+         // (in f32: the quotient easily exceeds the fixed-point range)
+-        let first_tick_value = T::from_f32(floor_f32(min.to_f32() / step_f32) * step_f32);
++        let first_tick_value = T::from_f32(first_multiple(min.to_f32(), step_f32));
+ 
+         Self::Stepped {
+             current: first_tick_value,
+@@ -192,7 +225,7 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
+                     let keep = value.to_f32() >= min.to_f32();
+ 
+                     let prev_value = current.to_f32();
+-                    *current = T::from_f32(current.to_f32() + *step);
++                    *current = T::from_f32(next_multiple(current.to_f32(), *step));
+                     *iterations += 1;
+ 
+                     // Safety check: stop when the step makes no progress
+@@ -267,7 +300,7 @@ impl<T: AxisValue> Iterator for MinorTicks<T> {
+             if minor_value_f32 >= self.min.to_f32() && minor_value_f32 <= self.max.to_f32() {
+                 let distance_to_next_major = (self.tick2.to_f32() - minor_value_f32).abs();
+                 // Small tolerance for floating point comparison
+-                if distance_to_next_major > 0.001 {
++                if distance_to_next_major > (self.minor_step * 0.5).min(0.001) {
+                     self.remaining -= 1;
+                     return Some(T::from_f32(minor_value_f32));
+                 }
+@@ -432,6 +465,18 @@ impl LogTickGenerator {
+     }
+ }
+ 
++/// `base` to the `power`, for a power of 0 or below, in plain `f32`.
++///
++/// The fixed-point and integer backends round 10^-2 to 0.009995 or 10^-4 to
++/// 0, which puts the tick outside the range it belongs to.
++fn inverse_power(base: f32, power: i32) -> f32 {
++    let mut divisor = 1.0f32;
++    for _ in power..0 {
++        divisor *= base;
++    }
++    1.0 / divisor
++}
++
+ impl TickGenerator<f32> for LogTickGenerator {
+     fn generate_ticks(&self, min: f32, max: f32, max_ticks: usize) -> Vec<Tick<f32>, 32> {
+         let mut ticks = Vec::new();
+@@ -454,17 +499,33 @@ impl TickGenerator<f32> for LogTickGenerator {
+         // infinite in f32; clamping bounds the loop for a range such as
+         // `MIN_POSITIVE..MAX` or an infinite logarithm.
+         const POWER_LIMIT: i32 = 150;
+-        let start_power = (floor_f32(log_min) as i32).clamp(-POWER_LIMIT, POWER_LIMIT);
+-        let end_power = (-floor_f32(-log_max) as i32).clamp(-POWER_LIMIT, POWER_LIMIT);
++        // Limits below 1 do not use the backend, see `inverse_power`.
++        let start_power = if min < 1.0 {
++            let mut power = 0;
++            while inverse_power(self.base, power) > min {
++                power -= 1;
++            }
++            power
++        } else {
++            (floor_f32(log_min) as i32).clamp(-POWER_LIMIT, POWER_LIMIT)
++        };
++        let end_power = if max < 1.0 {
++            0
++        } else {
++            (-floor_f32(-log_max) as i32).clamp(-POWER_LIMIT, POWER_LIMIT)
++        };
+ 
+         for power in start_power..=end_power {
+             if ticks.len() >= max_ticks.min(32) {
+                 break;
+             }
+ 
+-            let power_num = (power as f32).to_number();
+-            let value_num = Math::pow(base_num, power_num);
+-            let value = f32::from_number(value_num);
++            let value = if power < 0 {
++                inverse_power(self.base, power)
++            } else {
++                let power_num = (power as f32).to_number();
++                f32::from_number(Math::pow(base_num, power_num))
++            };
+             if value > max {
+                 // Powers only grow from here
+                 break;
+diff --git a/src/axes/traits.rs b/src/axes/traits.rs
+index 2e5602c..d25f9a4 100644
+--- a/src/axes/traits.rs
++++ b/src/axes/traits.rs
+@@ -217,7 +217,14 @@ pub(crate) fn nice_multiple(normalized: f32) -> f32 {
+ /// overflow and the integer backend's scaled `Number` is never multiplied or
+ /// divided by another `Number`. With an `f32` `Number` the operations are the
+ /// same as before, so results do not change.
++///
++/// A `value` between 1e-10 and 1 does not use the backend at all: `I16F16`
++/// and the scaled `i32` hold small powers of ten only roughly, or as 0.
+ pub(crate) fn nice_decade_step(log_input: Number, value: f32) -> f32 {
++    if (1.0e-10..1.0).contains(&value) {
++        return nice_fraction_step(value);
++    }
++
+     let magnitude = Math::floor(Math::log10(log_input));
+     let scale = f32::from_number(Math::pow(10.0f32.to_number(), magnitude));
+     let normalized = value / scale;
+@@ -232,6 +239,31 @@ pub(crate) fn nice_decade_step(log_input: Number, value: f32) -> f32 {
+     }
+ }
+ 
++/// [`nice_decade_step`] for `1e-10 <= value < 1`, in plain `f32`.
++fn nice_fraction_step(value: f32) -> f32 {
++    // `max - min` is rounded: 1.7 - 1.3 is a little more than 0.4, which
++    // must not turn a step of 0.1 into 0.2.
++    const TOLERANCE: f32 = 1.0e-5;
++
++    // Powers of ten up to 10^10 are exact in f32, their inverses are not:
++    // multiply up and divide once.
++    let mut per_unit = 1.0f32;
++    while value * per_unit < 1.0 - TOLERANCE {
++        per_unit *= 10.0;
++    }
++    let normalized = value * per_unit;
++    let nice_normalized = if normalized <= 1.0 + TOLERANCE {
++        1.0
++    } else if normalized <= 2.0 + TOLERANCE {
++        2.0
++    } else if normalized <= 5.0 + TOLERANCE {
++        5.0
++    } else {
++        10.0
++    };
++    nice_normalized / per_unit
++}
++
+ impl AxisValue for f32 {
+     fn to_f32(self) -> f32 {
+         self

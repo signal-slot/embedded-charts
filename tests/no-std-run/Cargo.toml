@@ -17,6 +17,12 @@ embedded-graphics = { version = "0.8", default-features = false }
 
 [features]
 default = ["floating-point"]
+# For images with little RAM: `FrameBuffer` stores only 2 of the 64 rows (512
+# bytes of pixels instead of 16 KiB), and the runner calls each drawing scenario
+# once per band of rows. The printed lines are the same as without this feature;
+# drawing takes about 32 times as long. See the rustdoc of src/frame.rs and
+# tests/band.rs.
+band = []
 # Maths backend of embedded-charts: enable exactly one. If several are enabled,
 # the library's precedence decides, and the BEGIN line names the active one.
 # The library's `anti-aliasing` and `smooth-curves` force the floating-point

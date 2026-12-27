@@ -285,9 +285,11 @@ fn test_calculate_multi_series_bounds_empty_series() {
     all_series.push(series1).unwrap();
     all_series.push(series2).unwrap();
 
-    // This should fail because series2 is empty
-    let result = calculate_multi_series_bounds(all_series.into_iter().map(|s| s.into_iter()));
-    assert!(result.is_err());
+    // The empty series2 is skipped
+    let bounds =
+        calculate_multi_series_bounds(all_series.into_iter().map(|s| s.into_iter())).unwrap();
+    assert_eq!((bounds.min_x, bounds.max_x), (0.0, 0.0));
+    assert_eq!((bounds.min_y, bounds.max_y), (0.0, 0.0));
 }
 
 #[test]

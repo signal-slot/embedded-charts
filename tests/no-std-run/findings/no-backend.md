@@ -11,7 +11,14 @@ QEMU mps2-an385 (a Cortex-M3 running Cortex-M0 code).
 
 ## (a) `calculate_nice_range` gives another range
 
-State: open.
+State: open. **Do not apply the patch below; use
+[library-patches/04](library-patches/04-nice-range-cuts-data.patch)** for this
+fault. On finite data of ordinary size the two give the same results without a
+backend and with `fixed-point`, `integer-math`, `cordic-math` and
+`floating-point`. Where they differ, patch 4 is the better one: see the
+comparison in [library-faults.md](library-faults.md#existing-fix). It includes
+`libm-math`, where this patch does change some results, unlike what is said
+below.
 
 ```rust
 use embedded_charts::axes::range::calculate_nice_range;
