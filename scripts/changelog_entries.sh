@@ -112,6 +112,7 @@ awk -v ids="$ids" '
   function trailer(text) {
     return text ~ /^[A-Za-z]+(-[A-Za-z]+)*-([Bb]y|I[Dd]):[ \t]/ ||
       text ~ /^BREAKING[ -]CHANGE(:|$)/ ||
+      text ~ /^\(cherry picked from commit [0-9a-f]+\)$/ ||
       text ~ /^🤖 Generated with /
   }
 
@@ -129,8 +130,12 @@ awk -v ids="$ids" '
   function closing(first, last,    i, end) {
     end = last
     for (i = last; i >= first; i--) {
-      if (blank(line[i]) || line[i] ~ /^[ \t]/)
+      if (blank(line[i]) || line[i] ~ /^([ \t]|#\t)/)
         continue
+      if (line[i] == "---------" || line[i] == "# Conflicts:") {
+        end = i - 1
+        continue
+      }
       if (!footer(line[i]))
         break
       # "Built-in: ..." right below a bullet continues that bullet.
