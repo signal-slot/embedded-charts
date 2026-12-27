@@ -4,9 +4,15 @@ An axis whose tick step should be below 1 shows one tick or none. Reproduced
 on `main` at `c8a8eff` on the host, through the public API, with each of the
 five maths backends. No emulator or board was used. `src/**` is not edited here.
 
+**Still open on `d6257b8`, and `tick-steps.patch` no longer applies** since
+`e9d0912` "fix: bound the LogTickGenerator power loop". Use
+[`../patch-order/tick-steps.on-axes-branch.patch`](../patch-order/tick-steps.on-axes-branch.patch).
+It holds no test: the example [`tick_steps.rs`](tick_steps.rs) here passes 9 of 9
+with it on each of the five backends.
+
 | Fault | Function | Backends | State |
 |---|---|---|---|
-| 1. The step loses its power of ten | `nice_decade_step` | all five, and none | open, [patch](tick-steps.patch) |
+| 1. The step loses its power of ten | `nice_decade_step` | all five, and none | open, [patch](../patch-order/tick-steps.on-axes-branch.patch) |
 | 2. The tick 0.01 is dropped on 0.01..100 | `LogTickGenerator` | `fixed-point` | open, same patch |
 
 No fix was found on the 476 remote and 24 local branches in this clone. Another
@@ -150,8 +156,8 @@ own. It should land together with this patch.
 
 ## The patch
 
-[tick-steps.patch](tick-steps.patch) changes `src/axes/traits.rs` and
-`src/axes/ticks.rs`, with no public API change and no `alloc`.
+[tick-steps.patch](tick-steps.patch), the original for `c8a8eff`, changes
+`src/axes/traits.rs` and `src/axes/ticks.rs`, with no public API change and no `alloc`.
 
 - Steps for values from 1e-10 up to 1 are computed in plain `f32`, not in the
   backend's number type: `integer-math` stores thousandths, so 0.0004 is 0 there.
@@ -161,13 +167,17 @@ own. It should land together with this patch.
 - Logarithmic ticks below 1 are computed in plain `f32` as well.
 
 ```sh
-git apply tests/no-std-run/findings/tick-steps/tick-steps.patch
+git apply tests/no-std-run/findings/patch-order/tick-steps.on-axes-branch.patch
 ```
 
-### Conflicts with work in review
+### Conflicts with other work
 
-- **Axes branch** `connected/01a2afd1-562d-746c-8990-806e5741f1bd` (`74ffd8e`
-  bounds the power loop): one hunk of `ticks.rs` conflicts. Keep its `clamp` in
+The axes work has since landed, and the version in `../patch-order/` is merged
+with it. That version and library patch 4 apply together on `d6257b8`. As written
+on `c8a8eff`:
+
+- **Axes branch** (its "fix: bound the LogTickGenerator power loop" is now
+  `e9d0912`): one hunk of `ticks.rs` conflicts. Keep its `clamp` in
   the two `else` branches of `start_power` and `end_power`, keep its
   `if value > max { break; }`, and take `value` from this patch. Merged that way,
   the unit tests, five axis test files and this example pass with
