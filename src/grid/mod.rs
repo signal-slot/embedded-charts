@@ -110,7 +110,11 @@ impl<C: PixelColor> GridSystem<C> {
         &self.style
     }
 
-    /// Replace the overall grid style
+    /// Replace the style of the grid system
+    ///
+    /// [`draw`](Self::draw) does not use it: each grid draws with its own
+    /// style. [`draw_with_axes`](Self::draw_with_axes) uses its major line
+    /// style.
     pub fn set_style(&mut self, style: GridStyle<C>) {
         self.style = style;
     }
@@ -178,6 +182,12 @@ where
     }
 
     /// Draw grid lines that align with axis ticks
+    ///
+    /// Draws a solid or patterned line, in the major line style of the system,
+    /// at each of at most the first 10 ticks (major and minor) of each axis
+    /// given. The configured grids, the visibility flags and whether major
+    /// lines are enabled are not consulted;
+    /// [`set_enabled(false)`](Self::set_enabled) turns this off.
     pub fn draw_with_axes<T, D, XA, YA>(
         &self,
         viewport: Rectangle,
