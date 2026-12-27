@@ -23,6 +23,18 @@ expected() {
     esac
 }
 
+mkdir -p "$target"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$target/large-x.lock"
+flock 9
+
+# Ctrl-C reaches neither background jobs nor what `timeout` runs: stop them.
+# shellcheck disable=SC2046,SC2317
+with_children() { for p in "$@"; do echo "$p" && with_children $(pgrep -P "$p"); done; }
+# shellcheck disable=SC2046,SC2317
+stop_jobs() { kill $(with_children $(jobs -p)) 2>/dev/null || true; }
+trap stop_jobs EXIT
+
 # Build everything first: a failed build must not leave an old program to run.
 for b in $backends; do
     rm -f "$target/$b/release/large-x"

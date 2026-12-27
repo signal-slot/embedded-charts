@@ -7,8 +7,8 @@
 #   tests/no-std-run/m0-full/check.sh [backend...]
 #
 # Backends: floating-point libm-math fixed-point cordic-math integer-math; all
-# five if none is named. Every backend runs, even after a failure. Do not run
-# the script twice at the same time with the same target directory.
+# five if none is named. Every backend runs, even after a failure. A second
+# run with the same target directory waits for the first one.
 #
 # Environment:
 #   QEMU_SYSTEM_ARM  the QEMU to use (default: qemu-system-arm on PATH)
@@ -171,6 +171,14 @@ cargo_jobs=$((cores / jobs))
 echo "== $("$qemu" --version | head -n 1), microbit: Cortex-M0 instruction set, not microbit memory"
 echo "== ${#backends[@]} backend(s), $jobs at a time"
 total_start=$(now_ms)
+
+mkdir -p "$work"
+# Two checks at once would overwrite each other's programs and logs. The
+# self-test holds the lock for all its runs of this script.
+if [ -z "${M0FULL_LOCKED:-}" ]; then
+    exec 9>"$work/m0-full.lock"
+    flock 9
+fi
 
 for b in "${backends[@]}"; do
     dir=$(dir_of "$b")

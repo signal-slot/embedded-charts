@@ -39,6 +39,9 @@ command -v "$qemu" >/dev/null || setup_error "$qemu not found"
 host=$(rustc -vV | sed -n 's/^host: //p')
 [ -n "$host" ] || setup_error "cannot tell the host target"
 
+# With --foreground below, so that Ctrl-C stops the emulator and the check.
+trap 'exit 130' INT
+
 features=image
 case ${NOBACKEND_SELFTEST:-} in
 '') ;;
@@ -64,6 +67,14 @@ for t in "$host" "$target"; do
     fi
     echo "$t: none of floating-point, libm-math, fixed-point, integer-math, cordic-math, std, no_std"
 done
+
+mkdir -p "$out"
+# Two checks at once would overwrite each other's programs and logs. The
+# self-test holds the lock for all its runs of this script.
+if [ -z "${NOBACKEND_LOCKED:-}" ]; then
+    exec 9>"$out/check.lock"
+    flock 9
+fi
 
 # Remove what an earlier build left, so that only this build's output is run.
 host_bin=$out/$host/release/host
@@ -94,7 +105,7 @@ echo "== host"
 
 echo "== QEMU mps2-an385 (Cortex-M3 running Cortex-M0 code)"
 rc=0
-timeout --kill-after=5 "$qemu_timeout" "$qemu" -machine mps2-an385 -cpu cortex-m3 \
+timeout --foreground --kill-after=5 "$qemu_timeout" "$qemu" -machine mps2-an385 -cpu cortex-m3 \
     -nographic -semihosting-config enable=on,target=native -kernel "$image" \
     </dev/null >"$out/target.txt" || rc=$?
 case $rc in
