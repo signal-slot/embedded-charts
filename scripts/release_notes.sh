@@ -8,8 +8,9 @@
 # changelog at the tag.
 #
 # A section that fits is copied unchanged. A longer one is reordered so that
-# its "Breaking changes" subsection comes first, cut at a line boundary and
-# ended with a link to the full changelog.
+# the text above its first subsection (the highlights) stays on top and its
+# "Breaking changes" subsection comes next, cut at a line boundary and ended
+# with a link to the full changelog.
 
 set -euo pipefail
 
@@ -58,6 +59,17 @@ shorten() {
       n = 0
       order[++n] = 1
 
+      # Then the text above the first subsection, if there is any.
+      for (i = 2; i <= NR && line[i] !~ /^###/; i++)
+        if (line[i] !~ /^[ \t\r]*$/)
+          intro = 1
+      if (intro)
+        for (j = 2; j < i; j++) {
+          order[++n] = j
+          moved[j] = 1
+        }
+      top = n
+
       # Then every "Breaking changes" subsection, then the rest.
       for (i = 2; i <= NR; i++) {
         if (line[i] ~ /^##/ && line[i] !~ /^####/)
@@ -68,7 +80,7 @@ shorten() {
         }
       }
       # The last of those lines with content, to tell whether any was cut.
-      for (i = 2; i <= n; i++)
+      for (i = top + 1; i <= n; i++)
         if (line[order[i]] !~ /^#+[ \t]/ && line[order[i]] !~ /^[ \t\r]*$/)
           breaking_last = i
       for (i = 2; i <= NR; i++)
