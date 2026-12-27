@@ -1,7 +1,8 @@
 //! The settings of `docs/DISPLAYS.md`.
 //!
 //! Each `draw_*` function holds the settings the guide gives for one chart,
-//! and the guide's Rust snippets are copies of lines from them. The tests draw
+//! and the guide's Rust snippets are copies of lines from them;
+//! `every_guide_block_is_tested_here` fails when a block differs. The tests draw
 //! into an in-memory frame buffer of 128x32 and 128x64 pixels and check what
 //! the guide says about the chart, not whole pictures. Nothing here was checked
 //! on a real display.
@@ -28,6 +29,47 @@ use embedded_graphics::{
     prelude::*,
     primitives::Rectangle,
 };
+
+/// The lines of a text without indentation and blank lines, each between newlines.
+fn normalized<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
+    lines
+        .into_iter()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .fold(String::from("\n"), |text, l| text + l + "\n")
+}
+
+/// Whether the guide hides this line of a block on purpose (`# ...`, as in
+/// rustdoc). Such lines are NOT compared with the tested code. The guide
+/// shortens no other line: every other line of a block has to be in this file.
+fn hidden(line: &str) -> bool {
+    let line = line.trim_start();
+    line == "#" || line.starts_with("# ")
+}
+
+/// Each Rust block of the guide has to be a run of whole lines of this file.
+#[test]
+fn every_guide_block_is_tested_here() {
+    let this_file = normalized(include_str!("display_guide.rs").lines());
+    let mut lines = include_str!("../docs/DISPLAYS.md").lines().enumerate();
+    let mut checked = 0;
+
+    while let Some((index, line)) = lines.next() {
+        if line.starts_with("```rust") {
+            let block = lines.by_ref().map(|(_, l)| l).take_while(|l| *l != "```");
+            let code = normalized(block.filter(|l| !hidden(l)));
+            assert!(
+                this_file.contains(&code),
+                "the Rust block at line {} of docs/DISPLAYS.md differs from the code \
+                 in tests/display_guide.rs:{code}",
+                index + 1
+            );
+            checked += 1;
+        }
+    }
+
+    assert_eq!(checked, 4, "number of Rust blocks in docs/DISPLAYS.md");
+}
 
 /// The display sizes of the guide.
 const SIZES: [(i32, i32); 2] = [(128, 32), (128, 64)];
