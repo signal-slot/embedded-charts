@@ -822,6 +822,10 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// their sum does not fit in `f32`, and equal values give that value. An
     /// infinity in the window is the average, whatever the finite values are; a
     /// NaN or infinities of both signs give NaN.
+    ///
+    /// On ARM targets with the hard-float ABI and on 64-bit hosts the FPU does
+    /// part of the work. That path relies on the default mode of the FPU: with
+    /// flush-to-zero on, subnormal values would be read as 0.
     pub fn moving_average(&self, window_size: usize) -> Option<Point2D> {
         let window_size = window_size.min(self.len());
         if window_size == 0 {
@@ -835,8 +839,8 @@ impl<const N: usize> RingBuffer<Point2D, N> {
         let newer = &wrapped[skip.saturating_sub(front.len())..];
         let parts = [older, newer];
         Some(Point2D::new(
-            window_mean(parts, window_size, false),
-            window_mean(parts, window_size, true),
+            window_mean::<HARDWARE_FLOAT>(parts, window_size, false),
+            window_mean::<HARDWARE_FLOAT>(parts, window_size, true),
         ))
     }
 
@@ -926,15 +930,21 @@ impl<'a, T: DataPoint + Copy, const N: usize> Iterator for ChronologicalIter<'a,
     }
 }
 
+/// Whether `f32` arithmetic and division are instructions, as far as stable
+/// Rust tells: ARM targets with the hard-float ABI and 64-bit hosts. It decides
+/// only how [`window_mean`] calculates, not what it returns.
+const HARDWARE_FLOAT: bool = cfg!(any(target_abi = "eabihf", target_pointer_width = "64"));
+
 /// The mean of the `count` values of one coordinate (`y` or `x`), at least one.
 ///
-/// The values are added as integers, in units of 1/256 of the last bit of the
+/// The values are added as integers, in units of 1/128 of the last bit of the
 /// largest one. That sum cannot overflow and is exact unless a value has bits
 /// below the unit, which are cut off. Its mean is rounded to the nearest `f32`,
-/// so it cannot leave the window. Without float code this is small and fast on
-/// chips without an FPU.
+/// so it cannot leave the window. Without `FLOAT` there is no float code, which
+/// is small and fast on chips without an FPU. With it an FPU cuts the values to
+/// integers. Both give the same bits.
 #[inline(never)]
-fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
+fn window_mean<const FLOAT: bool>(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
     const FRACTION_BITS: u32 = f32::MANTISSA_DIGITS - 1;
     const IMPLICIT_BIT: u32 = 1 << FRACTION_BITS;
     let value_of = |point: &Point2D| if y { point.y } else { point.x };
@@ -963,26 +973,36 @@ fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
     }
 
     // No unit below the smallest `f32`, of which all values are multiples.
-    let extra_bits = (largest - 1).min(8);
+    let extra_bits = (largest - 1).min(7);
+    // One unit is `2^-shift`. Two factors, as `2^149` does not fit in an `f32`.
+    let shift = (150 + extra_bits) as i32 - largest as i32;
+    let power = |n: i32| f32::from_bits(((n + 127) as u32) << FRACTION_BITS);
+    let (scale, scale_rest) = (power(shift.min(127)), power((shift - 127).max(0)));
     let mut sum = 0i64;
     for part in parts {
         for point in part {
             let value = value_of(point);
-            let mut exponent = exponent_of(value);
-            let mut fraction = value.to_bits() & (IMPLICIT_BIT - 1);
-            if exponent == 0 {
-                exponent = 1; // zero or subnormal
+            let term = if FLOAT {
+                // Exact, except for bits below the unit. Fits: at most 31 bits.
+                (value * scale * scale_rest) as i32
             } else {
-                fraction |= IMPLICIT_BIT;
-            }
-            let term = (fraction << extra_bits)
-                .checked_shr(largest - exponent)
-                .unwrap_or(0);
-            if value.is_sign_negative() {
-                sum -= i64::from(term);
-            } else {
-                sum += i64::from(term);
-            }
+                let mut exponent = exponent_of(value);
+                let mut fraction = value.to_bits() & (IMPLICIT_BIT - 1);
+                if exponent == 0 {
+                    exponent = 1; // zero or subnormal
+                } else {
+                    fraction |= IMPLICIT_BIT;
+                }
+                let size = (fraction << extra_bits)
+                    .checked_shr(largest - exponent)
+                    .unwrap_or(0) as i32;
+                if value.is_sign_negative() {
+                    -size
+                } else {
+                    size
+                }
+            };
+            sum += i64::from(term);
         }
     }
     let sign = if sum < 0 { 1 << 31 } else { signs & 1 << 31 };
@@ -990,13 +1010,31 @@ fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
         return f32::from_bits(sign);
     }
 
-    // Long division, one bit at a time, until there are the 24 bits of an `f32`
-    // and one more, or the last bit is half the smallest `f32`. `exponent` is
-    // that of `quotient` without its last bit, less one.
-    let divisor = (count as u64) << 32;
     let mut rest = sum.unsigned_abs();
     let mut quotient = 0u32;
+    // The exponent of `quotient` without its last bit, less one.
     let mut exponent = largest - extra_bits + 32;
+    let divisor = (count as u64) << 32;
+    if FLOAT && count <= 0xFFFF {
+        // These chips also divide in hardware: 32 bits in two steps of 16. Both
+        // numbers are shifted up first, so that `bits` has 31 or 32 bits.
+        let up = rest.leading_zeros() - 1;
+        let wide = (count as u32).leading_zeros() - 16;
+        let short = (count as u32) << wide;
+        rest <<= up;
+        let high = (rest >> 32) as u32;
+        let next = ((high % short) << 16) | (rest as u32 >> 16);
+        let bits = ((high / short) << 16) | (next / short);
+        // Keep what the loop below would find.
+        let last = (largest - extra_bits + 16 + wide) as i32 - up as i32;
+        let drop = (7 - bits.leading_zeros() as i32).max(-last) as u32;
+        quotient = bits.checked_shr(drop).unwrap_or(0);
+        exponent = last.wrapping_add_unsigned(drop) as u32;
+        let lost = (next % short) | (rest as u32 & 0xFFFF);
+        rest = u64::from(lost | u32::from(bits.trailing_zeros() < drop));
+    }
+    // Long division, one bit at a time, until there are the 24 bits of an `f32`
+    // and one more, or the last bit is half the smallest `f32`.
     while quotient < 2 * IMPLICIT_BIT && exponent > 0 {
         exponent -= 1;
         rest <<= 1;
@@ -1015,6 +1053,47 @@ fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two ways to calculate a mean give the same bits on every target.
+    #[test]
+    fn window_mean_is_the_same_with_and_without_fpu() {
+        let mut state = 1u32;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        for round in 0..60_000 {
+            // All exponents, a few neighbouring ones, or the subnormal end.
+            let (lowest, exponents) = match round % 4 {
+                0 => (0, 255),
+                1 => (next() % 246, 9),
+                2 => (0, 3),
+                _ => (next() % 255, 1),
+            };
+            let signs = [0, 1 << 31, 1 << 31][round % 3];
+            let forced = [0, 1 << 31, 0][round % 3];
+            let mut points = [Point2D::new(0.0, 0.0); 40];
+            let points = &mut points[..next() as usize % 40 + 1];
+            for point in points.iter_mut() {
+                let mut value = || {
+                    let exponent = lowest + next() % exponents;
+                    let bits = next();
+                    f32::from_bits((bits & signs) | forced | (exponent << 23) | (bits & 0x7F_FFFF))
+                };
+                *point = Point2D::new(value(), value());
+            }
+            let count = points.len();
+            let parts = points.split_at(next() as usize % (count + 1));
+            for y in [false, true] {
+                let float = window_mean::<true>([parts.0, parts.1], count, y);
+                let integer = window_mean::<false>([parts.0, parts.1], count, y);
+                assert_eq!(float.to_bits(), integer.to_bits(), "{points:?}");
+                assert!(float.is_finite());
+            }
+        }
+    }
 
     #[test]
     fn test_ring_buffer_basic() {
