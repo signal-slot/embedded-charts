@@ -22,10 +22,35 @@
 
 set -uo pipefail
 
-if [ $# -ne 1 ] || [[ $1 == v* ]]; then
-  echo "usage: $0 X.Y.Z (without the v of the tag)" >&2
+usage() {
+  cat <<USAGE
+usage: $0 X.Y.Z (without the v of the tag)
+       $0 -h | --help
+
+X.Y.Z is the version in Cargo.toml; a pre-release such as 0.5.0-rc.1 is one too.
+Updates the stable and nightly toolchains, then runs the release checks.
+Exit status: 0 all passed, 1 a check failed, 2 wrong usage or no checkout.
+USAGE
+}
+
+usage_error() {
+  echo "error: $*" >&2
+  usage >&2
   exit 2
-fi
+}
+
+# Before anything else: the first checks already change the Rust toolchains
+[ $# -eq 1 ] || usage_error "expected one argument, got $#"
+case $1 in
+  -h | --help) usage; exit 0 ;;
+esac
+# A version as Semantic Versioning, and so Cargo.toml, writes it. In most
+# locales ranges such as [0-9] and [a-z] also match characters outside ASCII
+LC_ALL=C
+number='(0|[1-9][0-9]*)'
+identifier='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)'
+semver="^$number\.$number\.$number(-$identifier(\.$identifier)*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\$"
+[[ $1 =~ $semver ]] || usage_error "'$1' is not a version"
 version=$1
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
