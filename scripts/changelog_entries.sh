@@ -78,6 +78,10 @@ resolve() {
 from_id=$(resolve "$from")
 to_id=$(resolve "$to")
 
+if [ "$from_id" != "$to_id" ] && git merge-base --is-ancestor "$to_id" "$from_id"; then
+  echo "changelog_entries: warning: '$range' lists nothing, its end is older than its start" >&2
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
