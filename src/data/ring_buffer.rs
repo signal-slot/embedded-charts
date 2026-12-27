@@ -118,7 +118,7 @@ pub struct RingBufferConfig {
     pub overflow_mode: OverflowMode,
     /// Enable event notifications
     pub enable_events: bool,
-    /// Pre-allocate full capacity
+    /// Has no effect: the storage for all `N` values is part of the buffer
     pub preallocate: bool,
     /// Track min/max values for efficient bounds calculation
     pub track_bounds: bool,
@@ -798,9 +798,12 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// `x`. This looks at about `sqrt(2 * N)` points per overwrite on average;
     /// about one overwrite in `sqrt(2 * N)` looks at all of them. Overwrites by
     /// `push` and `extend` count here too, so a `push_point` among them can look
-    /// at more points on average. Turn `track_bounds` off if the bounds are not
-    /// needed. See `bounds` for what happens to them when `push` or `extend` is
-    /// used as well.
+    /// at more points on average. A `push` or `extend` that refills the buffer
+    /// after a [`pop`](Self::pop) makes the next recomputation look at every
+    /// point, so taking turns with `pop`, `push` and `push_point` looks at all
+    /// of them in each `push_point`. Turn `track_bounds` off if the bounds are
+    /// not needed. See `bounds` for what happens to them when `push` or `extend`
+    /// is used as well.
     pub fn push_point(&mut self, point: Point2D) -> ChartResult<()> {
         let evicted = self.store(point)?;
         // A rescan already includes the new point.
