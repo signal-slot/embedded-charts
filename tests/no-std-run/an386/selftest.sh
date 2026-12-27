@@ -68,7 +68,7 @@ expect "CARGO_ENCODED_RUSTFLAGS is ignored" 0 "$ok" / \
 expect "CDPATH is ignored" 0 "$ok" "$tree" env CDPATH="$tree" bash "$dir/check.sh" floating-point
 
 # The build succeeds but puts the image under another name.
-printf '\n[[bin]]\nname = "renamed"\npath = "src/main.rs"\n' >>"$tree/$dir/Cargo.toml"
+sed -i '/^\[\[bin\]\]$/,/^path = /s/^name = .*/name = "renamed"/' "$tree/$dir/Cargo.toml"
 expect "old image, new one built elsewhere" 1 'the image build left no' / "${check[@]}"
 
 # A host program that now prints nothing, with each way of moving Cargo's
