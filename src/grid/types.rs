@@ -2,7 +2,7 @@
 
 use crate::error::ChartResult;
 use crate::grid::style::GridStyle;
-use crate::grid::traits::{DefaultGridRenderer, Grid, GridOrientation, GridRenderer};
+use crate::grid::traits::{DefaultGridRenderer, Grid, GridOrientation};
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 use crate::axes::linear::end;
@@ -124,20 +124,11 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
         let spacing = self.calculate_pixel_spacing(viewport);
 
         for pos in SpacedPositions::new(viewport, self.orientation, spacing) {
-            let (start, end) = match self.orientation {
-                GridOrientation::Horizontal => (
-                    Point::new(viewport.top_left.x, pos),
-                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
-                ),
-                GridOrientation::Vertical => (
-                    Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
-                ),
-            };
+            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw major grid lines
             if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_major_line(
+                self.renderer.draw_straight_line(
                     start,
                     end,
                     &self.style.major.line.line_style,
@@ -295,20 +286,11 @@ where
         // For basic grid drawing without axis, fall back to linear spacing.
         // Iterate the positions instead of collecting them into a Vec.
         for pos in SpacedPositions::new(viewport, self.orientation, self.pixel_spacing(viewport)) {
-            let (start, end) = match self.orientation {
-                GridOrientation::Horizontal => (
-                    Point::new(viewport.top_left.x, pos),
-                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
-                ),
-                GridOrientation::Vertical => (
-                    Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
-                ),
-            };
+            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw major grid lines
             if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_major_line(
+                self.renderer.draw_straight_line(
                     start,
                     end,
                     &self.style.major.line.line_style,
@@ -382,20 +364,11 @@ where
                 continue;
             }
             let pos = axis.transform_value(tick.value, viewport);
-            let (start, end) = match self.orientation {
-                GridOrientation::Horizontal => (
-                    Point::new(viewport.top_left.x, pos),
-                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
-                ),
-                GridOrientation::Vertical => (
-                    Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
-                ),
-            };
+            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw grid lines based on tick type
             if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_major_line(
+                self.renderer.draw_straight_line(
                     start,
                     end,
                     &self.style.major.line.line_style,
@@ -439,16 +412,32 @@ where
     }
 }
 
+/// Ends of the grid line at `pos`, across the whole viewport.
+fn grid_line_ends(orientation: GridOrientation, pos: i32, viewport: Rectangle) -> (Point, Point) {
+    let Rectangle { top_left, size } = viewport;
+    match orientation {
+        GridOrientation::Horizontal => (
+            Point::new(top_left.x, pos),
+            Point::new(end(top_left.x, size.width), pos),
+        ),
+        GridOrientation::Vertical => (
+            Point::new(pos, top_left.y),
+            Point::new(pos, end(top_left.y, size.height)),
+        ),
+    }
+}
+
 /// Evenly spaced grid line positions inside a viewport, produced lazily.
 ///
 /// Yields the same positions, in the same order, as the `calculate_positions`
 /// of [`LinearGrid`] and [`TickBasedGrid`] collect (at most 64), so the draw
 /// paths do not need a `heapless::Vec<i32, 64>` on the stack.
 struct SpacedPositions {
-    // i64: `start + spacing` and the far edge overflow i32 at the limits.
-    next: i64,
-    end: i64,
-    step: i64,
+    start: i32,
+    // Distances from `start`: the positions themselves may overflow i32.
+    next: u32,
+    extent: u32,
+    step: u32,
     remaining: u8,
 }
 
@@ -462,9 +451,10 @@ impl SpacedPositions {
             GridOrientation::Vertical => (viewport.top_left.x, viewport.size.width),
         };
         Self {
-            next: start as i64 + spacing as i64,
-            end: start as i64 + extent as i64,
-            step: spacing as i64,
+            start,
+            next: spacing,
+            extent,
+            step: spacing,
             remaining: Self::MAX_POSITIONS,
         }
     }
@@ -474,13 +464,13 @@ impl Iterator for SpacedPositions {
     type Item = i32;
 
     fn next(&mut self) -> Option<i32> {
-        if self.remaining == 0 || self.next >= self.end {
+        if self.remaining == 0 || self.next >= self.extent {
             return None;
         }
-        // `next < end <= i32::MAX`, and `next >= start >= i32::MIN`
-        let pos = self.next as i32;
+        let pos = self.start.wrapping_add_unsigned(self.next);
         self.remaining -= 1;
-        self.next += self.step;
+        // Saturated, it is not below `extent` and ends the iteration.
+        self.next = self.next.saturating_add(self.step);
         Some(pos)
     }
 }
@@ -573,20 +563,11 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
         }
 
         for &pos in self.positions.iter() {
-            let (start, end) = match self.orientation {
-                GridOrientation::Horizontal => (
-                    Point::new(viewport.top_left.x, pos),
-                    Point::new(end(viewport.top_left.x, viewport.size.width), pos),
-                ),
-                GridOrientation::Vertical => (
-                    Point::new(pos, viewport.top_left.y),
-                    Point::new(pos, end(viewport.top_left.y, viewport.size.height)),
-                ),
-            };
+            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw grid lines
             if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_major_line(
+                self.renderer.draw_straight_line(
                     start,
                     end,
                     &self.style.major.line.line_style,
