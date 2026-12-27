@@ -26,6 +26,14 @@ libm-math = ["embedded-charts/libm-math"]
 # Builds the legend/axes/grid part scenarios instead of the default ones.
 parts = []
 
+# One scenario per image; enable exactly one of the features below `solo`.
+solo = []
+linetickgrid = ["solo"]
+linedatagrid = ["solo"]
+scattertickgrid = ["solo"]
+stackedbarinplace = ["solo"]
+stackedlineinplace = ["solo"]
+
 # Standalone: not part of the main package or any workspace.
 [workspace]
 
