@@ -5,10 +5,13 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, develop ]
+  # To check one commit completely, such as the one to be released.
+  workflow_dispatch:
 
 # A newer push to the same pull request replaces the older run. A run in
 # progress on main finishes, and only the newest waiting run is kept, so some
-# intermediate commits on main get no run of their own.
+# intermediate commits on main get no run of their own. A manual run has its
+# own group, so pushes do not replace it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
