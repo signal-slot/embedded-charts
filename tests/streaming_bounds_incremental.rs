@@ -127,6 +127,108 @@ fn bounds_match_rescan_n256() {
     }
 }
 
+/// y that stays off the bounds for half of the evictions (in windows of 4 and
+/// more), so that a push reaches the upkeep of the x bounds.
+fn inner_y(i: usize) -> f32 {
+    [1.0, 0.0, 2.0, 3.0][i % 4]
+}
+
+fn run_windows(seq: &[(f32, f32)]) {
+    run::<1>(seq);
+    run::<2>(seq);
+    run::<4>(seq);
+    run::<5>(seq);
+    run::<8>(seq);
+    run::<16>(seq);
+}
+
+#[test]
+fn x_bounds_follow_increasing_and_equal_x_over_a_wrapped_window() {
+    let increasing: Vec<_> = (0..80).map(|i| (i as f32, inner_y(i))).collect();
+    run_windows(&increasing);
+    // runs of equal x, and one x for the whole series
+    let steps: Vec<_> = (0..80).map(|i| ((i / 3) as f32, inner_y(i))).collect();
+    run_windows(&steps);
+    let equal: Vec<_> = (0..80).map(|i| (7.0, inner_y(i))).collect();
+    run_windows(&equal);
+}
+
+#[test]
+fn x_bounds_after_a_late_point_and_its_eviction() {
+    // Late by a little (the point before the oldest one left has an inner y,
+    // so its eviction is not hidden by a rescan for y), below every x in the
+    // window, and equal to an old x.
+    for late in [36.5, 38.5, -1.0, 34.0] {
+        for at in 40..44 {
+            let seq: Vec<_> = (0..80)
+                .map(|i| (if i == at { late } else { i as f32 }, inner_y(i)))
+                .collect();
+            run_windows(&seq);
+        }
+    }
+}
+
+#[test]
+fn x_bounds_keep_the_sign_of_zero() {
+    let zeros = [0.0, -0.0];
+    // every order of the signs in runs of one to three points
+    for run_length in 1..4 {
+        let seq: Vec<_> = (0..80)
+            .map(|i| (zeros[(i / run_length) % 2], inner_y(i)))
+            .collect();
+        run_windows(&seq);
+    }
+    // the oldest x is one zero, then the other, below increasing x
+    let seq: Vec<_> = (0..80)
+        .map(|i| {
+            let x = if i < 24 {
+                zeros[(i / 5) % 2]
+            } else {
+                (i - 24) as f32
+            };
+            (x, inner_y(i))
+        })
+        .collect();
+    run_windows(&seq);
+}
+
+#[test]
+fn x_bounds_skip_nan_points_at_the_oldest_end() {
+    for gap in 1..7 {
+        let seq: Vec<_> = (0..80)
+            .map(|i| {
+                if i % 11 < gap {
+                    if i % 2 == 0 {
+                        (f32::NAN, inner_y(i))
+                    } else {
+                        (i as f32, f32::NAN)
+                    }
+                } else {
+                    (i as f32, inner_y(i))
+                }
+            })
+            .collect();
+        run_windows(&seq);
+    }
+}
+
+#[test]
+fn x_bounds_after_auto_scale_was_off() {
+    let mut buf = UnifiedStreamingBuffer::<8>::with_config(cfg(true));
+    for i in 0..20 {
+        push_check(&mut buf, i as f32, inner_y(i));
+    }
+    // unsorted points arrive while nothing tracks the bounds or the order
+    buf.update_config(cfg(false));
+    for (i, x) in [50.0, 10.0, 40.0, 30.0].into_iter().enumerate() {
+        buf.push(Point2D::new(x, inner_y(i))).unwrap();
+    }
+    buf.update_config(cfg(true));
+    for i in 0..20 {
+        push_check(&mut buf, 60.0 + i as f32, inner_y(i));
+    }
+}
+
 #[test]
 fn bounds_after_clear_reset_and_auto_scale_toggle() {
     let mut buf = UnifiedStreamingBuffer::<4>::with_config(cfg(true));
