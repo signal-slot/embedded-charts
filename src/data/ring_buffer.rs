@@ -204,6 +204,13 @@ impl DataBounds {
         self.max_y = self.max_y.max(point.y);
     }
 
+    /// Extend the bounds to every point of `points`
+    fn include_all(&mut self, points: &[Point2D]) {
+        for point in points {
+            self.include(point);
+        }
+    }
+
     /// Whether `point` lies on one of the four bounds
     fn touches(&self, point: &Point2D) -> bool {
         same(self.min_x, point.x)
@@ -233,27 +240,72 @@ fn same(a: f32, b: f32) -> bool {
 /// coordinates, so `push_point` stores the function that can. As the function
 /// pointer is never null, `Option<TrackedBounds<T>>` needs no separate tag.
 struct TrackedBounds<T> {
-    bounds: DataBounds,
-    /// See [`rescan_after_removal`]
-    rescan: fn(&DataBounds, &T, &[T]) -> Option<DataBounds>,
+    cache: BoundsCache,
+    /// See [`BoundsCache::rescan_after_removal`]
+    rescan: fn(&mut BoundsCache, &T, &[T], usize) -> Option<bool>,
 }
 
-/// The bounds of `stored` if `removed` lay on `bounds`, else `None` (the bounds
-/// are still right and nothing is scanned).
-fn rescan_after_removal(
-    bounds: &DataBounds,
-    removed: &Point2D,
-    stored: &[Point2D],
-) -> Option<DataBounds> {
-    if !bounds.touches(removed) {
-        return None;
+/// The bounds, and those of the newer points alone.
+///
+/// With the second set only the older points must be scanned when one of them
+/// is removed. In a time series that is every overwrite, because the oldest
+/// point has the smallest `x`.
+struct BoundsCache {
+    bounds: DataBounds,
+    /// Bounds of every stored point but the `older` oldest ones; without
+    /// meaning while `older` is 0
+    newer: DataBounds,
+    /// Number of oldest points that `newer` leaves out. 0 when `newer` is not
+    /// known, so that the next scan looks at every point.
+    older: u32,
+}
+
+impl BoundsCache {
+    /// Recompute the bounds if `removed` lay on them, and return whether they
+    /// changed; else `None` (the bounds are still right and nothing is scanned).
+    ///
+    /// `removed` was the oldest value. `stored` are the slots without it, the
+    /// oldest value in slot `oldest`; the newest may have been stored just now.
+    fn rescan_after_removal(
+        &mut self,
+        removed: &Point2D,
+        stored: &[Point2D],
+        oldest: usize,
+    ) -> Option<bool> {
+        self.older = self.older.saturating_sub(1);
+        if !self.bounds.touches(removed) {
+            return None;
+        }
+        // `front` is older than `wrapped`.
+        let (wrapped, front) = stored.split_at(oldest);
+        let newest = wrapped.last().or(front.last())?;
+
+        let rebuild = self.older == 0;
+        if rebuild {
+            // Leaving out this many costs the fewest visits per removal: about
+            // `len / older` for this scan and `older / 2` for the ones between.
+            // It is never more than `len`.
+            let older = (2 * stored.len()).isqrt();
+            self.older = older as u32;
+        }
+        let in_front = front.len().min(self.older as usize);
+        let (older_front, newer_front) = front.split_at(in_front);
+        let (older_wrapped, newer_wrapped) = wrapped.split_at(self.older as usize - in_front);
+
+        if rebuild {
+            self.newer = DataBounds::of(newest);
+            self.newer.include_all(newer_front);
+            self.newer.include_all(newer_wrapped);
+        } else {
+            self.newer.include(newest);
+        }
+        let mut fresh = self.newer;
+        fresh.include_all(older_front);
+        fresh.include_all(older_wrapped);
+        let changed = !fresh.matches(&self.bounds);
+        self.bounds = fresh;
+        Some(changed)
     }
-    let (first, rest) = stored.split_first()?;
-    let mut fresh = DataBounds::of(first);
-    for point in rest {
-        fresh.include(point);
-    }
-    Some(fresh)
 }
 
 /// Performance statistics for the ring buffer
@@ -377,8 +429,13 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// from then on they may include values added with `push` or
     /// [`extend`](Self::extend).
     pub fn push(&mut self, value: T) -> ChartResult<()> {
-        if let Some(evicted) = self.store(value)? {
-            self.rescan_bounds_without(&evicted);
+        let evicted = self.store(value)?;
+        let rescanned = evicted.is_some_and(|old| self.rescan_bounds_without(&old));
+        if !rescanned {
+            // The cached bounds do not cover the new value.
+            if let Some(tracked) = &mut self.bounds {
+                tracked.cache.older = 0;
+            }
         }
         Ok(())
     }
@@ -435,11 +492,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         let Some(tracked) = &mut self.bounds else {
             return false;
         };
-        let Some(fresh) = (tracked.rescan)(&tracked.bounds, removed, &self.data) else {
+        let oldest = self.write_pos as usize;
+        let Some(changed) = (tracked.rescan)(&mut tracked.cache, removed, &self.data, oldest)
+        else {
             return false;
         };
-        let changed = !fresh.matches(&tracked.bounds);
-        tracked.bounds = fresh;
         if changed {
             self.trigger_event(RingBufferEvent::BoundsChanged);
         }
@@ -629,10 +686,10 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         self.bounds
             .as_ref()
             .map(|tracked| crate::data::bounds::DataBounds {
-                min_x: tracked.bounds.min_x,
-                max_x: tracked.bounds.max_x,
-                min_y: tracked.bounds.min_y,
-                max_y: tracked.bounds.max_y,
+                min_x: tracked.cache.bounds.min_x,
+                max_x: tracked.cache.bounds.max_x,
+                min_y: tracked.cache.bounds.min_y,
+                max_y: tracked.cache.bounds.max_y,
             })
     }
 
@@ -695,11 +752,13 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Update bounds for a Point2D value
     fn update_bounds_for_point(&mut self, point: &Point2D) {
         match &mut self.bounds {
-            Some(TrackedBounds { bounds, .. }) => {
+            Some(TrackedBounds { cache, .. }) => {
+                let bounds = &mut cache.bounds;
                 // Not `<` and `>`: those are false against a NaN bound, which
                 // the first number replaces.
                 let before = *bounds;
                 bounds.include(point);
+                cache.newer.include(point);
 
                 if !bounds.matches(&before) {
                     self.trigger_event(RingBufferEvent::BoundsChanged);
@@ -707,8 +766,12 @@ impl<const N: usize> RingBuffer<Point2D, N> {
             }
             None => {
                 self.bounds = Some(TrackedBounds {
-                    bounds: DataBounds::of(point),
-                    rescan: rescan_after_removal,
+                    cache: BoundsCache {
+                        bounds: DataBounds::of(point),
+                        newer: DataBounds::of(point),
+                        older: 0,
+                    },
+                    rescan: BoundsCache::rescan_after_removal,
                 });
                 self.trigger_event(RingBufferEvent::BoundsChanged);
             }
@@ -718,9 +781,10 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Push a Point2D with bounds tracking
     ///
     /// Extends [`bounds`](Self::bounds) to the point. If it overwrites a point
-    /// that lay on a bound, the bounds are recomputed from every stored point,
-    /// which takes O(N) time; with steadily increasing `x` that is every
-    /// overwrite, because the oldest point has the smallest `x`. Turn
+    /// that lay on a bound, the bounds are recomputed; with steadily increasing
+    /// `x` that is every overwrite, because the oldest point has the smallest
+    /// `x`. This looks at about `sqrt(2 * N)` points per overwrite on average;
+    /// about one overwrite in `sqrt(2 * N)` looks at all of them. Turn
     /// `track_bounds` off if the bounds are not needed. See `bounds` for what
     /// happens when `push` or `extend` is used as well.
     pub fn push_point(&mut self, point: Point2D) -> ChartResult<()> {
@@ -929,5 +993,20 @@ mod tests {
         // Test rate of change
         let rate = buffer.rate_of_change().unwrap();
         assert_eq!(rate, 2.0); // dy/dx = 8/4 = 2
+    }
+
+    /// An overwrite on a bound must not look at every point. The point changed
+    /// behind the buffer's back is one that only a full scan would find.
+    #[test]
+    fn overwrites_in_a_time_series_do_not_scan_every_point() {
+        let mut buffer = PointRingBuffer::<64>::new();
+        for i in 0..65 {
+            buffer.push_point(Point2D::new(i as f32, 0.0)).unwrap();
+        }
+        buffer.data[40].y = 99.0;
+        buffer.push_point(Point2D::new(65.0, 0.0)).unwrap();
+        let bounds = buffer.bounds().unwrap();
+        assert_eq!((bounds.min_x, bounds.max_x), (2.0, 65.0));
+        assert_eq!(bounds.max_y, 0.0);
     }
 }
