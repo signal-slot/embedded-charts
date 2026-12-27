@@ -154,10 +154,6 @@ fn main() -> ChartResult<()> {
             let legend_area = Rectangle::new(Point::new(195, 430), Size::new(500, 40));
             renderer.render(&legend, legend_area, display)?;
 
-            // Add informational text
-            // Note: This would require text rendering capabilities
-            // For now, we'll rely on the console output for guidance
-
             Ok(())
         },
     )

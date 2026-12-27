@@ -95,8 +95,8 @@ fn run_static_demo() -> ChartResult<()> {
     // Define distinct, high-contrast colors for each layer
     let colors = [
         Rgb565::new(8, 12, 31), // Deep blue for Infrastructure (bottom)
-        Rgb565::new(8, 31, 12), // Deep green for Applications
-        Rgb565::new(31, 20, 8), // Orange for User Traffic
+        Rgb565::new(4, 32, 6),  // Deep green for Applications
+        Rgb565::new(31, 40, 4), // Orange for User Traffic
         Rgb565::new(31, 8, 8),  // Red for Batch Jobs (top)
     ];
 
@@ -256,8 +256,8 @@ fn run_animated_demo() -> ChartResult<()> {
 
     // Define colors representing energy sources
     let colors = [
-        Rgb565::new(10, 10, 10), // Dark gray for Coal (bottom)
-        Rgb565::new(20, 15, 8),  // Brown for Natural Gas
+        Rgb565::new(10, 20, 10), // Dark gray for Coal (bottom)
+        Rgb565::new(18, 28, 6),  // Brown for Natural Gas
         Rgb565::new(8, 20, 31),  // Blue for Nuclear
         Rgb565::new(8, 31, 8),   // Green for Renewables (top)
     ];
