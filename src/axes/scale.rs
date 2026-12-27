@@ -260,12 +260,18 @@ impl ScaleTransform for LinearScale {
             return Err(ChartError::InvalidRange);
         }
 
-        let value = self.config.min + normalized * self.range;
-        if value.is_finite() {
-            Ok(value)
-        } else {
-            Ok(between(self.config.min, self.config.max, normalized))
+        // Rounding can miss `max`, on either side
+        if normalized == 1.0 {
+            return Ok(self.config.max);
         }
+
+        let value = self.config.min + normalized * self.range;
+        let value = if value.is_finite() {
+            value
+        } else {
+            between(self.config.min, self.config.max, normalized)
+        };
+        Ok(value.min(self.config.max))
     }
 
     /// Evenly spaced ticks from `min` to `max`
@@ -467,6 +473,11 @@ impl ScaleTransform for LogarithmicScale {
             return Err(ChartError::InvalidRange);
         }
 
+        let (min, max) = (self.config.min, self.config.max);
+        if !self.log_resolves_range() {
+            return Ok((min + normalized * (max - min)).min(max));
+        }
+
         let log_value = self.log_min + normalized * self.log_range;
         #[cfg(feature = "std")]
         let result = self.base.powf(log_value);
@@ -474,13 +485,9 @@ impl ScaleTransform for LogarithmicScale {
         #[cfg(not(feature = "std"))]
         let result = self.base.powf(log_value);
 
-        // Near the ends of the `f32` range the power can round to infinity or
-        // zero, which no logarithmic scale contains.
-        if result > 0.0 && result.is_finite() {
-            Ok(result)
-        } else {
-            Ok(result.clamp(self.config.min, self.config.max))
-        }
+        // The power is rounded: it can lie outside the limits, and near the ends
+        // of the `f32` range it can be infinite or zero.
+        Ok(result.clamp(min, max))
     }
 
     /// The powers of the base inside the limits, in ascending order
