@@ -218,8 +218,7 @@ where
 
                     // Goes through the renderer so the pattern is honoured;
                     // its solid arm keeps the fill fast path.
-                    traits::GridRenderer::<C>::draw_grid_line(
-                        &traits::DefaultGridRenderer,
+                    traits::DefaultGridRenderer.draw_straight_line(
                         start,
                         end,
                         &self.style.major.line.line_style,
@@ -251,8 +250,7 @@ where
 
                     // Goes through the renderer so the pattern is honoured;
                     // its solid arm keeps the fill fast path.
-                    traits::GridRenderer::<C>::draw_grid_line(
-                        &traits::DefaultGridRenderer,
+                    traits::DefaultGridRenderer.draw_straight_line(
                         start,
                         end,
                         &self.style.major.line.line_style,
