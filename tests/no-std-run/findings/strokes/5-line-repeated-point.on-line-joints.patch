@@ -1,10 +1,14 @@
 diff --git a/src/chart/line.rs b/src/chart/line.rs
-index dafbc28..76e9005 100644
+index 468f1ee..3a6a1db 100644
 --- a/src/chart/line.rs
 +++ b/src/chart/line.rs
-@@ -706,6 +706,13 @@ where
-         // Start and stroke width of the last segment, if it was drawn.
-         let mut last: Option<(Point, u32)> = None;
+@@ -653,9 +653,16 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
+-        // The start of the last segment that has a direction.
++        // The start of the last segment.
+         let mut p0 = p1;
          for p2 in points {
 +            // A segment between two points on the same pixel has no direction:
 +            // embedded-graphics would draw it as a bar one pixel wide and as
@@ -13,23 +17,23 @@ index dafbc28..76e9005 100644
 +            if p1 == p2 {
 +                continue;
 +            }
-             let width = stroke_width_for(p1, p2, style.line_width);
-             if let Some(w) = width {
+             if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
                  let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
-@@ -718,10 +725,7 @@ where
+                 Line::new(p1, p2)
+@@ -667,10 +674,7 @@ where
                          .map_err(|_| ChartError::RenderingError)?;
                  }
              }
 -            // A repeated point has no direction: the joint waits for the next.
 -            if p1 != p2 {
--                last = width.map(|w| (p1, w));
+-                p0 = p1;
 -            }
-+            last = width.map(|w| (p1, w));
++            p0 = p1;
              p1 = p2;
          }
          Ok(())
 diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
-index 1a41130..e5f921f 100644
+index e00fde1..e491289 100644
 --- a/src/chart/stacked.rs
 +++ b/src/chart/stacked.rs
 @@ -1022,23 +1022,25 @@ where
