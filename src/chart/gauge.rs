@@ -570,10 +570,20 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        let Some(stroke) = self.arc_stroke(index).filter(|stroke| stroke.width > 0) else {
+        let Some(mut stroke) = self.arc_stroke(index).filter(|stroke| stroke.width > 0) else {
             return Ok(());
         };
         let radius = self.style.arc_style.radius;
+        // On a small ring a zone about a pixel long has several segments, each
+        // shorter than a pixel: draw it as one, for `across_the_ring` to turn.
+        if !stroke.background && radius < 24 && (2..=20).contains(&stroke.segments) {
+            let a = stroke.point(center, radius, 0);
+            let b = stroke.point(center, radius, stroke.segments);
+            if a == b || across_the_ring(center, a, b) != b {
+                stroke.step *= stroke.segments as f32;
+                stroke.segments = 1;
+            }
+        }
         let segment_margin = stroke_reach(stroke.width);
         // Segments are skipped a group at a time where the trigonometry is
         // good enough to bound a group by its two ends: the arc between them
