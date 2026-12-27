@@ -21,6 +21,62 @@ fn short_exponent(value: f32) -> heapless::String<16> {
     s
 }
 
+/// `value` with `decimals` places, in exponent form if `exponent_form`, and
+/// then `suffix`. Zeros at the end are left out down to `least` places:
+/// `2.50` is written as `2.5` and, with `least` 0, `3.00` as `3`.
+fn write_places(
+    value: f32,
+    least: usize,
+    decimals: usize,
+    exponent_form: bool,
+    suffix: &str,
+) -> Result<heapless::String<16>, core::fmt::Error> {
+    let mut text = heapless::String::<16>::new();
+    if exponent_form {
+        write!(text, "{value:.decimals$e}")?;
+    } else {
+        write!(text, "{value:.decimals$}")?;
+    }
+    // The number ends before the `e`, if there is one
+    let bytes = text.as_bytes();
+    let exponent_at = bytes.iter().position(|&b| b == b'e').unwrap_or(bytes.len());
+    let mut end = exponent_at;
+    let mut spare = decimals - least;
+    while spare > 0 && bytes[end - 1] == b'0' {
+        end -= 1;
+        spare -= 1;
+    }
+    if bytes[end - 1] == b'.' {
+        end -= 1;
+    }
+
+    let mut s = heapless::String::new();
+    for &byte in bytes[..end]
+        .iter()
+        .chain(&bytes[exponent_at..])
+        .chain(suffix.as_bytes())
+    {
+        // The text is ASCII
+        s.push(byte as char).map_err(|_| core::fmt::Error)?;
+    }
+    Ok(s)
+}
+
+/// The exponent of `value` in exponent form: 0 for 2.5, -3 for 0.004 and 2
+/// for 250. Not below -45 or above `most`; `value` must be positive.
+fn exponent_of(mut value: f32, most: i32) -> i32 {
+    let mut exponent = 0;
+    while value < 1.0 && exponent > -45 {
+        value *= 10.0;
+        exponent -= 1;
+    }
+    while value >= 10.0 && exponent < most {
+        value /= 10.0;
+        exponent += 1;
+    }
+    exponent
+}
+
 /// Trait for axis scale transformations
 pub trait ScaleTransform: Debug {
     /// Transform a data value to normalized coordinates [0, 1]
@@ -194,26 +250,52 @@ impl ScaleTransform for LinearScale {
         Ok(ticks)
     }
 
+    /// The usual forms are `1.5k` from 1000, `25` from 1, `0.25` from 0.01
+    /// and `2.5e-3` below. On a narrow scale, the values between its limits
+    /// (or just beside them) get more places, so that up to 16 evenly spaced
+    /// ticks read differently: on 2..3 the value 2.5 is `2.5` and not `2`.
+    /// Zeros that the usual form does not have are left out, so 2 stays `2`.
+    ///
+    /// Ticks can still share a label where they are fewer than 20 `f32` steps
+    /// apart, and from about 1e15, where the plain form is too long and the
+    /// label is like `4.2e37`.
     fn format_value(&self, value: f32) -> heapless::String<16> {
         let mut s = heapless::String::new();
-
-        // Simple formatting logic
         if value == 0.0 {
-            let _ = write!(s, "0");
-        } else if value.is_finite() && value.abs() >= 1000.0 {
-            if write!(s, "{:.1}k", value / 1000.0).is_err() {
-                // Too long for the label
-                return short_exponent(value);
-            }
-        } else if value.abs() >= 1.0 {
-            let _ = write!(s, "{value:.0}");
-        } else if value.abs() >= 0.01 {
-            let _ = write!(s, "{value:.2}");
-        } else {
-            let _ = write!(s, "{value:.1e}");
+            let _ = s.push('0');
+            return s;
+        }
+        if !value.is_finite() {
+            let _ = write!(s, "{value}");
+            return s;
         }
 
-        s
+        // Places that tell apart two values a sixteenth of the range apart.
+        // The last tick of `get_ticks` can pass `max` by rounding.
+        // (An infinite range counts as a wide one.)
+        let sixteenth = self.range / 16.0;
+        let (low, high) = (self.config.min - sixteenth, self.config.max + sixteenth);
+        let places = if value >= low && value <= high {
+            -exponent_of(sixteenth, 3)
+        } else {
+            // Not a tick of this scale: the usual form
+            -3
+        };
+        let magnitude = value.abs();
+        // (number, places of the usual form, places for this range)
+        let (number, least, places, exponent_form, suffix) = if magnitude >= 1000.0 {
+            (value / 1000.0, 1, places + 3, false, "k")
+        } else if magnitude >= 1.0 {
+            (value, 0, places, false, "")
+        } else if magnitude >= 0.01 {
+            (value, 2, places, false, "")
+        } else {
+            (value, 1, places + exponent_of(magnitude, 0), true, "")
+        };
+        let places = places.clamp(least, 9) as usize;
+        // Too long for the label: the short form
+        write_places(number, least as usize, places, exponent_form, suffix)
+            .unwrap_or_else(|_| short_exponent(value))
     }
 }
 
