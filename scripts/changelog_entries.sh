@@ -20,17 +20,29 @@
 #
 # An entry starts at a line that is exactly "Changelog:" or
 # "Changelog (breaking):" and holds Markdown bullets. It ends at the next such
-# line, at the trailers (Co-Authored-By: and the like) or with the message.
+# line, at the trailers (Co-Authored-By: and the like) or with the message. The
+# lines that git adds there ("(cherry picked from commit ...)", "---------",
+# "# Conflicts:") are left out too. Markers, trailers and revert lines in a
+# code block are not read.
+#
+# Known limits of telling a trailer from the text of an entry:
+#  - A "Word-word:" line that is the last line of an entry after a blank line,
+#    or a last line that starts "Fixes:" (also Closes:, Resolves:, Refs:,
+#    Link:, Cc:, Bug:), is read as a trailer and left out.
+#  - A "Word-word:" trailer that does not end in "-by:" or "-Id:" and stands
+#    right below the last bullet, with no blank line, stays in the entry.
 #
 # Entries go to stdout as Markdown: the breaking ones first, then the others by
 # the commit type of the subject, the oldest first. The comment above each entry
 # names its commits; --no-ids leaves the comments out. The same entry in two
 # commits is printed once.
 #
-# stderr gets warnings (a marker without a bullet, a breaking commit without a
-# breaking entry) and the commits that changed docs/CHANGELOG.md themselves,
-# whose lines are already in the file. Warnings do not change the exit status:
-# 0, also without any entry, 1 for an invalid range and 2 for wrong usage.
+# stderr gets warnings (a marker without a bullet or one that is not read, a
+# breaking commit without a breaking entry, a reverted commit whose entry is
+# still listed, swapped range ends) and the commits that changed
+# docs/CHANGELOG.md themselves, whose lines are already in the file. Warnings do
+# not change the exit status: 0, also without any entry, 1 for an invalid range
+# or a shallow clone that cuts it off and 2 for wrong usage.
 
 set -euo pipefail
 
