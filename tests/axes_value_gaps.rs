@@ -131,10 +131,16 @@ fn s3_log10_ticks_stay_inside_the_domain() {
 }
 
 #[test]
-fn s4_log10_has_no_intermediates_from_1000() {
+fn s4_log10_intermediates_from_1000_need_room_for_all() {
     assert_ticks(
         &log10(1000.0, 10000.0).get_ticks(5).unwrap(),
-        &[1000., 10000.],
+        &[
+            1000., 2000., 3000., 4000., 5000., 6000., 7000., 8000., 9000., 10000.,
+        ],
+    );
+    assert_ticks(
+        &log10(1000.0, 100_000.0).get_ticks(5).unwrap(),
+        &[1000., 10_000., 100_000.],
     );
 }
 
