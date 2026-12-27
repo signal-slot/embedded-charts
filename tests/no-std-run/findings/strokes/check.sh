@@ -5,6 +5,12 @@
 # tests and the five existing test files whose stored values patches 2, 4 and 5
 # change.
 #
+# Patch 5 has a version for a tree with the finding line-joints. If that finding
+# is next to this directory, line-joints.patch and scatter-joints.patch are
+# applied to a copy, and there the test must fail without that version and pass
+# with it, on every maths backend, as must the tests of the finding. Without the
+# finding, or with its first text, this part prints SKIPPED and fails nothing.
+#
 #   check.sh [<commit>]
 #
 # <commit> is the library to check (default: HEAD). The working tree is only
@@ -37,10 +43,15 @@ baselines=(aa_clipped_targets aa_pie_scatter_variants_baseline aa_scatter_border
     chart_draw_call_counts smoothed_line_draw_calls)
 
 # Versions for trees that have another change. They do not apply to main, so
-# main can only show that the files are the ones that were tested.
+# main can only show that the files are the ones that were tested. The one on
+# line-joints is tested as well if that finding is there.
 sums='8ea973fc3c2e0a7a6080dd5dad17bdf51833d679c9d3dcef34a2c5859a784bb8  1-scatter-repeated-point.on-d0fdfd8.patch
 b2a7eac8ff440e6ff569f6994a63610d61ad363d4b0a5854c106803398b4a5ee  3-top-right-ticks.on-bc87fa6.patch
-204c74759d691e29ea80e3c9d690d9c26d5c2f6f87f6ff1eea1d5bfded4c4385  5-line-repeated-point.on-line-joints.patch'
+ee8776169f91eea04692d0f14f8d0637e376709d63cecf3c0489ce16d5a5aed0  5-line-repeated-point.on-line-joints.patch'
+
+# The finding that the version of patch 5 is for
+joints=$here/../line-joints
+on_joints=5-line-repeated-point.on-line-joints
 
 die() {
     echo "check.sh: $*" >&2
@@ -190,6 +201,38 @@ for entry in "${faults[@]}"; do
     fi
 done
 
+# The version of patch 5 on line-joints: the tree `joints` has the two patches of
+# that finding, and `joints5` has the version on top.
+# Only a missing finding and its first text are a reason to skip: any other text
+# must work with the version here. The first text is told by what it remembers
+# in draw_polyline; it needs too much stack and must not land.
+joints_state=
+if [ ! -f "$joints/line-joints.patch" ] || [ ! -f "$joints/scatter-joints.patch" ]; then
+    joints_state="SKIPPED  the finding line-joints is not in this tree"
+elif grep -qF '+        let mut last: Option<(Point, u32)> = None;' "$joints/line-joints.patch"; then
+    joints_state="SKIPPED  line-joints.patch is the first text, which breaks the stack limit; the version here is for the corrected one"
+elif [ -e without/src/chart/joint.rs ]; then
+    joints_state="SKIPPED  line-joints is in src/ already: see patch 5 above"
+elif [ "${state[5-line-repeated-point]}" = landed ]; then
+    joints_state="SKIPPED  patch 5 is in src/ already"
+else
+    cp -r without joints
+    if ! apply joints "../line-joints/line-joints" || ! apply joints "../line-joints/scatter-joints"; then
+        joints_state="the patches of line-joints do not apply, so the version for them cannot be tested"
+        rm -r joints
+    else
+        cp -r joints joints5
+        # The test is the one that must fail in `joints`, whatever the patch has
+        rm joints5/tests/line_repeated_point.rs
+        if apply joints5 "$on_joints"; then
+            cp joints/tests/line_repeated_point.rs joints5/tests/
+        else
+            joints_state="$on_joints.patch does not apply"
+            rm -r joints5
+        fi
+    fi
+fi
+
 # lane <backend>: every tree of one backend, one after the other
 # shellcheck disable=SC2317  # called through `start`
 lane() {
@@ -202,6 +245,12 @@ lane() {
     done
     run without "$backend" "${tests[@]}"
     run all "$backend" "${tests[@]}"
+    [ ! -d joints ] || run joints "$backend" line_repeated_point
+    [ -d joints5 ] || return 0
+    tests=(line_repeated_point line_joints scatter_joints)
+    # Its stored values are for this backend only
+    [ "$backend" != floating-point ] || tests+=(smoothed_line_draw_calls)
+    run joints5 "$backend" "${tests[@]}"
 }
 regression=()
 for entry in "${faults[@]}"; do
@@ -251,6 +300,31 @@ for entry in "${faults[@]}"; do
         fi
     fi
 done
+
+echo
+echo "$on_joints, on line-joints.patch and scatter-joints.patch"
+case $joints_state in
+    "") ;;
+    SKIPPED*) echo "$joints_state" ;;
+    *) fail "$joints_state" ;;
+esac
+if [ -d joints5 ]; then
+    for backend in "${backends[@]}"; do
+        before=$(cat "joints.$backend.line_repeated_point")
+        after=$(cat "joints5.$backend.line_repeated_point")
+        text="$backend: line_repeated_point $before without the patch, $after with it"
+        if [ "${before%% *} ${after%% *}" = "fails passes" ]; then echo "ok    $text"; else fail "$text"; fi
+        for test in line_joints scatter_joints smoothed_line_draw_calls; do
+            [ -e "joints5.$backend.$test" ] || continue
+            after=$(cat "joints5.$backend.$test")
+            if [ "${after%% *}" = passes ]; then
+                echo "ok    $backend: $test $after with it"
+            else
+                fail "$backend: $test $after with it"
+            fi
+        done
+    done
+fi
 
 echo
 echo "All patches together"
