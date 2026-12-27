@@ -828,7 +828,11 @@ impl<const N: usize> RingBuffer<Point2D, N> {
         let skip = self.len() - window_size;
         let older = &front[skip.min(front.len())..];
         let newer = &wrapped[skip.saturating_sub(front.len())..];
-        Some(window_mean([older, newer], window_size))
+        let parts = [older, newer];
+        Some(Point2D::new(
+            window_mean(parts, window_size, false),
+            window_mean(parts, window_size, true),
+        ))
     }
 
     /// Downsample data by taking every nth point, in storage order (see
@@ -917,132 +921,83 @@ impl<'a, T: DataPoint + Copy, const N: usize> Iterator for ChronologicalIter<'a,
     }
 }
 
-/// Bits of an `f32` below its exponent.
-const FRACTION_BITS: u32 = f32::MANTISSA_DIGITS - 1;
-
-/// The mean of the `count` points of `parts` (oldest first, at least one).
+/// The mean of the `count` values of one coordinate (`y` or `x`), at least one.
 ///
-/// Values with the same sign and exponent lie as far apart as their bits, read
-/// as integers. The rounded mean of the bits is then the correctly rounded mean
-/// of the values: nothing is rounded off on the way, the sum cannot overflow,
-/// and no float operation is needed. That is the usual window, so it is tried
-/// first, for both coordinates at once.
-fn window_mean(parts: [&[Point2D]; 2], count: usize) -> Point2D {
-    let first = parts[0].first().or(parts[1].first());
-    let (first_x, first_y) = first.map_or((0, 0), |p| (p.x.to_bits(), p.y.to_bits()));
-    let (mut sum_x, mut sum_y) = (0u64, 0u64);
-    let (mut differing_x, mut differing_y) = (0, 0);
+/// The values are added as integers, in units of 1/256 of the last bit of the
+/// largest one. That sum cannot overflow and is exact unless a value has bits
+/// below the unit, which are cut off. Its mean is rounded to the nearest `f32`,
+/// so it cannot leave the window. Without float code this is small and fast on
+/// chips without an FPU.
+#[inline(never)]
+fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
+    const FRACTION_BITS: u32 = f32::MANTISSA_DIGITS - 1;
+    const IMPLICIT_BIT: u32 = 1 << FRACTION_BITS;
+    let value_of = |point: &Point2D| if y { point.y } else { point.x };
+    let exponent_of = |value: f32| value.to_bits() >> FRACTION_BITS & 0xFF;
+
+    let mut largest = 1;
+    let mut signs = u32::MAX;
     for part in parts {
         for point in part {
-            let (x, y) = (point.x.to_bits(), point.y.to_bits());
-            sum_x += u64::from(x);
-            sum_y += u64::from(y);
-            differing_x |= x ^ first_x;
-            differing_y |= y ^ first_y;
+            let value = value_of(point);
+            largest = largest.max(exponent_of(value));
+            signs &= value.to_bits();
         }
     }
-    let mean = |sum, differing: u32, first, y| {
-        if differing >> FRACTION_BITS == 0 && f32::from_bits(first).is_finite() {
-            // Counted from the smallest value with this exponent, the sum of up
-            // to 512 values fits in 32 bits, which divide faster.
-            let base = first >> FRACTION_BITS << FRACTION_BITS;
-            let sum = sum - u64::from(base) * count as u64;
-            f32::from_bits(base + rounded_quotient(sum, count as u64))
-        } else {
-            wide_mean(parts, count, y, differing >> 31 != 0)
-        }
-    };
-    Point2D::new(
-        mean(sum_x, differing_x, first_x, false),
-        mean(sum_y, differing_y, first_y, true),
-    )
-}
-
-/// `sum / count` rounded to the nearest integer, ties to even.
-fn rounded_quotient(sum: u64, count: u64) -> u32 {
-    if let (Ok(sum), Ok(count)) = (u32::try_from(sum), u32::try_from(count)) {
-        let (quotient, rest) = (sum / count, sum % count);
-        let other = count - rest;
-        return quotient + u32::from(rest > other || (rest == other && quotient & 1 != 0));
-    }
-    let quotient = sum / count;
-    let twice_rest = (sum - quotient * count) * 2;
-    let up = twice_rest > count || (twice_rest == count && quotient & 1 != 0);
-    quotient as u32 + u32::from(up)
-}
-
-/// The mean of one coordinate (`y` or `x`) of points whose values differ in
-/// sign (`mixed_signs`) or exponent, or are not finite.
-#[inline(never)]
-fn wide_mean(parts: [&[Point2D]; 2], count: usize, y: bool, mixed_signs: bool) -> f32 {
-    // Adding this to the bits of a normal value doubles it.
-    const DOUBLE: u32 = 1 << FRACTION_BITS;
-
-    let values = parts.iter().copied().flatten();
-    let values = values.map(move |p| if y { p.y } else { p.x });
-    let bits = values.clone().map(f32::to_bits);
-    let (least, most) = if mixed_signs {
-        (0, u32::MAX)
-    } else {
-        bits.clone().fold((u32::MAX, 0), |(least, most), b| {
-            (least.min(b), most.max(b))
-        })
-    };
-    let close = most - least <= DOUBLE;
-    if !close || !f32::from_bits(most).is_finite() {
-        return plain_mean(values, count);
-    }
-
-    // One sign and at most a factor of 2 apart, so there are two neighbouring
-    // exponents: count in the last bits of the lower one. Above `base + 2 *
-    // DOUBLE` a step of the bits is two of those. (Subnormal values have the
-    // steps of the smallest normal exponent.)
-    let exponent = least & !(DOUBLE - 1);
-    let base = if f32::from_bits(least).is_normal() {
-        exponent - DOUBLE
-    } else {
-        exponent
-    };
-    let sum = bits.fold(0u64, |sum, b| {
-        let steps = b - base;
-        sum + u64::from(steps) + u64::from(steps.saturating_sub(2 * DOUBLE))
-    });
-    let count = count as u64;
-    let upper = u64::from(2 * DOUBLE) * count;
-    f32::from_bits(
-        base + if sum < upper {
-            rounded_quotient(sum, count)
-        } else {
-            rounded_quotient(sum + upper, 2 * count)
-        },
-    )
-}
-
-/// The mean of `count` values as a plain `f32` sum, which may round. For finite
-/// values it is finite and between the smallest and the largest of them.
-fn plain_mean(values: impl Iterator<Item = f32> + Clone, count: usize) -> f32 {
-    /// Up to this many values the rounding errors are too small to carry the
-    /// mean of values that are not close together out of their range.
-    const UNCLAMPED_COUNT: usize = 2048;
-
-    let mean = values.clone().fold(0.0, |sum, value| sum + value) / count as f32;
-    if mean.is_finite() && count <= UNCLAMPED_COUNT || !values.clone().all(f32::is_finite) {
+    if largest == 0xFF {
         // NaN and infinities: what the plain sum gives.
-        return mean;
+        let values = parts.into_iter().flatten().map(value_of);
+        return values.fold(0.0, |sum, value| sum + value);
     }
-    let (min, max) = values
-        .clone()
-        .fold((f32::MAX, f32::MIN), |(min, max), value| {
-            (min.min(value), max.max(value))
-        });
-    if mean.is_finite() {
-        return mean.clamp(min, max);
+
+    // No unit below the smallest `f32`, of which all values are multiples.
+    let extra_bits = (largest - 1).min(8);
+    let mut sum = 0i64;
+    for part in parts {
+        for point in part {
+            let value = value_of(point);
+            let mut exponent = exponent_of(value);
+            let mut fraction = value.to_bits() & (IMPLICIT_BIT - 1);
+            if exponent == 0 {
+                exponent = 1; // zero or subnormal
+            } else {
+                fraction |= IMPLICIT_BIT;
+            }
+            let term = (fraction << extra_bits)
+                .checked_shr(largest - exponent)
+                .unwrap_or(0);
+            if value.is_sign_negative() {
+                sum -= i64::from(term);
+            } else {
+                sum += i64::from(term);
+            }
+        }
     }
-    // The sum overflowed: add the values divided by a power of two that is at
-    // least four times their number, so that this sum cannot.
-    let shrink = 0.25 / count.next_power_of_two() as f32;
-    let sum = values.fold(0.0, |sum, value| sum + value * shrink);
-    (sum / count as f32 / shrink).clamp(min, max)
+    let sign = if sum < 0 { 1 << 31 } else { signs & 1 << 31 };
+    if sum == 0 {
+        return f32::from_bits(sign);
+    }
+
+    // Long division, one bit at a time, until there are the 24 bits of an `f32`
+    // and one more, or the last bit is half the smallest `f32`. `exponent` is
+    // that of `quotient` without its last bit, less one.
+    let divisor = (count as u64) << 32;
+    let mut rest = sum.unsigned_abs();
+    let mut quotient = 0u32;
+    let mut exponent = largest - extra_bits + 32;
+    while quotient < 2 * IMPLICIT_BIT && exponent > 0 {
+        exponent -= 1;
+        rest <<= 1;
+        quotient <<= 1;
+        if rest >= divisor {
+            rest -= divisor;
+            quotient |= 1;
+        }
+    }
+    // To the nearest, ties to even. A carry moves into the exponent.
+    let fraction = quotient >> 1;
+    let up = quotient & 1 & (fraction | u32::from(rest != 0));
+    f32::from_bits(sign | ((exponent << FRACTION_BITS) + fraction + up))
 }
 
 #[cfg(test)]
