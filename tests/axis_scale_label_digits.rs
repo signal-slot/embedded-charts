@@ -168,3 +168,71 @@ fn linear_scale_labels_of_whole_hertz_are_exact() {
         }
     }
 }
+
+fn linear(min: f32, max: f32) -> LinearScale {
+    LinearScale::new(ScaleConfig::new(min, max)).unwrap()
+}
+
+/// The largest `f32` below a positive `value`
+fn just_below(value: f32) -> f32 {
+    f32::from_bits(value.to_bits() - 1)
+}
+
+/// The places follow from a sixteenth of the range: one more as soon as it is
+/// below a power of ten.
+#[test]
+fn a_sixteenth_of_the_range_decides_the_places() {
+    // A sixteenth is 10, and then a little less
+    assert_eq!(linear(1200.0, 1360.0).format_value(1234.0), "1.23k");
+    assert_eq!(linear(1200.0, 1359.0).format_value(1234.0), "1.234k");
+    // A sixteenth is 1, and then a little less
+    assert_eq!(linear(0.0, 16.0).format_value(2.7), "3");
+    assert_eq!(linear(0.0, 15.9).format_value(2.7), "2.7");
+
+    assert_eq!(linear(2.0, 3.0).format_value(2.3456), "2.35");
+    assert_eq!(linear(0.0, 1.0).format_value(0.123_45), "0.12");
+    assert_eq!(linear(0.0, 0.004).format_value(0.001_234), "1.2e-3");
+}
+
+/// `max` and values just beside the limits get the places of the range too,
+/// other values do not.
+#[test]
+fn the_ends_of_a_narrow_scale_have_its_places() {
+    let scale = linear(2.0, 2.5);
+    for (value, text) in [
+        (2.0f32, "2"),
+        (2.5, "2.5"),
+        (1.99, "1.99"),
+        (2.51, "2.51"),
+        (1.2345, "1"),
+        (3.2345, "3"),
+        (-2.2345, "-2"),
+    ] {
+        assert_eq!(scale.format_value(value), text);
+    }
+}
+
+#[test]
+fn the_form_of_a_label_changes_at_1000_and_1_and_a_hundredth() {
+    let scale = linear(0.0, 100_000.0);
+    for (value, at, below) in [
+        (1000.0f32, "1.0k", "1000"),
+        (1.0, "1", "1.00"),
+        (0.01, "0.01", "1.0e-2"),
+    ] {
+        assert_eq!(scale.format_value(value), at);
+        assert_eq!(scale.format_value(just_below(value)), below);
+    }
+}
+
+/// Sixteen ticks have fifteen gaps: 0..14.2 needs one decimal.
+#[test]
+fn sixteen_ticks_and_tiny_or_very_narrow_ranges_have_different_labels() {
+    assert_labels_tell_ticks_apart(&scale_labels(0.0, 14.2, 16));
+    // Below the smallest normal `f32`
+    assert_labels_tell_ticks_apart(&scale_labels(9.0e-40, 9.05e-40, 3));
+    assert_labels_tell_ticks_apart(&scale_labels(1.0e-20, 1.0001e-20, 5));
+    // Ticks 25 `f32` steps apart
+    let max = f32::from_bits(0.01f32.to_bits() + 50);
+    assert_labels_tell_ticks_apart(&scale_labels(0.01, max, 3));
+}
