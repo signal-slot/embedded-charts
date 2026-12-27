@@ -8,7 +8,11 @@ board was used). `src/**` is not edited here: results in review hold it.
 | Fault | Function | Backends | Existing fix |
 |---|---|---|---|
 | 1. Never returns for a zero grid spacing | `ChartRenderer::draw_grid` | all five | committed on unmerged branches |
-| 2. Axis limit below the data | `calculate_nice_range` | `fixed-point`, `integer-math`, `cordic-math` | patch in a plan result, not committed |
+| 2. Axis limit below the data | `calculate_nice_range` | `fixed-point`, `integer-math`, `cordic-math` | patch [library-patches/04](library-patches/04-nice-range-cuts-data.patch), not in `src/` |
+
+Both faults still show on `d6257b8`: with the examples below, the three tests of
+fault 1 fail on all five backends, and the two of fault 2 fail on the three
+backends named.
 
 The failing examples are in [library-faults/](library-faults/). Each says at the
 top how to run it. No normal build compiles them.
@@ -42,16 +46,15 @@ spacings near its limits (from reading only, not run).
 example with a spacing computed as `area.size.width / columns` with more columns
 than pixels.
 
-**Existing fix:** commits `89587aa` ("fix: draw_grid ends for a zero spacing and
-extreme areas") and `ae0860c` ("fix: keep draw_grid inside its area"), not on
-`main`. They are on many `connected/` branches, among them
-`refs/connected/origin/remotes/origin/connected/01a2a701-17ff-7534-97ea-8f0df4519f64`
-(tip `c5a566a`), where the three zero spacings return `Ok(())` with
-`floating-point` and `fixed-point`. **Prefer that fix.** The two commits do not
-apply to `d62af9c` on their own: they build on earlier commits of those branches.
+**Existing fix:** the commits "fix: draw_grid ends for a zero spacing and extreme
+areas" and "fix: keep draw_grid inside its area", in review and not on `main`.
+Their ids change when the branch is made again, so look for the subjects. On a
+branch that has both, the three tests of the example pass in debug and release
+(default features). **Prefer that fix.** When tried on `d62af9c`, the two commits
+did not apply on their own: they build on earlier commits of their branch.
 
 **Proposed patch**, only if a fix is wanted on `main` before that work lands. As
-in `89587aa`, a spacing of 0 draws no lines in that direction. It does not clip,
+in the first of those commits, a spacing of 0 draws no lines in that direction. It does not clip,
 so a huge area with a small spacing is still very slow; the existing fix handles
 that too. No API change.
 
@@ -182,7 +185,19 @@ is affected when it passes the result to an axis.
 
 ### Existing fix
 
-No commit: the function is identical on every ref under
+**Use [library-patches/04](library-patches/04-nice-range-cuts-data.patch).** It has
+the `src/` change shown below and its tests, and applies on `d6257b8`. A rival
+patch is in [no-backend.md](no-backend.md#proposed-patch). The two were compared
+on `d6257b8` on the host, on 42,496 `(min, max)` pairs with each of the five
+configurations (212,480 calls per build):
+
+| Build | Results that differ between the two |
+|---|---|
+| none, `fixed-point`, `integer-math`, `cordic-math` | none for ordinary data; 35 calls with an end of 1e-38, where the rival returns NaN and patch 4 does not |
+| `floating-point` | none |
+| `libm-math` | 8,727 calls with values of 1.6e11 or more, at most 1.7e-6 of the range; patch 4 leaves every result as without a patch, the rival does not |
+
+The rest of this section is as written on `d62af9c`. No commit: the function is identical on every ref under
 `refs/connected/origin/`. Plan #590 has the fix as patches in its results:
 
 - `nice-range-trial` (agent `01a2a660-26fa-7656-be47-bb52206ca023`): the patch
