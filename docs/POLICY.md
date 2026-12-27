@@ -55,7 +55,7 @@ Removing or renaming a Cargo feature is a breaking change and is listed under "B
 - Config and output structs are `#[non_exhaustive]` and offer a constructor (`new`), a builder or `Default`, so downstream code can still create them. Fields stay readable and writable; only struct literals outside the crate are lost.
 - Plain value types (points, colors) may stay exhaustive. Users build them with struct literals and their shape is not expected to change. Keep a type exhaustive on purpose, not by omission.
 - Adding a field to a `#[non_exhaustive]` struct is not a breaking change, as for variants.
-- Marking an existing type `#[non_exhaustive]` is breaking and needs a bullet under "Breaking changes" in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
+- Marking an existing type `#[non_exhaustive]` is breaking and needs a `Changelog (breaking):` entry in the commit message (see [Breaking changes](#breaking-changes)).
 - Any change to the prelude also updates `tests/prelude_api.rs`.
 
 ### Breaking changes
@@ -67,7 +67,7 @@ These are breaking changes of the public API:
 - Removing a trait impl.
 - A behaviour change that callers depend on.
 
-Every breaking change is listed under "Breaking changes" in the `[Unreleased]` section of [CHANGELOG.md](CHANGELOG.md).
+Every breaking change is listed under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md). The change does not edit that file: it writes a [`Changelog (breaking):` entry](CONTRIBUTING.md#changelog-entries) in its commit message, and the entry is moved into the changelog at release time.
 
 ### Releases
 
