@@ -13,7 +13,7 @@ pub struct GridStyle<C: PixelColor> {
     pub minor: MinorGridStyle<C>,
     /// Grid visibility settings
     pub visibility: GridVisibility,
-    /// Grid opacity (0.0 = transparent, 1.0 = opaque)
+    /// Grid opacity. Stored only: drawing does not use it.
     pub opacity: f32,
 }
 
@@ -25,11 +25,15 @@ pub struct MajorGridStyle<C: PixelColor> {
     pub line: GridLineStyle<C>,
     /// Whether major grid lines are enabled
     pub enabled: bool,
-    /// Spacing between major grid lines (in data units)
+    /// Spacing between major grid lines. Stored only: each grid type has its own
+    /// spacing.
     pub spacing: f32,
 }
 
 /// Style configuration for minor grid lines
+///
+/// No grid draws minor grid lines, so these settings have no effect on the
+/// drawing.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MinorGridStyle<C: PixelColor> {
@@ -49,9 +53,9 @@ pub struct MinorGridStyle<C: PixelColor> {
 pub struct GridLineStyle<C: PixelColor> {
     /// Base line style
     pub line_style: LineStyle<C>,
-    /// Whether to use anti-aliasing (if supported)
+    /// Anti-aliasing. Stored only: grid lines are not anti-aliased.
     pub anti_alias: bool,
-    /// Line opacity (0.0 = transparent, 1.0 = opaque)
+    /// Line opacity. Stored only: drawing does not use it.
     pub opacity: f32,
 }
 
@@ -59,13 +63,16 @@ pub struct GridLineStyle<C: PixelColor> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GridVisibility {
-    /// Whether horizontal grid lines are visible
+    /// Horizontal grid lines flag. A grid does not match it against its own
+    /// orientation: it draws nothing if both this and [`vertical`](Self::vertical)
+    /// are off, or if [`major`](Self::major) is off.
     pub horizontal: bool,
-    /// Whether vertical grid lines are visible
+    /// Vertical grid lines flag, with the same limit as
+    /// [`horizontal`](Self::horizontal)
     pub vertical: bool,
     /// Whether major grid lines are visible
     pub major: bool,
-    /// Whether minor grid lines are visible
+    /// Minor grid lines flag. Minor lines are not drawn.
     pub minor: bool,
 }
 
@@ -199,7 +206,7 @@ impl<C: PixelColor> GridStyle<C> {
         }
     }
 
-    /// Set the overall grid opacity
+    /// Set [`opacity`](Self::opacity), which drawing does not use
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity.clamp(0.0, 1.0);
         self
@@ -217,19 +224,19 @@ impl<C: PixelColor> GridStyle<C> {
         self
     }
 
-    /// Enable or disable minor grid lines
+    /// Set [`MinorGridStyle::enabled`]. Minor grid lines are not drawn.
     pub fn with_minor_enabled(mut self, enabled: bool) -> Self {
         self.minor.enabled = enabled;
         self
     }
 
-    /// Set major grid spacing
+    /// Set [`MajorGridStyle::spacing`], which drawing does not use
     pub fn with_major_spacing(mut self, spacing: f32) -> Self {
         self.major.spacing = spacing;
         self
     }
 
-    /// Set minor grid spacing
+    /// Set [`MinorGridStyle::spacing`], which drawing does not use
     pub fn with_minor_spacing(mut self, spacing: f32) -> Self {
         self.minor.spacing = spacing;
         self
@@ -438,13 +445,13 @@ impl GridVisibility {
         }
     }
 
-    /// Set whether horizontal grid lines are visible
+    /// Set the [`horizontal`](Self::horizontal) flag
     pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
         self
     }
 
-    /// Set whether vertical grid lines are visible
+    /// Set the [`vertical`](Self::vertical) flag
     pub const fn with_vertical(mut self, vertical: bool) -> Self {
         self.vertical = vertical;
         self
@@ -456,7 +463,7 @@ impl GridVisibility {
         self
     }
 
-    /// Set whether minor grid lines are visible
+    /// Set the [`minor`](Self::minor) flag. Minor lines are not drawn.
     pub const fn with_minor(mut self, minor: bool) -> Self {
         self.minor = minor;
         self
@@ -492,7 +499,10 @@ impl GridVisibility {
         }
     }
 
-    /// Create visibility settings with only horizontal grids enabled
+    /// Create visibility settings with `vertical` off and the other flags on
+    ///
+    /// A vertical grid with these settings still draws; see
+    /// [`horizontal`](Self::horizontal).
     pub const fn horizontal_only() -> Self {
         Self {
             horizontal: true,
@@ -502,7 +512,10 @@ impl GridVisibility {
         }
     }
 
-    /// Create visibility settings with only vertical grids enabled
+    /// Create visibility settings with `horizontal` off and the other flags on
+    ///
+    /// A horizontal grid with these settings still draws; see
+    /// [`horizontal`](Self::horizontal).
     pub const fn vertical_only() -> Self {
         Self {
             horizontal: false,
