@@ -29,9 +29,14 @@ use heapless::Vec;
 /// A value-to-colour ramp with up to `N` stops.
 ///
 /// Stops are kept sorted by position. A normalised value in `0.0..=1.0` maps to
-/// the colour of the last stop at or below it (stepwise), or, for RGB colours,
-/// to a linear blend of the two surrounding stops
-/// ([`ColorRamp::color_at_blended`]).
+/// the colour of the last stop at or below it (stepwise), or, for colours that
+/// convert to and from RGB, to a linear blend of the two surrounding stops
+/// ([`ColorRamp::color_at_blended`]). [`HeatmapChart`] draws stepwise only.
+/// `N` is the number of stops the ramp can hold.
+///
+/// On a one-bit display, a colour ramp from RGB colours converted to
+/// `BinaryColor` becomes On or Off by brightness: blue and red are Off, green
+/// and yellow On.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorRamp<C, const N: usize> {
     stops: Vec<(f32, C), N>,
@@ -50,6 +55,11 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
     }
 
     /// Create a ramp from colours with evenly spaced stops from 0.0 to 1.0.
+    /// A single colour gets one stop at 0.0.
+    ///
+    /// In the stepwise lookup, the last of two or more colours starts at 1.0:
+    /// a chart shows it only for values at or above the top of a range that is
+    /// not empty.
     ///
     /// Fails with [`ChartError::InsufficientData`] for an empty slice and
     /// [`ChartError::MemoryFull`] if it has more than `N` colours.
@@ -75,7 +85,9 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
         Ok(ramp)
     }
 
-    /// Add a stop at `position` (clamped to 0..=1), keeping stops sorted.
+    /// Add a stop at `position` (clamped to 0..=1, NaN becomes 0), keeping
+    /// stops sorted. Fails with [`ChartError::MemoryFull`] if the ramp already
+    /// has `N` stops.
     pub fn add_stop(&mut self, position: f32, color: C) -> ChartResult<()> {
         let pos = clamp01(position);
         let idx = self.stops.iter().take_while(|s| s.0 <= pos).count();
@@ -106,7 +118,8 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
     }
 
     /// Stepwise lookup: colour of the last stop at or below `t` (clamped to
-    /// 0..=1; below the first stop gives the first colour). `None` if empty.
+    /// 0..=1, NaN counts as 0; below the first stop gives the first colour).
+    /// `None` if empty.
     /// Exactly at a position shared by several stops, the one added last wins.
     pub fn color_at(&self, t: f32) -> Option<C> {
         let t = clamp01(t);
@@ -126,7 +139,7 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
     /// `None` if the ramp is empty. Exactly at a position shared by several
     /// stops, the one added first wins, unlike [`color_at`](Self::color_at);
     /// at the last stop's position it is the one added last, unless the first
-    /// stop is there too.
+    /// stop is there too. `t` is clamped as in `color_at`.
     pub fn color_at_blended(&self, t: f32) -> Option<C>
     where
         C: Into<Rgb888> + From<Rgb888>,
@@ -261,15 +274,20 @@ impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
 }
 
 /// Visual style of a heatmap.
+///
+/// Set it with the methods of [`HeatmapChartBuilder`]; read it with
+/// [`HeatmapChart::style`]. No method takes a `HeatmapStyle`, so changing a
+/// value of this type does not change a chart.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HeatmapStyle<C: PixelColor> {
     /// Gap between cells in pixels.
     pub cell_gap: u32,
-    /// Optional cell border `(colour, width)`, drawn inside each cell.
+    /// Optional cell border `(colour, width)`, drawn inside each cell. A width
+    /// of 0 draws none; a wide one covers the whole cell.
     pub border: Option<(C, u32)>,
     /// Optional background filled over the whole viewport first.
     pub background: Option<C>,
-    /// Margins around the grid.
+    /// Margins around the grid; 0 by default, unlike [`Margins::default`].
     pub margins: Margins,
 }
 
@@ -285,6 +303,10 @@ impl<C: PixelColor> Default for HeatmapStyle<C> {
 }
 
 /// Heatmap chart.
+///
+/// The grid starts at the top left corner inside the margins. All cells have
+/// the same size in whole pixels, so pixels can be left over at the right and
+/// bottom. `N` is the capacity of the colour ramp.
 #[derive(Debug, Clone)]
 pub struct HeatmapChart<C: PixelColor, const N: usize = 8> {
     ramp: ColorRamp<C, N>,
@@ -340,7 +362,11 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         self.ramp.color_at(Self::normalize(value, lo, hi))
     }
 
-    /// Pixel size of one cell for a viewport, or `None` if nothing fits.
+    /// Pixel size of one cell of a `COLS` x `ROWS` grid for a viewport, after
+    /// margins and gaps. `None` if `COLS` or `ROWS` is 0, or a cell would be
+    /// less than one pixel wide or high. Only the size of the viewport counts:
+    /// [`draw`](Self::draw) can still leave such a cell out because of its
+    /// position or a side longer than `i32::MAX`.
     pub fn cell_size<const COLS: usize, const ROWS: usize>(
         &self,
         viewport: Rectangle,
@@ -372,6 +398,10 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
 
     /// Draw the heatmap into `viewport`.
     ///
+    /// Each cell gets the stepwise colour ([`ColorRamp::color_at`]) of its
+    /// [normalised](Self::normalize) value. Over an empty range, as for equal
+    /// values without a fixed range, that is the colour at 0.5.
+    ///
     /// A NaN cell is not drawn (no fill and no border), so the background, if
     /// set, or the previous content of the target shows there. Infinite values
     /// are clamped to the range: with a non-degenerate range `+inf` gets the
@@ -381,11 +411,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// if set, has been painted by then. If no cell fits, it returns `Ok`
     /// without needing a range.
     ///
-    /// A cell that reaches past `i32::MAX`, or has a side longer than that, is
-    /// left out; this alone is not an error. The background of a viewport that
-    /// ends past `i32::MAX` is cut off there. On a side longer than `i32::MAX`
-    /// it also starts no earlier than the target's
+    /// A cell whose corner plus size is past `i32::MAX`, or that has a side
+    /// longer than that, is left out; this alone is not an error. The background
+    /// of a viewport that ends past `i32::MAX` is cut off there. On a side
+    /// longer than `i32::MAX` it also starts no earlier than the target's
     /// [`bounding_box`](Dimensions::bounding_box).
+    ///
+    /// An error of the target is returned as [`ChartError::RenderingError`].
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,
@@ -510,7 +542,9 @@ impl<C: PixelColor, const N: usize> HeatmapChartBuilder<C, N> {
         self
     }
 
-    /// Fix the value range instead of using the data's min/max.
+    /// Fix the value range instead of using the data's min/max. Values outside
+    /// it get the colour of the nearer end. With `min == max`, every cell gets
+    /// the colour at 0.5. [`build`](Self::build) checks the bounds.
     pub fn value_range(mut self, min: f32, max: f32) -> Self {
         self.range = Some((min, max));
         self
@@ -522,19 +556,19 @@ impl<C: PixelColor, const N: usize> HeatmapChartBuilder<C, N> {
         self
     }
 
-    /// Border drawn inside every cell.
+    /// Border drawn inside every drawn cell; a width of 0 draws none.
     pub fn cell_border(mut self, color: C, width: u32) -> Self {
         self.style.border = Some((color, width));
         self
     }
 
-    /// Background fill of the viewport.
+    /// Background fill of the whole viewport, margins included.
     pub fn background(mut self, color: C) -> Self {
         self.style.background = Some(color);
         self
     }
 
-    /// Margins around the grid.
+    /// Margins around the grid; 0 unless set.
     pub fn margins(mut self, margins: Margins) -> Self {
         self.style.margins = margins;
         self
