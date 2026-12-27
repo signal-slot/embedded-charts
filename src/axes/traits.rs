@@ -219,8 +219,20 @@ pub(crate) fn powi_f32(base: f32, exponent: i32) -> f32 {
 
 /// Split a positive finite value into `(normalized, exponent)` with
 /// `value = normalized * 10^exponent` and `normalized` in `1.0..10.0` (up to
-/// rounding; below 1 for values under `1e-38`).
+/// rounding).
 fn decade(value: f32) -> (f32, i32) {
+    // The powers of ten end at 1e38, so a value below 1e-38 is raised first
+    let (value, raised) = if value < 1.0e-38 {
+        (value * 1.0e8, 8)
+    } else {
+        (value, 0)
+    };
+    let (normalized, exponent) = decade_from_1e38(value);
+    (normalized, exponent - raised)
+}
+
+/// [`decade`] for values from `1e-38`.
+fn decade_from_1e38(value: f32) -> (f32, i32) {
     let mut exponent = 0;
     while exponent < 38 && value >= powi_f32(10.0, exponent + 1) {
         exponent += 1;
@@ -237,6 +249,10 @@ fn decade(value: f32) -> (f32, i32) {
 
 /// A "nice" step (1, 2, 5 or 10 times a power of ten) for `value`, in the
 /// decade of `|value|`. 1 for zero and for values that are not finite.
+///
+/// At the ends of `f32` the step is the nearest one that `f32` has: `2e38`
+/// for values above that, and a whole number of `f32` steps (about `1.4e-45`)
+/// below `1e-38`.
 ///
 /// Uses `f32` only, so every math backend gives the same step, including for
 /// steps below 1, which the integer backend's `Number` cannot hold.
@@ -259,11 +275,21 @@ pub(crate) fn nice_decade_step(value: f32) -> f32 {
         10.0
     };
 
-    if exponent < 0 {
+    if exponent < -38 {
+        // 10^39 and up are not finite: divide in two parts
+        nice_normalized / 1.0e38 / powi_f32(10.0, -38 - exponent)
+    } else if exponent < 0 {
         // A division by the exact power gives the f32 nearest to the decimal
         nice_normalized / powi_f32(10.0, -exponent)
     } else {
-        nice_normalized * powi_f32(10.0, exponent)
+        let power = powi_f32(10.0, exponent);
+        let step = nice_normalized * power;
+        if step.is_finite() {
+            step
+        } else {
+            // 5e38 and 1e39 are not finite
+            2.0 * power
+        }
     }
 }
 
