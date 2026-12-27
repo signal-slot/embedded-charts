@@ -30,7 +30,9 @@ on four cores.
 The copies have no dev-dependencies, so the check needs no SDL and the library
 is built without `std`, as on a small processor. Two parts run only if the clone
 has the commits: the tests of patches 8 and 9 on the fix in review, and the port
-of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`.
+of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`. The script
+names the fix in review by an old id, so the first part prints `SKIP` in a clone
+that has only the commits made again.
 
 To apply all source patches in a checkout:
 
@@ -54,23 +56,32 @@ git apply tests/no-std-run/findings/library-patches/0[1-7]-*[!e].patch
 | [5](05-linear-scale-span.patch) | `LinearScale` returns NaN for a huge span | no | an error instead of NaN | open |
 | [6](06-log-scale-same-logarithm.patch) | `LogarithmicScale` returns NaN for nearly equal ends | no | an error instead of NaN | open |
 | [7](07-gauge-comments.patch) | Wrong gauge comments | no | no | open, comments only |
-| [8](08-clip-line-test-only.patch) | `clip_line` panics or never returns | not used by the charts | yes | fix in review: `3a266736` |
-| [9](09-frame-clock-test-only.patch) | `AnimationFrameRenderer::update` overflows | no | debug builds no longer panic | fix in review: `27a769d7` |
-| – | `draw_grid` never returns for a zero spacing | | | fix in review: `89587aa1`, `ae0860c0` |
-| – | `LogTickGenerator` from NaN to infinity never returns | | | fix in review: `f863c9f9` |
-| – | `LinearAxis::draw` at the ends of `i32` | | | fix in review: `9878fafd` |
+| [8](08-clip-line-test-only.patch) | `clip_line` panics or never returns | not used by the charts | yes | fix in review |
+| [9](09-frame-clock-test-only.patch) | `AnimationFrameRenderer::update` overflows | no | debug builds no longer panic | fix in review |
+| – | `draw_grid` never returns for a zero spacing | | | fix in review |
+| – | `LogTickGenerator` from NaN to infinity never returns | | | **fixed on `main`**: `e9d0912` |
+| – | `LinearAxis::draw` at the ends of `i32` | | | **fixed on `main`**: `f46631f` |
 
 "Open" means that no version of the file on the 476 remote branches in this
 clone has a fix. The remote has more branches than that, which were not read.
 
-The fixes in review are on two branches:
+Since then, two of these faults were fixed on `main` (checked on `d6257b8`):
+`e9d0912` "fix: bound the LogTickGenerator power loop" and `f46631f` "fix:
+saturate linear axis pixel arithmetic". Patch 4 is the one to use for
+`calculate_nice_range`; a rival in [no-backend.md](../no-backend.md) is compared
+in [library-faults.md](../library-faults.md#existing-fix).
 
-- **Render helpers** (`3a266736`, `27a769d7`, `89587aa1`, `ae0860c0`): on
-  `connected/01a2a7e9-3733-73e6-93da-052e799880d7`. It conflicts with `main` in
-  `docs/CHANGELOG.md`, so connected is making it again under new branch names;
-  these four commits keep their ids there.
-- **Axes** (`f863c9f9`, `9878fafd`): on
-  `connected/01a2a5cf-463a-70c2-aa16-4d7930fbfd0f`, approved, pull request #2196.
+The fixes still in review are render helpers. Their ids change when the branch is
+made again, so look for the commit subjects:
+
+| Fault | Commit subjects |
+|---|---|
+| `clip_line` | "fix: clip lines to the last visible pixel without overflow" |
+| `AnimationFrameRenderer::update` | "fix: keep the frame rate of AnimationFrameRenderer", "fix: lose no step when the clock of AnimationFrameRenderer wraps" |
+| `draw_grid` | "fix: draw_grid ends for a zero spacing and extreme areas", "fix: keep draw_grid inside its area" |
+
+On a branch with these commits, the tests of patches 8 and 9 and the three tests
+of the `draw_grid` example pass in debug and release (default features).
 
 ## The patches
 
@@ -192,10 +203,11 @@ The fixes in review are on two branches:
 
   A debug build panics on all five.
 - **Shown by:** every backend and none; no maths backend is involved.
-- **Fix in review:** `3a266736` computes in `i64`. It also ends a cut line on the
+- **Fix in review** ("fix: clip lines to the last visible pixel without
+  overflow"): it computes in `i64`. It also ends a cut line on the
   last visible pixel instead of one behind it. A patch that was tried against
   this fault before keeps the old edge, so it is not stored here; it would
-  conflict with `3a266736` in code and in meaning.
+  conflict with that fix in code and in meaning.
 - **Test:** `tests/render_clip_line_extremes.rs` has the five calls, the hang
   with a limit of 10 s, and a comparison with the old formula in `i64` for small
   values. The comparison accepts the old edge and the new one. All six tests pass
@@ -216,7 +228,9 @@ The fixes in review are on two branches:
   the wrap once.
 - **Shown by:** every backend and none, only with overflow checks. A release
   build wraps the sum, so missed frames are forgotten.
-- **Fix in review:** `27a769d7`, with `88566b85` for the clock wrap.
-- **Test:** `tests/render_frame_clock_overflow.rs`; it passes on `88566b85`. Apply
+- **Fix in review:** "fix: keep the frame rate of AnimationFrameRenderer", with
+  "fix: lose no step when the clock of AnimationFrameRenderer wraps" for the
+  clock wrap.
+- **Test:** `tests/render_frame_clock_overflow.rs`; it passes with the fix. Apply
   it together with the fix or after it.
 - **Changelog:** the fix has its own lines.
