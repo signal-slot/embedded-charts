@@ -1,0 +1,86 @@
+[package]
+name = "f64-straight"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Compares drawings without and with f64-straight.patch, and links small images"
+
+# One maths backend per build; see check.sh. The library's `no_std` feature is
+# only another name for floating-point.
+[features]
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["line", "scatter"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[lib]
+test = false
+doctest = false
+
+# The host program
+[[bin]]
+name = "compare"
+test = false
+bench = false
+
+# The images; their programs are empty on the host
+[[bin]]
+name = "empty"
+test = false
+bench = false
+
+[[bin]]
+name = "axis"
+test = false
+bench = false
+
+[[bin]]
+name = "grid"
+test = false
+bench = false
+
+[[bin]]
+name = "line"
+test = false
+bench = false
+
+[[bin]]
+name = "line_axes"
+test = false
+bench = false
+
+[[bin]]
+name = "scatter"
+test = false
+bench = false
+
+[[bin]]
+name = "renderer"
+test = false
+bench = false
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# As in tests/no-alloc-link.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+
+[profile.dev]
+panic = "abort"
+
+# The host program: fast, with the library's debug assertions. Sums may wrap,
+# because embedded-graphics overflows for some dashes near the i32 limits.
+[profile.compare]
+inherits = "release"
+opt-level = 2
+lto = false
+debug-assertions = true
+overflow-checks = false
