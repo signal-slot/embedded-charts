@@ -103,7 +103,7 @@ fn buffer_with_config_and_update_config() {
 // ------------------------------------------------------------------ push
 
 /// With the default 100 % threshold no push is refused: a full buffer drops
-/// its oldest point (without counting it as dropped).
+/// its oldest point and counts it as dropped.
 fn default_threshold_limit<const N: usize>(total: usize) {
     let mut b: UnifiedStreamingBuffer<N> = UnifiedStreamingBuffer::new();
     for i in 0..total {
@@ -114,9 +114,9 @@ fn default_threshold_limit<const N: usize>(total: usize) {
     assert_eq!(collect(&b), expected);
     let m = b.metrics();
     assert_eq!(m.total_points, total as u64);
-    assert_eq!(m.dropped_points, 0);
+    assert_eq!(m.dropped_points, (total - N) as u64);
     assert_eq!(m.pruned_points, 0);
-    assert_eq!(m.avg_latency_us, 1000);
+    assert_eq!(m.avg_latency_us, 0);
     assert_eq!(m.peak_memory_usage, N * 8);
     assert_eq!(m.current_update_rate, 0.0);
     let s = b.memory_stats();
@@ -143,7 +143,7 @@ fn push_default_threshold_n256() {
 }
 
 /// With the threshold at 100 % the window fills and then wraps, dropping the
-/// oldest points (without counting them as dropped).
+/// oldest points and counting them as dropped.
 fn wrap_past_capacity<const N: usize>() {
     let cfg = StreamingConfig::new().with_memory_threshold(100.0);
     let mut b: UnifiedStreamingBuffer<N> = UnifiedStreamingBuffer::with_config(cfg);
@@ -159,8 +159,8 @@ fn wrap_past_capacity<const N: usize>() {
     }
     let m = b.metrics();
     assert_eq!(m.total_points, total as u64);
-    assert_eq!(m.dropped_points, 0);
-    assert_eq!(m.avg_latency_us, 1000);
+    assert_eq!(m.dropped_points, (total - N) as u64);
+    assert_eq!(m.avg_latency_us, 0);
     assert_eq!(m.peak_memory_usage, N * 8);
     let s = b.memory_stats();
     assert_eq!(s.used, N * 8);
@@ -544,7 +544,7 @@ fn source_limit<const N: usize>(total: usize) {
     );
     assert_eq!(s.metrics().total_points, total as u64);
     assert_eq!(s.metrics().peak_memory_usage, N * 8);
-    assert_eq!(s.metrics().avg_latency_us, 1000);
+    assert_eq!(s.metrics().avg_latency_us, 0);
 }
 
 #[test]
@@ -645,7 +645,7 @@ fn manager_update_metrics_and_sync_state() {
         assert_eq!(m.metrics().total_updates, n + 1);
         // last_sync_time is the update counter before this update.
         assert_eq!(m.sync_state().last_sync_time(), n as u32);
-        assert_eq!(m.metrics().avg_update_latency_us, 1000);
+        assert_eq!(m.metrics().avg_update_latency_us, 0);
     }
     assert_eq!(m.sync_state().pending_sync_count(), 0);
     assert_eq!(m.sync_state().sync_drift_us(), 0);
@@ -676,12 +676,7 @@ fn manager_sync_and_monitoring_flags() {
             }
             assert_eq!(m.metrics().total_updates, 4);
             assert_eq!(m.sync_state().last_sync_time(), if sync { 3 } else { 0 });
-            let lat = if level == MonitoringLevel::None {
-                0
-            } else {
-                1000
-            };
-            assert_eq!(m.metrics().avg_update_latency_us, lat);
+            assert_eq!(m.metrics().avg_update_latency_us, 0);
         }
     }
     for strat in [
