@@ -38,6 +38,10 @@ Patches 1 and 5 only remove stray pixels, with one exception: if **all** points 
 a series share one pixel, the chart draws no line at all. Before, it drew one bar.
 A series of a single point never drew a line. Markers are not affected.
 
+Patch 4 builds its `draw_corner` only with the `line` or `scatter` feature: only
+`LineChart` and `ScatterChart` call it. Without the condition every build
+without both warns that the method is never used.
+
 ## Do line charts draw a stray bar for a repeated point?
 
 **Yes**, with every backend, from width 2. Smallest call, on the default margins:
@@ -71,7 +75,7 @@ Patch 5 skips such a segment in `draw_polyline` and in the outline loop of
 ## Check
 
 ```sh
-tests/no-std-run/findings/strokes/check.sh [<commit>]    # 40 to 70 s on 4 idle cores
+tests/no-std-run/findings/strokes/check.sh [<commit>]    # about 90 s on 4 cores
 ```
 
 `TMPDIR` must be set, and not to `/tmp`. The script copies the commit (default:
@@ -80,7 +84,9 @@ tests/no-std-run/findings/strokes/check.sh [<commit>]    # 40 to 70 s on 4 idle 
 1. runs each regression test without its patch, where it must fail, and with that
    patch alone, where it must pass, on each backend that has the fault;
 2. applies all patches together and runs all regression tests on each backend,
-   and with every feature also the five test files with changed stored values;
+   and with every feature also the five test files with changed stored values.
+   It also builds the patched library with `integer-math` and no chart feature,
+   with warnings denied;
 3. if the finding `line-joints` is next to this directory, applies its two patches
    to a copy. There the test of patch 5 must fail without
    [5 on line-joints](5-line-repeated-point.on-line-joints.patch) and pass with it,
@@ -158,6 +164,14 @@ git apply tests/no-std-run/findings/strokes/1-scatter-repeated-point.patch
   here also work together. Both end with status 0.
 - **`f64-straight.patch`:** `check.sh` on a commit of `bcdae5d` with it ends with
   status 0.
+
+**Warnings:** `cargo check --lib` with `RUSTFLAGS="-D warnings"` is clean on
+`e30ff35` with each of the five patches alone and with all of them, in 25 feature
+sets: each of the five maths backends alone, and `integer-math` with each other
+feature of `Cargo.toml` except `std`, `no_std`, `alloc`, `capture`,
+`static-only` and `minimal-memory`. So are the `.on-*` versions on their trees,
+patch 4 on `d0fdfd8` and on `bc87fa6`, and all five with both `line-joints`
+patches. `check.sh` repeats only one of these builds, `integer-math` alone.
 
 Each patch also applies, without having been tested, on top of
 `size-and-dash/scatter-square-root.patch`, `grid-cost.patch`,
