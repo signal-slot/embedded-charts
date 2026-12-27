@@ -85,7 +85,13 @@ pub trait ScaleTransform: Debug {
     /// Inverse transform from normalized coordinates [0, 1] to data value
     fn inverse(&self, normalized: f32) -> ChartResult<f32>;
 
-    /// Get nice tick values for this scale
+    /// Get tick values for this scale, at most 16
+    ///
+    /// What `count` means depends on the scale. [`LinearScale`] and
+    /// [`CustomScale`] return `count` evenly spaced ticks, or 16 if `count` is
+    /// larger, without rounding them to round numbers. A `count` of 0 gives no
+    /// ticks, and 1 gives the middle of the range. [`LogarithmicScale`] ignores
+    /// `count`.
     fn get_ticks(&self, count: usize) -> ChartResult<heapless::Vec<f32, 16>>;
 
     /// Format a value for display on this scale
@@ -100,9 +106,10 @@ pub struct ScaleConfig {
     pub min: f32,
     /// Maximum value of the scale domain
     pub max: f32,
-    /// Whether to include zero in the scale
+    /// Stored only: no scale reads it
     pub include_zero: bool,
-    /// Whether to add padding to the scale bounds
+    /// Stored only: no scale reads it, so it does not round or pad `min` and
+    /// `max`
     pub nice_bounds: bool,
 }
 
@@ -129,13 +136,13 @@ impl ScaleConfig {
         }
     }
 
-    /// Set whether to include zero in the scale
+    /// Set [`include_zero`](Self::include_zero), which no scale reads
     pub fn with_include_zero(mut self, include_zero: bool) -> Self {
         self.include_zero = include_zero;
         self
     }
 
-    /// Set whether to round the scale bounds to nice values
+    /// Set [`nice_bounds`](Self::nice_bounds), which no scale reads
     pub fn with_nice_bounds(mut self, nice_bounds: bool) -> Self {
         self.nice_bounds = nice_bounds;
         self
@@ -211,9 +218,10 @@ impl ScaleTransform for LinearScale {
 
     /// Evenly spaced ticks from `min` to `max`
     ///
-    /// Returns `count` ticks, but at most 16, which are spread over the whole
-    /// range. The first one is `min`, the last one is exactly `max`, and none
-    /// is outside the limits. A `count` of 1 gives the middle of the range.
+    /// Returns `count` ticks, but at most 16. From two ticks on, they are
+    /// spread over the whole range: the first one is `min` and the last one is
+    /// exactly `max`. A `count` of 1 gives the middle of the range instead, and
+    /// 0 gives no ticks. No tick is outside the limits.
     fn get_ticks(&self, count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
         let mut ticks = heapless::Vec::new();
 
@@ -421,8 +429,10 @@ impl ScaleTransform for LogarithmicScale {
     ///
     /// With more than 16 powers, only every second, third, ... one is
     /// returned, evenly over the whole range. A base-10 scale also gets the
-    /// ticks at 2 to 9 times each power, but only if all of them fit. `count`
-    /// is not used.
+    /// ticks at 2 to 9 times each power, also of a power below `min`, but only
+    /// if all of them fit in 16. `count` is not used: there can be fewer or
+    /// more ticks than it asks for, never more than 16, and none if nothing of
+    /// the above is inside the limits.
     fn get_ticks(&self, _count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
         let powers = LogPowers::new(self.base, self.config.min, self.config.max);
         if self.base == 10.0 {
@@ -614,6 +624,10 @@ where
     I: Fn(f32) -> ChartResult<f32>,
 {
     /// Create a new custom scale with user-defined functions
+    ///
+    /// The limits are not checked here. `transform` and `inverse` only call
+    /// the functions, but `get_ticks` uses the limits: it returns
+    /// `InvalidRange` for limits that [`LinearScale::new`] refuses.
     pub fn new(config: ScaleConfig, transform_fn: F, inverse_fn: I) -> Self {
         Self {
             config,
@@ -687,6 +701,13 @@ pub enum AxisScale {
 
 impl AxisScale {
     /// Create a new axis scale of the specified type
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`LinearScale::new`] or [`LogarithmicScale::new`].
+    /// `InvalidConfiguration` for [`AxisScaleType::Custom`]: with the `alloc`
+    /// feature, build `AxisScale::Custom` from a boxed [`ScaleTransform`]
+    /// instead.
     pub fn new(scale_type: AxisScaleType, config: ScaleConfig) -> ChartResult<Self> {
         match scale_type {
             AxisScaleType::Linear => Ok(Self::Linear(LinearScale::new(config)?)),
