@@ -1,0 +1,291 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index b5559f6..726187e 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -1,6 +1,6 @@
+ //! Tick generation algorithms for axes.
+ 
+-use crate::axes::traits::{nice_decade_step, AxisValue, Tick, TickGenerator};
++use crate::axes::traits::{AxisValue, Tick, TickGenerator};
+ use crate::math::{floor_f32, Math, NumericConversion};
+ use heapless::Vec;
+ 
+@@ -64,7 +64,7 @@ impl LinearTickGenerator {
+         }
+ 
+         // A nice step in the decade of the rough step
+-        let step_f32 = nice_decade_step(rough_step.to_number(), rough_step);
++        let step_f32 = f32::nice_step(rough_step);
+ 
+         // Final safety check
+         if step_f32 <= 0.0 || !step_f32.is_finite() {
+diff --git a/src/axes/traits.rs b/src/axes/traits.rs
+index acb63a9..fa788d4 100644
+--- a/src/axes/traits.rs
++++ b/src/axes/traits.rs
+@@ -236,10 +236,17 @@ impl AxisValue for f32 {
+     }
+ 
+     fn nice_step(range: Self) -> Self {
++        if range >= 1.0 && range.is_finite() {
++            return nice_large_step(range);
++        }
+         nice_decade_step(Math::abs(range.to_number()), range)
+     }
+ 
+     fn format(&self) -> heapless::String<16> {
++        if is_beyond_i32(*self) {
++            return large_label(*self);
++        }
++
+         // Simple formatting for no_std
+         let self_num = self.to_number();
+         let fract_part = self_num - Math::floor(self_num);
+@@ -295,6 +302,104 @@ impl AxisValue for f32 {
+     }
+ }
+ 
++/// A "nice" step (1, 2, 5 or 10 times a power of ten) for a finite
++/// `value >= 1`.
++///
++/// Does not use the maths backend: `I16F16` ends at 32768 and the scaled `i32`
++/// at 2147483, so the power of ten stopped growing there and an axis got too
++/// many ticks. `f64` holds the powers of ten exactly up to 10^22.
++fn nice_large_step(value: f32) -> f32 {
++    let mut decade = 1.0f64;
++    while f64::from(value) >= decade * 10.0 {
++        decade *= 10.0;
++    }
++    let normalized = value / decade as f32;
++    let nice_normalized = if normalized <= 1.0 {
++        1.0
++    } else if normalized <= 2.0 {
++        2.0
++    } else if normalized <= 5.0 {
++        5.0
++    } else {
++        10.0
++    };
++    // Above 2 * 10^38 the next nice step is not an `f32`.
++    ((nice_normalized * decade) as f32).min(f32::MAX)
++}
++
++/// Whether `value` is a (whole) number that `as i32` would saturate.
++fn is_beyond_i32(value: f32) -> bool {
++    value.is_finite() && !(-2_147_483_648.0..2_147_483_648.0).contains(&value)
++}
++
++/// The label of a `value` for which [`is_beyond_i32`] holds.
++///
++/// Shows the shortest decimal number that is this `f32`: 3e10 is stored as
++/// 30000001024, which nobody wants to read. Up to ten digits are written in
++/// full ("2400000000"), larger values with an exponent ("2.5e11"), so a label
++/// has at most 15 characters.
++fn large_label(value: f32) -> heapless::String<16> {
++    let magnitude = value.abs();
++    let mut exponent = 0;
++    let mut power = 1.0f64;
++    while f64::from(magnitude) >= power * 10.0 {
++        power *= 10.0;
++        exponent += 1;
++    }
++    let mantissa = f64::from(magnitude) / power;
++
++    // Nine significant digits tell every `f32` from its neighbours.
++    let mut decimals = 0;
++    let mut scale = 1u32;
++    let mut digits = (mantissa + 0.5) as u32;
++    // `power / scale` is a power of ten too: exact, so that a number halfway
++    // between two `f32`s is not taken for the wrong one.
++    while decimals < 8 && (f64::from(digits) * (power / f64::from(scale))) as f32 != magnitude {
++        decimals += 1;
++        scale *= 10;
++        digits = (mantissa * f64::from(scale) + 0.5) as u32;
++    }
++    if digits == 10 * scale {
++        digits = scale;
++        exponent += 1;
++    }
++
++    let mut label = heapless::String::new();
++    if value < 0.0 {
++        let _ = label.push('-');
++    }
++    if exponent < 10 {
++        let number = f64::from(digits) * (power / f64::from(scale));
++        push_digits(&mut label, number as u64, 1);
++    } else {
++        push_digits(&mut label, u64::from(digits / scale), 1);
++        if decimals > 0 {
++            let _ = label.push('.');
++            push_digits(&mut label, u64::from(digits % scale), decimals);
++        }
++        let _ = label.push('e');
++        push_digits(&mut label, exponent, 1);
++    }
++    label
++}
++
++/// Appends `number` in decimal, with leading zeros up to `width` digits.
++fn push_digits(label: &mut heapless::String<16>, mut number: u64, width: usize) {
++    let mut digits = [b'0'; 20];
++    let mut len = 0;
++    for digit in digits.iter_mut() {
++        if number == 0 && len >= width {
++            break;
++        }
++        *digit = b'0' + (number % 10) as u8;
++        number /= 10;
++        len += 1;
++    }
++    for &digit in digits.iter().take(len).rev() {
++        let _ = label.push(char::from(digit));
++    }
++}
++
+ impl AxisValue for i32 {
+     fn to_f32(self) -> f32 {
+         self as f32
+@@ -308,7 +413,7 @@ impl AxisValue for i32 {
+ 
+     fn nice_step(range: Self) -> Self {
+         let range_f32 = range.unsigned_abs() as f32;
+-        let result = nice_decade_step(range_f32.to_number(), range_f32);
++        let result = f32::nice_step(range_f32);
+         floor_f32(result + 0.5) as i32
+     }
+ 
+@@ -377,7 +482,7 @@ mod tests {
+         assert_eq!(i32::MIN.format().as_str(), "-2147483648");
+         assert_eq!(i32::MAX.format().as_str(), "2147483647");
+         assert_eq!((-42i32).format().as_str(), "-42");
+-        assert_eq!((-3.0e9f32).format().as_str(), "-2147483648");
++        assert_eq!((-3.0e9f32).format().as_str(), "-3000000000");
+         assert_eq!((-42.0f32).format().as_str(), "-42");
+ 
+         for &v in &[
+diff --git a/tests/axis_large_ranges.rs b/tests/axis_large_ranges.rs
+new file mode 100644
+index 0000000..428eb8a
+--- /dev/null
++++ b/tests/axis_large_ranges.rs
+@@ -0,0 +1,119 @@
++//! Ticks and labels of axes with large ranges, with every maths backend.
++
++use embedded_charts::axes::{
++    traits::{Axis, AxisValue, TickGenerator},
++    AxisOrientation, AxisPosition, LinearAxis, LinearTickGenerator,
++};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++fn labels<T: AxisValue>(min: T, max: T) -> Vec<String> {
++    LinearTickGenerator::new(5)
++        .generate_ticks(min, max, 32)
++        .iter()
++        .map(|t| t.label.as_deref().unwrap().to_string())
++        .collect()
++}
++
++#[test]
++fn a_radio_band_in_hertz_reads_its_real_values() {
++    assert_eq!(labels(0.0f32, 2.4e9), ["0", "1000000000", "2000000000"]);
++    assert_eq!(2.4e9f32.format(), "2400000000");
++    assert_eq!(2.45e9f32.format(), "2450000000");
++}
++
++#[test]
++fn steps_grow_with_the_range() {
++    assert_eq!(
++        labels(0.0f32, 3.0e8),
++        ["0", "100000000", "200000000", "300000000"]
++    );
++    assert_eq!(
++        labels(0.0f32, 4.0e6),
++        ["0", "1000000", "2000000", "3000000", "4000000"]
++    );
++    assert_eq!(
++        labels(-2_000_000_000i32, 2_000_000_000),
++        [
++            "-2000000000",
++            "-1000000000",
++            "0",
++            "1000000000",
++            "2000000000"
++        ]
++    );
++}
++
++#[test]
++fn negative_and_mixed_ranges() {
++    assert_eq!(labels(-2.4e9f32, 0.0), ["-2000000000", "-1000000000", "0"]);
++    assert_eq!(labels(-3.0e9f32, 3.0e9), ["-2000000000", "0", "2000000000"]);
++}
++
++#[test]
++fn values_of_more_than_ten_digits_use_an_exponent() {
++    assert_eq!(labels(0.0f32, 1.0e12), ["0", "5e11", "1e12"]);
++    for (value, label) in [
++        (2_147_483_648.0f32, "2147483600"),
++        (-2_147_483_648.0, "-2147483648"),
++        (9_999_999_000.0, "9999999000"),
++        (1.0e10, "1e10"),
++        (3.0e10, "3e10"),
++        (-2.5e11, "-2.5e11"),
++        (1.0e23, "1e23"),
++        (f32::MAX, "3.4028235e38"),
++        (f32::MIN, "-3.4028235e38"),
++    ] {
++        assert_eq!(value.format(), label);
++    }
++}
++
++#[test]
++fn a_large_label_is_the_value_and_fits() {
++    for bits in (0x4f00_0000u32..0x7f80_0000).step_by(1009) {
++        for value in [f32::from_bits(bits), -f32::from_bits(bits)] {
++            let label = value.format();
++            assert_eq!(label.parse::<f32>().unwrap(), value, "{label}");
++            assert!(label.len() < 16, "{label}");
++        }
++    }
++}
++
++#[test]
++fn every_large_axis_has_a_few_ticks_that_do_not_overlap() {
++    // Rows of a 200 pixel high axis; the label font is 10 pixels high.
++    let rows = |min: f32, max: f32| -> Vec<i32> {
++        let axis: LinearAxis<f32, Rgb565> =
++            LinearAxis::new(min, max, AxisOrientation::Vertical, AxisPosition::Left);
++        let area = Rectangle::new(Point::zero(), Size::new(10, 200));
++        LinearTickGenerator::new(5)
++            .generate_ticks(min, max, 32)
++            .iter()
++            .map(|t| axis.transform_value(t.value, area))
++            .collect()
++    };
++    let mut top = 10.0f32;
++    while top < 1.0e37 {
++        // An axis -45..45 has the one tick 0, at every power of ten.
++        for (min, max, least) in [(0.0, top, 2), (-top, 0.0, 2), (-top, top, 1)] {
++            let rows = rows(min, max);
++            assert!(
++                (least..=6).contains(&rows.len()),
++                "{min:e}..{max:e}: {rows:?}"
++            );
++            assert!(
++                rows.windows(2).all(|w| w[0] - w[1] >= 10),
++                "{min:e}..{max:e}"
++            );
++        }
++        top *= 1.07;
++    }
++}
++
++#[test]
++fn nice_step_is_finite_up_to_the_largest_value() {
++    assert_eq!(f32::nice_step(32_768.0), 50_000.0);
++    assert_eq!(f32::nice_step(3.0e9), 5.0e9);
++    assert_eq!(f32::nice_step(1.0e11), 1.0e11);
++    assert_eq!(f32::nice_step(f32::MAX), f32::MAX);
++    assert_eq!(i32::nice_step(i32::MAX), i32::MAX);
++}
