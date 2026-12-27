@@ -1,0 +1,51 @@
+diff --git a/src/math/mod.rs b/src/math/mod.rs
+index 77703b9..b6de998 100644
+--- a/src/math/mod.rs
++++ b/src/math/mod.rs
+@@ -289,7 +289,23 @@ pub trait NumericConversion<T> {
+ 
+ // Implement conversions for common types
+ impl NumericConversion<f32> for f32 {
+-    #[inline]
++    // Out of line with `fixed-point`: a conversion is 70 to 165 instructions on
++    // a processor without an FPU, and its many inlined copies gave
++    // `LineView::transform_point` a stack frame of 576 to 944 bytes.
++    #[cfg_attr(
++        not(all(
++            feature = "fixed-point",
++            not(any(feature = "floating-point", feature = "libm-math"))
++        )),
++        inline
++    )]
++    #[cfg_attr(
++        all(
++            feature = "fixed-point",
++            not(any(feature = "floating-point", feature = "libm-math"))
++        ),
++        inline(never)
++    )]
+     fn to_number(self) -> Number {
+         #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+         return self;
+@@ -327,7 +343,20 @@ impl NumericConversion<f32> for f32 {
+         return self;
+     }
+ 
+-    #[inline]
++    #[cfg_attr(
++        not(all(
++            feature = "fixed-point",
++            not(any(feature = "floating-point", feature = "libm-math"))
++        )),
++        inline
++    )]
++    #[cfg_attr(
++        all(
++            feature = "fixed-point",
++            not(any(feature = "floating-point", feature = "libm-math"))
++        ),
++        inline(never)
++    )]
+     fn from_number(n: Number) -> f32 {
+         #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+         return n;
