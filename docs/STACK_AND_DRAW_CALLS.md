@@ -144,6 +144,38 @@ data size). The painted peak jitters by a few tens of bytes when LTO
 inlines differently (error bars read 4404, 4444 and 4452 in three builds of
 unrelated code), so read differences under about 50 bytes as noise.
 
+### Re-run at d28c17c
+
+The tables below are dated by the commits they name, and the library has
+changed since. At d28c17c (rustc 1.100.1, QEMU 8.2.2, `floating-point` only)
+these values differ from the "after" columns; the causes were not bisected.
+
+Peak stack (bytes, `scripts/stack_usage_charts.sh`):
+
+| Scenario | table below | d28c17c |
+|---|---:|---:|
+| gauge | 2100 | 2092 |
+| scatter | 3624 | 3696 |
+| stacked bars | 36556 | 36564 |
+| stacked lines/area | 36580 | 36620 |
+| curve | 7060 | 6100 |
+| box plot | 496 | 560 |
+| error bars | 4340 | 4492 |
+| line + axes + grid + legend | 4104 | 4368 |
+| parts: line chart alone | 3764 | 3756 |
+| parts: line + legend only | 3812 | 4032 |
+| parts: line + axes only | 3976 | 3960 |
+
+Heatmap (584), dashboard (4444) and the two parts rows with a grid (5008 and
+5048) are unchanged. Two frames differ from the hashes named in this document
+and in `tests/stack-usage-charts/README.md`: curve is `30965fd5` (230 lit
+pixels) and stacked lines is `06baf102` (3837).
+
+Draw calls (`chart_draw_call_counts`): stacked bars fill 51300 pixels (table:
+51525); stacked lines make 1984 calls, 1969 of them `fill_solid` with 59708
+pixels (table: 1937, 1922 and 58038); the curve sends 165 `draw_iter` pixels
+(table: 171). Every other row is unchanged.
+
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
 "Peak after" is the value of a `scripts/stack_usage_charts.sh` run at
