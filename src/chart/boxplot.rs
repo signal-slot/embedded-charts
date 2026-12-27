@@ -325,6 +325,10 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
     /// If the margins leave no plot area, only the background is painted and
     /// `Ok` is returned.
     ///
+    /// Positions past `i32::MAX` cannot be drawn. If the last row of the plot
+    /// area lies there, no box is drawn; a category whose centre lies there,
+    /// and every later one, is left out.
+    ///
     /// # Errors
     ///
     /// The first three are found before anything is painted.
@@ -385,10 +389,12 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         }
 
         let h = area.size.height;
-        let bottom = area
-            .top_left
-            .y
-            .saturating_add(h.min(i32::MAX as u32) as i32 - 1);
+        let last_row = h.min(i32::MAX as u32) as i32 - 1;
+        // Rows are counted from the last one. If that is past `i32::MAX`, they
+        // cannot be placed: nothing more to draw.
+        let Some(bottom) = area.top_left.y.checked_add(last_row) else {
+            return Ok(());
+        };
         let span = (h - 1) as f32;
         // `hi - lo` overflows for a range wider than `f32::MAX`. Halving every
         // term keeps the ratio and brings the differences back in range.
@@ -400,7 +406,8 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 (v - lo) / (hi - lo)
             }
             .clamp(0.0, 1.0);
-            bottom.saturating_sub((t * span + 0.5) as i32)
+            // `span` rounds up in a plot of more than 2^24 rows.
+            bottom - ((t * span + 0.5) as i32).min(last_row)
         };
 
         // Only a fixed range can leave values outside (see the module docs).
@@ -421,10 +428,11 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             if !is_usable(s) {
                 continue;
             }
-            let cx = area
-                .top_left
-                .x
-                .saturating_add((i as u32 * slot_w + slot_w / 2).min(i32::MAX as u32) as i32);
+            // Past `i32::MAX`, as is every later box: they cannot be placed.
+            let offset = i as u32 * slot_w + slot_w / 2;
+            let Some(cx) = area.top_left.x.checked_add_unsigned(offset) else {
+                break;
+            };
             let (y_max, y_q3, y_med, y_q1, y_min) = (
                 map_y(s.max),
                 map_y(s.q3),
@@ -466,8 +474,7 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 // `x0` is at most `cx` or the plot's left edge: it fits.
                 let (x, w) = (x0 as i32, (x1 - x0) as u32);
                 for (v, y) in [(s.max, y_max), (s.min, y_min)] {
-                    // `y` is above the plot only if `bottom` saturated.
-                    if !(below(v) || above(v)) && y >= area.top_left.y {
+                    if !(below(v) || above(v)) {
                         fill(target, Point::new(x, y), Size::new(w, 1), wc)?;
                     }
                 }
@@ -502,22 +509,33 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
     }
 }
 
+/// The part of the `len` pixels from `start` that embedded-graphics can add up
+/// in `i32`: it ends at `i32::MAX`, and one still too long starts no earlier
+/// than the target, at `screen`.
+fn fill_span(start: i32, len: u32, screen: i32) -> (i32, u32) {
+    const MAX: i64 = i32::MAX as i64;
+    let end = (start as i64 + len as i64).min(MAX);
+    let start = if len as i64 > MAX {
+        start.max(screen)
+    } else {
+        start
+    };
+    (start, (end - start as i64).clamp(0, MAX) as u32)
+}
+
 fn fill<C: PixelColor, D: DrawTarget<Color = C>>(
     target: &mut D,
     top_left: Point,
     size: Size,
     color: C,
 ) -> ChartResult<()> {
-    // embedded-graphics adds `top_left + size` unchecked; clip so it cannot overflow.
-    let room = |p: i32| (i32::MAX as i64 - p as i64).clamp(0, u32::MAX as i64) as u32;
-    let size = Size::new(
-        size.width.min(room(top_left.x)),
-        size.height.min(room(top_left.y)),
-    );
-    if size.width == 0 || size.height == 0 {
+    let screen = target.bounding_box().top_left;
+    let (x, width) = fill_span(top_left.x, size.width, screen.x);
+    let (y, height) = fill_span(top_left.y, size.height, screen.y);
+    if width == 0 || height == 0 {
         return Ok(());
     }
-    Rectangle::new(top_left, size)
+    Rectangle::new(Point::new(x, y), Size::new(width, height))
         .into_styled(PrimitiveStyle::with_fill(color))
         .draw(target)
         .map_err(|_| ChartError::RenderingError)
