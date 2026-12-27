@@ -107,6 +107,8 @@ jobs:
         }
     - name: Test the release notes script
       run: bash scripts/test_release_notes.sh
+    - name: Test the changelog entries script
+      run: bash scripts/test_changelog_entries.sh
     # publish-crates does not repeat this build, so that no code of a
     # dependency runs next to the registry token
     - name: Build the package as crates.io users get it

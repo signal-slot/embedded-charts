@@ -4,7 +4,8 @@ A fragment is a small file with the changelog entries of one change.
 Before a release, a script gathers all fragments into [docs/CHANGELOG.md](../CHANGELOG.md).
 
 **Which rule is in force:** a change does not edit `docs/CHANGELOG.md`, and normally it adds no fragment.
-Its entry is in the commit message.
+Its entry is in the commit message; see [Changelog entries](../CONTRIBUTING.md#changelog-entries).
+Use a fragment only if a maintainer asks for one.
 The person who prepares a release makes the fragments from the commit messages on the release branch, reviews them, and gathers them.
 So fragments exist only for a short time, as the step in which a person can correct the entries.
 
@@ -30,6 +31,8 @@ Co-Authored-By: A Name <name@example.com>
 - If you want a heading of your own, make it the bold title of an entry in one of the seven [sections](#sections).
 
 ## Gather the entries for a release
+
+These steps are for correcting the entries as fragments. The [release steps](../CONTRIBUTING.md#-release-process) can instead paste the output of `scripts/changelog_entries.sh`. Use only one of the two ways.
 
 Work on the release branch, in a clone with the full history and the tags. Replace `v0.4.0` by the tag of the last release.
 
