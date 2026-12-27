@@ -2,9 +2,11 @@ name: Minimal dependency versions
 
 # CI builds with the committed Cargo.lock, so nothing else notices a bound in
 # Cargo.toml that is lower than what works. See scripts/minimal_versions.sh for
-# what it checks. It installs Rust 1.88.0, nightly and the thumbv6m target
-# itself; the runner only has to provide rustup, git and a host linker. The
-# weekly run catches changes to the code or to indirect dependencies.
+# what it checks. It installs Rust 1.88.0, nightly and the 1.88.0 thumbv6m
+# target itself; stable and its thumbv6m target are installed by a step below.
+# The runner only has to provide rustup, git and a host linker. The weekly run
+# catches changes to the code or to indirect dependencies, and new stable
+# releases.
 on:
   schedule:
     - cron: '30 4 * * 1'
@@ -41,6 +43,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+
+    - name: Install stable with the thumbv6m target
+      run: rustup toolchain install stable --profile minimal --target thumbv6m-none-eabi
 
     - name: Build and test at the declared minimums
       run: bash scripts/minimal_versions.sh
