@@ -112,3 +112,50 @@ fn scale_labels_of_values_that_are_not_finite_say_so() {
         }
     }
 }
+
+/// The largest `f32` below a positive `value`
+fn just_below(value: f32) -> f32 {
+    f32::from_bits(value.to_bits() - 1)
+}
+
+#[test]
+fn scale_labels_change_their_form_at_fixed_values() {
+    let [_, (_, log10), (_, log2), (_, custom)] = scales();
+    for (scale, value, at, below) in [
+        (&log10, 0.0095f32, "0.01", "9.5e-3"),
+        (&log10, 0.095, "0.1", "0.09"),
+        (&log2, 0.0095, "0.01", "9.5e-3"),
+        (&log2, 1.0, "1.0", "1.00"),
+        (&log2, 1000.0, "1000", "1000.0"),
+        (&custom, 0.0095, "0.01", "9.5e-3"),
+    ] {
+        assert_eq!(scale.format_value(value), at);
+        assert_eq!(scale.format_value(just_below(value)), below);
+    }
+}
+
+/// Every power of ten below 1000 is written as one, however exact the
+/// logarithm of the maths backend is, and a value 3 % beside it is not.
+#[test]
+fn log10_labels_of_powers_of_ten() {
+    let [_, (_, log10), ..] = scales();
+    for exponent in -37..=2 {
+        let power: f32 = format!("1e{exponent}").parse().unwrap();
+        for value in [power, power * 0.9999, power * 1.0001] {
+            let label = log10.format_value(value);
+            // `10^-0` for a value just below 1
+            let label = label.replace("^-0", "^0");
+            assert_eq!(label, format!("10^{exponent}"), "{value:e}");
+        }
+    }
+    for (value, text) in [(1.03f32, "1.0"), (97.0, "97.0"), (103.0, "103.0")] {
+        assert_eq!(log10.format_value(value), text);
+    }
+}
+
+#[test]
+fn custom_scale_labels_of_zero_and_negative_values() {
+    let [.., (_, custom)] = scales();
+    assert_eq!(custom.format_value(0.0), "0.00");
+    assert_eq!(custom.format_value(-5.0), "-5.00");
+}
