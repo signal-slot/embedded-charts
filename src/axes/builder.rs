@@ -75,7 +75,11 @@ where
         self
     }
 
-    /// Set the number of ticks
+    /// Set the preferred number of ticks
+    ///
+    /// The step between ticks is rounded up to 1, 2, 5 or 10 times a power of
+    /// ten, so fewer ticks can be drawn: 0 to 10 with a preference of 5 has
+    /// ticks at 0, 5 and 10.
     pub fn tick_count(mut self, count: usize) -> Self {
         <LinearTickGenerator as TickGenerator<T>>::set_preferred_tick_count(
             &mut self.tick_generator,
@@ -133,6 +137,9 @@ where
     }
 
     /// Enable or disable grid lines
+    ///
+    /// `draw` never draws them. [`LinearAxis::draw_grid_lines`] does, if this is
+    /// on and the style has [`grid_lines`](AxisStyle::grid_lines).
     pub fn show_grid(mut self, show: bool) -> Self {
         self.show_grid = show;
         self
@@ -162,7 +169,10 @@ where
     }
 }
 
-/// Builder for creating custom axes with manually specified ticks
+/// Builder for custom axes
+///
+/// The ticks added here are not used yet: [`build`](Self::build) returns a
+/// [`LinearAxis`] with automatic ticks.
 #[derive(Debug)]
 pub struct CustomAxisBuilder<T, C: PixelColor> {
     min: Option<T>,
@@ -205,13 +215,13 @@ where
         self
     }
 
-    /// Add a major tick with a label
+    /// Add a major tick with a label. The built axis does not use it.
     pub fn add_major_tick(mut self, value: T, label: &str) -> Self {
         self.tick_generator = self.tick_generator.add_major_tick(value, label);
         self
     }
 
-    /// Add a minor tick
+    /// Add a minor tick. The built axis does not use it.
     pub fn add_minor_tick(mut self, value: T) -> Self {
         self.tick_generator = self.tick_generator.add_minor_tick(value);
         self
@@ -242,12 +252,18 @@ where
     }
 
     /// Enable or disable grid lines
+    ///
+    /// `draw` never draws them. [`LinearAxis::draw_grid_lines`] does, if this is
+    /// on and the style has [`grid_lines`](AxisStyle::grid_lines).
     pub fn show_grid(mut self, show: bool) -> Self {
         self.show_grid = show;
         self
     }
 
-    /// Build the custom axis (returns a LinearAxis with custom tick generator)
+    /// Build the axis: a [`LinearAxis`] with the range, style and visibility
+    /// settings of this builder and automatic ticks. The ticks added with
+    /// [`add_major_tick`](Self::add_major_tick) and
+    /// [`add_minor_tick`](Self::add_minor_tick) are dropped.
     ///
     /// # Errors
     ///
