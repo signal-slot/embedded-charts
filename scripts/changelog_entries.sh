@@ -108,16 +108,44 @@ awk -v ids="$ids" '
 
   function blank(text) { return text ~ /^[ \t]*$/ }
 
+  # Never text of an entry.
   function trailer(text) {
-    return text ~ /^[A-Z][A-Za-z0-9]*(-[A-Za-z0-9]+)+:[ \t]/ ||
-      text ~ /^(Fixes|Closes|Resolves|Refs|Link|Cc|Bug):[ \t]/ ||
+    return text ~ /^[A-Za-z]+(-[A-Za-z]+)*-([Bb]y|I[Dd]):[ \t]/ ||
       text ~ /^BREAKING[ -]CHANGE(:|$)/ ||
       text ~ /^🤖 Generated with /
+  }
+
+  function footer_name(text) {
+    return text ~ /^(Fixes|Closes|Resolves|Refs|Link|Cc|Bug):[ \t]/
+  }
+
+  # A trailer only among the closing lines of an entry.
+  function footer(text) {
+    return trailer(text) || footer_name(text) ||
+      text ~ /^[A-Z][A-Za-z0-9]*(-[A-Za-z0-9]+)+:[ \t]/
+  }
+
+  # The last line of the entry before its closing trailers.
+  function closing(first, last,    i, end) {
+    end = last
+    for (i = last; i >= first; i--) {
+      if (blank(line[i]) || line[i] ~ /^[ \t]/)
+        continue
+      if (!footer(line[i]))
+        break
+      # "Built-in: ..." right below a bullet continues that bullet.
+      if (!trailer(line[i]) && !footer_name(line[i]) && i > first &&
+          !blank(line[i - 1]) && !footer(line[i - 1]))
+        break
+      end = i - 1
+    }
+    return end
   }
 
   # Stores the entry that runs from line "first" to line "last".
   function store(first, last, breaking,    i, start, marker, text, key, dropped) {
     marker = breaking ? "Changelog (breaking):" : "Changelog:"
+    last = closing(first, last)
     for (i = first; i <= last; i++) {
       if (line[i] ~ /^ ? ? ?[-*+][ \t]+[^ \t]/) {
         start = i
