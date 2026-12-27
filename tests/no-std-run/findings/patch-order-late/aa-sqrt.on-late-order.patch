@@ -1,0 +1,146 @@
+Merged text of the report patches-outside, section 4 (agent 01a2b8f9-d84b-741e-930a-daef397f9913).
+The parts of aa-sqrt/aa-sqrt.patch (commit 5e29aebe) for three test files, after
+strokes/2-aa-marker-border.patch and aa-short-segments.on-place-patches.patch.
+
+diff --git a/tests/aa_clipped_targets.rs b/tests/aa_clipped_targets.rs
+index e0be73fe..34ccd2b9 100644
+--- a/tests/aa_clipped_targets.rs
++++ b/tests/aa_clipped_targets.rs
+@@ -361,9 +361,9 @@ mod aa {
+             240,
+             |v| line_rgb565(v, true, false),
+             [
+-                0xb866b3d8a1d24275, // plain
+-                0x1ef8fca152a3d25d, // clipped
+-                0x0f0b940931be350d, // translated
++                0xa9e98a657144675d, // plain
++                0xf860a3cf36a03e5d, // clipped
++                0x8364a1f17447cd55, // translated
+             ],
+         );
+     }
+@@ -426,9 +426,9 @@ mod aa {
+             240,
+             |v| pie565(v, false),
+             [
+-                0x82faabff2ab90601, // plain
+-                0xb134c91a18fe2850, // clipped
+-                0xfc28e8bfcfa01fe8, // translated
++                0xf27d67cecc8d37e1, // plain
++                0x9743965327a6c318, // clipped
++                0xe256d217ac7f241d, // translated
+             ],
+         );
+     }
+@@ -441,9 +441,9 @@ mod aa {
+             240,
+             |v| pie565(v, true),
+             [
+-                0x05999c531681ef3b, // plain
+-                0xa50d3f358c48270e, // clipped
+-                0x76c2ae76243960fe, // translated
++                0x9ed9a23822322ba0, // plain
++                0x4cb31402f3ffd52f, // clipped
++                0x99ece26cc034a4f0, // translated
+             ],
+         );
+     }
+@@ -456,9 +456,9 @@ mod aa {
+             64,
+             |v| pie_bin(v, false),
+             [
+-                0x64c8089b350beb93, // plain
+-                0x213cd2ddb54d25d1, // clipped
+-                0x92acca11b059d42d, // translated
++                0xa092dcd1a5a0a783, // plain
++                0xe5a1af523125c873, // clipped
++                0xee420459366a5a7d, // translated
+             ],
+         );
+     }
+@@ -471,9 +471,9 @@ mod aa {
+             64,
+             |v| pie_bin(v, true),
+             [
+-                0x1f67944c6f82c053, // plain
+-                0xc6df0bed7440eaa9, // clipped
+-                0x9ffc25e47fa4d46d, // translated
++                0x59d7114f9eef262b, // plain
++                0x8b43e861f0198d4b, // clipped
++                0x5b50947af8b15435, // translated
+             ],
+         );
+     }
+@@ -530,9 +530,9 @@ mod aa {
+             240,
+             scatter565,
+             [
+-                0xcd0f9454ab132bf5, // plain
+-                0x4754f08f5b15a6d5, // clipped
+-                0xccd330553963cadf, // translated
++                0x13336793ef41c355, // plain
++                0xfe3ab288c143e935, // clipped
++                0x2336efd7e39246cf, // translated
+             ],
+         );
+     }
+diff --git a/tests/aa_pie_scatter_variants_baseline.rs b/tests/aa_pie_scatter_variants_baseline.rs
+index f8dc714f..1c600cc3 100644
+--- a/tests/aa_pie_scatter_variants_baseline.rs
++++ b/tests/aa_pie_scatter_variants_baseline.rs
+@@ -240,28 +240,28 @@ fn scenarios() -> [(&'static str, (u64, u32)); 30] {
+ const EXPECTED: &[(&str, u64, u32)] = &[
+     ("pie_r1", 0xb801c4a71907a995, 9),
+     ("pie_r2", 0x1cc9fca49ceb71af, 21),
+-    ("pie_r5", 0xbab3306affac7ed4, 97),
+-    ("pie_r60", 0x9ac1112c1a2a43eb, 3125),
+-    ("pie_one_slice", 0x53baba395e910ef6, 1885),
+-    ("pie_16_slices", 0xcb256ae5b3861f58, 1885),
+-    ("pie_zero_slice", 0x322a850db27cadb7, 1885),
+-    ("donut_inner1", 0x0d79edf7cc18deeb, 1884),
+-    ("donut_inner_r_minus_2", 0xa49291483d8b70b4, 1885),
+-    ("pie_clipped", 0xaece31755895845c, 800),
+-    ("donut_clipped", 0x00138c3d983dfc47, 800),
+-    ("pie_config_bg", 0x55e0ef96d12bcde8, 4096),
+-    ("donut_config_bg", 0x3ffbe2e94fd6adc6, 4096),
++    ("pie_r5", 0x24e59ec10ab5138d, 97),
++    ("pie_r60", 0x928d19cd16dcc82e, 3125),
++    ("pie_one_slice", 0x0a3ddc7751cd1a56, 1885),
++    ("pie_16_slices", 0x95fecec3afdd5eb0, 1885),
++    ("pie_zero_slice", 0x1f20fbaee4d7e37c, 1885),
++    ("donut_inner1", 0x97de19953c1d56fb, 1884),
++    ("donut_inner_r_minus_2", 0x67d713cf21d78a70, 1885),
++    ("pie_clipped", 0x702156d55c4b56f2, 800),
++    ("donut_clipped", 0x62fde3dc7be84b84, 800),
++    ("pie_config_bg", 0x2194a45ded701480, 4096),
++    ("donut_config_bg", 0x8d8c30cae494d3b2, 4096),
+     ("sc_size1", 0x897db2697fa5c665, 4),
+     ("sc_size2", 0x68d21426f3471271, 16),
+-    ("sc_size5", 0x758640f30caacf35, 100),
++    ("sc_size5", 0x95b3753c60822db5, 100),
+     ("sc_size6", 0xcacb05d0fc83ea2d, 128),
+-    ("sc_size11", 0x1e4f2d703fa13485, 436),
++    ("sc_size11", 0x2f0ded2d3589bc75, 436),
+     ("sc_size6_border1", 0xf2cb809fe364c1fd, 128),
+     ("sc_size11_border2", 0x7a7e7ba8609dbced, 580),
+     ("sc_size6_border_eq_r", 0xda353a17937e306d, 240),
+     ("sc_size6_border_gt_r", 0x47023dc89acc1e95, 688),
+     ("sc_size2_border_gt_r", 0xf3b1478daf42fd5d, 128),
+-    ("sc_edge_size11", 0xfb9cc7e2ebbb0c7d, 218),
++    ("sc_edge_size11", 0xbd69054c0d3f93ed, 218),
+     ("sc_edge_size6_border", 0xa5d797f384bb2ecd, 120),
+     ("sc_square", 0x60efebd1ca723fb5, 144),
+     ("sc_diamond", 0x43330b48a72016c5, 100),
+diff --git a/tests/aa_scatter_border.rs b/tests/aa_scatter_border.rs
+index 6e50d760..9a066639 100644
+--- a/tests/aa_scatter_border.rs
++++ b/tests/aa_scatter_border.rs
+@@ -219,7 +219,7 @@ fn rgb565_320x240_counts() {
+     assert_eq!(rgb565(6, true), (15065203269934793817, 0, 0, 0, 128));
+     // 320x240 Rgb565, size 12, no border.
+     // Before: 704, 1152, 320, 0.
+-    assert_eq!(rgb565(12, false), (3146537561963499417, 0, 0, 0, 160));
++    assert_eq!(rgb565(12, false), (3199365167105882121, 0, 0, 0, 160));
+     // 320x240 Rgb565, size 12, with border.
+     // Before: 1152, 2048, 512, 0.
+     assert_eq!(rgb565(12, true), (6697432429872636681, 0, 0, 0, 384));
