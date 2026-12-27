@@ -110,7 +110,7 @@ start_case "trailers after a blank line, and footers"
 commit 'docs: words' '' 'Changelog:' '- Words.' '' 'BREAKING CHANGE: no' "$co"
 words=$id
 run "$base"
-expect "$work/out" '### Other' '' "<!-- commits: $words -->" '- Words.'
+expect "$work/out" '### Changed' '' "<!-- commits: $words -->" '- Words.'
 expect "$work/err" "$warning $words is marked as breaking but has no \"Changelog (breaking):\" entry"
 
 start_case "commit without an entry"
@@ -195,7 +195,7 @@ start_case "order of the groups"
 run --no-ids "$start"
 grep '^### ' "$work/out" | tr '\n' ' ' > "$work/titles"
 echo >> "$work/titles"
-expect "$work/titles" '### Breaking changes ### Added ### Fixed ### Performance ### Other '
+expect "$work/titles" '### Breaking changes ### Added ### Fixed ### Performance ### Changed '
 
 start_case "empty range"
 run HEAD..HEAD
@@ -317,7 +317,7 @@ start_case "one-line words in a subject, in a code block and in the text of an e
 commit 'Changelog: a subject' '' '```' 'Changelog (breaking): example' '```' '' 'Changelog:' '- The line' '  Changelog: is read.'
 quiet=$id
 run "$base"
-expect "$work/out" '### Other' '' "<!-- commits: $quiet -->" '- The line' '  Changelog: is read.'
+expect "$work/out" '### Changed' '' "<!-- commits: $quiet -->" '- The line' '  Changelog: is read.'
 expect "$work/err"
 
 start_case "entry on a merge commit"
@@ -357,6 +357,75 @@ squash=$(git log -1 --format=%h)
 run "$base"
 expect "$work/out"
 expect "$work/err" "$warning $squash has a line \"    Changelog (breaking):\" that is not read as a marker" "$none"
+
+start_case "breaking commits that changed the changelog themselves"
+echo '- A file line.' >> docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'fix!: in the file'
+filed=$id
+echo '- A footer line.' >> docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'refactor: footer in the file' '' 'BREAKING CHANGE: gone'
+footered=$id
+echo '- Both.' >> docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'fix!: in the file and in the message' '' 'Changelog (breaking):' '- Both places.'
+both_places=$id
+commit 'fix!: nowhere'
+nowhere=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $both_places -->" '- Both places.'
+expect "$work/err" "$warning $nowhere is marked as breaking but has no \"Changelog (breaking):\" entry" \
+  "$edited" "  $filed fix!: in the file (breaking commit)" \
+  "  $footered refactor: footer in the file (breaking commit)" \
+  "  $both_places fix!: in the file and in the message"
+
+start_case "repeated bullets"
+commit 'fix: one' '' 'Changelog:' '- Shared.' '- Own one,' '  continued.'
+one=$id
+commit 'fix: two' '' 'Changelog:' '- Own two.' '' '- Shared.' '' '- Same start,' '  tail A.'
+two=$id
+commit 'fix: three' '' 'Changelog:' '- Shared.' '- Same start,' '  tail B.' '- Own one,' '  continued.'
+three=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $one $two $three -->" '- Shared.' \
+  "<!-- commits: $one $three -->" '- Own one,' '  continued.' \
+  "<!-- commits: $two -->" '- Own two.' '' '- Same start,' '  tail A.' \
+  "<!-- commits: $three -->" '- Same start,' '  tail B.'
+expect "$work/err"
+run --no-ids "$base"
+expect "$work/out" '### Fixed' '' '- Shared.' '- Own one,' '  continued.' '- Own two.' '' \
+  '- Same start,' '  tail A.' '- Same start,' '  tail B.'
+
+start_case "nested bullets and code blocks stay with their bullet"
+commit 'fix: nested' '' 'Changelog:' '- First:' '  - Detail.' '```' '- In code.' '```'
+nested=$id
+commit 'fix: nested again' '' 'Changelog:' '- Second:' '  - Detail.' '```' '- In code.' '```' \
+  '- ```' '- In code.' '  ```' '- First:' '  - Detail.' '```' '- In code.' '```'
+again=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $nested $again -->" '- First:' '  - Detail.' '```' '- In code.' '```' \
+  "<!-- commits: $again -->" '- Second:' '  - Detail.' '```' '- In code.' '```' '- ```' '- In code.' '  ```'
+expect "$work/err"
+
+start_case "a bullet that is plain in one commit and breaking in another"
+commit 'fix: plain first' '' 'Changelog:' '- Gone.' '- Kept.'
+plain_first=$id
+commit 'fix!: then breaking' '' 'Changelog (breaking):' '- Gone.'
+then_breaking=$id
+commit 'fix: plain again' '' 'Changelog:' '- Gone.'
+plain_again=$id
+run "$base"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $plain_first $then_breaking $plain_again -->" '- Gone.' '' \
+  '### Fixed' '' "<!-- commits: $plain_first -->" '- Kept.'
+expect "$work/err"
+
+start_case "entries of other commit types"
+commit 'chore: tidy' '' 'Changelog:' '- Tidied.'
+run --no-ids "$base"
+expect "$work/out" '### Changed' '' '- Tidied.'
+expect "$work/err"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
