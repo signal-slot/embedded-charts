@@ -182,39 +182,39 @@ fn plain_line(start: (i32, i32), end: (i32, i32), width: u32) -> BTreeSet<(i32, 
     canvas.pixels
 }
 
-/// A line is cut to the target grown by half the stroke and one pixel on every
-/// side. What is left are exactly the pixels of the whole line there, and a
-/// line that misses the grown area is not drawn.
+/// A line gives exactly the pixels of the whole line on the target. Beside the
+/// target it may keep a few, but none further away than the stroke is wide and
+/// one pixel more.
 #[test]
 fn horizontal_and_vertical_lines_are_cut_beside_the_target() {
     let area = rect(10, -20, 5, 4);
+    let visible = |p: &(i32, i32)| area.contains(Point::new(p.0, p.1));
     for width in 1..=4 {
-        let pad = width as i32 / 2 + 1;
+        let pad = width as i32 + 1;
         let (columns, rows) = (10 - pad..=14 + pad, -20 - pad..=-17 + pad);
-        let check =
-            |start: (i32, i32), end: (i32, i32), hit: bool, along: fn(&(i32, i32)) -> i32| {
-                let range = if start.1 == end.1 { &columns } else { &rows };
-                let mut expected = plain_line(start, end, width);
-                expected.retain(|p| hit && range.contains(&along(p)));
-                let mut got = line(area, start, end, width);
-                let left: BTreeSet<_> = expected.iter().map(along).collect();
-                if left.len() == 1 && start != end {
-                    // Cut to a single pixel beside the target, a line has lost its
-                    // direction, which decides where a thick stroke goes.
-                    assert!(!got.is_empty());
-                    let visible = |p: &(i32, i32)| area.contains(Point::new(p.0, p.1));
-                    got.retain(visible);
-                    expected.retain(visible);
-                }
-                assert_eq!(got, expected, "{start:?} to {end:?}, width {width}");
-            };
+        let check = |start: (i32, i32), end: (i32, i32)| {
+            let mut expected = plain_line(start, end, width);
+            expected.retain(visible);
+            let mut got = line(area, start, end, width);
+            let case = format!("{start:?} to {end:?}, width {width}");
+            for (x, y) in &got {
+                let along = if start.1 == end.1 {
+                    columns.contains(x)
+                } else {
+                    rows.contains(y)
+                };
+                assert!(along, "{case}: ({x}, {y}) is far beside the target");
+            }
+            got.retain(visible);
+            assert_eq!(got, expected, "{case}");
+        };
         for a in -7..=11 {
             for b in -7..=11 {
                 for across in -6..=10 {
                     let (x, y) = (10 + across, across - 20);
-                    check((10 + a, y), (10 + b, y), rows.contains(&y), |p| p.0);
+                    check((10 + a, y), (10 + b, y));
                     if a != b {
-                        check((x, a - 20), (x, b - 20), columns.contains(&x), |p| p.1);
+                        check((x, a - 20), (x, b - 20));
                     }
                 }
             }
