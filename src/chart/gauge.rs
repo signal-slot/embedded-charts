@@ -392,6 +392,15 @@ where
         }
     }
 
+    /// The stroke colours by index, as a [`BandCache`] asks for them.
+    ///
+    /// One closure type for every use, so that the cache's generic code is
+    /// compiled once per draw target.
+    #[inline]
+    fn palette(&self) -> impl Fn(u8) -> C + '_ {
+        move |index| self.arc_color(index)
+    }
+
     /// Whether the arcs can be drawn as the line segments of 0.4.0.
     ///
     /// Not so where a segment would span more than [`MAX_SEGMENT_STEP`] and
@@ -503,8 +512,10 @@ where
         }
         // Skip the bands above the target.
         if first < y_lo {
-            let rows = BAND_ROWS as i64;
-            first = (first as i64 + (y_lo as i64 - first as i64) / rows * rows) as i32;
+            // In `u32`, which holds the distance between any two rows: a
+            // 64-bit division is a kilobyte of code on a Cortex-M0.
+            let rows = BAND_ROWS as u32;
+            first = first.wrapping_add((y_lo.wrapping_sub(first) as u32 / rows * rows) as i32);
         }
         let last = last.min(y_hi);
 
@@ -525,7 +536,7 @@ where
             // Runs on the band's last row are kept back, to grow into the
             // next band where its first rows repeat them.
             cache
-                .flush_band(band.origin(), &|index| self.arc_color(index), target)
+                .flush_band(band.origin(), &self.palette(), target)
                 .map_err(|_| ChartError::RenderingError)?;
             let Some(next) = top.checked_add(BAND_ROWS as i32) else {
                 break;
@@ -533,7 +544,7 @@ where
             top = next;
         }
         cache
-            .finish(&|index| self.arc_color(index), target)
+            .finish(&self.palette(), target)
             .map_err(|_| ChartError::RenderingError)
     }
 
@@ -679,7 +690,7 @@ where
                         (column, column + len - 1),
                         index,
                         band.origin(),
-                        &|index| self.arc_color(index),
+                        &self.palette(),
                         target,
                     )
                     .map_err(|_| ChartError::RenderingError)?;
@@ -748,10 +759,12 @@ where
                 let _ = bands.push(band);
             }
         }
-        let Some(outer) = bands.iter().map(|b| b.outer as u64).max() else {
+        // Squared distances, at most `MAX_RING_RADIUS` squared: in `u32`,
+        // so that the square roots below divide in 32 bits.
+        let Some(outer) = bands.iter().map(|b| b.outer).max() else {
             return Ok(());
         };
-        let inner = bands.iter().map(|b| b.inner as u64).min().unwrap_or(0);
+        let inner = bands.iter().map(|b| b.inner).min().unwrap_or(0);
 
         let (cx, cy) = (center.x as i64, center.y as i64);
         let bounds = target.bounding_box();
@@ -760,20 +773,21 @@ where
         let x_hi = x_lo + bounds.size.width as i64 - 1;
         let y_hi = y_lo + bounds.size.height as i64 - 1;
         // The largest radius any arc reaches, in whole pixels.
-        let reach = isqrt(outer) as i64;
+        let reach = isqrt_u32(outer) as i64;
 
         for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
             let dy = y - cy;
-            let dy2 = (dy * dy) as u64;
+            // `|dy| <= reach`, so the square is at most `outer`.
+            let dy2 = (dy * dy) as u32;
             if dy2 > outer {
                 continue;
             }
             // Largest |dx| with dx² + dy² <= outer.
-            let outer_half = isqrt(outer - dy2) as i64;
+            let outer_half = isqrt_u32(outer - dy2) as i64;
             if dy2 < inner {
                 // Largest |dx| with dx² + dy² < inner: the hole between the
                 // left and the right part of the row.
-                let hole_half = isqrt(inner - 1 - dy2) as i64;
+                let hole_half = isqrt_u32(inner - 1 - dy2) as i64;
                 let left = ((cx - outer_half).max(x_lo), (cx - hole_half - 1).min(x_hi));
                 let right = ((cx + hole_half + 1).max(x_lo), (cx + outer_half).min(x_hi));
                 self.fill_row_part(&bands, (cx, dy), y, left, target)?;
@@ -1025,12 +1039,14 @@ where
             if from > to {
                 continue;
             }
+            // In `i32`: the strokes span at most `MAX_NEEDLE_MASK_EXTENT`
+            // either way here, and `y` lies between their ends.
             let x_at = |y: i64| {
-                let dy = i64::from(b.y) - i64::from(a.y);
+                let dy = b.y - a.y;
                 if dy == 0 {
                     i64::from(a.x.min(b.x))
                 } else {
-                    i64::from(a.x) + (i64::from(b.x) - i64::from(a.x)) * (y - i64::from(a.y)) / dy
+                    i64::from(a.x + (b.x - a.x) * (y as i32 - a.y) / dy)
                 }
             };
             guess = guess.min(x_at(from)).min(x_at(to));
@@ -1543,7 +1559,11 @@ struct ArcStroke {
 impl ArcStroke {
     /// End point `k` (0 to `segments`) on the circle of `radius` around
     /// `center`.
-    #[inline]
+    ///
+    /// Not inlined: the sine and cosine would be copied to each of its
+    /// callers. It runs between two rasterisations, so its frame does not
+    /// add to the deepest stack.
+    #[inline(never)]
     fn point(&self, center: Point, radius: u32, k: u32) -> Point {
         let (dx, dy) = arc_offset(
             radius,
@@ -1992,7 +2012,19 @@ fn stroke_width(width: u32, start: Point, end: Point) -> u32 {
     let dy = end.y as i64 - start.y as i64;
     // A zero-length line is stroked as a line of length 1.
     let length2 = ((dx * dx + dy * dy) as u64).max(1);
-    width.min((isqrt(i32::MAX as u64 / 4 / length2) as u32).saturating_sub(1))
+    // Divided in `u32`: a longer line gets no width at all.
+    const LIMIT: u32 = i32::MAX as u32 / 4;
+    if length2 > LIMIT as u64 {
+        return 0;
+    }
+    // The usual stroke is far below the limit: no square root for it.
+    // `width + 1 <= isqrt(LIMIT / length2)` when its square times `length2`
+    // is at most `LIMIT`.
+    let wide = width as u64 + 1;
+    if wide <= 0xffff && wide * wide * length2 <= LIMIT as u64 {
+        return width;
+    }
+    width.min(isqrt_u32(LIMIT / length2 as u32).saturating_sub(1))
 }
 
 /// How far, at most, the pixels of a thick line of `width` lie outside the
@@ -2097,7 +2129,7 @@ impl<C: Copy> ArcBand<C> {
 /// before the [`crate::math::Math`] backend's `cos`/`sin` are called, where every backend
 /// is accurate; an angle on an axis gives an exact axis vector.
 fn direction(degrees: f32) -> (i32, i32) {
-    let mut a = degrees % 360.0;
+    let mut a = rem_360(degrees);
     if a < 0.0 {
         a += 360.0;
     }
@@ -2125,6 +2157,36 @@ fn direction(degrees: f32) -> (i32, i32) {
         round_i32(x * DIRECTION_SCALE),
         round_i32(y * DIRECTION_SCALE),
     )
+}
+
+/// `degrees % 360.0` for finite `degrees`, to the bit; NaN otherwise.
+///
+/// The operator links the compiler's `fmodf` and, for it, a 64-bit division:
+/// about 1.5 KB on a Cortex-M0. Every step here is exact: `step` is 360
+/// times a power of two, and a subtraction of two floats within a factor of
+/// two of each other does not round.
+fn rem_360(degrees: f32) -> f32 {
+    if !degrees.is_finite() {
+        return f32::NAN;
+    }
+    let mut rest = degrees.abs();
+    if rest >= 360.0 {
+        let mut step = 360.0;
+        while step <= rest * 0.5 {
+            step *= 2.0;
+        }
+        while step >= 360.0 {
+            if rest >= step {
+                rest -= step;
+            }
+            step *= 0.5;
+        }
+    }
+    if degrees.is_sign_negative() {
+        -rest
+    } else {
+        rest
+    }
 }
 
 /// Offset `(length * cos, length * sin)` of a point `length` pixels from the
@@ -2227,12 +2289,39 @@ fn round_i32(v: f32) -> i32 {
 }
 
 /// Integer square root: the largest `n` with `n * n <= v`.
+///
+/// Only the tests ask for 64 bits: every value the gauge needs fits in
+/// `u32` and goes to [`isqrt_u32`] directly, which divides in 32 bits (a
+/// 64-bit division is a kilobyte of code on a Cortex-M0). A larger value is
+/// done digit by digit, with shifts and subtractions only.
+#[cfg(test)]
 fn isqrt(v: u64) -> u64 {
+    if let Ok(v) = u32::try_from(v) {
+        return isqrt_u32(v) as u64;
+    }
+    let mut rest = v;
+    let mut root = 0;
+    // The highest power of four at or below `v`.
+    let mut bit = 1u64 << ((63 - v.leading_zeros()) & !1);
+    while bit != 0 {
+        if rest >= root + bit {
+            rest -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    root
+}
+
+/// Integer square root: the largest `n` with `n * n <= v`.
+fn isqrt_u32(v: u32) -> u32 {
     if v < 2 {
         return v;
     }
     // Newton's method from an upper bound; converges from above.
-    let mut x = 1u64 << (64 - v.leading_zeros()).div_ceil(2);
+    let mut x = 1u32 << (32 - v.leading_zeros()).div_ceil(2);
     loop {
         let next = (x + v / x) / 2;
         if next >= x {
