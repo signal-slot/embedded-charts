@@ -17,6 +17,8 @@ trap 'rm -rf "$work"' EXIT
 # A repository that no setting of the caller reaches.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# A locale of the caller that is not installed makes bash warn on stderr.
+export LC_ALL=C
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
 repo=$work/repo
@@ -120,7 +122,7 @@ expect "$work/err" "$none"
 
 start_case "line that only begins with the word Changelog"
 commit 'test: tables' '' 'Changelog lines and the table (turn 1)' '- Not an entry.' \
-  'Changelog line for charts' 'Changelog: inline text' '  Changelog:' '- Not one either.'
+  'Changelog line for charts' '  Changelog:' '- Not one either.'
 run "$base"
 expect "$work/out"
 expect "$work/err" "$none"
@@ -290,6 +292,71 @@ run "HEAD..$start"
 [ "$status" -eq 0 ] || fail "exit status $status"
 expect "$work/out"
 expect "$work/err" "changelog_entries: warning: 'HEAD..$start' lists nothing, its end is older than its start" "$none"
+
+start_case "one-line form"
+commit 'fix: plain' '' 'Changelog: inline text'
+plain=$id
+commit 'fix: breaking' '' 'Changelog (breaking): `draw` is gone.' '' "$co"
+oneline=$id
+commit 'fix: bold' '' '**Changelog (breaking):** Gone too.'
+bold=$id
+commit 'fix: squashed' '' 'Squashed commit of the following:' '' '    Changelog (breaking): Gone as well.'
+indented=$id
+commit 'fix: after a block' '' 'Changelog:' '- Kept.' '' 'changelog (breaking): Lower case.'
+after=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Fixed' '' "<!-- commits: $after -->" '- Kept.' '' 'changelog (breaking): Lower case.'
+expect "$work/err" "$warning $plain has a line \"Changelog: inline text\" that is not read as a marker" \
+  "$warning $oneline has a line \"Changelog (breaking): \`draw\` is gone.\" that is not read as a marker" \
+  "$warning $bold has a line \"**Changelog (breaking):** Gone too.\" that is not read as a marker" \
+  "$warning $indented has a line \"    Changelog (breaking): Gone as well.\" that is not read as a marker" \
+  "$warning $after has a line \"changelog (breaking): Lower case.\" that is not read as a marker"
+
+start_case "one-line words in a subject, in a code block and in the text of an entry"
+commit 'Changelog: a subject' '' '```' 'Changelog (breaking): example' '```' '' 'Changelog:' '- The line' '  Changelog: is read.'
+quiet=$id
+run "$base"
+expect "$work/out" '### Other' '' "<!-- commits: $quiet -->" '- The line' '  Changelog: is read.'
+expect "$work/err"
+
+start_case "entry on a merge commit"
+git checkout -q -b topic
+commit 'chore: topic work'
+git checkout -q main
+commit 'chore: meanwhile again'
+git merge -q --no-ff -m 'Merge branch topic' -m 'Changelog (breaking):
+- From the merge.' topic
+merged=$(git log -1 --format=%h)
+git checkout -q -b topic2
+commit 'chore: more topic work'
+git checkout -q main
+git merge -q --no-ff -m 'Merge branch topic2' -m 'Changelog (breaking): One line on a merge.' topic2
+merged_oneline=$(git log -1 --format=%h)
+run "$base"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $merged -->" '- From the merge.'
+expect "$work/err" "$warning $merged_oneline has a line \"Changelog (breaking): One line on a merge.\" that is not read as a marker"
+
+start_case "last line that wraps to a word with a colon"
+commit 'fix: wrapped word' '' 'Changelog:' '- Runs on' 'Cortex-M0: the tick.' '' "$co"
+word=$id
+commit 'fix: wrapped footer name' '' 'Changelog:' '- Now' 'Fixes: the tick.' '' "$co"
+name=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $word -->" '- Runs on' 'Cortex-M0: the tick.' \
+  "<!-- commits: $name -->" '- Now'
+expect "$work/err" "$warning $name has a line \"Fixes: the tick.\" that is left out of the entry as a trailer"
+
+start_case "indented block from git merge --squash"
+git checkout -q -b squashed
+commit 'fix!: on the squashed branch' '' 'Changelog (breaking):' '- Squashed away.'
+git checkout -q main
+git merge -q --squash squashed > /dev/null
+git commit -q --allow-empty -F "$(git rev-parse --git-path SQUASH_MSG)"
+squash=$(git log -1 --format=%h)
+run "$base"
+expect "$work/out"
+expect "$work/err" "$warning $squash has a line \"    Changelog (breaking):\" that is not read as a marker" "$none"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
