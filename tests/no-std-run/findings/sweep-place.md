@@ -11,9 +11,9 @@ edited here: results in review hold it.
 | Fault | Source | Backends | Existing fix, not on `main` |
 |---|---|---|---|
 | 1. A connection line that crosses a small target is left out | `src/chart/scatter.rs:911` | all five | commit `60a0f9d` |
-| 2. The border or stroke of a marker is cut off at the target's edge | `src/chart/scatter.rs:684` | all five | commit `814908a` for borders; one line more for `Cross` and `X`, below |
+| 2. The border or stroke of a marker is cut off at the target's edge | `src/chart/scatter.rs:684` | all five | commit `814908a` for borders; one line more for `Cross` and `X`, below. Or [`marker-edges.patch`](place-patches/marker-edges.patch), which does both |
 | 3. The area fill starts a pixel lower at negative y | `src/chart/line.rs:902` | all five | commit `d078da0` |
-| 4. An anti-aliased line changes with its distance from the origin | `src/chart/line.rs:1074` | `floating-point` | none found; patch below |
+| 4. An anti-aliased line changes with its distance from the origin | `src/chart/line.rs:1074` | `floating-point` | none found; [`aa-line-far-from-origin.patch`](place-patches/aa-line-far-from-origin.patch) |
 
 Property (a) of the sweep, `translated(d)` moves the picture by `d`, failed in no
 case. Faults 1 and 2 break `clipped(area)`. Faults 3 and 4 break the stricter form
@@ -98,6 +98,10 @@ does:
 +        let r = radius as i64 + (border_width / 2).max(1);
 ```
 
+**Stored patch:** [`marker-edges.patch`](place-patches/marker-edges.patch), with its
+test, is written for `main` alone. Land either it or `814908a` with that line; see
+[place-patches/README.md](place-patches/README.md).
+
 No default case shows this fault, so `check.sh` lists none.
 
 ## 3. The area fill depends on the position
@@ -160,46 +164,20 @@ fraction that gives the coverage is rounded (`transform_point_f32`, lines 656-65
 to programs that compare frames, and to a chart at a far position in a scrolled
 plane.
 
-**Patch:** compute the positions relative to the viewport and let the target move
-them. No public API changes.
+**Patch:** [`aa-line-far-from-origin.patch`](place-patches/aa-line-far-from-origin.patch),
+with its test, in [`place-patches/`](place-patches/README.md). It computes the
+positions relative to the viewport and lets the target move them. No public API
+changes. It also changes the three stored hashes of `aa_line_rgb565` in
+`tests/aa_clipped_targets.rs`.
 
-```diff
-diff --git a/src/chart/line.rs b/src/chart/line.rs
---- a/src/chart/line.rs
-+++ b/src/chart/line.rs
-@@ -1068,14 +1072,18 @@ where
-         // Anti-aliased lines always follow the raw data points.
-         #[cfg(feature = "anti-aliasing")]
-         if let Some(aa) = anti_alias {
-+            // Relative to the viewport: f32 has too few bits for the fraction
-+            // of a pixel far from the origin.
-+            let origin = viewport.top_left;
-+            let local = Rectangle::new(Point::zero(), viewport.size);
-             crate::render::aa::draw_aa_polyline_iter(
-                 points
-                     .iter()
--                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
-+                    .map(|p| self.transform_point_f32(p, &data_bounds, local)),
-                 self.style.line_width as f32,
-                 self.style.line_color,
-                 aa,
--                target,
-+                &mut target.translated(origin),
-             )
-             .map_err(|_| ChartError::RenderingError)?;
-         }
-```
+An earlier patch text stood here. It was removed, because with overflow checks on it
+made `translated` panic for a target whose first pixel is at the end of the `i32`
+range. Do not take it from the history.
 
-Checked in a scratch copy of `b0995fb` together with the three fixes above, on the
-host:
-
-- `sweep-place properties`: no failure with any backend, with 5000 cases per chart
-  type and the seeds 595 and 7;
-- `cargo clippy --all-targets --all-features -- -D warnings` passes;
-- `cargo test --all-features --no-fail-fast`: one test fails, `aa_line_rgb565` in
-  `tests/aa_clipped_targets.rs`. This patch changes its three stored hashes, because
-  its chart is not at (0, 0). Whoever applies the patch has to look at the difference
-  and store them again.
+That earlier text, checked in a scratch copy of `b0995fb` together with the three
+fixes above, on the host, showed no failure of `sweep-place properties` with any
+backend, with 5000 cases per chart type and the seeds 595 and 7. The checks of the
+stored patch are in [place-patches/README.md](place-patches/README.md).
 
 In `check.sh`: `moved line 8` and `16`, `moved smoothed_line 0`, `2` and `16`.
 
