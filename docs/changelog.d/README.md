@@ -1,12 +1,13 @@
-# Changelog fragments
+# Changelog fragments (not used)
 
+This directory is not used. A change adds no fragment here and does not edit [docs/CHANGELOG.md](../CHANGELOG.md).
+
+Write the entry in the commit message, as [Changelog entries](../CONTRIBUTING.md#changelog-entries) describes.
+`scripts/changelog_entries.sh` collects these entries at release time, in [release step 3](../CONTRIBUTING.md#-release-process).
+It is the one collector: the other changelog scripts in `scripts/` are not part of a release.
+
+The rest of this file describes two of those other scripts, `changelog_from_commits.sh` and `changelog_fragments.sh`, and the fragments that they work on.
 A fragment is a small file with the changelog entries of one change.
-Before a release, a script gathers all fragments into [docs/CHANGELOG.md](../CHANGELOG.md).
-
-**Which rule is in force:** a change does not edit `docs/CHANGELOG.md`, and normally it adds no fragment.
-Its entry is in the commit message.
-The person who prepares a release makes the fragments from the commit messages on the release branch, reviews them, and gathers them.
-So fragments exist only for a short time, as the step in which a person can correct the entries.
 
 ## Write the entry in the commit message
 
@@ -28,9 +29,9 @@ Co-Authored-By: A Name <name@example.com>
 - To choose another section, name it at the end of the bold title: `- **Title (Security):** text`. The script takes the name out of the title. A breaking entry always goes to "Breaking changes".
 - If you want a heading of your own, make it the bold title of an entry in one of the seven [sections](#sections).
 
-## Gather the entries for a release
+## Make fragments from commit messages
 
-Work on the release branch, in a clone with the full history and the tags. Replace `v0.4.0` by the tag of the last release.
+These steps are not part of a release. To try them, work on a branch, in a clone with the full history and the tags. Replace `v0.4.0` by the tag of the last release.
 
 1. `scripts/changelog_from_commits.sh missing v0.4.0..HEAD` prints the `feat`, `fix`, `perf` and breaking commits without an entry. Decide for each whether users must know of it. If so, write a fragment for it by hand. Commits from before this rule can have their entry in `docs/CHANGELOG.md` already. It also prints the breaking commits that have entries but no breaking one.
 2. `scripts/changelog_from_commits.sh write v0.4.0..HEAD` writes one fragment for each commit with an entry. It never overwrites a fragment, and it commits nothing.
@@ -131,11 +132,12 @@ Titles that already occur twice in `docs/CHANGELOG.md` are not a fault.
 [docs/POLICY.md](../POLICY.md) requires every breaking change under "Breaking changes" in the `[Unreleased]` section of the changelog.
 In a commit message, put such a change under `Changelog (breaking):`. In a fragment, it stands under `### Breaking changes`.
 `assemble` moves the entry to exactly that place, so the rule is met once the fragments are gathered.
-Therefore gather the entries before every release. Until then, `changelog_from_commits.sh list` shows the breaking changes since the last release that are not yet in the changelog.
+For a release, [release step 3](../CONTRIBUTING.md#-release-process) brings the entries into the changelog.
+`changelog_from_commits.sh list` also shows the breaking changes of a range.
 
 ## Correct an entry
 
-- **The entry is only in a commit message:** do not rewrite the commit. Correct the fragment at release time, or give the corrected text in the `Changelog:` block of a later commit. Keep the title in the later commit, so that the script reports the two entries together.
+- **The entry is only in a commit message:** do not rewrite the commit. Correct the text at release time, or give the corrected text in the `Changelog:` block of a later commit. Keep the title in the later commit, so that the script reports the two entries together.
 - **The entry is still a fragment:** edit that fragment. To remove the entry, delete it there. Delete the file if no entry is left.
 - **The entry is already in `docs/CHANGELOG.md`:** the change does not edit the file. It puts the full corrected entry, with the same title, into its commit message. On the release branch, the person who prepares the release replaces the old entry with it, and removes it from the fragment.
 - **An entry in `docs/CHANGELOG.md` must only be removed:** write a bullet in the commit message that says which one. The person removes the entry, and deletes the bullet from the fragment.
@@ -149,7 +151,7 @@ scripts/changelog_fragments.sh preview
 scripts/changelog_fragments.sh assemble
 ```
 
-The first script is described under [Gather the entries for a release](#gather-the-entries-for-a-release). The second one works on the fragments:
+The first script is described under [Make fragments from commit messages](#make-fragments-from-commit-messages). The second one works on the fragments:
 
 - `check` validates all fragments. It prints every fault as `file:line: message`. Run it before you commit a fragment.
 - `preview` prints the `[Unreleased]` section as it will be after gathering. It changes nothing.
