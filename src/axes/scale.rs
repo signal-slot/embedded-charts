@@ -537,7 +537,8 @@ impl ScaleTransform for LogarithmicScale {
         if base10 && value < 1000.0 {
             let log_value = value.log10();
             if (log_value - log_value.round()).abs() < 0.01 {
-                let _ = write!(s, "10^{:.0}", log_value.round());
+                // Adding 0.0 turns the -0.0 of a value just below 1 into 0.0
+                let _ = write!(s, "10^{:.0}", log_value.round() + 0.0);
                 return s;
             }
         }
