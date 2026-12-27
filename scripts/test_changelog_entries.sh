@@ -285,6 +285,12 @@ run "$base"
 expect "$work/out" '### Added' '' "<!-- commits: $taken -->" '- Taken back.'
 expect "$work/err" "$warning $revert reverts commit $taken, whose entry is still listed"
 
+start_case "ends swapped"
+run "HEAD..$start"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "changelog_entries: warning: 'HEAD..$start' lists nothing, its end is older than its start" "$none"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1
