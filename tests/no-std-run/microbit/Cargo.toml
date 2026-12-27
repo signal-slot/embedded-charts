@@ -5,6 +5,13 @@ edition = "2021"
 publish = false
 description = "Runs chart-bench's frdm-mcxa153 commands on QEMU's microbit machine (a Cortex-M0 model) so its lines can be compared with the host reference"
 
+# A no_std, no_main image: there is no test or bench harness to build for it.
+[[bin]]
+name = "microbit-check"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 chart-bench = { path = "../../../hardware/chart-bench", default-features = false }
 cortex-m = "0.7"
