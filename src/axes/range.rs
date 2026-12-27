@@ -10,6 +10,8 @@
 #![allow(unused_imports)] // Allow unused micromath imports in test/doctest environments
 
 use crate::data::DataBounds;
+#[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
+use crate::math::floor_f32;
 
 /// Configuration for axis range calculation
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +151,7 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
                 }
             };
             #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-            let _magnitude = 1.0; // Simplified for fixed-point and integer math
+            let magnitude = decade_scale(min * config.far_from_zero_margin);
 
             #[cfg(feature = "std")]
             let result = (min * config.far_from_zero_margin / magnitude).floor() * magnitude;
@@ -176,7 +178,7 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
                 }
             };
             #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-            let result = min * config.far_from_zero_margin; // Simplified for fixed-point and integer math
+            let result = floor_f32(min * config.far_from_zero_margin / magnitude) * magnitude;
             result
         }
     } else {
@@ -214,7 +216,7 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
         }
     };
     #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-    let magnitude = 1.0; // Simplified for fixed-point and integer math
+    let magnitude = decade_scale(rough_step);
 
     let normalized_step = rough_step / magnitude;
     let nice_step = if normalized_step <= 1.0 {
@@ -253,10 +255,41 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
         }
     };
     #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-    let ticks_from_min = ((max - nice_min) / nice_step + 0.5) as i32 as f32; // Simple ceiling for fixed-point and integer math
+    let ticks_from_min = -floor_f32(-((max - nice_min) / nice_step)); // Ceiling
     let nice_max = nice_min + (ticks_from_min * nice_step);
 
     (nice_min, nice_max)
+}
+
+/// `10^floor(log10(value))` in plain `f32`, for builds without a float backend.
+///
+/// The backends' `Number` cannot do this: `I16F16` and the scaled `i32` hold
+/// neither very large nor very small values. Zero and non-finite values are
+/// returned unchanged, so that the range comes out as with a float backend.
+#[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
+fn decade_scale(value: f32) -> f32 {
+    if value <= 0.0 || !value.is_finite() {
+        return if value < 0.0 { f32::NAN } else { value };
+    }
+    // 10^39 is not an f32, so lift very small values first.
+    let (value, unit) = if value < 1.0e-30 {
+        (value * 1.0e30, 1.0e-30)
+    } else {
+        (value, 1.0)
+    };
+    // Multiply up and divide once: powers of ten up to 10^10 are exact.
+    let mut power = 1.0f32;
+    if value >= 1.0 {
+        while value >= power * 10.0 {
+            power *= 10.0;
+        }
+        power * unit
+    } else {
+        while value * power < 1.0 {
+            power *= 10.0;
+        }
+        unit / power
+    }
 }
 
 /// Calculate nice axis ranges for both X and Y axes from data bounds
