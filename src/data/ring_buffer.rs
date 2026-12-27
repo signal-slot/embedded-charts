@@ -282,12 +282,15 @@ impl BoundsCache {
         oldest: usize,
     ) -> Option<bool> {
         self.older = self.older.saturating_sub(1);
-        if !self.bounds.touches(removed) {
-            return None;
-        }
         // `front` is older than `wrapped`.
         let (wrapped, front) = stored.split_at(oldest);
         let newest = wrapped.last().or(front.last())?;
+        if !self.bounds.touches(removed) {
+            // `push` does not extend `bounds`, but `newer` has to cover its
+            // point, or the next scan would start again from every point.
+            self.newer.include(newest);
+            return None;
+        }
 
         let rebuild = self.older == 0;
         if rebuild {
@@ -438,13 +441,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// from then on they may include values added with `push` or
     /// [`extend`](Self::extend).
     pub fn push(&mut self, value: T) -> ChartResult<()> {
-        let evicted = self.store(value)?;
-        let rescanned = evicted.is_some_and(|old| self.rescan_bounds_without(&old));
-        if !rescanned {
-            // The cached bounds do not cover the new value.
-            if let Some(tracked) = &mut self.bounds {
-                tracked.cache.older = 0;
-            }
+        if let Some(old) = self.store(value)? {
+            self.rescan_bounds_without(&old);
+        } else if let Some(tracked) = &mut self.bounds {
+            // The bounds of the newer points do not cover the new value.
+            tracked.cache.older = 0;
         }
         Ok(())
     }
@@ -795,9 +796,11 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// that lay on a bound, the bounds are recomputed; with steadily increasing
     /// `x` that is every overwrite, because the oldest point has the smallest
     /// `x`. This looks at about `sqrt(2 * N)` points per overwrite on average;
-    /// about one overwrite in `sqrt(2 * N)` looks at all of them. Turn
-    /// `track_bounds` off if the bounds are not needed. See `bounds` for what
-    /// happens when `push` or `extend` is used as well.
+    /// about one overwrite in `sqrt(2 * N)` looks at all of them. Overwrites by
+    /// `push` and `extend` count here too, so a `push_point` among them can look
+    /// at more points on average. Turn `track_bounds` off if the bounds are not
+    /// needed. See `bounds` for what happens to them when `push` or `extend` is
+    /// used as well.
     pub fn push_point(&mut self, point: Point2D) -> ChartResult<()> {
         let evicted = self.store(point)?;
         // A rescan already includes the new point.
