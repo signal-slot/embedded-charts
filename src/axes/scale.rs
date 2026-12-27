@@ -222,9 +222,7 @@ impl ScaleTransform for LinearScale {
 /// Limits may be as small as `f32` allows. But with the `fixed-point`,
 /// `integer-math` and `cordic-math` backends, or with none, powers below
 /// `f32::MIN_POSITIVE` (about 1.2e-38) round to zero: `inverse` then returns
-/// `min`, and `get_ticks` has no ticks there. With base 10, a power that rounds
-/// to zero also takes its multiples by 2 to 9 with it, so ticks can be missing
-/// up to 9e-38.
+/// `min`. `get_ticks` does not use the backend and has its ticks there too.
 #[derive(Debug, Clone)]
 pub struct LogarithmicScale {
     config: ScaleConfig,
@@ -337,71 +335,20 @@ impl ScaleTransform for LogarithmicScale {
         }
     }
 
+    /// The powers of the base inside the limits, in ascending order
+    ///
+    /// With more than 16 powers, only every second, third, ... one is
+    /// returned, evenly over the whole range. A base-10 scale also gets the
+    /// ticks at 2 to 9 times each power, but only if all of them fit. `count`
+    /// is not used.
     fn get_ticks(&self, _count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
-        let mut ticks = heapless::Vec::new();
-
-        // Generate ticks at powers of the base
-        #[cfg(feature = "std")]
-        let start_power = self.config.min.log(self.base).floor();
-
-        #[cfg(not(feature = "std"))]
-        let start_power = self.config.min.log(self.base).floor();
-
-        let mut power = start_power;
-
-        // Generate up to 20 powers (to avoid infinite loop)
-        for _ in 0..20 {
-            #[cfg(feature = "std")]
-            let value = self.base.powf(power);
-
-            #[cfg(not(feature = "std"))]
-            let value = self.base.powf(power);
-
-            if value > self.config.max * 1.1 {
-                // Add small tolerance
-                break;
+        let powers = LogPowers::new(self.base, self.config.min, self.config.max);
+        if self.base == 10.0 {
+            if let Some(ticks) = powers.with_multiples() {
+                return Ok(ticks);
             }
-
-            if value >= self.config.min * 0.9 && value <= self.config.max * 1.1 {
-                // Round to avoid floating point precision issues
-                let rounded = if self.base == 10.0 {
-                    // For base 10, round to nearest power
-                    let log_val = value.log10();
-                    if (log_val - log_val.round()).abs() < 0.01 {
-                        10.0_f32.powf(log_val.round())
-                    } else {
-                        value
-                    }
-                } else {
-                    value
-                };
-
-                if rounded >= self.config.min && rounded <= self.config.max {
-                    let _ = ticks.push(rounded);
-                }
-            }
-
-            // Add intermediate ticks for base 10 only if we have space
-            // and the power is small enough to avoid too many ticks
-            if self.base == 10.0 && !ticks.is_full() && power < 3.0 {
-                for i in 2..10 {
-                    if ticks.is_full() {
-                        break;
-                    }
-                    let intermediate = value * (i as f32);
-                    if intermediate > self.config.max {
-                        break;
-                    }
-                    if intermediate >= self.config.min {
-                        let _ = ticks.push(intermediate);
-                    }
-                }
-            }
-
-            power += 1.0;
         }
-
-        Ok(ticks)
+        Ok(powers.thinned(16).collect())
     }
 
     fn format_value(&self, value: f32) -> heapless::String<16> {
@@ -434,6 +381,123 @@ impl ScaleTransform for LogarithmicScale {
         }
 
         s
+    }
+}
+
+/// The whole powers of a base inside a range: the positions of logarithmic
+/// ticks.
+///
+/// Powers are multiplied out in `f64`, not taken from the maths backend. So
+/// every backend gives the same ticks, and powers of ten are the `f32` nearest
+/// to them.
+struct LogPowers {
+    /// Above 1; a base below 1 has the same powers as its reciprocal
+    base: f64,
+    min: f32,
+    max: f32,
+    /// Lowest and highest exponent in the range; `first > last` if none is
+    first: i32,
+    last: i32,
+}
+
+impl LogPowers {
+    /// `base` must be positive and not 1, and `0 < min <= max`.
+    fn new(base: f32, min: f32, max: f32) -> Self {
+        let base = f64::from(base);
+        let base = if base < 1.0 { 1.0 / base } else { base };
+        let max = max.min(f32::MAX);
+        let mut powers = Self {
+            base,
+            min,
+            max,
+            // One further out each, for a limit that is itself a power
+            first: Self::exponent_below(base, min) - 1,
+            last: Self::exponent_below(base, max) + 1,
+        };
+        while powers.first <= powers.last && powers.tick(powers.first, 1).is_none() {
+            powers.first += 1;
+        }
+        while powers.first <= powers.last && powers.tick(powers.last, 1).is_none() {
+            powers.last -= 1;
+        }
+        powers
+    }
+
+    /// The exponent of the highest power up to `value`, or one less.
+    fn exponent_below(base: f64, value: f32) -> i32 {
+        let value = f64::from(value);
+        let mut rest = if value < 1.0 { 1.0 / value } else { value };
+        let mut exponent = 0;
+        while base <= rest {
+            // The highest of base, base^2, base^4, ... that fits
+            let (mut power, mut n) = (base, 1);
+            while power * power <= rest {
+                power *= power;
+                n *= 2;
+            }
+            rest /= power;
+            exponent += n;
+        }
+        if value < 1.0 {
+            -exponent - 1
+        } else {
+            exponent
+        }
+    }
+
+    /// `factor` times the power `exponent`, if that is inside the range.
+    ///
+    /// A limit such as `E.powi(3)` can miss the power it stands for by a
+    /// rounding error, which grows with the exponent. The limit is the tick
+    /// then.
+    fn tick(&self, exponent: i32, factor: u8) -> Option<f32> {
+        let mut power = 1.0;
+        let mut square = self.base;
+        let mut rest = exponent.unsigned_abs();
+        while rest > 0 {
+            if rest & 1 == 1 {
+                power *= square;
+            }
+            square *= square;
+            rest >>= 1;
+        }
+        if exponent < 0 {
+            power = 1.0 / power;
+        }
+
+        let value = (power * f64::from(factor)) as f32;
+        let slack = ((exponent.unsigned_abs() + 1) as f32 * f32::EPSILON).min(1e-5);
+        let inside = value.clamp(self.min, self.max);
+        ((value - inside).abs() <= inside * slack).then_some(inside)
+    }
+
+    /// At most `limit` powers, evenly spread: every power if they fit,
+    /// otherwise those whose exponent is a multiple of 2, 3, ...
+    fn thinned(&self, limit: usize) -> impl Iterator<Item = f32> + '_ {
+        // The exponents of a base close to 1 can be more than `i32::MAX` apart
+        let stride = self.last.abs_diff(self.first) / limit.clamp(1, 32) as u32 + 1;
+        let start = self.first + (-self.first).rem_euclid(stride as i32);
+        let mut previous = 0.0;
+        (start..=self.last)
+            .step_by(stride as usize)
+            .filter_map(|exponent| self.tick(exponent, 1))
+            // Powers of a base close to 1 can round to the same `f32`
+            .filter(move |&tick| core::mem::replace(&mut previous, tick) < tick)
+    }
+
+    /// Every power with its multiples from 2 to 9, for base 10. `None` if they
+    /// are more than 16.
+    fn with_multiples(&self) -> Option<heapless::Vec<f32, 16>> {
+        let mut ticks = heapless::Vec::new();
+        // The multiples of a power below the range can be inside it
+        for exponent in Self::exponent_below(self.base, self.min)..=self.last {
+            for tick in (1..10).filter_map(|factor| self.tick(exponent, factor)) {
+                if ticks.last().is_none_or(|&last| last < tick) {
+                    ticks.push(tick).ok()?;
+                }
+            }
+        }
+        Some(ticks)
     }
 }
 
