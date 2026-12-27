@@ -671,100 +671,15 @@ mod stacked_checks {
 }
 
 macro_rules! case {
-    ($(#[$attr:meta])* $name:ident, $check:path, $data:ident) => {
+    ($name:ident, $check:path, $data:ident) => {
         #[test]
-        $(#[$attr])*
         fn $name() {
             $check(&$data);
         }
     };
 }
 
-/// The cases of the four chart types drawn by the line chart's code, apart from
-/// temperature, which differs between them. The ignored ones are a known fault:
-/// values and axis limits are rounded to the backend's `Number` before they are
-/// placed. Each is ignored only for the backend that really fails.
-macro_rules! line_family {
-    () => {
-        case!(
-            #[cfg_attr(
-                all(
-                    feature = "fixed-point",
-                    not(any(feature = "floating-point", feature = "libm-math"))
-                ),
-                ignore = "known fault: fixed-point `Number` saturates above 32767, pressure is drawn flat"
-            )]
-            pressure,
-            check,
-            PRESSURE
-        );
-        case!(
-            #[cfg_attr(
-                all(
-                    feature = "fixed-point",
-                    not(any(feature = "floating-point", feature = "libm-math"))
-                ),
-                ignore = "known fault: fixed-point `Number` saturates above 32767, the counter sticks to the top"
-            )]
-            #[cfg_attr(
-                all(
-                    feature = "integer-math",
-                    not(any(
-                        feature = "floating-point",
-                        feature = "libm-math",
-                        feature = "fixed-point",
-                        feature = "cordic-math"
-                    ))
-                ),
-                ignore = "known fault: integer-math `Number` saturates above 2147483, the counter is cut off"
-            )]
-            counter,
-            check,
-            COUNTER
-        );
-        case!(
-            #[cfg_attr(
-                all(
-                    feature = "fixed-point",
-                    not(any(feature = "floating-point", feature = "libm-math"))
-                ),
-                ignore = "known fault: fixed-point `Number` keeps steps of 1/65536 only, small currents are moved"
-            )]
-            #[cfg_attr(
-                all(
-                    feature = "integer-math",
-                    not(any(
-                        feature = "floating-point",
-                        feature = "libm-math",
-                        feature = "fixed-point",
-                        feature = "cordic-math"
-                    ))
-                ),
-                ignore = "known fault: integer-math `Number` keeps steps of 1/1000 only, small currents are flat"
-            )]
-            current,
-            check,
-            CURRENT
-        );
-        case!(mixed, check, MIXED);
-        case!(constant, check, CONSTANT);
-        case!(seconds_hour, check, HOUR);
-        case!(
-            #[cfg_attr(
-                all(
-                    feature = "fixed-point",
-                    not(any(feature = "floating-point", feature = "libm-math"))
-                ),
-                ignore = "known fault: fixed-point `Number` saturates above 32767, the end of a day is squeezed"
-            )]
-            seconds_day,
-            check,
-            DAY
-        );
-    };
-}
-
-/// The cases of the chart types that do not use the backend's `Number` for data.
+/// One case for each data set.
 macro_rules! all_data {
     () => {
         case!(pressure, check, PRESSURE);
@@ -783,8 +698,7 @@ mod line {
     use super::*;
     use line_checks::line as check;
 
-    line_family!();
-    case!(temperature, check, TEMPERATURE);
+    all_data!();
 }
 
 #[cfg(feature = "line")]
@@ -792,24 +706,7 @@ mod smoothed_line {
     use super::*;
     use line_checks::smoothed_line as check;
 
-    line_family!();
-    case!(
-        #[cfg_attr(
-            all(
-                feature = "integer-math",
-                not(any(
-                    feature = "floating-point",
-                    feature = "libm-math",
-                    feature = "fixed-point",
-                    feature = "cordic-math"
-                ))
-            ),
-            ignore = "known fault: integer-math `Number` keeps steps of 1/1000 only, temperature steps are distorted"
-        )]
-        temperature,
-        check,
-        TEMPERATURE
-    );
+    all_data!();
 }
 
 #[cfg(feature = "line")]
@@ -817,8 +714,7 @@ mod filled_line {
     use super::*;
     use line_checks::filled_line as check;
 
-    line_family!();
-    case!(temperature, check, TEMPERATURE);
+    all_data!();
 }
 
 #[cfg(feature = "line")]
@@ -826,24 +722,7 @@ mod curve {
     use super::*;
     use line_checks::curve as check;
 
-    line_family!();
-    case!(
-        #[cfg_attr(
-            all(
-                feature = "integer-math",
-                not(any(
-                    feature = "floating-point",
-                    feature = "libm-math",
-                    feature = "fixed-point",
-                    feature = "cordic-math"
-                ))
-            ),
-            ignore = "known fault: integer-math `Number` keeps steps of 1/1000 only, temperature steps are distorted"
-        )]
-        temperature,
-        check,
-        TEMPERATURE
-    );
+    all_data!();
 }
 
 #[cfg(feature = "scatter")]
