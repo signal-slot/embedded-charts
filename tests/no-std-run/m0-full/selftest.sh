@@ -17,8 +17,14 @@ backend=${1:-integer-math}
 work=${CARGO_TARGET_DIR:-$here/target}
 [[ $work == /* ]] || work=$PWD/$work
 export CARGO_TARGET_DIR=$work
-tmp=$(mktemp -d "${TMPDIR:-$here}/m0-full-selftest.XXXXXX")
+mkdir -p "$work"
+tmp=$(mktemp -d "${TMPDIR:-$work}/m0-full-selftest.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$work/m0-full.lock"
+flock 9
+export M0FULL_LOCKED=1
 
 fails=0
 

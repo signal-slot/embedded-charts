@@ -156,6 +156,9 @@ check_images() {
 run_backend() {
     local backend=$1 dir="target/backends/$1" t f log status=0
     mkdir -p "$dir"
+    # Two checks at once would overwrite each other's programs and logs.
+    exec 9>"$dir/lock"
+    flock 9
     for t in $targets; do
         log="$dir/$t.log"
         # So that a binary left by an earlier run cannot pass for this one.
