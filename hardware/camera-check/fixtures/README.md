@@ -184,5 +184,7 @@ order, eyeballed, +-20 px):
   unknown until known content is on the panel. The shield firmware (cargo
   feature `shield`, not yet run on a board) shows a boot pattern with a white
   border and corner squares TL red, TR green, BR blue, BL yellow; a person must flash the board and capture the
-  panel, then fit the corners as in CAMERA.md "Calibration".
+  panel, then find the corners from that boot pattern with `camera-calibrate
+  --boot-pattern` without `--reference`, as in CAMERA.md "Calibration of the
+  FRDM shield" (not with the chart fit).
   `tailvision-02.toml` `[frdm-mcxa153]` holds only `rough_corners`.

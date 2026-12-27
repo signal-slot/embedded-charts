@@ -5,10 +5,21 @@
 # non-zero when any picture was not made or is a single colour; such a picture
 # is not copied, so an older one in the output directory stays as it was.
 #
-# Usage: scripts/generate_assets.sh [--gifs-only] [<output-dir>]
+# Usage: scripts/generate_assets.sh [--gifs-only] [--only <picture>]... [<output-dir>]
+#        scripts/generate_assets.sh --check-readme
 #
-#   <output-dir>  where the pictures go (default: docs/assets of the repository)
-#   --gifs-only   make only the animations (what scripts/capture_gifs.sh does)
+#   <output-dir>      where the pictures go (default: docs/assets of the repository)
+#   --gifs-only       make only the animations (what scripts/capture_gifs.sh does)
+#   --only <picture>  make only this picture; may be repeated. <picture> is a name
+#                     from the table below, e.g. line_chart_example.png or
+#                     v0.3.0/dashboard_layouts.gif. An unknown name stops the
+#                     script before anything is made and lists the valid names.
+#                     With --gifs-only the picture has to be an animation.
+#   --check-readme    make nothing: compare the table with the pictures README.md
+#                     refers to under docs/assets, and print the pictures without
+#                     a row and the rows README.md does not use. Exits non-zero
+#                     only for a picture without a row. Takes no other argument
+#                     and needs neither cargo nor SDL2.
 #
 # Needs cargo, the SDL2 development files, `timeout` (coreutils) and python3
 # (standard library only, to check the pictures).
@@ -19,22 +30,107 @@
 #     Each one runs in its own scratch directory. SIGTERM at the time limit
 #     reaches SDL as "close the window", which is when animations are saved.
 #   - the others are given EG_SIMULATOR_DUMP: the simulator saves the first
-#     window update and exits. For an animation that is only its first frame.
+#     window update and exits.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# picture (relative to the output directory)|example|features|mode|time limit (s)|file the example writes
+#   window  capture code of the example; it writes docs/assets/<file>
+#   dump    no capture code; EG_SIMULATOR_DUMP
+# The features include each example's required-features (Cargo.toml).
+rows=(
+    "theme_showcase_-_all_themes.png|theme_showcase|std,capture,line,bar,pie|window|8|theme_showcase_-_all_themes.png"
+    "line_chart_example.png|line_chart|std,capture,line|window|8|line_chart_example.png"
+    "bar_chart_example.png|bar_chart|std,capture,bar|window|8|bar_chart_example.png"
+    "pie_chart_example.png|pie_chart|std,capture,pie|window|8|pie_chart_example.png"
+    "donut_chart_examples_-_storage_usage.png|donut_chart|std,capture,pie|window|8|donut_chart_examples_-_storage_usage.png"
+    "temperature_over_time_-_smooth_curve.png|smooth_curve_demo|std,capture,line|window|8|temperature_over_time_-_smooth_curve.png"
+    "basic_gauge_chart.png|gauge_chart|std,capture,gauge|window|8|basic_gauge_chart.png"
+    "scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif|scatter_chart|std,capture,scatter|window|12|scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif"
+    "production_ready_demo_-_auto_redraw.gif|production_ready_demo|std,capture,line|window|30|production_ready_demo_-_auto_redraw.gif"
+    "system_dashboard.gif|multi_series_dashboard|std,capture,line,bar,animations|window|8|system_dashboard.gif"
+    "iot_sensor_dashboard.gif|real_time_dashboard|std,capture,line,gauge,animations|window|12|iot_sensor_dashboard.gif"
+    "streaming_animation_demo.gif|streaming_animation_demo|std,capture,line,animations|window|20|streaming_animation_demo.gif"
+    "ring_buffer_demo.gif|ring_buffer_demo|std,line|window|120|ring_buffer_demo.gif"
+    # 8 layouts, 3 s each.
+    "v0.3.0/dashboard_layouts.gif|dashboard_layouts_showcase|std,capture|window|25|dashboard_layouts_showcase.gif"
+    "v0.3.0/gradient_showcase.png|gradient_showcase|std,capture,bar,color-support|dump|30|-"
+)
+
 gifs_only=0
+check_readme=0
+only=()
 out=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --gifs-only) gifs_only=1; shift ;;
+        --only)
+            [ $# -ge 2 ] || { echo "error: --only needs a picture name" >&2; exit 2; }
+            only+=("$2"); shift 2 ;;
+        --check-readme) check_readme=1; shift ;;
         -h|--help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         -*) echo "error: unknown argument: $1" >&2; exit 2 ;;
         *)
             [ -z "$out" ] || { echo "error: more than one output directory" >&2; exit 2; }
             out="$1"; shift ;;
     esac
+done
+
+pictures=()
+for row in "${rows[@]}"; do
+    pictures+=("${row%%|*}")
+done
+
+# is_one_of name list...
+is_one_of() {
+    local name=$1 item
+    shift
+    for item in "$@"; do
+        [ "$item" != "$name" ] || return 0
+    done
+    return 1
+}
+
+if [ "$check_readme" -eq 1 ]; then
+    if [ "$gifs_only" -eq 1 ] || [ ${#only[@]} -gt 0 ] || [ -n "$out" ]; then
+        echo "error: --check-readme takes no other argument" >&2
+        exit 2
+    fi
+    # grep exits 1 when nothing matches, 2 when it cannot read README.md.
+    refs=$(grep -oE "docs/assets/[^\"'()<> ]+\.(png|gif|jpe?g|svg|webp)" "$root/README.md" |
+        sed 's|^docs/assets/||' | LC_ALL=C sort -u) || [ $? -eq 1 ]
+    used=()
+    [ -z "$refs" ] || mapfile -t used <<<"$refs"
+    no_row=0 unused=0
+    for picture in "${used[@]}"; do
+        is_one_of "$picture" "${pictures[@]}" && continue
+        echo "error: README.md refers to docs/assets/$picture, which has no row" >&2
+        no_row=$((no_row + 1))
+    done
+    for picture in "${pictures[@]}"; do
+        is_one_of "$picture" "${used[@]}" && continue
+        echo "note: README.md does not use the row $picture"
+        unused=$((unused + 1))
+    done
+    echo "README.md pictures: ${#used[@]}, without a row: $no_row; rows: ${#pictures[@]}, unused: $unused"
+    [ "$no_row" -eq 0 ]
+    exit
+fi
+
+for name in "${only[@]}"; do
+    if ! is_one_of "$name" "${pictures[@]}"; then
+        {
+            echo "error: unknown picture: $name"
+            echo "valid names:"
+            printf '  %s\n' "${pictures[@]}"
+        } >&2
+        exit 2
+    fi
+    if [ "$gifs_only" -eq 1 ] && [[ "$name" != *.gif ]]; then
+        echo "error: --gifs-only makes no still picture: $name" >&2
+        exit 2
+    fi
 done
 out="${out:-$root/docs/assets}"
 
@@ -54,33 +150,6 @@ work="$(mktemp -d "${TMPDIR:-$root/target}/generate_assets.XXXXXX")"
 
 export SDL_VIDEODRIVER=dummy
 unset CAPTURE_GIF EG_SIMULATOR_CHECK EG_SIMULATOR_CHECK_RAW EG_SIMULATOR_DUMP EG_SIMULATOR_DUMP_RAW
-
-# picture (relative to the output directory)|example|features|mode|time limit (s)|file the example writes
-#   window  capture code of the example; it writes docs/assets/<file>
-#   dump    no capture code; EG_SIMULATOR_DUMP
-#   first   like dump, for an animation: the table says it is the first frame only
-# The features include each example's required-features (Cargo.toml).
-rows=(
-    "theme_showcase_-_all_themes.png|theme_showcase|std,capture,line,bar,pie|window|8|theme_showcase_-_all_themes.png"
-    "line_chart_example.png|line_chart|std,capture,line|window|8|line_chart_example.png"
-    "bar_chart_example.png|bar_chart|std,capture,bar|window|8|bar_chart_example.png"
-    "pie_chart_example.png|pie_chart|std,capture,pie|window|8|pie_chart_example.png"
-    "donut_chart_examples_-_storage_usage.png|donut_chart|std,capture,pie|window|8|donut_chart_examples_-_storage_usage.png"
-    "temperature_over_time_-_smooth_curve.png|smooth_curve_demo|std,capture,line|window|8|temperature_over_time_-_smooth_curve.png"
-    "basic_gauge_chart.png|gauge_chart|std,capture,gauge|window|8|basic_gauge_chart.png"
-    "scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif|scatter_chart|std,capture,scatter|window|12|scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif"
-    "production_ready_demo_-_auto_redraw.gif|production_ready_demo|std,capture,line|window|30|production_ready_demo_-_auto_redraw.gif"
-    "system_dashboard.gif|multi_series_dashboard|std,capture,line,bar,animations|window|8|system_dashboard.gif"
-    "iot_sensor_dashboard.gif|real_time_dashboard|std,capture,line,gauge,animations|window|12|iot_sensor_dashboard.gif"
-    "streaming_animation_demo.gif|streaming_animation_demo|std,capture,line,animations|window|20|streaming_animation_demo.gif"
-    "ring_buffer_demo.gif|ring_buffer_demo|std,line|window|120|ring_buffer_demo.gif"
-    # 8 layouts, 3 s each.
-    "v0.3.0/dashboard_layouts.gif|dashboard_layouts_showcase|std,capture|window|25|dashboard_layouts_showcase.gif"
-    "v0.3.0/gradient_showcase.png|gradient_showcase|std,capture,bar,color-support|dump|30|-"
-    "v0.3.0/logarithmic_scale_demo.png|logarithmic_scale_demo|std,capture,line,floating-point|dump|30|-"
-    "v0.3.0/data_aggregation_demo.png|data_aggregation_demo|std,capture,line,floating-point|dump|30|-"
-    "v0.3.0/chart_animation_demo.png|chart_animation_demo|std,capture,line,animations|first|30|-"
-)
 
 # Prints "ok" or "blank" (one colour in the whole PNG, or in all GIF frames);
 # fails on a file it cannot read, e.g. a truncated one.
@@ -241,7 +310,7 @@ make_picture() {
 
     mkdir -p "$stage/docs/assets"
     local env_args=()
-    if [ "$mode" = dump ] || [ "$mode" = first ]; then
+    if [ "$mode" = dump ]; then
         made="$stage/dump.png"
         env_args=("EG_SIMULATOR_DUMP=$made")
     else
@@ -267,9 +336,7 @@ make_picture() {
     elif ! cp "$made" "$out/$picture" 2>>"$log"; then
         record "$picture" FAILED "cannot write $out/$picture"
     else
-        local note=""
-        [ "$mode" != first ] || note="first frame only: the example has no capture code"
-        record "$picture" MADE "$note"
+        record "$picture" MADE
     fi
     rm -rf "$stage"
 }
@@ -277,6 +344,9 @@ make_picture() {
 for row in "${rows[@]}"; do
     IFS='|' read -r picture example features mode limit file <<<"$row"
     if [ "$gifs_only" -eq 1 ] && [[ "$picture" != *.gif ]]; then
+        continue
+    fi
+    if [ ${#only[@]} -gt 0 ] && ! is_one_of "$picture" "${only[@]}"; then
         continue
     fi
     make_picture "$picture" "$example" "$features" "$mode" "$limit" "$file"

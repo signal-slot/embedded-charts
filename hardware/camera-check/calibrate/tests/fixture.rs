@@ -1,6 +1,6 @@
-//! Real camera data: reproduce the M5Stack calibration in
-//! `../fixtures/tailvision-02.toml` from the rough corners of
-//! `../fixtures/README.md`. The fixture files are only read.
+//! Real camera data: reproduce the M5Stack calibration of 2026-12-13 on
+//! that day's still from the rough corners of `../fixtures/README.md`. The
+//! fixture files are only read.
 
 use std::path::{Path, PathBuf};
 
@@ -16,38 +16,6 @@ fn load(name: &str) -> Image {
     Image::load(&fixtures().join(name)).unwrap()
 }
 
-/// The M5Stack's `corners = [...]` line of the calibration file: the
-/// top-level key, or the one under a `[...m5stack...]` section if the file
-/// is split into per-screen sections. Other screens' sections are skipped.
-fn calibrated_corners() -> [Pt; 4] {
-    let text = std::fs::read_to_string(fixtures().join("tailvision-02.toml")).unwrap();
-    let mut m5stack = true;
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap().trim();
-        if line.starts_with('[') && !line.contains('=') {
-            m5stack = line.contains("m5stack");
-            continue;
-        }
-        if !m5stack {
-            continue;
-        }
-        let Some(rest) = line.strip_prefix("corners") else {
-            continue;
-        };
-        let Some(rest) = rest.trim_start().strip_prefix('=') else {
-            continue;
-        };
-        let inner = rest.trim().trim_start_matches('[').trim_end_matches(']');
-        let v: Vec<f64> = inner
-            .split(',')
-            .map(|t| t.trim().parse().unwrap())
-            .collect();
-        assert_eq!(v.len(), 8, "{line}");
-        return [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]]];
-    }
-    panic!("no corners line in tailvision-02.toml");
-}
-
 /// Rough full-resolution corners from fixtures/README.md.
 const ROUGH: [Pt; 4] = [
     [896.0, 226.0],
@@ -56,13 +24,23 @@ const ROUGH: [Pt; 4] = [
     [907.0, 343.0],
 ];
 
+/// The M5Stack corners (TL TR BR BL) that belong to the committed
+/// 2026-12-13 still. Not read from `tailvision-02.toml`: its corners are
+/// replaced whenever the camera or the board moves, the still is not.
+const CORNERS_2026_12_13: [Pt; 4] = [
+    [891.8, 222.0],
+    [1045.0, 206.2],
+    [1058.8, 321.5],
+    [905.8, 339.0],
+];
+
 #[test]
 fn reproduces_the_m5stack_calibration_from_rough_corners() {
     let capture = load("tailvision-02-2026-12-13-dark.jpg");
     assert_eq!((capture.width, capture.height), (2304, 1296));
     let target = Target::new(&load("old-frame-0fa795b.png"), &[]).unwrap();
     let r = refine(&capture.luma(), &target, &ROUGH).unwrap();
-    let want = calibrated_corners();
+    let want = CORNERS_2026_12_13;
     println!(
         "start {:.4} end {:.4} moves {} evaluations {}",
         r.start, r.end, r.moves, r.evaluations

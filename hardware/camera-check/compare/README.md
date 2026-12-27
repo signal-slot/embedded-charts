@@ -87,10 +87,11 @@ mirrored by the mounting) needs no option: give the corners as they appear in
 the picture, starting at the panel's own top-left, and the straightened image
 has the reference's orientation (tested with a panel rotated by 180 degrees).
 
-The line printed by a detecting run can be pasted as is. A fixed camera
-should run from a calibration file: detection needs a lit panel and darker
-surroundings, a calibration does not (and it makes a dark screen show up as a
-`present=0/n` FAIL rather than `screen=not-found`).
+The line printed by a detecting run can be pasted as is. This does not hold
+when the tool warns that the corners are coarse: do not save those. A fixed
+camera should run from a calibration file: detection needs a lit panel and
+darker surroundings, a calibration does not (and it makes a dark screen show
+up as a `present=0/n` FAIL rather than `screen=not-found`).
 
 ### Small screens in a wide frame
 

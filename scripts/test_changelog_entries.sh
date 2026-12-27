@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Tests scripts/changelog_entries.sh. Needs no network.
+#
+# Usage: bash scripts/test_changelog_entries.sh
+
+# Backticks and the like in single quotes are text of the commit messages.
+# shellcheck disable=SC2016
+
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+script=$root/scripts/changelog_entries.sh
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/changelog_entries.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+# A repository that no setting of the caller reaches.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
+repo=$work/repo
+git init -q -b main "$repo"
+cd "$repo"
+
+failures=0
+case_name=
+
+fail() {
+  echo "FAIL: $case_name: $1"
+  failures=$((failures + 1))
+}
+
+# commit LINE...: a commit whose message is these lines. Sets $id.
+commit() {
+  printf '%s\n' "$@" | git commit -q --allow-empty --cleanup=verbatim -F -
+  id=$(git log -1 --format=%h)
+}
+
+# run ARGUMENT...: entries in $work/out, messages in $work/err.
+run() {
+  status=0
+  bash "$script" "$@" > "$work/out" 2> "$work/err" || status=$?
+}
+
+# expect FILE LINE...: FILE holds exactly these lines, or nothing without any.
+expect() {
+  local file=$1
+  shift
+  if [ "$#" -eq 0 ]; then
+    : > "$work/expected"
+  else
+    printf '%s\n' "$@" > "$work/expected"
+  fi
+  diff -u "$work/expected" "$file" > "$work/difference" ||
+    fail "$(basename "$file") differs:
+$(cat "$work/difference")"
+}
+
+warning='changelog_entries: warning: commit'
+none='changelog_entries: no changelog entries in this range'
+edited='changelog_entries: these commits changed docs/CHANGELOG.md themselves; their lines are already in the file:'
+co='Co-Authored-By: Someone <someone@example.invalid>'
+
+commit 'chore: start'
+start=$id
+
+# start_case NAME: the following commits are the range $base.
+start_case() {
+  case_name=$1
+  base=$(git rev-parse HEAD)
+}
+
+start_case "normal entry"
+commit 'feat(gauge): add a needle' '' 'Why it is there.' '' 'Changelog:' '- A needle.'
+normal=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Added' '' "<!-- commits: $normal -->" '- A needle.'
+expect "$work/err"
+
+start_case "breaking entry"
+commit 'fix!: rename draw' '' 'Changelog (breaking):  ' '- `draw` is now `render`.' '' "$co"
+breaking=$id
+run "$base..HEAD"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $breaking -->" '- `draw` is now `render`.'
+expect "$work/err"
+
+start_case "both kinds in one message"
+commit 'perf: faster fill' '' 'Changelog (breaking):' '- Removed `slow_fill`.' '' \
+  'Changelog:' '- Fills are faster.' '' "$co"
+both=$id
+run "$base"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $both -->" '- Removed `slow_fill`.' '' \
+  '### Performance' '' "<!-- commits: $both -->" '- Fills are faster.'
+expect "$work/err"
+
+start_case "several bullets followed by trailers"
+commit 'fix: three things' '' 'Changelog:' '' '- First,' '  on two lines.' '  - Nested.' '' \
+  '- Second.' '* Third.' "$co" 'Signed-off-by: Someone <someone@example.invalid>'
+several=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $several -->" '- First,' '  on two lines.' \
+  '  - Nested.' '' '- Second.' '* Third.'
+expect "$work/err"
+
+start_case "trailers after a blank line, and footers"
+commit 'docs: words' '' 'Changelog:' '- Words.' '' 'BREAKING CHANGE: no' "$co"
+words=$id
+run "$base"
+expect "$work/out" '### Other' '' "<!-- commits: $words -->" '- Words.'
+expect "$work/err" "$warning $words is marked as breaking but has no \"Changelog (breaking):\" entry"
+
+start_case "commit without an entry"
+commit 'refactor: move code' '' "$co"
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "$none"
+
+start_case "line that only begins with the word Changelog"
+commit 'test: tables' '' 'Changelog lines and the table (turn 1)' '- Not an entry.' \
+  'Changelog line for charts' 'Changelog: inline text' '  Changelog:' '- Not one either.'
+run "$base"
+expect "$work/out"
+expect "$work/err" "$none"
+
+start_case "duplicate entry"
+commit 'fix: land it' '' 'Changelog:' '- Landed.' '' "$co"
+first=$id
+commit 'chore: land it again' '' 'Changelog:' '- Landed.  ' ''
+second=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $first $second -->" '- Landed.'
+expect "$work/err"
+
+start_case "empty entry"
+commit 'feat: nothing to say' '' 'Changelog:' '' "$co"
+empty=$id
+commit 'fix: only prose' '' 'Changelog:' 'No bullet here.'
+prose=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "$warning $empty has a \"Changelog:\" line without any bullet" \
+  "$warning $prose has a \"Changelog:\" line without any bullet" "$none"
+
+start_case "breaking subject without a breaking entry"
+commit 'feat(api)!: new names' '' 'Changelog:' '- New names.'
+bang=$id
+run "$base"
+expect "$work/out" '### Added' '' "<!-- commits: $bang -->" '- New names.'
+expect "$work/err" "$warning $bang is marked as breaking but has no \"Changelog (breaking):\" entry"
+
+# Also: nothing in a message is run or read as a format.
+start_case "non-ASCII text and text that looks like code"
+odd='- é µ → 図表 😀 %s %n \n $(touch ran) `touch ran` "$HOME" \1 &'
+commit 'fix: 図表 %s' '' 'Changelog:' "$odd"
+unicode=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $unicode -->" "$odd"
+expect "$work/err"
+[ ! -e ran ] || fail "ran a command from a message"
+
+start_case "without commit ids"
+run --no-ids "$first~1..$second"
+expect "$work/out" '### Fixed' '' '- Landed.'
+
+start_case "merge commits"
+git checkout -q -b side
+commit 'fix: on a side branch' '' 'Changelog:' '- From the side.'
+side=$id
+git checkout -q main
+commit 'chore: meanwhile'
+git merge -q --no-ff -m 'Merge branch side' side
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $side -->" '- From the side.'
+expect "$work/err"
+
+start_case "commits that changed the changelog"
+mkdir docs
+echo '# Changelog' > docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'fix: edit the file' '' 'Changelog:' '- Edited.'
+editor=$id
+cd docs
+run "$base"
+cd ..
+expect "$work/out" '### Fixed' '' "<!-- commits: $editor -->" '- Edited.'
+expect "$work/err" "$edited" "  $editor fix: edit the file"
+
+start_case "order of the groups"
+run --no-ids "$start"
+grep '^### ' "$work/out" | tr '\n' ' ' > "$work/titles"
+echo >> "$work/titles"
+expect "$work/titles" '### Breaking changes ### Added ### Fixed ### Performance ### Other '
+
+start_case "empty range"
+run HEAD..HEAD
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "$none"
+
+case_name="invalid range"
+for range in no-such-commit "no-such-commit..HEAD" "$start..no-such-commit"; do
+  run "$range"
+  [ "$status" -eq 1 ] || fail "'$range': exit status $status"
+  expect "$work/out"
+  expect "$work/err" "changelog_entries: invalid range '$range': 'no-such-commit' is not a commit"
+done
+run "$start...HEAD"
+[ "$status" -eq 1 ] || fail "three dots: exit status $status"
+expect "$work/err" "changelog_entries: invalid range '$start...HEAD': use FROM..TO, not three dots"
+for arguments in '' --all; do
+  run ${arguments:+"$arguments"}
+  [ "$status" -eq 2 ] || fail "'$arguments': exit status $status"
+done
+
+if [ "$failures" -ne 0 ]; then
+  echo "$failures failure(s)"
+  exit 1
+fi
+echo "changelog entries: all tests passed"

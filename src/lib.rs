@@ -459,6 +459,8 @@ pub mod prelude;
 // Error types
 pub mod error;
 
+// Documented in the module itself; an outer doc comment would make rustdoc
+// resolve the links there from the crate root.
 #[cfg(feature = "interaction")]
 pub mod interaction;
 

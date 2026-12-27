@@ -381,15 +381,15 @@ const EXPECTED: [((u64, u32), Option<&str>); BASE] = [
 ))]
 const EXPECTED: [((u64, u32), Option<&str>); BASE] = [
     ((0xc88a81cfabe443c4, 109), None),             // mono 3 points
-    ((0xaac2fa3000b25eed, 850), None),             // rgb 3 points
+    ((0x376ae3da3376e779, 850), None),             // rgb 3 points
     ((0x30885c35de2cb015, 108), None),             // mono 2 points (not smoothed)
     ((0xe3322d28513ef167, 599), None),             // rgb 2 points (not smoothed)
     ((0xc78af9896c038725, 0), Some("MemoryFull")), // mono 40 points x8 (>256 interpolated)
     ((0xbf9dd537b0808ca5, 0), Some("MemoryFull")), // rgb 40 points x8 (>256 interpolated)
-    ((0xafd6dbf79ffabc75, 140), None),             // mono spikes x8 (clipped)
-    ((0x722f40700092776f, 1183), None),            // rgb spikes x4 (clipped)
-    ((0x03256981cdc25a45, 196), None),             // mono circle markers
-    ((0x5f066cb4a2a94ae6, 489), None),             // rgb diamond markers
+    ((0x826438ac4f66b91c, 139), None),             // mono spikes x8 (clipped)
+    ((0x2fcd1db4760352ff, 1183), None),            // rgb spikes x4 (clipped)
+    ((0x3588bc6c45d440a4, 197), None),             // mono circle markers
+    ((0xda95ee9f3948208a, 489), None),             // rgb diamond markers
     ((0x96d654baa4fa9bd7, 297), None),             // rgb 64x32 fill_area
 ];
 

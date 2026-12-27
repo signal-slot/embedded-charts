@@ -438,15 +438,13 @@ fn parses_calibration_sections() {
     assert_eq!(sec(c, "s").unwrap(), OTHER);
     // Bad array.
     assert!(sec("[s]\ncorners = [1, 2, 3]\n", "s").is_err());
-    // The committed calibration is unchanged: top-level corners, no sections.
+    // The committed calibration file parses. Its values change at every
+    // refit, so they are not checked.
     let text = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/tailvision-02.toml"),
     )
     .unwrap();
-    let c = parse_calibration(&text).unwrap();
-    assert_eq!(c[0], [891.8, 222.0]);
-    assert_eq!(c[3], [905.8, 339.0]);
-    assert!(sec(&text, "frdm-mcxa153").is_err());
+    parse_calibration(&text).unwrap();
 }
 
 #[test]

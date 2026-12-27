@@ -11,7 +11,10 @@ It uses [`hardware/chart-bench`](../../../hardware/chart-bench) as
 runs `std` and 30 `run` commands (line and bar with `n` from 1 to 256, pies
 with several `n` and `radius`), 33 `RUN` lines in all. `check.sh` compares
 each whole line with the output of chart-bench's example `reference`, built
-from the same commit and maths backend. No expected value is stored.
+from the same commit and maths backend. No expected value is stored. The one
+fixed number is `min_runs` in `check.sh`: at least 33 `RUN` lines must be
+compared, so that commands lost from the image's list, and with that from both
+sides, are noticed. Raise it when adding commands.
 
 **An emulator pass is not an on-board result.** QEMU models the instruction
 set, not a chip, and nothing here measures time: the durations `check.sh` and
@@ -29,17 +32,27 @@ tests/no-std-run/an386/check.sh libm-math       # one of them
 tests/no-std-run/an386/check.sh selftest        # the check notices failures
 ```
 
-Each `RUN` line gives `MATCH` or `DIFF`. Exit 0 means all match, 1 means a
-difference, a missing line, a panic, a hard fault, a timeout or a failed
-build, and 2 means the check could not be set up. The backends run in
+Each `RUN` line gives `MATCH` or `DIFF`, or `FAIL` when both sides agree on a
+line without `ok=1`. Exit 0 means all match, 1 means a difference, a missing
+line, too few lines, a failed draw, a panic, a hard fault, a timeout or a
+failed build, and 2 means the check could not be set up. The backends run in
 parallel, limited by cores and available memory (`JOBS` overrides this). The
 header of `check.sh` lists the other environment variables. Build output goes
 to `target/` here.
 
+The check can be started from any directory. It ignores `CARGO_BUILD_TARGET`,
+`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and `CDPATH`, builds the host reference
+for the host's triple by name, and removes the image and the host program
+before building them, so that a file left by an earlier build is never run.
+
 `selftest` builds the floating-point image five more times, each broken on
 purpose by a `selftest-*` feature (panic, hard fault, endless loop, a changed
 `RUN` line, a missing `RUN` line), and expects the check to fail with the
-matching message.
+matching message. It then runs `selftest.sh`, which runs `check.sh` on a copy
+of the tree (under `target/`): from `/` and from `hardware/frdm-mcxa153`, with
+those environment variables set, with the image or host program left over from
+an earlier build and the new one elsewhere or silent, with the pie commands
+deleted, and with every draw reporting `ok=0`.
 
 ## That the FPU is used
 

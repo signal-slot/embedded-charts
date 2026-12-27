@@ -31,14 +31,15 @@ would use other maths code than the target.
 cd tests/no-std-run
 cargo run --release --bin host                                             # floating-point
 cargo run --release --bin host --no-default-features --features libm-math  # or another backend
-bash compare.sh <target-output> <host-output>
+bash compare.sh <target-output> <host-output> [<required>]
 bash compare-selftest.sh
 ```
 
 The backends are `floating-point` (default), `libm-math`, `fixed-point`,
-`integer-math` and `cordic-math`. Enable one. `floating-point` also enables the
-library's `anti-aliasing` and `smooth-curves`, which force that backend, so the
-`aa` family exists only there.
+`integer-math` and `cordic-math`. Enable one. The crate does not compile if the
+library selects another backend than the enabled feature names.
+`floating-point` also enables the library's `anti-aliasing` and `smooth-curves`,
+which force that backend, so the `aa` family exists only there.
 
 The host program needs `std`, so build only the library for a target:
 
@@ -75,6 +76,19 @@ field, a missing, extra or duplicate scenario, a missing or repeated `BEGIN` or
 `END`, a wrong count, `ok=0`, a panic, a malformed line and an output without
 scenarios, even if both files have the same fault. It ignores other lines, such
 as emulator messages.
+
+A scenario that is lost on both sides leaves two outputs that match. The optional
+third argument is a file of required scenarios that catches this, one per line:
+
+```text
+line_a
+aa_b floating-point
+```
+
+A second word, one of the five backend names, limits the line to outputs of that
+backend. `compare.sh` also prints `DIFF` for a required name that the host output
+does not have, for an unknown second word and for a file that names nothing.
+Without the third argument no name is required.
 
 ## Expected values
 

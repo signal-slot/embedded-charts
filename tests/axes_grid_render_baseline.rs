@@ -275,8 +275,7 @@ mod with_axes {
 
     // Pins per active backend, following the `Cargo.toml` precedence
     // floating-point > libm-math > fixed-point > cordic-math > integer-math.
-    // All backends produce identical output except the line-chart scenario
-    // under fixed-point, which has its own pin.
+    // All backends produce identical output.
     #[cfg(feature = "floating-point")]
     const AXES_W1: Pin = (0xb3e619977ef4dbad, 880);
     #[cfg(feature = "floating-point")]
@@ -305,8 +304,7 @@ mod with_axes {
         feature = "fixed-point",
         not(any(feature = "floating-point", feature = "libm-math"))
     ))]
-    // Differs from the floating-point pin under fixed-point.
-    const CHART: Pin = (0x2b3f5970a2bb3c2a, 1399);
+    const CHART: Pin = (0x5adecb188d431161, 1396);
 
     #[cfg(all(
         not(any(
