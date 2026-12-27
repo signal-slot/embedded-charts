@@ -50,6 +50,32 @@ pub(crate) fn axis_line_rect(a: Point, b: Point, width: u32) -> Option<Rectangle
     }
 }
 
+/// The part of `rect` to hand to a target with the bounding box `bounds`:
+/// `rect` itself, unless embedded-graphics cannot hold it.
+///
+/// It computes the bottom right corner in `i32`, and so does a display that
+/// clips fills. A rectangle that touches the last `i32` coordinate or has a
+/// side above `i32::MAX` is clipped to `bounds` instead; `None` if nothing is
+/// left of it.
+pub(crate) fn drawable_rect(rect: Rectangle, bounds: Rectangle) -> Option<Rectangle> {
+    const MAX: i64 = i32::MAX as i64;
+    let fits = |start: i32, len: u32| len as i64 <= MAX && start as i64 + len as i64 <= MAX;
+    let (at, size) = (rect.top_left, rect.size);
+    if fits(at.x, size.width) && fits(at.y, size.height) {
+        return Some(rect);
+    }
+    let clip = |start: i32, len: u32, low: i32, extent: u32| {
+        let end = (start as i64 + len as i64)
+            .min(low as i64 + extent as i64)
+            .min(MAX);
+        let start = start.max(low);
+        ((start as i64) < end).then(|| (start, (end - start as i64).min(MAX) as u32))
+    };
+    let (x, width) = clip(at.x, size.width, bounds.top_left.x, bounds.size.width)?;
+    let (y, height) = clip(at.y, size.height, bounds.top_left.y, bounds.size.height)?;
+    Some(Rectangle::new(Point::new(x, y), Size::new(width, height)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +180,33 @@ mod tests {
         assert_eq!(axis_line_rect(a, Point::new(8, 4), 2), None);
         assert_eq!(axis_line_rect(a, Point::new(4, 9), 1), None);
         assert_eq!(axis_line_rect(a, Point::new(1, 1), 3), None);
+    }
+
+    #[test]
+    fn drawable_rect_clips_only_what_does_not_fit() {
+        let rect = |x, y, w, h| Rectangle::new(Point::new(x, y), Size::new(w, h));
+        const MAX: i32 = i32::MAX;
+        let screen = rect(0, 0, 240, 240);
+        // Whatever fits is left alone, also off the target.
+        for r in [
+            rect(-5, -5, 500, 1),
+            rect(300, 0, 1, 1),
+            rect(MAX - 1, 0, 1, 1),
+            rect(i32::MIN, 0, MAX as u32, 1),
+        ] {
+            assert_eq!(drawable_rect(r, screen), Some(r));
+        }
+        assert_eq!(
+            drawable_rect(rect(-9, 7, u32::MAX, 2), screen),
+            Some(rect(0, 7, 240, 2))
+        );
+        assert_eq!(drawable_rect(rect(MAX, 0, 1, 1), screen), None);
+        // The last coordinate itself is out of reach.
+        let last = rect(MAX - 240, MAX - 240, 240, 240);
+        assert_eq!(
+            drawable_rect(rect(MAX - 1, MAX - 1, 5, 5), last),
+            Some(rect(MAX - 1, MAX - 1, 1, 1))
+        );
+        assert_eq!(drawable_rect(rect(MAX, MAX, 1, 1), last), None);
     }
 }

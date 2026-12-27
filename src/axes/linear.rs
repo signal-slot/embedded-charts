@@ -652,6 +652,9 @@ where
         return Ok(());
     };
     if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
+        let Some(rect) = crate::chart::axis_line::drawable_rect(rect, target.bounding_box()) else {
+            return Ok(());
+        };
         return target
             .fill_solid(&rect, style.color)
             .map_err(|_| crate::error::ChartError::RenderingError);
