@@ -14,9 +14,11 @@ use heapless::Vec;
 #[non_exhaustive]
 pub struct StreamingConfig {
     /// Buffer capacity for data points.
-    /// Has no effect: the capacity is the buffer's `N`.
+    /// Stored, but without effect: the capacity of a
+    /// [`UnifiedStreamingBuffer<N>`] is `N`, whatever this value is.
     pub buffer_capacity: usize,
-    /// Update interval in milliseconds. Not read.
+    /// Update interval in milliseconds.
+    /// Stored, but without effect: nothing reads it.
     pub update_interval: u32,
     /// Has no effect today: the value is stored, and nothing reads it to
     /// change the data.
@@ -32,8 +34,9 @@ pub struct StreamingConfig {
     /// It was meant as the maximum age of a data point in milliseconds (0 = no
     /// age limit). The points' timestamps are not stored.
     pub max_data_age: u32,
-    /// Enable auto-scaling of chart bounds. When off, a push leaves
-    /// [`bounds`](UnifiedStreamingBuffer::bounds) at their last value.
+    /// Enable auto-scaling of chart bounds. When off,
+    /// [`bounds`](UnifiedStreamingBuffer::bounds) is `None`: a push calculates
+    /// none, and switching this off drops those there were.
     pub auto_scale: bool,
     /// Fill level, in percent of the buffer's capacity, above which a push is
     /// refused with [`DataError::BufferFull`]. It is a limit, not a warning.
@@ -69,6 +72,9 @@ impl StreamingConfig {
     }
 
     /// Set `buffer_capacity`.
+    ///
+    /// Stored, but without effect. See
+    /// [`buffer_capacity`](Self::buffer_capacity).
     #[must_use]
     pub fn with_buffer_capacity(mut self, buffer_capacity: usize) -> Self {
         self.buffer_capacity = buffer_capacity;
@@ -76,6 +82,9 @@ impl StreamingConfig {
     }
 
     /// Set `update_interval`.
+    ///
+    /// Stored, but without effect. See
+    /// [`update_interval`](Self::update_interval).
     #[must_use]
     pub fn with_update_interval(mut self, update_interval: u32) -> Self {
         self.update_interval = update_interval;
@@ -318,14 +327,28 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     }
 
     /// Get current data bounds
+    ///
+    /// `None` without `auto_scale`, while no bounds have been calculated, and
+    /// while no point in the window has two coordinates that are numbers.
     pub fn bounds(&self) -> Option<crate::data::bounds::DataBounds<f32, f32>> {
         self.bounds
     }
 
     /// Update streaming configuration
     pub fn update_config(&mut self, config: StreamingConfig) {
+        let auto_scale_changed = self.config.auto_scale != config.auto_scale;
         self.config = config;
         self.config.bounds_exact = false;
+        // With `auto_scale` unchanged the bounds stay as they are.
+        if auto_scale_changed {
+            self.bounds = None;
+            if config.auto_scale {
+                if let Ok(bounds) = crate::data::bounds::calculate_bounds(self.buffer.iter()) {
+                    self.bounds = Some(bounds);
+                    self.config.bounds_exact = true;
+                }
+            }
+        }
     }
 
     /// Get current configuration
@@ -453,11 +476,14 @@ impl<const N: usize> Default for UnifiedStreamingBuffer<N> {
 /// # Size
 ///
 /// The pipeline holds up to 8 [`StreamingDataSource<N>`] **inline**, so it is
-/// large: about 27 KB at `N = 256` (3208 B per source) and about 3.9 KB at
-/// `N = 16`. Do not build it as a local on a small stack: put it in a
-/// `static` (for example behind a mutex) or use a small `N`. Prefer
-/// [`add_source_with`](Self::add_source_with) to [`add_source`](Self::add_source)
-/// so a source is never built on the caller's frame and moved in.
+/// large: 18352 B at `N = 256` (2184 B per source) and 2992 B at `N = 16`,
+/// with `Point2D` as `T` (`size_of` on `thumbv6m-none-eabi`, features
+/// `no_std`, `basic-charts`, `animations` and `floating-point`). Do not build
+/// it as a local on a small stack: put it in a `static` (for example behind a
+/// mutex) or use a small `N`. Prefer
+/// [`add_source_with`](Self::add_source_with) to
+/// [`add_source`](Self::add_source) so a source is never built on the caller's
+/// frame and moved in.
 pub struct StreamingDataPipeline<T: Copy + Clone + DataPoint, const N: usize> {
     /// Data sources feeding the pipeline
     sources: Vec<StreamingDataSource<N>, 8>,
@@ -475,7 +501,9 @@ pub struct StreamingDataPipeline<T: Copy + Clone + DataPoint, const N: usize> {
 pub struct PipelineConfig {
     /// Maximum number of data sources. At most 8 fit, whatever the value.
     pub max_sources: usize,
-    /// Synchronization mode for multiple sources. Not used.
+    /// Synchronization mode for multiple sources.
+    /// Stored, but without effect: no sources are synchronised. See
+    /// [`SyncMode`].
     pub sync_mode: SyncMode,
     /// Error recovery strategy
     pub error_recovery: ErrorRecovery,
@@ -486,14 +514,20 @@ pub struct PipelineConfig {
 }
 
 /// Synchronization mode for multiple data sources
+///
+/// The pipeline stores this value, but it has no effect: nothing is
+/// synchronised, whichever variant is set.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum SyncMode {
-    /// No synchronization - sources update independently
+    /// No synchronization - sources update independently. Stored, but without
+    /// effect: this is what happens with every variant.
     Independent,
-    /// Synchronize updates across all sources
+    /// Meant to synchronize updates across all sources. Stored, but without
+    /// effect: nothing is synchronised.
     Synchronized,
-    /// Use the fastest source as the master clock
+    /// Meant to use the fastest source as the master clock. Stored, but without
+    /// effect: nothing is synchronised.
     FastestMaster,
 }
 
@@ -549,6 +583,8 @@ impl PipelineConfig {
     }
 
     /// Set `sync_mode`.
+    ///
+    /// Stored, but without effect. See [`SyncMode`].
     #[must_use]
     pub fn with_sync_mode(mut self, sync_mode: SyncMode) -> Self {
         self.sync_mode = sync_mode;
@@ -639,7 +675,9 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     /// Equivalent to `add_source(StreamingDataSource::with_config(id, config))`
     /// (same index, same error when the pipeline is full) but the source is
     /// constructed in the pipeline's storage, so the caller's frame does not
-    /// hold a `StreamingDataSource<N>` (3208 B at `N = 256`) and the source is
+    /// hold a `StreamingDataSource<N>` (2184 B at `N = 256` on
+    /// `thumbv6m-none-eabi`, features `no_std`, `basic-charts`, `animations`
+    /// and `floating-point`) and the source is
     /// not moved from hop to hop. The source is not built at all when the
     /// pipeline is already full.
     pub fn add_source_with(&mut self, id: u32, config: SourceConfig) -> ChartResult<usize> {
