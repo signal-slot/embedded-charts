@@ -4,9 +4,18 @@ name: No-std Weekly Checks
 # no board). Each directory's README says what its check covers; an emulator
 # pass is not an on-board result.
 #
-# Left out on purpose: tests/no-std-run/sweep-data and tests/no-std-run/maths.
-# They report known differences until library patches land, so they would be red
-# every week. Add them here once those patches are in.
+# Left out on purpose, because they fail on current main and would be red every
+# week. Add each one here once it passes.
+# - tests/no-std-run/sweep-data: the linear and logarithmic scales give NaN for
+#   some finite ranges, and its sign bit differs from the host's
+#   (findings/sweep-data.md).
+# - tests/no-std-run/maths: every value matches, but NaN results differ in their
+#   sign or payload bits, which the check counts as a failure (exit status 3).
+# - tests/no-std-run/platform: CortexM0Platform draws some lines differently from
+#   embedded-graphics (its README.md has the patch).
+# tests/no-std-run/esp32-sweeps and hardware/qemu-esp32-m5stack are left out too:
+# Ubuntu has no package of the ESP32 emulator that they need.
+# hardware/qemu-an505 is not here because hardware.yml runs it.
 #
 # Not run on pull requests or on source changes, to keep the CI queue short.
 
@@ -113,6 +122,35 @@ jobs:
           minutes: 30
         - check: no-backend
           dir: tests/no-std-run/no-backend
+          run: ./check.sh
+          selftest: ./selftest.sh
+          targets: thumbv6m-none-eabi
+          packages: qemu-system-arm
+          minutes: 20
+        - check: sweep-place
+          dir: tests/no-std-run/sweep-place
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 25
+        - check: sweep-style
+          dir: tests/no-std-run/sweep-style
+          run: ./check.sh
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 20
+        # check.sh does not run the model tests.
+        - check: sweep-ops
+          dir: tests/no-std-run/sweep-ops
+          run: ./check.sh && cargo test --locked --features libm-math
+          selftest: ./check.sh --self-test
+          targets: thumbv6m-none-eabi, riscv32imac-unknown-none-elf
+          packages: qemu-system-arm qemu-system-misc
+          minutes: 20
+        - check: m0-full
+          dir: tests/no-std-run/m0-full
           run: ./check.sh
           selftest: ./selftest.sh
           targets: thumbv6m-none-eabi

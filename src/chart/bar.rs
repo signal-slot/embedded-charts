@@ -31,7 +31,12 @@
 //!   inside the draw area. 0 is drawn on the positive side of the baseline, or
 //!   on the negative side if there is no positive value but a negative one.
 //! - **NaN and infinite values**: no bar is drawn, its place stays empty, and
-//!   the value does not change the other bars.
+//!   the value does not change the other bars. A series with no finite value
+//!   draws only the background and returns `Ok`. The x values are not looked
+//!   at: the bars stand in the order of the series.
+//!
+//! Only an empty series makes `draw` return
+//! [`ChartError::InsufficientData`], and then nothing is painted.
 //!
 //! `AnimatedBarChart` draws the same way, with the range of the data of each
 //! frame.
@@ -90,28 +95,11 @@
 //! # Ok::<(), embedded_charts::error::ChartError>(())
 //! ```
 //!
-//! # Multi-Series Bar Charts
+//! # One series only
 //!
-//! ```rust
-//! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
-//!
-//! // Create multi-series data
-//! let mut multi_series: MultiSeries<Point2D, 8, 256> = MultiSeries::new();
-//! let series1 = data_points![(0.0, 10.0), (1.0, 15.0), (2.0, 12.0)];
-//! let series2 = data_points![(0.0, 8.0), (1.0, 18.0), (2.0, 14.0)];
-//!
-//! multi_series.add_series(series1)?;
-//! multi_series.add_series(series2)?;
-//!
-//! // Create chart with multiple colors
-//! let chart = BarChart::builder()
-//!     .bar_width(BarWidth::Auto)
-//!     .spacing(2)
-//!     .colors(&[Rgb565::BLUE, Rgb565::RED])
-//!     .build()?;
-//! # Ok::<(), embedded_charts::error::ChartError>(())
-//! ```
+//! `BarChart` draws a single data series: it cannot take a `MultiSeries`, so
+//! there are no grouped bars. For bars of several series stacked on each other
+//! use `AnimatedStackedBarChart` (feature `stacked-charts`).
 
 use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries};
@@ -213,9 +201,8 @@ pub struct BarChartStyle<C: PixelColor> {
     /// 16 colors are kept.
     ///
     /// With an empty list, `draw` returns
-    /// [`ChartError::InvalidConfiguration`] when it comes to draw a bar, after
-    /// the background has been painted. With an empty draw area (margins as
-    /// large as the viewport) there is no bar to draw and `draw` succeeds.
+    /// [`ChartError::InvalidConfiguration`] and paints nothing. When there is
+    /// no bar to draw (an empty draw area, or no finite value) `draw` succeeds.
     pub bar_colors: Vec<C, 16>,
     /// Width configuration for bars.
     ///
@@ -223,8 +210,8 @@ pub struct BarChartStyle<C: PixelColor> {
     pub bar_width: BarWidth,
     /// Spacing between bars in pixels.
     ///
-    /// This spacing is applied between individual bars and between groups
-    /// in multi-series charts.
+    /// The gap between one bar (with [`BarWidth::Percentage`], its slot) and
+    /// the next.
     pub spacing: u32,
     /// Optional border style for bars.
     ///
@@ -528,26 +515,14 @@ where
         };
         let step = step as i64 + self.style.spacing as i64;
 
-        // Nothing to draw in an empty draw area (viewport smaller than margins)
-        if draw_area.size.width == 0 || draw_area.size.height == 0 {
-            return Ok(());
-        }
-
         // Calculate positions and sizes for each bar. Positions are kept in i64
         // and every bar is clipped to the draw area, so no coordinate overflows
         // (the viewport corner may sit at the i32 limits) and no rectangle can
         // be wider or taller than the draw area.
-        let area_left = draw_area.top_left.x as i64;
-        let area_top = draw_area.top_left.y as i64;
-        // Sizes above i32::MAX cannot be converted to a Point by
-        // embedded-graphics, so the area is capped at i32::MAX.
-        let area_right =
-            (area_left + draw_area.size.width.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
-        let area_bottom =
-            (area_top + draw_area.size.height.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
-        if area_right <= area_left || area_bottom <= area_top {
+        let Some([area_left, area_top, area_right, area_bottom]) = Self::pixel_edges(draw_area)
+        else {
             return Ok(());
-        }
+        };
 
         // The value axis covers the finite values and zero.
         let (mut lowest, mut highest) = (0.0f32, 0.0f32);
@@ -615,6 +590,18 @@ where
         }
 
         Ok(())
+    }
+
+    /// The left, top, right and bottom edges of the pixels of `area` that a
+    /// bar can cover (right and bottom exclusive), or `None` if there is none.
+    fn pixel_edges(area: Rectangle) -> Option<[i64; 4]> {
+        let left = area.top_left.x as i64;
+        let top = area.top_left.y as i64;
+        // Sizes above i32::MAX cannot be converted to a Point by
+        // embedded-graphics, so the area is capped at i32::MAX.
+        let right = (left + area.size.width.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+        let bottom = (top + area.size.height.min(i32::MAX as u32) as i64).min(i32::MAX as i64);
+        (right > left && bottom > top).then_some([left, top, right, bottom])
     }
 
     /// How many of the `length` pixels of the value axis lie below zero, for an
@@ -725,6 +712,15 @@ where
             return Err(ChartError::InsufficientData);
         }
 
+        // Without a colour no bar can be drawn: say so before painting. Only a
+        // finite value in a draw area with pixels makes a bar.
+        if self.style.bar_colors.is_empty()
+            && Self::pixel_edges(config.margins.apply_to(viewport)).is_some()
+            && data.iter().any(|point| point.y().is_finite())
+        {
+            return Err(ChartError::InvalidConfiguration);
+        }
+
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
             // Clip to what an i32 coordinate can reach: embedded-graphics
@@ -746,9 +742,6 @@ where
             .draw(target)
             .map_err(|_| ChartError::RenderingError)?;
         }
-
-        // A series of NaN points only is an error, like an empty one
-        data.bounds()?;
 
         // Compute and draw each bar in turn
         self.draw_bars(target, data, config, viewport)
@@ -940,36 +933,6 @@ where
     pub fn orientation(&self) -> BarOrientation {
         self.base_chart.orientation()
     }
-
-    /// Interpolate between two data series based on animation progress
-    #[allow(dead_code)]
-    fn interpolate_data(
-        &self,
-        from_data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
-        to_data: &crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>,
-        progress: f32,
-    ) -> ChartResult<crate::data::series::StaticDataSeries<crate::data::point::Point2D, 256>> {
-        let mut result = crate::data::series::StaticDataSeries::new();
-
-        // Handle different data sizes by taking the minimum
-        let min_len = from_data.len().min(to_data.len());
-
-        for i in 0..min_len {
-            if let (Some(from_point), Some(to_point)) = (from_data.get(i), to_data.get(i)) {
-                let interpolated_x = from_point.x() + (to_point.x() - from_point.x()) * progress;
-                let interpolated_y = from_point.y() + (to_point.y() - from_point.y()) * progress;
-
-                result
-                    .push(crate::data::point::Point2D::new(
-                        interpolated_x,
-                        interpolated_y,
-                    ))
-                    .map_err(|_| crate::error::ChartError::MemoryFull)?;
-            }
-        }
-
-        Ok(result)
-    }
 }
 
 #[cfg(feature = "animations")]
@@ -1068,7 +1031,8 @@ where
         }
     }
 
-    /// Set the target frame rate
+    /// Has no effect: [`build`](Self::build) discards the frame rate, and the
+    /// chart draws one frame per call.
     pub fn frame_rate(mut self, fps: u32) -> Self {
         self.frame_rate = fps.clamp(1, 120);
         self
