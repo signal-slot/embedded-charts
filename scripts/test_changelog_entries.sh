@@ -266,6 +266,15 @@ expect "$work/out" '### Fixed' '' "<!-- commits: $listed_block -->" '- ```' '  a
   "<!-- commits: $indented_block -->" '- Output:' '  ```' '---------' '  ```'
 expect "$work/err"
 
+start_case "lines that are almost a marker"
+commit 'fix: typos' '' ' Changelog (breaking):' '- Gone.' '' '**Changelog:**' '' '- Bold.' '' '    Changelog:' '    - Squashed.'
+typo=$id
+run "$base"
+expect "$work/out"
+expect "$work/err" "$warning $typo has a line \" Changelog (breaking):\" that is not read as a marker" \
+  "$warning $typo has a line \"**Changelog:**\" that is not read as a marker" \
+  "$warning $typo has a line \"    Changelog:\" that is not read as a marker" "$none"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1

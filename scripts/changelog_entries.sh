@@ -180,6 +180,19 @@ awk -v ids="$ids" '
     }
   }
 
+  # Warns about a line that was probably meant as a marker.
+  function near_miss(i,    low, j) {
+    low = tolower(line[i])
+    if (low !~ /^(#+ )?[*_]*changelog ?(\(breaking( change)?\))? ?[*_]*:?[*_]*$/ &&
+        low !~ /^[ \t]+changelog ?\(breaking/ &&
+        line[i] !~ /^    Changelog:$/)
+      return
+    for (j = i + 1; j <= lines && blank(line[j]); j++)
+      ;
+    if (j <= lines && line[j] ~ /^[ \t]*[-*+][ \t]/)
+      warn("has a line \"" line[i] "\" that is not read as a marker")
+  }
+
   # Stores the entry that runs from line "first" to line "last".
   function store(first, last, breaking,    i, start, marker, text, key, dropped) {
     marker = breaking ? "Changelog (breaking):" : "Changelog:"
@@ -250,6 +263,8 @@ awk -v ids="$ids" '
         breaking = (line[i] != "Changelog:")
         continue
       }
+      if (!(i in fenced))
+        near_miss(i)
       if (!(i in fenced) && line[i] ~ /^BREAKING[ -]CHANGE(:|$)/)
         footer_seen = 1
       if (open && !(i in fenced) && trailer(line[i])) {
