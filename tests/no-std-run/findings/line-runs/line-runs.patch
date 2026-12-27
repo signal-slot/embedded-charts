@@ -1,0 +1,430 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 21:29:08 +0000
+Subject: [PATCH] perf: draw one-pixel lines as horizontal and vertical runs
+
+A segment one pixel wide went out as one draw_iter call. A display driver
+without a frame buffer opens an address window for every pixel of such a
+call, or for every group of pixels that it can join. Step along the segment
+as before, but send each horizontal or vertical run with one fill_solid
+call: the same pixels, with fewer windows.
+
+On a simulated ST7789 bus behind mipidsi, lines through flat, steep and
+noisy data need 46 to 77 % fewer windows. Wider and anti-aliased lines do
+not change. A chart drawn into a frame buffer needs more instructions than
+with one draw_iter call per segment.
+
+The draw-call limits of the tests change with it, and the draw= checksum of
+chart-bench does too, so build firmware and host reference from the same
+commit.
+
+Changelog:
+- **Line and curve charts with a line width of 1 need fewer display transfers on displays without a frame buffer.** Each horizontal or vertical run of a line goes out as one `fill_solid` call instead of single pixels in `draw_iter`. The pictures are unchanged. A `DrawTarget` that counts or records calls sees more `fill_solid` calls and no `draw_iter` calls for such lines.
+---
+ src/chart/line.rs                  | 26 ++++++++------
+ tests/axes_grid_draw_calls.rs      |  2 +-
+ tests/board_draw_calls.rs          | 16 +++++----
+ tests/chart_draw_call_counts.rs    | 10 +++---
+ tests/curve_backends_draw_calls.rs | 10 +++---
+ tests/everyday_data.rs             | 58 +++++++++++++++++++++++++++---
+ tests/line_thin_segments.rs        | 32 ++++++++++++++---
+ tests/smoothed_fill_draw_calls.rs  |  4 +--
+ tests/smoothed_line_draw_calls.rs  | 11 +++---
+ 9 files changed, 125 insertions(+), 44 deletions(-)
+
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 30d23f0..a679c86 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -673,14 +673,15 @@ where
+             .draw(target)
+     }
+ 
+-    /// Draw a segment one pixel wide: the pixels of the styled [`Line`], in the
+-    /// same order and also in one call.
++    /// Draw a segment one pixel wide: the pixels of the styled [`Line`], with one
++    /// `fill_solid` call per horizontal or vertical run.
+     ///
+-    /// The styled line keeps the state for a stroke of any width on the stack,
+-    /// about 300 bytes at the deepest point of a chart. The steps are written
+-    /// out because `Line::points` shares code with the styled line, which then
+-    /// needs more stack for wide segments. Out of line so that those do not pay
+-    /// for this one.
++    /// A display without a frame buffer sets an address window for each call, and
++    /// many drivers set one for each pixel of `draw_iter`.
++    ///
++    /// The styled line also keeps the state for a stroke of any width on the
++    /// stack, about 300 bytes at the deepest point of a chart. Out of line so that
++    /// wide segments do not pay for this one.
+     ///
+     /// [`stroke_width_for`] bounds the length, so nothing here overflows.
+     #[inline(never)]
+@@ -700,16 +701,19 @@ where
+             (dy, dx, step_y, step_x)
+         };
+         let (mut at, mut error) = (line.start, 0);
+-        target.draw_iter((0..=long).map(|_| {
++        let (mut first, mut last) = (at, at);
++        for _ in 0..=long {
+             if error > long {
++                target.fill_solid(&Rectangle::with_corners(first, last), color)?;
+                 at += across;
+                 error -= 2 * long;
++                first = at;
+             }
+-            let pixel = Pixel(at, color);
++            last = at;
+             at += along;
+             error += 2 * short;
+-            pixel
+-        }))
++        }
++        target.fill_solid(&Rectangle::with_corners(first, last), color)
+     }
+ 
+     /// Draw the line through `points` (screen coordinates), segment by
+diff --git a/tests/axes_grid_draw_calls.rs b/tests/axes_grid_draw_calls.rs
+index cb62976..8646d4f 100644
+--- a/tests/axes_grid_draw_calls.rs
++++ b/tests/axes_grid_draw_calls.rs
+@@ -233,5 +233,5 @@ fn line_axes_grid_legend_draw_calls() {
+             &mut t,
+         )
+         .unwrap();
+-    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 80, 650);
++    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 175, 330);
+ }
+diff --git a/tests/board_draw_calls.rs b/tests/board_draw_calls.rs
+index ed59381..96db156 100644
+--- a/tests/board_draw_calls.rs
++++ b/tests/board_draw_calls.rs
+@@ -8,11 +8,15 @@
+ //!
+ //! Measured (total_calls / draw_iter calls / draw_iter pixels / fill_contiguous
+ //! calls / fill_solid calls):
+-//! line 32 pts 128x64 BinaryColor: 31 / 31 / 214 px / 0 / 0
+-//! line 48 pts 320x240 Rgb565:     47 / 47 / 1367 px / 0 / 0
++//! line 32 pts 128x64 BinaryColor: 121 / 0 / 0 / 0 / 121 (214 px by fill_solid)
++//! line 48 pts 320x240 Rgb565:     326 / 0 / 0 / 0 / 326 (1367 px by fill_solid)
+ //! bar 6 Fixed(12) 128x64 Binary:   6 / 0 / 0 / 0 / 6 (1572 px by fill_solid)
+ //! bar 6 Fixed(12) 320x240 Rgb565:  6 / 0 / 0 / 0 / 6 (7932 px by fill_solid)
+ //!
++//! The lines are one pixel wide and go out as one fill per horizontal or vertical
++//! run. That is more calls than one `draw_iter` per segment, but fewer address
++//! windows on the panel.
++//!
+ //! A change that lowers a count should lower the bound in the same commit.
+ 
+ #![cfg(all(feature = "line", feature = "bar", feature = "floating-point"))]
+@@ -191,8 +195,8 @@ fn line_32_points_128x64_binary() {
+     check(
+         "line 32 128x64 BinaryColor",
+         line(32, BinaryColor::On, 128, 64),
+-        35,
+-        236,
++        133,
++        0,
+     );
+ }
+ 
+@@ -201,8 +205,8 @@ fn line_48_points_320x240_rgb565() {
+     check(
+         "line 48 320x240 Rgb565",
+         line(48, Rgb565::RED, 320, 240),
+-        52,
+-        1504,
++        359,
++        0,
+     );
+ }
+ 
+diff --git a/tests/chart_draw_call_counts.rs b/tests/chart_draw_call_counts.rs
+index 57ee93f..bc656c7 100644
+--- a/tests/chart_draw_call_counts.rs
++++ b/tests/chart_draw_call_counts.rs
+@@ -636,7 +636,7 @@ fn curve_draw_calls() {
+     chart
+         .draw(&wave(8), &ChartConfig::default(), full(128, 64), &mut t)
+         .unwrap();
+-    check("curve 8 points 128x64 BinaryColor", &t.counts, 56, 171);
++    check("curve 8 points 128x64 BinaryColor", &t.counts, 126, 0);
+ }
+ 
+ // -------------------------------------------------------------- heatmap
+@@ -778,9 +778,9 @@ fn line_axes_grid_legend_draw_calls() {
+         )
+         .unwrap();
+     report("  (line+axes+grid without legend)", &chart_only);
+-    // Measured: 1078 draw_iter pixels (88 calls), identical with default and
+-    // all features. Bound is the measurement plus ~2% headroom.
+-    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 1100);
++    // Measured: 382 draw_iter pixels (350 calls), identical with default and
++    // all features. Pixel bound is the measurement plus ~2% headroom.
++    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 350, 390);
+ }
+ 
+ // ------------------------------------------------------------ dashboard
+@@ -820,7 +820,7 @@ fn dashboard_two_panels_draw_calls() {
+         &mut t,
+     )
+     .unwrap();
+-    check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 29, 659);
++    check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 158, 0);
+ }
+ 
+ /// 2x2 `SimpleDashboard` on 320x240 with a bar chart, a gauge (radius 40,
+diff --git a/tests/curve_backends_draw_calls.rs b/tests/curve_backends_draw_calls.rs
+index 0c84665..2b19aaf 100644
+--- a/tests/curve_backends_draw_calls.rs
++++ b/tests/curve_backends_draw_calls.rs
+@@ -168,12 +168,12 @@ fn check(name: &str, c: &Counts, pins: Pins) {
+ // cordic-math > integer-math. `std`/`no_std` enable floating-point and win.
+ 
+ #[cfg(feature = "floating-point")]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (0, 0, 0, 0, 133, 172);
+ #[cfg(feature = "floating-point")]
+ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (0, 0, 0, 0, 133, 172);
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+ 
+@@ -182,7 +182,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+     not(feature = "libm-math"),
+     feature = "fixed-point"
+ ))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (0, 0, 0, 0, 133, 172);
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+@@ -196,7 +196,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+     not(feature = "fixed-point"),
+     feature = "cordic-math"
+ ))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (0, 0, 0, 0, 133, 172);
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+@@ -212,7 +212,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+     not(feature = "cordic-math"),
+     feature = "integer-math"
+ ))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (0, 0, 0, 0, 133, 172);
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+diff --git a/tests/everyday_data.rs b/tests/everyday_data.rs
+index 5be01f2..ebac4d8 100644
+--- a/tests/everyday_data.rs
++++ b/tests/everyday_data.rs
+@@ -150,6 +150,9 @@ struct Call {
+     color: Rgb565,
+     first: Point,
+     last: Point,
++    /// A `fill_solid` call: its first pixel is the top left one, whichever way the
++    /// line goes.
++    solid: bool,
+ }
+ 
+ #[derive(Default)]
+@@ -182,7 +185,12 @@ impl DrawTarget for Recorder {
+         let mut pixels = pixels.into_iter();
+         if let Some(Pixel(first, color)) = pixels.next() {
+             let last = pixels.last().map_or(first, |p| p.0);
+-            self.0.push(Call { color, first, last });
++            self.0.push(Call {
++                color,
++                first,
++                last,
++                solid: false,
++            });
+         }
+         Ok(())
+     }
+@@ -190,7 +198,12 @@ impl DrawTarget for Recorder {
+     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+         if let Some(last) = area.bottom_right() {
+             let first = area.top_left;
+-            self.0.push(Call { color, first, last });
++            self.0.push(Call {
++                color,
++                first,
++                last,
++                solid: true,
++            });
+         }
+         Ok(())
+     }
+@@ -265,8 +278,45 @@ fn xy(p: Point) -> (f64, f64) {
+     (f64::from(p.x), f64::from(p.y))
+ }
+ 
+-/// The vertices of a polyline that was drawn as one call per segment.
+-fn vertices(segments: &[Call]) -> Vec<(f64, f64)> {
++/// The segments of a polyline. A line one pixel wide is drawn as horizontal and
++/// vertical runs: within a segment the next run starts beside the last pixel, and
++/// a new segment starts on it.
++fn segments(calls: &[Call]) -> Vec<Call> {
++    let apart = |a: Point, b: Point| (a.x - b.x).abs().max((a.y - b.y).abs());
++    let mut out: Vec<Call> = Vec::new();
++    for call in calls {
++        let (mut first, mut last) = (call.first, call.last);
++        if call.solid {
++            let turned = match (out.last(), calls.get(1)) {
++                (Some(before), _) => apart(last, before.last) < apart(first, before.last),
++                (None, Some(next)) => {
++                    let to_next = |p| apart(p, next.first).min(apart(p, next.last));
++                    to_next(first) < to_next(last)
++                }
++                (None, None) => false,
++            };
++            if turned {
++                (first, last) = (last, first);
++            }
++            if let Some(before) = out.last_mut() {
++                if apart(first, before.last) == 1 {
++                    before.last = last;
++                    continue;
++                }
++            }
++        }
++        out.push(Call {
++            first,
++            last,
++            ..*call
++        });
++    }
++    out
++}
++
++/// The vertices of a polyline.
++fn vertices(calls: &[Call]) -> Vec<(f64, f64)> {
++    let segments = segments(calls);
+     let mut out: Vec<_> = segments.first().map(|s| xy(s.first)).into_iter().collect();
+     for (i, segment) in segments.iter().enumerate() {
+         assert_eq!(xy(segment.first), out[i], "segment {i} does not connect");
+diff --git a/tests/line_thin_segments.rs b/tests/line_thin_segments.rs
+index 7c25769..78202a3 100644
+--- a/tests/line_thin_segments.rs
++++ b/tests/line_thin_segments.rs
+@@ -1,5 +1,5 @@
+ //! A line one pixel wide draws the pixels of the styled `Line` of
+-//! embedded-graphics, in the same order and with one call per segment.
++//! embedded-graphics, with one `fill_solid` call per horizontal or vertical run.
+ 
+ #![cfg(feature = "line")]
+ 
+@@ -9,9 +9,19 @@ use embedded_graphics::{
+     primitives::{Line, PrimitiveStyle, Rectangle},
+ };
+ 
+-/// A display that keeps every call and its pixels in order.
++/// A display that keeps the pixels of every call.
+ #[derive(Default)]
+-struct Calls(Vec<Vec<Point>>);
++struct Calls {
++    iter: Vec<Vec<Point>>,
++    solid: Vec<Vec<Point>>,
++}
++
++/// All pixels, repeated ones too, in a fixed order.
++fn sorted(calls: &[Vec<Point>]) -> Vec<(i32, i32)> {
++    let mut all: Vec<_> = calls.iter().flatten().map(|p| (p.x, p.y)).collect();
++    all.sort_unstable();
++    all
++}
+ 
+ impl OriginDimensions for Calls {
+     fn size(&self) -> Size {
+@@ -27,7 +37,12 @@ impl DrawTarget for Calls {
+     where
+         I: IntoIterator<Item = Pixel<Rgb565>>,
+     {
+-        self.0.push(pixels.into_iter().map(|p| p.0).collect());
++        self.iter.push(pixels.into_iter().map(|p| p.0).collect());
++        Ok(())
++    }
++
++    fn fill_solid(&mut self, area: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
++        self.solid.push(area.points().collect());
+         Ok(())
+     }
+ }
+@@ -65,7 +80,14 @@ fn thin_segments_are_styled_lines() {
+                     .into_styled(PrimitiveStyle::with_stroke(Rgb565::BLUE, 1))
+                     .draw(&mut expected)
+                     .unwrap();
+-                assert_eq!(drawn.0, expected.0, "{a:?} to {b:?}");
++                assert!(drawn.iter.is_empty(), "{a:?} to {b:?}");
++                assert_eq!(
++                    sorted(&drawn.solid),
++                    sorted(&expected.iter),
++                    "{a:?} to {b:?}"
++                );
++                // One run per row or column of the shorter side.
++                assert_eq!(drawn.solid.len() as i32, w.min(h), "{a:?} to {b:?}");
+             }
+         }
+     }
+diff --git a/tests/smoothed_fill_draw_calls.rs b/tests/smoothed_fill_draw_calls.rs
+index 5c20178..d871fb3 100644
+--- a/tests/smoothed_fill_draw_calls.rs
++++ b/tests/smoothed_fill_draw_calls.rs
+@@ -169,8 +169,8 @@ fn smoothed_fill_anti_aliased_binary_128x64() {
+ }
+ 
+ // (draw_iter calls, draw_iter pixels, fill_solid, fill_contiguous), current code.
+-const EXPECT_BIN: (usize, usize, usize, usize) = (196, 2724, 0, 0);
+-const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
++const EXPECT_BIN: (usize, usize, usize, usize) = (108, 2437, 181, 0);
++const EXPECT_RGB: (usize, usize, usize, usize) = (300, 33882, 364, 0);
+ // The anti-aliased counts moved when `draw_aa_polyline_iter` switched to row
+ // spans (see `src/render/aa.rs`): the blended pixels between full runs are
+ // batched into fewer `draw_iter` calls, and the fully covered runs go out as
+diff --git a/tests/smoothed_line_draw_calls.rs b/tests/smoothed_line_draw_calls.rs
+index 024e49f..6e27a56 100644
+--- a/tests/smoothed_line_draw_calls.rs
++++ b/tests/smoothed_line_draw_calls.rs
+@@ -9,8 +9,9 @@
+ //! `InterpolationIter` (no interpolated point array). The counts are the
+ //! same as before that rewrite, when the points were first collected into an
+ //! array: the stroke and the area fill draw the same segments in the same
+-//! order, so the call split did not change. A later rewrite that keeps the
+-//! pixels identical may change it; update the numbers then, deliberately.
++//! order, so the call split did not change. Since then the stroke, one pixel wide,
++//! goes out as one `fill_solid` per horizontal or vertical run instead of one
++//! `draw_iter` per segment, with the same pixels.
+ 
+ #![cfg(all(feature = "line", feature = "floating-point"))]
+ 
+@@ -131,7 +132,7 @@ where
+     t.counts()
+ }
+ 
+-// Numbers before and after the streaming rewrite (unchanged):
++// Current numbers:
+ // [draw_iter, draw_iter pixels, fill_contiguous, fill_contiguous pixels,
+ //  fill_solid, fill_solid pixels]
+ 
+@@ -143,7 +144,7 @@ fn smoothed_line_128x64_binary_counts() {
+         .build()
+         .unwrap();
+     let got = count(128, 64, &chart);
+-    assert_eq!(got, [248, 653, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [0, 0, 0, 0, 342, 653], "observed {got:?}");
+ }
+ 
+ #[test]
+@@ -154,5 +155,5 @@ fn smoothed_line_320x240_rgb565_counts() {
+         .build()
+         .unwrap();
+     let got = count(320, 240, &chart);
+-    assert_eq!(got, [248, 2247, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [0, 0, 0, 0, 542, 2247], "observed {got:?}");
+ }
