@@ -1,0 +1,107 @@
+diff --git a/src/axes/scale.rs b/src/axes/scale.rs
+index 4371e1e..94d458b 100644
+--- a/src/axes/scale.rs
++++ b/src/axes/scale.rs
+@@ -1,5 +1,7 @@
+ //! Axis scale implementations for different transformation types
+ 
++use crate::axes::ticks::log_label;
++use crate::axes::traits::{fraction_label, AxisValue};
+ use crate::error::{ChartError, ChartResult};
+ use core::fmt::Debug;
+ 
+@@ -147,6 +149,10 @@ impl ScaleTransform for LinearScale {
+         } else if value.abs() >= 1000.0 {
+             let _ = write!(s, "{:.1}k", value / 1000.0);
+         } else if value.abs() >= 1.0 {
++            // "{:.0}" would show 2.5 as 2
++            if fraction_label(value).is_some() {
++                return value.format();
++            }
+             let _ = write!(s, "{value:.0}");
+         } else if value.abs() >= 0.01 {
+             let _ = write!(s, "{value:.2}");
+@@ -315,6 +321,16 @@ impl ScaleTransform for LogarithmicScale {
+     fn format_value(&self, value: f32) -> heapless::String<16> {
+         let mut s = heapless::String::new();
+ 
++        // One or two decimals would show 0.002 as "0.0". Powers of ten keep
++        // their "10^-3".
++        let power_of_ten = self.base == 10.0 && {
++            let log_value = value.log10();
++            (log_value - log_value.round()).abs() < 0.01
++        };
++        if value > 0.0 && value < 1.0 && !power_of_ten {
++            return log_label(value);
++        }
++
+         if self.base == 10.0 {
+             // For base 10, use scientific notation for round powers
+             #[cfg(feature = "std")]
+@@ -405,6 +421,15 @@ where
+     fn format_value(&self, value: f32) -> heapless::String<16> {
+         // Use default formatting for custom scales
+         let mut s = heapless::String::new();
++        // Two decimals would show 0.001 as "0.00"
++        let size = value.abs();
++        if value != 0.0 && size < 0.01 {
++            if value < 0.0 {
++                let _ = s.push('-');
++            }
++            let _ = s.push_str(&log_label(size));
++            return s;
++        }
+         let _ = write!(s, "{value:.2}");
+         s
+     }
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index 09f2ed9..b31d251 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -505,7 +505,7 @@ impl Default for LogTickGenerator {
+ /// Whole thousands are shortened ("5k"), other values are shown like
+ /// [`AxisValue::format`]. Values that would not fit, or that would lose their
+ /// digits, use an exponent ("1e15", "2.5e-8").
+-fn log_label(value: f32) -> heapless::String<16> {
++pub(crate) fn log_label(value: f32) -> heapless::String<16> {
+     let mut label = heapless::String::new();
+     if !value.is_finite() {
+         let _ = label.push_str("inf");
+diff --git a/tests/axis_scale_labels.rs b/tests/axis_scale_labels.rs
+new file mode 100644
+index 0000000..21870b1
+--- /dev/null
++++ b/tests/axis_scale_labels.rs
+@@ -0,0 +1,32 @@
++//! The label of a scale value must not say another value.
++
++use embedded_charts::axes::{
++    CustomScale, LinearScale, LogarithmicScale, ScaleConfig, ScaleTransform,
++};
++
++#[test]
++fn linear_scale_keeps_the_fraction_from_one_up() {
++    let scale = LinearScale::new(ScaleConfig::new(0.0, 10.0)).unwrap();
++    for (value, label) in [(2.5, "2.5"), (7.5, "7.5"), (-1.5, "-1.5"), (999.5, "999.5")] {
++        assert_eq!(scale.format_value(value), label);
++    }
++}
++
++#[test]
++fn logarithmic_scale_labels_below_one() {
++    let ten = LogarithmicScale::new(ScaleConfig::new(0.001, 1.0), 10.0).unwrap();
++    assert_eq!(ten.format_value(0.05), "0.05");
++    assert_eq!(ten.format_value(0.002), "0.002");
++    assert_eq!(ten.format_value(0.001), "10^-3");
++    let two = LogarithmicScale::new(ScaleConfig::new(0.001, 1.0), 2.0).unwrap();
++    assert_eq!(two.format_value(0.125), "0.125");
++    assert_eq!(two.format_value(0.001), "0.001");
++}
++
++#[test]
++fn custom_scale_labels_of_small_values() {
++    let scale = CustomScale::new(ScaleConfig::new(0.0, 0.01), Ok, Ok);
++    assert_eq!(scale.format_value(0.001), "0.001");
++    assert_eq!(scale.format_value(-0.004), "-0.004");
++    assert_eq!(scale.format_value(1.0e-8), "1e-8");
++}
