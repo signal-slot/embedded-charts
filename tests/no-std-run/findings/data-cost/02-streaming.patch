@@ -1,0 +1,248 @@
+diff --git a/src/data/streaming.rs b/src/data/streaming.rs
+index 48f6090..5fc058e 100644
+--- a/src/data/streaming.rs
++++ b/src/data/streaming.rs
+@@ -49,6 +49,10 @@ pub struct StreamingConfig {
+     /// the buffer does not grow. The buffer clears it whenever a config is
+     /// installed; it is false in every config built by this module.
+     bounds_exact: bool,
++    /// Every point in the window is valid and `x` never falls from one to the
++    /// next. Only meaningful with `bounds_exact`: whoever sets that sets this
++    /// too, and false is always safe. Here for the same reason.
++    x_rising: bool,
+ }
+ 
+ impl StreamingConfig {
+@@ -120,6 +124,7 @@ impl Default for StreamingConfig {
+             auto_scale: true,
+             memory_threshold: 100.0,
+             bounds_exact: false,
++            x_rising: false,
+         }
+     }
+ }
+@@ -303,6 +308,8 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
+     pub fn update_config(&mut self, config: StreamingConfig) {
+         self.config = config;
+         self.config.bounds_exact = false;
++        // `config` can come from another buffer
++        self.config.x_rising = false;
+     }
+ 
+     /// Get current configuration
+@@ -315,38 +322,73 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
+     ///
+     /// The result is always what `calculate_bounds` over the window gives,
+     /// or `None` when no point in the window is free of NaN coordinates.
+-    /// The cached bounds are extended with the new point; the window is
+-    /// rescanned only when they are not known to be exact, or when the
+-    /// evicted point lay on a bound (a tie included). An evicted point with a
+-    /// NaN coordinate never contributed to the bounds, so it causes no rescan.
++    /// The cached bounds are extended with the new point. If the evicted point
++    /// lay on a bound (a tie included), that bound is searched again: the
++    /// lowest `x` is the oldest one while `x` never falls, and a search for a
++    /// `y` bound ends at the first point that also lies on it. An evicted
++    /// point with a NaN coordinate never contributed to the bounds.
+     fn update_bounds(&mut self, added: Point2D, evicted: Option<Point2D>) {
+-        // A NaN never compares equal, so NaN points are skipped like
+-        // `calculate_bounds` skips them.
+-        #[allow(clippy::eq_op)]
+-        let valid = |p: &Point2D| p.x == p.x && p.y == p.y;
+-        if let (true, Some(mut b)) = (self.config.bounds_exact, self.bounds) {
+-            let on_bound = evicted.is_some_and(|e| {
+-                valid(&e) && (e.x == b.min_x || e.x == b.max_x || e.y == b.min_y || e.y == b.max_y)
+-            });
+-            if !on_bound {
+-                if valid(&added) {
+-                    b.expand_to_include(&added);
+-                    self.bounds = Some(b);
++        let (true, Some(mut b)) = (self.config.bounds_exact, self.bounds) else {
++            return self.rescan_bounds();
++        };
++        let added = Some(added).filter(is_valid);
++        // While `x` never falls, the newest `x` is the highest
++        self.config.x_rising &= added.is_some_and(|p| p.x >= b.max_x);
++        if let Some(e) = evicted.filter(is_valid) {
++            if e.x == b.min_x || e.x == b.max_x {
++                let oldest = self.buffer.iter().next();
++                match oldest {
++                    Some(oldest) if self.config.x_rising => {
++                        if e.x == b.max_x {
++                            // Every `x` before the newest is the same
++                            b.max_x = oldest.x;
++                        }
++                        b.min_x = oldest.x;
++                    }
++                    _ => return self.rescan_bounds(),
++                }
++            }
++            for (bound, highest) in [(&mut b.min_y, false), (&mut b.max_y, true)] {
++                if e.y == *bound {
++                    match self.extreme_y(*bound, highest) {
++                        Some(y) => *bound = y,
++                        None => return self.rescan_bounds(),
++                    }
+                 }
+-                return;
+             }
+         }
+-        match crate::data::bounds::calculate_bounds(self.buffer.iter()) {
+-            Ok(bounds) => {
+-                self.bounds = Some(bounds);
+-                self.config.bounds_exact = true;
++        if let Some(added) = added {
++            b.expand_to_include(&added);
++        }
++        self.bounds = Some(b);
++    }
++
++    /// The first lowest or highest `y` in the window. No stored `y` lies beyond
++    /// `bound`, except the newest, which the caller adds.
++    fn extreme_y(&self, bound: f32, highest: bool) -> Option<f32> {
++        let mut best = None;
++        for p in self.buffer.iter().filter(is_valid) {
++            if p.y == bound {
++                return Some(p.y);
+             }
+-            // The only error is a window without a valid point: no bounds.
+-            Err(_) => {
+-                self.bounds = None;
+-                self.config.bounds_exact = false;
++            if best.is_none_or(|y| if highest { p.y > y } else { p.y < y }) {
++                best = Some(p.y);
+             }
+         }
++        best
++    }
++
++    /// Calculate the bounds from every point in the window
++    fn rescan_bounds(&mut self) {
++        // The only error is a window without a valid point: no bounds.
++        self.bounds = crate::data::bounds::calculate_bounds(self.buffer.iter()).ok();
++        self.config.bounds_exact = self.bounds.is_some();
++        let mut last_x = f32::NEG_INFINITY;
++        self.config.x_rising = self.buffer.iter().all(|p| {
++            let rising = is_valid(&p) && p.x >= last_x;
++            last_x = p.x;
++            rising
++        });
+     }
+ 
+     /// Update latency metrics
+@@ -386,6 +428,12 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
+     }
+ }
+ 
++/// Whether the bounds count the point: `calculate_bounds` skips a point with a
++/// NaN coordinate
++fn is_valid(point: &Point2D) -> bool {
++    !point.x.is_nan() && !point.y.is_nan()
++}
++
+ impl<const N: usize> Default for UnifiedStreamingBuffer<N> {
+     fn default() -> Self {
+         Self::new()
+diff --git a/src/memory.rs b/src/memory.rs
+index e0d7c4a..46a4133 100644
+--- a/src/memory.rs
++++ b/src/memory.rs
+@@ -171,9 +171,9 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
+     /// Get an iterator over the current items
+     pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
+         let start_idx = if self.full { self.head } else { 0 };
+-        let len = self.buffer.len();
+-
+-        (0..len).map(move |i| self.buffer[(start_idx + i) % N])
++        // Two runs instead of `% N` per item, a division where `N` is no power of 2
++        let (newer, older) = self.buffer.split_at(start_idx);
++        older.iter().chain(newer).copied()
+     }
+ 
+     /// Update memory statistics
+diff --git a/tests/streaming_bounds_rising_x.rs b/tests/streaming_bounds_rising_x.rs
+new file mode 100644
+index 0000000..9ea381a
+--- /dev/null
++++ b/tests/streaming_bounds_rising_x.rs
+@@ -0,0 +1,81 @@
++//! `UnifiedStreamingBuffer::bounds` equals `calculate_bounds` over the window,
++//! bit for bit, for time series with glitches, and the data come in time order.
++
++use embedded_charts::data::bounds::calculate_bounds;
++use embedded_charts::data::streaming::{StreamingConfig, UnifiedStreamingBuffer};
++use embedded_charts::data::Point2D;
++
++fn noise(seed: &mut u32) -> u32 {
++    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++    *seed >> 8
++}
++
++fn bits(p: &Point2D) -> (u32, u32) {
++    (p.x.to_bits(), p.y.to_bits())
++}
++
++fn run<const N: usize>(seed: &mut u32, glitch_every: u32) {
++    let mut buffer = UnifiedStreamingBuffer::<N>::new();
++    let mut all = Vec::new();
++    let mut x = -20.0f32;
++    let shape = noise(seed) % 4;
++    // With 1 the series has a constant `x`
++    let steps = 1 + noise(seed) % 3;
++    for i in 0..5 * N + 40 {
++        x += (noise(seed) % steps) as f32;
++        let y = match shape {
++            0 => (noise(seed) % 100) as f32 - 50.0,
++            1 => 7.0,
++            2 => i as f32,
++            _ => [0.0, -0.0][noise(seed) as usize % 2],
++        };
++        let mut point = Point2D::new(x, y);
++        if noise(seed).is_multiple_of(glitch_every) {
++            match noise(seed) % 6 {
++                0 => point.x = f32::NAN,
++                1 => point.y = f32::NAN,
++                2 => point.x -= 5.0,
++                3 => point.x = if x == 0.0 { -0.0 } else { 1e9 },
++                4 => {
++                    let auto_scale = noise(seed).is_multiple_of(2);
++                    buffer.update_config(StreamingConfig::new().with_auto_scale(auto_scale));
++                }
++                _ => {
++                    buffer.clear();
++                    all.clear();
++                }
++            }
++        }
++        buffer.push(point).unwrap();
++        all.push(point);
++
++        let window = &all[all.len().saturating_sub(N)..];
++        assert!(buffer.data().map(|p| bits(&p)).eq(window.iter().map(bits)));
++        if !buffer.config().auto_scale {
++            continue;
++        }
++        let expected = calculate_bounds(window.iter().copied()).ok();
++        let all_bits = |b: embedded_charts::data::DataBounds<f32, f32>| {
++            [b.min_x, b.max_x, b.min_y, b.max_y].map(f32::to_bits)
++        };
++        assert_eq!(
++            buffer.bounds().map(all_bits),
++            expected.map(all_bits),
++            "push {i}"
++        );
++    }
++}
++
++#[test]
++fn bounds_equal_a_full_scan_after_every_push() {
++    let mut seed = 3;
++    for glitch_every in [u32::MAX, 40, 7, 2] {
++        for _ in 0..40 {
++            run::<1>(&mut seed, glitch_every);
++            run::<2>(&mut seed, glitch_every);
++            run::<7>(&mut seed, glitch_every);
++            run::<32>(&mut seed, glitch_every);
++            run::<100>(&mut seed, glitch_every);
++        }
++    }
++}
