@@ -1274,6 +1274,9 @@ where
             } else {
                 black
             };
+            // Copies here and in `colors` let builds without a title drop
+            // the text code and the font.
+            let title = title.clone();
             let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
 
             let title_x = viewport
@@ -1283,7 +1286,7 @@ where
             let title_y = viewport.top_left.y.saturating_add(15);
 
             Text::with_alignment(
-                title,
+                &title,
                 Point::new(title_x, title_y),
                 text_style,
                 Alignment::Center,
@@ -1378,14 +1381,15 @@ where
     }
 
     /// Set slice colors
-    pub fn colors(mut self, colors: &[C]) -> Self {
-        self.style.colors.clear();
+    pub fn colors(self, colors: &[C]) -> Self {
+        let mut style = self.style;
+        style.colors.clear();
         for &color in colors {
-            if self.style.colors.push(color).is_err() {
+            if style.colors.push(color).is_err() {
                 break; // Reached capacity
             }
         }
-        self
+        Self { style, ..self }
     }
 
     /// Set the starting angle in degrees; see [`PieChartStyle::start_angle`]
