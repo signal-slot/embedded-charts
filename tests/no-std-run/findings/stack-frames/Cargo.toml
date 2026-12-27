@@ -3,7 +3,7 @@ name = "stack-frames"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Finding: stack taken by the fixed-point conversions of line charts and by the rotation of sort_by_x, on the host and on emulated Arm and RISC-V"
+description = "Finding: stack taken by the rotation of sort_by_x, on the host and on emulated Arm and RISC-V"
 
 [lib]
 test = false
@@ -21,11 +21,6 @@ test = false
 bench = false
 
 [[bin]]
-name = "size_line"
-test = false
-bench = false
-
-[[bin]]
 name = "size_sort"
 test = false
 bench = false
@@ -33,8 +28,7 @@ bench = false
 # `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
 # no_std, and one maths backend can be chosen.
 [dependencies]
-embedded-charts = { path = "../../../..", default-features = false, features = ["line", "scatter", "gauge", "error-bars"] }
-embedded-graphics = { version = "0.8", default-features = false }
+embedded-charts = { path = "../../../..", default-features = false }
 
 [target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
 cortex-m = "0.7"
