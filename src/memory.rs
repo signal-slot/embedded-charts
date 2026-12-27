@@ -73,11 +73,23 @@ impl MemoryStats {
     }
 
     /// Get memory utilization as a percentage
+    ///
+    /// Exactly 100.0 if `used` equals `total_allocated`, and above 100.0 only
+    /// if `used` is larger.
     pub fn utilization_percent(&self) -> f32 {
         if self.total_allocated == 0 {
-            0.0
+            return 0.0;
+        }
+        // Rounding takes some full or nearly full sizes from about 5 MB to
+        // 100.00001 or 99.99999.
+        if self.used == self.total_allocated {
+            return 100.0;
+        }
+        let percent = (self.used as f32 * 100.0) / self.total_allocated as f32;
+        if self.used < self.total_allocated {
+            percent.min(100.0)
         } else {
-            (self.used as f32 * 100.0) / self.total_allocated as f32
+            percent
         }
     }
 
