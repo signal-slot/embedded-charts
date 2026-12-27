@@ -3,9 +3,10 @@
 # function stops being right for large x, and compares with the limits below.
 # Host only; no std/alloc/no_std in the library.
 #
-#   check.sh           about 5 minutes on 4 cores
+#   check.sh           4.5 to 6 minutes on 4 cores, longer on a slow or busy machine
 #
 # LARGE_X_TIMEOUT: time limit of each backend's run in seconds (default 1800).
+# No more jobs run at once than there are cores.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -75,17 +76,152 @@ expected() {
     done
 }
 
-# Build everything first: a failed build must not leave an old program to run.
-for b in $backends; do
-    rm -f "$target/$b/release/large-x-charts"
-    cargo build --release --locked --quiet --features "$b" --target-dir "$target/$b"
+# Every process is started with setsid, so that it leads its own process group
+# and stopping the group also stops what it started (cargo's compilers).
+declare -A job=()   # pid of a running build or case: "backend case"
+declare -A clock=() # backend: pid that exits when the backend's time is up
+
+# Signals until the process is gone. Just after the fork the child is still this
+# shell: it has no group of its own yet, and a signal can be lost at its exec.
+stop() {
+    local signal=TERM tries=0
+    while kill -0 "$1" 2>/dev/null; do
+        kill -s "$signal" -- "-$1" 2>/dev/null || kill -s "$signal" "$1" 2>/dev/null || true
+        sleep 0.1
+        tries=$((tries + 1))
+        [ "$tries" -lt 50 ] || signal=KILL
+    done
+}
+# A child that is signalled before its exec runs the traps below. It must only
+# exit: $$ is still the script's pid there.
+stop_all() {
+    [ "$BASHPID" = "$$" ] || return 0
+    local pid
+    for pid in "${!job[@]}" "${clock[@]}"; do stop "$pid"; done
+    wait
+}
+interrupted() {
+    [ "$BASHPID" = "$$" ] || exit 143
+    trap '' INT TERM HUP
+    stop_all
+    trap - EXIT "$1"
+    kill -s "$1" $$
+}
+trap stop_all EXIT
+for signal in INT TERM HUP; do
+    # shellcheck disable=SC2064 # the signal name is meant to expand now
+    trap "interrupted $signal" "$signal"
 done
 
-declare -A pids
+# Waits until one of the processes $@ has ended; sets the caller's pid and
+# status. Not `wait -n`: bash 5.2 can lose a child that ends together with
+# others ("no such job").
+await() {
+    while true; do
+        for pid in "$@"; do
+            kill -0 "$pid" 2>/dev/null && continue
+            status=0
+            wait "$pid" || status=$?
+            return
+        done
+        sleep 0.1
+    done
+}
+
+cores=$(nproc)
+
+# Build everything first: a failed build must not leave an old program to run.
+# Link-time optimisation makes the slowest case about a quarter faster.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+declare -A broken=() # backend: exit status of its failed build or run
+build_status=0
+reap_build() {
+    local pid status
+    await "${!job[@]}"
+    if [ "$status" -ne 0 ]; then
+        broken[${job[$pid]}]=$status
+        build_status=$status
+    fi
+    unset "job[$pid]"
+}
 for b in $backends; do
-    timeout "$limit" "$target/$b/release/large-x-charts" >"$target/$b.out" &
-    pids[$b]=$!
+    while [ "${#job[@]}" -ge "$cores" ]; do reap_build; done
+    rm -f "$target/$b/release/large-x-charts" "$target/$b.out" "$target/$b".*.out
+    setsid cargo build --release --locked --quiet --features "$b" --target-dir "$target/$b" \
+        --jobs $((cores > 5 ? cores / 5 : 1)) </dev/null &
+    job[$!]=$b
 done
+while [ "${#job[@]}" -gt 0 ]; do reap_build; done
+
+# One job per backend, case and kind of x, so that all cores stay busy to the
+# end. The cases are those of CASES in src/main.rs; one that is missing here or
+# there makes the comparison with the table fail.
+cases=$(sed -n '/^const CASES/,/^];/s/^ *("\([a-z0-9_]*\)",.*/\1/p' src/main.rs)
+# A job is "case:x". In the order the results are printed; no_x has no x.
+parts=()
+for c in $cases; do parts+=("$c:whole" "$c:tenth"); done
+parts+=(no_x:whole)
+# The slowest jobs go first: all of hit_test's large x takes the longest.
+slow="hit_test:whole hit_test:tenth zoom_pan_hit_test:whole screen_to_data:whole"
+order=$slow
+for p in "${parts[@]}"; do
+    [[ " $slow " == *" $p "* ]] || order+=" $p"
+done
+queue=()
+declare -A left=() # backend: jobs not yet finished
+for p in $order; do
+    for b in $backends; do
+        queue+=("$b $p")
+        left[$b]=$((${left[$b]-0} + 1))
+    done
+done
+
+# Waits for one case or one clock to end.
+reap_run() {
+    local pid status b other
+    await "${!job[@]}" "${clock[@]}"
+    if [ -n "${job[$pid]-}" ]; then
+        b=${job[$pid]% *}
+        unset "job[$pid]"
+    else
+        for b in "${!clock[@]}"; do
+            [ "${clock[$b]}" != "$pid" ] || break
+        done
+        unset "clock[$b]"
+    fi
+    if [ "$status" -eq 0 ]; then
+        left[$b]=$((left[$b] - 1))
+        # A finished backend's clock must not run out later.
+        if [ "${left[$b]}" -eq 0 ] && [ -n "${clock[$b]-}" ]; then
+            stop "${clock[$b]}"
+            unset "clock[$b]"
+        fi
+        return 0
+    fi
+    [ -z "${broken[$b]-}" ] || return 0
+    # The backend's run has failed or its time is up: stop the rest of it.
+    broken[$b]=$status
+    for other in "${!job[@]}"; do
+        [ "${job[$other]% *}" != "$b" ] || stop "$other"
+    done
+}
+
+for entry in "${queue[@]}"; do
+    b=${entry% *}
+    p=${entry#* }
+    while [ "${#job[@]}" -ge "$cores" ]; do reap_run; done
+    [ -z "${broken[$b]-}" ] || continue
+    if [ -z "${clock[$b]-}" ]; then
+        setsid timeout "$limit" sleep infinity </dev/null &
+        clock[$b]=$!
+    fi
+    LARGE_X_STEP=${p#*:} setsid "$target/$b/release/large-x-charts" "${p%:*}" \
+        </dev/null >"$target/$b.$p.out" &
+    job[$!]=$entry
+done
+while [ "${#job[@]}" -gt 0 ]; do reap_run; done
+stop_all
+clock=()
 
 failed=0
 fail() {
@@ -96,13 +232,18 @@ fail() {
 n=0
 for b in $backends; do
     n=$((n + 1))
-    status=0
-    wait "${pids[$b]}" || status=$?
-    if [ "$status" -ne 0 ]; then
-        fail "$b" "the run failed or timed out (status $status)"
+    if [ -n "${broken[$b]-}" ]; then
+        fail "$b" "the build or run failed or timed out (status ${broken[$b]})"
         continue
     fi
+    # The BACKEND line once, then the results in the order of CASES.
     out=$target/$b.out
+    {
+        head -n 1 "$target/$b.no_x:whole.out"
+        for p in "${parts[@]}"; do
+            grep -v '^BACKEND ' "$target/$b.$p.out" || true
+        done
+    } >"$out"
     echo "== $b"
     cat "$out"
     grep -Eqx "BACKEND .* provider=embedded_charts::math::backends::$(provider "$b")" "$out" ||
@@ -114,6 +255,7 @@ done
 
 if [ "$failed" -ne 0 ]; then
     echo "large-x-charts: FAILED" >&2
-    exit 1
+    # A failed build keeps cargo's exit status.
+    exit $((build_status ? build_status : 1))
 fi
 echo "large-x-charts: PASS"
