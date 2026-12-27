@@ -237,6 +237,9 @@
 //!
 //! ## Display-Specific Optimizations
 //!
+//! ### Displays with two colors
+//! - [`TwoColorPreset`] gives settings with which chart data can be seen
+//!
 //! ### OLED Displays
 //! - Use dark themes to save power
 //! - Avoid large filled areas
@@ -257,9 +260,11 @@ pub mod fonts;
 pub mod gradient;
 pub mod line;
 pub mod themes;
+mod two_color;
 
 pub use colors::*;
 pub use fonts::*;
 pub use gradient::*;
 pub use line::*;
 pub use themes::*;
+pub use two_color::TwoColorPreset;
