@@ -216,6 +216,14 @@ for arguments in '' --all; do
   [ "$status" -eq 2 ] || fail "'$arguments': exit status $status"
 done
 
+start_case "text inside an entry that looks like a trailer"
+commit 'fix: wrapped' '' 'Changelog:' '- Works on' 'Cortex-M0: again.' '- Second.' 'Built-in: fonts too.' '' "$co"
+wrapped=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $wrapped -->" '- Works on' 'Cortex-M0: again.' \
+  '- Second.' 'Built-in: fonts too.'
+expect "$work/err"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1
