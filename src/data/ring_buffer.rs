@@ -234,6 +234,15 @@ fn same(a: f32, b: f32) -> bool {
     a == b || (a.is_nan() && b.is_nan())
 }
 
+/// `+0.0` for a zero of either sign, any other value unchanged.
+///
+/// Which zero `f32::min` and `f32::max` keep is unspecified and differs between
+/// targets, so the sign of a cached bound depends on the target and on the
+/// order of the points. Apply this wherever a cached bound leaves the buffer.
+fn positive_zero(value: f32) -> f32 {
+    value + 0.0
+}
+
 /// The bounds together with the way to recompute them.
 ///
 /// `push` and `pop` are generic over the point type and cannot read `f32`
@@ -672,7 +681,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// If every point came in through [`push_point`](RingBuffer::push_point), these are
     /// exactly the bounds of the stored points: they shrink when a point on a
     /// bound is overwritten or popped. NaN coordinates are ignored; a bound is
-    /// NaN only while no point has a number in that coordinate.
+    /// NaN only while no point has a number in that coordinate. A bound of zero
+    /// is always `+0.0`, also if the points hold `-0.0`.
     ///
     /// Points added with [`push`](Self::push) or [`extend`](Self::extend) do
     /// not extend the bounds, so stored points can lie outside them. When a
@@ -683,14 +693,15 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// `None` when tracking is off, when the buffer is empty, or when no point
     /// came in through `push_point` since it was last empty.
     pub fn bounds(&self) -> Option<crate::data::bounds::DataBounds<f32, f32>> {
-        self.bounds
-            .as_ref()
-            .map(|tracked| crate::data::bounds::DataBounds {
-                min_x: tracked.cache.bounds.min_x,
-                max_x: tracked.cache.bounds.max_x,
-                min_y: tracked.cache.bounds.min_y,
-                max_y: tracked.cache.bounds.max_y,
-            })
+        self.bounds.as_ref().map(|tracked| {
+            let kept = &tracked.cache.bounds;
+            crate::data::bounds::DataBounds {
+                min_x: positive_zero(kept.min_x),
+                max_x: positive_zero(kept.max_x),
+                min_y: positive_zero(kept.min_y),
+                max_y: positive_zero(kept.max_y),
+            }
+        })
     }
 
     /// Get performance statistics
