@@ -2431,6 +2431,101 @@ mod tests {
         assert_eq!(isqrt(u64::MAX), u32::MAX as u64);
     }
 
+    /// To the bit, sign of zero included, and NaN where `%` gives NaN.
+    #[test]
+    fn test_rem_360_is_the_remainder() {
+        let check = |v: f32| {
+            for v in [v, -v] {
+                let (got, want) = (rem_360(v), v % 360.0);
+                assert!(
+                    got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan(),
+                    "{v:e}: {got:e} instead of {want:e}"
+                );
+            }
+        };
+        for i in 0..20_000 {
+            check(i as f32 * 0.37);
+            check(i as f32 * 90.0);
+        }
+        for bits in (0..=f32::INFINITY.to_bits()).step_by(99_991) {
+            check(f32::from_bits(bits));
+        }
+        for v in [
+            359.999_97,
+            360.0,
+            720.0,
+            1440.0,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NAN,
+        ] {
+            check(v);
+        }
+    }
+
+    /// The limit is `isqrt(LIMIT / length²) - 1`, also for lines so long that
+    /// their squared length does not fit in `u32`.
+    #[test]
+    fn test_stroke_width_limit() {
+        for length in [
+            0i32,
+            1,
+            7,
+            100,
+            5000,
+            23_170,
+            23_171,
+            46_341,
+            65_536,
+            1 << 30,
+        ] {
+            let length2 = (length as u64 * length as u64).max(1);
+            let limit = isqrt(i32::MAX as u64 / 4 / length2).saturating_sub(1) as u32;
+            for width in [0, 1, 8, limit.saturating_sub(1), limit, limit + 1, u32::MAX] {
+                assert_eq!(
+                    stroke_width(width, Point::zero(), Point::new(0, length)),
+                    width.min(limit),
+                    "length {length} width {width}"
+                );
+            }
+        }
+    }
+
+    /// Only a segment without length, or one pixel in the wrong direction, is
+    /// turned, and a segment without length on a diagonal is kept.
+    #[test]
+    fn test_across_the_ring_keeps_diagonal_and_longer_segments() {
+        let center = Point::new(100, 100);
+        for (x, y) in [(50, 50), (-50, 50), (50, -50), (-50, -50)] {
+            let a = center + Point::new(x, y);
+            assert_eq!(across_the_ring(center, a, a), a);
+        }
+        let right = center + Point::new(80, 3);
+        for (dx, dy, turned) in [
+            (0, 0, true),
+            (1, 0, true),
+            (-1, 0, true),
+            (2, 0, false),
+            (0, 1, false),
+        ] {
+            let b = right + Point::new(dx, dy);
+            let want = if turned { right + Point::new(0, 1) } else { b };
+            assert_eq!(across_the_ring(center, right, b), want, "{dx} {dy}");
+        }
+        let below = center + Point::new(3, 80);
+        for (dx, dy, turned) in [
+            (0, 0, false),
+            (0, 1, true),
+            (0, -1, true),
+            (0, 2, false),
+            (1, 0, false),
+        ] {
+            let b = below + Point::new(dx, dy);
+            let want = if turned { below } else { b };
+            assert_eq!(across_the_ring(center, below, b), want, "{dx} {dy}");
+        }
+    }
+
     #[test]
     fn test_direction_on_axes_is_exact() {
         let one = DIRECTION_SCALE as i32;
@@ -2695,10 +2790,21 @@ mod tests {
                 let Some(stroke) = chart.arc_stroke(index) else {
                     continue;
                 };
-                for k in 0..stroke.segments {
-                    let from = stroke.point(center, radius, k);
-                    let mut to = stroke.point(center, radius, k + 1);
-                    if stroke.segments == 1 {
+                // A short zone about a pixel long on a small ring is one
+                // segment from its first end point to its last.
+                let mut segments = stroke.segments;
+                let mut length = 1;
+                if !stroke.background && radius < 24 && (2..=20).contains(&segments) {
+                    let a = stroke.point(center, radius, 0);
+                    let b = stroke.point(center, radius, segments);
+                    if a == b || across_the_ring(center, a, b) != b {
+                        (segments, length) = (1, segments);
+                    }
+                }
+                for k in 0..segments {
+                    let from = stroke.point(center, radius, k * length);
+                    let mut to = stroke.point(center, radius, (k + 1) * length);
+                    if segments == 1 {
                         to = across_the_ring(center, from, to);
                     }
                     Line::new(from, to)
@@ -2835,6 +2941,21 @@ mod tests {
                 }
             }
             assert!(lit > 100_000, "{lit}");
+        }
+
+        /// Gauges so small that most segments are about a pixel long: only
+        /// an arc drawn as a single segment is turned across the ring.
+        #[test]
+        fn test_arc_segments_match_lines_for_small_gauges() {
+            for gauge_type in TYPES.into_iter().chain([GaugeType::Custom {
+                start_angle: -16.0,
+                end_angle: -3.0,
+            }]) {
+                for radius in 1..=24 {
+                    let chart = chart(gauge_type, radius, 8, 8);
+                    compare(&chart, Point::new(100, 100), Point::zero());
+                }
+            }
         }
 
         /// Gauges whose segments embedded-graphics cannot stroke, or that
