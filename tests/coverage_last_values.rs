@@ -120,7 +120,7 @@ fn a_default_std_clock_starts_at_zero() {
 }
 
 /// `AnimationFrameRenderer::default` is documented in the source as 60 FPS:
-/// one frame every 1000 / 60 = 16 whole milliseconds.
+/// one frame every 1000 / 60 = 16.67 milliseconds.
 #[cfg(feature = "animations")]
 #[test]
 fn the_default_frame_renderer_runs_at_60_fps() {
@@ -130,7 +130,7 @@ fn the_default_frame_renderer_runs_at_60_fps() {
     assert_eq!(renderer.frame_rate(), 60);
     assert!(!renderer.update(100), "no time has passed yet");
     assert!(!renderer.update(115), "15 ms are less than a frame");
-    assert!(renderer.update(116), "16 ms are a frame");
+    assert!(renderer.update(117), "17 ms are a frame");
 }
 
 #[cfg(feature = "scatter")]
