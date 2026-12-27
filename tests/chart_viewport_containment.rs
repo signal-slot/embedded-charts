@@ -491,7 +491,6 @@ mod curve {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (curve.rs CurveChart::draw)"]
     fn large_markers() {
         check(VIEW, with_markers(10, 30), &POINTS);
     }
@@ -517,7 +516,6 @@ mod curve {
     }
 
     #[test]
-    #[ignore = "known: points outside the axis range are drawn outside the plot (curve.rs draw_curve, drawn as line.rs draws)"]
     fn narrow_range_without_axis_decoration() {
         check(VIEW, with_axes(10, NARROW, false), &POINTS);
     }
@@ -528,13 +526,11 @@ mod curve {
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_default_margins() {
         check(VIEW, with_axes(10, FULL, true), &POINTS);
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_zero_margins() {
         check(VIEW, with_axes(0, FULL, true), &POINTS);
     }
@@ -671,7 +667,6 @@ mod pie {
     }
 
     #[test]
-    #[ignore = "known: the radius is not limited to the viewport (pie.rs draw)"]
     fn default_radius_in_small_viewport() {
         check(SMALL, PieChart::builder(), None);
     }
@@ -713,7 +708,6 @@ mod donut {
     }
 
     #[test]
-    #[ignore = "known: the radius is not limited to the viewport (pie.rs draw)"]
     fn default_radius_in_small_viewport() {
         pie::check(SMALL, PieChart::builder().donut(20), None);
     }
