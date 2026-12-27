@@ -14,6 +14,11 @@
 #   --fault      build a deliberate fault into the images, for selftest.sh:
 #                panic, hang, checksum or missing
 #
+# With all five backends named, a "note:" line names every budget that is above
+# what the rule of README.md gives for the measured peaks. With fewer backends
+# the largest peak is not known, so only a budget far above it is named. A note
+# does not change the exit status.
+#
 # Exit status: 0 everything is within its budget and equals the host; 1 anything
 # else that was found; 2 wrong usage, a malformed budget file or no usable QEMU.
 #
@@ -352,9 +357,17 @@ echo
 echo "Peak stack in bytes, thumbv6m / riscv32imac:"
 echo
 awk -v backends="${backends[*]}" '
-    function row(name,   i, arm, riscv, max, line) {
+    # The rule of README.md: 10 percent or 128 bytes above the peak, whichever
+    # is more, rounded up to a multiple of 8.
+    function rule_for(peak,   b) {
+        b = int((peak * 11 + 9) / 10)
+        if (b < peak + 128) b = peak + 128
+        return int((b + 7) / 8) * 8
+    }
+    function row(name,   i, arm, riscv, max, line, found) {
         line = sprintf("| %-21s |", name)
         for (i = 1; i <= n; i++) {
+            found += ((2 * i, name) in value) + ((2 * i + 1, name) in value)
             arm = ((2 * i, name) in value) ? value[2 * i, name] : "?"
             riscv = ((2 * i + 1, name) in value) ? value[2 * i + 1, name] : "?"
             if (arm + 0 > max + 0) max = arm + 0
@@ -362,7 +375,14 @@ awk -v backends="${backends[*]}" '
             line = line sprintf(" %14s |", arm " / " riscv)
         }
         printf "%s %7s | %6s |\n", line, max ? max : "?", (name in budget) ? budget[name] : "none"
-        if (max && budget[name] > max * 1.25 + 256)
+        # The budgets follow from all five backends (there are no others), on
+        # both targets: only then is the rule known.
+        if (n == 5 && found == 2 * n) {
+            if (budget[name] + 0 > rule_for(max))
+                notes = notes "note: " name ": the budget of " budget[name] \
+                    " bytes is above the " rule_for(max) \
+                    " that the rule gives for the largest value, " max "\n"
+        } else if (max && budget[name] > max * 1.25 + 256)
             notes = notes "note: " name ": the budget of " budget[name] \
                 " bytes is far above the largest value of this run, " max "\n"
     }
