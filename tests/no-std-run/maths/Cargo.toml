@@ -20,6 +20,12 @@ fault-panic = []
 fault-hang = []
 fault-missing = []
 
+[[bin]]
+name = "maths-probe"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 # Neither `std` nor `no_std`: both select the floating-point backend.
 embedded-charts = { path = "../../..", default-features = false }

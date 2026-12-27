@@ -5,6 +5,12 @@ edition = "2021"
 publish = false
 description = "Runs the data and scale code and five charts on an emulated Cortex-M33 with FPU (QEMU mps2-an505) and on the host, so that the results can be compared"
 
+[[bin]]
+name = "an505-fpu-check"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 # The maths backend comes from the features below. Never `std`: it would replace
 # the backend by the standard library's maths on the host.
