@@ -1,0 +1,28 @@
+[package]
+name = "grid-ticks"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: embedded-charts grids draw fewer lines than their axis draws ticks"
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
+# no_std, and one maths backend can be chosen. check.sh rewrites this path to run
+# the example against a patched copy or another library tree.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[features]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+[profile.release]
+overflow-checks = true
+debug-assertions = true
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
