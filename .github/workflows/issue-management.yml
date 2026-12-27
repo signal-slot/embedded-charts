@@ -9,18 +9,24 @@ on:
     # Run daily at 1 AM UTC to check for stale issues
     - cron: '0 1 * * *'
 
+permissions: {}
+
 jobs:
   label-issues:
     name: Auto-label Issues
     runs-on: ubuntu-latest
-    if: github.event_name == 'issues' && github.event.action == 'opened'
+    # Issues opened by bots are skipped: nearly all issues are, and each run waits in the queue.
+    if: github.event_name == 'issues' && github.event.issue.user.type != 'Bot'
+    permissions:
+      issues: write
     steps:
+    # Titles only: every bug form has the heading "Feature flags" in its body.
     - name: Label bug reports
-      if: contains(github.event.issue.body, 'bug') || contains(github.event.issue.title, 'bug')
+      if: contains(github.event.issue.title, 'bug')
       uses: actions/github-script@v9
       with:
         script: |
-          github.rest.issues.addLabels({
+          await github.rest.issues.addLabels({
             issue_number: context.issue.number,
             owner: context.repo.owner,
             repo: context.repo.repo,
@@ -28,11 +34,11 @@ jobs:
           })
     
     - name: Label feature requests
-      if: contains(github.event.issue.body, 'feature') || contains(github.event.issue.title, 'feature')
+      if: contains(github.event.issue.title, 'feature')
       uses: actions/github-script@v9
       with:
         script: |
-          github.rest.issues.addLabels({
+          await github.rest.issues.addLabels({
             issue_number: context.issue.number,
             owner: context.repo.owner,
             repo: context.repo.repo,
@@ -40,11 +46,11 @@ jobs:
           })
     
     - name: Label documentation issues
-      if: contains(github.event.issue.body, 'documentation') || contains(github.event.issue.title, 'docs')
+      if: contains(github.event.issue.title, 'documentation') || contains(github.event.issue.title, 'docs')
       uses: actions/github-script@v9
       with:
         script: |
-          github.rest.issues.addLabels({
+          await github.rest.issues.addLabels({
             issue_number: context.issue.number,
             owner: context.repo.owner,
             repo: context.repo.repo,
@@ -52,73 +58,25 @@ jobs:
           })
     
     - name: Label performance issues
-      if: contains(github.event.issue.body, 'performance') || contains(github.event.issue.body, 'slow')
+      if: contains(github.event.issue.title, 'performance') || contains(github.event.issue.title, 'slow')
       uses: actions/github-script@v9
       with:
         script: |
-          github.rest.issues.addLabels({
+          await github.rest.issues.addLabels({
             issue_number: context.issue.number,
             owner: context.repo.owner,
             repo: context.repo.repo,
             labels: ['performance']
           })
 
-  welcome-contributor:
-    name: Welcome New Contributors
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.action == 'opened'
-    steps:
-    - name: Check if first-time contributor
-      uses: actions/github-script@v9
-      id: check-contributor
-      with:
-        script: |
-          const { data: pullRequests } = await github.rest.pulls.list({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            state: 'all',
-            creator: context.payload.pull_request.user.login
-          });
-          
-          const isFirstTime = pullRequests.length === 1;
-          return isFirstTime;
-    
-    - name: Welcome first-time contributor
-      if: steps.check-contributor.outputs.result == 'true'
-      uses: actions/github-script@v9
-      with:
-        script: |
-          const message = `
-          🎉 Welcome to embedded-charts! Thank you for your first contribution!
-          
-          Here are a few things to keep in mind:
-          - Make sure your code follows our formatting guidelines (run \`cargo fmt\`)
-          - Ensure all tests pass (run \`cargo test\`)
-          - Check that clippy is happy (run \`cargo clippy\`)
-          - If you're adding new features, consider adding examples or tests
-          - Update documentation if needed
-          
-          Our maintainers will review your PR soon. Thanks again for contributing! 🚀
-          `;
-          
-          github.rest.issues.createComment({
-            issue_number: context.issue.number,
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            body: message
-          });
-          
-          github.rest.issues.addLabels({
-            issue_number: context.issue.number,
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            labels: ['first-time-contributor']
-          });
-
   stale-issues:
     name: Mark Stale Issues
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule'
+    permissions:
+      actions: write # the saved state between runs
+      issues: write
+      pull-requests: write
     steps:
     - uses: actions/stale@v11
       with:
@@ -144,22 +102,25 @@ jobs:
         exempt-issue-labels: 'pinned,security,enhancement'
         exempt-pr-labels: 'pinned,security'
 
-  assign-reviewers:
-    name: Auto-assign Reviewers
+  label-pull-requests:
+    name: Label Pull Requests
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.action == 'opened'
+    # Forks and Dependabot get a read-only token, which cannot add labels.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
+    permissions:
+      pull-requests: write
     steps:
-    - name: Assign reviewers based on files changed
+    - name: Label by changed files
       uses: actions/github-script@v9
       with:
         script: |
-          const { data: files } = await github.rest.pulls.listFiles({
+          const files = await github.paginate(github.rest.pulls.listFiles, {
             owner: context.repo.owner,
             repo: context.repo.repo,
-            pull_number: context.issue.number
+            pull_number: context.issue.number,
+            per_page: 100
           });
           
-          let reviewers = [];
           let labels = [];
           
           const changedFiles = files.map(file => file.filename);
@@ -204,9 +165,9 @@ jobs:
     runs-on: ubuntu-latest
     # Dependabot PRs get a read-only token and an auto-generated title, so skip them
     if: github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.user.login != 'dependabot[bot]'
+    permissions:
+      pull-requests: write
     steps:
-    - uses: actions/checkout@v7
-    
     - name: Check PR description
       uses: actions/github-script@v9
       with:
@@ -222,7 +183,7 @@ jobs:
           }
           
           // Check if title follows conventional commits
-          const conventionalCommitPattern = /^(feat|fix|docs|style|refactor|perf|test|chore|ci)(\(.+\))?: .+/;
+          const conventionalCommitPattern = /^(feat|fix|docs|style|refactor|perf|test|chore|ci|build|deps|revert)(\(.+\))?!?: .+/;
           if (!conventionalCommitPattern.test(title)) {
             issues.push('- Please use conventional commit format for the title (e.g., "feat: add new chart type")');
           }
@@ -251,9 +212,20 @@ jobs:
             - \`test:\` for adding tests
             - \`chore:\` for maintenance tasks
             - \`ci:\` for CI/CD changes
+            - \`build:\` for the build system or packaging
+            - \`deps:\` for dependency updates
+            - \`revert:\` for reverting an earlier change
+            
+            Put \`!\` before the colon for a breaking change (e.g., \`feat!:\`).
             `;
             
-            github.rest.issues.createComment({
+            // Forks get a read-only token, so the comment would fail: log it instead.
+            if (context.payload.pull_request.head.repo?.full_name !== context.payload.repository.full_name) {
+              core.warning(message);
+              return;
+            }
+            
+            await github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
