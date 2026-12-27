@@ -36,35 +36,18 @@ fn ticks<T: AxisValue>(
 
 // Linear ticks.
 
-/// `f32` holds only even numbers here, so a minor tick can fall on the next
-/// major one. It is left out.
+/// `f32` holds only even numbers here, so nothing lies between two major ticks
+/// that are 2 apart. The minor ticks at 0.5, 1 and 1.5 after each major one
+/// round onto it or onto the next, and are left out.
 #[test]
-fn a_minor_tick_that_rounds_onto_the_next_major_tick_is_left_out() {
+fn minor_ticks_that_round_onto_a_major_tick_are_left_out() {
     let start = 16_777_216.0f32;
     let generator = LinearTickGenerator::new(5).with_minor_ticks(3);
-    // Minor ticks at 0.5, 1 and 1.5 after each major one; halves round to even.
     let got: Vec<_> = ticks(&generator, start, start + 8.0, 32)
         .into_iter()
         .map(|(value, major)| (value - start, major))
         .collect();
-    let minor = |value| (value, false);
-    let major = |value| (value, true);
-    assert_eq!(
-        got,
-        [
-            major(0.0),
-            minor(0.0),
-            minor(0.0),
-            major(2.0),
-            minor(2.0),
-            major(4.0),
-            minor(4.0),
-            minor(4.0),
-            major(6.0),
-            minor(6.0),
-            major(8.0),
-        ]
-    );
+    assert_eq!(got, [0.0, 2.0, 4.0, 6.0, 8.0].map(|value| (value, true)));
 }
 
 /// An axis value stored in whole thousands, so a step below 1000 is lost.
@@ -472,13 +455,17 @@ fn the_required_space_is_the_sum_of_the_visible_parts() {
 mod pinned {
     use super::*;
 
-    /// A range too narrow for a step still has a tick at a multiple of 1e-6.
+    /// Equal limits have a tick where one of the tried steps (1, 0.5 and 0.2)
+    /// has a multiple there. A very narrow range has ticks of its own step.
     #[test]
     fn ticks_of_ranges_without_a_usable_width() {
         let generator = LinearTickGenerator::new(5);
         assert_eq!(ticks(&generator, 5.0f32, 5.0, 32), [(5.0, true)]);
-        assert_eq!(ticks(&generator, 5.5f32, 5.5, 32), []);
-        let tiny = ticks(&generator, 2.0e-6f32, 2.0e-6 + 1.0e-12, 32);
-        assert_eq!(tiny.len(), 1);
+        assert_eq!(ticks(&generator, 5.5f32, 5.5, 32), [(5.5, true)]);
+        assert_eq!(ticks(&generator, 5.25f32, 5.25, 32), []);
+        assert_eq!(
+            ticks(&generator, 2.0e-6f32, 2.0e-6 + 1.0e-12, 32),
+            [2.0e-6, 2.000_000_4e-6, 2.000_001e-6].map(|value| (value, true))
+        );
     }
 }
