@@ -71,3 +71,39 @@ fn a_logarithmic_scale_a_few_steps_wide_reads_back_what_it_placed() {
         }
     }
 }
+
+/// Only 1 itself gives `max`; values just below it do not jump there.
+#[test]
+fn a_linear_scale_is_even_up_to_its_end() {
+    let scale = LinearScale::new(ScaleConfig::new(0.0, 100.0)).unwrap();
+    for t in [0.999f32, 0.9995, 0.9999] {
+        let value = scale.inverse(t).unwrap();
+        assert!((value - t * 100.0).abs() < 1.0e-4, "{value} at {t}");
+    }
+}
+
+/// With so large a base the logarithms of the limits are equal on every maths
+/// backend: the scale is linear.
+#[test]
+fn a_logarithmic_scale_without_resolution_is_linear() {
+    for start in [1.0e14f32, 2.848_175e-37] {
+        let point = |steps| f32::from_bits(start.to_bits() + steps);
+        let config = ScaleConfig::new(point(0), point(4));
+        let scale = LogarithmicScale::new(config, f32::MAX).unwrap();
+        for steps in 0..=4 {
+            let t = steps as f32 / 4.0;
+            assert_eq!(scale.transform(point(steps)), Ok(t));
+            assert_eq!(scale.inverse(t), Ok(point(steps)));
+        }
+    }
+}
+
+/// On every backend, not only near the limits.
+#[test]
+fn a_logarithmic_scale_reads_back_powers() {
+    let scale = LogarithmicScale::base10(ScaleConfig::new(1.0, 1.0e4)).unwrap();
+    for (t, power) in [(0.25f32, 10.0f32), (0.5, 100.0), (0.75, 1000.0)] {
+        let value = scale.inverse(t).unwrap();
+        assert!((value / power - 1.0).abs() < 0.01, "{value} at {t}");
+    }
+}

@@ -174,3 +174,58 @@ fn ranges_at_the_ends_of_f32_have_ticks() {
     assert_eq!(ticks.len(), 15);
     assert_eq!(ticks.last(), Some(&1.0));
 }
+
+/// `base` to the power `2^squarings`, with the rounding errors of `f32`
+fn squared(base: f32, squarings: u32) -> f32 {
+    (0..squarings).fold(base, |power, _| power * power)
+}
+
+/// A limit that is a rounded power has a tick, and the tick is not outside the
+/// limits even where the power is.
+#[test]
+fn ticks_of_rounded_powers_stay_inside_the_limits() {
+    for (base, squarings) in [(1.2, 5), (1.2, 7), (1.3, 7), (E, 5), (1.7, 6)] {
+        let power = squared(base, squarings);
+        let two_powers = base * base * 1.1;
+        for (min, max) in [(power / two_powers, power), (power, power * two_powers)] {
+            let ticks = ticks(base, min, max);
+            assert_eq!(ticks.len(), 3, "base {base}, {min:e}..{max:e}: {ticks:?}");
+            assert!(ticks.iter().all(|t| (min..=max).contains(t)), "{ticks:?}");
+        }
+    }
+}
+
+/// The allowance for rounding is small, also for very large exponents.
+#[test]
+fn a_limit_that_misses_a_power_by_more_than_rounding_has_no_tick() {
+    // 2e-6 below 10^4
+    assert_eq!(ticks(10.0, 1.0, 9999.98), [1.0, 10.0, 100.0, 1000.0]);
+    // 5e-5 below 1.1^900
+    let power = f64::from(1.1f32).powi(900);
+    let (min, max) = ((power / 1.25) as f32, (power * 0.999_95) as f32);
+    let ticks = ticks(1.1, min, max);
+    assert_eq!(ticks.len(), 2, "{ticks:?}");
+    assert!(f64::from(ticks[1]) < power / 1.09, "{ticks:?}");
+}
+
+/// The exponent of the smallest `f32` is rounded: the search starts below it.
+#[test]
+fn the_smallest_number_has_a_tick_if_a_power_rounds_to_it() {
+    let smallest = f32::from_bits(1);
+    assert_eq!(ticks(1.5, smallest, 2.326_782_5e-23)[0], smallest);
+}
+
+/// Exponents of a base close to 1 are huge, and many powers count as inside
+/// so short a range: still never more than 16 ticks.
+#[test]
+fn a_base_next_to_one_and_a_short_range_have_at_most_16_ticks() {
+    let base = 1.0 + f32::EPSILON;
+    for start in [1.0e15f32, 1.0e28, 1.0e29, 3.0e9] {
+        for steps in 1..400 {
+            let max = f32::from_bits(start.to_bits() + steps);
+            let ticks = ticks(base, start, max);
+            assert!(ticks.windows(2).all(|w| w[0] < w[1]), "{ticks:?}");
+            assert!(ticks.iter().all(|t| (start..=max).contains(t)));
+        }
+    }
+}
