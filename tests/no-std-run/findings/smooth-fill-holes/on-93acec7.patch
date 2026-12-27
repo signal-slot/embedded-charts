@@ -1,0 +1,75 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 99b76d7..687e749 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -729,17 +729,34 @@ impl FillArea {
+     }
+ }
+ 
+-/// The first segment of the line through `points` that spans column `x`:
+-/// the one the area fill of that column follows.
+-fn segment_over(mut points: impl Iterator<Item = Point>, x: i32) -> Option<(Point, Point)> {
++/// The segment of the line through `points` that the area fill of column `x`
++/// follows: the first one that spans the column, but the highest one if the
++/// line turns back in x somewhere, as a smoothed line can.
++fn segment_over(
++    area: &FillArea,
++    mut points: impl Iterator<Item = Point>,
++    x: i32,
++) -> Option<(Point, Point)> {
+     let mut p1 = points.next()?;
++    let mut first = None;
++    let mut highest: Option<(i32, (Point, Point))> = None;
++    let mut x_sorted = true;
+     for p2 in points {
++        x_sorted &= p1.x <= p2.x;
+         if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
+-            return Some((p1, p2));
++            let top = area.column_top(x, Some((p1, p2)))?;
++            first = first.or(Some((p1, p2)));
++            if highest.is_none_or(|(row, _)| top < row) {
++                highest = Some((top, (p1, p2)));
++            }
+         }
+         p1 = p2;
+     }
+-    None
++    if x_sorted {
++        first
++    } else {
++        highest.map(|(_, segment)| segment)
++    }
+ }
+ 
+ /// Colours of an anti-aliased line that lies partly on the area fill.
+@@ -1397,7 +1414,7 @@ where
+             finite_runs(data)
+                 .filter_map(|run| {
+                     let points = mapping.fill_edge(curve(run));
+-                    area.column_top(x, Some(segment_over(points, x)?))
++                    area.column_top(x, Some(segment_over(&area, points, x)?))
+                 })
+                 .min()
+         };
+@@ -1527,8 +1544,10 @@ where
+     /// Draw area fill under the line.
+     ///
+     /// `screen_points` yields the line's points in screen coordinates; it
+-    /// is called once per pass, so no point buffer is needed. Each column
+-    /// is filled from the first segment (in line order) that spans it.
++    /// is called once per pass, so no point buffer is needed. Where the
++    /// line turns back in x, as a smoothed line between unevenly spaced
++    /// points can, it passes over a column more than once: the column is then
++    /// filled from the topmost pass.
+     ///
+     /// Kept out of line, so that it costs charts without a fill no stack.
+     #[inline(never)]
+@@ -1598,7 +1617,7 @@ where
+         } else {
+             // Arbitrary order: search the segments for every column.
+             for x in min_x.max(area.left)..=max_x.min(area.right) {
+-                fill_column(x, segment_over(screen_points(), x))?;
++                fill_column(x, segment_over(&area, screen_points(), x))?;
+             }
+         }
+ 
