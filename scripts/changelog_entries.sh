@@ -83,6 +83,14 @@ trap 'rm -rf "$work"' EXIT
 
 git rev-list --reverse --topo-order --parents "$from_id..$to_id" > "$work/commits"
 
+# A shallow clone lists only a part of a range that reaches its boundary.
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  git rev-list "$from_id..$to_id" > "$work/ids"
+  if grep -qxFf "$(git rev-parse --git-path shallow)" "$work/ids"; then
+    die "shallow clone: the history of '$range' is cut off; run git fetch --unshallow"
+  fi
+fi
+
 # For each commit a line "=ID", a line "M" if it is a merge, and the lines of
 # its message behind ">".
 : > "$work/messages"

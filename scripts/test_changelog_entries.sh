@@ -235,6 +235,19 @@ run "$base"
 expect "$work/out" '### Fixed' '' "<!-- commits: $picked $squashed $conflicted -->" '- Once.'
 expect "$work/err"
 
+start_case "shallow clone"
+git tag shallow-start
+commit 'fix: one' '' 'Changelog:' '- One.'
+commit 'fix: two' '' 'Changelog:' '- Two.'
+git clone -q --depth 1 "file://$repo" "$work/shallow"
+git -C "$work/shallow" fetch -q --depth 1 origin tag shallow-start
+cd "$work/shallow"
+run shallow-start
+cd "$repo"
+[ "$status" -eq 1 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "changelog_entries: shallow clone: the history of 'shallow-start' is cut off; run git fetch --unshallow"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1
