@@ -183,11 +183,11 @@ where
 
     /// Draw grid lines that align with axis ticks
     ///
-    /// Asks the tick generator of each axis given for at most 10 ticks (major
+    /// Asks the tick generator of each axis given for at most 32 ticks (major
     /// and minor) and draws a solid or patterned line, in the major line style
     /// of the system, at each one inside the viewport.
     /// [`LinearTickGenerator`](crate::axes::LinearTickGenerator) gives the
-    /// first 10 major ticks at most, and minor ticks, from the low end, only
+    /// first 32 major ticks at most, and minor ticks, from the low end, only
     /// in the places left over. The configured grids, the visibility flags and
     /// whether major lines are enabled are not consulted;
     /// [`set_enabled(false)`](Self::set_enabled) turns this off.
@@ -215,7 +215,7 @@ where
                 x_axis.tick_generator(),
                 x_axis.min(),
                 x_axis.max(),
-                10, // max ticks
+                32, // all that the axis draws
             );
 
             for tick in &ticks {
@@ -247,7 +247,7 @@ where
                 y_axis.tick_generator(),
                 y_axis.min(),
                 y_axis.max(),
-                10, // max ticks
+                32, // all that the axis draws
             );
 
             for tick in &ticks {
