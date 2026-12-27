@@ -265,7 +265,8 @@ struct TrackedBounds<T> {
 struct BoundsCache {
     bounds: DataBounds,
     /// Bounds of every stored point but the `older` oldest ones; without
-    /// meaning while `older` is 0
+    /// meaning while `older` is 0, when `push_point` leaves it alone and the
+    /// next rescan builds it afresh
     newer: DataBounds,
     /// Number of oldest points that `newer` leaves out. 0 when `newer` is not
     /// known, so that the next scan looks at every point.
@@ -289,9 +290,11 @@ impl BoundsCache {
         let (wrapped, front) = stored.split_at(oldest);
         let newest = wrapped.last().or(front.last())?;
         if !self.bounds.touches(removed) {
-            // `push` does not extend `bounds`, but `newer` has to cover its
-            // point, or the next scan would start again from every point.
-            self.newer.include(newest);
+            // `push` does not extend `bounds`, so `newer`, while it is in use,
+            // has to cover the newest point here.
+            if self.older != 0 {
+                self.newer.include(newest);
+            }
             return None;
         }
 
@@ -780,7 +783,10 @@ impl<const N: usize> RingBuffer<Point2D, N> {
                 // the first number replaces.
                 let before = *bounds;
                 bounds.include(point);
-                cache.newer.include(point);
+                // While `older` is 0, the next rescan builds `newer` afresh.
+                if cache.older != 0 {
+                    cache.newer.include(point);
+                }
 
                 if !bounds.matches(&before) {
                     self.trigger_event(RingBufferEvent::BoundsChanged);
