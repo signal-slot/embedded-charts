@@ -31,9 +31,9 @@
 //! **Grid** (c): only has to differ from the background; it is meant to be
 //! faint.
 //!
-//! An `#[ignore = "known: ..."]` case is a theme that misses a threshold today,
-//! with the measured value. `cargo test --test theme_palettes -- --ignored`
-//! runs them.
+//! A theme that misses a threshold is marked `#[ignore = "known: ..."]` with
+//! the measured value, and `cargo test --test theme_palettes -- --ignored`
+//! runs those cases. No case is marked today.
 
 use embedded_charts::style::themes::Theme;
 use embedded_graphics::pixelcolor::{BinaryColor, Rgb565, RgbColor, WebColors};
@@ -163,20 +163,10 @@ case!(retro_text, text_is_readable, retro);
 case!(light_primary, primary_shows_on_background, light);
 case!(dark_primary, primary_shows_on_background, dark);
 case!(vibrant_primary, primary_shows_on_background, vibrant);
-case!(
-    #[ignore = "known: pastel primary contrast 1.78:1, needs 3.0"]
-    pastel_primary,
-    primary_shows_on_background,
-    pastel
-);
+case!(pastel_primary, primary_shows_on_background, pastel);
 case!(nature_primary, primary_shows_on_background, nature);
 case!(ocean_primary, primary_shows_on_background, ocean);
-case!(
-    #[ignore = "known: sunset primary contrast 2.90:1, needs 3.0"]
-    sunset_primary,
-    primary_shows_on_background,
-    sunset
-);
+case!(sunset_primary, primary_shows_on_background, sunset);
 case!(cyberpunk_primary, primary_shows_on_background, cyberpunk);
 case!(minimal_primary, primary_shows_on_background, minimal);
 case!(retro_primary, primary_shows_on_background, retro);
@@ -184,43 +174,18 @@ case!(retro_primary, primary_shows_on_background, retro);
 // (b) secondary against background
 case!(light_secondary, secondary_shows_on_background, light);
 case!(dark_secondary, secondary_shows_on_background, dark);
-case!(
-    #[ignore = "known: vibrant secondary contrast 2.63:1, needs 3.0"]
-    vibrant_secondary,
-    secondary_shows_on_background,
-    vibrant
-);
-case!(
-    #[ignore = "known: pastel secondary contrast 1.87:1, needs 3.0"]
-    pastel_secondary,
-    secondary_shows_on_background,
-    pastel
-);
+case!(vibrant_secondary, secondary_shows_on_background, vibrant);
+case!(pastel_secondary, secondary_shows_on_background, pastel);
 case!(nature_secondary, secondary_shows_on_background, nature);
-case!(
-    #[ignore = "known: ocean secondary contrast 2.06:1, needs 3.0"]
-    ocean_secondary,
-    secondary_shows_on_background,
-    ocean
-);
-case!(
-    #[ignore = "known: sunset secondary contrast 1.90:1, needs 3.0"]
-    sunset_secondary,
-    secondary_shows_on_background,
-    sunset
-);
+case!(ocean_secondary, secondary_shows_on_background, ocean);
+case!(sunset_secondary, secondary_shows_on_background, sunset);
 case!(
     cyberpunk_secondary,
     secondary_shows_on_background,
     cyberpunk
 );
 case!(minimal_secondary, secondary_shows_on_background, minimal);
-case!(
-    #[ignore = "known: retro secondary contrast 2.02:1, needs 3.0"]
-    retro_secondary,
-    secondary_shows_on_background,
-    retro
-);
+case!(retro_secondary, secondary_shows_on_background, retro);
 
 // (b) primary against secondary
 case!(light_series, series_are_distinct, light);
@@ -231,12 +196,7 @@ case!(nature_series, series_are_distinct, nature);
 case!(ocean_series, series_are_distinct, ocean);
 case!(sunset_series, series_are_distinct, sunset);
 case!(cyberpunk_series, series_are_distinct, cyberpunk);
-case!(
-    #[ignore = "known: minimal primary to secondary distance 1.39, needs 2.0"]
-    minimal_series,
-    series_are_distinct,
-    minimal
-);
+case!(minimal_series, series_are_distinct, minimal);
 case!(retro_series, series_are_distinct, retro);
 
 // (c) grid against background
@@ -266,26 +226,11 @@ case!(retro_one_bit_text, one_bit_text_differs, retro);
 // 1-bit displays: primary
 case!(light_one_bit_primary, one_bit_primary_differs, light);
 case!(dark_one_bit_primary, one_bit_primary_differs, dark);
-case!(
-    #[ignore = "known: vibrant primary is On like the background, luma 132 and 251, cut-off 128"]
-    vibrant_one_bit_primary,
-    one_bit_primary_differs,
-    vibrant
-);
-case!(
-    #[ignore = "known: pastel primary is On like the background, luma 189 and 255, cut-off 128"]
-    pastel_one_bit_primary,
-    one_bit_primary_differs,
-    pastel
-);
+case!(vibrant_one_bit_primary, one_bit_primary_differs, vibrant);
+case!(pastel_one_bit_primary, one_bit_primary_differs, pastel);
 case!(nature_one_bit_primary, one_bit_primary_differs, nature);
 case!(ocean_one_bit_primary, one_bit_primary_differs, ocean);
-case!(
-    #[ignore = "known: sunset primary is On like the background, luma 141 and 252, cut-off 128"]
-    sunset_one_bit_primary,
-    one_bit_primary_differs,
-    sunset
-);
+case!(sunset_one_bit_primary, one_bit_primary_differs, sunset);
 case!(
     cyberpunk_one_bit_primary,
     one_bit_primary_differs,
