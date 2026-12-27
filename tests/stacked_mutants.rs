@@ -13,13 +13,14 @@ use embedded_charts::chart::{
 use embedded_charts::data::{Point2D, StaticDataSeries};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
-/// Keeps the solid fills without walking their pixels.
+/// Keeps the solid fills without walking their pixels. It covers every viewport
+/// used here, because a fill may be cut to the target.
 #[derive(Default)]
 struct Fills(Vec<(Rectangle, Rgb565)>);
 
-impl OriginDimensions for Fills {
-    fn size(&self) -> Size {
-        Size::new(320, 240)
+impl Dimensions for Fills {
+    fn bounding_box(&self) -> Rectangle {
+        rect(-(1 << 20), -(1 << 20), 1 << 21, 1 << 21)
     }
 }
 
