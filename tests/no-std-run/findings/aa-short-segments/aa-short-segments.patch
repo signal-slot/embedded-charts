@@ -1,0 +1,289 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1076,10 +1076,9 @@ where
+         // Anti-aliased lines always follow the raw data points.
+         #[cfg(feature = "anti-aliasing")]
+         if let Some(aa) = anti_alias {
+-            crate::render::aa::draw_aa_polyline_iter(
+-                points
+-                    .iter()
+-                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
++            crate::render::aa::draw_aa_points(
++                points.len(),
++                |i| self.transform_point_f32(&points[i], &data_bounds, viewport),
+                 self.style.line_width as f32,
+                 self.style.line_color,
+                 aa,
+diff --git a/src/render/aa.rs b/src/render/aa.rs
+--- a/src/render/aa.rs
++++ b/src/render/aa.rs
+@@ -187,6 +187,10 @@ fn blend(bg: Rgb888, fg: Rgb888, t: f32) -> Rgb888 {
+ ///
+ /// A wrapper around [`draw_aa_polyline_iter`] for callers that already
+ /// hold the points in a slice.
++///
++/// Where the line crosses itself, or segments are shorter than it is wide, a
++/// pixel can be in reach of segments that are not neighbours. The later one
++/// then decides its color, which can be fainter than what the earlier one drew.
+ pub fn draw_aa_polyline<C, D>(
+     points: &[(f32, f32)],
+     width: f32,
+@@ -219,6 +223,105 @@ where
+     C: PixelColor,
+     D: DrawTarget<Color = C>,
+     I: IntoIterator<Item = (f32, f32)>,
++{
++    polyline_segments(points, width, color, aa, target, |_, _, _| |_, _| false)
++}
++
++/// Most segments [`draw_aa_points`] looks back over: a data series has at most
++/// 256 points.
++#[cfg(feature = "line")]
++const SEGMENTS: usize = 256;
++
++/// Draw an anti-aliased polyline through the points `at(0)` to
++/// `at(count - 1)`.
++///
++/// Unlike in [`draw_aa_polyline`], a pixel in reach of several segments keeps
++/// the largest coverage also when they are not neighbours. That happens where
++/// segments are shorter than the line is wide, and next to a sharp peak: a
++/// later segment would dim what an earlier one had covered. `at` is called
++/// again for the points of earlier segments nearby, so no buffer is needed.
++#[cfg(feature = "line")]
++pub(crate) fn draw_aa_points<C, D>(
++    count: usize,
++    at: impl Fn(usize) -> (f32, f32),
++    width: f32,
++    color: C,
++    aa: &AntiAlias<C>,
++    target: &mut D,
++) -> Result<(), D::Error>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    let half = width.max(1.0) * 0.5;
++    // Two segments whose boxes are further apart than this share no pixel.
++    let apart = 2.0 * half + 2.0;
++    let at = &at;
++    let finite = |p: (f32, f32)| p.0.is_finite() && p.1.is_finite();
++    // Whether x has never decreased so far, as in most data.
++    let mut sorted = true;
++    let earlier = |index: usize, a: (f32, f32), b: (f32, f32)| {
++        sorted &= a.0 <= b.0;
++        // One bit for each earlier segment in reach of this one. The one just
++        // before is left out: the neighbour rule covers it.
++        let mut near = [0u32; SEGMENTS / 32];
++        let mut end = at(index.saturating_sub(1));
++        for j in (0..index.saturating_sub(1).min(SEGMENTS)).rev() {
++            let (c, d) = (at(j), end);
++            end = c;
++            // Everything before is further left still.
++            if sorted && d.0 + apart < a.0 {
++                break;
++            }
++            if finite(c)
++                && finite(d)
++                && c.0.min(d.0) - apart <= a.0.max(b.0)
++                && c.0.max(d.0) + apart >= a.0.min(b.0)
++                && c.1.min(d.1) - apart <= a.1.max(b.1)
++                && c.1.max(d.1) + apart >= a.1.min(b.1)
++            {
++                near[j / 32] |= 1 << (j % 32);
++            }
++        }
++        move |p, cov: f32| {
++            // Nothing covers more than a fully covered pixel.
++            cov < 1.0
++                && near.iter().enumerate().any(|(word, &bits)| {
++                    let mut bits = bits;
++                    while bits != 0 {
++                        let j = word * 32 + bits.trailing_zeros() as usize;
++                        let (from, to) = near_end_first(at(j), at(j + 1));
++                        if coverage(p, from, to, half) > cov {
++                            return true;
++                        }
++                        bits &= bits - 1;
++                    }
++                    false
++                })
++        }
++    };
++    polyline_segments((0..count).map(at), width, color, aa, target, earlier)
++}
++
++/// The renderer behind [`draw_aa_polyline_iter`] and [`draw_aa_points`].
++///
++/// `others(index, a, b)` is called for each segment in turn and returns
++/// whether a segment that is not its neighbour has drawn a pixel with more
++/// than the given coverage, so that this one has to leave it alone.
++fn polyline_segments<C, D, I, R, O>(
++    points: I,
++    width: f32,
++    color: C,
++    aa: &AntiAlias<C>,
++    target: &mut D,
++    mut others: R,
++) -> Result<(), D::Error>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++    I: IntoIterator<Item = (f32, f32)>,
++    R: FnMut(usize, (f32, f32), (f32, f32)) -> O,
++    O: Fn((f32, f32), f32) -> bool,
+ {
+     let mut points = points.into_iter();
+     let Some(mut a) = points.next() else {
+@@ -240,7 +343,9 @@ where
+     // neighbours `prev`-`a` and `b`-`next` when they exist.
+     let mut prev: Option<(f32, f32)> = None;
+     let mut next = points.next();
++    let mut index = 0;
+     loop {
++        let covered_more = others(index, a, b);
+         let (x0, x1) = clip_range(a.0.min(b.0), a.0.max(b.0), pad, clip_x0, clip_x1);
+         let (y0, y1) = clip_range(a.1.min(b.1), a.1.max(b.1), pad, clip_y0, clip_y1);
+         // A segment with a non-finite end has no rows to draw.
+@@ -283,6 +388,9 @@ where
+                         return 0.0;
+                     }
+                 }
++                if covered_more(p, cov) {
++                    return 0.0;
++                }
+                 cov
+             };
+             let (runs, stretches) = row_calls(x0, x1, cov);
+@@ -300,6 +408,7 @@ where
+         a = b;
+         b = n;
+         next = points.next();
++        index += 1;
+     }
+ }
+ 
+diff --git a/tests/aa_short_segments.rs b/tests/aa_short_segments.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/aa_short_segments.rs
+@@ -0,0 +1,119 @@
++//! An anti-aliased chart line is as strong as its best-covered segment at every
++//! pixel, also where segments are shorter than the line is wide.
++//!
++//! The reference is the documented coverage, `width / 2 + 0.5 - distance`
++//! limited to 0..=1, computed here in `f64`.
++#![cfg(all(feature = "anti-aliasing", feature = "line"))]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb888, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 121;
++
++struct Frame(Vec<Rgb888>);
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb888;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb888>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            if (0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y) {
++                self.0[(p.y * SIDE + p.x) as usize] = c;
++            }
++        }
++        Ok(())
++    }
++}
++
++fn distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
++    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
++    let t = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy);
++    let t = t.clamp(0.0, 1.0);
++    (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1)
++}
++
++/// Pixels whose coverage is more than 0.05 off, as (x, y, drawn, expected).
++/// `points` are in percent of the plot, 0 to 100, which is in pixels.
++fn wrong_pixels(points: &[(f32, f32)], width: u32) -> Vec<(i32, i32, f64, f64)> {
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    let chart = LineChart::builder()
++        .line_color(Rgb888::WHITE)
++        .line_width(width)
++        .anti_alias(Rgb888::BLACK)
++        .build()
++        .unwrap();
++    let mut frame = Frame(vec![Rgb888::BLACK; (SIDE * SIDE) as usize]);
++    let viewport = Rectangle::new(Point::zero(), frame.size());
++    chart
++        .draw(&data, chart.config(), viewport, &mut frame)
++        .unwrap();
++    let line: Vec<_> = points
++        .iter()
++        .map(|p| (10.0 + f64::from(p.0), 110.0 - f64::from(p.1)))
++        .collect();
++    let mut wrong = Vec::new();
++    for y in 0..SIDE {
++        for x in 0..SIDE {
++            let p = (f64::from(x), f64::from(y));
++            let nearest = line
++                .windows(2)
++                .map(|s| distance(p, s[0], s[1]))
++                .fold(f64::MAX, f64::min);
++            let expected = (f64::from(width) / 2.0 + 0.5 - nearest).clamp(0.0, 1.0);
++            let drawn = f64::from(frame.0[(y * SIDE + x) as usize].r()) / 255.0;
++            if (drawn - expected).abs() > 0.05 {
++                wrong.push((x, y, drawn, expected));
++            }
++        }
++    }
++    wrong
++}
++
++#[test]
++fn a_short_segment_at_a_peak_does_not_dim_the_line() {
++    for width in 1..=10 {
++        let points = [(0.0, 0.0), (49.0, 100.0), (51.0, 100.0), (100.0, 0.0)];
++        assert_eq!(wrong_pixels(&points, width), [], "width {width}");
++    }
++}
++
++#[test]
++fn dense_data_gives_an_even_line() {
++    let points: Vec<_> = (0..=50u32)
++        .map(|i| {
++            let wave = [0.0, 20.0, 45.0, 70.0, 90.0, 100.0, 85.0, 60.0, 30.0, 10.0];
++            (i as f32 * 2.0, wave[(i % 10) as usize])
++        })
++        .collect();
++    for width in 1..=10 {
++        assert_eq!(wrong_pixels(&points, width), [], "width {width}");
++    }
++}
++
++#[test]
++fn a_line_that_runs_back_in_x_is_even_too() {
++    let points = [
++        (0.0, 0.0),
++        (60.0, 100.0),
++        (58.0, 100.0),
++        (56.0, 97.0),
++        (100.0, 20.0),
++        (55.0, 90.0),
++    ];
++    for width in 1..=10 {
++        assert_eq!(wrong_pixels(&points, width), [], "width {width}");
++    }
++}
