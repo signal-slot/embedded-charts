@@ -74,9 +74,16 @@ fn render_all_demos(
     display: &mut embedded_graphics_simulator::SimulatorDisplay<Rgb565>,
     viewport: Rectangle,
 ) -> ChartResult<()> {
-    demo_complex_markers(display, viewport)?;
-    demo_area_filling(display, viewport)?;
-    demo_grid_integration(display, viewport)?;
+    // One band per demo: drawn over the same area, the filled charts would
+    // hide the ones drawn before them.
+    let band = Size::new(viewport.size.width, viewport.size.height / 3);
+    let area = |row: i32| {
+        let offset = Point::new(0, row * band.height as i32);
+        Rectangle::new(viewport.top_left + offset, band)
+    };
+    demo_complex_markers(display, area(0))?;
+    demo_area_filling(display, area(1))?;
+    demo_grid_integration(display, area(2))?;
     Ok(())
 }
 
@@ -85,8 +92,6 @@ fn demo_complex_markers(
     display: &mut embedded_graphics_simulator::SimulatorDisplay<Rgb565>,
     viewport: Rectangle,
 ) -> ChartResult<()> {
-    println!("\n📍 Demo 1: Complex Marker Shapes (Triangle & Diamond)");
-
     // Create test data using common utilities
     let mut series = StaticDataSeries::<Point2D, 256>::new();
     series.push(Point2D::new(1.0, 2.0))?;
@@ -94,6 +99,12 @@ fn demo_complex_markers(
     series.push(Point2D::new(3.0, 3.0))?;
     series.push(Point2D::new(4.0, 5.0))?;
     series.push(Point2D::new(5.0, 1.0))?;
+
+    // Each marker shape gets its own half: drawn over the same points, the
+    // second chart would hide the first one's markers.
+    let half = Size::new(viewport.size.width, viewport.size.height / 2);
+    let upper = Rectangle::new(viewport.top_left, half);
+    let lower = Rectangle::new(viewport.top_left + Point::new(0, half.height as i32), half);
 
     // Test triangle markers
     let triangle_marker = MarkerStyle {
@@ -108,14 +119,7 @@ fn demo_complex_markers(
         .with_markers(triangle_marker)
         .build()?;
 
-    triangle_chart.draw(
-        &series,
-        &ChartConfig::<Rgb565>::default(),
-        viewport,
-        display,
-    )?;
-
-    println!("  ✓ Triangle markers rendered successfully");
+    triangle_chart.draw(&series, &ChartConfig::<Rgb565>::default(), upper, display)?;
 
     // Test diamond markers
     let diamond_marker = MarkerStyle {
@@ -130,14 +134,7 @@ fn demo_complex_markers(
         .with_markers(diamond_marker)
         .build()?;
 
-    diamond_chart.draw(
-        &series,
-        &ChartConfig::<Rgb565>::default(),
-        viewport,
-        display,
-    )?;
-
-    println!("  ✓ Diamond markers rendered successfully");
+    diamond_chart.draw(&series, &ChartConfig::<Rgb565>::default(), lower, display)?;
 
     Ok(())
 }
@@ -147,8 +144,6 @@ fn demo_area_filling(
     display: &mut embedded_graphics_simulator::SimulatorDisplay<Rgb565>,
     viewport: Rectangle,
 ) -> ChartResult<()> {
-    println!("\n🎨 Demo 2: Area Filling Under Curves");
-
     // Create test data for area chart using common utilities
     let series = data::sine_wave(10, 3.0, 0.5, 5.0)?;
 
@@ -156,7 +151,7 @@ fn demo_area_filling(
     let area_chart = LineChart::builder()
         .line_color(Rgb565::BLUE)
         .line_width(2)
-        .fill_area(Rgb565::new(0, 0, 15)) // Semi-transparent blue
+        .fill_area(Rgb565::new(0, 0, 15)) // Dark blue (RGB565 has no transparency)
         .build()?;
 
     area_chart.draw(
@@ -166,9 +161,6 @@ fn demo_area_filling(
         display,
     )?;
 
-    println!("  ✓ Area filling rendered successfully");
-    println!("  ✓ Triangle filling algorithm working correctly");
-
     Ok(())
 }
 
@@ -177,8 +169,6 @@ fn demo_grid_integration(
     display: &mut embedded_graphics_simulator::SimulatorDisplay<Rgb565>,
     viewport: Rectangle,
 ) -> ChartResult<()> {
-    println!("\n🔧 Demo 3: Grid System Integration");
-
     // Create comprehensive test data using common utilities
     let series = data::sine_wave(15, 2.0, 0.8, 3.0)?;
 
@@ -192,7 +182,7 @@ fn demo_grid_integration(
     let chart = LineChart::builder()
         .line_color(Rgb565::CYAN)
         .line_width(2)
-        .fill_area(Rgb565::new(0, 8, 8)) // Semi-transparent cyan
+        .fill_area(Rgb565::new(0, 8, 8)) // Very dark blue
         .with_markers(MarkerStyle {
             shape: MarkerShape::Triangle,
             size: 6,
@@ -208,9 +198,6 @@ fn demo_grid_integration(
         viewport,
         display,
     )?;
-
-    println!("  ✓ Grid system integration successful");
-    println!("  ✓ All systems working together seamlessly");
 
     Ok(())
 }

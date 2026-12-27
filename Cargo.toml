@@ -191,7 +191,7 @@ required-features = ["std", "stacked-charts"]
 [[example]]
 name = "theme_showcase"
 path = "examples/basic/theme_showcase.rs"
-required-features = ["std", "line", "bar", "pie"]
+required-features = ["std"]
 
 # Interactive examples
 [[example]]
@@ -202,12 +202,12 @@ required-features = ["std", "line"]
 [[example]]
 name = "multi_series_dashboard"
 path = "examples/interactive/multi_series_dashboard.rs"
-required-features = ["std", "line", "bar", "animations"]
+required-features = ["std", "line", "animations"]
 
 [[example]]
 name = "real_time_dashboard"
 path = "examples/interactive/real_time_dashboard.rs"
-required-features = ["std", "line", "gauge", "animations"]
+required-features = ["std", "line", "animations"]
 
 [[example]]
 name = "unified_streaming_demo"
@@ -223,7 +223,7 @@ required-features = ["std", "scatter"]
 [[example]]
 name = "time_provider_demo"
 path = "examples/basic/time_provider_demo.rs"
-required-features = ["std", "line", "animations"]
+required-features = ["std", "animations"]
 
 [[example]]
 name = "smooth_curve_demo"
@@ -289,7 +289,7 @@ required-features = ["std", "advanced-charts", "animations", "bar", "pie"]
 [[example]]
 name = "platform_optimized_chart"
 path = "examples/platform_optimized_chart.rs"
-required-features = ["std", "line"]
+required-features = ["std"]
 
 # Examples of the opt-in features (these open an SDL2 simulator window)
 [[example]]
