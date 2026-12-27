@@ -128,7 +128,7 @@ fn draw_curve(cfg: InterpolationConfig, points: &[Point2D], viewport: Rectangle,
 proptest! {
     #[test]
     fn interpolate_never_panics(
-        pts in series_of(0..300usize),
+        pts in long_series_of(0..300usize),
         cfg in config(),
     ) {
         if let Ok(out) = CurveInterpolator::interpolate(&pts, &cfg) {
@@ -173,7 +173,7 @@ proptest! {
 
     #[test]
     fn smoothing_never_panics(
-        pts in series_of(0..300usize),
+        pts in long_series_of(0..300usize),
         idx in any::<usize>(),
         factor in adversarial_f32(),
         iterations in 0u32..4,
