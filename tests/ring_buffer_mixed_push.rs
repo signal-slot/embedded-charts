@@ -1,10 +1,13 @@
 //! `push` mixed with `push_point` keeps overwrites cheap and the bounds as
-//! documented.
+//! documented, and `moving_average` gives the right infinity.
 //!
 //! Nothing here depends on the math backend.
 
 use core::mem::{offset_of, ManuallyDrop};
 use embedded_charts::data::{Point2D, PointRingBuffer};
+
+const INF: f32 = f32::INFINITY;
+const MAX: f32 = f32::MAX;
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -191,4 +194,53 @@ fn mixed_pushes_give_the_documented_bounds() {
     compare_with_model::<8>();
     compare_with_model::<33>();
     compare_with_model::<100>();
+}
+
+/// The average of `values`, which wrap around the end of the storage. `y` is
+/// given the opposite values and must give the opposite result.
+fn average(values: &[f32]) -> f32 {
+    let mut buffer = PointRingBuffer::<8>::new();
+    for _ in 0..11 {
+        buffer.push(Point2D::new(7.5, -7.5)).unwrap();
+    }
+    for &v in values {
+        buffer.push(Point2D::new(v, -v)).unwrap();
+    }
+    let got = buffer.moving_average(values.len()).unwrap();
+    assert!(
+        got.x == -got.y || (got.x.is_nan() && got.y.is_nan()),
+        "{values:?}: {got:?}"
+    );
+    got.x
+}
+
+/// Finite values cannot outweigh an infinity, however large their sum is.
+#[test]
+fn one_infinity_decides_the_average() {
+    for values in [
+        &[MAX, MAX, -INF][..],
+        &[-INF, MAX, MAX],
+        &[MAX, -INF, MAX, -INF, MAX],
+        &[3.0e38, 3.0e38, 3.0e38, -INF],
+        &[1.0, -INF],
+        &[-INF],
+    ] {
+        assert_eq!(average(values), -INF, "{values:?}");
+    }
+}
+
+#[test]
+fn nan_or_both_infinities_average_to_nan() {
+    for values in [
+        &[INF, -INF][..],
+        &[MAX, INF, MAX, -INF],
+        &[f32::NAN, 1.0],
+        &[INF, f32::NAN],
+        &[f32::NAN, INF, INF],
+        // A NaN whose bits are next to those of infinity.
+        &[INF, INF, f32::from_bits(0x7F80_0001)],
+        &[f32::NAN],
+    ] {
+        assert!(average(values).is_nan(), "{values:?}");
+    }
 }
