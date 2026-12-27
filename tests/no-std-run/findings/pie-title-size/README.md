@@ -1,21 +1,25 @@
-# Finding: the FRDM image links the text code for a pie title nobody sets
+# Finding: an untitled pie links the text code for a title nobody sets
 
-**State:** present on main (`303e15c`). The patch here is not applied: `src/`
+**State:** present on main (`ad2adba`). The patch here is not applied: `src/`
 is held by results in review.
 
 ## The fault
 
-The default image of `hardware/frdm-mcxa153` draws pies without a title, yet it
-links `Text::draw`, `Circle::draw` and the font `FONT_6X10`. About 6 KB of
-flash go to code that never runs there. With rustc 1.100.1 at `303e15c` the
-image is 28660 bytes (28664 in another build directory) and
-`scripts/hardware_check.sh` allows 28672, so an unrelated library edit of more
-than about 10 bytes fails CI.
+A program that builds a pie with `PieChart::builder()`, sets no title and draws
+it with `chart.config()` still links the text code of `embedded-graphics` and
+its font `FONT_6X10`. In the small image of [`image/`](image/) that is about
+3.6 KB of flash for code that never runs (13280 bytes, 9640 with the patch).
+
+The default image of `hardware/frdm-mcxa153` showed this first: it paid about
+6 KB (28660 bytes, 22432 with the patch, at `303e15c`). **That figure applied
+before `f06b3fe`.** Since then `chart-bench` passes a constant config without a
+title, so the default board image no longer links the text code. The library
+did not change.
 
 ## Cause
 
 The compiler cannot see that `config.title` stays `None`. Lines are those of
-`src/chart/pie.rs` at `303e15c`:
+`src/chart/pie.rs` at `ad2adba`:
 
 | Lines | What happens |
 |---|---|
@@ -26,16 +30,15 @@ In both places the address of something inside the chart or its builder can
 reach code that is not inlined, and the optimiser then no longer treats the
 title as known.
 
-Both places have to change. Each edit of the patch built on its own (rustc
-1.100.1, `303e15c`, bytes of text + data; the probe is described under
-"Running the check"):
+Both places have to change. The image with each edit of the patch on its own
+(rustc 1.100.1, `ad2adba`, text + data):
 
-| Tree | default | shield | probe |
-|---|---:|---:|---:|
-| unpatched | 28664 | 33500 | 10476 |
-| title copy only | 28692 | 33528 | 10520 |
-| `colors` only | 28476 | 33308 | 10120 |
-| both (the patch) | 22428 | 29128 | 7184 |
+| Tree | image | text code linked |
+|---|---:|---|
+| unpatched | 13280 | yes |
+| title copy only | 13256 | yes |
+| `colors` only | 13076 | yes |
+| both (the patch) | 9640 | no |
 
 This explanation fits the measurements; the compiler's escape analysis was not
 inspected. `Circle::draw` was reported by the study that found the fault and is
@@ -45,7 +48,8 @@ not checked by `check.sh`.
 
 [`pie-title-size.patch`](pie-title-size.patch) changes no behaviour and no
 public signature (`colors(mut self, ..)` to `colors(self, ..)` is the same
-type). The choice of a black or white title (`af7b459`) stays as it is. Apply it from the repository root:
+type). The choice of a black or white title (`af7b459`) stays as it is.
+Apply it from the repository root:
 
 ```sh
 git apply tests/no-std-run/findings/pie-title-size/pie-title-size.patch
@@ -58,49 +62,69 @@ is for whoever applies it.
 
 ```sh
 ./check.sh                          # this tree
-./check.sh /path/to/other/checkout  # another library tree, same patch
+./check.sh /path/to/other/checkout  # another library tree, same image and patch
 ```
 
 `TMPDIR` must be set. It needs `git`, the Rust target
 `thumbv8m.main-none-eabi`, and a `size` and an `nm` that read ARM ELF files
-(GNU binutils or `rustup component add llvm-tools`). The tree is only read: the
-images are built from copies under `$TMPDIR`, each with its own target
-directory. The script fails on nothing but the text symbols; it prints the
-sizes and stores none, because they move by a few bytes with the build
-directory (the default image gave 28660 and 28664, and 22428 and 22432).
+(GNU binutils or `rustup component add llvm-tools`). The tree is only read:
+everything is built from copies under `$TMPDIR`. The script stores no sizes,
+because they move by a few bytes with the build directory.
 
-The script decides by a probe: a small program it adds to the copy of the
-firmware crate, which draws one untitled pie with `chart.config()`. The board
-image alone would not do. If `chart-bench` passes a constant config without a
-title, the board image is free of text code while the library still has the
-fault. The patch then saves much less on the board image: with such a config
-in a scratch copy of `303e15c` the default image was 23784 bytes unpatched and
-22400 patched, the shield image 30464 and 29076.
+[`image/`](image/) alone decides the exit status. It has the release profile
+and the library features of `hardware/frdm-mcxa153`, draws one untitled pie
+into a display of its own and is only linked, never run. It does not use
+`chart-bench` or the board crate. It is built without the
+`-C llvm-args=-inline-threshold=75` of the board crate's `.cargo/config.toml`,
+which a user of the library does not have unless they set it. A second build
+with `--features title` must link the text code, so that a change of symbol
+names cannot make the fault look cured. The script also prints the sizes of the
+default and shield images of the board, for information: they can neither fail
+the check nor pass it.
 
 | Status | Meaning |
 |---|---|
-| 0 | the unpatched library no longer links the text code, in the probe or in the default image |
+| 0 | the unpatched library no longer links the text code |
 | 1 | the known fault is there, and the patch still cures it |
 | 2 | wrong usage, or a tool is missing |
-| 3 | build error |
-| 5 | unexpected result: the patch does not apply or does not cure the fault, only the probe is free of text code, or a step of the script failed |
+| 3 | build error of the small image |
+| 5 | unexpected result: the patch does not apply or does not cure the fault, the image with a title shows no text code, or a step of the script failed |
 
 Once the patch (or another cure) is in `src/`, the status is 0. A newer
 compiler may also give 0 by itself.
 
 ## Measured
 
-rustc 1.100.1, `303e15c`, sizes are text + data of the linked ELF as
-`check.sh` prints them. These are link-time and QEMU figures; nothing ran on a
-board.
+rustc 1.100.1, `ad2adba` (which contains `f06b3fe`), sizes are text + data of
+the linked ELF as `check.sh` prints them. These are link-time figures; nothing
+ran on a board or in an emulator.
 
-| Image | unpatched | patched | saved |
-|---|---:|---:|---:|
-| default | 28660 | 22432 | 6228 |
-| shield | 33496 | 29128 | 4368 |
-| probe | 10476 | 7184 | 3292 |
+| Image | unpatched | patched | saved | text code |
+|---|---:|---:|---:|---|
+| `image/` | 13280 | 9640 | 3640 | linked, gone with the patch |
+| FRDM default | 23784 | 22400 | 1384 | in neither |
+| FRDM shield | 30460 | 29080 | 1380 | in both: the shield code draws text of its own |
 
-With the patch, the default image has 6240 bytes left below the limit.
+The patch therefore still saves about 1.4 KB in each board image, although the
+default one no longer has the text code to lose. Where those bytes come from was
+not looked into.
+
+The same image with one build setting changed (by hand, same commit and
+compiler):
+
+| Setting | unpatched | patched | text code |
+|---|---:|---:|---|
+| `-inline-threshold=75`, as the board crate | 12576 | 9396 | gone with the patch |
+| `opt-level = "s"` | 13436 | 9376 | gone with the patch |
+| `opt-level = 3` | 17580 | 11624 | gone with the patch |
+| `lto = false` | 16520 | 16412 | **linked with and without the patch** |
+
+So the patch does not help a build without LTO; why was not looked into.
+
+## Stack and other checks, not repeated
+
+The following was measured at `303e15c`, before `f06b3fe`, and was not measured
+again.
 
 Peak stack from `scripts/stack_usage.sh` (rustc 1.100.1, `303e15c`, QEMU `mps2-an505`, opt-level `s`,
 not the firmware's `z` with its inline threshold), in bytes including the
@@ -123,7 +147,7 @@ not measured for stack.
 
 ## Other checks with the patch
 
-All passed on a copy of `303e15c`: `hardware/qemu-an505/check.sh` (4 of 4 lines
+All passed on a copy of `303e15c` with the patch: `hardware/qemu-an505/check.sh` (4 of 4 lines
 match, the same checksums), `cargo test`, `cargo test --all-features`, `cargo
 fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
 `cargo +1.88.0 check --all-features`, the `thumbv6m-none-eabi` build with
