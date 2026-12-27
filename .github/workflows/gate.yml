@@ -16,8 +16,10 @@ on:
 # running gate is never cancelled, and only the newest waiting push waits
 # behind it (GitHub replaces an older waiting run of the same group): every
 # landing used to start its own run, and ten of them held ten machines.
+# A manual run, to check one commit completely (such as the one to be
+# released), has its own group, so pushes do not replace it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
