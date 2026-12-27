@@ -114,6 +114,8 @@ restore
 
 # One binary gone, with the images of earlier cases still there.
 rm "$tree/$GUARD/src/bin/ring_buffer.rs"
+# Cargo stops at a declared binary without a file, so its block goes too.
+awk -v RS= -v ORS='\n\n' '!/\nname = "ring_buffer"\n/' "$crate/Cargo.toml" >"$tree/$GUARD/Cargo.toml"
 run_check "$tree"
 expect_caught "one binary of src/bin gone" "release/ring_buffer was not built"
 restore
