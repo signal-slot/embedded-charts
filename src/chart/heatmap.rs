@@ -324,8 +324,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
             return 0.5;
         }
         if span.is_infinite() {
-            // Halved operands cannot overflow for finite bounds.
-            return clamp01((value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5));
+            // Halved operands cannot overflow for finite bounds. The divisor is
+            // hidden from the compiler, which would turn the divisions into
+            // multiplications (with equal results) and link the software float
+            // multiply, about 0.5 KB on Cortex-M0, only for this rare case.
+            let two = core::hint::black_box(2.0f32);
+            let low = min / two;
+            return clamp01((value / two - low) / (max / two - low));
         }
         clamp01((value - min) / span)
     }
@@ -442,17 +447,22 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                     continue;
                 }
                 let pos = Point::new(x as i32, y as i32);
-                let mut style = PrimitiveStyleBuilder::new().fill_color(color);
-                if let Some((bc, bw)) = self.style.border {
-                    style = style
-                        .stroke_color(bc)
-                        .stroke_width(bw)
-                        .stroke_alignment(StrokeAlignment::Inside);
-                }
-                Rectangle::new(pos, cell)
-                    .into_styled(style.build())
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                let rect = Rectangle::new(pos, cell);
+                let drawn = match self.style.border {
+                    // What a fill-only style draws, without the border code.
+                    None => target.fill_solid(&rect, color),
+                    Some((bc, bw)) => rect
+                        .into_styled(
+                            PrimitiveStyleBuilder::new()
+                                .fill_color(color)
+                                .stroke_color(bc)
+                                .stroke_width(bw)
+                                .stroke_alignment(StrokeAlignment::Inside)
+                                .build(),
+                        )
+                        .draw(target),
+                };
+                drawn.map_err(|_| ChartError::RenderingError)?;
             }
         }
         Ok(())
