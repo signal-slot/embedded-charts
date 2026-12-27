@@ -1,0 +1,121 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index b5559f6..c087a6c 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -131,7 +131,36 @@ enum MajorTicks<T> {
+ 
+ impl<T: AxisValue> MajorTicks<T> {
+     fn new(min: T, max: T, preferred_count: usize) -> Self {
+-        let step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
++        let mut step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
++        let ticks = Self::with_step(min, max, step);
++        if ticks.has_two() {
++            return ticks;
++        }
++
++        // The step was rounded up so far that only one multiple of it (or
++        // none) lies on the axis: 50 on -45..45. The step is at most 2.5 times
++        // the range, so the second smaller nice step fits twice.
++        for _ in 0..2 {
++            // 0.35 of 1, 2, 5 or 10 rounds up to the next smaller nice step
++            // and stays clear of the limits between the steps.
++            let smaller = T::from_f32(f32::nice_step(step.to_f32() * 0.35));
++            if smaller < step {
++                step = smaller;
++                let finer = Self::with_step(min, max, step);
++                if finer.has_two() {
++                    return finer;
++                }
++            }
++        }
++        ticks
++    }
++
++    /// Whether at least two ticks lie on the axis.
++    fn has_two(&self) -> bool {
++        self.clone().nth(1).is_some()
++    }
++
++    fn with_step(min: T, max: T, step: T) -> Self {
+         let step_f32 = step.to_f32();
+ 
+         // Safety check: prevent infinite loops from zero or very small steps
+diff --git a/tests/axis_two_ticks.rs b/tests/axis_two_ticks.rs
+new file mode 100644
+index 0000000..6b072d7
+--- /dev/null
++++ b/tests/axis_two_ticks.rs
+@@ -0,0 +1,73 @@
++//! An axis has at least two ticks, also when the first choice of the tick step
++//! is so wide that only one multiple of it lies on the axis.
++
++#![cfg(any(
++    feature = "floating-point",
++    feature = "libm-math",
++    feature = "fixed-point",
++    feature = "integer-math",
++    feature = "cordic-math"
++))]
++
++use embedded_charts::axes::{
++    traits::{Axis, AxisValue},
++    AxisOrientation, AxisPosition, LinearAxis, LinearTickGenerator, TickGenerator,
++};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++fn ticks<T: AxisValue>(count: usize, min: T, max: T) -> Vec<T> {
++    LinearTickGenerator::new(count)
++        .generate_ticks(min, max, 32)
++        .iter()
++        .map(|tick| tick.value)
++        .collect()
++}
++
++#[test]
++fn symmetric_axis_has_more_than_its_zero() {
++    assert_eq!(ticks(5, -45.0, 45.0), [-40.0, -20.0, 0.0, 20.0, 40.0]);
++    assert_eq!(ticks(5, -4.5, 4.5), [-4.0, -2.0, 0.0, 2.0, 4.0]);
++    assert_eq!(ticks(5, 15.5, 24.5), [16.0, 18.0, 20.0, 22.0, 24.0]);
++    assert_eq!(ticks(5, -45, 45), [-40, -20, 0, 20, 40]);
++}
++
++#[test]
++fn few_wanted_ticks_are_still_two() {
++    // 100 lies outside the axis and 50 fits once
++    assert_eq!(ticks(2, 10.0, 70.0), [20.0, 40.0, 60.0]);
++    assert_eq!(ticks(3, -45.0, 45.0), [-40.0, -20.0, 0.0, 20.0, 40.0]);
++}
++
++/// Passes without the change too: these axes must not change.
++#[test]
++fn axes_with_two_ticks_stay() {
++    assert_eq!(ticks(5, -50.0, 50.0), [-50.0, 0.0, 50.0]);
++    assert_eq!(ticks(5, -60.0, 60.0), [-50.0, 0.0, 50.0]);
++    assert_eq!(ticks(5, 0.0, 90.0), [0.0, 50.0]);
++    assert_eq!(ticks(5, -40.0, 40.0), [-40.0, -20.0, 0.0, 20.0, 40.0]);
++    // An axis without a width
++    assert_eq!(ticks(5, 45.0, 45.0), [45.0]);
++}
++
++/// The label font is 10 pixels high.
++#[test]
++fn two_ticks_and_room_for_labels_on_64_pixels() {
++    let area = Rectangle::new(Point::zero(), Size::new(10, 64));
++    for width in (40..20_000).step_by(7).map(|w| w as f32 * 0.1) {
++        for part in 0..=20 {
++            let min = -width * part as f32 * 0.05;
++            let max = min + width;
++            let axis: LinearAxis<f32, Rgb565> =
++                LinearAxis::new(min, max, AxisOrientation::Vertical, AxisPosition::Left);
++            let rows: Vec<i32> = ticks(5, min, max)
++                .iter()
++                .map(|&value| axis.transform_value(value, area))
++                .collect();
++            assert!((2..=5).contains(&rows.len()), "{min}..{max}: {rows:?}");
++            assert!(
++                rows.windows(2).all(|pair| pair[0] - pair[1] >= 12),
++                "{min}..{max}: {rows:?}"
++            );
++        }
++    }
++}
