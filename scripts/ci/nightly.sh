@@ -335,7 +335,7 @@ check "no-allocator guard scripts (no-alloc-guard.yml scripts)" no_alloc_guard_s
 for t in thumbv7m-none-eabi riscv32imc-unknown-none-elf; do
     check "no-allocator link $t (no-alloc-guard.yml extra-targets)" no_alloc_extra "$t"
 done
-for d in hardware/camera-check/compare hardware/camera-check/calibrate hardware/camera-check/render hardware/frdm-shield; do
+for d in hardware/camera-check/compare hardware/camera-check/calibrate hardware/camera-check/render hardware/camera-check/combined-ref hardware/frdm-shield; do
     check "$d (camera-tools.yml)" camera_crate "$d"
 done
 check "security audit (security.yml)" security_audit
