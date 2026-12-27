@@ -248,6 +248,24 @@ cd "$repo"
 expect "$work/out"
 expect "$work/err" "changelog_entries: shallow clone: the history of 'shallow-start' is cut off; run git fetch --unshallow"
 
+start_case "code blocks"
+commit 'fix: the format' '' '```' 'Changelog:' '- example' '```' '' 'Changelog:' '- Real:' '```' 'Signed-off-by: x' '```' '- Last.'
+block=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $block -->" '- Real:' '```' 'Signed-off-by: x' '```' '- Last.'
+expect "$work/err" "$warning $block has a \"Changelog:\" line in a code block, which is not read"
+
+start_case "code blocks that open on a bullet or are indented"
+commit 'fix: in a list' '' 'Changelog:' '- ```' '  a' '  ```' '- Then:' '```' 'Signed-off-by: x' '```' '- Last.'
+listed_block=$id
+commit 'fix: indented' '' 'Changelog:' '- Output:' '  ```' '---------' '  ```' '' "$co"
+indented_block=$id
+commit 'docs: the footer' '' '```' 'BREAKING CHANGE: example' '```'
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $listed_block -->" '- ```' '  a' '  ```' '- Then:' '```' 'Signed-off-by: x' '```' '- Last.' \
+  "<!-- commits: $indented_block -->" '- Output:' '  ```' '---------' '  ```'
+expect "$work/err"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1

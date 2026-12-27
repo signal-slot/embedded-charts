@@ -138,6 +138,8 @@ awk -v ids="$ids" '
   function closing(first, last,    i, end) {
     end = last
     for (i = last; i >= first; i--) {
+      if (i in fenced)
+        break
       if (blank(line[i]) || line[i] ~ /^([ \t]|#\t)/)
         continue
       if (line[i] == "---------" || line[i] == "# Conflicts:") {
@@ -153,6 +155,29 @@ awk -v ids="$ids" '
       end = i - 1
     }
     return end
+  }
+
+  # Marks the lines of closed code blocks.
+  function fences(    i, j, k, open, close_) {
+    split("", fenced)
+    for (i = 1; i <= lines; i++) {
+      if (!match(line[i], /^[ \t]*([-*+][ \t]+)?(```+|~~~+)/))
+        continue
+      open = substr(line[i], 1, RLENGTH)
+      if (open ~ /`/ && substr(line[i], RLENGTH + 1) ~ /`/)
+        continue
+      sub(/^[ \t]*([-*+][ \t]+)?/, "", open)
+      for (j = i + 1; j <= lines; j++) {
+        close_ = line[j]
+        sub(/^[ \t]*/, "", close_)
+        if (index(close_, open) == 1 && close_ ~ /^(`+|~+)$/) {
+          for (k = i; k <= j; k++)
+            fenced[k] = 1
+          i = j
+          break
+        }
+      }
+    }
   }
 
   # Stores the entry that runs from line "first" to line "last".
@@ -197,7 +222,7 @@ awk -v ids="$ids" '
   }
 
   # Reads the message of one commit.
-  function finish(    i, open, first, breaking, bang, footer) {
+  function finish(    i, open, first, breaking, bang, footer_seen) {
     if (id == "")
       return
     type = "other"
@@ -211,8 +236,13 @@ awk -v ids="$ids" '
     bang = line[1] ~ /^[A-Za-z]+(\([^)]*\))?!:/
     has_breaking = 0
 
+    fences()
     for (i = 1; i <= lines; i++) {
       if (line[i] == "Changelog:" || line[i] == "Changelog (breaking):") {
+        if (i in fenced) {
+          warn("has a \"" line[i] "\" line in a code block, which is not read")
+          continue
+        }
         if (open)
           store(first, i - 1, breaking)
         open = 1
@@ -220,9 +250,9 @@ awk -v ids="$ids" '
         breaking = (line[i] != "Changelog:")
         continue
       }
-      if (line[i] ~ /^BREAKING[ -]CHANGE(:|$)/)
-        footer = 1
-      if (open && trailer(line[i])) {
+      if (!(i in fenced) && line[i] ~ /^BREAKING[ -]CHANGE(:|$)/)
+        footer_seen = 1
+      if (open && !(i in fenced) && trailer(line[i])) {
         store(first, i - 1, breaking)
         open = 0
       }
@@ -230,7 +260,7 @@ awk -v ids="$ids" '
     if (open)
       store(first, lines, breaking)
 
-    if (!merge && !has_breaking && (bang || footer))
+    if (!merge && !has_breaking && (bang || footer_seen))
       warn("is marked as breaking but has no \"Changelog (breaking):\" entry")
   }
 
