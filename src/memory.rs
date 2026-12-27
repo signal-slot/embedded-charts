@@ -123,14 +123,19 @@ impl<T: Copy, const N: usize> ManagedSlidingWindow<T, N> {
     }
 
     /// Push a new item into the window
+    ///
+    /// A window of capacity 0 holds nothing: the item is dropped.
     pub fn push(&mut self, item: T) {
+        if N == 0 {
+            return;
+        }
         if self.full {
             // Overwriting old data, memory usage stays the same
             self.buffer[self.head] = item;
             self.head = (self.head + 1) % N;
         } else {
-            // For N > 0, not full implies buffer.len() < N, so this cannot
-            // fail. For N == 0 it fails and the `% N` below panics.
+            // N > 0 here, so not full implies buffer.len() < N and this cannot
+            // fail.
             let _ = self.buffer.push(item);
             self.head = (self.head + 1) % N;
             if self.buffer.len() == N {
