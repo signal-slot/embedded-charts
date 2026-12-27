@@ -1,0 +1,19 @@
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index b25a70c..bd0e341 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -520,8 +520,12 @@ where
+             let scaled_value = match size_mapping.scaling {
+                 SizeScaling::Linear => norm_value,
+                 SizeScaling::SquareRoot => {
+-                    let norm_num = norm_value.to_number();
+-                    f32::from_number(Math::sqrt(norm_num))
++                    // Not the backend's root: micromath's is up to 6 % too
++                    // long. An `f32` from 0 to 1 times 2^62 is a whole number
++                    // or far below one step of the result.
++                    const ONE: f32 = (1u64 << 62) as f32;
++                    const ROOT_OF_ONE: f32 = (1u64 << 31) as f32;
++                    square_root((norm_value * ONE) as u64) as f32 / ROOT_OF_ONE
+                 }
+                 SizeScaling::Logarithmic => {
+                     if norm_value > 0.0 {
