@@ -387,12 +387,12 @@ where
 
         // Draw labels
         if self.config.show_labels && self.style.labels.visible {
-            for (value, is_major) in
-                self.tick_generator
-                    .ticks(self.config.min, self.config.max, MAX_TICKS)
-            {
+            let mut ticks = self
+                .tick_generator
+                .ticks(self.config.min, self.config.max, MAX_TICKS);
+            while let Some((value, is_major)) = ticks.next() {
                 if is_major {
-                    let label = value.format();
+                    let label = ticks.label(value);
                     let tick_pos = self.calculate_tick_position(value, viewport);
                     let label_pos = self.calculate_label_position(tick_pos);
                     self.renderer

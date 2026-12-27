@@ -1,6 +1,8 @@
 //! Tick generation algorithms for axes.
 
-use crate::axes::traits::{nice_decade_step, AxisValue, Tick, TickGenerator};
+use crate::axes::traits::{
+    nice_decade_step, step_decimals, tick_label, AxisValue, Tick, TickGenerator,
+};
 use crate::math::{floor_f32, Math, NumericConversion};
 use heapless::Vec;
 
@@ -64,14 +66,19 @@ impl LinearTickGenerator {
         }
 
         // A nice step in the decade of the rough step
-        let step_f32 = nice_decade_step(rough_step.to_number(), rough_step);
+        let step_f32 = nice_decade_step(rough_step);
 
         // Final safety check
         if step_f32 <= 0.0 || !step_f32.is_finite() {
             return T::from_f32(range / target_count as f32); // Simple fallback
         }
 
-        T::from_f32(step_f32)
+        let step = T::from_f32(step_f32);
+        if step.to_f32() <= 0.0 {
+            // An integer axis cannot have steps below 1
+            return T::from_f32(1.0);
+        }
+        step
     }
 
     /// Iterate the ticks `generate_ticks` would return, in the same order,
@@ -79,10 +86,15 @@ impl LinearTickGenerator {
     ///
     /// The draw paths of [`crate::axes::LinearAxis`] use this so that no
     /// `heapless::Vec<Tick<T>, 32>` (about 1 KiB on a 32-bit target) sits on
-    /// the stack while drawing. A major tick's label is `value.format()`.
+    /// the stack while drawing. [`LinearTicks::label`] gives a major tick's
+    /// label.
     pub(crate) fn ticks<T: AxisValue>(&self, min: T, max: T, max_ticks: usize) -> LinearTicks<T> {
         let cap = max_ticks.min(32);
         let all_majors = MajorTicks::new(min, max, self.preferred_count);
+        let decimals = match &all_majors {
+            MajorTicks::Stepped { step, .. } => step_decimals(*step).unwrap_or(0),
+            MajorTicks::Fallback { .. } => 0,
+        };
         let kept_majors = if self.include_minor_ticks {
             all_majors.clone().take(cap).count()
         } else {
@@ -108,6 +120,7 @@ impl LinearTickGenerator {
             minors,
             next_major,
             next_minor,
+            decimals,
         }
     }
 }
@@ -119,7 +132,8 @@ enum MajorTicks<T> {
     Fallback { min: T, max: T, emitted: u8 },
     /// Evenly spaced ticks starting at the first step multiple below `min`.
     Stepped {
-        current: T,
+        /// Number of the first tick: its value is `first * step`
+        first: f32,
         min: T,
         max: T,
         step: f32,
@@ -143,12 +157,10 @@ impl<T: AxisValue> MajorTicks<T> {
             };
         }
 
-        // Find the first tick position (rounded down to nearest step)
-        // (in f32: the quotient easily exceeds the fixed-point range)
-        let first_tick_value = T::from_f32(floor_f32(min.to_f32() / step_f32) * step_f32);
-
         Self::Stepped {
-            current: first_tick_value,
+            // Rounded down to the nearest step
+            // (in f32: the quotient easily exceeds the fixed-point range)
+            first: floor_f32(min.to_f32() / step_f32),
             min,
             max,
             step: step_f32,
@@ -156,6 +168,19 @@ impl<T: AxisValue> MajorTicks<T> {
             emitted: 0,
             done: false,
         }
+    }
+}
+
+/// `index * step`, without adding up rounding errors.
+///
+/// A nice step below 1 is one over an integer (0.5, 0.2, 0.1, 0.05, ...), so
+/// the division gives the `f32` nearest to the decimal value: tick 3 of step
+/// 0.1 is `0.3`, and the last tick is not lost to a sum just above `max`.
+fn tick_value(index: f32, step: f32) -> f32 {
+    if step < 1.0 {
+        index / floor_f32(1.0 / step + 0.5)
+    } else {
+        index * step
     }
 }
 
@@ -174,7 +199,7 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
                 Some(value)
             }
             Self::Stepped {
-                current,
+                first,
                 min,
                 max,
                 step,
@@ -182,25 +207,21 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
                 emitted,
                 done,
             } => {
+                let value_at = |i: u32| T::from_f32(tick_value(*first + i as f32, *step));
                 // Safety limits: at most 32 ticks and 100 iterations
-                while !*done
-                    && current.to_f32() <= max.to_f32()
-                    && *emitted < 32
-                    && *iterations < 100
-                {
-                    let value = *current;
-                    let keep = value.to_f32() >= min.to_f32();
-
-                    let prev_value = current.to_f32();
-                    *current = T::from_f32(current.to_f32() + *step);
+                while !*done && *emitted < 32 && *iterations < 100 {
+                    let value = value_at(*iterations);
+                    if value.to_f32() > max.to_f32() {
+                        break;
+                    }
                     *iterations += 1;
 
                     // Safety check: stop when the step makes no progress
-                    if current.to_f32() <= prev_value {
+                    if value_at(*iterations).to_f32() <= value.to_f32() {
                         *done = true;
                     }
 
-                    if keep {
+                    if value.to_f32() >= min.to_f32() {
                         *emitted += 1;
                         return Some(value);
                     }
@@ -266,8 +287,8 @@ impl<T: AxisValue> Iterator for MinorTicks<T> {
             // Only add if within range and not equal to the next major tick
             if minor_value_f32 >= self.min.to_f32() && minor_value_f32 <= self.max.to_f32() {
                 let distance_to_next_major = (self.tick2.to_f32() - minor_value_f32).abs();
-                // Small tolerance for floating point comparison
-                if distance_to_next_major > 0.001 {
+                // Relative to the spacing: steps can be far below 1
+                if distance_to_next_major > self.minor_step * 0.5 {
                     self.remaining -= 1;
                     return Some(T::from_f32(minor_value_f32));
                 }
@@ -288,6 +309,15 @@ pub(crate) struct LinearTicks<T> {
     minors: Option<MinorTicks<T>>,
     next_major: Option<T>,
     next_minor: Option<T>,
+    /// Decimals the major step needs
+    decimals: i32,
+}
+
+impl<T: AxisValue> LinearTicks<T> {
+    /// Label of the major tick `value`, with the decimals the step needs.
+    pub(crate) fn label(&self, value: T) -> heapless::String<16> {
+        tick_label(value, self.decimals)
+    }
 }
 
 impl<T: AxisValue> Iterator for LinearTicks<T> {
@@ -316,9 +346,10 @@ impl<T: AxisValue> Iterator for LinearTicks<T> {
 impl<T: AxisValue> TickGenerator<T> for LinearTickGenerator {
     fn generate_ticks(&self, min: T, max: T, max_ticks: usize) -> Vec<Tick<T>, 32> {
         let mut all_ticks = Vec::new();
-        for (value, is_major) in self.ticks(min, max, max_ticks) {
+        let mut ticks = self.ticks(min, max, max_ticks);
+        while let Some((value, is_major)) = ticks.next() {
             let tick = if is_major {
-                Tick::major(value, value.format().as_str())
+                Tick::major(value, ticks.label(value).as_str())
             } else {
                 Tick::minor(value)
             };
