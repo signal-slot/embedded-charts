@@ -10,6 +10,15 @@
 # install the newest ones. Builds cargo-audit into target/release-preflight/ the
 # first time (about 5 minutes; later runs take about 1). Runs every check, then
 # exits with 1 if any failed. Keep the commands the same as in release.yml.
+#
+# The checkout must be clean: a changed or untracked file fails the run, because
+# the checks would then see other code than the tag. Ignored files are allowed.
+# Compare the commit printed at the end with the one you tag.
+#
+# Everything is built in target/release-preflight/build, whatever
+# CARGO_TARGET_DIR, CARGO_BUILD_BUILD_DIR or a cargo config file say: in a folder
+# that another checkout also uses, cargo can take that one's build output for
+# this one's and compile nothing.
 
 set -uo pipefail
 
@@ -23,6 +32,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 export LC_ALL=C.UTF-8 # a locale that is not installed fails the notes test
 unset RUSTUP_TOOLCHAIN RUSTFLAGS RUSTDOCFLAGS
 tools=$PWD/target/release-preflight
+export CARGO_TARGET_DIR=$tools/build CARGO_BUILD_BUILD_DIR=$tools/build
+commit=$(git rev-parse HEAD) || exit 2
 failed=()
 
 check() { # NAME COMMAND...
@@ -33,6 +44,19 @@ check() { # NAME COMMAND...
     echo "FAILED: $name"
     failed+=("$name")
   }
+}
+
+tree_is_clean() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=normal) || return 1
+  [ -z "$changes" ] || {
+    printf 'the checks would not see what gets tagged:\n%s\n' "$changes"
+    return 1
+  }
+}
+
+lock_is_current() {
+  cargo +stable metadata --locked --format-version 1 >/dev/null
 }
 
 version_matches() {
@@ -76,11 +100,20 @@ END { exit !found }
 # cargo audit, with folders that make cargo audit refuse to use it.
 audit() {
   cargo +stable install cargo-audit --version 0.23.0 --locked --root "$tools" &&
+    {
+      [[ $("$tools/bin/cargo-audit" --version) == *" 0.23.0" ]] || {
+        echo "$tools/bin/cargo-audit is broken; delete $tools and run again"
+        return 1
+      }
+    } &&
     "$tools/bin/cargo-audit" audit --db "$tools/advisory-db"
 }
 
+check "clean working tree" tree_is_clean
 check "newest stable and nightly Rust" \
   rustup toolchain install stable nightly --profile minimal --no-self-update
+# Before any build, which would bring a stale Cargo.lock up to date
+check "Cargo.lock is up to date" lock_is_current
 check "version in Cargo.toml" version_matches
 check "changelog section" changelog_section
 check "release notes script" bash scripts/test_release_notes.sh
@@ -91,10 +124,13 @@ for features in std std,bar std,gauge std,scatter std,color-support no_std,bar; 
 done
 check "docs.rs build with nightly" \
   env DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --all-features --no-deps
+check "docs without warnings" \
+  env RUSTDOCFLAGS="-D warnings" cargo +stable doc --all-features --no-deps --document-private-items
 check "security audit" audit
 
 echo
 rustc +stable -V
+echo "checked commit: $commit"
 if [ ${#failed[@]} -ne 0 ]; then
   printf 'FAILED: %s\n' "${failed[@]}"
   exit 1
