@@ -220,6 +220,96 @@ where
     D: DrawTarget<Color = C>,
     I: IntoIterator<Item = (f32, f32)>,
 {
+    // Only neighbouring segments share pixels out between them.
+    let no_others = |_, _, _| |_, _| false;
+    polyline_segments(points, width, color, aa, target, no_others)
+}
+
+/// The most segments [`draw_aa_curve`] looks back over.
+#[cfg(feature = "line")]
+const CURVE_SEGMENTS: usize = 256;
+
+/// [`draw_aa_polyline`] for a curve made of many short segments, such as an
+/// interpolated line: here segments far apart in `points` reach the same
+/// pixel, so each pixel ends up with the highest coverage of any of them.
+/// Without that a later segment dims what an earlier one covered.
+///
+/// `points` must not hold more than 257 points.
+#[cfg(feature = "line")]
+pub(crate) fn draw_aa_curve<C, D>(
+    points: &[(f32, f32)],
+    width: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    debug_assert!(points.len() <= CURVE_SEGMENTS + 1);
+    let half = (width.max(1.0)) * 0.5;
+    // Two segments whose boxes are further apart than this share no pixel.
+    let apart = 2.0 * half + 2.0;
+    let finite = |p: (f32, f32)| p.0.is_finite() && p.1.is_finite();
+    let earlier = |index: usize, a: (f32, f32), b: (f32, f32)| {
+        // One bit for each earlier segment in reach of this one. The one
+        // just before is left out: the neighbour rule covers it.
+        let mut near = [0u32; CURVE_SEGMENTS / 32];
+        let before = points.windows(2).take(index.saturating_sub(1));
+        for (j, s) in before.take(CURVE_SEGMENTS).enumerate() {
+            let (c, d) = (s[0], s[1]);
+            if finite(c)
+                && finite(d)
+                && c.0.min(d.0) - apart <= a.0.max(b.0)
+                && c.0.max(d.0) + apart >= a.0.min(b.0)
+                && c.1.min(d.1) - apart <= a.1.max(b.1)
+                && c.1.max(d.1) + apart >= a.1.min(b.1)
+            {
+                near[j / 32] |= 1 << (j % 32);
+            }
+        }
+        move |p, cov: f32| {
+            // Nothing covers more than a fully covered pixel.
+            cov < 1.0
+                && near.iter().enumerate().any(|(word, &bits)| {
+                    let mut bits = bits;
+                    while bits != 0 {
+                        let j = word * 32 + bits.trailing_zeros() as usize;
+                        let (from, to) = near_end_first(points[j], points[j + 1]);
+                        if coverage(p, from, to, half) > cov {
+                            return true;
+                        }
+                        bits &= bits - 1;
+                    }
+                    false
+                })
+        }
+    };
+    let points = points.iter().copied();
+    polyline_segments(points, width, color, aa, target, earlier)
+}
+
+/// The renderer behind [`draw_aa_polyline_iter`] and [`draw_aa_curve`].
+///
+/// `others(index, a, b)` is called for each segment in turn and returns
+/// whether a segment that is not its neighbour has drawn a pixel with more
+/// than the given coverage, so that this one has to leave it alone.
+fn polyline_segments<C, D, I, R, O>(
+    points: I,
+    width: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    target: &mut D,
+    mut others: R,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    I: IntoIterator<Item = (f32, f32)>,
+    R: FnMut(usize, (f32, f32), (f32, f32)) -> O,
+    O: Fn((f32, f32), f32) -> bool,
+{
     let mut points = points.into_iter();
     let Some(mut a) = points.next() else {
         return Ok(());
@@ -240,6 +330,7 @@ where
     // neighbours `prev`-`a` and `b`-`next` when they exist.
     let mut prev: Option<(f32, f32)> = None;
     let mut next = points.next();
+    let mut index = 0;
     loop {
         let (x0, x1) = clip_range(a.0.min(b.0), a.0.max(b.0), pad, clip_x0, clip_x1);
         let (y0, y1) = clip_range(a.1.min(b.1), a.1.max(b.1), pad, clip_y0, clip_y1);
@@ -250,6 +341,7 @@ where
         let this = near_end_first(a, b);
         let before = prev.map(|prev| near_end_first(prev, a));
         let after = next.map(|next| near_end_first(b, next));
+        let outranked = others(index, a, b);
 
         // Row-wise emission. Each row goes out through whichever emitter
         // needs fewer calls: [`fill_coverage_spans`] (one `fill_solid` or
@@ -283,6 +375,9 @@ where
                         return 0.0;
                     }
                 }
+                if outranked(p, cov) {
+                    return 0.0;
+                }
                 cov
             };
             let (runs, stretches) = row_calls(x0, x1, cov);
@@ -300,6 +395,7 @@ where
         a = b;
         b = n;
         next = points.next();
+        index += 1;
     }
 }
 

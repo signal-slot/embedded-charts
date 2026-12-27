@@ -182,7 +182,10 @@ const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
 // and saves one call per scenario.
 // Before row spans: AA_RGB (2244, 35826, 0, 0), AA_BIN (533, 2862, 0, 0).
 // Runs only: AA_RGB (1244, 35825, 1, 0), AA_BIN (305, 2861, 1, 0).
+// The anti-aliased line then began to follow the smoothed curve instead of
+// the straight segments between the data points (before: AA_RGB
+// (300, 33882, 0, 944), AA_BIN (108, 2437, 0, 197)).
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_RGB: (usize, usize, usize, usize) = (300, 33882, 0, 944);
+const EXPECT_AA_RGB: (usize, usize, usize, usize) = (300, 33882, 0, 988);
 #[cfg(feature = "anti-aliasing")]
-const EXPECT_AA_BIN: (usize, usize, usize, usize) = (108, 2437, 0, 197);
+const EXPECT_AA_BIN: (usize, usize, usize, usize) = (108, 2437, 0, 251);
