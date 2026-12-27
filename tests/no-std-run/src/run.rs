@@ -1,7 +1,7 @@
 //! The scenario type and the runner.
 
-use crate::frame::FrameBuffer;
-use crate::hash::DataSum;
+use crate::frame::{FrameBuffer, FB_HEIGHT, STORED_ROWS};
+use crate::hash::{DataSum, Fnv1a};
 use crate::out::{write_dec, write_hex8, Sink};
 use core::hint::black_box;
 
@@ -15,6 +15,9 @@ use core::hint::black_box;
 pub enum Body {
     /// Draws into a black frame. `sum` is the checksum of the frame and `lit`
     /// the number of pixels that are not black.
+    ///
+    /// With the `band` feature the function is called once per band of rows,
+    /// so it must draw the same picture every time.
     Draw(fn(&mut FrameBuffer) -> bool),
     /// Computes values and adds them to the checksum. `lit` is `-`.
     Data(fn(&mut DataSum) -> bool),
@@ -68,9 +71,17 @@ pub fn run_scenarios<'a, S: Sink + ?Sized>(
     for s in scenarios {
         let (ok, sum, lit) = match s.body {
             Body::Draw(f) => {
-                fb.reset();
-                let ok = black_box(f)(fb);
-                (ok, fb.sum(), Some(fb.lit()))
+                let mut ok = true;
+                let mut sum = Fnv1a::new();
+                let mut lit = 0u32;
+                // One pass, unless the `band` feature splits the frame.
+                for start in (0..FB_HEIGHT).step_by(STORED_ROWS) {
+                    fb.move_to(start);
+                    ok &= black_box(f)(fb);
+                    fb.add_to(&mut sum);
+                    lit = lit.wrapping_add(fb.lit());
+                }
+                (ok, sum.value(), Some(lit))
             }
             Body::Data(f) => {
                 let mut sum = DataSum::new();
