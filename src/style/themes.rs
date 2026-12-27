@@ -112,8 +112,8 @@ where
         Self {
             background: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 251 >> 2, 235 >> 3)
                 .into(), // Warm white
-            primary: embedded_graphics::pixelcolor::Rgb565::new(236 >> 3, 72 >> 2, 153 >> 3).into(), // Hot pink
-            secondary: embedded_graphics::pixelcolor::Rgb565::new(14 >> 3, 165 >> 2, 233 >> 3)
+            primary: embedded_graphics::pixelcolor::Rgb565::new(231 >> 3, 65 >> 2, 148 >> 3).into(), // Hot pink
+            secondary: embedded_graphics::pixelcolor::Rgb565::new(0 >> 3, 154 >> 2, 222 >> 3)
                 .into(), // Sky blue
             text: embedded_graphics::pixelcolor::Rgb565::new(30 >> 3, 41 >> 2, 59 >> 3).into(), // Dark blue
             grid: embedded_graphics::pixelcolor::Rgb565::new(254 >> 3, 215 >> 2, 170 >> 3).into(), // Peach
@@ -125,17 +125,17 @@ where
         }
     }
 
-    /// Create a pastel theme with soft, calming colors
+    /// Create a pastel theme with soft, calming colors on a dark background
     pub fn pastel() -> Self {
         Self {
-            background: embedded_graphics::pixelcolor::Rgb565::new(253 >> 3, 253 >> 2, 253 >> 3)
-                .into(), // Almost white
+            background: embedded_graphics::pixelcolor::Rgb565::new(49 >> 3, 46 >> 2, 70 >> 3)
+                .into(), // Dark plum gray
             primary: embedded_graphics::pixelcolor::Rgb565::new(147 >> 3, 197 >> 2, 253 >> 3)
                 .into(), // Soft blue
             secondary: embedded_graphics::pixelcolor::Rgb565::new(252 >> 3, 165 >> 2, 165 >> 3)
                 .into(), // Soft pink
-            text: embedded_graphics::pixelcolor::Rgb565::new(75 >> 3, 85 >> 2, 99 >> 3).into(), // Muted gray
-            grid: embedded_graphics::pixelcolor::Rgb565::new(243 >> 3, 244 >> 2, 246 >> 3).into(), // Very light gray
+            text: embedded_graphics::pixelcolor::Rgb565::new(243 >> 3, 244 >> 2, 246 >> 3).into(), // Very light gray
+            grid: embedded_graphics::pixelcolor::Rgb565::new(75 >> 3, 85 >> 2, 99 >> 3).into(), // Muted gray
             accent: embedded_graphics::pixelcolor::Rgb565::new(196 >> 3, 181 >> 2, 253 >> 3).into(), // Lavender
             success: embedded_graphics::pixelcolor::Rgb565::new(167 >> 3, 243 >> 2, 208 >> 3)
                 .into(), // Mint green
@@ -168,8 +168,8 @@ where
             background: embedded_graphics::pixelcolor::Rgb565::new(240 >> 3, 249 >> 2, 255 >> 3)
                 .into(), // Alice blue
             primary: embedded_graphics::pixelcolor::Rgb565::new(30 >> 3, 144 >> 2, 255 >> 3).into(), // Dodger blue
-            secondary: embedded_graphics::pixelcolor::Rgb565::new(0 >> 3, 191 >> 2, 255 >> 3)
-                .into(), // Deep sky blue
+            secondary: embedded_graphics::pixelcolor::Rgb565::new(0 >> 3, 154 >> 2, 206 >> 3)
+                .into(), // Cerulean
             text: embedded_graphics::pixelcolor::Rgb565::new(25 >> 3, 25 >> 2, 112 >> 3).into(), // Midnight blue
             grid: embedded_graphics::pixelcolor::Rgb565::new(230 >> 3, 230 >> 2, 250 >> 3).into(), // Lavender
             accent: embedded_graphics::pixelcolor::Rgb565::new(72 >> 3, 209 >> 2, 204 >> 3).into(), // Medium turquoise
@@ -184,9 +184,9 @@ where
         Self {
             background: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 248 >> 2, 240 >> 3)
                 .into(), // Seashell
-            primary: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 99 >> 2, 71 >> 3).into(), // Tomato
-            secondary: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 165 >> 2, 0 >> 3)
-                .into(), // Orange
+            primary: embedded_graphics::pixelcolor::Rgb565::new(239 >> 3, 85 >> 2, 49 >> 3).into(), // Deep tomato
+            secondary: embedded_graphics::pixelcolor::Rgb565::new(197 >> 3, 113 >> 2, 0 >> 3)
+                .into(), // Burnt orange
             text: embedded_graphics::pixelcolor::Rgb565::new(139 >> 3, 69 >> 2, 19 >> 3).into(), // Saddle brown
             grid: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 228 >> 2, 196 >> 3).into(), // Bisque
             accent: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 20 >> 2, 147 >> 3).into(), // Deep pink
@@ -219,8 +219,8 @@ where
             background: embedded_graphics::pixelcolor::Rgb565::new(250 >> 3, 250 >> 2, 250 >> 3)
                 .into(), // Very light gray
             primary: embedded_graphics::pixelcolor::Rgb565::new(55 >> 3, 65 >> 2, 81 >> 3).into(), // Slate gray
-            secondary: embedded_graphics::pixelcolor::Rgb565::new(107 >> 3, 114 >> 2, 128 >> 3)
-                .into(), // Slate gray
+            secondary: embedded_graphics::pixelcolor::Rgb565::new(140 >> 3, 117 >> 2, 148 >> 3)
+                .into(), // Mauve gray
             text: embedded_graphics::pixelcolor::Rgb565::new(31 >> 3, 41 >> 2, 55 >> 3).into(), // Dark slate gray
             grid: embedded_graphics::pixelcolor::Rgb565::new(241 >> 3, 245 >> 2, 249 >> 3).into(), // Very light blue
             accent: embedded_graphics::pixelcolor::Rgb565::new(99 >> 3, 102 >> 2, 241 >> 3).into(), // Indigo
@@ -236,8 +236,8 @@ where
             background: embedded_graphics::pixelcolor::Rgb565::new(245 >> 3, 245 >> 2, 220 >> 3)
                 .into(), // Beige
             primary: embedded_graphics::pixelcolor::Rgb565::new(205 >> 3, 92 >> 2, 92 >> 3).into(), // Indian red
-            secondary: embedded_graphics::pixelcolor::Rgb565::new(218 >> 3, 165 >> 2, 32 >> 3)
-                .into(), // Goldenrod
+            secondary: embedded_graphics::pixelcolor::Rgb565::new(173 >> 3, 125 >> 2, 0 >> 3)
+                .into(), // Dark goldenrod
             text: embedded_graphics::pixelcolor::Rgb565::new(139 >> 3, 69 >> 2, 19 >> 3).into(), // Saddle brown
             grid: embedded_graphics::pixelcolor::Rgb565::new(222 >> 3, 184 >> 2, 135 >> 3).into(), // Burlywood
             accent: embedded_graphics::pixelcolor::Rgb565::new(160 >> 3, 82 >> 2, 45 >> 3).into(), // Sienna
