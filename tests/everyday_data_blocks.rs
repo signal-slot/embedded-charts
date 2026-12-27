@@ -656,7 +656,9 @@ mod gauge {
         );
     }
 
-    /// Each zone has its colour in its middle and up to 1.5 px from its ends.
+    /// Each zone has its colour in its middle and up to 1.5 px from its ends:
+    /// 1 px for the arc, whose chords end on whole pixels, and half a pixel for
+    /// rounding the place looked at to a pixel.
     fn check_zones(gauge: GaugeType, limits: (f64, f64), borders: [f64; 4]) {
         let zones = [A, B, C];
         let mut builder = GaugeChart::builder()
