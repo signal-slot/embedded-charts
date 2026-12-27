@@ -1,0 +1,72 @@
+[package]
+name = "data-cost"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: patches for data code that scans its points again and again"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+# The comparison and the counts, for the host and for QEMU mps2-an385.
+[[bin]]
+name = "data-cost"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Firmware for the image size only.
+[[bin]]
+name = "size-median"
+path = "src/bin/size_median.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "size-lttb"
+path = "src/bin/size_lttb.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "size-stream"
+path = "src/bin/size_stream.rs"
+test = false
+bench = false
+
+# check.sh rewrites this path to build against copies of the library. Neither
+# `std` nor `no_std`: both select the floating-point backend. The feature
+# `animations` brings the streaming buffer.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["animations"] }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["libm-math"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+# The image also counts instructions; without it, it only prints the sums.
+count = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[lints.rust]
+# Set by check.sh for the copies of the library that count visited points.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(counted)"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
