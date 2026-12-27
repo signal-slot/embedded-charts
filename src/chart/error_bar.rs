@@ -3,7 +3,11 @@
 //! Draws `value ± error` whiskers (with optional end caps) in y and,
 //! optionally, in x. The renderer is standalone: it is meant to be drawn on
 //! top of a `LineChart` or scatter chart
-//! that uses the same data bounds, viewport and margins. It maps data to the
+//! that uses the same data bounds, viewport and margins. Set the chart's bounds
+//! (its axis ranges, if it has axes) with
+//! [`ErrorBarRendererBuilder::bounds`]: the bounds that
+//! [`ErrorBarRenderer::draw`] computes otherwise include the error extents,
+//! which the chart's do not. It maps data to the
 //! screen like `LineChart` does, so the bar centres coincide with the line
 //! vertices. With the `fixed-point` and `integer-math` backends `LineChart`
 //! rounds positions more coarsely, so a vertex can be off the bar centre: by
@@ -58,12 +62,13 @@ fn mag(v: f32) -> f32 {
 }
 
 impl ErrorValue {
-    /// Symmetric y error `±e`
+    /// Symmetric y error `±e`. A NaN or negative `e` is stored as 0.
     pub fn symmetric(e: f32) -> Self {
         Self::asymmetric(e, e)
     }
 
-    /// Asymmetric y error `−lo / +hi`
+    /// Asymmetric y error `−lo / +hi`. A NaN or negative value is stored as 0.
+    /// There is no x error until one is added.
     pub fn asymmetric(lo: f32, hi: f32) -> Self {
         Self {
             y_minus: mag(lo),
@@ -72,12 +77,13 @@ impl ErrorValue {
         }
     }
 
-    /// Add a symmetric x error `±e`
+    /// Add a symmetric x error `±e`. A NaN or negative `e` is stored as 0.
     pub fn with_x(self, e: f32) -> Self {
         self.with_x_asymmetric(e, e)
     }
 
-    /// Add an asymmetric x error `−lo / +hi`
+    /// Add an asymmetric x error `−lo / +hi`. A NaN or negative value is stored
+    /// as 0. It replaces an x error set before.
     pub fn with_x_asymmetric(mut self, lo: f32, hi: f32) -> Self {
         self.x = Some((mag(lo), mag(hi)));
         self
@@ -124,7 +130,8 @@ impl<const N: usize> ErrorBarData<N> {
         }
     }
 
-    /// Append a point; fails with `MemoryFull` when capacity is exhausted
+    /// Append a point; fails with `MemoryFull` when all `N` places are taken,
+    /// and the collection stays as it was
     pub fn push(&mut self, p: ErrorPoint) -> ChartResult<()> {
         self.points.push(p).map_err(|_| ChartError::MemoryFull)
     }
@@ -154,7 +161,12 @@ impl<const N: usize> ErrorBarData<N> {
     ///   still count. This only concerns the range: drawing runs that whisker
     ///   to the viewport edge (see [`ErrorValue`]).
     /// - A value plus or minus an extent that overflows `f32` is clamped to
-    ///   `f32::MIN..=f32::MAX`.
+    ///   `f32::MIN..=f32::MAX`. Drawing does not clamp: such an end can lie
+    ///   beyond the plot area.
+    ///
+    /// The limits of an axis are equal if all its values and ends are the same,
+    /// as in x for a single point without an x error. Drawing then puts every
+    /// value in the middle of that axis.
     ///
     /// # Errors
     ///
@@ -242,12 +254,12 @@ impl<const N: usize> Default for ErrorBarData<N> {
 pub struct ErrorBarStyle<C: PixelColor> {
     /// Whisker colour
     pub color: C,
-    /// Whisker stroke width in pixels. At most 4096 are drawn: a larger value is
-    /// stored, but drawn as 4096.
+    /// Stroke width of whiskers and caps in pixels; 0 draws nothing. At most 4096
+    /// are drawn: a larger value is stored, but drawn as 4096.
     pub line_width: u32,
     /// Cap length in pixels (0 disables caps). A cap is centred on its whisker;
     /// for an even length the extra pixel is to the left of a y whisker and
-    /// above an x whisker.
+    /// above an x whisker. A zero extent has its cap too, across the centre.
     pub cap_width: u32,
 }
 
@@ -307,6 +319,10 @@ pub struct ErrorBarRenderer<C: PixelColor> {
 
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> ErrorBarRenderer<C> {
     /// Create a renderer with default style (red, width 1, cap 5, margins 10)
+    ///
+    /// On a one-bit (`BinaryColor`) display this red becomes `Off`, so the bars
+    /// cannot be seen on a black background: set the colour with
+    /// [`ErrorBarRendererBuilder::color`].
     pub fn new() -> Self {
         Self::builder().build()
     }
@@ -342,6 +358,13 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     /// `-f32::MAX..f32::MAX`), or a value further than that from the lower
     /// bound: both are mapped to scale here, but `LineChart` does not handle
     /// them.
+    ///
+    /// The `bounds` argument is used, not the configured ones. A value outside
+    /// them maps beyond the plot area, or onto its edge if it is less than a
+    /// pixel away. On an axis with equal or reversed limits every value maps to
+    /// the middle. Nothing is checked: with NaN or infinite input, or margins
+    /// that leave no plot area, the result has no meaning, even if it looks
+    /// like a position in the plot, so check the input first.
     pub fn to_screen(
         &self,
         x: f32,
@@ -381,6 +404,10 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
 
     /// Draw using the explicit bounds if configured, else bounds computed
     /// from the data including error extents.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::draw_with_bounds`].
     pub fn draw<D, const N: usize>(
         &self,
         data: &ErrorBarData<N>,
@@ -402,13 +429,18 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         self.draw_with_bounds(data, viewport, &bounds, target)
     }
 
-    /// Draw with explicit data bounds (e.g. those of the chart underneath).
-    /// Whiskers and caps, with their whole stroke width, are clipped to the
-    /// viewport; a cap whose whisker end is clipped is omitted.
+    /// Draw with explicit data bounds (e.g. those of the chart underneath),
+    /// instead of any configured ones. Whiskers and caps, with their whole stroke
+    /// width, are clipped to the viewport; a cap whose whisker end is clipped is
+    /// omitted. Nothing is drawn in column or row `i32::MAX`.
     ///
     /// A point whose centre maps outside the viewport is skipped entirely,
     /// even if its whiskers would reach inside (for example `x = 12` with an
-    /// x error of 6 over x bounds `0..10` and no margins).
+    /// x error of 6 over x bounds `0..10` and no margins). A point outside the
+    /// bounds whose centre is still inside the viewport (in a margin) is drawn.
+    ///
+    /// On an axis with equal or reversed limits, every value is drawn in the
+    /// middle.
     ///
     /// If any of the four bounds is NaN or infinite, no point can be placed:
     /// nothing is drawn and the result is `Ok`. This holds for
@@ -581,14 +613,15 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Default
 }
 
 impl<C: PixelColor> ErrorBarRendererBuilder<C> {
-    /// Whisker colour
+    /// Colour of whiskers and caps. The default is red, which cannot be seen on a
+    /// black one-bit display (see [`ErrorBarRenderer::new`]).
     pub fn color(mut self, color: C) -> Self {
         self.style.color = color;
         self
     }
 
-    /// Whisker stroke width; at most 4096 pixels are drawn, see
-    /// [`ErrorBarStyle::line_width`]
+    /// Stroke width of whiskers and caps (0 draws nothing); at most 4096 pixels
+    /// are drawn, see [`ErrorBarStyle::line_width`]
     pub fn line_width(mut self, width: u32) -> Self {
         self.style.line_width = width;
         self
@@ -606,7 +639,8 @@ impl<C: PixelColor> ErrorBarRendererBuilder<C> {
         self
     }
 
-    /// Explicit data bounds, to align with a chart drawn over the same bounds
+    /// Explicit data bounds, to align with a chart drawn over the same bounds.
+    /// Only [`ErrorBarRenderer::draw`] uses them.
     pub fn bounds(mut self, bounds: DataBounds<f32, f32>) -> Self {
         self.bounds = Some(bounds);
         self
