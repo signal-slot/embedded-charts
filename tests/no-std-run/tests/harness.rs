@@ -8,15 +8,20 @@
 
 use embedded_graphics::{
     draw_target::DrawTarget,
-    geometry::{Dimensions, Point, Size},
+    geometry::Point,
     pixelcolor::{raw::RawU16, Rgb565},
-    primitives::Rectangle,
     Pixel,
+};
+#[cfg(not(feature = "band"))]
+use embedded_graphics::{
+    geometry::{Dimensions, Size},
+    primitives::Rectangle,
 };
 use no_std_run::{
     all_scenarios, run_all, run_scenarios, write_dec, write_hex8, DataSum, Fnv1a, FrameBuffer,
     Scenario, Sink, BACKEND, FB_HEIGHT, FB_WIDTH,
 };
+#[cfg(not(feature = "band"))]
 use std::collections::HashSet;
 
 const PIXELS: usize = FB_WIDTH * FB_HEIGHT;
@@ -80,6 +85,7 @@ fn fnv1a_matches_the_definition_for_every_byte_and_across_calls() {
 // ------------------------------------------------------------ FrameBuffer
 
 #[test]
+#[cfg(not(feature = "band"))] // needs the whole frame
 fn the_frame_is_128_by_64_and_starts_black() {
     assert_eq!((FB_WIDTH, FB_HEIGHT), (128, 64));
     for fb in [FrameBuffer::new(), FrameBuffer::default()] {
@@ -94,6 +100,7 @@ fn the_frame_is_128_by_64_and_starts_black() {
 }
 
 #[test]
+#[cfg(not(feature = "band"))] // needs the whole frame
 fn every_position_has_its_own_place_and_checksum() {
     let mut fb = FrameBuffer::new();
     let mut sums = HashSet::from([fb.sum()]);
@@ -113,6 +120,7 @@ fn every_position_has_its_own_place_and_checksum() {
 }
 
 #[test]
+#[cfg(not(feature = "band"))] // needs the whole frame
 fn every_colour_bit_is_stored_lit_and_summed() {
     // The first and last pixel, and one inside.
     for (x, y) in [(0, 0), (77, 31), (127, 63)] {
@@ -132,6 +140,7 @@ fn every_colour_bit_is_stored_lit_and_summed() {
 }
 
 #[test]
+#[cfg(not(feature = "band"))] // needs the whole frame
 fn pixels_outside_the_frame_change_nothing() {
     let mut fb = FrameBuffer::new();
     put(&mut fb, 5, 5, 0x1234);
@@ -157,6 +166,7 @@ fn pixels_outside_the_frame_change_nothing() {
 }
 
 #[test]
+#[cfg(not(feature = "band"))] // needs the whole frame
 fn an_outside_pixel_does_not_stop_the_ones_after_it() {
     let mut fb = FrameBuffer::new();
     fb.draw_iter([
@@ -169,6 +179,7 @@ fn an_outside_pixel_does_not_stop_the_ones_after_it() {
 }
 
 #[test]
+#[cfg(not(feature = "band"))] // needs the whole frame
 fn lit_counts_each_non_black_pixel_once_up_to_the_whole_frame() {
     let mut fb = FrameBuffer::new();
     fb.clear(raw(0x8000)).unwrap();
