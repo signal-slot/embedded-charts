@@ -224,6 +224,17 @@ expect "$work/out" '### Fixed' '' "<!-- commits: $wrapped -->" '- Works on' 'Cor
   '- Second.' 'Built-in: fonts too.'
 expect "$work/err"
 
+start_case "lines that git and GitHub add"
+commit 'fix: picked' '' 'Changelog:' '- Once.' '' '(cherry picked from commit 0123456789abcdef0123456789abcdef01234567)'
+picked=$id
+commit 'fix: squashed' '' 'Changelog:' '- Once.' '' '---------' '' "$co"
+squashed=$id
+commit 'fix: conflicted' '' 'Changelog:' '- Once.' '' '# Conflicts:' '#	src/lib.rs'
+conflicted=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $picked $squashed $conflicted -->" '- Once.'
+expect "$work/err"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"
   exit 1
