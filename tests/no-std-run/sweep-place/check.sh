@@ -16,23 +16,28 @@
 #   QEMU_SYSTEM_ARM, QEMU_SYSTEM_RISCV32   the emulators to use
 #
 # Exit status: 0 all lines match and no property fails but for the findings
-# listed below; 1 a difference, missing case, failed property, panic, timeout or
-# failed build; 2 wrong usage or an emulator is missing.
+# listed below, with no more wrong pixels than stored; 1 a difference, missing
+# case, failed property, grown or unreadable count, panic, timeout or failed
+# build; 2 wrong usage or an emulator is missing.
 set -euo pipefail
 export LC_ALL=C
 
 # Properties that fail because of a fault in the library, for the default seed.
 # Each is explained in ../findings/sweep-place.md; any other failure fails the
-# check. Line: <finding> <backend or *> <property> <chart type> <case>.
+# check, and so does a listed case with more wrong pixels than stored here.
+# Line: <finding> <backend or *> <property> <chart type> <case> <wrong pixels>.
+# A line that names a backend goes before a line with * for the same case.
+# The counts describe faults, not correct pictures: no checksum or other expected
+# picture is stored, those are still computed from this tree in every run.
 known='
-1 * clipped scatter 12
-3 * moved curve 9
-3 * moved curve 28
-4 floating-point moved line 8
-4 floating-point moved line 16
-4 floating-point moved smoothed_line 0
-4 floating-point moved smoothed_line 2
-4 floating-point moved smoothed_line 16
+1 * clipped scatter 12 14
+3 * moved curve 9 2
+3 * moved curve 28 46
+4 floating-point moved line 8 13
+4 floating-point moved line 16 25
+4 floating-point moved smoothed_line 0 17
+4 floating-point moved smoothed_line 2 1
+4 floating-point moved smoothed_line 16 25
 '
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -188,7 +193,7 @@ complete() {
 
 # judge <backend> <file>: every property was tested for every chart type, with a
 # picture to compare in at least a quarter of the cases, and fails only where
-# the list allows it.
+# the list allows it, with no more wrong pixels than the list stores.
 judge() {
     awk -v label="$1" -v begin="BEGIN seed=$seed backend=${types[$1]}" \
         -v cases="$per_family" -v known="$known" -v kinds="${properties[*]}" \
@@ -196,8 +201,18 @@ judge() {
         BEGIN {
             lines = split(known, line, "\n")
             for (i = 1; i <= lines; i++) {
-                if (split(line[i], f, " ") != 5 || (f[2] != "*" && f[2] != label)) continue
-                if (f[5] < cases) finding[f[3] " " f[4] " " f[5]] = f[1]
+                fields = split(line[i], f, " ")
+                if (!fields) continue
+                if (fields != 6 || f[6] !~ /^(0|[1-9][0-9]*)$/) {
+                    print "FAIL " label ": no readable count of wrong pixels in the list: " line[i]; bad = 1
+                    continue
+                }
+                if ((f[2] != "*" && f[2] != label) || f[5] + 0 >= cases + 0) continue
+                key = f[3] " " f[4] " " f[5]
+                if (f[2] == "*" && key in named) continue
+                if (f[2] == label) named[key]
+                finding[key] = f[1]
+                stored[key] = f[6] + 0
             }
         }
         $1 == "BEGIN" { right = $0 == begin; next }
@@ -207,8 +222,19 @@ judge() {
             key = $2 " " $3 " " $4
             failures[$2 " " $3]++
             failed[key]
-            if (key in finding) print "known " label ": finding " finding[key] ": " substr($0, 8)
-            else { print "FAIL " label ": property " substr($0, 8); bad = 1 }
+            if (!(key in finding)) { print "FAIL " label ": property " substr($0, 8); bad = 1 }
+            else if ($5 !~ /^[0-9]+$/ || $6 != "pixels,") {
+                print "FAIL " label ": finding " finding[key] ": no count of wrong pixels for " substr($0, 8); bad = 1
+            } else if ($5 + 0 > stored[key]) {
+                print "FAIL " label ": finding " finding[key] ": " key " got worse: stored " \
+                    stored[key] " wrong pixels, now " $5 ": " substr($0, 8); bad = 1
+            } else {
+                print "known " label ": finding " finding[key] ": " substr($0, 8)
+                if ($5 + 0 < stored[key]) {
+                    print "note " label ": " key " has " $5 " wrong pixels, fewer than the stored " \
+                        stored[key] ": lower the count in the list"
+                }
+            }
             next
         }
         $1 == "PROPERTY" {
@@ -305,6 +331,31 @@ expect() {
     done
 }
 
+# recount <name> <file> <line>...: judges that file of properties again, with
+# these lines added to the list; leaves report and verdict in $out/<name>.
+recount() {
+    local name=$1 file=$2 line known=$known
+    shift 2
+    for line in "$@"; do known+=$'\n'$line; done
+    prepare "$name"
+    if judge "$b" "$file" >"$out/$name/report"; then echo PASS; else echo FAIL; fi >"$out/$name/verdict"
+}
+
+# passes <name> [<pattern>]: the verdict must be PASS, with a note that matches
+# the pattern, or with no note about the case if there is none.
+passes() {
+    local name=$1 note
+    note=$(grep "^note $b: clipped line 1 " "$out/$name/report") || note=
+    if [ "$(cat "$out/$name/verdict")" = PASS ] &&
+        if [ -n "${2:-}" ]; then grep -qE "$2" <<<"$note"; else [ -z "$note" ]; fi; then
+        echo "ok $name: passes${note:+: $note}"
+    else
+        echo "not ok $name"
+        cat "$out/$name/report"
+        failed=1
+    fi
+}
+
 failed=0
 if [ "$self_test" -eq 1 ]; then
     # One backend is enough: the faults are in the sweep, not in the maths.
@@ -337,6 +388,28 @@ if [ "$self_test" -eq 1 ]; then
         expect hang "$t: timeout after"
     done
     expect property 'property clipped line 1 '
+
+    # The counts of the list, tried on the case that the property fault breaks,
+    # so that this does not depend on the faults of the library.
+    file=$out/property/properties.txt
+    real=$(awk '$1 == "FAILED" && $2 " " $3 " " $4 == "clipped line 1" { print $5 }' "$file")
+    [[ $real =~ ^[1-9][0-9]*$ ]] || die "the property fault gives no count of wrong pixels"
+    entry="0 * clipped line 1"
+    recount same "$file" "$entry $real"
+    passes same
+    recount worse "$file" "$entry $((real - 1))"
+    expect worse "$b: .*clipped line 1 got worse: stored $((real - 1)) wrong pixels, now $real:"
+    recount fewer "$file" "$entry $((real + 1))"
+    passes fewer "has $real wrong pixels, fewer than the stored $((real + 1))"
+    recount own "$file" "0 $b clipped line 1 $real" "$entry $((real - 1))"
+    passes own
+    recount uncounted "$file" "$entry"
+    expect uncounted "no readable count of wrong pixels in the list: ${entry/\*/\\*}\$"
+    recount unreadable "$file" "$entry ${real}x"
+    expect unreadable "no readable count of wrong pixels in the list: ${entry/\*/\\*} ${real}x"
+    sed 's/^\(FAILED clipped line 1 \).*/\1result Err instead of Ok/' "$file" >"$out/none/silent.txt"
+    recount silent "$out/none/silent.txt" "$entry $real"
+    expect silent 'no count of wrong pixels for clipped line 1 '
 
     # A chart type that is lost everywhere: programs that leave out every pie.
     prepare lost
