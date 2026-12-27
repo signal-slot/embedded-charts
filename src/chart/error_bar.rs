@@ -42,7 +42,7 @@ fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
         let start = a.max(b);
         let end = (a as i64 + a_len as i64)
             .min(b as i64 + b_len as i64)
-            .min(i32::MAX as i64 + 1);
+            .min(i32::MAX as i64);
         let len = end - start as i64;
         (len > 0).then_some((start, len as u32))
     };
@@ -432,7 +432,12 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         // `Line`, cut to the viewport because the stroke reaches past the
         // centre line. Width 0 draws nothing.
         let fill = |rect: Option<Rectangle>, target: &mut D| -> ChartResult<()> {
-            match rect.and_then(|r| clip_to(r, viewport)) {
+            let mut rect = rect.and_then(|r| clip_to(r, viewport));
+            // embedded-graphics cannot add a longer side to a corner.
+            if rect.is_some_and(|r| r.size.width.max(r.size.height) > i32::MAX as u32) {
+                rect = rect.and_then(|r| clip_to(r, target.bounding_box()));
+            }
+            match rect {
                 Some(rect) => target
                     .fill_solid(&rect, self.style.color)
                     .map_err(|_| ChartError::RenderingError),
