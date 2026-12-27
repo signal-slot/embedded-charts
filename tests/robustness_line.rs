@@ -352,7 +352,7 @@ mod props {
 
         #[test]
         fn full_capacity_series(
-            pts in series_of(256..300usize),
+            pts in long_series_of(256..300usize),
             viewport in normal_viewport(),
             kind in 0u8..7,
         ) {

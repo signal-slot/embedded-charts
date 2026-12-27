@@ -22,6 +22,8 @@ use embedded_graphics::{
     Pixel,
 };
 use proptest::prelude::*;
+use proptest::strategy::{NewTree, ValueTree};
+use proptest::test_runner::TestRunner;
 
 /// Edge length reported by [`RecordingTarget`]'s `bounding_box`: `u32::MAX / 2`
 /// wide and high, anchored at the origin, so that charts never clip early.
@@ -136,27 +138,77 @@ fn _bounding_box_available<C: PixelColor>(t: &RecordingTarget<C>) -> Rectangle {
     t.bounding_box()
 }
 
+/// The values of [`adversarial_f32`] with their weights, handed to `$oneof`.
+macro_rules! adversarial_f32_arms {
+    ($oneof:ident) => {
+        $oneof![
+            3 => Just(f32::NAN),
+            3 => Just(f32::INFINITY),
+            3 => Just(f32::NEG_INFINITY),
+            3 => Just(f32::MAX),
+            3 => Just(f32::MIN),
+            2 => Just(f32::MIN_POSITIVE),
+            2 => Just(-f32::MIN_POSITIVE),
+            2 => Just(0.0f32),
+            2 => Just(-0.0f32),
+            2 => Just(f32::EPSILON),
+            2 => (1u32..0x0080_0000).prop_map(f32::from_bits), // positive subnormals
+            1 => (0x8000_0001u32..0x8080_0000).prop_map(f32::from_bits), // negative subnormals
+            3 => -1.0e-6f32..1.0e-6,
+            3 => -1.0e12f32..1.0e12,
+            12 => -1000.0f32..1000.0,
+            2 => any::<f32>(),
+        ]
+    };
+}
+
 /// Any f32: NaN, ±inf, MAX, MIN, MIN_POSITIVE, ±0.0, subnormals, small/large
 /// normal values and ordinary ranges.
 pub fn adversarial_f32() -> impl Strategy<Value = f32> {
-    prop_oneof![
-        3 => Just(f32::NAN),
-        3 => Just(f32::INFINITY),
-        3 => Just(f32::NEG_INFINITY),
-        3 => Just(f32::MAX),
-        3 => Just(f32::MIN),
-        2 => Just(f32::MIN_POSITIVE),
-        2 => Just(-f32::MIN_POSITIVE),
-        2 => Just(0.0f32),
-        2 => Just(-0.0f32),
-        2 => Just(f32::EPSILON),
-        2 => (1u32..0x0080_0000).prop_map(f32::from_bits), // positive subnormals
-        1 => (0x8000_0001u32..0x8080_0000).prop_map(f32::from_bits), // negative subnormals
-        3 => -1.0e-6f32..1.0e-6,
-        3 => -1.0e12f32..1.0e12,
-        12 => -1000.0f32..1000.0,
-        2 => any::<f32>(),
-    ]
+    adversarial_f32_arms!(prop_oneof)
+}
+
+/// Like `prop_oneof!`, but only the drawn arm is set up. `prop_oneof!` also
+/// forks a random generator for every arm listed before the drawn one, to
+/// shrink towards it, which takes most of the time of a test that builds
+/// hundreds of values per case. A failing value is shrunk within its own arm
+/// only.
+#[derive(Debug)]
+pub struct OneArm<T> {
+    arms: Vec<(u32, BoxedStrategy<T>)>,
+}
+
+impl<T: core::fmt::Debug> Strategy for OneArm<T> {
+    type Tree = Box<dyn ValueTree<Value = T>>;
+    type Value = T;
+
+    fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
+        let total: u32 = self.arms.iter().map(|(weight, _)| weight).sum();
+        let mut pick = (0..total).new_tree(runner)?.current();
+        for (weight, arm) in &self.arms {
+            if pick < *weight {
+                return arm.new_tree(runner);
+            }
+            pick -= weight;
+        }
+        unreachable!("the pick is below the sum of the weights")
+    }
+}
+
+macro_rules! one_arm {
+    ($($weight:expr => $arm:expr,)+) => {
+        OneArm { arms: vec![$(($weight, $arm.boxed())),+] }
+    };
+}
+
+/// [`series_of`] for long series: the same values with the same weights, built
+/// with [`OneArm`].
+pub fn long_series_of(
+    len: impl Into<proptest::collection::SizeRange>,
+) -> impl Strategy<Value = Vec<Point2D>> {
+    let value = || adversarial_f32_arms!(one_arm);
+    let point = (value(), value()).prop_map(|(x, y)| Point2D::new(x, y));
+    proptest::collection::vec(point, len)
 }
 
 /// Finite f32 only (never NaN or ±inf), still including extremes.
