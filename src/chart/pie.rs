@@ -66,6 +66,11 @@ pub struct PieChartStyle<C: PixelColor> {
     pub labels: LabelStyle,
     /// Starting angle in degrees (0 = right, 90 = top)
     ///
+    /// Whole turns make no difference: from one full turn up, in either
+    /// direction, the picture is that of the equal angle from 0 to 360.
+    /// Beyond 2^24 (about 16.8 million) an `f32` cannot hold every whole
+    /// degree, so the pie is complete but may be turned.
+    ///
     /// NaN and infinite values are treated as the default, 0.
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
@@ -222,7 +227,7 @@ where
         // Convert start angle to radians
         let start_angle = self.style.start_angle;
         let start_angle = if start_angle.is_finite() {
-            start_angle
+            reduce_turns(start_angle)
         } else {
             DEFAULT_START_ANGLE
         };
@@ -864,6 +869,23 @@ impl<C: Copy> Wedge<C> {
         }
         let on_ray = |d: (i64, i64)| d.0 * py - d.1 * px == 0 && d.0 * px + d.1 * py > 0;
         !on_ray(wide(self.end)) || on_ray(wide(self.start))
+    }
+}
+
+/// Remove the whole turns from a finite angle in degrees.
+///
+/// Done in degrees, where a turn is a whole number and the remainder is exact.
+/// Angles of less than one turn either way are returned unchanged, others end
+/// up in `[0, 360]`.
+fn reduce_turns(degrees: f32) -> f32 {
+    if degrees.abs() < 360.0 {
+        return degrees;
+    }
+    let rest = degrees % 360.0;
+    if rest < 0.0 {
+        rest + 360.0
+    } else {
+        rest
     }
 }
 
