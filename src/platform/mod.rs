@@ -47,12 +47,14 @@ pub trait PlatformOptimized {
 
 // ARM selection rule.
 //
-// rustc never sets `target_feature = "dsp"` for the bare-metal thumb targets, so it cannot
-// tell the cores apart. What it does set is `target_has_atomic = "32"`: present on thumbv7m,
+// Stable rustc does not set `target_feature = "dsp"` for the bare-metal thumb targets (a compiler
+// that exposes unstable target features sets it on thumbv7em), so it cannot be used to tell the
+// cores apart. What stable rustc does set is `target_has_atomic = "32"`: present on thumbv7m,
 // thumbv7em and thumbv8m.{base,main} (they have LDREX/STREX), absent on thumbv6m (Cortex-M0/M0+).
-// `CortexM4Platform` is plain Rust (no DSP intrinsics, no `asm!`, no FPU instruction), so it is
-// valid on every v7-M/v8-M core, including thumbv8m.base, and is picked whenever the atomic
-// cfg is present. v6-M keeps the cheaper `CortexM0Platform`.
+// `CortexM4Platform` is plain Rust (no DSP intrinsics, no `asm!`, no hand-written FPU instruction;
+// on eabihf targets the compiler uses FPU arithmetic for it), so it is valid on every v7-M/v8-M
+// core, including thumbv8m.base, and is picked whenever the atomic cfg is present. v6-M keeps the
+// cheaper `CortexM0Platform`.
 #[cfg(all(target_arch = "arm", target_has_atomic = "32"))]
 type SelectedPlatform = arm::CortexM4Platform;
 #[cfg(all(target_arch = "arm", not(target_has_atomic = "32")))]
@@ -248,6 +250,23 @@ mod tests {
         #[cfg(not(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa")))]
         assert_eq!(SELECTED_PLATFORM_NAME, "GenericPlatform");
         let _ = get_platform();
+    }
+
+    /// `str_eq` backs the build-time guard on the ARM platform selection, which
+    /// does not run on the host: an `str_eq` that accepts unequal names would
+    /// switch the guard off without any build failing.
+    #[test]
+    fn str_eq_compares_names() {
+        assert!(str_eq("", ""));
+        assert!(str_eq("CortexM0Platform", "CortexM0Platform"));
+        // same length, different content
+        assert!(!str_eq("CortexM0Platform", "CortexM4Platform"));
+        // difference in the first and in the last byte
+        assert!(!str_eq("ab", "xb"));
+        assert!(!str_eq("ab", "ax"));
+        // different length
+        assert!(!str_eq("ab", "abc"));
+        assert!(!str_eq("abc", "ab"));
     }
 
     // Grid with an origin offset so that negative coordinates are covered.

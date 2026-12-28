@@ -1,0 +1,261 @@
+diff --git a/src/chart/error_bar.rs b/src/chart/error_bar.rs
+index 9c5dd90..530b457 100644
+--- a/src/chart/error_bar.rs
++++ b/src/chart/error_bar.rs
+@@ -188,11 +188,21 @@ impl<const N: usize> ErrorBarData<N> {
+     /// are points but none has a finite x and y. [`ErrorBarRenderer::draw`]
+     /// draws nothing and returns `Ok` in the latter case.
+     pub fn bounds(&self) -> ChartResult<DataBounds<f32, f32>> {
++        let b = self.exact_bounds()?;
++        Ok(DataBounds {
++            min_x: b.min_x.near,
++            max_x: b.max_x.near,
++            min_y: b.min_y.near,
++            max_y: b.max_y.near,
++        })
++    }
++
++    /// [`Self::bounds`] with what rounding to `f32` cut off.
++    fn exact_bounds(&self) -> ChartResult<ExactBounds> {
+         if self.points.is_empty() {
+             return Err(ChartError::InsufficientData);
+         }
+         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+-        let clamp = |v: f32| v.clamp(f32::MIN, f32::MAX);
+         let mut it = self
+             .points
+             .iter()
+@@ -202,10 +212,10 @@ impl<const N: usize> ErrorBarData<N> {
+             let e = p.error.magnitudes();
+             let (xl, xh) = e.x.unwrap_or((0.0, 0.0));
+             (
+-                clamp(p.point.x - finite(xl)),
+-                clamp(p.point.x + finite(xh)),
+-                clamp(p.point.y - finite(e.y_minus)),
+-                clamp(p.point.y + finite(e.y_plus)),
++                Exact::sum(p.point.x, -finite(xl)).clamped(),
++                Exact::sum(p.point.x, finite(xh)).clamped(),
++                Exact::sum(p.point.y, -finite(e.y_minus)).clamped(),
++                Exact::sum(p.point.y, finite(e.y_plus)).clamped(),
+             )
+         };
+         let (mut min_x, mut max_x, mut min_y, mut max_y) = ext(first);
+@@ -224,7 +234,7 @@ impl<const N: usize> ErrorBarData<N> {
+                 max_y = d;
+             }
+         }
+-        Ok(DataBounds {
++        Ok(ExactBounds {
+             min_x,
+             max_x,
+             min_y,
+@@ -239,6 +249,79 @@ impl<const N: usize> Default for ErrorBarData<N> {
+     }
+ }
+ 
++/// A number as the nearest `f32` and the rest that rounding cut off, at most
++/// half a step of `near`. The order is that of the fields.
++///
++/// `f32` holds a value and its extent, but often not their sum: around 20 its
++/// steps are 0.000002, which is a pixel once the plot spans 0.0004.
++#[derive(Clone, Copy, PartialEq, PartialOrd)]
++struct Exact {
++    near: f32,
++    rest: f32,
++}
++
++impl Exact {
++    fn new(near: f32) -> Self {
++        Self { near, rest: 0.0 }
++    }
++
++    /// `a + b` (Knuth's two-sum).
++    fn sum(a: f32, b: f32) -> Self {
++        let near = a + b;
++        let part = near - a;
++        let rest = (a - (near - part)) + (b - part);
++        // Not finite if the sum overflows or `b` is infinite.
++        let rest = if rest.is_finite() { rest } else { 0.0 };
++        Self { near, rest }
++    }
++
++    /// Within the range of `f32`.
++    fn clamped(self) -> Self {
++        Self {
++            near: self.near.clamp(f32::MIN, f32::MAX),
++            ..self
++        }
++    }
++
++    /// Position in `min..max` as a fraction, or the middle of an empty range.
++    fn fraction(self, min: Self, max: Self) -> f32 {
++        // Rests that are far below a pixel are left out. Otherwise an end that
++        // is a bound but for its rest would be drawn one pixel beside it.
++        let least = (max.near - min.near) / 65536.0;
++        let minus_min = |v: Self| {
++            let rest = v.rest - min.rest;
++            (v.near - min.near) + if rest.abs() > least { rest } else { 0.0 }
++        };
++        let span = minus_min(max);
++        if span.is_nan() || span <= 0.0 {
++            0.5
++        } else if span.is_finite() {
++            minus_min(self) / span
++        } else {
++            // The difference of the bounds overflows: halve the operands.
++            (self.near / 2.0 - min.near / 2.0) / (max.near / 2.0 - min.near / 2.0)
++        }
++    }
++}
++
++struct ExactBounds {
++    min_x: Exact,
++    max_x: Exact,
++    min_y: Exact,
++    max_y: Exact,
++}
++
++impl From<&DataBounds<f32, f32>> for ExactBounds {
++    fn from(b: &DataBounds<f32, f32>) -> Self {
++        Self {
++            min_x: Exact::new(b.min_x),
++            max_x: Exact::new(b.max_x),
++            min_y: Exact::new(b.min_y),
++            max_y: Exact::new(b.max_y),
++        }
++    }
++}
++
+ /// Visual style of the error bars.
+ #[derive(Debug, Clone, Copy)]
+ pub struct ErrorBarStyle<C: PixelColor> {
+@@ -301,23 +384,14 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
+         viewport: Rectangle,
+         bounds: &DataBounds<f32, f32>,
+     ) -> Point {
++        self.place(Exact::new(x), Exact::new(y), viewport, &bounds.into())
++    }
++
++    /// [`Self::to_screen`] for a position that need not be an `f32`.
++    fn place(&self, x: Exact, y: Exact, viewport: Rectangle, bounds: &ExactBounds) -> Point {
+         let area = self.margins.apply_to(viewport);
+-        // Position of `v` in `min..max` as a fraction. If the difference of
+-        // the bounds overflows, the operands are halved first.
+-        let norm = |v: f32, min: f32, max: f32| {
+-            if max > min {
+-                let span = max - min;
+-                if span.is_finite() {
+-                    (v - min) / span
+-                } else {
+-                    (v / 2.0 - min / 2.0) / (max / 2.0 - min / 2.0)
+-                }
+-            } else {
+-                0.5
+-            }
+-        };
+-        let nx = norm(x, bounds.min_x, bounds.max_x);
+-        let ny = norm(y, bounds.min_y, bounds.max_y);
++        let nx = x.fraction(bounds.min_x, bounds.max_x);
++        let ny = y.fraction(bounds.min_y, bounds.max_y);
+         // i64 so that viewports at extreme coordinates cannot overflow.
+         // Offsets are clamped first: an infinite or huge value saturates the
+         // float-to-int cast and would overflow the sum.
+@@ -341,16 +415,15 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        let bounds = match self.bounds {
+-            Some(b) => b,
+-            None => match data.bounds() {
+-                Ok(b) => b,
+-                // No finite point: there is nothing to draw.
+-                Err(ChartError::DataError(DataError::InsufficientData)) => return Ok(()),
+-                Err(e) => return Err(e),
+-            },
+-        };
+-        self.draw_with_bounds(data, viewport, &bounds, target)
++        if let Some(bounds) = &self.bounds {
++            return self.draw_with_bounds(data, viewport, bounds, target);
++        }
++        match data.exact_bounds() {
++            Ok(bounds) => self.draw_within(data, viewport, &bounds, target),
++            // No finite point: there is nothing to draw.
++            Err(ChartError::DataError(DataError::InsufficientData)) => Ok(()),
++            Err(e) => Err(e),
++        }
+     }
+ 
+     /// Draw with explicit data bounds (e.g. those of the chart underneath).
+@@ -365,6 +438,11 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
+     /// nothing is drawn and the result is `Ok`. This holds for
+     /// [`Self::draw`] with configured bounds too.
+     ///
++    /// On an axis where the bounds equal those of [`ErrorBarData::bounds`], the
++    /// outermost ends lie on the edges of the plot area. If the range is only a
++    /// few hundred `f32` steps of the values wide, the centres can then be
++    /// pixels away from [`Self::to_screen`], as `f32` cannot hold these ends.
++    ///
+     /// # Errors
+     ///
+     /// [`ChartError::InsufficientData`] if `data` has no points, and
+@@ -389,6 +467,30 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
+         {
+             return Ok(());
+         }
++        // The bounds of the data on an axis stand for the exact ones.
++        let mut exact = ExactBounds::from(b);
++        if let Ok(own) = data.exact_bounds() {
++            if (b.min_x, b.max_x) == (own.min_x.near, own.max_x.near) {
++                (exact.min_x, exact.max_x) = (own.min_x, own.max_x);
++            }
++            if (b.min_y, b.max_y) == (own.min_y.near, own.max_y.near) {
++                (exact.min_y, exact.max_y) = (own.min_y, own.max_y);
++            }
++        }
++        self.draw_within(data, viewport, &exact, target)
++    }
++
++    /// The drawing itself; all bounds are finite.
++    fn draw_within<D, const N: usize>(
++        &self,
++        data: &ErrorBarData<N>,
++        viewport: Rectangle,
++        bounds: &ExactBounds,
++        target: &mut D,
++    ) -> ChartResult<()>
++    where
++        D: DrawTarget<Color = C>,
++    {
+         let width = Self::draw_line_width(self.style.line_width);
+         let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
+         let vx1 = (vx0 as i64 + viewport.size.width as i64 - 1)
+@@ -438,14 +540,15 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
+             if !(p.point.x.is_finite() && p.point.y.is_finite()) {
+                 continue;
+             }
+-            let c = self.to_screen(p.point.x, p.point.y, viewport, bounds);
++            let (x, y) = (Exact::new(p.point.x), Exact::new(p.point.y));
++            let c = self.place(x, y, viewport, bounds);
+             if c.x < vx0 || c.x > vx1 || c.y < vy0 || c.y > vy1 {
+                 continue;
+             }
+             let e = p.error.magnitudes();
+             // y whisker (screen y grows downwards)
+-            let top = self.to_screen(p.point.x, p.point.y + e.y_plus, viewport, bounds);
+-            let bot = self.to_screen(p.point.x, p.point.y - e.y_minus, viewport, bounds);
++            let top = self.place(x, Exact::sum(y.near, e.y_plus), viewport, bounds);
++            let bot = self.place(x, Exact::sum(y.near, -e.y_minus), viewport, bounds);
+             let (ty, by) = (top.y.max(vy0).min(vy1), bot.y.min(vy1).max(vy0));
+             line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
+             if cap {
+@@ -457,8 +560,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
+                 }
+             }
+             if let Some((xl, xh)) = e.x {
+-                let l = self.to_screen(p.point.x - xl, p.point.y, viewport, bounds);
+-                let r = self.to_screen(p.point.x + xh, p.point.y, viewport, bounds);
++                let l = self.place(Exact::sum(x.near, -xl), y, viewport, bounds);
++                let r = self.place(Exact::sum(x.near, xh), y, viewport, bounds);
+                 let (lx, rx) = (l.x.max(vx0).min(vx1), r.x.min(vx1).max(vx0));
+                 line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
+                 if cap {

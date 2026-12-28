@@ -82,6 +82,8 @@ grep -v 'RUN board' "$log" >"$tmp/norun.log"
     cat "$log"
     echo 'END n=3'
 } >"$tmp/legacy.log"
+# A NUL byte, as a serial line can deliver one, behind the last field of every RUN line.
+sed 's/lit=[0-9]*/&\x00/' "$log" >"$tmp/nul.log"
 # The reference itself is a valid log.
 cp "$ref" "$tmp/ref.log"
 
@@ -124,6 +126,8 @@ for a in "${awks[@]}"; do
     if grep -q 'NOREF' "$tmp/out"; then fail "[$a] legacy RUN line reported as NOREF"; fi
     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
+    expect "[$a] check: NUL at the end of a RUN line" 0 '^check frdm-mcxa153: 3 match, 0 bad' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/nul.log" "$ref"
 done
 # Core Basic: a serial log with boot noise and real microsecond timings.
 cbfix_log=$fix/m5stack-core-basic.log
@@ -189,6 +193,48 @@ else
 fi
 expect "--help documents RUN_FW_FEATURES" 0 'RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153' "$run" --help
 
+# --------------------------------------- RUN_FEATURES, the real reference
+# The logs here are host output of the reference, not board logs.
+real_cargo=${CARGO:-cargo}
+if command -v "$real_cargo" >/dev/null; then
+    # Runs the real cargo and keeps a copy of what the reference printed.
+    cat >"$tmp/cargo-tee" <<'EOF'
+#!/usr/bin/env bash
+set -o pipefail
+"$REAL_CARGO" "$@" | tee "$FAKE_DIR/reference.out"
+EOF
+    chmod +x "$tmp/cargo-tee"
+    # real_ref <backend> <RUN_FEATURES value> [<cargo feature options>...]
+    real_ref() {
+        local backend=$1 feats=$2 host=$tmp/host-output-$1.log n
+        shift 2
+        if ! (cd "$here/.." && "$real_cargo" run -q --manifest-path hardware/chart-bench/Cargo.toml \
+            "$@" --example reference -- frdm-mcxa153) >"$host" 2>"$tmp/err"; then
+            fail "host reference, $backend: cargo failed"
+            sed 's/^/     | /' "$tmp/err"
+            return
+        fi
+        n=$(grep -c '^RUN ' "$host" || true)
+        rm -f "$tmp/reference.out"
+        expect "check against the host reference, RUN_FEATURES='$feats'" 0 \
+            "^check frdm-mcxa153: $n match, 0 bad" \
+            env FAKE_DIR="$tmp" REAL_CARGO="$real_cargo" CARGO="$tmp/cargo-tee" \
+            RUN_FEATURES="$feats" "$run" check frdm-mcxa153 "$host"
+        if [ "$n" -gt 0 ] && [ "$(grep -c '^MATCH ' "$tmp/out")" = "$n" ] &&
+            [ "$(wc -l <"$tmp/out")" = $((n + 1)) ] &&
+            grep -qx "READY board=frdm-mcxa153 backend=$backend" "$tmp/reference.out"; then
+            pass "RUN_FEATURES='$feats': the reference is backend=$backend, only MATCH lines"
+        else
+            fail "RUN_FEATURES='$feats': wanted backend=$backend and $n MATCH lines"
+        fi
+    }
+    real_ref floating-point ''
+    real_ref floating-point floating-point
+    real_ref libm-math libm-math --no-default-features --features libm-math
+else
+    printf 'skip check against the host reference (no cargo)\n'
+fi
+
 # ----------------------------------------------------------------- run mode
 # A fake probe-rs: like the real one, it reads input for the RTT down channel
 # only when stdin and stdout are terminals, and never exits on its own.
@@ -201,7 +247,13 @@ if ! [ -t 0 ] || ! [ -t 1 ]; then echo "no terminal: output only"; exec sleep 60
 trap 'echo "Received SIGTERM, exiting"; echo stopped >"$FAKE_DIR/probe-rs.stopped"; exit 0' TERM
 stty raw -echo
 printf '      Erasing [###      ] 30%%\r      Erasing [#########] 100%%\r\n'
-printf 'READY board=frdm-mcxa153 backend=micromath\r\n'
+# FAKE_NUL=ready or end: a NUL byte behind READY or behind each end marker.
+nul_ready= nul_end=
+case ${FAKE_NUL:-} in
+ready) nul_ready='\0' ;;
+end) nul_end='\0' ;;
+esac
+printf 'READY%b board=frdm-mcxa153 backend=micromath\r\n' "$nul_ready"
 p='Terminal> '
 printf '%s' "$p"
 reply() { printf '\r\033[2K%s\r\n%s' "$1" "$p"; }
@@ -233,7 +285,7 @@ while IFS= read -r -n1 -d '' c; do
             ;;
         *) reply "ERR unknown command: $line" ;;
         esac
-        reply "$endl"
+        printf '\r\033[2K%s%b\r\n%s' "$endl" "$nul_end" "$p"
         endl=END
         line=
         ;;
@@ -359,6 +411,25 @@ if command -v script >/dev/null; then
         fail "run: PANIC (exit $rc)"
         sed 's/^/     | /' "$tmp/panic.out" "$tmp/panic.err"
     fi
+
+    # NUL bytes from the board, with every awk.
+    printf 'READY board=frdm-mcxa153 backend=micromath\nSCENARIO name=line32 kind=line n=32 radius=-\nEND\n' \
+        >"$tmp/nul.want"
+    for a in "${awks[@]}"; do
+        printf '#!/bin/sh\nexec %s "$@"\n' "$a" >"$tmp/awkbin/awk"
+        for where in end ready; do
+            rc=0
+            env PATH="$tmp/awkbin:$PATH" FAKE_DIR="$tmp" FAKE_NUL="$where" PROBE_RS="$tmp/probe-rs" \
+                RUN_ELF="$tmp/fake.elf" RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=5 RUN_NO_ATTACH=1 \
+                timeout 60 "$run" frdm-mcxa153 list >"$tmp/nul.out" 2>"$tmp/nul.err" || rc=$?
+            if [ "$rc" = 0 ] && cmp -s "$tmp/nul.out" "$tmp/nul.want"; then
+                pass "[$a] run: NUL in the $where line"
+            else
+                fail "[$a] run: NUL in the $where line (exit $rc)"
+                cat -v "$tmp/nul.out" "$tmp/nul.err" | sed 's/^/     | /'
+            fi
+        done
+    done
 
     # A session that never says READY times out and is cleaned up.
     cat >"$tmp/mute" <<'EOF'

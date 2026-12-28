@@ -29,7 +29,9 @@
 # tests/stack-usage (scripts/stack_usage.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=15
+EXPECTED_ROWS=20
+# Scenarios with a firmware image (a cargo feature) of their own.
+SOLO=(linetickgrid linedatagrid scattertickgrid stackedbarinplace stackedlineinplace)
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -164,6 +166,10 @@ PARTS_ELF="$CRATE/target/$TARGET/release/stack-usage-charts-parts"
 cp "$ELF" "$ELF.main"
 (cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend,parts" >&2)
 cp "$ELF" "$PARTS_ELF"
+for name in "${SOLO[@]}"; do
+    (cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend,$name" >&2)
+    cp "$ELF" "$CRATE/target/$TARGET/release/stack-usage-charts-$name"
+done
 mv "$ELF.main" "$ELF"
 
 find_qemu
@@ -193,6 +199,22 @@ if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$POUT"; then
     exit 1
 fi
 OUT="$OUT"$'\n'"$POUT"
+for name in "${SOLO[@]}"; do
+    set +e
+    SOUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+        -monitor none -serial none \
+        -semihosting-config enable=on,target=native \
+        -kernel "$CRATE/target/$TARGET/release/stack-usage-charts-$name" 2>&1)"
+    status=$?
+    set -e
+    if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$SOUT"; then
+        log "error: the $name firmware did not finish (qemu exit status $status). Output:"
+        log "$SOUT"
+        check_linker_script "$CRATE/target/$TARGET/release/stack-usage-charts-$name"
+        exit 1
+    fi
+    OUT="$OUT"$'\n'"$SOUT"
+done
 
 # --- Report -----------------------------------------------------------------
 
@@ -212,6 +234,11 @@ describe() {
         axesonly) echo "parts image: line chart + linear axes only" ;;
         gridonly) echo "parts image: line chart + grid only" ;;
         partsall) echo "parts image: line chart + axes + grid + legend" ;;
+        linetickgrid) echo "own image: line chart + linear axes + tick-based grid" ;;
+        linedatagrid) echo "own image: line chart + linear axes + data-unit grid" ;;
+        scattertickgrid) echo "own image: scatter chart + linear axes + tick-based grid" ;;
+        stackedbarinplace) echo "own image: stacked bars, 3 layers x 6, data in place, draw call" ;;
+        stackedlineinplace) echo "own image: stacked lines/area, 3 layers x 16, data in place, draw call" ;;
         dashboard2x2) echo "2x2 SimpleDashboard: line, scatter, gauge, heatmap" ;;
         *) echo "$1" ;;
     esac
@@ -238,6 +265,13 @@ while read -r name ok stack fnv lit; do
     fi
 done < <(grep -E '^[a-z0-9]+ ok=(true|false) stack=[0-9]+ ' <<<"$OUT")
 [ "$rows" -eq "$EXPECTED_ROWS" ] || { log "error: expected $EXPECTED_ROWS scenarios, got $rows"; failed=1; }
+
+echo
+echo "The two inplace rows start at the draw call: data, chart and drawing. Filling the"
+echo "data and building the chart, before it, peak at (not checked by --max):"
+while read -r _ name stack; do
+    echo "- $name: ${stack#stack=} bytes"
+done < <(grep '^setup ' <<<"$OUT")
 
 if [ -n "$frames" ]; then
     sysroot="$(rustc --print sysroot)"

@@ -168,9 +168,10 @@ run_backend() {
 # in_parallel <function> <item>…: runs the function for each item, $jobs at a
 # time, then prints the logs in order. Fails if one fails.
 in_parallel() {
-    local fn=$1 item status=0 logs
+    local fn=$1 item status=0
     shift
     logs=$(mktemp -d)
+    trap 'rm -rf "$logs"' EXIT
     for item in "$@"; do
         while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do
             wait -n || true
@@ -222,6 +223,11 @@ jobs=${JOBS:-$((${mem_kb:-0} / 1572864))}
 [ "$jobs" -le $((cores + 1)) ] || jobs=$((cores + 1))
 [ "$jobs" -ge 1 ] || jobs=1
 cargo_jobs=$((cores > jobs ? cores / jobs : 1))
+
+mkdir -p "$here/target"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$here/target/check.lock"
+flock 9
 
 if [ "${1:-}" = selftest ]; then
     [ $# -eq 1 ] || die "selftest takes no other arguments"

@@ -155,8 +155,10 @@ board_info() {
 # prints only the protocol lines: escape sequences and carriage returns are
 # dropped, and every piece of a line that starts with a protocol keyword
 # (possibly after a prompt "name> " or a timestamp) becomes its own line.
+# NUL bytes (a serial line can deliver them) are removed first: the awks
+# disagree on them. LC_ALL=C: other bytes pass through unchanged.
 clean() {
-    awk '
+    LC_ALL=C tr -d '\000' | LC_ALL=C awk '
     {
         gsub(/\033\[[0-9;?]*[A-Za-z@~]/, "")
         gsub(/\033\][^\007]*\007/, "")
@@ -229,7 +231,7 @@ check_mode() {
     fi
     clean <"$log" >"$tmp/log"
 
-    awk -v board="$board" '
+    LC_ALL=C awk -v board="$board" '
     function parse(line, f,    i, n, kv, eq) {
         delete f
         n = split(line, kv, " ")
@@ -415,7 +417,7 @@ session_alive() {
 
 show_raw_tail() {
     say "last output:"
-    tail -n 20 "$work/raw" | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' >&2 || true
+    tail -n 20 "$work/raw" | LC_ALL=C tr -d '\r\000' | LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' >&2 || true
 }
 
 # The line number of the first PANIC or HARDFAULT line after line $1, if any.

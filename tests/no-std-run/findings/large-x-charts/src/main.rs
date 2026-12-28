@@ -3,7 +3,8 @@
 //! at small x. Only the public API is used.
 //!
 //! `large-x-charts` measures every case; `large-x-charts <name>...` only those
-//! (`no_x`: the charts that should not read x at all).
+//! (`no_x`: the charts that should not read x at all). `LARGE_X_STEP=whole` or
+//! `tenth` measures only that kind of x, so that check.sh can run both at once.
 
 use core::convert::Infallible;
 use embedded_charts::axes::{
@@ -585,6 +586,9 @@ fn main() {
             continue;
         }
         for step in [Step::Whole, Step::Tenth] {
+            if std::env::var("LARGE_X_STEP").is_ok_and(|s| s != step.name()) {
+                continue;
+            }
             measure(name, case, step);
         }
     }
