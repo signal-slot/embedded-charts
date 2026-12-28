@@ -151,6 +151,14 @@ fn main() -> ChartResult<()> {
                 Size::new(viewport.size.width, chart_height - margin),
             );
 
+            // The plots start below their labels
+            let below_label = |cell: Rectangle| {
+                Rectangle::new(
+                    cell.top_left + Point::new(0, 14),
+                    Size::new(cell.size.width, cell.size.height - 14),
+                )
+            };
+
             // Clear and reuse existing series instances
             temp_series.clear();
             cpu_series.clear();
@@ -169,18 +177,28 @@ fn main() -> ChartResult<()> {
 
             // Render charts
             if !temp_series.is_empty() {
-                temp_chart.draw(&temp_series, temp_chart.config(), temp_viewport, display)?;
+                temp_chart.draw(
+                    &temp_series,
+                    temp_chart.config(),
+                    below_label(temp_viewport),
+                    display,
+                )?;
             }
 
             if !cpu_series.is_empty() {
-                cpu_chart.draw(&cpu_series, cpu_chart.config(), cpu_viewport, display)?;
+                cpu_chart.draw(
+                    &cpu_series,
+                    cpu_chart.config(),
+                    below_label(cpu_viewport),
+                    display,
+                )?;
             }
 
             if !network_series.is_empty() {
                 network_chart.draw(
                     &network_series,
                     network_chart.config(),
-                    network_viewport,
+                    below_label(network_viewport),
                     display,
                 )?;
             }
@@ -188,7 +206,7 @@ fn main() -> ChartResult<()> {
             // Draw labels using pre-created text style
             Text::with_baseline(
                 "Temperature (°C)",
-                Point::new(temp_viewport.top_left.x + 5, temp_viewport.top_left.y + 15),
+                Point::new(temp_viewport.top_left.x + 5, temp_viewport.top_left.y),
                 text_style,
                 Baseline::Top,
             )
@@ -197,7 +215,7 @@ fn main() -> ChartResult<()> {
 
             Text::with_baseline(
                 "CPU Usage (%)",
-                Point::new(cpu_viewport.top_left.x + 5, cpu_viewport.top_left.y + 15),
+                Point::new(cpu_viewport.top_left.x + 5, cpu_viewport.top_left.y),
                 text_style,
                 Baseline::Top,
             )
@@ -206,10 +224,7 @@ fn main() -> ChartResult<()> {
 
             Text::with_baseline(
                 "Network I/O (MB/s)",
-                Point::new(
-                    network_viewport.top_left.x + 5,
-                    network_viewport.top_left.y + 15,
-                ),
+                Point::new(network_viewport.top_left.x + 5, network_viewport.top_left.y),
                 text_style,
                 Baseline::Top,
             )
