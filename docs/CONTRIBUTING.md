@@ -107,8 +107,8 @@ scripts/feature_sweep.sh --thumb        # thumbv6m-none-eabi and thumbv8m.main-n
 - It keeps going after a failure; `-k` is accepted and changes nothing.
 - It prints a summary table of the failing combinations and exits nonzero on any
   failure. Logs are written under `target/feature-sweep/`.
-- The `features.yml` workflow runs it with `--quick` on pushes and pull requests to
-  `main` and `develop`.
+- The gate (`scripts/ci/gate.sh`) runs it with `--quick` on pull requests and
+  pushes to `main`.
 
 ## 🔧 Project Structure
 

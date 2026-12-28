@@ -93,7 +93,7 @@ comment above them says which modules cannot be listed, and why. `--list` prints
 each entry as found or missing. With no target it checks the four targets of
 Setup.
 
-The CI job `no-alloc-link` in `.github/workflows/ci.yml` builds the guard and
+The gate (`scripts/ci/gate.sh`, "no-allocator link") builds the guard and
 runs this script.
 
 ### `check-coverage-selftest.sh`: can the coverage check fail?
