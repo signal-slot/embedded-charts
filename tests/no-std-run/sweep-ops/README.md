@@ -106,9 +106,12 @@ how often each was seen:
 
 A changed value, a missing or extra sequence, a type that got lost (on both
 sides too: `check.sh` has its own list), a sequence of the wrong length, another
-maths backend than asked for, a panic, a timeout and a failed build. Programs of
-earlier builds are deleted before each build. `--self-test` proves each of them
-except the extra sequence and the wrong length.
+maths backend than asked for, a second one or `std` beside it, a panic, a timeout
+and a failed build. A sequence also panics if none of its operations changed the
+object: operations that do nothing on both sides would give equal checksums.
+Programs of earlier builds are deleted before each build. `--self-test` proves
+each of them except the extra sequence, the wrong length, the second backend and
+the operations without effect.
 
 To add a type, implement `Subject` for it in `src/types/`, list it in
 `src/types/mod.rs` and add its name to `types` in `check.sh`.
