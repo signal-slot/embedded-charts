@@ -169,13 +169,15 @@ msrv_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/msrv_sweep.sh --quick; }
 
 # robustness.yml (one variant)
 robustness() {
-    local features="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction"
+    local features="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction,animations"
     local tests=() f
     for f in tests/robustness_*.rs; do
         f=${f##*/}
         tests+=(--test "${f%.rs}")
     done
     export PROPTEST_CASES=1024
+    # Release builds wrap integer overflow silently; keep the panic in the tests.
+    export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
     case $1 in
     default) cargo test --release "${tests[@]}" ;;
     all-features) cargo test --release --all-features "${tests[@]}" ;;
