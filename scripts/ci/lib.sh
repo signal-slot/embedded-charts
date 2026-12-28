@@ -44,14 +44,18 @@ check() {
     status=$?
     end=$(date +%s)
     echo "::endgroup::"
+    # Free space after each check: the first run on a VM stopped with a full
+    # disk, and the log then said nothing about which check filled it.
+    local free
+    free=$(df -h --output=avail "$CI_ROOT" 2>/dev/null | tail -n 1 | tr -d ' ')
     if [ "$status" -eq 0 ]; then
         CI_RESULTS+=("PASS  $(printf '%5ss' $((end - start)))  $name")
-        echo "PASS  $name ($((end - start)) s)"
+        echo "PASS  $name ($((end - start)) s, $free free)"
     else
         CI_RESULTS+=("FAIL  $(printf '%5ss' $((end - start)))  $name")
         CI_FAILED=$((CI_FAILED + 1))
         echo "::error title=$name::FAIL (exit $status)"
-        echo "FAIL  $name ($((end - start)) s)"
+        echo "FAIL  $name ($((end - start)) s, $free free)"
     fi
 }
 
