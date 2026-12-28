@@ -38,6 +38,7 @@ case "$*" in
     ;;
 *compare/Cargo.toml*)
     s=$(basename "$ref" .png)
+    [ -z "${FAKE_STDERR:-}" ] || printf '%s\n' "$FAKE_STDERR" >&2
     v=PASS
     case " ${FAKE_FAIL:-} " in *" $s "*) v=FAIL ;; esac
     # Like the real tool, write no pictures when the screen is not found.
@@ -280,6 +281,26 @@ expect "--keep followed by an option exits 2 and runs nothing" "$([ $rc = 2 ] &&
 : >"$root/plainfile"
 run --keep "$root/plainfile" line
 expect "--keep on a file exits 2 and runs nothing" "$([ $rc = 2 ] && [ ! -s "$log" ]; echo $?)"
+
+# warnings of compare reach the person at the board
+advice='do not save them as a calibration; --calibration or --corners gives a reliable result'
+coarse="camera-compare: warning: the corners are coarse (their refinement failed); $advice"
+past="camera-compare: warning: the corners may reach past the screen (something lit beside it?); $advice"
+future='camera-compare: warning: a reason that check.sh has never seen'
+note='camera-compare: screen section [desk] of cal.toml'
+# shown <line> <count>: standard error of check.sh has the whole line that often.
+shown() { [ "$(grep -c -x -F -e "$1" "$root/err")" = "$2" ]; }
+for w in "$coarse" "$past" "$future"; do
+    FAKE_STDERR=$w run line
+    expect "warning is shown: ${w#camera-compare: warning: }" "$([ $rc = 0 ] && shown "$w" 1 && ! grep -q 'warning' <<<"$out"; echo $?)"
+done
+FAKE_STDERR=$(printf '%s\n%s\n%s' "$note" "$coarse" "$future") FAKE_FAIL=bar run
+expect "every warning of every scenario is shown, PASS or FAIL" "$([ $rc = 1 ] && shown "$coarse" 3 && shown "$future" 3; echo $?)"
+expect "other lines of compare's standard error are not" "$(shown "$note" 0; echo $?)"
+FAKE_STDERR=$coarse FAKE_STATUS=2 run line
+expect "a warning before a tool error is shown once" "$([ $rc = 2 ] && shown "$coarse" 1; echo $?)"
+run line
+expect "a run without a warning shows none" "$([ $rc = 0 ] && ! grep -q 'camera-compare: warning' "$root/err"; echo $?)"
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"
