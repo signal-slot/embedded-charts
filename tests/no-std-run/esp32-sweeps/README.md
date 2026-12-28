@@ -26,7 +26,7 @@ for one backend.
 | Exit status | Meaning |
 |---|---|
 | 0 | every line is equal |
-| 1 | a value differs, a case is missing or extra, a sweep is missing, the backend is wrong, the lock files differ, or a run panicked, timed out or failed to build |
+| 1 | a value differs, a case is missing or extra, a sweep or a family of cases is missing or mostly useless, the backend is wrong or not the only one, the lock files differ, or a run panicked, timed out or failed to build |
 | 2 | the check cannot run: wrong arguments, or a missing tool, which the message names |
 | 3 | the only differences are values that are NaN on both sides |
 
@@ -86,7 +86,7 @@ It needs the usual libraries of QEMU (glib, pixman, libslirp, libgcrypt, SDL2).
 | `QEMU_XTENSA` | the QEMU to use |
 | `QEMU_TIMEOUT` | seconds one QEMU run may take (default 120; a run takes a few) |
 | `JOBS` | QEMU runs at the same time (default: one per core) |
-| `SWEEP_SEED`, `SWEEP_CASES` | read by `sweep-charts` and `sweep-aa` when they are built |
+| `SWEEP_SEED`, `SWEEP_CASES` | read by `sweep-charts` and `sweep-aa` when they are built; `check.sh` requires `SWEEP_CASES` cases (default 40) of each of their families |
 
 ## How it works
 
@@ -104,8 +104,15 @@ builds all programs, makes 4 MB flash images with `espflash save-image`, runs
 them and compares. The outputs stay in `target/results/<backend>/<sweep>/`:
 `serial.txt` is the raw log, `target.txt` and `host.txt` are what was compared.
 
-A sweep with fewer than 200 cases fails. A chart type that is lost on both sides
-is not noticed here, only by the sweep's own check.
+A sweep with fewer than 200 cases fails. So does one that lost a chart type or
+another family of cases, even in the image and on the host alike: `families` and
+`marks` in `check.sh` list the least cases of each. At least half of a family's
+cases must be `ok` and, if the line has a lit count, light a pixel. A sweep that
+gets a new family needs an entry there, otherwise nothing notices its loss.
+
+The features that cargo resolves for the library must contain the wanted maths
+backend and neither another one nor `std`, for the image and for the host
+program. A second backend of lower precedence would not change any value.
 
 The features `fault-sum`, `fault-missing`, `fault-panic` and `fault-hang` turn on
 the sweeps' own deliberate faults, for `selftest.sh`. It also edits the serial

@@ -21,8 +21,9 @@
 #                       images with that fault
 #
 # Exit status: 0 every line is equal; 1 a value differs, a case is missing or
-# extra, a panic, a timeout or a failed build; 2 the check cannot run; 3 the only
-# differences are values that are NaN on both sides.
+# extra, a family is lost or mostly useless, a second maths backend, a panic, a
+# timeout or a failed build; 2 the check cannot run; 3 the only differences are
+# values that are NaN on both sides.
 set -euo pipefail
 export LC_ALL=C
 # CDPATH changes where a relative `cd` goes; the others change what is built.
@@ -43,6 +44,26 @@ all_backends=(floating-point libm-math fixed-point integer-math cordic-math)
 declare -A queues=([charts]=image-1 [data]=image-1 [aa]=image-2 [view]=image-2)
 # Fewer cases than this mean that a sweep itself is broken.
 min_cases=200
+# The least cases of each family of a sweep: a family that is lost in the image
+# and in the host program shows nowhere else. At least half of its cases must be
+# ok and, if the line has a lit count, light a pixel. SWEEP_CASES sets the count
+# of the charts and aa sweeps.
+each=${SWEEP_CASES:-40}
+declare -A families=(
+    [charts]="line=$each smoothed_line=$each curve=$each bar=$each
+        stacked_bars=$each stacked_lines=$each pie=$each donut=$each scatter=$each
+        gauge=$each heatmap=$each box_plot=$each error_bars=$each"
+    [aa]="fill_linear=$each fill_linear_blend=$each fill_radial=$each
+        fill_radial_blend=$each fill_pattern=$each fill_palette=$each"
+    [data]="ring=120 mean=60 median=60 min-max=60 first=60 last=60 max=60 min=60 group-stats=60
+        lttb=120 uniform=60 stream-buffer=60 pipeline=60 bounds=120 log-scale=180 linear-scale=120"
+    [view]="axis_f32=96 axis_i32=48 ticks_log=32 nice_range=48 grid=80 grid_axes=48 legend=96
+        dashboard=80 cells=48 interact=112"
+)
+# These need the library's anti-aliasing, which only floating-point has.
+marks="aa_line=$each aa_polyline=$each aa_polyline_iter=$each aa_circle=$each
+    aa_ring=$each aa_sector=$each aa_line_chart=$each aa_smoothed_chart=$each
+    aa_animated_chart=$each aa_pie_chart=$each aa_donut_chart=$each aa_scatter_chart=$each"
 
 die() {
     echo "check.sh: $*" >&2
@@ -156,6 +177,20 @@ results=$here/target/results
 rm -rf "$results"
 mkdir "$results"
 
+# one_backend <backend> <cargo tree argument>...: the library is built with that
+# maths backend and no other one, and without std.
+one_backend() {
+    local want=$1 features others
+    shift
+    features=$(cargo tree --quiet --locked -e normal --prefix none -f '{lib} {f}' "$@" |
+        sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' | tr ',' '\n' | sort -u) || return 1
+    others=$(grep -xE 'std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$want" || true)
+    if [ -n "$others" ] || ! grep -qx "$want" <<<"$features"; then
+        echo "FAIL $want: the library is built with ${features//$'\n'/,}, not with $want only"
+        return 1
+    fi
+}
+
 # build_image BACKEND SWEEP DIR [FEATURE]: DIR/flash.bin
 build_image() {
     local features="$2 $1 ${4:-} ${fault:+fault-$fault}" dir=$3
@@ -166,6 +201,8 @@ build_image() {
     (cd "$here" && env -u RUSTUP_TOOLCHAIN cargo build --quiet --release --locked \
         --target-dir "target/$queue" --no-default-features --features "$features") || return 1
     [ -s "$elf" ] || { echo "no new program $elf"; return 1; }
+    (cd "$here" && unset RUSTUP_TOOLCHAIN && one_backend "$1" --target xtensa-esp32-none-elf \
+        --no-default-features --features "$features") || return 1
     cp "$elf" "$dir/image.elf" || return 1
     ESPFLASH_SKIP_UPDATE_CHECK=true espflash save-image --chip esp32 \
         --flash-size 4mb --merge "$dir/image.elf" "$dir/flash.bin" || return 1
@@ -183,6 +220,8 @@ build_host() {
         --target-dir "$here/target/host" --target "$host_triple" \
         --no-default-features --features "$1 ${4:-}") || return 1
     [ -s "$program" ] || { echo "no new program $program"; return 1; }
+    (cd "$here/../sweep-$2" && one_backend "$1" --target "$host_triple" \
+        --no-default-features --features "$1 ${4:-}") || return 1
     cp "$program" "$3/host"
 }
 
@@ -272,9 +311,11 @@ run_all() {
 # ------------------------------------------------------------------- compare
 
 # complete LABEL BACKEND DIR TRACE: fails unless both programs were built, ended
-# well and printed a complete sweep.
+# well and printed a complete sweep, the host with useful cases of every family.
 complete() {
     local label=$1 type=${types[$2]} dir=$3 trace=$4 kind side ended message status=0
+    local wanted=${families[${1%% *}]}
+    [ "${1%% *}:$2" != aa:floating-point ] || wanted+=" $marks"
     for kind in image host; do
         if [ ! -e "$dir/built-$kind" ]; then
             echo "FAILED $label: build ($kind)"
@@ -308,7 +349,7 @@ complete() {
     sed -i '/^DONE$/d' "$dir/target.txt"
     for side in host target; do
         awk -v label="$label" -v side="$side" -v type="$type" -v trace="$trace" \
-            -v min="$min_cases" '
+            -v min="$min_cases" -v families="${wanted//$'\n'/ }" '
             function fail(text) { print "FAILED " label ": " side ": " text; bad = 1; exit 1 }
             NR == 1 {
                 name = $0; sub(/.*[ :=]/, "", name)
@@ -321,7 +362,13 @@ complete() {
                 ended = 1; next
             }
             trace && /^(TRACE |  )/ { next }
-            $1 == "CASE" ? $3 ~ /^[0-9]+$/ && NF >= 5 : $2 ~ /^[0-9]+$/ && NF == 5 { cases++; next }
+            $1 == "CASE" ? $3 ~ /^[0-9]+$/ && NF >= 5 : $2 ~ /^[0-9]+$/ && NF == 5 {
+                cases++
+                name = $1 == "CASE" ? $2 : $1
+                n[name]++
+                if (($1 == "CASE" ? $4 : $3) == "ok" && $NF != "lit=0") useful[name]++
+                next
+            }
             { fail("not a case: " $0) }
             END {
                 if (bad) exit 1
@@ -329,6 +376,19 @@ complete() {
                 if (!ended) fail("no END line")
                 if (sum != cases) fail(cases + 0 " cases, but " sum + 0 " in the END line")
                 if (cases < min) fail("only " cases " cases")
+                # compare() holds the target to the lines of the host.
+                if (side != "host") exit 0
+                count = split(families, wanted, " ")
+                for (i = 1; i <= count; i++) {
+                    split(wanted[i], want, "=")
+                    name = want[1]
+                    if (n[name] + 0 < want[2] + 0) {
+                        print "FAILED " label ": host: " n[name] + 0 " cases of " name ", fewer than " want[2]; bad = 1
+                    } else if (2 * useful[name] < n[name]) {
+                        print "FAILED " label ": host: only " useful[name] + 0 " useful cases of " n[name] " of " name; bad = 1
+                    }
+                }
+                exit bad
             }' "$dir/$side.txt" || status=1
     done
     return "$status"
