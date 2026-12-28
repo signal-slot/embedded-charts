@@ -52,16 +52,18 @@ build() {
     fi
 }
 
-# one_backend <backend>: the library must be built with this maths backend only,
-# and without the features that select another one or use the host's std.
+# one_backend <backend> [target triple]: the library must be built with this maths
+# backend only, and without the features that select another one or use the host's
+# std. A dependency table for one target can add features to the image alone.
 one_backend() {
     local features others
     features=$(cargo tree -q --locked --manifest-path "$here/Cargo.toml" --depth 1 \
+        ${2:+--target "$2"} \
         -e normal --no-default-features --features "$1" -f '{lib} {f}' |
         sed -n 's/.*embedded_charts //p' | tr ',' '\n') || return 1
     others=$(grep -xE 'std|alloc|no_std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$1" || true)
     if [ -n "$others" ] || ! grep -qx "$1" <<<"$features"; then
-        echo "FAIL features: the library is built with ${features//$'\n'/,}, not with $1 only"
+        echo "FAIL features: for ${2:-the host} the library is built with ${features//$'\n'/,}, not with $1 only"
         return 1
     fi
 }
@@ -124,7 +126,8 @@ judge() {
         echo "FAIL exit: the emulator ended with status $rc"
         bad=1
     fi
-    if grep -aE '^(PANIC|HARDFAULT)' "$image"; then
+    # The message of a panic is on the next line.
+    if grep -aA1 -E '^(PANIC|HARDFAULT)' "$image"; then
         echo "FAIL panic or hard fault on the target (above)"
         bad=1
     fi
@@ -152,6 +155,9 @@ check_backend() {
     local backend=$1 machine image rc status=0 host=$work/$1.host
     echo "== $backend"
     one_backend "$backend" || return 1
+    for machine in "${machines[@]}"; do
+        one_backend "$backend" "${triples[$machine]}" || return 1
+    done
     build "$backend" "$host" "$backend" || return 1
     for machine in "${machines[@]}"; do
         image=$work/$backend.$machine
