@@ -669,11 +669,21 @@ where
             }
             let (px, py) = wedge_point(dx, dy);
             // Should rounding leave no slice just clockwise of angle 0, the
-            // centre takes the slice left of it, as in the plain path.
+            // centre takes the slice left of it, as in the plain path. And
+            // if two slices meet a hair past angle 0, the later one skips
+            // that ray and the earlier one ends on it: the ray then goes to
+            // the slice that ends there, also as in the plain path.
             let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
             match slice_at.or_else(|| {
-                let centre = dx == 0 && dy == 0;
-                wedges.iter().rev().find(|w| centre && w.contains(-1, 0))
+                let towards = match (dx, dy) {
+                    (0, 0) => (-1, 0),
+                    (1.., 0) => (px, 0),
+                    _ => return None,
+                };
+                wedges
+                    .iter()
+                    .rev()
+                    .find(|w| w.contains(towards.0, towards.1))
             }) {
                 None => AaPixel::Empty,
                 Some(w) => {

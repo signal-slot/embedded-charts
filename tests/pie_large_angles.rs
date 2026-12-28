@@ -175,3 +175,42 @@ fn a_huge_start_angle_draws_a_whole_pie() {
         }
     }
 }
+
+/// The slices around angle 0 can meet a hair past it. The rim pixel there then
+/// belongs to the one that ends, as without anti-aliasing.
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn anti_aliased_rim_pixel_at_angle_0_is_drawn() {
+    for (values, start) in [
+        (VALUES[0], 1e-6),
+        (VALUES[0], 1e-4),
+        (VALUES[3], 45.0),
+        (VALUES[3], 90.0),
+        (VALUES[3], 180.0),
+        (VALUES[3], 270.0),
+        (VALUES[4], 450.0),
+    ] {
+        for radius in [1, 10, 40] {
+            let holes = render(values, radius, None, start, true).holes(radius);
+            assert!(
+                holes.is_empty(),
+                "radius={radius} start={start} values={values:?}: {holes:?}"
+            );
+        }
+    }
+}
+
+/// The same at the edge of a donut's hole, where the ring begins.
+#[cfg(feature = "anti-aliasing")]
+#[test]
+fn anti_aliased_donut_has_no_undrawn_pixel_at_angle_0() {
+    for (values, start) in [(VALUES[0], 1e-6), (VALUES[0], 1e-4), (VALUES[3], 90.0)] {
+        for (radius, inner) in [(10, 5), (28, 14), (40, 20)] {
+            let holes = render(values, radius, Some(inner), start, true).holes(radius);
+            assert!(
+                holes.is_empty(),
+                "radius={radius} inner={inner} start={start} values={values:?}: {holes:?}"
+            );
+        }
+    }
+}
