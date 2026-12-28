@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # Boots hardware/m5stack-core-basic in Espressif's QEMU (emulated ESP32, chip
-# v3.0) and checks that it starts and answers on the serial port. No board is
-# used. An emulator pass is not an on-board result, and the us= values it
-# prints are not measurements.
+# v3.0) and checks that it starts with the floating-point backend, answers
+# `list`, `scn k_sqrt` and `run 2` completely, and then answers `scn k_sqrt`
+# once more without having restarted. No board is used. An emulator pass is not
+# an on-board result, and the us= values it prints are not measurements.
 #
 #   hardware/m5stack-boot-check.sh [ELF]
 #
-# Without ELF the firmware is built first (cargo +esp build --release --locked).
+# Without ELF the firmware is built first (cargo +esp build --release --locked),
+# and the checksums of `run 2` are compared with the host's, which
+# hardware/kernel-reference computes from the same commit. That needs the
+# default Rust toolchain next to the esp one. With ELF the two checksums only
+# have to be equal: the program may come from another commit.
 #
-# Exit codes: 0 started and answered; 1 did not build, did not start or gave a
-# wrong answer; 2 a tool is missing or the arguments are wrong.
+# Exit codes: 0 started and answered; 1 did not build, did not start, restarted
+# or gave a wrong answer; 2 a tool is missing or the arguments are wrong.
+#
+# hardware/m5stack-boot-check-selftest.sh proves that planted faults fail here.
 #
 # Environment (all optional):
 #   QEMU_XTENSA     qemu-system-xtensa to use; otherwise the pinned release is
@@ -78,6 +85,8 @@ wrong() {
 
 # -------------------------------------------------------------- arguments
 [ $# -le 1 ] || usage
+# An empty argument is an unset variable, not a request to build.
+[ $# -eq 0 ] || [ -n "$1" ] || usage
 elf=${1:-}
 case $elf in -*) usage ;; esac
 if [ -n "$elf" ] && [ ! -f "$elf" ]; then
@@ -89,8 +98,8 @@ for t in "$boot_timeout" "$answer_timeout"; do
 done
 
 # ------------------------------------------------------------------ tools
-for t in timeout mkfifo tail tr dd grep; do
-    command -v "$t" >/dev/null || missing "$t" "install GNU coreutils and grep"
+for t in timeout mkfifo mktemp head tail tr uniq wc dd grep sed; do
+    command -v "$t" >/dev/null || missing "$t" "install GNU coreutils, grep and sed"
 done
 command -v espflash >/dev/null ||
     missing espflash "cargo install espflash --version 4.7.0 --locked"
@@ -99,6 +108,8 @@ if [ -z "$elf" ]; then
     command -v cargo >/dev/null || missing cargo "https://rustup.rs"
     cargo +esp --version >/dev/null 2>&1 ||
         missing "the esp Rust toolchain" "cargo install espup --locked && espup install"
+    (cd "$here/kernel-reference" && cargo --version) >/dev/null 2>&1 ||
+        missing "the default Rust toolchain" "rustup default stable"
     if ! command -v xtensa-esp32-elf-gcc >/dev/null; then
         export_file=${ESPUP_EXPORT_FILE:-$HOME/export-esp.sh}
         if [ -f "$export_file" ]; then
@@ -110,6 +121,8 @@ if [ -z "$elf" ]; then
         missing xtensa-esp32-elf-gcc "espup install, then: . ~/export-esp.sh"
 fi
 
+# Absolute, because cargo runs in other directories and gets paths below it.
+case ${TMPDIR:-/} in /*) ;; *) export TMPDIR=$PWD/$TMPDIR ;; esac
 scratch=${TMPDIR:-$crate/target}
 mkdir -p "$scratch"
 tmp=$(mktemp -d "$scratch/m5-boot-check.XXXXXX")
@@ -121,8 +134,8 @@ if [ -n "$qemu" ]; then
 else
     [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] ||
         missing qemu-system-xtensa "download a build of $qemu_tag from https://github.com/espressif/qemu/releases and set QEMU_XTENSA"
-    for t in curl sha256sum xz; do
-        command -v "$t" >/dev/null || missing "$t" "apt-get install curl coreutils xz-utils"
+    for t in curl sha256sum tar xz; do
+        command -v "$t" >/dev/null || missing "$t" "apt-get install curl coreutils tar xz-utils"
     done
     cache=${QEMU_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/esp-qemu}
     mkdir -p "$cache"
@@ -153,13 +166,22 @@ grep -q '^esp32 ' <<<"$machines" ||
 # ------------------------------------------------------------------ build
 if [ -z "$elf" ]; then
     echo "building $crate"
-    (cd "$crate" && cargo +esp build --release --locked) || {
+    (cd "$crate" && cargo +esp build --release --locked \
+        --message-format=json-render-diagnostics) >"$tmp/build.json" || {
         echo "FAIL: the firmware does not build" >&2
         exit 1
     }
-    target_dir=${CARGO_TARGET_DIR:-target}
-    case $target_dir in /*) ;; *) target_dir=$crate/$target_dir ;; esac
-    elf=$target_dir/xtensa-esp32-none-elf/release/m5stack-core-basic-demo
+    # Cargo names the program it built. A path put together here could be an old
+    # program. Two names make one string with a line break, which is no file.
+    elf=$(sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$tmp/build.json")
+    [ -f "$elf" ] || {
+        echo "FAIL: cargo did not name exactly one existing program" >&2
+        exit 1
+    }
+    (cd "$here/kernel-reference" && cargo build -q --release --locked) || {
+        echo "FAIL: the host reference (hardware/kernel-reference) does not build" >&2
+        exit 1
+    }
 fi
 
 # ----------------------------------------------------------------- images
@@ -181,7 +203,7 @@ mkfifo "$tmp/in"
 exec 3<>"$tmp/in"
 : >"$tmp/serial.log"
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
-timeout --kill-after=5 $((boot_timeout + 3 * answer_timeout + 30)) \
+timeout --kill-after=5 $((boot_timeout + 4 * answer_timeout + 30)) \
     "$qemu" -nographic -machine esp32 \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
@@ -215,7 +237,8 @@ send() {
     wait_for "$answer_timeout" "$first" '^END( n=[0-9]+)?$' ||
         wrong "no END within ${answer_timeout} s after '$1'"
     answer=$(log | tail -n "+$first")
-    if grep -E '^ERR( |$)' <<<"$answer" >/dev/null; then wrong "ERR after '$1'"; fi
+    # Anywhere in a line: the line before may have lost its end.
+    if grep -E 'ERR( |$)' <<<"$answer" >/dev/null; then wrong "ERR after '$1'"; fi
 }
 
 # has <extended regex> <what>
@@ -225,9 +248,17 @@ has() {
 
 wait_for "$boot_timeout" 1 '^READY board=m5stack-core-basic backend=' ||
     wrong "no READY within ${boot_timeout} s"
+log | grep -x 'READY board=m5stack-core-basic backend=floating-point' >/dev/null ||
+    wrong "READY does not end with backend=floating-point"
 
 send list
-has '^SCN k_sqrt ' "'list' does not name k_sqrt"
+for s in k_sqrt k_sin k_cos k_line k_rect line bar pie; do
+    has "^SCN $s " "'list' does not name $s"
+done
+for s in line bar pie; do
+    has "^SCENARIO name=[a-z0-9]+ kind=$s n=[0-9]+ radius=[0-9]+\$" \
+        "'list' has no complete SCENARIO line for $s"
+done
 has '^END$' "'list' did not end with END"
 
 send 'scn k_sqrt'
@@ -239,7 +270,20 @@ for i in 0 1; do
         "'run 2' printed no complete RUN line i=$i"
 done
 [ "$(grep -c '^RUN ' <<<"$answer")" = 2 ] || wrong "'run 2' did not print exactly 2 RUN lines"
+[ "$(sed -n 's/^RUN .* fnv=//p' <<<"$answer" | uniq | wc -l)" = 1 ] ||
+    wrong "the 2 runs of k_sqrt have different checksums"
 has '^END n=2$' "'run 2' did not end with END n=2"
 
+# A firmware that restarts or stops right after the last run does not give this
+# answer. One start prints one line from the ROM (rst:0x...) and one READY.
+send 'scn k_sqrt'
+has '^OK scn=k_sqrt$' "'scn k_sqrt' was not accepted after 'run 2'"
+[ "$(log | grep -cE '^(rst:0x|READY )')" = 2 ] || wrong "the firmware restarted"
+
 if grep -qE 'PANIC |^ERR([[:space:]]|$)' "$tmp/serial.log"; then wrong "PANIC or ERR in the serial log"; fi
+if [ $# -eq 0 ]; then
+    (cd "$here/kernel-reference" &&
+        cargo run -q --release --locked -- m5stack-core-basic check "$tmp/serial.log") ||
+        wrong "the checksums differ from the host's (hardware/kernel-reference)"
+fi
 echo "OK: started, answered list, scn k_sqrt and run 2 (emulator, not a board)"
