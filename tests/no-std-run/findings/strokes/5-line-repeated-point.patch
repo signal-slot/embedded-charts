@@ -16,16 +16,18 @@ index f78e50c..9780a20 100644
                  let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
                  Line::new(p1, p2)
 diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
-index 343c7f1..eb153d4 100644
+index 343c7f1..d9dea51 100644
 --- a/src/chart/stacked.rs
 +++ b/src/chart/stacked.rs
-@@ -1020,6 +1020,11 @@ where
+@@ -1020,6 +1020,13 @@ where
              let mut start = layer_point(layer_idx, 0);
              for point_idx in 1..data_point_count {
                  let end = layer_point(layer_idx, point_idx);
 +                // Two points on the same pixel: without a direction, the
 +                // segment would be a bar that sticks out of a steep line.
-+                if start == end {
++                // At width 1 it is that pixel, which is all there is in a plot
++                // one pixel wide.
++                if start == end && self.line_width != 1 {
 +                    continue;
 +                }
                  Line::new(start, end)
@@ -33,12 +35,12 @@ index 343c7f1..eb153d4 100644
                      .draw(target)
 diff --git a/tests/line_repeated_point.rs b/tests/line_repeated_point.rs
 new file mode 100644
-index 0000000..42668d2
+index 0000000..9a0f47e
 --- /dev/null
 +++ b/tests/line_repeated_point.rs
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,199 @@
 +//! Two points in a row on the same pixel do not change a line: the segment
-+//! between them has no length and draws nothing.
++//! between them has no length and adds nothing.
 +//!
 +//! embedded-graphics draws a line without length as a bar one pixel wide and
 +//! as high as the stroke, which sticks out of a steep line.
@@ -216,6 +218,25 @@ index 0000000..42668d2
 +        let twice = draw(&[0.0, 0.0, 10.0, 10.0, 0.0], width);
 +        assert!(twice == once, "width {width}");
 +    }
++}
++
++#[cfg(feature = "stacked-lines")]
++#[test]
++fn a_stacked_line_clamped_to_one_pixel_keeps_it() {
++    // Negative stacks are clamped to the baseline. In a plot one pixel wide the
++    // whole line is then on one pixel.
++    use embedded_charts::chart::{AnimatedStackedLineChart, StackedData};
++    let mut data = StackedData::<Point2D, 256>::new();
++    data.add_layer(series(&[(0.0, -5.0), (1.0, -3.0)]), "", Rgb565::RED)
++        .unwrap();
++    let chart = AnimatedStackedLineChart::builder().line_width(1);
++    let chart = chart.build().unwrap();
++    let mut frame = Frame::new();
++    let viewport = Rectangle::new(Point::new(30, 5), Size::new(21, 90));
++    chart
++        .draw(&data, chart.config(), viewport, &mut frame)
++        .unwrap();
++    assert_eq!(frame.extent(), [40, 40, BOTTOM, BOTTOM]);
 +}
 diff --git a/tests/smoothed_line_draw_calls.rs b/tests/smoothed_line_draw_calls.rs
 index 024e49f..c5c3838 100644

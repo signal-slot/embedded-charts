@@ -2,10 +2,13 @@
 # Shows, for each patch of this directory, that its regression test fails
 # without the patch and passes with that patch alone, on every maths backend
 # that has the fault. Then applies all patches together and runs all regression
-# tests and the five existing test files whose stored values patches 2, 4 and 5
-# change. The library with all patches is also built without the line and
+# tests and the existing test files whose values patches 2, 4 and 5 change. The library with all patches is also built without the line and
 # scatter charts, where no warning may show: code that only they call must not
 # be left unused.
+#
+# clipped_pixel.rs, next to this script, must pass without the patches, with
+# patch 1 or 5 alone and with all: a line one pixel wide that is clipped to a
+# single pixel has no length either, but must keep that pixel.
 #
 # Patch 5 has a version for a tree with the finding line-joints. If that finding
 # is next to this directory, line-joints.patch and scatter-joints.patch are
@@ -40,16 +43,20 @@ faults=(
     "4-axis-corner|axis_corner|${backends[*]}"
     "5-line-repeated-point|line_repeated_point|${backends[*]}"
 )
-# Existing tests with stored values; the first three need anti-aliasing
+# Existing tests with stored values; the first three need anti-aliasing.
+# scatter_mutants is added below if the library has it.
 baselines=(aa_clipped_targets aa_pie_scatter_variants_baseline aa_scatter_border
     chart_draw_call_counts smoothed_line_draw_calls)
+# The test for the lost pixel, and the patches that skip segments without length
+pixel=clipped_pixel
+pixel_patches=(1-scatter-repeated-point 5-line-repeated-point)
 
 # Versions for trees that have another change. They do not apply to main, so
 # main can only show that the files are the ones that were tested. The one on
 # line-joints is tested as well if that finding is there.
-sums='8ea973fc3c2e0a7a6080dd5dad17bdf51833d679c9d3dcef34a2c5859a784bb8  1-scatter-repeated-point.on-d0fdfd8.patch
+sums='3847cd2636d3d95acbdc521ef7c23c3b5220e92136911f070841aba939cc2976  1-scatter-repeated-point.on-d0fdfd8.patch
 b2a7eac8ff440e6ff569f6994a63610d61ad363d4b0a5854c106803398b4a5ee  3-top-right-ticks.on-bc87fa6.patch
-ee8776169f91eea04692d0f14f8d0637e376709d63cecf3c0489ce16d5a5aed0  5-line-repeated-point.on-line-joints.patch'
+c7046136a5f75d4829e9dc0eb10ca79659ba77abcb02e878b6df489fdbe5308f  5-line-repeated-point.on-line-joints.patch'
 
 # The finding that the version of patch 5 is for
 joints=$here/../line-joints
@@ -97,9 +104,11 @@ fail() {
 
 # apply <tree> <patch> [git apply options]. The ceiling keeps git from taking a
 # repository above the copy for its own, where it would skip every file.
+# Patch 2 also changes scatter_mutants.rs, which commits before e885a55 lack.
 apply() {
     local tree=$1 patch=$here/$2.patch
     shift 2
+    [ -e "$tree/tests/scatter_mutants.rs" ] || set -- "$@" --exclude=tests/scatter_mutants.rs
     (cd "$tree" && GIT_CEILING_DIRECTORIES=$work git apply "$@" "$patch") 2>>apply.log
 }
 
@@ -159,6 +168,7 @@ git -C "$root" archive "$rev" Cargo.toml Cargo.lock README.md src tests/*.rs ben
 awk '/^\[/ { skip = ($0 == "[dev-dependencies]") } !skip' without/Cargo.toml >Cargo.toml.new
 printf '\n[workspace]\n' >>Cargo.toml.new
 mv Cargo.toml.new without/Cargo.toml
+[ ! -e without/tests/scatter_mutants.rs ] || baselines+=(scatter_mutants)
 # Settle Cargo.lock once: the parallel runs must not rewrite it
 cargo metadata --format-version 1 --manifest-path without/Cargo.toml >/dev/null 2>metadata.log || {
     cat metadata.log >&2
@@ -235,6 +245,10 @@ else
     fi
 fi
 
+for tree in without all joints5 "${pixel_patches[@]/#/only.}"; do
+    [ ! -d "$tree" ] || cp "$here/$pixel.rs" "$tree/tests/"
+done
+
 # lane <backend>: every tree of one backend, one after the other
 # shellcheck disable=SC2317  # called through `start`
 lane() {
@@ -243,13 +257,18 @@ lane() {
         IFS='|' read -r patch test expect <<<"$entry"
         [[ " $expect " == *" $backend "* ]] || continue
         tests+=("$test")
-        [ ! -d "only.$patch" ] || run "only.$patch" "$backend" "$test"
+        [ -d "only.$patch" ] || continue
+        if [ -e "only.$patch/tests/$pixel.rs" ]; then
+            run "only.$patch" "$backend" "$test" "$pixel"
+        else
+            run "only.$patch" "$backend" "$test"
+        fi
     done
-    run without "$backend" "${tests[@]}"
-    run all "$backend" "${tests[@]}"
+    run without "$backend" "${tests[@]}" "$pixel"
+    run all "$backend" "${tests[@]}" "$pixel"
     [ ! -d joints ] || run joints "$backend" line_repeated_point
     [ -d joints5 ] || return 0
-    tests=(line_repeated_point line_joints scatter_joints)
+    tests=(line_repeated_point line_joints scatter_joints "$pixel")
     # Its stored values are for this backend only
     [ "$backend" != floating-point ] || tests+=(smoothed_line_draw_calls)
     run joints5 "$backend" "${tests[@]}"
@@ -279,7 +298,7 @@ unused() {
     fi >unused.result
 }
 start unused
-start run all every-feature "${regression[@]}" "${baselines[@]}"
+start run all every-feature "${regression[@]}" "${baselines[@]}" "$pixel"
 for backend in "${backends[@]}"; do start lane "$backend"; done
 wait
 
@@ -316,6 +335,26 @@ for entry in "${faults[@]}"; do
 done
 
 echo
+echo "A line one pixel wide, clipped to a single pixel"
+for tree in without "${pixel_patches[@]/#/only.}"; do
+    [ -d "$tree" ] || continue
+    for backend in "${backends[@]}"; do
+        result=$(cat "$tree.$backend.$pixel")
+        text="$backend: $pixel $result"
+        case $tree in
+            without) text+=" without a patch" ;;
+            *) text+=" with ${tree#only.}" ;;
+        esac
+        if [ "${result%% *}" = passes ]; then
+            echo "ok    $text"
+        else
+            fail "$text"
+            sed -n 's/^test \(.*\) \.\.\. FAILED$/      lost: \1/p' "$tree.$backend.$pixel.log" 2>/dev/null || true
+        fi
+    done
+done
+
+echo
 echo "$on_joints, on line-joints.patch and scatter-joints.patch"
 case $joints_state in
     "") ;;
@@ -328,7 +367,7 @@ if [ -d joints5 ]; then
         after=$(cat "joints5.$backend.line_repeated_point")
         text="$backend: line_repeated_point $before without the patch, $after with it"
         if [ "${before%% *} ${after%% *}" = "fails passes" ]; then echo "ok    $text"; else fail "$text"; fi
-        for test in line_joints scatter_joints smoothed_line_draw_calls; do
+        for test in line_joints scatter_joints "$pixel" smoothed_line_draw_calls; do
             [ -e "joints5.$backend.$test" ] || continue
             after=$(cat "joints5.$backend.$test")
             if [ "${after%% *}" = passes ]; then
