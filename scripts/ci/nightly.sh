@@ -167,29 +167,39 @@ backend_combos() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/backend_combos.sh; }
 
 # no-std-weekly.yml: DIR, PACKAGES, TARGETS, COMPONENTS, RUN, SELFTEST
 NO_STD_WEEKLY=(
-    "tests/no-std-run/sweep-charts|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
-    "tests/no-std-run/sweep-view|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
-    "tests/no-std-run/sweep-aa|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/sweep-charts|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/sweep-view|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/sweep-aa|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
     "tests/no-std-run/soak|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./check.sh --self-test"
     "tests/no-std-run/draw-fail|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./check.sh --self-test"
     "tests/no-std-run/colours|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./check.sh --self-test"
-    "tests/no-std-run/extreme|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/extreme|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
     "tests/no-std-run/an505-fpu|qemu-system-arm|thumbv8m.main-none-eabihf|llvm-tools|./check.sh|./check.sh selftest"
     "tests/no-std-run/microbit|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./check.sh --self-test"
     "tests/no-std-run/an386|qemu-system-arm|thumbv7em-none-eabihf|llvm-tools|./check.sh|./check.sh selftest"
     "tests/no-std-run/no-backend|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./selftest.sh"
-    "tests/no-std-run/sweep-place|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
-    "tests/no-std-run/sweep-style|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
-    "tests/no-std-run/sweep-ops|qemu-system-arm qemu-system-misc|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh && cargo test --locked --features libm-math|./check.sh --self-test"
+    "tests/no-std-run/sweep-place|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/sweep-style|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/sweep-ops|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh && cargo test --locked --features libm-math|./check.sh --self-test"
     "tests/no-std-run/m0-full|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./selftest.sh"
     "hardware/qemu-an505-m5stack|qemu-system-arm|thumbv8m.main-none-eabi||./check.sh|./check.sh --selftest"
     "hardware/qemu-an505-shield|qemu-system-arm|thumbv8m.main-none-eabi||./check.sh --selftest|"
 )
+# qemu-system-riscv32 is in qemu-system-riscv since Ubuntu 26.04, and in
+# qemu-system-misc before it (24.04 has no qemu-system-riscv package).
+need_qemu_riscv() {
+    command -v qemu-system-riscv32 >/dev/null 2>&1 && return
+    need_pkgs qemu-system-riscv || need_pkgs qemu-system-misc
+}
 no_std_weekly() {
-    local dir packages targets components run selftest status=0
+    local dir packages targets components run selftest p status=0
     IFS='|' read -r dir packages targets components run selftest <<<"$1"
-    # shellcheck disable=SC2086 # word lists
-    need_pkgs $packages
+    for p in $packages; do
+        case $p in
+        qemu-system-riscv) need_qemu_riscv ;;
+        *) need_pkgs "$p" ;;
+        esac
+    done
     # shellcheck disable=SC2086
     need_targets stable $targets
     if [ -n "$components" ]; then
