@@ -203,6 +203,10 @@ run_check() {
     local release="$target_dir/$TARGET/release" b status=0
 
     echo "== $TARGET: build ${#bins[@]} binaries with core only"
+    mkdir -p "$target_dir"
+    # Two checks at once would overwrite each other's programs and logs.
+    exec 9>"$target_dir/lock"
+    flock 9
     # So that an image left by an earlier run cannot pass for this one.
     for b in "${bins[@]}"; do rm -f "${release:?}/${b:?}"; done
     if ! build "$target_dir" core --bins; then

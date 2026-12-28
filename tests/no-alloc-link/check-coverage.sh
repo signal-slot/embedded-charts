@@ -20,6 +20,10 @@ set -eu
 #       custom_dashboard compiling and linking covers CustomChart),
 #       chart::heatmap (main.rs draws one), dashboard::simple, grid::style,
 #       math::backends, style::line
+#   may be inlined: legend::builder (no symbols once the methods are
+#       #[inline(always)], as in the legend-stack patch; legends.rs calls every
+#       builder). CustomLegend<, in REQUIRED_SYMBOLS, notices the loss of
+#       legends.rs as a whole, but not the loss of only its builder calls.
 #   inlined on thumbv7em only: memory (private; streaming.rs reaches it through
 #       StreamingDataBuffer::memory_stats)
 #   own code on thumbv6m and thumbv7em only: chart::traits (elsewhere the name
@@ -67,7 +71,6 @@ REQUIRED_MODULES=(
     interaction
     layout
     legend
-    legend::builder
     legend::position
     legend::style
     legend::symbol
@@ -94,6 +97,7 @@ REQUIRED_SYMBOLS=(
     'embedded_charts::style::gradient::RadialGradient<' # fills.rs
     'embedded_charts::data::point::lerp'               # series_time.rs
     'embedded_charts::data::bounds::nice_axis'         # series_time.rs
+    'embedded_charts::legend::types::CustomLegend<'    # legends.rs
 )
 
 DEFAULT_TARGETS="thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf"

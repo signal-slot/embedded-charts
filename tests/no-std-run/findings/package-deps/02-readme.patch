@@ -1,0 +1,12 @@
+diff --git a/README.md b/README.md
+index ae651b2..266eec7 100644
+--- a/README.md
++++ b/README.md
+@@ -190,6 +190,7 @@ This README describes the unreleased version in this repository. The following d
+ - The `heatmap`, `box-plot`, `error-bars` and `interaction` features do not exist.
+ - The data aggregation, theme and error handling examples do not compile.
+ - Bare-metal builds need the `no_std` feature, which always selects `floating-point`. So the `line,integer-math` and `basic-charts,fixed-point` feature sets shown under [Math backend selection](#math-backend-selection) do not build for a microcontroller.
++- The error types implement the `Error` trait only with the `std` feature.
+ 
+ For the released version, see [docs.rs/embedded-charts/0.4.0](https://docs.rs/embedded-charts/0.4.0).
+ 

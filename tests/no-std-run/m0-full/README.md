@@ -66,8 +66,8 @@ no usable QEMU.
 | `CARGO_TARGET_DIR` | where to build (default: `target/` here) |
 
 Each backend has its own directory, `target/<backend>/`, with the outputs in
-`target.txt` and `host.txt`. Do not run the script twice at the same time with
-the same target directory.
+`target.txt` and `host.txt`. A second run with the same target directory waits
+for the first one.
 
 `Cargo.lock` must hold the same versions of the shared dependencies as
 `../Cargo.lock`. Otherwise the two sides are not the same code.

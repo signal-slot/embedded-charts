@@ -185,6 +185,11 @@ self_test() {
     return "$status"
 }
 
+mkdir -p "$here/target"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$here/target/check.lock"
+flock 9
+
 case ${1:-} in
 "") check ;;
 --self-test) self_test ;;
