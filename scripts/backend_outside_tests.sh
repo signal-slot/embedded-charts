@@ -121,6 +121,8 @@ done
 for dir in common robustness_support; do
     [ ! -d "$repo_root/tests/$dir" ] || cp -r "$repo_root/tests/$dir" "$work/tests/"
 done
+# tests/display_guide.rs includes this file.
+cp "$repo_root/docs/DISPLAYS.md" "$work/docs/"
 # tests/migration_examples.rs includes this file.
 cp "$repo_root/docs/MIGRATION.md" "$work/docs/"
 # A test of the private module in src/memory.rs reads the file with #[path].
