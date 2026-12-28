@@ -56,9 +56,10 @@ this directory:
 | 1 | failed: did not build, did not start or gave a wrong answer |
 | 2 | a tool is missing, or the arguments are wrong |
 
-The header of the script lists its environment variables. The script downloads
-QEMU on x86_64 Linux only; elsewhere, set `QEMU_XTENSA` to Espressif's
-`qemu-system-xtensa`.
+It also runs the standard line, bar and pie scenarios and compares them with
+the host reference. The header of the script says what it checks and lists its
+environment variables. The script downloads QEMU on x86_64 Linux only;
+elsewhere, set `QEMU_XTENSA` to Espressif's `qemu-system-xtensa`.
 
 A pass is not an on-board result, and the times printed in the emulator are not
 measurements.
@@ -137,3 +138,42 @@ confirmed on a board.**
 | Noise, stripes or partial drawing | Possibly the 40 MHz SPI clock or the wiring: try 10 MHz |
 | White and unchanging | The panel was probably never initialised |
 | No glow at all in a dim room | The backlight is off: check GPIO32 and power |
+
+## Traps in a serial session
+
+[../MEASURING.md](../MEASURING.md) has the session itself. **None of this has
+been tried on a real board.** It comes from trials with the emulated firmware
+and from the scripts and sources.
+
+- **Enter in the espflash monitor gets no answer.** `cargo run --release` ends in
+  that monitor. By the espflash 4.7.0 source, Enter sends only CR there. The
+  firmware ignores CR and acts on LF. Ctrl+J should send LF, but nobody has
+  tried it. Close the monitor (Ctrl+C), because it holds the port. Then use
+  [../run.sh](../run.sh), or a terminal that sends LF, such as
+  `picocom --omap crlf` (tried against the emulator).
+- **`READY` is printed once per boot.** A terminal opened later may not show it.
+  The firmware still answers `list`.
+- **Several commands for `run.sh`** go in one argument, joined with `;`, such as
+  `'list; std'`. An argument with several lines runs only its first line.
+- **Sending by hand:** send one line and wait for `END` before the next. In the
+  emulator, input beyond 128 bytes sent during a draw was lost, usually without
+  any `ERR`. `ERR uart rx error` means that input was lost or damaged and that
+  line was not run: send the command again.
+- **A failed start through `run.sh`** prints `no READY within 15s`, then
+  `no END within 300s (RUN_CMD_TIMEOUT)`, and exits with 2 about 315 seconds
+  after flashing. The boot loader's last lines are not on the terminal. They are
+  only in the file named by `RUN_RAWLOG`, so set it for the first run. For a
+  board on a local port, from the repository root:
+
+  ```sh
+  RUN_NO_ATTACH=1 RUN_PORT=<tty> RUN_RAWLOG=m5-raw.log hardware/run.sh m5stack-core-basic list
+  ```
+
+- **Another math backend:** the `READY` line names it, and the pie checksum
+  depends on it. Give `RUN_FEATURES=<backend>` to `hardware/run.sh check` only.
+  In a flashing run the firmware build would refuse it. To build another
+  backend, see [Math backend](../README.md#math-backend).
+- **`PANIC` means reset.** In the emulator, a forced stack overflow printed only
+  `PANIC .../esp-hal-1.3.0/src/exception_handler/mod.rs:31`. The line number is
+  specific to esp-hal 1.3.0. After a `PANIC` the firmware answers nothing until
+  a reset.
