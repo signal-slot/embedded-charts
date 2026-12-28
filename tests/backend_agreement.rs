@@ -533,9 +533,9 @@ mod line_and_curve {
         use super::*;
         data_sets!(check_line_markers:
             small,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: line, large offset, small span, fixed-point: marker centre 70.00 px")] offset,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: line, above 32767, fixed-point: marker centre 70.00 px")] large,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: line, spans below 0.01, integer-math: marker centre 2.59 px")] tiny,
+            offset,
+            large,
+            tiny,
             negative
         );
     }
@@ -543,9 +543,9 @@ mod line_and_curve {
         use super::*;
         data_sets!(check_line_columns:
             small,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: line, large offset, small span, fixed-point: line height 84.63 px")] offset,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: line, above 32767, fixed-point: line height 84.63 px")] large,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: line, spans below 0.01, integer-math: line height 1.63 px")] tiny,
+            offset,
+            large,
+            tiny,
             negative
         );
     }
@@ -553,9 +553,9 @@ mod line_and_curve {
         use super::*;
         data_sets!(check_curve_markers:
             small,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: curve, large offset, small span, fixed-point: marker centre 70.00 px")] offset,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: curve, above 32767, fixed-point: marker centre 70.00 px")] #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: curve, above 32767, integer-math: marker centre 1.02 px")] large,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: curve, spans below 0.01, integer-math: marker centre 2.59 px")] tiny,
+            offset,
+            large,
+            tiny,
             negative
         );
     }
@@ -563,9 +563,9 @@ mod line_and_curve {
         use super::*;
         data_sets!(check_curve_columns:
             small,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: curve, large offset, small span, fixed-point: line height 84.63 px")] offset,
-            #[cfg_attr(all(feature = "fixed-point", not(any(feature = "floating-point", feature = "libm-math"))), ignore = "known: curve, above 32767, fixed-point: line height 84.63 px")] large,
-            #[cfg_attr(all(feature = "integer-math", not(any(feature = "floating-point", feature = "libm-math", feature = "fixed-point", feature = "cordic-math"))), ignore = "known: curve, spans below 0.01, integer-math: line height 38.80 px")] tiny,
+            offset,
+            large,
+            tiny,
             negative
         );
     }
