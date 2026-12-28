@@ -45,8 +45,8 @@ representative of any MCU), Criterion's central estimate per draw:
 Use them only to compare the same scenario before and after a change on one machine.
 
 CI runs no benchmarks on pushes or pull requests. The full set and the memory
-matrix run weekly and on manual dispatch. The "Benches build" job of
-`.github/workflows/features.yml` only checks that they compile.
+matrix run weekly and on manual dispatch. The gate
+(`scripts/ci/gate.sh`, "benches build") only checks that they compile.
 
 ## Running Benchmarks
 
