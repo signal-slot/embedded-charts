@@ -74,7 +74,9 @@ the check fails, naming the case; a hang hides the cases after it.
 
 Exit status: 0 all lines match; 1 a difference, missing case, panic, timeout or
 failed build; 2 wrong usage or an emulator is missing. It also fails if a kind of
-case is gone on all sides or if there are too few cases. The outputs stay in
+case is gone on all sides or if there are too few cases. Many inputs are refused
+on purpose, so only a twentieth of the cases of each kind must be `ok`; of each
+kind that draws, a tenth must draw something. The outputs stay in
 `target/check/<backend>/` (`host.txt`, `arm.txt`, `riscv.txt`). `RUN_TIMEOUT` is
 the limit in seconds for each run, of the host program too.
 

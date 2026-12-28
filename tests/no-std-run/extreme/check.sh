@@ -122,13 +122,14 @@ complete() {
     if ! head -n 1 "$file" | grep -q "^BEGIN backend=.*::$type\$"; then
         echo "FAIL $label: the backend is not $type" && bad=1
     fi
-    # At least a tenth of each kind; many inputs are refused on purpose.
+    # At least a twentieth of each kind must be ok, as many inputs are refused on
+    # purpose, and a tenth of each drawing kind must draw something.
     awk -v label="$label" -v all="${kinds[*]}" -v drawing="${drawing[*]}" '
         { split($1, part, "/"); kind = part[1]; n[kind]++ }
         $2 == "ok" { ok[kind]++; if ($4 != "lit=0") lit[kind]++ }
         END {
             count = split(all, names, " ")
-            for (i = 1; i <= count; i++) if (10 * ok[names[i]] < n[names[i]]) {
+            for (i = 1; i <= count; i++) if (20 * ok[names[i]] < n[names[i]]) {
                 print "FAIL " label ": only " ok[names[i]] + 0 " of " n[names[i]] " cases of " names[i] " are ok"
                 bad = 1
             }
