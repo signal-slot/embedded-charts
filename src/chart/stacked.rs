@@ -176,6 +176,11 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
     ///
     /// Returns `DataError::InvalidDataPoint` when a value or a running sum is
     /// NaN or infinite (including a finite sum that overflows to infinity).
+    ///
+    /// An integer value type is not checked: every running total must fit the
+    /// type, and twice each total must fit too, because the check for infinity
+    /// doubles it. Otherwise the addition overflows, which panics in builds
+    /// with overflow checks and wraps around in others.
     pub fn calculate_cumulative(&self) -> ChartResult<heapless::Vec<heapless::Vec<T::Y, N>, 8>>
     where
         T::Y: Copy + Clone + core::ops::Add<Output = T::Y> + Default,
@@ -1016,14 +1021,15 @@ where
             }
 
             // Draw the outline for this layer
-            let line_style = PrimitiveStyle::with_stroke(color, self.line_width);
             let mut start = layer_point(layer_idx, 0);
             for point_idx in 1..data_point_count {
                 let end = layer_point(layer_idx, point_idx);
-                Line::new(start, end)
-                    .into_styled(line_style)
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                if let Some(width) = outline_width(start, end, self.line_width) {
+                    Line::new(start, end)
+                        .into_styled(PrimitiveStyle::with_stroke(color, width))
+                        .draw(target)
+                        .map_err(|_| ChartError::RenderingError)?;
+                }
                 start = end;
             }
         }
@@ -1156,6 +1162,74 @@ where
         // Clone the data for animation
         Ok(data.clone())
     }
+}
+
+/// Width to draw the outline from `a` to `b` with: `width`, halved until
+/// embedded-graphics can compute the stroke in `i32`. `None` if there is
+/// nothing to draw: the width is 0 or the line is too long for any width.
+fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
+    // The largest value whose square fits `i32`.
+    const ROOT: i64 = 46_340;
+
+    // embedded-graphics measures a line without length as a horizontal one of a
+    // single step.
+    let (dx, dy) = if a == b {
+        (1, 0)
+    } else {
+        (b.x as i64 - a.x as i64, b.y as i64 - a.y as i64)
+    };
+    let major = dx.abs().max(dy.abs());
+    let minor = dx.abs().min(dy.abs());
+    if major > ROOT {
+        return None;
+    }
+
+    // embedded-graphics draws a stroke as parallel lines, alternating between
+    // both sides, and adds `2 * major` or `2 * minor` to its thickness for
+    // each until the square of that exceeds `(2 * width)^2 * length^2`. The
+    // first square to exceed it must fit as well, so follow the same steps:
+    // a simpler bound would thin some strokes that can be drawn.
+    let fits = |width: i64| {
+        let threshold = (2 * width).pow(2) * (dx * dx + dy * dy);
+        if threshold > ROOT * ROOT {
+            return false;
+        }
+        // Ties round differently on each side and in each direction.
+        let flip = if dy.abs() > dx.abs() {
+            (dx < 0) == (dy < 0)
+        } else {
+            dx.abs() > dy.abs() && (dx < 0) != (dy < 0)
+        };
+        let tie = |up: bool| if up { major - 1 } else { major };
+        // Per side: the errors across and along the line, and their limits.
+        let mut side = (0, 0, major, tie(flip));
+        let mut other = (0, 0, major - 1, tie(!flip));
+        let step = |(across, along, across_limit, along_limit): &mut (i64, i64, i64, i64)| loop {
+            if *across <= *across_limit {
+                *across += 2 * minor;
+                return 2 * major;
+            }
+            *across -= 2 * major;
+            *along += 2 * minor;
+            if *along > *along_limit {
+                *along -= 2 * major;
+                return 2 * minor;
+            }
+        };
+        // The centre line is part of the initial thickness.
+        step(&mut side);
+        let mut thickness = major + minor;
+        while thickness * thickness <= threshold {
+            core::mem::swap(&mut side, &mut other);
+            thickness += step(&mut side);
+        }
+        thickness <= ROOT
+    };
+    let mut width = (width as i64).min(ROOT / 2);
+    while width > 0 && !fits(width) {
+        width /= 2;
+    }
+    (width > 0).then_some(width as u32)
 }
 
 /// Builder for animated stacked line charts
