@@ -2,11 +2,12 @@
 # Proves with real images that check.sh passes without a fault and fails for a
 # budget set too low, an operation missing from the output or from the budget
 # file, a changed checksum, a panic, a timeout, a failed build with an old image
-# in place, and a missing emulator; and that it names a budget that is looser
-# than the rule without failing.
+# in place, a second maths backend in the library, and a missing emulator; and
+# that it names a budget that is looser than the rule without failing.
 #
 # Usage: selftest.sh [<backend>]      (default: floating-point)
-# The cases for the rule build all five backends, whatever <backend> is.
+# The cases for the rule build all five backends, and that of the second backend
+# builds floating-point, whatever <backend> is.
 #
 # The faulty images are built through crate features that are off by default.
 # Every case names all FAIL lines it expects, so another failure does not count.
@@ -186,6 +187,26 @@ chmod +x "$dir/rustc-wrapper"
 }
 expect old-image 1 "^FAIL $arm $backend: the build failed\$" \
     -- env RUSTC_WRAPPER="$dir/rustc-wrapper" bash "$here/check.sh" "$backend"
+
+# A scratch copy of the crate whose floating-point feature also switches on the
+# integer backend. The library then computes the same values, so only the rule
+# on its features can notice. The copy has its own place for the library.
+copy=$dir/second-backend
+mkdir -p "$copy"
+cp -R "$here/"{Cargo.toml,Cargo.lock,build.rs,check.sh,budgets.txt,an385.x,virt.x,src} "$copy/"
+sed -i -e "s|path = \"\.\./\.\./\.\.\"|path = \"$(cd "$here/../../.." && pwd)\"|" \
+    -e '/^floating-point = /s|\]$|, "embedded-charts/integer-math"]|' "$copy/Cargo.toml"
+grep '^floating-point = .*"embedded-charts/integer-math"' "$copy/Cargo.toml" >/dev/null || {
+    echo "FAIL second-backend: the second backend was not planted"
+    fails=$((fails + 1))
+}
+refused="floating-point: embedded-charts is not built with this maths backend alone \(features: .*integer-math"
+expect second-backend 1 \
+    "^FAIL host $refused" \
+    "^FAIL $arm $refused" \
+    "^FAIL $riscv $refused" \
+    -- env CONNECTED_DEPS_DIR="${CONNECTED_DEPS_DIR:-$here/target}" \
+    bash "$copy/check.sh" floating-point
 
 expect no-emulator 2 "^check\.sh: \\\$QEMU_SYSTEM_RISCV32 .* does not run" \
     -- env QEMU_SYSTEM_RISCV32="$dir/no-such-qemu" bash "$here/check.sh" "$backend"

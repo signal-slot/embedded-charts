@@ -228,6 +228,32 @@ run_image() { # <target> <image> <output>
         -kernel "$2" </dev/null >"$3" 2>"$3.err"
 }
 
+# The library must be built with the wanted maths backend and neither another one
+# nor std: a second one of lower precedence computes the same values, so no line
+# of the output would show it. Prints a FAIL line and returns 1 otherwise.
+one_backend() { # <backend> <cargo tree arguments>...
+    local backend=$1 tree features f found=0 extra='' where=host
+    shift
+    [[ " $* " =~ " --target "([^ ]+) ]] && where=${BASH_REMATCH[1]}
+    if ! tree=$(cargo tree --quiet --locked -e normal --prefix none -f '{lib} {f}' "$@"); then
+        echo "FAIL $where $backend: cargo tree failed"
+        return 1
+    fi
+    features=$(awk '$1 == "embedded_charts" { print $2; exit }' <<<"$tree")
+    for f in ${features//,/ }; do
+        if [ "$f" = "$backend" ]; then
+            found=1
+        elif [[ $f =~ ^(std|[a-z]+-(math|point))$ ]]; then
+            extra+=" $f"
+        fi
+    done
+    if [ "$found" -ne 1 ] || [ -n "$extra" ]; then
+        echo "FAIL $where $backend: embedded-charts is not built with this maths backend alone" \
+            "(features: ${features:-none found})"
+        return 1
+    fi
+}
+
 # Builds, runs and judges one target. Prints the findings; returns 1 for any.
 check_target() { # <backend> <target> <directory>
     local backend=$1 target=$2 dir=$3 rc=0 failed=0 start
@@ -243,6 +269,8 @@ check_target() { # <backend> <target> <directory>
         return 1
     fi
     echo "time $target $backend: build $(seconds $(($(now) - start)))"
+    one_backend "$backend" --manifest-path "$here/Cargo.toml" --no-default-features \
+        --features "$backend" --target "$target" 2>&1 || failed=1
     start=$(now)
     run_image "$target" "$image" "$dir/$target.txt" || rc=$?
     # A second run must print the same; after a failed one it says nothing.
@@ -273,6 +301,9 @@ check_target() { # <backend> <target> <directory>
 # Writes "0" or "1" to $dir/status last: without it the job died.
 check_backend() { # <backend> <directory>
     local backend=$1 dir=$2 failed=0 t
+    # A refused build still runs: its figures and lines may help to say why.
+    one_backend "$backend" --manifest-path "$here/Cargo.toml" --no-default-features \
+        --features "$backend" 2>&1 || failed=1
     if ! "${CARGO[@]}" --target-dir "$dir" --features "$backend" 2>&1 ||
         ! "$dir/release/stack-check" >"$dir/host.txt"; then
         echo "FAIL host $backend: the host program was not built or failed"
