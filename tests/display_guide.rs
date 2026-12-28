@@ -207,8 +207,7 @@ mod line {
     {
         let area = display.bounding_box();
         let tall = area.size.height > 32;
-        // Labels are always black (`Off`), so the screen is lit and the rest
-        // is drawn dark.
+        // The screen is lit and everything else is drawn dark (`Off`).
         let style = AxisStyle::new()
             .with_axis_line(LineStyle::solid(Off))
             .with_major_ticks(TickStyle::new(Off, 2))
