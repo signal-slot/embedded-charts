@@ -1,0 +1,47 @@
+diff --git a/hardware/measure-tables-selftest.sh b/hardware/measure-tables-selftest.sh
+--- a/hardware/measure-tables-selftest.sh
++++ b/hardware/measure-tables-selftest.sh
+@@ -143,4 +143,17 @@ sed 's/^READY .*/READY frdm-mcxa153/' "$m5" >"$tmp/m5asfrdm.log"
+ { cat "$frdm"; echo 'READY board=m5stack-core-basic backend=floating-point'; } >"$tmp/readyend.log"
+ 
++# Numbers that lost a digit, and times that no run can have.
++on5='/scn=k_sqrt .*sqrt=on .* i=5 /'
++sed "${on5}s/cycles=\\([0-9]*\\)[0-9] /cycles=\\1 /" "$frdm" >"$tmp/digit.log"
++sed "/scn=line .* i=4 /s/lit=371/lit=71/" "$frdm" >"$tmp/lit.log"
++sed "${on5}s/cycles=[0-9]*/cycles=0/" "$frdm" >"$tmp/zero.log"
++sed "${on5}s/cycles=[0-9]*/cycles=4294967296/" "$frdm" >"$tmp/overflow.log"
++# The same block again with another checksum; a chart block that is too short.
++{ cat "$frdm"; printf '%s\nEND n=25\n' "$sqrt" | sed 's/fnv=00000001/fnv=00000002/'; } >"$tmp/otherfnv.log"
++{ cat "$frdm"; grep 'RUN scn=line .* i=[01] ' "$frdm"; echo 'END n=2'; } >"$tmp/short.log"
++# A second boot with another math backend; a second log without RUN lines.
++{ cat "$frdm"; echo 'READY board=frdm-mcxa153 backend=libm-math'; } >"$tmp/backends.log"
++: >"$tmp/empty.log"
++
+ # Every awk on the machine, through an `awk` early in PATH.
+ awks=()
+@@ -329,4 +342,25 @@ for a in "${awks[@]}"; do
+     has "READY of a board without RUN lines: warning" 'but no RUN scn= line of that board'
+ 
++    # ------------------------------------------------- damage that looks valid
++    run "a time lost a digit" 0 "${t[@]}" "$tmp/digit.log"
++    has "a time lost a digit: warning" 'a time is less than half or more than twice the median'
++    run "a lit value lost a digit" 1 "${t[@]}" "$tmp/lit.log"
++    has "a lit value lost a digit: reason" 'the lit value changes within the block (371, 71)'
++    run "a time of 0" 1 "${t[@]}" "$tmp/zero.log"
++    has "a time of 0: reason" 'impossible time 0'
++    run "a time above 32 bits" 1 "${t[@]}" "$tmp/overflow.log"
++    has "a time above 32 bits: reason" 'impossible time 4294967296'
++    run "rerun with another checksum" 0 "${t[@]}" "$tmp/otherfnv.log"
++    has "rerun with another checksum: warning" '- WARNING: FRDM-MCXA153 k_sqrt off has checksum 00000002 at '
++    run "a short chart block" 0 "${t[@]}" "$tmp/short.log"
++    has "a short chart block: warning" 'has only 1 kept runs, the guide asks for "run 5"'
++    run "two math backends" 1 "${t[@]}" "$tmp/backends.log"
++    has "two math backends: warning" '- WARNING: math backend libm-math at '
++    run "an empty second log" 1 "${t[@]}" "$frdm" "$tmp/empty.log"
++    has "an empty second log: warning" 'empty.log has no RUN scn= line'
++    run "the good log again" 0 "${t[@]}" "$frdm"
++    has "the math backend is named" 'Math backend: micromath'
++    hasnt "no warning for the good log" 'WARNING'
++
+     # Every awk prints the same report.
+     "${t[@]}" "$frdm" "$m5" >"$tmp/this"

@@ -11,20 +11,23 @@ host reference, and the run-mode tests use fake tools. No board was used.
 Made for `main` at `b0995fb` (2026-12-26). Checked against `main` at `d6257b8`
 (2026-12-27), with 03 and 04 remade after `ea6d0f1` changed how a CR-separated
 log is read. 07 was remade at `252c986`, after `37d059d7` rewrote "Image
-sizes" in `SHIELD.md`; the new text is the same. All nine patches apply there.
+sizes" in `SHIELD.md`; the new text is the same. 02 was remade on `a3fa701`
+(2026-12-28), after `6f40e48` moved its context; its added and removed lines are
+the same. 10 to 13 were added there. All thirteen patches apply on `a3fa701`.
 
 ## Apply and check
 
 From the repository root, in the order of the numbers:
 
 ```sh
-git apply hardware/session-patches/0*.patch
+git apply hardware/session-patches/[0-9]*.patch
 hardware/session-patches/check-patches.sh [commit]      # default: HEAD
 ```
 
 `check-patches.sh` changes nothing in the working tree. It applies the patches
 to a copy of the commit under `$TMPDIR` and runs the three self-tests there. It
-also checks that each new case fails without its script patch, that a good log
+also checks that each new case fails without its script patch (those of 11 and 13
+with 01 to 04 in place, but without 10 and 12), that a good log
 of each board passes both scripts, and that shellcheck is silent. It takes about
 two minutes, because the mock test waits for timeouts. The mock test builds
 chart-bench in a target directory of its own, and the script checks that it did.
@@ -46,6 +49,10 @@ directory when all have landed.
 | 07 | `frdm-mcxa153/SHIELD.md` | - | D |
 | 08 | `camera-check/render/README.md` | - | E |
 | 09 | `README.md`, `frdm-mcxa153/SHIELD.md`, `camera-check/README.md`, `frdm-mcxa153/.cargo/config.toml` | 06, 07 | F |
+| 10 | `run.sh` | 01 | G |
+| 11 | `run-selftest.sh` | 02, 10 | G |
+| 12 | `measure-tables.sh` | 03 | H |
+| 13 | `measure-tables-selftest.sh` | 04, 12 | H |
 
 Draft commit subjects:
 
@@ -55,6 +62,11 @@ Draft commit subjects:
 - D: `docs: correct the commands, checksum and image sizes in the board guides`
 - E: `docs: correct the pie checksum in the render README`
 - F: `docs: add the image sizes of bcdae5d to the board guides`
+- G: `fix: run.sh flashes the new image, always detaches and reports bad answers`
+- H: `fix: measure-tables.sh exits 1 on mixed maths backends and impossible times`
+
+A script patch and its self-test patch belong in one commit. 10 and 11 land after
+or with A, 12 and 13 after or with B.
 
 ### 01, 02: `run.sh check`
 
@@ -150,6 +162,71 @@ replaces with the command.
 29260 sentence with one that names no size (`connected/01a2b79a-...`,
 `01a2b7c7-...`). If one of them lands first, drop that file from this patch:
 `git apply --exclude=hardware/camera-check/README.md`.
+
+## 10 to 13: more faults in the two scripts
+
+Found by a study of 2026-12-28 with invented logs and fake tools.
+
+### 10, 11: `run.sh`
+
+Run mode:
+
+- It flashes the image it just built. With `CARGO_TARGET_DIR` or cargo's
+  configuration set, it flashed an old one in the crate directory.
+- Ctrl-C during the attach or the cleanup no longer leaves the board attached or
+  probe-rs running. A failed detach prints `NOT detached` with the commands.
+- A restart of the firmware between two commands ends the session with exit 2.
+  Before, it went on with the default switches.
+- An `END n=` line that arrives in two pieces is no longer cut.
+- A failed draw or a wrong number of runs prints `BAD:`, and the exit status is 1
+  at the end. A refused command prints a warning.
+
+`check`:
+
+- Exit 1 for a time that is not from 1 to 4294967295, a `READY` or `RUN` line of
+  another board, a cut reference and a board log given as the reference.
+- `WARN`, with the exit status left alone, for several boots or no `READY` line.
+
+**A log of another maths backend stays a `WARN` with exit 0.** All five backends
+give the same three checksums on the FRDM, so that `WARN` is the only sign. Read
+it.
+
+### 12, 13: `measure-tables.sh`
+
+- Exit 1 for one board's `READY` lines with different maths backends (their times
+  were mixed silently), a second log without a `RUN scn=` line, a time that is
+  not from 1 to 4294967295, and a `lit=` that changes within a block. The report
+  names the backend.
+- `WARNING`, with the exit status left alone, for a time under half or over twice
+  the median (a lost digit), a repeated block with another checksum, and a chart
+  block with fewer than 4 kept runs.
+
+### Until they land
+
+In a board session: unset `CARGO_TARGET_DIR`, read stderr as well as the exit
+status, set `RUN_RAWLOG`, and run `usbip port` after any Ctrl-C.
+
+### What cannot be judged without a board
+
+Both would change the serial protocol, so they are needs, not patches:
+
+- a flash that was wrongly skipped: needs a build id in the `READY` line
+- a lost digit in a single time: needs a checksum per line
+
+### Landing with results in review
+
+`d3953ef` (`connected/01a2b64c-...`, a `PANIC` right after `END`) also changes
+`run.sh` and is still needed. The study merged it with patch 10 by hand and
+tested that. When both land:
+
+- keep one `last_end`
+- use its `stop_reader` in `cleanup`, together with the `trap ''` line of patch 10
+- its last block belongs at the end of `run_mode`, before the `bad_answers` line
+- put `trap '' INT TERM HUP` before its `stop_session` call
+
+`25349cb` and `1631690` (`connected/01a2b702-...`) overlap with patch 12 on the
+`lit` check and the note about a changed checksum: keep one of each. That merge
+was not tested.
 
 ## No patch needed
 
