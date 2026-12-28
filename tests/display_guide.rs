@@ -630,7 +630,7 @@ mod pie {
         D: DrawTarget<Color = BinaryColor>,
     {
         let area = display.bounding_box();
-        let radius = area.size.height / 2 - 1;
+        let radius = area.size.height.min(area.size.width) / 2 - 1;
         let chart = PieChart::builder()
             .radius(radius)
             .colors(&[On, Off])
@@ -644,7 +644,7 @@ mod pie {
         D: DrawTarget<Color = BinaryColor>,
     {
         let area = display.bounding_box();
-        let radius = area.size.height / 2 - 1;
+        let radius = area.size.height.min(area.size.width) / 2 - 1;
         let chart = PieChart::builder()
             .radius(radius)
             .colors(&[On, Off])
@@ -666,6 +666,37 @@ mod pie {
             .into_styled(PrimitiveStyle::with_stroke(On, 1))
             .draw(display)
             .map_err(|_| embedded_charts::error::ChartError::RenderingError)
+    }
+
+    /// On a portrait screen the smaller side is the width: the circle round
+    /// the pie has to be whole, clear of the left and right edge.
+    #[test]
+    fn pie_and_donut_fit_a_portrait_display() {
+        let (w, h) = (135, 240);
+        let mut data = Series::new();
+        for i in 0..4 {
+            data.push(embedded_charts::data::Point2D::new(i as f32, 1.0))
+                .unwrap();
+        }
+        for donut in [false, true] {
+            let mut fb = Fb::new((w, h), Off);
+            if donut {
+                draw_donut(&mut fb, &data).unwrap();
+            } else {
+                draw_pie(&mut fb, &data).unwrap();
+            }
+            for x in [0, w - 1] {
+                assert!(
+                    (0..h).all(|y| !fb.lit(x, y)),
+                    "cut at column {x}, donut: {donut}{}",
+                    fb.art()
+                );
+            }
+            // And it still fills the width: the circle is in the next columns.
+            for x in [1, w - 2] {
+                assert!(fb.lit(x, h / 2), "too small{}", fb.art());
+            }
+        }
     }
 
     #[test]

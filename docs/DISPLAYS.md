@@ -42,7 +42,7 @@ screen. `On` and `Off` are `BinaryColor::On` and `BinaryColor::Off`.
 | Box plot | `.box_color(On)`, `.median_color(Off)`, `.whisker_color(On)`, `.cap_width(3)`, `.margins(Margins::all(1))` |
 | Error bars | `.color(On)`, `.cap_width(3)`, `.margins(Margins::all(1))` |
 | Heatmap | a ramp with `add_stop(0.0, Off)` and `add_stop(0.5, On)`, and `.cell_gap(1)`. It shows only which half of the range a value is in |
-| Pie | `.colors(&[On, Off])`, `.radius(h / 2 - 1)` for a display `h` pixels high, no title. Draw a 1 pixel circle round it with embedded-graphics, so that dark slices have an edge |
+| Pie | `.colors(&[On, Off])`, `.radius(h.min(w) / 2 - 1)` for a display `w` pixels wide and `h` high, no title. Draw a 1 pixel circle round it with embedded-graphics, so that dark slices have an edge |
 | Donut | as pie, and `.donut_percentage(50)`, `.background_color(Off)` |
 
 Pie, donut and heatmap give only a rough shape on a 1-bit display. A line or bar
