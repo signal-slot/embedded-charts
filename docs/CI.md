@@ -26,8 +26,8 @@ reuses one build directory (`target/`) for all its checks.
   The gate compares the change with its base: on a pull request, the base's tip
   that the head was merged into; on a push, the commit before the push. A
   change to `scripts/ci/` or to the two workflows runs them all.
-- Reports and logs go to `target/ci-reports/`. The gate keeps them, with
-  `target/feature-sweep/`, when it fails; the nightly always keeps them.
+- Reports and logs go to `target/ci-reports/`. The gate keeps them when it
+  fails; the nightly always keeps them, with `target/feature-sweep/`.
 
 ## What the gate runs
 
@@ -36,15 +36,21 @@ fragments (path-limited), clippy, the tests on stable, the public API listings,
 the no-std target builds, the math backend checks, the no-allocator link for
 four targets, the board examples, the Xtensa build, the stack usage check, the
 benches build, the feature pairs (host and thumbv6m), the no-alloc check, the
-rustdoc and target sweeps, the hardware crates, the MSRV sweep, the tests on
-1.88.0, the robustness tests in six variants, and then, path-limited: the stack
+rustdoc and target sweeps, the hardware crates, the MSRV sweep, the robustness
+tests in six variants, and then, path-limited: the stack
 usage of data paths and other charts, the hardware crates' builds and
 `run.sh` checks, the M5Stack boot in QEMU, the security audit and cargo deny,
-the newest and the minimal dependency versions. The feature sweep runs last.
+the newest and the minimal dependency versions.
+
+The feature sweep and the whole test suite on 1.88.0 run in the nightly, not
+in the gate: on the first runs on a VM they took 46 and 19 of the gate's 145
+minutes, and the machines are what every pull request waits for. The gate
+still builds on 1.88.0 (the MSRV sweep) and checks the feature pairs.
 
 ## What the nightly runs
 
-Daily: the 17 feature combinations, the examples, the math backends on no-std
+Daily: the feature sweep, the tests on 1.88.0, the 17 feature combinations,
+the examples, the math backends on no-std
 targets and on the host, the tests on beta, the documentation, the tests on
 i686, the no-allocator guard scripts and extra targets, the camera tool crates,
 the security audit, cargo deny, the supply chain and licence reports, and

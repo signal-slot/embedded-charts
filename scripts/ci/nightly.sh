@@ -287,6 +287,16 @@ bench_compile_time() {
     cp target/cargo-timings/cargo-timing-*.html "$CI_REPORTS/cargo-timings/" 2>/dev/null || true
 }
 
+# Moved from the gate (2026-12-28): the longest checks, once a day.
+# features.yml feature-sweep
+feature_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/feature_sweep.sh --quick; }
+
+# ci.yml test (1.88.0, the MSRV)
+test_msrv() {
+    cargo +1.88.0 test --verbose
+    cargo +1.88.0 test --all-features --verbose
+}
+
 # --- The run ----------------------------------------------------------------
 
 check "setup: toolchains and packages" setup
@@ -300,6 +310,8 @@ for b in libm-math fixed-point integer-math cordic-math; do
     check "math backend $b host tests (ci.yml backend-host-tests)" backend_host_test "$b"
 done
 check "tests, beta (ci.yml test)" test_beta
+check "tests, 1.88.0 (ci.yml test)" test_msrv
+check "feature sweep (features.yml feature-sweep)" feature_sweep
 check "documentation (ci.yml docs)" docs
 check "tests, i686 (tests-32bit.yml)" tests_32bit
 check "no-allocator guard scripts (no-alloc-guard.yml scripts)" no_alloc_guard_scripts

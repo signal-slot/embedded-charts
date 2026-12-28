@@ -46,8 +46,6 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: gate-logs
-        path: |
-          target/feature-sweep
-          target/ci-reports
+        path: target/ci-reports
         if-no-files-found: ignore
         retention-days: 7

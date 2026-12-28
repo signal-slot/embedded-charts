@@ -45,6 +45,8 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: nightly-reports
-        path: target/ci-reports
+        path: |
+          target/ci-reports
+          target/feature-sweep
         if-no-files-found: ignore
         retention-days: 30

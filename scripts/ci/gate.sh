@@ -165,13 +165,7 @@ rustdoc_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/rustdoc_sweep.sh --quic
 target_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/target_sweep.sh --quick; }
 hardware_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/hardware_check.sh; }
 msrv_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/msrv_sweep.sh --quick; }
-feature_sweep() { CARGO_PROFILE_DEV_DEBUG=0 bash scripts/feature_sweep.sh --quick; }
 
-# ci.yml test (1.88.0, the MSRV)
-test_msrv() {
-    cargo +1.88.0 test --verbose
-    cargo +1.88.0 test --all-features --verbose
-}
 
 # robustness.yml (one variant)
 robustness() {
@@ -294,7 +288,6 @@ check "rustdoc sweep (features.yml rustdoc)" rustdoc_sweep
 check "other targets (features.yml targets)" target_sweep
 check "hardware crates (features.yml hardware)" hardware_sweep
 check "MSRV sweep (features.yml msrv)" msrv_sweep
-check "tests, 1.88.0 (ci.yml test)" test_msrv
 
 for v in default all-features libm-math fixed-point integer-math cordic-math; do
     check "robustness $v (robustness.yml)" robustness "$v"
@@ -334,7 +327,10 @@ else
     skip "minimal dependency versions (minimal-versions.yml)" "no change to its paths"
 fi
 
-# The longest sweep last.
-check "feature sweep (features.yml feature-sweep)" feature_sweep
+# The feature sweep (46 min on a VM) and the whole test suite on the MSRV
+# (19 min) run in nightly.sh: on the first VM runs they were 65 of the
+# gate's 145 minutes, and the pool's machines are what every pull request
+# waits for. Here the MSRV sweep still builds on 1.88.0, and the feature
+# pairs cover the feature combinations a change touches.
 
 summary
