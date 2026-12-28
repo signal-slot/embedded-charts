@@ -218,6 +218,20 @@ find_riscv
 
 host_triple=$(rustc -vV | sed -n 's/^host: //p')
 
+# one_backend <backend> <cargo tree argument>...: the library is built with that
+# maths backend and no other one, and without std.
+one_backend() {
+    local want=$1 features others
+    shift
+    features=$(cargo tree --quiet --locked -e normal --prefix none -f '{lib} {f}' "$@" |
+        sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' | tr ',' '\n' | sort -u) || return 1
+    others=$(grep -xE 'std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$want" || true)
+    if [ -n "$others" ] || ! grep -qx "$want" <<<"$features"; then
+        echo "FAIL $want: the library is built with ${features//$'\n'/,}, not with $want only"
+        return 1
+    fi
+}
+
 # build BACKEND DIR: the host program and both images, copied to DIR. One cargo
 # call builds all three side by side. The backends share a cargo directory and
 # are built one after the other: that is faster than building the dependencies
@@ -227,6 +241,9 @@ build() {
     local args=(--quiet --locked --release --no-default-features --target-dir "$build_dir")
     for machine in "${machines[@]}"; do
         images+=(--target "${triples[$machine]}")
+    done
+    for triple in "$host_triple" "${triples[@]}"; do
+        one_backend "$backend" --target "$triple" --no-default-features --features "$backend" || return 1
     done
     # So that a build that writes nothing cannot leave the last backend's.
     for triple in "$host_triple" "${triples[@]}"; do
