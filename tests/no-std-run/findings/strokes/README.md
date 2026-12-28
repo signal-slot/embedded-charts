@@ -37,6 +37,8 @@ markers or a top or right axis, but several draw both axes (patch 4).
 Patches 1 and 5 only remove stray pixels, with one exception: if **all** points of
 a series share one pixel, the chart draws no line at all. Before, it drew one bar.
 A series of a single point never drew a line. Markers are not affected.
+Scatter connections and stacked lines of width 1 keep their pixel, see
+[below](#a-line-one-pixel-wide-that-is-clipped-to-one-pixel).
 
 Patch 4 builds its `draw_corner` only with the `line` or `scatter` feature: only
 `LineChart` and `ScatterChart` call it. Without the condition every build
@@ -69,8 +71,34 @@ In a stacked chart x follows the index, so two points share a pixel only if the
 series is longer than the plot is wide, for example 200 points on 128 columns.
 
 Patch 5 skips such a segment in `draw_polyline` and in the outline loop of
-`stacked.rs`. It also saves draw calls: 13 of 248 in the smoothed line of
+`stacked.rs`, there only from width 2. It also saves draw calls: 13 of 248 in the smoothed line of
 `tests/smoothed_line_draw_calls.rs`, whose picture stays the same.
+
+## A line one pixel wide that is clipped to one pixel
+
+Such a line has two equal ends as well, but its pixel belongs to the picture. The
+first text of patches 1 and 5 lost it; the text here keeps it.
+
+| Patch | Was the pixel lost? | Case |
+|---|---|---|
+| 1 | **yes** | A scatter chart clips connections to the axis ranges. On axes of 0 to 64, the line from (-8, 8) to (8, -8) touches the plot only in its corner pixel. |
+| 5, `AnimatedStackedLineChart` | **yes**, in a plot one pixel wide | Negative stacks are clamped to the baseline: values -5 and -3 leave one pixel there. In a wider plot the ends of the series are in different columns, so the line has other segments, which cover the pixel. |
+| 5, `LineChart` and `CurveChart` | **no** | They do not clip a line to the plot. A point outside the axis ranges keeps its place outside, up to 65,536 pixels away, and only the display or, for a curve, the viewport cuts the pixels. The segment keeps its length. |
+
+So patches 1 and 5 now skip a segment without length only if it is wider than one
+pixel, except in `draw_polyline` of `line.rs`, which is unchanged. At width 1 there
+is no bar to remove: embedded-graphics draws just that pixel.
+
+[`clipped_pixel.rs`](clipped_pixel.rs) shows all three rows. It is not part of a
+patch, so that it also judges a patch whose own test is old. The stacked case is in
+the test of patch 5 too; the scatter case is on `main` in `tests/scatter_mutants.rs`
+since `e885a55`.
+
+**Patch 2 changes `tests/scatter_mutants.rs`** as well. A test there wants no fill
+inside a border of width 6 or 7 on a marker of size 12. That holds only while the
+whole border is inside. With half of it inside, the fill is gone from width 12, so
+the test now takes 12 and 13. On a commit without that file, apply patch 2 with
+`--exclude=tests/scatter_mutants.rs`, as `check.sh` does.
 
 ## Check
 
@@ -84,20 +112,33 @@ tests/no-std-run/findings/strokes/check.sh [<commit>]    # about 90 s on 4 cores
 1. runs each regression test without its patch, where it must fail, and with that
    patch alone, where it must pass, on each backend that has the fault;
 2. applies all patches together and runs all regression tests on each backend,
-   and with every feature also the five test files with changed stored values.
+   and with every feature also the five test files with changed stored values and,
+   if the commit has it, `scatter_mutants.rs`.
    It also builds the patched library with `integer-math` and no chart feature,
    with warnings denied;
-3. if the finding `line-joints` is next to this directory, applies its two patches
+3. runs `clipped_pixel.rs` without a patch, with patch 1 or 5 alone and with all
+   patches, on each backend. It must always pass;
+4. if the finding `line-joints` is next to this directory, applies its two patches
    to a copy. There the test of patch 5 must fail without
    [5 on line-joints](5-line-repeated-point.on-line-joints.patch) and pass with it,
-   on all five backends, and the tests of that finding must pass too. Without the
+   on all five backends, and `clipped_pixel.rs` and the tests of that finding must
+   pass too. Without the
    finding, with its first text (`18e174d`), or if one of the two fixes is in
    `src/` already, it prints `SKIPPED` and the reason. It looks at the text of the
    patch, not at a commit; any newer text must work.
 
-**On this commit it ends with status 0**, and prints `SKIPPED` for step 3. With
-`line-joints` of `624e6a3` added, step 3 runs and it ends with 0 as well, both on
-this commit and on `main` (`bcdae5d`).
+**On this commit and on `main` (`8402aec`) it ends with status 0**, and prints
+`SKIPPED` for step 4. With `line-joints` of `624e6a3` added on `8402aec`, step 4
+runs and it ends with 0 as well.
+
+With the old text of one patch it ends with 1 (each tried on `8402aec`):
+
+| Old text | What fails |
+|---|---|
+| 1, both files | `clipped_pixel` with patch 1 and with all, on all five backends; `scatter_mutants` |
+| 2 | `scatter_mutants` |
+| 5 | `clipped_pixel` with patch 5 and with all, on all five backends |
+| 5 on line-joints, with that finding added | `clipped_pixel` and `line_repeated_point` in step 4, on all five backends |
 
 | Status | Meaning |
 |---|---|
@@ -106,14 +147,14 @@ this commit and on `main` (`bcdae5d`).
 | 2 | wrong usage, a tool is missing, or a step of the script failed |
 
 If a patch does not apply, the script tries its `.on-*.patch` version. Those three
-do not fit `main`, so apart from step 3 the script only compares their SHA-256 sums
-there; after a deliberate edit, change the sums in the script.
+were made for other trees, so apart from step 4 the script only compares the SHA-256
+sums of those that it does not need; after a deliberate edit, change the sums in the script.
 
 Also tried on scratch commits: with all five patches already in `src/` it ends with
 0. With four damaged patches (a condition, a stored value, a context line, a hunk
 header) and one damaged `.on-*` file it ends with 1 and names each of the five.
 
-Step 3 also notices a damaged version when its sum in the script is changed along
+Step 4 also notices a damaged version when its sum in the script is changed along
 with it: cut off, with either of its two conditions made useless, or with the joint
 starting at the wrong point, it ends with 1.
 
@@ -121,6 +162,7 @@ starting at the wrong point, it ends with 1.
 
 | Patch | Test file | Change |
 |---|---|---|
+| 2 | `scatter_mutants.rs` | the border widths 6 and 7 become 12 and 13, see [above](#a-line-one-pixel-wide-that-is-clipped-to-one-pixel) |
 | 2 | `aa_clipped_targets.rs`, `aa_pie_scatter_variants_baseline.rs`, `aa_scatter_border.rs` | 3, 5 and 4 values: bordered markers are larger |
 | 4 | `chart_draw_call_counts.rs` | the bound for line, axes, grid and legend goes from 88 to 89 calls |
 | 5 | `smoothed_line_draw_calls.rs` | 248 calls and 653 pixels become 235 and 640 |
@@ -139,7 +181,7 @@ git apply tests/no-std-run/findings/strokes/1-scatter-repeated-point.patch
 
 | Commit or finding | With the patches here |
 |---|---|
-| `d0fdfd8`, scatter connections on clipped targets | 1 conflicts (same `if`): use [1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch), which keeps its condition behind `p1 != p2 &&`. The others work. |
+| `d0fdfd8`, scatter connections on clipped targets | 1 conflicts (same `if`): use [1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch), which puts `has_length &&` before its condition. This is the one for `main` since `e4c1bc0`. The others work. |
 | `line-joints`, both patches, corrected text (`624e6a3`) | 5 conflicts (same loops): use [5 on line-joints](5-line-repeated-point.on-line-joints.patch), see [below](#patch-5-on-line-joints). The others work. |
 | `line-joints`, first text (`18e174d`) | **do not use:** it breaks the stack limit. The version of patch 5 for it is no longer here; it is in commit `b497f47`. |
 | `place-patches` (`10fb623`), both | works |
@@ -149,8 +191,10 @@ git apply tests/no-std-run/findings/strokes/1-scatter-repeated-point.patch
 | `bc87fa6`, less axis and grid code | 3 conflicts in two comments only: use [3 on bc87fa6](3-top-right-ticks.on-bc87fa6.patch). The others work. |
 | `f64-straight` (`284fd6a`, branch `connected/01a2b785-6ff0-7312-97c9-5bb4772e83cd`), `f64-straight.patch` | works. It does the same job as `bc87fa6`; its report prefers that one. |
 
-**Tested:**
+**Tested** with the first text of patches 1, 2 and 5, unless a line says otherwise:
 
+- **The text here:** `check.sh` on `8402aec`, which has `d0fdfd8` as `e4c1bc0`, and
+  there also with step 4, see [Check](#check).
 - **All named patches at once** (`d0fdfd8`, `line-joints` in its first text,
   `place-patches`, `axis-large`, `single-tick`, `tick-labels`) and then the five here, in the
   versions above: the regression tests of this directory, the baseline files of
@@ -159,7 +203,7 @@ git apply tests/no-std-run/findings/strokes/1-scatter-repeated-point.patch
 - **1 on `d0fdfd8` and 3 on `bc87fa6`:** `check.sh` on a commit with `d0fdfd8` and
   the first text of `line-joints`, and on a merge of `bc87fa6`. Both end with
   status 0, on all five backends.
-- **5 on the corrected `line-joints`:** `check.sh` on `bcdae5d` with step 3, and on
+- **5 on the corrected `line-joints`:** `check.sh` on `bcdae5d` with step 4, and on
   a commit of `bcdae5d` with both `line-joints` patches in `src/`, where the five
   here also work together. Both end with status 0.
 - **`f64-straight.patch`:** `check.sh` on a commit of `bcdae5d` with it ends with
@@ -197,24 +241,30 @@ needed and is removed.
 | with `line-joints` and `scatter-joints` | 3,692 | 4,140 | 4,436 | passes |
 | with these and patch 5 on line-joints | **3,692** | 4,140 | 4,436 | passes |
 
-8 bytes stay free. If the text of `line-joints.patch` changes again, step 3 of the
+Measured with the first text of patch 5; `line.rs` is the same in the new one.
+8 bytes stay free. If the text of `line-joints.patch` changes again, step 4 of the
 check shows whether this version still fits; measure the stack again too.
 
 ## Gates
 
-In a scratch copy of `855afb4` with all five patches:
+In a scratch copy of `main` (`8402aec`) with all five patches, patch 1 as
+[1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch):
 
 | Command | Result |
 |---|---|
 | `cargo fmt --check` | pass |
 | `cargo clippy --all-targets --all-features -- -D warnings` | pass |
-| `cargo test` | 2,603 passed, 0 failed, 72 ignored |
-| `cargo test --all-features` | 3,820 passed, 0 failed, 120 ignored |
+| `cargo test` | 2,804 passed, 0 failed, 72 ignored |
+| `cargo test --all-features` | 4,165 passed, 0 failed, 119 ignored |
 | `cargo +1.88.0 check --all-features` | pass |
 | `cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts` | pass |
 
-The same commands pass in a scratch copy of `main` (`bcdae5d`) with `line-joints`,
-`scatter-joints` and patch 5 on line-joints: 2,619 tests passed, and 3,843 with all
+With patches 1 and 2 alone, `cargo test --test scatter_mutants` passes 12 tests with
+`--all-features` and 11 with `--features scatter`. With the default features it
+passes too, but the file is then empty: `scatter` is not a default feature.
+
+The same commands passed in a scratch copy of `main` (`bcdae5d`) with the first text
+of patch 5 on line-joints and with `line-joints` and `scatter-joints`: 2,619 tests passed, and 3,843 with all
 features.
 
 No patch adds `alloc` or a public item. Flash and time were not measured, and stack
@@ -229,6 +279,8 @@ fix: draw nothing for a scatter connection without length
 
 Two points in a row on the same pixel make a segment without a direction.
 embedded-graphics draws it as a bar one pixel wide and as high as the stroke.
+At width 1 that is one pixel, which stays: a line clipped to a corner of the
+plot has no more.
 
 Changelog:
 - **Scatter connection lines: a repeated point no longer draws a stray bar.** Two points in a row on the same pixel drew a bar one pixel wide and as high as the line is wide, which stuck out of steep lines from width 2.
@@ -280,6 +332,9 @@ which embedded-graphics draws as a bar one pixel wide and as high as the
 stroke. Points interpolated for a smoothed line or a curve often share a
 pixel, so these showed the bar without a repeated data point.
 
+A stacked line one pixel wide still draws it: in a plot of one column there may
+be nothing else.
+
 Changelog:
-- **Line, curve and stacked line charts: points that share a pixel no longer draw a stray bar.** It was one pixel wide and as high as the line is wide, and stuck out at the ends and peaks of steep lines from width 2. Smoothed lines and curves showed it without a repeated point. A series whose points all share one pixel now draws no line, as a single point does.
+- **Line, curve and stacked line charts: points that share a pixel no longer draw a stray bar.** It was one pixel wide and as high as the line is wide, and stuck out at the ends and peaks of steep lines from width 2. Smoothed lines and curves showed it without a repeated point. A series whose points all share one pixel now draws no line, as a single point does; only a stacked line of width 1 keeps its pixel.
 ```

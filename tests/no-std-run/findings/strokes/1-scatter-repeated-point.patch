@@ -1,35 +1,38 @@
 diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
-index b25a70c..b9d1543 100644
+index b25a70c..c2842dc 100644
 --- a/src/chart/scatter.rs
 +++ b/src/chart/scatter.rs
-@@ -887,6 +887,10 @@ where
+@@ -887,6 +887,12 @@ where
      }
  
      /// Draw one connection segment if at least one end is near the target
 +    ///
-+    /// A segment between two points on the same pixel has no direction and
++    /// A wide segment between two points on the same pixel has no direction and
 +    /// draws nothing: embedded-graphics would draw it as a bar across a
-+    /// horizontal line, which sticks out of a line in any other direction.
++    /// horizontal line, which sticks out of a line in any other direction. At
++    /// width 1 it is that pixel, all that is left of a line that only touches a
++    /// corner of the plot.
      fn draw_connection_segment<D>(
          p1: Point,
          p2: Point,
-@@ -908,7 +912,7 @@ where
+@@ -908,7 +914,8 @@ where
                  && y >= by - 10
                  && y < by + target_bounds.size.height as i64 + 10
          };
 -        if in_bounds(p1) || in_bounds(p2) {
-+        if p1 != p2 && (in_bounds(p1) || in_bounds(p2)) {
++        let has_length = p1 != p2 || line_style.stroke_width == 1;
++        if has_length && (in_bounds(p1) || in_bounds(p2)) {
              // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
              // for thick lines: skip segments too long for that, and thin the
              // stroke until the product fits.
 diff --git a/tests/scatter_repeated_point.rs b/tests/scatter_repeated_point.rs
 new file mode 100644
-index 0000000..0dc2167
+index 0000000..7ed4ee2
 --- /dev/null
 +++ b/tests/scatter_repeated_point.rs
 @@ -0,0 +1,112 @@
 +//! A point that is there twice does not change the connection lines: the
-+//! segment between the two has no length and draws nothing.
++//! segment between the two has no length and adds nothing.
 +#![cfg(all(
 +    feature = "scatter",
 +    any(
