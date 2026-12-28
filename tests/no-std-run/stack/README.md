@@ -67,6 +67,11 @@ Each image first measures functions of known depth, and the script checks them:
 
 Every image runs twice, and the two outputs must be identical.
 
+For the host program and for each image, the script asks `cargo tree` for the
+library's features and fails unless the named backend is the only maths
+backend among them and `std` is off: a second backend of lower precedence would
+change no result, but the image would not be the one the check claims to measure.
+
 ## Budgets
 
 `budgets.txt` has one budget per operation, valid for both targets and all five
@@ -102,7 +107,8 @@ need more than their budgets.
 `selftest.sh` shows that `check.sh` fails, with the expected lines and no others,
 for a budget one byte too low, an operation missing from the output or the budget
 file, a budget without an operation, a changed checksum, a panic, a timeout, a
-failed build with an old image in place, and a missing emulator. The faulty
+failed build with an old image in place, a second maths backend linked in (in a
+scratch copy of the crate under `target/`), and a missing emulator. The faulty
 images are built through the features `fault-*`, which are off by default.
 
 It also runs all five backends to show that budgets exactly by the rule give no
@@ -113,5 +119,6 @@ check passes, and that with one backend only the second is named.
 
 On 4 cores: 40 to 70 seconds for the three default backends after a clean, 80 to
 165 seconds for all five, about 2 seconds or less when nothing has to be built,
-and 30 to 55 seconds for the self-test with the programs of all five backends
-already built. The emulator needs less than 1 second per target and backend.
+and 30 to 55 seconds for the self-test with the programs of all five backends and
+of its scratch copy already built. The emulator needs less than 1 second per
+target and backend.
