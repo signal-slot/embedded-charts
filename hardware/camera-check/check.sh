@@ -241,6 +241,9 @@ for s in "${scenarios[@]}"; do
         ;;
     esac
     printf '%s\n' "$line"
+    # A PASS with a warning is not to be trusted. Match the form of a warning,
+    # not its text, so that a new one is shown too.
+    grep -a '^camera-compare: warning:' "$work/compare.err" >&2 || true
 done
 
 printf 'CAMCHECK-SUMMARY screen=%s pass=%d fail=%d\n' "$screen" "$pass" "$fail"
