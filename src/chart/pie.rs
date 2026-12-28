@@ -81,6 +81,10 @@ pub struct PieChartStyle<C: PixelColor> {
     /// The hole stays inside the pie: a value equal to or above the outer
     /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
     /// radius of 0 or 1 that leaves no hole.
+    ///
+    /// Without anti-aliasing the hole has a limit: if its radius is above 8192
+    /// pixels, or it reaches a coordinate beyond ±536,870,911 (a quarter of the
+    /// `i32` range), it is left out and the pie is drawn solid.
     pub donut_inner_radius: Option<u32>,
     /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
     ///
