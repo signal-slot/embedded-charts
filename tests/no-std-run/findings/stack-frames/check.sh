@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Measures what the two patches of this directory save in stack, on emulated
-# thumbv6m and riscv32imac processors, and shows that they change no result.
+# Measures what the patch of this directory saves in stack, on emulated
+# thumbv6m and riscv32imac processors, and shows that it changes no result.
 #
 #   check.sh [--tree <checkout>] [backend...]
 #   check.sh --self-test
@@ -8,22 +8,22 @@
 #   backend      maths backends to run (default: fixed-point; "all" for all five)
 #   --tree       measure the library of another checkout, for example one with
 #                further patches (default: the one that this script is in)
-#   --self-test  damage the patches in four ways; each must be refused
+#   --self-test  damage the patch in three ways; each must be refused
 #
 # The library is only read. Everything is built in a new directory under $TMPDIR,
-# which must be set, and removed at the end. A patch that is in the library
-# already is taken out of the copy that is measured without it.
+# which must be set, and removed at the end. If the patch is in the library
+# already, it is taken out of the copy that is measured without it.
 #
 # Environment: RUN_TIMEOUT (seconds for one program, default 60),
 # QEMU_SYSTEM_ARM, QEMU_SYSTEM_RISCV32. Without a riscv32 QEMU that part is
 # skipped, and the script says so.
 #
 # Exit status:
-#   0  each patch saves stack, costs at most 5 % more instructions and changes
+#   0  the patch saves stack, costs at most 5 % more instructions and changes
 #      no result
 #   1  one of these is not so, or the measurement itself is wrong
 #   2  wrong usage, or a tool is missing
-#   3  build error, or a patch no longer applies
+#   3  build error, or the patch no longer applies
 set -Eeuo pipefail
 export LC_ALL=C CARGO_TERM_COLOR=never
 trap 'echo "check.sh: line $LINENO failed" >&2; exit 1' ERR
@@ -40,18 +40,18 @@ declare -A types=(
     [cordic-math]=CordicBackend
 )
 declare -A triple=([arm]=thumbv6m-none-eabi [riscv]=riscv32imac-unknown-none-elf)
-declare -A patches=([A]=01-fixed-point-conversions.patch [B]=02-sort-rotation.patch)
+patch=02-sort-rotation.patch
 # Least saving in percent that counts, about half of what README.md gives: the
 # exact bytes depend on the compiler.
-declare -A least=([A.arm]=4 [A.riscv]=8 [B.arm]=35 [B.riscv]=35)
+declare -A least=([arm]=35 [riscv]=35)
 # The operation that it is taken from.
-declare -A judged=([A]=line_32 [B]=sort_256_random)
+judged=sort_256_random
 most_instructions=5
 # The lines that every program must print.
 sorts=
 for n in 16 64 256; do sorts+=" sort_${n}_random sort_${n}_sorted sort_${n}_reversed"; done
-ops="line_32 line_32_smoothed curve_16 gauge_3_zones scatter_32 error_bars_8$sorts sort_256_with_data"
-sames="conversions line curve scatter gauge error_bars sort_i32 sort_total_nan sort_loose_nan"
+ops="$sorts sort_256_with_data"
+sames="sort_i32 sort_total_nan sort_loose_nan"
 
 die() {
     echo "check.sh: $*" >&2
@@ -60,9 +60,8 @@ die() {
 
 backends=()
 self_test=
-# For --self-test: the directory of the patches, and which of them to try.
+# For --self-test: the directory of the patch.
 patch_dir=${STACK_FRAMES_PATCHES:-$here}
-read -ra variants <<<"${STACK_FRAMES_VARIANTS:-A B}"
 while [ $# -gt 0 ]; do
     case $1 in
         --self-test) self_test=1 ;;
@@ -109,18 +108,17 @@ work=$(mktemp -d "$TMPDIR/stack-frames.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
 
 if [ -n "$self_test" ]; then
-    # damage <name> <variant> <expected status> <expected text> <sed command>
+    # damage <name> <expected status> <expected text> <sed command>
     damage() {
-        local name=$1 variant=$2 want=$3 text=$4 dir=$work/$1 got=0
+        local name=$1 want=$2 text=$3 dir=$work/$1 got=0
         mkdir -p "$dir"
-        cp "$here"/*.patch "$dir"
-        sed -i "$5" "$dir/${patches[$variant]}"
-        if cmp -s "$dir/${patches[$variant]}" "$here/${patches[$variant]}"; then
+        cp "$here/$patch" "$dir"
+        sed -i "$4" "$dir/$patch"
+        if cmp -s "$dir/$patch" "$here/$patch"; then
             echo "FAIL $name: the patch was not changed"
             return 1
         fi
-        STACK_FRAMES_PATCHES=$dir STACK_FRAMES_VARIANTS=$variant \
-            "$here/check.sh" --tree "$tree" fixed-point >"$dir/log" 2>&1 || got=$?
+        STACK_FRAMES_PATCHES=$dir "$here/check.sh" --tree "$tree" fixed-point >"$dir/log" 2>&1 || got=$?
         if [ "$got" -eq "$want" ] && grep -q "$text" "$dir/log"; then
             echo "REFUSED $name: status $got, $(grep -m 1 "$text" "$dir/log")"
         else
@@ -130,13 +128,11 @@ if [ -n "$self_test" ]; then
         fi
     }
     pids=()
-    damage conversions-other-context A 3 'no longer applies' 's/^ impl NumericConversion/ impl NumericConversions/' &
+    damage rotation-other-context 3 'no longer applies' 's/^ fn merge_in_place/ fn merge_in_places/' &
     pids+=($!)
-    damage conversions-inlined A 1 '^DIFF .*saves' 's/inline(never)/inline/' &
+    damage rotation-inlined 1 '^DIFF .*saves' 's/inline(never)/inline(always)/' &
     pids+=($!)
-    damage rotation-inlined B 1 '^DIFF .*saves' 's/inline(never)/inline(always)/' &
-    pids+=($!)
-    damage rotation-wrong B 1 '^DIFF .*changes' 's/^+    data.rotate_left(mid)/+    data.rotate_right(mid)/' &
+    damage rotation-wrong 1 '^DIFF .*changes' 's/^+    data.rotate_left(mid)/+    data.rotate_right(mid)/' &
     pids+=($!)
     failed=0
     for p in "${pids[@]}"; do wait "$p" || failed=1; done
@@ -154,18 +150,15 @@ mkdir -p "$copy/$crate"
 # Cargo does not read a manifest whose benches are missing.
 cp -r "$tree/src" "$tree/benches" "$tree/Cargo.toml" "$copy"
 cp -r "$here"/{Cargo.toml,Cargo.lock,build.rs,memory-arm.x,memory-riscv.x,src} "$copy/$crate"
-for v in "${variants[@]}"; do
-    p=${patches[$v]}
-    if in_copy --check "$patch_dir/$p" 2>"$work/apply.log"; then
-        echo "PATCH $v $p: applies"
-    elif in_copy --reverse "$patch_dir/$p" 2>/dev/null; then
-        echo "PATCH $v $p: already in the library, taken out for the comparison"
-    else
-        cat "$work/apply.log"
-        echo "check.sh: $p no longer applies" >&2
-        exit 3
-    fi
-done
+if in_copy --check "$patch_dir/$patch" 2>"$work/apply.log"; then
+    echo "PATCH $patch: applies"
+elif in_copy --reverse "$patch_dir/$patch" 2>/dev/null; then
+    echo "PATCH $patch: already in the library, taken out for the comparison"
+else
+    cat "$work/apply.log"
+    echo "check.sh: $patch no longer applies" >&2
+    exit 3
+fi
 
 cores=$(nproc)
 jobs=$cores
@@ -188,8 +181,8 @@ program() {
 }
 
 # one <variant> <backend>: builds and runs everything. The copy has the same path
-# for every variant, because the path has an influence on the image. Leaves the
-# outputs in $work/<variant>/<backend>; returns 3 after a build error.
+# with and without the patch, because the path has an influence on the image. Leaves the
+# outputs in $work/<variant: plain or patched>/<backend>; returns 3 after a build error.
 one() {
     local dir=$work/$1/$2 target=$work/target/$2 m b built args=()
     mkdir -p "$dir"
@@ -201,21 +194,16 @@ one() {
         for b in measure same; do
             built=$target/${triple[$m]}/release/$b
             cp "$built" "$dir/$m.$b"
-            if [ "$1" != plain ] && cmp -s "$built" "$work/plain/$2/$m.$b"; then
-                cp "$work/plain/$2/$m.$b.txt" "$dir"
-            else
-                program "$m" "$built" >"$dir/$m.$b.txt" 2>&1 ||
-                    echo "PANIC or timeout: status $?" >>"$dir/$m.$b.txt" &
-            fi
+            program "$m" "$built" >"$dir/$m.$b.txt" 2>&1 ||
+                echo "PANIC or timeout: status $?" >>"$dir/$m.$b.txt" &
         done
     done
     wait
     for m in host "${machines[@]}"; do
         cat "$dir/$m.measure.txt" "$dir/$m.same.txt" >"$dir/$m.txt"
-        for b in size_line size_sort; do
-            # Bytes of code, constants and initialised data.
-            size "$target/${triple[$m]}/release/$b" | awk 'NR == 2 { print $1 + $2 }' >"$dir/$m.$b"
-        done
+        # Bytes of code, constants and initialised data.
+        size "$target/${triple[$m]}/release/size_sort" |
+            awk 'NR == 2 { print $1 + $2 }' >"$dir/$m.size_sort"
     done
 }
 
@@ -240,11 +228,8 @@ variant() {
 }
 
 variant plain
-for v in "${variants[@]}"; do
-    in_copy "$patch_dir/${patches[$v]}"
-    variant "$v"
-    in_copy --reverse "$patch_dir/${patches[$v]}"
-done
+in_copy "$patch_dir/$patch"
+variant patched
 
 status=0
 bad() {
@@ -263,7 +248,7 @@ check_run() {
     if grep 'PANIC' "$f"; then bad "$at: panic, fault or timeout"; fi
     [ "$(grep -cx "BACKEND ${types[$2]}" "$f")" -eq 2 ] || bad "$at: not built with $2"
     for name in $ops; do
-        got=$(grep -c "^OP $name ok=1 sum=[0-9a-f]\{8\} lit=\(-\|[1-9][0-9]*\) stack=" "$f") || true
+        got=$(grep -c "^OP $name ok=1 sum=[0-9a-f]\{8\} stack=" "$f") || true
         [ "$got" -eq 1 ] || bad "$at: $name is missing or failed"
     done
     for name in $sames; do
@@ -306,24 +291,17 @@ field() {
 
 for b in "${backends[@]}"; do
     results plain "$b" host >"$work/expected"
-    for v in plain "${variants[@]}"; do
+    for v in plain patched; do
         for f in host "${machines[@]}"; do
             check_run "$v" "$b" "$f"
             results "$v" "$b" "$f" >"$work/got"
             if ! diff "$work/expected" "$work/got"; then
-                bad "$v $b $f: changes a result (<: the host without a patch)"
+                bad "$v $b $f: changes a result (<: the host without the patch)"
             fi
             [ "$f" = host ] || check_method "$v" "$b" "$f"
         done
-        [ "$v" != plain ] || continue
-        for m in "${machines[@]}"; do
-            if cmp -s "$work/plain/$b/$m.measure" "$work/$v/$b/$m.measure" &&
-                cmp -s "$work/plain/$b/$m.same" "$work/$v/$b/$m.same"; then
-                echo "IDENTICAL patch $v, $b, $m: the images are the same byte for byte"
-            fi
-        done
     done
-    echo "CHECKED $b: $(wc -l <"$work/expected") result lines, host and ${machines[*]}, plain and with ${variants[*]}"
+    echo "CHECKED $b: $(wc -l <"$work/expected") result lines, host and ${machines[*]}, plain and patched"
 done
 if [ "$status" -ne 0 ]; then
     echo "== failed: a run is wrong, so nothing is compared" >&2
@@ -335,60 +313,49 @@ for b in "${backends[@]}"; do
     for m in "${machines[@]}"; do
         echo
         printf '%-20s' "$b, $m"
-        printf '%9s' plain "${variants[@]}"
+        printf '%9s' plain patched
         echo "   (peak stack in bytes)"
         for o in $ops; do
             printf '%-20s' "$o"
-            for v in plain "${variants[@]}"; do printf '%9s' "$(field "$v" "$b" "$m" "$o" stack)"; done
+            for v in plain patched; do printf '%9s' "$(field "$v" "$b" "$m" "$o" stack)"; done
             echo
         done
     done
     echo
-    printf '%-20s%12s' "$b, arm" plain
-    printf '%22s' "${variants[@]}"
-    echo "   (instructions of the draw or sort call)"
+    printf '%-20s%12s%22s' "$b, arm" plain patched
+    echo "   (instructions of the sort call)"
     for o in $ops; do
         before=$(field plain "$b" arm "$o" instructions)
-        printf '%-20s%12s' "$o" "$before"
-        for v in "${variants[@]}"; do
-            after=$(field "$v" "$b" arm "$o" instructions)
-            printf '%22s' "$after ($(awk "BEGIN { printf \"%+.1f\", 100 * ($after / $before - 1) }") %)"
-            # Two ticks of the timer, 80 instructions, are no difference.
-            [ $((100 * (after - before - 80))) -le $((most_instructions * before)) ] ||
-                late+=("patch $v, $b: $o takes $after instructions instead of $before")
-        done
-        echo
+        after=$(field patched "$b" arm "$o" instructions)
+        printf '%-20s%12s%22s\n' "$o" "$before" \
+            "$after ($(awk "BEGIN { printf \"%+.1f\", 100 * ($after / $before - 1) }") %)"
+        # Two ticks of the timer, 80 instructions, are no difference.
+        [ $((100 * (after - before - 80))) -le $((most_instructions * before)) ] ||
+            late+=("$b: $o takes $after instructions instead of $before")
     done
     for m in "${machines[@]}"; do
         echo
         printf '%-20s' "$b, $m"
-        printf '%9s' plain "${variants[@]}"
+        printf '%9s' plain patched
         echo "   (flash in bytes)"
-        for o in size_line size_sort; do
-            printf '%-20s' "$o"
-            for v in plain "${variants[@]}"; do printf '%9s' "$(cat "$work/$v/$b/$m.$o")"; done
-            echo
-        done
+        printf '%-20s' size_sort
+        for v in plain patched; do printf '%9s' "$(cat "$work/$v/$b/$m.size_sort")"; done
+        echo
     done
 done
 echo
 for l in "${late[@]}"; do bad "$l"; done
 
 for b in "${backends[@]}"; do
-    for v in "${variants[@]}"; do
-        # Patch A is active with fixed-point only.
-        [ "$v" != A ] || [ "$b" = fixed-point ] || continue
-        for m in "${machines[@]}"; do
-            o=${judged[$v]}
-            before=$(field plain "$b" "$m" "$o" stack)
-            after=$(field "$v" "$b" "$m" "$o" stack)
-            text="patch $v, $b, $m: $o needs $before B without and $after B with it"
-            if [ $((100 * (before - after))) -ge $((least[$v.$m] * before)) ]; then
-                echo "SAVING $text"
-            else
-                bad "$text; it saves less than ${least[$v.$m]} %"
-            fi
-        done
+    for m in "${machines[@]}"; do
+        before=$(field plain "$b" "$m" "$judged" stack)
+        after=$(field patched "$b" "$m" "$judged" stack)
+        text="$b, $m: $judged needs $before B without and $after B with the patch"
+        if [ $((100 * (before - after))) -ge $((least[$m] * before)) ]; then
+            echo "SAVING $text"
+        else
+            bad "$text; it saves less than ${least[$m]} %"
+        fi
     done
 done
 [ -z "$skipped" ] || echo "$skipped"

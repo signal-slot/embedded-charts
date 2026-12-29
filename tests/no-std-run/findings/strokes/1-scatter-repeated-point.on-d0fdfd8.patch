@@ -1,0 +1,145 @@
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index 7ed95fd..6f4ab51 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -888,6 +888,10 @@ where
+ 
+     /// Draw one connection segment if its bounding box, widened by the stroke
+     /// width, meets the target's bounding box
++    ///
++    /// A segment between two points on the same pixel has no direction and
++    /// draws nothing: embedded-graphics would draw it as a bar across a
++    /// horizontal line, which sticks out of a line in any other direction.
+     fn draw_connection_segment<D>(
+         p1: Point,
+         p2: Point,
+@@ -906,7 +910,10 @@ where
+                 && a.max(b) as i64 + margin >= start as i64
+         };
+         let Rectangle { top_left, size } = target_bounds;
+-        if meets(p1.x, p2.x, top_left.x, size.width) && meets(p1.y, p2.y, top_left.y, size.height) {
++        if p1 != p2
++            && meets(p1.x, p2.x, top_left.x, size.width)
++            && meets(p1.y, p2.y, top_left.y, size.height)
++        {
+             // embedded-graphics computes `(2 * width)^2 * length^2` in `i32`
+             // for thick lines: skip segments too long for that, and thin the
+             // stroke until the product fits.
+diff --git a/tests/scatter_repeated_point.rs b/tests/scatter_repeated_point.rs
+new file mode 100644
+index 0000000..0dc2167
+--- /dev/null
++++ b/tests/scatter_repeated_point.rs
+@@ -0,0 +1,112 @@
++//! A point that is there twice does not change the connection lines: the
++//! segment between the two has no length and draws nothing.
++#![cfg(all(
++    feature = "scatter",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::chart::{ConnectionStyle, LinePattern, ScatterChart};
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 100;
++
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++
++    fn at(&self, x: i32, y: i32) -> Rgb565 {
++        self.0[(y * SIDE + x) as usize]
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            assert!((0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y));
++            self.0[(p.y * SIDE + p.x) as usize] = c;
++        }
++        Ok(())
++    }
++}
++
++fn draw(points: &[(f32, f32)], width: u32, pattern: LinePattern) -> Frame {
++    let chart = ScatterChart::builder()
++        .point_size(0)
++        .with_connections(ConnectionStyle {
++            color: Rgb565::GREEN,
++            width,
++            pattern,
++        })
++        .build()
++        .unwrap();
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    let mut frame = Frame::new();
++    let viewport = Rectangle::new(Point::new(5, 5), Size::new(90, 90));
++    chart
++        .draw(&data, chart.config(), viewport, &mut frame)
++        .unwrap();
++    frame
++}
++
++#[test]
++fn a_repeated_point_changes_nothing() {
++    let lines: [&[(f32, f32)]; 3] = [
++        &[(5.0, 0.0), (5.0, 10.0)],
++        &[(0.0, 0.0), (1.0, 10.0)],
++        &[(0.0, 0.0), (5.0, 10.0), (10.0, 0.0)],
++    ];
++    for points in lines {
++        for width in 1..=9 {
++            for pattern in [LinePattern::Solid, LinePattern::Dashed] {
++                let once = draw(points, width, pattern);
++                for i in 0..points.len() {
++                    let mut twice = points.to_vec();
++                    twice.insert(i, points[i]);
++                    assert!(
++                        draw(&twice, width, pattern).0 == once.0,
++                        "width {width}, {pattern:?}, point {i} of {points:?} twice"
++                    );
++                }
++            }
++        }
++    }
++}
++
++#[test]
++fn a_vertical_line_ends_at_its_last_point() {
++    let frame = draw(
++        &[(5.0, 0.0), (5.0, 10.0), (5.0, 10.0)],
++        7,
++        LinePattern::Solid,
++    );
++    let rows: Vec<i32> = (0..SIDE)
++        .filter(|&y| (0..SIDE).any(|x| frame.at(x, y) != Rgb565::BLACK))
++        .collect();
++    // The plot is the viewport without its margins of 10.
++    assert_eq!(rows, (15..85).collect::<Vec<_>>());
++}

@@ -8,7 +8,8 @@
 # three times: as it is, with patch 1, and with patches 1 and 2. In each copy
 # and with each maths backend (default: all five) it runs the patches'
 # regression test, once with the test of the patch but without its source
-# change, and the gauge part of ../display-size, which judges the picture.
+# change, the library's test of long sweeps and NaN, which patch 2 changes, and
+# the gauge part of ../display-size, which judges the picture.
 #
 #   --cost   also print window set-ups, flash size (thumbv6m-none-eabi) and
 #            instructions (QEMU mps2-an385, a Cortex-M3 running Cortex-M0 code)
@@ -136,7 +137,7 @@ if ! apply round "$one" || ! apply ring "$one" || ! apply ring "$two"; then
         git apply --reverse --check --include='src/*' "$one") 2>/dev/null; then
         echo "Patch 1 is already in the library; patch 2 does not apply" >&2
     fi
-    echo "check.sh: the patches do not apply" >&2
+    echo "check.sh: the patches do not apply; README.md names the commit they are made for" >&2
     exit 5
 fi
 
@@ -202,7 +203,7 @@ job() {
 }
 regression() {
     local backend=$2 out=$work/$1.$2
-    local tests=(--test gauge_edges)
+    local tests=(--test gauge_edges --test gauge_odd_inputs)
     [ "$1" != thin ] || tests+=(--test gauge_thin_zones)
     cd "$3" || return
     build "$out.tests-build" test --no-run --target-dir "$3/t" --no-default-features \
@@ -298,9 +299,18 @@ for backend in "${backends[@]}"; do
         expect test2 "$backend" arcs_lie_on_their_radius FAILED
     fi
     for tree in round ring; do
+        expect "$tree" "$backend" a_nan_value_draws_no_needle ok
+        expect "$tree" "$backend" a_zone_with_a_nan_bound_is_not_drawn ok
         expect "$tree" "$backend" needle_tip_is_rounded ok
         expect "$tree" "$backend" arcs_are_in_place_at_320x240 ok
     done
+    # Sweeps of up to 1800 degrees: chords with patch 1, the ring with both.
+    # The library does not ask fixed-point and cordic-math for the chords.
+    case $backend in
+        fixed-point | cordic-math) ;;
+        *) expect round "$backend" a_sweep_of_1800_degrees_is_still_drawn_as_chords ok ;;
+    esac
+    expect ring "$backend" a_sweep_of_many_turns_is_drawn_as_the_ring ok
     expect ring "$backend" arcs_are_exact_at_every_size ok
     expect ring "$backend" arcs_lie_on_their_radius ok
     if [[ " ${testtrees[*]} " == *" thin "* ]]; then

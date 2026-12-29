@@ -10,6 +10,16 @@ use crate::axes::{
 use crate::error::ChartError;
 use embedded_graphics::prelude::*;
 
+/// Rejects axis limits that are not finite or give an empty range: the check
+/// behind both `build` functions.
+fn check_limits(min: f32, max: f32) -> Result<(), ChartError> {
+    // NaN compares false either way, so `min >= max` alone would let it pass.
+    if !min.is_finite() || !max.is_finite() || min >= max {
+        return Err(ChartError::InvalidConfiguration);
+    }
+    Ok(())
+}
+
 /// Builder for creating linear axes with fluent configuration
 #[derive(Debug)]
 pub struct LinearAxisBuilder<T, C: PixelColor> {
@@ -129,13 +139,16 @@ where
     }
 
     /// Build the linear axis
+    ///
+    /// # Errors
+    ///
+    /// `InvalidConfiguration` if a limit is missing, NaN or infinite, or if
+    /// `min` is not below `max`.
     pub fn build(self) -> Result<LinearAxis<T, C>, ChartError> {
         let min = self.min.ok_or(ChartError::InvalidConfiguration)?;
         let max = self.max.ok_or(ChartError::InvalidConfiguration)?;
 
-        if min.to_f32() >= max.to_f32() {
-            return Err(ChartError::InvalidConfiguration);
-        }
+        check_limits(min.to_f32(), max.to_f32())?;
 
         let axis = LinearAxis::new(min, max, self.orientation, self.position)
             .with_tick_generator(self.tick_generator)
@@ -235,13 +248,16 @@ where
     }
 
     /// Build the custom axis (returns a LinearAxis with custom tick generator)
+    ///
+    /// # Errors
+    ///
+    /// `InvalidConfiguration` if a limit is missing, NaN or infinite, or if
+    /// `min` is not below `max`.
     pub fn build(self) -> Result<LinearAxis<T, C>, ChartError> {
         let min = self.min.ok_or(ChartError::InvalidConfiguration)?;
         let max = self.max.ok_or(ChartError::InvalidConfiguration)?;
 
-        if min.to_f32() >= max.to_f32() {
-            return Err(ChartError::InvalidConfiguration);
-        }
+        check_limits(min.to_f32(), max.to_f32())?;
 
         // Create a linear axis and replace its tick generator
         let axis = LinearAxis::new(min, max, self.orientation, self.position)

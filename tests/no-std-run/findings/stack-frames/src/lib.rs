@@ -3,10 +3,10 @@
 //! apart from the stack and instruction counts, which only an image has.
 #![cfg_attr(target_os = "none", no_std)]
 
-pub mod frame;
 pub mod ops;
 pub mod platform;
 pub mod same;
+pub mod util;
 
 /// Prints the maths backend that the library uses.
 ///

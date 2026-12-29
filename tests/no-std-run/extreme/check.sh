@@ -3,7 +3,6 @@
 # and compares every line. Nothing is stored: all sides are built from this tree.
 #
 #   check.sh [<backend>...]      default: all five maths backends
-#   check.sh --findings [...]    only the cases left out because they never end
 #   check.sh --self-test         proves that the check can fail
 #
 # Targets: thumbv6m-none-eabi on QEMU mps2-an385 (a Cortex-M3 that runs
@@ -11,7 +10,7 @@
 #
 # Environment:
 #   RUN_TIMEOUT   seconds for one run of the host program or of an emulator
-#                 (default 120; with --findings and --self-test 10)
+#                 (default 120; with --self-test 10)
 #   QEMU_SYSTEM_ARM, QEMU_SYSTEM_RISCV32   the emulators to use
 #
 # Exit status: 0 all lines match; 1 a difference, missing case, wrong maths
@@ -30,7 +29,7 @@ drawing=(line smoothed_line curve bar stacked_bars stacked_lines pie donut scatt
     box_plot error_bars axis line_axes)
 kinds=("${drawing[@]}" nice_range nice_bounds ticks scale axis_value aggregate bounds)
 # The smallest count of a backend today; raise it when cases are added.
-min_cases=8991
+min_cases=8996
 # The type of the maths backend that each feature must select.
 declare -A types=(
     [floating-point]=FloatingPointBackend
@@ -50,7 +49,6 @@ backends=()
 for arg in "$@"; do
     case $arg in
         --self-test) mode=self-test ;;
-        --findings) mode=findings ;;
         -h | --help)
             sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
             exit 0
@@ -197,7 +195,7 @@ run() {
     wait "$riscv_pid" || riscv_rc=$?
     sed 's/^/stderr: /' "$dir"/{host,arm,riscv}.err
     ended "$backend host" "$dir/host.txt" "$rc" || bad=1
-    [ "$mode" = findings ] || complete "$backend host" "$dir/host.txt" || bad=1
+    complete "$backend host" "$dir/host.txt" || bad=1
     ended "$backend thumbv6m" "$dir/arm.txt" "$arm_rc" || bad=1
     compare "$backend thumbv6m" "$dir/host.txt" "$dir/arm.txt" || bad=1
     ended "$backend riscv32imac" "$dir/riscv.txt" "$riscv_rc" || bad=1
@@ -277,23 +275,19 @@ if [ "$mode" = self-test ]; then
     fi
 else
     for b in "${backends[@]}"; do
-        dir=$b features=$b
-        [ "$mode" = check ] || dir=findings-$b features=$b,findings
-        prepare "$dir"
-        if build "$out/$dir" "$features" "$host" "${targets[@]}" 2>"$out/$dir/build.err"; then
-            run "$b" "$out/$dir" >"$out/$dir/report" 2>&1 9>&- &
+        prepare "$b"
+        if build "$out/$b" "$b" "$host" "${targets[@]}" 2>"$out/$b/build.err"; then
+            run "$b" "$out/$b" >"$out/$b/report" 2>&1 9>&- &
         else
-            cat "$out/$dir/build.err" >"$out/$dir/report"
-            echo "FAIL build error" >"$out/$dir/verdict"
+            cat "$out/$b/build.err" >"$out/$b/report"
+            echo "FAIL build error" >"$out/$b/verdict"
         fi
     done
     built=$(now)
     wait
     for b in "${backends[@]}"; do
-        dir=$b
-        [ "$mode" = check ] || dir=findings-$b
-        cat "$out/$dir/report"
-        verdict=$(cat "$out/$dir/verdict" 2>/dev/null || echo "FAIL did not finish")
+        cat "$out/$b/report"
+        verdict=$(cat "$out/$b/verdict" 2>/dev/null || echo "FAIL did not finish")
         echo "$b: $verdict"
         [ "$verdict" = PASS ] || failed=1
     done

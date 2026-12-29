@@ -15,7 +15,8 @@ struct Fills(Vec<(Rectangle, Rgb565)>);
 
 impl Dimensions for Fills {
     fn bounding_box(&self) -> Rectangle {
-        Rectangle::new(Point::zero(), Size::new(320, 240))
+        // The chart clips to this area, and the bars may lie anywhere.
+        Rectangle::new(Point::zero(), Size::new_equal(i32::MAX as u32))
     }
 }
 

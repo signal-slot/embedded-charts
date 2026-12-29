@@ -33,18 +33,46 @@ kernel or chart:
 
 - `MATCH`: `fnv` (on the FRDM also `lit`) is the expected one. For a chart line
   of the M5Stack, `fnv` is compared with chart-bench's `draw=`;
-- `DIFF`: it is not; both values are shown;
+- `DIFF`: it is not; both values are shown. Where
+  [`../MEASURING.md`](../MEASURING.md) ("What must match") does not ask for
+  equality, the line says so: a finding to investigate (`k_sqrt`, `k_sin`,
+  `k_cos` with the platform's kernel), or 1 px allowed (`k_line`, `k_rect` on
+  the M5Stack with `platform=native`; that log has no `lit` to show it). It
+  fails the check all the same;
 - `NOREF`: there is nothing to compare with (unknown scenario or switch value,
-  a line of the other board, or a damaged line).
+  a line of the other board, or a damaged line). A line is damaged unless it has
+  exactly the fields the board prints, in this order, separated by white space:
+  - FRDM: `scn sqrt sin cos line rect i cycles stack fnv lit`;
+  - M5Stack: `scn platform renderer i us fnv`, with `platform=-` and
+    `renderer=-` on a chart line.
+
+  A switch is `on` or `off`, `platform` is `native`, `generic`, `math` or `-`,
+  `renderer` is `none`, `tft` or `-`, `fnv` is 8 lowercase hex digits, and a
+  number has digits only, without a leading zero. The `-` that this program
+  prints for cycles, time and stack is not a number: its own output is not a
+  log.
 
 It also reports what else shows that the log must not pass:
 
 - `FAULT`: an `ERR`, `PANIC` or `HARDFAULT` line. This includes the `ERR` that
-  answered a mistyped command; you decide what it means;
+  answered a mistyped command; you decide what it means. `ERR` followed by a
+  space counts wherever it stands in a line;
+- `FAULT` too: a NUL byte after the first `READY` line (noise of the boot before
+  it is allowed; in a log without a `READY` line every NUL byte counts), and a
+  `READY` line with a `backend=` other than `floating-point`;
 - `BADRUN`: a `RUN` line with neither `scn=` nor `board=`;
 - `BLOCK`: the `RUN` lines of one `run <n>` that have no `END n=` after them, or
   an `END n=` with another number of lines. The line number is that of the first
-  `RUN` line of the block;
+  `RUN` line of the block. Also:
+  - a `RUN` line whose `i=` is not the number of `RUN` lines before it in its
+    block (reported once for a block, at that line);
+  - `END n=0`;
+  - a bare `END` right after an `END` line, only blank lines and comments
+    between: the board prints a bare `END` only after the lines of a reply. A
+    stray one after an echoed command or other text cannot be told apart and
+    passes;
+  - an `END` line that is not exactly `END` or `END n=<n>`, `<n>` a number
+    without sign or leading zero;
 - `MISSING`: a scenario or switch value of the board (as listed in
   [`../MEASURING.md`](../MEASURING.md), section 3) without a `MATCH` or `DIFF`.
 
@@ -77,9 +105,13 @@ A status of 0 does not say that each block has enough runs for a measurement:
   does not say how far off they are.
 - A match with the `off` or `math` variant of `k_sqrt`, `k_sin` and `k_cos` says
   nothing about accuracy, only that the board computed what the host computed.
-- **The M5Stack values have never run on an Xtensa chip**, neither a real one
-  nor an emulated one. Investigate a difference there before calling a kernel
-  wrong.
+- **The M5Stack kernel values have run only in an emulator, not on a real
+  chip.** On 2026-12-22 all 17 kernel variants of library commit `c129bb7`
+  matched in `qemu-system-xtensa` 9.2.2, run from a scratch program with newer
+  ESP crates, not from the committed firmware; the chart scenarios were not
+  run. QEMU models the FPU in software, so rounding and subnormals on the real
+  chip are untested: a mismatch on a board is a reason to investigate, not
+  proof of a wrong kernel.
 
 ## How it gets the code
 

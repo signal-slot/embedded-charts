@@ -145,6 +145,11 @@ impl ScaleTransform for LinearScale {
         }
     }
 
+    /// Evenly spaced ticks from `min` to `max`
+    ///
+    /// Returns `count` ticks, but at most 16, which are spread over the whole
+    /// range. The first one is `min`, the last one is exactly `max`, and none
+    /// is outside the limits. A `count` of 1 gives the middle of the range.
     fn get_ticks(&self, count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
         let mut ticks = heapless::Vec::new();
 
@@ -162,17 +167,21 @@ impl ScaleTransform for LinearScale {
             return Ok(ticks);
         }
 
+        // The step must use the number of ticks that fit, not the number asked
+        // for, or they would stop short of `max`.
+        let count = count.min(ticks.capacity());
         let step = self.range / (count - 1) as f32;
-        for i in 0..count {
+        for i in 0..count - 1 {
             let mut tick = self.config.min + (i as f32) * step;
             if !tick.is_finite() {
                 let t = i as f32 / (count - 1) as f32;
                 tick = between(self.config.min, self.config.max, t);
             }
-            if ticks.push(tick).is_err() {
-                break;
-            }
+            // A step rounded up can pass `max`
+            let _ = ticks.push(tick.min(self.config.max));
         }
+        // Not computed from the step, which can miss `max` by rounding
+        let _ = ticks.push(self.config.max);
 
         Ok(ticks)
     }
@@ -198,6 +207,13 @@ impl ScaleTransform for LinearScale {
 }
 
 /// Logarithmic scale transformation
+///
+/// Limits may be as small as `f32` allows. But with the `fixed-point`,
+/// `integer-math` and `cordic-math` backends, or with none, powers below
+/// `f32::MIN_POSITIVE` (about 1.2e-38) round to zero: `inverse` then returns
+/// `min`, and `get_ticks` has no ticks there. With base 10, a power that rounds
+/// to zero also takes its multiples by 2 to 9 with it, so ticks can be missing
+/// up to 9e-38.
 #[derive(Debug, Clone)]
 pub struct LogarithmicScale {
     config: ScaleConfig,

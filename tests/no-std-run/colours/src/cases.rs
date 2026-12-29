@@ -226,9 +226,8 @@ fn error_bars<C: Colour>(frame: &mut Frame<C>) -> ChartResult<()> {
     renderer.draw(&data, viewport(), frame)
 }
 
-/// Axis labels and legend text are always `Rgb565::BLACK`, whatever the
-/// label and text styles say, so these two cases draw dark on light paper:
-/// on a black frame the text could not be checked.
+/// The colour type's default, black: the `axes` and `legend` cases draw dark,
+/// text included, on light paper.
 fn dark<C: Colour>() -> C {
     C::default()
 }
