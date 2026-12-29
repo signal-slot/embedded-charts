@@ -15,7 +15,10 @@ use crate::grid::traits::TickAlignedGrid;
 pub enum GridSpacing {
     /// Fixed spacing in pixels
     Pixels(u32),
-    /// Fixed spacing in data units
+    /// Spacing in data units. Not implemented: [`LinearGrid`] has no data
+    /// range, so whatever the value, it spaces the lines a tenth of the
+    /// viewport's height (horizontal grid) or width (vertical grid) apart,
+    /// rounded down to whole pixels.
     DataUnits(f32),
     /// Automatic spacing based on viewport size
     Auto,
@@ -562,7 +565,11 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
             return Ok(());
         }
 
-        for &pos in self.positions.iter() {
+        // By index: with a slice iterator Rust 1.88.0 links more code at
+        // opt-level "s".
+        let mut index = 0;
+        while let Some(&pos) = self.positions.get(index) {
+            index += 1;
             let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw grid lines

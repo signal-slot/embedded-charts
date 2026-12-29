@@ -59,6 +59,9 @@ arguments, because those would decide the result.
 - **A new block** needs no entry. It is tried with every chart feature and no
   call, and is marked `not in blocks.list`. Add an entry if it defines functions
   or needs fewer features.
+- **The image must have code.** A block whose linked image has no executable
+  segment with bytes in the file counts as failed, `the image has no code`.
+  Nothing in it was linked, so a missing allocator would not show either.
 - **Left out** are the four `BEFORE` entries, which show removed API. The line
   above such a block must be `Before:`, otherwise the check fails.
 

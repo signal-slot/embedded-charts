@@ -230,6 +230,10 @@ where
     C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>,
 {
     /// Create a new linear axis
+    ///
+    /// The limits are not checked.
+    /// [`LinearAxisBuilder::build`](crate::axes::LinearAxisBuilder::build)
+    /// refuses a `min` that is equal to or above `max`.
     pub fn new(min: T, max: T, orientation: AxisOrientation, position: AxisPosition) -> Self {
         Self {
             config: AxisConfig::new(min, max, orientation, position),
@@ -251,7 +255,7 @@ where
         self
     }
 
-    /// Set the range of the axis
+    /// Set the range of the axis. The limits are not checked.
     pub fn with_range(mut self, min: T, max: T) -> Self {
         self.config.min = min;
         self.config.max = max;
@@ -277,6 +281,10 @@ where
     }
 
     /// Enable or disable grid lines
+    ///
+    /// `draw` never draws them. [`draw_grid_lines`](Self::draw_grid_lines)
+    /// does, if this is on and the style has
+    /// [`grid_lines`](AxisStyle::grid_lines).
     pub fn show_grid(mut self, show: bool) -> Self {
         self.config.show_grid = show;
         self

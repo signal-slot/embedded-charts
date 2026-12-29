@@ -1,0 +1,36 @@
+Merged text of the report patches-outside, section 4 (agent
+01a2b8f9-d84b-741e-930a-daef397f9913); correction 4 of the report full-tree-stack
+(agent 01a2b8fb-d5cd-74a7-bfbc-a5ec582cbda4) changes the same code.
+For the test of line-stack/line-stack.patch once
+strokes/5-line-repeated-point.on-line-joints.patch is in: a line whose points
+share one pixel draws nothing.
+
+--- a/tests/line_thin_segments.rs
++++ b/tests/line_thin_segments.rs
+@@ -33,7 +33,7 @@ impl DrawTarget for Calls {
+ }
+ 
+ /// Two points in opposite corners of every plot area up to 40x40: each slope,
+-/// each direction, vertical, horizontal and a single pixel.
++/// each direction, vertical and horizontal, and both points on one pixel.
+ #[test]
+ fn thin_segments_are_styled_lines() {
+     let corner = Point::new(5, 7);
+@@ -61,10 +61,13 @@ fn thin_segments_are_styled_lines() {
+                     .unwrap();
+ 
+                 let mut expected = Calls::default();
+-                Line::new(a, b)
+-                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::BLUE, 1))
+-                    .draw(&mut expected)
+-                    .unwrap();
++                // A line whose points all share one pixel draws nothing.
++                if a != b {
++                    Line::new(a, b)
++                        .into_styled(PrimitiveStyle::with_stroke(Rgb565::BLUE, 1))
++                        .draw(&mut expected)
++                        .unwrap();
++                }
+                 assert_eq!(drawn.0, expected.0, "{a:?} to {b:?}");
+             }
+         }

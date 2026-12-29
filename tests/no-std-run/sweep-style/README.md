@@ -33,6 +33,8 @@ exits with 1 on
   images agree (`families` in `check.sh` is a second copy of the list),
 - a family with fewer than half of its cases useful (`ok`, and lighting a pixel
   if the family draws),
+- a library built with `std` or with a second maths backend, which may change no
+  value (`cargo tree` lists its features),
 - a program built for another maths backend, a panic, a fault, an incomplete
   output or any other failed run (`FAILED`, with the case it was in),
 - a run that takes longer than 60 s (`TIMEOUT`, `--timeout`),
