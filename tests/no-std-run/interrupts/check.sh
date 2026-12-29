@@ -15,7 +15,8 @@
 # command whose failure matters must be followed by its own `|| return 1`.
 #
 # INTERRUPTS_TIMEOUT: seconds allowed for one host or emulator run (default 60).
-# Needs qemu-system-arm and the Rust targets named above.
+# A second run in the same checkout waits for the first one and says so.
+# Needs qemu-system-arm, flock and the Rust targets named above.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -51,16 +52,18 @@ build() {
     fi
 }
 
-# one_backend <backend>: the library must be built with this maths backend only,
-# and without the features that select another one or use the host's std.
+# one_backend <backend> [target triple]: the library must be built with this maths
+# backend only, and without the features that select another one or use the host's
+# std. A dependency table for one target can add features to the image alone.
 one_backend() {
     local features others
     features=$(cargo tree -q --locked --manifest-path "$here/Cargo.toml" --depth 1 \
+        ${2:+--target "$2"} \
         -e normal --no-default-features --features "$1" -f '{lib} {f}' |
         sed -n 's/.*embedded_charts //p' | tr ',' '\n') || return 1
     others=$(grep -xE 'std|alloc|no_std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$1" || true)
     if [ -n "$others" ] || ! grep -qx "$1" <<<"$features"; then
-        echo "FAIL features: the library is built with ${features//$'\n'/,}, not with $1 only"
+        echo "FAIL features: for ${2:-the host} the library is built with ${features//$'\n'/,}, not with $1 only"
         return 1
     fi
 }
@@ -123,7 +126,8 @@ judge() {
         echo "FAIL exit: the emulator ended with status $rc"
         bad=1
     fi
-    if grep -aE '^(PANIC|HARDFAULT)' "$image"; then
+    # The message of a panic is on the next line.
+    if grep -aA1 -E '^(PANIC|HARDFAULT)' "$image"; then
         echo "FAIL panic or hard fault on the target (above)"
         bad=1
     fi
@@ -151,6 +155,9 @@ check_backend() {
     local backend=$1 machine image rc status=0 host=$work/$1.host
     echo "== $backend"
     one_backend "$backend" || return 1
+    for machine in "${machines[@]}"; do
+        one_backend "$backend" "${triples[$machine]}" || return 1
+    done
     build "$backend" "$host" "$backend" || return 1
     for machine in "${machines[@]}"; do
         image=$work/$backend.$machine
@@ -250,13 +257,24 @@ self_test() {
     return "$status"
 }
 
-for tool in cargo qemu-system-arm timeout; do
+for tool in cargo qemu-system-arm timeout flock; do
     command -v "$tool" >/dev/null || die "$tool not found"
 done
 # A fault left in the environment must not reach a normal build, and a default
 # target would move the host program.
 unset INTERRUPTS_FAULT CARGO_BUILD_TARGET
+case "$#:${1:-}" in
+0: | 1:--self-test) ;;
+*) die "usage: check.sh [--self-test]" ;;
+esac
 mkdir -p "$target_root"
+# Two checks at once would remove and rebuild each other's programs. Each of the
+# time limits starts with its program, so none of them counts the waiting.
+exec 9>"$target_root/check.lock"
+if ! flock -n 9; then
+    echo "check.sh: waiting for another check.sh in this checkout" >&2
+    flock 9
+fi
 work=$(mktemp -d "$target_root/check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -265,10 +283,9 @@ case "$#:${1:-}" in
 1:--self-test)
     self_test || status=1
     ;;
-0:)
+*)
     check_all || status=1
     ;;
-*) die "usage: check.sh [--self-test]" ;;
 esac
 if [ "$status" -eq 0 ]; then echo "PASS"; else echo "FAILED" >&2; fi
 exit "$status"

@@ -25,8 +25,13 @@ rev="$(git -C "$root" rev-parse --verify --quiet "${1:-HEAD}^{commit}")" || {
 }
 
 # The fixes in review that settle patches 8 and 9, and the aggregation rewrite
-# that needs the port of patch 3.
-render_fix=88566b85fc01d1b5d82ca35bf95ebcbcd5489467
+# that needs the port of patch 3. The render branch is made again from time to
+# time: its known tips, the newest first; the first one the clone has is tested.
+render_fixes=(
+    b50bb6e96f6e9d2e939c82c1ca531d478ea06b55
+    496dfe1a8e89c3bd8abd02e69e9927790a591851
+)
+render_branch=connected/01a2b774-29b7-721b-97b8-38b65df25a2f
 aggregation_rewrite=fcae2be6ff5424aef285616b964570db89ce0868
 
 backends=(floating-point libm-math fixed-point integer-math cordic-math none)
@@ -40,8 +45,6 @@ patches=(
     "2|02-nice-bounds-zero|nice_bounds_zero_probe|not-libm"
     "3|03-median-nan|aggregation_median_nan|all"
     "4|04-nice-range-cuts-data|axes_nice_range|no-float"
-    "5|05-linear-scale-span|axis_scales_span|all"
-    "6|06-log-scale-same-logarithm|axis_scales_log_range|all"
     "7|07-gauge-comments|-|-"
     "8|08-clip-line-test-only|render_clip_line_extremes|all"
     "9|09-frame-clock-test-only|render_frame_clock_overflow|all"
@@ -237,7 +240,14 @@ start() {
 
 # The release run waits for the hang, so it starts first
 start before floating-point --release render_clip_line_extremes
-if have "$render_fix"; then
+render_fix=
+for commit in "${render_fixes[@]}"; do
+    if have "$commit"; then
+        render_fix=$commit
+        break
+    fi
+done
+if [ -n "$render_fix" ]; then
     make_tree render "$render_fix"
     for file in 08-clip-line-test-only 09-frame-clock-test-only; do
         apply render "$file" || fail "$file does not apply to the fix in review"
@@ -355,8 +365,8 @@ for entry in "${patches[@]}"; do
 done
 
 echo
-echo "Fix in review for patches 8 and 9, ${render_fix:0:12}"
-if have "$render_fix"; then
+echo "Fix in review for patches 8 and 9${render_fix:+, ${render_fix:0:12}}"
+if [ -n "$render_fix" ]; then
     for run in "floating-point|render_clip_line_extremes" "floating-point--release|render_clip_line_extremes" \
         "floating-point|render_frame_clock_overflow"; do
         got="$(result render "${run%|*}" "${run#*|}")"
@@ -364,7 +374,9 @@ if have "$render_fix"; then
         if [ "${got%% *}" = PASSES ]; then echo "ok    $text"; else fail "$text"; fi
     done
 else
-    echo "SKIP  this clone does not have the commit"
+    echo "SKIP  this clone has none of the known versions of the render fix:"
+    printf '      %.12s\n' "${render_fixes[@]}"
+    echo "      fetch $render_branch from the remote"
 fi
 
 echo

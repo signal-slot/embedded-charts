@@ -21,7 +21,7 @@ CASES=(
     'axis_scales axes::scale'
     'fills embedded_charts::style::gradient::PatternFill<'
     'fluent_errors fluent'
-    'legends legend::builder'
+    'legends embedded_charts::legend::types::CustomLegend<'
     'axes_grid axes::builder'
     'series_time embedded_charts::data::point::lerp'
     'platform_render render::optimized'
@@ -113,8 +113,12 @@ for t in $targets; do
         src="$copy/src/bin/$bin.rs"
         [ -f "$src" ] || die "no src/bin/$bin.rs to remove"
         mv "$src" "$work/removed.rs"
+        # Cargo stops at a declared binary without a file, so its block goes too.
+        cp "$copy/Cargo.toml" "$work/Cargo.toml.kept"
+        awk -v RS= -v ORS='\n\n' -v name="name = \"$bin\"" '!index($0, "\n" name "\n")' "$work/Cargo.toml.kept" >"$copy/Cargo.toml"
         check "$t"
         mv "$work/removed.rs" "$src"
+        cp "$work/Cargo.toml.kept" "$copy/Cargo.toml"
 
         # The line that lists what is missing; a build error does not print it.
         line=$(grep "^FAIL $t: no symbols for " "$log" || true)

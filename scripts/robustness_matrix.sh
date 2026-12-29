@@ -43,7 +43,7 @@ for t in "${tests[@]}"; do targets+=(--test "$t"); done
 
 # smooth-curves and anti-aliasing are left out: they need floating-point, which
 # the non-float backends below must not enable.
-FEATURES="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction"
+FEATURES="basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction,animations"
 
 echo "== default features"
 cargo test "${targets[@]}"

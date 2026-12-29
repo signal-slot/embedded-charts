@@ -67,6 +67,20 @@ impl<C: PixelColor, const N: usize> LinearGradient<C, N> {
     }
 
     /// Add a color stop to the gradient
+    ///
+    /// Stops may be added in any order; they are kept sorted by position. A
+    /// stop at an already used position is placed after the existing one.
+    /// Looked up before such a shared position, the colors run towards the
+    /// stop added there first; at it, that stop's color applies; after it,
+    /// the colors run from the stop added there last. If all stops share one
+    /// position, this gives the first stop's color up to and including it
+    /// and the last stop's color after it.
+    ///
+    /// # Errors
+    ///
+    /// [`ChartError::InvalidConfiguration`] if `position` is not within
+    /// 0.0..=1.0 (NaN included), and [`ChartError::MemoryFull`] if the
+    /// gradient already holds `N` stops.
     pub fn add_stop(&mut self, position: f32, color: C) -> Result<(), ChartError> {
         if !(0.0..=1.0).contains(&position) {
             return Err(ChartError::InvalidConfiguration);
@@ -107,6 +121,10 @@ impl<C: PixelColor, const N: usize> LinearGradient<C, N> {
         }
 
         let position = position.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if position > last.position {
+            return Some(last.color);
+        }
 
         // Find the two stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -180,6 +198,10 @@ impl<const N: usize> GradientInterpolation<embedded_graphics::pixelcolor::Rgb565
         }
 
         let position = position.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if position > last.position {
+            return Some(last.color);
+        }
 
         // Find the two stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -232,6 +254,10 @@ impl<const N: usize> RadialGradientInterpolation<embedded_graphics::pixelcolor::
         }
 
         let distance = distance.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if distance > last.position {
+            return Some(last.color);
+        }
 
         // Find stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -257,7 +283,7 @@ impl<const N: usize> RadialGradientInterpolation<embedded_graphics::pixelcolor::
 /// Radial gradient definition
 #[derive(Debug, Clone)]
 pub struct RadialGradient<C: PixelColor, const N: usize = MAX_GRADIENT_STOPS> {
-    /// Center point of the gradient (relative to bounds, 0.0 to 1.0)
+    /// Center point, in percent of the filled rectangle (see `new`)
     center: Point,
     /// Gradient stops
     stops: Vec<GradientStop<C>, N>,
@@ -265,6 +291,12 @@ pub struct RadialGradient<C: PixelColor, const N: usize = MAX_GRADIENT_STOPS> {
 
 impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
     /// Create a new radial gradient
+    ///
+    /// `center` is in percent of the width and height of the rectangle being
+    /// filled, measured from its top left corner, not in pixels:
+    /// `Point::new(50, 50)` is the middle. The offset is cut to whole pixels
+    /// (towards zero). Values outside 0..=100 are not rejected; they place the
+    /// center further out in the same proportion.
     pub fn new(center: Point) -> Self {
         Self {
             center,
@@ -273,6 +305,12 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
     }
 
     /// Create a simple two-color radial gradient
+    ///
+    /// `center` is in percent of the width and height of the rectangle being
+    /// filled, measured from its top left corner, not in pixels:
+    /// `Point::new(50, 50)` is the middle. The offset is cut to whole pixels
+    /// (towards zero). Values outside 0..=100 are not rejected; they place the
+    /// center further out in the same proportion.
     pub fn simple(inner: C, outer: C, center: Point) -> Result<Self, ChartError> {
         let mut gradient = Self::new(center);
         gradient.add_stop(0.0, inner)?;
@@ -281,6 +319,20 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
     }
 
     /// Add a color stop
+    ///
+    /// Stops may be added in any order; they are kept sorted by position. A
+    /// stop at an already used position is placed after the existing one.
+    /// Looked up before such a shared position, the colors run towards the
+    /// stop added there first; at it, that stop's color applies; after it,
+    /// the colors run from the stop added there last. If all stops share one
+    /// position, this gives the first stop's color up to and including it
+    /// and the last stop's color after it.
+    ///
+    /// # Errors
+    ///
+    /// [`ChartError::InvalidConfiguration`] if `position` is not within
+    /// 0.0..=1.0 (NaN included), and [`ChartError::MemoryFull`] if the
+    /// gradient already holds `N` stops.
     pub fn add_stop(&mut self, position: f32, color: C) -> Result<(), ChartError> {
         if !(0.0..=1.0).contains(&position) {
             return Err(ChartError::InvalidConfiguration);
@@ -323,6 +375,10 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
         }
 
         let distance = distance.clamp(0.0, 1.0);
+        let last = &self.stops[self.stops.len() - 1];
+        if distance > last.position {
+            return Some(last.color);
+        }
 
         // Find stops to interpolate between
         let mut lower_stop = &self.stops[0];
@@ -363,7 +419,8 @@ impl<C: PixelColor, const N: usize> RadialGradient<C, N> {
         }
     }
 
-    /// Get the center point
+    /// Get the center point, in percent of the filled rectangle's width and
+    /// height from its top left corner (see [`RadialGradient::new`])
     pub fn center(&self) -> Point {
         self.center
     }

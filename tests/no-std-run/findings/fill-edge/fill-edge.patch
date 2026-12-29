@@ -1,0 +1,307 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 2ab1ec78..db5966d9 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -855,9 +855,13 @@ where
+                 if p1.x == p2.x {
+                     curve_y = p1.y.min(p2.y);
+                 } else {
+-                    // Linear interpolation between adjacent points
+-                    let t = (x - p1.x) as f32 / (p2.x - p1.x) as f32;
+-                    curve_y = (p1.y as f32 + t * (p2.y - p1.y) as f32) as i32;
++                    // Linear interpolation between adjacent points, rounded
++                    // towards negative infinity in integers, so that the
++                    // edge is the same wherever the chart sits (also above
++                    // y = 0).
++                    let dx = i64::from(p2.x) - i64::from(p1.x);
++                    let num = (i64::from(x) - i64::from(p1.x)) * i64::from(p2.y - p1.y);
++                    curve_y = p1.y + (num * dx.signum()).div_euclid(dx.abs()) as i32;
+                 }
+             }
+ 
+diff --git a/tests/area_fill_place.rs b/tests/area_fill_place.rs
+new file mode 100644
+index 00000000..c97ee632
+--- /dev/null
++++ b/tests/area_fill_place.rs
+@@ -0,0 +1,260 @@
++//! A filled line or curve chart gives the same picture wherever its viewport
++//! is, also above and left of the origin of the display. The expected picture
++//! is always the one at (0, 0); none is stored.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use std::collections::BTreeMap;
++
++use embedded_charts::{
++    axes::{builder::LinearAxisBuilder, AxisOrientation, AxisPosition},
++    prelude::*,
++};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++/// Top left corners of the moved viewports. A chart is drawn only within
++/// +-2^20 pixels of the origin.
++const PLACES: [Point; 9] = [
++    Point::new(0, -1),
++    Point::new(0, -20),
++    Point::new(0, -100),
++    Point::new(-100, -37),
++    Point::new(-1000, 100),
++    Point::new(1000, 1000),
++    Point::new(0, 1_000_000),
++    Point::new(1_000_000, -1_000_000),
++    Point::new(-(1 << 20), -(1 << 20)),
++];
++
++/// The last colour of every pixel, relative to the viewport.
++struct Picture {
++    origin: Point,
++    pixels: BTreeMap<(i32, i32), Rgb565>,
++}
++
++impl Dimensions for Picture {
++    fn bounding_box(&self) -> Rectangle {
++        Rectangle::new(Point::new_equal(-(1 << 21)), Size::new_equal(1 << 22))
++    }
++}
++
++impl DrawTarget for Picture {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(at, colour) in pixels {
++            let at = at - self.origin;
++            self.pixels.insert((at.x, at.y), colour);
++        }
++        Ok(())
++    }
++}
++
++/// Drops every pixel: the tallest picture has too many to keep.
++struct Nowhere;
++
++impl Dimensions for Nowhere {
++    fn bounding_box(&self) -> Rectangle {
++        Rectangle::new(Point::new_equal(-(1 << 21)), Size::new_equal(1 << 22))
++    }
++}
++
++impl DrawTarget for Nowhere {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        _: I,
++    ) -> Result<(), Self::Error> {
++        Ok(())
++    }
++
++    fn fill_solid(&mut self, _: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
++        Ok(())
++    }
++}
++
++fn series(points: &[(f32, f32)]) -> StaticDataSeries<Point2D, 256> {
++    let mut data = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    data
++}
++
++fn draw<T>(chart: &T, points: &[(f32, f32)], size: Size, origin: Point) -> Picture
++where
++    T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
++{
++    let mut picture = Picture {
++        origin,
++        pixels: BTreeMap::new(),
++    };
++    chart
++        .draw(
++            &series(points),
++            &ChartConfig {
++                margins: Margins::all(0),
++                ..ChartConfig::default()
++            },
++            Rectangle::new(origin, size),
++            &mut picture,
++        )
++        .unwrap();
++    picture
++}
++
++/// Number of pixels that differ between the chart at (0, 0) and at `origin`.
++fn difference<T>(chart: &T, points: &[(f32, f32)], size: Size, origin: Point) -> usize
++where
++    T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
++{
++    let expected = draw(chart, points, size, Point::zero()).pixels;
++    let moved = draw(chart, points, size, origin).pixels;
++    assert!(!expected.is_empty(), "nothing drawn");
++    let lost = expected.iter().filter(|(at, c)| moved.get(at) != Some(c));
++    let added = moved.keys().filter(|at| !expected.contains_key(at));
++    lost.count() + added.count()
++}
++
++fn line(smooth: bool) -> LineChart<Rgb565> {
++    LineChart::builder()
++        .line_color(Rgb565::RED)
++        .fill_area(Rgb565::RED)
++        .smooth(smooth)
++        .build()
++        .unwrap()
++}
++
++/// The number of differing pixels at every place where there are any.
++fn differences<T>(chart: &T, points: &[(f32, f32)], size: Size) -> Vec<(Point, usize)>
++where
++    T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
++{
++    PLACES
++        .into_iter()
++        .map(|place| (place, difference(chart, points, size, place)))
++        .filter(|&(_, pixels)| pixels > 0)
++        .collect()
++}
++
++#[test]
++fn a_rising_line_is_filled_alike_everywhere() {
++    let points = [(0.0, 0.0), (1.0, 1.0)];
++    assert_eq!(differences(&line(false), &points, Size::new(3, 2)), []);
++}
++
++/// The line turns back in x. This shows the fault only where every pass of the
++/// line over a column is filled.
++#[test]
++fn a_line_that_turns_back_is_filled_alike_everywhere() {
++    let points = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)];
++    assert_eq!(differences(&line(false), &points, Size::new(5, 3)), []);
++}
++
++/// A reproducible sequence of numbers below `n` (xorshift).
++struct Random(u32);
++
++impl Random {
++    fn below(&mut self, n: u32) -> u32 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 17;
++        self.0 ^= self.0 << 5;
++        self.0 % n
++    }
++}
++
++/// 3 to 8 points, in the order of x in two of three cases.
++fn random_points(random: &mut Random) -> Vec<(f32, f32)> {
++    let count = 3 + random.below(6);
++    let mut points: Vec<(f32, f32)> = (0..count)
++        .map(|_| (random.below(40) as f32, random.below(100) as f32))
++        .collect();
++    if random.below(3) > 0 {
++        points.sort_by(|a, b| a.0.total_cmp(&b.0));
++    }
++    points
++}
++
++/// Leaves a plot area within the default margins, which a curve chart uses.
++fn random_size(random: &mut Random) -> Size {
++    Size::new(26 + random.below(50), 24 + random.below(40))
++}
++
++const RANDOM_CASES: usize = 40;
++
++/// Draws random data with `chart` and lists the cases that differ somewhere.
++fn random_failures<T>(chart: &T, seed: u32) -> Vec<(usize, Vec<(Point, usize)>)>
++where
++    T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
++{
++    let mut random = Random(seed);
++    (0..RANDOM_CASES)
++        .map(|case| {
++            let points = random_points(&mut random);
++            (case, differences(chart, &points, random_size(&mut random)))
++        })
++        .filter(|(_, differences)| !differences.is_empty())
++        .collect()
++}
++
++#[test]
++fn random_lines_are_filled_alike_everywhere() {
++    assert_eq!(random_failures(&line(false), 595), []);
++}
++
++#[test]
++fn random_smoothed_lines_are_filled_alike_everywhere() {
++    assert_eq!(random_failures(&line(true), 596), []);
++}
++
++#[test]
++fn random_curves_are_filled_alike_everywhere() {
++    let chart = CurveChart::builder()
++        .interpolation_type(InterpolationType::CatmullRom)
++        .line_color(Rgb565::RED)
++        .fill_area(Rgb565::BLUE)
++        .build()
++        .unwrap();
++    assert_eq!(random_failures(&chart, 597), []);
++}
++
++/// Data far outside the axes, in the tallest viewport that is drawn: the
++/// longest segments there are must not overflow, and the picture still must
++/// not depend on the place.
++#[test]
++fn the_longest_segments_do_not_overflow() {
++    let axis = |orientation, position| {
++        LinearAxisBuilder::new(orientation, position)
++            .range(0.0, 1.0)
++            .build()
++            .unwrap()
++    };
++    let chart = LineChart::builder()
++        .margins(Margins::all(0))
++        .line_color(Rgb565::RED)
++        .fill_area(Rgb565::RED)
++        .with_x_axis(axis(AxisOrientation::Horizontal, AxisPosition::Bottom))
++        .with_y_axis(axis(AxisOrientation::Vertical, AxisPosition::Left))
++        .build()
++        .unwrap();
++    let points = [(-1e30, -1e30), (1e30, 1e30), (-1e30, 1e30), (1e30, -1e30)];
++    assert_eq!(differences(&chart, &points, Size::new(9, 9)), []);
++    let tallest = Rectangle::new(Point::new(0, -(1 << 20)), Size::new(9, 1 << 20));
++    chart
++        .draw(&series(&points), chart.config(), tallest, &mut Nowhere)
++        .unwrap();
++}
+diff --git a/tests/chart_metamorphic.rs b/tests/chart_metamorphic.rs
+index dc688dfa..d9a1d8c8 100644
+--- a/tests/chart_metamorphic.rs
++++ b/tests/chart_metamorphic.rs
+@@ -463,7 +463,6 @@ mod line {
+         metamorphic!(FILLED);
+ 
+         #[test]
+-        #[ignore = "area fill rounds y toward zero, so it differs by a pixel at negative y"]
+         fn translation_to_negative_coordinates() {
+             check_translation(FILLED, SIZES_AT_NEGATIVE, &NEGATIVE);
+         }
+@@ -698,7 +697,6 @@ mod curve {
+         );
+ 
+         #[test]
+-        #[ignore = "area fill rounds y toward zero, so it differs by a pixel at negative y"]
+         fn translation_to_negative_coordinates() {
+             check_translation(FILLED, SIZES_AT_NEGATIVE, &NEGATIVE);
+         }
