@@ -1,0 +1,61 @@
+diff --git a/src/math/backends.rs b/src/math/backends.rs
+index 84e31b2..fbbf608 100644
+--- a/src/math/backends.rs
++++ b/src/math/backends.rs
+@@ -68,10 +68,10 @@ impl MathBackend<f32> for FloatingPointBackend {
+     #[inline]
+     fn sin(&self, x: f32) -> f32 {
+-        micromath::F32Ext::sin(x)
++        micromath::F32Ext::sin(within_a_turn(x))
+     }
+ 
+     #[inline]
+     fn cos(&self, x: f32) -> f32 {
+-        micromath::F32Ext::cos(x)
++        micromath::F32Ext::cos(within_a_turn(x))
+     }
+ 
+@@ -97,4 +97,43 @@ impl MathBackend<f32> for FloatingPointBackend {
+ }
+ 
++/// `x` reduced to half a turn either way if it is so large that micromath's own
++/// reduction in `f32` is off by more than its documented 0.002.
++///
++/// `x` is a 24-bit integer times a power of two. That integer times the bits of
++/// 1/(2 pi) from there on gives the turns; whole turns drop out as overflow. So
++/// this is exact to about 2^-32 turns for every `f32`.
++#[cfg(feature = "floating-point")]
++fn within_a_turn(x: f32) -> f32 {
++    /// 32 zero bits, then the first 192 bits of 1/(2 pi).
++    const TURNS_PER_RADIAN: [u32; 7] = [
++        0,
++        0x28be_60db,
++        0x9391_054a,
++        0x7f09_d5f4,
++        0x7d4d_3770,
++        0x36d8_a566,
++        0x4f10_e410,
++    ];
++    if x.is_infinite() {
++        return f32::NAN;
++    }
++    if x.is_nan() || x.abs() <= 4096.0 {
++        return x;
++    }
++    let mantissa = u64::from(x.to_bits() & 0x007f_ffff | 0x0080_0000);
++    // Bits that only give whole turns: 21 above 4096, 136 for the largest f32.
++    let skip = (x.to_bits() >> 23 & 0xff) as usize - 118;
++    let word = |i: usize| u64::from(TURNS_PER_RADIAN[skip / 32 + i]);
++    let shift = skip % 32;
++    let bits = (word(0) << 32 | word(1)) << shift | word(2) << shift >> 32;
++    let turns = (mantissa.wrapping_mul(bits) >> 32) as i32;
++    let angle = turns as f32 * (core::f32::consts::TAU / 4_294_967_296.0);
++    if x < 0.0 {
++        -angle
++    } else {
++        angle
++    }
++}
++
+ /// Libm backend for floating-point operations
+ #[cfg(feature = "libm-math")]

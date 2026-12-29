@@ -108,6 +108,8 @@ case "$target_dir" in
     *) target_dir="$PWD/$target_dir" ;;
 esac
 export CARGO_TARGET_DIR="$target_dir"
+# Debug info and incremental data take disk space and change no result.
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 cd "$repo_root"
 
 step="1/5 package contents"
@@ -118,10 +120,10 @@ cargo metadata --locked --format-version 1 >/dev/null ||
 cargo package --list "${allow_dirty[@]}" >"$work/list.txt"
 
 # Extended regular expressions over the paths of the list.
-unwanted='(^|/)\.gitignore$'
+unwanted='(^|/)(\.gitignore|lcov\.info)$'
 unwanted+='|^docs/(BENCHMARK_TRACKING|CONTRIBUTING|FEATURE_SWEEP|STACK_AND_DRAW_CALLS|STACK_DATA_PATHS|API_REVIEW)\.md$'
 unwanted+='|^(ROADMAP\.md|deny\.toml)$'
-unwanted+='|^(\.github|hardware|scripts|docs/api|docs/assets)/'
+unwanted+='|^(\.github|hardware|scripts|coverage_report|docs/api|docs/assets|docs/changelog\.d)/'
 
 problems=0
 # Not in a process substitution: a failure of grep there would be lost.
@@ -139,8 +141,8 @@ for file in README.md LICENSE-MIT LICENSE-APACHE docs/CHANGELOG.md docs/MIGRATIO
     fi
 done
 for dir in examples tests benches; do
-    if ! grep -q "^$dir/" "$work/list.txt"; then
-        echo "  missing from the package: every file under $dir/" >&2
+    if ! grep -q "^$dir/.*\.rs$" "$work/list.txt"; then
+        echo "  missing from the package: every Rust file under $dir/" >&2
         problems=$((problems + 1))
     fi
 done
@@ -153,12 +155,12 @@ fi
 step="2/5 package size"
 echo "== $step =="
 # The package ID ends in "#0.4.0" or "#name@0.4.0".
-version="$(cargo pkgid)"
+version="$(cargo pkgid --locked)"
 version="${version##*[#@]}"
 name="embedded-charts-$version"
 archive="$CARGO_TARGET_DIR/package/$name.crate"
 rm -f "$archive"
-cargo package --no-verify "${allow_dirty[@]}"
+cargo package --locked --no-verify "${allow_dirty[@]}"
 [ -f "$archive" ] || fail "cargo package did not write $archive"
 size="$(wc -c <"$archive")"
 count="$(tar -tzf "$archive" | wc -l)"

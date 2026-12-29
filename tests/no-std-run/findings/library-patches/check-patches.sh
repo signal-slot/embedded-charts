@@ -40,8 +40,6 @@ patches=(
     "2|02-nice-bounds-zero|nice_bounds_zero_probe|not-libm"
     "3|03-median-nan|aggregation_median_nan|all"
     "4|04-nice-range-cuts-data|axes_nice_range|no-float"
-    "5|05-linear-scale-span|axis_scales_span|all"
-    "6|06-log-scale-same-logarithm|axis_scales_log_range|all"
     "7|07-gauge-comments|-|-"
     "8|08-clip-line-test-only|render_clip_line_extremes|all"
     "9|09-frame-clock-test-only|render_frame_clock_overflow|all"

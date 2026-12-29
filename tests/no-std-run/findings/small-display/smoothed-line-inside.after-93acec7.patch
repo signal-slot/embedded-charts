@@ -1,0 +1,114 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 99b76d7..94b25a0 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1694,6 +1694,9 @@ where
+             if segments * u64::from(self.style.smooth_subdivisions.max(1)) + 1 > 256 {
+                 return Err(ChartError::MemoryFull);
+             }
++            // The spline swings past the data between two points (by up to an
++            // eighth of their distance), which narrow margins do not hold.
++            let target = &mut target.clipped(&viewport);
+             // The smoothing buffers live in their own frame, so they only
+             // cost stack when smoothing is on.
+             Self::draw_smoothed(self.style, points, &mapping, anti_alias.is_none(), target)?;
+diff --git a/tests/smoothed_line_inside_viewport.rs b/tests/smoothed_line_inside_viewport.rs
+new file mode 100644
+index 0000000..22ea64f
+--- /dev/null
++++ b/tests/smoothed_line_inside_viewport.rs
+@@ -0,0 +1,94 @@
++//! A smoothed line that swings past its data does not leave its viewport.
++
++#![cfg(feature = "line")]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{prelude::*, primitives::Rectangle};
++
++/// A display that keeps where every pixel was written.
++struct Pixels(Vec<Point>);
++
++impl OriginDimensions for Pixels {
++    fn size(&self) -> Size {
++        Size::new(300, 200)
++    }
++}
++
++impl DrawTarget for Pixels {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        self.0.extend(pixels.into_iter().map(|p| p.0));
++        Ok(())
++    }
++}
++
++/// Sizes of small displays, away from the edges of the target.
++fn panels() -> impl Iterator<Item = Rectangle> {
++    [(128, 64), (128, 32), (96, 64), (72, 40), (64, 48), (96, 16)]
++        .map(|(w, h)| Rectangle::new(Point::new(60, 50), Size::new(w, h)))
++        .into_iter()
++}
++
++#[track_caller]
++fn assert_inside(panel: Rectangle, target: &Pixels) {
++    let outside: Vec<_> = target.0.iter().filter(|p| !panel.contains(**p)).collect();
++    assert!(outside.is_empty(), "{panel:?}: outside: {outside:?}");
++    assert!(!target.0.is_empty(), "{panel:?}: nothing drawn");
++}
++
++#[test]
++fn a_smoothed_line_that_swings_past_its_data_stays_inside_its_panel() {
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for (i, y) in [0.0, 100.0, 100.0, 0.0, 0.0, 100.0].into_iter().enumerate() {
++        data.push(Point2D::new(i as f32, y)).unwrap();
++    }
++    for panel in panels() {
++        for (margin, filled) in [(0, false), (1, false), (0, true)] {
++            let mut builder = LineChart::builder()
++                .line_color(Rgb565::BLUE)
++                .smooth(true)
++                .margins(Margins::all(margin));
++            if filled {
++                builder = builder.fill_area(Rgb565::GREEN);
++            }
++            let chart = builder.build().unwrap();
++            let mut target = Pixels(Vec::new());
++            chart
++                .draw(&data, chart.config(), panel, &mut target)
++                .unwrap();
++            assert_inside(panel, &target);
++        }
++    }
++}
++
++#[cfg(feature = "anti-aliasing")]
++#[test]
++fn an_anti_aliased_smoothed_line_stays_inside_its_panel() {
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for (i, y) in [0.0, 100.0, 100.0, 0.0, 0.0, 100.0].into_iter().enumerate() {
++        data.push(Point2D::new(i as f32, y)).unwrap();
++    }
++    for panel in panels() {
++        for filled in [false, true] {
++            let mut builder = LineChart::builder()
++                .line_color(Rgb565::BLUE)
++                .smooth(true)
++                .anti_alias(Rgb565::BLACK)
++                .margins(Margins::all(0));
++            if filled {
++                builder = builder.fill_area(Rgb565::GREEN);
++            }
++            let chart = builder.build().unwrap();
++            let mut target = Pixels(Vec::new());
++            chart
++                .draw(&data, chart.config(), panel, &mut target)
++                .unwrap();
++            assert_inside(panel, &target);
++        }
++    }
++}

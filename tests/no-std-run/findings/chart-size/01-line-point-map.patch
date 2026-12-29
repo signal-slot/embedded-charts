@@ -1,6 +1,6 @@
 --- a/src/chart/line.rs
 +++ b/src/chart/line.rs
-@@ -483,26 +483,19 @@
+@@ -482,26 +482,19 @@ where
      }
  }
  
@@ -36,32 +36,31 @@
 +}
  
 +impl PointMap {
-     /// Transform data coordinates to screen coordinates using math abstraction
-     pub(super) fn transform_point<P>(
-         &self,
-@@ -520,9 +513,7 @@
-         let data_y = point.y().into().to_number();
- 
-         // Use axis ranges if available, otherwise fall back to data bounds
--        let (min_x, max_x) = if let Some(ref x_axis) = self.chart.x_axis {
--            let axis_min: f32 = x_axis.min();
--            let axis_max: f32 = x_axis.max();
-+        let (min_x, max_x) = if let Some((axis_min, axis_max)) = self.x_range {
-             (axis_min.to_number(), axis_max.to_number())
-         } else {
-             (
-@@ -531,9 +522,7 @@
-             )
+     /// Position of `point` within the axis ranges, or the data bounds, as
+     /// fractions of each range; `0.5` for an empty range.
+     ///
+@@ -524,14 +517,12 @@ where
          };
  
--        let (min_y, max_y) = if let Some(ref y_axis) = self.chart.y_axis {
--            let axis_min: f32 = y_axis.min();
--            let axis_max: f32 = y_axis.max();
-+        let (min_y, max_y) = if let Some((axis_min, axis_max)) = self.y_range {
-             (axis_min.to_number(), axis_max.to_number())
-         } else {
-             (
-@@ -601,6 +590,48 @@
+         // Use axis ranges if available, otherwise fall back to data bounds
+-        let (min_x, max_x) = match self.chart.x_axis {
+-            Some(ref x_axis) => (x_axis.min(), x_axis.max()),
+-            None => (data_bounds.min_x.into(), data_bounds.max_x.into()),
+-        };
+-        let (min_y, max_y) = match self.chart.y_axis {
+-            Some(ref y_axis) => (y_axis.min(), y_axis.max()),
+-            None => (data_bounds.min_y.into(), data_bounds.max_y.into()),
+-        };
++        let (min_x, max_x) = self
++            .x_range
++            .unwrap_or_else(|| (data_bounds.min_x.into(), data_bounds.max_x.into()));
++        let (min_y, max_y) = self
++            .y_range
++            .unwrap_or_else(|| (data_bounds.min_y.into(), data_bounds.max_y.into()));
+ 
+         (
+             fraction(point.x().into(), min_x, max_x),
+@@ -588,6 +579,48 @@ where
  
          Point::new(screen_x.clamp(x_lo, x_hi), screen_y.clamp(y_lo, y_hi))
      }
@@ -101,8 +100,8 @@
 +    ) -> Point
 +    where
 +        P: DataPoint,
-+        P::X: NumericConversion<P::X> + Into<f32> + Copy,
-+        P::Y: NumericConversion<P::Y> + Into<f32> + Copy,
++        P::X: Into<f32> + Copy,
++        P::Y: Into<f32> + Copy,
 +    {
 +        self.point_map()
 +            .transform_point(point, data_bounds, viewport)
@@ -110,7 +109,16 @@
  
      /// [`Self::transform_point`] without the final rounding, for
      /// sub-pixel-accurate anti-aliased rendering.
-@@ -661,9 +692,8 @@
+@@ -603,7 +636,7 @@ where
+         P::X: Into<f32> + Copy,
+         P::Y: Into<f32> + Copy,
+     {
+-        let (norm_x, norm_y) = self.normalize(point, data_bounds);
++        let (norm_x, norm_y) = self.point_map().normalize(point, data_bounds);
+         let draw_area = self.margins.apply_to(viewport);
+ 
+         let screen_x = draw_area.top_left.x as f32 + norm_x * (draw_area.size.width as f32 - 1.0);
+@@ -619,9 +652,8 @@ where
  
      /// Draw markers at data points
      fn draw_markers<D>(
@@ -121,7 +129,7 @@
          data: &[crate::data::point::Point2D],
          data_bounds: &DataBounds<f32, f32>,
          viewport: Rectangle,
-@@ -675,7 +705,7 @@
+@@ -633,7 +665,7 @@ where
          if let Some(marker_style) = &style.markers {
              if marker_style.visible {
                  for point in data {
@@ -130,7 +138,7 @@
                      Self::draw_marker(screen_point, marker_style, target)?;
                  }
              }
-@@ -723,9 +753,8 @@
+@@ -681,9 +713,8 @@ where
      #[inline(never)]
      #[allow(clippy::too_many_arguments)]
      fn draw_smoothed<D>(
@@ -141,7 +149,7 @@
          data: &[crate::data::point::Point2D],
          data_bounds: &DataBounds<f32, f32>,
          viewport: Rectangle,
-@@ -758,11 +787,11 @@
+@@ -716,11 +747,11 @@ where
          }
  
          let to_screen =
@@ -155,7 +163,7 @@
                      || curve.clone().map(to_screen),
                      fill_color,
                      viewport,
-@@ -1026,9 +1055,9 @@
+@@ -984,9 +1015,9 @@ where
          // Lines, area fill and markers are drawn while iterating over the
          // data: no screen-point buffer and no copy of the series, so the
          // draw path's stack use does not grow with the series capacity.
@@ -168,7 +176,7 @@
  
          #[cfg(feature = "anti-aliasing")]
          let anti_alias = self.style.anti_alias.as_ref();
-@@ -1039,9 +1068,8 @@
+@@ -997,9 +1028,8 @@ where
              // The smoothing buffers live in their own frame, so they only
              // cost stack when smoothing is on.
              Self::draw_smoothed(
@@ -179,7 +187,7 @@
                  points,
                  &data_bounds,
                  viewport,
-@@ -1052,7 +1080,7 @@
+@@ -1010,7 +1040,7 @@ where
              if self.style.fill_area {
                  if let Some(fill_color) = self.style.fill_color {
                      Self::draw_area_fill(
@@ -188,7 +196,7 @@
                          || points.iter().map(to_screen),
                          fill_color,
                          viewport,
-@@ -1082,9 +1110,8 @@
+@@ -1040,9 +1070,8 @@ where
  
          // Draw markers
          Self::draw_markers(

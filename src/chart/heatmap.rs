@@ -324,8 +324,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
             return 0.5;
         }
         if span.is_infinite() {
-            // Halved operands cannot overflow for finite bounds.
-            return clamp01((value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5));
+            // Halved operands cannot overflow for finite bounds. The divisor is
+            // hidden from the compiler, which would turn the divisions into
+            // multiplications (with equal results) and link the software float
+            // multiply, about 0.5 KB on Cortex-M0, only for this rare case.
+            let two = core::hint::black_box(2.0f32);
+            let low = min / two;
+            return clamp01((value / two - low) / (max / two - low));
         }
         clamp01((value - min) / span)
     }
@@ -376,8 +381,10 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// if set, has been painted by then. If no cell fits, it returns `Ok`
     /// without needing a range.
     ///
-    /// A cell that reaches past `i32::MAX` is left out, and so is the
-    /// background if the viewport does; this alone is not an error.
+    /// A cell that reaches past `i32::MAX` is left out; this alone is not an
+    /// error. The background of a viewport that ends past `i32::MAX` is cut off
+    /// there. On a side longer than `i32::MAX` it also starts no earlier than
+    /// the target's [`bounding_box`](Dimensions::bounding_box).
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,
@@ -387,10 +394,12 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     where
         D: DrawTarget<Color = C>,
     {
-        let vp_fits = (viewport.top_left.x as i64 + viewport.size.width as i64) <= i32::MAX as i64
-            && (viewport.top_left.y as i64 + viewport.size.height as i64) <= i32::MAX as i64;
-        if let (Some(bg), true) = (self.style.background, vp_fits) {
-            viewport
+        if let Some(bg) = self.style.background {
+            let screen = target.bounding_box().top_left;
+            let (corner, size) = (viewport.top_left, viewport.size);
+            let (x, width) = fill_span(corner.x, size.width, screen.x);
+            let (y, height) = fill_span(corner.y, size.height, screen.y);
+            Rectangle::new(Point::new(x, y), Size::new(width, height))
                 .into_styled(PrimitiveStyleBuilder::new().fill_color(bg).build())
                 .draw(target)
                 .map_err(|_| ChartError::RenderingError)?;
@@ -438,21 +447,40 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                     continue;
                 }
                 let pos = Point::new(x as i32, y as i32);
-                let mut style = PrimitiveStyleBuilder::new().fill_color(color);
-                if let Some((bc, bw)) = self.style.border {
-                    style = style
-                        .stroke_color(bc)
-                        .stroke_width(bw)
-                        .stroke_alignment(StrokeAlignment::Inside);
-                }
-                Rectangle::new(pos, cell)
-                    .into_styled(style.build())
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                let rect = Rectangle::new(pos, cell);
+                let drawn = match self.style.border {
+                    // What a fill-only style draws, without the border code.
+                    None => target.fill_solid(&rect, color),
+                    Some((bc, bw)) => rect
+                        .into_styled(
+                            PrimitiveStyleBuilder::new()
+                                .fill_color(color)
+                                .stroke_color(bc)
+                                .stroke_width(bw)
+                                .stroke_alignment(StrokeAlignment::Inside)
+                                .build(),
+                        )
+                        .draw(target),
+                };
+                drawn.map_err(|_| ChartError::RenderingError)?;
             }
         }
         Ok(())
     }
+}
+
+/// The part of the `len` pixels from `start` that embedded-graphics can add up
+/// in `i32`: it ends at `i32::MAX`, and one still too long starts no earlier
+/// than the target, at `screen`.
+fn fill_span(start: i32, len: u32, screen: i32) -> (i32, u32) {
+    const MAX: i64 = i32::MAX as i64;
+    let end = (start as i64 + len as i64).min(MAX);
+    let start = if len as i64 > MAX {
+        start.max(screen)
+    } else {
+        start
+    };
+    (start, (end - start as i64).clamp(0, MAX) as u32)
 }
 
 /// Builder for [`HeatmapChart`].

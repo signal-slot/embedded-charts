@@ -5,6 +5,19 @@ edition = "2021"
 publish = false
 description = "Samples arrive in a SysTick interrupt while charts are drawn: an emulated Cortex-M image and the host program that replays its sample counts"
 
+# Neither target has tests. Without this, `cargo clippy --all-targets` and
+# `cargo test` also build a test harness of each, which the bare-metal targets
+# cannot.
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "interrupts"
+path = "src/main.rs"
+test = false
+bench = false
+
 # `std`, `alloc` and `no_std` of embedded-charts stay off, on the host too: with
 # `std` or `no_std` the library always uses the floating-point backend.
 # `animations` contains the streaming buffer.

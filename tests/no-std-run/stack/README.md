@@ -1,0 +1,109 @@
+# stack
+
+Fails when a chart or data path of embedded-charts needs more stack than its
+budget on an emulated Cortex-M0 build or on emulated RISC-V.
+
+The `tests/stack-usage*` images measure on a Cortex-M33 (`mps2-an505`), include
+the caller's data in their figures and compare only three charts with stored
+values. This check adds the two instruction sets without an FPU that they do not
+cover, a budget for every operation, figures without the caller's data, and a
+comparison of every result with the host.
+
+```sh
+bash tests/no-std-run/stack/check.sh                          # floating-point, integer-math, fixed-point
+bash tests/no-std-run/stack/check.sh libm-math cordic-math    # only these
+bash tests/no-std-run/stack/check.sh --help                   # options, exit status, where QEMU comes from
+bash tests/no-std-run/stack/selftest.sh                       # does the check find faults?
+```
+
+**These are emulator results, not on-board measurements.** The targets are:
+
+| Target | Machine |
+| --- | --- |
+| `thumbv6m-none-eabi` | `qemu-system-arm`, `mps2-an385`: a Cortex-M3 that runs Cortex-M0 code |
+| `riscv32imac-unknown-none-elf` | `qemu-system-riscv32`, `virt` |
+
+QEMU 8.2.2 was used. The script ends with status 2 if it finds no emulator and
+cannot fetch one.
+
+## What is measured
+
+`src/ops.rs` lists the operations: every chart type, a line chart with axes, grid
+and legend, a 2x2 dashboard, and five data paths. The charts and inputs are those
+of the `tests/stack-usage*` images, except that `error_bars` draws no line chart
+under the bars, which would hide their own use.
+
+The caller owns the data, the outputs and the 128x64 one-bit frame. A figure
+therefore shows what the library uses, including the chart that the operation
+builds, but not a series that an application keeps on its stack:
+`StaticDataSeries<Point2D, 256>` alone is 2092 bytes.
+
+A picture's checksum covers the frame, that of a data path all output points
+(and the bounds, for the ring and streaming buffers). The same program built for
+the host prints the expected values in the same run; none is stored. A drawing
+fix therefore does not break the check unless it costs stack.
+
+## Method
+
+`stack_peak`, an assembly routine per architecture (`src/an385.rs`,
+`src/virt.rs`), fills 512 KiB below the stack pointer with a pattern, calls the
+operation, and searches upwards from the bottom for the lowest changed word. The
+image panics if less than 1 KiB of the region is left. No interrupt is enabled.
+
+- Every figure includes the call itself (`empty` below).
+- Space that is reserved but never written is not seen.
+- The profile in `Cargo.toml` is part of the measurement: with
+  `codegen-units = 16`, cargo's default, some figures are up to 2 KB higher. The
+  script clears `RUSTFLAGS` and the `CARGO_PROFILE_*` variables.
+
+Each image first measures functions of known depth, and the script checks them:
+
+| Probe | thumbv6m | riscv32imac | Required |
+| --- | --: | --: | --- |
+| `write_N`: one word N bytes down, N = 4 to 400000 | N | N | N |
+| `write_523776`: inside the last 1 KiB | overflow | overflow | overflow |
+| `array_1024`: a function with a 1024-byte array | 1084 | 1052 | 1024 to 1152 |
+| `empty`: a function that does nothing | 24 | 8 | |
+
+Every image runs twice, and the two outputs must be identical.
+
+## Budgets
+
+`budgets.txt` has one budget per operation, valid for both targets and all five
+backends: the largest value plus 10 percent or 128 bytes, whichever is more,
+rounded up to a multiple of 8. An unrelated change to the code can move a figure
+by up to 100 bytes, and so can another compiler; the margin is for that.
+
+To change a budget, run the check with all five backends, take the `largest`
+column and apply the same rule:
+
+```sh
+bash tests/no-std-run/stack/check.sh floating-point integer-math fixed-point libm-math cordic-math
+```
+
+- **Lower** it when a change has reduced the use, so that the gain cannot be lost
+  unnoticed. The script prints a note when a budget is far above the largest
+  value; it does not fail.
+- **Raise** it only when the extra stack is wanted, and say why in the commit.
+- A new operation needs an entry in `OPS` and a line in `budgets.txt`; the check
+  fails while one of them is missing.
+
+The budgets were measured with rustc 1.100.1. They hold for
+current stable Rust: with 1.88.0 the checksums also match, but the gauge (3204
+bytes), the dashboard (3340) and the line chart with axes, grid and legend (3048)
+need more than their budgets.
+
+## Self-test
+
+`selftest.sh` shows that `check.sh` fails, with the expected lines and no others,
+for a budget one byte too low, an operation missing from the output or the budget
+file, a budget without an operation, a changed checksum, a panic, a timeout, a
+failed build with an old image in place, and a missing emulator. The faulty
+images are built through the features `fault-*`, which are off by default.
+
+## Run time
+
+On 4 cores: about 40 seconds for the three default backends after a clean, 80 to
+115 seconds for all five, under a second when nothing has to be built, and about
+30 seconds for the self-test with the programs already built. The emulator needs
+less than 0.2 seconds per target and backend.

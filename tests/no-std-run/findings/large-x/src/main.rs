@@ -1,8 +1,9 @@
 //! Where does a long-running stream stop being drawn correctly?
 //!
 //! `large-x chart` draws a line chart of a sliding window while the sample
-//! number grows. `large-x wrap` runs the streaming buffer and source across the
-//! wrap of their internal microsecond counter. Only the public API is used.
+//! number grows. `large-x wrap` is a long run of the streaming buffer and source,
+//! past push 4294968, where an internal microsecond counter used to wrap (the
+//! counter is gone). Only the public API is used.
 
 use core::convert::Infallible;
 use embedded_charts::data::bounds::calculate_bounds;
@@ -344,14 +345,9 @@ fn chart() {
     }
 }
 
-/// The value of the library's private microsecond counter before sample number
-/// `pushed` is stored, computed as src/data/streaming.rs does.
-fn counter_us(pushed: u64) -> u32 {
-    (pushed as u32).wrapping_mul(1000)
-}
-
 fn wrap() {
-    /// First push count whose counter value no longer fits in `u32`.
+    /// Push count at which the removed counter (pushes times 1000) passed
+    /// `u32::MAX`.
     const WRAP: u64 = (1u64 << 32) / 1000 + 1;
     const PUSHES: u64 = WRAP + 100_000;
 
@@ -370,7 +366,8 @@ fn wrap() {
         stamped.push_with_timestamp(point, k as u32).unwrap();
         for m in [buffer.metrics(), source.metrics(), stamped.metrics()] {
             assert_eq!(m.total_points, k + 1);
-            assert_eq!(m.dropped_points, 0);
+            // Points that a newer one overwrote in the full buffer count too.
+            assert_eq!(m.dropped_points, (k + 1).saturating_sub(N as u64));
             latency = (
                 latency.0.min(m.avg_latency_us),
                 latency.1.max(m.avg_latency_us),
@@ -394,10 +391,10 @@ fn wrap() {
         checked += 1;
         if (k + 1).abs_diff(WRAP) <= 2 {
             println!(
-                "AT push={} counter_us={} total_points={} len={} avg_latency_us={}/{} x={}..{} {}",
+                "AT push={} total_points={} dropped_points={} len={} avg_latency_us={}/{} x={}..{} {}",
                 k + 1,
-                counter_us(k),
                 buffer.metrics().total_points,
+                buffer.metrics().dropped_points,
                 buffer.len(),
                 buffer.metrics().avg_latency_us,
                 source.metrics().avg_latency_us,

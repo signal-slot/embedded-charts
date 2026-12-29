@@ -90,10 +90,18 @@ where
     }
 
     /// Expand bounds to include a new point
+    ///
+    /// A point with a NaN coordinate is skipped as a whole, as
+    /// [`calculate_bounds`] does: its other coordinate does not count either.
     pub fn expand_to_include<P>(&mut self, point: &P)
     where
         P: DataPoint<X = X, Y = Y>,
     {
+        // Only NaN differs from itself.
+        #[allow(clippy::eq_op)]
+        if point.x() != point.x() || point.y() != point.y() {
+            return;
+        }
         if point.x() < self.min_x {
             self.min_x = point.x();
         }
@@ -109,24 +117,30 @@ where
     }
 
     /// Merge with another bounds, creating a bounds that contains both
+    ///
+    /// A NaN limit, which only a struct literal can create, is ignored: the
+    /// result takes the other side's limit, whichever side is `self`. It is NaN
+    /// only if that limit is NaN on both sides.
+    // Only NaN differs from itself.
+    #[allow(clippy::eq_op)]
     pub fn merge(&self, other: &Self) -> Self {
         Self {
-            min_x: if self.min_x < other.min_x {
+            min_x: if self.min_x < other.min_x || other.min_x != other.min_x {
                 self.min_x
             } else {
                 other.min_x
             },
-            max_x: if self.max_x > other.max_x {
+            max_x: if self.max_x > other.max_x || other.max_x != other.max_x {
                 self.max_x
             } else {
                 other.max_x
             },
-            min_y: if self.min_y < other.min_y {
+            min_y: if self.min_y < other.min_y || other.min_y != other.min_y {
                 self.min_y
             } else {
                 other.min_y
             },
-            max_y: if self.max_y > other.max_y {
+            max_y: if self.max_y > other.max_y || other.max_y != other.max_y {
                 self.max_y
             } else {
                 other.max_y
@@ -280,7 +294,13 @@ fn pad_axis(min: f32, max: f32, percent: f32) -> (f32, f32) {
     let percent = percent.max(-50.0);
     let width = max - min;
     let padding = if width.is_finite() {
-        width * percent / 100.0
+        let product = width * percent;
+        if product.is_finite() {
+            product / 100.0
+        } else {
+            // Only the intermediate overflows; the padding itself may fit.
+            width * (percent / 100.0)
+        }
     } else {
         // The size overflows `f32`; scale the ends before subtracting.
         max * (percent / 100.0) - min * (percent / 100.0)

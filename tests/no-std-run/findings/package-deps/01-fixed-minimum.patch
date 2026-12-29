@@ -1,0 +1,40 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index ec98ac5..75923d0 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -29,6 +29,7 @@ exclude = [
+     "docs/FEATURE_SWEEP.md",
+     "docs/STACK_AND_DRAW_CALLS.md",
+     "docs/STACK_DATA_PATHS.md",
++    "docs/changelog.d/",
+ ]
+ 
+ [package.metadata.docs.rs]
+diff --git a/scripts/minimal_versions.sh b/scripts/minimal_versions.sh
+index 8fd59b0..9b5d8bc 100755
+--- a/scripts/minimal_versions.sh
++++ b/scripts/minimal_versions.sh
+@@ -2,7 +2,8 @@
+ # Minimal versions: fails when a dependency bound in Cargo.toml is lower than
+ # what works. In a scratch copy of the tracked files the dev-dependencies are
+ # removed and the lowest direct versions are resolved
+-# (`cargo +nightly update -Z direct-minimal-versions`). With Rust 1.88.0 it then
++# (`cargo +nightly update -Z direct-minimal-versions`). With Rust 1.88.0 (or
++# MINIMAL_VERSIONS_TOOLCHAIN) it then
+ #   host   builds the library: default, all features, no backend and each math
+ #          backend alone
+ #   thumb  builds for thumbv6m-none-eabi: no_std, no backend and each backend
+@@ -18,11 +19,12 @@
+ #                        scratch copy only (repeatable), e.g. --with micromath=2.0
+ #   --only PART          run one part: host, thumb, tests, or builds (host+thumb)
+ # Env: MINIMAL_VERSIONS_NIGHTLY  nightly used to resolve (default: nightly)
++#      MINIMAL_VERSIONS_TOOLCHAIN  toolchain that builds and tests (default: 1.88.0)
+ #      CARGO_TARGET_DIR          target dir (default: <repo>/target/minimal-versions)
+ #      TMPDIR                    parent of the scratch copy (default: <repo>/target)
+ set -euo pipefail
+ 
+-TOOLCHAIN=1.88.0
++TOOLCHAIN=${MINIMAL_VERSIONS_TOOLCHAIN:-1.88.0}
+ NIGHTLY=${MINIMAL_VERSIONS_NIGHTLY:-nightly}
+ THUMB=thumbv6m-none-eabi
+ BACKENDS=(floating-point libm-math fixed-point integer-math cordic-math)

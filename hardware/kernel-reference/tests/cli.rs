@@ -1,5 +1,6 @@
-//! Runs the built program. The logs here are HOST OUTPUT that the program
-//! itself produced (then edited by the test); none of them is a board log.
+//! Runs the built program. The logs here are SYNTHETIC: host output that the
+//! program itself produced (then edited by the test); none is a board log.
+//! tests/strict.rs covers what makes `check` refuse a log as a whole.
 
 use std::{
     path::PathBuf,
@@ -7,7 +8,7 @@ use std::{
 };
 
 const BOARDS: [&str; 2] = ["frdm-mcxa153", "m5stack-core-basic"];
-const LABEL: &str = "# HOST OUTPUT of kernel-reference, not a board log\n";
+const LABEL: &str = "# SYNTHETIC test log: host output, not a board log\n";
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kernel-reference"))
@@ -25,7 +26,8 @@ fn own_output(board: &str) -> String {
 fn check(board: &str, name: &str, log: &str) -> (i32, String) {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{board}.log"));
     std::fs::write(&path, format!("{LABEL}{log}")).unwrap();
-    let out = run(&[board, "check", path.to_str().unwrap()]);
+    // The logs here have no chart lines and often not every kernel.
+    let out = run(&[board, "check", "--partial", path.to_str().unwrap()]);
     (
         out.status.code().expect("exit status"),
         String::from_utf8(out.stdout).unwrap(),
@@ -37,6 +39,11 @@ fn field<'a>(line: &'a str, key: &str) -> &'a str {
     line.split_whitespace()
         .find_map(|t| t.strip_prefix(key)?.strip_prefix('='))
         .unwrap_or_else(|| panic!("no {key} in {line}"))
+}
+
+/// One block of one run for each line.
+fn blocks(lines: &str) -> String {
+    lines.lines().map(|l| format!("{l}\nEND n=1\n")).collect()
 }
 
 #[test]
@@ -90,8 +97,8 @@ fn own_output_matches_with_any_line_end_and_other_lines() {
     for board in BOARDS {
         let own = own_output(board);
         let count = own.lines().count();
-        let noise = "READY board=x\nRUN scn=line i=0 fnv=00000000\nRUN board=x draw=0\nEND n=1\n";
-        let log = format!("{noise}{own}");
+        let noise = "READY board=x\nRUN board=x draw=0\nEND\n";
+        let log = format!("{noise}{}", blocks(&own));
         for (name, log) in [
             ("lf", log.clone()),
             ("crlf", log.replace('\n', "\r\n")),
@@ -138,7 +145,7 @@ fn a_changed_lit_count_is_a_diff() {
 fn switches_of_other_kernels_do_not_matter_on_the_frdm() {
     let own = own_output(BOARDS[0]);
     let line = own.lines().next().unwrap().replace("rect=off", "rect=on");
-    let (code, report) = check(BOARDS[0], "leftover", &line);
+    let (code, report) = check(BOARDS[0], "leftover", &blocks(&line));
     assert_eq!(code, 0, "{report}");
 }
 

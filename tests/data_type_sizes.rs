@@ -66,11 +66,11 @@ fn ring_buffer_types() {
     assert_eq!(size_of::<RingBufferEvent>(), 1); // fieldless enum
     assert_size::<RingBufferStats>(32); // 3 x u64 counters + usize peak_usage
 
-    // N x 8-byte Point2D plus 80 bytes: len, write_pos, config, cached bounds,
+    // N x 8-byte Point2D plus 104 bytes: len, write_pos, config, cached bounds,
     // event handler and stats.
-    assert_size::<RingBuffer<Point2D, 16>>(208); // 128 + 80
-    assert_size::<RingBuffer<Point2D, 64>>(592); // 512 + 80
-    assert_size::<RingBuffer<Point2D, 256>>(2128); // 2048 + 80
+    assert_size::<RingBuffer<Point2D, 16>>(232); // 128 + 104
+    assert_size::<RingBuffer<Point2D, 64>>(616); // 512 + 104
+    assert_size::<RingBuffer<Point2D, 256>>(2152); // 2048 + 104
 }
 
 #[test]

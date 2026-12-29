@@ -4,8 +4,12 @@
 //! optionally, in x. The renderer is standalone: it is meant to be drawn on
 //! top of a `LineChart` or scatter chart
 //! that uses the same data bounds, viewport and margins. It maps data to the
-//! screen exactly like `LineChart` does, so the bar centres coincide with the
-//! line vertices.
+//! screen like `LineChart` does, so the bar centres coincide with the line
+//! vertices. With the `fixed-point` and `integer-math` backends `LineChart`
+//! rounds positions more coarsely, so a vertex can be off the bar centre: by
+//! one pixel for data ranges of 10 or more (measured on viewports up to 1000
+//! pixels), and by more for small ranges, with `integer-math` by about 100
+//! pixels for a range of 0.01.
 //!
 //! All storage is heapless and only basic `f32` arithmetic is used, so the
 //! module behaves the same for every math backend.
@@ -38,7 +42,7 @@ fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
         let start = a.max(b);
         let end = (a as i64 + a_len as i64)
             .min(b as i64 + b_len as i64)
-            .min(i32::MAX as i64 + 1);
+            .min(i32::MAX as i64);
         let len = end - start as i64;
         (len > 0).then_some((start, len as u32))
     };
@@ -63,7 +67,8 @@ fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
 /// and drawing both count a NaN or negative extent as 0, on that side only.
 /// An infinite extent is left out of the bounds, and its whisker is drawn to the
 /// viewport edge without a cap (in an axis whose bounds are empty, `max <= min`,
-/// every value is drawn in the middle instead).
+/// every value is drawn in the middle instead, and in a plot area one pixel wide
+/// or high every value is on that pixel).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ErrorValue {
     /// Extent below the value in y (`-lo`)
@@ -191,45 +196,68 @@ impl<const N: usize> ErrorBarData<N> {
         if self.points.is_empty() {
             return Err(ChartError::InsufficientData);
         }
-        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-        let clamp = |v: f32| v.clamp(f32::MIN, f32::MAX);
-        let mut it = self
-            .points
-            .iter()
-            .filter(|p| p.point.x.is_finite() && p.point.y.is_finite());
-        let first = it.next().ok_or(DataError::InsufficientData)?;
-        let ext = |p: &ErrorPoint| {
-            let e = p.error.magnitudes();
-            let (xl, xh) = e.x.unwrap_or((0.0, 0.0));
-            (
-                clamp(p.point.x - finite(xl)),
-                clamp(p.point.x + finite(xh)),
-                clamp(p.point.y - finite(e.y_minus)),
-                clamp(p.point.y + finite(e.y_plus)),
-            )
-        };
-        let (mut min_x, mut max_x, mut min_y, mut max_y) = ext(first);
-        for p in it {
-            let (a, b, c, d) = ext(p);
-            if a < min_x {
-                min_x = a;
-            }
-            if b > max_x {
-                max_x = b;
-            }
-            if c < min_y {
-                min_y = c;
-            }
-            if d > max_y {
-                max_y = d;
-            }
+        let (min_x, max_x) = self.range(false, 0.0);
+        let (min_y, max_y) = self.range(true, 0.0);
+        if min_x > max_x {
+            return Err(DataError::InsufficientData.into());
         }
         Ok(DataBounds {
-            min_x,
-            max_x,
-            min_y,
-            max_y,
+            min_x: min_x.clamp(f32::MIN, f32::MAX),
+            max_x: max_x.clamp(f32::MIN, f32::MAX),
+            min_y: min_y.clamp(f32::MIN, f32::MAX),
+            max_y: max_y.clamp(f32::MIN, f32::MAX),
         })
+    }
+
+    /// Lowest and highest end in y or x, relative to `origin`, which is
+    /// subtracted from the values before the extents are added. The lowest is
+    /// the larger one if no point is finite. An end that overflows is infinite.
+    fn range(&self, in_y: bool, origin: f32) -> (f32, f32) {
+        let finite = |v: f32| mag(if v.is_finite() { v } else { 0.0 });
+        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for p in &self.points {
+            let Point2D { x, y } = p.point;
+            if !(x.is_finite() && y.is_finite()) {
+                continue;
+            }
+            let (mut v, mut e) = (x, p.error.x.unwrap_or((0.0, 0.0)));
+            if in_y {
+                (v, e) = (y, (p.error.y_minus, p.error.y_plus));
+            }
+            let (lo, hi) = e;
+            let v = v - origin;
+            let lo = v - finite(lo);
+            let hi = v + finite(hi);
+            if lo < min {
+                min = lo;
+            }
+            if hi > max {
+                max = hi;
+            }
+        }
+        (min, max)
+    }
+
+    /// Choose the origin for drawing an axis and make its bounds relative to it.
+    ///
+    /// Often `f32` cannot hold the sum of a value and its extent: around 20 its
+    /// steps are 0.000002, a pixel once the plot spans 0.0004. In a range that is
+    /// narrow for its values the origin is therefore the lower bound. Subtracting
+    /// that first is exact there. In other ranges the origin is 0, which leaves
+    /// every position as it is.
+    fn shift(&self, in_y: bool, min: &mut f32, max: &mut f32) -> f32 {
+        let (origin, span) = (*min, *max - *min);
+        if !(span > 0.0 && span * 1024.0 < origin.abs()) {
+            return 0.0;
+        }
+        // Bounds that are those of the data, rounded, stand for the exact ones.
+        // Otherwise the outermost ends could miss the edges of the plot area.
+        let given = (*min, *max);
+        (*min, *max) = (0.0, span);
+        if self.range(in_y, 0.0) == given {
+            (*min, *max) = self.range(in_y, origin);
+        }
+        origin
     }
 }
 
@@ -290,10 +318,13 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         &self.style
     }
 
-    /// Map a data position to the screen exactly as `LineChart` does for the
-    /// same bounds, viewport and margins. The exception is a range wider than
-    /// `f32::MAX` (for example `-f32::MAX..f32::MAX`): it is mapped across the
-    /// plot area here, but `LineChart` does not handle such a range.
+    /// Map a data position to the screen as `LineChart` does for the same
+    /// bounds, viewport and margins (to the pixel, except for the coarser
+    /// `fixed-point` and `integer-math` backends, see the module documentation).
+    /// The other exception is a range wider than `f32::MAX` (for example
+    /// `-f32::MAX..f32::MAX`), or a value further than that from the lower
+    /// bound: both are mapped to scale here, but `LineChart` does not handle
+    /// them.
     pub fn to_screen(
         &self,
         x: f32,
@@ -301,16 +332,29 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         viewport: Rectangle,
         bounds: &DataBounds<f32, f32>,
     ) -> Point {
+        self.end_to_screen((x, 0.0), (y, 0.0), viewport, bounds)
+    }
+
+    /// [`Self::to_screen`] for a value plus a signed extent in each axis. The
+    /// sum may lie beyond the `f32` range.
+    fn end_to_screen(
+        &self,
+        x: (f32, f32),
+        y: (f32, f32),
+        viewport: Rectangle,
+        bounds: &DataBounds<f32, f32>,
+    ) -> Point {
         let area = self.margins.apply_to(viewport);
-        // Position of `v` in `min..max` as a fraction. If the difference of
-        // the bounds overflows, the operands are halved first.
-        let norm = |v: f32, min: f32, max: f32| {
+        // Position of `v + e` in `min..max` as a fraction. If a sum or
+        // difference overflows, all operands are divided by 4 first: at most
+        // three of them are added up. An infinite operand stays infinite.
+        let norm = |(v, e): (f32, f32), min: f32, max: f32| {
             if max > min {
-                let span = max - min;
-                if span.is_finite() {
-                    (v - min) / span
+                let (offset, span) = (v + e - min, max - min);
+                if offset.is_finite() && span.is_finite() {
+                    offset / span
                 } else {
-                    (v / 2.0 - min / 2.0) / (max / 2.0 - min / 2.0)
+                    (v / 4.0 + e / 4.0 - min / 4.0) / (max / 4.0 - min / 4.0)
                 }
             } else {
                 0.5
@@ -363,7 +407,13 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     ///
     /// If any of the four bounds is NaN or infinite, no point can be placed:
     /// nothing is drawn and the result is `Ok`. This holds for
-    /// [`Self::draw`] with configured bounds too.
+    /// [`Self::draw`] with configured bounds too, and for margins that leave no
+    /// plot area.
+    ///
+    /// On an axis where the bounds equal those of [`ErrorBarData::bounds`], the
+    /// outermost ends lie on the edges of the plot area. If the range is only a
+    /// few hundred `f32` steps of the values wide, the centres can then be
+    /// pixels away from [`Self::to_screen`], as `f32` cannot hold these ends.
     ///
     /// # Errors
     ///
@@ -389,6 +439,14 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         {
             return Ok(());
         }
+        let area = self.margins.apply_to(viewport).size;
+        if area.width == 0 || area.height == 0 {
+            return Ok(());
+        }
+        let mut bounds = *b;
+        let ox = data.shift(false, &mut bounds.min_x, &mut bounds.max_x);
+        let oy = data.shift(true, &mut bounds.min_y, &mut bounds.max_y);
+        let bounds = &bounds;
         let width = Self::draw_line_width(self.style.line_width);
         let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
         let vx1 = (vx0 as i64 + viewport.size.width as i64 - 1)
@@ -406,7 +464,12 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         // `Line`, cut to the viewport because the stroke reaches past the
         // centre line. Width 0 draws nothing.
         let fill = |rect: Option<Rectangle>, target: &mut D| -> ChartResult<()> {
-            match rect.and_then(|r| clip_to(r, viewport)) {
+            let mut rect = rect.and_then(|r| clip_to(r, viewport));
+            // embedded-graphics cannot add a longer side to a corner.
+            if rect.is_some_and(|r| r.size.width.max(r.size.height) > i32::MAX as u32) {
+                rect = rect.and_then(|r| clip_to(r, target.bounding_box()));
+            }
+            match rect {
                 Some(rect) => target
                     .fill_solid(&rect, self.style.color)
                     .map_err(|_| ChartError::RenderingError),
@@ -438,14 +501,15 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             if !(p.point.x.is_finite() && p.point.y.is_finite()) {
                 continue;
             }
-            let c = self.to_screen(p.point.x, p.point.y, viewport, bounds);
+            let (x, y) = (p.point.x - ox, p.point.y - oy);
+            let c = self.to_screen(x, y, viewport, bounds);
             if c.x < vx0 || c.x > vx1 || c.y < vy0 || c.y > vy1 {
                 continue;
             }
             let e = p.error.magnitudes();
             // y whisker (screen y grows downwards)
-            let top = self.to_screen(p.point.x, p.point.y + e.y_plus, viewport, bounds);
-            let bot = self.to_screen(p.point.x, p.point.y - e.y_minus, viewport, bounds);
+            let top = self.end_to_screen((x, 0.0), (y, e.y_plus), viewport, bounds);
+            let bot = self.end_to_screen((x, 0.0), (y, -e.y_minus), viewport, bounds);
             let (ty, by) = (top.y.max(vy0).min(vy1), bot.y.min(vy1).max(vy0));
             line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
             if cap {
@@ -457,8 +521,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
                 }
             }
             if let Some((xl, xh)) = e.x {
-                let l = self.to_screen(p.point.x - xl, p.point.y, viewport, bounds);
-                let r = self.to_screen(p.point.x + xh, p.point.y, viewport, bounds);
+                let l = self.end_to_screen((x, -xl), (y, 0.0), viewport, bounds);
+                let r = self.end_to_screen((x, xh), (y, 0.0), viewport, bounds);
                 let (lx, rx) = (l.x.max(vx0).min(vx1), r.x.min(vx1).max(vx0));
                 line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
                 if cap {

@@ -18,10 +18,16 @@
 #   AN385_SELFTEST   for selftest.sh only: panic, hang, checksum or missing
 #                    builds an image with that fault
 #
+# Cargo runs in this directory with an explicit target for both programs, and
+# without the caller's CARGO_BUILD_TARGET, RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS
+# and CDPATH.
+#
 # Exit status: 0 everything matches; 1 a difference, panic, timeout, QEMU error
 # or failed build; 2 wrong usage or no usable QEMU.
 set -euo pipefail
 export LC_ALL=C
+# CDPATH changes where a relative `cd` goes; the others change what is built.
+unset CDPATH CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 
 TARGET=thumbv6m-none-eabi
 ALL_BACKENDS=(floating-point libm-math fixed-point integer-math cordic-math)
@@ -116,19 +122,41 @@ check_backend() {
     local features=$backend${fault:+,selftest-$fault}
     local build=(cargo build --quiet --release --locked --jobs "$cargo_jobs"
         --target-dir "$dir" --no-default-features)
+    local image=$dir/$TARGET/release/no-std-run-an385
+    local host=$dir/$host_triple/release/host
     start=$(now_ms)
-    if ! "${build[@]}" --manifest-path "$here/Cargo.toml" --target "$TARGET" \
-        --features "$features" 2>&1 ||
-        ! "${build[@]}" --manifest-path "$lib/Cargo.toml" --bin host \
-            --features "$backend" 2>&1; then
+    # A build that succeeds but puts its program elsewhere must not leave an
+    # older one to be run. Cargo puts these back even without a rebuild.
+    if ! rm -f "$image" "$host"; then
+        echo "DIFF $backend: cannot delete the old programs"
+        return 1
+    fi
+    # In $here, so that the Cargo configuration and the toolchain do not depend
+    # on the caller's directory.
+    if ! (
+        cd "$here" &&
+            "${build[@]}" --manifest-path "$here/Cargo.toml" --target "$TARGET" \
+                --features "$features" 2>&1 &&
+            "${build[@]}" --manifest-path "$lib/Cargo.toml" --bin host \
+                --target "$host_triple" --features "$backend" 2>&1
+    ); then
         echo "DIFF $backend: the build failed"
         return 1
     fi
     built=$(now_ms)
+    if [ ! -f "$image" ]; then
+        echo "DIFF $backend: the build did not make the image $image"
+        failed=1
+    fi
+    if [ ! -f "$host" ]; then
+        echo "DIFF $backend: the build did not make the host program $host"
+        failed=1
+    fi
+    [ "$failed" -eq 0 ] || return 1
     timeout -k 5 "$qemu_timeout" "${QEMU[@]}" -machine mps2-an385 \
         -display none -monitor none -serial none \
         -semihosting-config enable=on,target=native \
-        -kernel "$dir/$TARGET/release/no-std-run-an385" \
+        -kernel "$image" \
         </dev/null >"$dir/target.txt" 2>&1 || rc=$?
     ran=$(now_ms)
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
@@ -143,7 +171,7 @@ check_backend() {
         tail -n 5 "$dir/target.txt" | sed 's/^/   | /'
     fi
     rc=0
-    "$dir/release/host" >"$dir/host.txt" || rc=$?
+    "$host" >"$dir/host.txt" || rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "DIFF $backend: the host program ended with exit status $rc"
         failed=1
@@ -164,9 +192,13 @@ job() {
 # --- All backends ------------------------------------------------------------
 
 find_qemu
-if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx "$TARGET"; then
-    rustup target add "$TARGET" >&2
+# rustup and rustc in $here too: they must mean the toolchain that builds.
+if command -v rustup >/dev/null &&
+    ! (cd "$here" && rustup target list --installed) | grep -qx "$TARGET"; then
+    (cd "$here" && rustup target add "$TARGET") >&2
 fi
+host_triple=$(cd "$here" && rustc -vV | sed -n 's/^host: //p')
+[ -n "$host_triple" ] || die "rustc -vV names no host target"
 
 # One rustc took 0.35 GB when this was written; 1.5 GB per backend leaves room
 # for its parallel jobs and for more scenarios.

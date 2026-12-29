@@ -338,3 +338,17 @@ fn rect_riscv() {
 fn rect_generic() {
     check_rects(rect::<GenericPlatform>, Match::Order);
 }
+
+// ---------------------------------------------------------------- boundaries
+
+/// `fast_sin` mirrors angles above pi by calling itself. The comparison has to
+/// be strict: pi itself maps to pi, so `>=` would recurse without end.
+#[test]
+fn sin_at_pi_cortex_m0() {
+    use core::f32::consts::{FRAC_PI_2, PI};
+    // 2e-3 is the accuracy that `arm::tests` states for this kernel
+    for x in [PI, -PI] {
+        assert!(CortexM0Platform::fast_sin(x).abs() < 0.002, "sin({x})");
+    }
+    assert!(CortexM0Platform::fast_cos(FRAC_PI_2).abs() < 0.002);
+}

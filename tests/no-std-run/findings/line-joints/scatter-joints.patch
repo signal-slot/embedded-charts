@@ -1,0 +1,365 @@
+diff --git a/src/chart/mod.rs b/src/chart/mod.rs
+index d1d1641..a05361f 100644
+--- a/src/chart/mod.rs
++++ b/src/chart/mod.rs
+@@ -229,7 +229,12 @@
+ // `embedded_charts::chart::<Name>` re-export below (API review D5).
+ #[cfg(feature = "bar")]
+ mod bar;
+-#[cfg(any(feature = "line", feature = "stacked-bars", feature = "stacked-lines"))]
++#[cfg(any(
++    feature = "line",
++    feature = "scatter",
++    feature = "stacked-bars",
++    feature = "stacked-lines"
++))]
+ mod joint;
+ #[cfg(feature = "line")]
+ mod line;
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index b25a70c..9c07110 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -5,6 +5,7 @@
+ //! and collision detection for large datasets.
+ 
+ use crate::axes::traits::Axis;
++use crate::chart::joint::draw_joint;
+ use crate::chart::traits::AxisChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
+ use crate::data::bounds::calculate_bounds;
+@@ -893,7 +894,7 @@ where
+         line_style: PrimitiveStyle<C>,
+         target_bounds: Rectangle,
+         target: &mut D,
+-    ) -> ChartResult<()>
++    ) -> ChartResult<u32>
+     where
+         D: DrawTarget<Color = C>,
+     {
+@@ -918,13 +919,13 @@ where
+                 .iter()
+                 .any(|c| c.unsigned_abs() > LIMIT)
+             {
+-                return Ok(());
++                return Ok(0);
+             }
+             let dx = p1.x as i64 - p2.x as i64;
+             let dy = p1.y as i64 - p2.y as i64;
+             let len2 = dx * dx + dy * dy;
+             if len2 > 1 << 26 {
+-                return Ok(());
++                return Ok(0);
+             }
+             let mut line_style = line_style;
+             while line_style.stroke_width > 1
+@@ -936,12 +937,15 @@ where
+                 .into_styled(line_style)
+                 .draw(target)
+                 .map_err(|_| ChartError::RenderingError)?;
++            // The width that was drawn: 0 stands for no line.
++            return Ok(line_style.stroke_width);
+         }
+-        Ok(())
++        Ok(0)
+     }
+ 
+     /// [`Self::draw_connection_segment`] with the gaps of a dash pattern left
+-    /// out. Returns the pattern's phase at the end of the segment.
++    /// out. Returns the stroke width as well, and the pattern's phase at the end
++    /// of the segment.
+     ///
+     /// Kept out of line so that solid lines do not pay for its stack frame.
+     #[inline(never)]
+@@ -952,13 +956,13 @@ where
+         line_style: PrimitiveStyle<C>,
+         target_bounds: Rectangle,
+         target: &mut D,
+-    ) -> ChartResult<u32>
++    ) -> ChartResult<(u32, u32)>
+     where
+         D: DrawTarget<Color = C>,
+     {
+         let mut dashed = DashedSegment::new(target, p1, p2, dashes, phase);
+-        Self::draw_connection_segment(p1, p2, line_style, target_bounds, &mut dashed)?;
+-        Ok(dashed.end_phase())
++        let width = Self::draw_connection_segment(p1, p2, line_style, target_bounds, &mut dashed)?;
++        Ok((width, dashed.end_phase()))
+     }
+ 
+     /// Connection line style, if connections are enabled
+@@ -1025,10 +1029,13 @@ where
+         // Data position of the last point the line went to, and its screen
+         // position if it is inside the axis ranges.
+         let mut previous: Option<((f32, f32), Option<Point>)> = None;
++        // Ends and stroke width of the last segment.
++        let mut last: Option<(Point, Point, u32)> = None;
+         for (index, point) in data.iter().enumerate() {
+             let at = data_position(point);
+             if !is_finite(at) {
+                 previous = None;
++                last = None;
+                 phase = 0;
+                 continue;
+             }
+@@ -1052,7 +1059,9 @@ where
+                     }),
+                 };
+                 if let Some((p0, p1)) = ends {
+-                    match dashes {
++                    // At a joint, a dashed line is open between two dashes.
++                    let on_dash = dashes.is_none_or(|dashes| phase < dashes.on);
++                    let width = match dashes {
+                         None => Self::draw_connection_segment(
+                             p0,
+                             p1,
+@@ -1061,15 +1070,31 @@ where
+                             target,
+                         )?,
+                         Some(dashes) => {
+-                            phase = Self::draw_dashed_segment(
++                            let (width, end) = Self::draw_dashed_segment(
+                                 p0,
+                                 p1,
+                                 (dashes, phase),
+                                 line_style,
+                                 target_bounds,
+                                 target,
+-                            )?
++                            )?;
++                            phase = end;
++                            width
+                         }
++                    };
++                    // Not where the line was cut: it does not go on there.
++                    let joined = from_screen.is_some() && on_dash;
++                    if let (Some((before, _, w)), Some(color)) = (
++                        last.filter(|l| joined && l.1 == p0),
++                        line_style.stroke_color,
++                    ) {
++                        draw_joint([before, p0, p1], width.min(w), color, target)
++                            .map_err(|_| ChartError::RenderingError)?;
++                    }
++                    // A repeated point has no direction: the joint waits for
++                    // the next.
++                    if p0 != p1 {
++                        last = Some((p0, p1, width));
+                     }
+                 }
+             }
+diff --git a/tests/scatter_joints.rs b/tests/scatter_joints.rs
+new file mode 100644
+index 0000000..d87e078
+--- /dev/null
++++ b/tests/scatter_joints.rs
+@@ -0,0 +1,210 @@
++//! The joints of wide scatter connection lines are closed: no background shows
++//! inside the straight edge between the outer corners of two neighbouring
++//! strokes. In a dashed line that holds for a joint that lies on a dash.
++//!
++//! The reference is computed here in `f64`, so it holds for every maths backend.
++#![cfg(all(
++    feature = "scatter",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::chart::{
++    CollisionSettings, CollisionStrategy, ConnectionStyle, LinePattern, ScatterChart,
++};
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 121;
++const MARGIN: i32 = 10;
++/// Pixels between the first and the last column, or row, of the plot.
++const SPAN: f64 = 100.0;
++
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            if (0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y) {
++                self.0[(p.y * SIDE + p.x) as usize] = c;
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Values in percent of the plot; the first and last x and one y must be 0 and
++/// 100, so that a percent is a pixel.
++type Points = [(f32, f32)];
++
++fn series(points: &Points) -> StaticDataSeries<Point2D, 256> {
++    let mut data = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    data
++}
++
++fn viewport() -> Rectangle {
++    Rectangle::new(Point::zero(), Size::new(SIDE as u32, SIDE as u32))
++}
++
++/// Pixels that `is_line` rejects although they lie in the wedge of a joint,
++/// more than a pixel inside its outer edge.
++fn open_pixels(
++    frame: &Frame,
++    points: &Points,
++    width: u32,
++    is_line: impl Fn(Rgb565) -> bool,
++) -> Vec<(i32, i32)> {
++    let half = f64::from(width) / 2.0;
++    let place = |&(x, y): &(f32, f32)| {
++        let left = f64::from(MARGIN);
++        (left + f64::from(x), left + SPAN - f64::from(y))
++    };
++    let unit = |a: (f64, f64), b: (f64, f64)| {
++        let (x, y) = (b.0 - a.0, b.1 - a.1);
++        (x / x.hypot(y), y / x.hypot(y))
++    };
++    let mut open = Vec::new();
++    for joint in points.windows(3) {
++        let (a, at, b) = (place(&joint[0]), place(&joint[1]), place(&joint[2]));
++        let (d1, d2) = (unit(a, at), unit(at, b));
++        let side = (d1.0 * d2.1 - d1.1 * d2.0).signum();
++        // Direction of the middle of the wedge, and how far its edge is.
++        let (x, y) = (side * (d1.1 + d2.1), -side * (d1.0 + d2.0));
++        let middle = (x / x.hypot(y), y / x.hypot(y));
++        let depth = half * side * (d1.1 * middle.0 - d1.0 * middle.1);
++        for y in 0..SIDE {
++            for x in 0..SIDE {
++                let q = (f64::from(x) - at.0, f64::from(y) - at.1);
++                let behind = q.0 * d1.0 + q.1 * d1.1 >= 0.0;
++                let before = q.0 * d2.0 + q.1 * d2.1 <= 0.0;
++                let out = q.0 * middle.0 + q.1 * middle.1;
++                if behind
++                    && before
++                    && out > 0.0
++                    && depth - out > 1.0
++                    && !is_line(frame.0[(y * SIDE + x) as usize])
++                {
++                    open.push((x, y));
++                }
++            }
++        }
++    }
++    open
++}
++
++const PEAK: &Points = &[(0.0, 0.0), (50.0, 100.0), (100.0, 0.0)];
++const RIGHT_ANGLES: &Points = &[
++    (0.0, 0.0),
++    (30.0, 30.0),
++    (60.0, 0.0),
++    (80.0, 20.0),
++    (100.0, 100.0),
++];
++const STEP: &Points = &[(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (100.0, 100.0)];
++const STEEP: &Points = &[(0.0, 0.0), (40.0, 2.0), (47.0, 95.0), (100.0, 100.0)];
++
++const ALL: [&Points; 4] = [PEAK, RIGHT_ANGLES, STEP, STEEP];
++
++/// The connection lines alone, with markers of size 0.
++fn draw(points: &Points, pattern: LinePattern, width: u32, collisions: bool) -> Frame {
++    let mut builder = ScatterChart::builder()
++        .point_size(0)
++        .with_connections(ConnectionStyle {
++            color: Rgb565::RED,
++            width,
++            pattern,
++        });
++    if collisions {
++        builder = builder.with_collision_detection(CollisionSettings {
++            enabled: true,
++            min_distance: 0,
++            strategy: CollisionStrategy::Hide,
++        });
++    }
++    let chart = builder.build().unwrap();
++    let mut frame = Frame::new();
++    chart
++        .draw(&series(points), chart.config(), viewport(), &mut frame)
++        .unwrap();
++    frame
++}
++
++fn open(frame: &Frame, points: &Points, width: u32) -> Vec<(i32, i32)> {
++    open_pixels(frame, points, width, |c| c == Rgb565::RED)
++}
++
++#[test]
++fn solid_connection_joints_are_closed() {
++    for points in ALL {
++        for width in 1..=10 {
++            for collisions in [false, true] {
++                let frame = draw(points, LinePattern::Solid, width, collisions);
++                let open = open(&frame, points, width);
++                assert_eq!(open, [], "width {width}, {points:?}, {collisions}");
++            }
++        }
++    }
++}
++
++#[test]
++fn a_repeated_point_does_not_open_the_joint() {
++    let points = &[(0.0, 0.0), (50.0, 100.0), (50.0, 100.0), (100.0, 0.0)];
++    let frame = draw(points, LinePattern::Solid, 9, false);
++    assert_eq!(open(&frame, PEAK, 9), []);
++}
++
++#[test]
++fn a_straight_connection_gets_no_joint() {
++    let bent = draw(
++        &[(0.0, 0.0), (50.0, 50.0), (100.0, 100.0)],
++        LinePattern::Solid,
++        8,
++        false,
++    );
++    let straight = draw(&[(0.0, 0.0), (100.0, 100.0)], LinePattern::Solid, 8, false);
++    assert!(bent.0 == straight.0);
++}
++
++/// Each side of the peak is 111.8 pixels long.
++#[test]
++fn a_dashed_joint_is_closed_on_a_dash_and_open_in_a_gap() {
++    for (pattern, width, on_dash) in [
++        (LinePattern::Dashed, 9, true),   // 21.8 into 27 of 45
++        (LinePattern::Dotted, 9, true),   // 3.8 into 9 of 18
++        (LinePattern::Dashed, 12, false), // 51.8, after 36 of 60
++        (LinePattern::Dotted, 12, false), // 15.8, after 12 of 24
++    ] {
++        let dashed = draw(PEAK, pattern, width, false);
++        let is_open = !open(&dashed, PEAK, width).is_empty();
++        assert_eq!(is_open, !on_dash, "{pattern:?}, width {width}");
++        let solid = draw(PEAK, LinePattern::Solid, width, false);
++        let within = |(d, s): (&Rgb565, &Rgb565)| *d == Rgb565::BLACK || d == s;
++        assert!(dashed.0.iter().zip(&solid.0).all(within));
++    }
++}

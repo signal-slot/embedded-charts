@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Shows that check.sh fails when it should. It runs check.sh once for a real
 # emulator log, then compares edited copies of that log and of expected.txt.
+# The second group of cases covers the charts, the stack limit and the over-long
+# line.
 # Needs what check.sh needs. Exit status: 0 all cases behave, 1 one does not,
 # 2 a tool is missing.
 set -euo pipefail
@@ -76,6 +78,50 @@ done
 
 edited "$tmp/log" '/^# commands done$/d' "$tmp/bad"
 expect 1 "did not finish" "unfinished log" "$check" --compare "$tmp/bad"
+
+# Charts, stack limit and over-long line.
+expect 0 "all chart commands match the host reference" "saved log, charts" \
+    "$check" --compare "$tmp/log"
+expect 0 "stack values are below 8192" "saved log, stack" "$check" --compare "$tmp/log"
+
+# changed NAME TEXT SED-SCRIPT: the comparison of an edited log must fail.
+changed() {
+    edited "$tmp/log" "$3" "$tmp/bad"
+    expect 1 "$2" "$1" "$check" --compare "$tmp/bad"
+}
+
+# The output of one command: from its "# cmd:" line to its END line.
+std='/^# cmd: std$/,/^END/'
+pie='/^# cmd: run kind=pie n=16 radius=32$/,/^END/'
+deep='/^# cmd: run 2$/,/^END/'
+long='/^# cmd: x\{81\}$/,/^END/'
+after='/^# cmd: run kind=bar n=1$/,/^END/'
+
+changed "changed chart draw" "DIFF chart 'std'" "$std s/\( name=bar6 .*\) draw=[0-9a-f]*/\1 draw=00000000/"
+changed "changed chart fnv" "DIFF chart 'run kind=pie n=16 radius=32'" "$pie s/ fnv=[0-9a-f]*/ fnv=00000000/"
+changed "changed chart lit" "DIFF chart 'std'" "$std s/\( name=pie5r28 .*\) lit=[0-9]*/\1 lit=1/"
+changed "changed ok" "DIFF chart 'std'" "$std s/\( name=line32 .*\) ok=1 /\1 ok=0 /"
+changed "missing chart line" "DIFF chart 'std'" "$std{/ name=bar6 /d}"
+changed "missing chart command" "DIFF chart command 3" '/^# cmd: run kind=line n=256$/,/^END/d'
+changed "extra chart line" "DIFF chart 'std'" "$std{/ name=bar6 /p}"
+changed "wrong scn line fnv" "DIFF chart 'run 2'" "$deep s/\( i=1 .*\) fnv=[0-9a-f]*/\1 fnv=00000000/"
+changed "missing scn line run" "DIFF chart 'run 2'" "$deep{/ i=1 /d}"
+
+changed "chart stack at the limit" "DIFF stack=8192" "$std s/\( name=line32 .*\) stack=[0-9]*/\1 stack=8192/"
+changed "scn line stack over the limit" "DIFF stack=22008" "$deep s/\( i=0 .*\) stack=[0-9]*/\1 stack=22008/"
+changed "kernel stack over the limit" "DIFF stack=9000" '/^RUN scn=k_cos .* i=7 /s/ stack=[0-9]*/ stack=9000/'
+changed "missing stack" "DIFF no stack= value" "$std s/\( name=line32 .*\) stack=[0-9]*/\1/"
+changed "stack not measured" "DIFF no stack= value" "$std s/\( name=line32 .*\) stack=[0-9]*/\1 stack=-/"
+edited "$tmp/log" "$std s/\( name=line32 .*\) stack=[0-9]*/\1 stack=8191/" "$tmp/bad"
+expect 0 "largest 8191" "stack just below the limit" "$check" --compare "$tmp/bad"
+
+changed "no ERR for the long line" "DIFF chart 'xxx" "$long{/^ERR /d}"
+changed "no answer after the long line" "DIFF chart 'run kind=bar n=1'" "$after{/^# cmd: /!d}"
+changed "command after the long line not sent" "DIFF chart command 10" "$after d"
+changed "ERR in a chart answer" "DIFF the log has: ERR draw failed" "$std s/^END\$/ERR draw failed\nEND/"
+changed "ERR line too long elsewhere" "DIFF the log has: ERR line too long" "$std s/^END\$/ERR line too long\nEND/"
+changed "ERR line too long twice" "DIFF the log has: ERR line too long" "$long{/^ERR /p}"
+changed "another ERR for the long line" "DIFF the log has: ERR unknown command" "$long s/^ERR .*/ERR unknown command/"
 
 printf '#!/bin/sh\nexit 1\n' >"$tmp/qemu-fails"
 printf '#!/bin/sh\nexec sleep 30\n' >"$tmp/qemu-hangs"

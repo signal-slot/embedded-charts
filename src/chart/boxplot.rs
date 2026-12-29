@@ -325,6 +325,10 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
     /// If the margins leave no plot area, only the background is painted and
     /// `Ok` is returned.
     ///
+    /// Positions past `i32::MAX` cannot be drawn. If the last row of the plot
+    /// area lies there, no box is drawn; a category whose centre lies there,
+    /// and every later one, is left out.
+    ///
     /// # Errors
     ///
     /// The first three are found before anything is painted.
@@ -385,10 +389,11 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         }
 
         let h = area.size.height;
-        let bottom = area
-            .top_left
-            .y
-            .saturating_add(h.min(i32::MAX as u32) as i32 - 1);
+        // Rows are counted from the last one. If that is past `i32::MAX`, they
+        // cannot be placed: nothing more to draw.
+        let Some(bottom) = area.top_left.y.checked_add_unsigned(h - 1) else {
+            return Ok(());
+        };
         let span = (h - 1) as f32;
         // `hi - lo` overflows for a range wider than `f32::MAX`. Halving every
         // term keeps the ratio and brings the differences back in range.
@@ -400,7 +405,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 (v - lo) / (hi - lo)
             }
             .clamp(0.0, 1.0);
-            bottom.saturating_sub((t * span + 0.5) as i32)
+            // `span` rounds up in a plot of more than 2^24 rows. The offset can
+            // pass `i32::MAX`; the result is a row of the plot all the same.
+            bottom.wrapping_sub_unsigned(((t * span + 0.5) as u32).min(h - 1))
         };
 
         // Only a fixed range can leave values outside (see the module docs).
@@ -408,6 +415,16 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let above = |v: f32| self.value_range.is_some_and(|(_, hi)| v > hi);
         // True if nothing between `a` and `b` is inside the range.
         let outside = |a: f32, b: f32| (below(a) && below(b)) || (above(a) && above(b));
+        // Rows from `from` down to, but without, `to`, and one more for `to`
+        // itself if `with_to`; none if `to` is above `from`. In `u32`: a plot can
+        // be more than `i32::MAX` rows high.
+        let rows = |from: i32, to: i32, with_to: bool| {
+            if to >= from {
+                from.abs_diff(to) + u32::from(with_to)
+            } else {
+                0
+            }
+        };
 
         let max_box = slot_w.saturating_sub(self.style.spacing).max(1);
         let box_w = match self.style.box_width {
@@ -421,10 +438,11 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             if !is_usable(s) {
                 continue;
             }
-            let cx = area
-                .top_left
-                .x
-                .saturating_add((i as u32 * slot_w + slot_w / 2).min(i32::MAX as u32) as i32);
+            // Past `i32::MAX`, as is every later box: they cannot be placed.
+            let offset = i as u32 * slot_w + slot_w / 2;
+            let Some(cx) = area.top_left.x.checked_add_unsigned(offset) else {
+                break;
+            };
             let (y_max, y_q3, y_med, y_q1, y_min) = (
                 map_y(s.max),
                 map_y(s.q3),
@@ -436,24 +454,14 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             // Whiskers (outside the box only). The row at a box end belongs to
             // the box, unless that end is beyond the range and the box stops
             // short of the edge row (or is not drawn at all).
-            let upper = (y_q3 - y_max).saturating_add(i32::from(below(s.q3)));
+            let upper = rows(y_max, y_q3, below(s.q3));
             if upper > 0 && !outside(s.q3, s.max) {
-                fill(
-                    target,
-                    Point::new(cx, y_max),
-                    Size::new(1, upper as u32),
-                    wc,
-                )?;
+                fill(target, Point::new(cx, y_max), Size::new(1, upper), wc)?;
             }
-            let lower = (y_min - y_q1).saturating_add(i32::from(above(s.q1)));
+            let lower = rows(y_q1, y_min, above(s.q1));
             if lower > 0 && !outside(s.min, s.q1) {
                 let start = y_q1.saturating_add(i32::from(!above(s.q1)));
-                fill(
-                    target,
-                    Point::new(cx, start),
-                    Size::new(1, lower as u32),
-                    wc,
-                )?;
+                fill(target, Point::new(cx, start), Size::new(1, lower), wc)?;
             }
             // Caps
             // Cut at the plot edges, in `i64` so that no width or position
@@ -466,8 +474,7 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 // `x0` is at most `cx` or the plot's left edge: it fits.
                 let (x, w) = (x0 as i32, (x1 - x0) as u32);
                 for (v, y) in [(s.max, y_max), (s.min, y_min)] {
-                    // `y` is above the plot only if `bottom` saturated.
-                    if !(below(v) || above(v)) && y >= area.top_left.y {
+                    if !(below(v) || above(v)) {
                         fill(target, Point::new(x, y), Size::new(w, 1), wc)?;
                     }
                 }
@@ -483,7 +490,7 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 fill(
                     target,
                     Point::new(bx, box_top),
-                    Size::new(box_w, (box_bottom - box_top + 1) as u32),
+                    Size::new(box_w, box_top.abs_diff(box_bottom) + 1),
                     self.style.box_color,
                 )?;
             }
@@ -502,22 +509,33 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
     }
 }
 
+/// The part of the `len` pixels from `start` that embedded-graphics can add up
+/// in `i32`: it ends at `i32::MAX`, and one still too long starts no earlier
+/// than the target, at `screen`.
+fn fill_span(start: i32, len: u32, screen: i32) -> (i32, u32) {
+    const MAX: i64 = i32::MAX as i64;
+    let end = (start as i64 + len as i64).min(MAX);
+    let start = if len as i64 > MAX {
+        start.max(screen)
+    } else {
+        start
+    };
+    (start, (end - start as i64).clamp(0, MAX) as u32)
+}
+
 fn fill<C: PixelColor, D: DrawTarget<Color = C>>(
     target: &mut D,
     top_left: Point,
     size: Size,
     color: C,
 ) -> ChartResult<()> {
-    // embedded-graphics adds `top_left + size` unchecked; clip so it cannot overflow.
-    let room = |p: i32| (i32::MAX as i64 - p as i64).clamp(0, u32::MAX as i64) as u32;
-    let size = Size::new(
-        size.width.min(room(top_left.x)),
-        size.height.min(room(top_left.y)),
-    );
-    if size.width == 0 || size.height == 0 {
+    let screen = target.bounding_box().top_left;
+    let (x, width) = fill_span(top_left.x, size.width, screen.x);
+    let (y, height) = fill_span(top_left.y, size.height, screen.y);
+    if width == 0 || height == 0 {
         return Ok(());
     }
-    Rectangle::new(top_left, size)
+    Rectangle::new(Point::new(x, y), Size::new(width, height))
         .into_styled(PrimitiveStyle::with_fill(color))
         .draw(target)
         .map_err(|_| ChartError::RenderingError)

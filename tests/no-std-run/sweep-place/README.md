@@ -89,15 +89,45 @@ failure.
 Properties that fail are findings, explained in
 [`../findings/sweep-place.md`](../findings/sweep-place.md). Their cases are listed
 by name at the top of `check.sh` and printed as `known`; every other failure fails
-the check. A listed case that passes gives a `note`: remove it from the list. The
-names belong to the default seed, so with another `SWEEP_SEED` every failure
-counts, and more `SWEEP_CASES` find more cases of the same findings: both fail
-until the library is fixed.
+the check. The names belong to the default seed, so with another `SWEEP_SEED`
+every failure counts, and more `SWEEP_CASES` find more cases of the same
+findings: both fail until the library is fixed.
+
+### Counts of wrong pixels
+
+Each entry also stores how many pixels of the case are wrong today, so that a
+known fault cannot get worse unnoticed:
+
+```text
+<finding> <backend or *> <property> <chart type> <case> <wrong pixels>
+3 * moved curve 28 46
+```
+
+The number is the `N pixels` of the `FAILED` line. A `*` entry holds for every
+backend; an entry that names a backend goes before it for that one, for a case
+where the backends differ. The counts describe faults, not correct pictures:
+expected checksums are still computed from the same commit, never stored.
+
+| A listed case | Result | What to do |
+|---|---|---|
+| has more wrong pixels than stored | failure that names backend, case and both counts | find the cause; do not raise the count to hide it |
+| has as many | `known` | nothing |
+| has fewer | `known` and a `note` | lower the count |
+| passes | `note` | remove the entry |
+| has no count, in the list or in the output (another result) | failure | correct the entry or look at the result |
+
+After a library fix, run `./check.sh` for all five backends and follow the notes.
+If a `*` entry changes for some backends only, keep it at the largest count and
+add an entry with the own count for each backend that has fewer. If it passes with
+some backends only, replace it by one entry for each backend that still fails. If
+a change makes a count larger on purpose (the case draws more now, so more of its
+pixels are wrong), say why in the commit that raises it.
 
 ## check.sh
 
-Exit status: 0 all lines match and only listed cases fail a property; 1 a
-difference, missing case, failed property, panic, timeout or failed build; 2 wrong
+Exit status: 0 all lines match and only listed cases fail a property, with no more
+wrong pixels than stored; 1 a difference, missing case, failed property, count of
+wrong pixels that grew or cannot be read, panic, timeout or failed build; 2 wrong
 usage or an emulator is missing. It also fails if
 
 - a family is lost, has too few cases or draws almost nothing, even if host and

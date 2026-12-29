@@ -78,6 +78,21 @@ impl ScaleConfig {
     }
 }
 
+/// Rejects limits that are not finite numbers or give an empty range.
+fn check_limits(config: &ScaleConfig) -> ChartResult<()> {
+    // NaN compares false either way, so `min >= max` alone would let it pass.
+    if !config.min.is_finite() || !config.max.is_finite() || config.min >= config.max {
+        return Err(ChartError::InvalidRange);
+    }
+    Ok(())
+}
+
+/// The point `t` (0 to 1) of the way from `min` to `max`, without `max - min`,
+/// which can overflow.
+fn between(min: f32, max: f32, t: f32) -> f32 {
+    min * (1.0 - t) + max * t
+}
+
 /// Linear scale transformation
 #[derive(Debug, Clone)]
 pub struct LinearScale {
@@ -87,11 +102,15 @@ pub struct LinearScale {
 
 impl LinearScale {
     /// Create a new linear scale
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRange` if a limit is NaN or infinite, or if `min` is not below
+    /// `max`.
     pub fn new(config: ScaleConfig) -> ChartResult<Self> {
-        if config.min >= config.max {
-            return Err(ChartError::InvalidRange);
-        }
+        check_limits(&config)?;
 
+        // Infinite if the limits are more than `f32::MAX` apart
         let range = config.max - config.min;
         Ok(Self { config, range })
     }
@@ -103,7 +122,13 @@ impl ScaleTransform for LinearScale {
             return Err(ChartError::InvalidData);
         }
 
-        let normalized = (value - self.config.min) / self.range;
+        let min = self.config.min;
+        let normalized = if self.range.is_finite() {
+            (value - min) / self.range
+        } else {
+            // Halve the operands so that the differences stay finite
+            (value * 0.5 - min * 0.5) / (self.config.max * 0.5 - min * 0.5)
+        };
         Ok(normalized.clamp(0.0, 1.0))
     }
 
@@ -112,9 +137,19 @@ impl ScaleTransform for LinearScale {
             return Err(ChartError::InvalidRange);
         }
 
-        Ok(self.config.min + normalized * self.range)
+        let value = self.config.min + normalized * self.range;
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Ok(between(self.config.min, self.config.max, normalized))
+        }
     }
 
+    /// Evenly spaced ticks from `min` to `max`
+    ///
+    /// Returns `count` ticks, but at most 16, which are spread over the whole
+    /// range. The first one is `min`, the last one is exactly `max`, and none
+    /// is outside the limits. A `count` of 1 gives the middle of the range.
     fn get_ticks(&self, count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
         let mut ticks = heapless::Vec::new();
 
@@ -123,17 +158,30 @@ impl ScaleTransform for LinearScale {
         }
 
         if count == 1 {
-            let _ = ticks.push((self.config.min + self.config.max) / 2.0);
+            let middle = (self.config.min + self.config.max) / 2.0;
+            let _ = ticks.push(if middle.is_finite() {
+                middle
+            } else {
+                between(self.config.min, self.config.max, 0.5)
+            });
             return Ok(ticks);
         }
 
+        // The step must use the number of ticks that fit, not the number asked
+        // for, or they would stop short of `max`.
+        let count = count.min(ticks.capacity());
         let step = self.range / (count - 1) as f32;
-        for i in 0..count {
-            let tick = self.config.min + (i as f32) * step;
-            if ticks.push(tick).is_err() {
-                break;
+        for i in 0..count - 1 {
+            let mut tick = self.config.min + (i as f32) * step;
+            if !tick.is_finite() {
+                let t = i as f32 / (count - 1) as f32;
+                tick = between(self.config.min, self.config.max, t);
             }
+            // A step rounded up can pass `max`
+            let _ = ticks.push(tick.min(self.config.max));
         }
+        // Not computed from the step, which can miss `max` by rounding
+        let _ = ticks.push(self.config.max);
 
         Ok(ticks)
     }
@@ -171,16 +219,20 @@ pub struct LogarithmicScale {
 
 impl LogarithmicScale {
     /// Create a new logarithmic scale with specified base
+    ///
+    /// # Errors
+    ///
+    /// - `InvalidRange` if a limit is NaN, infinite, zero or negative, or if
+    ///   `min` is not below `max`
+    /// - `InvalidConfiguration` if `base` is NaN, infinite, zero, negative or 1
     pub fn new(config: ScaleConfig, base: f32) -> ChartResult<Self> {
-        if config.min <= 0.0 || config.max <= 0.0 {
+        check_limits(&config)?;
+
+        if config.min <= 0.0 {
             return Err(ChartError::InvalidRange);
         }
 
-        if config.min >= config.max {
-            return Err(ChartError::InvalidRange);
-        }
-
-        if base <= 0.0 || base == 1.0 {
+        if !base.is_finite() || base <= 0.0 || base == 1.0 {
             return Err(ChartError::InvalidConfiguration);
         }
 
@@ -209,6 +261,17 @@ impl LogarithmicScale {
     pub fn natural(config: ScaleConfig) -> ChartResult<Self> {
         Self::new(config, core::f32::consts::E)
     }
+
+    /// Whether the logarithms of the limits differ, in the right order. For
+    /// limits a few `f32` steps apart they can be equal, or swapped by the
+    /// error of an approximate logarithm. So short a range is linear.
+    fn log_resolves_range(&self) -> bool {
+        if self.base > 1.0 {
+            self.log_range > 0.0
+        } else {
+            self.log_range < 0.0
+        }
+    }
 }
 
 impl ScaleTransform for LogarithmicScale {
@@ -219,6 +282,11 @@ impl ScaleTransform for LogarithmicScale {
 
         if value.is_nan() || value.is_infinite() {
             return Err(ChartError::InvalidData);
+        }
+
+        if !self.log_resolves_range() {
+            let (min, max) = (self.config.min, self.config.max);
+            return Ok(((value - min) / (max - min)).clamp(0.0, 1.0));
         }
 
         #[cfg(feature = "std")]
@@ -242,7 +310,13 @@ impl ScaleTransform for LogarithmicScale {
         #[cfg(not(feature = "std"))]
         let result = self.base.powf(log_value);
 
-        Ok(result)
+        // Near the ends of the `f32` range the power can round to infinity or
+        // zero, which no logarithmic scale contains.
+        if result > 0.0 && result.is_finite() {
+            Ok(result)
+        } else {
+            Ok(result.clamp(self.config.min, self.config.max))
+        }
     }
 
     fn get_ticks(&self, _count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
