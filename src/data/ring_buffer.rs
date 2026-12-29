@@ -205,6 +205,9 @@ impl DataBounds {
     }
 
     /// Extend the bounds to every point of `points`
+    ///
+    /// Not inlined, as a rescan calls it four times.
+    #[inline(never)]
     fn include_all(&mut self, points: &[Point2D]) {
         for point in points {
             self.include(point);
@@ -262,7 +265,8 @@ struct TrackedBounds<T> {
 struct BoundsCache {
     bounds: DataBounds,
     /// Bounds of every stored point but the `older` oldest ones; without
-    /// meaning while `older` is 0
+    /// meaning while `older` is 0, when `push_point` leaves it alone and the
+    /// next rescan builds it afresh
     newer: DataBounds,
     /// Number of oldest points that `newer` leaves out. 0 when `newer` is not
     /// known, so that the next scan looks at every point.
@@ -286,9 +290,11 @@ impl BoundsCache {
         let (wrapped, front) = stored.split_at(oldest);
         let newest = wrapped.last().or(front.last())?;
         if !self.bounds.touches(removed) {
-            // `push` does not extend `bounds`, but `newer` has to cover its
-            // point, or the next scan would start again from every point.
-            self.newer.include(newest);
+            // `push` does not extend `bounds`, so `newer`, while it is in use,
+            // has to cover the newest point here.
+            if self.older != 0 {
+                self.newer.include(newest);
+            }
             return None;
         }
 
@@ -297,7 +303,13 @@ impl BoundsCache {
             // Leaving out this many costs the fewest visits per removal: about
             // `len / older` for this scan and `older / 2` for the ones between.
             // It is never more than `len`.
-            let older = (2 * stored.len()).isqrt();
+            //
+            // The square root is counted up, as `isqrt` links a table and, on
+            // chips without a divider, a division. The scan is longer anyway.
+            let mut older = 0;
+            while (older + 1) * (older + 1) <= 2 * stored.len() {
+                older += 1;
+            }
             self.older = older as u32;
         }
         let in_front = front.len().min(self.older as usize);
@@ -479,7 +491,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
             // Buffer full, overwrite oldest
             let oldest = self.write_pos as usize;
             evicted = Some(core::mem::replace(&mut self.data[oldest], value));
-            self.write_pos = ((oldest + 1) % N) as u32;
+            let next = oldest + 1;
+            self.write_pos = if next == N { 0 } else { next as u32 };
         }
 
         // Update statistics
@@ -770,7 +783,10 @@ impl<const N: usize> RingBuffer<Point2D, N> {
                 // the first number replaces.
                 let before = *bounds;
                 bounds.include(point);
-                cache.newer.include(point);
+                // While `older` is 0, the next rescan builds `newer` afresh.
+                if cache.older != 0 {
+                    cache.newer.include(point);
+                }
 
                 if !bounds.matches(&before) {
                     self.trigger_event(RingBufferEvent::BoundsChanged);
