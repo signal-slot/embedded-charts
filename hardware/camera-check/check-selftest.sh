@@ -38,6 +38,7 @@ case "$*" in
     ;;
 *compare/Cargo.toml*)
     s=$(basename "$ref" .png)
+    [ -z "${FAKE_STDERR:-}" ] || printf '%s\n' "$FAKE_STDERR" >&2
     v=PASS
     case " ${FAKE_FAIL:-} " in *" $s "*) v=FAIL ;; esac
     # Like the real tool, write no pictures when the screen is not found.
@@ -49,7 +50,11 @@ case "$*" in
     esac
     [ -z "$warped" ] || printf 'warped %s' "$s" >"$warped"
     [ -z "$diff" ] || printf 'diff %s' "$s" >"$diff"
-    echo "CAMCHECK capture=$cap reference=$ref screen=found layout=0.9 colour=0.9 present=3/3 verdict=$v"
+    echo "CAMCHECK capture=$cap reference=$ref screen=found layout=0.9 colour=0.9 present=3/3 ${FAKE_LAST_WORD:-verdict=$v}"
+    if [ -n "${FAKE_STATUS:-}" ]; then
+        echo "fake compare error" >&2
+        exit "$FAKE_STATUS"
+    fi
     [ "$v" = PASS ] || exit 1
     ;;
 esac
@@ -144,6 +149,47 @@ expect "empty capture exits 2" "$([ $rc = 2 ]; echo $?)"
 CAPTURE_CMD='printf JPG' run --no-show line
 expect "CAPTURE_CMD replaces ssh" "$([ $rc = 0 ] && lacks '^ssh'; echo $?)"
 
+# a JPEG (ff d8) must end with its end marker (ff d9)
+CAPTURE_CMD='printf "\\377\\330cut"' run --no-show line
+expect "cut-off JPEG exits 2" "$([ $rc = 2 ] && grep -q 'cut off' "$root/err" && lacks 'compare/Cargo.toml'; echo $?)"
+CAPTURE_CMD='printf "\\377\\330all\\377\\331"' run --no-show line
+expect "complete JPEG is compared" "$([ $rc = 0 ] && has 'compare/Cargo.toml'; echo $?)"
+fixtures=0
+for f in "$here"/fixtures/*.jpg; do
+    [ -f "$f" ] || continue
+    fixtures=$((fixtures + 1))
+    # shellcheck disable=SC2016 # expanded by the sh -c of check.sh
+    FIXTURE=$f CAPTURE_CMD='cat "$FIXTURE"' run --no-show line
+    expect "committed still is complete: ${f##*/}" "$([ $rc = 0 ]; echo $?)"
+done
+expect "there are committed stills to try" "$([ "$fixtures" -gt 0 ]; echo $?)"
+
+# the verdict and the exit status of compare must agree
+for status in 2 101; do
+    FAKE_STATUS=$status run line
+    expect "PASS line with status $status exits 2 and shows stderr" "$([ $rc = 2 ] && grep -q 'fake compare error' "$root/err" && ! grep -q -e '^CAMCHECK' <<<"$out"; echo $?)"
+done
+FAKE_FAIL=line FAKE_STATUS=0 run line
+expect "FAIL line with status 0 exits 2" "$([ $rc = 2 ]; echo $?)"
+for word in present=3/3 verdict=PASSX /x/verdict=PASS; do
+    FAKE_LAST_WORD=$word run line
+    expect "line ending in $word exits 2" "$([ $rc = 2 ]; echo $?)"
+done
+mkdir -p "$root/verdict=PASS"
+: >"$root/verdict=PASS/line.png"
+FAKE_FAIL=line run --refs "$root/verdict=PASS" line
+expect "verdict=PASS in a path does not count" "$([ $rc = 1 ]; echo $?)"
+
+# CDPATH must not redirect the relative cd to the script's own directory
+mkdir -p "$root/decoy/camera-check"
+cd "$here/.."
+real_check=$check
+check=camera-check/check.sh
+CDPATH=$root/decoy run --no-show line
+check=$real_check
+cd "$here"
+expect "CDPATH is ignored" "$([ $rc = 0 ] && has -- "--manifest-path $here/compare/Cargo.toml"; echo $?)"
+
 # scratch stays under TMPDIR and is removed
 run
 expect "scratch removed" "$([ -z "$(ls -A "$root/tmp")" ]; echo $?)"
@@ -235,6 +281,26 @@ expect "--keep followed by an option exits 2 and runs nothing" "$([ $rc = 2 ] &&
 : >"$root/plainfile"
 run --keep "$root/plainfile" line
 expect "--keep on a file exits 2 and runs nothing" "$([ $rc = 2 ] && [ ! -s "$log" ]; echo $?)"
+
+# warnings of compare reach the person at the board
+advice='do not save them as a calibration; --calibration or --corners gives a reliable result'
+coarse="camera-compare: warning: the corners are coarse (their refinement failed); $advice"
+past="camera-compare: warning: the corners may reach past the screen (something lit beside it?); $advice"
+future='camera-compare: warning: a reason that check.sh has never seen'
+note='camera-compare: screen section [desk] of cal.toml'
+# shown <line> <count>: standard error of check.sh has the whole line that often.
+shown() { [ "$(grep -c -x -F -e "$1" "$root/err")" = "$2" ]; }
+for w in "$coarse" "$past" "$future"; do
+    FAKE_STDERR=$w run line
+    expect "warning is shown: ${w#camera-compare: warning: }" "$([ $rc = 0 ] && shown "$w" 1 && ! grep -q 'warning' <<<"$out"; echo $?)"
+done
+FAKE_STDERR=$(printf '%s\n%s\n%s' "$note" "$coarse" "$future") FAKE_FAIL=bar run
+expect "every warning of every scenario is shown, PASS or FAIL" "$([ $rc = 1 ] && shown "$coarse" 3 && shown "$future" 3; echo $?)"
+expect "other lines of compare's standard error are not" "$(shown "$note" 0; echo $?)"
+FAKE_STDERR=$coarse FAKE_STATUS=2 run line
+expect "a warning before a tool error is shown once" "$([ $rc = 2 ] && shown "$coarse" 1; echo $?)"
+run line
+expect "a run without a warning shows none" "$([ $rc = 0 ] && ! grep -q 'camera-compare: warning' "$root/err"; echo $?)"
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"

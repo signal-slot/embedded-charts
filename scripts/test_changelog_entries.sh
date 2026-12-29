@@ -17,6 +17,8 @@ trap 'rm -rf "$work"' EXIT
 # A repository that no setting of the caller reaches.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# A locale of the caller that is not installed makes bash warn on stderr.
+export LC_ALL=C
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
 repo=$work/repo
@@ -108,7 +110,7 @@ start_case "trailers after a blank line, and footers"
 commit 'docs: words' '' 'Changelog:' '- Words.' '' 'BREAKING CHANGE: no' "$co"
 words=$id
 run "$base"
-expect "$work/out" '### Other' '' "<!-- commits: $words -->" '- Words.'
+expect "$work/out" '### Changed' '' "<!-- commits: $words -->" '- Words.'
 expect "$work/err" "$warning $words is marked as breaking but has no \"Changelog (breaking):\" entry"
 
 start_case "commit without an entry"
@@ -120,7 +122,7 @@ expect "$work/err" "$none"
 
 start_case "line that only begins with the word Changelog"
 commit 'test: tables' '' 'Changelog lines and the table (turn 1)' '- Not an entry.' \
-  'Changelog line for charts' 'Changelog: inline text' '  Changelog:' '- Not one either.'
+  'Changelog line for charts' '  Changelog:' '- Not one either.'
 run "$base"
 expect "$work/out"
 expect "$work/err" "$none"
@@ -193,7 +195,7 @@ start_case "order of the groups"
 run --no-ids "$start"
 grep '^### ' "$work/out" | tr '\n' ' ' > "$work/titles"
 echo >> "$work/titles"
-expect "$work/titles" '### Breaking changes ### Added ### Fixed ### Performance ### Other '
+expect "$work/titles" '### Breaking changes ### Added ### Fixed ### Performance ### Changed '
 
 start_case "empty range"
 run HEAD..HEAD
@@ -215,6 +217,215 @@ for arguments in '' --all; do
   run ${arguments:+"$arguments"}
   [ "$status" -eq 2 ] || fail "'$arguments': exit status $status"
 done
+
+start_case "text inside an entry that looks like a trailer"
+commit 'fix: wrapped' '' 'Changelog:' '- Works on' 'Cortex-M0: again.' '- Second.' 'Built-in: fonts too.' '' "$co"
+wrapped=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $wrapped -->" '- Works on' 'Cortex-M0: again.' \
+  '- Second.' 'Built-in: fonts too.'
+expect "$work/err"
+
+start_case "lines that git and GitHub add"
+commit 'fix: picked' '' 'Changelog:' '- Once.' '' '(cherry picked from commit 0123456789abcdef0123456789abcdef01234567)'
+picked=$id
+commit 'fix: squashed' '' 'Changelog:' '- Once.' '' '---------' '' "$co"
+squashed=$id
+commit 'fix: conflicted' '' 'Changelog:' '- Once.' '' '# Conflicts:' '#	src/lib.rs'
+conflicted=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $picked $squashed $conflicted -->" '- Once.'
+expect "$work/err"
+
+start_case "shallow clone"
+git tag shallow-start
+commit 'fix: one' '' 'Changelog:' '- One.'
+commit 'fix: two' '' 'Changelog:' '- Two.'
+git clone -q --depth 1 "file://$repo" "$work/shallow"
+git -C "$work/shallow" fetch -q --depth 1 origin tag shallow-start
+cd "$work/shallow"
+run shallow-start
+cd "$repo"
+[ "$status" -eq 1 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "changelog_entries: shallow clone: the history of 'shallow-start' is cut off; run git fetch --unshallow"
+
+start_case "code blocks"
+commit 'fix: the format' '' '```' 'Changelog:' '- example' '```' '' 'Changelog:' '- Real:' '```' 'Signed-off-by: x' '```' '- Last.'
+block=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $block -->" '- Real:' '```' 'Signed-off-by: x' '```' '- Last.'
+expect "$work/err" "$warning $block has a \"Changelog:\" line in a code block, which is not read"
+
+start_case "code blocks that open on a bullet or are indented"
+commit 'fix: in a list' '' 'Changelog:' '- ```' '  a' '  ```' '- Then:' '```' 'Signed-off-by: x' '```' '- Last.'
+listed_block=$id
+commit 'fix: indented' '' 'Changelog:' '- Output:' '  ```' '---------' '  ```' '' "$co"
+indented_block=$id
+commit 'docs: the footer' '' '```' 'BREAKING CHANGE: example' '```'
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $listed_block -->" '- ```' '  a' '  ```' '- Then:' '```' 'Signed-off-by: x' '```' '- Last.' \
+  "<!-- commits: $indented_block -->" '- Output:' '  ```' '---------' '  ```'
+expect "$work/err"
+
+start_case "lines that are almost a marker"
+commit 'fix: typos' '' ' Changelog (breaking):' '- Gone.' '' '**Changelog:**' '' '- Bold.' '' '    Changelog:' '    - Squashed.'
+typo=$id
+run "$base"
+expect "$work/out"
+expect "$work/err" "$warning $typo has a line \" Changelog (breaking):\" that is not read as a marker" \
+  "$warning $typo has a line \"**Changelog:**\" that is not read as a marker" \
+  "$warning $typo has a line \"    Changelog:\" that is not read as a marker" "$none"
+
+start_case "revert of a commit with an entry"
+commit 'feat: taken back' '' 'Changelog:' '- Taken back.'
+taken=$id
+commit 'docs: how git words it' '' '```' "This reverts commit $(git rev-parse HEAD)." '```'
+commit 'Revert "feat: taken back"' '' "This reverts commit $(git rev-parse HEAD~1)."
+revert=$id
+run "$base"
+expect "$work/out" '### Added' '' "<!-- commits: $taken -->" '- Taken back.'
+expect "$work/err" "$warning $revert reverts commit $taken, whose entry is still listed"
+
+start_case "ends swapped"
+run "HEAD..$start"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out"
+expect "$work/err" "changelog_entries: warning: 'HEAD..$start' lists nothing, its end is older than its start" "$none"
+
+start_case "one-line form"
+commit 'fix: plain' '' 'Changelog: inline text'
+plain=$id
+commit 'fix: breaking' '' 'Changelog (breaking): `draw` is gone.' '' "$co"
+oneline=$id
+commit 'fix: bold' '' '**Changelog (breaking):** Gone too.'
+bold=$id
+commit 'fix: squashed' '' 'Squashed commit of the following:' '' '    Changelog (breaking): Gone as well.'
+indented=$id
+commit 'fix: after a block' '' 'Changelog:' '- Kept.' '' 'changelog (breaking): Lower case.'
+after=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Fixed' '' "<!-- commits: $after -->" '- Kept.' '' 'changelog (breaking): Lower case.'
+expect "$work/err" "$warning $plain has a line \"Changelog: inline text\" that is not read as a marker" \
+  "$warning $oneline has a line \"Changelog (breaking): \`draw\` is gone.\" that is not read as a marker" \
+  "$warning $bold has a line \"**Changelog (breaking):** Gone too.\" that is not read as a marker" \
+  "$warning $indented has a line \"    Changelog (breaking): Gone as well.\" that is not read as a marker" \
+  "$warning $after has a line \"changelog (breaking): Lower case.\" that is not read as a marker"
+
+start_case "one-line words in a subject, in a code block and in the text of an entry"
+commit 'Changelog: a subject' '' '```' 'Changelog (breaking): example' '```' '' 'Changelog:' '- The line' '  Changelog: is read.'
+quiet=$id
+run "$base"
+expect "$work/out" '### Changed' '' "<!-- commits: $quiet -->" '- The line' '  Changelog: is read.'
+expect "$work/err"
+
+start_case "entry on a merge commit"
+git checkout -q -b topic
+commit 'chore: topic work'
+git checkout -q main
+commit 'chore: meanwhile again'
+git merge -q --no-ff -m 'Merge branch topic' -m 'Changelog (breaking):
+- From the merge.' topic
+merged=$(git log -1 --format=%h)
+git checkout -q -b topic2
+commit 'chore: more topic work'
+git checkout -q main
+git merge -q --no-ff -m 'Merge branch topic2' -m 'Changelog (breaking): One line on a merge.' topic2
+merged_oneline=$(git log -1 --format=%h)
+run "$base"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $merged -->" '- From the merge.'
+expect "$work/err" "$warning $merged_oneline has a line \"Changelog (breaking): One line on a merge.\" that is not read as a marker"
+
+start_case "last line that wraps to a word with a colon"
+commit 'fix: wrapped word' '' 'Changelog:' '- Runs on' 'Cortex-M0: the tick.' '' "$co"
+word=$id
+commit 'fix: wrapped footer name' '' 'Changelog:' '- Now' 'Fixes: the tick.' '' "$co"
+name=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $word -->" '- Runs on' 'Cortex-M0: the tick.' \
+  "<!-- commits: $name -->" '- Now'
+expect "$work/err" "$warning $name has a line \"Fixes: the tick.\" that is left out of the entry as a trailer"
+
+start_case "indented block from git merge --squash"
+git checkout -q -b squashed
+commit 'fix!: on the squashed branch' '' 'Changelog (breaking):' '- Squashed away.'
+git checkout -q main
+git merge -q --squash squashed > /dev/null
+git commit -q --allow-empty -F "$(git rev-parse --git-path SQUASH_MSG)"
+squash=$(git log -1 --format=%h)
+run "$base"
+expect "$work/out"
+expect "$work/err" "$warning $squash has a line \"    Changelog (breaking):\" that is not read as a marker" "$none"
+
+start_case "breaking commits that changed the changelog themselves"
+echo '- A file line.' >> docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'fix!: in the file'
+filed=$id
+echo '- A footer line.' >> docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'refactor: footer in the file' '' 'BREAKING CHANGE: gone'
+footered=$id
+echo '- Both.' >> docs/CHANGELOG.md
+git add docs/CHANGELOG.md
+commit 'fix!: in the file and in the message' '' 'Changelog (breaking):' '- Both places.'
+both_places=$id
+commit 'fix!: nowhere'
+nowhere=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $both_places -->" '- Both places.'
+expect "$work/err" "$warning $nowhere is marked as breaking but has no \"Changelog (breaking):\" entry" \
+  "$edited" "  $filed fix!: in the file (breaking commit)" \
+  "  $footered refactor: footer in the file (breaking commit)" \
+  "  $both_places fix!: in the file and in the message"
+
+start_case "repeated bullets"
+commit 'fix: one' '' 'Changelog:' '- Shared.' '- Own one,' '  continued.'
+one=$id
+commit 'fix: two' '' 'Changelog:' '- Own two.' '' '- Shared.' '' '- Same start,' '  tail A.'
+two=$id
+commit 'fix: three' '' 'Changelog:' '- Shared.' '- Same start,' '  tail B.' '- Own one,' '  continued.'
+three=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $one $two $three -->" '- Shared.' \
+  "<!-- commits: $one $three -->" '- Own one,' '  continued.' \
+  "<!-- commits: $two -->" '- Own two.' '' '- Same start,' '  tail A.' \
+  "<!-- commits: $three -->" '- Same start,' '  tail B.'
+expect "$work/err"
+run --no-ids "$base"
+expect "$work/out" '### Fixed' '' '- Shared.' '- Own one,' '  continued.' '- Own two.' '' \
+  '- Same start,' '  tail A.' '- Same start,' '  tail B.'
+
+start_case "nested bullets and code blocks stay with their bullet"
+commit 'fix: nested' '' 'Changelog:' '- First:' '  - Detail.' '```' '- In code.' '```'
+nested=$id
+commit 'fix: nested again' '' 'Changelog:' '- Second:' '  - Detail.' '```' '- In code.' '```' \
+  '- ```' '- In code.' '  ```' '- First:' '  - Detail.' '```' '- In code.' '```'
+again=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $nested $again -->" '- First:' '  - Detail.' '```' '- In code.' '```' \
+  "<!-- commits: $again -->" '- Second:' '  - Detail.' '```' '- In code.' '```' '- ```' '- In code.' '  ```'
+expect "$work/err"
+
+start_case "a bullet that is plain in one commit and breaking in another"
+commit 'fix: plain first' '' 'Changelog:' '- Gone.' '- Kept.'
+plain_first=$id
+commit 'fix!: then breaking' '' 'Changelog (breaking):' '- Gone.'
+then_breaking=$id
+commit 'fix: plain again' '' 'Changelog:' '- Gone.'
+plain_again=$id
+run "$base"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $plain_first $then_breaking $plain_again -->" '- Gone.' '' \
+  '### Fixed' '' "<!-- commits: $plain_first -->" '- Kept.'
+expect "$work/err"
+
+start_case "entries of other commit types"
+commit 'chore: tidy' '' 'Changelog:' '- Tidied.'
+run --no-ids "$base"
+expect "$work/out" '### Changed' '' '- Tidied.'
+expect "$work/err"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"

@@ -8,12 +8,22 @@
 # scenario and scans it afterwards, and reports over semihosting.
 #
 # Usage: scripts/stack_usage_data.sh [--max <bytes>] [--frames <n>]
+#                                    [--compare-doc [<file>]]
 #
 #   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
 #                  stack in total
 #   --frames <n>   also list the <n> largest stack frames of the firmware
 #                  (from the disassembly; needs `rustup component add
 #                  llvm-tools`, installed on demand)
+#   --compare-doc [<file>]
+#                  after the tables, compare each scenario with the "After (B)"
+#                  and "Check" columns of the table "Peak stack per scenario"
+#                  in <file> (default: docs/STACK_DATA_PATHS.md of the
+#                  repository) and print one line per difference. Exit non-zero
+#                  when a check or a peak differs or a scenario has no row; a
+#                  row whose scenario is not in the run is only noted. Peaks
+#                  depend on the compiler version, so a peak that differs on
+#                  another rustc is not by itself a fault.
 #
 # QEMU is taken from, in order: $QEMU_SYSTEM_ARM, `qemu-system-arm` on PATH,
 # or a copy unpacked from the distribution's .deb packages into the
@@ -34,6 +44,7 @@ DEPS="${STACK_USAGE_DEPS_DIR:-${CONNECTED_DEPS_DIR:-$ROOT/target/stack-usage-dep
 
 max=""
 frames=""
+compare_doc=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --max)
@@ -44,7 +55,18 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "error: --frames needs a value" >&2; exit 2; }
             frames="$2"; shift 2 ;;
         --frames=*) frames="${1#--frames=}"; shift ;;
-        -h|--help) sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --compare-doc)
+            # The file is optional: another option is not taken for it.
+            if [ $# -ge 2 ] && [[ "$2" != -* ]]; then
+                compare_doc="$2"; shift 2
+            else
+                compare_doc="$ROOT/docs/STACK_DATA_PATHS.md"; shift
+            fi
+            [ -n "$compare_doc" ] || { echo "error: --compare-doc: empty file name" >&2; exit 2; } ;;
+        --compare-doc=*)
+            compare_doc="${1#--compare-doc=}"; shift
+            [ -n "$compare_doc" ] || { echo "error: --compare-doc: empty file name" >&2; exit 2; } ;;
+        -h|--help) sed -n "2,35p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -56,6 +78,30 @@ for v in "$max" "$frames"; do
 done
 
 log() { echo "$*" >&2; }
+
+# The documented table is read before the build, so that a wrong file fails at
+# once. One "<scenario> <peak> <check>" line per row; the columns are counted
+# from the end, so a "|" in the Path column does not move them.
+documented=""
+if [ -n "$compare_doc" ]; then
+    [ -f "$compare_doc" ] && [ -r "$compare_doc" ] || {
+        log "error: --compare-doc: cannot read $compare_doc"
+        exit 2
+    }
+    documented="$(awk -F '|' '
+        function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+        !/^\|/ { table = 0; next }
+        trim($2) == "Scenario" && trim($(NF - 2)) == "After (B)" && trim($(NF - 1)) == "Check" { table = 1; next }
+        table && !/^\|[-: |]+\|[ \t\r]*$/ {
+            name = trim($2)
+            if (seen[name]++) { print "error: --compare-doc: two rows for " name > "/dev/stderr"; exit 2 }
+            print name, trim($(NF - 2)), trim($(NF - 1))
+        }' "$compare_doc")" || exit 2
+    [ -n "$documented" ] || {
+        log "error: --compare-doc: $compare_doc has no table with the columns Scenario, ..., After (B), Check"
+        exit 2
+    }
+fi
 
 # For a firmware that did not finish: without link.x all code is
 # garbage-collected and QEMU boots an empty image, which locks up.
@@ -211,10 +257,12 @@ echo "|---|---:|---|"
 over=0
 failed=0
 rows=0
+measured=""
 while read -r name ok stack check; do
     ok="${ok#ok=}"; stack="${stack#stack=}"; check="${check#check=}"
     echo "| $name: $(describe "$name") | $stack | $check |"
     rows=$((rows + 1))
+    measured+="$name $stack $check"$'\n'
     [ "$ok" = "true" ] || { log "error: $name: the scenario's results were not as expected (ok=false)"; failed=1; }
     if [ -n "$max" ] && [ "$stack" -gt "$max" ]; then
         log "FAIL: $name uses $stack bytes, limit is $max"
@@ -284,5 +332,33 @@ if [ -n "$frames" ]; then
         | awk -F '\t' -v n="$frames" 'NR <= n { f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
 fi
 
+differs=0
+if [ -n "$compare_doc" ]; then
+    echo
+    echo "Comparison with $compare_doc:"
+    echo
+    # Exit status 1 means differences; anything else is a failure of awk.
+    status=0
+    awk '
+        NR == FNR { peak[$1] = $2; check[$1] = $3; order[++n] = $1; next }
+        NF == 0 { next }
+        { run[$1] = 1 }
+        !($1 in peak) { print $1 ": no row in the document: measured " $2 " B, check " $3; d++; next }
+        check[$1] != $3 { print $1 ": check differs: documented " check[$1] ", measured " $3 " (peak: documented " peak[$1] " B, measured " $2 " B)"; d++; next }
+        peak[$1] != $2 { print $1 ": peak differs: documented " peak[$1] " B, measured " $2 " B (same check " $3 ")"; d++ }
+        END {
+            for (i = 1; i <= n; i++) if (!(order[i] in run))
+                print "note: " order[i] ": documented (" peak[order[i]] " B, check " check[order[i]] ") but not in this run"
+            print (d ? d " difference(s)" : "no differences")
+            exit (d ? 1 : 0)
+        }' <(printf '%s\n' "$documented") <(printf '%s' "$measured") || status=$?
+    case "$status" in
+        0) ;;
+        1) differs=1 ;;
+        *) log "error: --compare-doc: the comparison failed"; exit "$status" ;;
+    esac
+fi
+
 [ "$failed" -eq 0 ] || exit 1
 [ "$over" -eq 0 ] || exit 1
+[ "$differs" -eq 0 ] || exit 1

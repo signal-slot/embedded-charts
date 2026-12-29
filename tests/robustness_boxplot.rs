@@ -255,3 +255,17 @@ fn regression_viewport_at_i32_min() {
         draw_all::<4>(&c, &[s; 2], vp, false);
     }
 }
+
+#[test]
+fn clipping_target_boxplot() {
+    let chart = BoxPlotChart::<Rgb565>::builder()
+        .background_color(Rgb565::BLACK)
+        .build()
+        .unwrap();
+    let mut data = BoxPlotData::<1>::new();
+    data.push(BoxPlotStats::new(0.0, 1.0, 2.0, 3.0, 4.0).unwrap())
+        .unwrap();
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let _ = chart.draw(&data, viewport, target);
+    });
+}

@@ -3,7 +3,11 @@
 use crate::error::ChartResult;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
-use crate::axes::linear::{drawable_stroke_width, offset_coord};
+use crate::axes::linear::{
+    clip_diagonal, clip_straight, draw_solid_line, draw_straight_line, drawable_stroke_width,
+    is_straight, offset_coord,
+};
+use crate::chart::axis_line::drawable_rect;
 use crate::math::{Math, NumericConversion};
 
 /// Core trait for all grid types
@@ -229,62 +233,90 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
     where
         D: DrawTarget<Color = C>,
     {
-        use crate::error::ChartError;
-        use embedded_graphics::primitives::{Line, PrimitiveStyle};
-
-        // Only the part on the target is drawn: long lines stay cheap and
-        // embedded-graphics never sees coordinates near the i32 limits.
-        let Some((clipped_start, clipped_end)) = crate::axes::linear::clip_segment(
-            start,
-            end,
-            target.bounding_box(),
-            style.width / 2 + 1,
-        ) else {
-            return Ok(());
-        };
-
-        // For dashed/dotted lines, we need to implement pattern drawing
-        match style.pattern {
-            // Custom patterns fall back to solid
-            crate::style::LinePattern::Solid | crate::style::LinePattern::Custom => {
-                let (start, end) = (clipped_start, clipped_end);
-                if style.width == 0 {
-                    // A zero-width stroke draws nothing.
-                } else if let Some(rect) =
-                    crate::chart::axis_line::axis_line_rect(start, end, style.width)
-                {
-                    target
-                        .fill_solid(&rect, style.color)
-                        .map_err(|_| ChartError::RenderingError)?;
-                } else {
-                    let width = drawable_stroke_width(start, end, style.width);
-                    Line::new(start, end)
-                        .into_styled(PrimitiveStyle::with_stroke(style.color, width))
-                        .draw(target)
-                        .map_err(|_| ChartError::RenderingError)?;
-                }
-            }
-            // A pattern is laid out from the unclipped start, so its phase
-            // does not depend on the target; only the dashes and dots that
-            // can reach the target are drawn.
-            pattern => {
-                let line = PatternLine::new(start, end, clipped_start, clipped_end);
-                match pattern {
-                    crate::style::LinePattern::Dashed => {
-                        self.draw_dashed_line(&line, style, target)?;
-                    }
-                    crate::style::LinePattern::Dotted => {
-                        self.draw_dotted_line(&line, style, target)?;
-                    }
-                    _ => {
-                        self.draw_dash_dot_line(&line, style, target)?;
-                    }
-                }
-            }
+        if is_straight(start, end) {
+            return self.draw_straight_line(start, end, style, target);
         }
-
-        Ok(())
+        if is_solid(style) {
+            return draw_solid_line(start, end, style, target);
+        }
+        match clip_diagonal(start, end, target.bounding_box(), style.width) {
+            Some(visible) => PatternLine::new(start, end, visible, diagonal_distance).draw(
+                style,
+                target,
+                draw_diagonal_dash,
+            ),
+            None => Ok(()),
+        }
     }
+}
+
+impl DefaultGridRenderer {
+    /// Draws a horizontal or vertical grid line.
+    ///
+    /// The grids draw through this method and not through [`GridRenderer`],
+    /// whose lines may be diagonal: clipping those needs several KB of `f64`
+    /// code on a core without a double-precision FPU.
+    pub(crate) fn draw_straight_line<C, D>(
+        &self,
+        start: Point,
+        end: Point,
+        style: &crate::style::LineStyle<C>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if is_solid(style) {
+            return draw_straight_line(start, end, style, target);
+        }
+        match clip_straight(start, end, target.bounding_box(), style.width) {
+            Some(visible) => PatternLine::new(start, end, visible, straight_distance).draw(
+                style,
+                target,
+                draw_straight_dash,
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Custom patterns fall back to solid.
+fn is_solid<C: PixelColor>(style: &crate::style::LineStyle<C>) -> bool {
+    use crate::style::LinePattern;
+    matches!(style.pattern, LinePattern::Solid | LinePattern::Custom)
+}
+
+/// `part * length / whole` in whole pixels, for `part <= whole` and `whole > 0`.
+///
+/// Long division bit by bit, because a 64-bit division links about 900 bytes.
+///
+/// Gives the distance of a point of a straight line from its start: `part` of
+/// the `whole` pixels, on a line of the given length.
+fn straight_distance(part: u32, whole: u32, length: f32) -> u32 {
+    let factor = length as u32;
+    let (part, whole) = (part as u64, whole as u64);
+    let (mut quotient, mut rest) = (0u32, 0u64);
+    for bit in (0..32).rev() {
+        quotient <<= 1;
+        rest <<= 1;
+        if factor >> bit & 1 != 0 {
+            rest += part;
+        }
+        // `rest < 3 * whole`, so at most twice.
+        while rest >= whole {
+            rest -= whole;
+            quotient += 1;
+        }
+    }
+    quotient
+}
+
+/// Like [`straight_distance`], for diagonal lines. In `f64`, which they need
+/// for the clipping as well; the rounding decides whether a wide dash next to
+/// the target is drawn.
+fn diagonal_distance(part: u32, whole: u32, length: f32) -> u32 {
+    (part as f64 / whole as f64 * length as f64) as u32
 }
 
 /// A patterned line: the full line that fixes the pattern's phase, and the
@@ -295,14 +327,19 @@ struct PatternLine {
     unit_y: f32,
     length: f32,
     /// First distance worth drawing.
-    lo: i64,
+    lo: u32,
     /// Last distance worth drawing.
-    hi: i64,
+    hi: u32,
 }
 
 impl PatternLine {
-    /// `clipped_start..clipped_end` is the part of `start..end` on the target.
-    fn new(start: Point, end: Point, clipped_start: Point, clipped_end: Point) -> Self {
+    /// `visible` holds the ends of the part of `start..end` on the target.
+    fn new(
+        start: Point,
+        end: Point,
+        visible: (Point, Point),
+        distance_of: fn(u32, u32, f32) -> u32,
+    ) -> Self {
         let dx = end.x.saturating_sub(start.x);
         let dy = end.y.saturating_sub(start.y);
         let length = segment_length(dx, dy);
@@ -313,176 +350,88 @@ impl PatternLine {
         };
 
         // Distance of a point of the line from `start`, measured along the
-        // longer axis (f64 holds every i32 difference exactly).
-        let along_x = start.x.abs_diff(end.x) >= start.y.abs_diff(end.y);
-        let distance = |p: Point| -> f64 {
-            let (part, whole) = if along_x {
-                (start.x.abs_diff(p.x), start.x.abs_diff(end.x))
+        // longer axis. The length is below 2^32, so distances fit in u32.
+        let (width, height) = (start.x.abs_diff(end.x), start.y.abs_diff(end.y));
+        let distance = |p: Point| {
+            let (part, whole) = if width >= height {
+                (start.x.abs_diff(p.x), width)
             } else {
-                (start.y.abs_diff(p.y), start.y.abs_diff(end.y))
+                (start.y.abs_diff(p.y), height)
             };
-            if whole == 0 {
-                0.0
-            } else {
-                part as f64 / whole as f64 * length as f64
-            }
+            distance_of(part, whole.max(1), length)
         };
-        // Two pixels of slack for the rounding of the clipped ends.
-        let lo = (distance(clipped_start) as i64 - 2).max(0);
-        let hi = distance(clipped_end) as i64 + 3;
 
         Self {
             start,
             unit_x,
             unit_y,
             length,
-            lo,
-            hi,
+            // Slack for the rounding of the clipped ends.
+            lo: distance(visible.0).saturating_sub(2),
+            hi: distance(visible.1).saturating_add(3),
         }
     }
 
     /// Pixel at `distance` from the start.
     fn point_at(&self, distance: f32) -> Point {
         Point::new(
-            offset_coord(self.start.x, (distance * self.unit_x) as i64),
-            offset_coord(self.start.y, (distance * self.unit_y) as i64),
+            offset_coord(self.start.x, distance * self.unit_x),
+            offset_coord(self.start.y, distance * self.unit_y),
         )
     }
 
-    /// Start of the pattern period (of `period` pixels) that holds the first
-    /// distance worth drawing; the periods before it are skipped.
-    fn first_period(&self, period: i64) -> i64 {
-        self.lo / period * period
-    }
-}
-
-impl DefaultGridRenderer {
-    /// Draw a dashed line
-    fn draw_dashed_line<C, D>(
+    /// Draws the dashes and dots that can reach the target. The pattern is
+    /// laid out from the unclipped start, so its phase does not depend on the
+    /// target.
+    fn draw<C, D>(
         &self,
-        line: &PatternLine,
         style: &crate::style::LineStyle<C>,
         target: &mut D,
+        draw_dash: fn(Point, Point, &crate::style::LineStyle<C>, &mut D) -> ChartResult<()>,
     ) -> ChartResult<()>
     where
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
-        const DASH_LENGTH: i64 = 8;
-        const GAP_LENGTH: i64 = 4;
+        use crate::style::LinePattern;
 
-        let length = line.length;
-        if length < 1.0 {
+        // Dash, gap, dot, gap; lengths in pixels, 0 for a part that is absent.
+        let pattern: [u32; 4] = match style.pattern {
+            LinePattern::Dashed => [8, 4, 0, 0],
+            LinePattern::Dotted => [0, 0, 6, 0],
+            _ => [8, 3, 2, 3],
+        };
+        let period: u32 = pattern.iter().sum();
+        let dotted = pattern[0] == 0;
+
+        if self.length < 1.0 {
             return Ok(());
         }
 
-        // Distances are whole pixels: counted in i64 they always advance
-        // (an f32 stops advancing past 2^24).
-        let mut current_pos = line.first_period(DASH_LENGTH + GAP_LENGTH);
-        let mut drawing = true;
-
-        while (current_pos as f32) < length && current_pos <= line.hi {
-            let next = current_pos + if drawing { DASH_LENGTH } else { GAP_LENGTH };
-
-            if drawing && next >= line.lo {
-                let next_pos = (next as f32).min(length);
-                let seg_start = line.point_at(current_pos as f32);
-                let seg_end = line.point_at(next_pos);
-
-                draw_dash(seg_start, seg_end, style, target)?;
+        // Distances are whole pixels: counted in u32 they always advance (an
+        // f32 stops advancing past 2^24). They stay below 2^32, because `hi`
+        // is about 1.42 * 2^31 at most. The periods before `lo` are skipped.
+        let mut position = self.lo / period * period;
+        for part in (0..4usize).cycle() {
+            let step = pattern[part];
+            if step == 0 {
+                continue;
             }
-
-            current_pos = next;
-            drawing = !drawing;
-        }
-
-        Ok(())
-    }
-
-    /// Draw a dotted line
-    fn draw_dotted_line<C, D>(
-        &self,
-        line: &PatternLine,
-        style: &crate::style::LineStyle<C>,
-        target: &mut D,
-    ) -> ChartResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        use embedded_graphics::primitives::PrimitiveStyle;
-
-        const DOT_SPACING: i64 = 6;
-        let primitive_style = PrimitiveStyle::with_fill(style.color);
-
-        let length = line.length;
-        if length < 1.0 {
-            return Ok(());
-        }
-
-        let mut current_pos = line.first_period(DOT_SPACING);
-
-        while (current_pos as f32) <= length && current_pos <= line.hi {
-            if current_pos >= line.lo {
-                draw_dot(line.point_at(current_pos as f32), primitive_style, target)?;
+            let from = position as f32;
+            // A dotted line may end with a dot exactly at its end.
+            if position > self.hi || from > self.length || (from == self.length && !dotted) {
+                break;
             }
-            current_pos += DOT_SPACING;
-        }
-
-        Ok(())
-    }
-
-    /// Draw a dash-dot line
-    fn draw_dash_dot_line<C, D>(
-        &self,
-        line: &PatternLine,
-        style: &crate::style::LineStyle<C>,
-        target: &mut D,
-    ) -> ChartResult<()>
-    where
-        C: PixelColor,
-        D: DrawTarget<Color = C>,
-    {
-        use embedded_graphics::primitives::PrimitiveStyle;
-
-        let dot_style = PrimitiveStyle::with_fill(style.color);
-        // dash, gap, dot, gap
-        const PATTERN: [i64; 4] = [8, 3, 2, 3];
-        const PERIOD: i64 = 16;
-
-        let length = line.length;
-        if length < 1.0 {
-            return Ok(());
-        }
-
-        let mut current_pos = line.first_period(PERIOD);
-        let mut pattern_index = 0;
-
-        while (current_pos as f32) < length && current_pos <= line.hi {
-            let next = current_pos + PATTERN[pattern_index % 4];
-
-            if next >= line.lo {
-                match pattern_index % 4 {
-                    0 => {
-                        // Draw dash
-                        let next_pos = (next as f32).min(length);
-                        let seg_start = line.point_at(current_pos as f32);
-                        let seg_end = line.point_at(next_pos);
-
-                        draw_dash(seg_start, seg_end, style, target)?;
-                    }
-                    2 => {
-                        // Draw dot
-                        draw_dot(line.point_at(current_pos as f32), dot_style, target)?;
-                    }
-                    _ => {
-                        // Gap - do nothing
-                    }
-                }
+            let next = position + step;
+            if part == 0 && next >= self.lo {
+                let to = (next as f32).min(self.length);
+                draw_dash(self.point_at(from), self.point_at(to), style, target)?;
+            } else if part == 2 && (if dotted { position } else { next }) >= self.lo {
+                let dot_style =
+                    embedded_graphics::primitives::PrimitiveStyle::with_fill(style.color);
+                draw_dot(self.point_at(from), dot_style, target)?;
             }
-
-            current_pos = next;
-            pattern_index += 1;
+            position = next;
         }
 
         Ok(())
@@ -511,14 +460,10 @@ where
         .map_err(|_| crate::error::ChartError::RenderingError)
 }
 
-/// Draw one dash of a patterned grid line.
-///
-/// Horizontal and vertical dashes are a single `fill_solid` rectangle: for
-/// those, [`axis_line_rect`](crate::chart::axis_line::axis_line_rect) covers exactly the pixels the styled `Line`
-/// draws through per-pixel `draw_iter` (same truncation of the endpoints, so
-/// the output is pixel-identical). Other orientations and widths 0 keep the
-/// styled `Line`.
-fn draw_dash<C, D>(
+/// Draws one dash of a horizontal or vertical grid line, as one `fill_solid`:
+/// [`axis_line_rect`](crate::chart::axis_line::axis_line_rect) covers exactly
+/// the pixels of the styled `Line`.
+fn draw_straight_dash<C, D>(
     start: Point,
     end: Point,
     style: &crate::style::LineStyle<C>,
@@ -528,35 +473,70 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    use crate::error::ChartError;
-    use embedded_graphics::primitives::{Line, PrimitiveStyle};
-
-    if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
-        target
+    let rect = crate::chart::axis_line::axis_line_rect(start, end, style.width)
+        .and_then(|rect| drawable_rect(rect, target.bounding_box()));
+    match rect {
+        Some(rect) => target
             .fill_solid(&rect, style.color)
-            .map_err(|_| ChartError::RenderingError)
-    } else {
-        let width = drawable_stroke_width(start, end, style.width);
-        Line::new(start, end)
-            .into_styled(PrimitiveStyle::with_stroke(style.color, width))
-            .draw(target)
-            .map_err(|_| ChartError::RenderingError)
+            .map_err(|_| crate::error::ChartError::RenderingError),
+        None => Ok(()),
     }
 }
 
-/// Length of the segment `(dx, dy)` in pixels, computed through the math backend.
+/// Draws one dash of a diagonal grid line.
+fn draw_diagonal_dash<C, D>(
+    start: Point,
+    end: Point,
+    style: &crate::style::LineStyle<C>,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    use embedded_graphics::primitives::{Line, PrimitiveStyle};
+
+    if style.width == 0 {
+        // The styled `Line` draws nothing either, but may overflow next to the
+        // `i32` limits.
+        return Ok(());
+    }
+    if is_straight(start, end) {
+        return draw_straight_dash(start, end, style, target);
+    }
+    let width = drawable_stroke_width(start, end, style.width);
+    Line::new(start, end)
+        .into_styled(PrimitiveStyle::with_stroke(style.color, width))
+        .draw(target)
+        .map_err(|_| crate::error::ChartError::RenderingError)
+}
+
+/// Length of the segment `(dx, dy)` in pixels.
 ///
-/// With an `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`
-/// as before. The fixed-point (`I16F16`, about ±32768) and integer (`i32`
-/// scaled by 1000) backends cannot hold `dx²` for screen-sized segments, so
-/// there the components are halved until they fit, and the result is scaled
-/// back up.
+/// Horizontal and vertical segments, which are all that the library's own
+/// grids draw, need no root. The others go through the math backend: with an
+/// `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`. The
+/// fixed-point (`I16F16`, about ±32768) and integer (`i32` scaled by 1000)
+/// backends cannot hold `dx²` for screen-sized segments, so there the
+/// components are halved until they fit, and the result is scaled back up.
 fn segment_length(dx: i32, dy: i32) -> f32 {
+    if dx == 0 || dy == 0 {
+        return dx.unsigned_abs().max(dy.unsigned_abs()) as f32;
+    }
+
     #[cfg(any(feature = "floating-point", feature = "libm-math"))]
     {
         let dx_num = (dx as f32).to_number();
         let dy_num = (dy as f32).to_number();
-        f32::from_number(Math::sqrt(dx_num * dx_num + dy_num * dy_num))
+        let square = dx_num * dx_num + dy_num * dy_num;
+        let mut root = f32::from_number(Math::sqrt(square));
+        if cfg!(feature = "floating-point") {
+            // Newton steps: micromath's root is up to 6 % too long, and a
+            // pattern is shortened by as much.
+            root = 0.5 * (root + square / root);
+            root = 0.5 * (root + square / root);
+        }
+        root
     }
 
     #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]

@@ -778,14 +778,33 @@ mod scatter {
     };
 
     /// The colour follows the distance from the origin, relative to that of
-    /// the farthest point and at most 1. In the data sets used here that is
-    /// the point at the corner (largest x, largest y).
+    /// the farthest point of the set. Checked with the set as it is, and with
+    /// one whose farthest point is at the corner (largest x, largest y).
     fn check_distance(set: &Set) {
+        check_distance_in(set);
         let set = &if set.name == NEGATIVE.name {
             MIXED_SIGNS
         } else {
             peak_last(set)
         };
+        let corner = min_max(&set.x).1.hypot(min_max(&set.y).1);
+        assert_eq!(corner, farthest(set), "{}", set.name);
+        check_distance_in(set);
+    }
+
+    /// The distance of point `i` from the origin.
+    fn distance(set: &Set, i: usize) -> f64 {
+        f64::from(set.x[i]).hypot(f64::from(set.y[i]))
+    }
+
+    /// The distance of the farthest point from the origin.
+    fn farthest(set: &Set) -> f64 {
+        (0..set.y.len())
+            .map(|i| distance(set, i))
+            .fold(0.0, f64::max)
+    }
+
+    fn check_distance_in(set: &Set) {
         let colors: Vec<Rgb565> = (0..16).map(|i| Rgb565::new(31, i * 4, 0)).collect();
         let chart: ScatterChart<Rgb565> = ScatterChart::builder()
             .point_shape(PointShape::Square)
@@ -802,19 +821,9 @@ mod scatter {
         } else {
             f64::INFINITY
         };
-        let corner = min_max(&set.x).1.hypot(min_max(&set.y).1);
-        // Holds for a library that measures against the corner and for one
-        // that measures against the farthest point.
-        let farthest = set
-            .x
-            .iter()
-            .zip(&set.y)
-            .map(|(&x, &y)| f64::from(x).hypot(f64::from(y)))
-            .fold(0.0, f64::max);
-        assert_eq!(corner, farthest, "{}", set.name);
+        let farthest = farthest(set);
         for (i, (_, color)) in markers.iter().enumerate().take(set.y.len()) {
-            let distance = f64::from(set.x[i]).hypot(f64::from(set.y[i]));
-            let want = (distance / corner).min(1.0) * 15.0;
+            let want = distance(set, i) / farthest * 15.0;
             let index = colors.iter().position(|c| c == color).unwrap();
             got = f64::max(got, (index as f64 - want).abs());
         }

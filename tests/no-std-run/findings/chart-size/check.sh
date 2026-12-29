@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Shows how much flash a plain line, scatter and stacked line chart takes
-# without and with the three patches of this directory, and that the patches do
-# not change a picture. The images are thumbv6m-none-eabi code and run on QEMU
-# mps2-an385, a Cortex-M3 running Cortex-M0 code. That is not an on-board result.
+# without and with the two patches of this directory, and that the patches do not
+# change a picture. The stacked line chart is fixed in the library and has no
+# patch; its image shows when the fault comes back. The images are
+# thumbv6m-none-eabi code and run on QEMU mps2-an385, a Cortex-M3 running
+# Cortex-M0 code. That is not an on-board result.
 #
 #   check.sh [--backend <name>]... [<commit>]
 #
@@ -24,8 +26,8 @@
 #   3  build error
 #   4  an emulator run timed out
 #   5  unexpected result: a patch does not apply to a tree that has the fault, or
-#      does not help; a picture changed, is empty or is missing; or a step of
-#      this script failed
+#      does not help; the stacked line chart links the sort again; a picture
+#      changed, is empty or is missing; or a step of this script failed
 set -Eeuo pipefail
 export LC_ALL=C
 trap 'echo "check.sh: line $LINENO failed" >&2; exit 5' ERR
@@ -36,12 +38,12 @@ target=thumbv6m-none-eabi
 all=(floating-point libm-math fixed-point integer-math cordic-math)
 
 # Images with a size goal. The patterns are parts of mangled symbol names that a
-# plain chart must not have; "4axes" is the module `axes`.
+# plain chart must not have; "4axes" is the module `axes`. A chart without a
+# patch is fixed in the library, and is an unexpected result if it links them.
 charts=(line scatter stacked_lines)
 declare -A patches=(
     [line]=01-line-point-map
     [scatter]=02-scatter-unused-code
-    [stacked_lines]=03-stacked-min-max
 )
 declare -A sources=(
     [line]=src/chart/line.rs
@@ -156,6 +158,7 @@ apply() {
 echo "Library ${rev:0:12}, $(rustc --version), $target"
 declare -A state
 for chart in "${charts[@]}"; do
+    [ -n "${patches[$chart]-}" ] || continue
     if apply with "$chart"; then
         state[$chart]=applied
     elif apply without "$chart" --reverse --check; then
@@ -249,7 +252,9 @@ for backend in "${backends[@]}"; do
             continue
         fi
         open=$((open + 1))
-        if [ "${state[$chart]}" != applied ]; then
+        if [ -z "${patches[$chart]-}" ]; then
+            fail "$backend $chart: links code that it does not need again, and there is no patch (${sources[$chart]})"
+        elif [ "${state[$chart]}" != applied ]; then
             fail "$backend $chart: the fault is there, but patch ${patches[$chart]}: ${state[$chart]} (${sources[$chart]})"
         elif [ "$after_symbols" -ne 0 ] || [ "$after" -ge "$before" ]; then
             fail "$backend $chart: the patch does not remove the unneeded code"

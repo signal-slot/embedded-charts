@@ -27,6 +27,9 @@ mod common;
 
 use common::{layout, window, WindowConfig};
 
+const BASIC_TITLE: &str = "Basic Scatter Plot (modes switch every 5 s)";
+const CLUSTER_TITLE: &str = "Performance vs Cost (modes switch every 5 s)";
+
 /// The clusters of the clustered mode: legend label and colour
 const CLUSTERS: [(&str, Rgb565); 3] = [
     ("High Perf, Low Cost", Rgb565::CSS_DARK_GREEN),
@@ -79,6 +82,12 @@ fn run_unified_demo() -> ChartResult<()> {
             } else {
                 DemoMode::Clustered
             };
+
+            let title = match mode {
+                DemoMode::Basic => BASIC_TITLE,
+                DemoMode::Clustered => CLUSTER_TITLE,
+            };
+            common::draw_title(display, viewport, title, Rgb565::BLACK)?;
 
             match mode {
                 DemoMode::Basic => {
@@ -186,7 +195,7 @@ fn render_basic_mode(
         .point_shape(PointShape::Circle)
         .point_size(8)
         .point_color(Rgb565::BLUE)
-        .with_title("Basic Scatter Plot (switching to Clustered in 5s...)")
+        .with_title(BASIC_TITLE)
         .background_color(Rgb565::WHITE)
         .margins(Margins::symmetric(20, 15))
         .build()?;
@@ -195,7 +204,7 @@ fn render_basic_mode(
     let legend = StandardLegendBuilder::new()
         .position(LegendPosition::Right)
         .orientation(LegendOrientation::Vertical)
-        .add_line_entry("Data Points", Rgb565::BLUE)?
+        .add_custom_entry("Data Points", Rgb565::BLUE, SymbolShape::Circle, 6)?
         .professional_style()
         .build()?;
 
@@ -238,7 +247,7 @@ fn render_clustered_mode(
             .with_collision_detection(collision_settings)
             .with_x_axis(x_axis.show_line(false).show_ticks(false).show_labels(false))
             .with_y_axis(y_axis.show_line(false).show_ticks(false).show_labels(false))
-            .with_title("Product Performance vs Cost Analysis (switching to Basic in 5s...)")
+            .with_title(CLUSTER_TITLE)
             .margins(Margins::symmetric(30, 25))
             .build()
     };

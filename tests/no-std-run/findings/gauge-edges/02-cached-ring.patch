@@ -1,0 +1,2859 @@
+diff --git a/src/chart/gauge.rs b/src/chart/gauge.rs
+index 8fe1d0d..bbd4932 100644
+--- a/src/chart/gauge.rs
++++ b/src/chart/gauge.rs
+@@ -227,9 +227,6 @@ pub enum GaugeType {
+     /// `fixed-point` backend is less accurate at any angle).
+     /// [`GaugeChartBuilder::build`] does not check them, and larger ones can be
+     /// drawn wrong.
+-    ///
+-    /// A sweep of more than 1800 degrees draws the background arc as an exact
+-    /// ring.
+     Custom {
+         /// Start angle in degrees
+         start_angle: f32,
+@@ -319,379 +316,7 @@ where
+         }
+     }
+ 
+-    /// Draw the background arc and the threshold zones.
+-    ///
+-    /// The arcs are the thick line segments of 0.4.0, with their end points
+-    /// rounded to the nearest pixel: 60 for the background, one per 3 degrees
+-    /// or more for each zone, the zones over the background and a later zone
+-    /// over an earlier one. [`Self::draw_arc_segments`]
+-    /// writes exactly their pixels as runs. A gauge whose segments
+-    /// embedded-graphics cannot stroke (see [`Self::segments_drawable`]) gets
+-    /// the exact ring of [`Self::draw_arcs_ring`] instead.
+-    fn draw_arcs<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+-    where
+-        D: DrawTarget<Color = C>,
+-    {
+-        let bounds = target.bounding_box();
+-        if bounds.size.width == 0 || bounds.size.height == 0 {
+-            return Ok(());
+-        }
+-        if self.segments_drawable(center, bounds) {
+-            self.draw_arc_segments(center, target)
+-        } else {
+-            self.draw_arcs_ring(center, target)
+-        }
+-    }
+-
+-    /// Stroke `index` of the arcs: 0 is the background, `n` is zone `n - 1`.
+-    ///
+-    /// `None` for a zone that does not exist or is empty.
+-    #[inline(never)]
+-    fn arc_stroke(&self, index: usize) -> Option<ArcStroke> {
+-        let (start_angle, end_angle) = self.get_angle_range();
+-        if index == 0 {
+-            let segments = 60;
+-            return Some(ArcStroke {
+-                start: start_angle,
+-                step: (end_angle - start_angle) / segments as f32,
+-                segments,
+-                width: self.style.arc_style.background_width,
+-                background: true,
+-            });
+-        }
+-        let zone = self.style.threshold_zones.get(index - 1)?;
+-        if has_nan_bound(zone) {
+-            return None;
+-        }
+-        let zone_start_angle = self
+-            .value_to_angle(zone.start)
+-            .max(start_angle)
+-            .min(end_angle);
+-        let zone_end_angle = self
+-            .value_to_angle(zone.end)
+-            .max(start_angle)
+-            .min(end_angle);
+-        if zone_start_angle >= zone_end_angle {
+-            return None;
+-        }
+-        let segments = ((zone_end_angle - zone_start_angle).abs() / 3.0).max(1.0) as u32;
+-        Some(ArcStroke {
+-            start: zone_start_angle,
+-            step: (zone_end_angle - zone_start_angle) / segments as f32,
+-            segments,
+-            width: self.style.arc_style.value_width,
+-            background: false,
+-        })
+-    }
+-
+-    /// Colour of stroke `index` (see [`Self::arc_stroke`]).
+-    #[inline]
+-    fn arc_color(&self, index: u8) -> C {
+-        match index {
+-            0 => self.style.arc_style.background_color,
+-            n => self.style.threshold_zones[n as usize - 1].color,
+-        }
+-    }
+-
+-    /// Whether the arcs can be drawn as the line segments of 0.4.0.
+-    ///
+-    /// Not so where a segment would span more than [`MAX_SEGMENT_STEP`] and
+-    /// cut across the dial, nor where that drawing overflowed in
+-    /// embedded-graphics or took unbounded time: a centre near the `i32`
+-    /// limits, a radius above
+-    /// [`MAX_SEGMENT_RADIUS`], angles that are not finite or beyond
+-    /// [`MAX_SEGMENT_ANGLE`], more than [`MAX_ARC_SEGMENTS`] segments, or a
+-    /// stroke width times segment length beyond what a thick `Line` can
+-    /// square in `i32`. A target wider than the span cache's 8192 columns is
+-    /// excluded as well, and so is a build without any math backend, whose
+-    /// sine and cosine are constants.
+-    #[inline(never)]
+-    fn segments_drawable(&self, center: Point, bounds: Rectangle) -> bool {
+-        if !HAS_MATH_BACKEND {
+-            return false;
+-        }
+-        let radius = self.style.arc_style.radius;
+-        let (start_angle, end_angle) = self.get_angle_range();
+-        let angle_ok = |a: f32| a.is_finite() && a.abs() <= MAX_SEGMENT_ANGLE;
+-        if !drawable_center(center)
+-            || radius > MAX_SEGMENT_RADIUS
+-            || bounds.size.width > MAX_BAND_WIDTH
+-            || !angle_ok(start_angle)
+-            || !angle_ok(end_angle)
+-        {
+-            return false;
+-        }
+-        let mut total = 0u32;
+-        for index in 0..=self.style.threshold_zones.len() {
+-            if let Some(stroke) = self.arc_stroke(index) {
+-                // A chord is at most the diameter and at most the arc length;
+-                // the end points are rounded to whole pixels.
+-                let chord = (radius as f32 * stroke.step.abs().to_radians().min(2.0)) as u64 + 3;
+-                if !stroke.step.is_finite()
+-                    || stroke.step.abs() > MAX_SEGMENT_STEP
+-                    || (stroke.width as u64 + 1) * chord > MAX_STROKE_PRODUCT
+-                {
+-                    return false;
+-                }
+-                total = total.saturating_add(stroke.segments);
+-            }
+-        }
+-        total <= MAX_ARC_SEGMENTS
+-    }
+-
+-    /// Draw the arcs as the thick line segments of 0.4.0, written as runs.
+-    ///
+-    /// The target's rows are taken in bands of [`BAND_ROWS`]. For each band
+-    /// every segment that reaches it is rasterised by embedded-graphics' own
+-    /// thick-line iterator, in the original order, into a [`BandCache`],
+-    /// which keeps the last colour of each pixel and writes the band as
+-    /// `fill_solid` and `fill_contiguous` runs. The pixels are therefore
+-    /// those of the `Line`s, whatever the geometry, and none goes through
+-    /// `draw_iter`.
+-    #[inline(never)]
+-    fn draw_arc_segments<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+-    where
+-        D: DrawTarget<Color = C>,
+-    {
+-        // Taken here rather than passed in, so that the caller's frame does
+-        // not hold a copy. Not empty: checked by `draw_arcs`.
+-        let bounds = target.bounding_box();
+-        let radius = self.style.arc_style.radius;
+-        let strokes = self.style.threshold_zones.len();
+-        // Columns and rows of the target, inclusive. The width is at most
+-        // `MAX_BAND_WIDTH` here.
+-        let columns = (
+-            bounds.top_left.x,
+-            bounds
+-                .top_left
+-                .x
+-                .saturating_add(bounds.size.width as i32 - 1),
+-        );
+-        let y_lo = bounds.top_left.y;
+-        let y_hi = y_lo.saturating_add((bounds.size.height - 1).min(i32::MAX as u32) as i32);
+-
+-        // The rows the arcs can reach, from the gauge's geometry alone so
+-        // that the bands do not depend on where the target cuts the gauge.
+-        // No overflow: the centre is within a quarter of the `i32` range and
+-        // radius and widths are limited by `segments_drawable`.
+-        let width = self
+-            .style
+-            .arc_style
+-            .background_width
+-            .max(self.style.arc_style.value_width) as i32;
+-        let (mut first, mut last);
+-        if ACCURATE_TRIG {
+-            let reach = (radius + radius / 16) as i32 + width + 4;
+-            first = center.y - reach;
+-            last = center.y + reach;
+-        } else {
+-            // The backend's sine and cosine may leave the circle: take the
+-            // rows from the end points themselves.
+-            first = i32::MAX;
+-            last = i32::MIN;
+-            for index in 0..=strokes {
+-                if let Some(stroke) = self.arc_stroke(index) {
+-                    for k in 0..=stroke.segments {
+-                        let y = stroke.point(center, radius, k).y;
+-                        first = first.min(y - width - 2);
+-                        last = last.max(y + width + 2);
+-                    }
+-                }
+-            }
+-        }
+-        if first > last || last < y_lo || first > y_hi {
+-            return Ok(());
+-        }
+-        // Skip the bands above the target.
+-        if first < y_lo {
+-            let rows = BAND_ROWS as i64;
+-            first = (first as i64 + (y_lo as i64 - first as i64) / rows * rows) as i32;
+-        }
+-        let last = last.min(y_hi);
+-
+-        let mut cache = BandCache::new();
+-        let mut top = first;
+-        while top <= last {
+-            let band = ArcBandRows {
+-                top,
+-                rows: (
+-                    top.max(y_lo),
+-                    top.saturating_add(BAND_ROWS as i32 - 1).min(last),
+-                ),
+-                columns,
+-            };
+-            for index in 0..=strokes {
+-                self.arc_stroke_band(index, center, &band, &mut cache, target)?;
+-            }
+-            // Runs on the band's last row are kept back, to grow into the
+-            // next band where its first rows repeat them.
+-            cache
+-                .flush_band(band.origin(), &|index| self.arc_color(index), target)
+-                .map_err(|_| ChartError::RenderingError)?;
+-            let Some(next) = top.checked_add(BAND_ROWS as i32) else {
+-                break;
+-            };
+-            top = next;
+-        }
+-        cache
+-            .finish(&|index| self.arc_color(index), target)
+-            .map_err(|_| ChartError::RenderingError)
+-    }
+-
+-    /// Put the pixels of stroke `index` that fall into `band` into `cache`.
+-    ///
+-    /// Inlined into [`Self::draw_arc_segments`]: as a frame of its own it
+-    /// would sit with its saved registers and arguments between the band
+-    /// cache and the rasteriser, at the deepest point of the gauge's stack.
+-    #[inline(always)]
+-    fn arc_stroke_band<D>(
+-        &self,
+-        index: usize,
+-        center: Point,
+-        band: &ArcBandRows,
+-        cache: &mut BandCache,
+-        target: &mut D,
+-    ) -> ChartResult<()>
+-    where
+-        D: DrawTarget<Color = C>,
+-    {
+-        let Some(stroke) = self.arc_stroke(index).filter(|stroke| stroke.width > 0) else {
+-            return Ok(());
+-        };
+-        let radius = self.style.arc_style.radius;
+-        // A thick line stays within its width of the line through its ends.
+-        let segment_margin = stroke.width as i32 + 2;
+-        // Segments are skipped a group at a time where the trigonometry is
+-        // good enough to bound a group by its two ends: the arc between them
+-        // bulges by less than radius / 16 over at most 30 degrees.
+-        let group = stroke.group();
+-        let group_margin = segment_margin + 2 + (radius / 16) as i32;
+-
+-        let mut mask = [0u32; BAND_ROWS];
+-        let mut i = 0;
+-        let mut a = stroke.point(center, radius, 0);
+-        while i < stroke.segments {
+-            let j = (i + group).min(stroke.segments);
+-            let b = stroke.point(center, radius, j);
+-            if j - i == 1 || band.reached(a, b, group_margin) {
+-                let mut p = a;
+-                for k in i + 1..=j {
+-                    let q = if k == j {
+-                        b
+-                    } else {
+-                        stroke.point(center, radius, k)
+-                    };
+-                    if band.reached(p, q, segment_margin) {
+-                        self.arc_segment_band(
+-                            (p, q),
+-                            stroke.width,
+-                            index as u8,
+-                            band,
+-                            (&mut mask, &mut *cache),
+-                            target,
+-                        )?;
+-                    }
+-                    p = q;
+-                }
+-            }
+-            a = b;
+-            i = j;
+-        }
+-        Ok(())
+-    }
+-
+-    /// Put the pixels of the thick line `p`-`q` that fall into `band` into
+-    /// `cache`.
+-    ///
+-    /// embedded-graphics hands out a thick line's pixels in an order that
+-    /// leaves gaps in a row until the line is complete. They are collected
+-    /// in `mask` (all zero on entry and on return), [`MASK_COLUMNS`] columns
+-    /// wide, and reach the cache as whole runs, which keeps its rows short.
+-    /// A line wider than the mask is rasterised once per [`MASK_COLUMNS`]
+-    /// columns it covers.
+-    #[inline]
+-    fn arc_segment_band<D>(
+-        &self,
+-        (p, q): (Point, Point),
+-        width: u32,
+-        index: u8,
+-        band: &ArcBandRows,
+-        (mask, cache): (&mut [u32; BAND_ROWS], &mut BandCache),
+-        target: &mut D,
+-    ) -> ChartResult<()>
+-    where
+-        D: DrawTarget<Color = C>,
+-    {
+-        let line = Line::new(p, q);
+-        let width = stroke_width(width, p, q);
+-        // The cache column where the line's pixels are expected to start.
+-        // Not relied on: a pass reports pixels on either side of its columns.
+-        let start = (p.x.min(q.x) - (width as i32 + 1) / 2 - 1).max(band.columns.0);
+-        let start = (start.wrapping_sub(band.columns.0) as u32).min(MAX_BAND_WIDTH) as i32;
+-        let mut left = start;
+-        let mut before = false;
+-        loop {
+-            let (lower, higher) = segment_mask(&line, width, band, left, mask);
+-            self.mask_to_cache(left, index, band, (mask, &mut *cache), target)?;
+-            // The columns from the start rightwards first, then leftwards.
+-            if left == start {
+-                before = lower;
+-            }
+-            if left >= start && higher {
+-                left += MASK_COLUMNS as i32;
+-            } else if left >= start && before {
+-                left = start - MASK_COLUMNS as i32;
+-            } else if left < start && lower {
+-                left -= MASK_COLUMNS as i32;
+-            } else {
+-                return Ok(());
+-            }
+-        }
+-    }
+-
+-    /// Move the row runs of `mask`, whose bit 0 is cache column `left`,
+-    /// into `cache` with colour index `index`, leaving `mask` all zero.
+-    ///
+-    /// Not inlined: it runs between two rasterisations, so its frame does
+-    /// not add to the stack under [`segment_mask`].
+-    #[inline(never)]
+-    fn mask_to_cache<D>(
+-        &self,
+-        left: i32,
+-        index: u8,
+-        band: &ArcBandRows,
+-        (mask, cache): (&mut [u32; BAND_ROWS], &mut BandCache),
+-        target: &mut D,
+-    ) -> ChartResult<()>
+-    where
+-        D: DrawTarget<Color = C>,
+-    {
+-        for (row, bits) in mask.iter_mut().enumerate() {
+-            while *bits != 0 {
+-                let from = bits.trailing_zeros();
+-                let len = (!(*bits >> from)).trailing_zeros();
+-                // A pass left of the start only sets bits at or after
+-                // column 0 of the cache.
+-                let column = (left + from as i32) as u32;
+-                cache
+-                    .set(
+-                        row,
+-                        (column, column + len - 1),
+-                        index,
+-                        band.origin(),
+-                        &|index| self.arc_color(index),
+-                        target,
+-                    )
+-                    .map_err(|_| ChartError::RenderingError)?;
+-                *bits &= !((((1u64 << len) - 1) as u32) << from);
+-            }
+-        }
+-        Ok(())
+-    }
+-
+-    /// Draw the background arc and the threshold zones as the exact ring, in
+-    /// horizontal spans: the drawing for gauges outside
+-    /// [`Self::segments_drawable`].
++    /// Draw the background arc and the threshold zones as the exact ring.
+     ///
+     /// Walks the rows of the gauge's annulus once. A pixel belongs to an arc
+     /// when its centre lies `radius - width / 2` to `radius + width / 2` from
+@@ -699,19 +324,27 @@ where
+     /// direction lies between the arc's start and end edges, which is decided
+     /// with integer cross products against edge vectors computed once per arc;
+     /// no trigonometry or square root runs per pixel. Zones are drawn over the
+-    /// background and a later zone over an earlier one, as when each arc was
+-    /// drawn over the previous one. A run of one colour in a row is one
+-    /// [`DrawTarget::fill_solid`] call of height 1.
++    /// background and a later zone over an earlier one. The runs of one colour
++    /// go through [`RingRows`], which joins those that make a rectangle.
+     #[inline(never)]
+-    fn draw_arcs_ring<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
++    fn draw_arcs<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        let (start_angle, end_angle) = self.get_angle_range();
+-        let radius = self.style.arc_style.radius;
+-
+         // Index 0 is the background; zones follow in drawing order.
+         let mut bands: Vec<ArcBand<C>, 9> = Vec::new();
++        self.add_arc_bands(&mut bands);
++        draw_ring(&bands, center, target)
++    }
++
++    /// Add the background arc and the threshold zones that are not empty to
++    /// `bands`, in drawing order.
++    ///
++    /// Not a return value, which would be on the stack twice.
++    #[inline(never)]
++    fn add_arc_bands(&self, bands: &mut Vec<ArcBand<C>, 9>) {
++        let (start_angle, end_angle) = self.get_angle_range();
++        let radius = self.style.arc_style.radius;
+         // The background arc spans the gauge's range in either direction.
+         if let Some(band) = ArcBand::new(
+             start_angle.min(end_angle),
+@@ -748,88 +381,6 @@ where
+                 let _ = bands.push(band);
+             }
+         }
+-        let Some(outer) = bands.iter().map(|b| b.outer as u64).max() else {
+-            return Ok(());
+-        };
+-        let inner = bands.iter().map(|b| b.inner as u64).min().unwrap_or(0);
+-
+-        let (cx, cy) = (center.x as i64, center.y as i64);
+-        let bounds = target.bounding_box();
+-        let x_lo = bounds.top_left.x as i64;
+-        let y_lo = bounds.top_left.y as i64;
+-        let x_hi = x_lo + bounds.size.width as i64 - 1;
+-        let y_hi = y_lo + bounds.size.height as i64 - 1;
+-        // The largest radius any arc reaches, in whole pixels.
+-        let reach = isqrt(outer) as i64;
+-
+-        for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
+-            let dy = y - cy;
+-            let dy2 = (dy * dy) as u64;
+-            if dy2 > outer {
+-                continue;
+-            }
+-            // Largest |dx| with dx² + dy² <= outer.
+-            let outer_half = isqrt(outer - dy2) as i64;
+-            if dy2 < inner {
+-                // Largest |dx| with dx² + dy² < inner: the hole between the
+-                // left and the right part of the row.
+-                let hole_half = isqrt(inner - 1 - dy2) as i64;
+-                let left = ((cx - outer_half).max(x_lo), (cx - hole_half - 1).min(x_hi));
+-                let right = ((cx + hole_half + 1).max(x_lo), (cx + outer_half).min(x_hi));
+-                self.fill_row_part(&bands, (cx, dy), y, left, target)?;
+-                self.fill_row_part(&bands, (cx, dy), y, right, target)?;
+-            } else {
+-                let whole = ((cx - outer_half).max(x_lo), (cx + outer_half).min(x_hi));
+-                self.fill_row_part(&bands, (cx, dy), y, whole, target)?;
+-            }
+-        }
+-        Ok(())
+-    }
+-
+-    /// Fill pixels `x_start..=x_end` of row `y` (`dy` rows from the centre
+-    /// row; `cx` is the centre column) with the topmost band covering each
+-    /// pixel, one `fill_solid` per run of one colour.
+-    fn fill_row_part<D>(
+-        &self,
+-        bands: &[ArcBand<C>],
+-        (cx, dy): (i64, i64),
+-        y: i64,
+-        (x_start, x_end): (i64, i64),
+-        target: &mut D,
+-    ) -> ChartResult<()>
+-    where
+-        D: DrawTarget<Color = C>,
+-    {
+-        let dy2 = dy * dy;
+-        let mut run: Option<C> = None;
+-        let mut run_x = x_start;
+-        for x in x_start..=x_end + 1 {
+-            let color = if x > x_end {
+-                None
+-            } else {
+-                let dx = x - cx;
+-                let d2 = (dx * dx + dy2) as u64;
+-                bands
+-                    .iter()
+-                    .rev()
+-                    .find(|b| b.contains(dx, dy, d2))
+-                    .map(|b| b.color)
+-            };
+-            if color != run {
+-                if let Some(c) = run {
+-                    let area = Rectangle::new(
+-                        Point::new(run_x as i32, y as i32),
+-                        Size::new((x - run_x) as u32, 1),
+-                    );
+-                    target
+-                        .fill_solid(&area, c)
+-                        .map_err(|_| ChartError::RenderingError)?;
+-                }
+-                run = color;
+-                run_x = x;
+-            }
+-        }
+-        Ok(())
+     }
+ 
+     /// Draw the needle: one thick line, plus two for the arrow head of the
+@@ -907,7 +458,7 @@ where
+     ///
+     /// The lines have one colour, so only the union of their pixels
+     /// matters, not the order. The target's rows are taken in bands of
+-    /// [`BAND_ROWS`] as for the arcs: each line that reaches a band is
++    /// [`BAND_ROWS`]: each line that reaches a band is
+     /// rasterised by embedded-graphics' thick-line iterator into a bit mask
+     /// of [`MASK_COLUMNS`] columns (48 bytes), as often as the band needs
+     /// columns, and the mask's row runs go to a [`RowRects`], which writes a
+@@ -965,7 +516,7 @@ where
+         let mut mask = [0u32; BAND_ROWS];
+         let mut top = y_min.max(y_lo);
+         while top <= last {
+-            let band = ArcBandRows {
++            let band = NeedleBand {
+                 top,
+                 rows: (top, top.saturating_add(BAND_ROWS as i32 - 1).min(last)),
+                 columns,
+@@ -1008,7 +559,7 @@ where
+         &self,
+         strokes: &[(Point, Point, u32)],
+         margin: i32,
+-        band: &ArcBandRows,
++        band: &NeedleBand,
+         mask: &mut [u32; BAND_ROWS],
+         rects: &mut RowRects<C>,
+         target: &mut D,
+@@ -1463,53 +1014,13 @@ fn shortened_title(title: &str) -> heapless::String<64> {
+     shortened
+ }
+ 
+-/// Largest radius whose arcs are drawn as line segments (2^14): keeps the
+-/// fixed-point backends' products in range.
+-const MAX_SEGMENT_RADIUS: u32 = 1 << 14;
+-
+-/// Largest start or end angle, in degrees, whose arcs are drawn as line
+-/// segments (100 turns).
+-const MAX_SEGMENT_ANGLE: f32 = 36_000.0;
+-
+-/// Largest angle, in degrees, that one line segment of an arc spans: the
+-/// background's 60 segments reach it at a sweep of 1800 degrees.
+-const MAX_SEGMENT_STEP: f32 = 30.0;
+-
+-/// Most line segments of one gauge: the background's 60 and eight zones of
+-/// a whole turn each.
+-const MAX_ARC_SEGMENTS: u32 = 60 + 8 * 120;
+-
+-/// Columns of the mask that collects one line segment's pixels.
++/// Columns of the mask that collects the needle's pixels.
+ const MASK_COLUMNS: u32 = 32;
+ 
+ /// Largest height or width, in pixels, of the box around the needle's
+ /// strokes (grown by their width) that is drawn through the band mask.
+ const MAX_NEEDLE_MASK_EXTENT: i64 = 32 * BAND_ROWS as i64;
+ 
+-/// Largest `(width + 1) * length` of a thick `Line`: embedded-graphics squares
+-/// twice that product in `i32` (see [`stroke_width`]).
+-const MAX_STROKE_PRODUCT: u64 = 23_170;
+-
+-/// Whether a math backend is enabled. Without one the sine and cosine of
+-/// [`crate::math::Math`] are the constants 0 and 1.
+-const HAS_MATH_BACKEND: bool = cfg!(any(
+-    feature = "floating-point",
+-    feature = "libm-math",
+-    feature = "fixed-point",
+-    feature = "cordic-math",
+-    feature = "integer-math"
+-));
+-
+-/// Whether the active backend's sine and cosine stay within 1/128 of the
+-/// true values, so that points computed with them lie on the circle to
+-/// within `radius / 64` pixels. Not so for the `fixed-point` and
+-/// `cordic-math` backends.
+-const ACCURATE_TRIG: bool = cfg!(any(
+-    feature = "floating-point",
+-    feature = "libm-math",
+-    not(any(feature = "fixed-point", feature = "cordic-math"))
+-));
+-
+ /// Fill the part of `viewport` on the target with `color`.
+ ///
+ /// Not inlined, so that the rectangles take no room in the frame of
+@@ -1530,47 +1041,8 @@ where
+     Ok(())
+ }
+ 
+-/// One stroke of the arcs: `segments` thick lines between the points at
+-/// `start + k * step` degrees.
+-#[derive(Debug, Clone, Copy)]
+-struct ArcStroke {
+-    start: f32,
+-    step: f32,
+-    segments: u32,
+-    width: u32,
+-    /// The background arc; a zone otherwise. The two round their points
+-    /// differently under the fixed-point backends.
+-    background: bool,
+-}
+-
+-impl ArcStroke {
+-    /// End point `k` (0 to `segments`) on the circle of `radius` around
+-    /// `center`.
+-    #[inline]
+-    fn point(&self, center: Point, radius: u32, k: u32) -> Point {
+-        let (dx, dy) = arc_offset(
+-            radius,
+-            (self.start + (k as f32 * self.step)).to_radians(),
+-            self.background,
+-        );
+-        Point::new(center.x + dx, center.y + dy)
+-    }
+-
+-    /// How many segments are skipped together when their two outer end
+-    /// points are far from a band: as many as span at most 30 degrees, and
+-    /// one where the trigonometry is too coarse to bound the points between.
+-    #[inline]
+-    fn group(&self) -> u32 {
+-        if !ACCURATE_TRIG {
+-            return 1;
+-        }
+-        // `step` is finite; a tiny or zero step gives the upper limit.
+-        ((30.0 / self.step.abs()) as u32).clamp(1, 16)
+-    }
+-}
+-
+-/// The rows and columns one [`BandCache`] band covers on the target.
+-struct ArcBandRows {
++/// The rows and columns one band of the needle's mask covers on the target.
++struct NeedleBand {
+     /// Row 0 of the band.
+     top: i32,
+     /// First and last row of the band on the target.
+@@ -1579,13 +1051,7 @@ struct ArcBandRows {
+     columns: (i32, i32),
+ }
+ 
+-impl ArcBandRows {
+-    /// Target position of the cache's column 0, row 0.
+-    #[inline]
+-    fn origin(&self) -> Point {
+-        Point::new(self.columns.0, self.top)
+-    }
+-
++impl NeedleBand {
+     /// Whether the box around `a` and `b`, grown by `margin`, reaches the
+     /// band.
+     #[inline]
+@@ -1596,7 +1062,7 @@ impl ArcBandRows {
+             && a.x.max(b.x) + margin >= self.columns.0
+     }
+ 
+-    /// Cache row and column of the pixel at `at`; `None` outside the band.
++    /// Row and column in the band of the pixel at `at`; `None` outside the band.
+     #[inline]
+     fn cell(&self, at: Point) -> Option<(usize, u32)> {
+         (at.y >= self.rows.0
+@@ -1613,7 +1079,7 @@ impl ArcBandRows {
+ }
+ 
+ /// Set the bits of `mask` for the pixels of the thick `line` that fall into
+-/// `band` and into the [`MASK_COLUMNS`] cache columns from `left`: bit `n`
++/// `band` and into the [`MASK_COLUMNS`] band columns from `left`: bit `n`
+ /// of entry `r` is column `left + n` of the band's row `r`.
+ ///
+ /// Returns whether the line has pixels in the band to the left of these
+@@ -1622,7 +1088,7 @@ impl ArcBandRows {
+ fn segment_mask(
+     line: &Line,
+     width: u32,
+-    band: &ArcBandRows,
++    band: &NeedleBand,
+     left: i32,
+     mask: &mut [u32; BAND_ROWS],
+ ) -> (bool, bool) {
+@@ -1631,7 +1097,7 @@ fn segment_mask(
+     let style = PrimitiveStyle::with_stroke(embedded_graphics::pixelcolor::BinaryColor::On, width);
+     for Pixel(at, _) in line.into_styled(style).pixels() {
+         if let Some((row, column)) = band.cell(at) {
+-            // Cache columns are below `MAX_BAND_WIDTH`.
++            // Band columns are below `MAX_BAND_WIDTH`.
+             let column = column as i32 - left;
+             if column < 0 {
+                 lower = true;
+@@ -1645,114 +1111,6 @@ fn segment_mask(
+     (lower, higher)
+ }
+ 
+-/// Offset of an arc end point from the centre, in whole pixels, as 0.4.0
+-/// computed it: the background multiplies in `f32`, the zones in the math
+-/// backend's [`Number`](crate::math::Number), then both round to the nearest
+-/// pixel.
+-///
+-/// Under `integer-math` both use an `f32` product of a correctly rounded
+-/// sine and cosine, which is what `libm-math` gives (that backend's own
+-/// `Number` product was scaled by 1000 once too often and its `sin`/`cos`
+-/// are piecewise linear).
+-#[inline]
+-fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
+-    #[cfg(all(
+-        feature = "integer-math",
+-        not(any(
+-            feature = "floating-point",
+-            feature = "libm-math",
+-            feature = "fixed-point",
+-            feature = "cordic-math"
+-        ))
+-    ))]
+-    {
+-        let _ = background;
+-        let (sin, cos) = sin_cos_rounded(radians);
+-        (
+-            round_i32(radius as f32 * cos),
+-            round_i32(radius as f32 * sin),
+-        )
+-    }
+-
+-    #[cfg(not(all(
+-        feature = "integer-math",
+-        not(any(
+-            feature = "floating-point",
+-            feature = "libm-math",
+-            feature = "fixed-point",
+-            feature = "cordic-math"
+-        ))
+-    )))]
+-    {
+-        let a = radians.to_number();
+-        let r = (radius as f32).to_number();
+-        if background {
+-            let r = f32::from_number(r);
+-            (
+-                round_i32(r * f32::from_number(Math::cos(a))),
+-                round_i32(r * f32::from_number(Math::sin(a))),
+-            )
+-        } else {
+-            (
+-                round_i32(f32::from_number(r * Math::cos(a))),
+-                round_i32(f32::from_number(r * Math::sin(a))),
+-            )
+-        }
+-    }
+-}
+-
+-/// `(sin, cos)` of `radians`, each the `f32` nearest to the true value.
+-///
+-/// Computed in `f64`: the angle is reduced to `[-π/4, π/4]` by quarter turns
+-/// and two Taylor polynomials (error below 1e-13) are evaluated there.
+-#[cfg(all(
+-    feature = "integer-math",
+-    not(any(
+-        feature = "floating-point",
+-        feature = "libm-math",
+-        feature = "fixed-point",
+-        feature = "cordic-math"
+-    ))
+-))]
+-fn sin_cos_rounded(radians: f32) -> (f32, f32) {
+-    use core::f64::consts::{FRAC_2_PI, FRAC_PI_2};
+-    let x = radians as f64;
+-    // Nearest quarter turn (no `f64::round` in `core`).
+-    let turns = x * FRAC_2_PI;
+-    let k = if turns >= 0.0 {
+-        (turns + 0.5) as i64
+-    } else {
+-        (turns - 0.5) as i64
+-    };
+-    let y = x - k as f64 * FRAC_PI_2;
+-    let y2 = y * y;
+-    let sin = y
+-        * (1.0
+-            - y2 / 6.0
+-                * (1.0
+-                    - y2 / 20.0
+-                        * (1.0
+-                            - y2 / 42.0
+-                                * (1.0 - y2 / 72.0 * (1.0 - y2 / 110.0 * (1.0 - y2 / 156.0))))));
+-    let cos = 1.0
+-        - y2 / 2.0
+-            * (1.0
+-                - y2 / 12.0
+-                    * (1.0
+-                        - y2 / 30.0
+-                            * (1.0
+-                                - y2 / 56.0
+-                                    * (1.0
+-                                        - y2 / 90.0 * (1.0 - y2 / 132.0 * (1.0 - y2 / 182.0))))));
+-    let (sin, cos) = match k & 3 {
+-        0 => (sin, cos),
+-        1 => (cos, -sin),
+-        2 => (-sin, -cos),
+-        _ => (-cos, sin),
+-    };
+-    (sin as f32, cos as f32)
+-}
+-
+ /// Fixed-point scale of the arc edge vectors (2^20).
+ ///
+ /// Large enough to place an edge within a millionth of a radian, small enough
+@@ -1817,6 +1175,182 @@ fn stroke_width(width: u32, start: Point, end: Point) -> u32 {
+     width.min((isqrt(i32::MAX as u64 / 4 / length2) as u32).saturating_sub(1))
+ }
+ 
++/// Draws the ring sections `bands` around `center`, a later one over an
++/// earlier one.
++///
++/// Not a part of [`GaugeChart::draw_arcs`], so that the cache is not on the
++/// stack while the backend computes the edges' sines and cosines.
++#[inline(never)]
++fn draw_ring<C, D>(bands: &[ArcBand<C>], center: Point, target: &mut D) -> ChartResult<()>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    let Some(outer) = bands.iter().map(|b| b.outer).max() else {
++        return Ok(());
++    };
++    let inner = bands.iter().map(|b| b.inner).min().unwrap_or(0);
++
++    // Rows and columns from here on count from the centre. Those of the
++    // ring are at most `MAX_RING_RADIUS`, so that squares fit in `u32`.
++    let bounds = target.bounding_box();
++    let reach = isqrt(outer as u64) as i64;
++    let on_target = |center: i32, from: i32, size: u32| {
++        let from = from as i64 - center as i64;
++        let first = from.max(-reach);
++        let last = (from + size as i64 - 1)
++            .min(reach)
++            .min(i32::MAX as i64 - center as i64);
++        (first <= last).then_some((first as i32, last as i32))
++    };
++    let Some((x_lo, x_hi)) = on_target(center.x, bounds.top_left.x, bounds.size.width) else {
++        return Ok(());
++    };
++    let Some((first, last)) = on_target(center.y, bounds.top_left.y, bounds.size.height) else {
++        return Ok(());
++    };
++
++    let mut rows = RingRows {
++        cache: BandCache::new(),
++        origin: Point::new(center.x + x_lo, center.y + first),
++        cached: x_hi - x_lo < MAX_BAND_WIDTH as i32,
++    };
++    for dy in first..=last {
++        let y = center.y + dy;
++        rows.start_row(y, bands, target)?;
++        let dy2 = (dy * dy) as u32;
++        // Largest |dx| with dx² + dy² <= outer.
++        let outer_half = isqrt((outer - dy2) as u64) as i32;
++        let parts = if dy2 < inner {
++            // Largest |dx| with dx² + dy² < inner: the hole between the
++            // left and the right part of the row.
++            let hole_half = isqrt((inner - 1 - dy2) as u64) as i32;
++            [(-outer_half, -hole_half - 1), (hole_half + 1, outer_half)]
++        } else {
++            // The whole row, and an empty part.
++            [(-outer_half, outer_half), (1, 0)]
++        };
++        for (start, end) in parts {
++            let (mut dx, end) = (start.max(x_lo), end.min(x_hi));
++            while let Some((from, to, index)) = next_run(bands, dy, (dx, end)) {
++                rows.run(y, (center.x + from, center.x + to), index, bands, target)?;
++                dx = to + 1;
++            }
++        }
++    }
++    rows.finish(bands, target)
++}
++
++/// The first run of one colour in the row `dy` rows from the centre row,
++/// from `start` to `end` columns from the centre column: its first and last
++/// column and the index of the topmost band that covers it.
++///
++/// Returns before the run is drawn, so that its frame and the display's are
++/// not on the stack together.
++#[inline(never)]
++fn next_run<C: Copy>(
++    bands: &[ArcBand<C>],
++    dy: i32,
++    (start, end): (i32, i32),
++) -> Option<(i32, i32, u8)> {
++    let mut run: Option<(i32, i32, u8)> = None;
++    for dx in start..=end {
++        let d2 = (dx * dx) as u64 + (dy * dy) as u64;
++        let index = bands
++            .iter()
++            .rposition(|b| b.contains(dx as i64, dy as i64, d2));
++        match (&mut run, index) {
++            (None, None) => {}
++            (None, Some(index)) => run = Some((dx, dx, index as u8)),
++            (Some((_, to, current)), Some(index)) if *current == index as u8 => *to = dx,
++            _ => break,
++        }
++    }
++    run
++}
++
++/// Where [`GaugeChart::draw`] puts the runs of its arcs: through a
++/// [`BandCache`], which writes touching runs, and equal runs on consecutive
++/// rows, in one call; on a target too wide for the cache straight to the target.
++struct RingRows {
++    cache: BandCache,
++    /// Target position of the cache's column 0, row 0.
++    origin: Point,
++    cached: bool,
++}
++
++impl RingRows {
++    /// To be called for every row, in order, before its runs: writes the
++    /// cache's band when row `y` is the first one below it.
++    #[inline]
++    fn start_row<C, D>(&mut self, y: i32, bands: &[ArcBand<C>], target: &mut D) -> ChartResult<()>
++    where
++        C: PixelColor,
++        D: DrawTarget<Color = C>,
++    {
++        if self.cached && y - self.origin.y == BAND_ROWS as i32 {
++            self.cache
++                .flush_band(self.origin, &|index| bands[index as usize].color, target)
++                .map_err(|_| ChartError::RenderingError)?;
++            self.origin.y = y;
++        }
++        Ok(())
++    }
++
++    /// Draw the columns `from..=to` of row `y`, which are on the target, in
++    /// the colour of band `index`.
++    #[inline]
++    fn run<C, D>(
++        &mut self,
++        y: i32,
++        (from, to): (i32, i32),
++        index: u8,
++        bands: &[ArcBand<C>],
++        target: &mut D,
++    ) -> ChartResult<()>
++    where
++        C: PixelColor,
++        D: DrawTarget<Color = C>,
++    {
++        if self.cached {
++            self.cache.set(
++                (y - self.origin.y) as usize,
++                (
++                    from.wrapping_sub(self.origin.x) as u32,
++                    to.wrapping_sub(self.origin.x) as u32,
++                ),
++                index,
++                self.origin,
++                &|index| bands[index as usize].color,
++                target,
++            )
++        } else {
++            target.fill_solid(
++                &Rectangle::new(
++                    Point::new(from, y),
++                    Size::new(to.wrapping_sub(from) as u32 + 1, 1),
++                ),
++                bands[index as usize].color,
++            )
++        }
++        .map_err(|_| ChartError::RenderingError)
++    }
++
++    /// Write what is left in the cache.
++    #[inline]
++    fn finish<C, D>(&mut self, bands: &[ArcBand<C>], target: &mut D) -> ChartResult<()>
++    where
++        C: PixelColor,
++        D: DrawTarget<Color = C>,
++    {
++        let palette = |index: u8| bands[index as usize].color;
++        self.cache
++            .flush_band(self.origin, &palette, target)
++            .and_then(|()| self.cache.finish(&palette, target))
++            .map_err(|_| ChartError::RenderingError)
++    }
++}
++
+ /// One ring section for the span fill: its radial limits and its edges as
+ /// integer direction vectors (screen orientation: y down, angles clockwise).
+ #[derive(Debug, Clone, Copy)]
+@@ -2192,11 +1726,22 @@ mod tests {
+         where
+             I: IntoIterator<Item = Pixel<Rgb565>>,
+         {
+-            panic!("arcs must be drawn with fill_solid");
++            panic!("arcs must be drawn as runs");
++        }
++
++        fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
++        where
++            I: IntoIterator<Item = Rgb565>,
++        {
++            self.fills += 1;
++            for (p, color) in area.points().zip(colors) {
++                assert!(self.px[p.y as usize][p.x as usize].is_none(), "overdraw");
++                self.px[p.y as usize][p.x as usize] = Some(color);
++            }
++            Ok(())
+         }
+ 
+         fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+-            assert_eq!(area.size.height, 1, "arcs are drawn as rows");
+             self.fills += 1;
+             for p in area.points() {
+                 assert!(self.px[p.y as usize][p.x as usize].is_none(), "overdraw");
+@@ -2214,7 +1759,7 @@ mod tests {
+         feature = "cordic-math"
+     ))]
+     #[test]
+-    fn test_arcs_are_row_spans_on_the_ring() {
++    fn test_arcs_are_the_ring() {
+         let chart = GaugeChart::<Rgb565>::builder()
+             .gauge_type(GaugeType::Semicircle)
+             .radius(40)
+@@ -2225,9 +1770,9 @@ mod tests {
+             fills: 0,
+         };
+         let center = Point::new(48, 48);
+-        chart.draw_arcs_ring(center, &mut frame).unwrap();
+-        // One span per row of the right half ring, a few more where zones meet.
+-        assert!(frame.fills > 80 && frame.fills < 110, "{}", frame.fills);
++        chart.draw_arcs(center, &mut frame).unwrap();
++        // Fewer calls than the 89 rows of the right half ring.
++        assert!(frame.fills > 40 && frame.fills < 89, "{}", frame.fills);
+         let mut zones = [0usize; 3];
+         for (y, row) in frame.px.iter().enumerate() {
+             for (x, c) in row.iter().enumerate() {
+@@ -2249,8 +1794,7 @@ mod tests {
+         assert!(zones[0].abs_diff(zones[2]) < 20, "{zones:?}");
+     }
+ 
+-    /// The arcs drawn as line segments, checked against the same thick
+-    /// `Line`s drawn one by one.
++    /// The needle's pixels, checked against those of its thick `Line`s.
+     #[cfg(any(
+         feature = "floating-point",
+         feature = "libm-math",
+@@ -2258,7 +1802,7 @@ mod tests {
+         feature = "integer-math",
+         feature = "cordic-math"
+     ))]
+-    mod arc_segments {
++    mod needle_pixels {
+         use super::*;
+ 
+         const SIDE: usize = 200;
+@@ -2287,10 +1831,6 @@ mod tests {
+                     self.px[p.y as usize][p.x as usize] = Some(c);
+                 }
+             }
+-
+-            fn lit(&self) -> usize {
+-                self.px.iter().flatten().filter(|c| c.is_some()).count()
+-            }
+         }
+ 
+         impl Dimensions for Frame {
+@@ -2337,67 +1877,6 @@ mod tests {
+             }
+         }
+ 
+-        fn chart(
+-            gauge_type: GaugeType,
+-            radius: u32,
+-            background_width: u32,
+-            value_width: u32,
+-        ) -> GaugeChart<Rgb565> {
+-            let mut chart = GaugeChart::<Rgb565>::builder()
+-                .gauge_type(gauge_type)
+-                .radius(radius)
+-                .add_threshold_zone(20.0, 45.0, Rgb565::CYAN)
+-                .add_threshold_zone(60.0, 61.0, Rgb565::MAGENTA)
+-                .build()
+-                .unwrap();
+-            chart.style.arc_style.background_width = background_width;
+-            chart.style.arc_style.value_width = value_width;
+-            chart
+-        }
+-
+-        /// Draw the arcs of `chart` around `center` into a frame at `origin`
+-        /// and compare them with the strokes' `Line`s drawn in order.
+-        /// Returns the number of pixels drawn.
+-        fn compare(chart: &GaugeChart<Rgb565>, center: Point, origin: Point) -> usize {
+-            let mut got = Frame::new(origin);
+-            assert!(chart.segments_drawable(center, got.bounding_box()));
+-            chart.draw_arcs(center, &mut got).unwrap();
+-            assert_eq!(got.draw_iter_pixels, 0);
+-
+-            let mut want = Frame::new(origin);
+-            let radius = chart.style.arc_style.radius;
+-            for index in 0..=chart.style.threshold_zones.len() {
+-                let Some(stroke) = chart.arc_stroke(index) else {
+-                    continue;
+-                };
+-                for k in 0..stroke.segments {
+-                    Line::new(
+-                        stroke.point(center, radius, k),
+-                        stroke.point(center, radius, k + 1),
+-                    )
+-                    .into_styled(PrimitiveStyle::with_stroke(
+-                        chart.arc_color(index as u8),
+-                        stroke.width,
+-                    ))
+-                    .draw(&mut want)
+-                    .unwrap();
+-                }
+-            }
+-            for (y, (g, w)) in got.px.iter().zip(want.px.iter()).enumerate() {
+-                for (x, (g, w)) in g.iter().zip(w.iter()).enumerate() {
+-                    assert_eq!(
+-                        g,
+-                        w,
+-                        "({x}, {y}): {:?} r={radius} widths {}/{} centre {center:?}",
+-                        chart.gauge_type,
+-                        chart.style.arc_style.background_width,
+-                        chart.style.arc_style.value_width,
+-                    );
+-                }
+-            }
+-            want.lit()
+-        }
+-
+         /// The needle's pixels are those of its `Line`s, on every side of
+         /// the target, for every shape, width and direction, through the
+         /// band mask and through the span wrapper used for long needles.
+@@ -2442,161 +1921,7 @@ mod tests {
+             }
+         }
+ 
+-        const TYPES: [GaugeType; 5] = [
+-            GaugeType::Semicircle,
+-            GaugeType::ThreeQuarter,
+-            GaugeType::FullCircle,
+-            GaugeType::Custom {
+-                start_angle: 30.0,
+-                end_angle: 400.0,
+-            },
+-            GaugeType::Custom {
+-                start_angle: 200.0,
+-                end_angle: -90.0,
+-            },
+-        ];
+-
+-        /// Stroke widths from 1 to wider than the radius, even and odd, the
+-        /// zones narrower and wider than the background.
+-        #[test]
+-        fn test_arc_segments_match_lines_for_every_width() {
+-            let mut lit = 0;
+-            for gauge_type in TYPES {
+-                for (radius, background_width, value_width) in [
+-                    (60, 1, 1),
+-                    (60, 2, 5),
+-                    (60, 3, 2),
+-                    (61, 8, 8),
+-                    (60, 9, 13),
+-                    (60, 20, 7),
+-                    (40, 45, 31),
+-                    (10, 30, 30),
+-                    (0, 8, 8),
+-                    (60, 0, 8),
+-                    (60, 8, 0),
+-                ] {
+-                    let chart = chart(gauge_type, radius, background_width, value_width);
+-                    lit += compare(&chart, Point::new(100, 100), Point::zero());
+-                }
+-            }
+-            assert!(lit > 100_000, "{lit}");
+-        }
+-
+-        /// Gauges larger than the frame: segments longer and wider than the
+-        /// 32-column mask, cut by every edge of the target, and a target
+-        /// away from the origin.
+-        #[test]
+-        fn test_arc_segments_match_lines_for_large_gauges() {
+-            let mut lit = 0;
+-            for gauge_type in TYPES {
+-                for (radius, width) in [(150, 8), (300, 8), (300, 45), (700, 20), (2000, 3)] {
+-                    let chart = chart(gauge_type, radius, width, width);
+-                    let r = radius as i32;
+-                    for center in [
+-                        Point::new(100, 100),
+-                        Point::new(100 - r, 100),
+-                        Point::new(100 + r, 90),
+-                        Point::new(110, 100 - r),
+-                        Point::new(90, 100 + r),
+-                        Point::new(100 - r * 7 / 10, 100 - r * 7 / 10),
+-                    ] {
+-                        lit += compare(&chart, center, Point::zero());
+-                    }
+-                    // The same piece of the gauge on a target elsewhere.
+-                    let far = Point::new(-70_000, 123_456);
+-                    lit += compare(&chart, far + Point::new(100 - r, 100), far);
+-                }
+-            }
+-            assert!(lit > 100_000, "{lit}");
+-        }
+-
+-        /// Gauges whose segments embedded-graphics cannot stroke, or that
+-        /// would take unbounded time, get the ring instead.
+-        #[test]
+-        fn test_segments_drawable_limits() {
+-            let bounds = Rectangle::new(Point::zero(), Size::new(320, 240));
+-            let center = Point::new(160, 120);
+-            let ok = |chart: &GaugeChart<Rgb565>| chart.segments_drawable(center, bounds);
+-            assert!(ok(&chart(GaugeType::Semicircle, 100, 8, 8)));
+-            assert!(ok(&chart(GaugeType::FullCircle, MAX_SEGMENT_RADIUS, 1, 1)));
+-            // Radius, stroke width times segment length, angles.
+-            assert!(!ok(&chart(
+-                GaugeType::Semicircle,
+-                MAX_SEGMENT_RADIUS + 1,
+-                8,
+-                8
+-            )));
+-            assert!(!ok(&chart(GaugeType::Semicircle, u32::MAX, 8, 8)));
+-            assert!(!ok(&chart(GaugeType::Semicircle, 100, 5000, 8)));
+-            assert!(!ok(&chart(GaugeType::Semicircle, 100, 8, u32::MAX)));
+-            assert!(!ok(&chart(GaugeType::FullCircle, 8000, 30, 30)));
+-            for (start_angle, end_angle) in [
+-                (f32::NAN, 90.0),
+-                (0.0, f32::INFINITY),
+-                (-1.0e6, 1.0e6),
+-                // More zone segments than `MAX_ARC_SEGMENTS`.
+-                (0.0, 30_000.0),
+-            ] {
+-                let custom = GaugeType::Custom {
+-                    start_angle,
+-                    end_angle,
+-                };
+-                assert!(!ok(&chart(custom, 100, 8, 8)), "{start_angle}..{end_angle}");
+-            }
+-            // Centre near the `i32` limits, target wider than the cache.
+-            let small = chart(GaugeType::Semicircle, 100, 8, 8);
+-            assert!(!small.segments_drawable(Point::new(i32::MAX - 5, 0), bounds));
+-            let wide = Rectangle::new(Point::zero(), Size::new(MAX_BAND_WIDTH + 1, 240));
+-            assert!(!small.segments_drawable(center, wide));
+-        }
+-
+-        /// What the group skipping in `arc_stroke_band` relies on: with
+-        /// accurate trigonometry an end point is within `radius / 64` pixels
+-        /// (and one for the rounding) of the true circle.
+-        #[test]
+-        fn test_arc_points_are_on_the_circle() {
+-            extern crate std;
+-            if !ACCURATE_TRIG {
+-                return;
+-            }
+-            for radius in [1u32, 80, 1000, MAX_SEGMENT_RADIUS] {
+-                let slack = (radius / 64) as f64 + 1.0;
+-                for background in [true, false] {
+-                    for step in -4000..=4000 {
+-                        let degrees = step as f32 * 0.37;
+-                        let (dx, dy) = arc_offset(radius, degrees.to_radians(), background);
+-                        let angle = (degrees as f64).to_radians();
+-                        let (x, y) = (radius as f64 * angle.cos(), radius as f64 * angle.sin());
+-                        assert!(
+-                            (dx as f64 - x).abs() <= slack && (dy as f64 - y).abs() <= slack,
+-                            "r={radius} {degrees} deg: ({dx}, {dy}), true ({x}, {y})"
+-                        );
+-                    }
+-                }
+-            }
+-        }
+-
+-        /// Each end point is the pixel nearest to its place: half a pixel off
+-        /// on each axis, plus the error of the backend's sine and cosine.
+-        #[test]
+-        fn test_arc_points_are_rounded() {
+-            extern crate std;
+-            let mut worst = 0.0f64;
+-            for radius in [20u32, 44, 80, 110] {
+-                for background in [true, false] {
+-                    for step in 0..=720 {
+-                        let degrees = step as f32 * 0.5;
+-                        let (dx, dy) = arc_offset(radius, degrees.to_radians(), background);
+-                        let angle = (degrees as f64).to_radians();
+-                        let (x, y) = (radius as f64 * angle.cos(), radius as f64 * angle.sin());
+-                        worst = worst.max((dx as f64 - x).abs()).max((dy as f64 - y).abs());
+-                    }
+-                }
+-            }
+-            assert!(worst <= 0.65, "{worst} pixels off");
+-        }
+-
+-        /// What the segment skipping in `arc_stroke_band` relies on: a thick
++        /// What `NeedleBand::reached` relies on in `needle_band`: a thick
+         /// line stays within its width plus 2 of the box around its ends.
+         #[test]
+         fn test_thick_line_stays_within_its_width_of_its_ends() {
+@@ -2627,31 +1952,6 @@ mod tests {
+                 }
+             }
+         }
+-
+-        /// `integer-math` end points are those of `libm-math`: an `f32`
+-        /// product of the `f32` nearest to the true sine and cosine.
+-        #[cfg(all(
+-            feature = "integer-math",
+-            not(any(
+-                feature = "floating-point",
+-                feature = "libm-math",
+-                feature = "fixed-point",
+-                feature = "cordic-math"
+-            ))
+-        ))]
+-        #[test]
+-        fn test_sin_cos_rounded_is_the_nearest_f32() {
+-            extern crate std;
+-            for step in -40_000..=40_000 {
+-                let radians = (step as f32 * 0.09).to_radians();
+-                let (sin, cos) = sin_cos_rounded(radians);
+-                let x = radians as f64;
+-                assert_eq!(sin, x.sin() as f32, "sin({radians})");
+-                assert_eq!(cos, x.cos() as f32, "cos({radians})");
+-            }
+-            // Exact where it matters most: the axes.
+-            assert_eq!(sin_cos_rounded(0.0), (0.0, 1.0));
+-        }
+     }
+ 
+     /// The needle tip matches an `f32` reference within 1 px (the
+diff --git a/src/chart/gauge_spans.rs b/src/chart/gauge_spans.rs
+index 3d9bf73..dcf9e8c 100644
+--- a/src/chart/gauge_spans.rs
++++ b/src/chart/gauge_spans.rs
+@@ -28,8 +28,7 @@
+ //! the hub's `Circle`, into overlapping rectangles: a circle becomes one
+ //! rectangle per row width of its upper half.
+ //!
+-//! [`BandCache`] serves the gauge's arcs, which are many short thick `Line`s
+-//! drawn over each other. It keeps the pixels of a band of
++//! [`BandCache`] serves the gauge's arcs. It keeps the pixels of a band of
+ //! [`BAND_ROWS`] rows as runs per row, later pixels over earlier ones, and
+ //! writes each run once: a run of one colour as `fill_solid`, touching runs
+ //! of several colours as one `fill_contiguous`, and equal runs on consecutive
+diff --git a/tests/chart_draw_call_counts.rs b/tests/chart_draw_call_counts.rs
+index 7cd1efa..093d8f0 100644
+--- a/tests/chart_draw_call_counts.rs
++++ b/tests/chart_draw_call_counts.rs
+@@ -190,7 +190,7 @@ fn gauge_counts(zones: bool) -> Counts {
+     t.counts
+ }
+ 
+-// The arcs and zones are the thick line segments of 0.4.0, written as runs:
++// The arcs and zones are ring sections, written as runs:
+ // `fill_solid` for a run of one colour, `fill_contiguous` for touching runs of
+ // several colours, one or more rows tall (equal rows across the span cache's
+ // band edges included). The needle is the pixels of its thick `Line`s, written
+@@ -241,7 +241,7 @@ fn check_gauge(name: &str, c: &Counts, baseline: GaugeBaseline, max_raw_calls: u
+     );
+ }
+ 
+-/// 187 raw calls today: 143 for the arcs, 41 for the needle, 3 for the hub.
++/// 197 raw calls today: 153 for the arcs, 41 for the needle, 3 for the hub.
+ #[cfg(feature = "gauge")]
+ #[test]
+ fn gauge_default_draw_calls() {
+@@ -252,11 +252,11 @@ fn gauge_default_draw_calls() {
+             raw_calls: 133,
+             draw_iter_pixels: 6292,
+         },
+-        190,
++        197,
+     );
+ }
+ 
+-/// 189 raw calls today, about as for the default gauge: the zones lie over
++/// 197 raw calls today, as for the default gauge: the three zones lie over
+ /// the default ones, and the arcs are written as their final pixels.
+ #[cfg(feature = "gauge")]
+ #[test]
+@@ -268,7 +268,7 @@ fn gauge_three_zones_draw_calls() {
+             raw_calls: 193,
+             draw_iter_pixels: 9352,
+         },
+-        190,
++        197,
+     );
+ }
+ 
+@@ -418,12 +418,12 @@ fn gauge_arc_counts(
+ /// Before: 0.4.0 (commit 83278e8), measured with this target and these
+ /// gauges in a worktree of that commit: every arc segment was one `draw_iter`
+ /// call of a thick `Line`, each of its pixels a window set-up on a panel
+-/// without a frame buffer. After: the same segments (`gauge_arc_identity.rs`)
++/// without a frame buffer. After: exact ring sections
+ /// as `fill_solid` and `fill_contiguous` runs, none through `draw_iter`.
+ ///
+ /// Transactions (calls plus `draw_iter` pixels) fall to less than a
+ /// thirtieth. Raw calls fall only where zones lie over each other (180 to
+-/// 145 with three more zones); otherwise they rise (120 to 143 for the
++/// 153 with three more zones); otherwise they rise (120 to 153 for the
+ /// default semicircle): a row of an arc is at least one run, and a gauge has
+ /// more rows than 0.4.0 had segments. They are bounded here by today's
+ /// values.
+@@ -440,9 +440,9 @@ fn gauge_arcs_zones_draw_calls() {
+             false,
+             120,
+             6120,
+-            144,
++            153,
+         ),
+-        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 145),
++        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 153),
+         (
+             "three-quarter, default zones",
+             ThreeQuarter,
+diff --git a/tests/dashboard_backends_draw_calls.rs b/tests/dashboard_backends_draw_calls.rs
+index fac2c79..6951732 100644
+--- a/tests/dashboard_backends_draw_calls.rs
++++ b/tests/dashboard_backends_draw_calls.rs
+@@ -250,46 +250,46 @@ fn dashboard_layout_has_four_panels() {
+ const FP: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 8, 74, 46, 3530],
+-        [0, 0, 0, 25, 397, 58, 3575],
++        [0, 0, 0, 8, 84, 43, 3534],
++        [0, 0, 0, 12, 288, 49, 3555],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 33, 471, 106, 13027],
++    [65, 1153, 1, 20, 372, 94, 13011],
+ );
+ /// `libm-math`; `integer-math` draws the same pixels and gives the same
+ /// counts. The backends round the arc end points differently, which moves
+-/// the edges of the gauge's line segments and with them the runs.
++/// the edges of the gauge's zones and with them the runs.
+ #[allow(dead_code)]
+ const LIBM: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 8, 74, 46, 3530],
+-        [0, 0, 0, 25, 397, 58, 3575],
++        [0, 0, 0, 8, 84, 43, 3534],
++        [0, 0, 0, 12, 288, 49, 3555],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 33, 471, 106, 13027],
++    [65, 1153, 1, 20, 372, 94, 13011],
+ );
+ /// `fixed-point`.
+ #[allow(dead_code)]
+ const FIXED: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 8, 74, 46, 3530],
+-        [0, 0, 0, 25, 397, 58, 3575],
++        [0, 0, 0, 8, 84, 43, 3534],
++        [0, 0, 0, 12, 288, 49, 3555],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 33, 471, 106, 13027],
++    [65, 1153, 1, 20, 372, 94, 13011],
+ );
+ /// `cordic-math`.
+ #[allow(dead_code)]
+ const CORDIC: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 8, 74, 46, 3530],
+-        [0, 0, 0, 25, 397, 58, 3575],
++        [0, 0, 0, 8, 84, 43, 3534],
++        [0, 0, 0, 12, 286, 48, 3551],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 33, 471, 106, 13027],
++    [65, 1153, 1, 20, 370, 93, 13007],
+ );
+ 
+ #[cfg(feature = "floating-point")]
+diff --git a/tests/dashboard_backends_render_baseline.rs b/tests/dashboard_backends_render_baseline.rs
+index d4d5a5b..c6909cf 100644
+--- a/tests/dashboard_backends_render_baseline.rs
++++ b/tests/dashboard_backends_render_baseline.rs
+@@ -187,12 +187,12 @@ fn dashboard_layout_has_four_panels() {
+ 
+ #[cfg(feature = "floating-point")]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
++    pub const FRAME: (u64, u32) = (0x8c3199d3cbb87dc2, 11844);
+ }
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
++    pub const FRAME: (u64, u32) = (0x8c3199d3cbb87dc2, 11844);
+ }
+ 
+ #[cfg(all(
+@@ -201,7 +201,7 @@ mod pins {
+     feature = "fixed-point"
+ ))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
++    pub const FRAME: (u64, u32) = (0x8c3199d3cbb87dc2, 11844);
+ }
+ 
+ #[cfg(all(
+@@ -211,7 +211,7 @@ mod pins {
+     feature = "cordic-math"
+ ))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
++    pub const FRAME: (u64, u32) = (0x24d593b87341beee, 11844);
+ }
+ 
+ #[cfg(all(
+@@ -222,5 +222,5 @@ mod pins {
+     feature = "integer-math"
+ ))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
++    pub const FRAME: (u64, u32) = (0x8c3199d3cbb87dc2, 11844);
+ }
+diff --git a/tests/gauge_arc_identity.rs b/tests/gauge_arc_identity.rs
+deleted file mode 100644
+index aa491c5..0000000
+--- a/tests/gauge_arc_identity.rs
++++ /dev/null
+@@ -1,501 +0,0 @@
+-//! The gauge's background arc and threshold zones are, pixel for pixel, the
+-//! thick `Line` segments 0.4.0 drew, but with rounded end points.
+-//!
+-//! `reference_arcs` below is the arc and zone drawing of 0.4.0 (commit
+-//! 83278e8, `draw_background_arc` and `draw_threshold_zones`), copied with
+-//! one change: the end points are rounded to the nearest pixel, where 0.4.0 cut
+-//! them towards the centre. 60 segments for the background, one per 3
+-//! degrees or more for each zone, every segment one embedded-graphics `Line`
+-//! with a stroke, the zones over the background and a later zone over an
+-//! earlier one. Each fixture renders the chart and the reference and compares
+-//! the two frames in full.
+-//!
+-//! The chart's frame buffer counts `draw_iter` pixels, which must stay 0: the
+-//! chart writes runs (`fill_solid`, `fill_contiguous`) only.
+-//!
+-//! The copy uses the crate's math backend as 0.4.0 did, so the test runs
+-//! under `floating-point`, `libm-math`, `fixed-point` and `cordic-math`.
+-//! Under `integer-math` 0.4.0 panicked (its end points were scaled by 1000
+-//! once too often); that backend draws the `libm-math` frame, which
+-//! `gauge_render_baseline.rs` and `gauge_backends_baseline.rs` pin.
+-//!
+-//! Not covered, because the builder cannot set them: an empty zone list (the
+-//! three default zones are always there; fixtures add 0, 1 or 3 more) and arc
+-//! widths other than 8. The unit tests in `src/chart/gauge.rs` compare other
+-//! widths with the same `Line`s.
+-
+-#![cfg(all(
+-    feature = "gauge",
+-    any(
+-        feature = "floating-point",
+-        feature = "libm-math",
+-        feature = "fixed-point",
+-        feature = "cordic-math"
+-    )
+-))]
+-
+-use embedded_charts::{
+-    chart::{
+-        traits::{Chart, ChartConfig},
+-        GaugeChart, GaugeType, NeedleShape,
+-    },
+-    data::{point::Point2D, series::StaticDataSeries},
+-    math::{Math, NumericConversion},
+-};
+-use embedded_graphics::{
+-    pixelcolor::Rgb565,
+-    prelude::*,
+-    primitives::{Circle, Line, PrimitiveStyle, Rectangle},
+-};
+-
+-/// Colour no chart draws; marks pixels left untouched.
+-const UNTOUCHED: Rgb565 = Rgb565::new(1, 2, 3);
+-const NEEDLE: Rgb565 = Rgb565::BLUE;
+-
+-/// Frame buffer that implements every `DrawTarget` method and counts the
+-/// pixels that arrive through `draw_iter`.
+-struct Fb {
+-    w: i32,
+-    h: i32,
+-    px: Vec<Rgb565>,
+-    draw_iter_pixels: usize,
+-}
+-
+-impl Fb {
+-    fn new(w: u32, h: u32) -> Self {
+-        Self {
+-            w: w as i32,
+-            h: h as i32,
+-            px: vec![UNTOUCHED; (w * h) as usize],
+-            draw_iter_pixels: 0,
+-        }
+-    }
+-
+-    fn set(&mut self, p: Point, c: Rgb565) {
+-        if p.x >= 0 && p.y >= 0 && p.x < self.w && p.y < self.h {
+-            self.px[(p.y * self.w + p.x) as usize] = c;
+-        }
+-    }
+-
+-    fn get(&self, x: i32, y: i32) -> Rgb565 {
+-        self.px[(y * self.w + x) as usize]
+-    }
+-}
+-
+-impl OriginDimensions for Fb {
+-    fn size(&self) -> Size {
+-        Size::new(self.w as u32, self.h as u32)
+-    }
+-}
+-
+-impl DrawTarget for Fb {
+-    type Color = Rgb565;
+-    type Error = core::convert::Infallible;
+-
+-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+-    where
+-        I: IntoIterator<Item = Pixel<Rgb565>>,
+-    {
+-        for Pixel(p, c) in pixels {
+-            self.draw_iter_pixels += 1;
+-            self.set(p, c);
+-        }
+-        Ok(())
+-    }
+-
+-    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+-    where
+-        I: IntoIterator<Item = Rgb565>,
+-    {
+-        for (p, c) in area.points().zip(colors) {
+-            self.set(p, c);
+-        }
+-        Ok(())
+-    }
+-
+-    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+-        for p in area.points() {
+-            self.set(p, color);
+-        }
+-        Ok(())
+-    }
+-}
+-
+-// ---- The arc and zone drawing of 0.4.0 (83278e8), end points rounded ----
+-
+-/// The nearest whole number.
+-fn rounded(v: f32) -> i32 {
+-    v.round() as i32
+-}
+-
+-fn get_angle_range(gauge_type: GaugeType) -> (f32, f32) {
+-    match gauge_type {
+-        GaugeType::Semicircle => (-90.0, 90.0),
+-        GaugeType::ThreeQuarter => (-135.0, 135.0),
+-        GaugeType::FullCircle => (0.0, 360.0),
+-        GaugeType::Custom {
+-            start_angle,
+-            end_angle,
+-        } => (start_angle, end_angle),
+-    }
+-}
+-
+-fn value_to_angle(chart: &GaugeChart<Rgb565>, value: f32) -> f32 {
+-    let range = chart.value_range();
+-    let normalized = (value - range.min) / (range.max - range.min);
+-    let normalized = normalized.clamp(0.0, 1.0);
+-
+-    match chart.gauge_type() {
+-        GaugeType::Semicircle => -90.0 + (normalized * 180.0),
+-        GaugeType::ThreeQuarter => -135.0 + (normalized * 270.0),
+-        GaugeType::FullCircle => normalized * 360.0,
+-        GaugeType::Custom {
+-            start_angle,
+-            end_angle,
+-        } => start_angle + (normalized * (end_angle - start_angle)),
+-    }
+-}
+-
+-fn draw_background_arc(chart: &GaugeChart<Rgb565>, center: Point, target: &mut Fb) {
+-    let style = chart.style();
+-    let (start_angle, end_angle) = get_angle_range(chart.gauge_type());
+-    let radius = style.arc_style.radius;
+-    let segments = 60;
+-    let angle_step = (end_angle - start_angle) / segments as f32;
+-
+-    for i in 0..segments {
+-        let angle1 = start_angle + (i as f32 * angle_step);
+-        let angle2 = start_angle + ((i + 1) as f32 * angle_step);
+-        let angle1_rad = angle1.to_radians();
+-        let angle2_rad = angle2.to_radians();
+-        let angle1_num = angle1_rad.to_number();
+-        let angle2_num = angle2_rad.to_number();
+-        let radius_num = (radius as f32).to_number();
+-
+-        let cos1 = f32::from_number(Math::cos(angle1_num));
+-        let sin1 = f32::from_number(Math::sin(angle1_num));
+-        let cos2 = f32::from_number(Math::cos(angle2_num));
+-        let sin2 = f32::from_number(Math::sin(angle2_num));
+-
+-        let x1 = center.x + rounded(f32::from_number(radius_num) * cos1);
+-        let y1 = center.y + rounded(f32::from_number(radius_num) * sin1);
+-        let x2 = center.x + rounded(f32::from_number(radius_num) * cos2);
+-        let y2 = center.y + rounded(f32::from_number(radius_num) * sin2);
+-
+-        Line::new(Point::new(x1, y1), Point::new(x2, y2))
+-            .into_styled(PrimitiveStyle::with_stroke(
+-                style.arc_style.background_color,
+-                style.arc_style.background_width,
+-            ))
+-            .draw(target)
+-            .unwrap();
+-    }
+-}
+-
+-fn draw_threshold_zones(chart: &GaugeChart<Rgb565>, center: Point, target: &mut Fb) {
+-    let style = chart.style();
+-    let radius = style.arc_style.radius;
+-    let (start_angle, end_angle) = get_angle_range(chart.gauge_type());
+-
+-    for zone in &style.threshold_zones {
+-        let zone_start_angle = value_to_angle(chart, zone.start)
+-            .max(start_angle)
+-            .min(end_angle);
+-        let zone_end_angle = value_to_angle(chart, zone.end)
+-            .max(start_angle)
+-            .min(end_angle);
+-
+-        if zone_start_angle >= zone_end_angle {
+-            continue;
+-        }
+-
+-        let segments = ((zone_end_angle - zone_start_angle).abs() / 3.0).max(1.0) as u32;
+-        let angle_step = (zone_end_angle - zone_start_angle) / segments as f32;
+-
+-        for i in 0..segments {
+-            let angle1 = zone_start_angle + (i as f32 * angle_step);
+-            let angle2 = zone_start_angle + ((i + 1) as f32 * angle_step);
+-            let angle1_rad = angle1.to_radians();
+-            let angle2_rad = angle2.to_radians();
+-            let angle1_num = angle1_rad.to_number();
+-            let angle2_num = angle2_rad.to_number();
+-            let radius_num = (radius as f32).to_number();
+-
+-            let x1 = center.x + rounded(f32::from_number(radius_num * Math::cos(angle1_num)));
+-            let y1 = center.y + rounded(f32::from_number(radius_num * Math::sin(angle1_num)));
+-            let x2 = center.x + rounded(f32::from_number(radius_num * Math::cos(angle2_num)));
+-            let y2 = center.y + rounded(f32::from_number(radius_num * Math::sin(angle2_num)));
+-
+-            Line::new(Point::new(x1, y1), Point::new(x2, y2))
+-                .into_styled(PrimitiveStyle::with_stroke(
+-                    zone.color,
+-                    style.arc_style.value_width,
+-                ))
+-                .draw(target)
+-                .unwrap();
+-        }
+-    }
+-}
+-
+-/// The background arc, then the zones in order.
+-fn reference_arcs(chart: &GaugeChart<Rgb565>, center: Point, target: &mut Fb) {
+-    draw_background_arc(chart, center, target);
+-    draw_threshold_zones(chart, center, target);
+-}
+-
+-// ---- Fixtures ----
+-
+-#[derive(Clone, Copy, Debug)]
+-struct Fixture {
+-    gauge_type: GaugeType,
+-    radius: u32,
+-    /// Zones added to the three default ones: 0, 1 or 3.
+-    extra_zones: u32,
+-    /// Frame size.
+-    frame: (u32, u32),
+-    /// Viewport inside the frame.
+-    viewport: (i32, i32, u32, u32),
+-}
+-
+-/// The centre the gauge uses: the middle of the viewport inside the margins.
+-fn center_of(viewport: Rectangle, config: &ChartConfig<Rgb565>) -> Point {
+-    let m = &config.margins;
+-    let inner_w = (viewport.size.width as i32 - m.left as i32 - m.right as i32).max(0);
+-    let inner_h = (viewport.size.height as i32 - m.top as i32 - m.bottom as i32).max(0);
+-    Point::new(
+-        viewport.top_left.x + m.left as i32 + inner_w / 2,
+-        viewport.top_left.y + m.top as i32 + inner_h / 2,
+-    )
+-}
+-
+-fn build(f: &Fixture, needle_width: u32) -> GaugeChart<Rgb565> {
+-    let mut b = GaugeChart::<Rgb565>::builder()
+-        .gauge_type(f.gauge_type)
+-        .radius(f.radius)
+-        .needle_style(NeedleShape::Arrow, NEEDLE, 0.8, needle_width);
+-    if f.extra_zones >= 1 {
+-        // Over the boundary of two default zones.
+-        b = b.add_threshold_zone(20.0, 45.0, Rgb565::CYAN);
+-    }
+-    if f.extra_zones >= 3 {
+-        // One narrower than a segment, one that covers an earlier zone and
+-        // runs past the end of the range.
+-        b = b
+-            .add_threshold_zone(60.0, 61.0, Rgb565::MAGENTA)
+-            .add_threshold_zone(75.0, 140.0, Rgb565::WHITE);
+-    }
+-    b.build().unwrap()
+-}
+-
+-/// Render the chart, and the reference arcs with the chart's hub on top.
+-/// With a needle of width 0 the chart draws the arcs and the hub only.
+-fn frames(f: &Fixture, needle_width: u32) -> (Fb, Fb, Point) {
+-    let chart = build(f, needle_width);
+-    let config = ChartConfig::default();
+-    let viewport = Rectangle::new(
+-        Point::new(f.viewport.0, f.viewport.1),
+-        Size::new(f.viewport.2, f.viewport.3),
+-    );
+-    let mut data = StaticDataSeries::<Point2D, 1>::new();
+-    data.push(Point2D::new(0.0, 65.0)).unwrap();
+-
+-    let mut got = Fb::new(f.frame.0, f.frame.1);
+-    chart.draw(&data, &config, viewport, &mut got).unwrap();
+-
+-    let center = center_of(viewport, &config);
+-    let mut want = Fb::new(f.frame.0, f.frame.1);
+-    reference_arcs(&chart, center, &mut want);
+-    let hub = chart.style().center_style;
+-    Circle::new(
+-        Point::new(center.x - hub.radius as i32, center.y - hub.radius as i32),
+-        hub.radius * 2,
+-    )
+-    .into_styled(PrimitiveStyle::with_fill(hub.color))
+-    .draw(&mut want)
+-    .unwrap();
+-    (got, want, center)
+-}
+-
+-/// Pixels that differ, skipping those where `skip` says so.
+-fn differences(got: &Fb, want: &Fb, skip: impl Fn(Rgb565) -> bool) -> Vec<(i32, i32)> {
+-    let mut diff = Vec::new();
+-    for y in 0..got.h {
+-        for x in 0..got.w {
+-            let (g, w) = (got.get(x, y), want.get(x, y));
+-            if g != w && !skip(g) {
+-                diff.push((x, y));
+-            }
+-        }
+-    }
+-    diff
+-}
+-
+-use GaugeType::{Custom, FullCircle, Semicircle, ThreeQuarter};
+-
+-const TYPES: [GaugeType; 7] = [
+-    Semicircle,
+-    ThreeQuarter,
+-    FullCircle,
+-    Custom {
+-        start_angle: 45.0,
+-        end_angle: 315.0,
+-    },
+-    Custom {
+-        start_angle: -200.0,
+-        end_angle: 20.0,
+-    },
+-    // Start above end: 0.4.0 drew the background backwards and no zone.
+-    Custom {
+-        start_angle: 90.0,
+-        end_angle: -90.0,
+-    },
+-    // Two turns: segments of 12 degrees.
+-    Custom {
+-        start_angle: 0.0,
+-        end_angle: 720.0,
+-    },
+-];
+-
+-fn fixtures() -> Vec<Fixture> {
+-    let mut all = Vec::new();
+-    for gauge_type in TYPES {
+-        for radius in [20, 40, 80, 100] {
+-            for extra_zones in [0, 1, 3] {
+-                // Even and odd frame sizes: the centre lands on either side
+-                // of the middle.
+-                let side = 2 * radius + 40;
+-                for odd in [0, 1] {
+-                    all.push(Fixture {
+-                        gauge_type,
+-                        radius,
+-                        extra_zones,
+-                        frame: (side + odd, side + odd),
+-                        viewport: (0, 0, side + odd, side + odd),
+-                    });
+-                }
+-            }
+-        }
+-        // A viewport away from the origin, and frames that cut the gauge.
+-        all.push(Fixture {
+-            gauge_type,
+-            radius: 40,
+-            extra_zones: 1,
+-            frame: (200, 160),
+-            viewport: (37, 23, 141, 119),
+-        });
+-        all.push(Fixture {
+-            gauge_type,
+-            radius: 80,
+-            extra_zones: 3,
+-            frame: (128, 64),
+-            viewport: (0, 0, 128, 64),
+-        });
+-        all.push(Fixture {
+-            gauge_type,
+-            radius: 100,
+-            extra_zones: 3,
+-            frame: (97, 131),
+-            viewport: (-60, -40, 240, 260),
+-        });
+-    }
+-    all
+-}
+-
+-/// Arcs and zones alone (needle of width 0): the whole frame equals the
+-/// 0.4.0 segments plus the hub.
+-#[test]
+-fn gauge_arcs_equal_the_line_segments() {
+-    let all = fixtures();
+-    assert!(all.len() >= 150);
+-    let mut lit = 0;
+-    for f in &all {
+-        let (got, want, _) = frames(f, 0);
+-        assert_eq!(got.draw_iter_pixels, 0, "{f:?}: draw_iter pixels");
+-        let diff = differences(&got, &want, |_| false);
+-        assert!(
+-            diff.is_empty(),
+-            "{f:?}: {} pixels differ, first at {:?}",
+-            diff.len(),
+-            &diff[..diff.len().min(8)]
+-        );
+-        lit += want.px.iter().filter(|&&c| c != UNTOUCHED).count();
+-    }
+-    // The comparison is of something: every fixture has arcs in its frame.
+-    assert!(lit > 1000 * all.len(), "{lit} lit pixels in all");
+-}
+-
+-/// With the needle drawn: every pixel the needle does not cover equals the
+-/// 0.4.0 segments plus the hub.
+-#[test]
+-fn gauge_arcs_equal_the_line_segments_around_the_needle() {
+-    for f in &fixtures() {
+-        let (got, want, _) = frames(f, 2);
+-        assert_eq!(got.draw_iter_pixels, 0, "{f:?}: draw_iter pixels");
+-        let diff = differences(&got, &want, |c| c == NEEDLE);
+-        assert!(
+-            diff.is_empty(),
+-            "{f:?}: {} pixels differ, first at {:?}",
+-            diff.len(),
+-            &diff[..diff.len().min(8)]
+-        );
+-        // The needle covers few pixels of the arcs' colours.
+-        let covered = differences(&got, &want, |_| false).len();
+-        assert!(covered < 400, "{f:?}: needle covers {covered} pixels");
+-    }
+-}
+-
+-/// The reference is the pinned drawing: one of the scenarios of
+-/// `gauge_render_baseline.rs`
+-/// (`semi_mid`, 128x96, radius 40, needle of width 2), arcs by the copy above
+-/// and needle and hub by the chart, hashes to the value pinned there.
+-#[cfg(feature = "floating-point")]
+-#[test]
+-fn reference_is_the_pinned_drawing() {
+-    use embedded_graphics::pixelcolor::raw::RawU16;
+-    let f = Fixture {
+-        gauge_type: Semicircle,
+-        radius: 40,
+-        extra_zones: 0,
+-        frame: (128, 96),
+-        viewport: (0, 0, 128, 96),
+-    };
+-    let chart = GaugeChart::<Rgb565>::builder()
+-        .gauge_type(f.gauge_type)
+-        .radius(f.radius)
+-        .needle_style(NeedleShape::Arrow, NEEDLE, 0.8, 2)
+-        .build()
+-        .unwrap();
+-    let mut data = StaticDataSeries::<Point2D, 1>::new();
+-    data.push(Point2D::new(0.0, 50.0)).unwrap();
+-    let config = ChartConfig::default();
+-    let viewport = Rectangle::new(Point::zero(), Size::new(128, 96));
+-    let mut got = Fb::new(128, 96);
+-    chart.draw(&data, &config, viewport, &mut got).unwrap();
+-
+-    // The reference arcs, with the chart's needle and hub pixels on top.
+-    let mut frame = Fb::new(128, 96);
+-    reference_arcs(&chart, center_of(viewport, &config), &mut frame);
+-    for (to, from) in frame.px.iter_mut().zip(got.px.iter()) {
+-        if *from == NEEDLE || *from == chart.style().center_style.color {
+-            *to = *from;
+-        }
+-    }
+-
+-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+-    let mut eat = |b: u8| {
+-        h ^= b as u64;
+-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+-    };
+-    for y in 0..96 {
+-        for x in 0..128 {
+-            let raw: u16 = RawU16::from(frame.get(x, y)).into_inner();
+-            eat(x as u8);
+-            eat(y as u8);
+-            eat(raw as u8);
+-            eat((raw >> 8) as u8);
+-        }
+-    }
+-    let lit = frame.px.iter().filter(|&&c| c != UNTOUCHED).count();
+-    // `semi_mid` in `gauge_render_baseline.rs`.
+-    assert_eq!((lit, h), (1230, 0x56df_2078_09c8_18e5));
+-}
+diff --git a/tests/gauge_backends_baseline.rs b/tests/gauge_backends_baseline.rs
+index 22a9749..a252268 100644
+--- a/tests/gauge_backends_baseline.rs
++++ b/tests/gauge_backends_baseline.rs
+@@ -216,34 +216,34 @@ fn all() -> [(u64, u32); 12] {
+ 
+ #[cfg(feature = "floating-point")]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x6fd0b67385a2acc4, 533),  // mono semicircle default v50
+-    (0xe9392087d45e38ed, 532),  // mono semicircle v0
+-    (0x4669f0fe17cbe6dc, 533),  // mono semicircle v100
+-    (0xbc5c0f367341d56d, 1092), // mono full circle v50
+-    (0xb2c68022ec46ad15, 870),  // mono three-quarter pointer v50
+-    (0x1900477fc513a180, 3036), // rgb semicircle default v50
+-    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
+-    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
+-    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
+-    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
+-    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
+-    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
++    (0xc8f12d6676d97d14, 533),  // mono semicircle default v50
++    (0x1d1799fb601e1bbd, 532),  // mono semicircle v0
++    (0x28600ea4776a4b5c, 533),  // mono semicircle v100
++    (0x1a2bec71e7ed4e15, 1006), // mono full circle v50
++    (0x16aba4a8e13bf2ac, 781),  // mono three-quarter pointer v50
++    (0x0338c41b5536c80a, 2873), // rgb semicircle default v50
++    (0xd9b656f7087769fe, 2870), // rgb semicircle v0
++    (0xcf378ba57abc85ea, 2873), // rgb semicircle v100
++    (0xf38246c8e267c95c, 5341), // rgb full circle v50
++    (0x7be1965dca497fb5, 2862), // rgb semicircle 3 zones v75
++    (0x7dafbc69ee609744, 4108), // rgb three-quarter 3 zones line v30
++    (0x0606c52d5c5f548c, 4157), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
+-    (0x4c14505c85707584, 529),  // mono semicircle v0
+-    (0x08d01483966836d5, 530),  // mono semicircle v100
+-    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
+-    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
+-    (0x1900477fc513a180, 3036), // rgb semicircle default v50
+-    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
+-    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
+-    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
+-    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
+-    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
+-    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
++    (0xc8f12d6676d97d14, 533),  // mono semicircle default v50
++    (0x1d1799fb601e1bbd, 532),  // mono semicircle v0
++    (0x28600ea4776a4b5c, 533),  // mono semicircle v100
++    (0x1a2bec71e7ed4e15, 1006), // mono full circle v50
++    (0x16aba4a8e13bf2ac, 781),  // mono three-quarter pointer v50
++    (0x0338c41b5536c80a, 2873), // rgb semicircle default v50
++    (0xd9b656f7087769fe, 2870), // rgb semicircle v0
++    (0xcf378ba57abc85ea, 2873), // rgb semicircle v100
++    (0xf38246c8e267c95c, 5341), // rgb full circle v50
++    (0xbb68736612372ee5, 2862), // rgb semicircle 3 zones v75
++    (0x10e1df3c12cb18da, 4108), // rgb three-quarter 3 zones line v30
++    (0x6ba843b9726cd086, 4157), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(
+@@ -252,18 +252,18 @@ const EXPECTED: [(u64, u32); 12] = [
+     feature = "fixed-point"
+ ))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
+-    (0x4c14505c85707584, 529),  // mono semicircle v0
+-    (0x08d01483966836d5, 530),  // mono semicircle v100
+-    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
+-    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
+-    (0x1900477fc513a180, 3036), // rgb semicircle default v50
+-    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
+-    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
+-    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
+-    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
+-    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
+-    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
++    (0xc8f12d6676d97d14, 533),  // mono semicircle default v50
++    (0x1d1799fb601e1bbd, 532),  // mono semicircle v0
++    (0x28600ea4776a4b5c, 533),  // mono semicircle v100
++    (0x1a2bec71e7ed4e15, 1006), // mono full circle v50
++    (0x16aba4a8e13bf2ac, 781),  // mono three-quarter pointer v50
++    (0x0338c41b5536c80a, 2873), // rgb semicircle default v50
++    (0xd9b656f7087769fe, 2870), // rgb semicircle v0
++    (0xcf378ba57abc85ea, 2873), // rgb semicircle v100
++    (0xf38246c8e267c95c, 5341), // rgb full circle v50
++    (0xbb68736612372ee5, 2862), // rgb semicircle 3 zones v75
++    (0x10e1df3c12cb18da, 4108), // rgb three-quarter 3 zones line v30
++    (0x6ba843b9726cd086, 4157), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(
+@@ -273,18 +273,18 @@ const EXPECTED: [(u64, u32); 12] = [
+     feature = "cordic-math"
+ ))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
+-    (0x4c14505c85707584, 529),  // mono semicircle v0
+-    (0x08d01483966836d5, 530),  // mono semicircle v100
+-    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
+-    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
+-    (0x1900477fc513a180, 3036), // rgb semicircle default v50
+-    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
+-    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
+-    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
+-    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
+-    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
+-    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
++    (0xc8f12d6676d97d14, 533),  // mono semicircle default v50
++    (0x1d1799fb601e1bbd, 532),  // mono semicircle v0
++    (0x28600ea4776a4b5c, 533),  // mono semicircle v100
++    (0x1a2bec71e7ed4e15, 1006), // mono full circle v50
++    (0xeaca6942437a9c54, 775),  // mono three-quarter pointer v50
++    (0x0338c41b5536c80a, 2873), // rgb semicircle default v50
++    (0xd9b656f7087769fe, 2870), // rgb semicircle v0
++    (0xcf378ba57abc85ea, 2873), // rgb semicircle v100
++    (0xf38246c8e267c95c, 5341), // rgb full circle v50
++    (0xbb68736612372ee5, 2862), // rgb semicircle 3 zones v75
++    (0xf37f85dd9296e332, 4102), // rgb three-quarter 3 zones line v30
++    (0x46e372238dbedea6, 4151), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(
+@@ -297,18 +297,18 @@ const EXPECTED: [(u64, u32); 12] = [
+     ))
+ ))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
+-    (0x4c14505c85707584, 529),  // mono semicircle v0
+-    (0x08d01483966836d5, 530),  // mono semicircle v100
+-    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
+-    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
+-    (0x1900477fc513a180, 3036), // rgb semicircle default v50
+-    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
+-    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
+-    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
+-    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
+-    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
+-    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
++    (0xc8f12d6676d97d14, 533),  // mono semicircle default v50
++    (0x1d1799fb601e1bbd, 532),  // mono semicircle v0
++    (0x28600ea4776a4b5c, 533),  // mono semicircle v100
++    (0x1a2bec71e7ed4e15, 1006), // mono full circle v50
++    (0x16aba4a8e13bf2ac, 781),  // mono three-quarter pointer v50
++    (0x0338c41b5536c80a, 2873), // rgb semicircle default v50
++    (0xd9b656f7087769fe, 2870), // rgb semicircle v0
++    (0xcf378ba57abc85ea, 2873), // rgb semicircle v100
++    (0xf38246c8e267c95c, 5341), // rgb full circle v50
++    (0xbb68736612372ee5, 2862), // rgb semicircle 3 zones v75
++    (0x10e1df3c12cb18da, 4108), // rgb three-quarter 3 zones line v30
++    (0x6ba843b9726cd086, 4157), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(any(
+diff --git a/tests/gauge_backends_draw_calls.rs b/tests/gauge_backends_draw_calls.rs
+index 7b55186..9c02f94 100644
+--- a/tests/gauge_backends_draw_calls.rs
++++ b/tests/gauge_backends_draw_calls.rs
+@@ -201,18 +201,18 @@ type Table = [(&'static str, [usize; 6]); 12];
+ /// `floating-point` (micromath) counts. Always compiled in: it is also the
+ /// reference the other backends are bounded against.
+ const FP: Table = [
+-    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
+-    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
+-    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
+-    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
+-    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
+-    ("full_mid_r24", [0, 0, 50, 860, 58, 759]),
+-    ("full_max_bg_r24", [0, 0, 50, 860, 59, 13047]),
++    ("semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_zone_r40", [0, 0, 13, 206, 71, 1049]),
++    ("threeq_max_bg_zone_r40", [0, 0, 16, 386, 106, 13649]),
++    ("full_mid_r40", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg_r40", [0, 0, 14, 540, 121, 14008]),
++    ("semi_min_r24", [0, 0, 8, 78, 49, 741]),
++    ("semi_mid_bg_r24", [0, 0, 8, 78, 49, 13029]),
++    ("semi_mid_zone_r24", [0, 0, 13, 168, 43, 651]),
++    ("threeq_max_bg_zone_r24", [0, 0, 16, 395, 63, 13006]),
++    ("full_mid_r24", [0, 0, 14, 434, 69, 980]),
++    ("full_max_bg_r24", [0, 0, 14, 434, 70, 13268]),
+ ];
+ 
+ #[cfg(feature = "floating-point")]
+@@ -254,18 +254,18 @@ const PINNED: Table = NO_BACKEND;
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ const LIBM: Table = [
+-    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
+-    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
+-    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
+-    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
+-    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
+-    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
+-    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
++    ("semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_zone_r40", [0, 0, 13, 206, 71, 1049]),
++    ("threeq_max_bg_zone_r40", [0, 0, 16, 386, 106, 13649]),
++    ("full_mid_r40", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg_r40", [0, 0, 14, 540, 121, 14008]),
++    ("semi_min_r24", [0, 0, 8, 78, 49, 741]),
++    ("semi_mid_bg_r24", [0, 0, 8, 78, 49, 13029]),
++    ("semi_mid_zone_r24", [0, 0, 13, 168, 43, 651]),
++    ("threeq_max_bg_zone_r24", [0, 0, 16, 395, 63, 13006]),
++    ("full_mid_r24", [0, 0, 14, 434, 69, 980]),
++    ("full_max_bg_r24", [0, 0, 14, 434, 70, 13268]),
+ ];
+ 
+ #[cfg(all(
+@@ -273,18 +273,18 @@ const LIBM: Table = [
+     feature = "fixed-point"
+ ))]
+ const FIXED: Table = [
+-    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
+-    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
+-    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
+-    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
+-    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
+-    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
+-    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
++    ("semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_zone_r40", [0, 0, 13, 206, 71, 1049]),
++    ("threeq_max_bg_zone_r40", [0, 0, 16, 386, 106, 13649]),
++    ("full_mid_r40", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg_r40", [0, 0, 14, 540, 121, 14008]),
++    ("semi_min_r24", [0, 0, 8, 78, 49, 741]),
++    ("semi_mid_bg_r24", [0, 0, 8, 78, 49, 13029]),
++    ("semi_mid_zone_r24", [0, 0, 13, 168, 43, 651]),
++    ("threeq_max_bg_zone_r24", [0, 0, 16, 395, 63, 13006]),
++    ("full_mid_r24", [0, 0, 14, 434, 69, 980]),
++    ("full_max_bg_r24", [0, 0, 14, 434, 70, 13268]),
+ ];
+ 
+ #[cfg(all(
+@@ -296,18 +296,18 @@ const FIXED: Table = [
+     feature = "cordic-math"
+ ))]
+ const CORDIC: Table = [
+-    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
+-    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
+-    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
+-    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
+-    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
+-    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
+-    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
++    ("semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_zone_r40", [0, 0, 13, 206, 71, 1049]),
++    ("threeq_max_bg_zone_r40", [0, 0, 16, 386, 106, 13643]),
++    ("full_mid_r40", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg_r40", [0, 0, 14, 540, 121, 14008]),
++    ("semi_min_r24", [0, 0, 8, 78, 49, 741]),
++    ("semi_mid_bg_r24", [0, 0, 8, 78, 49, 13029]),
++    ("semi_mid_zone_r24", [0, 0, 13, 168, 43, 651]),
++    ("threeq_max_bg_zone_r24", [0, 0, 16, 395, 63, 13001]),
++    ("full_mid_r24", [0, 0, 14, 434, 69, 980]),
++    ("full_max_bg_r24", [0, 0, 14, 434, 70, 13268]),
+ ];
+ 
+ /// `integer-math`. Not an outlier, and not an accident either: `gauge.rs`
+@@ -326,23 +326,23 @@ const CORDIC: Table = [
+     feature = "integer-math"
+ ))]
+ const INTEGER: Table = [
+-    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
+-    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
+-    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
+-    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
+-    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
+-    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
+-    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
++    ("semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_zone_r40", [0, 0, 13, 206, 71, 1049]),
++    ("threeq_max_bg_zone_r40", [0, 0, 16, 386, 106, 13649]),
++    ("full_mid_r40", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg_r40", [0, 0, 14, 540, 121, 14008]),
++    ("semi_min_r24", [0, 0, 8, 78, 49, 741]),
++    ("semi_mid_bg_r24", [0, 0, 8, 78, 49, 13029]),
++    ("semi_mid_zone_r24", [0, 0, 13, 168, 43, 651]),
++    ("threeq_max_bg_zone_r24", [0, 0, 16, 395, 63, 13006]),
++    ("full_mid_r24", [0, 0, 14, 434, 69, 980]),
++    ("full_max_bg_r24", [0, 0, 14, 434, 70, 13268]),
+ ];
+ 
+ /// No math backend at all: `Number` is `f32` on the fallback math path, and
+-/// `gauge.rs` draws the arcs as the exact ring in `fill_solid` row spans there
+-/// rather than as line segments. Still spans, never per-pixel.
++/// its sine and cosine are constants, so the zones' edges are not in place.
++/// Runs, never per-pixel.
+ #[cfg(not(any(
+     feature = "floating-point",
+     feature = "libm-math",
+@@ -351,25 +351,24 @@ const INTEGER: Table = [
+     feature = "integer-math"
+ )))]
+ const NO_BACKEND: Table = [
+-    ("semi_min_r40", [0, 0, 0, 0, 109, 1255]),
+-    ("semi_mid_bg_r40", [0, 0, 0, 0, 112, 13543]),
+-    ("semi_mid_zone_r40", [0, 0, 0, 0, 116, 1255]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 157, 14035]),
+-    ("full_mid_r40", [0, 0, 0, 0, 186, 2260]),
+-    ("full_max_bg_r40", [0, 0, 0, 0, 189, 14548]),
+-    ("semi_min_r24", [0, 0, 0, 0, 77, 819]),
+-    ("semi_mid_bg_r24", [0, 0, 0, 0, 77, 13107]),
+-    ("semi_mid_zone_r24", [0, 0, 0, 0, 81, 819]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 106, 13401]),
+-    ("full_mid_r24", [0, 0, 0, 0, 121, 1414]),
+-    ("full_max_bg_r24", [0, 0, 0, 0, 122, 13702]),
++    ("semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_zone_r40", [0, 0, 13, 206, 71, 1049]),
++    ("threeq_max_bg_zone_r40", [0, 0, 16, 386, 106, 13649]),
++    ("full_mid_r40", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg_r40", [0, 0, 14, 540, 121, 14008]),
++    ("semi_min_r24", [0, 0, 8, 78, 49, 741]),
++    ("semi_mid_bg_r24", [0, 0, 8, 78, 49, 13029]),
++    ("semi_mid_zone_r24", [0, 0, 13, 168, 43, 651]),
++    ("threeq_max_bg_zone_r24", [0, 0, 16, 395, 63, 13006]),
++    ("full_mid_r24", [0, 0, 14, 434, 69, 980]),
++    ("full_max_bg_r24", [0, 0, 14, 434, 70, 13268]),
+ ];
+ 
+ /// How far a backend's per-scenario call count may drift from `floating-point`
+-/// before the test calls it an outlier. The backends round the arc end points
+-/// differently, which moves the edges of the line segments and with them the
+-/// number of runs: by at most 9 calls between the backends and 19 without a
+-/// backend (which draws the exact ring instead), out of 61 to 191.
++/// before the test calls it an outlier. The backends give the same runs for
++/// these gauges, and without a backend there are up to 54 calls fewer or more,
++/// out of 56 to 135.
+ /// A per-pixel fallback would be thousands of calls.
+ const MAX_CALL_DRIFT: usize = 64;
+ 
+@@ -379,23 +378,19 @@ const MAX_CALL_DRIFT: usize = 64;
+ /// drift apart unnoticed.
+ #[cfg(feature = "floating-point")]
+ const GAUGE_DRAW_CALLS: [(&str, &str, [usize; 6]); 5] = [
+-    ("semi_min", "semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+-    (
+-        "semi_mid_bg",
+-        "semi_mid_bg_r40",
+-        [0, 0, 10, 105, 100, 13487],
+-    ),
++    ("semi_min", "semi_min_r40", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg", "semi_mid_bg_r40", [0, 0, 8, 82, 76, 13461]),
+     (
+         "semi_mid_extra_zone",
+         "semi_mid_zone_r40",
+-        [0, 0, 16, 235, 95, 1070],
++        [0, 0, 13, 206, 71, 1049],
+     ),
+     (
+         "threeq_max_bg_extra",
+         "threeq_max_bg_zone_r40",
+-        [0, 0, 37, 677, 135, 13634],
++        [0, 0, 16, 386, 106, 13649],
+     ),
+-    ("full_mid", "full_mid_r40", [0, 0, 47, 940, 141, 1676]),
++    ("full_mid", "full_mid_r40", [0, 0, 14, 540, 118, 1720]),
+ ];
+ 
+ /// The five shared fixtures must give the counts `gauge_draw_calls.rs` records,
+diff --git a/tests/gauge_builder_gaps.rs b/tests/gauge_builder_gaps.rs
+index ed146df..e8aaa72 100644
+--- a/tests/gauge_builder_gaps.rs
++++ b/tests/gauge_builder_gaps.rs
+@@ -95,7 +95,7 @@ fn an_empty_series_shows_the_value_zero() {
+     assert!(frame(None) == frame(Some(0.0)));
+ }
+ 
+-/// A radius too large for the arcs to be drawn as line segments.
++/// A radius far larger than the display.
+ const HUGE_RADIUS: u32 = 20_000;
+ 
+ /// The middle of the dial of a semicircle of [`HUGE_RADIUS`], where the value
+diff --git a/tests/gauge_draw_calls.rs b/tests/gauge_draw_calls.rs
+index 230f6b6..13ebc84 100644
+--- a/tests/gauge_draw_calls.rs
++++ b/tests/gauge_draw_calls.rs
+@@ -1,8 +1,8 @@
+ //! Draw-call counts for gauge charts, for the same scenarios as
+ //! `gauge_render_baseline.rs`. Run with `--nocapture` to print them.
+ //!
+-//! The background arc and threshold zones are the thick line segments of
+-//! 0.4.0, written as runs: `fill_solid` for a run of one colour,
++//! The background arc and threshold zones are ring sections, written as
++//! runs: `fill_solid` for a run of one colour,
+ //! `fill_contiguous` for touching runs of several colours, either one or
+ //! more rows tall. The needle strokes are the pixels of thick `Line`s,
+ //! written as `fill_solid` rectangles (a run with the same columns on
+@@ -192,18 +192,18 @@ fn count(s: &Scenario) -> Counts {
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+ #[cfg(feature = "floating-point")]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
+-    ("semi_max", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
+-    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
+-    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
+-    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
+-    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
+-    ("full_min", [0, 0, 47, 940, 143, 1676]),
+-    ("full_mid", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid", [0, 0, 8, 82, 75, 1173]),
++    ("semi_max", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_extra_zone", [0, 0, 13, 206, 71, 1049]),
++    ("semi_mid_line_needle", [0, 0, 8, 82, 66, 1151]),
++    ("threeq_min", [0, 0, 12, 178, 109, 1569]),
++    ("threeq_mid", [0, 0, 12, 178, 91, 1581]),
++    ("threeq_max_bg_extra", [0, 0, 16, 386, 106, 13649]),
++    ("full_min", [0, 0, 14, 540, 120, 1720]),
++    ("full_mid", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg", [0, 0, 14, 540, 121, 14008]),
+ ];
+ 
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+@@ -215,18 +215,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
+     )
+ ))]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
+-    ("semi_max", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
+-    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
+-    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
+-    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
+-    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
+-    ("full_min", [0, 0, 47, 940, 143, 1676]),
+-    ("full_mid", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid", [0, 0, 8, 82, 75, 1173]),
++    ("semi_max", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_extra_zone", [0, 0, 13, 206, 71, 1049]),
++    ("semi_mid_line_needle", [0, 0, 8, 82, 66, 1151]),
++    ("threeq_min", [0, 0, 12, 178, 109, 1569]),
++    ("threeq_mid", [0, 0, 12, 178, 91, 1581]),
++    ("threeq_max_bg_extra", [0, 0, 16, 386, 106, 13649]),
++    ("full_min", [0, 0, 14, 540, 120, 1720]),
++    ("full_mid", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg", [0, 0, 14, 540, 121, 14008]),
+ ];
+ 
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+@@ -236,18 +236,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
+     not(feature = "libm-math")
+ ))]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
+-    ("semi_max", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
+-    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
+-    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
+-    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
+-    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
+-    ("full_min", [0, 0, 47, 940, 143, 1676]),
+-    ("full_mid", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid", [0, 0, 8, 82, 75, 1173]),
++    ("semi_max", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_extra_zone", [0, 0, 13, 206, 71, 1049]),
++    ("semi_mid_line_needle", [0, 0, 8, 82, 66, 1151]),
++    ("threeq_min", [0, 0, 12, 178, 109, 1569]),
++    ("threeq_mid", [0, 0, 12, 178, 91, 1581]),
++    ("threeq_max_bg_extra", [0, 0, 16, 386, 106, 13649]),
++    ("full_min", [0, 0, 14, 540, 120, 1720]),
++    ("full_mid", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg", [0, 0, 14, 540, 121, 14008]),
+ ];
+ 
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+@@ -258,18 +258,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
+     not(feature = "fixed-point")
+ ))]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
+-    ("semi_max", [0, 0, 10, 105, 97, 1199]),
+-    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
+-    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
+-    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
+-    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
+-    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
+-    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
+-    ("full_min", [0, 0, 47, 940, 143, 1676]),
+-    ("full_mid", [0, 0, 47, 940, 141, 1676]),
+-    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid", [0, 0, 8, 82, 75, 1173]),
++    ("semi_max", [0, 0, 8, 82, 73, 1173]),
++    ("semi_mid_bg", [0, 0, 8, 82, 76, 13461]),
++    ("semi_mid_extra_zone", [0, 0, 13, 206, 71, 1049]),
++    ("semi_mid_line_needle", [0, 0, 8, 82, 66, 1151]),
++    ("threeq_min", [0, 0, 12, 178, 109, 1563]),
++    ("threeq_mid", [0, 0, 12, 178, 91, 1575]),
++    ("threeq_max_bg_extra", [0, 0, 16, 386, 106, 13643]),
++    ("full_min", [0, 0, 14, 540, 120, 1720]),
++    ("full_mid", [0, 0, 14, 540, 118, 1720]),
++    ("full_max_bg", [0, 0, 14, 540, 121, 14008]),
+ ];
+ 
+ /// The counts of 0.4.0 (pinned in 967579d under `floating-point`), when every
+diff --git a/tests/gauge_edges.rs b/tests/gauge_edges.rs
+index 64c9b61..a113597 100644
+--- a/tests/gauge_edges.rs
++++ b/tests/gauge_edges.rs
+@@ -153,6 +153,47 @@ fn arcs_are_in_place_at_320x240() {
+     }
+ }
+ 
++/// On every size, small and large, no pixel is on the wrong side of an edge,
++/// but for the error of the maths backend's sine and cosine. Drawn as line
++/// segments, the arcs had holes on a small gauge and left the circle on a
++/// large one.
++#[test]
++fn arcs_are_exact_at_every_size() {
++    for radius in [20, 28, 60, 110, 230, 500] {
++        for (gauge_type, start, sweep) in TYPES {
++            let worst = worst_arc_pixel(gauge_type, start, sweep, radius);
++            println!("{gauge_type:?} {radius}: {worst:.3}");
++            // `floating-point` has the least accurate sine and cosine.
++            let limit = 0.05 + f64::from(radius) * 0.001;
++            assert!(
++                worst <= limit,
++                "{gauge_type:?}, radius {radius}: {worst:.3} pixels off"
++            );
++        }
++    }
++}
++
++/// On average the ring lies on its radius, not inside it.
++#[test]
++fn arcs_lie_on_their_radius() {
++    for radius in [60, 110, 200] {
++        let frame = draw(GaugeType::FullCircle, radius, 0, 0.0);
++        let (mut sum, mut count) = (0.0, 0);
++        for (x, y, color) in frame.pixels() {
++            if color.is_some_and(|c| c != Rgb565::BLACK) {
++                sum += x.hypot(y);
++                count += 1;
++            }
++        }
++        let off = sum / f64::from(count) - f64::from(radius);
++        println!("radius {radius}: {off:.3}");
++        assert!(
++            off.abs() <= 0.3,
++            "radius {radius}: the ring is {off:.3} off"
++        );
++    }
++}
++
+ /// The needle's tip, its pixel farthest from the centre, is the pixel nearest
+ /// to its place: at most half a pixel off on each axis, plus the error of the
+ /// maths backend's sine and cosine.
+diff --git a/tests/gauge_odd_inputs.rs b/tests/gauge_odd_inputs.rs
+index 9a66f56..2c60f2d 100644
+--- a/tests/gauge_odd_inputs.rs
++++ b/tests/gauge_odd_inputs.rs
+@@ -108,10 +108,13 @@ fn bare(start_angle: f32, end_angle: f32) -> GaugeChartBuilder<Rgb565> {
+ }
+ 
+ #[test]
+-fn a_sweep_over_1800_degrees_is_drawn_as_the_ring() {
++fn a_sweep_of_many_turns_is_drawn_as_the_ring() {
+     let inner = (RADIUS - WIDTH / 2).pow(2);
+     let outer = (RADIUS + WIDTH / 2).pow(2);
+     for (start, end) in [
++        (0.0, 1800.0),
++        (1800.0, 0.0),
++        (-900.0, 900.0),
+         (0.0, 1830.0),
+         (0.0, 3600.0),
+         (0.0, 10_800.0),
+@@ -131,26 +134,6 @@ fn a_sweep_over_1800_degrees_is_drawn_as_the_ring() {
+     }
+ }
+ 
+-/// Up to 1800 degrees the arc is still the 60 thick chords, which reach
+-/// inside the ring where they span 30 degrees. Not asked of the backends
+-/// whose end points are not exact.
+-#[cfg(any(
+-    feature = "floating-point",
+-    feature = "libm-math",
+-    not(any(feature = "fixed-point", feature = "cordic-math"))
+-))]
+-#[test]
+-fn a_sweep_of_1800_degrees_is_still_drawn_as_chords() {
+-    for (start, end) in [(0.0, 1800.0), (1800.0, 0.0), (-900.0, 900.0)] {
+-        let fb = frame(bare(start, end), 50.0);
+-        let nearest = fb.distances(GRAY).min().unwrap();
+-        assert!(
+-            nearest < (RADIUS - WIDTH / 2 - 1).pow(2),
+-            "{start}..{end}: {nearest}"
+-        );
+-    }
+-}
+-
+ #[test]
+ fn a_nan_value_draws_no_needle() {
+     for gauge_type in [
+@@ -180,7 +163,6 @@ fn a_nan_value_draws_no_needle() {
+ 
+ #[test]
+ fn a_zone_with_a_nan_bound_is_not_drawn() {
+-    // The second gauge is drawn as the ring, the others as line segments.
+     for (start, end) in [(-90.0, 90.0), (0.0, 3600.0), (-135.0, 135.0)] {
+         let gauge = || {
+             custom(start, end)
+diff --git a/tests/gauge_render_baseline.rs b/tests/gauge_render_baseline.rs
+index 8fbfa5a..7b119fd 100644
+--- a/tests/gauge_render_baseline.rs
++++ b/tests/gauge_render_baseline.rs
+@@ -1,8 +1,7 @@
+ //! Pixel baseline for gauge charts (lit-pixel count and FNV-1a frame hash).
+ //!
+-//! Pins the arcs and zones as the thick `Line` segments of 0.4.0 (60 for the
+-//! background, one per 3 degrees or more for each zone) plus the `Line`
+-//! needle and `Circle` hub, all with end points rounded to the nearest pixel.
++//! Pins the arcs and zones as exact ring sections plus the `Line` needle and
++//! `Circle` hub, whose end points are rounded to the nearest pixel.
+ //! Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
+ //! every scenario's frame as text (`.` untouched, otherwise the raw color in
+ //! hex) on stderr.
+@@ -203,35 +202,35 @@ fn render(s: &Scenario) -> Fb {
+ /// (name, lit pixels, frame hash) under `floating-point`.
+ #[cfg(feature = "floating-point")]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1228, 0x23d6245773d38cb5),
+-    ("semi_mid", 1230, 0x56df207809c818e5),
+-    ("semi_max", 1230, 0x519afaca2ee9c18d),
+-    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
+-    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
+-    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
+-    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
+-    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
+-    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
+-    ("full_min", 2354, 0x0931aa2d6e1a68fc),
+-    ("full_mid", 2352, 0x50df47b237ddaeb4),
+-    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
++    ("semi_min", 1179, 0xf25d478af36d189f),
++    ("semi_mid", 1181, 0x8558d7eeabcf23e7),
++    ("semi_max", 1181, 0x21fbf2a0ba58728f),
++    ("semi_mid_bg", 12288, 0x726137663ffcf76a),
++    ("semi_mid_extra_zone", 1181, 0xf1f5b84f0f1220cf),
++    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
++    ("threeq_min", 1674, 0x36e61fb783b67f33),
++    ("threeq_mid", 1685, 0xf2d85beb0fd2b5e7),
++    ("threeq_max_bg_extra", 12288, 0x991e8bf270bc7848),
++    ("full_min", 2186, 0x341b622addafb769),
++    ("full_mid", 2184, 0xbdfaaf087609dd01),
++    ("full_max_bg", 12288, 0x9b519b12a6626891),
+ ];
+ 
+ /// Same under `libm-math`.
+ #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1228, 0x23d6245773d38cb5),
+-    ("semi_mid", 1230, 0x56df207809c818e5),
+-    ("semi_max", 1230, 0x519afaca2ee9c18d),
+-    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
+-    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
+-    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
+-    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
+-    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
+-    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
+-    ("full_min", 2354, 0x0931aa2d6e1a68fc),
+-    ("full_mid", 2352, 0x50df47b237ddaeb4),
+-    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
++    ("semi_min", 1179, 0xf25d478af36d189f),
++    ("semi_mid", 1181, 0x8558d7eeabcf23e7),
++    ("semi_max", 1181, 0x21fbf2a0ba58728f),
++    ("semi_mid_bg", 12288, 0x726137663ffcf76a),
++    ("semi_mid_extra_zone", 1181, 0x3ac78a0357fc15b3),
++    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
++    ("threeq_min", 1674, 0x36e61fb783b67f33),
++    ("threeq_mid", 1685, 0xf2d85beb0fd2b5e7),
++    ("threeq_max_bg_extra", 12288, 0x8f22ef9796fcbc9f),
++    ("full_min", 2186, 0xea12af5150237c0c),
++    ("full_mid", 2184, 0x6e504994155f42fc),
++    ("full_max_bg", 12288, 0xf2c7f0dec5023b6c),
+ ];
+ 
+ /// Same under `fixed-point`.
+@@ -240,18 +239,18 @@ const PINNED: [(&str, usize, u64); 12] = [
+     not(any(feature = "floating-point", feature = "libm-math"))
+ ))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1228, 0x23d6245773d38cb5),
+-    ("semi_mid", 1230, 0x56df207809c818e5),
+-    ("semi_max", 1230, 0x519afaca2ee9c18d),
+-    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
+-    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
+-    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
+-    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
+-    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
+-    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
+-    ("full_min", 2354, 0x0931aa2d6e1a68fc),
+-    ("full_mid", 2352, 0x50df47b237ddaeb4),
+-    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
++    ("semi_min", 1179, 0xf25d478af36d189f),
++    ("semi_mid", 1181, 0x8558d7eeabcf23e7),
++    ("semi_max", 1181, 0x21fbf2a0ba58728f),
++    ("semi_mid_bg", 12288, 0x726137663ffcf76a),
++    ("semi_mid_extra_zone", 1181, 0x3ac78a0357fc15b3),
++    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
++    ("threeq_min", 1674, 0x36e61fb783b67f33),
++    ("threeq_mid", 1685, 0xf2d85beb0fd2b5e7),
++    ("threeq_max_bg_extra", 12288, 0x8f22ef9796fcbc9f),
++    ("full_min", 2186, 0xea12af5150237c0c),
++    ("full_mid", 2184, 0x6e504994155f42fc),
++    ("full_max_bg", 12288, 0xf2c7f0dec5023b6c),
+ ];
+ 
+ /// Same under `cordic-math`.
+@@ -264,18 +263,18 @@ const PINNED: [(&str, usize, u64); 12] = [
+     ))
+ ))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1228, 0x23d6245773d38cb5),
+-    ("semi_mid", 1230, 0x56df207809c818e5),
+-    ("semi_max", 1230, 0x519afaca2ee9c18d),
+-    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
+-    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
+-    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
+-    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
+-    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
+-    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
+-    ("full_min", 2354, 0x0931aa2d6e1a68fc),
+-    ("full_mid", 2352, 0x50df47b237ddaeb4),
+-    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
++    ("semi_min", 1179, 0xf25d478af36d189f),
++    ("semi_mid", 1181, 0x8558d7eeabcf23e7),
++    ("semi_max", 1181, 0x21fbf2a0ba58728f),
++    ("semi_mid_bg", 12288, 0x726137663ffcf76a),
++    ("semi_mid_extra_zone", 1181, 0x3ac78a0357fc15b3),
++    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
++    ("threeq_min", 1668, 0xb028d29e7666171b),
++    ("threeq_mid", 1679, 0x4fe69e41fad052cf),
++    ("threeq_max_bg_extra", 12288, 0x3aeab54f6ffbb29b),
++    ("full_min", 2186, 0xea12af5150237c0c),
++    ("full_mid", 2184, 0x6e504994155f42fc),
++    ("full_max_bg", 12288, 0xf2c7f0dec5023b6c),
+ ];
+ 
+ /// Same under `integer-math`.
+@@ -295,18 +294,18 @@ const PINNED: [(&str, usize, u64); 12] = [
+     ))
+ ))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1228, 0x23d6245773d38cb5),
+-    ("semi_mid", 1230, 0x56df207809c818e5),
+-    ("semi_max", 1230, 0x519afaca2ee9c18d),
+-    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
+-    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
+-    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
+-    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
+-    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
+-    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
+-    ("full_min", 2354, 0x0931aa2d6e1a68fc),
+-    ("full_mid", 2352, 0x50df47b237ddaeb4),
+-    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
++    ("semi_min", 1179, 0xf25d478af36d189f),
++    ("semi_mid", 1181, 0x8558d7eeabcf23e7),
++    ("semi_max", 1181, 0x21fbf2a0ba58728f),
++    ("semi_mid_bg", 12288, 0x726137663ffcf76a),
++    ("semi_mid_extra_zone", 1181, 0x3ac78a0357fc15b3),
++    ("semi_mid_line_needle", 1159, 0xa27b77cd56e788ff),
++    ("threeq_min", 1674, 0x36e61fb783b67f33),
++    ("threeq_mid", 1685, 0xf2d85beb0fd2b5e7),
++    ("threeq_max_bg_extra", 12288, 0x8f22ef9796fcbc9f),
++    ("full_min", 2186, 0xea12af5150237c0c),
++    ("full_mid", 2184, 0x6e504994155f42fc),
++    ("full_max_bg", 12288, 0xf2c7f0dec5023b6c),
+ ];
+ 
+ #[test]

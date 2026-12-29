@@ -1,0 +1,40 @@
+diff --git a/src/chart/bar.rs b/src/chart/bar.rs
+index 72c3d8f..8f97a89 100644
+--- a/src/chart/bar.rs
++++ b/src/chart/bar.rs
+@@ -356,9 +356,9 @@ where
+     ///
+     /// This creates a bar chart with:
+     /// - Vertical orientation
+-    /// - Single blue bar color
++    /// - Blue, red, green and yellow bars, one color after the other
+     /// - Automatic bar width
+-    /// - 5-pixel spacing between bars
++    /// - 2-pixel spacing between bars
+     /// - No borders
+     /// - Default margins (10 pixels on all sides)
+     ///
+diff --git a/src/legend/builder.rs b/src/legend/builder.rs
+index 7b93dce..a33d0e2 100644
+--- a/src/legend/builder.rs
++++ b/src/legend/builder.rs
+@@ -45,6 +45,10 @@ pub struct StandardLegendBuilder<C: PixelColor> {
+ /// characters). Beyond either limit the add method returns
+ /// [`ChartError::InvalidConfiguration`]. A failed add method consumes the
+ /// builder, so the entries added before are lost.
++///
++/// The crate has no renderer that draws a [`CompactLegend`]. For a small legend
++/// that [`StandardLegendRenderer`](crate::legend::StandardLegendRenderer) draws,
++/// use [`StandardLegendBuilder::minimal_style`].
+ #[derive(Debug)]
+ pub struct CompactLegendBuilder<C: PixelColor> {
+     position: LegendPosition,
+@@ -495,6 +499,8 @@ pub mod presets {
+     /// Create a minimal legend for small displays
+     ///
+     /// A compact legend at the top right, with vertical orientation.
++    ///
++    /// The crate has no renderer that draws it: see [`CompactLegendBuilder`].
+     pub fn minimal_legend<C: PixelColor + From<Rgb565>>() -> CompactLegendBuilder<C> {
+         CompactLegendBuilder::new()
+             .position(LegendPosition::TopRight)

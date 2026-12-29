@@ -1,0 +1,175 @@
+diff --git a/src/chart/pie.rs b/src/chart/pie.rs
+index e59e86b..7bceea2 100644
+--- a/src/chart/pie.rs
++++ b/src/chart/pie.rs
+@@ -256,8 +256,10 @@ where
+     /// The slice of a pixel is decided with
+     /// integer cross products against each slice's start and end direction
+     /// vectors, computed once per slice; no trigonometry or square root runs
+-    /// per pixel. A run of pixels of one colour is emitted as one
+-    /// [`DrawTarget::fill_solid`] call of height 1.
++    /// per pixel. Pixels too close to the last one looked at for any edge to
++    /// lie between them take its colour without a look of their own. A run of
++    /// pixels of one colour is emitted as one [`DrawTarget::fill_solid`] call
++    /// of height 1.
+     ///
+     /// Slice bounds are inclusive at both ends and, where slices touch, the
+     /// later slice wins, as when each slice was drawn over the previous one.
+@@ -293,14 +295,6 @@ where
+ 
+         let (cx, cy) = (center.x as i64, center.y as i64);
+         let r = radius as i64;
+-        // The colour of the pixel at (px, py) from the centre, y up.
+-        let color_at = |px: i64, py: i64| {
+-            wedges
+-                .iter()
+-                .rev()
+-                .find(|w| w.contains(px, py))
+-                .map(|w| w.color)
+-        };
+         // Pixels whose centre is within `r + 0.5` of the centre.
+         let limit = r.saturating_mul(r).saturating_add(r);
+ 
+@@ -327,15 +321,20 @@ where
+             // Current run: its colour (None = nothing drawn) and first x.
+             let mut run: Option<C> = None;
+             let mut run_x = x_start;
+-            for x in x_start..=x_end + 1 {
++            let mut x = x_start;
++            while x <= x_end + 1 {
++                // Pixels right of `x` that have its colour without a look of
++                // their own. The centre row has rules that depend on `px`.
++                let mut same = if py == 0 { 0 } else { (x_end - x).max(0) };
+                 let color = if x > x_end {
+                     None
+                 } else {
+                     let px = x - cx;
+                     if px == 0 && py == 0 {
+-                        color_at(1, 0).or_else(|| color_at(-1, 0))
++                        color_at(&wedges, 1, 0, &mut same)
++                            .or_else(|| color_at(&wedges, -1, 0, &mut same))
+                     } else {
+-                        color_at(px, py)
++                        color_at(&wedges, px, py, &mut same)
+                     }
+                 };
+                 if color != run {
+@@ -349,6 +348,7 @@ where
+                     run = color;
+                     run_x = x;
+                 }
++                x += 1 + same;
+             }
+         }
+ 
+@@ -829,8 +829,16 @@ impl<C: Copy> Wedge<C> {
+ 
+     /// Whether the pixel at offset (`px`, `py`) from the centre (y up) lies
+     /// in this wedge, edges included.
++    #[cfg_attr(not(feature = "anti-aliasing"), allow(dead_code))]
+     #[inline]
+     fn contains(&self, px: i64, py: i64) -> bool {
++        self.contains_run(px, py, &mut 0)
++    }
++
++    /// `contains`, which also cuts `same` to a number of pixels right of this
++    /// one, in a row other than `py == 0`, that surely have the same answer.
++    #[inline]
++    fn contains_run(&self, px: i64, py: i64, same: &mut i64) -> bool {
+         if self.kind == WedgeKind::Full {
+             return true;
+         }
+@@ -839,14 +847,12 @@ impl<C: Copy> Wedge<C> {
+         }
+         // cross(start, p) >= 0: p is at or counter-clockwise of the start.
+         let (start, end) = (wide(self.start), wide(self.end));
+-        let after_start = start.0 * py - start.1 * px >= 0;
+-        // cross(p, end) >= 0: p is at or clockwise of the end.
+-        let before_end = px * end.1 - py * end.0 >= 0;
+-        if self.kind == WedgeKind::Narrow {
+-            after_start && before_end
+-        } else {
+-            after_start || before_end
++        let after_start = holds(start.0 * py - start.1 * px, -start.1, same);
++        if after_start != (self.kind == WedgeKind::Narrow) {
++            return after_start;
+         }
++        // cross(p, end) >= 0: p is at or clockwise of the end.
++        holds(px * end.1 - py * end.0, end.1, same)
+     }
+ 
+     /// Like [`contains`](Self::contains), but with the end ray left out
+@@ -867,6 +873,29 @@ impl<C: Copy> Wedge<C> {
+     }
+ }
+ 
++/// The colour of the pixel at (`px`, `py`) from the centre, y up: that of the
++/// last wedge that holds it. In a row other than `py == 0`, `same` is cut to a
++/// number of pixels right of it that surely have the same colour.
++#[inline(never)] // One copy for the three calls: saves flash.
++fn color_at<C: Copy>(wedges: &[Wedge<C>], px: i64, py: i64, same: &mut i64) -> Option<C> {
++    let found = wedges.iter().rev().find(|w| w.contains_run(px, py, same));
++    found.map(|w| w.color)
++}
++
++/// Whether `value`, an edge's cross product at some pixel, is at least 0. It
++/// changes by `slope`, at most 2^20 either way, per pixel to the right: `same`
++/// is cut to a number of pixels too few for the answer to change.
++#[inline]
++fn holds(value: i64, slope: i64, same: &mut i64) -> bool {
++    let inside = value >= 0;
++    if inside == (slope < 0) {
++        // -1 is one step from 0, so `!value` (that is, `-value - 1`) counts.
++        let room = if inside { value } else { !value };
++        *same = (*same).min(room >> 20);
++    }
++    inside
++}
++
+ /// Wrap an angle in radians into `[0, 2π)` (bounded, for garbage input).
+ fn wrap_angle(angle: f32) -> f32 {
+     use core::f32::consts::TAU;
+@@ -1772,6 +1801,43 @@ mod tests {
+         assert!(Wedge::new(&slice(1.0, 1.0), ()).is_none());
+     }
+ 
++    #[cfg(any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    ))]
++    #[test]
++    fn test_skipped_pixels_have_the_same_colour() {
++        // Slices of 0.0004 to 4 radians from many angles; they overlap or
++        // leave gaps, as the skipping must not depend on a closed wheel.
++        let mut skipped = 0;
++        for case in 0..300u32 {
++            let mut wedges = Vec::<Wedge<u32>, 16>::new();
++            let mut start = case as f32 * 0.37;
++            for i in 0..1 + case % 16 {
++                let span = [0.0004, 0.02, 0.4, 0.9, 4.0][((case + i * i) % 5) as usize];
++                if let Some(wedge) = Wedge::new(&slice(start, start + span), i) {
++                    wedges.push(wedge).unwrap();
++                }
++                start += span;
++            }
++            for py in (-30..=30).filter(|&py| py != 0) {
++                for px in -30..=30 {
++                    let mut same = 30 - px;
++                    let color = color_at(&wedges, px, py, &mut same);
++                    let plain = |px| wedges.iter().rev().find(|w| w.contains(px, py));
++                    for px in px..=px + same {
++                        assert_eq!(plain(px).map(|w| w.color), color, "{case}: {px}, {py}");
++                    }
++                    skipped += same;
++                }
++            }
++        }
++        assert!(skipped > 0);
++    }
++
+     #[test]
+     fn test_donut_vs_regular_pie() {
+         // Regular pie chart (no donut)

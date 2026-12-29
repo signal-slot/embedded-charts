@@ -257,7 +257,8 @@ the homography round trip, argument and calibration parsing, and the CLI's
 output and exit codes.
 
 `tests/fixture.rs` runs on real data from `../fixtures/`: the full-resolution
-dark-room still straightened with `tailvision-02.toml` must come out 320x240
+dark-room still straightened with the corners fitted on it on 2026-12-13 (kept
+in the test, not read from `tailvision-02.toml`) must come out 320x240
 and PASS against `old-frame-0fa795b.png` (the frame the panel showed), and
 FAIL against a black reference and against that frame with its pie removed;
 the daylight fixture must PASS with its own corners.

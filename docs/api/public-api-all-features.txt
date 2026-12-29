@@ -2604,6 +2604,19 @@ impl core::fmt::Debug for embedded_charts::dashboard::GridPosition
 pub fn embedded_charts::dashboard::GridPosition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for embedded_charts::dashboard::GridPosition
 impl core::marker::StructuralPartialEq for embedded_charts::dashboard::GridPosition
+pub struct embedded_charts::dashboard::PanelTarget<'a, D> where D: embedded_graphics_core::draw_target::DrawTarget
+impl<'a, D> embedded_charts::dashboard::PanelTarget<'a, D> where D: embedded_graphics_core::draw_target::DrawTarget
+pub fn embedded_charts::dashboard::PanelTarget<'a, D>::finish(self) -> core::result::Result<(), <D as embedded_graphics_core::draw_target::DrawTarget>::Error>
+pub fn embedded_charts::dashboard::PanelTarget<'a, D>::new(&'a mut D) -> Self
+impl<D> embedded_graphics_core::draw_target::DrawTarget for embedded_charts::dashboard::PanelTarget<'_, D> where D: embedded_graphics_core::draw_target::DrawTarget
+pub type embedded_charts::dashboard::PanelTarget<'_, D>::Color = <D as embedded_graphics_core::draw_target::DrawTarget>::Color
+pub type embedded_charts::dashboard::PanelTarget<'_, D>::Error = <D as embedded_graphics_core::draw_target::DrawTarget>::Error
+pub fn embedded_charts::dashboard::PanelTarget<'_, D>::clear(&mut self, Self::Color) -> core::result::Result<(), Self::Error>
+pub fn embedded_charts::dashboard::PanelTarget<'_, D>::draw_iter<I>(&mut self, I) -> core::result::Result<(), Self::Error> where I: core::iter::traits::collect::IntoIterator<Item = embedded_graphics_core::drawable::Pixel<Self::Color>>
+pub fn embedded_charts::dashboard::PanelTarget<'_, D>::fill_contiguous<I>(&mut self, &embedded_graphics_core::primitives::rectangle::Rectangle, I) -> core::result::Result<(), Self::Error> where I: core::iter::traits::collect::IntoIterator<Item = Self::Color>
+pub fn embedded_charts::dashboard::PanelTarget<'_, D>::fill_solid(&mut self, &embedded_graphics_core::primitives::rectangle::Rectangle, Self::Color) -> core::result::Result<(), Self::Error>
+impl<D> embedded_graphics_core::geometry::Dimensions for embedded_charts::dashboard::PanelTarget<'_, D> where D: embedded_graphics_core::draw_target::DrawTarget
+pub fn embedded_charts::dashboard::PanelTarget<'_, D>::bounding_box(&self) -> embedded_graphics_core::primitives::rectangle::Rectangle
 pub struct embedded_charts::dashboard::SimpleDashboard
 impl embedded_charts::dashboard::SimpleDashboard
 pub fn embedded_charts::dashboard::SimpleDashboard::get_all_viewports<const N: usize>(&self, embedded_graphics_core::primitives::rectangle::Rectangle, usize) -> embedded_charts::error::ChartResult<heapless::vec::Vec<embedded_graphics_core::primitives::rectangle::Rectangle, N>>
