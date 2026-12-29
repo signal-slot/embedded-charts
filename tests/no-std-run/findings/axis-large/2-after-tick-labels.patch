@@ -1,0 +1,30 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index 682c3db..471296e 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -1,8 +1,6 @@
+ //! Tick generation algorithms for axes.
+ 
+-use crate::axes::traits::{
+-    fraction_label, nice_decade_step, push_digits, AxisValue, Tick, TickGenerator,
+-};
++use crate::axes::traits::{fraction_label, push_digits, AxisValue, Tick, TickGenerator};
+ use crate::math::{floor_f32, Math, NumericConversion};
+ use heapless::Vec;
+ 
+diff --git a/src/axes/traits.rs b/src/axes/traits.rs
+index 28c5994..fd2ab1b 100644
+--- a/src/axes/traits.rs
++++ b/src/axes/traits.rs
+@@ -275,7 +275,10 @@ impl AxisValue for f32 {
+     }
+ 
+     fn format(&self) -> heapless::String<16> {
+-        // A whole number (and NaN or an infinity) is shown as an `i32`.
++        if is_beyond_i32(*self) {
++            return large_label(*self);
++        }
++        // Any other whole number (and NaN or an infinity) is shown as an `i32`.
+         fraction_label(*self).unwrap_or_else(|| (*self as i32).format())
+     }
+ }

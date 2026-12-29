@@ -1,0 +1,76 @@
+diff --git a/src/math/backends.rs b/src/math/backends.rs
+index 84e31b2..bd7200c 100644
+--- a/src/math/backends.rs
++++ b/src/math/backends.rs
+@@ -52,6 +52,16 @@ impl MathBackend<f32> for FloatingPointBackend {
+ 
+     #[inline]
+     fn pow(&self, x: f32, y: f32) -> f32 {
++        if x < 0.0 {
++            // micromath takes 0.5, 0.25, ... for whole numbers, and whole
++            // numbers above 2^32 for fractions. From 2^24 on all are even.
++            if y != micromath::F32Ext::floor(y) {
++                return f32::NAN;
++            }
++            if y.abs() >= 16_777_216.0 {
++                return micromath::F32Ext::powf(-x, y);
++            }
++        }
+         micromath::F32Ext::powf(x, y)
+     }
+ 
+@@ -92,7 +102,36 @@ impl MathBackend<f32> for FloatingPointBackend {
+ 
+     #[inline]
+     fn atan2(&self, y: f32, x: f32) -> f32 {
+-        micromath::F32Ext::atan2(y, x)
++        if x.is_nan() || y.is_nan() {
++            return f32::NAN;
++        }
++        // Only the ratio matters. micromath squares both values, which gives
++        // NaN when the squares underflow or overflow, so the larger one is
++        // brought to 1. Its sign for a tiny negative y is wrong as well, so it
++        // gets the magnitude of y.
++        let largest = x.abs().max(y.abs());
++        let unit = |v: f32| {
++            if v.abs() == largest {
++                1.0
++            } else {
++                v.abs() / largest
++            }
++        };
++        let angle = if largest == 0.0 {
++            0.0
++        } else {
++            micromath::F32Ext::atan2(unit(y), unit(x))
++        };
++        let angle = if x.is_sign_negative() {
++            core::f32::consts::PI - angle
++        } else {
++            angle
++        };
++        if y.is_sign_negative() {
++            -angle
++        } else {
++            angle
++        }
+     }
+ }
+ 
+@@ -769,12 +808,10 @@ impl MathBackend<i32> for IntegerBackend {
+ 
+     #[inline]
+     fn ceil(&self, x: i32) -> i32 {
+-        let floor = self.floor(x);
+-        if floor == x {
+-            floor
+-        } else {
+-            floor.saturating_add(INTEGER_SCALE)
+-        }
++        // In i64: the floor of the lowest values does not fit an i32.
++        let scale = INTEGER_SCALE as i64;
++        let ceil = -(-(x as i64)).div_euclid(scale) * scale;
++        ceil.min(i32::MAX as i64) as i32
+     }
+ 
+     #[inline]

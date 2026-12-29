@@ -118,7 +118,7 @@ pub struct RingBufferConfig {
     pub overflow_mode: OverflowMode,
     /// Enable event notifications
     pub enable_events: bool,
-    /// Pre-allocate full capacity
+    /// Has no effect: the storage for all `N` values is part of the buffer
     pub preallocate: bool,
     /// Track min/max values for efficient bounds calculation
     pub track_bounds: bool,
@@ -204,6 +204,13 @@ impl DataBounds {
         self.max_y = self.max_y.max(point.y);
     }
 
+    /// Extend the bounds to every point of `points`
+    fn include_all(&mut self, points: &[Point2D]) {
+        for point in points {
+            self.include(point);
+        }
+    }
+
     /// Whether `point` lies on one of the four bounds
     fn touches(&self, point: &Point2D) -> bool {
         same(self.min_x, point.x)
@@ -227,33 +234,90 @@ fn same(a: f32, b: f32) -> bool {
     a == b || (a.is_nan() && b.is_nan())
 }
 
+/// `+0.0` for a zero of either sign, any other value unchanged.
+///
+/// Which zero `f32::min` and `f32::max` keep is unspecified and differs between
+/// targets, so the sign of a cached bound depends on the target and on the
+/// order of the points. Apply this wherever a cached bound leaves the buffer.
+fn positive_zero(value: f32) -> f32 {
+    value + 0.0
+}
+
 /// The bounds together with the way to recompute them.
 ///
 /// `push` and `pop` are generic over the point type and cannot read `f32`
 /// coordinates, so `push_point` stores the function that can. As the function
 /// pointer is never null, `Option<TrackedBounds<T>>` needs no separate tag.
 struct TrackedBounds<T> {
-    bounds: DataBounds,
-    /// See [`rescan_after_removal`]
-    rescan: fn(&DataBounds, &T, &[T]) -> Option<DataBounds>,
+    cache: BoundsCache,
+    /// See [`BoundsCache::rescan_after_removal`]
+    rescan: fn(&mut BoundsCache, &T, &[T], usize) -> Option<bool>,
 }
 
-/// The bounds of `stored` if `removed` lay on `bounds`, else `None` (the bounds
-/// are still right and nothing is scanned).
-fn rescan_after_removal(
-    bounds: &DataBounds,
-    removed: &Point2D,
-    stored: &[Point2D],
-) -> Option<DataBounds> {
-    if !bounds.touches(removed) {
-        return None;
+/// The bounds, and those of the newer points alone.
+///
+/// With the second set only the older points must be scanned when one of them
+/// is removed. In a time series that is every overwrite, because the oldest
+/// point has the smallest `x`.
+struct BoundsCache {
+    bounds: DataBounds,
+    /// Bounds of every stored point but the `older` oldest ones; without
+    /// meaning while `older` is 0
+    newer: DataBounds,
+    /// Number of oldest points that `newer` leaves out. 0 when `newer` is not
+    /// known, so that the next scan looks at every point.
+    older: u32,
+}
+
+impl BoundsCache {
+    /// Recompute the bounds if `removed` lay on them, and return whether they
+    /// changed; else `None` (the bounds are still right and nothing is scanned).
+    ///
+    /// `removed` was the oldest value. `stored` are the slots without it, the
+    /// oldest value in slot `oldest`; the newest may have been stored just now.
+    fn rescan_after_removal(
+        &mut self,
+        removed: &Point2D,
+        stored: &[Point2D],
+        oldest: usize,
+    ) -> Option<bool> {
+        self.older = self.older.saturating_sub(1);
+        // `front` is older than `wrapped`.
+        let (wrapped, front) = stored.split_at(oldest);
+        let newest = wrapped.last().or(front.last())?;
+        if !self.bounds.touches(removed) {
+            // `push` does not extend `bounds`, but `newer` has to cover its
+            // point, or the next scan would start again from every point.
+            self.newer.include(newest);
+            return None;
+        }
+
+        let rebuild = self.older == 0;
+        if rebuild {
+            // Leaving out this many costs the fewest visits per removal: about
+            // `len / older` for this scan and `older / 2` for the ones between.
+            // It is never more than `len`.
+            let older = (2 * stored.len()).isqrt();
+            self.older = older as u32;
+        }
+        let in_front = front.len().min(self.older as usize);
+        let (older_front, newer_front) = front.split_at(in_front);
+        let (older_wrapped, newer_wrapped) = wrapped.split_at(self.older as usize - in_front);
+
+        if rebuild {
+            self.newer = DataBounds::of(newest);
+            self.newer.include_all(newer_front);
+            self.newer.include_all(newer_wrapped);
+        } else {
+            self.newer.include(newest);
+        }
+        let mut fresh = self.newer;
+        fresh.include_all(older_front);
+        fresh.include_all(older_wrapped);
+        let changed = !fresh.matches(&self.bounds);
+        self.bounds = fresh;
+        Some(changed)
     }
-    let (first, rest) = stored.split_first()?;
-    let mut fresh = DataBounds::of(first);
-    for point in rest {
-        fresh.include(point);
-    }
-    Some(fresh)
 }
 
 /// Performance statistics for the ring buffer
@@ -377,8 +441,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// from then on they may include values added with `push` or
     /// [`extend`](Self::extend).
     pub fn push(&mut self, value: T) -> ChartResult<()> {
-        if let Some(evicted) = self.store(value)? {
-            self.rescan_bounds_without(&evicted);
+        if let Some(old) = self.store(value)? {
+            self.rescan_bounds_without(&old);
+        } else if let Some(tracked) = &mut self.bounds {
+            // The bounds of the newer points do not cover the new value.
+            tracked.cache.older = 0;
         }
         Ok(())
     }
@@ -435,11 +502,11 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
         let Some(tracked) = &mut self.bounds else {
             return false;
         };
-        let Some(fresh) = (tracked.rescan)(&tracked.bounds, removed, &self.data) else {
+        let oldest = self.write_pos as usize;
+        let Some(changed) = (tracked.rescan)(&mut tracked.cache, removed, &self.data, oldest)
+        else {
             return false;
         };
-        let changed = !fresh.matches(&tracked.bounds);
-        tracked.bounds = fresh;
         if changed {
             self.trigger_event(RingBufferEvent::BoundsChanged);
         }
@@ -615,7 +682,8 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// If every point came in through [`push_point`](RingBuffer::push_point), these are
     /// exactly the bounds of the stored points: they shrink when a point on a
     /// bound is overwritten or popped. NaN coordinates are ignored; a bound is
-    /// NaN only while no point has a number in that coordinate.
+    /// NaN only while no point has a number in that coordinate. A bound of zero
+    /// is always `+0.0`, also if the points hold `-0.0`.
     ///
     /// Points added with [`push`](Self::push) or [`extend`](Self::extend) do
     /// not extend the bounds, so stored points can lie outside them. When a
@@ -626,14 +694,15 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
     /// `None` when tracking is off, when the buffer is empty, or when no point
     /// came in through `push_point` since it was last empty.
     pub fn bounds(&self) -> Option<crate::data::bounds::DataBounds<f32, f32>> {
-        self.bounds
-            .as_ref()
-            .map(|tracked| crate::data::bounds::DataBounds {
-                min_x: tracked.bounds.min_x,
-                max_x: tracked.bounds.max_x,
-                min_y: tracked.bounds.min_y,
-                max_y: tracked.bounds.max_y,
-            })
+        self.bounds.as_ref().map(|tracked| {
+            let kept = &tracked.cache.bounds;
+            crate::data::bounds::DataBounds {
+                min_x: positive_zero(kept.min_x),
+                max_x: positive_zero(kept.max_x),
+                min_y: positive_zero(kept.min_y),
+                max_y: positive_zero(kept.max_y),
+            }
+        })
     }
 
     /// Get performance statistics
@@ -695,11 +764,13 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Update bounds for a Point2D value
     fn update_bounds_for_point(&mut self, point: &Point2D) {
         match &mut self.bounds {
-            Some(TrackedBounds { bounds, .. }) => {
+            Some(TrackedBounds { cache, .. }) => {
+                let bounds = &mut cache.bounds;
                 // Not `<` and `>`: those are false against a NaN bound, which
                 // the first number replaces.
                 let before = *bounds;
                 bounds.include(point);
+                cache.newer.include(point);
 
                 if !bounds.matches(&before) {
                     self.trigger_event(RingBufferEvent::BoundsChanged);
@@ -707,8 +778,12 @@ impl<const N: usize> RingBuffer<Point2D, N> {
             }
             None => {
                 self.bounds = Some(TrackedBounds {
-                    bounds: DataBounds::of(point),
-                    rescan: rescan_after_removal,
+                    cache: BoundsCache {
+                        bounds: DataBounds::of(point),
+                        newer: DataBounds::of(point),
+                        older: 0,
+                    },
+                    rescan: BoundsCache::rescan_after_removal,
                 });
                 self.trigger_event(RingBufferEvent::BoundsChanged);
             }
@@ -718,11 +793,17 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Push a Point2D with bounds tracking
     ///
     /// Extends [`bounds`](Self::bounds) to the point. If it overwrites a point
-    /// that lay on a bound, the bounds are recomputed from every stored point,
-    /// which takes O(N) time; with steadily increasing `x` that is every
-    /// overwrite, because the oldest point has the smallest `x`. Turn
-    /// `track_bounds` off if the bounds are not needed. See `bounds` for what
-    /// happens when `push` or `extend` is used as well.
+    /// that lay on a bound, the bounds are recomputed; with steadily increasing
+    /// `x` that is every overwrite, because the oldest point has the smallest
+    /// `x`. This looks at about `sqrt(2 * N)` points per overwrite on average;
+    /// about one overwrite in `sqrt(2 * N)` looks at all of them. Overwrites by
+    /// `push` and `extend` count here too, so a `push_point` among them can look
+    /// at more points on average. A `push` or `extend` that refills the buffer
+    /// after a [`pop`](Self::pop) makes the next recomputation look at every
+    /// point, so taking turns with `pop`, `push` and `push_point` looks at all
+    /// of them in each `push_point`. Turn `track_bounds` off if the bounds are
+    /// not needed. See `bounds` for what happens to them when `push` or `extend`
+    /// is used as well.
     pub fn push_point(&mut self, point: Point2D) -> ChartResult<()> {
         let evicted = self.store(point)?;
         // A rescan already includes the new point.
@@ -736,30 +817,27 @@ impl<const N: usize> RingBuffer<Point2D, N> {
     /// Calculate moving average over the newest n points (time order, see
     /// [`recent`](Self::recent))
     ///
-    /// The coordinates are summed in `f32` before dividing, so values near
-    /// `f32::MAX` can overflow: the average of two points with
-    /// `x == f32::MAX` has an infinite `x`.
+    /// `x` and `y` are averaged separately. For finite values the result lies
+    /// between the smallest and the largest value of the window, also where
+    /// their sum does not fit in `f32`, and equal values give that value. An
+    /// infinity in the window is the average, whatever the finite values are; a
+    /// NaN or infinities of both signs give NaN.
     pub fn moving_average(&self, window_size: usize) -> Option<Point2D> {
         let window_size = window_size.min(self.len());
         if window_size == 0 {
             return None;
         }
 
-        let mut sum_x = 0.0;
-        let mut sum_y = 0.0;
-        let mut count = 0;
-
-        for point in self.recent(window_size) {
-            sum_x += point.x;
-            sum_y += point.y;
-            count += 1;
-        }
-
-        if count > 0 {
-            Some(Point2D::new(sum_x / count as f32, sum_y / count as f32))
-        } else {
-            None
-        }
+        // The same points as `recent(window_size)`, oldest first, as two slices.
+        let (wrapped, front) = self.data.split_at(self.write_pos as usize);
+        let skip = self.len() - window_size;
+        let older = &front[skip.min(front.len())..];
+        let newer = &wrapped[skip.saturating_sub(front.len())..];
+        let parts = [older, newer];
+        Some(Point2D::new(
+            window_mean(parts, window_size, false),
+            window_mean(parts, window_size, true),
+        ))
     }
 
     /// Downsample data by taking every nth point, in storage order (see
@@ -848,6 +926,92 @@ impl<'a, T: DataPoint + Copy, const N: usize> Iterator for ChronologicalIter<'a,
     }
 }
 
+/// The mean of the `count` values of one coordinate (`y` or `x`), at least one.
+///
+/// The values are added as integers, in units of 1/256 of the last bit of the
+/// largest one. That sum cannot overflow and is exact unless a value has bits
+/// below the unit, which are cut off. Its mean is rounded to the nearest `f32`,
+/// so it cannot leave the window. Without float code this is small and fast on
+/// chips without an FPU.
+#[inline(never)]
+fn window_mean(parts: [&[Point2D]; 2], count: usize, y: bool) -> f32 {
+    const FRACTION_BITS: u32 = f32::MANTISSA_DIGITS - 1;
+    const IMPLICIT_BIT: u32 = 1 << FRACTION_BITS;
+    let value_of = |point: &Point2D| if y { point.y } else { point.x };
+    let exponent_of = |value: f32| value.to_bits() >> FRACTION_BITS & 0xFF;
+
+    let mut largest = 1;
+    let mut signs = u32::MAX;
+    for part in parts {
+        for point in part {
+            let value = value_of(point);
+            largest = largest.max(exponent_of(value));
+            signs &= value.to_bits();
+        }
+    }
+    if largest == 0xFF {
+        // Finite values do not matter next to an infinity. A NaN or infinities
+        // of both signs give NaN.
+        let values = parts.into_iter().flatten().map(value_of);
+        let mut decisive = values.filter(|value| !value.is_finite()).map(f32::to_bits);
+        let first = decisive.next().unwrap_or_default();
+        return if decisive.all(|bits| bits == first) {
+            f32::from_bits(first)
+        } else {
+            f32::NAN
+        };
+    }
+
+    // No unit below the smallest `f32`, of which all values are multiples.
+    let extra_bits = (largest - 1).min(8);
+    let mut sum = 0i64;
+    for part in parts {
+        for point in part {
+            let value = value_of(point);
+            let mut exponent = exponent_of(value);
+            let mut fraction = value.to_bits() & (IMPLICIT_BIT - 1);
+            if exponent == 0 {
+                exponent = 1; // zero or subnormal
+            } else {
+                fraction |= IMPLICIT_BIT;
+            }
+            let term = (fraction << extra_bits)
+                .checked_shr(largest - exponent)
+                .unwrap_or(0);
+            if value.is_sign_negative() {
+                sum -= i64::from(term);
+            } else {
+                sum += i64::from(term);
+            }
+        }
+    }
+    let sign = if sum < 0 { 1 << 31 } else { signs & 1 << 31 };
+    if sum == 0 {
+        return f32::from_bits(sign);
+    }
+
+    // Long division, one bit at a time, until there are the 24 bits of an `f32`
+    // and one more, or the last bit is half the smallest `f32`. `exponent` is
+    // that of `quotient` without its last bit, less one.
+    let divisor = (count as u64) << 32;
+    let mut rest = sum.unsigned_abs();
+    let mut quotient = 0u32;
+    let mut exponent = largest - extra_bits + 32;
+    while quotient < 2 * IMPLICIT_BIT && exponent > 0 {
+        exponent -= 1;
+        rest <<= 1;
+        quotient <<= 1;
+        if rest >= divisor {
+            rest -= divisor;
+            quotient |= 1;
+        }
+    }
+    // To the nearest, ties to even. A carry moves into the exponent.
+    let fraction = quotient >> 1;
+    let up = quotient & 1 & (fraction | u32::from(rest != 0));
+    f32::from_bits(sign | ((exponent << FRACTION_BITS) + fraction + up))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -929,5 +1093,20 @@ mod tests {
         // Test rate of change
         let rate = buffer.rate_of_change().unwrap();
         assert_eq!(rate, 2.0); // dy/dx = 8/4 = 2
+    }
+
+    /// An overwrite on a bound must not look at every point. The point changed
+    /// behind the buffer's back is one that only a full scan would find.
+    #[test]
+    fn overwrites_in_a_time_series_do_not_scan_every_point() {
+        let mut buffer = PointRingBuffer::<64>::new();
+        for i in 0..65 {
+            buffer.push_point(Point2D::new(i as f32, 0.0)).unwrap();
+        }
+        buffer.data[40].y = 99.0;
+        buffer.push_point(Point2D::new(65.0, 0.0)).unwrap();
+        let bounds = buffer.bounds().unwrap();
+        assert_eq!((bounds.min_x, bounds.max_x), (2.0, 65.0));
+        assert_eq!(bounds.max_y, 0.0);
     }
 }

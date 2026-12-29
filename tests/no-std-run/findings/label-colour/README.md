@@ -3,6 +3,19 @@
 Checked on `main` at `c8a8eff` with host programs (no emulator, no board). The
 colour types were `BinaryColor` and `Rgb565`. `src/` is not edited here.
 
+**Since then** (checked on `d6257b8`):
+
+- **Pie and donut title, fixed in part on `main`** by `af7b459` "fix: draw a pie
+  title that can be seen on a black background". The title is visible on black if
+  a config with a black `background_color` is passed to `draw` (66 pixels). It is
+  still invisible on black only if no background is passed (0 pixels).
+- **Axis and legend labels: still open** (0 pixels on black in the example).
+- **`axis-label-colour.patch` no longer applies.** Use
+  [`../patch-order/axis-label-colour.on-axes-branch.patch`](../patch-order/axis-label-colour.on-axes-branch.patch)
+  (see [Patches](#patches)).
+
+The rest is as written on `c8a8eff`, except where it names this update.
+
 `src/` draws text at five places. Four use a hard-coded `Rgb565::BLACK`, which
 is `BinaryColor::Off`: on a black background **not one text pixel is visible**.
 
@@ -10,13 +23,13 @@ is `BinaryColor::Off`: on a black background **not one text pixel is visible**.
 
 | # | Source line | What | Public calls that draw it | Setting that should reach it | State on `main` | Fix on a review branch |
 |---|---|---|---|---|---|---|
-| 1 | `src/axes/linear.rs:593` (drawn at 598) | axis labels | `LineChart::draw`, `CurveChart::draw`, `AnimatedLineChart::draw` with `with_x_axis` / `with_y_axis`; `Axis::draw` on a `LinearAxis`; `LinearAxis::draw_axis_only` | `AxisStyle::labels.color` (`LabelStyle::new`, `with_color`) | **ignored setting**; [patch](axis-label-colour.patch) | none found |
+| 1 | `src/axes/linear.rs:593` (drawn at 598) | axis labels | `LineChart::draw`, `CurveChart::draw`, `AnimatedLineChart::draw` with `with_x_axis` / `with_y_axis`; `Axis::draw` on a `LinearAxis`; `LinearAxis::draw_axis_only` | `AxisStyle::labels.color` (`LabelStyle::new`, `with_color`) | **ignored setting**; [patch](../patch-order/axis-label-colour.on-axes-branch.patch) | none found |
 | 1b | the same line | axis labels | `AxisRenderer::draw_label` on a `DefaultAxisRenderer`, called directly | none: the call takes no style | **no setting** | none found |
-| 2 | `src/legend/traits.rs:313-316` (drawn at 318) | legend labels | `DefaultLegendRenderer::render` | `LegendStyle::text.color` (`DefaultLegend::set_style`) | **ignored setting**; [patch](legend-text-colour.patch) | fixed by `1ee5502` |
-| 2b | the same lines | legend labels | `DefaultLegendRenderer::render_entry` | none: the call takes no style | **no setting** | none; `1ee5502` keeps black here (documented there) |
-| 3 | `src/legend/traits.rs:462-465` (drawn at 467) | legend labels | `StandardLegendRenderer::render` | `LegendStyle::text.color` (`StandardLegend::set_style`) | **ignored setting**; [patch](legend-text-colour.patch) | fixed by `1ee5502` |
+| 2 | `src/legend/traits.rs:313-316` (drawn at 318) | legend labels | `DefaultLegendRenderer::render` | `LegendStyle::text.color` (`DefaultLegend::set_style`) | **ignored setting**; [patch](legend-text-colour.patch) | fixed in review, see below |
+| 2b | the same lines | legend labels | `DefaultLegendRenderer::render_entry` | none: the call takes no style | **no setting** | none; the fix in review keeps black here (documented there) |
+| 3 | `src/legend/traits.rs:462-465` (drawn at 467) | legend labels | `StandardLegendRenderer::render` | `LegendStyle::text.color` (`StandardLegend::set_style`) | **ignored setting**; [patch](legend-text-colour.patch) | fixed in review, see below |
 | 3b | the same lines | legend labels | `StandardLegendRenderer::render_entry` | none: the call takes no style | **no setting** | as 2b |
-| 4 | `src/chart/pie.rs:1207` (drawn at 1216) | pie and donut title | `PieChart::draw` with `PieChartBuilder::with_title` | none: neither `ChartConfig` nor `PieChartStyle` has a text colour, and no chart takes a `Theme` | **no setting** | partly fixed by `a19dbc8`, see below |
+| 4 | `src/chart/pie.rs:1207` (drawn at 1216) | pie and donut title | `PieChart::draw` with `PieChartBuilder::with_title` | none: neither `ChartConfig` nor `PieChartStyle` has a text colour, and no chart takes a `Theme` | **no setting** | partly fixed **on `main`** by `af7b459`, see above |
 | 5 | `src/render/base.rs:634` | any text | `render::text::TextRenderer::draw_text`, `draw_centered_text` | the `MonoTextStyle` the caller passes | **settable** | not needed |
 
 Nothing else in `src/` draws text (searched for `Text::`, `MonoTextStyle`,
@@ -36,26 +49,25 @@ Nothing else in `src/` draws text (searched for `Text::`, `MonoTextStyle`,
 
 Searched `refs/connected/origin/` as copied for this task.
 
-- `1ee5502` "fix: draw legend labels in the text colour and draw the background
-  border", for example on
-  `remotes/origin/connected/01a2b0f8-53bc-70d8-aa2f-21661bd7a138` (tip
-  `1f6fef7`). On that tip the two `render` rows light 55 pixels on black, the two
-  `render_entry` rows still 0. **Prefer this fix** to `legend-text-colour.patch`,
+- "fix: draw legend labels in the text colour and draw the background border",
+  not on `main`; its id changes when its branch is made again. With it, as tried
+  then, the two `render` rows light 55 pixels on black, the two `render_entry`
+  rows still 0. **Prefer this fix** to `legend-text-colour.patch`,
   which conflicts with it and is only for a fix on `main` before it lands.
-- `a19dbc8` "fix: draw a pie title that can be seen on a black background", on
-  `remotes/origin/connected/01a2af8c-0891-7577-b78d-9d4799d2e2dc`. The title is
+- "fix: draw a pie title that can be seen on a black background", **since landed
+  on `main`** as `af7b459`. The title is
   white if the config passed to `draw` has a black `background_color` (66
   pixels), and **still black if none is passed** (0 pixels), for example when
   the screen is cleared by the caller. It adds no setting.
-- `60b7aa4` "fix: skip axis labels that cannot reach the target", on
-  `remotes/origin/connected/01a2afd1-562d-746c-8990-806e5741f1bd`, does not
-  change the colour, but `axis-label-colour.patch` conflicts with it. Whoever
-  lands the second of the two moves the new skip check into the shared helper
-  `draw_colored_label`.
+- "fix: skip axis labels that cannot reach the target", **since landed on
+  `main`**, does not change the colour, but `axis-label-colour.patch` conflicts
+  with it. The version in `../patch-order/` has the skip check in the shared
+  helper `draw_colored_label`.
 
 ## Workarounds (no library change)
 
 All are in the example, and all light text pixels on a black screen on `main`.
+For a pie title, passing a config with a black `background_color` is now enough.
 
 1. **A draw target that replaces black** (`BlackAs` in the example), for axis
    and legend labels. Wrap the display, draw the chart or legend into the
@@ -71,13 +83,17 @@ All are in the example, and all light text pixels on a black screen on `main`.
 ## Patches
 
 ```sh
-git apply tests/no-std-run/findings/label-colour/axis-label-colour.patch
+git apply tests/no-std-run/findings/patch-order/axis-label-colour.on-axes-branch.patch
 git apply tests/no-std-run/findings/label-colour/legend-text-colour.patch
 ```
 
 Each adds its own test (`tests/axis_label_colour.rs`,
-`tests/legend_text_colour.rs`). No public API changes. Tried in a scratch clone
-of `c8a8eff`:
+`tests/legend_text_colour.rs`). No public API changes. On `d6257b8` both apply,
+together too, the axis test passes, and with both the example lights 138 pixels on
+black in the `LineChart`, `CurveChart`, `Axis::draw` and `draw_axis_only` rows
+and 55 in the two legend `render` rows. The old `axis-label-colour.patch` is kept
+as history. The table below is the trial of the two original patches in a scratch
+clone of `c8a8eff`:
 
 | Check | Result |
 |---|---|
@@ -122,7 +138,8 @@ that differ from the background. Each case asks for the colour opposite to the
 background wherever there is a setting. It asserts only the light-background
 controls and the workarounds, so it also passes once the library is fixed.
 
-Output on `c8a8eff`:
+Output on `c8a8eff` (on `d6257b8` the two "background passed" rows show 66 on
+black, for pie and donut in both colour types):
 
 ```text
 | case | colour type | on black | on light |

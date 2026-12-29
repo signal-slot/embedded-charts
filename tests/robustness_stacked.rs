@@ -8,7 +8,11 @@ use embedded_charts::chart::{
     AnimatedStackedBarChart, AnimatedStackedLineChart, StackedBarWidth, StackedData,
 };
 use embedded_charts::data::{series::StaticDataSeries, Point2D};
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use embedded_graphics::{
+    pixelcolor::Rgb565,
+    prelude::*,
+    primitives::{Line, PrimitiveStyle, Rectangle},
+};
 use proptest::prelude::*;
 use robustness_support::*;
 
@@ -388,4 +392,191 @@ fn clipping_target_stacked() {
     assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
         let _ = lines.draw(&data, &config, viewport, target);
     });
+}
+
+/// Discards area fills and folds the outline pixels, in order, into a hash, so
+/// that wide viewports stay cheap.
+struct OutlineTarget {
+    pixels: u64,
+    hash: u64,
+}
+
+impl OutlineTarget {
+    fn new() -> Self {
+        Self { pixels: 0, hash: 0 }
+    }
+}
+
+impl OriginDimensions for OutlineTarget {
+    fn size(&self) -> Size {
+        Size::new(TARGET_SIZE, TARGET_SIZE)
+    }
+}
+
+impl DrawTarget for OutlineTarget {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        for Pixel(p, _) in pixels {
+            self.pixels += 1;
+            for v in [p.x, p.y] {
+                self.hash = (self.hash ^ v as u32 as u64)
+                    .wrapping_mul(0x0000_0100_0000_01b3)
+                    .rotate_left(23);
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, _: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Outline of one layer from corner to corner of a `size` viewport.
+fn corner_outline(size: Size, rising: bool, line_width: u32) -> OutlineTarget {
+    let (first, last) = if rising { (0.0, 1.0) } else { (1.0, 0.0) };
+    chart_outline(size, first, last, line_width)
+}
+
+/// Outline of one layer with two values in a `size` viewport.
+fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> OutlineTarget {
+    let data = build(&[vec![Point2D::new(0.0, first), Point2D::new(1.0, last)]]);
+    let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
+    chart.set_line_width(line_width);
+    let mut target = OutlineTarget::new();
+    chart
+        .draw(
+            &data,
+            &clipping_config(),
+            Rectangle::new(Point::zero(), size),
+            &mut target,
+        )
+        .unwrap();
+    target
+}
+
+/// A line drawn by embedded-graphics alone; `None` if it overflows. Only a
+/// build with overflow checks can tell.
+fn plain_outline(start: Point, end: Point, line_width: u32) -> Option<OutlineTarget> {
+    std::panic::catch_unwind(|| {
+        let mut target = OutlineTarget::new();
+        Line::new(start, end)
+            .into_styled(PrimitiveStyle::with_stroke(Rgb565::RED, line_width))
+            .draw(&mut target)
+            .unwrap();
+        target
+    })
+    .ok()
+}
+
+/// Draws the outline, and checks that one embedded-graphics can draw is
+/// unchanged.
+fn check_outline(size: Size, rising: bool, line_width: u32) {
+    let drawn = corner_outline(size, rising, line_width);
+    if line_width == 0 {
+        assert_eq!(drawn.pixels, 0);
+    }
+    if cfg!(debug_assertions) {
+        let (right, bottom) = (size.width as i32 - 1, size.height as i32 - 1);
+        let (first, last) = if rising { (bottom, 0) } else { (0, bottom) };
+        let (start, end) = (Point::new(0, first), Point::new(right, last));
+        if let Some(plain) = plain_outline(start, end, line_width) {
+            assert_eq!(
+                (drawn.pixels, drawn.hash),
+                (plain.pixels, plain.hash),
+                "{size:?}, rising {rising}, width {line_width}"
+            );
+        }
+    }
+}
+
+// Regression: embedded-graphics squares stroke width times length in `i32`,
+// so an ordinary thick outline on a large display overflowed.
+#[test]
+fn lines_thick_outline_on_large_viewport() {
+    for rising in [false, true] {
+        let drawn = corner_outline(Size::new(1200, 800), rising, 20);
+        assert!(drawn.pixels > 1200, "{} pixels", drawn.pixels);
+    }
+}
+
+// A segment too long for any stroke is left out, not a panic.
+#[test]
+fn lines_outline_too_long_for_any_width() {
+    for width in [0, 1, 20, u32::MAX] {
+        let drawn = corner_outline(Size::new(1 << 30, 10), true, width);
+        assert_eq!(drawn.pixels, 0);
+    }
+    assert!(corner_outline(Size::new(15_000, 1), true, 1).pixels > 0);
+}
+
+// Regression: embedded-graphics measures a segment without length as one pixel
+// long, so its widest stroke is limited too. In a draw area one pixel wide,
+// equal values share a pixel.
+#[test]
+fn lines_outline_without_length() {
+    let size = Size::new(1, 10);
+    for (line_width, drawn_width) in [
+        (0, 0),
+        (1, 1),
+        (20, 20),
+        (23_169, 23_169),
+        (23_170, 11_585),
+        (u32::MAX, 11_585),
+    ] {
+        let drawn = chart_outline(size, 1.0, 1.0, line_width);
+        let plain = plain_outline(Point::zero(), Point::zero(), drawn_width).unwrap();
+        assert_eq!(
+            (drawn.pixels, drawn.hash),
+            (plain.pixels, plain.hash),
+            "width {line_width}"
+        );
+    }
+}
+
+fn outline_width_strategy() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        Just(0u32),
+        Just(1u32),
+        Just(20u32),
+        Just(u32::MAX),
+        1u32..64,
+        any::<u32>(),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn lines_outline_any_width(
+        width in prop_oneof![4 => 1u32..=1200, 1 => 1200u32..=50_000],
+        height in 1u32..=800,
+        rising in any::<bool>(),
+        line_width in outline_width_strategy(),
+    ) {
+        check_outline(Size::new(width, height), rising, line_width);
+    }
+
+    // Around the widest stroke embedded-graphics can compute, where
+    // `2 * line_width * length` is close to the square root of `i32::MAX`.
+    #[test]
+    fn lines_outline_at_the_limit(
+        line_width in 1u32..100,
+        permille in 940u32..1010,
+        long in 0u32..=1000,
+        short in 0u32..=1000,
+        upright in any::<bool>(),
+        rising in any::<bool>(),
+    ) {
+        let (long, short) = (long.max(short).max(1) as f32, long.min(short) as f32);
+        let length = 46_340.0 * permille as f32 / 1000.0 / (2 * line_width + 1) as f32;
+        let scale = length / long.hypot(short);
+        let (long, short) = ((long * scale) as u32 + 1, (short * scale) as u32 + 1);
+        let size = if upright { Size::new(short, long) } else { Size::new(long, short) };
+        check_outline(size, rising, line_width);
+    }
 }

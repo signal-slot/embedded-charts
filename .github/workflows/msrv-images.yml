@@ -1,0 +1,72 @@
+name: MSRV images
+
+# Builds the board and emulator images with the minimum Rust version and fails
+# if one of them is empty: cargo 1.88.0 ignores some target tables without a
+# word. See hardware/msrv-images/README.md. ESP32 images are not built, and no
+# image is run.
+#
+# Not run on pull requests, because the CI queue is long.
+on:
+  push:
+    branches: [ main ]
+    paths:
+    - 'hardware/**'
+    - 'Cargo.toml'
+    - 'tests/no-alloc-link/.cargo/**'
+    - 'tests/no-alloc-link/Cargo.toml'
+    - 'tests/no-alloc-link/Cargo.lock'
+    - 'tests/no-alloc-link/build.rs'
+    - 'tests/no-std-run/**/.cargo/**'
+    - 'tests/no-std-run/**/Cargo.toml'
+    - 'tests/no-std-run/**/Cargo.lock'
+    - 'tests/no-std-run/**/build.rs'
+    - '.github/workflows/msrv-images.yml'
+  schedule:
+    # Weekly, so that changes to src/ are built as well.
+    - cron: '13 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  images:
+    name: Images with Rust 1.88.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.88.0
+        targets: thumbv6m-none-eabi, thumbv7em-none-eabihf, thumbv8m.main-none-eabi, thumbv8m.main-none-eabihf, riscv32imac-unknown-none-elf
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ runner.os }}-cargo-msrv-images-${{ hashFiles('hardware/**/Cargo.lock', 'tests/no-alloc-link/Cargo.lock', 'tests/no-std-run/**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-msrv-images-
+
+    # The script requires TMPDIR, which the runner does not set.
+    - name: Self-test
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/msrv-images/check.sh --self-test 1.88.0
+
+    - name: Check the images
+      env:
+        TMPDIR: ${{ runner.temp }}
+      run: bash hardware/msrv-images/check.sh 1.88.0

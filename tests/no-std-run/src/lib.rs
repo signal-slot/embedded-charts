@@ -76,6 +76,10 @@ pub static FAMILIES: &[Family] = &[
         name: "interact",
         scenarios: scenarios::interact::SCENARIOS,
     },
+    Family {
+        name: "library",
+        scenarios: scenarios::library::SCENARIOS,
+    },
 ];
 
 /// Every scenario of this build, in the order they run.

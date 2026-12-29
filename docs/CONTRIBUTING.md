@@ -107,8 +107,8 @@ scripts/feature_sweep.sh --thumb        # thumbv6m-none-eabi and thumbv8m.main-n
 - It keeps going after a failure; `-k` is accepted and changes nothing.
 - It prints a summary table of the failing combinations and exits nonzero on any
   failure. Logs are written under `target/feature-sweep/`.
-- The `features.yml` workflow runs it with `--quick` on pushes and pull requests to
-  `main` and `develop`.
+- The gate (`scripts/ci/gate.sh`) runs it with `--quick` on pull requests and
+  pushes to `main`.
 
 ## 🔧 Project Structure
 
@@ -242,7 +242,24 @@ Releases follow semantic versioning:
 
 Pushing a `v*` tag starts [release.yml](../.github/workflows/release.yml),
 which publishes to crates.io. A published version cannot be replaced or
-removed, only yanked. Before pushing the tag:
+removed, only yanked.
+
+Start from an up-to-date `main` with no uncommitted changes, on a new branch
+(for a patch release from an older commit, read
+[that section](#a-patch-release-from-an-older-commit) first):
+
+```bash
+git switch main
+git pull --ff-only
+git switch -c release-X.Y.Z
+```
+
+You need the tools and targets of [Development Setup](#development-setup), push
+access to the repository (`origin` below is `signal-slot/embedded-charts`, not a
+fork) and about 15 GB of free disk space for the builds. In the commands,
+replace `X.Y.Z` with the new version and `A.B.C` with the last released one.
+
+Before pushing the tag:
 
 1. **Choose the version** by [POLICY.md](POLICY.md). A patch release must not
    contain breaking changes, raise the minimum Rust version or raise the minimum
@@ -255,54 +272,362 @@ removed, only yanked. Before pushing the tag:
      cargo update -p embedded-charts --manifest-path "$(dirname "$lock")/Cargo.toml"
    done
    ```
+   Then check that no lock file, nested ones included, still has the old
+   version:
+   ```bash
+   scripts/version_lock_check.sh
+   ```
 
 3. **Date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
    `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
    `## [Unreleased]` above it. The release notes are the section whose heading
-   starts with `## [X.Y.Z]`. Update the comparison links at the end of the file.
-
-4. **Update the other places that name the version.** Find them with:
-   ```bash
-   git grep -nE '\b0\.4(\.0)?"|v0\.4\.0|for 0\.4\.0|0\.4\.0\)|next release' -- README.md src examples docs/MIGRATION.md ':!*.lock'
+   starts with `## [X.Y.Z]`. You may write highlights directly under that
+   heading, above the first `###` subsection; shortened release notes keep them
+   on top. At the end of the file, change the `[Unreleased]` link to compare
+   `vX.Y.Z...HEAD` and add this line below it:
+   ```markdown
+   [X.Y.Z]: https://github.com/signal-slot/embedded-charts/compare/vA.B.C...vX.Y.Z
    ```
-   Replace `0.4` in the pattern with the last release. At 0.4.0 these are:
-   - `README.md`: the dependency snippets, and the paragraph and docs.rs link
-     about what the released version lacks
+
+4. **Update the other places that name the version.** Find them by setting `L`
+   to the major and minor number of the last release, with the dot escaped:
+   ```bash
+   L='0\.4'
+   git grep -nE "\b$L(\.[0-9]+)?\"|v$L\.[0-9]+|(for |embedded-charts/)$L\.[0-9]+|next release|\[Unreleased\]" -- README.md src examples docs/MIGRATION.md ':!*.lock'
+   ```
+   At 0.4.0 these are:
+   - `README.md`: the dependency snippets, and the text about what the released
+     version lacks, from "This README describes the unreleased version" to the
+     docs.rs link, with the list between them. Delete all of it: the README now
+     describes the released version.
    - `src/lib.rs`: the dependency snippets in the crate documentation
    - `examples/boards/rp2040-st7789/README.md` and
      `examples/boards/stm32f4-ssd1306/README.md`
-   - `examples/memory_report.rs`: the printed title
-   - `docs/MIGRATION.md`: the title ("to the next release")
+   - `docs/MIGRATION.md`: the title (replace "the next release" with `X.Y.Z`)
+     and `[Unreleased]` in the first paragraph (replace it with `[X.Y.Z]`)
 
-5. **Commit and check.** Run the review commands listed under Development Setup,
-   then look through the files that will be published and compare the API with
-   the last release (`cargo install cargo-semver-checks --locked`):
+   Also read [ROADMAP.md](../ROADMAP.md), which the command does not search:
+   correct what it calls unreleased, and its milestones if they give this
+   version number to other work.
+
+   Write `X.Y.Z` where a full version stands and `X.Y` where only two numbers
+   stand. For a [pre-release](#pre-releases), write the full version everywhere.
+
+5. **Commit and check.** Commit all the changes:
    ```bash
-   cargo package --list
-   cargo semver-checks check-release --baseline-version 0.4.0 --release-type minor
-   cargo semver-checks check-release --baseline-version 0.4.0 --release-type minor --all-features
+   git commit -am "chore: release X.Y.Z"
+   ```
+   Run the checks of release.yml that neither CI nor the other commands here
+   run. This needs `jq`, updates your stable and nightly Rust to the newest, and
+   takes about 5 minutes longer the first time:
+   ```bash
+   scripts/release_preflight.sh X.Y.Z
+   ```
+   Then run the review commands listed under Development Setup. release.yml
+   checks more than they do (see [What the workflow does](#what-the-workflow-does)).
+   Last, check the files that will be published, and that the package builds and
+   works for a user:
+   ```bash
+   scripts/package_check.sh
+   ```
+   Compare the API with the last release:
+   ```bash
+   cargo install cargo-semver-checks --locked
+   cargo semver-checks check-release --baseline-version A.B.C --release-type minor
+   cargo semver-checks check-release --baseline-version A.B.C --release-type minor --all-features
    ```
    Keep `--release-type minor`: without it, a new `0.x.0` version skips every
-   check. A failure is a breaking change: list it under "Breaking changes" in
-   the changelog, and do not release it as a patch.
+   check. If there are breaking changes, both commands fail and end with
+   "semver requires new major version". This is expected in a minor release
+   before 1.0. Check that every reported item is listed under "Breaking changes"
+   in the changelog, add what is missing, and do not release it as a patch (go
+   back to step 1). Commit any fix and repeat this step.
 
-6. **Wait for green CI** on the release commit on `main`. release.yml does not
-   check this.
-
-7. **Tag that commit and push the tag:**
+6. **Read the release notes** as the workflow will write them:
    ```bash
-   git tag vX.Y.Z <commit>
-   git push origin vX.Y.Z
+   bash scripts/release_notes.sh X.Y.Z docs/CHANGELOG.md \
+     https://github.com/signal-slot/embedded-charts/blob/vX.Y.Z/docs/CHANGELOG.md \
+     target/release-notes.md
+   less target/release-notes.md
+   ```
+   The script succeeds even if it finds no section, so read what it prints:
+   there must be no warning about a missing section. The section must also have
+   text: for a heading alone this script prints no warning, but
+   `scripts/release_preflight.sh` (step 5) and release.yml both stop. Check that
+   your highlights, if any, and the breaking changes are there. The script turns
+   relative links into links to the files at the tag, but leaves a link to an
+   anchor alone (`#...`) or to a place outside the repository as it is: write
+   such a link as a full URL. A section over 124,000 bytes is shortened: the
+   highlights stay on top, the breaking changes come next, the text is cut at the
+   end of a line and a link to the full changelog follows. The script then prints
+   a warning, and the entries at the end are missing from the notes. Shorten the
+   changelog section if you want them there. Commit any correction.
+
+7. **Get the release commit onto `main`.** Push the branch, open a pull
+   request and merge it:
+   ```bash
+   git push -u origin release-X.Y.Z
+   ```
+   Then fetch the result. The commit printed last is the one to release; a
+   merge may have given it another hash than yours:
+   ```bash
+   git switch main
+   git pull --ff-only
+   git rev-parse HEAD
+   ```
+   If `main` got other commits that are not in the changelog section, add them on
+   a new branch and repeat steps 5 to 7. With nothing uncommitted, build the
+   package from this commit. This fails on uncommitted changes, an out-of-date
+   `Cargo.lock` or a package that does not build:
+   ```bash
+   cargo package --locked
    ```
 
-The workflow then:
+8. **Wait for green CI** on the release commit on `main`, and check by hand that
+   it passed on exactly that commit, not on an earlier or later one:
+   `https://github.com/signal-slot/embedded-charts/commits/<commit>` shows its
+   checks. `main` has no branch protection, so a commit on it may have failed or
+   unfinished checks, or none at all, and release.yml does not look at them.
 
-1. checks that the tag matches `Cargo.toml`, formatting, Clippy, tests, `no_std`
-   builds, feature combinations, the security audit and the docs.rs build
-2. creates the GitHub release from the changelog section (a missing section only
-   warns and gives generic notes)
-3. runs `cargo publish`, and alongside it builds and attaches the release archives
-4. checks that crates.io serves the new version and that a new project can use it
+   CI can take a day. release.yml uses the newest Rust and the newest security
+   advisories, so a check can fail although nothing changed here. Right before
+   the tag, on the release commit, run again:
+   ```bash
+   scripts/release_preflight.sh X.Y.Z
+   cargo +stable clippy --all-targets --all-features -- -D warnings
+   ```
+   If stable Rust is newer than the one CI used (step "Install Rust" of its
+   "Clippy" job), repeat all the review commands too.
+
+9. **Check whether the repository has immutable releases switched on**
+   (Settings, "Releases", "Enable release immutability"). If it has, the tag and
+   the assets of a release cannot be changed once it is public, and its tag name
+   cannot be used again. "Re-run all jobs" then fails at the asset uploads after
+   the release is public.
+
+10. **Check the crates.io token.** release.yml does not test it before
+    `cargo publish`, and publishing 0.4.0 probably failed because of it.
+    - In the crates.io account settings, under "API Tokens": it has not expired,
+      it has the `publish-update` scope, and its crate scope, if it has one,
+      includes `embedded-charts`.
+    - In the GitHub repository settings: when the secret `CARGO_REGISTRY_TOKEN`
+      was last set. Look at the environment `release` ("Environments") first. If
+      it has no such secret, the repository secret is used ("Secrets and
+      variables", "Actions"). It must be no older than the token you just
+      checked.
+
+    If in doubt, create a new token and replace the secret.
+
+11. **Look at the [GitHub Actions queue](https://github.com/signal-slot/embedded-charts/actions).**
+    A tag may wait a long time behind other runs before its jobs start.
+
+12. **Tag that commit and push the tag.** First check that its workflow names
+    the environment; this must print a line:
+    ```bash
+    git show <commit>:.github/workflows/release.yml | grep 'environment: release'
+    ```
+    Then:
+    ```bash
+    git tag vX.Y.Z <commit>
+    git push origin vX.Y.Z
+    ```
+
+After pushing the tag:
+
+13. **Approve the publish job.** If the environment `release` has a required
+    reviewer ([one-time setup](#one-time-setup-the-release-environment)),
+    `publish-crates` waits for you. This comes after the checks, the draft
+    release and its archives. Before you approve, look at the draft on the
+    Releases page (notes and three archives) and check that the run is for the
+    commit you meant to tag. Then, on the run's page, choose "Review
+    deployments", select `release` and "Approve and deploy". "Reject" fails the
+    run, and nothing is published. A job not approved within 30 days fails.
+
+    If no approval is asked for, the environment has no reviewer or the tagged
+    workflow does not name it. The publish job then runs at once.
+
+### A patch release from an older commit
+
+A patch release can be made from the last release instead of `main`. The tag
+runs the `release.yml` of the tagged commit, not the one on `main`. Branch from
+the release you patch and add the fixes:
+
+```bash
+git switch -c release-X.Y.Z vA.B.C
+```
+
+Follow the steps above, with these differences:
+
+- **Add the environment line** to the `publish-crates` job if it is missing.
+  The workflow of `v0.4.0` has none:
+  ```yaml
+    publish-crates:
+      name: Publish to crates.io
+      environment: release
+  ```
+  Without it, no approval is asked for. Once the repository secret is deleted,
+  the job also has no token, and publishing fails.
+- The scripts of the steps may be missing on an old commit. Step 2: run the
+  check from `main`:
+  ```bash
+  git show origin/main:scripts/version_lock_check.sh > ../version_lock_check.sh
+  bash ../version_lock_check.sh --root .
+  ```
+- Step 5: use `--release-type patch`. It must report no breaking change.
+  Without `scripts/package_check.sh`, look through `cargo package --list` and run
+  `cargo package --locked`.
+- Step 6: without `scripts/release_notes.sh`, read the changelog section.
+- Step 7: do not merge into `main`. Push the branch; its last commit is the one
+  to release.
+- Step 8: `ci.yml` and `features.yml` do not run for this branch. The review
+  commands you ran yourself are the check.
+- [What the workflow does](#what-the-workflow-does) and
+  [the failure table](#if-a-job-fails) describe the workflow on `main`. An older
+  one differs, so read it first. That of `v0.4.0` makes the GitHub release public
+  before it publishes the crate.
+- After the release, add its changelog section to `CHANGELOG.md` on `main`.
+
+### Pre-releases
+
+For a version such as `0.5.0-rc.1`, the changelog needs its own heading,
+`## [0.5.0-rc.1]`; the `## [0.5.0]` section is not used for it. The GitHub
+release is marked as a pre-release. A requirement such as `"0.5"` does not
+select a pre-release. A requirement of `"0.5.0-rc.1"` also accepts later
+versions, so users who want exactly this one must write `"=0.5.0-rc.1"`.
+
+### One-time setup: the `release` environment
+
+The `publish-crates` job names the environment `release`. The name alone
+protects nothing. GitHub creates a missing environment without rules, and any
+workflow on any pushed branch can read a repository secret. Do these steps once,
+in this order:
+
+1. In Settings, "Environments", create the environment `release`. Select
+   "Required reviewers" and add yourself. With a single maintainer, leave
+   "Prevent self-review" off. Under "Deployment branches and tags", choose
+   "Selected branches and tags" and add a rule for **tags** matching `v*`. A
+   branch rule would block every release.
+2. Store a crates.io token with the `publish-update` scope in the environment:
+   ```bash
+   gh secret set CARGO_REGISTRY_TOKEN --env release --repo signal-slot/embedded-charts
+   ```
+3. Make sure the commit you will tag has a `release.yml` with
+   `environment: release` (the check in step 12). A patch branch needs the line
+   too. A tag without the line can be re-run for 30 days and still needs the
+   repository secret.
+4. Only then delete the repository secret:
+   ```bash
+   gh secret delete CARGO_REGISTRY_TOKEN --repo signal-slot/embedded-charts
+   ```
+5. In Settings, "Rules", "Rulesets", add a tag ruleset for `v*` that restricts
+   creating, updating and deleting tags, and let repository admins bypass it.
+
+### What the workflow does
+
+The jobs run in this order:
+
+1. The quality checks, side by side:
+   - `version-check`: the tag matches `Cargo.toml`, the lock files name the
+     version (`scripts/version_lock_check.sh`), the changelog has a section with
+     text for it, the release notes script passes its test,
+     `cargo package --locked` builds the package and `scripts/package_check.sh`
+     passes
+   - `formatting-check`, `clippy-check`, `test-check`
+   - `msrv-check` (Rust 1.88.0), `backend-test-check` (the other maths backends)
+   - `no-std-check`, `feature-combinations-check`
+   - `security-check` (`cargo audit`), `verify-docs-rs`
+
+   `all-checks-passed` waits for all of them.
+2. `create-release` writes the release notes with `scripts/release_notes.sh` and
+   creates a **draft** GitHub release, which the public cannot see. A missing
+   changelog section does not get this far: it stops the release in
+   `version-check`.
+3. `build-artifacts` builds the archives on three platforms, without write
+   access. `upload-artifacts` then attaches them to the draft.
+4. `publish-crates` waits for the approval (step 13) and runs `cargo publish`.
+   It does not build the package again. This cannot be undone.
+5. `publish-release` makes the draft public. At the same time,
+   `post-release-check` checks that crates.io reports the new version and that a
+   new project can use it.
+6. `release-complete` prints a summary.
+
+### If a job fails
+
+First check whether the version is
+[on crates.io](https://crates.io/crates/embedded-charts/versions).
+
+If a job failed before the crate was published, only a draft exists, or nothing:
+
+- For an outside cause (network, token, runner), fix it and choose "Re-run
+  failed jobs".
+- If the code must change, delete the draft, if there is one, on the
+  repository's Releases page, and delete the tag
+  (`git push origin :refs/tags/vX.Y.Z` and `git tag -d vX.Y.Z`). Get the fix
+  onto `main`, repeat steps 5 to 8 and tag the new commit.
+
+| Failed job | What to do |
+|---|---|
+| `version-check` | Nothing was created. Read the end of the log of the failed step. Unless the network or the runner failed, re-running does not help: correct the version, lock files, changelog or package and tag again, as in the second point above. |
+| Another quality check or `all-checks-passed` | Nothing was created. Follow the two points above. |
+| `create-release`, `build-artifacts`, `upload-artifacts` | The crate is not published. Follow the two points above. If one or all of the archives have expired, choose "Re-run all jobs". |
+| `publish-crates`, rejected | Nothing was published. "Re-run failed jobs" to decide again. |
+| `publish-crates`, not approved in 30 days | Nothing was published, and it is too late to re-run. Delete the draft and the tag, and tag again. |
+| `publish-crates`, "Cannot tell whether" or "its download failed" | crates.io did not answer as expected. This attempt uploaded nothing. Wait a few minutes and re-run the failed jobs. |
+| `publish-crates`, version not on crates.io | Follow the two points above. |
+| `publish-crates`, version on crates.io from the tagged commit, same files | Re-run the failed jobs. This is safe: publishing is skipped. If cargo then reports that the version already exists, crates.io did not report it yet: wait and re-run again. |
+| `publish-crates`, "names this commit but has other files" | [Compare the files](#cratesio-has-this-version-with-other-files). |
+| `publish-crates`, version on crates.io from another commit, or "the commit it was built from cannot be read" | Delete the draft, whose archives come from the wrong commit, and release a new version. If nobody you know published it, also revoke the token and yank the version. |
+| `publish-release` | Re-run the failed jobs, or publish the draft by hand. |
+| `post-release-check` | The crate is published. The crates.io index can lag behind: wait a few minutes and re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
+| `release-complete` | It only prints text. Re-run it. |
+
+- A published version can only be yanked
+  (`cargo yank embedded-charts --version X.Y.Z`), never replaced. Keep its tag.
+  Yanking needs your own crates.io token with the `yank` scope (`cargo login`);
+  the token of step 10 need not have it.
+- A re-run uses the old commit, also for the workflow file. A fix to
+  `release.yml` therefore needs a new tag. If the crate is already published,
+  that means a new version.
+- If the draft was deleted by hand, choose "Re-run all jobs". Re-running only the
+  failed jobs can end with `publish-release` creating a public release without
+  notes or assets.
+- "Re-run all jobs" writes the release notes again from the changelog, so notes
+  edited by hand on GitHub are lost. It also builds the archives again and
+  replaces those of the release, even if it is already public.
+- GitHub allows re-runs for 30 days.
+
+#### crates.io has this version with other files
+
+`publish-crates` then stops with this error:
+
+> embedded-charts X.Y.Z on crates.io names this commit but has other files
+
+The crate on crates.io says it was built from your commit, but its files differ
+from what the workflow packaged. The log lists the differences. Nothing was
+uploaded, and the draft stays a draft. To see the differences yourself, with no
+uncommitted changes:
+
+```bash
+git switch --detach vX.Y.Z
+cargo package --no-verify --locked
+dir=$(mktemp -d)
+mkdir "$dir/published" "$dir/here"
+curl -sSfL -o "$dir/published.crate" https://static.crates.io/crates/embedded-charts/embedded-charts-X.Y.Z.crate
+tar -xzf "$dir/published.crate" -C "$dir/published"
+tar -xzf target/package/embedded-charts-X.Y.Z.crate -C "$dir/here"
+diff -r --no-dereference "$dir/published" "$dir/here"
+```
+
+Do not build or run the downloaded files.
+
+- Only the generated `Cargo.toml` or `Cargo.lock` differs: a newer cargo may be
+  the cause. Read every difference. A changed dependency, feature or build script
+  is not such a cause. If all is harmless, publish the draft by hand. Then check
+  yourself that a new project can use the crate, because `post-release-check`
+  did not run.
+- Anything else differs: somebody else published it. Revoke the token on
+  crates.io, yank the version, delete the draft and release a new version. Find
+  out how the token got out before you store a new one.
 
 ## 📄 License
 

@@ -2,7 +2,7 @@
 # Runs the large-x finding with all five maths backends and compares the limits
 # with those in README.md. Host only; no std/alloc/no_std in the library.
 #
-#   check.sh           about 3 minutes (the f32 backends draw 16.8 million frames)
+#   check.sh           about 3 minutes (each backend draws 16.8 million frames)
 #
 # LARGE_X_TIMEOUT: time limit of each run in seconds (default 900).
 set -euo pipefail
@@ -18,10 +18,22 @@ expected() {
         floating-point) echo "FloatingPointBackend 16777216 16777217" ;;
         libm-math) echo "LibmBackend 16777216 16777217" ;;
         cordic-math) echo "CordicBackend 16777216 16777217" ;;
-        fixed-point) echo "FixedPointBackend 32768 32769" ;;
-        integer-math) echo "IntegerBackend 134218 134219" ;;
+        fixed-point) echo "FixedPointBackend 16777216 16777217" ;;
+        integer-math) echo "IntegerBackend 16777216 16777217" ;;
     esac
 }
+
+mkdir -p "$target"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$target/large-x.lock"
+flock 9
+
+# Ctrl-C reaches neither background jobs nor what `timeout` runs: stop them.
+# shellcheck disable=SC2046,SC2317
+with_children() { for p in "$@"; do echo "$p" && with_children $(pgrep -P "$p"); done; }
+# shellcheck disable=SC2046,SC2317
+stop_jobs() { kill $(with_children $(jobs -p)) 2>/dev/null || true; }
+trap stop_jobs EXIT
 
 # Build everything first: a failed build must not leave an old program to run.
 for b in $backends; do
@@ -63,7 +75,7 @@ for b in $backends; do
     require "$b" "$chart" "PLAIN_SUBTRACTION first_wrong=16777217"
     require "$b" "$chart" "RELATIVE windows=3746 all_same=true largest_end=18446744073709550715"
     require "$b" "$chart" "RELATIVE_UNEVEN all_same=true"
-    require "$b" "$wrap" "WRAP pushes=4394968 wrap_at_push=4294968 states_checked=4044 avg_latency_us_min=1000 max=1000 result_changed=false"
+    require "$b" "$wrap" "WRAP pushes=4394968 wrap_at_push=4294968 states_checked=4044 avg_latency_us_min=0 max=0 result_changed=false"
 
     echo "== $b"
     grep -E '^(ABSOLUTE|FIRST_WRONG|STAGE|ACCUMULATOR|PLAIN|RELATIVE|SPAN)' "$chart" || fail "$b" "no result lines"

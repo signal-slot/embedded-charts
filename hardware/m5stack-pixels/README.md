@@ -34,7 +34,33 @@ the reset pin, the wiring and the real panel. A pass says what an emulated
 ESP32 sent, not what a board shows. Drawing that a later clear overwrites is
 not looked at.
 
-## Use
+## Check the firmware
+
+```sh
+bash hardware/m5stack-pixels/check.sh        # builds the firmware first
+bash hardware/m5stack-pixels/check.sh <ELF>  # an already built one
+```
+
+`check.sh` builds this tool, runs hardware/m5stack-boot-check.sh with the trace
+switched on (that script fetches QEMU and describes the other tools and its
+environment variables), which sends `std` and stops, and runs `compare` on the
+trace. It prints the differing pixels of `line`, `bar`, `pie` and `background`
+and the four error counters.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | the three charts are there and no pixel differs |
+| 1 | a difference, a missing chart, an unreadable trace, or the firmware or this tool does not build or the firmware does not start |
+| 2 | a tool is missing or the arguments are wrong |
+
+The trace goes below `TMPDIR` (without it, below the cargo target directory) and
+is removed at the end, also after a failure or Ctrl-C. To keep it, name a file:
+
+```sh
+PIXEL_TRACE="$PWD/m5.trace" bash hardware/m5stack-pixels/check.sh
+```
+
+## Use the tool alone
 
 ```sh
 cd hardware/m5stack-pixels
@@ -61,8 +87,7 @@ Wait for `READY`, then send `std` and wait for `END`. Or send `scn line`,
 `run 1`, `scn bar`, `run 1`, `scn pie`, `run 1`, waiting for the `END` of each.
 After the last `END` wait about 2 s before stopping QEMU, so that the label is
 complete. A trace is about 20 MB per boot plus the drawing (about 45 MB with
-the three charts); delete it afterwards. A planned `check.sh` will do all of
-this.
+the three charts); delete it afterwards. `check.sh` does all of this with `std`.
 
 The trace also holds the serial output (writes to the UART0 FIFO), which is how
 it is split per chart: a `RUN scn=line|bar|pie` line, or a `RUN` line of

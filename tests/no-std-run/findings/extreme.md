@@ -1,4 +1,13 @@
-# Extreme inputs: two calls that do not end
+# Extreme inputs: two calls that did not end
+
+**Both faults are fixed on `main`** (checked on `d6257b8`):
+
+- fault 1 by `e9d0912` "fix: bound the LogTickGenerator power loop";
+- fault 2 by `f46631f` "fix: saturate linear axis pixel arithmetic".
+
+`extreme/check.sh` runs these cases with all others; the `HANGING` list and the
+option `--findings`, which ran them alone, are gone. The rest of this document is the history of the finding, as written on
+`56db89c`; its present tense and line numbers are of that commit.
 
 Found with [`extreme/`](../extreme/) on `56db89c`, rustc 1.100.1, release build
 with overflow checks off. Host: x86_64 Linux. Targets: `thumbv6m-none-eabi` on
@@ -6,23 +15,22 @@ QEMU 8.2.2 `mps2-an385` (a Cortex-M3 that runs Cortex-M0 code) and
 `riscv32imac-unknown-none-elf` on QEMU's riscv32 `virt`. These are emulator
 results, not on-board ones.
 
-| Fault | Function | Backends | Existing fix |
+| Fault | Function | Backends | Fix |
 |---|---|---|---|
-| 1. About 2^31 rounds for the range NaN to infinity | `LogTickGenerator::generate_ticks` | `floating-point`, `libm-math`, `cordic-math` | commit `f863c9f`, not on `main` |
-| 2. Billions of pixels for a viewport at the ends of `i32` | `LinearAxis::draw` | all five | commit `9878faf`, not on `main` |
+| 1. About 2^31 rounds for the range NaN to infinity | `LogTickGenerator::generate_ticks` | `floating-point`, `libm-math`, `cordic-math` | **fixed on `main`**: `e9d0912` |
+| 2. Billions of pixels for a viewport at the ends of `i32` | `LinearAxis::draw` | all five | **fixed on `main`**: `f46631f` |
 
 Host and targets behave the same in both. There was no panic, and no difference
 between host and target in any other case.
 
-Both fixes are on these branches (tip `5eb800e`):
-`refs/connected/origin/remotes/origin/connected/01a29f25-191e-7099-b162-6991c12e8ca2`
-and `.../01a2a5cf-463a-70c2-aa16-4d7930fbfd0f`. **Prefer them** to a new patch.
-
-`extreme/check.sh` leaves the cases out (`HANGING` in `extreme/src/lib.rs`).
-`extreme/check.sh --findings` runs only them: it fails now, and passes once both
-fixes are in. Then the list can go.
+When this was written both fixes were only on review branches, and
+`extreme/check.sh --findings`, which runs only the cases that
+`extreme/check.sh` leaves out, failed.
 
 ## 1. Logarithmic ticks from NaN to infinity
+
+**Fixed on `main`** by `e9d0912` "fix: bound the LogTickGenerator power loop".
+The diff below is history: it no longer applies, because its change is in.
 
 **Smallest call**
 
@@ -45,9 +53,7 @@ if a sensor delivered both a NaN and an infinity. Nothing else in `src/` uses
 `LogTickGenerator`; `LogarithmicScale::get_ticks` has its own loop, limited to 20
 rounds.
 
-**Patch**, the source part of `f863c9f`, which applies to `main` unchanged. The
-whole commit conflicts in `docs/CHANGELOG.md` and in a test file that `main` does
-not have.
+**Patch** as proposed then, the source part of the fix on the review branch.
 
 ```diff
 diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
@@ -83,6 +89,9 @@ index 449a728..b5559f6 100644
 ```
 
 ## 2. An axis at the ends of `i32`
+
+**Fixed on `main`** by `f46631f` "fix: saturate linear axis pixel arithmetic".
+No patch is needed.
 
 **Smallest calls**
 
@@ -125,8 +134,8 @@ which means that its position was computed wrongly. `docs/ROBUSTNESS.md` promise
 `i32_max` and `i32_min_max`, and `axis/bottom` at `i32_max` and `i32_max_empty`.
 The charts themselves end at all these viewports.
 
-**Patch:** commit `9878faf`, which `git cherry-pick 9878faf` applies to `56db89c`
-without conflict. It adds saturating helpers and uses them in all these places:
+**Fix:** "fix: saturate linear axis pixel arithmetic", on `main` as `f46631f`. It
+adds saturating helpers and uses them in all these places, such as:
 
 ```rust
 /// `origin + offset`, saturated to the `i32` range.

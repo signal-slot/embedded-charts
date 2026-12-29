@@ -1,0 +1,148 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index f78e50c..9367000 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -860,24 +860,6 @@ where
+         F: Fn() -> I,
+         I: Iterator<Item = Point>,
+     {
+-        // One pass for the extent, and whether x never decreases along
+-        // the line (the common case, filled in a single further pass).
+-        let mut count = 0usize;
+-        let mut min_x = i32::MAX;
+-        let mut max_x = i32::MIN;
+-        let mut last_x = i32::MIN;
+-        let mut x_sorted = true;
+-        for p in screen_points() {
+-            count += 1;
+-            min_x = min_x.min(p.x);
+-            max_x = max_x.max(p.x);
+-            x_sorted &= p.x >= last_x;
+-            last_x = p.x;
+-        }
+-        if count < 2 {
+-            return Ok(());
+-        }
+-
+         // Get the chart area (with margins applied)
+         let chart_area = margins.apply_to(viewport);
+         if chart_area.size.width == 0 || chart_area.size.height == 0 {
+@@ -926,38 +908,28 @@ where
+             Ok(())
+         };
+ 
+-        if x_sorted {
+-            // Segments arrive left to right: each column belongs to the
+-            // first segment reaching it, so walk them once.
+-            let mut points = screen_points();
+-            let (Some(mut p1), mut next_x) = (points.next(), min_x.max(area_left)) else {
+-                return Ok(());
+-            };
+-            for p2 in points {
+-                // Columns outside the chart area are never drawn: stop at
+-                // its right edge (also keeps `next_x + 1` from overflowing).
+-                while next_x <= p2.x && next_x <= area_right {
+-                    fill_column(next_x, Some((p1, p2)))?;
+-                    next_x += 1;
+-                }
+-                p1 = p2;
++        let mut points = screen_points();
++        let Some(mut p1) = points.next() else {
++            return Ok(());
++        };
++        // The line is connected, so the columns that its segments have
++        // spanned so far are a range without gaps, `start..end`. What a
++        // segment adds lies left or right of it, and it is the first segment
++        // to span those columns, also where the line steps back in x.
++        let (mut start, mut end) = (p1.x, p1.x);
++        for p2 in points {
++            let left = p1.x.min(p2.x);
++            let right = p1.x.max(p2.x);
++            // Columns outside the chart area are never drawn: skip them.
++            for x in left.max(area_left)..start.min(area_right.saturating_add(1)) {
++                fill_column(x, Some((p1, p2)))?;
+             }
+-        } else {
+-            // Arbitrary order: search the segments for every column.
+-            for x in min_x.max(area_left)..=max_x.min(area_right) {
+-                let mut segment = None;
+-                let mut points = screen_points();
+-                if let Some(mut p1) = points.next() {
+-                    for p2 in points {
+-                        if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
+-                            segment = Some((p1, p2));
+-                            break;
+-                        }
+-                        p1 = p2;
+-                    }
+-                }
+-                fill_column(x, segment)?;
++            for x in end.max(area_left)..=right.min(area_right) {
++                fill_column(x, Some((p1, p2)))?;
+             }
++            start = start.min(left);
++            end = end.max(right.saturating_add(1));
++            p1 = p2;
+         }
+ 
+         Ok(())
+diff --git a/tests/line_area_fill_order.rs b/tests/line_area_fill_order.rs
+new file mode 100644
+index 0000000..34bd236
+--- /dev/null
++++ b/tests/line_area_fill_order.rs
+@@ -0,0 +1,54 @@
++//! Which segment gives the height of a filled column where a line runs over
++//! it more than once: the first one in the order of the data.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "cordic-math",
++        feature = "integer-math"
++    )
++))]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565, primitives::Rectangle};
++
++/// Draws a red area under a green line; a data unit is a pixel.
++fn draw(points: &[(f32, f32)]) -> MockDisplay<Rgb565> {
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    let chart = LineChart::builder()
++        .line_color(Rgb565::GREEN)
++        .fill_area(Rgb565::RED)
++        .margins(Margins::all(0))
++        .build()
++        .unwrap();
++    let mut display = MockDisplay::new();
++    display.set_allow_overdraw(true);
++    let viewport = Rectangle::new(Point::zero(), Size::new(9, 9));
++    chart
++        .draw(&data, chart.config(), viewport, &mut display)
++        .unwrap();
++    display
++}
++
++#[test]
++fn a_line_that_steps_back_fills_each_column_from_its_first_segment() {
++    // Columns 2 to 4 belong to the first segment, 5 to 8 to the second and 0
++    // and 1 to the third.
++    let display = draw(&[(4.0, 4.0), (2.0, 6.0), (8.0, 2.0), (0.0, 8.0), (0.0, 0.0)]);
++    display.assert_pattern(&[
++        "GR       ",
++        "GG       ",
++        "GRGG     ",
++        "GRRGG    ",
++        "GRRRGGR  ",
++        "GRRRRRGG ",
++        "GRRRRRRRG",
++        "GRRRRRRRR",
++        "GRRRRRRRR",
++    ]);
++}

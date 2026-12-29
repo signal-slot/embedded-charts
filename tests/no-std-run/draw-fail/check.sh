@@ -41,11 +41,20 @@ build() {
 }
 
 # The library's std feature must not be on, for the host build either.
+# `-f '{lib} {f}'` prints the features each package is built with; `-e features`
+# leaves out those that the crate's own [features] table switches on.
 no_std_feature_only() {
-    local backend=$1 tree
+    local backend=$1 tree features
     tree=$(cargo tree --locked --manifest-path "$here/Cargo.toml" \
-        --no-default-features --features "$backend" -e features --target all)
-    if grep -qE 'embedded-charts feature "(std|alloc)"' <<<"$tree"; then
+        --no-default-features --features "$backend" -e normal --target all \
+        --prefix none -f '{lib} {f}') || return 1
+    # The whole name: another package may begin with embedded_charts.
+    features=$(sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' <<<"$tree" | tr ',' '\n')
+    if [ -z "$features" ]; then
+        echo "FAIL features: cargo tree lists no features of embedded-charts for $backend"
+        return 1
+    fi
+    if grep -qxE 'std|alloc' <<<"$features"; then
         echo "FAIL features: $backend enables std or alloc"
         return 1
     fi
@@ -147,10 +156,10 @@ check_backend() {
     build "$backend" --target "$triple" || return 1
 
     rc=0
-    timeout --kill-after=5 "$limit" "$target_dir/release/draw-fail" >"$host" || rc=$?
+    timeout --foreground --kill-after=5 "$limit" "$target_dir/release/draw-fail" >"$host" || rc=$?
     run_status host "$rc" || bad=1
     rc=0
-    timeout --kill-after=5 "$limit" qemu-system-arm -machine mps2-an385 -cpu cortex-m3 \
+    timeout --foreground --kill-after=5 "$limit" qemu-system-arm -machine mps2-an385 -cpu cortex-m3 \
         -nographic -semihosting-config enable=on,target=native \
         -kernel "$target_dir/$triple/release/draw-fail" >"$image" </dev/null || rc=$?
     run_status target "$rc" || bad=1
@@ -184,8 +193,30 @@ expect_fail() {
     grep -m 4 -E "$pattern" <<<"$out" | sed 's/^/   /'
 }
 
+# expect_leak <name> <sed expression that plants std in a copy of Cargo.toml>
+expect_leak() {
+    local copy=$work/leak-$1 out
+    mkdir -p "$copy"
+    cp -r "$here/Cargo.lock" "$here/build.rs" "$here/src" "$copy"
+    sed -e "s|path = \"../../..\"|path = \"$here/../../..\"|" -e "$2" \
+        "$here/Cargo.toml" >"$copy/Cargo.toml"
+    if out=$(here=$copy no_std_feature_only floating-point 2>&1); then
+        echo "SELF-TEST FAILED: std through the $1 was not noticed"
+        return 1
+    fi
+    if ! grep -qx 'FAIL features: floating-point enables std or alloc' <<<"$out"; then
+        echo "SELF-TEST FAILED: std through the $1 gave the wrong reason:"
+        echo "$out"
+        return 1
+    fi
+    echo "-- std through the $1: noticed"
+}
+
 self_test() {
     local status=0
+    expect_leak features-table \
+        's|^floating-point = \[|&"embedded-charts/std", |' || status=1
+    expect_leak dependency-line 's|"error-bars",|& "std",|' || status=1
     export DRAW_FAIL_FAULT
     expect_fail swallow '^FAIL swallowed: bar ' || status=1
     expect_fail missing '^FAIL missing: case heatmap ' || status=1
@@ -203,8 +234,13 @@ unset DRAW_FAIL_FAULT
 # It would move the host program.
 unset CARGO_BUILD_TARGET
 mkdir -p "$target_dir"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$target_dir/check.lock"
+flock 9
 work=$(mktemp -d "$target_dir/check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# With --foreground above, so that Ctrl-C stops the emulator and the check.
+trap 'exit 130' INT
 
 status=0
 case "${1:-}" in
