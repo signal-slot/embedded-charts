@@ -6,6 +6,14 @@
 
 use embedded_graphics::{geometry::Point, geometry::Size, primitives::Rectangle};
 
+/// Start and length of `w` cells that begin `before` cells before `at`, without
+/// the cells below `i32::MIN`: a start that only saturates would move the rest.
+fn across(at: i32, before: i32, w: i32) -> (i32, u32) {
+    let start = at.saturating_sub(before);
+    let lost = before - at.abs_diff(start) as i32;
+    (start, (w - lost) as u32)
+}
+
 /// Returns the rectangle covering the same pixels as
 /// `Line::new(a, b).into_styled(PrimitiveStyle::with_stroke(c, width))`.
 ///
@@ -18,6 +26,9 @@ use embedded_graphics::{geometry::Point, geometry::Size, primitives::Rectangle};
 ///   (`a.x <= b.x`), below it when drawn right to left;
 /// - vertical: the extra column lies to the right of the line when drawn top
 ///   to bottom (`a.y < b.y`), to the left of it when drawn bottom to top.
+///
+/// Cells of the stroke that would lie below `i32::MIN` are cut off, so there
+/// the rectangle is narrower than `width`.
 ///
 /// Uses plain `i32` arithmetic only, so it is independent of the math backend.
 pub(crate) fn axis_line_rect(a: Point, b: Point, width: u32) -> Option<Rectangle> {
@@ -33,18 +44,14 @@ pub(crate) fn axis_line_rect(a: Point, b: Point, width: u32) -> Option<Rectangle
         let before = if a.x <= b.x { before_fwd } else { before_rev };
         let x0 = a.x.min(b.x);
         let len = a.x.abs_diff(b.x).saturating_add(1);
-        Some(Rectangle::new(
-            Point::new(x0, a.y.saturating_sub(before)),
-            Size::new(len, w as u32),
-        ))
+        let (y0, height) = across(a.y, before, w);
+        Some(Rectangle::new(Point::new(x0, y0), Size::new(len, height)))
     } else if a.x == b.x {
         let before = if a.y < b.y { before_rev } else { before_fwd };
         let y0 = a.y.min(b.y);
         let len = a.y.abs_diff(b.y).saturating_add(1);
-        Some(Rectangle::new(
-            Point::new(a.x.saturating_sub(before), y0),
-            Size::new(w as u32, len),
-        ))
+        let (x0, width) = across(a.x, before, w);
+        Some(Rectangle::new(Point::new(x0, y0), Size::new(width, len)))
     } else {
         None
     }
@@ -170,6 +177,17 @@ mod tests {
                 check(b, a, w);
             }
         }
+    }
+
+    #[test]
+    fn a_stroke_over_the_lower_end_of_i32_is_cut_not_moved() {
+        let y = i32::MIN + 1;
+        let rect = axis_line_rect(Point::new(3, y), Point::new(9, y), 5);
+        let cut = Rectangle::new(Point::new(3, i32::MIN), Size::new(7, 4));
+        assert_eq!(rect, Some(cut));
+        let rect = axis_line_rect(Point::new(y, 3), Point::new(y, 9), 5);
+        let cut = Rectangle::new(Point::new(i32::MIN, 3), Size::new(4, 7));
+        assert_eq!(rect, Some(cut));
     }
 
     #[test]

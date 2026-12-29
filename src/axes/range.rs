@@ -7,10 +7,7 @@
 //! - Use "nice" step sizes that are easy to read (1, 2, 5, 10, etc.)
 //! - Accommodate proper tick placement
 
-#![allow(unused_imports)] // Allow unused micromath imports in test/doctest environments
-
 use crate::data::DataBounds;
-#[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
 use crate::math::floor_f32;
 
 /// Configuration for axis range calculation
@@ -85,6 +82,14 @@ impl RangeCalculationConfig {
 ///
 /// A tuple of (nice_min, nice_max) representing the calculated axis range
 ///
+/// For finite `min` and `max` both limits are finite. Where rounding one
+/// would overflow, or has no step to use (near `f32::MAX`, or for data less
+/// than about `1e-37` wide), the data value itself is that limit. The width
+/// `nice_max - nice_min` can still exceed `f32::MAX`.
+///
+/// The range always contains finite data: `nice_min <= min` and
+/// `nice_max >= max`. The limits are the same with every math backend.
+///
 /// # Examples
 ///
 /// ```rust
@@ -104,12 +109,16 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
     if max <= min {
         // Handle edge case where max <= min
         if min == max {
+            let mut widened = min * 1.2;
+            if min.is_finite() && widened.is_infinite() {
+                widened = f32::MAX.copysign(min);
+            }
             if min == 0.0 {
                 return (0.0, 1.0);
             } else if min > 0.0 {
-                return (0.0, min * 1.2);
+                return (0.0, widened);
             } else {
-                return (min * 1.2, 0.0);
+                return (widened, 0.0);
             }
         } else {
             return (max, min); // Swap them
@@ -123,172 +132,111 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
             0.0
         } else {
             // Data far from zero - round down to nice value
-            #[cfg(feature = "std")]
-            let magnitude = 10.0_f32.powf((min * config.far_from_zero_margin).log10().floor());
-            #[cfg(all(
-                not(feature = "std"),
-                any(feature = "floating-point", feature = "libm-math")
-            ))]
-            let magnitude = {
-                #[cfg(feature = "floating-point")]
-                {
-                    #[cfg(all(not(feature = "std"), not(test), not(doctest)))]
-                    {
-                        use micromath::F32Ext;
-                        10.0_f32.powf((min * config.far_from_zero_margin).log10().floor())
-                    }
-                    #[cfg(any(feature = "std", test, doctest))]
-                    {
-                        10.0_f32.powf((min * config.far_from_zero_margin).log10().floor())
-                    }
-                }
-                #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
-                {
-                    libm::powf(
-                        10.0_f32,
-                        libm::floorf(libm::log10f(min * config.far_from_zero_margin)),
-                    )
-                }
-            };
-            #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-            let magnitude = decade_scale(min * config.far_from_zero_margin);
-
-            #[cfg(feature = "std")]
-            let result = (min * config.far_from_zero_margin / magnitude).floor() * magnitude;
-            #[cfg(all(
-                not(feature = "std"),
-                any(feature = "floating-point", feature = "libm-math")
-            ))]
-            let result = {
-                #[cfg(feature = "floating-point")]
-                {
-                    #[cfg(all(not(feature = "std"), not(test), not(doctest)))]
-                    {
-                        use micromath::F32Ext;
-                        (min * config.far_from_zero_margin / magnitude).floor() * magnitude
-                    }
-                    #[cfg(any(feature = "std", test, doctest))]
-                    {
-                        (min * config.far_from_zero_margin / magnitude).floor() * magnitude
-                    }
-                }
-                #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
-                {
-                    libm::floorf(min * config.far_from_zero_margin / magnitude) * magnitude
-                }
-            };
-            #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-            let result = floor_f32(min * config.far_from_zero_margin / magnitude) * magnitude;
-            result
+            let target = min * config.far_from_zero_margin;
+            let decade = Decade::of(target);
+            decade.value(floor_f32(decade.units(target)))
         }
     } else {
         // Negative data - add margin
         min * config.negative_margin
     };
 
+    // A margin on the wrong side of 1 must not cut the data
+    let nice_min = if nice_min > min { min } else { nice_min };
+
     // Calculate nice maximum that accommodates the next tick beyond data
     let data_range = max - nice_min;
     let rough_step = data_range / config.target_tick_count as f32;
 
-    // Round step to nice values
-    #[cfg(feature = "std")]
-    let magnitude = 10.0_f32.powf(rough_step.log10().floor());
-    #[cfg(all(
-        not(feature = "std"),
-        any(feature = "floating-point", feature = "libm-math")
-    ))]
-    let magnitude = {
-        #[cfg(feature = "floating-point")]
-        {
-            #[cfg(all(not(feature = "std"), not(test), not(doctest)))]
-            {
-                use micromath::F32Ext;
-                10.0_f32.powf(rough_step.log10().floor())
-            }
-            #[cfg(any(feature = "std", test, doctest))]
-            {
-                10.0_f32.powf(rough_step.log10().floor())
-            }
-        }
-        #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
-        {
-            libm::powf(10.0_f32, libm::floorf(libm::log10f(rough_step)))
-        }
-    };
-    #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-    let magnitude = decade_scale(rough_step);
-
-    let normalized_step = rough_step / magnitude;
+    // Round step to nice values, counted in units of its decade. A value that
+    // only rounding has put above a limit still counts as the limit.
+    const ROUNDING: f32 = 1.0 - 4.0 * f32::EPSILON;
+    let decade = Decade::of(rough_step);
+    let normalized_step = decade.units(rough_step) * ROUNDING;
     let nice_step = if normalized_step <= 1.0 {
-        magnitude
+        1.0
     } else if normalized_step <= 2.0 {
-        2.0 * magnitude
+        2.0
     } else if normalized_step <= 5.0 {
-        5.0 * magnitude
+        5.0
     } else {
-        10.0 * magnitude
+        10.0
     };
 
     // Find the first tick at or beyond max
-    #[cfg(feature = "std")]
-    let ticks_from_min = ((max - nice_min) / nice_step).ceil();
-    #[cfg(all(
-        not(feature = "std"),
-        any(feature = "floating-point", feature = "libm-math")
-    ))]
-    let ticks_from_min = {
-        #[cfg(feature = "floating-point")]
-        {
-            #[cfg(all(not(feature = "std"), not(test), not(doctest)))]
-            {
-                use micromath::F32Ext;
-                ((max - nice_min) / nice_step).ceil()
-            }
-            #[cfg(any(feature = "std", test, doctest))]
-            {
-                ((max - nice_min) / nice_step).ceil()
-            }
-        }
-        #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
-        {
-            libm::ceilf((max - nice_min) / nice_step)
-        }
+    let ticks_from_min = -floor_f32(-(decade.units(data_range) / nice_step * ROUNDING)); // Ceiling
+    let width = ticks_from_min * nice_step;
+    let start = decade.units(nice_min);
+    let nice_max = if start == floor_f32(start) {
+        // Whole units: a single rounding, so that 0.4 is the `f32` nearest to it
+        decade.value(start + width)
+    } else {
+        nice_min + decade.value(width)
     };
-    #[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-    let ticks_from_min = -floor_f32(-((max - nice_min) / nice_step)); // Ceiling
-    let nice_max = nice_min + (ticks_from_min * nice_step);
 
-    (nice_min, nice_max)
+    if min.is_finite() && max.is_finite() {
+        // A limit lost to overflow or to a step that is too small, or rounded
+        // to below the data, gives way to the data.
+        (
+            if nice_min.is_finite() { nice_min } else { min },
+            if nice_max.is_finite() && nice_max >= max {
+                nice_max
+            } else {
+                max
+            },
+        )
+    } else {
+        (nice_min, nice_max)
+    }
 }
 
-/// `10^floor(log10(value))` in plain `f32`, for builds without a float backend.
+/// The power of ten at or below a value, in plain `f32`, so that every math
+/// backend gives the same ranges.
 ///
-/// The backends' `Number` cannot do this: `I16F16` and the scaled `i32` hold
-/// neither very large nor very small values. Zero and non-finite values are
-/// returned unchanged, so that the range comes out as with a float backend.
-#[cfg(not(any(feature = "std", feature = "floating-point", feature = "libm-math")))]
-fn decade_scale(value: f32) -> f32 {
-    if value <= 0.0 || !value.is_finite() {
-        return if value < 0.0 { f32::NAN } else { value };
+/// `10^-n` is not an `f32`, but `10^n` is up to `10^10`. A decade below 1 is
+/// therefore kept as its inverse, and units are divided by it.
+#[derive(Clone, Copy)]
+struct Decade {
+    power: f32,
+    inverse: bool,
+}
+
+impl Decade {
+    /// The decade of `value`. NaN if there is none (zero, negative or not
+    /// finite); an infinite inverse for values below about `1e-38`.
+    fn of(value: f32) -> Self {
+        let inverse = value < 1.0;
+        let mut power = 1.0f32;
+        if !(value > 0.0 && value.is_finite()) {
+            power = f32::NAN;
+        } else if inverse {
+            while value * power < 1.0 {
+                power *= 10.0;
+            }
+        } else {
+            while value >= power * 10.0 {
+                power *= 10.0;
+            }
+        }
+        Self { power, inverse }
     }
-    // 10^39 is not an f32, so lift very small values first.
-    let (value, unit) = if value < 1.0e-30 {
-        (value * 1.0e30, 1.0e-30)
-    } else {
-        (value, 1.0)
-    };
-    // Multiply up and divide once: powers of ten up to 10^10 are exact.
-    let mut power = 1.0f32;
-    if value >= 1.0 {
-        while value >= power * 10.0 {
-            power *= 10.0;
+
+    /// `value` in units of this decade
+    fn units(self, value: f32) -> f32 {
+        if self.inverse {
+            value * self.power
+        } else {
+            value / self.power
         }
-        power * unit
-    } else {
-        while value * power < 1.0 {
-            power *= 10.0;
+    }
+
+    /// The value of `units` of this decade
+    fn value(self, units: f32) -> f32 {
+        if self.inverse {
+            units / self.power
+        } else {
+            units * self.power
         }
-        unit / power
     }
 }
 

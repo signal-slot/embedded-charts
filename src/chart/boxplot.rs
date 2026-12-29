@@ -3,7 +3,22 @@
 //! The chart is drawn vertically. Every category gets an evenly spaced slot;
 //! the value axis maps the data range (or a fixed range) onto the viewport
 //! after margins. Each category shows a box from `q1` to `q3`, a median line,
-//! whiskers to `min` and `max`, and whisker caps.
+//! whiskers to `min` and `max`, and whisker caps. No axes or labels are drawn.
+//!
+//! A slot is the plot width divided by the number of categories, rounded down.
+//! Pixels left over lie to the right of the last slot: no box or whisker is
+//! drawn there, but a whisker cap wider than its slot can reach into them. The
+//! bottom of the range is the last row of the plot area and the top is the
+//! first. If all of an automatic range is one value `v`, the range `v` to
+//! `v + 1` is drawn, which puts `v` on the last row. Nothing is drawn in row or
+//! column `i32::MAX`.
+//!
+//! # Dark displays
+//!
+//! With the default colours only the median lines are visible on a black
+//! one-bit display (a box one row high has none and vanishes), and the black
+//! whiskers and caps are invisible on any black background. Set the box, median
+//! and whisker colours for such a display.
 //!
 //! # Boxes one row high
 //!
@@ -30,7 +45,9 @@
 //!
 //! # Values outside a fixed range
 //!
-//! A range derived from the data holds every `min` and `max`. With a fixed
+//! A range derived from the data holds every `min` and `max`. A `q1`, `median`
+//! or `q3` outside the range drawn (possible only with unordered public fields)
+//! is drawn on its edge. With a fixed
 //! [`value_range`](BoxPlotChartBuilder::value_range), values outside it are
 //! clipped, never drawn as if they lay on its edge:
 //!
@@ -84,6 +101,9 @@ use embedded_graphics::{
 use heapless::Vec;
 
 /// Five-number summary of one category.
+///
+/// The fields are public: the order that [`new`](Self::new) requires is not
+/// checked again when a value is changed or built directly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoxPlotStats {
     /// Smallest value (lower whisker end)
@@ -148,7 +168,8 @@ impl BoxPlotStats {
 
     /// Sort `samples` in place (insertion sort, no allocation) and compute
     /// the stats from them. NaN or infinite samples yield
-    /// [`ChartError::InvalidData`].
+    /// [`ChartError::InvalidData`], and an empty slice
+    /// [`ChartError::InsufficientData`]; the slice is then left as it was.
     pub fn from_samples(samples: &mut [f32]) -> ChartResult<Self> {
         if samples.iter().any(|v| !v.is_finite()) {
             return Err(ChartError::InvalidData);
@@ -245,13 +266,20 @@ impl<const N: usize> Default for BoxPlotData<N> {
 /// How the box width is chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BoxWidth {
-    /// Fixed width in pixels
+    /// Fixed width in pixels. A box is at least 1 pixel wide and at most the
+    /// slot width minus [`spacing`](BoxPlotStyle::spacing).
     Fixed(u32),
-    /// Fraction (0.0..=1.0) of the category slot width
+    /// Fraction (0.0..=1.0) of the category slot width, rounded to the nearest
+    /// pixel and then limited like [`Fixed`](Self::Fixed)
     Fraction(f32),
 }
 
 /// Visual style of a box plot.
+///
+/// The default is a steel blue box, a white median, black whiskers,
+/// `Fraction(0.6)`, a cap width of 5 and a spacing of 2. A chart is configured
+/// through [`BoxPlotChartBuilder`]; no method takes a `BoxPlotStyle`, and
+/// [`BoxPlotChart::style`] only reads it.
 #[derive(Debug, Clone, Copy)]
 pub struct BoxPlotStyle<C: PixelColor> {
     /// Box fill colour
@@ -266,7 +294,10 @@ pub struct BoxPlotStyle<C: PixelColor> {
     /// whisker and cut at the edges of the plot area; it may be wider than its
     /// category slot and then overlaps the neighbouring slots.
     pub cap_width: u32,
-    /// Minimum gap in pixels between neighbouring boxes
+    /// Pixels taken off the slot width to give the widest box allowed. It
+    /// changes nothing while the requested width is no wider than that. A box
+    /// stays at least 1 pixel wide, so the gap between boxes is smaller than
+    /// this if the slot is not wider than it.
     pub spacing: u32,
 }
 
@@ -292,7 +323,8 @@ pub struct BoxPlotChart<C: PixelColor> {
 }
 
 impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
-    /// Create a chart with default style.
+    /// Create a chart with default style, margins of 10 pixels on every side,
+    /// no background colour and the value range taken from the data.
     pub fn new() -> Self {
         Self {
             style: BoxPlotStyle::default(),
@@ -389,10 +421,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         }
 
         let h = area.size.height;
-        let last_row = h.min(i32::MAX as u32) as i32 - 1;
         // Rows are counted from the last one. If that is past `i32::MAX`, they
         // cannot be placed: nothing more to draw.
-        let Some(bottom) = area.top_left.y.checked_add(last_row) else {
+        let Some(bottom) = area.top_left.y.checked_add_unsigned(h - 1) else {
             return Ok(());
         };
         let span = (h - 1) as f32;
@@ -406,8 +437,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 (v - lo) / (hi - lo)
             }
             .clamp(0.0, 1.0);
-            // `span` rounds up in a plot of more than 2^24 rows.
-            bottom - ((t * span + 0.5) as i32).min(last_row)
+            // `span` rounds up in a plot of more than 2^24 rows. The offset can
+            // pass `i32::MAX`; the result is a row of the plot all the same.
+            bottom.wrapping_sub_unsigned(((t * span + 0.5) as u32).min(h - 1))
         };
 
         // Only a fixed range can leave values outside (see the module docs).
@@ -415,6 +447,16 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let above = |v: f32| self.value_range.is_some_and(|(_, hi)| v > hi);
         // True if nothing between `a` and `b` is inside the range.
         let outside = |a: f32, b: f32| (below(a) && below(b)) || (above(a) && above(b));
+        // Rows from `from` down to, but without, `to`, and one more for `to`
+        // itself if `with_to`; none if `to` is above `from`. In `u32`: a plot can
+        // be more than `i32::MAX` rows high.
+        let rows = |from: i32, to: i32, with_to: bool| {
+            if to >= from {
+                from.abs_diff(to) + u32::from(with_to)
+            } else {
+                0
+            }
+        };
 
         let max_box = slot_w.saturating_sub(self.style.spacing).max(1);
         let box_w = match self.style.box_width {
@@ -444,24 +486,14 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             // Whiskers (outside the box only). The row at a box end belongs to
             // the box, unless that end is beyond the range and the box stops
             // short of the edge row (or is not drawn at all).
-            let upper = (y_q3 - y_max).saturating_add(i32::from(below(s.q3)));
+            let upper = rows(y_max, y_q3, below(s.q3));
             if upper > 0 && !outside(s.q3, s.max) {
-                fill(
-                    target,
-                    Point::new(cx, y_max),
-                    Size::new(1, upper as u32),
-                    wc,
-                )?;
+                fill(target, Point::new(cx, y_max), Size::new(1, upper), wc)?;
             }
-            let lower = (y_min - y_q1).saturating_add(i32::from(above(s.q1)));
+            let lower = rows(y_q1, y_min, above(s.q1));
             if lower > 0 && !outside(s.min, s.q1) {
                 let start = y_q1.saturating_add(i32::from(!above(s.q1)));
-                fill(
-                    target,
-                    Point::new(cx, start),
-                    Size::new(1, lower as u32),
-                    wc,
-                )?;
+                fill(target, Point::new(cx, start), Size::new(1, lower), wc)?;
             }
             // Caps
             // Cut at the plot edges, in `i64` so that no width or position
@@ -490,7 +522,7 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 fill(
                     target,
                     Point::new(bx, box_top),
-                    Size::new(box_w, (box_bottom - box_top + 1) as u32),
+                    Size::new(box_w, box_top.abs_diff(box_bottom) + 1),
                     self.style.box_color,
                 )?;
             }
@@ -583,13 +615,15 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChartBuilder<C> {
         self
     }
 
-    /// Use a fixed box width in pixels.
+    /// Use a fixed box width in pixels, limited as described for
+    /// [`BoxWidth::Fixed`]. Replaces a width fraction.
     pub fn box_width_px(mut self, width: u32) -> Self {
         self.style.box_width = BoxWidth::Fixed(width);
         self
     }
 
-    /// Use a box width relative to the category slot (0.0..=1.0).
+    /// Use a box width relative to the category slot (0.0..=1.0), limited as
+    /// described for [`BoxWidth::Fraction`]. Replaces a fixed width.
     pub fn box_width_fraction(mut self, fraction: f32) -> Self {
         self.style.box_width = BoxWidth::Fraction(fraction);
         self
@@ -605,7 +639,8 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChartBuilder<C> {
         self
     }
 
-    /// Set the minimum gap in pixels between neighbouring boxes.
+    /// Limit the box width to the slot width minus `spacing`; see
+    /// [`BoxPlotStyle::spacing`].
     pub fn spacing(mut self, spacing: u32) -> Self {
         self.style.spacing = spacing;
         self
@@ -622,13 +657,14 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChartBuilder<C> {
         self
     }
 
-    /// Set the margins around the plot area.
+    /// Set the margins around the plot area (default: 10 pixels on every side).
     pub fn margins(mut self, margins: Margins) -> Self {
         self.config.margins = margins;
         self
     }
 
-    /// Set the background colour.
+    /// Set the background colour, painted over the whole viewport, margins
+    /// included. By default no background is painted.
     pub fn background_color(mut self, color: C) -> Self {
         self.config.background_color = Some(color);
         self

@@ -36,19 +36,21 @@ own stack, runs the path once and folds the results into an FNV-1a checksum
 check of the results (lengths, bounds, counts); the script fails on
 `ok=false`. Peak stack includes the data built on the stack.
 
-Capacities: every series, window and buffer uses N = 256, the capacity the
-library uses and documents for `StaticDataSeries` (`data_points!`, the
-`Interpolatable` impl for series) and the largest it names. The ring buffer
-and the windows get 384 points (1.5 x N), so they wrap. Aggregation and
-downsampling take a full 256-point series to 64 points (`aggmedianlarge`: to
-3) into a `StaticDataSeries<Point2D, 256>` (the output capacity is the const
-parameter of `aggregate::<N>`, `downsample_lttb::<N>`,
-`downsample_uniform::<N>`).
+Capacities: unless a row says otherwise, series, windows and buffers use
+N = 256, the capacity the library uses and documents for `StaticDataSeries`
+(`data_points!`, the `Interpolatable` impl for series) and the largest it
+names. The ring buffer, the sliding windows, `streambuffer` and `streamsource`
+get 384 points (1.5 x N), so they wrap. Aggregation takes a full 256-point
+series to 66 points (`target_points = 64` plus the two preserved endpoints;
+`aggmedianlarge`: to 3), `lttb` and `uniform` take it to 64. All of these
+write into a caller-owned `StaticDataSeries<Point2D, 256>` (the output
+capacity is the const parameter of `aggregate_into::<N>`,
+`downsample_lttb_into::<N>`, `downsample_uniform_into::<N>`).
 
 | Scenario | Path |
 |---|---|
 | `ringpush` | `RingBuffer<Point2D, 256>` (`PointRingBuffer`): 384 `push_point` (wraps, tracks bounds), `iter_chronological`, `bounds`, `moving_average(16)`, `rate_of_change` |
-| `ringdownsample` | The same ring, then `downsample(4)`, which returns a `heapless::Vec<Point2D, 256>` by value |
+| `ringdownsample` | The same ring, then `downsample_into(4)` into a caller-owned `heapless::Vec<Point2D, 256>` |
 | `slidingwindow` | `SlidingWindowSeries<Point2D, 256>` (`src/data/series.rs`): 384 `push`, `iter_chronological`, `DataSeries::get` |
 | `slidingseriesiter` | The same window read through `DataSeries::iter`, which collects it into a `heapless::Vec<Point2D, 256>` |
 | `streambuffer` | `UnifiedStreamingBuffer<256>` with `memory_threshold = 101.0` (the default, 100.0, lets the window wrap too): 384 `push_with_timestamp` (a push extends the cached bounds and rescans the window only when they are not known to be exact or when the overwritten point lay on a bound), `data`, `bounds` |
@@ -56,24 +58,25 @@ parameter of `aggregate::<N>`, `downsample_lttb::<N>`,
 | `pipeline` | `StreamingDataPipeline<Point2D, 256>`: two `StreamingDataSource<256>` of 64 points each, built in the pipeline with `add_source_with`, the pipeline and the source slot reset in place (`reset_with_config`) and fed through `source_mut`, 4 `update`, `current_data`. The pipeline holds up to 8 sources inline |
 | `aggmean` … `aggmin` | `aggregate_into::<256>` (in-place output) with each `AggregationStrategy` (`Mean`, `Median`, `MinMax`, `First`, `Last`, `Max`, `Min`), `target_points = 64`. All seven share one scenario function (the strategy is a runtime argument, as in an application) |
 | `aggmedianlarge` | `aggregate_into::<256>` with `Median`, `target_points = 1`: the output is the first point, the median of one group of the 254 points between, and the last point. Same scenario function as the seven rows above |
-| `lttb` | `downsample_lttb::<256>`, `max_points = 64` |
-| `uniform` | `downsample_uniform::<256>`, `max_points = 64` |
+| `downsampleiter` | The same ring as `ringpush`, `downsample_iter(4)`: every 4th point (64), consumed without a buffer |
+| `lttb` | `downsample_lttb_into::<256>` (in-place output), `max_points = 64` |
+| `uniform` | `downsample_uniform_into::<256>` (in-place output), `max_points = 64` |
 | `bounds256` | `calculate_bounds` over 256 points, `StaticDataSeries::bounds`, `calculate_multi_series_bounds` over two halves, `merge`, `with_padding(10.0)`, `nice_bounds`, `expand_to_include`, `contains` |
 | `animvec` | `ChartAnimator<heapless::Vec<f32, 256>>::value_at` (clones both states, returns by value) |
-| `multistateseriesinto` | the same keyframes through `MultiStateAnimator::value_into` into a caller-owned series (same check) |
 | `animvecinto` | The same animator's in-place `value_into` |
 | `animseries` | `ChartAnimator<StaticDataSeries<Point2D, 256>>::value_at` |
 | `animseriesinto` | The same animator's in-place `value_into` |
 | `animkeyframes` | `ChartAnimator` of `f32`, `i32` and `IntPoint` at 5 progress values; `MultiStateAnimator<Point2D, 8>` with 8 keyframes, `value_at` and `value_into` at 21 progress values |
-| `animstream` | `StreamingAnimator<Point2D>` (fixed 100-point window): 150 `push_data`, `set_interpolation_progress`, `update_with_delta`, `current_data`; `TimeBasedProgress` (one-shot with `ManualTimeProvider`, looping with `progress_from_elapsed`, `is_complete`) |
+| `animstream` | `StreamingAnimator<Point2D>` (fixed 100-point window): 150 `push_data`, `set_interpolation_progress`, `update_with_delta`, `current_data`; `TimeBasedProgress` (one-shot: `progress_from_time` with a `ManualTimeProvider`, then `is_complete`; looping: `progress_from_elapsed`) |
 | `hittest256` | `find_nearest_point` over a 256-point `StaticDataSeries`, 8 queries at full view and 8 after a 4x `zoom` (`DataViewport::new` from the series bounds) |
 | `zoompan` | `DataViewport`: `with_zoom_limits`, `zoom`, `zoom_at_screen`, `pan`, `pan_screen`, 16 `data_to_screen`/`screen_to_data`/`contains`, a zoom clamped at the limit, `reset` |
-| `streamnew16` | `StreamingDataSource<16>::new` (N = 16: the 256 pipeline is 27 KB by size alone), result through `black_box` |
+| `streamnew16` | `StreamingDataSource<16>::new` (N = 16: the 256 pipeline is 18352 B by size alone), result through `black_box` |
 | `pipelineadd16` | `StreamingDataPipeline<Point2D, 16>::add_source`: one 8-point `StreamingDataSource<16>` moved in by value; the peak includes building it. The points are read back through `source_mut` and folded into the check (an earlier version read only `current_data()`, which is empty, so LLVM dropped the pipeline) |
 | `pipelineaddwith16` | the in-place twin: `add_source_with` builds the source inside the pipeline, `source_mut` feeds and reads it |
 | `sortbyx256` | `StaticDataSeries<IntPoint, 256>::sort_by_x`, 256 points in descending X (the merge-sort path) |
-| `multiaddseries` | `MultiSeries<Point2D, 4, 256>::push_series`, three series filled in place |
+| `multiaddseries` | `MultiSeries<Point2D, 4, 256>::push_series`, three series of 64, 65 and 66 points filled in place |
 | `multistateseries` | `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>::value_at` between series keyframes (clones both states, returns by value) |
+| `multistateseriesinto` | The same keyframes as `multistateseries`, through `MultiStateAnimator::value_into` into a caller-owned series (same check) |
 
 The internal `ManagedSlidingWindow` (`src/memory.rs`) is private to the crate;
 `streambuffer`, `streamsource` and `animstream` measure it through the public
@@ -81,12 +84,16 @@ types that hold it. Its direct rows (`managedwindow`, `managedclear`) and the
 rows of the removed memory pools (`pool`, `poolmanager`) are gone; their last
 numbers are in docs/STACK_DATA_PATHS.md.
 
-The rows from `streamnew16` on are the per-candidate scenarios of the stack-outlier
-audit: they give the step-3 cuts a measured 'before' number. The other
-candidates already have a row: `ChartAnimator::value_at` / `value_into` on
-`StaticDataSeries<Point2D, 256>` (`animseries`, `animseriesinto`),
-`aggregate` / `downsample_lttb` / `downsample_uniform` (`aggmean`…`aggmin`,
-`lttb`, `uniform`), `RingBuffer::downsample` (`ringdownsample`) and
+The rows from `streamnew16` on are the per-candidate scenarios of the
+stack-outlier audit: they give the step-3 cuts a measured 'before' number,
+except `pipelineadd16` (its old scenario let LLVM drop the pipeline, so its
+Baseline figure is not a valid 'before') and the in-place twins
+`pipelineaddwith16` and `multistateseriesinto`, which have none. The other
+candidates already have a row:
+`ChartAnimator::value_at` / `value_into` on `StaticDataSeries<Point2D, 256>`
+(`animseries`, `animseriesinto`), `aggregate_into` / `downsample_lttb_into` /
+`downsample_uniform_into` (`aggmean`…`aggmin`, `lttb`, `uniform`),
+`RingBuffer::downsample_into` (`ringdownsample`) and
 `SlidingWindowSeries::iter` through `DataSeries` (`slidingseriesiter`).
 `MultiStateAnimator<Point2D, 8>::value_at` is in `animkeyframes`, but a
 `Point2D` state is tiny, so `multistateseries` is the row that shows the
@@ -132,6 +139,12 @@ others; if it ever does, split the image with a cargo feature as
 `tests/stack-usage-charts` does with `parts`.
 
 ## Baseline
+
+This section is a historical record, not the current figures: it was measured
+on the commit that added this crate, and some rows were added later (see the
+note under the table). Several scenarios have since been changed to in-place
+calls (the `Path` column above describes what they call now). Current numbers
+are in [docs/STACK_DATA_PATHS.md](../../docs/STACK_DATA_PATHS.md).
 
 Measured on the commit that adds this crate (main at `c20ee8d`), rustc
 1.100.1, heapless 0.9.4, QEMU 8.2.2:

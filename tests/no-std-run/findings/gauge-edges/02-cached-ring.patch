@@ -1,8 +1,18 @@
 diff --git a/src/chart/gauge.rs b/src/chart/gauge.rs
-index eef30b3..168270f 100644
+index 8fe1d0d..bbd4932 100644
 --- a/src/chart/gauge.rs
 +++ b/src/chart/gauge.rs
-@@ -308,373 +308,7 @@ where
+@@ -227,9 +227,6 @@ pub enum GaugeType {
+     /// `fixed-point` backend is less accurate at any angle).
+     /// [`GaugeChartBuilder::build`] does not check them, and larger ones can be
+     /// drawn wrong.
+-    ///
+-    /// A sweep of more than 1800 degrees draws the background arc as an exact
+-    /// ring.
+     Custom {
+         /// Start angle in degrees
+         start_angle: f32,
+@@ -319,379 +316,7 @@ where
          }
      }
  
@@ -47,6 +57,9 @@ index eef30b3..168270f 100644
 -            });
 -        }
 -        let zone = self.style.threshold_zones.get(index - 1)?;
+-        if has_nan_bound(zone) {
+-            return None;
+-        }
 -        let zone_start_angle = self
 -            .value_to_angle(zone.start)
 -            .max(start_angle)
@@ -79,8 +92,10 @@ index eef30b3..168270f 100644
 -
 -    /// Whether the arcs can be drawn as the line segments of 0.4.0.
 -    ///
--    /// Not so where that drawing overflowed in embedded-graphics or took
--    /// unbounded time: a centre near the `i32` limits, a radius above
+-    /// Not so where a segment would span more than [`MAX_SEGMENT_STEP`] and
+-    /// cut across the dial, nor where that drawing overflowed in
+-    /// embedded-graphics or took unbounded time: a centre near the `i32`
+-    /// limits, a radius above
 -    /// [`MAX_SEGMENT_RADIUS`], angles that are not finite or beyond
 -    /// [`MAX_SEGMENT_ANGLE`], more than [`MAX_ARC_SEGMENTS`] segments, or a
 -    /// stroke width times segment length beyond what a thick `Line` can
@@ -110,6 +125,7 @@ index eef30b3..168270f 100644
 -                // the end points are rounded to whole pixels.
 -                let chord = (radius as f32 * stroke.step.abs().to_radians().min(2.0)) as u64 + 3;
 -                if !stroke.step.is_finite()
+-                    || stroke.step.abs() > MAX_SEGMENT_STEP
 -                    || (stroke.width as u64 + 1) * chord > MAX_STROKE_PRODUCT
 -                {
 -                    return false;
@@ -377,7 +393,7 @@ index eef30b3..168270f 100644
      ///
      /// Walks the rows of the gauge's annulus once. A pixel belongs to an arc
      /// when its centre lies `radius - width / 2` to `radius + width / 2` from
-@@ -682,19 +316,27 @@ where
+@@ -699,19 +324,27 @@ where
      /// direction lies between the arc's start and end edges, which is decided
      /// with integer cross products against edge vectors computed once per arc;
      /// no trigonometry or square root runs per pixel. Zones are drawn over the
@@ -412,7 +428,7 @@ index eef30b3..168270f 100644
          // The background arc spans the gauge's range in either direction.
          if let Some(band) = ArcBand::new(
              start_angle.min(end_angle),
-@@ -728,88 +370,6 @@ where
+@@ -748,88 +381,6 @@ where
                  let _ = bands.push(band);
              }
          }
@@ -501,7 +517,7 @@ index eef30b3..168270f 100644
      }
  
      /// Draw the needle: one thick line, plus two for the arrow head of the
-@@ -887,7 +447,7 @@ where
+@@ -907,7 +458,7 @@ where
      ///
      /// The lines have one colour, so only the union of their pixels
      /// matters, not the order. The target's rows are taken in bands of
@@ -510,7 +526,7 @@ index eef30b3..168270f 100644
      /// rasterised by embedded-graphics' thick-line iterator into a bit mask
      /// of [`MASK_COLUMNS`] columns (48 bytes), as often as the band needs
      /// columns, and the mask's row runs go to a [`RowRects`], which writes a
-@@ -945,7 +505,7 @@ where
+@@ -965,7 +516,7 @@ where
          let mut mask = [0u32; BAND_ROWS];
          let mut top = y_min.max(y_lo);
          while top <= last {
@@ -519,7 +535,7 @@ index eef30b3..168270f 100644
                  top,
                  rows: (top, top.saturating_add(BAND_ROWS as i32 - 1).min(last)),
                  columns,
-@@ -988,7 +548,7 @@ where
+@@ -1008,7 +559,7 @@ where
          &self,
          strokes: &[(Point, Point, u32)],
          margin: i32,
@@ -528,7 +544,7 @@ index eef30b3..168270f 100644
          mask: &mut [u32; BAND_ROWS],
          rects: &mut RowRects<C>,
          target: &mut D,
-@@ -1427,49 +987,13 @@ fn shortened_title(title: &str) -> heapless::String<64> {
+@@ -1463,53 +1014,13 @@ fn shortened_title(title: &str) -> heapless::String<64> {
      shortened
  }
  
@@ -539,6 +555,10 @@ index eef30b3..168270f 100644
 -/// Largest start or end angle, in degrees, whose arcs are drawn as line
 -/// segments (100 turns).
 -const MAX_SEGMENT_ANGLE: f32 = 36_000.0;
+-
+-/// Largest angle, in degrees, that one line segment of an arc spans: the
+-/// background's 60 segments reach it at a sweep of 1800 degrees.
+-const MAX_SEGMENT_STEP: f32 = 30.0;
 -
 -/// Most line segments of one gauge: the background's 60 and eight zones of
 -/// a whole turn each.
@@ -579,7 +599,7 @@ index eef30b3..168270f 100644
  /// Fill the part of `viewport` on the target with `color`.
  ///
  /// Not inlined, so that the rectangles take no room in the frame of
-@@ -1490,47 +1014,8 @@ where
+@@ -1530,47 +1041,8 @@ where
      Ok(())
  }
  
@@ -629,7 +649,7 @@ index eef30b3..168270f 100644
      /// Row 0 of the band.
      top: i32,
      /// First and last row of the band on the target.
-@@ -1539,13 +1024,7 @@ struct ArcBandRows {
+@@ -1579,13 +1051,7 @@ struct ArcBandRows {
      columns: (i32, i32),
  }
  
@@ -644,7 +664,7 @@ index eef30b3..168270f 100644
      /// Whether the box around `a` and `b`, grown by `margin`, reaches the
      /// band.
      #[inline]
-@@ -1556,7 +1035,7 @@ impl ArcBandRows {
+@@ -1596,7 +1062,7 @@ impl ArcBandRows {
              && a.x.max(b.x) + margin >= self.columns.0
      }
  
@@ -653,7 +673,7 @@ index eef30b3..168270f 100644
      #[inline]
      fn cell(&self, at: Point) -> Option<(usize, u32)> {
          (at.y >= self.rows.0
-@@ -1573,7 +1052,7 @@ impl ArcBandRows {
+@@ -1613,7 +1079,7 @@ impl ArcBandRows {
  }
  
  /// Set the bits of `mask` for the pixels of the thick `line` that fall into
@@ -662,7 +682,7 @@ index eef30b3..168270f 100644
  /// of entry `r` is column `left + n` of the band's row `r`.
  ///
  /// Returns whether the line has pixels in the band to the left of these
-@@ -1582,7 +1061,7 @@ impl ArcBandRows {
+@@ -1622,7 +1088,7 @@ impl ArcBandRows {
  fn segment_mask(
      line: &Line,
      width: u32,
@@ -671,7 +691,7 @@ index eef30b3..168270f 100644
      left: i32,
      mask: &mut [u32; BAND_ROWS],
  ) -> (bool, bool) {
-@@ -1591,7 +1070,7 @@ fn segment_mask(
+@@ -1631,7 +1097,7 @@ fn segment_mask(
      let style = PrimitiveStyle::with_stroke(embedded_graphics::pixelcolor::BinaryColor::On, width);
      for Pixel(at, _) in line.into_styled(style).pixels() {
          if let Some((row, column)) = band.cell(at) {
@@ -680,7 +700,7 @@ index eef30b3..168270f 100644
              let column = column as i32 - left;
              if column < 0 {
                  lower = true;
-@@ -1605,114 +1084,6 @@ fn segment_mask(
+@@ -1645,114 +1111,6 @@ fn segment_mask(
      (lower, higher)
  }
  
@@ -795,7 +815,7 @@ index eef30b3..168270f 100644
  /// Fixed-point scale of the arc edge vectors (2^20).
  ///
  /// Large enough to place an edge within a millionth of a radian, small enough
-@@ -1777,6 +1148,182 @@ fn stroke_width(width: u32, start: Point, end: Point) -> u32 {
+@@ -1817,6 +1175,182 @@ fn stroke_width(width: u32, start: Point, end: Point) -> u32 {
      width.min((isqrt(i32::MAX as u64 / 4 / length2) as u32).saturating_sub(1))
  }
  
@@ -978,7 +998,7 @@ index eef30b3..168270f 100644
  /// One ring section for the span fill: its radial limits and its edges as
  /// integer direction vectors (screen orientation: y down, angles clockwise).
  #[derive(Debug, Clone, Copy)]
-@@ -2152,11 +1699,22 @@ mod tests {
+@@ -2192,11 +1726,22 @@ mod tests {
          where
              I: IntoIterator<Item = Pixel<Rgb565>>,
          {
@@ -1003,7 +1023,7 @@ index eef30b3..168270f 100644
              self.fills += 1;
              for p in area.points() {
                  assert!(self.px[p.y as usize][p.x as usize].is_none(), "overdraw");
-@@ -2174,7 +1732,7 @@ mod tests {
+@@ -2214,7 +1759,7 @@ mod tests {
          feature = "cordic-math"
      ))]
      #[test]
@@ -1012,7 +1032,7 @@ index eef30b3..168270f 100644
          let chart = GaugeChart::<Rgb565>::builder()
              .gauge_type(GaugeType::Semicircle)
              .radius(40)
-@@ -2185,9 +1743,9 @@ mod tests {
+@@ -2225,9 +1770,9 @@ mod tests {
              fills: 0,
          };
          let center = Point::new(48, 48);
@@ -1025,7 +1045,7 @@ index eef30b3..168270f 100644
          let mut zones = [0usize; 3];
          for (y, row) in frame.px.iter().enumerate() {
              for (x, c) in row.iter().enumerate() {
-@@ -2209,8 +1767,7 @@ mod tests {
+@@ -2249,8 +1794,7 @@ mod tests {
          assert!(zones[0].abs_diff(zones[2]) < 20, "{zones:?}");
      }
  
@@ -1035,7 +1055,7 @@ index eef30b3..168270f 100644
      #[cfg(any(
          feature = "floating-point",
          feature = "libm-math",
-@@ -2218,7 +1775,7 @@ mod tests {
+@@ -2258,7 +1802,7 @@ mod tests {
          feature = "integer-math",
          feature = "cordic-math"
      ))]
@@ -1044,7 +1064,7 @@ index eef30b3..168270f 100644
          use super::*;
  
          const SIDE: usize = 200;
-@@ -2247,10 +1804,6 @@ mod tests {
+@@ -2287,10 +1831,6 @@ mod tests {
                      self.px[p.y as usize][p.x as usize] = Some(c);
                  }
              }
@@ -1055,7 +1075,7 @@ index eef30b3..168270f 100644
          }
  
          impl Dimensions for Frame {
-@@ -2297,67 +1850,6 @@ mod tests {
+@@ -2337,67 +1877,6 @@ mod tests {
              }
          }
  
@@ -1123,7 +1143,7 @@ index eef30b3..168270f 100644
          /// The needle's pixels are those of its `Line`s, on every side of
          /// the target, for every shape, width and direction, through the
          /// band mask and through the span wrapper used for long needles.
-@@ -2402,161 +1894,7 @@ mod tests {
+@@ -2442,161 +1921,7 @@ mod tests {
              }
          }
  
@@ -1286,7 +1306,7 @@ index eef30b3..168270f 100644
          /// line stays within its width plus 2 of the box around its ends.
          #[test]
          fn test_thick_line_stays_within_its_width_of_its_ends() {
-@@ -2587,31 +1925,6 @@ mod tests {
+@@ -2627,31 +1952,6 @@ mod tests {
                  }
              }
          }
@@ -2615,6 +2635,60 @@ index 64c9b61..a113597 100644
  /// The needle's tip, its pixel farthest from the centre, is the pixel nearest
  /// to its place: at most half a pixel off on each axis, plus the error of the
  /// maths backend's sine and cosine.
+diff --git a/tests/gauge_odd_inputs.rs b/tests/gauge_odd_inputs.rs
+index 9a66f56..2c60f2d 100644
+--- a/tests/gauge_odd_inputs.rs
++++ b/tests/gauge_odd_inputs.rs
+@@ -108,10 +108,13 @@ fn bare(start_angle: f32, end_angle: f32) -> GaugeChartBuilder<Rgb565> {
+ }
+ 
+ #[test]
+-fn a_sweep_over_1800_degrees_is_drawn_as_the_ring() {
++fn a_sweep_of_many_turns_is_drawn_as_the_ring() {
+     let inner = (RADIUS - WIDTH / 2).pow(2);
+     let outer = (RADIUS + WIDTH / 2).pow(2);
+     for (start, end) in [
++        (0.0, 1800.0),
++        (1800.0, 0.0),
++        (-900.0, 900.0),
+         (0.0, 1830.0),
+         (0.0, 3600.0),
+         (0.0, 10_800.0),
+@@ -131,26 +134,6 @@ fn a_sweep_over_1800_degrees_is_drawn_as_the_ring() {
+     }
+ }
+ 
+-/// Up to 1800 degrees the arc is still the 60 thick chords, which reach
+-/// inside the ring where they span 30 degrees. Not asked of the backends
+-/// whose end points are not exact.
+-#[cfg(any(
+-    feature = "floating-point",
+-    feature = "libm-math",
+-    not(any(feature = "fixed-point", feature = "cordic-math"))
+-))]
+-#[test]
+-fn a_sweep_of_1800_degrees_is_still_drawn_as_chords() {
+-    for (start, end) in [(0.0, 1800.0), (1800.0, 0.0), (-900.0, 900.0)] {
+-        let fb = frame(bare(start, end), 50.0);
+-        let nearest = fb.distances(GRAY).min().unwrap();
+-        assert!(
+-            nearest < (RADIUS - WIDTH / 2 - 1).pow(2),
+-            "{start}..{end}: {nearest}"
+-        );
+-    }
+-}
+-
+ #[test]
+ fn a_nan_value_draws_no_needle() {
+     for gauge_type in [
+@@ -180,7 +163,6 @@ fn a_nan_value_draws_no_needle() {
+ 
+ #[test]
+ fn a_zone_with_a_nan_bound_is_not_drawn() {
+-    // The second gauge is drawn as the ring, the others as line segments.
+     for (start, end) in [(-90.0, 90.0), (0.0, 3600.0), (-135.0, 135.0)] {
+         let gauge = || {
+             custom(start, end)
 diff --git a/tests/gauge_render_baseline.rs b/tests/gauge_render_baseline.rs
 index 8fbfa5a..7b119fd 100644
 --- a/tests/gauge_render_baseline.rs

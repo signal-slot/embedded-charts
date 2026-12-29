@@ -24,7 +24,7 @@ use crate::math::{Math, NumericConversion};
 use embedded_graphics::{
     draw_target::DrawTarget,
     prelude::*,
-    primitives::{Circle, Line, PrimitiveStyle, Rectangle},
+    primitives::{Circle, PrimitiveStyle, Rectangle},
 };
 use heapless::Vec;
 
@@ -392,6 +392,15 @@ where
         }
     }
 
+    /// The stroke colours by index, as a [`BandCache`] asks for them.
+    ///
+    /// One closure type for every use, so that the cache's generic code is
+    /// compiled once per draw target.
+    #[inline]
+    fn palette(&self) -> impl Fn(u8) -> C + '_ {
+        move |index| self.arc_color(index)
+    }
+
     /// Whether the arcs can be drawn as the line segments of 0.4.0.
     ///
     /// Not so where a segment would span more than [`MAX_SEGMENT_STEP`] and
@@ -441,12 +450,12 @@ where
     /// Draw the arcs as the thick line segments of 0.4.0, written as runs.
     ///
     /// The target's rows are taken in bands of [`BAND_ROWS`]. For each band
-    /// every segment that reaches it is rasterised by embedded-graphics' own
-    /// thick-line iterator, in the original order, into a [`BandCache`],
-    /// which keeps the last colour of each pixel and writes the band as
-    /// `fill_solid` and `fill_contiguous` runs. The pixels are therefore
-    /// those of the `Line`s, whatever the geometry, and none goes through
-    /// `draw_iter`.
+    /// the part of every segment that reaches it is rasterised as
+    /// embedded-graphics does (see [`ThickLine`]), in the original order,
+    /// into a [`BandCache`], which keeps the last colour of each pixel and
+    /// writes the band as `fill_solid` and `fill_contiguous` runs. The
+    /// pixels are therefore those of the `Line`s, whatever the geometry, and
+    /// none goes through `draw_iter`.
     #[inline(never)]
     fn draw_arc_segments<D>(&self, center: Point, target: &mut D) -> ChartResult<()>
     where
@@ -503,8 +512,10 @@ where
         }
         // Skip the bands above the target.
         if first < y_lo {
-            let rows = BAND_ROWS as i64;
-            first = (first as i64 + (y_lo as i64 - first as i64) / rows * rows) as i32;
+            // In `u32`, which holds the distance between any two rows: a
+            // 64-bit division is a kilobyte of code on a Cortex-M0.
+            let rows = BAND_ROWS as u32;
+            first = first.wrapping_add((y_lo.wrapping_sub(first) as u32 / rows * rows) as i32);
         }
         let last = last.min(y_hi);
 
@@ -525,7 +536,7 @@ where
             // Runs on the band's last row are kept back, to grow into the
             // next band where its first rows repeat them.
             cache
-                .flush_band(band.origin(), &|index| self.arc_color(index), target)
+                .flush_band(band.origin(), &self.palette(), target)
                 .map_err(|_| ChartError::RenderingError)?;
             let Some(next) = top.checked_add(BAND_ROWS as i32) else {
                 break;
@@ -533,7 +544,7 @@ where
             top = next;
         }
         cache
-            .finish(&|index| self.arc_color(index), target)
+            .finish(&self.palette(), target)
             .map_err(|_| ChartError::RenderingError)
     }
 
@@ -558,8 +569,7 @@ where
             return Ok(());
         };
         let radius = self.style.arc_style.radius;
-        // A thick line stays within its width of the line through its ends.
-        let segment_margin = stroke.width as i32 + 2;
+        let segment_margin = stroke_reach(stroke.width);
         // Segments are skipped a group at a time where the trigonometry is
         // good enough to bound a group by its two ends: the arc between them
         // bulges by less than radius / 16 over at most 30 degrees.
@@ -624,7 +634,6 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        let line = Line::new(p, q);
         let width = stroke_width(width, p, q);
         // The cache column where the line's pixels are expected to start.
         // Not relied on: a pass reports pixels on either side of its columns.
@@ -633,7 +642,7 @@ where
         let mut left = start;
         let mut before = false;
         loop {
-            let (lower, higher) = segment_mask(&line, width, band, left, mask);
+            let (lower, higher) = segment_mask((p, q), width, band, left, mask);
             self.mask_to_cache(left, index, band, (mask, &mut *cache), target)?;
             // The columns from the start rightwards first, then leftwards.
             if left == start {
@@ -681,7 +690,7 @@ where
                         (column, column + len - 1),
                         index,
                         band.origin(),
-                        &|index| self.arc_color(index),
+                        &self.palette(),
                         target,
                     )
                     .map_err(|_| ChartError::RenderingError)?;
@@ -750,10 +759,12 @@ where
                 let _ = bands.push(band);
             }
         }
-        let Some(outer) = bands.iter().map(|b| b.outer as u64).max() else {
+        // Squared distances, at most `MAX_RING_RADIUS` squared: in `u32`,
+        // so that the square roots below divide in 32 bits.
+        let Some(outer) = bands.iter().map(|b| b.outer).max() else {
             return Ok(());
         };
-        let inner = bands.iter().map(|b| b.inner as u64).min().unwrap_or(0);
+        let inner = bands.iter().map(|b| b.inner).min().unwrap_or(0);
 
         let (cx, cy) = (center.x as i64, center.y as i64);
         let bounds = target.bounding_box();
@@ -762,20 +773,21 @@ where
         let x_hi = x_lo + bounds.size.width as i64 - 1;
         let y_hi = y_lo + bounds.size.height as i64 - 1;
         // The largest radius any arc reaches, in whole pixels.
-        let reach = isqrt(outer) as i64;
+        let reach = isqrt_u32(outer) as i64;
 
         for y in (cy - reach).max(y_lo)..=(cy + reach).min(y_hi) {
             let dy = y - cy;
-            let dy2 = (dy * dy) as u64;
+            // `|dy| <= reach`, so the square is at most `outer`.
+            let dy2 = (dy * dy) as u32;
             if dy2 > outer {
                 continue;
             }
             // Largest |dx| with dx² + dy² <= outer.
-            let outer_half = isqrt(outer - dy2) as i64;
+            let outer_half = isqrt_u32(outer - dy2) as i64;
             if dy2 < inner {
                 // Largest |dx| with dx² + dy² < inner: the hole between the
                 // left and the right part of the row.
-                let hole_half = isqrt(inner - 1 - dy2) as i64;
+                let hole_half = isqrt_u32(inner - 1 - dy2) as i64;
                 let left = ((cx - outer_half).max(x_lo), (cx - hole_half - 1).min(x_hi));
                 let right = ((cx + hole_half + 1).max(x_lo), (cx + outer_half).min(x_hi));
                 self.fill_row_part(&bands, (cx, dy), y, left, target)?;
@@ -901,16 +913,15 @@ where
     /// Draw the thick lines `strokes` (start, end, stroke width) in the
     /// needle colour.
     ///
-    /// The lines have one colour, so only the union of their pixels
-    /// matters, not the order. The target's rows are taken in bands of
-    /// [`BAND_ROWS`] as for the arcs: each line that reaches a band is
-    /// rasterised by embedded-graphics' thick-line iterator into a bit mask
-    /// of [`MASK_COLUMNS`] columns (48 bytes), as often as the band needs
-    /// columns, and the mask's row runs go to a [`RowRects`], which writes a
-    /// run with the same columns on consecutive rows as one rectangle. A
-    /// needle longer than [`MAX_NEEDLE_MASK_EXTENT`] in either direction,
-    /// which would be rasterised too often, is drawn through a
-    /// [`SpanTarget`] instead, with the same pixels.
+    /// The lines have one colour, so only the union of their pixels matters,
+    /// not the order. The target's rows are taken in bands of [`BAND_ROWS`]
+    /// as for the arcs: each line that reaches a band is rasterised by a
+    /// [`ThickLine`] into a bit mask of [`MASK_COLUMNS`] columns (48 bytes),
+    /// as often as the band needs columns, and the mask's row runs go to a
+    /// [`RowRects`], which writes a run with the same columns on consecutive
+    /// rows as one rectangle. A needle longer than [`MAX_NEEDLE_MASK_EXTENT`]
+    /// in either direction, which would be rasterised too often, is drawn
+    /// through a [`SpanTarget`] instead, with the same pixels.
     #[inline(never)]
     fn draw_needle_strokes<D>(
         &self,
@@ -990,10 +1001,14 @@ where
     {
         let mut spans = SpanTarget::new(target);
         for &(p, q, width) in strokes {
-            Line::new(p, q)
-                .into_styled(PrimitiveStyle::with_stroke(color, width))
-                .draw(&mut spans)
-                .map_err(|_| ChartError::RenderingError)?;
+            let mut line = ThickLine::new(p, q, width);
+            while let Some(mut parallel) = line.parallel() {
+                spans
+                    .draw_iter(core::iter::from_fn(|| {
+                        line.pixel(&mut parallel).map(|at| Pixel(at, color))
+                    }))
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
         }
         spans.finish().map_err(|_| ChartError::RenderingError)
     }
@@ -1024,12 +1039,14 @@ where
             if from > to {
                 continue;
             }
+            // In `i32`: the strokes span at most `MAX_NEEDLE_MASK_EXTENT`
+            // either way here, and `y` lies between their ends.
             let x_at = |y: i64| {
-                let dy = i64::from(b.y) - i64::from(a.y);
+                let dy = b.y - a.y;
                 if dy == 0 {
                     i64::from(a.x.min(b.x))
                 } else {
-                    i64::from(a.x) + (i64::from(b.x) - i64::from(a.x)) * (y - i64::from(a.y)) / dy
+                    i64::from(a.x + (b.x - a.x) * (y as i32 - a.y) / dy)
                 }
             };
             guess = guess.min(x_at(from)).min(x_at(to));
@@ -1045,7 +1062,7 @@ where
             let (mut lower, mut higher) = (false, false);
             for &(p, q, width) in strokes {
                 if width > 0 && band.reached(p, q, margin) {
-                    let (l, h) = segment_mask(&Line::new(p, q), width, band, left, mask);
+                    let (l, h) = segment_mask((p, q), width, band, left, mask);
                     lower |= l;
                     higher |= h;
                 }
@@ -1542,7 +1559,11 @@ struct ArcStroke {
 impl ArcStroke {
     /// End point `k` (0 to `segments`) on the circle of `radius` around
     /// `center`.
-    #[inline]
+    ///
+    /// Not inlined: the sine and cosine would be copied to each of its
+    /// callers. It runs between two rasterisations, so its frame does not
+    /// add to the deepest stack.
+    #[inline(never)]
     fn point(&self, center: Point, radius: u32, k: u32) -> Point {
         let (dx, dy) = arc_offset(
             radius,
@@ -1610,20 +1631,172 @@ impl ArcBandRows {
             && a.x.min(b.x) - margin <= self.columns.1
             && a.x.max(b.x) + margin >= self.columns.0
     }
+}
 
-    /// Cache row and column of the pixel at `at`; `None` outside the band.
-    #[inline]
-    fn cell(&self, at: Point) -> Option<(usize, u32)> {
-        (at.y >= self.rows.0
-            && at.y <= self.rows.1
-            && at.x >= self.columns.0
-            && at.x <= self.columns.1)
-            .then(|| {
-                (
-                    (at.y - self.top) as usize,
-                    at.x.wrapping_sub(self.columns.0) as u32,
-                )
-            })
+/// The pixels of a thick embedded-graphics `Line`, one parallel at a time.
+///
+/// The same integer walk as embedded-graphics' own thick-line iterator, so
+/// the same pixels in the same order, with two differences: the caller sees
+/// each parallel's start, so it can leave out the ones that miss a band, and
+/// the line chart stays the only user of the library's iterator, which
+/// compilers optimising for size otherwise stop inlining there.
+struct ThickLine {
+    /// Steps along the line: along its longer axis and across it.
+    along: (Point, Point),
+    /// Steps from parallel to parallel, likewise.
+    across: (Point, Point),
+    /// Larger and smaller of the line's height and width.
+    delta: (i32, i32),
+    /// Pixels of a full parallel.
+    length: u32,
+    /// Accumulated thickness, and the square it must not exceed.
+    thickness: (i32, i32),
+    /// Whether the left side's parallels start with a falling error.
+    flip: bool,
+    /// Whether the left side's extra pixels are moved to the other side of
+    /// the step they belong to; the right side's are when this is not set.
+    mirror: bool,
+    /// The parallels left (0) and right (1) of the line.
+    sides: [ThickSide; 2],
+    /// The side the next parallel is on.
+    next: usize,
+}
+
+/// One side of a [`ThickLine`].
+#[derive(Clone, Copy)]
+struct ThickSide {
+    /// Start of the next parallel and the error of the walk across the line,
+    /// its sign reversed on the right side.
+    at: Point,
+    error: i32,
+    /// Error the next parallel starts with.
+    start_error: i32,
+}
+
+/// One parallel of a [`ThickLine`]: its next pixel, its error and the pixels
+/// left.
+#[derive(Clone, Copy)]
+struct Parallel {
+    at: Point,
+    error: i32,
+    left: u32,
+}
+
+impl ThickLine {
+    /// The line from `p` to `q`; `width` is limited by [`stroke_width`].
+    fn new(p: Point, q: Point, width: u32) -> Self {
+        let mut d = q - p;
+        let length = d.x.abs().max(d.y.abs()) as u32 + 1;
+        if d == Point::zero() {
+            // Stroked as a horizontal line of one pixel.
+            d.x = 1;
+        }
+        let steps = |d: Point| {
+            let x = Point::new(if d.x >= 0 { 1 } else { -1 }, 0);
+            let y = Point::new(0, if d.y >= 0 { 1 } else { -1 });
+            if d.y.abs() >= d.x.abs() {
+                (y, x)
+            } else {
+                (x, y)
+            }
+        };
+        let along = steps(d);
+        let across = steps(Point::new(d.y, -d.x));
+        let delta = (d.x.abs().max(d.y.abs()), d.x.abs().min(d.y.abs()));
+        let side = ThickSide {
+            at: p,
+            error: 0,
+            start_error: 0,
+        };
+        let mut line = Self {
+            along,
+            across,
+            delta,
+            length,
+            thickness: (
+                delta.0 + delta.1,
+                (width as i32 * 2).pow(2) * (d.x * d.x + d.y * d.y),
+            ),
+            flip: across.1 == -along.0,
+            mirror: if across.0.x != 0 {
+                across.0.x == across.1.y
+            } else {
+                across.0.y == -across.1.x
+            },
+            sides: [side; 2],
+            next: 1,
+        };
+        // The line itself is the first parallel on the right.
+        line.advance(0);
+        line
+    }
+
+    /// Next parallel on `side`, and whether it is one pixel short.
+    fn advance(&mut self, side: usize) -> (Point, i32, bool) {
+        let (major, minor) = self.delta;
+        let right = side == 1;
+        let (long, short) = if right {
+            (-self.across.0, -self.across.1)
+        } else {
+            self.across
+        };
+        let s = &mut self.sides[side];
+        loop {
+            let mut at = s.at;
+            if s.error <= major - i32::from(right) {
+                s.at += long;
+                s.error += 2 * minor;
+                return (at, s.start_error, false);
+            }
+            s.at += short;
+            s.error -= 2 * major;
+            if self.mirror != right {
+                at += short - long;
+            }
+            if self.flip != right {
+                let before = s.start_error;
+                s.start_error -= 2 * minor;
+                if s.start_error <= -major {
+                    s.start_error += 2 * major;
+                    return (at, before, true);
+                }
+            } else {
+                s.start_error += 2 * minor;
+                if s.start_error > major {
+                    s.start_error -= 2 * major;
+                    return (at, s.start_error, true);
+                }
+            }
+        }
+    }
+
+    /// The next parallel, alternating between the sides.
+    fn parallel(&mut self) -> Option<Parallel> {
+        if self.thickness.0.pow(2) > self.thickness.1 {
+            return None;
+        }
+        let (at, error, short) = self.advance(self.next);
+        self.next ^= 1;
+        self.thickness.0 += 2 * if short { self.delta.1 } else { self.delta.0 };
+        Some(Parallel {
+            at,
+            error,
+            left: self.length - u32::from(short),
+        })
+    }
+
+    /// The next pixel of `parallel`.
+    #[inline(always)]
+    fn pixel(&self, parallel: &mut Parallel) -> Option<Point> {
+        parallel.left = parallel.left.checked_sub(1)?;
+        if parallel.error > self.delta.0 {
+            parallel.at += self.along.1;
+            parallel.error -= 2 * self.delta.0;
+        }
+        let at = parallel.at;
+        parallel.at += self.along.0;
+        parallel.error += 2 * self.delta.1;
+        Some(at)
     }
 }
 
@@ -1635,25 +1808,39 @@ impl ArcBandRows {
 /// columns and to their right.
 #[inline(never)]
 fn segment_mask(
-    line: &Line,
+    (p, q): (Point, Point),
     width: u32,
     band: &ArcBandRows,
     left: i32,
     mask: &mut [u32; BAND_ROWS],
 ) -> (bool, bool) {
     let (mut lower, mut higher) = (false, false);
-    // The colour is not used: only where the pixels are.
-    let style = PrimitiveStyle::with_stroke(embedded_graphics::pixelcolor::BinaryColor::On, width);
-    for Pixel(at, _) in line.into_styled(style).pixels() {
-        if let Some((row, column)) = band.cell(at) {
-            // Cache columns are below `MAX_BAND_WIDTH`.
-            let column = column as i32 - left;
-            if column < 0 {
-                lower = true;
-            } else if column >= MASK_COLUMNS as i32 {
-                higher = true;
-            } else {
-                mask[row] |= 1 << column;
+    let mut line = ThickLine::new(p, q, width);
+    let down = q.y >= p.y;
+    // Rows a parallel covers after its first, at most.
+    let height = (q.y - p.y).abs() + 1;
+    while let Some(mut parallel) = line.parallel() {
+        // Leave out the parallels that end before the band, and stop at the
+        // first pixel behind it.
+        let y = parallel.at.y;
+        if (down && y + height < band.rows.0) || (!down && y - height > band.rows.1) {
+            continue;
+        }
+        while let Some(at) = line.pixel(&mut parallel) {
+            if at.y < band.rows.0 || at.y > band.rows.1 {
+                if (at.y > band.rows.1) == down {
+                    break;
+                }
+            } else if at.x >= band.columns.0 && at.x <= band.columns.1 {
+                // Cache columns are below `MAX_BAND_WIDTH`.
+                let column = at.x.wrapping_sub(band.columns.0) - left;
+                if column < 0 {
+                    lower = true;
+                } else if column >= MASK_COLUMNS as i32 {
+                    higher = true;
+                } else {
+                    mask[(at.y - band.top) as usize] |= 1 << column;
+                }
             }
         }
     }
@@ -1825,7 +2012,29 @@ fn stroke_width(width: u32, start: Point, end: Point) -> u32 {
     let dy = end.y as i64 - start.y as i64;
     // A zero-length line is stroked as a line of length 1.
     let length2 = ((dx * dx + dy * dy) as u64).max(1);
-    width.min((isqrt(i32::MAX as u64 / 4 / length2) as u32).saturating_sub(1))
+    // Divided in `u32`: a longer line gets no width at all.
+    const LIMIT: u32 = i32::MAX as u32 / 4;
+    if length2 > LIMIT as u64 {
+        return 0;
+    }
+    // The usual stroke is far below the limit: no square root for it.
+    // `width + 1 <= isqrt(LIMIT / length2)` when its square times `length2`
+    // is at most `LIMIT`.
+    let wide = width as u64 + 1;
+    if wide <= 0xffff && wide * wide * length2 <= LIMIT as u64 {
+        return width;
+    }
+    width.min(isqrt_u32(LIMIT / length2 as u32).saturating_sub(1))
+}
+
+/// How far, at most, the pixels of a thick line of `width` lie outside the
+/// box around its ends.
+///
+/// Half the width, plus the rounding of the parallels: it adds up to more
+/// than a pixel or two on short lines hundreds of pixels wide.
+#[inline]
+fn stroke_reach(width: u32) -> i32 {
+    (width / 2 + width / 16 + 2) as i32
 }
 
 /// One ring section for the span fill: its radial limits and its edges as
@@ -1920,7 +2129,7 @@ impl<C: Copy> ArcBand<C> {
 /// before the [`crate::math::Math`] backend's `cos`/`sin` are called, where every backend
 /// is accurate; an angle on an axis gives an exact axis vector.
 fn direction(degrees: f32) -> (i32, i32) {
-    let mut a = degrees % 360.0;
+    let mut a = rem_360(degrees);
     if a < 0.0 {
         a += 360.0;
     }
@@ -1948,6 +2157,36 @@ fn direction(degrees: f32) -> (i32, i32) {
         round_i32(x * DIRECTION_SCALE),
         round_i32(y * DIRECTION_SCALE),
     )
+}
+
+/// `degrees % 360.0` for finite `degrees`, to the bit; NaN otherwise.
+///
+/// The operator links the compiler's `fmodf` and, for it, a 64-bit division:
+/// about 1.5 KB on a Cortex-M0. Every step here is exact: `step` is 360
+/// times a power of two, and a subtraction of two floats within a factor of
+/// two of each other does not round.
+fn rem_360(degrees: f32) -> f32 {
+    if !degrees.is_finite() {
+        return f32::NAN;
+    }
+    let mut rest = degrees.abs();
+    if rest >= 360.0 {
+        let mut step = 360.0;
+        while step <= rest * 0.5 {
+            step *= 2.0;
+        }
+        while step >= 360.0 {
+            if rest >= step {
+                rest -= step;
+            }
+            step *= 0.5;
+        }
+    }
+    if degrees.is_sign_negative() {
+        -rest
+    } else {
+        rest
+    }
 }
 
 /// Offset `(length * cos, length * sin)` of a point `length` pixels from the
@@ -2050,12 +2289,39 @@ fn round_i32(v: f32) -> i32 {
 }
 
 /// Integer square root: the largest `n` with `n * n <= v`.
+///
+/// Only the tests ask for 64 bits: every value the gauge needs fits in
+/// `u32` and goes to [`isqrt_u32`] directly, which divides in 32 bits (a
+/// 64-bit division is a kilobyte of code on a Cortex-M0). A larger value is
+/// done digit by digit, with shifts and subtractions only.
+#[cfg(test)]
 fn isqrt(v: u64) -> u64 {
+    if let Ok(v) = u32::try_from(v) {
+        return isqrt_u32(v) as u64;
+    }
+    let mut rest = v;
+    let mut root = 0;
+    // The highest power of four at or below `v`.
+    let mut bit = 1u64 << ((63 - v.leading_zeros()) & !1);
+    while bit != 0 {
+        if rest >= root + bit {
+            rest -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    root
+}
+
+/// Integer square root: the largest `n` with `n * n <= v`.
+fn isqrt_u32(v: u32) -> u32 {
     if v < 2 {
         return v;
     }
     // Newton's method from an upper bound; converges from above.
-    let mut x = 1u64 << (64 - v.leading_zeros()).div_ceil(2);
+    let mut x = 1u32 << (32 - v.leading_zeros()).div_ceil(2);
     loop {
         let next = (x + v / x) / 2;
         if next >= x {
@@ -2068,7 +2334,41 @@ fn isqrt(v: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::{pixelcolor::Rgb565, primitives::Line};
+
+    /// A [`ThickLine`] has the pixels of the styled `Line`, in its order.
+    fn check_thick_line(p: Point, q: Point, width: u32) {
+        let style = PrimitiveStyle::with_stroke(Rgb565::RED, width);
+        let mut expected = Line::new(p, q).into_styled(style).pixels();
+        let mut line = ThickLine::new(p, q, width);
+        while let Some(mut parallel) = line.parallel() {
+            while let Some(at) = line.pixel(&mut parallel) {
+                let next = expected.next().map(|pixel| pixel.0);
+                assert_eq!(Some(at), next, "{p:?}-{q:?} width {width}");
+            }
+        }
+        assert_eq!(expected.next(), None, "{p:?}-{q:?} width {width}");
+    }
+
+    #[test]
+    fn test_thick_line_matches_embedded_graphics() {
+        let p = Point::new(3, -5);
+        for dx in -12..=12 {
+            for dy in -12..=12 {
+                for width in 0..=20 {
+                    check_thick_line(p, p + Point::new(dx, dy), width);
+                }
+            }
+        }
+        // Long lines, up to the widest stroke the gauge asks for.
+        for d in [(500, 3), (-499, 250), (77, -900), (-640, -641), (0, 1000)] {
+            let q = p + Point::new(d.0, d.1);
+            for width in [1, 2, 7, 1000] {
+                check_thick_line(p, q, stroke_width(width, p, q));
+            }
+        }
+        check_thick_line(p, p, stroke_width(u32::MAX, p, p).min(3000));
+    }
 
     #[test]
     fn test_gauge_chart_creation() {
@@ -2590,9 +2890,29 @@ mod tests {
         }
 
         /// What the segment skipping in `arc_stroke_band` relies on: a thick
-        /// line stays within its width plus 2 of the box around its ends.
+        /// line stays within [`stroke_reach`] of the box around its ends.
         #[test]
-        fn test_thick_line_stays_within_its_width_of_its_ends() {
+        fn test_thick_line_stays_within_its_reach_of_its_ends() {
+            let check = |p: Point, q: Point, width: u32| {
+                let margin = stroke_reach(width);
+                let style = PrimitiveStyle::with_stroke(Rgb565::RED, width);
+                for Pixel(at, _) in Line::new(p, q).into_styled(style).pixels() {
+                    assert!(
+                        at.x >= p.x.min(q.x) - margin
+                            && at.x <= p.x.max(q.x) + margin
+                            && at.y >= p.y.min(q.y) - margin
+                            && at.y <= p.y.max(q.y) + margin,
+                        "{p:?}-{q:?} width {width}: pixel {at:?}"
+                    );
+                }
+            };
+            // The rounding is largest on short lines with wide strokes.
+            for d in [(1, -3), (1, 3), (-1, 3), (3, 1), (-3, -1), (1, -2), (2, -5)] {
+                for width in (1..=8000).step_by(389) {
+                    let q = Point::new(d.0, d.1);
+                    check(Point::zero(), q, stroke_width(width, Point::zero(), q));
+                }
+            }
             let mut seed = 12_345u32;
             let mut next = |n: u32| {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -2607,17 +2927,7 @@ mod tests {
                     _ => p + Point::new(next(120) as i32 - 60, next(120) as i32 - 60),
                 };
                 let width = next(50) + 1;
-                let margin = width as i32 + 2;
-                let style = PrimitiveStyle::with_stroke(Rgb565::RED, width);
-                for Pixel(at, _) in Line::new(p, q).into_styled(style).pixels() {
-                    assert!(
-                        at.x >= p.x.min(q.x) - margin
-                            && at.x <= p.x.max(q.x) + margin
-                            && at.y >= p.y.min(q.y) - margin
-                            && at.y <= p.y.max(q.y) + margin,
-                        "{p:?}-{q:?} width {width}: pixel {at:?}"
-                    );
-                }
+                check(p, q, width);
             }
         }
 
