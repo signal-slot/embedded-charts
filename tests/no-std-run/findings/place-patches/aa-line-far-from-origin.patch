@@ -1,0 +1,47 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index f78e50c..0d670a3 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1076,14 +1076,23 @@ where
+         // Anti-aliased lines always follow the raw data points.
+         #[cfg(feature = "anti-aliasing")]
+         if let Some(aa) = anti_alias {
++            // Relative to the viewport: far from the origin an `f32` has too
++            // few bits left for the fraction of a pixel.
++            // A target at the end of the `i32` range cannot be moved.
++            let first = target.bounding_box().top_left;
++            let origin = Some(viewport.top_left)
++                .filter(|o| first.x.checked_sub(o.x).is_some())
++                .filter(|o| first.y.checked_sub(o.y).is_some())
++                .unwrap_or_default();
++            let local = Rectangle::new(viewport.top_left - origin, viewport.size);
+             crate::render::aa::draw_aa_polyline_iter(
+                 points
+                     .iter()
+-                    .map(|p| self.transform_point_f32(p, &data_bounds, viewport)),
++                    .map(|p| self.transform_point_f32(p, &data_bounds, local)),
+                 self.style.line_width as f32,
+                 self.style.line_color,
+                 aa,
+-                target,
++                &mut target.translated(origin),
+             )
+             .map_err(|_| ChartError::RenderingError)?;
+         }
+diff --git a/tests/aa_clipped_targets.rs b/tests/aa_clipped_targets.rs
+index b008e9a..f750494 100644
+--- a/tests/aa_clipped_targets.rs
++++ b/tests/aa_clipped_targets.rs
+@@ -361,9 +361,9 @@ mod aa {
+             240,
+             |v| line_rgb565(v, true, false),
+             [
+-                0x7b97dcf7e0136f0d, // plain
+-                0xeaca9c4d49239165, // clipped
+-                0x6e074db6a6f6d9c5, // translated
++                0xb866b3d8a1d24275, // plain
++                0x1ef8fca152a3d25d, // clipped
++                0x0f0b940931be350d, // translated
+             ],
+         );
+     }

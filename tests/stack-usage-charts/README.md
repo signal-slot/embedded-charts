@@ -52,6 +52,9 @@ any scenario has `ok=false`. Peak stack includes the data built on the stack.
 | `legendaxesgrid` | `LineChart` (32 points) with two `LinearAxis`, a `GridSystem` (16 px lines) and a 3-entry `DefaultLegend` drawn by `DefaultLegendRenderer` |
 | `legendonly`, `axesonly`, `gridonly` | The `legendaxesgrid` chart (same 32 points, axes, grid and legend parameters) with only the legend, only the two axes or only the grid, to split the combined stack use by part |
 | `partsplain`, `legendonly`, `axesonly`, `gridonly`, `partsall` | Run from a second image (`--features parts`): the `legendaxesgrid` chart (same 32 points, axes, grid and legend parameters) with no part, only the legend, only the two axes, only the grid, and all three. They are a separate image because sharing one `LineChart::draw` with `legendaxesgrid` changes how LTO inlines it and moves that row; compare the five rows with each other, not with `legendaxesgrid` |
+| `linetickgrid`, `linedatagrid` | The `legendaxesgrid` chart without its legend and with a tick-based grid, or a grid with a line every 10 (y) and 8 (x) data units, instead of the 16 px one |
+| `scattertickgrid` | The `scatter32` chart with the same axes and a tick-based grid |
+| `stackedbarinplace`, `stackedlineinplace` | The `stackedbar3x6` and `stackedline3x16` charts, with the data filled in place and the chart kept in memory. The row starts at the draw call, see the notes |
 | `dashboard2x2` | `SimpleDashboard::new(2, 2, 2)`: line, scatter, gauge (radius 12) and heatmap, one per quadrant |
 
 Notes:
@@ -65,6 +68,19 @@ Notes:
   alone is far above the board's 24 KiB RAM. `stackedbar3x6` and
   `stackedline3x16` do not fit on the board; they are measured on the
   model's 64 KiB.
+- `stackedbar3x6` and `stackedline3x16` take their data from `stacked_data`,
+  which returns it by value, and their peak is well above that of the draw
+  call: 1 KB more in a non-inlined function called by the bar chart's draw
+  does not move `stackedbar3x6`. The two `inplace` rows paint the stack again
+  before the draw call, so they cover the data, the chart and the drawing
+  code. Filling the data and building the chart need more than that; the
+  script prints this peak below the table, and `--max` does not check it. A
+  whole program needs the larger of the two.
+- The rows from `linetickgrid` to `stackedlineinplace` run in an image of
+  their own (a cargo feature with the scenario's name), and `--frames` does
+  not list the frames of these images. With the three grid scenarios in one
+  image their rows were 1136 to 1984 bytes higher on stable (696 to 1432 with
+  1.88.0), because LTO inlines the chart code differently.
 - The dashboard scenario uses `SimpleDashboard`, which only computes
   viewports and needs no allocator. The `DrawTargetWrapper`/panel types in
   `src/dashboard/panel.rs` and `panel_simple.rs` use `Box` and are not
@@ -85,6 +101,22 @@ allocator. Built for `thumbv8m.main-none-eabi` with the board's profile
 run on QEMU `mps2-an505` (Cortex-M33) with 64 KiB RAM. The free stack is
 painted with `0xA5A5A5A5` before each scenario and scanned afterwards;
 SysTick is off. Painting measures the stack the run used, not a static bound.
+
+## Grid and in-place stacked rows
+
+Measured with `scripts/stack_usage_charts.sh` on main at `b68169e` with these
+scenarios added, floating-point backend, QEMU 8.2.2 (`mps2-an505`). These are
+figures from QEMU, not from a board.
+
+| Scenario | rustc 1.100.1 | rustc 1.88.0 | Frame FNV-1a | Lit pixels |
+|---|---:|---:|---|---:|
+| `linetickgrid` | 3864 | 4312 | dca69d28 | 1362 |
+| `linedatagrid` | 3864 | 4312 | 0b725ff0 | 1606 |
+| `scattertickgrid` | 3920 | 4736 | b5a3758c | 1242 |
+| `stackedbarinplace` | 17496 | 17372 | 09515dbc | 2412 |
+| `stackedlineinplace` | 18072 | 18024 | 06baf102 | 3837 |
+| *Setup before the draw call, bars* | 19524 | 19532 | | |
+| *Setup before the draw call, lines* | 19828 | 19820 | | |
 
 ## Baseline
 

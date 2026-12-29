@@ -1,11 +1,11 @@
 diff --git a/src/chart/pie.rs b/src/chart/pie.rs
-index 307b773..6460b63 100644
+index e59e86b..401f722 100644
 --- a/src/chart/pie.rs
 +++ b/src/chart/pie.rs
-@@ -1205,6 +1205,10 @@ where
+@@ -1274,6 +1274,10 @@ where
+             } else {
+                 black
              };
- 
-             let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
 +            // A local copy: a pointer into the chart that reaches code which
 +            // is not inlined keeps a title that is never set from being
 +            // optimised away, and with it the text code and the font.
@@ -13,7 +13,7 @@ index 307b773..6460b63 100644
              let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
  
              let title_x = viewport
-@@ -1214,7 +1218,7 @@ where
+@@ -1283,7 +1287,7 @@ where
              let title_y = viewport.top_left.y.saturating_add(15);
  
              Text::with_alignment(
@@ -22,7 +22,7 @@ index 307b773..6460b63 100644
                  Point::new(title_x, title_y),
                  text_style,
                  Alignment::Center,
-@@ -1305,14 +1309,15 @@ where
+@@ -1378,14 +1382,15 @@ where
      }
  
      /// Set slice colors

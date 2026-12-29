@@ -55,12 +55,17 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join(name), text).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
-    // The other targets get their linker arguments from .cargo/config.toml.
+    // The other targets get their linker arguments from .cargo/config.toml
+    // (thumbv8m.main-none-eabi: see below).
     // Xtensa (opt-in, check-xtensa.sh) has its entry point in common.rs, so
     // gcc's start files stay out.
     if arch == "xtensa" {
         println!("cargo:rustc-link-arg-bins=-Txtensa-link.x");
         println!("cargo:rustc-link-arg-bins=-nostartfiles");
+    }
+    // Not in .cargo/config.toml, see there.
+    if env::var("TARGET").unwrap() == "thumbv8m.main-none-eabi" {
+        println!("cargo:rustc-link-arg-bins=-Tlink.x");
     }
     println!("cargo:rerun-if-changed=build.rs");
 }

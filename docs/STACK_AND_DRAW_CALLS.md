@@ -130,6 +130,10 @@ the values named for those charts here.
 Last, fa774ab (gauge stack trim) lowered the gauge and dashboard peaks; the
 gauge and dashboard stack figures, on all five backends, and the gauge frame
 list below were re-measured at f98d579 and replace the ones named above.
+All stack figures (not the draw-call counts) were then re-measured at
+016a373, built with rustc 1.100.1 and run on QEMU 8.2.2: the values given
+for 016a373 below replace any earlier ones, and the differences from the
+earlier figures were not broken down by commit.
 
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
@@ -140,37 +144,68 @@ data size). The painted peak jitters by a few tens of bytes when LTO
 inlines differently (error bars read 4404, 4444 and 4452 in three builds of
 unrelated code), so read differences under about 50 bytes as noise.
 
+### Re-run at d28c17c
+
+The tables below are dated by the commits they name, and the library has
+changed since. At d28c17c (rustc 1.100.1, QEMU 8.2.2, `floating-point` only)
+these values differ from the "after" columns; the causes were not bisected.
+
+Peak stack (bytes, `scripts/stack_usage_charts.sh`):
+
+| Scenario | table below | d28c17c |
+|---|---:|---:|
+| gauge | 2100 | 2092 |
+| scatter | 3624 | 3696 |
+| stacked bars | 36556 | 36564 |
+| stacked lines/area | 36580 | 36620 |
+| curve | 7060 | 6100 |
+| box plot | 496 | 560 |
+| error bars | 4340 | 4492 |
+| line + axes + grid + legend | 4104 | 4368 |
+| parts: line chart alone | 3764 | 3756 |
+| parts: line + legend only | 3812 | 4032 |
+| parts: line + axes only | 3976 | 3960 |
+
+Heatmap (584), dashboard (4444) and the two parts rows with a grid (5008 and
+5048) are unchanged. Two frames differ from the hashes named in this document
+and in `tests/stack-usage-charts/README.md`: curve is `30965fd5` (230 lit
+pixels) and stacked lines is `06baf102` (3837).
+
+Draw calls (`chart_draw_call_counts`): stacked bars fill 51300 pixels (table:
+51525); stacked lines make 1984 calls, 1969 of them `fill_solid` with 59708
+pixels (table: 1937, 1922 and 58038); the curve sends 165 `draw_iter` pixels
+(table: 171). Every other row is unchanged.
+
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
-"Peak after" is the value of a fresh `scripts/stack_usage_charts.sh` run on
-the tip that contains the harness scoping f763699 and the parts-ELF
-`--frames` change b3db1ac. Rows that moved against the 6531b89 values
-(error bars -112 B, dashboard -24 B, combined legend row -716 B) moved
-because the harness now scopes its temporaries in inner blocks; the change
-is in the harness (`tests/stack-usage-charts`), not in the library. The
-stacked rows are unchanged since c3317c5.
+"Peak after" is the value of a `scripts/stack_usage_charts.sh` run at
+016a373 with rustc 1.100.1 (QEMU emulator, not a board). The harness scoping
+f763699 had earlier lowered the error bars (-112 B), dashboard (-24 B) and
+combined legend (-716 B) rows against their 6531b89 values: it scopes the
+harness temporaries in inner blocks, a change in
+`tests/stack-usage-charts`, not in the library.
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
-| gauge (semicircle, 3 zones) | 1620 | 2100 | 1608 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
-| scatter (32 points) | 7532 | 3624 | 2560 | measured only by this plan; `scatter.rs` was changed by another plan, and the peak fell from 7532 B to 3624 B (7ca8490). The collision buffer was shrunk earlier by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG) |
-| stacked bars (3x6) | 36420 | 36556 | 19504 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
-| stacked lines/area (3x16) | 53724 | 36580 | 19528 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
-| curve (16 points) | 7108 | 7060 | 6040 | measured only |
+| gauge (semicircle, 3 zones) | 1620 | 2092 | 1600 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
+| scatter (32 points) | 7532 | 3696 | 2632 | measured only by this plan; `scatter.rs` was changed by another plan, and the peak fell from 7532 B to 3624 B (7ca8490; 3696 B at 016a373). The collision buffer was shrunk earlier by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG) |
+| stacked bars (3x6) | 36420 | 36564 | 19512 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
+| stacked lines/area (3x16) | 53724 | 36620 | 19568 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
+| curve (16 points) | 7108 | 6100 | 5080 | measured only; 7060 B at 7ca8490 |
 | heatmap (8x4) | 616 | 584 | 472 | min/max resolved once per draw (52aa059); -40 B then (616 -> 576), 584 at 7ca8490 (+8 B, within noise) |
-| box plot (5 categories) | 464 | 496 | 372 | already optimal; +32 B against the 6531b89 value is noise-level jitter, not a library change |
-| error bars (8 points over a line) | 4444 | 4340 | 4292 | before = e052dd3^; 4452 at 6531b89, -112 B from the harness scoping f763699 (not the library); the chart's own frames are small (below) |
-| line + axes + grid + 3-entry legend | 4820 | 4104 | 2012 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); 4104 measured at the tip after the scoping and the parts-ELF change (4112 at 7ed242d, same within noise). The -600 B against 4712 is the harness scoping f763699 (the scenario's data, chart and legend temporaries moved into inner blocks; no library code and no scenario draw changed), not the dashed-grid fill 7ed242d, which leaves this scenario's peak and frame hash (cd32200d) unchanged: 4664 B at e15fc90 just before the scoping, 4112 B both at eba775b just before the fill and at 7ed242d, 4104 B in the final run |
-| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 4444 | n/a | `SimpleDashboard` itself is about 184 B; 7756 before the 7ca8490 re-run, which includes the scatter and gauge changes (the drop was not broken down). fa774ab (gauge stack trim) took it from 4604 to 4436 B; it reads 4444 B at f98d579 |
+| box plot (5 categories) | 464 | 560 | 436 | already optimal in draw calls; 496 B at 7ca8490, 560 B at 016a373 (+64 B, more than the ~50 B noise band) |
+| error bars (8 points over a line) | 4444 | 4492 | 4444 | before = e052dd3^; 4452 at 6531b89, 4340 B after -112 B from the harness scoping f763699 (not the library), 4492 B at 016a373; the chart's own frames are small (below) |
+| line + axes + grid + 3-entry legend | 4820 | 4368 | 2276 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); 4104 measured after the scoping and the parts-ELF change (4112 at 7ed242d, same within noise). The -600 B against 4712 is the harness scoping f763699 (the scenario's data, chart and legend temporaries moved into inner blocks; no library code and no scenario draw changed), not the dashed-grid fill 7ed242d, which leaves this scenario's peak and frame hash (cd32200d) unchanged: 4664 B at e15fc90 just before the scoping, 4112 B both at eba775b just before the fill and at 7ed242d, 4104 B in the last run of that edition; 4368 B at 016a373 |
+| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 4444 | n/a | `SimpleDashboard` itself is about 184 B; 7756 before the 7ca8490 re-run, which includes the scatter and gauge changes (the drop was not broken down). fa774ab (gauge stack trim) took it from 4604 to 4436 B; it reads 4444 B at f98d579 and at 016a373 |
 
 The same run also reports the parts scenarios from a second image, so the
 cost of each part can be read separately:
 
-| Parts scenario (line chart of 32 points) | peak at 67e36b0 | peak at 6531b89 | peak, scoped harness (tip) |
+| Parts scenario (line chart of 32 points) | peak at 67e36b0 | peak at 6531b89 | peak, scoped harness (016a373) |
 |---|---:|---:|---:|
-| line chart alone | 3812 | 3812 | 3764 |
-| plus legend only | 4428 | 4428 | 3812 |
-| plus axes only | 4024 | 4024 | 3976 |
+| line chart alone | 3812 | 3812 | 3756 |
+| plus legend only | 4428 | 4428 | 4032 |
+| plus axes only | 4024 | 4024 | 3960 |
 | plus grid only | 5376 | 5704 | 5008 |
 | axes, grid and legend together | 5504 | 5760 | 5048 |
 
@@ -183,12 +218,13 @@ not in the library: the grid change between the two commits, 4793f71
 tip the same scenarios measure 5008 B and 5048 B (frame hashes b13a8d9a and
 cd32200d, identical before and after the dashed-grid fill 7ed242d, so the
 fill changes neither peak nor pixels: they draw solid grid lines). They
-measured 5704 B and 5760 B at e15fc90, just before the scoping. The three
-non-grid rows are re-measured in the same run: 3764 B, 3812 B and 3976 B
-(legend only moves most, -616 B, for the same reason; the line-alone and
-axes-only rows are within the ~50 B noise band of their old values, their
-peak being inside the library draw). The combined scenario of the main
-image moved 4712 B -> 4104 B for the same reason.
+measured 5704 B and 5760 B at e15fc90, just before the scoping. When the
+harness was scoped, the three non-grid rows read 3764 B, 3812 B and 3976 B
+(legend only moved most, -616 B, for the same reason; the line-alone and
+axes-only rows stayed within the ~50 B noise band, their peak being inside
+the library draw), and the combined scenario of the main image moved
+4712 B -> 4104 B. At 016a373 the three non-grid rows read 3756 B, 4032 B and
+3960 B (legend only +220 B) and the combined scenario 4368 B.
 
 `scripts/stack_usage_charts.sh --frames` now also lists the largest frames
 of the parts ELF, where the grid scenarios live: `draw_line_parts` is
@@ -196,15 +232,15 @@ of the parts ELF, where the grid scenarios live: `draw_line_parts` is
 grid only, 3200 B with the legend only, 3160 B with the axes only and
 3152 B for the plain line chart; `GridBuilder::build` is 1064 B.
 
-Frames of `draw_error_bars` (3680 B) and `draw_dashboard` (3416 B) were
-broken down by the errbar-dashboard-frames work: `src/chart/error_bar.rs`
+Frames of `draw_error_bars` (3848 B at 016a373) and `draw_dashboard`
+(3432 B) were broken down by the errbar-dashboard-frames work: `src/chart/error_bar.rs`
 and `src/dashboard` hold no stack temporary worth removing. The rest of
 those frames is the harness `Series` capacity (2092 B) and the sizes of
 `LineChart` and `GridSystem`, which belong to other plans.
 
 The styled `Line` fallback in `draw_error_bars` (lines that are not
 axis-aligned) was also checked as a source of that frame and is not the
-cause: `errorbars8` stays at 4340 B. A read-only audit of the static stack
+cause: `errorbars8` did not move (4340 B then, 4492 B at 016a373). A read-only audit of the static stack
 frames (`static-frames-audit`) found that heatmap, box plot, legend and
 dashboard code need no change.
 
@@ -215,80 +251,79 @@ Two scenarios need more stack than the whole RAM of the 24 KiB
 
 | Scenario | peak | data it holds | beyond data |
 |---|---:|---:|---:|
-| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 36580 (53724 at 6531b89) | 17052 | 19528 |
-| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36556 (36420 at 6531b89) | 17052 | 19504 |
+| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 36620 (53724 at 6531b89) | 17052 | 19568 |
+| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36564 (36420 at 6531b89) | 17052 | 19512 |
 
 Most of it is the data they hold: the 17052 B stacked data set is built
-on the scenario's stack by `stacked_data` (19216 B frame), and the draw
-frames add 17328 B (`draw_stacked_lines`, was 34472 B at 6531b89) and
-17304 B (`draw_stacked_bars`) at c3317c5. The stacked clamp/overflow fixes
-shrank `draw_stacked_lines` by exactly the 17144 B the scenario peak
-dropped. What the frames hold beyond the data set was not broken down
-here. `stacked.rs` belongs to #709, so this plan measures these two and
-does not change them. Every other scenario stays under 8 KiB; the next
-largest are the curve (7060 B), the line + grid parts scenarios (up to
-5048 B), at 7ca8490, and the dashboard (4444 B at f98d579).
+on the scenario's stack by `stacked_data` (19224 B frame), and the draw
+frames are 17360 B (`draw_stacked_lines`, was 34472 B at 6531b89) and
+17304 B (`draw_stacked_bars`) at 016a373. The stacked clamp/overflow fixes
+shrank the `draw_stacked_lines` frame by exactly the 17144 B the scenario
+peak dropped at c3317c5. What the frames hold beyond the data set was not
+broken down here. `stacked.rs` belongs to #709, so this plan measures these
+two and does not change them. Every other scenario stays under 8 KiB; at
+016a373 the next largest are the curve (6100 B), the line + grid parts
+scenarios (up to 5048 B), the error bars (4492 B), the dashboard (4444 B)
+and the combined line + axes + grid + legend scenario (4368 B).
 
-Largest frames of the firmware (`--frames 14`, push + `sub sp` of the
-prologue, listed before 7ca8490 and not re-listed since; LTO inlines chart draws into the scenario functions), re-run on
-the tip (the stacked and scatter frames are as at c3317c5): 19216 `stacked_data`, 17328 `draw_stacked_lines` (34472 at
-6531b89), 17304 `draw_stacked_bars` (17168), 6320
-`ScatterChart::draw_with_collisions` (10424 before c34eb98), 3288
-`draw_legend_axes_grid` (3832 before the harness scoping), 3680 `draw_error_bars` (3728), 3416 `draw_dashboard` (3440), 3232
-`curve::draw_curve`, 3192 `draw_scatter`, 3176 `draw_curve` (the scenario
-function), 2216 `ScatterChart::draw`, 2088 `StaticDataSeries::iter`, 1088
-`draw_gauge`, 1088 `main`. `LineChart::draw_smoothed` was 12464 B and
+Largest frames of the firmware at 016a373 (`--frames 14`, push + `sub sp` of
+the prologue; LTO inlines chart draws into the scenario functions): 19224
+`stacked_data`, 17360 `draw_stacked_lines` (34472 at 6531b89), 17304
+`draw_stacked_bars` (17168), 4296 `ScatterChart::draw_with_collisions`
+(10424 before c34eb98), 3848 `draw_error_bars`, 3568
+`draw_legend_axes_grid` (3832 before the harness scoping), 3432
+`draw_dashboard`, 3216 `draw_curve` (the scenario function), 3192
+`draw_scatter`, 2216 `curve::draw_curve`, 1088 `main`, 1080 `draw_gauge`,
+472 `GaugeChart::draw_arc_segments` and 464 `GaugeChart::draw_arcs_ring`.
+`LineChart::draw_smoothed` was 12464 B and
 `CurveInterpolator::linear_interpolation` 4192 B at 67e36b0; after 6531b89
 (another plan; the smoothed line is streamed instead of buffered)
-`draw_smoothed` is 264 B and `linear_interpolation` is no longer a frame
-of the firmware. No scenario peak changed with it: the scenarios here do
-not draw a smoothed `LineChart`.
+`draw_smoothed` was 264 B (328 B at 016a373) and `linear_interpolation` is no
+longer a frame of the firmware. No scenario peak changed with it: the
+scenarios here do not draw a smoothed `LineChart`.
 
 #### Stack use under the other math backends
 
 `scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
-with one math backend. All five backends were run once each on the same
-QEMU machine at 7ca8490; no run failed. The gauge and dashboard rows are from a
-later run of all five at f98d579 (after fa774ab). Peak stack per scenario (bytes;
-the parts rows come from the second, "parts" image of the same run).
+with one math backend. All five backends were run once each on QEMU
+`mps2-an505` (an emulator, not a board) at 016a373 with rustc 1.100.1; no run
+failed. Peak stack per scenario (bytes; the parts rows come from the second,
+"parts" image of the same run).
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
 |---|---:|---:|---:|---:|---:|
-| gauge (semicircle, 3 zones) | 2100 | 2084 | 2100 | 2084 | 2100 |
-| scatter (32 points) | 3624 | 3624 | 3624 | 3624 | 3624 |
-| stacked bars (3x6) | 36556 | 36556 | 36556 | 36556 | 36556 |
-| stacked lines/area (3x16) | 36580 | 36580 | 36580 | 36580 | 36580 |
-| curve (16 points) | 7060 | 7200 | 7060 | 7060 | 7060 |
+| gauge (semicircle, 3 zones) | 2092 | 2076 | 2092 | 2060 | 2092 |
+| scatter (32 points) | 3696 | 3696 | 3696 | 3696 | 3696 |
+| stacked bars (3x6) | 36564 | 36564 | 36564 | 36564 | 36564 |
+| stacked lines/area (3x16) | 36620 | 36620 | 36620 | 36620 | 36620 |
+| curve (16 points) | 6100 | 6232 | 6100 | 6100 | 6100 |
 | heatmap (8x4) | 584 | 584 | 584 | 584 | 584 |
-| box plot (5 categories) | 496 | 496 | 496 | 496 | 496 |
-| error bars (8 points) | 4340 | 4480 | 4340 | 4340 | 4340 |
-| line + axes + grid + legend | 4104 | 4128 | 4144 | 4208 | 4096 |
-| dashboard 2x2 | 4444 | 4428 | 4444 | 4428 | 4444 |
-| parts: line chart alone | 3772 | 3952 | 3772 | 3772 | 3772 |
-| parts: line + legend only | 3820 | 4000 | 3820 | 3820 | 3820 |
-| parts: line + axes only | 3976 | 4000 | 3976 | 4080 | 3968 |
+| box plot (5 categories) | 560 | 560 | 560 | 560 | 560 |
+| error bars (8 points) | 4492 | 4632 | 4492 | 4492 | 4492 |
+| line + axes + grid + legend | 4368 | 4368 | 4368 | 4368 | 4368 |
+| dashboard 2x2 | 4444 | 4428 | 4444 | 4412 | 4444 |
+| parts: line chart alone | 3756 | 3936 | 3756 | 3756 | 3756 |
+| parts: line + legend only | 4032 | 4032 | 4032 | 4032 | 4032 |
+| parts: line + axes only | 3960 | 3984 | 3960 | 3952 | 3960 |
 | parts: line + grid only | 5008 | 5008 | 5008 | 5008 | 5008 |
 | parts: line + axes + grid + legend | 5048 | 5048 | 5048 | 5048 | 5048 |
 
-The backends differ by at most a few hundred bytes. `integer-math` and
-`libm-math` match `floating-point` on every scenario except the combined
-line + axes + grid + legend one (`integer-math` +40 B, `libm-math` -8 B) and
-the parts axes-only one (`libm-math` -8 B). `cordic-math` adds at most
-+104 B (the combined and parts axes-only scenarios, +2.5% and +2.6%).
-`fixed-point` adds at most +180 B: +140 B on the curve (+2.0%) and error bars
-(+3.2%), and +180 B on the parts line-alone and line+legend scenarios
-(+4.8% and +4.7%). On the gauge and dashboard both are 16 B *below*
-`floating-point` (at f98d579). The frame hashes do not all agree. The gauge frame hash
+The backends differ by at most 180 B. `integer-math` and `libm-math` match
+`floating-point` on every scenario. `cordic-math` is never higher: it is 32 B
+lower on the gauge and dashboard and 8 B lower on the parts axes-only one.
+`fixed-point` adds at most +180 B, on the parts line-alone scenario (+4.8%),
++140 B on error bars (+3.1%), +132 B on the curve (+2.2%) and +24 B on the
+parts axes-only one; on the gauge and dashboard it is 16 B *below*
+`floating-point`. The frame hashes do not all agree. The gauge frame hash
 is *not* the same on all five backends: `floating-point` `b08b2c61` (677 lit
 pixels), `libm-math` and `integer-math` `b85952d8` (674), `fixed-point`
-`fd9a487f` (671) and `cordic-math` `b9a54fdd` (667). The dashboard hash is
-`918a1b9a` under `floating-point` and `libm-math`, `a5ea555a` under
+`37969f45` (657) and `cordic-math` `b9a54fdd` (667). The dashboard hash is
+`918a1b9a` under `floating-point` and `libm-math`, `cfa33ea6` under
 `fixed-point`, `5a2a927a` under `cordic-math` and `dd0c75ae` under
-`integer-math`. The curve differs under `fixed-point` (`d41f175f`) and
-`integer-math` (`72d8a937`) from the other three (`9f2f929b`), and
-`integer-math` also renders the line-based parts and combined scenarios with
-its own rounding. Scatter, the stacked charts, heatmap, box plot and error
-bars have the same frame hash on all five.
+`integer-math`. The curve differs under `integer-math` (`407da36c`) from the
+other four (`30965fd5`), and `integer-math` also renders the line-based parts
+and combined scenarios with its own rounding. Scatter, the stacked charts,
+heatmap, box plot and error bars have the same frame hash on all five.
 
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
@@ -528,17 +563,17 @@ hide in any of them.
   cache of up to four runs per row (plus the carry state of the groups a
   later band repeats, cbe359b), an arc end point's sine and cosine are
   computed about 4.3 times as often as in 0.4.0, and the needle's strokes
-  are rasterised into their per-band mask about twice per band; the QEMU gauge scenario peaks at 2100 B on
-  `floating-point`, against 1620 B for the 0.4.0 Line-segment drawing,
+  are rasterised into their per-band mask about twice per band; the QEMU gauge scenario peaks at 2092 B on
+  `floating-point` (at 016a373), against 1620 B for the 0.4.0 Line-segment drawing,
   2044 B for the ring-span stage, 2260 B at gauge-exact-arcs and 2268 B
   before fa774ab. fa774ab inlines the arc-stroke walk into the band loop and
   makes the mask-to-cache copy, the segment check, the background fill and
   the needle's span fallback separate calls (`fixed-point` and `cordic-math`:
-  2292 -> 2084 B). The peak path on `floating-point` is 1088 B `draw_gauge`
+  2292 -> 2084 B). The peak path on `floating-point` is 1080 B `draw_gauge`
   (scenario function, with the chart inlined; it holds the builder and chart
   copies) -> 48 B `GaugeChart::draw` -> 472 B `draw_arc_segments` (456 B
-  under `fixed-point` and `cordic-math`) -> 208 B `segment_mask` -> 192 B
-  `ThickPoints::new` -> 92 B `next_parallel`, 2100 B in all. Other gauge
+  under `fixed-point`, 440 B under `cordic-math`) -> 208 B `segment_mask` -> 192 B
+  `ThickPoints::new` -> 92 B `next_parallel`, 2092 B in all. Other gauge
   frames at f98d579 (`--frames 90`): 464 B `draw_arcs_ring` (the fallback),
   312 B `draw_needle_strokes` (the needle's per-band mask raster), 232 B
   `draw_needle_spans`, 208 B `BandCache::new`, 176 B `draw_center_hub`,
@@ -563,8 +598,8 @@ hide in any of them.
 - **Scatter.** Measured only by this plan. 160 `fill_solid` calls for 32
   circles, no `draw_iter`. Its stack outlier was the 9216-byte collision
   buffer; c34eb98 (another plan) shrank it to 4096 B and the
-  `draw_with_collisions` frame went from 10424 B to 6320 B. What is left is
-  the 4 KiB buffer itself.
+  `draw_with_collisions` frame went from 10424 B to 6320 B. At 016a373 it is
+  4296 B, of which 4 KiB is the buffer.
 - **Stacked bars.** Measured only. 18 `fill_solid` calls / 51525 px, no
   per-pixel work (pinned per backend by
   `tests/stacked_bar_backends_draw_calls.rs`). The stack figure is
@@ -574,8 +609,8 @@ hide in any of them.
   backend by `tests/stacked_line_backends_draw_calls.rs`, identical on all
   five backends.
 - **Curve.** Measured only. 56 `draw_iter` calls for 171 pixels at 128x64
-  (the curve is drawn through `draw_iter`); static frames: `draw_curve` 3232 B (about
-  3.3 KiB), the largest library frame on the curve path.
+  (the curve is drawn through `draw_iter`); static frames: `curve::draw_curve` 2216 B (about
+  2.2 KiB at 016a373), the largest library frame on the curve path.
 - **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
   per-pixel path.
 - **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
@@ -628,18 +663,18 @@ These were found while measuring and are not changed by this plan.
 - **Stacked per-row area fills and the scatter collision buffer (#709).**
   Stacked lines/area draw one `fill_solid` per row of each layer (1922 calls
   for a 3x6 chart). `ScatterChart::draw_with_collisions` held a 9216 B
-  buffer (frame 10424 B); it is now 4096 B (frame 6320 B, c34eb98), so what
+  buffer (frame 10424 B); it is now 4096 B (c34eb98; frame 4296 B at 016a373), so what
   remains is whether 256 entries is the right capacity. Both files belong
   to #709.
-- **Stacked data on the stack (#709).** `stackedline3x16` (36580 B at
-  c3317c5, 53724 B at 6531b89) and `stackedbar3x6` (36556 B) are the two
+- **Stacked data on the stack (#709).** `stackedline3x16` (36620 B at
+  016a373, 53724 B at 6531b89) and `stackedbar3x6` (36564 B) are the two
   scenarios over the 24 KiB RAM model, mostly the data they hold (see
   "Outliers that remain" above).
 - **Curve and line frames (#709).** The two frames named here before are
-  gone: `LineChart::draw_smoothed` went from 12464 B to 264 B and the
+  gone: `LineChart::draw_smoothed` went from 12464 B to 264 B (328 B at 016a373) and the
   4192 B `CurveInterpolator::linear_interpolation` frame no longer exists
-  (6531b89). What is left on the curve path is `draw_curve` at 3232 B, in
-  `curve.rs`.
+  (6531b89). What is left on the curve path is `draw_curve` at 2216 B (at
+  016a373), in `curve.rs`.
 - **Math-backend overflow sites.** The integer-math gauge scale error (a
   x1000 error at the needle and arrow-head ends, which panicked) is fixed
   by `gauge-integer-scale` (0c09897) and has its CHANGELOG line. The

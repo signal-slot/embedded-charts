@@ -3,6 +3,7 @@
 
 use embedded_charts::{
     animation::*,
+    axes::{AxisOrientation, AxisPosition, LinearAxis},
     chart::{Chart, ChartBuilder, ChartConfig, LineChart, MarkerShape, MarkerStyle},
     data::{DataPoint, DataSeries, Point2D, StaticDataSeries},
 };
@@ -59,7 +60,7 @@ fn animate_data_transition(
     title: &str,
 ) -> bool {
     let config = ChartConfig::default();
-    let viewport = Rectangle::new(Point::new(0, 0), Size::new(640, 480));
+    let viewport = Rectangle::new(Point::new(0, 30), Size::new(640, 400));
 
     // Create animator for the transition
     let animator = ChartAnimator::new(from_data.clone(), to_data.clone(), easing);
@@ -125,13 +126,43 @@ fn animate_data_transition(
 fn animate_reveal(
     display: &mut SimulatorDisplay<Rgb565>,
     window: &mut Window,
-    _chart: &LineChart<Rgb565>,
     data: &StaticDataSeries<Point2D, 256>,
 ) -> bool {
     let config = ChartConfig::default();
-    let viewport = Rectangle::new(Point::new(0, 0), Size::new(640, 480));
+    let viewport = Rectangle::new(Point::new(0, 30), Size::new(640, 400));
 
     println!("Animating: Reveal Effect");
+
+    // Axes that draw nothing and keep the range of the whole data set, so that
+    // the line grows instead of being stretched again on every frame
+    let bounds = data.bounds().unwrap().with_padding(5.0);
+    let x_axis = LinearAxis::new(
+        bounds.min_x,
+        bounds.max_x,
+        AxisOrientation::Horizontal,
+        AxisPosition::Bottom,
+    );
+    let y_axis = LinearAxis::new(
+        bounds.min_y,
+        bounds.max_y,
+        AxisOrientation::Vertical,
+        AxisPosition::Left,
+    );
+    let chart = LineChart::builder()
+        .line_color(Rgb565::CYAN)
+        .line_width(3)
+        .with_markers(MarkerStyle {
+            shape: MarkerShape::Circle,
+            size: 6,
+            color: Rgb565::YELLOW,
+            visible: true,
+        })
+        .smooth(true)
+        .smooth_subdivisions(8)
+        .with_x_axis(x_axis.show_line(false).show_ticks(false).show_labels(false))
+        .with_y_axis(y_axis.show_line(false).show_ticks(false).show_labels(false))
+        .build()
+        .unwrap();
 
     let total_points = data.len();
 
@@ -148,8 +179,7 @@ fn animate_reveal(
             }
         }
 
-        // Use the original chart with smooth curves
-        _chart
+        chart
             .draw(&reveal_data, &config, viewport, display)
             .unwrap();
 
@@ -186,7 +216,7 @@ fn animate_fade_in(
     data: &StaticDataSeries<Point2D, 256>,
 ) -> bool {
     let config = ChartConfig::default();
-    let viewport = Rectangle::new(Point::new(0, 0), Size::new(640, 480));
+    let viewport = Rectangle::new(Point::new(0, 30), Size::new(640, 400));
 
     println!("Animating: Fade In Effect");
 
@@ -250,7 +280,7 @@ fn animate_streaming(
     chart: &LineChart<Rgb565>,
 ) -> bool {
     let config = ChartConfig::default();
-    let viewport = Rectangle::new(Point::new(0, 0), Size::new(640, 480));
+    let viewport = Rectangle::new(Point::new(0, 30), Size::new(640, 400));
 
     println!("Animating: Streaming Data");
 
@@ -350,7 +380,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== Chart Animation Demo ===\n");
 
     // 1. Reveal animation
-    if !animate_reveal(&mut display, &mut window, &chart, &data1) {
+    if !animate_reveal(&mut display, &mut window, &data1) {
         println!("\nDemo interrupted by user");
         return Ok(());
     }

@@ -43,151 +43,7 @@ use embedded_graphics::{
     Pixel,
 };
 
-/// A pending run of same-coloured pixels: one row (`height == 1`) or one
-/// column (`width == 1`).
-#[derive(Clone, Copy)]
-struct Run<C> {
-    start: Point,
-    width: u32,
-    height: u32,
-    color: C,
-}
-
-impl<C> Run<C> {
-    /// Grow the run by `point` if it is the next pixel to the right of a row
-    /// run or below a column run. A single pixel can grow either way.
-    fn extend(&mut self, point: Point) -> bool {
-        let x = i64::from(point.x);
-        let y = i64::from(point.y);
-        let x0 = i64::from(self.start.x);
-        let y0 = i64::from(self.start.y);
-        if self.height == 1 && y == y0 && x == x0 + i64::from(self.width) {
-            self.width += 1;
-            true
-        } else if self.width == 1 && x == x0 && y == y0 + i64::from(self.height) {
-            self.height += 1;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-/// Draw target wrapper that turns same-colour row and column pixel runs into
-/// `fill_solid` calls.
-///
-/// Call [`SpanTarget::finish`] to write the last run and get its error, if
-/// any. Dropping the wrapper also writes the last run but discards the error.
-pub(crate) struct SpanTarget<'a, D>
-where
-    D: DrawTarget,
-{
-    target: &'a mut D,
-    clip: Rectangle,
-    run: Option<Run<D::Color>>,
-}
-
-impl<'a, D> SpanTarget<'a, D>
-where
-    D: DrawTarget,
-{
-    /// Wrap `target`. Pixels are clipped to its bounding box at this moment.
-    pub(crate) fn new(target: &'a mut D) -> Self {
-        let clip = target.bounding_box();
-        Self {
-            target,
-            clip,
-            run: None,
-        }
-    }
-
-    /// Write the pending run, if any.
-    fn flush(&mut self) -> Result<(), D::Error> {
-        match self.run.take() {
-            Some(run) => self.target.fill_solid(
-                &Rectangle::new(run.start, Size::new(run.width, run.height)),
-                run.color,
-            ),
-            None => Ok(()),
-        }
-    }
-
-    /// Write the last pending run and release the wrapped target.
-    pub(crate) fn finish(mut self) -> Result<(), D::Error> {
-        self.flush()
-    }
-}
-
-impl<D> Drop for SpanTarget<'_, D>
-where
-    D: DrawTarget,
-{
-    fn drop(&mut self) {
-        // `finish` has taken the run already; this only covers early returns.
-        let _ = self.flush();
-    }
-}
-
-impl<D> Dimensions for SpanTarget<'_, D>
-where
-    D: DrawTarget,
-{
-    fn bounding_box(&self) -> Rectangle {
-        self.clip
-    }
-}
-
-impl<D> DrawTarget for SpanTarget<'_, D>
-where
-    D: DrawTarget,
-{
-    type Color = D::Color;
-    type Error = D::Error;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        for Pixel(point, color) in pixels {
-            if !self.clip.contains(point) {
-                // Off-screen: the wrapped target would ignore it, and it
-                // cannot cover any on-screen pixel, so the run stays pending.
-                continue;
-            }
-            if let Some(run) = self.run.as_mut() {
-                if run.color == color && run.extend(point) {
-                    continue;
-                }
-            }
-            self.flush()?;
-            self.run = Some(Run {
-                start: point,
-                width: 1,
-                height: 1,
-                color,
-            });
-        }
-        Ok(())
-    }
-
-    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Self::Color>,
-    {
-        self.flush()?;
-        self.target.fill_contiguous(area, colors)
-    }
-
-    fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
-        self.flush()?;
-        self.target.fill_solid(area, color)
-    }
-
-    fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
-        self.flush()?;
-        self.target.clear(color)
-    }
-}
+pub(crate) use crate::render::span_target::SpanTarget;
 
 /// Rectangles a [`RowRects`] keeps open.
 const OPEN_RECTS: usize = 4;
@@ -277,8 +133,11 @@ impl<C: Copy> RowRects<C> {
         D: DrawTarget<Color = C>,
     {
         let rect = self.open[index];
-        self.open.copy_within(index + 1..self.len, index);
         self.len -= 1;
+        // By hand: `copy_within` would link `memmove` for these few words.
+        for i in index..self.len {
+            self.open[i] = self.open[i + 1];
+        }
         target.fill_solid(
             &Rectangle::new(
                 Point::new(rect.x, rect.y),
@@ -358,8 +217,11 @@ where
     /// Write the open level `index` down to row `bottom` and close it.
     fn close(&mut self, index: usize, bottom: i32, color: D::Color) -> Result<(), D::Error> {
         let level = self.levels[index];
-        self.levels.copy_within(index + 1..self.len, index);
         self.len -= 1;
+        // By hand, as in `RowRects::write`.
+        for i in index..self.len {
+            self.levels[i] = self.levels[i + 1];
+        }
         // Rows and columns of a level come from scanlines the target was
         // handed, so their differences fit in `u32`.
         self.target.fill_solid(
@@ -618,9 +480,11 @@ impl BandCache {
                 (tail, n)
             };
             write_group(&next[start..end], row, 1, origin, palette, target)?;
-            next.copy_within(end.., start);
+            // By hand, as in `RowRects::write`.
             n -= end - start;
-            next[n..].fill(EMPTY);
+            for i in start..next.len() {
+                next[i] = if i < n { next[i + end - start] } else { EMPTY };
+            }
         }
         self.rows[row].copy_from_slice(&next[..ROW_RUNS]);
         Ok(())
@@ -785,8 +649,14 @@ impl BandCache {
 
 /// Remove `count` runs at `at`, moving the later ones down.
 fn remove(runs: &mut [u32; ROW_RUNS], at: usize, count: usize) {
-    runs.copy_within(at + count.., at);
-    runs[ROW_RUNS - count..].fill(EMPTY);
+    // By hand, as in `RowRects::write`.
+    for i in at..ROW_RUNS {
+        runs[i] = if i + count < ROW_RUNS {
+            runs[i + count]
+        } else {
+            EMPTY
+        };
+    }
 }
 
 /// Write touching runs, `height` rows tall, as one call.

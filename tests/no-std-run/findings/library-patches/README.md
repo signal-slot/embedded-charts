@@ -4,7 +4,7 @@ The emulator checks found faults in `src/`. While `src/` is held by other work,
 their patches are kept here as files. Everything below was checked against
 `main` at `faea42e3` on 2026-12-24.
 
-- Seven patches change `src/`. Apply them in the order of their numbers; only
+- Five patches change `src/`. Apply them in the order of their numbers; only
   patch 2 needs another one (patch 1).
 - Patches 8 and 9 hold **only a regression test**: both faults already have a
   fix in review.
@@ -32,13 +32,19 @@ is built without `std`, as on a small processor. Two parts run only if the clone
 has the commits: the tests of patches 8 and 9 on the fix in review, and the port
 of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`.
 
+The fix in review is a branch that is made again from time to time. The script
+lists its known tips, newest first, and tests the first one that the clone has:
+`b50bb6e` on `connected/01a2b774-29b7-721b-97b8-38b65df25a2f`, else `496dfe1` on
+`connected/01a2b3e0-9bf9-77ff-beef-7968982bdf5c`. Add a newer tip at the top of
+`render_fixes`.
+
 To apply all source patches in a checkout:
 
 ```sh
 git apply tests/no-std-run/findings/library-patches/0[1-7]-*[!e].patch
 ```
 
-(The pattern leaves out the port of patch 3.) With all nine applied,
+(The pattern leaves out the port of patch 3.) With all seven applied,
 `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
 `cargo +1.88.0 check --all-features` and the thumbv6m-none-eabi build with
 `no_std,basic-charts` pass.
@@ -51,28 +57,40 @@ git apply tests/no-std-run/findings/library-patches/0[1-7]-*[!e].patch
 | [2](02-nice-bounds-zero.patch) | Sign of zero in `nice_bounds()` | no | sign of a zero | open, needs patch 1 |
 | [3](03-median-nan.patch) | `Median` depends on a NaN's sign bit | no | yes | open, has a [port](03-median-nan.port-for-aggregation-rewrite.patch) |
 | [4](04-nice-range-cuts-data.patch) | `calculate_nice_range` cuts off data | if the program gives the range to an axis | yes | open |
-| [5](05-linear-scale-span.patch) | `LinearScale` returns NaN for a huge span | no | an error instead of NaN | open |
-| [6](06-log-scale-same-logarithm.patch) | `LogarithmicScale` returns NaN for nearly equal ends | no | an error instead of NaN | open |
 | [7](07-gauge-comments.patch) | Wrong gauge comments | no | no | open, comments only |
-| [8](08-clip-line-test-only.patch) | `clip_line` panics or never returns | not used by the charts | yes | fix in review: `3a266736` |
-| [9](09-frame-clock-test-only.patch) | `AnimationFrameRenderer::update` overflows | no | debug builds no longer panic | fix in review: `27a769d7` |
-| – | `draw_grid` never returns for a zero spacing | | | fix in review: `89587aa1`, `ae0860c0` |
-| – | `LogTickGenerator` from NaN to infinity never returns | | | fix in review: `f863c9f9` |
-| – | `LinearAxis::draw` at the ends of `i32` | | | fix in review: `9878fafd` |
+| [8](08-clip-line-test-only.patch) | `clip_line` panics or never returns | not used by the charts | yes | fix in review |
+| [9](09-frame-clock-test-only.patch) | `AnimationFrameRenderer::update` overflows | no | debug builds no longer panic | fix in review |
+| – | `draw_grid` never returns for a zero spacing | | | fix in review |
+| – | `LogTickGenerator` from NaN to infinity never returns | | | **fixed on `main`**: `e9d0912` |
+| – | `LinearAxis::draw` at the ends of `i32` | | | **fixed on `main`**: `f46631f` |
 
 "Open" means that no version of the file on the 476 remote branches in this
 clone has a fix. The remote has more branches than that, which were not read.
 
-The fixes in review are on two branches:
+Since then, two of these faults were fixed on `main` (checked on `d6257b8`):
+`e9d0912` "fix: bound the LogTickGenerator power loop" and `f46631f` "fix:
+saturate linear axis pixel arithmetic". Patch 4 is the one to use for
+`calculate_nice_range`; a rival in [no-backend.md](../no-backend.md) is compared
+in [library-faults.md](../library-faults.md#existing-fix).
 
-- **Render helpers** (`3a266736`, `27a769d7`, `89587aa1`, `ae0860c0`): on
-  `connected/01a2a7e9-3733-73e6-93da-052e799880d7`. It conflicts with `main` in
-  `docs/CHANGELOG.md`, so connected is making it again under new branch names;
-  these four commits keep their ids there.
-- **Axes** (`f863c9f9`, `9878fafd`): on
-  `connected/01a2a5cf-463a-70c2-aa16-4d7930fbfd0f`, approved, pull request #2196.
+The fixes still in review are render helpers. Their ids change when the branch is
+made again, so look for the commit subjects:
+
+| Fault | Commit subjects |
+|---|---|
+| `clip_line` | "fix: clip lines to the last visible pixel without overflow" |
+| `AnimationFrameRenderer::update` | "fix: keep the frame rate of AnimationFrameRenderer", "fix: lose no step when the clock of AnimationFrameRenderer wraps" |
+| `draw_grid` | "fix: draw_grid ends for a zero spacing and extreme areas", "fix: keep draw_grid inside its area" |
+
+On a branch with these commits, the tests of patches 8 and 9 and the three tests
+of the `draw_grid` example pass in debug and release (default features).
 
 ## The patches
+
+There are no patches 5 and 6: `efd7eef` "fix: reject invalid axis scale limits
+and map very wide ranges" fixed their faults on `main` (NaN from `LinearScale`
+with a huge span and from `LogarithmicScale` with nearly equal ends). It gives
+correct results for those finite ranges, which the patches refused.
 
 ### 1. Sign of zero in `RingBuffer::bounds()`
 
@@ -145,31 +163,6 @@ The fixes in review are on two branches:
 - **Changelog:**
   > **`calculate_nice_range` no longer cuts off data or returns an empty range under `fixed-point`, `integer-math`, `cordic-math` or with no maths backend:** data 8..41 gave 0..40, and 0.008..0.09 gave 0..0, which an axis `build()` rejects. The limits now match those of the floating-point backends to within `f32` rounding. `calculate_nice_ranges_from_bounds` and `calculate_nice_ranges_separate_config` are fixed with it. Charts whose axes use these limits look different.
 
-### 5. `LinearScale` returns NaN for a huge span
-
-- **Source:** `src/axes/scale.rs:95`, `LinearScale::new`: `max - min` is infinite.
-- **Smallest call:** `LinearScale::new(ScaleConfig::new(-f32::MAX, f32::MAX))` is
-  accepted, and its results are then `Ok(NaN)`.
-- **Shown by:** every backend and none, on host and target alike.
-- **After:** `ChartError::InvalidRange`, also for an infinite end.
-- **Test:** `tests/axis_scales_span.rs`.
-- **Changelog:**
-  > **`LinearScale::new` returns `ChartError::InvalidRange` for a range wider than `f32::MAX`.** Before, its results were NaN. `CustomScale::get_ticks` returns the same error.
-
-### 6. `LogarithmicScale` returns NaN for nearly equal ends
-
-- **Source:** `src/axes/scale.rs:192`, `LogarithmicScale::new`: both ends have
-  the same `f32` logarithm, so `transform` divides by 0 (line 229).
-- **Smallest call:**
-  `AxisScale::new(AxisScaleType::Log10, ScaleConfig::new(9.0, 9.0f32.next_up()))`
-  is accepted, and `transform(9.0)` then gives `Ok(NaN)`.
-- **Shown by:** every backend and none, on host and target alike. Which ends
-  share a logarithm depends on the backend, so the test tries 2,000.
-- **After:** `ChartError::InvalidRange`.
-- **Test:** `tests/axis_scales_log_range.rs`.
-- **Changelog:**
-  > **`LogarithmicScale::new` returns `ChartError::InvalidRange` when both ends have the same `f32` logarithm.** Before, `transform` returned NaN.
-
 ### 7. Gauge comments
 
 - **Source:** `src/chart/gauge.rs:389-390` and `1443-1444`. They say that sine
@@ -192,10 +185,11 @@ The fixes in review are on two branches:
 
   A debug build panics on all five.
 - **Shown by:** every backend and none; no maths backend is involved.
-- **Fix in review:** `3a266736` computes in `i64`. It also ends a cut line on the
+- **Fix in review** ("fix: clip lines to the last visible pixel without
+  overflow"): it computes in `i64`. It also ends a cut line on the
   last visible pixel instead of one behind it. A patch that was tried against
   this fault before keeps the old edge, so it is not stored here; it would
-  conflict with `3a266736` in code and in meaning.
+  conflict with that fix in code and in meaning.
 - **Test:** `tests/render_clip_line_extremes.rs` has the five calls, the hang
   with a limit of 10 s, and a comparison with the old formula in `i64` for small
   values. The comparison accepts the old edge and the new one. All six tests pass
@@ -216,7 +210,9 @@ The fixes in review are on two branches:
   the wrap once.
 - **Shown by:** every backend and none, only with overflow checks. A release
   build wraps the sum, so missed frames are forgotten.
-- **Fix in review:** `27a769d7`, with `88566b85` for the clock wrap.
-- **Test:** `tests/render_frame_clock_overflow.rs`; it passes on `88566b85`. Apply
+- **Fix in review:** "fix: keep the frame rate of AnimationFrameRenderer", with
+  "fix: lose no step when the clock of AnimationFrameRenderer wraps" for the
+  clock wrap.
+- **Test:** `tests/render_frame_clock_overflow.rs`; it passes with the fix. Apply
   it together with the fix or after it.
 - **Changelog:** the fix has its own lines.

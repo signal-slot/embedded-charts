@@ -1,0 +1,55 @@
+[package]
+name = "ring-push"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: a patch that keeps ring buffer pushes from rescanning every stored point"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+# The comparison and the counts, for the host and for QEMU mps2-an385.
+[[bin]]
+name = "ring-push"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Firmware for the image size only: a chart that streams with push_point ...
+[[bin]]
+name = "size-stream"
+path = "src/bin/size_stream.rs"
+test = false
+bench = false
+
+# ... and one that calls everything that changes the stored points.
+[[bin]]
+name = "size-all"
+path = "src/bin/size_all.rs"
+test = false
+bench = false
+
+# check.sh rewrites this path to build against copies of the library. The
+# feature `animations` brings the streaming buffer.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["floating-point", "animations"] }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+[lints.rust]
+# Set by check.sh for the copies of the library that count visited points.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(counted)"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

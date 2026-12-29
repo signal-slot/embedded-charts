@@ -128,6 +128,24 @@ fn main() -> ChartResult<()> {
         grid_color: None,
     };
 
+    // Print information about the series once, not on every frame
+    println!("📈 Generated data for 4 series:");
+    for (i, &name) in series_names.iter().enumerate() {
+        println!("  {} series: {} points", name, series_data[i].len());
+    }
+
+    println!("\n🎯 Chart Features Demonstrated:");
+    println!("  • Multiple line series with unified scaling");
+    println!("  • Consistent coordinate transformation");
+    println!("  • Professional color scheme");
+    println!("  • System monitoring simulation");
+
+    println!("\n📊 Data Patterns:");
+    println!("  🔵 CPU Usage: Baseline with periodic spikes");
+    println!("  🔴 Memory Usage: Gradual increase over time");
+    println!("  🟢 Network I/O: Burst patterns");
+    println!("  🟣 Disk Usage: Periodic activity cycles");
+
     // Use the common animated example runner with proper size
     common::window::run(
         WindowConfig::new("Multi-Series System Monitor")
@@ -155,12 +173,6 @@ fn main() -> ChartResult<()> {
                     viewport,
                     display,
                 )?;
-
-                println!(
-                    "Drawing {} series with {} points",
-                    series_names[i],
-                    series.len()
-                );
             }
 
             // Draw title
@@ -182,24 +194,6 @@ fn main() -> ChartResult<()> {
 
             // Draw simple axes
             draw_simple_axes(viewport, &chart_config, &unified_bounds, display)?;
-
-            // Print information about the series
-            println!("📈 Generated data for 4 series:");
-            for (i, &name) in series_names.iter().enumerate() {
-                println!("  {} series: {} points", name, series_data[i].len());
-            }
-
-            println!("\n🎯 Chart Features Demonstrated:");
-            println!("  • Multiple line series with unified scaling");
-            println!("  • Consistent coordinate transformation");
-            println!("  • Professional color scheme");
-            println!("  • System monitoring simulation");
-
-            println!("\n📊 Data Patterns:");
-            println!("  🔵 CPU Usage: Baseline with periodic spikes");
-            println!("  🔴 Memory Usage: Gradual increase over time");
-            println!("  🟢 Network I/O: Burst patterns");
-            println!("  🟣 Disk Usage: Periodic activity cycles");
 
             Ok(())
         },

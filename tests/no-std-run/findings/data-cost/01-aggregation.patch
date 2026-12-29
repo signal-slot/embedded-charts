@@ -1,0 +1,247 @@
+diff --git a/src/data/aggregation.rs b/src/data/aggregation.rs
+index 85d3284..d674345 100644
+--- a/src/data/aggregation.rs
++++ b/src/data/aggregation.rs
+@@ -600,6 +600,10 @@ where
+         let bucket_size = (data_len - 2) as f32 / (config.max_points - 2) as f32;
+         let mut bucket_start = 1.0;
+         let mut selected_idx = 0;
++        // The last finite point in `out`, and the first finite point from
++        // the end of the bucket on; both only move forward
++        let mut previous = Some(points[0]).filter(is_finite);
++        let mut later_idx = 0;
+ 
+         // Process each bucket
+         for _i in 1..(config.max_points - 1) {
+@@ -650,13 +654,18 @@ where
+             //   lie above or below it (or the first candidate), which is the
+             //   triangle with a horizontal side
+             const HORIZONTAL: (f32, f32) = (1.0, 0.0);
+-            let previous = out.as_slice().iter().rev().find(|p| is_finite(*p));
+-            let mut later = points[end_idx..].iter().filter(|p| is_finite(*p));
++            let mut later = || {
++                later_idx = later_idx.max(end_idx);
++                while points.get(later_idx).is_some_and(|p| !is_finite(p)) {
++                    later_idx += 1;
++                }
++                points.get(later_idx)
++            };
+             // `side_points`: the points whose average is the third corner
+             let (corner, side_points): (T, &[T]) = match previous {
+-                Some(previous) if next_bucket.iter().any(is_finite) => (*previous, next_bucket),
+-                Some(previous) => (*previous, later.next().map_or(&[], core::slice::from_ref)),
+-                None => (later.next().copied().unwrap_or(points[first_idx]), &[]),
++                Some(previous) if next_bucket.iter().any(is_finite) => (previous, next_bucket),
++                Some(previous) => (previous, later().map_or(&[], core::slice::from_ref)),
++                None => (later().copied().unwrap_or(points[first_idx]), &[]),
+             };
+             let side = Self::average_offset(&corner, side_points).unwrap_or(HORIZONTAL);
+ 
+@@ -684,6 +693,9 @@ where
+             }
+ 
+             out.push(points[selected_idx])?;
++            if is_finite(&points[selected_idx]) {
++                previous = Some(points[selected_idx]);
++            }
+             bucket_start = bucket_end;
+         }
+ 
+@@ -1073,26 +1085,38 @@ where
+ /// Index of the `k`-th smallest (0-based) element of `points` under the `f32`
+ /// `total_cmp` order of `key`, i.e. the element a full sort would put at `k`.
+ ///
+-/// Picks the candidate `c` with `count(< c) <= k < count(<= c)`; O(n^2)
+-/// comparisons, O(1) stack, no buffer. `k` must be below `points.len()`.
++/// Halves the range of values that can hold it and moves the ends to stored
++/// values. That takes at most 33 passes over the points, and at most one per
++/// distinct value; O(1) stack, no buffer. `k` must be below `points.len()`.
+ fn kth_smallest<P>(points: &[P], k: usize, key: impl Fn(&P) -> f32) -> usize {
+-    for (i, p) in points.iter().enumerate() {
+-        let c = key(p);
+-        let mut less = 0usize;
+-        let mut equal = 0usize;
+-        for q in points {
+-            match key(q).total_cmp(&c) {
+-                core::cmp::Ordering::Less => less += 1,
+-                core::cmp::Ordering::Equal => equal += 1,
+-                core::cmp::Ordering::Greater => {}
++    // `total_cmp` compares these integers
++    let rank = |p: &P| {
++        let bits = key(p).to_bits() as i32;
++        bits ^ (((bits >> 31) as u32) >> 1) as i32
++    };
++    let (mut lo, mut hi) = (i32::MIN, i32::MAX);
++    while lo < hi {
++        // Rounded down, so `mid < hi`
++        let mid = ((i64::from(lo) + i64::from(hi)) >> 1) as i32;
++        let mut count = 0usize;
++        // The stored values next to `mid`
++        let (mut below, mut above) = (lo, hi);
++        for r in points.iter().map(rank) {
++            if r <= mid {
++                count += 1;
++                below = below.max(r);
++            } else {
++                above = above.min(r);
+             }
+         }
+-        if less <= k && k < less + equal {
+-            return i;
++        if count > k {
++            hi = below;
++        } else {
++            lo = above;
+         }
+     }
+-    // unreachable for k < len: some candidate always satisfies the condition
+-    0
++    // Always found for k < len
++    points.iter().position(|p| rank(p) == lo).unwrap_or(0)
+ }
+ 
+ #[cfg(test)]
+diff --git a/tests/data_path_linear.rs b/tests/data_path_linear.rs
+new file mode 100644
+index 0000000..eec1b38
+--- /dev/null
++++ b/tests/data_path_linear.rs
+@@ -0,0 +1,138 @@
++//! `Median` and LTTB read each point a bounded number of times, and `Median`
++//! gives the same point as a plain sort.
++
++use core::cell::Cell;
++use embedded_charts::data::aggregation::{
++    AggregationConfig, AggregationStrategy, DataAggregation, DownsamplingConfig,
++};
++use embedded_charts::data::{DataPoint, StaticDataSeries};
++
++thread_local!(static READS: Cell<usize> = const { Cell::new(0) });
++
++/// A point that counts how often its coordinates are read.
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Counted(f32, f32);
++
++impl DataPoint for Counted {
++    type X = f32;
++    type Y = f32;
++    fn new(x: f32, y: f32) -> Self {
++        Self(x, y)
++    }
++    fn x(&self) -> f32 {
++        READS.set(READS.get() + 1);
++        self.0
++    }
++    fn y(&self) -> f32 {
++        READS.set(READS.get() + 1);
++        self.1
++    }
++}
++
++const N: usize = 1024;
++type Series = StaticDataSeries<Counted, N>;
++
++fn noise(seed: &mut u32) -> u32 {
++    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++    *seed >> 8
++}
++
++fn series(points: impl Iterator<Item = (f32, f32)>) -> Series {
++    let mut series = Series::new();
++    for (x, y) in points {
++        series.push(Counted(x, y)).unwrap();
++    }
++    series
++}
++
++/// Coordinate reads per point of `f`.
++fn reads_per_point(f: impl FnOnce()) -> usize {
++    READS.set(0);
++    f();
++    READS.get() / N
++}
++
++fn median(series: &Series) -> Counted {
++    let config = AggregationConfig::new()
++        .with_strategy(AggregationStrategy::Median)
++        .with_target_points(1)
++        .with_preserve_endpoints(false);
++    let out: StaticDataSeries<Counted, 1> = series.aggregate(&config).unwrap();
++    out.as_slice()[0]
++}
++
++#[test]
++fn median_reads_each_point_a_bounded_number_of_times() {
++    let mut seed = 1;
++    let noisy = series((0..N).map(|i| (i as f32, noise(&mut seed) as f32)));
++    // Two coordinates, two middle values each, 33 passes and the final search
++    let reads = reads_per_point(|| _ = median(&noisy));
++    assert!(reads <= 2 * 2 * 34, "{reads} reads per point");
++}
++
++#[test]
++fn median_equals_the_middle_of_a_sorted_copy() {
++    let special = [
++        0.0,
++        -0.0,
++        f32::INFINITY,
++        f32::NEG_INFINITY,
++        f32::MAX,
++        f32::MIN,
++        1e-45,
++    ];
++    let mut seed = 2;
++    for case in 0..3000 {
++        let len = 2 + noise(&mut seed) as usize % 60;
++        let mut value = || match (case % 3, noise(&mut seed)) {
++            (0, n) => f32::from_bits(n.wrapping_mul(2_654_435_761)),
++            (1, n) => (n % 5) as f32 - 2.0,
++            (_, n) => special[n as usize % special.len()],
++        };
++        let points: Vec<_> = (0..len)
++            .map(|_| (value(), value()))
++            .map(|(x, y)| {
++                (
++                    if x.is_nan() { 0.5 } else { x },
++                    if y.is_nan() { 0.5 } else { y },
++                )
++            })
++            .collect();
++        let middle = |mut v: Vec<f32>| {
++            v.sort_by(f32::total_cmp);
++            if len.is_multiple_of(2) {
++                (v[len / 2 - 1] + v[len / 2]) / 2.0
++            } else {
++                v[len / 2]
++            }
++        };
++        let expected = [
++            middle(points.iter().map(|p| p.0).collect()),
++            middle(points.iter().map(|p| p.1).collect()),
++        ];
++        let got = median(&series(points.iter().copied()));
++        for (got, expected) in [got.0, got.1].into_iter().zip(expected) {
++            let same = got.to_bits() == expected.to_bits() || got.is_nan() && expected.is_nan();
++            assert!(same, "case {case}: {got} instead of {expected}");
++        }
++    }
++}
++
++#[test]
++fn lttb_reads_missing_values_a_bounded_number_of_times() {
++    let config = DownsamplingConfig::new().with_max_points(N / 4);
++    for missing in [N / 2, 0] {
++        let gaps = series((0..N).map(|i| {
++            let y = if i < missing {
++                (i % 13) as f32
++            } else {
++                f32::NAN
++            };
++            (i as f32, y)
++        }));
++        let mut out = StaticDataSeries::<Counted, N>::new();
++        let reads = reads_per_point(|| gaps.downsample_lttb_into(&config, &mut out).unwrap());
++        assert_eq!(out.as_slice().len(), N / 4);
++        assert!(reads <= 40, "{reads} reads per point");
++    }
++}

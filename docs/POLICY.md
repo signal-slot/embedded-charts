@@ -5,7 +5,7 @@ This document defines the MSRV policy and the policy for dependencies that appea
 ## MSRV policy
 
 - The minimum supported Rust version (MSRV) is declared as `rust-version` in `Cargo.toml` (currently **1.88.0**).
-- CI checks it with the `1.88.0` entry of the matrix in `.github/workflows/ci.yml` and with the MSRV job of `.github/workflows/features.yml`, which runs `scripts/msrv_sweep.sh`. These and `rust-version` must always be changed together.
+- CI checks it with the tests on 1.88.0 and the MSRV sweep (`scripts/msrv_sweep.sh`) of the gate, `scripts/ci/gate.sh`. These and `rust-version` must always be changed together.
 - Before 1.0, the MSRV may be raised in a minor release. After 1.0, it may be raised only in a minor release, and only when the new toolchain has been stable for at least 6 months, or when a public dependency requires it (as heapless 0.9.4 did for 1.83 -> 1.88 in 0.4.0).
 - The MSRV is never raised in a patch release.
 - Every MSRV raise is listed under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md).
