@@ -526,6 +526,8 @@ where
 
 /// Draws `marker` in the `size` x `size` box centred in `bounds`, with `size`
 /// limited to the bounds and to [`MAX_SYMBOL_SIZE`].
+// Out of line: inlined, its locals deepen the stack of the whole legend draw.
+#[inline(never)]
 fn draw_marker<C, D>(
     bounds: Rectangle,
     marker: &MarkerStyle<C>,
