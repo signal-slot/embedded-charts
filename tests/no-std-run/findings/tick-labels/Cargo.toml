@@ -1,0 +1,21 @@
+[package]
+name = "tick-labels"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: axis tick labels that do not say the tick's value"
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["line"] }
+
+[features]
+# Enable exactly one (check.sh builds each in turn).
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]

@@ -4,7 +4,7 @@
 //! It shows how to use different time providers (StdTimeProvider, ManualTimeProvider)
 //! and how they integrate with the animation system using TimeBasedProgress.
 //!
-//! Run with: cargo run --example time_provider_demo --features "std,animations,line"
+//! Run with: cargo run --example time_provider_demo --features "std,animations"
 
 use embedded_charts::animation::{ChartAnimator, EasingFunction, TimeBasedProgress};
 use embedded_charts::prelude::*;
@@ -203,5 +203,5 @@ fn demo_monotonic_time_provider() -> ChartResult<()> {
 #[cfg(not(feature = "std"))]
 fn main() {
     println!("This example requires the 'std' feature to demonstrate time providers.");
-    println!("Run with: cargo run --example time_provider_demo --features \"std,animations,line\"");
+    println!("Run with: cargo run --example time_provider_demo --features \"std,animations\"");
 }

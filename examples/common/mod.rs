@@ -26,6 +26,31 @@ pub const CHART_MARGINS: Margins = Margins {
     left: 60,
 };
 
+/// Write `title` in the window margin above `viewport`. Of the charts, only
+/// `PieChart` draws `ChartConfig::title` itself.
+#[allow(dead_code)] // Not used by every example
+pub fn draw_title<D>(
+    display: &mut D,
+    viewport: Rectangle,
+    title: &str,
+    color: Rgb565,
+) -> ChartResult<()>
+where
+    D: embedded_graphics::draw_target::DrawTarget<Color = Rgb565>,
+{
+    use embedded_graphics::{
+        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        prelude::*,
+        text::{Alignment, Text},
+    };
+    let position = Point::new(viewport.center().x, viewport.top_left.y - 6);
+    let style = MonoTextStyle::new(&FONT_6X10, color);
+    Text::with_alignment(title, position, style, Alignment::Center)
+        .draw(display)
+        .map_err(|_| ChartError::RenderingError)?;
+    Ok(())
+}
+
 /// Data generation utilities
 #[allow(dead_code)] // Utility functions for examples data generation
 pub mod data {
@@ -212,10 +237,10 @@ pub mod configs {
             Rgb565::new(8, 16, 31), // Blue
             Rgb565::new(8, 31, 8),  // Green
             Rgb565::new(20, 8, 31), // Purple
-            Rgb565::new(31, 20, 8), // Orange
+            Rgb565::new(31, 41, 0), // Orange
             Rgb565::new(8, 31, 31), // Cyan
             Rgb565::new(31, 8, 20), // Magenta
-            Rgb565::new(20, 20, 8), // Yellow
+            Rgb565::new(31, 56, 0), // Yellow
         ]
     }
 

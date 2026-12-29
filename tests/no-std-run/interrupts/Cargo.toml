@@ -1,0 +1,55 @@
+[package]
+name = "interrupts"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Samples arrive in a SysTick interrupt while charts are drawn: an emulated Cortex-M image and the host program that replays its sample counts"
+
+# Neither target has tests. Without this, `cargo clippy --all-targets` and
+# `cargo test` also build a test harness of each, which the bare-metal targets
+# cannot.
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "interrupts"
+path = "src/main.rs"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off, on the host too: with
+# `std` or `no_std` the library always uses the floating-point backend.
+# `animations` contains the streaming buffer.
+[dependencies]
+embedded-charts = { path = "../../..", default-features = false, features = ["line", "bar", "animations"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+critical-section = "1"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+cordic-math = ["embedded-charts/cordic-math"]
+integer-math = ["embedded-charts/integer-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# The code generation settings of the board firmwares.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2
+
+[profile.dev]
+panic = "abort"

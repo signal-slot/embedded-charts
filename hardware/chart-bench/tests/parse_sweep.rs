@@ -169,7 +169,7 @@ fn corrupted_line(rng: &mut Rng) -> Vec<u8> {
     }
     let keys = ["kind", "n", "radius", "reps", "", "k", "foo", "N", "kind "];
     for _ in 0..rng.below(6) {
-        line.extend_from_slice(rng.pick(&[&b" "[..], b"  ", b" \t ", b"\t"]));
+        line.extend_from_slice(rng.pick::<&[u8]>(&[b" ", b"  ", b" \t ", b"\t"]));
         let key = if rng.chance(1, 8) {
             // A repeated key: sometimes with the same value.
             "reps"

@@ -1,0 +1,183 @@
+diff --git a/src/grid/traits.rs b/src/grid/traits.rs
+index c5e2c61..220bfea 100644
+--- a/src/grid/traits.rs
++++ b/src/grid/traits.rs
+@@ -544,19 +544,32 @@ where
+     }
+ }
+ 
+-/// Length of the segment `(dx, dy)` in pixels, computed through the math backend.
++/// Length of the segment `(dx, dy)` in pixels.
+ ///
+-/// With an `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`
+-/// as before. The fixed-point (`I16F16`, about ±32768) and integer (`i32`
+-/// scaled by 1000) backends cannot hold `dx²` for screen-sized segments, so
+-/// there the components are halved until they fit, and the result is scaled
+-/// back up.
++/// Horizontal and vertical segments, which are all that the library's own
++/// grids draw, need no root. The others go through the math backend: with an
++/// `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`. The
++/// fixed-point (`I16F16`, about ±32768) and integer (`i32` scaled by 1000)
++/// backends cannot hold `dx²` for screen-sized segments, so there the
++/// components are halved until they fit, and the result is scaled back up.
+ fn segment_length(dx: i32, dy: i32) -> f32 {
++    if dx == 0 || dy == 0 {
++        return dx.unsigned_abs().max(dy.unsigned_abs()) as f32;
++    }
++
+     #[cfg(any(feature = "floating-point", feature = "libm-math"))]
+     {
+         let dx_num = (dx as f32).to_number();
+         let dy_num = (dy as f32).to_number();
+-        f32::from_number(Math::sqrt(dx_num * dx_num + dy_num * dy_num))
++        let square = dx_num * dx_num + dy_num * dy_num;
++        let mut root = f32::from_number(Math::sqrt(square));
++        if cfg!(feature = "floating-point") {
++            // Newton steps: micromath's root is up to 6 % too long, and a
++            // pattern is shortened by as much.
++            root = 0.5 * (root + square / root);
++            root = 0.5 * (root + square / root);
++        }
++        root
+     }
+ 
+     #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]
+diff --git a/tests/grid_dashed.rs b/tests/grid_dashed.rs
+index 6fa4171..734f2e9 100644
+--- a/tests/grid_dashed.rs
++++ b/tests/grid_dashed.rs
+@@ -3,9 +3,7 @@
+ //! The existing segment code (`DefaultGridRenderer::draw_dashed_line`) draws
+ //! 8-long dashes and 4-long gaps. The expected gap positions are pinned from
+ //! its output on a vertical line: the first dash ends at `LAST_ON`, the gap
+-//! covers `GAP`, and the next dash starts right after. With `floating-point`
+-//! the unit vector comes out a hair under 1, so every cut lands one pixel
+-//! earlier than on the other backends.
++//! covers `GAP`, and the next dash starts right after, with every maths backend.
+ 
+ #![cfg(feature = "line")]
+ 
+@@ -14,9 +12,6 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+ 
+ const W: usize = 128;
+ const H: usize = 96;
+-#[cfg(feature = "floating-point")]
+-const LAST_ON: usize = 7;
+-#[cfg(not(feature = "floating-point"))]
+ const LAST_ON: usize = 8;
+ const GAP: [usize; 3] = [LAST_ON + 1, LAST_ON + 2, LAST_ON + 3];
+ 
+diff --git a/tests/grid_dashed_draw_calls.rs b/tests/grid_dashed_draw_calls.rs
+index 821e402..a83caba 100644
+--- a/tests/grid_dashed_draw_calls.rs
++++ b/tests/grid_dashed_draw_calls.rs
+@@ -3,9 +3,8 @@
+ //! Axis-aligned dashes are drawn as `fill_solid` rectangles; dots stay
+ //! circles. Each scenario renders a horizontal and a vertical grid through a
+ //! target that counts `draw_iter` / `fill_contiguous` / `fill_solid` calls and
+-//! keeps a frame buffer. The FNV-1a hash of the frame buffer is pinned; the
+-//! one-pixel cut shift of the `floating-point` backend (see `grid_dashed.rs`)
+-//! gives it its own pins. Numbers are printed with `--nocapture`.
++//! keeps a frame buffer. The FNV-1a hash of the frame buffer is pinned, the
++//! same for every maths backend. Numbers are printed with `--nocapture`.
+ 
+ #![allow(dead_code, unused_imports)]
+ 
+@@ -128,8 +127,8 @@ fn render(pattern: LinePattern, width: u32, horizontal: bool, vertical: bool) ->
+     t
+ }
+ 
+-/// (name, pattern, width, horizontal, vertical, hash on floating-point, hash otherwise)
+-type Case = (&'static str, LinePattern, u32, bool, bool, u64, u64);
++/// (name, pattern, width, horizontal, vertical, hash)
++type Case = (&'static str, LinePattern, u32, bool, bool, u64);
+ 
+ const CASES: &[Case] = &[
+     (
+@@ -139,7 +138,6 @@ const CASES: &[Case] = &[
+         true,
+         false,
+         0x0e713d11bb5988b9,
+-        0x0e713d11bb5988b9,
+     ),
+     (
+         "dashed v w1",
+@@ -147,7 +145,6 @@ const CASES: &[Case] = &[
+         1,
+         false,
+         true,
+-        0xb725464af92eeeb5,
+         0xe5b7e3f694c74eb5,
+     ),
+     (
+@@ -156,7 +153,6 @@ const CASES: &[Case] = &[
+         1,
+         true,
+         true,
+-        0x80a48249f373cf48,
+         0x1bbecc4651026f48,
+     ),
+     (
+@@ -165,7 +161,6 @@ const CASES: &[Case] = &[
+         2,
+         true,
+         true,
+-        0xe46cf0e7004e0b31,
+         0x970a8101ad6fe030,
+     ),
+     (
+@@ -174,7 +169,6 @@ const CASES: &[Case] = &[
+         3,
+         true,
+         true,
+-        0x16d85be3503daf34,
+         0xe250e4d7142a6855,
+     ),
+     (
+@@ -183,7 +177,6 @@ const CASES: &[Case] = &[
+         1,
+         true,
+         true,
+-        0x501fbd4b0fe41a41,
+         0x6b22579dcbef0901,
+     ),
+     (
+@@ -192,7 +185,6 @@ const CASES: &[Case] = &[
+         1,
+         true,
+         true,
+-        0xbb24ad16a72dc184,
+         0x41e2f43907caeb40,
+     ),
+     (
+@@ -201,14 +193,13 @@ const CASES: &[Case] = &[
+         2,
+         true,
+         true,
+-        0x4fe761f7eeba6b28,
+         0x939dc20f81d841b9,
+     ),
+ ];
+ 
+ #[test]
+ fn dashed_grid_pixels_and_draw_calls() {
+-    for &(name, pattern, w, h, v, hash_fp, hash_other) in CASES {
++    for &(name, pattern, w, h, v, hash) in CASES {
+         let t = render(pattern, w, h, v);
+         let c = t.counts;
+         eprintln!(
+@@ -227,13 +218,6 @@ fn dashed_grid_pixels_and_draw_calls() {
+         assert_eq!(c.draw_iter_calls, 0, "{name}: draw_iter still used");
+         assert_eq!(c.draw_iter_pixels, 0, "{name}: draw_iter still used");
+         assert!(c.fill_solid_calls > 0, "{name}: no fills");
+-        #[cfg(feature = "floating-point")]
+-        let _ = hash_other;
+-        #[cfg(not(feature = "floating-point"))]
+-        let _ = hash_fp;
+-        #[cfg(feature = "floating-point")]
+-        assert_eq!(t.hash(), hash_fp, "{name}: pixels changed");
+-        #[cfg(not(feature = "floating-point"))]
+-        assert_eq!(t.hash(), hash_other, "{name}: pixels changed");
++        assert_eq!(t.hash(), hash, "{name}: pixels changed");
+     }
+ }

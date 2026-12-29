@@ -1,17 +1,13 @@
 //! Comprehensive tests for axis scale transformations
 
-#![cfg(feature = "floating-point")]
-
 use embedded_charts::{
-    axes::scale::{AxisScale, AxisScaleType, LinearScale, ScaleConfig, ScaleTransform},
-    error::ChartError,
+    axes::scale::{
+        AxisScale, AxisScaleType, LinearScale, LogarithmicScale, ScaleConfig, ScaleTransform,
+    },
+    error::{ChartError, ChartResult},
 };
 
-#[cfg(feature = "std")]
-use embedded_charts::{axes::scale::LogarithmicScale, error::ChartResult};
-
 // Helper to check approximate equality
-#[cfg(feature = "std")]
 fn approx_eq(a: f32, b: f32, epsilon: f32) -> bool {
     (a - b).abs() < epsilon
 }
@@ -135,7 +131,6 @@ mod linear_scale_tests {
     }
 }
 
-#[cfg(feature = "std")]
 mod logarithmic_scale_tests {
     use super::*;
 
@@ -216,11 +211,18 @@ mod logarithmic_scale_tests {
 
         let scale = LogarithmicScale::base10(config).unwrap();
 
-        // Test round-trip conversion
-        for value in [1.0, 10.0, 100.0, 1000.0] {
+        // Test round-trip conversion. The logarithm and power of micromath, which
+        // `floating-point` uses without std, are off by up to 6.2e-5 together
+        // over this range, those of every other build by up to 9.3e-7.
+        let own_micromath = cfg!(all(feature = "floating-point", not(feature = "std")));
+        let tolerance = if own_micromath { 1e-4 } else { 1e-6 };
+        for value in [1.0f32, 10.0, 100.0, 1000.0] {
             let normalized = scale.transform(value).unwrap();
             let restored = scale.inverse(normalized).unwrap();
-            assert!(approx_eq(value, restored, 0.001));
+            assert!(
+                approx_eq(restored / value, 1.0, tolerance),
+                "{value} came back as {restored}"
+            );
         }
 
         // Test invalid normalized values
@@ -308,8 +310,7 @@ mod axis_scale_enum_tests {
         let scale = AxisScale::new(AxisScaleType::Linear, config).unwrap();
         assert!(matches!(scale, AxisScale::Linear(_)));
 
-        // Test log scales (only if std feature is enabled)
-        #[cfg(feature = "std")]
+        // Test log scales
         {
             let config = ScaleConfig::new(1.0, 1000.0);
 
@@ -402,7 +403,6 @@ mod scale_config_tests {
     }
 }
 
-#[cfg(feature = "std")]
 mod custom_scale_tests {
     use super::*;
     use embedded_charts::axes::scale::CustomScale;

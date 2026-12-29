@@ -23,6 +23,10 @@ pub const ASPECT_MIN: f64 = 1.0;
 pub const ASPECT_MAX: f64 = 1.8;
 /// The component must fill at least this fraction of its quad.
 pub const MIN_FILL: f64 = 0.85;
+/// Largest brightness change just inside an edge, as a share of the step from
+/// surroundings to panel black, before the corners are called doubtful. Only
+/// the warning uses it.
+pub const EDGE_STEP_MAX: f64 = 0.12;
 
 #[derive(Clone, Debug)]
 pub struct Detection {
@@ -31,6 +35,9 @@ pub struct Detection {
     /// False when the refinement was dropped and `corners` are the coarse
     /// ones.
     pub refined: bool,
+    /// True when the refined quad seems to reach past the panel on a side,
+    /// e.g. to something lit beside it. The corners are not changed.
+    pub doubtful: bool,
     /// Luma of the surroundings and of the panel's black (0..1).
     pub background: f32,
     pub panel_black: f32,
@@ -201,9 +208,11 @@ fn detect_in(capture: &Image, min_area: f64, frame_px: usize) -> Result<Detectio
         }
         radius = ff + 3.0;
     }
+    let step = edge_step(&smooth, &corners, 2.0 * ff + 4.0);
     Ok(Detection {
         corners,
         refined,
+        doubtful: refined && step > EDGE_STEP_MAX * f64::from(panel_black - bg),
         background: bg,
         panel_black,
     })
@@ -304,6 +313,40 @@ fn refine(luma: &Gray, q: &[Pt; 4], mid: f32, radius: f64) -> Option<[Pt; 4]> {
         *corner = intersect(&lines[(i + 3) % 4], &lines[i])?;
     }
     is_convex(&out).then_some(out)
+}
+
+/// The largest luma difference, over the four edges, between a strip just
+/// inside the edge and one deeper in the panel. The panel's black runs right
+/// up to its edge, so a difference means that the quad takes in something
+/// else. The 20th percentile along the strip ignores chart content.
+fn edge_step(luma: &Gray, q: &[Pt; 4], radius: f64) -> f64 {
+    let far = (radius + 4.0).max(0.12 * dist(q[0], q[1]).min(dist(q[1], q[2])));
+    let mut worst = 0f64;
+    for side in 0..4 {
+        let a = q[side];
+        let b = q[(side + 1) % 4];
+        let len = dist(a, b);
+        // Inward normal: corners go clockwise on screen (y down).
+        let n = [(a[1] - b[1]) / len, (b[0] - a[0]) / len];
+        let level = |depth: f64| {
+            let strip: Vec<f32> = (0..64)
+                .map(|k| {
+                    let t = 0.05 + 0.9 * f64::from(k) / 63.0;
+                    let x = a[0] + (b[0] - a[0]) * t + depth * n[0];
+                    let y = a[1] + (b[1] - a[1]) * t + depth * n[1];
+                    luma.sample(x, y)
+                })
+                .collect();
+            percentile(&strip, 0.2)
+        };
+        let deep = level(far);
+        let mut depth = 2.5;
+        while depth < far - 1.0 {
+            worst = worst.max(f64::from((level(depth) - deep).abs()));
+            depth += 1.5;
+        }
+    }
+    worst
 }
 
 /// Total least squares line through `pts`: (centroid, unit direction).

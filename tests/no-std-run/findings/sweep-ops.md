@@ -8,11 +8,9 @@ processors.
 The behaviour is the same on the host and does not depend on the maths backend.
 It affects programs that show or log these numbers; no chart uses them.
 
-**A fix is already in review**: `1d34117` ("fix: streaming metrics report counted
-values and no invented latency") on
-`connected/01a2afc3-9135-7080-8eda-d32b1a131578`. Prefer it. An earlier fix of
-`dropped_points` alone is `48d9c88`. Neither is on `main`. With the `src/` of
-that branch, the model comparison passes and no longer reports the finding.
+**Fixed**: `dropped_points` now counts evicted and refused points,
+`total_processed` is counted, the latencies are 0 and the documentation says
+"not measured" for the rest. The text below describes b0995fb.
 
 ## 1. `StreamingMetrics::dropped_points` stays 0
 

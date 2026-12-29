@@ -1,0 +1,138 @@
+diff --git a/src/axes/linear.rs b/src/axes/linear.rs
+index e448666..e17c249 100644
+--- a/src/axes/linear.rs
++++ b/src/axes/linear.rs
+@@ -423,7 +423,7 @@ where
+         // Iterate the ticks instead of collecting them: no tick buffer on the stack
+         for (value, is_major) in self
+             .tick_generator
+-            .ticks(self.config.min, self.config.max, 20)
++            .ticks(self.config.min, self.config.max, 32)
+         {
+             if is_major {
+                 let (start, end) = self.calculate_grid_line(value, viewport, chart_area);
+diff --git a/src/grid/mod.rs b/src/grid/mod.rs
+index d577a7b..0dece2e 100644
+--- a/src/grid/mod.rs
++++ b/src/grid/mod.rs
+@@ -202,7 +202,7 @@ where
+                 x_axis.tick_generator(),
+                 x_axis.min(),
+                 x_axis.max(),
+-                10, // max ticks
++                32, // every tick `generate_ticks` can return
+             );
+ 
+             for tick in &ticks {
+@@ -235,7 +235,7 @@ where
+                 y_axis.tick_generator(),
+                 y_axis.min(),
+                 y_axis.max(),
+-                10, // max ticks
++                32, // every tick `generate_ticks` can return
+             );
+ 
+             for tick in &ticks {
+diff --git a/src/grid/types.rs b/src/grid/types.rs
+index 268076a..b116c52 100644
+--- a/src/grid/types.rs
++++ b/src/grid/types.rs
+@@ -375,7 +375,7 @@ where
+         // screen positions into a second Vec
+         let ticks = axis
+             .tick_generator()
+-            .generate_ticks(axis.min(), axis.max(), 16);
++            .generate_ticks(axis.min(), axis.max(), 32);
+ 
+         for tick in ticks.iter() {
+             if self.major_ticks_only && !tick.is_major {
+@@ -416,7 +416,7 @@ where
+         // Generate ticks for the axis range
+         let ticks = axis
+             .tick_generator()
+-            .generate_ticks(axis.min(), axis.max(), 16);
++            .generate_ticks(axis.min(), axis.max(), 32);
+ 
+         for tick in ticks.iter() {
+             if self.major_ticks_only && !tick.is_major {
+diff --git a/tests/grid_tick_limits.rs b/tests/grid_tick_limits.rs
+new file mode 100644
+index 0000000..1bea18b
+--- /dev/null
++++ b/tests/grid_tick_limits.rs
+@@ -0,0 +1,75 @@
++//! A grid draws one line for every tick of its axis. The grid paths used to
++//! stop after 10, 16 or 20 ticks, while an axis draws up to 32.
++
++#![cfg(any(
++    feature = "floating-point",
++    feature = "libm-math",
++    feature = "fixed-point",
++    feature = "integer-math",
++    feature = "cordic-math"
++))]
++
++use embedded_charts::{
++    axes::{
++        traits::Axis, AxisOrientation, AxisPosition, AxisStyle, LinearAxis, LinearTickGenerator,
++        TickGenerator,
++    },
++    grid::{GridSystem, TickAlignedGrid, TickBasedGrid},
++    style::LineStyle,
++};
++use embedded_graphics::{
++    mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,
++};
++
++const VIEW: Rectangle = Rectangle::new(Point::zero(), Size::new(64, 64));
++
++fn x_axis(count: usize, max: f32) -> LinearAxis<f32, Rgb565> {
++    LinearAxis::new(0.0, max, AxisOrientation::Horizontal, AxisPosition::Bottom)
++        .with_tick_generator(LinearTickGenerator::new(count))
++        .with_style(AxisStyle::new().with_grid_lines(LineStyle::solid(Rgb565::BLACK)))
++        .show_grid(true)
++}
++
++/// Number of vertical lines in the middle row.
++fn lines(draw: impl FnOnce(&mut MockDisplay<Rgb565>)) -> usize {
++    let mut display = MockDisplay::new();
++    display.set_allow_overdraw(true);
++    display.set_allow_out_of_bounds_drawing(true);
++    draw(&mut display);
++    (0..64)
++        .filter(|&x| display.get_pixel(Point::new(x, 32)).is_some())
++        .count()
++}
++
++#[test]
++fn draw_with_axes_has_a_line_for_every_tick() {
++    let axis = x_axis(20, 19.0);
++    let drawn = lines(|d| {
++        GridSystem::<Rgb565>::new()
++            .draw_with_axes(VIEW, Some(&axis), None::<&LinearAxis<f32, Rgb565>>, d)
++            .unwrap()
++    });
++    assert_eq!(drawn, 20);
++}
++
++#[test]
++fn tick_based_grid_has_a_line_for_every_tick() {
++    let axis = x_axis(20, 19.0);
++    let grid = TickBasedGrid::<f32, Rgb565>::vertical();
++    assert_eq!(lines(|d| grid.draw_with_axis(VIEW, &axis, d).unwrap()), 20);
++    assert_eq!(grid.calculate_tick_positions(VIEW, &axis).len(), 20);
++}
++
++/// With `fixed-point` this axis has 21 ticks, with the other backends fewer.
++#[test]
++fn axis_grid_lines_cover_every_tick() {
++    let axis = x_axis(5, 2_000_000.0);
++    let ticks = axis
++        .tick_generator()
++        .generate_ticks(0.0f32, 2_000_000.0, 32)
++        .len();
++    assert_eq!(
++        lines(|d| axis.draw_grid_lines(VIEW, VIEW, d).unwrap()),
++        ticks
++    );
++}

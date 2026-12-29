@@ -66,6 +66,7 @@ fn main() -> ChartResult<()> {
             show_grid: true,
         };
 
+        common::draw_title(display, viewport, "Temperature Over Time", Rgb565::BLACK)?;
         curve_chart.draw(&data, &config, viewport, display)
     })?;
 

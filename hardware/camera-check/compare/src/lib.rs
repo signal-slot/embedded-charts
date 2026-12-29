@@ -8,6 +8,7 @@ pub mod compare;
 pub mod detect;
 pub mod homography;
 pub mod img;
+pub mod orientation;
 
 use std::path::{Path, PathBuf};
 
@@ -391,26 +392,34 @@ pub fn check_with(
     check_reporting(capture, reference, corners, params, detect_opts).map(|(v, _)| v)
 }
 
-/// [`check_with`], also saying whether the verdict rests on coarse corners:
-/// detected ones whose refinement failed.
+/// [`check_with`], also saying what is wrong with detected corners, if anything.
 fn check_reporting(
     capture: &Image,
     reference: &Image,
     corners: Option<[Pt; 4]>,
     params: &Params,
     detect_opts: &detect::DetectOptions,
-) -> Result<(Verdict, bool), String> {
+) -> Result<(Verdict, Option<&'static str>), String> {
     if (reference.width, reference.height) != (PANEL_WIDTH, PANEL_HEIGHT) {
         return Err(format!(
             "reference is {}x{}, expected {PANEL_WIDTH}x{PANEL_HEIGHT}",
             reference.width, reference.height
         ));
     }
-    let (corners, detected, coarse) = match corners {
-        Some(c) => (c, false, false),
+    let (corners, detected, warning) = match corners {
+        Some(c) => (c, false, None),
         None => match detect::detect_with(capture, detect_opts) {
-            Ok(d) => (d.corners, true, !d.refined),
-            Err(why) => return Ok((Verdict::NotFound(why), false)),
+            Ok(d) => {
+                let warning = if !d.refined {
+                    Some("the corners are coarse (their refinement failed)")
+                } else if d.doubtful {
+                    Some("the corners may reach past the screen (something lit beside it?)")
+                } else {
+                    None
+                };
+                (d.corners, true, warning)
+            }
+            Err(why) => return Ok((Verdict::NotFound(why), None)),
         },
     };
     let warped = homography::warp(capture, &corners, PANEL_WIDTH, PANEL_HEIGHT)
@@ -422,7 +431,7 @@ fn check_reporting(
         outcome: Box::new(outcome),
         warped,
     };
-    Ok((verdict, coarse))
+    Ok((verdict, warning))
 }
 
 /// Run the CLI; returns the exit status.
@@ -456,11 +465,11 @@ pub fn run(args: &Args) -> Result<i32, String> {
     if let Some(c) = &corners {
         homography::check_corners(c, capture.width, capture.height)?;
     }
-    let (verdict, coarse) =
+    let (verdict, warning) =
         check_reporting(&capture, &reference, corners, &args.params, &detect_opts)?;
-    if coarse {
+    if let Some(why) = warning {
         eprintln!(
-            "camera-compare: warning: the corners are coarse (their refinement failed); \
+            "camera-compare: warning: {why}; \
              do not save them as a calibration; \
              --calibration or --corners gives a reliable result"
         );
@@ -473,6 +482,9 @@ pub fn run(args: &Args) -> Result<i32, String> {
             outcome,
             warped,
         } => {
+            if let Some(why) = orientation::warning(outcome, &reference, &args.params) {
+                eprintln!("camera-compare: warning: {why}");
+            }
             if let Some(p) = &args.save_warped {
                 warped.save(p)?;
             }

@@ -286,3 +286,19 @@ fn extreme_line_width_does_not_panic_or_hang() {
         }
     }
 }
+
+#[test]
+fn clipping_target_error_bars() {
+    let points: [ErrorPoint; 3] = core::array::from_fn(|i| {
+        let i = i as f32;
+        ErrorPoint::new(Point2D::new(i, i), ErrorValue::symmetric(1.0).with_x(1.0))
+    });
+    let data = data::<3>(&points);
+    let renderer = ErrorBarRenderer::<Rgb565>::builder()
+        .color(Rgb565::RED)
+        .line_width(3)
+        .build();
+    assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+        let _ = renderer.draw(&data, viewport, target);
+    });
+}
