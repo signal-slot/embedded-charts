@@ -12,7 +12,7 @@ A study of charts at 128x64 down to 96x16 (at `ab1ae22`) found the faults.
 
 | Patch | Fault | Regression test |
 |---|---|---|
-| [`grid-inside-area.patch`](grid-inside-area.patch) | Grid lines end one pixel past their area; a grid with an empty area still draws | `tests/grid_inside_area.rs` |
+| [`grid-inside-area.patch`](grid-inside-area.patch) | Grid lines end one pixel past their area; a grid with an empty area still draws | `tests/grid_inside_area.rs`, `tests/grid_clip_limits.rs` |
 | [`smoothed-line-inside.patch`](smoothed-line-inside.patch) | A smoothed line leaves its viewport when the margins are narrower than its swing | `tests/smoothed_line_inside_viewport.rs` |
 | [`docs.patch`](docs.patch) | Wrong comments on `BarChart::new` and the compact legend | none, comments only |
 
@@ -52,10 +52,10 @@ GridSystem::builder()
 
 The draw functions of the linear, tick-based and custom grids in
 `src/grid/types.rs`, and `draw_with_axes` in `src/grid/mod.rs`, run their lines
-to `linear::end`, the pixel after the area. The patch clips the target to the
-area at the start of each. The new `clip_area` (`pub(super)`) keeps the last
-pixel within `i32::MAX`; without that limit five tests of
-`tests/robustness_axes.rs` panicked in the study.
+to `linear::end`, the pixel after the area. The patch clips the target at the
+start of each, to the part of the area that lies on the target. The new
+`clip_area` (`pub(super)`) computes that part in `i64`, keeps the last pixel
+below `i32::MAX` and returns `Rectangle::zero()` when nothing is left.
 
 Clipping was chosen over shorter lines because shortening changed the pins of
 dashed lines (from the study).
@@ -67,6 +67,41 @@ fixed-point; since `dabf2bb` all backends give the same picture.
 
 The regression test has one case more than the study's: it also draws the
 tick-based and the custom grid.
+
+#### The overflow of the first version
+
+As first stored (`339eea8`), `clip_area` only cut the size of the area at
+`i32::MAX`. That was wrong in two ways, on all five backends:
+
+| Viewport | What happened |
+|---|---|
+| `(0, 0)`, size 0 x `u32::MAX`, custom horizontal line at `i32::MAX` | panic, `attempt to add with overflow` |
+| the same area with a dashed or dotted style | the drawing did not come to an end (stopped after minutes) |
+| starts at `i32::MIN`, size `u32::MAX` each way | nothing drawn, although the area covers the target |
+
+embedded-graphics keeps a clip area with one empty side as it is when it lies on
+the target, so this one stayed `i32::MAX` pixels tall. A line at `i32::MAX` then
+passed `clip_segment`, which pads the area, and the clipped target's `fill_solid`
+overflowed while intersecting that 1 x 1 rectangle (`Point + Size` in
+`embedded-graphics-core` 0.4.0, `geometry/point.rs:263`, reached from the
+`target.fill_solid` call in `draw_grid_line`, `src/grid/traits.rs:257`, and in
+this case from the `draw_major_line` call of `CustomGrid::draw`).
+`grid_queries_never_panic` of `tests/robustness_axes.rs` found the first row. Its
+inputs are random, so it does not hit this in every run.
+
+`tests/grid_clip_limits.rs` has the first and the third row. The library passes
+it without the patch, so it is a file of its own, which `check.sh` runs with the
+patch only. The dashed case has no test: it would not end.
+
+For a viewport on the target the picture is that of the first version. A
+comparison of the grid types with both versions and without the patch
+(`integer-math`, a 128x64 target, six styles, positions and sizes up to the
+limits of `i32` and `u32`, 57,024 cases) gave no panic with this version, and no
+difference from the first one except for viewports that start below -10^9.
+
+Not covered: a target whose own bounding box reaches `i32::MAX`. A custom line
+at `i32::MAX` can still overflow there; embedded-graphics cannot represent that
+pixel.
 
 ### 2. Smoothed line
 
@@ -97,7 +132,7 @@ tests/no-std-run/findings/small-display/check.sh <commit>   # for example 93acec
 
 It applies the patches to copies of the committed tree and runs the regression
 tests and the grid pins without and with them, with each of the five maths
-backends alone. It takes about 20 seconds on four cores once the dependencies
+backends alone. It takes about 40 seconds on four cores once the dependencies
 are downloaded.
 
 | Status | Meaning |
@@ -118,17 +153,19 @@ Tried on scratch copies:
 | `smoothed-line-inside.patch` cut after 39 lines | 1 |
 | The custom grid's source change removed from `grid-inside-area.patch`, sum updated | 1 |
 | All three patches committed to the library | 0 |
+| `grid-inside-area.patch` with the source of its first version and the current tests, sum updated | 1: `grid_clip_limits` fails on all five backends |
 
 ## Tests with the patches
 
-rustc 1.100.1. All three patches on a copy of `0eebc79`:
+rustc 1.101.0. All three patches, with the corrected grid patch, on a copy of
+`339eea8`, whose `src/` is that of `0eebc79`:
 
 | Check | Result |
 |---|---|
 | `cargo fmt --check` | pass |
 | `cargo clippy --all-targets --all-features -- -D warnings` | pass |
-| `cargo test` | 2616 passed, 0 failed, 72 ignored |
-| `cargo test --all-features` | 3834 passed, 0 failed, 120 ignored |
+| `cargo test` | 2618 passed, 0 failed, 72 ignored |
+| `cargo test --all-features` | 3836 passed, 0 failed, 120 ignored |
 | `cargo +1.88.0 check --all-features` | pass |
 | `cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts` | pass |
 | `cargo doc --no-deps --all-features` with `-D warnings` | pass |
@@ -139,14 +176,24 @@ rustc 1.100.1. All three patches on a copy of `0eebc79`:
 |---|---|---|
 | `grid_inside_area` | 5 of 5 fail | 5 pass |
 | `smoothed_line_inside_viewport` | 1 of 1 fails | 1 passes |
+| `grid_clip_limits` | 2 pass | 2 pass |
 
-On `93acec7` with its variant, `cargo test --all-features` gives 3823 passed, 0
-failed, 131 ignored.
+On `93acec7` with its variant, `cargo test --all-features` gave 3823 passed, 0
+failed, 131 ignored with the first version of the grid patch. With this version
+only `check.sh` was run there.
 
 ## Cost
 
 rustc 1.100.1, `0eebc79`. These are link-time and emulator figures; nothing ran
-on a board. `docs.patch` changes comments only and was not measured alone.
+on a board. `docs.patch` changes comments only and was not measured alone. These
+figures are those of the first version of the grid patch.
+
+The corrected grid patch was measured on `eb9f67e` (the patches as first
+stored, whose `src/` is that of `821ecec`), alone, beside the first version.
+`scripts/stack_usage.sh --max 3700` gives the same rows for both: `line32` 3684 without and 3732 with either, so it still exits 1.
+`scripts/stack_usage_charts.sh` gives the same table for both. The FRDM default
+image is 28664 bytes without and with either; the shield image goes from 33496
+to 33500 with either.
 
 **Flash of `hardware/frdm-mcxa153`: the patches change the size of neither
 image.** The sizes move by a few bytes with the build directory, so each row
@@ -214,7 +261,7 @@ these checksums; correct them when the grid patch lands.
 fix: keep grid lines inside the area they are drawn into
 
 Grid lines ended one pixel past the area, and a grid with an empty area still
-drew. Clip every grid to its area.
+drew. Clip every grid to the part of its area that is on the target.
 
 Changelog:
 - **Grid lines stay inside their area.** They ended one pixel past its right and bottom edge, and a grid with an empty area still drew.
