@@ -1,0 +1,452 @@
+diff --git a/src/chart/pie.rs b/src/chart/pie.rs
+index e59e86b..483e9f7 100644
+--- a/src/chart/pie.rs
++++ b/src/chart/pie.rs
+@@ -592,7 +592,7 @@ where
+             if d2 <= solid_out_sq && d2 >= solid_in_sq {
+                 return Some((None, 1.0));
+             }
+-            let d = aa_sqrt(d2);
++            let d = crate::render::aa::sqrt(d2);
+             if hole_radius > 0.0 && hole_radius + 0.5 - d > 0.0 {
+                 return None;
+             }
+@@ -646,7 +646,7 @@ where
+                     let along = fx * near.0 + fy * near.1;
+                     let across = fx * near.1 - fy * near.0;
+                     if along > 0.0 && (-1.0..=1.0).contains(&across) {
+-                        let d = *dist.get_or_insert_with(|| aa_sqrt(d2));
++                        let d = *dist.get_or_insert_with(|| crate::render::aa::sqrt(d2));
+                         let seam = Seam::new(slice, color_of(i), color_of(prev_visible(i)));
+                         let coverage = seam.coverage(fx, fy, d, radius, inner);
+                         if coverage > 0.0 {
+@@ -1086,24 +1086,13 @@ fn radial_coverage(dist: f32, radius: f32, inner: f32) -> f32 {
+     }
+ }
+ 
+-/// Square root as the anti-aliasing renderer takes it: the [`Math`]
+-/// backend's estimate refined by one Newton-Raphson step.
+-#[cfg(feature = "anti-aliasing")]
+-fn aa_sqrt(x: f32) -> f32 {
+-    let estimate = f32::from_number(Math::sqrt(x.to_number()));
+-    if estimate <= f32::EPSILON {
+-        return 0.0;
+-    }
+-    0.5 * (estimate + x / estimate)
+-}
+-
+ /// Unit direction of `angle` on screen (y down), renormalised as the
+ /// approximate backends are a little off unit length.
+ #[cfg(feature = "anti-aliasing")]
+ fn screen_direction(angle: f32) -> (f32, f32) {
+     let x = f32::from_number(Math::cos(angle.to_number()));
+     let y = -f32::from_number(Math::sin(angle.to_number()));
+-    let len = aa_sqrt(x * x + y * y);
++    let len = crate::render::aa::sqrt(x * x + y * y);
+     if len <= f32::EPSILON {
+         (1.0, 0.0)
+     } else {
+diff --git a/src/render/aa.rs b/src/render/aa.rs
+index 7f9ca0a..529b42a 100644
+--- a/src/render/aa.rs
++++ b/src/render/aa.rs
+@@ -35,11 +35,11 @@
+ //!   a crossing line is off by pixels, and from about 3e7 it is drawn partly,
+ //!   as a few pixels or not at all. Clip such a line to the neighbourhood of
+ //!   the display before drawing it.
+-//! - The edge of a disc, ring or sector can sit up to about 0.2 % of its
+-//!   radius inside the true circle (the error of the `sqrt` used), which is
+-//!   pixels from a radius of a few hundred on. When the center and radius
+-//!   are both huge the edge may miss the display altogether. A center more
+-//!   than about 1.8e19 away draws nothing.
++//! - The edge of a disc, ring or sector can sit up to about 2e-6 of its
++//!   radius off the true circle (the error of the `sqrt` used), a tenth of a
++//!   pixel at a radius of 50,000. When the center and radius are both huge
++//!   the edge may miss the display altogether. A center more than about
++//!   1.8e19 away draws nothing.
+ //! - Sweep angles are subtracted as `f32`, so a sector with angles of
+ //!   millions of radians is inaccurate or empty.
+ //!
+@@ -98,19 +98,25 @@ impl<C: PixelColor> AntiAlias<C> {
+     }
+ }
+ 
+-fn sqrt(x: f32) -> f32 {
+-    // The fixed/micromath backends approximate sqrt to a few percent,
+-    // which is visible as thickness ripple along an anti-aliased line;
+-    // one Newton-Raphson step brings the error below 1e-4.
++/// Square root of `x`, at most 2e-6 of itself off.
++pub(crate) fn sqrt(x: f32) -> f32 {
++    // micromath's estimate is up to 6.1 % too large, which is visible as
++    // thickness ripple along an anti-aliased line. One Newton-Raphson step
++    // leaves up to 1.8e-3, which is 0.16 pixels at the edge of a disc of
++    // radius 90; the second one leaves 1.6e-6.
+     let estimate = f32::from_number(Math::sqrt(x.to_number()));
+     if estimate <= f32::EPSILON {
+         return 0.0;
+     }
+-    0.5 * (estimate + x / estimate)
++    let root = 0.5 * (estimate + x / estimate);
++    if root == f32::INFINITY {
++        return root;
++    }
++    0.5 * (root + x / root)
+ }
+ 
+-/// Distance from point `p` to the segment `a`-`b`.
+-fn distance_to_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
++/// Squared distance from point `p` to the segment `a`-`b`.
++fn distance_sq_to_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+     let len_sq = dx * dx + dy * dy;
+     let t = if len_sq <= f32::EPSILON {
+@@ -119,7 +125,7 @@ fn distance_to_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+         (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len_sq).clamp(0.0, 1.0)
+     };
+     let (ex, ey) = (a.0 + t * dx - p.0, a.1 + t * dy - p.1);
+-    sqrt(ex * ex + ey * ey)
++    ex * ex + ey * ey
+ }
+ 
+ /// The first and last pixels of `bounds` as `(x0, y0, x1, y1)`. The last
+@@ -170,7 +176,13 @@ fn coverage(p: (f32, f32), a: (f32, f32), b: (f32, f32), half_width: f32) -> f32
+     // shallow line keeps a constant apparent thickness as it drifts
+     // through pixel rows. A steeper ramp trades that for "sharper"
+     // edges and visibly pulses the width of near-horizontal lines.
+-    (half_width + 0.5 - distance_to_segment(p, a, b)).clamp(0.0, 1.0)
++    let reach = half_width + 0.5;
++    let distance_sq = distance_sq_to_segment(p, a, b);
++    // Most pixels are out of reach and need no square root.
++    if distance_sq >= reach * reach {
++        return 0.0;
++    }
++    (reach - sqrt(distance_sq)).clamp(0.0, 1.0)
+ }
+ 
+ fn blend(bg: Rgb888, fg: Rgb888, t: f32) -> Rgb888 {
+@@ -827,12 +839,25 @@ mod tests {
+ 
+     #[test]
+     fn distance_basics() {
+-        // The default math backend (micromath) approximates sqrt to within
+-        // a few percent; AA coverage only needs sub-pixel accuracy.
+-        let d1 = distance_to_segment((0.0, 1.0), (0.0, 0.0), (10.0, 0.0));
+-        assert!((d1 - 1.0).abs() < 0.05, "{d1}");
+-        let d2 = distance_to_segment((-3.0, 4.0), (0.0, 0.0), (10.0, 0.0));
+-        assert!((d2 - 5.0).abs() < 0.25, "{d2}");
++        let a = (0.0, 0.0);
++        let b = (10.0, 0.0);
++        assert_eq!(distance_sq_to_segment((0.0, 1.0), a, b), 1.0);
++        assert_eq!(distance_sq_to_segment((-3.0, 4.0), a, b), 25.0);
++    }
++
++    #[test]
++    fn sqrt_keeps_its_promise() {
++        // The error repeats with every factor of 4.
++        for bits in (1.0f32.to_bits()..=4.0f32.to_bits()).step_by(61) {
++            for scale in [1.0 / 1024.0, 1.0, 65536.0] {
++                let x = f32::from_bits(bits) * scale;
++                let exact = f64::from(x).sqrt();
++                let error = (f64::from(sqrt(x)) - exact).abs() / exact;
++                assert!(error < 2e-6, "sqrt({x}) is {error:e} off");
++            }
++        }
++        assert_eq!(sqrt(0.0), 0.0);
++        assert_eq!(sqrt(f32::INFINITY), f32::INFINITY);
+     }
+ 
+     #[test]
+diff --git a/tests/aa_chart_baseline.rs b/tests/aa_chart_baseline.rs
+index 3e9f8b5..00583b8 100644
+--- a/tests/aa_chart_baseline.rs
++++ b/tests/aa_chart_baseline.rs
+@@ -283,16 +283,16 @@ fn all() -> [(u64, u32); 12] {
+ /// entries repeat `aa_pie_bw` and `aa_scatter_bw`.
+ const EXPECTED: [(u64, u32); 12] = [
+     (0x8785a87fa45498b5, 764),   // aa_line_bw
+-    (0x5592364f7297f8cc, 5736),  // aa_line_565
+-    (0x5b2dbd7dcd9c68da, 3881),  // aa_line_w1_565
+-    (0xad9aa8f0d540bd44, 1481),  // aa_pie_bw
+-    (0x82d1d8672c3fc278, 31725), // aa_pie_565
+-    (0xb9675a74789a8885, 1718),  // aa_donut_bw
+-    (0x5ed6b5a56ff2149c, 31725), // aa_donut_565
++    (0xe69546ad5ef594b4, 5739),  // aa_line_565
++    (0xf6967329299512fd, 3881),  // aa_line_w1_565
++    (0xa1165f5949f85f34, 1483),  // aa_pie_bw
++    (0x1d97a7d403efbc1b, 31757), // aa_pie_565
++    (0x072ebff6021b5115, 1722),  // aa_donut_bw
++    (0xfaea020c7e6c3acf, 31757), // aa_donut_565
+     (0x8d5f127caa343be5, 1024),  // aa_scatter_bw
+     (0xba4b7ed312101c65, 1024),  // aa_scatter_565
+     (0x8bb073d4b563baf5, 1024),  // aa_scatter_noborder_565
+-    (0xad9aa8f0d540bd44, 1481),  // aa_pie_bw_again
++    (0xa1165f5949f85f34, 1483),  // aa_pie_bw_again
+     (0x8d5f127caa343be5, 1024),  // aa_scatter_bw_again
+ ];
+ 
+diff --git a/tests/aa_clipped_targets.rs b/tests/aa_clipped_targets.rs
+index fc89f1d..5a99873 100644
+--- a/tests/aa_clipped_targets.rs
++++ b/tests/aa_clipped_targets.rs
+@@ -361,9 +361,9 @@ mod aa {
+             240,
+             |v| line_rgb565(v, true, false),
+             [
+-                0x7b97dcf7e0136f0d, // plain
+-                0xeaca9c4d49239165, // clipped
+-                0x6e074db6a6f6d9c5, // translated
++                0xa9e98a657144675d, // plain
++                0xf860a3cf36a03e5d, // clipped
++                0x8364a1f17447cd55, // translated
+             ],
+         );
+     }
+@@ -426,9 +426,9 @@ mod aa {
+             240,
+             |v| pie565(v, false),
+             [
+-                0x82faabff2ab90601, // plain
+-                0xb134c91a18fe2850, // clipped
+-                0xfc28e8bfcfa01fe8, // translated
++                0xf27d67cecc8d37e1, // plain
++                0x9743965327a6c318, // clipped
++                0xe256d217ac7f241d, // translated
+             ],
+         );
+     }
+@@ -441,9 +441,9 @@ mod aa {
+             240,
+             |v| pie565(v, true),
+             [
+-                0x05999c531681ef3b, // plain
+-                0xa50d3f358c48270e, // clipped
+-                0x76c2ae76243960fe, // translated
++                0x9ed9a23822322ba0, // plain
++                0x4cb31402f3ffd52f, // clipped
++                0x99ece26cc034a4f0, // translated
+             ],
+         );
+     }
+@@ -456,9 +456,9 @@ mod aa {
+             64,
+             |v| pie_bin(v, false),
+             [
+-                0x64c8089b350beb93, // plain
+-                0x213cd2ddb54d25d1, // clipped
+-                0x92acca11b059d42d, // translated
++                0xa092dcd1a5a0a783, // plain
++                0xe5a1af523125c873, // clipped
++                0xee420459366a5a7d, // translated
+             ],
+         );
+     }
+@@ -471,9 +471,9 @@ mod aa {
+             64,
+             |v| pie_bin(v, true),
+             [
+-                0x1f67944c6f82c053, // plain
+-                0xc6df0bed7440eaa9, // clipped
+-                0x9ffc25e47fa4d46d, // translated
++                0x59d7114f9eef262b, // plain
++                0x8b43e861f0198d4b, // clipped
++                0x5b50947af8b15435, // translated
+             ],
+         );
+     }
+diff --git a/tests/aa_draw_calls.rs b/tests/aa_draw_calls.rs
+index 133b8cb..e97ede3 100644
+--- a/tests/aa_draw_calls.rs
++++ b/tests/aa_draw_calls.rs
+@@ -102,11 +102,10 @@ fn blend(t: f32) -> Rgb888 {
+     )
+ }
+ 
+-/// Within the library's sqrt error: micromath plus one Newton step is
+-/// about 2e-3 px off at distance 20, a few steps of the 200-wide red ramp.
++/// Within one step of the 200-wide red ramp, for `f32` rounding.
+ fn close(a: Rgb888, b: Rgb888) -> bool {
+     let d = |x: u8, y: u8| (x as i16 - y as i16).abs();
+-    d(a.r(), b.r()) <= 4 && d(a.g(), b.g()) <= 4 && d(a.b(), b.b()) <= 4
++    d(a.r(), b.r()) <= 1 && d(a.g(), b.g()) <= 1 && d(a.b(), b.b()) <= 1
+ }
+ 
+ #[test]
+diff --git a/tests/aa_line_draw_calls.rs b/tests/aa_line_draw_calls.rs
+index be7c6b7..711e295 100644
+--- a/tests/aa_line_draw_calls.rs
++++ b/tests/aa_line_draw_calls.rs
+@@ -161,7 +161,7 @@ fn aa_line_565(width: u32) -> Counts {
+ /// 1937, 1951), aa_line_w1_565 (1981, 3880, 0, 0, 1, 1).
+ const EXPECTED: [Counts; 3] = [
+     (1, 2, 423, 1111, 1, 1),
+-    (5, 10, 1990, 5721, 5, 5),
++    (5, 10, 1990, 5724, 5, 5),
+     (0, 0, 1981, 3881, 0, 0),
+ ];
+ 
+@@ -170,7 +170,7 @@ fn aa_line_draw_calls_spans() {
+     let got = [aa_line_bw(), aa_line_565(2), aa_line_565(1)];
+     assert_eq!(got, EXPECTED, "observed: {got:?}");
+     // Total pixels written are unchanged by the span rewrite.
+-    for (g, before) in got.iter().zip([1114, 5736, 3881]) {
++    for (g, before) in got.iter().zip([1114, 5739, 3881]) {
+         assert_eq!(g.1 + g.3 + g.5, before);
+     }
+ }
+@@ -360,10 +360,10 @@ fn aa_line_nan_point_is_deterministic() {
+ /// (FNV, written pixels) of the NaN scenarios: chart, then the direct
+ /// polyline at widths 1, 2 and 3.5.
+ const NAN_EXPECTED: ((u64, usize), [(u64, usize); 3]) = (
+-    (4668707215673321059, 5315),
++    (15081142799406362342, 5318),
+     [
+-        (15905318873716727625, 271),
+-        (3593935476793329233, 428),
+-        (8619948125239375100, 654),
++        (17768884079065985417, 271),
++        (18100086146335740086, 428),
++        (3936673512696363487, 654),
+     ],
+ );
+diff --git a/tests/aa_pie_scatter_draw_calls.rs b/tests/aa_pie_scatter_draw_calls.rs
+index fc243ed..2ca2e7a 100644
+--- a/tests/aa_pie_scatter_draw_calls.rs
++++ b/tests/aa_pie_scatter_draw_calls.rs
+@@ -212,12 +212,12 @@ fn aa_scatter_565(border: bool) -> Counts {
+ /// counts were (186, 320, 0, 0, 129, 2241), (679, 1145, 0, 0, 478, 30580),
+ /// (200, 341, 0, 0, 143, 2220) and (734, 1226, 0, 0, 533, 30499): 315,
+ /// 1157, 343 and 1267 calls for the same 2561, 31725, 2561 and 31725
+-/// pixels.
++/// pixels (31757 since the exact square root).
+ const EXPECTED: [Counts; 7] = [
+     (0, 0, 57, 2561, 0, 0),
+-    (0, 0, 201, 31725, 0, 0),
++    (0, 0, 201, 31757, 0, 0),
+     (0, 0, 57, 2561, 0, 0),
+-    (0, 0, 201, 31725, 0, 0),
++    (0, 0, 201, 31757, 0, 0),
+     (0, 0, 128, 1536, 0, 0), // was (512, 896, 0, 0, 192, 640)
+     (0, 0, 128, 1536, 0, 0), // was (512, 896, 0, 0, 192, 640)
+     (0, 0, 96, 1024, 0, 0),  // was (320, 512, 0, 0, 128, 512)
+diff --git a/tests/aa_pie_scatter_variants_baseline.rs b/tests/aa_pie_scatter_variants_baseline.rs
+index d2ff14e..631c7f6 100644
+--- a/tests/aa_pie_scatter_variants_baseline.rs
++++ b/tests/aa_pie_scatter_variants_baseline.rs
+@@ -240,28 +240,28 @@ fn scenarios() -> [(&'static str, (u64, u32)); 30] {
+ const EXPECTED: &[(&str, u64, u32)] = &[
+     ("pie_r1", 0xb801c4a71907a995, 9),
+     ("pie_r2", 0x1cc9fca49ceb71af, 21),
+-    ("pie_r5", 0xbab3306affac7ed4, 97),
+-    ("pie_r60", 0x9ac1112c1a2a43eb, 3125),
+-    ("pie_one_slice", 0x53baba395e910ef6, 1885),
+-    ("pie_16_slices", 0xcb256ae5b3861f58, 1885),
+-    ("pie_zero_slice", 0x322a850db27cadb7, 1885),
+-    ("donut_inner1", 0x0d79edf7cc18deeb, 1884),
+-    ("donut_inner_r_minus_2", 0xa49291483d8b70b4, 1885),
+-    ("pie_clipped", 0xaece31755895845c, 800),
+-    ("donut_clipped", 0x00138c3d983dfc47, 800),
+-    ("pie_config_bg", 0x55e0ef96d12bcde8, 4096),
+-    ("donut_config_bg", 0x3ffbe2e94fd6adc6, 4096),
++    ("pie_r5", 0x24e59ec10ab5138d, 97),
++    ("pie_r60", 0x928d19cd16dcc82e, 3125),
++    ("pie_one_slice", 0x0a3ddc7751cd1a56, 1885),
++    ("pie_16_slices", 0x95fecec3afdd5eb0, 1885),
++    ("pie_zero_slice", 0x1f20fbaee4d7e37c, 1885),
++    ("donut_inner1", 0x97de19953c1d56fb, 1884),
++    ("donut_inner_r_minus_2", 0x67d713cf21d78a70, 1885),
++    ("pie_clipped", 0x702156d55c4b56f2, 800),
++    ("donut_clipped", 0x62fde3dc7be84b84, 800),
++    ("pie_config_bg", 0x2194a45ded701480, 4096),
++    ("donut_config_bg", 0x8d8c30cae494d3b2, 4096),
+     ("sc_size1", 0x897db2697fa5c665, 4),
+     ("sc_size2", 0x68d21426f3471271, 16),
+-    ("sc_size5", 0x758640f30caacf35, 100),
++    ("sc_size5", 0x95b3753c60822db5, 100),
+     ("sc_size6", 0xcacb05d0fc83ea2d, 128),
+-    ("sc_size11", 0x1e4f2d703fa13485, 436),
++    ("sc_size11", 0x2f0ded2d3589bc75, 436),
+     ("sc_size6_border1", 0xf2cb809fe364c1fd, 128),
+-    ("sc_size11_border2", 0x448c930ce229adcd, 436),
++    ("sc_size11_border2", 0x4e299ed1cc1fcc8d, 436),
+     ("sc_size6_border_eq_r", 0xf3b1478daf42fd5d, 128),
+     ("sc_size6_border_gt_r", 0xf3b1478daf42fd5d, 128),
+     ("sc_size2_border_gt_r", 0xfd4d26c616ea1f61, 16),
+-    ("sc_edge_size11", 0xfb9cc7e2ebbb0c7d, 218),
++    ("sc_edge_size11", 0xbd69054c0d3f93ed, 218),
+     ("sc_edge_size6_border", 0xabc9054f3f12cb0d, 64),
+     ("sc_square", 0x60efebd1ca723fb5, 144),
+     ("sc_diamond", 0x43330b48a72016c5, 100),
+diff --git a/tests/aa_polyline_reference.rs b/tests/aa_polyline_reference.rs
+index 328b9ba..3076346 100644
+--- a/tests/aa_polyline_reference.rs
++++ b/tests/aa_polyline_reference.rs
+@@ -70,11 +70,12 @@ type P = (f32, f32);
+ 
+ fn sqrt(x: f32) -> f32 {
+     // The square root primitive is the configured math backend's; the
+-    // Newton step and everything else is reimplemented here.
++    // Newton steps and everything else is reimplemented here.
+     let e = f32::from_number(Math::sqrt(x.to_number()));
+     if e <= f32::EPSILON {
+         return 0.0;
+     }
++    let e = 0.5 * (e + x / e);
+     0.5 * (e + x / e)
+ }
+ 
+diff --git a/tests/aa_scatter_border.rs b/tests/aa_scatter_border.rs
+index 4f75c0a..b0d9a70 100644
+--- a/tests/aa_scatter_border.rs
++++ b/tests/aa_scatter_border.rs
+@@ -219,8 +219,8 @@ fn rgb565_320x240_counts() {
+     assert_eq!(rgb565(6, true), (5203742810414865509, 0, 0, 0, 128));
+     // 320x240 Rgb565, size 12, no border.
+     // Before: 704, 1152, 320, 0.
+-    assert_eq!(rgb565(12, false), (3146537561963499417, 0, 0, 0, 160));
++    assert_eq!(rgb565(12, false), (3199365167105882121, 0, 0, 0, 160));
+     // 320x240 Rgb565, size 12, with border.
+     // Before: 1152, 2048, 512, 0.
+-    assert_eq!(rgb565(12, true), (1317638501553688001, 0, 0, 0, 256));
++    assert_eq!(rgb565(12, true), (2284109005455156369, 0, 0, 0, 256));
+ }
+diff --git a/tests/coverage_rest_draw_errors.rs b/tests/coverage_rest_draw_errors.rs
+index ee5579d..c7d4536 100644
+--- a/tests/coverage_rest_draw_errors.rs
++++ b/tests/coverage_rest_draw_errors.rs
+@@ -122,7 +122,7 @@ mod anti_aliased {
+     fn polyline_rows_written_as_runs() {
+         let v = [(33.0, 13.0), (4.0, 15.0), (33.0, 17.0)];
+         let calls =
+-            every_fault_is_reported(SIZE, |d| draw_aa_polyline(&v, 2.0, Rgb565::RED, &aa(), d));
++            every_fault_is_reported(SIZE, |d| draw_aa_polyline(&v, 2.5, Rgb565::RED, &aa(), d));
+         assert!(calls.contains(&Call::Iter), "{calls:?}");
+         assert!(calls.contains(&Call::Solid), "{calls:?}");
+     }
+diff --git a/tests/smoothed_fill_baseline.rs b/tests/smoothed_fill_baseline.rs
+index 7be2387..9a1958a 100644
+--- a/tests/smoothed_fill_baseline.rs
++++ b/tests/smoothed_fill_baseline.rs
+@@ -244,7 +244,7 @@ fn smoothed_fill_pixels_are_pinned() {
+ }
+ 
+ #[cfg(feature = "anti-aliasing")]
+-const EXPECTED_AA: [(u64, u32); 2] = [(0xb835c02e427bf4fd, 2292), (0x0b4690662efcaba2, 33442)];
++const EXPECTED_AA: [(u64, u32); 2] = [(0xb835c02e427bf4fd, 2292), (0x6042e4613db61b83, 33446)];
+ 
+ #[cfg(feature = "anti-aliasing")]
+ #[test]
+diff --git a/tests/smoothed_line_edge_cases.rs b/tests/smoothed_line_edge_cases.rs
+index be1a9db..da55dd9 100644
+--- a/tests/smoothed_line_edge_cases.rs
++++ b/tests/smoothed_line_edge_cases.rs
+@@ -441,8 +441,8 @@ fn smoothed_line_over_256_is_memory_full() {
+ 
+ #[cfg(feature = "anti-aliasing")]
+ const AA_EXPECTED: [((u64, u32), Option<&str>); 2] = [
+-    ((0xa13d43f3226c7dc1, 2229), None), // rgb smooth + anti_alias
+-    ((0x7c827c42f4828db7, 2718), None), // rgb smooth + anti_alias + fill_area
++    ((0x427aa9dcaed691fb, 2230), None), // rgb smooth + anti_alias
++    ((0x68652b04642a1497, 2718), None), // rgb smooth + anti_alias + fill_area
+ ];
+ 
+ /// With `anti_alias` the curve follows the raw points (not the Catmull-Rom

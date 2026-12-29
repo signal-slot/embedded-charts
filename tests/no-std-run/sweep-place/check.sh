@@ -52,6 +52,10 @@ declare -A types=(
 families=(line smoothed_line curve bar stacked_bars stacked_lines pie donut scatter gauge
     heatmap box_plot error_bars axes_grid legend)
 properties=(translated moved clipped)
+# The places and adapters of src/place.rs; the first have a period of 8 cases, the
+# second one of 5.
+places=(Inside Edge Outside Far Cover Narrow Low Tiny)
+adapters=(direct translated clipped cropped clipped+translated)
 limit=${QEMU_TIMEOUT:-120}
 out=$here/target/check
 min_cases=400
@@ -106,6 +110,28 @@ riscv_works "$riscv" || die "no usable qemu-system-riscv32; see README.md for ho
 
 now() { date +%s%3N; }
 seconds() { printf '%d.%d s' $((($2 - $1) / 1000)) $((($2 - $1) % 1000 / 100)); }
+
+# one_backend <backend> <cargo tree argument>...: the library is built with that
+# maths backend and no other one, and without std.
+one_backend() {
+    local want=$1 features others
+    shift
+    features=$(cargo tree --quiet --locked -e normal --prefix none -f '{lib} {f}' "$@" |
+        sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' | tr ',' '\n' | sort -u) || return 1
+    others=$(grep -xE 'std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$want" || true)
+    if [ -n "$others" ] || ! grep -qx "$want" <<<"$features"; then
+        echo "FAIL $want: the library is built with ${features//$'\n'/,}, not with $want only"
+        return 1
+    fi
+}
+
+# one_backends <backend>: the same for the host program and both images.
+one_backends() {
+    local t
+    for t in "$host" "${targets[@]}"; do
+        (cd "$here" && one_backend "$1" --target "$t" --no-default-features --features "$1") || return 1
+    done
+}
 
 # build <directory> <features> <target>...: the programs go to
 # <directory>/<target>. All builds share one cargo directory and so the
@@ -166,13 +192,16 @@ compare() {
 
 # complete <backend> <host file>: the host used that backend and seed, ran every
 # case of every chart type, and at least a fifth of each drew something: many
-# cases are outside the frame on purpose. The targets are compared with the host
+# cases are outside the frame on purpose. Every chart type needs its share of cases
+# at every place and through every adapter. The targets are compared with the host
 # line by line, so this holds for them too.
 complete() {
     awk -v label="$1" -v begin="BEGIN seed=$seed backend=${types[$1]}" \
-        -v cases="$per_family" -v least="$min_cases" -v list="${families[*]}" '
+        -v cases="$per_family" -v least="$min_cases" -v list="${families[*]}" \
+        -v places="${places[*]}" -v adapters="${adapters[*]}" '
         $1 == "BEGIN" { right = $0 == begin; next }
         $1 == "END" { next }
+        { at[$1, $3]++; through[$1, $4]++ }
         !(($1, $2) in seen) { seen[$1, $2]; n[$1]++; total++ }
         $5 == "ok" && $NF != "lit=0" { drawn[$1]++ }
         END {
@@ -185,6 +214,14 @@ complete() {
                     print "FAIL " label ": " n[name] + 0 " of " cases " cases of " name; bad = 1
                 } else if (5 * drawn[name] < cases) {
                     print "FAIL " label ": only " drawn[name] + 0 " of " cases " cases of " name " drew something"; bad = 1
+                }
+                m = split(places, place, " ")
+                for (j = 1; j <= m; j++) if (at[name, place[j]] < int(cases / m)) {
+                    print "FAIL " label ": " at[name, place[j]] + 0 " cases of " name " at the place " place[j]; bad = 1
+                }
+                m = split(adapters, adapter, " ")
+                for (j = 1; j <= m; j++) if (through[name, adapter[j]] < int(cases / m)) {
+                    print "FAIL " label ": " through[name, adapter[j]] + 0 " cases of " name " drawn " adapter[j]; bad = 1
                 }
             }
             exit bad
@@ -439,7 +476,8 @@ if [ "$self_test" -eq 1 ]; then
 else
     for b in "${backends[@]}"; do
         prepare "$b"
-        if build "$out/$b" "$b" "$host" "${targets[@]}" 2>"$out/$b/build.err"; then
+        if one_backends "$b" >"$out/$b/build.err" 2>&1 &&
+            build "$out/$b" "$b" "$host" "${targets[@]}" 2>>"$out/$b/build.err"; then
             run "$b" "$out/$b" >"$out/$b/report" 2>&1 9>&- &
         else
             cat "$out/$b/build.err" >"$out/$b/report"

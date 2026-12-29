@@ -341,6 +341,10 @@ fn run_animated_demo() -> ChartResult<()> {
     target_data.add_layer(target_mobile_layer, "Mobile Apps", colors[2])?;
     target_data.add_layer(target_consulting_layer, "Consulting", colors[3])?;
 
+    // The chart scales each frame to its own tallest bar. To keep one scale for
+    // the whole animation, each frame gets a plot area in proportion to this.
+    let peak_total = tallest_total(&target_data);
+
     // Create stacked bar chart. The quarter labels below use the same gap.
     const BAR_SPACING: u32 = 20;
     let chart = AnimatedStackedBarChart::builder()
@@ -430,13 +434,23 @@ fn run_animated_demo() -> ChartResult<()> {
             let legend_rect = calculator.calculate_legend_rect(legend.position(), legend_size)?;
 
             // Adjust chart area to leave space for legend
+            let full_plot = config.margins.apply_to(viewport).size.height;
+            let share = tallest_total(&current_data) / peak_total;
+            let unused = full_plot - (full_plot as f32 * share.min(1.0)) as u32;
             let chart_area = Rectangle::new(
-                viewport.top_left,
+                viewport.top_left + Point::new(0, unused as i32),
                 Size::new(
                     viewport.size.width.saturating_sub(legend_size.width + 20),
-                    viewport.size.height,
+                    viewport.size.height - unused,
                 ),
             );
+
+            common::draw_title(
+                display,
+                viewport,
+                "Quarterly Revenue Growth ($M)",
+                Rgb565::BLACK,
+            )?;
 
             // Draw the chart in the adjusted area
             chart.draw_animated(&current_data, &config, chart_area, display, progress)?;
@@ -480,6 +494,20 @@ fn run_animated_demo() -> ChartResult<()> {
             Ok(())
         },
     )
+}
+
+/// The largest stack of all x positions
+#[cfg(all(feature = "std", feature = "animations"))]
+fn tallest_total(data: &StackedData<Point2D, 256>) -> f32 {
+    let points = data.layer(0).map_or(0, |layer| layer.len());
+    (0..points)
+        .map(|i| {
+            (0..data.layer_count())
+                .filter_map(|l| data.layer(l)?.get(i))
+                .map(|point| point.y)
+                .sum::<f32>()
+        })
+        .fold(0.0, f32::max)
 }
 
 #[cfg(not(feature = "std"))]

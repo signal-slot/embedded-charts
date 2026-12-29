@@ -511,7 +511,11 @@ where
     let (left, right) = if a <= b { (a, b) } else { (b, a) };
     let width = (right as i64 - left as i64 + 1).min(u32::MAX as i64) as u32;
     let mut span = |x: i32, len: u32| {
-        target.fill_solid(&Rectangle::new(Point::new(x, y), Size::new(len, 1)), color)
+        let rect = Rectangle::new(Point::new(x, y), Size::new(len, 1));
+        match crate::chart::axis_line::drawable_rect(rect, target.bounding_box()) {
+            Some(rect) => target.fill_solid(&rect, color),
+            None => Ok(()),
+        }
     };
 
     // Alternating dash and gap lengths.

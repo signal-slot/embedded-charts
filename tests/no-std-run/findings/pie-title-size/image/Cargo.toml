@@ -1,0 +1,35 @@
+[package]
+name = "pie-title-size"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "A small image that draws one untitled pie, to see whether it links the title's text code"
+
+[dependencies]
+# The library features of hardware/frdm-mcxa153 ("no_std" is another name for
+# floating-point).
+embedded-charts = { path = "../../../../..", default-features = false, features = ["no_std", "line", "bar", "pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+cortex-m-rt = "0.7"
+
+[features]
+# Only for the control build of check.sh: a pie with a title must link the text
+# code.
+title = []
+
+[[bin]]
+name = "pie-title-size"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# The release profile of hardware/frdm-mcxa153.
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+debug = 2

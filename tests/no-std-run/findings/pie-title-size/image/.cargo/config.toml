@@ -1,0 +1,4 @@
+# Plain cargo commands in this directory, clippy and test among them, build for
+# the target of the image: it has no host build.
+[build]
+target = "thumbv8m.main-none-eabi"

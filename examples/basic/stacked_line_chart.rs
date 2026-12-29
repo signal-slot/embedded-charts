@@ -406,6 +406,13 @@ fn run_animated_demo() -> ChartResult<()> {
                 ),
             );
 
+            common::draw_title(
+                display,
+                viewport,
+                "Energy Transition - Renewable Growth",
+                Rgb565::BLACK,
+            )?;
+
             // Draw the chart in the adjusted area
             chart.draw_animated(&current_data, &config, chart_area, display, progress)?;
 

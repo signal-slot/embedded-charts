@@ -1,5 +1,5 @@
 diff --git a/hardware/frdm-mcxa153/SHIELD.md b/hardware/frdm-mcxa153/SHIELD.md
-index 017bcfe..3d77fff 100644
+index 54bd11b..b48d329 100644
 --- a/hardware/frdm-mcxa153/SHIELD.md
 +++ b/hardware/frdm-mcxa153/SHIELD.md
 @@ -33,8 +33,9 @@ runs before them), it:
@@ -14,19 +14,19 @@ index 017bcfe..3d77fff 100644
  the same. In `src/main.rs`, the only shield code is `mod shield;`, the init
  and `draw_boot` at boot, and one `shield::after_command` call after each
  `dispatch`, all under `#[cfg(feature = "shield")]`.
-@@ -46,8 +47,9 @@ timed draw and after the `RUN`/`END` lines, so cycles, stack, fnv and every
- output line are the same as in the default image. `name` is the current `scn`
- entry for `run <n>` (n = 1..1000, nothing else on the line) and the value for
- `run kind=<line|bar|pie> ...`. Other lines (`scn`, `opt`, `help`, `list`, a
--bad `run`) leave the panel as it was. The blit is one window, about 0.2 s at 6
--MHz, drawn while the next command waits in the RTT down buffer.
-+bad `run`) leave the panel as it was. The redraw takes about 0.2 s, of which
-+the blit window is about 0.09 s (both calculated for 6 MHz, not measured). It
-+happens while the next command waits in the RTT down buffer.
+@@ -58,8 +59,9 @@ panel then shows what the frame buffer already held under the new name.
+ 
+ The drawing comes after the timed draw and after the `RUN`/`END` lines, so
+ cycles, stack, fnv and every output line are the same as in the default image.
+-The blit is one window, about 0.2 s at 6 MHz, drawn while the next command
+-waits in the RTT down buffer.
++The redraw takes about 0.2 s, of which the blit window is about 0.09 s (both
++calculated for 6 MHz, not measured). It happens while the next command waits
++in the RTT down buffer.
  
  | Command | The panel shows |
  |---|---|
-@@ -72,22 +74,25 @@ The firmware has no allocator and does not use `core::fmt`.
+@@ -84,22 +86,25 @@ The firmware has no allocator and does not use `core::fmt`.
  | Arduino | FRDM header pin | MCXA153 pin | Function here | Shield signal |
  |---|---|---|---|---|
  | D13 | J2-12 | P2_12 | LPSPI1_SCK (ALT2) | SCLK (through SB2) |
@@ -65,7 +65,7 @@ index 017bcfe..3d77fff 100644
  
  The firmware drives LCD_CS as a GPIO rather than as LPSPI1_PCS1, which the
  Zephyr pin mux uses for D10. The D/CX line has to change between a command
-@@ -126,7 +131,7 @@ that line, so the driver sends SWRESET.
+@@ -138,7 +143,7 @@ that line, so the driver sends SWRESET.
    and gives "30 MHz writing" for Rev2.1.
    - Schematic: `2.8inch_TFT_Touch_Shield_Schematic_update.pdf`, Rev 2.1.
      CN7 pins 2 to 6 are LCD_BL, LCD_CS, MOSI, MISO and SCLK (D9 to D13).
@@ -74,7 +74,7 @@ index 017bcfe..3d77fff 100644
      pads. CN8 pins 4 to 6 and 8 are TP_IRQ, TP_CS, SD_CS and LCD_DC (D3, D4,
      D5, D7). The 6-pin ICSP header CN6 carries MISO, SCLK, MOSI and RESET.
      The panel's RESET goes to the RESET net. A 74HC245 at 3.3 V buffers the
-@@ -136,24 +141,46 @@ that line, so the driver sends SWRESET.
+@@ -148,24 +153,46 @@ that line, so the driver sends SWRESET.
      `lcd_init`, with the ST7789 tuning table copied into `src/shield/st7789.rs`,
      and `setRotation`, with MADCTL 0x00/0xA0/0xC0/0x60. The STM32 demo's
      `spi.c` uses CPOL low and CPHA first edge (mode 0).
@@ -136,7 +136,7 @@ index 017bcfe..3d77fff 100644
  - **Old revisions:** shields before Rev2.1 carry an HX8347 controller. This
    driver does not support them. Waveshare's demo tells the two apart by
    reading register 0xDC.
-@@ -271,10 +298,10 @@ named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
+@@ -282,10 +309,10 @@ named constant at the top of [`src/shield/st7789.rs`](src/shield/st7789.rs):
  | Blue top-left and red bottom-right, with green top-right as expected and the yellow square cyan | panel wired BGR | `BGR = true` |
  | White background, black border, and corners in cyan, magenta, yellow and blue: every colour inverted | inversion off | `INVERT = true` |
  | Red bottom-right, green bottom-left, blue top-left, yellow top-right (turned 180°) | the other landscape | `MADCTL = 0x60`, if you want that edge up |

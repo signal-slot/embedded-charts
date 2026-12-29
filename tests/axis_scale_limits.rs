@@ -146,7 +146,7 @@ fn wide_linear_ranges_have_even_ticks() {
             let ticks = linear.get_ticks(count).unwrap();
             assert_eq!(ticks.len(), count.min(16));
             for (i, &tick) in ticks.iter().enumerate() {
-                let expected = lo + (hi - lo) * i as f64 / (count - 1) as f64;
+                let expected = lo + (hi - lo) * i as f64 / (ticks.len() - 1) as f64;
                 assert_near(tick, expected, 1e32);
             }
             assert_eq!(custom.get_ticks(count).unwrap(), ticks);

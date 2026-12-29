@@ -389,10 +389,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         }
 
         let h = area.size.height;
-        let last_row = h.min(i32::MAX as u32) as i32 - 1;
         // Rows are counted from the last one. If that is past `i32::MAX`, they
         // cannot be placed: nothing more to draw.
-        let Some(bottom) = area.top_left.y.checked_add(last_row) else {
+        let Some(bottom) = area.top_left.y.checked_add_unsigned(h - 1) else {
             return Ok(());
         };
         let span = (h - 1) as f32;
@@ -406,8 +405,9 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 (v - lo) / (hi - lo)
             }
             .clamp(0.0, 1.0);
-            // `span` rounds up in a plot of more than 2^24 rows.
-            bottom - ((t * span + 0.5) as i32).min(last_row)
+            // `span` rounds up in a plot of more than 2^24 rows. The offset can
+            // pass `i32::MAX`; the result is a row of the plot all the same.
+            bottom.wrapping_sub_unsigned(((t * span + 0.5) as u32).min(h - 1))
         };
 
         // Only a fixed range can leave values outside (see the module docs).
@@ -415,6 +415,16 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let above = |v: f32| self.value_range.is_some_and(|(_, hi)| v > hi);
         // True if nothing between `a` and `b` is inside the range.
         let outside = |a: f32, b: f32| (below(a) && below(b)) || (above(a) && above(b));
+        // Rows from `from` down to, but without, `to`, and one more for `to`
+        // itself if `with_to`; none if `to` is above `from`. In `u32`: a plot can
+        // be more than `i32::MAX` rows high.
+        let rows = |from: i32, to: i32, with_to: bool| {
+            if to >= from {
+                from.abs_diff(to) + u32::from(with_to)
+            } else {
+                0
+            }
+        };
 
         let max_box = slot_w.saturating_sub(self.style.spacing).max(1);
         let box_w = match self.style.box_width {
@@ -444,24 +454,14 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             // Whiskers (outside the box only). The row at a box end belongs to
             // the box, unless that end is beyond the range and the box stops
             // short of the edge row (or is not drawn at all).
-            let upper = (y_q3 - y_max).saturating_add(i32::from(below(s.q3)));
+            let upper = rows(y_max, y_q3, below(s.q3));
             if upper > 0 && !outside(s.q3, s.max) {
-                fill(
-                    target,
-                    Point::new(cx, y_max),
-                    Size::new(1, upper as u32),
-                    wc,
-                )?;
+                fill(target, Point::new(cx, y_max), Size::new(1, upper), wc)?;
             }
-            let lower = (y_min - y_q1).saturating_add(i32::from(above(s.q1)));
+            let lower = rows(y_q1, y_min, above(s.q1));
             if lower > 0 && !outside(s.min, s.q1) {
                 let start = y_q1.saturating_add(i32::from(!above(s.q1)));
-                fill(
-                    target,
-                    Point::new(cx, start),
-                    Size::new(1, lower as u32),
-                    wc,
-                )?;
+                fill(target, Point::new(cx, start), Size::new(1, lower), wc)?;
             }
             // Caps
             // Cut at the plot edges, in `i64` so that no width or position
@@ -490,7 +490,7 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 fill(
                     target,
                     Point::new(bx, box_top),
-                    Size::new(box_w, (box_bottom - box_top + 1) as u32),
+                    Size::new(box_w, box_top.abs_diff(box_bottom) + 1),
                     self.style.box_color,
                 )?;
             }

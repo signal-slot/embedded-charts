@@ -137,6 +137,8 @@ struct PerformanceMonitor {
     last_fps_time: Instant,
     /// Current FPS
     current_fps: f32,
+    /// Frames since the last FPS calculation
+    fps_frames: u32,
     /// Frame times for averaging
     frame_times: heapless::Vec<f32, 60>,
     /// Memory usage samples
@@ -151,6 +153,7 @@ impl PerformanceMonitor {
             start_time: now,
             last_fps_time: now,
             current_fps: 0.0,
+            fps_frames: 0,
             frame_times: heapless::Vec::new(),
             memory_samples: heapless::Vec::new(),
         }
@@ -165,10 +168,14 @@ impl PerformanceMonitor {
         }
         let _ = self.frame_times.push(frame_time);
 
-        // Calculate FPS every second
+        // Calculate FPS every second, from the time that passed: the frame times
+        // only cover the drawing, not the wait between frames
+        self.fps_frames += 1;
         let now = Instant::now();
-        if now.duration_since(self.last_fps_time).as_secs_f32() >= 1.0 {
-            self.current_fps = self.frame_times.len() as f32 / self.frame_times.iter().sum::<f32>();
+        let passed = now.duration_since(self.last_fps_time).as_secs_f32();
+        if passed >= 1.0 {
+            self.current_fps = self.fps_frames as f32 / passed;
+            self.fps_frames = 0;
             self.last_fps_time = now;
         }
     }
@@ -347,7 +354,8 @@ fn main() -> ChartResult<()> {
     // Simulation state
     let mut last_temp_update = 0.0f32;
     let mut last_system_update = 0.0f32;
-    let mut error_injection_timer = 0.0f32;
+    let mut last_error = 0.0f32;
+    let mut next_stats = 5.0f32;
     let mut total_errors = 0u32;
 
     println!("📈 Charts configured:");
@@ -385,9 +393,9 @@ fn main() -> ChartResult<()> {
                 let humidity = sensor_sim.get_humidity();
 
                 // Add data with error injection simulation
-                if error_injection_timer > 5.0 {
+                if elapsed - last_error >= 5.0 {
                     // Inject an error every 5 seconds to test recovery
-                    error_injection_timer = 0.0;
+                    last_error = elapsed;
                     total_errors += 1;
 
                     // Try to add invalid data (should be handled gracefully)
@@ -419,9 +427,6 @@ fn main() -> ChartResult<()> {
 
             // Update chart manager
             chart_manager.update(16)?; // ~60 FPS frame time
-
-            // Update error injection timer
-            error_injection_timer += delta_time;
 
             // Calculate layout for six charts (2x3 grid) using pre-calculated constants
             let chart_width = viewport.size.width / chart_width_divisor;
@@ -522,7 +527,8 @@ fn main() -> ChartResult<()> {
             perf_monitor.update(frame_time);
 
             // Print performance statistics every 5 seconds
-            if ((elapsed * 10.0) as u32).is_multiple_of(50) && elapsed > 1.0 {
+            if elapsed >= next_stats {
+                next_stats += 5.0;
                 print_performance_stats(&perf_monitor, &temp_buffer, &chart_manager, total_errors);
             }
 
@@ -591,70 +597,66 @@ fn print_performance_stats(
         monitor.get_uptime()
     );
     println!("┌─────────────────────────────────────────────────────────────┐");
-    println!("│ Rendering Performance                                       │");
+    print_row("Rendering Performance");
     println!("├─────────────────────────────────────────────────────────────┤");
-    println!(
-        "│ FPS: {:.1} | Avg Frame Time: {:.2}ms                      │",
+    print_row(&format!(
+        "FPS: {:.1} | Avg Frame Time: {:.2}ms",
         monitor.get_fps(),
         monitor.get_avg_frame_time() * 1000.0
-    );
-    println!(
-        "│ Total Frames: {}                                        │",
-        monitor.frame_count
-    );
+    ));
+    print_row(&format!("Total Frames: {}", monitor.frame_count));
     println!("├─────────────────────────────────────────────────────────────┤");
-    println!("│ Memory Management                                           │");
+    print_row("Memory Management");
     println!("├─────────────────────────────────────────────────────────────┤");
 
     let memory_stats = sample_buffer.memory_stats();
-    println!(
-        "│ Buffer Usage: {:.1}% ({}/{} bytes)                     │",
+    print_row(&format!(
+        "Buffer Usage: {:.1}% ({}/{} bytes)",
         memory_stats.utilization_percent(),
         memory_stats.used,
         memory_stats.total_allocated
-    );
-    println!(
-        "│ Peak Usage: {} bytes                                    │",
-        memory_stats.peak_usage
-    );
-    println!(
-        "│ Avg Memory: {:.1}%                                      │",
+    ));
+    print_row(&format!("Peak Usage: {} bytes", memory_stats.peak_usage));
+    print_row(&format!(
+        "Avg Memory: {:.1}%",
         monitor.get_avg_memory_usage()
-    );
+    ));
 
     println!("├─────────────────────────────────────────────────────────────┤");
-    println!("│ Streaming Performance                                       │");
+    print_row("Streaming Performance");
     println!("├─────────────────────────────────────────────────────────────┤");
 
     let buffer_metrics = sample_buffer.metrics();
-    println!(
-        "│ Total Points: {} | Dropped: {}                         │",
+    print_row(&format!(
+        "Total Points: {} | Dropped: {}",
         buffer_metrics.total_points, buffer_metrics.dropped_points
-    );
-    println!(
-        "│ Avg Latency: {}μs                                       │",
-        buffer_metrics.avg_latency_us
-    );
+    ));
+    print_row(&format!("Avg Latency: {}μs", buffer_metrics.avg_latency_us));
 
     println!("├─────────────────────────────────────────────────────────────┤");
-    println!("│ Chart Management                                            │");
+    print_row("Chart Management");
     println!("├─────────────────────────────────────────────────────────────┤");
 
     let chart_metrics = chart_manager.metrics();
-    println!(
-        "│ Active Charts: {} | Total Updates: {}                  │",
+    print_row(&format!(
+        "Active Charts: {} | Total Updates: {}",
         chart_metrics.active_charts, chart_metrics.total_updates
-    );
-    println!(
-        "│ Chart Latency: {}μs                                     │",
+    ));
+    print_row(&format!(
+        "Chart Latency: {}μs",
         chart_metrics.avg_update_latency_us
-    );
+    ));
 
     println!("├─────────────────────────────────────────────────────────────┤");
-    println!("│ Error Handling                                              │");
+    print_row("Error Handling");
     println!("├─────────────────────────────────────────────────────────────┤");
-    println!("│ Total Errors: {total_errors} (Recovered)                            │");
+    print_row(&format!("Total Errors: {total_errors} (Recovered)"));
     println!("└─────────────────────────────────────────────────────────────┘");
+}
+
+/// Print one line of the statistics table, padded to its right border
+fn print_row(text: &str) {
+    println!("│ {text:<59} │");
 }
 
 #[cfg(not(feature = "std"))]

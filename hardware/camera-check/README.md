@@ -292,6 +292,8 @@ cargo run --release --locked -- \
   ones to that file. Without `--calibration` or
   `--corners`, the tool looks for the lit screen itself and prints the
   `corners = [...]` line it found, which you can save as a calibration file.
+  Do not save it when the tool warns that the corners are coarse (their
+  refinement failed).
   On this rig detection with its default options fails even on a lit panel
   (`CAMERA.md` "Calibration"), so give the corners. That file is also
   `check.sh`'s default.
@@ -419,8 +421,13 @@ ssh root@tailvision-02 -- \
 cargo run --release --locked -- --capture "$TMPDIR/line.jpg" \
   --reference "$TMPDIR/refs/line.png" \
   --calibration ../fixtures/tailvision-02.toml \
-  --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png" | tail -n 1
+  --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png"
 ```
+
+The `CAMCHECK` line is the verdict. The command exits 0 on `verdict=PASS`, 1
+on `verdict=FAIL` and 2 on a usage or file error, which is not a verdict. A
+pipe, for example into `tail`, hides that status unless `set -o pipefail` is
+on.
 
 Repeat with `bar` and `pie`. As above, `../fixtures/tailvision-02.toml`
 holds stale M5Stack corners until you have refitted them
@@ -473,10 +480,10 @@ usbip port                  # note the port number for the detach
 ```
 
 Flash the image built with the shield feature, once. USB/IP moves about
-21 KiB in 208 s, and the shield image (29260 bytes) is 4.8 KiB larger than the
-default one (`../frdm-mcxa153/SHIELD.md` "Image sizes"), so expect a full
-flash to take about five minutes. From the repository
-root:
+21 KiB in 208 s, and the shield image is several KiB larger than the default
+one (`../frdm-mcxa153/shield-image-check.sh` builds both and prints their
+sizes), so expect a full flash to take more than five minutes. From the
+repository root:
 
 ```sh
 RUN_FW_FEATURES=shield hardware/run.sh frdm-mcxa153 'scn line; run 1'
