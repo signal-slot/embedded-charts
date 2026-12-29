@@ -287,7 +287,8 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
   binary's output with and without `--reference`.
 * `tests/fit_warnings.rs`: each warning's decision on plain numbers, and the
   binary on synthetic stills with it and without it.
-* `tests/fixture.rs`: reproduces the committed M5Stack calibration in
-  `../fixtures/tailvision-02.toml` within 1.5 px. It starts from the rough
-  corners in `../fixtures/README.md`, and the correlation must end above
-  0.8. The fixture files are only read.
+* `tests/fixture.rs`: reproduces the M5Stack calibration of 2026-12-13 (kept
+  in the test, not read from `../fixtures/tailvision-02.toml`) within 1.5 px
+  on that day's still. It starts from the rough corners in
+  `../fixtures/README.md`, and the correlation must end above 0.8. The
+  fixture files are only read.

@@ -1,0 +1,52 @@
+name: Nightly
+
+# The checks that do not run on each pull request: what ran on every push to
+# main before (feature combinations, examples, backends, docs, 32-bit tests,
+# the no-allocator guards, camera tools, security, coverage), daily; and on
+# Mondays, or when asked for, the weekly set (QEMU sweeps, dependency version
+# checks, the beta compiler, benchmarks). One job on one self-hosted machine,
+# like the gate. scripts/ci/nightly.sh runs the checks; docs/CI.md describes
+# the layout.
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      weekly:
+        description: 'Also run the weekly set'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    name: nightly
+    runs-on: [self-hosted, Linux, X64, "connected-run-${{ github.run_id }}"]
+    timeout-minutes: 360
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Run the nightly checks
+      env:
+        CI_WEEKLY: ${{ inputs.weekly && '1' || '0' }}
+      run: bash scripts/ci/nightly.sh
+
+    - name: Keep the reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: nightly-reports
+        path: |
+          target/ci-reports
+          target/feature-sweep
+        if-no-files-found: ignore
+        retention-days: 30

@@ -1,7 +1,7 @@
 # A long-running stream: where the line chart stops being right
 
 A device that uses a running sample number as x draws a wrong line chart after a
-while. How soon depends on the maths backend.
+while: from sample 16 777 217 on, with every maths backend.
 
 ```sh
 tests/no-std-run/findings/large-x/check.sh   # all five backends, about 3 minutes
@@ -10,7 +10,9 @@ tests/no-std-run/findings/large-x/check.sh   # all five backends, about 3 minute
 It runs on the host only, with the library's `std`, `alloc` and `no_std`
 features off, and uses only the public API. Nothing was run on an emulator or a
 board. The full output of each backend, with half-size pictures, is in
-`target/<backend>.chart` and `target/<backend>.wrap`.
+`target/<backend>.chart` and `target/<backend>.wrap`. The numbers here were
+measured at `252c986` on 2026-12-27, those of the long buffer run after
+`e289d8a`.
 
 ## Method
 
@@ -21,8 +23,7 @@ pixel differs from it. `x` is `sample_number as f32`. Every window from the firs
 sample up to the first wrong one is drawn, so "last correct" has no gaps before
 it.
 
-The numbers below are for this window and frame size. A different size can move
-the `integer-math` onset.
+The numbers below are for this window and frame size.
 
 ## Limit per backend
 
@@ -31,42 +32,22 @@ samples per second (divide by 100 for 1000 per second).
 
 | Backend | `Number` | Last x correct | First x wrong | After | Why |
 |---|---|---|---|---|---|
-| `fixed-point` | `I16F16` | 32 768 | 32 769 | 55 minutes | x saturates just below 32 768 |
-| `integer-math` | `i32` thousandths | 134 218 | 134 219 | 3.7 hours | x comes back from `Number` rounded |
-| `floating-point` | `f32` | 16 777 216 | 16 777 217 | 19 days | neighbouring x become equal |
+| `fixed-point` | `I16F16` | 16 777 216 | 16 777 217 | 19 days | neighbouring x become equal |
+| `integer-math` | `i32` thousandths | 16 777 216 | 16 777 217 | 19 days | same |
+| `floating-point` | `f32` | 16 777 216 | 16 777 217 | 19 days | same |
 | `libm-math` | `f32` | 16 777 216 | 16 777 217 | 19 days | same |
 | `cordic-math` | `f32` | 16 777 216 | 16 777 217 | 19 days | same |
 
-`cordic-math` does **not** have a smaller range: its `Number` is `f32`
-(`src/math/mod.rs`), and its limits equal those of `floating-point`.
-
-`integer-math` goes wrong long before the documented saturation at 2 147 483.
-The chart converts x to `Number` and back (`src/chart/line.rs`, `LineView::transform_point`,
-lines 519 and 549-553), which is `(x * 1000.0) as i32` and `n as f32 / 1000.0`.
-Above 2^27 an `f32` cannot hold every multiple of 1000, and 134 219 is the first
-sample number whose x comes back changed.
+The limit is that of `f32`, the type of x itself: above 2^24 it cannot hold every
+integer. The backend's `Number` no longer matters, because `LineView::normalize`
+(`src/chart/line.rs`) computes in `f32`. Before `dabf2bb1` the chart converted x
+to `Number`, and an earlier run of this finding got 32 768 with `fixed-point` and
+134 218 with `integer-math` as the last correct x.
 
 ## How it looks
 
-No backend stops updating or draws an empty frame by itself.
-
-**`fixed-point`**
-
-| Newest x | Picture |
-|---|---|
-| 32 769 | full width, but already different (448 pixels differ; 332 are lit when right) |
-| 32 800 | **compressed**: the older half is spread over the width, the saturated half piles up on the right |
-| 32 832 and later | **one vertical line** in the middle column: every x in the window is equal |
-
-**`integer-math`**
-
-| Newest x | Picture |
-|---|---|
-| 134 219 to 2 147 483 | looks right at a glance; a few pixels differ (12 at the onset). In the stages sampled, 25 to 34 % of 1000 consecutive windows were exact, and the worst one differed in 24 pixels at the onset, 106 at x = 2 000 000 (the stage at 2 147 483 already includes saturation) |
-| 2 147 515 | **compressed** as above (saturation) |
-| 2 147 547 and later | **one vertical line** |
-
-**`f32` backends** (all three give identical pixel counts)
+No backend stops updating or draws an empty frame by itself. All five print the
+same pictures and pixel counts.
 
 | Newest x | Picture |
 |---|---|
@@ -114,16 +95,8 @@ If samples are evenly spaced, `x = position in the window` (`enumerate()`) is
 simpler and gives the chart the same input.
 
 What remains is a limit on **the ticks between the oldest and newest sample of
-one window** (the `SPAN` lines):
-
-| Backend | Largest span tested that is right | Smallest tested that is wrong |
-|---|---|---|
-| `fixed-point` | 32 760 | 32 823 |
-| `integer-math` | 2 147 481 | 2 148 300 |
-| `f32` backends | 16 777 215 | none below 2^24 |
-
-With `fixed-point`, 64 samples stamped in milliseconds must not cover more than
-32 seconds.
+one window**: they must stay below 2^24, the modulus. The `SPAN` lines are right
+with every backend up to 16 777 215, the largest span tested.
 
 Caveats:
 
@@ -149,10 +122,11 @@ AT push=4294969 total_points=4294969 dropped_points=4294905 len=64 avg_latency_u
 WRAP pushes=4394968 wrap_at_push=4294968 states_checked=4044 avg_latency_us_min=0 max=0 result_changed=false
 ```
 
-`total_points`, `dropped_points` (the pushes beyond the 64 held) and
-`avg_latency_us` (0: not measured) were checked after every push; the window, the
-bounds and the picture at every push within 2000 of push 4 294 968 and every
-100 000th push.
+`total_points`, `dropped_points` and `avg_latency_us` (0: not measured) were
+checked after every push; the window, the bounds and the picture at every push
+within 2000 of push 4 294 968 and every 100 000th push. `dropped_points` counts
+the points that a newer one overwrote (since `c49795ac`), so once the buffer is
+full it is the number of pushes minus the 64 held.
 
 The run was made for an internal microsecond counter, `total_points * 1000` in
 `u32`, which wrapped at that push. The wrap changed no result. The counter and
@@ -168,15 +142,12 @@ The files are held by other work, so these are proposals only.
 1. Root `README.md`, under "Real-time Data Streaming":
 
    > Do not use an ever-growing sample number or time as x: with
-   > `sample_number as f32` the line chart is wrong from 32 769 samples with
-   > `fixed-point`, 134 219 with `integer-math` and 16 777 217 with the other
-   > backends. Draw x relative to the oldest sample of the window, and keep the
-   > stored value below 2^24.
+   > `sample_number as f32` the line chart is wrong from sample 16 777 217 on.
+   > Draw x relative to the oldest sample of the window, and keep the stored
+   > value below 2^24.
 
 2. `LineChart` (`src/chart/line.rs`), and the same for
    `UnifiedStreamingBuffer` and `SlidingWindowSeries`:
 
-   > x values are used as they are, at the precision of the maths backend; for a
-   > long-running stream pass x relative to the start of the window (within one
-   > window at most 32 767 with `fixed-point` and 2 147 483 with
-   > `integer-math`).
+   > x values are used as they are, at the precision of `f32`; for a
+   > long-running stream pass x relative to the start of the window.

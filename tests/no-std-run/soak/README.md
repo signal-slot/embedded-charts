@@ -62,7 +62,17 @@ locals, among them one 256-point series of about 2 KiB.
 
 ## Not covered
 
-Counters that need more than 40 000 steps to overflow: the buffer's internal
-microsecond counter wraps after about 4.3 million samples. The x value is the
-step number; integer-math saturates above 2 147 483 (see `src/math/mod.rs`),
-which this run does not reach.
+The soak run takes 40 000 steps and uses the step number as x, so it reaches
+neither of the points below. The
+[large-x finding](../findings/large-x/README.md) covers both, on the host only,
+not on an emulator or a board.
+
+- **Counter wrap:** the buffer's internal microsecond counter wraps at push
+  4 294 968 (about 4.3 million samples). With each of the five maths backends,
+  the finding pushed 4 394 968 samples and the wrap changed no result.
+- **Large x:** for a `LineChart` without axes showing the last 64 samples, all
+  five backends now draw the first wrong picture at x = 16 777 217. The earlier
+  limits in the finding, 32 769 with `fixed-point` and 134 219 with
+  `integer-math`, date from before `LineChart` mapped its data in `f32`, so the
+  saturation of `integer-math`'s `Number` above 2 147 483
+  (`src/math/mod.rs`) no longer limits this x.

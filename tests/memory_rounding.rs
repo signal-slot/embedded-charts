@@ -90,3 +90,11 @@ fn a_large_full_default_buffer_overwrites_its_oldest_point() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn a_total_of_zero_reads_zero_percent() {
+    // 0 of 0 is not 100 %, although `used` equals the total.
+    for used in [0, 1, LARGE, usize::MAX] {
+        assert_eq!(percent(used, 0), 0.0, "{used} of 0");
+    }
+}

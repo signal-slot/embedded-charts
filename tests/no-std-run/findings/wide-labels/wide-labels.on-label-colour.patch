@@ -1,0 +1,169 @@
+diff --git a/src/axes/linear.rs b/src/axes/linear.rs
+index 3af9987..8255ff1 100644
+--- a/src/axes/linear.rs
++++ b/src/axes/linear.rs
+@@ -440,7 +440,7 @@ where
+                 if is_major {
+                     let label = value.format();
+                     let tick_pos = self.calculate_tick_position(value, viewport);
+-                    let label_pos = self.calculate_label_position(tick_pos);
++                    let label_pos = self.calculate_label_position(tick_pos, label.as_str());
+                     self.renderer.draw_colored_label(
+                         label.as_str(),
+                         label_pos,
+@@ -643,8 +643,31 @@ where
+     T: AxisValue,
+     C: PixelColor,
+ {
++    /// Distance from a vertical axis to the centre of `label`: the style's
++    /// `label_offset`, or more if the text would then reach the axis line or
++    /// the plot area. Such a label gets one free pixel beside the line.
++    fn clear_label_offset(&self, label: &str) -> u32 {
++        // Text in FONT_6X10 covers this many pixels on each side of its centre
++        let half = (3 * label.chars().count() as u32).saturating_sub(1);
++        let width = if self.config.show_line {
++            self.style.axis_line.width
++        } else {
++            0
++        };
++        // Pixels of the line beside its centre, see `axis_line_rect`
++        let line = match self.config.position {
++            AxisPosition::Right => width / 2,
++            _ => width.saturating_sub(1) / 2,
++        };
++        if self.style.label_offset > line + half {
++            self.style.label_offset
++        } else {
++            line + half + 2
++        }
++    }
++
+     /// Calculate the position for a label
+-    fn calculate_label_position(&self, tick_pos: Point) -> Point {
++    fn calculate_label_position(&self, tick_pos: Point, label: &str) -> Point {
+         match (self.config.orientation, self.config.position) {
+             (AxisOrientation::Horizontal, AxisPosition::Bottom) => Point::new(
+                 tick_pos.x,
+@@ -655,11 +678,11 @@ where
+                 offset_coord(tick_pos.y, -(self.style.label_offset as i64)),
+             ),
+             (AxisOrientation::Vertical, AxisPosition::Left) => Point::new(
+-                offset_coord(tick_pos.x, -(self.style.label_offset as i64)),
++                offset_coord(tick_pos.x, -(self.clear_label_offset(label) as i64)),
+                 tick_pos.y,
+             ),
+             (AxisOrientation::Vertical, AxisPosition::Right) => Point::new(
+-                offset_coord(tick_pos.x, self.style.label_offset as i64),
++                offset_coord(tick_pos.x, self.clear_label_offset(label) as i64),
+                 tick_pos.y,
+             ),
+             // Invalid combinations - treat as defaults
+@@ -675,7 +698,7 @@ where
+             | (AxisOrientation::Vertical, AxisPosition::Top) => {
+                 // Default to left for vertical axis
+                 Point::new(
+-                    offset_coord(tick_pos.x, -(self.style.label_offset as i64)),
++                    offset_coord(tick_pos.x, -(self.clear_label_offset(label) as i64)),
+                     tick_pos.y,
+                 )
+             }
+diff --git a/src/axes/style.rs b/src/axes/style.rs
+index 2c11067..3dec3fd 100644
+--- a/src/axes/style.rs
++++ b/src/axes/style.rs
+@@ -17,7 +17,8 @@ pub struct AxisStyle<C: PixelColor> {
+     pub grid_lines: Option<LineStyle<C>>,
+     /// Style for axis labels
+     pub labels: LabelStyle<C>,
+-    /// Spacing between the axis and labels
++    /// Distance from the axis to the centre of its labels. A label of a
++    /// vertical axis that would reach the axis line is drawn further out.
+     pub label_offset: u32,
+ }
+ 
+diff --git a/tests/axis_label_axis_line.rs b/tests/axis_label_axis_line.rs
+new file mode 100644
+index 0000000..888f824
+--- /dev/null
++++ b/tests/axis_label_axis_line.rs
+@@ -0,0 +1,80 @@
++//! The labels of a vertical axis stay outside the axis line and the plot area,
++//! however many characters they have, and labels that fit are where
++//! `label_offset` puts them.
++
++use embedded_charts::axes::{Axis, AxisOrientation, AxisPosition, AxisStyle, LinearAxis};
++use embedded_graphics::{
++    mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,
++};
++
++/// Distance from the axis to the nearest and the farthest label column.
++fn label_columns(digits: u32, side: AxisPosition, mut style: AxisStyle<Rgb565>) -> (i32, i32) {
++    style.axis_line.color = Rgb565::RED;
++    style.major_ticks.line.color = Rgb565::RED;
++    let min = if digits == 1 {
++        0
++    } else {
++        10i32.pow(digits - 1)
++    };
++    // Labels such as 100, 101, 102, 103 and 104
++    let axis = LinearAxis::new(min, min + 4, AxisOrientation::Vertical, side).with_style(style);
++    let x = if side == AxisPosition::Right { 5 } else { 58 };
++    let viewport = Rectangle::new(Point::new(x, 10), Size::new(1, 50));
++    let mut display = MockDisplay::new();
++    display.set_allow_overdraw(true);
++    display.set_allow_out_of_bounds_drawing(true);
++    axis.draw(viewport, &mut display).unwrap();
++
++    let columns = display
++        .bounding_box()
++        .points()
++        .filter(|&p| display.get_pixel(p) == Some(Rgb565::BLACK))
++        .map(|p| (p.x - x).abs() * if (p.x > x) == (x == 5) { 1 } else { -1 });
++    let (near, far) = columns.fold((i32::MAX, i32::MIN), |(near, far), c| {
++        (near.min(c), far.max(c))
++    });
++    assert_eq!(far - near, 6 * digits as i32 - 2, "whole labels are drawn");
++    (near, far)
++}
++
++#[test]
++fn labels_stay_clear_of_the_axis_line() {
++    let styles = [
++        AxisStyle::new(),
++        AxisStyle::minimal(),
++        AxisStyle::professional(),
++        AxisStyle::new().with_label_offset(0),
++        AxisStyle::new().with_label_offset(20),
++    ];
++    for style in styles {
++        // The widths of these styles are odd: the same on both sides
++        let line = (style.axis_line.width / 2) as i32;
++        for side in [AxisPosition::Left, AxisPosition::Right] {
++            for digits in 1..=6 {
++                let offset = style.label_offset as i32;
++                let centred = offset - (3 * digits as i32 - 1);
++                let expected = if centred > line { centred } else { line + 2 };
++                let (near, _) = label_columns(digits, side, style.clone());
++                assert_eq!(near, expected, "{side:?}, offset {offset}, {digits} digits");
++            }
++        }
++    }
++}
++
++#[test]
++fn labels_stay_out_of_the_plot_area_without_an_axis_line() {
++    let mut style = AxisStyle::<Rgb565>::minimal();
++    style.axis_line.width = 0;
++    for side in [AxisPosition::Left, AxisPosition::Right] {
++        assert_eq!(label_columns(3, side, style.clone()), (2, 18), "{side:?}");
++    }
++}
++
++#[test]
++fn an_even_line_width_is_wider_on_the_right() {
++    let mut style = AxisStyle::<Rgb565>::new().with_label_offset(6);
++    style.axis_line.width = 2;
++    // "10" in the column beside the line: not moved
++    assert_eq!(label_columns(2, AxisPosition::Left, style.clone()).0, 1);
++    assert_eq!(label_columns(2, AxisPosition::Right, style).0, 3);
++}

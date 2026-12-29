@@ -1,0 +1,59 @@
+[package]
+name = "pie-cost"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: a patch that spares the plain pie the slice search for most pixels"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+# Prints the checksums of all test pictures, for the host and QEMU mps2-an385.
+[[bin]]
+name = "pictures"
+test = false
+bench = false
+
+# A firmware that only draws one pie, for the image size.
+[[bin]]
+name = "size"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off, so that one maths
+# backend can be chosen. check.sh builds this crate inside copies of the tree.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["pie"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[features]
+default = ["floating-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+# Print the edge tests per picture. Only for a copy of the library to which
+# check.sh has added the counters.
+count = []
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# As the board firmware crates, but with "s".
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

@@ -13,7 +13,9 @@
 # Exits non-zero on a different, missing or blank picture, a byte the decoder
 # does not know, a panic and a timeout. No expected checksum is stored.
 #
-# Needs: qemu-system-arm, timeout, the Rust target thumbv6m-none-eabi.
+# A second run in the same checkout waits for the first one and says so.
+#
+# Needs: qemu-system-arm, timeout, flock, the Rust target thumbv6m-none-eabi.
 # QEMU_TIMEOUT sets the limit of one host or emulator run in seconds (default
 # 60; a run takes less than one).
 set -euo pipefail
@@ -30,10 +32,12 @@ pictures=("ssd1306 line" "ssd1306 bar" "ssd1306 pie"
 # It would move the host program.
 unset CARGO_BUILD_TARGET
 
-command -v qemu-system-arm >/dev/null || {
-    echo "check.sh: qemu-system-arm not found" >&2
-    exit 2
-}
+for tool in qemu-system-arm flock; do
+    command -v "$tool" >/dev/null || {
+        echo "check.sh: $tool not found" >&2
+        exit 2
+    }
+done
 
 # The name the BACKEND line carries.
 backend_name() {
@@ -50,6 +54,20 @@ undocumented() {
     ssd1306) echo db:40 ;;
     *) echo none ;;
     esac
+}
+
+# one_backend <backend> <cargo tree argument>...: the library is built with that
+# maths backend and no other one, and without std.
+one_backend() {
+    local want=$1 features others
+    shift
+    features=$(cargo tree --quiet --locked -e normal --prefix none -f '{lib} {f}' "$@" |
+        sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' | tr ',' '\n' | sort -u) || return 1
+    others=$(grep -xE 'std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$want" || true)
+    if [ -n "$others" ] || ! grep -qx "$want" <<<"$features"; then
+        echo "FAIL $want: the library is built with ${features//$'\n'/,}, not with $want only"
+        return 1
+    fi
 }
 
 # build PROGRAM TARGET_DIR BIN FEATURES [cargo arguments...]
@@ -94,6 +112,13 @@ field() {
     for word in $1; do
         [ "${word%%=*}" != "$2" ] || echo "${word#*=}"
     done
+}
+
+# The number of lit pixels of picture $2 in the output $1, 0 without the picture.
+lit() {
+    local value
+    value=$(field "$(grep -F "PLAIN $2 fnv=" <<<"$1" || true)" lit)
+    echo "${value:-0}"
 }
 
 # compare BACKEND HOST_OUTPUT IMAGE_OUTPUT IMAGE_STATUS
@@ -179,6 +204,23 @@ compare() {
         table+="MATCH ${panel#PANEL }"$'\n'
     done
 
+    # A chart that draws nothing can leave a picture that is not blank: the
+    # outline around the ssd1306 pie (184 pixels), and on the st7789 the charts
+    # that were drawn into the same picture before.
+    if [ "$(lit "$host" "ssd1306 pie")" -lt 800 ]; then
+        echo "FAIL empty: ssd1306 pie shows no filled slices"
+        bad=1
+    fi
+    local before=0 now
+    for key in "st7789 line" "st7789 line+bar" "st7789 line+bar+pie"; do
+        now=$(lit "$host" "$key")
+        if [ "$now" -le "$before" ]; then
+            echo "FAIL empty: $key lights no more pixels than the picture before it"
+            bad=1
+        fi
+        before=$now
+    done
+
     # The rest, among it the bus traffic, must not depend on the processor.
     other=$(diff <(grep -v '^PIXELS ' <<<"$host") <(grep -v '^PIXELS ' <<<"$image") || true)
     if [ -n "$other" ]; then
@@ -197,6 +239,8 @@ check() {
     local status=0 backend host image rc
     for backend in "${backends[@]}"; do
         echo "== $backend: host and QEMU mps2-an385 (Cortex-M3, $target code)"
+        one_backend "$backend" --no-default-features --features "$backend" || return 1
+        one_backend "$backend" --no-default-features --features "$backend" --target "$target" || return 1
         build_both "$backend" "$backend" || return 1
         host=$(timeout -k 5 "$run_timeout" "$host_program" 2>&1) || {
             echo "FAIL the host program failed (exit $?)"
@@ -263,11 +307,20 @@ self_test() {
     return "$status"
 }
 
-case ${1:-} in
-"") check ;;
---self-test) self_test ;;
+case "$#:${1:-}" in
+0: | 1:) mode=check ;;
+1:--self-test) mode=self_test ;;
 *)
     echo "usage: check.sh [--self-test]" >&2
     exit 2
     ;;
 esac
+mkdir -p "$here/target"
+# Two checks at once would remove and rebuild each other's programs. Each of the
+# time limits starts with its program, so none of them counts the waiting.
+exec 9>"$here/target/check.lock"
+if ! flock -n 9; then
+    echo "check.sh: waiting for another check.sh in this checkout" >&2
+    flock 9
+fi
+"$mode"

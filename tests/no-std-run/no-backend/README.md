@@ -36,8 +36,8 @@ three gauge types each with the default zones and with
 `clear_threshold_zones()` (white needle), heatmap, box plot, error bars, and a
 line chart with axes, grid and legend (black text is turned white to show).
 
-`check.sh` first reads `cargo tree -e features` for the host and the target and
-fails if embedded-charts has a backend, `std` or `no_std` enabled. `src/lib.rs`
+`check.sh` first reads `cargo tree -f '{lib} {f}'` for the host and the target
+and fails if embedded-charts has a backend, `std` or `no_std` enabled. `src/lib.rs`
 does not compile with a backend either. It deletes the two programs before
 building them, so that one left by an earlier build is never run.
 

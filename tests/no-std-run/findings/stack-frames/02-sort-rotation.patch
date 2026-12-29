@@ -1,0 +1,27 @@
+diff --git a/src/data/series.rs b/src/data/series.rs
+index 8a3340a..ffcc585 100644
+--- a/src/data/series.rs
++++ b/src/data/series.rs
+@@ -306,6 +306,13 @@ fn merge_sort_in_place<T, K: Ord>(data: &mut [T], key: &impl Fn(&T) -> K) {
+     merge_in_place(data, mid, key);
+ }
+ 
++/// `slice::rotate_left`, kept out of the recursion of [`merge_in_place`]: it has
++/// a buffer on the stack, which would otherwise be in the frame of every level.
++#[inline(never)]
++fn rotate_left<T>(data: &mut [T], mid: usize) {
++    data.rotate_left(mid);
++}
++
+ /// Merge the sorted runs `data[..mid]` and `data[mid..]` stably in place.
+ fn merge_in_place<T, K: Ord>(data: &mut [T], mid: usize, key: &impl Fn(&T) -> K) {
+     let len = data.len();
+@@ -330,7 +337,7 @@ fn merge_in_place<T, K: Ord>(data: &mut [T], mid: usize, key: &impl Fn(&T) -> K)
+         // first left element with key > pivot (equal left elements stay before)
+         cut1 = data[..mid].partition_point(|e| key(e) <= pivot);
+     }
+-    data[cut1..cut2].rotate_left(mid - cut1);
++    rotate_left(&mut data[cut1..cut2], mid - cut1);
+     let new_mid = cut1 + (cut2 - mid);
+     merge_in_place(&mut data[..new_mid], cut1, key);
+     merge_in_place(&mut data[new_mid..], cut2 - new_mid, key);

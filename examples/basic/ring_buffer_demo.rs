@@ -61,7 +61,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Chart configuration
     let chart_config = ChartConfig {
         margins: Margins::default(),
-        show_grid: true,
         ..Default::default()
     };
 
@@ -169,7 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Simulate real-time delay
-        thread::sleep(Duration::from_millis(5)); // ~200 FPS
+        thread::sleep(Duration::from_millis(5)); // the window limits the rate further
     }
 
     Ok(())
@@ -285,7 +284,12 @@ fn draw_stats_panel(
     .draw(display)?;
 
     y += 15;
-    Text::new(&format!("FPS: {fps:.1}"), Point::new(610, y), text_style).draw(display)?;
+    Text::new(
+        &format!("Readings/s: {fps:.1}"),
+        Point::new(610, y),
+        text_style,
+    )
+    .draw(display)?;
 
     // Draw bounds if available
     if let Some(bounds) = buffer.bounds() {
