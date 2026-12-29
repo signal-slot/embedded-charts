@@ -1,71 +1,96 @@
 diff --git a/src/grid/mod.rs b/src/grid/mod.rs
-index d577a7b..1d80387 100644
+index d577a7b..50aed13 100644
 --- a/src/grid/mod.rs
 +++ b/src/grid/mod.rs
-@@ -194,6 +194,7 @@ where
+@@ -194,6 +194,8 @@ where
          if !self.enabled {
              return Ok(());
          }
-+        let target = &mut target.clipped(&types::clip_area(viewport));
++        let area = types::clip_area(viewport, target.bounding_box());
++        let target = &mut target.clipped(&area);
  
          // Draw grid lines aligned with axis ticks
          if let Some(x_axis) = x_axis {
 diff --git a/src/grid/types.rs b/src/grid/types.rs
-index 268076a..14d097c 100644
+index 268076a..76bdd43 100644
 --- a/src/grid/types.rs
 +++ b/src/grid/types.rs
-@@ -119,6 +119,7 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
+@@ -119,6 +119,8 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
          if !self.visible || !self.style.visibility.any_visible() {
              return Ok(());
          }
-+        let target = &mut target.clipped(&clip_area(viewport));
++        let area = clip_area(viewport, target.bounding_box());
++        let target = &mut target.clipped(&area);
  
          // Iterate the positions instead of collecting them into a Vec
          let spacing = self.calculate_pixel_spacing(viewport);
-@@ -291,6 +292,7 @@ where
+@@ -291,6 +293,8 @@ where
          if !self.visible || !self.style.visibility.any_visible() {
              return Ok(());
          }
-+        let target = &mut target.clipped(&clip_area(viewport));
++        let area = clip_area(viewport, target.bounding_box());
++        let target = &mut target.clipped(&area);
  
          // For basic grid drawing without axis, fall back to linear spacing.
          // Iterate the positions instead of collecting them into a Vec.
-@@ -370,6 +372,7 @@ where
+@@ -370,6 +374,8 @@ where
          if !self.visible || !self.style.visibility.any_visible() {
              return Ok(());
          }
-+        let target = &mut target.clipped(&clip_area(viewport));
++        let area = clip_area(viewport, target.bounding_box());
++        let target = &mut target.clipped(&area);
  
          // Iterate the axis ticks directly instead of collecting their
          // screen positions into a second Vec
-@@ -439,6 +442,22 @@ where
+@@ -439,6 +445,42 @@ where
      }
  }
  
-+/// The area a grid may draw in: `viewport`, with its size and its last pixel cut
-+/// at `i32::MAX`, because clipping computes that pixel in `i32`.
++/// The part of `viewport` that lies on a target with the given `bounds`, the
++/// only area a grid may draw in.
 +///
 +/// Grid lines run up to the pixel after the viewport, and wide lines and dots
 +/// lie around their position, so all of them can reach past it.
-+pub(super) fn clip_area(viewport: Rectangle) -> Rectangle {
-+    let room = |start: i32, size: u32| size.min(i32::MAX.abs_diff(start)).min(i32::MAX as u32);
-+    Rectangle::new(
-+        viewport.top_left,
-+        Size::new(
-+            room(viewport.top_left.x, viewport.size.width),
-+            room(viewport.top_left.y, viewport.size.height),
-+        ),
-+    )
++///
++/// Computed in `i64`: a viewport can end beyond `i32::MAX`. An empty result is
++/// `Rectangle::zero()`, because embedded-graphics keeps a clip area with one
++/// empty side as it is, however long the other side, and overflows on it.
++pub(super) fn clip_area(viewport: Rectangle, bounds: Rectangle) -> Rectangle {
++    // The last pixel stays below `i32::MAX`: clipping adds the size in `i32`.
++    let span = |a: i32, a_len: u32, b: i32, b_len: u32| {
++        let start = a.max(b);
++        let end = (a as i64 + a_len as i64)
++            .min(b as i64 + b_len as i64)
++            .min(i32::MAX as i64);
++        (start, (end - start as i64).clamp(0, i32::MAX as i64) as u32)
++    };
++    let (x, width) = span(
++        viewport.top_left.x,
++        viewport.size.width,
++        bounds.top_left.x,
++        bounds.size.width,
++    );
++    let (y, height) = span(
++        viewport.top_left.y,
++        viewport.size.height,
++        bounds.top_left.y,
++        bounds.size.height,
++    );
++    if width == 0 || height == 0 {
++        return Rectangle::zero();
++    }
++    Rectangle::new(Point::new(x, y), Size::new(width, height))
 +}
 +
  /// Evenly spaced grid line positions inside a viewport, produced lazily.
  ///
  /// Yields the same positions, in the same order, as the `calculate_positions`
-@@ -571,6 +590,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
+@@ -571,6 +613,8 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
          if !self.visible || !self.style.visibility.any_visible() {
              return Ok(());
          }
-+        let target = &mut target.clipped(&clip_area(viewport));
++        let area = clip_area(viewport, target.bounding_box());
++        let target = &mut target.clipped(&area);
  
          for &pos in self.positions.iter() {
              let (start, end) = match self.orientation {
@@ -106,6 +131,77 @@ index fab3634..9f04d32 100644
 -    const CHART: Pin = (0x5adecb188d431161, 1396);
 +    const CHART: Pin = (0x41a3b7b904c5c9c1, 1390);
  }
+diff --git a/tests/grid_clip_limits.rs b/tests/grid_clip_limits.rs
+new file mode 100644
+index 0000000..34dd9a2
+--- /dev/null
++++ b/tests/grid_clip_limits.rs
+@@ -0,0 +1,65 @@
++//! The limits of the area that a grid is clipped to: viewports that reach
++//! `i32::MAX` or start far before the target. The library without the clipping
++//! passes these; they hold the clipping itself to that.
++
++use embedded_charts::grid::{CustomGrid, Grid};
++use embedded_charts::prelude::*;
++use embedded_graphics::{prelude::*, primitives::Rectangle};
++
++/// A display that keeps where every pixel was written.
++struct Pixels(Vec<Point>);
++
++impl OriginDimensions for Pixels {
++    fn size(&self) -> Size {
++        Size::new(300, 200)
++    }
++}
++
++impl DrawTarget for Pixels {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        self.0.extend(pixels.into_iter().map(|p| p.0));
++        Ok(())
++    }
++}
++
++/// Found by `grid_queries_never_panic`: a clip area with one empty side and the
++/// other up to `i32::MAX` let a line at `i32::MAX` through, and clipping it
++/// overflowed.
++#[test]
++fn an_empty_area_reaching_the_i32_limit_draws_nothing() {
++    let tall = Rectangle::new(Point::zero(), Size::new(0, u32::MAX));
++    let wide = Rectangle::new(Point::zero(), Size::new(u32::MAX, 0));
++    let mut target = Pixels(Vec::new());
++    CustomGrid::horizontal()
++        .with_lines(&[i32::MAX])
++        .draw(tall, &mut target)
++        .unwrap();
++    CustomGrid::vertical()
++        .with_lines(&[i32::MAX])
++        .draw(wide, &mut target)
++        .unwrap();
++    assert!(target.0.is_empty(), "{:?}", target.0);
++}
++
++#[test]
++fn an_area_that_starts_far_before_the_target_still_gets_its_lines() {
++    let size = Size::new(u32::MAX, u32::MAX);
++    let area = Rectangle::new(Point::new(i32::MIN, i32::MIN), size);
++    let mut target = Pixels(Vec::new());
++    CustomGrid::horizontal()
++        .with_lines(&[10])
++        .draw(area, &mut target)
++        .unwrap();
++    CustomGrid::vertical()
++        .with_lines(&[20])
++        .draw(area, &mut target)
++        .unwrap();
++    assert!(target.0.contains(&Point::new(299, 10)));
++    assert!(target.0.contains(&Point::new(20, 199)));
++}
 diff --git a/tests/grid_inside_area.rs b/tests/grid_inside_area.rs
 new file mode 100644
 index 0000000..3c31b53

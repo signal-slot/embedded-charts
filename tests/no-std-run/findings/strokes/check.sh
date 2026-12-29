@@ -3,7 +3,9 @@
 # without the patch and passes with that patch alone, on every maths backend
 # that has the fault. Then applies all patches together and runs all regression
 # tests and the five existing test files whose stored values patches 2, 4 and 5
-# change.
+# change. The library with all patches is also built without the line and
+# scatter charts, where no warning may show: code that only they call must not
+# be left unused.
 #
 # Patch 5 has a version for a tree with the finding line-joints. If that finding
 # is next to this directory, line-joints.patch and scatter-joints.patch are
@@ -22,7 +24,7 @@
 #   0  every patch cures its fault (or the fault is already fixed in src/), and
 #      all patches work together
 #   1  a check failed: a patch is damaged, does not apply, does not build or
-#      does not cure its fault, or a test gives no result
+#      does not cure its fault, leaves code unused, or a test gives no result
 #   2  wrong usage, a tool is missing, or a step of this script failed
 set -Eeuo pipefail
 export LC_ALL=C
@@ -265,6 +267,18 @@ start() {
     while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n || true; done
     "$@" &
 }
+# Without line and scatter charts, the only callers of some code in the patches
+# shellcheck disable=SC2317  # called through `start`
+unused() {
+    if RUSTFLAGS="-D warnings" cargo check --lib --manifest-path all/Cargo.toml \
+        --target-dir target.unused --locked --no-default-features \
+        --features integer-math >unused.log 2>&1; then
+        echo passes
+    else
+        echo fails
+    fi >unused.result
+}
+start unused
 start run all every-feature "${regression[@]}" "${baselines[@]}"
 for backend in "${backends[@]}"; do start lane "$backend"; done
 wait
@@ -339,6 +353,13 @@ for file in all.*; do
         grep -h 'panicked' -A4 "$file.log" 2>/dev/null | head -10 | cut -c1-160 || true
     fi
 done
+text="integer-math without line and scatter charts, warnings denied"
+if [ "$(cat unused.result)" = passes ]; then
+    echo "ok    $text: builds"
+else
+    fail "$text: does not build"
+    grep -A8 -E '^(error|warning)' unused.log | head -20 | cut -c1-160 || true
+fi
 
 echo
 if [ "$bad" = 0 ]; then echo "PASS ($SECONDS s)"; else echo "FAIL ($SECONDS s)"; fi
