@@ -4,7 +4,9 @@
 # with expected.txt. Then it compares the chart commands with the host reference
 # (chart-bench), limits every stack= value and checks the answer to an over-long
 # line. A pass is not an on-board result, and the cycle counts in the log are
-# not measurements.
+# not measurements. QEMU runs with -icount, so they follow executed
+# instructions: where a kernel's checksum is the same with its switch off and
+# on, their difference shows that the switch changed the code path.
 # Before the build, settings-check.sh compares the build settings of this crate
 # with the firmware's.
 #
@@ -15,9 +17,9 @@
 # qemu-system-arm, QEMU_TIMEOUT=<seconds> (default 60).
 #
 # Exit status: 0 everything matches; 1 a wrong value, a missing or extra run or
-# answer, a stack= value missing or over the limit, an unexpected ERR, PANIC,
-# HARDFAULT, a timeout, or a build or QEMU failure; 2 a tool is missing, or
-# wrong usage.
+# answer, a switch without effect, a stack= value missing or over the limit, an
+# unexpected ERR, PANIC, HARDFAULT, a timeout, or a build or QEMU failure; 2 a
+# tool is missing, or wrong usage.
 #
 # Needs: cargo, the Rust target thumbv8m.main-none-eabi, qemu-system-arm,
 # timeout, python3 3.11 or later. --compare needs only cargo, for the host
@@ -68,8 +70,8 @@ compare() {
     local log=$1 expected=$2 status=0 line key i
     local scn opt val fnv lit rest bad variants=0 ready=0 done_=0
     local cmd="" long_answered=0
-    local -A got=() switch=([sqrt]=off [sin]=off [cos]=off [line]=off [rect]=off)
-    local run_re='^RUN (scn=[a-z_]+ sqrt=[a-z]+ sin=[a-z]+ cos=[a-z]+ line=[a-z]+ rect=[a-z]+ i=[0-9]+) cycles=[0-9]+ stack=[0-9]+ (fnv=[0-9a-f]{8} lit=[0-9]+)$'
+    local -A got=() cyc=() least=() sum=() switch=([sqrt]=off [sin]=off [cos]=off [line]=off [rect]=off)
+    local run_re='^RUN (scn=[a-z_]+ sqrt=[a-z]+ sin=[a-z]+ cos=[a-z]+ line=[a-z]+ rect=[a-z]+ i=[0-9]+) cycles=([0-9]+) stack=[0-9]+ (fnv=[0-9a-f]{8} lit=[0-9]+)$'
     [ -r "$log" ] || fail "cannot read $log"
     [ -r "$expected" ] || fail "cannot read $expected"
 
@@ -101,7 +103,8 @@ compare() {
                 echo "DIFF extra run: $line"
                 status=1
             fi
-            got[$key]=${BASH_REMATCH[2]}
+            cyc[$key]=${BASH_REMATCH[2]}
+            got[$key]=${BASH_REMATCH[3]}
         elif [[ $line == *"RUN scn="* ]]; then
             echo "DIFF damaged RUN line: $line"
             status=1
@@ -125,6 +128,7 @@ compare() {
         variants=$((variants + 1))
         switch[$opt]=$val
         bad=""
+        local min=""
         for ((i = 0; i < runs; i++)); do
             key="scn=$scn sqrt=${switch[sqrt]} sin=${switch[sin]} cos=${switch[cos]}"
             key+=" line=${switch[line]} rect=${switch[rect]} i=$i"
@@ -132,6 +136,8 @@ compare() {
                 bad="missing run: $key"
             elif [ "${got[$key]}" != "fnv=$fnv lit=$lit" ]; then
                 bad="run i=$i: expected fnv=$fnv lit=$lit, got ${got[$key]}"
+            elif [ -z "$min" ] || [ "${cyc[$key]}" -lt "$min" ]; then
+                min=${cyc[$key]}
             fi
             unset 'got[$key]'
             [ -z "$bad" ] || break
@@ -144,11 +150,29 @@ compare() {
         done
         if [ -z "$bad" ]; then
             echo "MATCH $scn $opt=$val fnv=$fnv lit=$lit ($runs runs)"
+            least["$scn $val"]=$min
+            sum["$scn $val"]="$fnv $lit"
         else
             echo "DIFF $scn $opt=$val: $bad"
             status=1
         fi
     done <"$expected"
+
+    # Equal checksums cannot show a switch that has no effect; the lowest
+    # -icount cycle counts can. More than 2 % apart counts as a different path.
+    local off on diff
+    for key in "${!least[@]}"; do
+        [[ $key == *" off" ]] || continue
+        scn=${key% off}
+        [ "${sum["$scn on"]-}" = "${sum[$key]}" ] || continue
+        off=${least[$key]}
+        on=${least["$scn on"]}
+        diff=$((on > off ? on - off : off - on))
+        if [ $((diff * 50)) -le "$off" ]; then
+            echo "DIFF $scn: switch without effect (lowest cycles off=$off on=$on)"
+            status=1
+        fi
+    done
 
     for key in "${!got[@]}"; do
         echo "DIFF extra run: $key ${got[$key]}"
@@ -394,7 +418,7 @@ echo "== QEMU mps2-an505, cortex-m33, FPU and DSP off"
 rc=0
 timeout -k 5 "$qemu_timeout" "$qemu" -machine mps2-an505 -cpu cortex-m33 \
     -global iotkit.CPU0_FPU=off -global iotkit.CPU0_DSP=off \
-    -nographic -semihosting-config enable=on,target=native \
+    -nographic -semihosting-config enable=on,target=native -icount shift=6 \
     -kernel "$elf" </dev/null >"$log" 2>&1 || rc=$?
 cat "$log"
 
