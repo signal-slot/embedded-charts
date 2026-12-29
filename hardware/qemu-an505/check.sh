@@ -10,6 +10,8 @@
 # per line and exits non-zero on any difference or failure.
 #
 # Needs: qemu-system-arm, the Rust target thumbv8m.main-none-eabi.
+# Environment: QEMU_TIMEOUT (seconds, default 60), CARGO_TARGET_DIR (image
+# build; default ./target).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -25,9 +27,13 @@ command -v qemu-system-arm >/dev/null || {
     exit 2
 }
 
+# The image is run from the directory it is built into, so an older one
+# elsewhere is never picked up.
+target_dir=$(realpath -m "${CARGO_TARGET_DIR:-$here/target}")
+
 echo "== build (release, thumbv8m.main-none-eabi)"
-(cd "$here" && cargo build -q --release)
-elf="$here/target/thumbv8m.main-none-eabi/release/qemu-an505-check"
+(cd "$here" && cargo build -q --release --target-dir "$target_dir")
+elf="$target_dir/thumbv8m.main-none-eabi/release/qemu-an505-check"
 
 echo "== QEMU mps2-an505"
 qemu_out=$(timeout "$qemu_timeout" qemu-system-arm -machine mps2-an505 -cpu cortex-m33 \

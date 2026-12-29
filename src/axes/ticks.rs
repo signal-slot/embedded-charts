@@ -1,7 +1,7 @@
 //! Tick generation algorithms for axes.
 
 use crate::axes::traits::{
-    nice_decade_step, step_decimals, tick_label, AxisValue, Tick, TickGenerator,
+    format_short, nice_decade_step, step_decimals, tick_label, AxisValue, Tick, TickGenerator,
 };
 use crate::math::{floor_f32, Math, NumericConversion};
 use heapless::Vec;
@@ -516,44 +516,15 @@ impl TickGenerator<f32> for LogTickGenerator {
                 break;
             }
             if value >= min && value <= max {
-                // Simple no_std formatting
-                let mut label = heapless::String::new();
-                if value >= 1000.0 {
-                    let k_val = (value / 1000.0) as i32;
-                    // Simple integer to string conversion
-                    let mut val = k_val;
-                    let mut digits = heapless::Vec::<u8, 8>::new();
-                    if val == 0 {
-                        let _ = digits.push(b'0');
-                    } else {
-                        while val > 0 {
-                            let _ = digits.push((val % 10) as u8 + b'0');
-                            val /= 10;
-                        }
-                    }
-                    for &digit in digits.iter().rev() {
-                        let _ = label.push(digit as char);
-                    }
+                let label = if (1000.0..1.0e11).contains(&value) {
+                    let mut label = ((value / 1000.0) as i32).format();
                     let _ = label.push('k');
-                } else if value >= 1.0 {
-                    let int_val = value as i32;
-                    let mut val = int_val;
-                    let mut digits = heapless::Vec::<u8, 8>::new();
-                    if val == 0 {
-                        let _ = digits.push(b'0');
-                    } else {
-                        while val > 0 {
-                            let _ = digits.push((val % 10) as u8 + b'0');
-                            val /= 10;
-                        }
-                    }
-                    for &digit in digits.iter().rev() {
-                        let _ = label.push(digit as char);
-                    }
+                    label
+                } else if (1.0..1000.0).contains(&value) {
+                    (value as i32).format()
                 } else {
-                    // For small values, just show "0.x"
-                    let _ = label.push_str("0.1");
-                }
+                    format_short(value)
+                };
 
                 let _ = ticks.push(Tick {
                     value,

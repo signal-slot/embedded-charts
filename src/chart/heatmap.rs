@@ -381,10 +381,11 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// if set, has been painted by then. If no cell fits, it returns `Ok`
     /// without needing a range.
     ///
-    /// A cell that reaches past `i32::MAX` is left out; this alone is not an
-    /// error. The background of a viewport that ends past `i32::MAX` is cut off
-    /// there. On a side longer than `i32::MAX` it also starts no earlier than
-    /// the target's [`bounding_box`](Dimensions::bounding_box).
+    /// A cell that reaches past `i32::MAX`, or has a side longer than that, is
+    /// left out; this alone is not an error. The background of a viewport that
+    /// ends past `i32::MAX` is cut off there. On a side longer than `i32::MAX`
+    /// it also starts no earlier than the target's
+    /// [`bounding_box`](Dimensions::bounding_box).
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,
@@ -429,19 +430,15 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                     return Err(ChartError::InvalidConfiguration);
                 };
                 // i64 position; skip cells that do not fit the i32 plane.
-                // A side of u32::MAX is skipped too: embedded-graphics adds 1
-                // to the width when stroking a border, which overflows. With a
-                // border, a side above i32::MAX is skipped as well: the right
-                // and bottom border offsets are cast to i32 and overflow.
+                // A side above i32::MAX is skipped too: displays add it to
+                // the corner in i32, and embedded-graphics does the same with
+                // a border, whose offsets it also casts to i32.
                 let x = ox + col as i64 * step_x;
                 let y = oy + row as i64 * step_y;
-                let max_len = if self.style.border.is_some() {
-                    i32::MAX as u32
-                } else {
-                    u32::MAX - 1
-                };
                 let fits = |v: i64, len: u32| {
-                    len <= max_len && v >= i32::MIN as i64 && v + len as i64 <= i32::MAX as i64
+                    len <= i32::MAX as u32
+                        && v >= i32::MIN as i64
+                        && v + len as i64 <= i32::MAX as i64
                 };
                 if !fits(x, cell.width) || !fits(y, cell.height) {
                     continue;

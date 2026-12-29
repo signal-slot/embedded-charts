@@ -5,9 +5,8 @@
 - fault 1 by `e9d0912` "fix: bound the LogTickGenerator power loop";
 - fault 2 by `f46631f` "fix: saturate linear axis pixel arithmetic".
 
-`extreme/check.sh --findings` now passes with all five backends, on the host and
-both targets. The `HANGING` list in `extreme/src/lib.rs` is still there and can
-go. The rest of this document is the history of the finding, as written on
+`extreme/check.sh` runs these cases with all others; the `HANGING` list and the
+option `--findings`, which ran them alone, are gone. The rest of this document is the history of the finding, as written on
 `56db89c`; its present tense and line numbers are of that commit.
 
 Found with [`extreme/`](../extreme/) on `56db89c`, rustc 1.100.1, release build

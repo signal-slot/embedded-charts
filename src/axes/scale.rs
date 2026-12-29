@@ -207,6 +207,13 @@ impl ScaleTransform for LinearScale {
 }
 
 /// Logarithmic scale transformation
+///
+/// Limits may be as small as `f32` allows. But with the `fixed-point`,
+/// `integer-math` and `cordic-math` backends, or with none, powers below
+/// `f32::MIN_POSITIVE` (about 1.2e-38) round to zero: `inverse` then returns
+/// `min`, and `get_ticks` has no ticks there. With base 10, a power that rounds
+/// to zero also takes its multiples by 2 to 9 with it, so ticks can be missing
+/// up to 9e-38.
 #[derive(Debug, Clone)]
 pub struct LogarithmicScale {
     config: ScaleConfig,

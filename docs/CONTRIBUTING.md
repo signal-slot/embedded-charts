@@ -351,14 +351,16 @@ Before pushing the tag:
    ```
    The script succeeds even if it finds no section, so read what it prints:
    there must be no warning about a missing section. The section must also have
-   text: for a heading alone the script prints no warning, but release.yml
-   stops. Check that your
-   highlights, if any, and the breaking changes are there. A section over
-   124,000 bytes is shortened: the highlights stay on top, the breaking changes
-   come next, the text is cut at the end of a line and a link to the full
-   changelog follows. The script then prints a warning, and the entries at the
-   end are missing from the notes. Shorten the changelog section if you want
-   them there. Commit any correction.
+   text: for a heading alone this script prints no warning, but
+   `scripts/release_preflight.sh` (step 5) and release.yml both stop. Check that
+   your highlights, if any, and the breaking changes are there. The script turns
+   relative links into links to the files at the tag, but leaves a link to an
+   anchor alone (`#...`) or to a place outside the repository as it is: write
+   such a link as a full URL. A section over 124,000 bytes is shortened: the
+   highlights stay on top, the breaking changes come next, the text is cut at the
+   end of a line and a link to the full changelog follows. The script then prints
+   a warning, and the entries at the end are missing from the notes. Shorten the
+   changelog section if you want them there. Commit any correction.
 
 7. **Get the release commit onto `main`.** Push the branch, open a pull
    request and merge it:
