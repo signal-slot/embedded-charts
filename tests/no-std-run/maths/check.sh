@@ -396,7 +396,7 @@ self_test_scratch() {
     done
 
     cp "$probe/Cargo.toml" "$results/Cargo.toml.kept"
-    printf '\n[[bin]]\nname = "renamed"\npath = "src/main.rs"\n' >>"$probe/Cargo.toml"
+    sed -i '/^\[\[bin\]\]$/,/^$/s/^name = .*/name = "renamed"/' "$probe/Cargo.toml"
     expect "renamed binary" 1 "^FAILED host integer-math: build" || status=1
     cp "$results/Cargo.toml.kept" "$probe/Cargo.toml"
 
