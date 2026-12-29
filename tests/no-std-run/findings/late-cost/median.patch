@@ -1,0 +1,122 @@
+diff --git a/src/data/aggregation.rs b/src/data/aggregation.rs
+index 3b11c62..5454b82 100644
+--- a/src/data/aggregation.rs
++++ b/src/data/aggregation.rs
+@@ -1201,24 +1201,42 @@ where
+         V::from(midpoint(from_order_key(lower), from_order_key(upper)))
+     } else {
+         // The point's own coordinate, which may hold more than its `f32`
++        let lower = same_nan(lower);
+         let mut values = points.iter().map(get);
+         values
+-            .find(|&value| order_key(value.into()) == lower)
++            .find(|&value| same_nan(order_key(value.into())) == lower)
+             .unwrap_or_else(|| get(&points[0]))
+     }
+ }
+ 
+-/// An integer that orders as `f32::total_cmp` orders `value`, with every NaN
+-/// as one value above all numbers: the sign of a computed NaN differs between
+-/// processors.
++/// How many NaNs of either sign there are.
++const NANS: i32 = 0x7f_ffff;
++
++/// The least [`order_key`] of a NaN.
++const NAN_KEY: i32 = i32::MAX - 2 * NANS + 1;
++
++/// An integer that orders as `f32::total_cmp` orders `value`, but with every
++/// NaN above all numbers: the sign of a computed NaN differs between
++/// processors. [`same_nan`] makes the NaNs equal.
++///
++/// The NaNs with a sign have the lowest keys of `total_cmp`. Moving all keys
++/// down by their number wraps these around to the top. `f32::is_nan` would be a
++/// call for every value on processors without an FPU.
+ fn order_key(value: f32) -> i32 {
+-    let value = if value.is_nan() { f32::NAN } else { value };
+-    flip_negative(value.to_bits() as i32)
++    flip_negative(value.to_bits() as i32).wrapping_sub(NANS)
++}
++
++/// The key of any NaN becomes [`NAN_KEY`]; other keys stay.
++fn same_nan(key: i32) -> i32 {
++    key.min(NAN_KEY)
+ }
+ 
+ /// The value that [`order_key`] made `key` from, bit for bit except for a NaN.
+ fn from_order_key(key: i32) -> f32 {
+-    f32::from_bits(flip_negative(key) as u32)
++    if key >= NAN_KEY {
++        return f32::NAN;
++    }
++    f32::from_bits(flip_negative(key.wrapping_add(NANS)) as u32)
+ }
+ 
+ /// Reverses the order of the negative numbers; its own inverse.
+@@ -1271,6 +1289,67 @@ mod tests {
+         }
+     }
+ 
++    /// The median by sorting, with every NaN as one value above all numbers.
++    #[test]
++    fn median_is_the_middle_of_the_sorted_values() {
++        let special = [
++            0x7fc0_0000,
++            0xffc0_0000,
++            0x7f80_0001,
++            0xff80_0001,
++            0x7fff_ffff,
++            0xffff_ffff,
++            0x7f80_0000,
++            0xff80_0000,
++            0x0000_0000,
++            0x8000_0000,
++            0x0000_0001,
++            0x8000_0001,
++            0x7f7f_ffff,
++            0xff7f_ffff,
++            0x3f80_0000,
++            0xbf80_0000,
++        ];
++        let mut state = 0x5eed_ca5e_u32;
++        let mut random = || {
++            state ^= state << 13;
++            state ^= state >> 17;
++            state ^= state << 5;
++            state
++        };
++        let one_nan = |v: f32| if v.is_nan() { f32::NAN } else { v };
++        for case in 0..20_000 {
++            let mut values = [0.0f32; 40];
++            let n = 1 + random() as usize % values.len();
++            let values = &mut values[..n];
++            for value in values.iter_mut() {
++                let bits = random();
++                *value = match case % 4 {
++                    0 => f32::from_bits(bits),
++                    1 => (bits % 9) as f32 - 4.0,
++                    2 => f32::from_bits(special[bits as usize % 16]),
++                    // Only NaNs
++                    _ => f32::from_bits(special[bits as usize % 6]),
++                };
++            }
++            let got = median(values, |&v| v);
++
++            let mut sorted = [0.0f32; 40];
++            let sorted = &mut sorted[..n];
++            sorted.copy_from_slice(values);
++            sorted.sort_unstable_by(|a, b| one_nan(*a).total_cmp(&one_nan(*b)));
++            let (lower, upper) = (sorted[(n - 1) / 2], sorted[n / 2]);
++            let expected = if n.is_multiple_of(2) {
++                midpoint(one_nan(lower), one_nan(upper))
++            } else {
++                // The first point with this value, so a NaN keeps its bits
++                let same = |v: f32| one_nan(v).to_bits() == one_nan(lower).to_bits();
++                values.iter().copied().find(|&v| same(v)).unwrap()
++            };
++            assert_eq!(got.to_bits(), expected.to_bits(), "{values:?}");
++        }
++    }
++
+     #[test]
+     fn test_aggregation_config_default() {
+         let config = AggregationConfig::default();

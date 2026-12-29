@@ -1,0 +1,225 @@
+diff --git a/src/grid/mod.rs b/src/grid/mod.rs
+index 450ad68..148513f 100644
+--- a/src/grid/mod.rs
++++ b/src/grid/mod.rs
+@@ -195,7 +195,7 @@ where
+             return Ok(());
+         }
+         let area = types::clip_area(viewport, target.bounding_box());
+-        let target = &mut target.clipped(&area);
++        let target = &mut types::Inside::new(target, area);
+ 
+         // Draw grid lines aligned with axis ticks
+         if let Some(x_axis) = x_axis {
+diff --git a/src/grid/types.rs b/src/grid/types.rs
+index 55cd3f5..6863051 100644
+--- a/src/grid/types.rs
++++ b/src/grid/types.rs
+@@ -120,7 +120,7 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
+             return Ok(());
+         }
+         let area = clip_area(viewport, target.bounding_box());
+-        let target = &mut target.clipped(&area);
++        let target = &mut Inside::new(target, area);
+ 
+         // Iterate the positions instead of collecting them into a Vec
+         let spacing = self.calculate_pixel_spacing(viewport);
+@@ -294,7 +294,7 @@ where
+             return Ok(());
+         }
+         let area = clip_area(viewport, target.bounding_box());
+-        let target = &mut target.clipped(&area);
++        let target = &mut Inside::new(target, area);
+ 
+         // For basic grid drawing without axis, fall back to linear spacing.
+         // Iterate the positions instead of collecting them into a Vec.
+@@ -375,7 +375,7 @@ where
+             return Ok(());
+         }
+         let area = clip_area(viewport, target.bounding_box());
+-        let target = &mut target.clipped(&area);
++        let target = &mut Inside::new(target, area);
+ 
+         // Iterate the axis ticks directly instead of collecting their
+         // screen positions into a second Vec
+@@ -481,6 +481,62 @@ pub(super) fn clip_area(viewport: Rectangle, bounds: Rectangle) -> Rectangle {
+     Rectangle::new(Point::new(x, y), Size::new(width, height))
+ }
+ 
++/// The part `area` of a target: draws what a `Clipped` target of
++/// embedded-graphics draws, with the same calls.
++///
++/// A grid draws rectangles that are cut by a pixel or not at all. `Clipped`
++/// goes through the corners of both rectangles for each.
++pub(super) struct Inside<'a, D> {
++    target: &'a mut D,
++    area: Rectangle,
++}
++
++impl<'a, D: DrawTarget> Inside<'a, D> {
++    /// `area` is one of [`clip_area`], so it lies on the target and its sides
++    /// end below `i32::MAX`.
++    pub(super) fn new(target: &'a mut D, area: Rectangle) -> Self {
++        Self { target, area }
++    }
++}
++
++impl<D: DrawTarget> Dimensions for Inside<'_, D> {
++    fn bounding_box(&self) -> Rectangle {
++        self.area
++    }
++}
++
++impl<D: DrawTarget> DrawTarget for Inside<'_, D> {
++    type Color = D::Color;
++    type Error = D::Error;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Self::Color>>,
++    {
++        let area = self.area;
++        self.target
++            .draw_iter(pixels.into_iter().filter(|pixel| area.contains(pixel.0)))
++    }
++
++    fn fill_solid(&mut self, rect: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
++        let span = |at: i32, len: u32, from: i32, size: u32| {
++            let start = at.max(from);
++            let end = at.saturating_add_unsigned(len).min(from + size as i32);
++            (start, end.saturating_sub(start))
++        };
++        let (position, size) = (rect.top_left, rect.size);
++        let (corner, limit) = (self.area.top_left, self.area.size);
++        let (x, width) = span(position.x, size.width, corner.x, limit.width);
++        let (y, height) = span(position.y, size.height, corner.y, limit.height);
++        let part = if width > 0 && height > 0 {
++            Rectangle::new(Point::new(x, y), Size::new(width as u32, height as u32))
++        } else {
++            Rectangle::zero()
++        };
++        self.target.fill_solid(&part, color)
++    }
++}
++
+ /// Evenly spaced grid line positions inside a viewport, produced lazily.
+ ///
+ /// Yields the same positions, in the same order, as the `calculate_positions`
+@@ -614,7 +670,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
+             return Ok(());
+         }
+         let area = clip_area(viewport, target.bounding_box());
+-        let target = &mut target.clipped(&area);
++        let target = &mut Inside::new(target, area);
+ 
+         for &pos in self.positions.iter() {
+             let (start, end) = match self.orientation {
+@@ -697,6 +753,108 @@ mod tests {
+     use super::*;
+     use embedded_graphics::pixelcolor::Rgb565;
+ 
++    /// Keeps the last rectangle that it got.
++    struct Last(Rectangle, Rectangle);
++
++    impl Dimensions for Last {
++        fn bounding_box(&self) -> Rectangle {
++            self.0
++        }
++    }
++
++    impl DrawTarget for Last {
++        type Color = Rgb565;
++        type Error = core::convert::Infallible;
++
++        fn draw_iter<I>(&mut self, _: I) -> Result<(), Self::Error>
++        where
++            I: IntoIterator<Item = Pixel<Rgb565>>,
++        {
++            unreachable!()
++        }
++
++        fn fill_solid(&mut self, area: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
++            self.1 = *area;
++            Ok(())
++        }
++    }
++
++    /// What reaches the target when `rect` is drawn into `area` of it.
++    fn clipped(target: Rectangle, area: Rectangle, rect: Rectangle) -> [Rectangle; 2] {
++        let color = <Rgb565 as embedded_graphics::pixelcolor::RgbColor>::RED;
++        let mut ours = Last(target, Rectangle::zero());
++        Inside::new(&mut ours, area)
++            .fill_solid(&rect, color)
++            .unwrap();
++        let mut theirs = Last(target, Rectangle::zero());
++        theirs.clipped(&area).fill_solid(&rect, color).unwrap();
++        [ours.1, theirs.1]
++    }
++
++    /// Every rectangle of up to 5 pixels around small areas.
++    #[test]
++    fn inside_clips_as_embedded_graphics_does() {
++        let target = Rectangle::new(Point::new(-1, -1), Size::new(6, 5));
++        let rects = |from: i32, to: i32| {
++            (from..to).flat_map(move |x| {
++                (from..to).flat_map(move |y| {
++                    (1..6).flat_map(move |w| {
++                        (1..6).map(move |h| Rectangle::new(Point::new(x, y), Size::new(w, h)))
++                    })
++                })
++            })
++        };
++        for viewport in rects(-3, 3) {
++            let area = clip_area(viewport, target);
++            for rect in rects(-5, 6) {
++                let [ours, theirs] = clipped(target, area, rect);
++                assert_eq!(ours, theirs, "{rect:?} in {area:?}");
++            }
++        }
++    }
++
++    /// Lines that end past `i32::MAX`, where `Clipped` overflows.
++    #[test]
++    fn inside_does_not_overflow_at_the_limits_of_i32() {
++        let ends = [
++            i32::MIN,
++            i32::MIN + 3,
++            -1,
++            i32::MAX - 9,
++            i32::MAX - 1,
++            i32::MAX,
++        ];
++        let sizes = [1, 4, i32::MAX as u32 / 2, i32::MAX as u32];
++        let color = <Rgb565 as embedded_graphics::pixelcolor::RgbColor>::RED;
++        let span = |at: i32, len: u32, from: i32, size: u32| {
++            let start = i64::from(at.max(from));
++            let end = (i64::from(at) + i64::from(len)).min(i64::from(from) + i64::from(size));
++            (start, end - start)
++        };
++        for (from, size) in [
++            (i32::MIN, 8),
++            (i32::MAX - 8, 8),
++            (-4, 8),
++            (0, i32::MAX as u32),
++        ] {
++            let area = Rectangle::new(Point::new(from, 0), Size::new(size, 2));
++            for (at, len) in ends.iter().flat_map(|&at| sizes.map(|len| (at, len))) {
++                let mut target = Last(area, Rectangle::zero());
++                let rect = Rectangle::new(Point::new(at, 1), Size::new(len, 1));
++                Inside::new(&mut target, area)
++                    .fill_solid(&rect, color)
++                    .unwrap();
++                let (start, length) = span(at, len, from, size);
++                let expected = if length > 0 {
++                    Rectangle::new(Point::new(start as i32, 1), Size::new(length as u32, 1))
++                } else {
++                    Rectangle::zero()
++                };
++                assert_eq!(target.1, expected, "{rect:?} in {area:?}");
++            }
++        }
++    }
++
+     #[test]
+     fn test_linear_grid_creation() {
+         let grid: LinearGrid<Rgb565> = LinearGrid::horizontal(GridSpacing::Pixels(20));

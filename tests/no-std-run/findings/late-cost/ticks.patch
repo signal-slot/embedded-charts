@@ -1,0 +1,288 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index 7604836..bc46665 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -123,35 +123,110 @@ fn steps_per_unit(step: f32) -> f32 {
+     floor_f32(1.0 / step + 0.5)
+ }
+ 
+-/// The largest multiple of `step` that is not above `min`.
+-fn first_multiple(min: f32, step: f32) -> f32 {
+-    if step >= 1.0 {
+-        return floor_f32(min / step) * step;
+-    }
+-    let per_unit = steps_per_unit(step);
+-    floor_f32(min * per_unit) / per_unit
+-}
+-
+-/// The multiple of `step` after `value`.
++/// The multiples of a step, one after the other from the largest one that is not
++/// above a minimum.
+ ///
+ /// Adding the step up drifts where the sums are not exact in f32, which would
+ /// lose the last tick: ten steps of 0.1 end above 1, and two steps of 5e10 from
+-/// -1e11 end above 0. So the number of the multiple is counted up instead. Below
+-/// 1 the step itself is not exact; dividing a whole number gives the f32 nearest
+-/// to the tick.
+-fn next_multiple(value: f32, step: f32) -> f32 {
+-    // Up to here f32 can round a quotient to the nearest whole number.
+-    const EXACT: f32 = 4_194_304.0;
+-
+-    if step >= 1.0 {
+-        let multiple = floor_f32(value / step + 0.5);
+-        if multiple.abs() < EXACT {
+-            return (multiple + 1.0) * step;
+-        }
+-        return value + step;
+-    }
+-    let per_unit = steps_per_unit(step);
+-    (floor_f32(value * per_unit + 0.5) + 1.0) / per_unit
++/// -1e11 end above 0. There the number of the multiple is counted up instead.
++/// Below 1 the step itself is not exact; dividing a whole number gives the f32
++/// nearest to the tick.
++#[derive(Debug, Clone, Copy)]
++struct Multiples {
++    value: f32,
++    /// The step from 1 on, else the steps per unit.
++    factor: f32,
++    /// Whether `factor` is the step.
++    whole: bool,
++    next: Next,
++}
++
++/// How to get from one multiple to the next.
++#[derive(Debug, Clone, Copy)]
++enum Next {
++    /// Add the step: all are whole numbers that f32 holds exactly.
++    Add,
++    /// Count up the number of the multiple, which is this one.
++    Count(i32),
++    /// Find the number of the multiple from its value: it may become too large
++    /// to be exact.
++    Search,
++}
++
++impl Multiples {
++    fn new(min: f32, step: f32) -> Self {
++        // An axis has at most 100 steps. From these limits they end below 2^24,
++        // where the whole numbers end, and below 2^22, up to where f32 can
++        // round the quotient of a tick to its number.
++        const ADDED: i32 = 1 << 23;
++        const STEP: i32 = 1 << 16;
++        const COUNTED: i32 = 1 << 21;
++
++        let whole = step >= 1.0;
++        let factor = if whole { step } else { steps_per_unit(step) };
++        let number = floor_f32(if whole { min / factor } else { min * factor });
++        let value = if whole {
++            number * factor
++        } else {
++            number / factor
++        };
++        // Saturating, so a large value stays large.
++        let small = |v: f32, limit: i32| (v as i32).unsigned_abs() < limit as u32;
++        let next = if whole && small(value, ADDED) && small(step, STEP) && floor_f32(step) == step {
++            Next::Add
++        } else if small(number, COUNTED) && value.is_finite() {
++            Next::Count(number as i32)
++        } else {
++            Next::Search
++        };
++        Self {
++            value,
++            factor,
++            whole,
++            next,
++        }
++    }
++
++    fn advance(&mut self) {
++        let number = match &mut self.next {
++            Next::Add => {
++                self.value += self.factor;
++                return;
++            }
++            Next::Count(number) => {
++                *number += 1;
++                *number as f32
++            }
++            Next::Search => {
++                self.search();
++                return;
++            }
++        };
++        self.value = if self.whole {
++            number * self.factor
++        } else {
++            number / self.factor
++        };
++    }
++
++    #[cold]
++    #[inline(never)]
++    fn search(&mut self) {
++        // Up to here f32 can round a quotient to the nearest whole number.
++        const EXACT: f32 = 4_194_304.0;
++
++        if self.whole {
++            let number = floor_f32(self.value / self.factor + 0.5);
++            if number.abs() < EXACT {
++                self.value = (number + 1.0) * self.factor;
++            } else {
++                self.value += self.factor;
++            }
++        } else {
++            let number = floor_f32(self.value * self.factor + 0.5);
++            self.value = (number + 1.0) / self.factor;
++        }
++    }
+ }
+ 
+ /// Major tick values of a [`LinearTickGenerator`], produced lazily.
+@@ -162,10 +237,9 @@ enum MajorTicks<T> {
+     /// Evenly spaced ticks starting at the first step multiple below `min`.
+     Stepped {
+         /// In f32: the first multiple can lie outside an integer type.
+-        current: f32,
++        current: Multiples,
+         min: T,
+         max: T,
+-        step: f32,
+         iterations: u32,
+         emitted: usize,
+         done: bool,
+@@ -217,13 +291,12 @@ impl<T: AxisValue> MajorTicks<T> {
+ 
+         // Find the first tick position (rounded down to nearest step)
+         // (in f32: the quotient easily exceeds the fixed-point range)
+-        let first_tick_value = first_multiple(min.to_f32(), step_f32);
++        let current = Multiples::new(min.to_f32(), step_f32);
+ 
+         Self::Stepped {
+-            current: first_tick_value,
++            current,
+             min,
+             max,
+-            step: step_f32,
+             iterations: 0,
+             emitted: 0,
+             done: false,
+@@ -249,21 +322,21 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
+                 current,
+                 min,
+                 max,
+-                step,
+                 iterations,
+                 emitted,
+                 done,
+             } => {
+                 // Safety limits: at most 32 ticks and 100 iterations
+-                while !*done && *current <= max.to_f32() && *emitted < 32 && *iterations < 100 {
+-                    let value = *current;
++                while !*done && current.value <= max.to_f32() && *emitted < 32 && *iterations < 100
++                {
++                    let value = current.value;
+                     let keep = value >= min.to_f32();
+ 
+-                    *current = next_multiple(value, *step);
++                    current.advance();
+                     *iterations += 1;
+ 
+                     // Safety check: stop when the step makes no progress
+-                    if *current <= value {
++                    if current.value <= value {
+                         *done = true;
+                     }
+ 
+@@ -644,6 +717,91 @@ pub(crate) fn log_label(value: f32) -> heapless::String<16> {
+ mod tests {
+     use super::*;
+ 
++    /// The multiple after `value`, found from the value alone.
++    fn next_multiple(value: f32, step: f32) -> f32 {
++        if step >= 1.0 {
++            let number = floor_f32(value / step + 0.5);
++            if number.abs() < 4_194_304.0 {
++                return (number + 1.0) * step;
++            }
++            return value + step;
++        }
++        let per_unit = steps_per_unit(step);
++        (floor_f32(value * per_unit + 0.5) + 1.0) / per_unit
++    }
++
++    #[track_caller]
++    fn assert_multiples(min: f32, step: f32) {
++        let mut multiples = Multiples::new(min, step);
++        // As many as an axis tries
++        for i in 0..100 {
++            let value = multiples.value;
++            multiples.advance();
++            let expected = next_multiple(value, step);
++            assert_eq!(
++                multiples.value.to_bits(),
++                expected.to_bits(),
++                "{i} after {min}, step {step}: {value} -> {} instead of {expected}",
++                multiples.value
++            );
++        }
++    }
++
++    /// Counting and adding give the ticks that a division for each one gives.
++    #[test]
++    fn multiples_are_those_of_a_division_per_tick() {
++        // Steps of every size: nice ones, whole ones and any other
++        let mut steps = Vec::<f32, 256>::new();
++        let mut decade = 1.0e-10f32;
++        while decade < 2.0e38 {
++            for nice in [1.0, 2.0, 5.0] {
++                let _ = steps.push((nice * decade).min(f32::MAX));
++            }
++            decade *= 10.0;
++        }
++        for step in [
++            1.0, 3.0, 7.0, 0.3, 1.5, 2.75, 65_535.0, 65_536.0, 65_537.0, 0.999, 1.001,
++        ] {
++            let _ = steps.push(step);
++        }
++        let mut state = 0x5eed_ca5e_u32;
++        for &step in &steps {
++            // Around the numbers where `Multiples` and `next_multiple` change
++            for number in [0, 1 << 21, 1 << 22, 1 << 23, 1 << 24] {
++                for offset in [-101, -100, -99, -50, -2, -1, 0, 1, 2] {
++                    let min = (number + offset) as f32 * step;
++                    assert_multiples(min, step);
++                    assert_multiples(-min, step);
++                }
++            }
++            // Around the largest value that is added up
++            for min in [8_388_607.0, 8_388_608.0, 8_388_609.0] {
++                assert_multiples(min, step);
++                assert_multiples(-min, step);
++            }
++            for _ in 0..200 {
++                state ^= state << 13;
++                state ^= state >> 17;
++                state ^= state << 5;
++                assert_multiples(f32::from_bits(state), step);
++                assert_multiples((state as i32 >> 8) as f32 * step, step);
++                assert_multiples((state as i32 >> 20) as f32 * step * 0.3, step);
++            }
++        }
++        for min in [
++            0.0,
++            -0.0,
++            f32::MIN,
++            f32::MAX,
++            f32::INFINITY,
++            f32::NEG_INFINITY,
++        ] {
++            assert_multiples(min, 1.0);
++            assert_multiples(min, 0.1);
++            assert_multiples(min, f32::MAX);
++        }
++    }
++
+     #[test]
+     fn test_linear_tick_generator() {
+         let generator = LinearTickGenerator::new(5);
