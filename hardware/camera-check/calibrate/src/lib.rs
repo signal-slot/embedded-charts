@@ -559,6 +559,20 @@ pub fn correlation_warning(end: f64) -> Option<String> {
     })
 }
 
+/// A warning if `camera-compare` would refuse `c` for a `width` x `height`
+/// picture. It judges `c` as [`corners_line`] prints it, rounded to 0.1 px,
+/// because that is what `camera-compare` is given.
+pub fn outside_warning(c: &[Pt; 4], width: usize, height: usize) -> Option<String> {
+    let line = corners_line(c);
+    let printed = parse_corners(line.strip_prefix("corners = [")?.strip_suffix(']')?).ok()?;
+    let refused = homography::check_corners(&printed, width, height).err()?;
+    Some(format!(
+        "camera-compare will refuse these corners: {refused}; the whole \
+         screen must be inside the picture, so move the camera or the board \
+         and take the still again"
+    ))
+}
+
 fn warn(warning: Option<String>) {
     if let Some(w) = warning {
         eprintln!("camera-calibrate: warning: {w}");
@@ -604,6 +618,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         args.corners.ok_or("--corners is required")?
     };
     let Some(target) = target else {
+        warn(outside_warning(&start, capture.width, capture.height));
         if let Some(p) = &args.save_warped {
             homography::warp(&capture, &start, boot::PANEL_WIDTH, boot::PANEL_HEIGHT)
                 .ok_or("corners are degenerate")?
@@ -638,6 +653,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         }
     }
     warn(correlation_warning(r.end));
+    warn(outside_warning(&r.corners, capture.width, capture.height));
     if let Some(p) = &args.save_warped {
         homography::warp(&capture, &r.corners, target.width, target.height)
             .ok_or("refined corners are degenerate")?

@@ -86,7 +86,10 @@ fn main() -> ChartResult<()> {
         WindowConfig::new("Axis System Demo")
             .theme(common::WindowTheme::Default)
             .background(Rgb565::WHITE),
-        |display, viewport, _elapsed| chart.draw(&series, chart.config(), viewport, display),
+        |display, viewport, _elapsed| {
+            common::draw_title(display, viewport, "Temperature Over Time", Rgb565::BLACK)?;
+            chart.draw(&series, chart.config(), viewport, display)
+        },
     )
 }
 

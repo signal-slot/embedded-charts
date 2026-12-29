@@ -45,13 +45,14 @@ fn trigonometry_in_radians() {
 }
 
 /// "Tangent from sine and cosine, ±100 where the cosine is about zero."
-/// In `I16F16`, 90 degrees is just below the right angle (102943/65536 rad), so
-/// the tangent has the sign of the angle.
+/// 1.57 rad is just below the right angle, so the tangent has the sign of the
+/// angle. 90 degrees has no fixed side: its nearest `I16F16` value may lie above.
 #[test]
 fn tangent_saturates_at_a_right_angle() {
     let b = CordicBackend;
-    close!(b.tan(b.to_radians(num!(90))), 100.0, 0.0);
-    close!(b.tan(b.to_radians(num!(-90))), -100.0, 0.0);
+    let below_right = num!(157) / num!(100);
+    close!(b.tan(below_right), 100.0, 0.0);
+    close!(b.tan(-below_right), -100.0, 0.0);
 }
 
 #[test]

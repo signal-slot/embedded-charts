@@ -755,6 +755,71 @@ fn regression_pattern_phase_independent_of_target() {
     assert!(!row.contains(&2) && !row.contains(&3), "{row:?}");
 }
 
+/// End points of a horizontal and a vertical line on the last `i32`
+/// coordinate, just past the display of [`display_at_limit`].
+const LIMIT_LINES: [(Point, Point); 2] = [
+    (
+        Point::new(i32::MAX - 100, i32::MAX),
+        Point::new(i32::MAX, i32::MAX),
+    ),
+    (
+        Point::new(i32::MAX, i32::MAX - 100),
+        Point::new(i32::MAX, i32::MAX),
+    ),
+];
+
+/// A display that ends at `i32::MAX`.
+fn display_at_limit() -> ClippingTarget<Rgb565> {
+    let corner = Point::new(i32::MAX - 240, i32::MAX - 240);
+    ClippingTarget::new(Rectangle::new(corner, Size::new_equal(240)))
+}
+
+/// An axis line on the last `i32` coordinate was filled as a rectangle whose
+/// bottom right corner does not fit `i32`.
+#[test]
+fn regression_axis_line_at_display_limit() {
+    use embedded_charts::axes::{traits::AxisRenderer, DefaultAxisRenderer};
+    for (start, end) in LIMIT_LINES {
+        for width in [1, 2, 5] {
+            let style = LineStyle::solid(Rgb565::RED).width(width);
+            DefaultAxisRenderer::<Rgb565>::new()
+                .draw_axis_line(start, end, &style, &mut display_at_limit())
+                .unwrap();
+        }
+    }
+}
+
+/// The same for solid grid lines.
+#[test]
+fn regression_solid_grid_line_at_display_limit() {
+    use embedded_charts::grid::{DefaultGridRenderer, GridRenderer};
+    for (start, end) in LIMIT_LINES {
+        for width in [1, 2, 5] {
+            let style = LineStyle::solid(Rgb565::RED).width(width);
+            DefaultGridRenderer
+                .draw_grid_line(start, end, &style, &mut display_at_limit())
+                .unwrap();
+        }
+    }
+}
+
+/// The same for the dashes of patterned grid lines; without a width they draw
+/// nothing.
+#[test]
+fn regression_grid_dashes_at_display_limit() {
+    use embedded_charts::grid::{DefaultGridRenderer, GridRenderer};
+    for (start, end) in LIMIT_LINES {
+        for width in [0, 1, 2, 5] {
+            for pattern in [LinePattern::Dashed, LinePattern::DashDot] {
+                let style = LineStyle::solid(Rgb565::RED).width(width).pattern(pattern);
+                DefaultGridRenderer
+                    .draw_grid_line(start, end, &style, &mut display_at_limit())
+                    .unwrap();
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Properties: every backend
 // ---------------------------------------------------------------------------

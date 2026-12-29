@@ -71,7 +71,7 @@ diff --git a/hardware/measure-tables.sh b/hardware/measure-tables.sh
 +    ready = ""
  }
  
- /^#/ { next }
+ {
 @@ -328,7 +340,12 @@ FNR == 1 {
              }
          }

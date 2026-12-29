@@ -1,0 +1,377 @@
+diff --git a/src/legend/builder.rs b/src/legend/builder.rs
+index 29a78fe..2eeb10e 100644
+--- a/src/legend/builder.rs
++++ b/src/legend/builder.rs
+@@ -91,11 +91,15 @@ pub struct CustomLegendBuilder<C: PixelColor> {
+     layout_params: crate::legend::types::CustomLayoutParams,
+ }
+ 
++// The methods are always inlined: the builder is about 1.5 KB and every method
++// takes and returns it by value. Called out of line, each step of a chain keeps
++// another copy of it on the caller's stack.
+ impl<C: PixelColor> StandardLegendBuilder<C>
+ where
+     C: From<embedded_graphics::pixelcolor::Rgb565>,
+ {
+     /// Create a new standard legend builder
++    #[inline(always)]
+     pub fn new() -> Self {
+         Self {
+             position: LegendPosition::Right,
+@@ -108,54 +112,63 @@ where
+     }
+ 
+     /// Set the legend position
++    #[inline(always)]
+     pub fn position(mut self, position: LegendPosition) -> Self {
+         self.position = position;
+         self
+     }
+ 
+     /// Set the legend orientation
++    #[inline(always)]
+     pub fn orientation(mut self, orientation: LegendOrientation) -> Self {
+         self.orientation = orientation;
+         self
+     }
+ 
+     /// Set the legend style
++    #[inline(always)]
+     pub fn style(mut self, style: LegendStyle<C>) -> Self {
+         self.style = style;
+         self
+     }
+ 
+     /// Use minimal styling for small displays
++    #[inline(always)]
+     pub fn minimal_style(mut self) -> Self {
+         self.style = LegendStyle::minimal();
+         self
+     }
+ 
+     /// Use professional styling
++    #[inline(always)]
+     pub fn professional_style(mut self) -> Self {
+         self.style = LegendStyle::professional();
+         self
+     }
+ 
+     /// Use compact styling
++    #[inline(always)]
+     pub fn compact_style(mut self) -> Self {
+         self.style = LegendStyle::compact();
+         self
+     }
+ 
+     /// Set the legend alignment
++    #[inline(always)]
+     pub fn alignment(mut self, alignment: LegendAlignment) -> Self {
+         self.alignment = alignment;
+         self
+     }
+ 
+     /// Set the legend margins
++    #[inline(always)]
+     pub fn margins(mut self, margins: LegendMargins) -> Self {
+         self.margins = margins;
+         self
+     }
+ 
+     /// Add a line entry to the legend
++    #[inline(always)]
+     pub fn add_line_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
+         let entry_type = LegendEntryType::Line {
+             color,
+@@ -171,6 +184,7 @@ where
+     }
+ 
+     /// Add a line entry with marker to the legend
++    #[inline(always)]
+     pub fn add_line_entry_with_marker(
+         mut self,
+         label: &str,
+@@ -191,6 +205,7 @@ where
+     }
+ 
+     /// Add a bar entry to the legend
++    #[inline(always)]
+     pub fn add_bar_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
+         let entry_type = LegendEntryType::Bar {
+             color,
+@@ -205,6 +220,7 @@ where
+     }
+ 
+     /// Add a bar entry with border to the legend
++    #[inline(always)]
+     pub fn add_bar_entry_with_border(
+         mut self,
+         label: &str,
+@@ -225,6 +241,7 @@ where
+     }
+ 
+     /// Add a pie entry to the legend
++    #[inline(always)]
+     pub fn add_pie_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
+         let entry_type = LegendEntryType::Pie {
+             color,
+@@ -239,6 +256,7 @@ where
+     }
+ 
+     /// Add a custom symbol entry to the legend
++    #[inline(always)]
+     pub fn add_custom_entry(
+         mut self,
+         label: &str,
+@@ -255,6 +273,7 @@ where
+     }
+ 
+     /// Add a generic entry to the legend
++    #[inline(always)]
+     pub fn add_entry(mut self, label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
+         let entry = StandardLegendEntry::new(label, entry_type)?;
+         self.entries
+@@ -264,6 +283,7 @@ where
+     }
+ 
+     /// Clear all entries
++    #[inline(always)]
+     pub fn clear_entries(mut self) -> Self {
+         self.entries.clear();
+         self
+@@ -277,17 +297,16 @@ where
+     type Legend = StandardLegend<C>;
+     type Error = ChartError;
+ 
++    #[inline(always)]
+     fn build(self) -> Result<Self::Legend, Self::Error> {
+-        let mut legend = StandardLegend::new(self.position);
+-        legend.set_orientation(self.orientation);
+-        legend.set_style(self.style);
+-
+-        // Add all entries
+-        for entry in self.entries {
+-            legend.add_entry(entry)?;
+-        }
+-
+-        Ok(legend)
++        // Moves the entries as a whole: adding them one by one to a new legend
++        // needs a second copy of the entry array on the stack.
++        Ok(StandardLegend::from_parts(
++            self.entries,
++            self.position,
++            self.orientation,
++            self.style,
++        ))
+     }
+ }
+ 
+@@ -305,6 +324,7 @@ where
+     C: From<embedded_graphics::pixelcolor::Rgb565>,
+ {
+     /// Create a new compact legend builder
++    #[inline(always)]
+     pub fn new() -> Self {
+         Self {
+             position: LegendPosition::Right,
+@@ -317,18 +337,21 @@ where
+     }
+ 
+     /// Set the legend position
++    #[inline(always)]
+     pub fn position(mut self, position: LegendPosition) -> Self {
+         self.position = position;
+         self
+     }
+ 
+     /// Set the legend orientation
++    #[inline(always)]
+     pub fn orientation(mut self, orientation: LegendOrientation) -> Self {
+         self.orientation = orientation;
+         self
+     }
+ 
+     /// Add a simple entry with just color
++    #[inline(always)]
+     pub fn add_simple_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
+         let entry_type = LegendEntryType::Custom {
+             color,
+@@ -350,17 +373,16 @@ where
+     type Legend = CompactLegend<C>;
+     type Error = ChartError;
+ 
++    #[inline(always)]
+     fn build(self) -> Result<Self::Legend, Self::Error> {
+-        let mut legend = CompactLegend::new(self.position);
+-        legend.set_orientation(self.orientation);
+-        legend.set_style(self.style);
+-
+-        // Add all entries
+-        for entry in self.entries {
+-            legend.add_entry(entry)?;
+-        }
+-
+-        Ok(legend)
++        // Moves the entries as a whole: adding them one by one to a new legend
++        // needs a second copy of the entry array on the stack.
++        Ok(CompactLegend::from_parts(
++            self.entries,
++            self.position,
++            self.orientation,
++            self.style,
++        ))
+     }
+ }
+ 
+@@ -378,6 +400,7 @@ where
+     C: From<embedded_graphics::pixelcolor::Rgb565>,
+ {
+     /// Create a new custom legend builder
++    #[inline(always)]
+     pub fn new() -> Self {
+         Self {
+             position: LegendPosition::Right,
+@@ -391,30 +414,35 @@ where
+     }
+ 
+     /// Set the legend position
++    #[inline(always)]
+     pub fn position(mut self, position: LegendPosition) -> Self {
+         self.position = position;
+         self
+     }
+ 
+     /// Set the legend orientation
++    #[inline(always)]
+     pub fn orientation(mut self, orientation: LegendOrientation) -> Self {
+         self.orientation = orientation;
+         self
+     }
+ 
+     /// Set custom layout parameters
++    #[inline(always)]
+     pub fn layout_params(mut self, params: crate::legend::types::CustomLayoutParams) -> Self {
+         self.layout_params = params;
+         self
+     }
+ 
+     /// Set custom entry spacing
++    #[inline(always)]
+     pub fn entry_spacing(mut self, spacing: u32) -> Self {
+         self.layout_params.entry_spacing = spacing;
+         self
+     }
+ 
+     /// Set custom symbol size
++    #[inline(always)]
+     pub fn symbol_size(mut self, size: u32) -> Self {
+         self.layout_params.symbol_size = size;
+         self
+@@ -423,6 +451,7 @@ where
+     /// Enable or disable automatic layout
+     ///
+     /// This currently has no effect: the value is stored, but nothing reads it.
++    #[inline(always)]
+     pub fn auto_layout(mut self, enabled: bool) -> Self {
+         self.layout_params.auto_layout = enabled;
+         self
+@@ -436,18 +465,17 @@ where
+     type Legend = CustomLegend<C>;
+     type Error = ChartError;
+ 
++    #[inline(always)]
+     fn build(self) -> Result<Self::Legend, Self::Error> {
+-        let mut legend = CustomLegend::new(self.position);
+-        legend.set_orientation(self.orientation);
+-        legend.set_style(self.style);
+-        legend.set_layout_params(self.layout_params);
+-
+-        // Add all entries
+-        for entry in self.entries {
+-            legend.add_entry(entry)?;
+-        }
+-
+-        Ok(legend)
++        // Moves the entries as a whole: adding them one by one to a new legend
++        // needs a second copy of the entry array on the stack.
++        Ok(CustomLegend::from_parts(
++            self.entries,
++            self.position,
++            self.orientation,
++            self.style,
++            self.layout_params,
++        ))
+     }
+ }
+ 
+diff --git a/src/legend/types.rs b/src/legend/types.rs
+index 9d2e649..7c66f76 100644
+--- a/src/legend/types.rs
++++ b/src/legend/types.rs
+@@ -191,6 +191,21 @@ where
+         }
+     }
+ 
++    /// Create a legend from its fields, without copying entry by entry
++    pub(crate) fn from_parts(
++        entries: heapless::Vec<CompactLegendEntry<C>, 8>,
++        position: LegendPosition,
++        orientation: LegendOrientation,
++        style: LegendStyle<C>,
++    ) -> Self {
++        Self {
++            entries,
++            position,
++            orientation,
++            style,
++        }
++    }
++
+     /// Set the legend orientation
+     pub fn set_orientation(&mut self, orientation: LegendOrientation) {
+         self.orientation = orientation;
+@@ -381,6 +396,23 @@ where
+         }
+     }
+ 
++    /// Create a legend from its fields, without copying entry by entry
++    pub(crate) fn from_parts(
++        entries: heapless::Vec<CustomLegendEntry<C>, 12>,
++        position: LegendPosition,
++        orientation: LegendOrientation,
++        style: LegendStyle<C>,
++        layout_params: CustomLayoutParams,
++    ) -> Self {
++        Self {
++            entries,
++            position,
++            orientation,
++            style,
++            layout_params,
++        }
++    }
++
+     /// Set the legend orientation
+     pub fn set_orientation(&mut self, orientation: LegendOrientation) {
+         self.orientation = orientation;
+@@ -565,6 +597,21 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> StandardLegend
+         }
+     }
+ 
++    /// Create a legend from its fields, without copying entry by entry
++    pub(crate) fn from_parts(
++        entries: heapless::Vec<StandardLegendEntry<C>, 16>,
++        position: LegendPosition,
++        orientation: LegendOrientation,
++        style: LegendStyle<C>,
++    ) -> Self {
++        Self {
++            entries,
++            position,
++            orientation,
++            style,
++        }
++    }
++
+     /// Set the legend style
+     pub fn set_style(&mut self, style: LegendStyle<C>) {
+         self.style = style;

@@ -1,0 +1,53 @@
+name: Gate
+
+# Every check a pull request needs, in one job on one self-hosted machine:
+# connected lends an orion VM per job and starts a just-in-time runner in it
+# (GitHub's own runners are no longer used for CI, the owner, 2026-12-28).
+# scripts/ci/gate.sh runs the checks; docs/CI.md describes the layout.
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+# A newer push to the same pull request replaces the older run. On main a
+# running gate is never cancelled, and only the newest waiting push waits
+# behind it (GitHub replaces an older waiting run of the same group): every
+# landing used to start its own run, and ten of them held ten machines.
+# A manual run, to check one commit completely (such as the one to be
+# released), has its own group, so pushes do not replace it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate
+    # The run's own label lets connected give the machine it started for
+    # this run to this run's job only (connected docs/design/ci.md).
+    runs-on: [self-hosted, Linux, X64, "connected-run-${{ github.run_id }}"]
+    timeout-minutes: 150
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        # The merge commit and its parents: the path-limited checks compare
+        # the change with the base.
+        fetch-depth: 2
+        persist-credentials: false
+
+    - name: Run the gate
+      run: bash scripts/ci/gate.sh
+
+    - name: Keep the logs of a failed run
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: gate-logs
+        path: target/ci-reports
+        if-no-files-found: ignore
+        retention-days: 7

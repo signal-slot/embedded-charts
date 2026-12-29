@@ -27,9 +27,17 @@ default = ["floating-point"]
 # Math backend of embedded-charts: a build-time choice, printed in the
 # `READY board=... backend=...` banner. `libm-math` and `cordic-math` build
 # too, after editing this file: remove "no_std" from the features of
-# embedded-charts (it enables `floating-point`, which would win), add for
-# example `libm-math = ["chart-bench/libm-math"]` here and make it the
-# default. `fixed-point` and `integer-math` do not compile: the kernel
+# embedded-charts (it enables `floating-point`, and chart-bench then does not
+# compile), add for example `libm-math = ["chart-bench/libm-math"]` here and
+# make it the default. Then note:
+# - Cargo.lock has to gain the backend's crates, so build once without
+#   `--locked`.
+# - The image is over the 28 KiB budget (.cargo/config.toml): about 35,200
+#   bytes of text+data with libm-math and 30,100 with cordic-math.
+# - `READY ... backend=` names the backend, but `hardware/run.sh check`
+#   compares only `RUN` lines: give it a reference of the same backend
+#   (RUN_FEATURES).
+# `fixed-point` and `integer-math` do not compile: the kernel
 # scenarios in src/main.rs need `f32` maths.
 floating-point = ["chart-bench/floating-point"]
 

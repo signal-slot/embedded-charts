@@ -1,15 +1,37 @@
 #!/usr/bin/env bash
 # Boots hardware/m5stack-core-basic in Espressif's QEMU (emulated ESP32, chip
-# v3.0) and checks that it starts and answers on the serial port. No board is
-# used. An emulator pass is not an on-board result, and the us= values it
-# prints are not measurements.
+# v3.0) and checks that it starts with the floating-point backend, answers
+# completely, does not restart and computes like the host:
+#   - `list` names every scenario;
+#   - `run 2` (k_sqrt, and k_line with both renderers) gives the same checksum
+#     twice and, for a firmware built here, that of hardware/kernel-reference;
+#   - the line, bar and pie scenarios of `std`: that part of the serial log is
+#     compared with the reference by hardware/run.sh check;
+#   - the largest line, bar and pie charts: name, kind, n, radius, ok and draw
+#     of each are compared with the reference;
+#   - k_line: `opt renderer tft` gives the same fnv as `opt renderer none`;
+#   - a line of 81 bytes is refused with `ERR line too long`, and the next
+#     command still answers. Any other ERR fails the check.
+# The references are built during the check from hardware/chart-bench and
+# hardware/kernel-reference with the host's cargo (not the esp toolchain). No
+# board is used. An emulator pass is not an on-board result, and the us= values
+# it prints are not measurements.
 #
 #   hardware/m5stack-boot-check.sh [ELF]
 #
-# Without ELF the firmware is built first (cargo +esp build --release --locked).
+# Without ELF the firmware is built first (cargo +esp build --release --locked),
+# and the checksums of `run 2` are compared with the host's, which
+# hardware/kernel-reference computes from the same commit. With ELF the two
+# checksums of a run only have to be equal: the program may come from another
+# commit.
+# The default Rust toolchain is needed with and without ELF, the esp one only
+# without.
 #
-# Exit codes: 0 started and answered; 1 did not build, did not start or gave a
-# wrong answer; 2 a tool is missing or the arguments are wrong.
+# Exit codes: 0 started, answered and matched; 1 did not build (firmware or
+# reference), did not start, restarted or gave a wrong answer; 2 a tool is
+# missing or the arguments are wrong.
+#
+# hardware/m5stack-boot-check-selftest.sh proves that planted faults fail here.
 #
 # Environment (all optional):
 #   QEMU_XTENSA     qemu-system-xtensa to use; otherwise the pinned release is
@@ -19,6 +41,12 @@
 #   BOOT_TIMEOUT    seconds to wait for READY (default 30)
 #   ANSWER_TIMEOUT  seconds to wait for each END (default 60)
 #   BOOT_LOG        file that receives a copy of the serial log
+#   PIXEL_TRACE     file that receives QEMU's trace of all register writes (about
+#                   45 MB, overwritten; the caller removes it). If set, the
+#                   session ends 2 s after the END of `std` and exit code 0 only
+#                   says that the firmware got that far: none of the comparisons
+#                   above is made and nothing after `std` is sent.
+#                   hardware/m5stack-pixels/check.sh uses it.
 set -euo pipefail
 
 qemu_tag=esp-develop-9.2.2-20261109
@@ -78,6 +106,8 @@ wrong() {
 
 # -------------------------------------------------------------- arguments
 [ $# -le 1 ] || usage
+# An empty argument is an unset variable, not a request to build.
+[ $# -eq 0 ] || [ -n "$1" ] || usage
 elf=${1:-}
 case $elf in -*) usage ;; esac
 if [ -n "$elf" ] && [ ! -f "$elf" ]; then
@@ -89,16 +119,19 @@ for t in "$boot_timeout" "$answer_timeout"; do
 done
 
 # ------------------------------------------------------------------ tools
-for t in timeout mkfifo tail tr dd grep; do
-    command -v "$t" >/dev/null || missing "$t" "install GNU coreutils and grep"
+for t in timeout mkfifo mktemp head tail tr sort uniq wc dd grep sed awk; do
+    command -v "$t" >/dev/null || missing "$t" "install GNU coreutils, grep, sed and awk"
 done
 command -v espflash >/dev/null ||
     missing espflash "cargo install espflash --version 4.7.0 --locked"
+# For the host reference, and to build the firmware.
+command -v cargo >/dev/null || missing cargo "https://rustup.rs"
 
 if [ -z "$elf" ]; then
-    command -v cargo >/dev/null || missing cargo "https://rustup.rs"
     cargo +esp --version >/dev/null 2>&1 ||
         missing "the esp Rust toolchain" "cargo install espup --locked && espup install"
+    (cd "$here/kernel-reference" && cargo --version) >/dev/null 2>&1 ||
+        missing "the default Rust toolchain" "rustup default stable"
     if ! command -v xtensa-esp32-elf-gcc >/dev/null; then
         export_file=${ESPUP_EXPORT_FILE:-$HOME/export-esp.sh}
         if [ -f "$export_file" ]; then
@@ -110,6 +143,8 @@ if [ -z "$elf" ]; then
         missing xtensa-esp32-elf-gcc "espup install, then: . ~/export-esp.sh"
 fi
 
+# Absolute, because cargo runs in other directories and gets paths below it.
+case ${TMPDIR:-/} in /*) ;; *) export TMPDIR=$PWD/$TMPDIR ;; esac
 scratch=${TMPDIR:-$crate/target}
 mkdir -p "$scratch"
 tmp=$(mktemp -d "$scratch/m5-boot-check.XXXXXX")
@@ -121,8 +156,8 @@ if [ -n "$qemu" ]; then
 else
     [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] ||
         missing qemu-system-xtensa "download a build of $qemu_tag from https://github.com/espressif/qemu/releases and set QEMU_XTENSA"
-    for t in curl sha256sum xz; do
-        command -v "$t" >/dev/null || missing "$t" "apt-get install curl coreutils xz-utils"
+    for t in curl sha256sum tar xz; do
+        command -v "$t" >/dev/null || missing "$t" "apt-get install curl coreutils tar xz-utils"
     done
     cache=${QEMU_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/esp-qemu}
     mkdir -p "$cache"
@@ -153,13 +188,22 @@ grep -q '^esp32 ' <<<"$machines" ||
 # ------------------------------------------------------------------ build
 if [ -z "$elf" ]; then
     echo "building $crate"
-    (cd "$crate" && cargo +esp build --release --locked) || {
+    (cd "$crate" && cargo +esp build --release --locked \
+        --message-format=json-render-diagnostics) >"$tmp/build.json" || {
         echo "FAIL: the firmware does not build" >&2
         exit 1
     }
-    target_dir=${CARGO_TARGET_DIR:-target}
-    case $target_dir in /*) ;; *) target_dir=$crate/$target_dir ;; esac
-    elf=$target_dir/xtensa-esp32-none-elf/release/m5stack-core-basic-demo
+    # Cargo names the program it built. A path put together here could be an old
+    # program. Two names make one string with a line break, which is no file.
+    elf=$(sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$tmp/build.json")
+    [ -f "$elf" ] || {
+        echo "FAIL: cargo did not name exactly one existing program" >&2
+        exit 1
+    }
+    (cd "$here/kernel-reference" && cargo build -q --release --locked) || {
+        echo "FAIL: the host reference (hardware/kernel-reference) does not build" >&2
+        exit 1
+    }
 fi
 
 # ----------------------------------------------------------------- images
@@ -175,18 +219,72 @@ dd if=/dev/zero of="$tmp/efuse.bin" bs=124 count=1 status=none
 printf '\200' | dd of="$tmp/efuse.bin" bs=1 seek=13 conv=notrunc status=none
 printf '\020' | dd of="$tmp/efuse.bin" bs=1 seek=22 conv=notrunc status=none
 
+# ------------------------------------------------------------- references
+# The host references are built with the normal host toolchain and for the
+# default math backend: whatever in the environment selects another one is
+# dropped.
+host() {
+    env -u RUSTUP_TOOLCHAIN -u RUSTC -u CARGO -u CARGO_BUILD_TARGET -u RUN_FEATURES "$@"
+}
+
+reference_failed() {
+    echo "FAIL: the host reference (hardware/chart-bench) does not build or run" >&2
+    exit 1
+}
+
+# The compared fields of each chart RUN line on stdin.
+chart_fields() {
+    awk '$1 == "RUN" && $2 ~ /^board=/ {
+        split("", f)
+        for (i = 2; i <= NF; i++) {
+            eq = index($i, "=")
+            if (eq > 1) f[substr($i, 1, eq - 1)] = substr($i, eq + 1)
+        }
+        print "name=" f["name"] " kind=" f["kind"] " n=" f["n"] \
+            " radius=" f["radius"] " ok=" f["ok"] " draw=" f["draw"]
+    }'
+}
+
+# The largest charts. Their values are computed here, not stored: they change
+# with the chart drawing. Done before the emulator starts, so that a build of
+# the reference does not count against its time limit.
+charts=(
+    'run kind=line n=256'
+    'run kind=bar n=256'
+    'run kind=pie n=16 radius=54'
+)
+chart_refs=()
+for c in "${charts[@]}"; do
+    # shellcheck disable=SC2086 # the command's words are separate arguments
+    out=$(cd "$here/.." && host cargo run -q --manifest-path hardware/chart-bench/Cargo.toml \
+        --example reference -- m5stack-core-basic $c) || reference_failed
+    ref=$(chart_fields <<<"$out")
+    fields='^name=[^ ]+ kind=[^ ]+ n=[0-9]+ radius=[0-9]+ ok=[01] draw=[0-9a-f]{8}$'
+    [[ $ref =~ $fields ]] || {
+        echo "FAIL: the host reference printed no single complete RUN line for '$c'" >&2
+        exit 1
+    }
+    chart_refs+=("$ref")
+done
+
 # --------------------------------------------------------------- emulator
 mkfifo "$tmp/in"
 # Read-write, so that neither this open nor QEMU's blocks.
 exec 3<>"$tmp/in"
 : >"$tmp/serial.log"
+trace_args=()
+if [ -n "${PIXEL_TRACE:-}" ]; then
+    trace_args=(-trace memory_region_ops_write -D "$PIXEL_TRACE")
+fi
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
-timeout --kill-after=5 $((boot_timeout + 3 * answer_timeout + 30)) \
+commands=15 # the number of `send` calls below, those of run_twice included
+timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
     "$qemu" -nographic -machine esp32 \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
     -global driver=nvram.esp32.efuse,property=drive,value=efuse \
     -serial stdio -monitor none \
+    ${trace_args[@]+"${trace_args[@]}"} \
     <"$tmp/in" >"$tmp/serial.log" 2>&1 3>&- &
 qemu_pid=$!
 
@@ -207,7 +305,8 @@ wait_for() {
     done
 }
 
-# send <command>: writes it, waits for its END and leaves the answer in $answer.
+# send <command> [<ERR line>]: writes it, waits for its END and leaves the
+# answer in $answer. The answer must have no ERR line, or exactly the given one.
 send() {
     local first
     first=$(($(wc -l <"$tmp/serial.log") + 1))
@@ -215,7 +314,13 @@ send() {
     wait_for "$answer_timeout" "$first" '^END( n=[0-9]+)?$' ||
         wrong "no END within ${answer_timeout} s after '$1'"
     answer=$(log | tail -n "+$first")
-    if grep -E '^ERR( |$)' <<<"$answer" >/dev/null; then wrong "ERR after '$1'"; fi
+    # Anywhere in a line: the line before may have lost its end.
+    local errors
+    errors=$(grep -E 'ERR( |$)' <<<"$answer") || true
+    if [ "$errors" != "${2:-}" ]; then
+        [ -n "${2:-}" ] || wrong "ERR after '$1'"
+        wrong "expected '$2' and no other ERR after '$1'"
+    fi
 }
 
 # has <extended regex> <what>
@@ -223,11 +328,40 @@ has() {
     grep -E -- "$1" <<<"$answer" >/dev/null || wrong "$2"
 }
 
+# One start prints one line from the ROM (rst:0x...) and one READY.
+no_restart() {
+    [ "$(log | grep -cE '^(rst:0x|READY )')" = 2 ] || wrong "the firmware restarted"
+}
+
+# run_twice <renderer>: `run 2` of k_line; leaves the common checksum in $fnv.
+run_twice() {
+    local i sums
+    send 'run 2'
+    for i in 0 1; do
+        has "^RUN scn=k_line platform=[a-z-]+ renderer=$1 i=$i us=[0-9]+ fnv=[0-9a-f]{8}\$" \
+            "'run 2' printed no complete k_line RUN line i=$i with renderer=$1"
+    done
+    [ "$(grep -c '^RUN ' <<<"$answer")" = 2 ] || wrong "'run 2' did not print exactly 2 RUN lines"
+    has '^END n=2$' "'run 2' did not end with END n=2"
+    sums=$(sed -n 's/^RUN .* fnv=//p' <<<"$answer" | sort -u)
+    [[ $sums =~ ^[0-9a-f]{8}$ ]] || wrong "the two k_line runs with renderer=$1 differ"
+    fnv=$sums
+    printf '%s\n' "$answer" >>"$tmp/kernels.log"
+}
+
 wait_for "$boot_timeout" 1 '^READY board=m5stack-core-basic backend=' ||
     wrong "no READY within ${boot_timeout} s"
+log | grep -x 'READY board=m5stack-core-basic backend=floating-point' >/dev/null ||
+    wrong "READY does not end with backend=floating-point"
 
 send list
-has '^SCN k_sqrt ' "'list' does not name k_sqrt"
+for s in k_sqrt k_sin k_cos k_line k_rect line bar pie; do
+    has "^SCN $s " "'list' does not name $s"
+done
+for s in line bar pie; do
+    has "^SCENARIO name=[a-z0-9]+ kind=$s n=[0-9]+ radius=[0-9]+\$" \
+        "'list' has no complete SCENARIO line for $s"
+done
 has '^END$' "'list' did not end with END"
 
 send 'scn k_sqrt'
@@ -239,7 +373,84 @@ for i in 0 1; do
         "'run 2' printed no complete RUN line i=$i"
 done
 [ "$(grep -c '^RUN ' <<<"$answer")" = 2 ] || wrong "'run 2' did not print exactly 2 RUN lines"
+[ "$(sed -n 's/^RUN .* fnv=//p' <<<"$answer" | uniq | wc -l)" = 1 ] ||
+    wrong "the 2 runs of k_sqrt have different checksums"
 has '^END n=2$' "'run 2' did not end with END n=2"
+printf '%s\n' "$answer" >"$tmp/kernels.log"
 
-if grep -qE 'PANIC |^ERR([[:space:]]|$)' "$tmp/serial.log"; then wrong "PANIC or ERR in the serial log"; fi
-echo "OK: started, answered list, scn k_sqrt and run 2 (emulator, not a board)"
+send std
+has '^END$' "'std' did not end with END"
+if [ -n "${PIXEL_TRACE:-}" ]; then
+    # `std` draws its label after END. A later chart would draw over these.
+    sleep 2
+    if grep -q 'PANIC ' "$tmp/serial.log"; then wrong "the firmware panicked"; fi
+    kill -0 "$qemu_pid" 2>/dev/null || wrong "the emulator stopped by itself"
+    echo "OK: started and answered std; pixel trace recorded, nothing compared (emulator, not a board)"
+    exit 0
+fi
+printf '%s\n' "$answer" >"$tmp/std.log"
+
+# A firmware that restarts or stops right after the last run does not give this
+# answer.
+send 'scn k_sqrt'
+has '^OK scn=k_sqrt$' "'scn k_sqrt' was not accepted after 'std'"
+no_restart
+
+for i in "${!charts[@]}"; do
+    send "${charts[i]}"
+    has '^END$' "'${charts[i]}' did not end with END"
+    got=$(chart_fields <<<"$answer")
+    [ "$got" = "${chart_refs[i]}" ] ||
+        wrong "'${charts[i]}' does not match the host reference: got '$got', want '${chart_refs[i]}'"
+done
+
+# The TFTRenderer path, which no chart runs, against the platform's own.
+send 'opt renderer none'
+has '^OK opt renderer=none$' "'opt renderer none' was not accepted"
+send 'scn k_line'
+has '^OK scn=k_line$' "'scn k_line' was not accepted"
+run_twice none
+fnv_none=$fnv
+send 'opt renderer tft'
+has '^OK opt renderer=tft$' "'opt renderer tft' was not accepted"
+run_twice tft
+[ "$fnv" = "$fnv_none" ] ||
+    wrong "k_line: fnv=$fnv with renderer=tft, fnv=$fnv_none with renderer=none"
+
+# 81 bytes, one more than a command may have.
+printf -v long '%81s' ''
+send "${long// /x}" 'ERR line too long'
+[ "$answer" = $'ERR line too long\nEND' ] ||
+    wrong "the answer to a line of 81 bytes is not just 'ERR line too long' and END"
+send 'scn k_sqrt'
+has '^OK scn=k_sqrt$' "no valid answer after the line of 81 bytes"
+no_restart
+
+# The one ERR of the whole session is the one asked for.
+if grep -q 'PANIC ' "$tmp/serial.log" ||
+    [ "$(log | grep -E '^ERR([[:space:]]|$)')" != 'ERR line too long' ]; then
+    wrong "PANIC or an unexpected ERR in the serial log"
+fi
+
+# ------------------------------------------------------------- comparison
+# Only the answers to `run 2`: kernel-reference counts the ERR asked for above as
+# a fault. Partial, because not every kernel scenario is run.
+if [ $# -eq 0 ]; then
+    (cd "$here/kernel-reference" &&
+        cargo run -q --release --locked -- m5stack-core-basic check --partial "$tmp/kernels.log") ||
+        wrong "the checksums differ from the host's (hardware/kernel-reference)"
+fi
+# Only the answer to `std`: run.sh counts a RUN line without a reference line as
+# bad. run.sh puts its scratch files into TMPDIR.
+rc=0
+report=$(host TMPDIR="$tmp" bash "$here/run.sh" check m5stack-core-basic "$tmp/std.log") || rc=$?
+[ -z "$report" ] || printf '%s\n' "$report"
+# With these arguments, run.sh exits 2 only when the reference fails.
+[ "$rc" != 2 ] || reference_failed
+if [ "$rc" != 0 ] ||
+    ! grep -qxF 'check m5stack-core-basic: 3 match, 0 bad (0 missing)' <<<"$report"; then
+    wrong "line, bar and pie do not match the host reference"
+fi
+echo "OK: started, answered list, scn k_sqrt, run 2 and std; line, bar and pie match the host reference;" \
+    "largest line, bar and pie match it; k_line has the same fnv with renderer tft and none;" \
+    "81 bytes refused and the next command answered (emulator, not a board)"
