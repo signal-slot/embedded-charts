@@ -323,9 +323,10 @@ Before pushing the tag:
    ```bash
    scripts/release_preflight.sh X.Y.Z
    ```
-   Then run the review commands listed under Development Setup. Last, check the
-   files that will be published, and that the package builds and works for a
-   user:
+   Then run the review commands listed under Development Setup. release.yml
+   checks more than they do (see [What the workflow does](#what-the-workflow-does)).
+   Last, check the files that will be published, and that the package builds and
+   works for a user:
    ```bash
    scripts/package_check.sh
    ```
@@ -581,9 +582,9 @@ If a job failed before the crate was published, only a draft exists, or nothing:
 | `release-complete` | It only prints text. Re-run it. |
 
 - A published version can only be yanked
-  (`cargo yank embedded-charts --version X.Y.Z`), never replaced. Yanking needs
-  your own crates.io token with the `yank` scope (`cargo login`); the token of
-  step 10 need not have it.
+  (`cargo yank embedded-charts --version X.Y.Z`), never replaced. Keep its tag.
+  Yanking needs your own crates.io token with the `yank` scope (`cargo login`);
+  the token of step 10 need not have it.
 - A re-run uses the old commit, also for the workflow file. A fix to
   `release.yml` therefore needs a new tag. If the crate is already published,
   that means a new version.

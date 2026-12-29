@@ -2,7 +2,7 @@ diff --git a/src/axes/linear.rs b/src/axes/linear.rs
 index 6aa7308..a2f8a0a 100644
 --- a/src/axes/linear.rs
 +++ b/src/axes/linear.rs
-@@ -281,6 +281,54 @@ where
+@@ -281,6 +281,55 @@ where
          }
      }
  
@@ -13,6 +13,7 @@ index 6aa7308..a2f8a0a 100644
 +    /// notch outside it. Call this before the axes are drawn, so that their
 +    /// ticks stay on top. It draws nothing if a line is hidden or both are one
 +    /// pixel wide.
++    #[cfg(any(feature = "line", feature = "scatter"))]
 +    pub(crate) fn draw_corner<D>(
 +        &self,
 +        y_axis: &Self,

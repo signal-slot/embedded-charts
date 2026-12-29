@@ -7234,6 +7234,31 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::style::Theme<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::style::Theme<C>
 pub fn embedded_charts::style::Theme<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct embedded_charts::style::TwoColorPreset<C: embedded_graphics_core::pixelcolor::PixelColor>
+impl<C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565>> embedded_charts::style::TwoColorPreset<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::axis_style(&self) -> embedded_charts::axes::AxisStyle<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::bar_chart(&self) -> embedded_charts::chart::BarChartBuilder<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::curve_chart(&self) -> embedded_charts::chart::CurveChartBuilder<C> where C: 'static
+pub fn embedded_charts::style::TwoColorPreset<C>::legend_style(&self) -> embedded_charts::legend::style::LegendStyle<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::line_chart(&self) -> embedded_charts::chart::LineChartBuilder<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::pie_chart(&self) -> embedded_charts::chart::PieChartBuilder<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::x_axis<T: embedded_charts::axes::AxisValue>(&self, T, T) -> embedded_charts::axes::LinearAxisBuilder<T, C>
+pub fn embedded_charts::style::TwoColorPreset<C>::y_axis<T: embedded_charts::axes::AxisValue>(&self, T, T) -> embedded_charts::axes::LinearAxisBuilder<T, C>
+impl<C: embedded_graphics_core::pixelcolor::PixelColor> embedded_charts::style::TwoColorPreset<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::config(&self) -> embedded_charts::chart::ChartConfig<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::config_with_axes(&self) -> embedded_charts::chart::ChartConfig<C>
+pub const fn embedded_charts::style::TwoColorPreset<C>::ink(&self) -> C
+pub const fn embedded_charts::style::TwoColorPreset<C>::new(C, C) -> Self
+pub const fn embedded_charts::style::TwoColorPreset<C>::paper(&self) -> C
+impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> core::clone::Clone for embedded_charts::style::TwoColorPreset<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::clone(&self) -> Self
+impl<C: core::cmp::Eq + embedded_graphics_core::pixelcolor::PixelColor> core::cmp::Eq for embedded_charts::style::TwoColorPreset<C>
+impl<C: core::cmp::PartialEq + embedded_graphics_core::pixelcolor::PixelColor> core::cmp::PartialEq for embedded_charts::style::TwoColorPreset<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::eq(&self, &Self) -> bool
+impl<C: core::cmp::PartialEq + embedded_graphics_core::pixelcolor::PixelColor> core::marker::StructuralPartialEq for embedded_charts::style::TwoColorPreset<C>
+impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::style::TwoColorPreset<C>
+pub fn embedded_charts::style::TwoColorPreset<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::style::TwoColorPreset<C>
 pub const embedded_charts::style::MAX_GRADIENT_STOPS: usize
 pub trait embedded_charts::style::ColorInterpolation<C: embedded_graphics_core::pixelcolor::PixelColor>
 pub fn embedded_charts::style::ColorInterpolation::gradient(&[C], usize) -> heapless::vec::Vec<C, 256>

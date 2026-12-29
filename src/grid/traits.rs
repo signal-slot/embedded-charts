@@ -43,7 +43,12 @@ pub trait Grid<C: PixelColor> {
     /// Get the spacing between grid lines
     fn spacing(&self) -> f32;
 
-    /// Set the spacing between grid lines
+    /// Set the spacing between grid lines, in data units
+    ///
+    /// The library's grids do not place any line by this value:
+    /// [`LinearGrid`](crate::grid::LinearGrid) switches to
+    /// [`GridSpacing::DataUnits`](crate::grid::GridSpacing::DataUnits), which
+    /// ignores the number, and tick-based and custom grids ignore the call.
     fn set_spacing(&mut self, spacing: f32);
 
     /// Support for downcasting to concrete types
@@ -511,19 +516,32 @@ where
         .map_err(|_| crate::error::ChartError::RenderingError)
 }
 
-/// Length of the segment `(dx, dy)` in pixels, computed through the math backend.
+/// Length of the segment `(dx, dy)` in pixels.
 ///
-/// With an `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`
-/// as before. The fixed-point (`I16F16`, about ±32768) and integer (`i32`
-/// scaled by 1000) backends cannot hold `dx²` for screen-sized segments, so
-/// there the components are halved until they fit, and the result is scaled
-/// back up.
+/// Horizontal and vertical segments, which are all that the library's own
+/// grids draw, need no root. The others go through the math backend: with an
+/// `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`. The
+/// fixed-point (`I16F16`, about ±32768) and integer (`i32` scaled by 1000)
+/// backends cannot hold `dx²` for screen-sized segments, so there the
+/// components are halved until they fit, and the result is scaled back up.
 fn segment_length(dx: i32, dy: i32) -> f32 {
+    if dx == 0 || dy == 0 {
+        return dx.unsigned_abs().max(dy.unsigned_abs()) as f32;
+    }
+
     #[cfg(any(feature = "floating-point", feature = "libm-math"))]
     {
         let dx_num = (dx as f32).to_number();
         let dy_num = (dy as f32).to_number();
-        f32::from_number(Math::sqrt(dx_num * dx_num + dy_num * dy_num))
+        let square = dx_num * dx_num + dy_num * dy_num;
+        let mut root = f32::from_number(Math::sqrt(square));
+        if cfg!(feature = "floating-point") {
+            // Newton steps: micromath's root is up to 6 % too long, and a
+            // pattern is shortened by as much.
+            root = 0.5 * (root + square / root);
+            root = 0.5 * (root + square / root);
+        }
+        root
     }
 
     #[cfg(not(any(feature = "floating-point", feature = "libm-math")))]

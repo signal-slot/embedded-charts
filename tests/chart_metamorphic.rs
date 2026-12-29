@@ -388,21 +388,7 @@ mod line {
 
     mod smooth {
         use super::*;
-        metamorphic!(
-            #[cfg_attr(
-                all(
-                    feature = "integer-math",
-                    not(any(
-                        feature = "floating-point",
-                        feature = "libm-math",
-                        feature = "fixed-point",
-                        feature = "cordic-math"
-                    ))
-                ),
-                ignore = "integer-math keeps three decimals of each value, so the unit of y shows"
-            )]
-            SMOOTH
-        );
+        metamorphic!(SMOOTH);
         moves_to_negative_coordinates!(SMOOTH);
     }
 
@@ -417,18 +403,6 @@ mod line {
     }];
 
     #[test]
-    #[cfg_attr(
-        all(
-            feature = "integer-math",
-            not(any(
-                feature = "floating-point",
-                feature = "libm-math",
-                feature = "fixed-point",
-                feature = "cordic-math"
-            ))
-        ),
-        ignore = "integer-math keeps three decimals, so small values are drawn as a flat line"
-    )]
     fn scaling_to_small_values() {
         let area = viewport(POSITIONS[0], SIZES[0]);
         let want = render(&SMALL[0], area, 1.0);
@@ -633,39 +607,13 @@ mod curve {
 
     mod unfilled {
         use super::*;
-        metamorphic!(
-            #[cfg_attr(
-                all(
-                    feature = "integer-math",
-                    not(any(
-                        feature = "floating-point",
-                        feature = "libm-math",
-                        feature = "fixed-point",
-                        feature = "cordic-math"
-                    ))
-                ),
-                ignore = "integer-math keeps three decimals of each value, so the unit of y shows"
-            )]
-            UNFILLED
-        );
+        metamorphic!(UNFILLED);
         moves_to_negative_coordinates!(UNFILLED);
     }
 
     mod marked {
         use super::*;
         metamorphic!(
-            #[cfg_attr(
-                all(
-                    feature = "integer-math",
-                    not(any(
-                        feature = "floating-point",
-                        feature = "libm-math",
-                        feature = "fixed-point",
-                        feature = "cordic-math"
-                    ))
-                ),
-                ignore = "integer-math keeps three decimals of each value, so the unit of y shows"
-            )]
             MARKED,
             translation: &SIZES,
             containment: ABOVE_MARGINS,
@@ -681,21 +629,7 @@ mod curve {
 
     mod filled {
         use super::*;
-        metamorphic!(
-            #[cfg_attr(
-                all(
-                    feature = "integer-math",
-                    not(any(
-                        feature = "floating-point",
-                        feature = "libm-math",
-                        feature = "fixed-point",
-                        feature = "cordic-math"
-                    ))
-                ),
-                ignore = "integer-math keeps three decimals of each value, so the unit of y shows"
-            )]
-            FILLED
-        );
+        metamorphic!(FILLED);
 
         #[test]
         #[ignore = "area fill rounds y toward zero, so it differs by a pixel at negative y"]

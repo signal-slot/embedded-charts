@@ -5,6 +5,12 @@ edition = "2021"
 publish = false
 description = "Runs the seeded sweeps on an ESP32 (Xtensa) and prints them on UART0, for comparison with the host programs on QEMU"
 
+[[bin]]
+name = "esp32-sweeps"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 sweep-charts = { path = "../sweep-charts", default-features = false, optional = true }
 sweep-aa = { path = "../sweep-aa", default-features = false, optional = true }

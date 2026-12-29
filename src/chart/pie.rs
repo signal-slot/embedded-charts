@@ -66,6 +66,11 @@ pub struct PieChartStyle<C: PixelColor> {
     pub labels: LabelStyle,
     /// Starting angle in degrees (0 = right, 90 = top)
     ///
+    /// Whole turns make no difference: from one full turn up, in either
+    /// direction, the picture is that of the equal angle from 0 to 360.
+    /// Beyond 2^24 (about 16.8 million) an `f32` cannot hold every whole
+    /// degree, so the pie is complete but may be turned.
+    ///
     /// NaN and infinite values are treated as the default, 0.
     pub start_angle: f32,
     /// Inner radius for donut charts (None = full pie)
@@ -76,6 +81,10 @@ pub struct PieChartStyle<C: PixelColor> {
     /// The hole stays inside the pie: a value equal to or above the outer
     /// radius draws the thinnest ring, the same as `radius - 1`. With an outer
     /// radius of 0 or 1 that leaves no hole.
+    ///
+    /// Without anti-aliasing the hole has a limit: if its radius is above 8192
+    /// pixels, or it reaches a coordinate beyond ±536,870,911 (a quarter of the
+    /// `i32` range), it is left out and the pie is drawn solid.
     pub donut_inner_radius: Option<u32>,
     /// Anti-aliased slice rendering (requires the `anti-aliasing` feature).
     ///
@@ -222,7 +231,7 @@ where
         // Convert start angle to radians
         let start_angle = self.style.start_angle;
         let start_angle = if start_angle.is_finite() {
-            start_angle
+            reduce_turns(start_angle)
         } else {
             DEFAULT_START_ANGLE
         };
@@ -664,11 +673,21 @@ where
             }
             let (px, py) = wedge_point(dx, dy);
             // Should rounding leave no slice just clockwise of angle 0, the
-            // centre takes the slice left of it, as in the plain path.
+            // centre takes the slice left of it, as in the plain path. And
+            // if two slices meet a hair past angle 0, the later one skips
+            // that ray and the earlier one ends on it: the ray then goes to
+            // the slice that ends there, also as in the plain path.
             let slice_at = wedges.iter().rev().find(|w| w.contains_half_open(px, py));
             match slice_at.or_else(|| {
-                let centre = dx == 0 && dy == 0;
-                wedges.iter().rev().find(|w| centre && w.contains(-1, 0))
+                let towards = match (dx, dy) {
+                    (0, 0) => (-1, 0),
+                    (1.., 0) => (px, 0),
+                    _ => return None,
+                };
+                wedges
+                    .iter()
+                    .rev()
+                    .find(|w| w.contains(towards.0, towards.1))
             }) {
                 None => AaPixel::Empty,
                 Some(w) => {
@@ -864,6 +883,23 @@ impl<C: Copy> Wedge<C> {
         }
         let on_ray = |d: (i64, i64)| d.0 * py - d.1 * px == 0 && d.0 * px + d.1 * py > 0;
         !on_ray(wide(self.end)) || on_ray(wide(self.start))
+    }
+}
+
+/// Remove the whole turns from a finite angle in degrees.
+///
+/// Done in degrees, where a turn is a whole number and the remainder is exact.
+/// Angles of less than one turn either way are returned unchanged, others end
+/// up in `[0, 360]`.
+fn reduce_turns(degrees: f32) -> f32 {
+    if degrees.abs() < 360.0 {
+        return degrees;
+    }
+    let rest = degrees % 360.0;
+    if rest < 0.0 {
+        rest + 360.0
+    } else {
+        rest
     }
 }
 
