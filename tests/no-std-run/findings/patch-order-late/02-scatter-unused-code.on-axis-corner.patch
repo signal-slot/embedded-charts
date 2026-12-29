@@ -1,0 +1,19 @@
+Merged text of the report patches-outside, section 4 (agent 01a2b8f9-d84b-741e-930a-daef397f9913).
+In addition to ../chart-size/02-scatter-unused-code.patch after
+strokes/4-axis-corner.patch, which otherwise takes away what that patch saves.
+One line of context differs from the report: strokes/4-axis-corner.patch of commit
+624e12a4 has the `cfg` line.
+
+--- a/src/axes/linear.rs
++++ b/src/axes/linear.rs
+@@ -353,6 +353,10 @@ where
+     /// notch outside it. Call this before the axes are drawn, so that their
+     /// ticks stay on top. It draws nothing if a line is hidden or both are one
+     /// pixel wide.
++    ///
++    /// Kept out of line: inlined, it makes a chart's `draw` so large that the
++    /// compiler keeps the unused options of a plain chart.
++    #[inline(never)]
+     #[cfg(any(feature = "line", feature = "scatter"))]
+     pub(crate) fn draw_corner<D>(
+         &self,

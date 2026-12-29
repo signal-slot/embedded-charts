@@ -1,0 +1,36 @@
+Text for step 65 of the report full-tree-stack (agent 01a2b8fb-d5cd-74a7-bfbc-a5ec582cbda4).
+The src/chart/line.rs part of strokes/5-line-repeated-point.on-line-joints.patch,
+for a tree that already has line-stack/line-stack.patch.
+
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -724,9 +724,16 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
+-        // The start of the last segment that has a direction.
++        // The start of the last segment.
+         let mut p0 = p1;
+         for p2 in points {
++            // A segment between two points on the same pixel has no direction:
++            // embedded-graphics would draw it as a bar one pixel wide and as
++            // high as the stroke, which sticks out of a steep line. The joint
++            // waits for the next point.
++            if p1 == p2 {
++                continue;
++            }
+             if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+                 Self::draw_segment(Line::new(p1, p2), style.line_color, w, target)
+                     .map_err(|_| ChartError::RenderingError)?;
+@@ -735,10 +742,7 @@ where
+                         .map_err(|_| ChartError::RenderingError)?;
+                 }
+             }
+-            // A repeated point has no direction: the joint waits for the next.
+-            if p1 != p2 {
+-                p0 = p1;
+-            }
++            p0 = p1;
+             p1 = p2;
+         }
+         Ok(())

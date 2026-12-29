@@ -15,7 +15,10 @@ use crate::grid::traits::TickAlignedGrid;
 pub enum GridSpacing {
     /// Fixed spacing in pixels
     Pixels(u32),
-    /// Fixed spacing in data units
+    /// Spacing in data units. Not implemented: [`LinearGrid`] has no data
+    /// range, so whatever the value, it spaces the lines a tenth of the
+    /// viewport's height (horizontal grid) or width (vertical grid) apart,
+    /// rounded down to whole pixels.
     DataUnits(f32),
     /// Automatic spacing based on viewport size
     Auto,

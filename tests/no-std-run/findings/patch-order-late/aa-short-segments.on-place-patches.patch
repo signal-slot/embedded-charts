@@ -1,0 +1,21 @@
+Merged text of the report patches-outside, section 4 (agent 01a2b8f9-d84b-741e-930a-daef397f9913).
+The src/chart/line.rs part of aa-short-segments/aa-short-segments.patch after
+../place-patches/aa-line-far-from-origin.patch.
+
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1023,10 +1023,9 @@ where
+                 .filter(|o| first.y.checked_sub(o.y).is_some())
+                 .unwrap_or_default();
+             let local = Rectangle::new(viewport.top_left - origin, viewport.size);
+-            crate::render::aa::draw_aa_polyline_iter(
+-                points
+-                    .iter()
+-                    .map(|p| self.transform_point_f32(p, &data_bounds, local)),
++            crate::render::aa::draw_aa_points(
++                points.len(),
++                |i| self.transform_point_f32(&points[i], &data_bounds, local),
+                 self.style.line_width as f32,
+                 self.style.line_color,
+                 aa,
