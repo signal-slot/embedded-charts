@@ -1,0 +1,285 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 468f1ee..3a6a1db 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -653,9 +653,16 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
+-        // The start of the last segment that has a direction.
++        // The start of the last segment.
+         let mut p0 = p1;
+         for p2 in points {
++            // A segment between two points on the same pixel has no direction:
++            // embedded-graphics would draw it as a bar one pixel wide and as
++            // high as the stroke, which sticks out of a steep line. The joint
++            // waits for the next point.
++            if p1 == p2 {
++                continue;
++            }
+             if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+                 let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+                 Line::new(p1, p2)
+@@ -667,10 +674,7 @@ where
+                         .map_err(|_| ChartError::RenderingError)?;
+                 }
+             }
+-            // A repeated point has no direction: the joint waits for the next.
+-            if p1 != p2 {
+-                p0 = p1;
+-            }
++            p0 = p1;
+             p1 = p2;
+         }
+         Ok(())
+diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
+index e00fde1..e491289 100644
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -1022,23 +1022,25 @@ where
+             let mut before = start;
+             for point_idx in 1..data_point_count {
+                 let end = layer_point(layer_idx, point_idx);
++                // Two points on the same pixel: without a direction, the
++                // segment would be a bar that sticks out of a steep line. The
++                // joint waits for the next point.
++                if start == end {
++                    continue;
++                }
+                 Line::new(start, end)
+                     .into_styled(line_style)
+                     .draw(target)
+                     .map_err(|_| ChartError::RenderingError)?;
+-                // Repeated points have no direction and get no joint. Below a
+-                // valley the layers underneath are drawn over it, but not
+-                // below the first one, on the baseline.
+-                if start != end {
+-                    let (d1, d2) = (start - before, end - start);
+-                    let peak =
+-                        i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
+-                    if peak || layer_idx == 0 {
+-                        draw_joint([before, start, end], self.line_width, color, target)
+-                            .map_err(|_| ChartError::RenderingError)?;
+-                    }
+-                    before = start;
++                // Below a valley the layers underneath are drawn over it, but
++                // not below the first one, on the baseline.
++                let (d1, d2) = (start - before, end - start);
++                let peak = i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
++                if peak || layer_idx == 0 {
++                    draw_joint([before, start, end], self.line_width, color, target)
++                        .map_err(|_| ChartError::RenderingError)?;
+                 }
++                before = start;
+                 start = end;
+             }
+         }
+diff --git a/tests/line_repeated_point.rs b/tests/line_repeated_point.rs
+new file mode 100644
+index 0000000..42668d2
+--- /dev/null
++++ b/tests/line_repeated_point.rs
+@@ -0,0 +1,180 @@
++//! Two points in a row on the same pixel do not change a line: the segment
++//! between them has no length and draws nothing.
++//!
++//! embedded-graphics draws a line without length as a bar one pixel wide and
++//! as high as the stroke, which sticks out of a steep line.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 100;
++
++#[derive(PartialEq)]
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++
++    /// First and last column, and first and last row, that are lit
++    fn extent(&self) -> [i32; 4] {
++        let lit = |i: &usize| self.0[*i] != Rgb565::BLACK;
++        let lit: Vec<i32> = (0..self.0.len()).filter(lit).map(|i| i as i32).collect();
++        let columns = || lit.iter().map(|i| i % SIDE);
++        let rows = || lit.iter().map(|i| i / SIDE);
++        [
++            columns().min().unwrap(),
++            columns().max().unwrap(),
++            rows().min().unwrap(),
++            rows().max().unwrap(),
++        ]
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            assert!((0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y));
++            self.0[(p.y * SIDE + p.x) as usize] = c;
++        }
++        Ok(())
++    }
++}
++
++const VIEWPORT: Rectangle = Rectangle::new(Point::new(5, 5), Size::new(90, 90));
++/// The plot is the viewport without its margins of 10.
++const TOP: i32 = 15;
++const BOTTOM: i32 = 84;
++
++fn series(points: &[(f32, f32)]) -> StaticDataSeries<Point2D, 256> {
++    let mut data = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    data
++}
++
++fn line(points: &[(f32, f32)], width: u32) -> Frame {
++    let chart = LineChart::builder().line_width(width);
++    let chart = chart.build().unwrap();
++    let mut frame = Frame::new();
++    chart
++        .draw(&series(points), chart.config(), VIEWPORT, &mut frame)
++        .unwrap();
++    frame
++}
++
++#[test]
++fn a_repeated_point_changes_nothing() {
++    let lines: [&[(f32, f32)]; 4] = [
++        &[(5.0, 0.0), (5.0, 10.0)],
++        &[(0.0, 0.0), (1.0, 10.0)],
++        &[(0.0, 0.0), (10.0, 1.0)],
++        &[(0.0, 0.0), (5.0, 10.0), (10.0, 0.0)],
++    ];
++    for points in lines {
++        for width in 1..=9 {
++            let once = line(points, width);
++            for i in 0..points.len() {
++                let mut twice = points.to_vec();
++                twice.insert(i, points[i]);
++                assert!(
++                    line(&twice, width) == once,
++                    "width {width}, point {i} of {points:?} twice"
++                );
++            }
++        }
++    }
++}
++
++/// A vertical line in eleven points. None is there twice, but many of the
++/// points interpolated between them share a pixel.
++fn vertical() -> StaticDataSeries<Point2D, 256> {
++    let points: Vec<_> = (0u8..=10).map(|y| (5.0, f32::from(y))).collect();
++    series(&points)
++}
++
++fn assert_ends_at_its_ends(frame: &Frame, width: u32) {
++    let [left, right, top, bottom] = frame.extent();
++    assert_eq!(
++        (right - left + 1, top, bottom),
++        (width as i32, TOP, BOTTOM),
++        "width {width}"
++    );
++}
++
++#[test]
++fn a_smoothed_vertical_line_ends_at_its_ends() {
++    for width in 1..=9 {
++        let chart = LineChart::builder().line_width(width).smooth(true);
++        let chart = chart.smooth_subdivisions(16).build().unwrap();
++        let mut frame = Frame::new();
++        chart
++            .draw(&vertical(), chart.config(), VIEWPORT, &mut frame)
++            .unwrap();
++        assert_ends_at_its_ends(&frame, width);
++    }
++}
++
++#[test]
++fn a_vertical_curve_ends_at_its_ends() {
++    for width in 1..=9 {
++        let chart = CurveChart::builder().line_width(width).subdivisions(16);
++        let chart = chart.build().unwrap();
++        let mut frame = Frame::new();
++        chart
++            .draw(&vertical(), chart.config(), VIEWPORT, &mut frame)
++            .unwrap();
++        assert_ends_at_its_ends(&frame, width);
++    }
++}
++
++#[cfg(feature = "stacked-lines")]
++#[test]
++fn a_stacked_peak_ends_at_its_top() {
++    // Five points in a plot three pixels wide: the third and fourth are both
++    // the peak in the middle column.
++    use embedded_charts::chart::{AnimatedStackedLineChart, StackedData};
++    let draw = |values: &[f32], width: u32| {
++        let points: Vec<_> = (0u8..).map(f32::from).zip(values.iter().copied()).collect();
++        let mut data = StackedData::<Point2D, 256>::new();
++        data.add_layer(series(&points), "", Rgb565::RED).unwrap();
++        let chart = AnimatedStackedLineChart::builder().line_width(width);
++        let chart = chart.build().unwrap();
++        let mut frame = Frame::new();
++        let viewport = Rectangle::new(Point::new(30, 5), Size::new(23, 90));
++        chart
++            .draw(&data, chart.config(), viewport, &mut frame)
++            .unwrap();
++        frame
++    };
++    for width in 1..=9 {
++        // The same three screen points, with one point for each
++        let once = draw(&[0.0, 10.0, 0.0], width);
++        let twice = draw(&[0.0, 0.0, 10.0, 10.0, 0.0], width);
++        assert!(twice == once, "width {width}");
++    }
++}
+diff --git a/tests/smoothed_line_draw_calls.rs b/tests/smoothed_line_draw_calls.rs
+index 024e49f..c5c3838 100644
+--- a/tests/smoothed_line_draw_calls.rs
++++ b/tests/smoothed_line_draw_calls.rs
+@@ -131,7 +131,8 @@ where
+     t.counts()
+ }
+ 
+-// Numbers before and after the streaming rewrite (unchanged):
++// The numbers of the streaming rewrite, less 13 calls of one pixel each on the
++// small screen: points of the curve that share a pixel are drawn once.
+ // [draw_iter, draw_iter pixels, fill_contiguous, fill_contiguous pixels,
+ //  fill_solid, fill_solid pixels]
+ 
+@@ -143,7 +144,7 @@ fn smoothed_line_128x64_binary_counts() {
+         .build()
+         .unwrap();
+     let got = count(128, 64, &chart);
+-    assert_eq!(got, [248, 653, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [235, 640, 0, 0, 0, 0], "observed {got:?}");
+ }
+ 
+ #[test]

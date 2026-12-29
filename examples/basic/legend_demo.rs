@@ -64,7 +64,8 @@ where
             viewport.top_left.y + legend_margins as i32,
         ),
         Size::new(
-            viewport.size.width.saturating_sub(legend_margins * 2),
+            // The legend on the right is wider than the others are tall
+            viewport.size.width.saturating_sub(legend_margins + 110),
             viewport.size.height.saturating_sub(legend_margins * 2),
         ),
     );

@@ -25,10 +25,18 @@
 #   line-gauge     the charts of line and gauge
 #   line-scatter   a line chart with diamond markers and a scatter chart with
 #                  triangle points
+#   curve          one curve chart with the default interpolation
+#   stacked-bar    one stacked bar chart of two layers
+#   stacked-line   one stacked line chart of two layers
+#   heatmap        one heatmap of 8x2 cells with a two-colour ramp
+#   box-plot       one box plot of four groups
+#   error-bar      one set of error bars, without a chart below them
+#   line-aa        one anti-aliased line chart
 #
-# The programs with a scatter or a gauge chart are built separately, with that
-# library feature added: enabling it for all programs would change the sizes of
-# the others by a few bytes.
+# The programs that need a library feature (scatter, gauge, stacked-charts,
+# heatmap, box-plot, error-bars or anti-aliasing) are built separately, with
+# that feature added: enabling it for all programs would change the sizes of the
+# others by a few bytes.
 #
 # Options:
 #
@@ -74,7 +82,11 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 targets=(thumbv6m-none-eabi thumbv7em-none-eabihf)
 opts=(s z)
-programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter)
+programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter
+    curve stacked-bar stacked-line heatmap box-plot error-bar line-aa)
+# The programs that need a library feature, as FEATURE:PROGRAM.
+feature_programs=(stacked-bars:stacked-bar stacked-lines:stacked-line
+    heatmap:heatmap box-plot:box-plot error-bars:error-bar anti-aliasing:line-aa)
 max_names=()
 max_targets=()
 max_opts=()
@@ -248,6 +260,11 @@ required-features = ["embedded-charts/gauge"]
 name = "line-scatter"
 path = "src/bin/line-scatter.rs"
 required-features = ["embedded-charts/scatter"]
+
+$(for pair in "${feature_programs[@]}"; do
+    printf '[[bin]]\nname = "%s"\npath = "src/bin/%s.rs"\n' "${pair#*:}" "${pair#*:}"
+    printf 'required-features = ["embedded-charts/%s"]\n\n' "${pair%:*}"
+done)
 
 [workspace]
 
@@ -522,6 +539,109 @@ program line-scatter <<'EOF'
     let _ = black_box(scatter.draw(&data, &config, common::viewport(), &mut fb));
 EOF
 
+program curve <<'EOF'
+    let Ok(curve) = CurveChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let _ = black_box(curve.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
+# The layer colours of a stacked chart are Rgb565; both of these are "on" in the
+# framebuffer.
+program stacked-bar <<'EOF'
+    use embedded_graphics::pixelcolor::Rgb565;
+    let Ok(stacked) = AnimatedStackedBarChart::<BinaryColor>::builder().build() else {
+        loop {}
+    };
+    let mut layers: StackedData<Point2D, 256> = StackedData::new();
+    let _ = layers.add_layer(common::data(), "a", Rgb565::WHITE);
+    let _ = layers.add_layer(common::data(), "b", Rgb565::YELLOW);
+    let _ = black_box(stacked.draw(&layers, &config, common::viewport(), &mut fb));
+EOF
+
+program stacked-line <<'EOF'
+    use embedded_graphics::pixelcolor::Rgb565;
+    let Ok(stacked) = AnimatedStackedLineChart::<BinaryColor>::builder()
+        .line_width(1)
+        .build()
+    else {
+        loop {}
+    };
+    let mut layers: StackedData<Point2D, 256> = StackedData::new();
+    let _ = layers.add_layer(common::data(), "a", Rgb565::WHITE);
+    let _ = layers.add_layer(common::data(), "b", Rgb565::YELLOW);
+    let _ = black_box(stacked.draw(&layers, &config, common::viewport(), &mut fb));
+EOF
+
+program heatmap <<'EOF'
+    let _ = &config; // Its draw call takes no configuration.
+    let Ok(ramp) = ColorRamp::<BinaryColor, 2>::from_colors(&[BinaryColor::Off, BinaryColor::On])
+    else {
+        loop {}
+    };
+    let Ok(heatmap) = HeatmapChart::<BinaryColor, 2>::builder().ramp(ramp).build() else {
+        loop {}
+    };
+    let mut cells: HeatmapData<8, 2> = HeatmapData::new();
+    for (i, p) in common::data().as_slice().iter().enumerate() {
+        let _ = cells.set(i % 8, i / 8, p.y);
+    }
+    let _ = black_box(heatmap.draw(&cells, common::viewport(), &mut fb));
+EOF
+
+program box-plot <<'EOF'
+    let _ = &config; // Its draw call takes no configuration.
+    let Ok(boxes) = BoxPlotChart::<BinaryColor>::builder()
+        .box_color(BinaryColor::On)
+        .median_color(BinaryColor::Off)
+        .whisker_color(BinaryColor::On)
+        .build()
+    else {
+        loop {}
+    };
+    let mut groups: BoxPlotData<4> = BoxPlotData::new();
+    for chunk in common::data().as_slice().chunks_exact(4) {
+        let mut samples = [0.0; 4];
+        for (sample, p) in samples.iter_mut().zip(chunk) {
+            *sample = p.y;
+        }
+        if let Ok(stats) = BoxPlotStats::from_samples(&mut samples) {
+            let _ = groups.push(stats);
+        }
+    }
+    let _ = black_box(boxes.draw(&groups, common::viewport(), &mut fb));
+EOF
+
+program error-bar <<'EOF'
+    let _ = &config; // Its draw call takes no configuration.
+    let bars = ErrorBarRenderer::<BinaryColor>::builder()
+        .color(BinaryColor::On)
+        .build();
+    let mut points: ErrorBarData<16> = ErrorBarData::new();
+    for p in common::data().as_slice() {
+        let _ = points.push(ErrorPoint::new(*p, ErrorValue::symmetric(1.0)));
+    }
+    let _ = black_box(bars.draw(&points, common::viewport(), &mut fb));
+EOF
+
+program line-aa <<'EOF'
+    let Ok(line) = LineChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .anti_alias(BinaryColor::Off)
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let _ = black_box(line.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
 # Flags and profile overrides from the environment would change the sizes; an
 # inline threshold in particular hides what this script is meant to show. An
 # empty CARGO_ENCODED_RUSTFLAGS also overrides rustflags from cargo config.
@@ -555,6 +675,11 @@ for target in "${targets[@]}"; do
         CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$work/target" \
             cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" \
             --features embedded-charts/gauge --bin gauge --bin line-gauge >&2
+        for pair in "${feature_programs[@]}"; do
+            CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_TARGET_DIR="$work/target" \
+                cargo build --quiet --release --manifest-path "$work/Cargo.toml" --target "$target" \
+                --features "embedded-charts/${pair%:*}" --bin "${pair#*:}" >&2
+        done
         out="$work/target/$target/release"
         empty="$(flash_size "$out/empty")" || usage_error "no .text in $out/empty"
         for p in "${programs[@]}"; do

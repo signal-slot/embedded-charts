@@ -29,12 +29,114 @@ embedded-charts = { path = "../..", default-features = false, features = [
 ] }
 embedded-graphics = { version = "0.8", default-features = false }
 
-# Anti-aliasing exists only with floating-point. The other binaries in src/bin/
-# are discovered automatically and are built with every backend.
+# Anti-aliasing exists only with floating-point; the other binaries are built
+# with every backend. A new binary in src/bin/ needs a block here: cargo finds
+# and links it without one, but then also builds it as a test, so that
+# `cargo clippy --all-targets` and `cargo test` fail (no `test` crate on the
+# bare-metal targets). Keep the blank line after every block: the self-tests
+# remove blocks by it.
 [[bin]]
 name = "aa_smooth"
 path = "src/bin/aa_smooth.rs"
 required-features = ["floating-point"]
+test = false
+bench = false
+
+[[bin]]
+name = "no-alloc-link"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "aggregation"
+path = "src/bin/aggregation.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "animations"
+path = "src/bin/animations.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "axes_grid"
+path = "src/bin/axes_grid.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "axis_scales"
+path = "src/bin/axis_scales.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "color_theme"
+path = "src/bin/color_theme.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "custom_dashboard"
+path = "src/bin/custom_dashboard.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "fills"
+path = "src/bin/fills.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "fluent_errors"
+path = "src/bin/fluent_errors.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "legends"
+path = "src/bin/legends.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "pie_bar"
+path = "src/bin/pie_bar.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "platform_render"
+path = "src/bin/platform_render.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "prelude"
+path = "src/bin/prelude.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "ring_buffer"
+path = "src/bin/ring_buffer.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "series_time"
+path = "src/bin/series_time.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "streaming"
+path = "src/bin/streaming.rs"
+test = false
+bench = false
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }

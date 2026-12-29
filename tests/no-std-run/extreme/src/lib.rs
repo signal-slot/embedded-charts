@@ -21,22 +21,6 @@ use embedded_charts::{error::ChartResult, heapless::String};
 use frame::Frame;
 use sum::Sum;
 
-/// Cases that never end, see README.md. They are left out; the feature
-/// `findings` runs them and nothing else.
-const HANGING: &[&str] = &[
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))]
-    "ticks/log/nan..inf",
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))]
-    "ticks/log_minor/nan..inf",
-    #[cfg(not(any(feature = "fixed-point", feature = "integer-math")))]
-    "ticks/log2/nan..inf",
-    "axis/left/view=i32_min",
-    "axis/left/view=i32_max",
-    "axis/left/view=i32_min_max",
-    "axis/bottom/view=i32_max",
-    "axis/bottom/view=i32_max_empty",
-];
-
 /// Runs cases one after the other.
 struct Runner<'a, W> {
     out: &'a mut W,
@@ -53,9 +37,6 @@ impl<W: Write> Runner<'_, W> {
     ) -> fmt::Result {
         let mut text = String::<64>::new();
         write!(text, "{name}")?;
-        if HANGING.contains(&text.as_str()) != cfg!(feature = "findings") {
-            return Ok(());
-        }
         // The second case carries the deliberate faults of the self-test.
         let faulty = self.count == 1;
         self.count += 1;

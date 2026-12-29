@@ -1,0 +1,411 @@
+diff --git a/src/data/ring_buffer.rs b/src/data/ring_buffer.rs
+index 2360477..35ca840 100644
+--- a/src/data/ring_buffer.rs
++++ b/src/data/ring_buffer.rs
+@@ -158,8 +158,16 @@ pub enum RingBufferEvent {
+ 
+ /// High-performance ring buffer optimized for real-time data
+ pub struct RingBuffer<T: DataPoint + Copy, const N: usize> {
+-    /// Internal storage using heapless Vec
+-    data: HeaplessVec<T, N>,
++    /// Internal storage using heapless Vec. Its `u32` length leaves room for
++    /// `rising` on 64-bit targets.
++    data: HeaplessVec<T, N, u32>,
++    /// What is known about the stored points, for cheap bounds updates.
++    ///
++    /// 0: nothing, so only a scan of every point gives the right bounds.
++    /// Otherwise the bounds are exactly those of the stored points, no
++    /// coordinate is -0.0, and `x` never falls within the newest `rising` points
++    /// (or within all of them, if fewer are stored).
++    rising: u32,
+     /// Slot of the oldest value, which the next overwrite replaces.
+     ///
+     /// Invariant: 0 unless the buffer is full, so `data[write_pos..]` followed
+@@ -212,6 +220,17 @@ impl DataBounds {
+             || same(self.max_y, point.y)
+     }
+ 
++    /// The four bounds, or the coordinates of a point, so that the lowest value
++    /// is the outermost one on every side
++    fn sides(min_x: f32, max_x: f32, min_y: f32, max_y: f32) -> [f32; 4] {
++        [min_x, -max_x, min_y, -max_y]
++    }
++
++    /// Whether a bound is NaN: no point has a number in that coordinate
++    fn has_nan(&self) -> bool {
++        self.min_x.is_nan() || self.min_y.is_nan()
++    }
++
+     /// Whether all four bounds are the same
+     fn matches(&self, other: &Self) -> bool {
+         same(self.min_x, other.min_x)
+@@ -234,28 +253,104 @@ fn same(a: f32, b: f32) -> bool {
+ /// pointer is never null, `Option<TrackedBounds<T>>` needs no separate tag.
+ struct TrackedBounds<T> {
+     bounds: DataBounds,
+-    /// See [`rescan_after_removal`]
+-    rescan: fn(&DataBounds, &T, &[T]) -> Option<DataBounds>,
++    /// See [`bounds_after_removal`]
++    rescan: fn(&DataBounds, &T, &[T], usize, &mut u32) -> Option<DataBounds>,
++}
++
++/// Whether a coordinate is -0.0. The sign of a zero bound can depend on the
++/// order of the points if both zeros are stored.
++fn has_minus_zero(point: &Point2D) -> bool {
++    let minus_zero = (-0.0f32).to_bits();
++    point.x.to_bits() == minus_zero || point.y.to_bits() == minus_zero
+ }
+ 
+ /// The bounds of `stored` if `removed` lay on `bounds`, else `None` (the bounds
+ /// are still right and nothing is scanned).
+-fn rescan_after_removal(
++///
++/// `oldest` is the slot of the oldest point; for `rising` see [`RingBuffer`].
++fn bounds_after_removal(
+     bounds: &DataBounds,
+     removed: &Point2D,
+     stored: &[Point2D],
++    oldest: usize,
++    rising: &mut u32,
+ ) -> Option<DataBounds> {
+     if !bounds.touches(removed) {
+         return None;
+     }
++    if *rising != 0 {
++        let in_order = *rising as usize >= stored.len();
++        if let Some(fresh) = search_touched_sides(bounds, removed, stored, oldest, in_order) {
++            return Some(fresh);
++        }
++    }
+     let (first, rest) = stored.split_first()?;
+     let mut fresh = DataBounds::of(first);
++    let mut minus_zero = has_minus_zero(first);
+     for point in rest {
+         fresh.include(point);
++        minus_zero = minus_zero || has_minus_zero(point);
+     }
++    *rising = !minus_zero as u32;
+     Some(fresh)
+ }
+ 
++/// [`bounds_after_removal`] for exact bounds: only the sides that `removed` lay
++/// on can move. `None` if a side has no number any more.
++fn search_touched_sides(
++    bounds: &DataBounds,
++    removed: &Point2D,
++    stored: &[Point2D],
++    oldest: usize,
++    in_order: bool,
++) -> Option<DataBounds> {
++    let sides_of = |p: &Point2D| DataBounds::sides(p.x, p.x, p.y, p.y);
++    // Every number is at or inside its limit, and equal numbers have equal bits.
++    let limits = DataBounds::sides(bounds.min_x, bounds.max_x, bounds.min_y, bounds.max_y);
++    let removed = sides_of(removed);
++    let mut found = limits;
++    let mut open = [false; 4];
++    for side in 0..4 {
++        if removed[side].to_bits() == limits[side].to_bits() {
++            open[side] = true;
++            found[side] = f32::NAN;
++        }
++    }
++    if in_order {
++        // `x` never falls: its bounds are at the two ends.
++        let newest = oldest.checked_sub(1).unwrap_or(stored.len() - 1);
++        found[0] = stored[oldest].x;
++        found[1] = -stored[newest].x;
++        open[0] = false;
++        open[1] = false;
++    }
++    for point in stored {
++        if open == [false; 4] {
++            break;
++        }
++        let point = sides_of(point);
++        for side in 0..4 {
++            if open[side] {
++                let value = point[side];
++                if value.to_bits() == limits[side].to_bits() {
++                    // Another point lies on this side, which stays.
++                    open[side] = false;
++                    found[side] = value;
++                } else if found[side].is_nan() || value < found[side] {
++                    found[side] = value;
++                }
++            }
++        }
++    }
++    let fresh = DataBounds {
++        min_x: found[0],
++        max_x: -found[1],
++        min_y: found[2],
++        max_y: -found[3],
++    };
++    (!fresh.has_nan()).then_some(fresh)
++}
++
+ /// Performance statistics for the ring buffer
+ #[derive(Debug, Clone, Copy, Default)]
+ #[non_exhaustive]
+@@ -350,6 +445,7 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
+ 
+         Self {
+             data,
++            rising: 0,
+             write_pos: 0,
+             config,
+             bounds: None,
+@@ -377,7 +473,10 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
+     /// from then on they may include values added with `push` or
+     /// [`extend`](Self::extend).
+     pub fn push(&mut self, value: T) -> ChartResult<()> {
+-        if let Some(evicted) = self.store(value)? {
++        let evicted = self.store(value)?;
++        // The bounds do not include the value.
++        self.rising = 0;
++        if let Some(evicted) = evicted {
+             self.rescan_bounds_without(&evicted);
+         }
+         Ok(())
+@@ -430,20 +529,41 @@ impl<T: DataPoint + Copy, const N: usize> RingBuffer<T, N> {
+     }
+ 
+     /// Recompute the bounds if `removed`, which is no longer stored, lay on one
+-    /// of them; returns whether it did
+-    fn rescan_bounds_without(&mut self, removed: &T) -> bool {
++    /// of them, and report a change
++    fn rescan_bounds_without(&mut self, removed: &T) {
++        let before = self.bounds.as_ref().map(|tracked| tracked.bounds);
++        self.rescan_quietly_without(removed);
++        self.report_bounds_change(before);
++    }
++
++    /// Like `rescan_bounds_without`, but sends no event; returns whether
++    /// `removed` lay on a bound
++    fn rescan_quietly_without(&mut self, removed: &T) -> bool {
+         let Some(tracked) = &mut self.bounds else {
+             return false;
+         };
+-        let Some(fresh) = (tracked.rescan)(&tracked.bounds, removed, &self.data) else {
+-            return false;
+-        };
+-        let changed = !fresh.matches(&tracked.bounds);
+-        tracked.bounds = fresh;
+-        if changed {
+-            self.trigger_event(RingBufferEvent::BoundsChanged);
++        let oldest = self.write_pos as usize;
++        let rescan = tracked.rescan;
++        let fresh = rescan(
++            &tracked.bounds,
++            removed,
++            &self.data,
++            oldest,
++            &mut self.rising,
++        );
++        if let Some(fresh) = fresh {
++            tracked.bounds = fresh;
++        }
++        fresh.is_some()
++    }
++
++    /// Send `BoundsChanged` if there are bounds and they are not `before`
++    fn report_bounds_change(&self, before: Option<DataBounds>) {
++        if let Some(tracked) = &self.bounds {
++            if !before.is_some_and(|before| tracked.bounds.matches(&before)) {
++                self.trigger_event(RingBufferEvent::BoundsChanged);
++            }
+         }
+-        true
+     }
+ 
+     /// Push multiple values efficiently
+@@ -692,43 +812,59 @@ impl<T: DataPoint + Copy, const N: usize> Default for RingBuffer<T, N> {
+ pub type PointRingBuffer<const N: usize> = RingBuffer<Point2D, N>;
+ 
+ impl<const N: usize> RingBuffer<Point2D, N> {
+-    /// Update bounds for a Point2D value
+-    fn update_bounds_for_point(&mut self, point: &Point2D) {
++    /// Update the bounds after `added` was stored and `evicted` (if any) was
++    /// overwritten. `newest_x` is the `x` of the point stored before `added`.
++    fn update_bounds(&mut self, added: &Point2D, evicted: Option<Point2D>, newest_x: Option<f32>) {
++        let before = self.bounds.as_ref().map(|tracked| tracked.bounds);
++        if has_minus_zero(added) {
++            self.rising = 0;
++        } else if self.rising != 0 {
++            self.rising = match newest_x {
++                Some(x) if x <= added.x => self.rising.saturating_add(1),
++                _ => 1,
++            };
++        }
++
+         match &mut self.bounds {
+-            Some(TrackedBounds { bounds, .. }) => {
+-                // Not `<` and `>`: those are false against a NaN bound, which
+-                // the first number replaces.
+-                let before = *bounds;
+-                bounds.include(point);
+-
+-                if !bounds.matches(&before) {
+-                    self.trigger_event(RingBufferEvent::BoundsChanged);
+-                }
+-            }
+             None => {
++                self.rising = (self.data.len() == 1 && !has_minus_zero(added)) as u32;
+                 self.bounds = Some(TrackedBounds {
+-                    bounds: DataBounds::of(point),
+-                    rescan: rescan_after_removal,
++                    bounds: DataBounds::of(added),
++                    rescan: bounds_after_removal,
+                 });
+-                self.trigger_event(RingBufferEvent::BoundsChanged);
++            }
++            Some(tracked) => {
++                // Exact bounds take the new point first, so that every stored
++                // point is within them.
++                let exact = self.rising != 0;
++                if exact {
++                    tracked.bounds.include(added);
++                }
++                // A rescan already includes the new point.
++                let rescanned = evicted.is_some_and(|old| self.rescan_quietly_without(&old));
++                if let (false, false, Some(tracked)) = (exact, rescanned, &mut self.bounds) {
++                    tracked.bounds.include(added);
++                }
+             }
+         }
++        self.report_bounds_change(before);
+     }
+ 
+     /// Push a Point2D with bounds tracking
+     ///
+     /// Extends [`bounds`](Self::bounds) to the point. If it overwrites a point
+-    /// that lay on a bound, the bounds are recomputed from every stored point,
+-    /// which takes O(N) time; with steadily increasing `x` that is every
+-    /// overwrite, because the oldest point has the smallest `x`. Turn
++    /// that lay on a bound, that bound is searched for among the stored points,
++    /// which takes O(N) time unless another point lies on it too. The limits of
++    /// `x` need no search while `x` never falls from one stored point to the
++    /// next. A stored negative zero, or a value added with `push` or
++    /// `extend`, makes every search recompute all four bounds. Turn
+     /// `track_bounds` off if the bounds are not needed. See `bounds` for what
+     /// happens when `push` or `extend` is used as well.
+     pub fn push_point(&mut self, point: Point2D) -> ChartResult<()> {
++        let newest_x = self.peek_newest().map(|newest| newest.x);
+         let evicted = self.store(point)?;
+-        // A rescan already includes the new point.
+-        let rescanned = evicted.is_some_and(|old| self.rescan_bounds_without(&old));
+-        if self.config.track_bounds && !rescanned {
+-            self.update_bounds_for_point(&point);
++        if self.config.track_bounds {
++            self.update_bounds(&point, evicted, newest_x);
+         }
+         Ok(())
+     }
+diff --git a/tests/ring_buffer_bounds_incremental.rs b/tests/ring_buffer_bounds_incremental.rs
+new file mode 100644
+index 0000000..4095b6e
+--- /dev/null
++++ b/tests/ring_buffer_bounds_incremental.rs
+@@ -0,0 +1,102 @@
++//! `push_point` and `pop` keep the bounds that a scan of the stored points
++//! gives, whichever shortcut they take.
++
++use std::collections::VecDeque;
++
++use embedded_charts::data::{Point2D, PointRingBuffer};
++
++const N: usize = 6;
++
++/// The bounds of `points` from a scan, in the order of the fields; NaN ignored.
++fn scan(points: &VecDeque<Point2D>) -> Option<[f32; 4]> {
++    points.iter().map(|p| [p.x, p.x, p.y, p.y]).reduce(|a, b| {
++        [
++            a[0].min(b[0]),
++            a[1].max(b[1]),
++            a[2].min(b[2]),
++            a[3].max(b[3]),
++        ]
++    })
++}
++
++/// Pushes `points`, with a `pop` before every `pop_every`th, and compares the
++/// bounds with a scan after every step.
++fn check(name: &str, points: impl Iterator<Item = (f32, f32)>, pop_every: usize) {
++    let mut ring: PointRingBuffer<N> = PointRingBuffer::new();
++    let mut stored = VecDeque::new();
++    let compare = |ring: &PointRingBuffer<N>, stored: &VecDeque<Point2D>, i: usize| {
++        let bounds = ring.bounds().map(|b| [b.min_x, b.max_x, b.min_y, b.max_y]);
++        // As text, NaN equals NaN and the zeros differ in sign. The sign of a
++        // zero bound depends on the processor, so both count as 0.0 here.
++        let text = |b: Option<[f32; 4]>| format!("{:?}", b.map(|b| b.map(|v| v + 0.0)));
++        assert_eq!(text(bounds), text(scan(stored)), "{name}, point {i}");
++    };
++    for (i, (x, y)) in points.enumerate() {
++        if i % pop_every == pop_every - 1 {
++            ring.pop();
++            stored.pop_front();
++            compare(&ring, &stored, i);
++        }
++        let point = Point2D::new(x, y);
++        ring.push_point(point).unwrap();
++        stored.push_back(point);
++        if stored.len() > N {
++            stored.pop_front();
++        }
++        compare(&ring, &stored, i);
++    }
++}
++
++#[test]
++fn bounds_equal_a_scan_for_every_kind_of_input() {
++    // No short period, so that extremes leave the buffer in any order.
++    let wave = |i: usize| ((i * i * 7 + i * 3) % 23) as f32 - 11.0;
++    for pop_every in [usize::MAX, 9, 2] {
++        let check = |name: &str, f: &dyn Fn(usize) -> (f32, f32)| {
++            check(name, (0..300).map(f), pop_every);
++        };
++        check("rising x", &|i| (i as f32, wave(i)));
++        check("constant x and y", &|_| (3.0, -2.0));
++        check("falling x", &|i| (-(i as f32), wave(i)));
++        check("unsorted x", &|i| (wave(i), wave(i + 5)));
++        check("x steps back", &|i| ((i % 17) as f32, wave(i)));
++        check("missing samples", &|i| {
++            (i as f32, if i % 13 < 3 { f32::NAN } else { wave(i) })
++        });
++        check("only NaN for a while", &|i| {
++            let v = if i % 40 < 20 { f32::NAN } else { wave(i) };
++            (v, v)
++        });
++        check("both zeros", &|i| {
++            (
++                i as f32,
++                [0.0, -0.0, 1.0, -0.0][i % 4] * ((i / 20) % 2) as f32,
++            )
++        });
++        check("infinities", &|i| {
++            let x = if i % 11 == 0 { f32::INFINITY } else { i as f32 };
++            (
++                x,
++                if i % 7 == 0 {
++                    f32::NEG_INFINITY
++                } else {
++                    wave(i)
++                },
++            )
++        });
++    }
++}
++
++#[test]
++fn values_from_push_and_extend_count_only_after_a_rescan() {
++    let mut ring: PointRingBuffer<4> = PointRingBuffer::new();
++    let y = |ring: &PointRingBuffer<4>| ring.bounds().map(|b| (b.min_y, b.max_y));
++    ring.push_point(Point2D::new(0.0, 0.0)).unwrap();
++    ring.push_point(Point2D::new(1.0, 1.0)).unwrap();
++    ring.push(Point2D::new(2.0, 9.0)).unwrap();
++    ring.push_point(Point2D::new(3.0, 1.0)).unwrap();
++    assert_eq!(y(&ring), Some((0.0, 1.0)));
++    // Overwrites (0, 0), which lies on two bounds.
++    ring.push_point(Point2D::new(4.0, 2.0)).unwrap();
++    assert_eq!(y(&ring), Some((1.0, 9.0)));
++}

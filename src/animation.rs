@@ -57,6 +57,21 @@ impl EasingFunction {
 /// 0.0 and 1.0 (progress 0 and 100 of an animator), so the end of an animation
 /// is not necessarily equal to the target. An interpolated series has no label,
 /// even if both inputs have one.
+///
+/// # End values
+///
+/// For the implementations in this module, progress 1.0 gives the values of
+/// `other` exactly, and progress 100 of [`ChartAnimator`] therefore gives the
+/// values of its target. Progress 0.0 gives the values of `self`.
+///
+/// For `f32` values (also in points, vectors and series), this holds for NaN and
+/// infinite ends too. Strictly between 0.0 and 1.0, a NaN end gives NaN, and an
+/// infinite end gives an infinity or NaN. Finite ends give finite results there,
+/// also when their difference does not fit in `f32`. A NaN progress gives NaN.
+///
+/// Integer results strictly between the ends are computed in `f32` and truncated
+/// towards zero, so a difference above 2^24 is rounded. A NaN progress gives the
+/// value of `self`.
 pub trait Interpolatable: Clone {
     /// Interpolate between two values with the given progress (0.0 to 1.0).
     fn interpolate(self, other: Self, progress: f32) -> Option<Self>;
@@ -84,16 +99,40 @@ pub trait Interpolatable: Clone {
 
 impl Interpolatable for f32 {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
-        Some(self + (other - self) * progress)
+        Some(lerp_f32(self, other, progress))
     }
 }
 
-/// `from + (to - from) * progress`, saturating at the `i32` limits.
+/// `from + (to - from) * progress`, exact at progress 0.0 and 1.0.
+///
+/// The formula alone misses `to` by rounding, and gives NaN at progress 0.0 if
+/// the difference is infinite. If the difference of two finite values overflows,
+/// the two ends are weighted separately instead.
+fn lerp_f32(from: f32, to: f32, progress: f32) -> f32 {
+    if progress == 0.0 {
+        return from;
+    }
+    if progress == 1.0 {
+        return to;
+    }
+    let delta = to - from;
+    if delta.is_infinite() && from.is_finite() && to.is_finite() {
+        from * (1.0 - progress) + to * progress
+    } else {
+        from + delta * progress
+    }
+}
+
+/// `from + (to - from) * progress`, saturating at the `i32` limits, and exactly
+/// `to` at progress 1.0.
 ///
 /// The difference and the sum are computed in `i64`, so no range overflows. The
 /// product is computed in `f32` and truncated towards zero, so a difference
 /// above 2^24 is rounded.
 fn lerp_i32(from: i32, to: i32, progress: f32) -> i32 {
+    if progress == 1.0 {
+        return to;
+    }
     let delta = (i64::from(to) - i64::from(from)) as f32;
     i64::from(from)
         .saturating_add((delta * progress) as i64)
@@ -110,8 +149,8 @@ impl Interpolatable for i32 {
 impl Interpolatable for crate::data::point::Point2D {
     fn interpolate(self, other: Self, progress: f32) -> Option<Self> {
         Some(crate::data::point::Point2D::new(
-            self.x + (other.x - self.x) * progress,
-            self.y + (other.y - self.y) * progress,
+            lerp_f32(self.x, other.x, progress),
+            lerp_f32(self.y, other.y, progress),
         ))
     }
 }
@@ -172,7 +211,7 @@ impl<const N: usize> Interpolatable for heapless::Vec<f32, N> {
 
         // Handle different vector sizes by taking the minimum
         for (from_val, to_val) in self.iter().zip(other.iter()) {
-            let interpolated = from_val + (to_val - from_val) * progress;
+            let interpolated = lerp_f32(*from_val, *to_val, progress);
             if out.push(interpolated).is_err() {
                 return false; // Buffer full
             }
@@ -326,6 +365,10 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
     ///
     /// # Returns
     /// Ok(()) on success, Err if the animator is full
+    ///
+    /// Keyframes with the same progress stay in the order they were added: the
+    /// first ends the segment before that progress, and the last starts the
+    /// segment after it.
     pub fn add_keyframe(
         &mut self,
         progress: Progress,
@@ -361,7 +404,8 @@ impl<T: Interpolatable, const N: usize> MultiStateAnimator<T, N> {
     /// Get the interpolated value at the given progress.
     ///
     /// # Arguments
-    /// * `progress` - Animation progress (0-100)
+    /// * `progress` - Animation progress (0-100). It is not clamped, so a
+    ///   keyframe above 100 is reached by a progress above 100
     ///
     /// # Returns
     /// The interpolated value, or None if no keyframes are set
@@ -682,8 +726,8 @@ impl TimeBasedProgress {
     ///
     /// # Returns
     /// 0 on the call that starts the animation, then the current progress
-    /// (0-100): 100 if the animation is complete (non-looping) or the duration
-    /// is 0
+    /// (0-100), rounded down: 100 if the animation is complete (non-looping) or
+    /// the duration is 0
     pub fn progress_from_time<T: TimeProvider>(&mut self, time_provider: &T) -> Progress {
         let current_time = time_provider.current_time_ms();
 
@@ -707,13 +751,13 @@ impl TimeBasedProgress {
             }
             // For looping animations, wrap around
             let cycle_progress = elapsed % self.duration_ms;
-            ((cycle_progress as f32 / self.duration_ms as f32) * 100.0) as Progress
+            percent(cycle_progress, self.duration_ms)
         } else {
             // For non-looping animations (and a zero duration), clamp to 100
             if self.reached_end {
                 100
             } else {
-                ((elapsed as f32 / self.duration_ms as f32) * 100.0) as Progress
+                percent(elapsed, self.duration_ms)
             }
         }
     }
@@ -724,15 +768,16 @@ impl TimeBasedProgress {
     /// * `elapsed_ms` - Elapsed time in milliseconds
     ///
     /// # Returns
-    /// Current progress (0-100); 100 if the duration is 0, looping or not
+    /// Current progress (0-100), rounded down; 100 if the duration is 0, looping
+    /// or not
     pub fn progress_from_elapsed(&self, elapsed_ms: Milliseconds) -> Progress {
         if self.looping && self.duration_ms != 0 {
             let cycle_progress = elapsed_ms % self.duration_ms;
-            ((cycle_progress as f32 / self.duration_ms as f32) * 100.0) as Progress
+            percent(cycle_progress, self.duration_ms)
         } else if elapsed_ms >= self.duration_ms {
             100
         } else {
-            ((elapsed_ms as f32 / self.duration_ms as f32) * 100.0) as Progress
+            percent(elapsed_ms, self.duration_ms)
         }
     }
 
@@ -782,6 +827,12 @@ impl TimeBasedProgress {
     pub fn set_looping(&mut self, looping: bool) {
         self.looping = looping;
     }
+}
+
+/// `part` of `duration` in percent, rounded down. `part` must be below
+/// `duration`.
+fn percent(part: Milliseconds, duration: Milliseconds) -> Progress {
+    (u64::from(part) * 100 / u64::from(duration)) as Progress
 }
 
 /// Time from `start` to `now` on a wrapping millisecond clock, by the rule of

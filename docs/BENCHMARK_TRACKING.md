@@ -5,16 +5,14 @@ are described in [`benches/README.md`](../benches/README.md).
 
 ## CI workflow
 
-A single workflow, `.github/workflows/benchmarks.yml` ("Performance Benchmarks"),
-runs on a weekly schedule (`0 3 * * 0`, Sunday 03:00 UTC) and on manual dispatch
-(`workflow_dispatch`, input `compare_to`, default `main`; no job reads it, so no
-comparison is done). It does not run on pushes or pull requests and posts no
-comments. A newer run on the same ref cancels the older one.
+The benchmarks are part of the weekly set of `.github/workflows/nightly.yml`
+(`scripts/ci/nightly.sh`): Mondays, or a manual run with the input `weekly`.
+No comparison is done. They do not run on pushes or pull requests and post no
+comments. The reports are kept as the run's `nightly-reports` artifact.
 
-That the benchmarks compile is checked separately: the "Benches build" job of
-`.github/workflows/features.yml` runs `cargo check --benches --all-features` on
-pushes and pull requests to `main` and `develop`, and on manual dispatch of that
-workflow. It runs no benchmark.
+That the benchmarks compile is checked separately: the gate (`scripts/ci/gate.sh`,
+"benches build") runs `cargo check --benches --all-features` on every pull
+request and push to `main`. It runs no benchmark.
 
 | Job | What it runs |
 |---|---|

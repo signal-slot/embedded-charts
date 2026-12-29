@@ -4,7 +4,8 @@
 # Usage: scripts/test_changelog_from_commits.sh
 #
 # Builds small git repositories below ${TMPDIR:-/tmp}, which are removed on
-# exit. Runs every case with each awk that is installed (gawk, mawk, busybox),
+# exit. Runs every case with each awk that is installed (gawk, mawk, busybox,
+# original-awk),
 # and gathers the result with scripts/changelog_fragments.sh. Exits 1 if a case
 # fails.
 set -euo pipefail
@@ -317,8 +318,331 @@ printf 'fix: good\n\nChangelog:\n- **Good one.** Text.\n' | commit "$faulty"
 printf 'fix: bad\n\nChangelog:\nNo bullet here.\n\nCo-Authored-By: A <a@example.com>\n' | commit "$faulty"
 printf 'fix: good again\n\nChangelog:\n- **Good two.** Text.\n' | commit "$faulty"
 
+# A commit marked as breaking, with and without a breaking entry.
+marks="$tmp/marks"
+new_repo "$marks"
+printf 'feat!: plain block\n\nChangelog:\n- **Plain one.** Text.\n' | commit "$marks"
+printf 'chore: footer\n\nChangelog:\n- **Plain two.** Text.\n\nBREAKING CHANGE: gone.\n' | commit "$marks"
+printf 'Squash (#1)\n\n* feat(a)!: part\n\nChangelog:\n- **Plain three.** Text.\n' | commit "$marks"
+printf 'fix!: both blocks\n\nChangelog:\n- **Normal.** Text.\n\nChangelog (breaking):\n- **Broken one.** Text.\n' | commit "$marks"
+printf 'fix!: named in the title\n\nChangelog:\n- **Broken two (Breaking changes).** Text.\n' | commit "$marks"
+printf 'fix: not marked\n\nChangelog:\n- **Harmless.** Text.\n' | commit "$marks"
+
+# The same bullet in several commits, among other bullets.
+bullets="$tmp/bullets"
+new_repo "$bullets"
+commit "$bullets" <<'EOF'
+fix: first
+
+Changelog:
+- `hardware/qemu-an505/check.sh` can be run from any directory, including its own.
+- Fixed the Dependabot configuration, which GitHub rejected as invalid.
+EOF
+commit "$bullets" <<'EOF'
+test: second
+
+Changelog:
+- The Cortex-M4 FPU emulator check fails on an old image or host program,
+  on deleted commands and on draws that fail on both sides.
+- Fixed the Dependabot configuration, which GitHub rejected as invalid.
+EOF
+commit "$bullets" <<'EOF'
+ci: third, the same text on other lines
+
+Changelog:
+- Fixed the Dependabot configuration,
+  which GitHub rejected as invalid.
+- The Cortex-M4 FPU emulator check fails on an old image or host program,
+  and on an empty one.
+EOF
+
+# Titles in [Unreleased] and in the range, with a prefix inside the bold marks.
+prefixed="$tmp/prefixed"
+new_repo "$prefixed"
+sed 's/^- \*\*Old fix\.\*\*/- **fix: Old fix.**/' "$prefixed/docs/CHANGELOG.md" > "$tmp/prefixed.md"
+cp "$tmp/prefixed.md" "$prefixed/docs/CHANGELOG.md"
+git -C "$prefixed" commit -q -a -m "chore: a prefixed title"
+git -C "$prefixed" tag -f v0.1.0 > /dev/null
+printf 'fix: one\n\nChangelog:\n- **fix: Old entry.** Corrected.\n- **Old fix.** Text.\n- **Twice.** Text.\n' | commit "$prefixed"
+printf 'fix: two\n\nChangelog:\n- **perf(data)!: Twice:** Text.\n- **fix:no space.** Text.\n- **no space.** Text.\n' | commit "$prefixed"
+
+# A line from "git cherry-pick -x" after the block, with and without a blank line.
+picked="$tmp/picked"
+new_repo "$picked"
+printf 'fix: a\n\nChangelog:\n- **Picked one.** Text.\n\nCo-Authored-By: A <a@example.com>\n(cherry picked from commit fd26cd817265163cb963697a25ed3f65725c984b)\n' | commit "$picked"
+printf 'fix: b\n\nChangelog:\n- **Picked two.** Text.\n(cherry picked from commit fd26cd817265163cb963697a25ed3f65725c984b)\n' | commit "$picked"
+printf 'fix: c\n\nChangelog:\n- **Picked three.** Text.\n\n(cherry picked from commit fd26cd817265163cb963697a25ed3f65725c984b)\n' | commit "$picked"
+cat > "$tmp/want-picked" <<'EOF'
+- **Picked one.** Text.
+- **Picked two.** Text.
+- **Picked three.** Text.
+EOF
+
+# Messages as they occur in this project's history. Bodies and some long
+# entries are shortened.
+samples="$tmp/samples"
+new_repo "$samples"
+# A bold title over two lines.
+commit "$samples" <<'EOF'
+fix: keep points moved by the scatter Offset strategy in the plot area
+
+Changelog:
+- **A point moved by the `CollisionStrategy::Offset` scatter collision
+  strategy now stays in the plot area.** It still moves `min_distance`
+  pixels right and down.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+EOF
+# Wrapped, without a title, with inline code.
+commit "$samples" <<'EOF'
+test: make the maths comparison refuse old programs and lost inputs
+
+Changelog:
+- The maths comparison between the host and the emulated processors
+  (`tests/no-std-run/maths/check.sh`) now fails on a program left over from an
+  earlier build and on an input group missing from every output.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+EOF
+# The section named in the title; words about the changelog in the body.
+commit "$samples" <<'EOF'
+fix: medians, means and LTTB near the f32 limit, with smaller and faster code
+
+Note for the release changelog: in the existing Unreleased entry "An
+infinite mean is no longer NaN", drop the last sentence.
+
+Changelog:
+- **Means of finite values near the `f32` limit are finite (Fixed):** old text.
+- **`downsample_lttb` does less work (Performance):** about 26 % fewer instructions.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+EOF
+# Replaces entries of the commit before; one under a changed title.
+commit "$samples" <<'EOF'
+fix: LTTB keeps the right points for subnormal values
+
+The last changelog bullets below replace the entries of the same titles in
+the message of the commit before.
+
+Changelog:
+- **Means of finite values near the `f32` limit are finite (Fixed):** new text.
+- **`downsample_lttb` does less work on ordinary data (Performance):** 26 to 31 % fewer instructions.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+EOF
+# Words about changelogs, but no entry.
+commit "$samples" <<'EOF'
+test: add a script that collects changelog entries from commit messages
+
+A change no longer edits docs/CHANGELOG.md; its commit message carries the
+entry. The script prints the Changelog: entries of the commits of a release,
+and reports the commits that edited the changelog themselves.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+EOF
+commit "$samples" <<'EOF'
+perf: skip the pixel search on an axis wider than f32::MAX
+
+No changelog line: no release had the slow version.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+EOF
+cat > "$tmp/want-samples" <<'EOF'
+### Changed
+- The maths comparison between the host and the emulated processors
+  (`tests/no-std-run/maths/check.sh`) now fails on a program left over from an
+  earlier build and on an input group missing from every output.
+
+### Fixed
+- **A point moved by the `CollisionStrategy::Offset` scatter collision strategy now stays in the plot area.** It still moves `min_distance`
+  pixels right and down.
+- **Means of finite values near the `f32` limit are finite:** old text.
+- **Means of finite values near the `f32` limit are finite:** new text.
+
+### Performance
+- **`downsample_lttb` does less work:** about 26 % fewer instructions.
+- **`downsample_lttb` does less work on ordinary data:** 26 to 31 % fewer instructions.
+EOF
+
+# A repository with a tag, for one message at a time.
+one="$tmp/one"
+new_repo "$one"
+
+# The stubs for a removal that fails: only the first link works.
+stubs="$tmp/stubs"
+mkdir "$stubs"
+cat > "$stubs/ln" <<EOF
+#!/bin/sh
+[ ! -e "$tmp/linked" ] || exit 1
+: > "$tmp/linked"
+exec "$(command -v ln)" "\$@"
+EOF
+cat > "$stubs/rm" <<EOF
+#!/bin/sh
+case "\$*" in *docs/changelog.d/*) exit 1 ;; esac
+exec "$(command -v rm)" "\$@"
+EOF
+chmod +x "$stubs/ln" "$stubs/rm"
+
+message() { # MESSAGE COMMAND: COMMAND on a commit with MESSAGE, a printf format
+    repo="$tmp/work-one"
+    rm -rf "$repo"
+    cp -R "$one" "$repo"
+    # shellcheck disable=SC2059  # MESSAGE is a format of this file
+    printf "$1" | commit "$repo"
+    run "$repo" "$2" HEAD~1..HEAD
+}
+
+entries_are() { # NAME LINE...: the entry lines that list printed
+    local name="$1"
+    shift
+    printf '%s\n' "$@" > "$tmp/want-lines"
+    grep -e '^- ' -e '^  ' "$tmp/out" > "$tmp/lines" || true
+    same "$name" "$tmp/want-lines" "$tmp/lines"
+}
+
+quiet() { # NAME: the last run had no fault, note or warning
+    printf 'commits: 1, entries: %s\n' "$(grep -c '^- ' "$tmp/out")" > "$tmp/want-err"
+    same "$1" "$tmp/want-err" "$tmp/err"
+}
+
+lost_cases() {
+    local head='fix: x\n\nChangelog:\n' line name left
+
+    # A line like a trailer, with more text after it, belongs to the entry.
+    for line in 'link: https://example.com/a' 'fix: #12 and' 'see: gh-3' 'commit 1234abc'; do
+        message "$head- **A.** see the\n$line\n- **B.** y\n" list
+        exits "wrapped-exit ($line)" 0
+        entries_are "wrapped ($line)" '- **A.** see the' "  $line" '- **B.** y'
+        quiet "wrapped-quiet ($line)"
+    done
+    message "$head- A see\nlink: https://example.com/a\nand more.\n" list
+    entries_are wrapped-before-text '- A see' '  link: https://example.com/a' '  and more.'
+    message "$head- A.\nlink: https://example.com/a\n" list
+    entries_are trailer-at-the-end '- A.'
+    quiet trailer-at-the-end-quiet
+
+    # A bullet after the end of a block stops the script and is named.
+    for left in '---' 'Signed-off-by: q' '\nCo-Authored-By: q\n' '(cherry picked from commit 1234567)' \
+        '\nlink: https://example.com/a'; do
+        for name in list write; do
+            message "$head- A.\n$left\n- **B.** y\n  more\n- C.\n" "$name"
+            exits "left-out-fault-$name ($left)" 1
+            says "left-out-fault-B ($left)" \
+                "commit $(id "$repo" HEAD): bullet after the end of the Changelog block would be left out: - **B.** y"
+            says "left-out-fault-C ($left)" "would be left out: - C."
+        done
+        same "left-out-writes-nothing ($left)" "$one/docs" "$repo/docs"
+    done
+
+    # After prose it is a note, which names each bullet.
+    message "$head- A.\n\nSome prose.\n\n- **B.** y\n- C.\n" list
+    exits left-out-after-prose 0
+    says left-out-prose "note: text after the entries is left out: Some prose."
+    says left-out-prose-B "note: bullet after the entries is left out: - **B.** y"
+    says left-out-prose-C "note: bullet after the entries is left out: - C."
+    message "$head- A.\n\nBREAKING CHANGE: gone:\n- thing\n" list
+    exits left-out-footer 0
+    says left-out-footer-note "note: bullet after the entries is left out: - thing"
+    message "$head- A.\n\n* fix: b\n" list
+    says left-out-star-note "note: bullet after the entries is left out: * fix: b"
+    message "$head* A.\n\n* fix: b\n" list
+    says left-out-star-block-note "note: bullet after the entries is left out: * fix: b"
+
+    # The bullets of another squashed commit are not of the block.
+    message "Sq (#1)\n\n* fix: one\n\nChangelog:\n- A.\n\n* fix: two\n\n- did\n\n---------\n\nCo-authored-by: q\n" list
+    exits squash-by-github 0
+    quiet squash-by-github-quiet
+    message "x\n\nSquashed commit of the following:\n\ncommit 0123456\n\n    fix: p\n\n    Changelog:\n    - A.\n\ncommit 1123456\n\n    fix: q\n\n    - did\n" list
+    exits squash-by-git 0
+    quiet squash-by-git-quiet
+}
+
+warning_cases() {
+    local line
+    for line in 'changelog:' '  Changelog:' 'CHANGELOG (Breaking):' '\tchangelog (breaking):'; do
+        message "fix: x\n\n$line\n- A.\n" list
+        exits "other-form-exit ($line)" 0
+        says "other-form-warning ($line)" "commit $(id "$repo" HEAD): warning: not read as a block"
+        says "other-form-no-entry ($line)" "entries: 0"
+    done
+    message 'fix: x\n\nChangelog:\n- A, with the line\n  changelog: in its text.\n' list
+    quiet indented-in-an-entry
+}
+
+full_disk_case() {
+    local long
+    long="$(printf '%03000d' 0)"
+    repo="$tmp/work-full"
+    rm -rf "$repo"
+    cp -R "$one" "$repo"
+    printf 'fix: long\n\nChangelog:\n- **Long.** %s\n' "$long" | commit "$repo"
+    rc=0
+    # A file of this shell may then have 1024 bytes. The pipe is not limited.
+    (trap '' XFSZ; ulimit -f 1; bash "$tool" --root "$repo" write HEAD~1..HEAD 2>&1) |
+        cat > "$tmp/err" || rc=$?
+    exits full-disk-exit 1
+    same full-disk-writes-nothing "$one/docs" "$repo/docs"
+}
+
+removal_case() {
+    local left
+    repo="$tmp/work-stuck"
+    rm -rf "$repo" "$tmp/linked"
+    cp -R "$one" "$repo"
+    printf 'fix: a\n\nChangelog:\n- A.\n' | commit "$repo"
+    printf 'fix: b\n\nChangelog:\n- B.\n' | commit "$repo"
+    PATH="$stubs:$PATH" run "$repo" write HEAD~2..HEAD
+    left="docs/changelog.d/0001-$(id "$repo" HEAD~1).md"
+    exits stuck-exit 1
+    says stuck-names-the-file "remove them by hand: $left"
+    left=0
+    grep -qF 'is as before' "$tmp/err" && left=1
+    verdict stuck-does-not-claim-as-before "$left" "$(cat "$tmp/err")"
+}
+
+link_cases() {
+    local link
+    for link in docs docs/changelog.d; do
+        repo="$tmp/work-link"
+        rm -rf "$repo" "$tmp/outside"
+        cp -R "$one" "$repo"
+        printf 'fix: a\n\nChangelog:\n- A.\n' | commit "$repo"
+        mv "$repo/$link" "$tmp/outside"
+        ln -s "$tmp/outside" "$repo/$link"
+        cp -R "$tmp/outside" "$tmp/outside-before"
+        run "$repo" write HEAD~1..HEAD
+        exits "link-exit ($link)" 1
+        says "link-named ($link)" "$link is a symbolic link"
+        same "link-writes-nothing ($link)" "$tmp/outside-before" "$tmp/outside"
+        rm -rf "$tmp/outside-before"
+    done
+}
+
+shallow_case() {
+    local command
+    repo="$tmp/work-shallow"
+    rm -rf "$repo" "$tmp/full"
+    cp -R "$one" "$tmp/full"
+    printf 'fix: a\n' | commit "$tmp/full"
+    printf 'fix: b\n' | commit "$tmp/full"
+    git clone -q --depth 2 "file://$tmp/full" "$repo"
+    for command in write missing; do
+        run "$repo" "$command" HEAD~1..HEAD
+        exits "shallow-$command" 0
+        says "shallow-$command-warns" "this is a shallow clone; commits of the range can be absent"
+    done
+}
+
 all_cases() {
     local repo command text bad
+
+    lost_cases
+    warning_cases
+    full_disk_case
+    removal_case
+    link_cases
+    shallow_case
 
     # --- Write, check and assemble -------------------------------------------
     repo="$tmp/work"
@@ -365,8 +689,8 @@ EOF
     grep '^### ' "$tmp/out" > "$tmp/headings" || true
     same list-sections "$tmp/want-headings" "$tmp/headings"
     # The same entries as in the fragments.
-    grep -hv '^###\|^$' "$want"/0*.md | sort > "$tmp/want-lines"
-    grep -v '^###\|^$\|^commit ' "$tmp/out" | sort > "$tmp/lines"
+    grep -h -v -e '^###' -e '^$' "$want"/0*.md | sort > "$tmp/want-lines"
+    grep -v -e '^###' -e '^$' -e '^commit ' "$tmp/out" | sort > "$tmp/lines"
     same list-entries "$tmp/want-lines" "$tmp/lines"
 
     run "$rules" missing "$range"
@@ -406,6 +730,89 @@ EOF
     rc=0
     bash "$gather" --root "$repo" check > "$tmp/out" 2> "$tmp/err" || rc=$?
     exits repeated-title-decided 0
+
+    # --- Breaking commits without a breaking entry ------------------------------
+    repo="$tmp/work-marks"
+    rm -rf "$repo"
+    cp -R "$marks" "$repo"
+    for command in list write; do
+        run "$repo" "$command" "$range"
+        exits "breaking-$command" 0
+        for text in 5:"feat!: plain block" 4:"chore: footer" 3:"Squash (#1)"; do
+            says "breaking-$command-warns" \
+                "commit $(id "$repo" "HEAD~${text%%:*}"): warning: marked as breaking, but it has no \"Changelog (breaking):\" block"
+            says "breaking-$command-subject" "${text#*:}"
+        done
+        says "breaking-$command-count" "breaking commits without a breaking entry: 3"
+        bad=0
+        [ "$(grep -c ': warning: marked as breaking' "$tmp/err")" -eq 3 ] || bad=1
+        verdict "breaking-$command-no-others" "$bad" "$(cat "$tmp/err")"
+    done
+    run "$repo" missing "$range"
+    exits breaking-missing 0
+    cat > "$tmp/want-missing" <<EOF
+$(id "$repo" HEAD~5) feat!: plain block [breaking, but no breaking entry]
+$(id "$repo" HEAD~4) chore: footer [breaking, but no breaking entry]
+$(id "$repo" HEAD~3) Squash (#1) [breaking, but no breaking entry]
+EOF
+    same breaking-missing-commits "$tmp/want-missing" "$tmp/out"
+
+    # --- The same bullet in several commits ------------------------------------
+    repo="$tmp/work-bullets"
+    rm -rf "$repo"
+    cp -R "$bullets" "$repo"
+    for command in list write; do
+        run "$repo" "$command" "$range"
+        exits "bullets-$command" 0
+        says "bullets-$command-same" \
+            "commit $(id "$repo" HEAD~1): title already used by commit $(id "$repo" HEAD~2) (same text): Fixed the Dependabot"
+        says "bullets-$command-rewrapped" \
+            "commit $(id "$repo" HEAD): title already used by commit $(id "$repo" HEAD~1) (same text, other line breaks or spaces): Fixed the Dependabot configuration,"
+        says "bullets-$command-other" \
+            "commit $(id "$repo" HEAD): title already used by commit $(id "$repo" HEAD~1) (other text): The Cortex-M4"
+        says "bullets-$command-count" "repeated in the range: 3;"
+    done
+    # Nothing is dropped.
+    bad=0
+    [ "$(cat "$repo"/docs/changelog.d/0*.md | grep -c '^- ')" -eq 6 ] || bad=1
+    verdict bullets-all-written "$bad" "$(cat "$repo"/docs/changelog.d/0*.md)"
+
+    # --- [Unreleased] and the range are reported apart --------------------------
+    run "$prefixed" list "$range"
+    exits prefixed-exit 0
+    says prefixed-unreleased-entry \
+        "commit $(id "$prefixed" HEAD~1): title already present in [Unreleased] (docs/CHANGELOG.md:6): Old entry"
+    says prefixed-in-the-changelog \
+        "commit $(id "$prefixed" HEAD~1): title already present in [Unreleased] (docs/CHANGELOG.md:9): Old fix"
+    says prefixed-in-the-range \
+        "commit $(id "$prefixed" HEAD): title already used by commit $(id "$prefixed" HEAD~1) (other text): Twice"
+    says prefixed-count-range "repeated in the range: 1;"
+    says prefixed-count-unreleased "already in [Unreleased]: 2; each is a double or a correction"
+
+    # --- "git cherry-pick -x" --------------------------------------------------
+    run "$picked" list "$range"
+    exits picked-exit 0
+    grep -e '^- ' -e '^  ' "$tmp/out" > "$tmp/lines" || true
+    same picked-entries "$tmp/want-picked" "$tmp/lines"
+    printf 'commits: 3, entries: 3\n' > "$tmp/want-err"
+    same picked-no-fault-or-note "$tmp/want-err" "$tmp/err"
+
+    # --- Messages from the history ---------------------------------------------
+    repo="$tmp/work-samples"
+    rm -rf "$repo"
+    cp -R "$samples" "$repo"
+    run "$repo" list "$range"
+    exits samples-list 0
+    sed '/^commit /d' "$tmp/out" > "$tmp/lines"
+    same samples-entries "$tmp/want-samples" "$tmp/lines"
+    says samples-replaced-entry \
+        "commit $(id "$repo" HEAD~2): title already used by commit $(id "$repo" HEAD~3) (other text): Means of finite"
+    # The changed title is not seen as a repeat; a person has to.
+    says samples-changed-title "repeated in the range: 1;"
+    run "$repo" missing "$range"
+    exits samples-missing 0
+    printf '%s perf: skip the pixel search on an axis wider than f32::MAX\n' "$(id "$repo" HEAD)" > "$tmp/want-missing"
+    same samples-prose-is-no-entry "$tmp/want-missing" "$tmp/out"
 
     # --- A block without a bullet ----------------------------------------------
     repo="$tmp/work-faulty"
@@ -450,6 +857,11 @@ EOF
     exits unknown-range 1
     run "$rules" list
     exits range-is-required 2
+    run "$rules" --help
+    exits help-exit 0
+    bad=0
+    grep -q -e BASH_VERSINFO -e '^set ' "$tmp/out" && bad=1
+    verdict help-is-the-header-only "$bad" "$(cat "$tmp/out")"
     run "$rules" list "--output=$tmp/ran-option"
     exits option-as-range 2
 }
@@ -470,7 +882,7 @@ fault_case() { # NAME BLOCK MESSAGE
 # --- Run the cases with every awk --------------------------------------------
 path="$PATH"
 tried=0
-for awk_name in gawk mawk busybox; do
+for awk_name in gawk mawk busybox original-awk; do
     program="$(command -v "$awk_name")" || { echo "skip $awk_name: not installed"; continue; }
     if [ "$awk_name" = busybox ] && ! busybox awk 'BEGIN { exit 0 }' 2> /dev/null; then
         echo "skip busybox: it has no awk"

@@ -120,11 +120,10 @@ cargo metadata --locked --format-version 1 >/dev/null ||
 cargo package --list "${allow_dirty[@]}" >"$work/list.txt"
 
 # Extended regular expressions over the paths of the list.
-unwanted='(^|/)\.gitignore$'
+unwanted='(^|/)(\.gitignore|lcov\.info)$'
 unwanted+='|^docs/(BENCHMARK_TRACKING|CONTRIBUTING|FEATURE_SWEEP|STACK_AND_DRAW_CALLS|STACK_DATA_PATHS|API_REVIEW)\.md$'
 unwanted+='|^(ROADMAP\.md|deny\.toml)$'
-unwanted+='|^(\.github|hardware|scripts|coverage_report|docs/api|docs/assets)/'
-unwanted+='|^lcov\.info$'
+unwanted+='|^(\.github|hardware|scripts|coverage_report|docs/api|docs/assets|docs/changelog\.d)/'
 
 problems=0
 # Not in a process substitution: a failure of grep there would be lost.

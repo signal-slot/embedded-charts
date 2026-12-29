@@ -4,9 +4,11 @@ The Rust blocks of `README.md` are doc tests, and `tests/migration_examples.rs`
 compiles copies of those in `docs/MIGRATION.md`. Both run on the host with
 `std`, so neither notices a block that cannot work on a microcontroller.
 
-`check.sh` links every Rust block of `README.md`, `docs/MIGRATION.md` and the
-crate documentation in `src/lib.rs` for `thumbv6m-none-eabi`. Each block becomes
-its own `no_std` crate with a panic handler and no global allocator.
+`check.sh` links every Rust block of `README.md`, `docs/DISPLAYS.md`,
+`docs/MIGRATION.md` and the crate documentation in `src/lib.rs` for
+`thumbv6m-none-eabi`. Each block becomes its own `no_std` crate with a panic
+handler and no global allocator. `tests/display_guide.rs` tests what the display
+guide draws, but with `std`.
 
 The blocks are linked, not run. Nothing here says whether one fits the RAM of a
 given part.
@@ -31,7 +33,7 @@ arguments, because those would decide the result.
 | 1 | a block does not link, or `blocks.list` and the guides disagree |
 | 2 | the check could not run, or a patch does not apply |
 
-**At `b0995fb` the status is 1**, and exactly these six blocks fail. With
+**At `efd7eef` the status is 1**, and exactly these six blocks fail. With
 `--patched` the status is 0.
 
 | Block | Cause |
@@ -45,6 +47,11 @@ arguments, because those would decide the result.
   out. In the Markdown files every line counts.
 - **Stand-ins.** The block becomes the start of a function that returns a
   `Result` and has a variable `display`, a display that accepts every pixel.
+- **Fragments.** The blocks of `docs/DISPLAYS.md` leave out what the text around
+  them says is there. `PREAMBLES` in `blocks.py` puts it in front of each block
+  of that guide: the imports, a monochrome 128x64 `display`, `data` and `value`.
+  The block is then built as a braced expression. Another guide with fragments
+  needs an entry of its own there.
 - **`blocks.list`** names each block by its heading. It gives the library
   features the block needs and a call to its functions, with a closure as the
   sensor. Without that call an unused generic function is type-checked but not
@@ -69,7 +76,8 @@ bash tests/no-std-run/guide-blocks/check.sh "$copy"
 ## The patches
 
 The files below are held by other work, so the corrections are kept here, one
-patch per file. They are made against `b0995fb` and do not depend on each other:
+patch per file. They are made against `b0995fb`, the one for
+`docs/STACK_DATA_PATHS.md` against `efd7eef`, and do not depend on each other:
 
 ```sh
 git apply tests/no-std-run/guide-blocks/patches/*.patch
@@ -85,23 +93,20 @@ not apply.
 | `src/lib.rs` | Names the features `gauge` and `color-support`, and says that 0.4.0 from crates.io also needs `no_std` on bare metal. Drop that note at the next release. |
 | `examples/simple_{line,bar,pie}_chart.rs` | Say that they are host programs. |
 | `examples/memory_report.rs` | The "1KB budget" becomes 2KB. |
-| `docs/STACK_AND_DRAW_CALLS.md`, `docs/STACK_DATA_PATHS.md` | New stack figures. |
+| `docs/STACK_DATA_PATHS.md` | New stack figures. |
 
 ### Where the numbers come from
 
-All runs at `b0995fb` with rustc 1.100.1 and QEMU 8.2.2. Nothing was measured on a
-board.
+All runs with rustc 1.100.1 and QEMU 8.2.2, the stack figures at `efd7eef` and the
+rest at `b0995fb`. Nothing was measured on a board.
 
 | Changed numbers | Command |
 |---|---|
 | `README.md`, link-time size table: 16008 → 16808 and 27940 → 20208 | `bash scripts/board_sizes.sh` |
-| `docs/STACK_AND_DRAW_CALLS.md`, "peak after" in the chart table, the two outliers and the "next largest" sentence | `bash scripts/stack_usage_charts.sh` |
-| the same file, "beyond data after" | peak minus the data size that the same command prints (line chart: `series256`) |
-| `docs/STACK_DATA_PATHS.md`, "After" and "Check" columns, the new row `aggmedianlarge`, the scenario count and the sentences that repeat a peak | `bash scripts/stack_usage_data.sh` |
+| `docs/STACK_DATA_PATHS.md`, "After" and "Check" columns, the scenario count and the sentences that repeat a peak | `bash scripts/stack_usage_data.sh` |
 | `examples/memory_report.rs`, budget 1KB → 2KB: the parts add up to 1368 bytes on the host | `cargo run --release --features advanced-charts --example memory_report` |
 
 On `thumbv6m-none-eabi` the same parts add up to 1308 bytes, also more than 1KB.
 
-**Still old after the patches:** in `docs/STACK_AND_DRAW_CALLS.md` the parts
-table, the frame lists and the per-backend table; in `docs/STACK_DATA_PATHS.md`
-the static sizes and the status table. The patched text says so.
+**Still old after the patches:** in `docs/STACK_DATA_PATHS.md` the static sizes
+and the status table. The patched text says so.

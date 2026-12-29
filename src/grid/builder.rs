@@ -93,21 +93,28 @@ where
         self
     }
 
-    /// Set the overall grid style
+    /// Set the style of the grid system
+    ///
+    /// [`GridSystem::draw`] does not use it: each grid draws with its own default
+    /// style. [`GridSystem::draw_with_axes`] uses its major line style. Only
+    /// [`dashed`](Self::dashed) hands the system style to the grids, and this
+    /// method undoes an earlier `dashed`.
     pub fn style(mut self, style: GridStyle<C>) -> Self {
         self.dashed = false;
         self.style = style;
         self
     }
 
-    /// Use professional grid styling
+    /// Set the system style to [`GridStyle::professional`]; see
+    /// [`style`](Self::style) for what it affects
     pub fn professional(mut self) -> Self {
         self.dashed = false;
         self.style = GridStyle::professional();
         self
     }
 
-    /// Use minimal grid styling
+    /// Set the system style to [`GridStyle::minimal`]; see
+    /// [`style`](Self::style) for what it affects
     pub fn minimal(mut self) -> Self {
         self.dashed = false;
         self.style = GridStyle::minimal();
@@ -121,7 +128,8 @@ where
         self
     }
 
-    /// Set grid visibility
+    /// Set the visibility flags of the system style. They do not reach the grids,
+    /// except after [`dashed`](Self::dashed).
     pub fn visibility(mut self, visibility: GridVisibility) -> Self {
         self.style.visibility = visibility;
         self
@@ -133,19 +141,20 @@ where
         self
     }
 
-    /// Set grid opacity
+    /// Set [`GridStyle::opacity`], which drawing does not use
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.style.opacity = opacity.clamp(0.0, 1.0);
         self
     }
 
-    /// Configure major grid lines
+    /// Set the major style of the system; see [`style`](Self::style) for what it
+    /// affects
     pub fn major_grid(mut self, style: MajorGridStyle<C>) -> Self {
         self.style.major = style;
         self
     }
 
-    /// Configure minor grid lines
+    /// Set the minor style of the system. Minor grid lines are not drawn.
     pub fn minor_grid(mut self, style: MinorGridStyle<C>) -> Self {
         self.style.minor = style;
         self
@@ -232,6 +241,9 @@ where
     }
 
     /// Set spacing in data units
+    ///
+    /// The value has no effect on the lines: [`LinearGrid`] has no data range and
+    /// spaces them a tenth of the viewport apart.
     pub fn spacing_data_units(mut self, units: f32) -> Self {
         self.spacing = GridSpacing::DataUnits(units);
         self
@@ -318,13 +330,17 @@ where
         self
     }
 
-    /// Set grid visibility
+    /// Set grid visibility. Has no effect: [`build`](Self::build) drops it, so
+    /// the grid is visible. Call [`Grid::set_visible`] on the built grid.
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
         self
     }
 
     /// Set whether to show only major tick grid lines
+    ///
+    /// [`Grid::draw`] does not read it. The methods of
+    /// [`TickAlignedGrid`](crate::grid::TickAlignedGrid), which take an axis, do.
     pub fn major_ticks_only(mut self, major_only: bool) -> Self {
         self.major_ticks_only = major_only;
         self
@@ -388,19 +404,28 @@ where
         self
     }
 
-    /// Set evenly spaced lines
+    /// Add `count` lines from `start` towards `end`
+    ///
+    /// The step is `(end - start) / (count - 1)`, rounded towards zero, so the
+    /// last line can fall short of `end`. A `count` below 2 adds nothing, and the
+    /// grid holds 64 lines.
     pub fn evenly_spaced(mut self, start: i32, end: i32, count: usize) -> Self {
         if count > 1 {
-            // In i64: `end - start` and `i * step` overflow i32, and
-            // `(count - 1) as i32` can be 0 or negative for a huge count.
-            let divisor = (count - 1).min(i64::MAX as usize) as i64;
-            let step = (end as i64 - start as i64) / divisor;
+            // As distances from `start`: `end - start` overflows i32, and
+            // `count - 1` may not fit in it.
+            let span = start.abs_diff(end);
+            let step = u32::try_from(count - 1).map_or(0, |gaps| span / gaps);
             // Only as many lines as fit; a huge count must not loop forever.
             let fits = self.positions.capacity() - self.positions.len();
             for i in 0..count.min(fits) {
-                // Between `start` and `end`, so it fits i32.
-                let pos = start as i64 + i as i64 * step;
-                let _ = self.positions.push(pos as i32);
+                // At most `span`, so the position is between `start` and `end`.
+                let offset = i as u32 * step;
+                let pos = if start <= end {
+                    start.saturating_add_unsigned(offset)
+                } else {
+                    start.saturating_sub_unsigned(offset)
+                };
+                let _ = self.positions.push(pos);
             }
         }
         self
@@ -436,7 +461,11 @@ pub mod presets {
     use super::*;
     use embedded_graphics::pixelcolor::Rgb565;
 
-    /// Create a professional grid system with both horizontal and vertical grids
+    /// Create a grid system with horizontal and vertical grids and the professional
+    /// system style
+    ///
+    /// [`GridSystem::draw`] draws it with the default grid style; see
+    /// [`GridBuilder::style`].
     pub fn professional_grid() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_linear(GridSpacing::Auto)
@@ -445,7 +474,11 @@ pub mod presets {
             .build()
     }
 
-    /// Create a minimal grid system with major lines only
+    /// Create a grid system with horizontal and vertical grids and the minimal
+    /// system style
+    ///
+    /// [`GridSystem::draw`] draws it with the default grid style; see
+    /// [`GridBuilder::style`].
     pub fn minimal_grid() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_linear(GridSpacing::Auto)
@@ -463,7 +496,10 @@ pub mod presets {
             .build()
     }
 
-    /// Create a tick-aligned grid system for f32 values
+    /// Create a grid system of tick-based grids for f32 values
+    ///
+    /// [`GridSystem::draw`] has no axis and spaces the lines an eighth of the
+    /// viewport apart. Use [`GridSystem::draw_with_axes`] for lines at the ticks.
     pub fn tick_aligned_grid_f32() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_tick_based_f32()
@@ -472,7 +508,10 @@ pub mod presets {
             .build()
     }
 
-    /// Create a tick-aligned grid system for i32 values
+    /// Create a grid system of tick-based grids for i32 values
+    ///
+    /// [`GridSystem::draw`] has no axis and spaces the lines an eighth of the
+    /// viewport apart. Use [`GridSystem::draw_with_axes`] for lines at the ticks.
     pub fn tick_aligned_grid_i32() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_tick_based_i32()
