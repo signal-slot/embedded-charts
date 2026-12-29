@@ -565,7 +565,11 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
             return Ok(());
         }
 
-        for &pos in self.positions.iter() {
+        // By index: with a slice iterator Rust 1.88.0 links more code at
+        // opt-level "s".
+        let mut index = 0;
+        while let Some(&pos) = self.positions.get(index) {
+            index += 1;
             let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw grid lines

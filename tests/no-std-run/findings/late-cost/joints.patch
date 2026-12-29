@@ -1,0 +1,316 @@
+diff --git a/src/chart/joint.rs b/src/chart/joint.rs
+index d55a712..80880d4 100644
+--- a/src/chart/joint.rs
++++ b/src/chart/joint.rs
+@@ -1,7 +1,7 @@
+ //! Joints of wide strokes, shared by the charts that draw a line segment by
+ //! segment.
+ 
+-use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectangle};
++use embedded_graphics::{draw_target::DrawTarget, prelude::*};
+ 
+ /// Close the outer side of the joint `at` between the strokes `before`-`at`
+ /// and `at`-`after`, both `width` pixels wide.
+@@ -44,31 +44,47 @@ where
+         return Ok(());
+     }
+     let turn = (d1.0 * d2.1 - d1.1 * d2.0).signum();
+-    // The outer edge of the stroke of direction `d`, half a stroke from `at`
+-    // to the side the line turns away from, in whole pixels.
+-    let reach = i64::from(width.min(255));
+-    let corner = |(dx, dy): (i64, i64)| {
+-        // Sixteen times the length, so that the root can be a whole number.
+-        let length = ((256 * (dx * dx + dy * dy)) as u64).isqrt().max(1) as i64;
+-        let offset = |across: i64| {
+-            let twice = 16 * across * turn * reach;
+-            // Half of twice / length, to the nearest whole number.
+-            (twice + length).div_euclid(2 * length) as i32
+-        };
+-        at + Point::new(offset(dy), offset(-dx))
+-    };
+-    let (c1, c2) = (corner(d1), corner(d2));
+-    if turn == 0 || ((c1.x - c2.x).abs() <= 1 && (c1.y - c2.y).abs() <= 1) {
++    if turn == 0 {
++        return Ok(());
++    }
++    let reach = width.min(255) as i32 * turn as i32;
++    let (c1, c2) = (at + outer_corner(d1, reach), at + outer_corner(d2, reach));
++    if (c1.x - c2.x).abs() <= 1 && (c1.y - c2.y).abs() <= 1 {
+         return Ok(());
+     }
+     fill_triangle([at, c1, c2], color, target)
+ }
+ 
++/// From the end of a stroke of direction `(dx, dy)` to its outer edge: half of
++/// its width `reach`, in whole pixels, to the side that the sign of `reach`
++/// gives.
++fn outer_corner((dx, dy): (i64, i64), reach: i32) -> Point {
++    // Sixteen times the length, so that the root can be a whole number.
++    let square = (256 * (dx * dx + dy * dy)) as u64;
++    // Half of twice / length, to the nearest whole number. Strokes of up to
++    // 4095 pixels fit into 32 bits: 64-bit roots and divisions are slow on
++    // small processors.
++    if let Ok(square) = u32::try_from(square) {
++        let length = square.isqrt().max(1) as i32;
++        let offset = |across: i32| (16 * across * reach + length).div_euclid(2 * length);
++        Point::new(offset(dy as i32), offset(-dx as i32))
++    } else {
++        let length = square.isqrt() as i64;
++        let offset =
++            |across: i64| (16 * across * i64::from(reach) + length).div_euclid(2 * length) as i32;
++        Point::new(offset(dy), offset(-dx))
++    }
++}
++
+ /// Fill the triangle between `corners`, which are within a stroke width of each
+ /// other and far from the limits of `i32`.
+ ///
+-/// These are the pixels of embedded-graphics' `Triangle`. That one shares code
+-/// with `Line`, which then needs more stack in every line chart.
++/// These are the pixels of embedded-graphics' `Triangle`, row by row. That one
++/// shares code with `Line`, which then needs more stack in every line chart.
++///
++/// Kept out of line for the same reason as [`draw_joint`], which narrow lines
++/// call too.
++#[inline(never)]
+ fn fill_triangle<C, D>(mut corners: [Point; 3], color: C, target: &mut D) -> Result<(), D::Error>
+ where
+     C: PixelColor,
+@@ -76,44 +92,94 @@ where
+ {
+     corners.sort_unstable_by_key(|c| (c.y, c.x));
+     let [top, middle, bottom] = corners;
+-    let area = Rectangle::with_corners(
+-        top.component_min(middle).component_min(bottom),
+-        top.component_max(middle).component_max(bottom),
+-    )
+-    .intersection(&target.bounding_box());
+-    target.draw_iter(
+-        area.points()
+-            .filter(|&p| {
+-                let sides = [
+-                    side_of(top, middle, p),
+-                    side_of(middle, bottom, p),
+-                    side_of(top, bottom, p).map(|side| -side),
+-                ];
+-                sides.contains(&None) || !(sides.contains(&Some(1)) && sides.contains(&Some(-1)))
+-            })
+-            .map(|p| Pixel(p, color)),
+-    )
++    // One side is a single edge, the other one bends at `middle`.
++    let mut long = Edge::new(top, bottom);
++    let mut short = Edge::new(top, middle);
++    let mut y = top.y;
++    // The first column of the next row and the one after its last.
++    let mut next_row = || {
++        if y > bottom.y {
++            return None;
++        }
++        let (mut from, mut to) = long.row();
++        let mut join = |(first, last): (i32, i32)| {
++            from = from.min(first);
++            to = to.max(last);
++        };
++        join(short.row());
++        if y == middle.y {
++            // Both edges of the bent side have pixels in this row.
++            short = Edge::new(middle, bottom);
++            join(short.row());
++        }
++        y += 1;
++        Some((y - 1, from, to + 1))
++    };
++    let area = target.bounding_box();
++    let (columns, rows) = (area.columns(), area.rows());
++    let (mut at, mut end) = (Point::zero(), 0);
++    target.draw_iter(core::iter::from_fn(move || {
++        while at.x >= end {
++            let (y, from, to) = next_row()?;
++            if rows.contains(&y) {
++                at = Point::new(from.max(columns.start), y);
++                end = to.min(columns.end);
++            }
++        }
++        at.x += 1;
++        Some(Pixel(at - Point::new(1, 0), color))
++    }))
+ }
+ 
+-/// The side of the edge from `a` down to `b` (or to the right, if it is level)
+-/// on which `p` lies, or `None` if a line of one pixel along the edge has `p`,
+-/// rounded as embedded-graphics does it.
+-///
+-/// The three are within a stroke width of each other, so the products are small.
+-fn side_of(a: Point, b: Point, p: Point) -> Option<i32> {
+-    let (edge, to) = (b - a, p - a);
+-    let across = edge.x * to.y - edge.y * to.x;
+-    let width = edge.x.abs();
+-    let steep = edge.y >= width;
+-    let (length, along) = if steep {
+-        (edge.y, to.y)
+-    } else {
+-        (width, to.x * edge.x.signum())
+-    };
+-    // Half a pixel to either side; exactly half counts on one side only.
+-    let twice = if steep == (edge.x >= 0) { 2 } else { -2 } * across;
+-    let on_line = (0..=length).contains(&along) && -length < twice && twice <= length;
+-    (!on_line).then_some(across.signum())
++/// The pixels of an edge, a line of one pixel, row by row from the top.
++struct Edge {
++    x: i32,
++    step: i32,
++    /// Columns that are left in a flat edge.
++    left: i32,
++    error: i32,
++    across: i32,
++    down: i32,
++}
++
++impl Edge {
++    /// From `a` down to `b`, or to the right if the edge is level.
++    fn new(a: Point, b: Point) -> Self {
++        let edge = b - a;
++        Self {
++            x: a.x,
++            step: edge.x.signum(),
++            left: edge.x.abs(),
++            error: 0,
++            across: edge.x.abs(),
++            down: edge.y,
++        }
++    }
++
++    /// The first and the last column of the next row.
++    fn row(&mut self) -> (i32, i32) {
++        let from = self.x;
++        let mut to = from;
++        if self.down >= self.across {
++            self.error += 2 * self.across;
++            if self.error > self.down {
++                self.error -= 2 * self.down;
++                self.x += self.step;
++            }
++        } else {
++            while self.left > 0 {
++                self.left -= 1;
++                self.x += self.step;
++                self.error += 2 * self.down;
++                if self.error > self.across {
++                    self.error -= 2 * self.across;
++                    break;
++                }
++                to = self.x;
++            }
++        }
++        (from.min(to), from.max(to))
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -121,7 +187,7 @@ mod tests {
+     use super::*;
+     use embedded_graphics::{
+         pixelcolor::BinaryColor,
+-        primitives::{PrimitiveStyle, Triangle},
++        primitives::{PrimitiveStyle, Rectangle, Triangle},
+     };
+ 
+     const SIDE: u32 = 64;
+@@ -189,6 +255,97 @@ mod tests {
+         }
+     }
+ 
++    /// The 32-bit arithmetic gives what the 64-bit one does.
++    #[test]
++    fn corners_do_not_depend_on_the_length_of_the_numbers() {
++        let wide = |(dx, dy): (i64, i64), reach: i64| {
++            let length = ((256 * (dx * dx + dy * dy)) as u64).isqrt().max(1) as i64;
++            let offset = |across: i64| (16 * across * reach + length).div_euclid(2 * length) as i32;
++            Point::new(offset(dy), offset(-dx))
++        };
++        let lengths = (0..70).chain([1000, 2895, 2896, 2897, 4094, 4095, 4096, 4097, 1 << 26]);
++        for (x, y) in lengths
++            .clone()
++            .flat_map(|x| lengths.clone().map(move |y| (x, y)))
++        {
++            for d in [(x, y), (-x, y), (x, -y), (-x, -y)] {
++                for reach in [-255, -40, -3, 3, 4, 5, 254, 255] {
++                    let corner = outer_corner(d, reach);
++                    assert_eq!(corner, wide(d, reach.into()), "{d:?}, {reach}");
++                }
++            }
++        }
++    }
++
++    /// A target gets each pixel once, row by row and from left to right.
++    #[test]
++    fn pixels_come_in_the_order_of_the_rows() {
++        struct Order(Option<(i32, i32)>, u32);
++        impl OriginDimensions for Order {
++            fn size(&self) -> Size {
++                Size::new_equal(SIDE)
++            }
++        }
++        impl DrawTarget for Order {
++            type Color = BinaryColor;
++            type Error = core::convert::Infallible;
++
++            fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++            where
++                I: IntoIterator<Item = Pixel<BinaryColor>>,
++            {
++                self.1 += 1;
++                for Pixel(p, _) in pixels {
++                    let next = Some((p.y, p.x));
++                    assert!(self.0 < next, "{p} after {:?}", self.0);
++                    self.0 = next;
++                }
++                Ok(())
++            }
++        }
++        for (x, y) in (0..40).flat_map(|x| (0..40).map(move |y| (x, y))) {
++            let corners = [Point::new(20, 17), Point::new(x, y), Point::new(y, 39 - x)];
++            let mut order = Order(None, 0);
++            fill_triangle(corners, BinaryColor::On, &mut order).unwrap();
++            assert_eq!(order.1, 1);
++        }
++    }
++
++    /// One without columns, too, where the last column would overflow.
++    #[test]
++    fn an_empty_target_gets_no_pixel() {
++        struct Empty(Rectangle);
++        impl Dimensions for Empty {
++            fn bounding_box(&self) -> Rectangle {
++                self.0
++            }
++        }
++        impl DrawTarget for Empty {
++            type Color = BinaryColor;
++            type Error = core::convert::Infallible;
++
++            fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++            where
++                I: IntoIterator<Item = Pixel<BinaryColor>>,
++            {
++                assert_eq!(pixels.into_iter().count(), 0);
++                Ok(())
++            }
++        }
++        let corner = Point::new(i32::MIN, 0);
++        for size in [Size::new(0, 64), Size::new(64, 0), Size::zero()] {
++            let at = Point::new(i32::MIN + 300, 10);
++            let points = [at - Point::new(30, 40), at, at + Point::new(30, -40)];
++            draw_joint(
++                points,
++                40,
++                BinaryColor::On,
++                &mut Empty(Rectangle::new(corner, size)),
++            )
++            .unwrap();
++        }
++    }
++
+     #[test]
+     fn a_joint_outside_the_target_draws_nothing() {
+         let empty = Frame::new(Point::zero());
