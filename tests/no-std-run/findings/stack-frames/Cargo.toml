@@ -1,0 +1,68 @@
+[package]
+name = "stack-frames"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finding: stack taken by the fixed-point conversions of line charts and by the rotation of sort_by_x, on the host and on emulated Arm and RISC-V"
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "measure"
+test = false
+bench = false
+
+[[bin]]
+name = "same"
+test = false
+bench = false
+
+[[bin]]
+name = "size_line"
+test = false
+bench = false
+
+[[bin]]
+name = "size_sort"
+test = false
+bench = false
+
+# `std`, `alloc` and `no_std` of embedded-charts stay off: the library is then
+# no_std, and one maths backend can be chosen.
+[dependencies]
+embedded-charts = { path = "../../../..", default-features = false, features = ["line", "scatter", "gauge", "error-bars"] }
+embedded-graphics = { version = "0.8", default-features = false }
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[target.'cfg(all(target_arch = "riscv32", target_os = "none"))'.dependencies]
+riscv-rt = "0.16"
+
+[features]
+default = ["fixed-point"]
+# Maths backend of embedded-charts: enable exactly one.
+floating-point = ["embedded-charts/floating-point"]
+libm-math = ["embedded-charts/libm-math"]
+fixed-point = ["embedded-charts/fixed-point"]
+integer-math = ["embedded-charts/integer-math"]
+cordic-math = ["embedded-charts/cordic-math"]
+
+# Standalone: not part of the main package or any workspace.
+[workspace]
+
+# The settings of tests/no-std-run/an385, for both targets. With 16 codegen
+# units instead of 1, some values move by up to 2 KB.
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"

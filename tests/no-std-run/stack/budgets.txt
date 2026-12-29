@@ -1,0 +1,27 @@
+# Peak stack in bytes that an operation of src/ops.rs may use, on both targets
+# and with every maths backend: "<operation> <bytes>".
+#
+# Each budget is the largest value of all five backends on both targets, plus 10
+# percent or 128 bytes, whichever is more, rounded up to a multiple of 8.
+# README.md says how to change one. Measured with rustc 1.100.1.
+
+line                  2440
+line_smooth           2776
+curve                 4960
+bar                   392
+pie                   1888
+donut                 1888
+scatter               1840
+gauge                 2392
+stacked_bars          624
+stacked_lines         952
+heatmap               616
+box_plot              552
+error_bars            656
+line_axes_grid_legend 2880
+dashboard             2704
+ring_push_full        344
+aggregate_into        408
+lttb_into             416
+stream_push_full      352
+sort_by_x             1848

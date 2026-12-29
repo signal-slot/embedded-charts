@@ -1,0 +1,209 @@
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index b25a70c..32825d2 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -845,9 +845,10 @@ where
+     /// Draw a circular marker and its border anti-aliased.
+     ///
+     /// The geometry matches the embedded-graphics `Circle` of diameter
+-    /// `size` (border drawn inside). The border is a disc of the border
+-    /// color, with the fill disc on top blended against the border color,
+-    /// so both edges blend against the right neighbour.
++    /// `size`, whose border is centred on the edge: half of it is outside,
++    /// and an odd width has its extra pixel inside. The border is a disc of
++    /// the border color, with the fill disc on top blended against the border
++    /// color, so both edges blend against the right neighbour.
+     #[cfg(feature = "anti-aliasing")]
+     fn draw_circle_anti_aliased<D>(
+         center: Point,
+@@ -873,10 +874,12 @@ where
+         let mut fill_radius = radius;
+         if let Some(border) = &point_style.border {
+             if border.width > 0 {
+-                fill_aa_circle(c, radius, border.color, aa, target)
++                let width = border.width.min(MAX_MARKER_SIZE);
++                let outer_radius = radius + (width / 2) as f32;
++                fill_aa_circle(c, outer_radius, border.color, aa, target)
+                     .map_err(|_| ChartError::RenderingError)?;
+                 fill_aa = aa.with_background(border.color);
+-                fill_radius = radius - border.width as f32;
++                fill_radius = radius - width.div_ceil(2) as f32;
+             }
+         }
+         if fill_radius > 0.0 {
+diff --git a/tests/aa_clipped_targets.rs b/tests/aa_clipped_targets.rs
+index b008e9a..46c7ace 100644
+--- a/tests/aa_clipped_targets.rs
++++ b/tests/aa_clipped_targets.rs
+@@ -530,9 +530,9 @@ mod aa {
+             240,
+             scatter565,
+             [
+-                0x69ff51c19c86bc15, // plain
+-                0x50f07b1cf06f72f5, // clipped
+-                0x2dfba51baca01ce9, // translated
++                0xcd0f9454ab132bf5, // plain
++                0x4754f08f5b15a6d5, // clipped
++                0xccd330553963cadf, // translated
+             ],
+         );
+     }
+diff --git a/tests/aa_marker_border.rs b/tests/aa_marker_border.rs
+new file mode 100644
+index 0000000..78c6f8b
+--- /dev/null
++++ b/tests/aa_marker_border.rs
+@@ -0,0 +1,86 @@
++//! The border of an anti-aliased circle marker lies where the plain one lies:
++//! centred on the marker's edge, `width / 2` outside and the rest inside.
++//!
++//! The reference is computed here in `f64` from the marker size.
++#![cfg(all(feature = "anti-aliasing", feature = "scatter"))]
++
++use embedded_charts::chart::{BorderStyle, ScatterChart};
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 100;
++
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            assert!((0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y));
++            self.0[(p.y * SIDE + p.x) as usize] = c;
++        }
++        Ok(())
++    }
++}
++
++/// Radii of the marker with its border and of the fill, from the areas drawn:
++/// a white border and a red fill on black, so green is the border's coverage
++/// and red that of both.
++fn radii(size: u32, width: u32, anti_alias: bool) -> (f64, f64) {
++    let mut chart = ScatterChart::builder()
++        .point_size(size)
++        .point_color(Rgb565::RED)
++        .point_border(BorderStyle {
++            color: Rgb565::WHITE,
++            width,
++        });
++    if anti_alias {
++        chart = chart.anti_alias(Rgb565::BLACK);
++    }
++    let chart = chart.build().unwrap();
++    let data = data_points![(1.0, 1.0)];
++    let mut frame = Frame::new();
++    let viewport = Rectangle::new(Point::zero(), frame.size());
++    chart
++        .draw(&data, chart.config(), viewport, &mut frame)
++        .unwrap();
++    let both: f64 = frame.0.iter().map(|c| f64::from(c.r()) / 31.0).sum();
++    let border: f64 = frame.0.iter().map(|c| f64::from(c.g()) / 63.0).sum();
++    let radius = |area: f64| (area.max(0.0) / std::f64::consts::PI).sqrt();
++    (radius(both), radius(both - border))
++}
++
++#[test]
++fn the_border_is_centred_on_the_edge() {
++    for size in [6, 9, 14, 21] {
++        for width in 1..=8u32 {
++            let outer = f64::from(size) / 2.0 + f64::from(width / 2);
++            let inner = (f64::from(size) / 2.0 - f64::from(width.div_ceil(2))).max(0.0);
++            for anti_alias in [false, true] {
++                let (o, i) = radii(size, width, anti_alias);
++                assert!(
++                    (o - outer).abs() < 0.35 && (i - inner).abs() < 0.5,
++                    "size {size}, width {width}, anti-aliased {anti_alias}: \
++                     radii {o:.2} and {i:.2}, expected {outer} and {inner}"
++                );
++            }
++        }
++    }
++}
+diff --git a/tests/aa_pie_scatter_variants_baseline.rs b/tests/aa_pie_scatter_variants_baseline.rs
+index d2ff14e..f8dc714 100644
+--- a/tests/aa_pie_scatter_variants_baseline.rs
++++ b/tests/aa_pie_scatter_variants_baseline.rs
+@@ -257,12 +257,12 @@ const EXPECTED: &[(&str, u64, u32)] = &[
+     ("sc_size6", 0xcacb05d0fc83ea2d, 128),
+     ("sc_size11", 0x1e4f2d703fa13485, 436),
+     ("sc_size6_border1", 0xf2cb809fe364c1fd, 128),
+-    ("sc_size11_border2", 0x448c930ce229adcd, 436),
+-    ("sc_size6_border_eq_r", 0xf3b1478daf42fd5d, 128),
+-    ("sc_size6_border_gt_r", 0xf3b1478daf42fd5d, 128),
+-    ("sc_size2_border_gt_r", 0xfd4d26c616ea1f61, 16),
++    ("sc_size11_border2", 0x7a7e7ba8609dbced, 580),
++    ("sc_size6_border_eq_r", 0xda353a17937e306d, 240),
++    ("sc_size6_border_gt_r", 0x47023dc89acc1e95, 688),
++    ("sc_size2_border_gt_r", 0xf3b1478daf42fd5d, 128),
+     ("sc_edge_size11", 0xfb9cc7e2ebbb0c7d, 218),
+-    ("sc_edge_size6_border", 0xabc9054f3f12cb0d, 64),
++    ("sc_edge_size6_border", 0xa5d797f384bb2ecd, 120),
+     ("sc_square", 0x60efebd1ca723fb5, 144),
+     ("sc_diamond", 0x43330b48a72016c5, 100),
+     ("sc_triangle", 0x0cb914bb71054505, 72),
+diff --git a/tests/aa_scatter_border.rs b/tests/aa_scatter_border.rs
+index 4f75c0a..6e50d76 100644
+--- a/tests/aa_scatter_border.rs
++++ b/tests/aa_scatter_border.rs
+@@ -191,8 +191,8 @@ fn rgb565(size: u32, border: bool) -> Result5 {
+ }
+ 
+ /// (case, size, border, expected). Order: hash, draw_iter calls, draw_iter
+-/// pixels, fill_solid calls, fill_contiguous calls. On BinaryColor the border
+-/// and fill are both `On`, so the border changes the calls but not the hash.
++/// pixels, fill_solid calls, fill_contiguous calls. The border is centred on the
++/// marker's edge, so a border of 2 makes the marker 2 pixels wider.
+ #[test]
+ fn binary_128x64_counts() {
+     // 128x64 BinaryColor, 32 circle markers size 6, no border.
+@@ -200,13 +200,13 @@ fn binary_128x64_counts() {
+     assert_eq!(binary(6, false), (4271174500571147173, 0, 0, 0, 96));
+     // 128x64 BinaryColor, size 6, with border.
+     // Before: 384, 640, 128, 0.
+-    assert_eq!(binary(6, true), (4271174500571147173, 0, 0, 0, 128));
++    assert_eq!(binary(6, true), (15781452048362844965, 0, 0, 0, 128));
+     // 128x64 BinaryColor, size 12, no border.
+     // Before: 704, 1152, 320, 0.
+     assert_eq!(binary(12, false), (10721673102701660453, 0, 0, 0, 160));
+     // 128x64 BinaryColor, size 12, with border.
+     // Before: 1152, 2048, 512, 0.
+-    assert_eq!(binary(12, true), (10721673102701660453, 0, 0, 0, 256));
++    assert_eq!(binary(12, true), (8095227661375106852, 0, 0, 0, 384));
+ }
+ 
+ #[test]
+@@ -216,11 +216,11 @@ fn rgb565_320x240_counts() {
+     assert_eq!(rgb565(6, false), (3273162071770396333, 0, 0, 0, 96));
+     // 320x240 Rgb565, size 6, with border.
+     // Before: 384, 640, 128, 0.
+-    assert_eq!(rgb565(6, true), (5203742810414865509, 0, 0, 0, 128));
++    assert_eq!(rgb565(6, true), (15065203269934793817, 0, 0, 0, 128));
+     // 320x240 Rgb565, size 12, no border.
+     // Before: 704, 1152, 320, 0.
+     assert_eq!(rgb565(12, false), (3146537561963499417, 0, 0, 0, 160));
+     // 320x240 Rgb565, size 12, with border.
+     // Before: 1152, 2048, 512, 0.
+-    assert_eq!(rgb565(12, true), (1317638501553688001, 0, 0, 0, 256));
++    assert_eq!(rgb565(12, true), (6697432429872636681, 0, 0, 0, 384));
+ }

@@ -100,6 +100,16 @@ REQUIRED_SYMBOLS=(
     'embedded_charts::legend::types::CustomLegend<'    # legends.rs
 )
 
+# Required modules that have no symbol on one target, as "module target". The
+# module stays required on every other target. Each entry needs its reason.
+INLINED_ON=(
+    # The calls are linked but all inlined: debug info shows inlined f32ops
+    # calls in aggregation, axis_scales, fills and series_time, and no
+    # out-of-line copy. Whether axis_scales keeps powf, once the last symbol
+    # here, changed with unrelated library commits.
+    'math::f32ops thumbv7em-none-eabihf'
+)
+
 DEFAULT_TARGETS="thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf"
 
 cd "$(dirname "$0")"
@@ -157,6 +167,8 @@ for t in $targets; do
         # Matches embedded_charts::m:: including inside <... as ...> impl forms.
         if grep -F -q "embedded_charts::${m}::" "$syms"; then
             [ "$list" -eq 0 ] || echo "   found:   $m"
+        elif [[ " ${INLINED_ON[*]} " == *" $m $t "* ]]; then
+            [ "$list" -eq 0 ] || echo "   inlined: $m (not required on $t)"
         else
             [ "$list" -eq 0 ] || echo "   MISSING: $m"
             missing="$missing $m"

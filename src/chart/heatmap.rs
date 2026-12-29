@@ -324,8 +324,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
             return 0.5;
         }
         if span.is_infinite() {
-            // Halved operands cannot overflow for finite bounds.
-            return clamp01((value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5));
+            // Halved operands cannot overflow for finite bounds. The divisor is
+            // hidden from the compiler, which would turn the divisions into
+            // multiplications (with equal results) and link the software float
+            // multiply, about 0.5 KB on Cortex-M0, only for this rare case.
+            let two = core::hint::black_box(2.0f32);
+            let low = min / two;
+            return clamp01((value / two - low) / (max / two - low));
         }
         clamp01((value - min) / span)
     }
@@ -376,10 +381,11 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// if set, has been painted by then. If no cell fits, it returns `Ok`
     /// without needing a range.
     ///
-    /// A cell that reaches past `i32::MAX` is left out; this alone is not an
-    /// error. The background of a viewport that ends past `i32::MAX` is cut off
-    /// there. On a side longer than `i32::MAX` it also starts no earlier than
-    /// the target's [`bounding_box`](Dimensions::bounding_box).
+    /// A cell that reaches past `i32::MAX`, or has a side longer than that, is
+    /// left out; this alone is not an error. The background of a viewport that
+    /// ends past `i32::MAX` is cut off there. On a side longer than `i32::MAX`
+    /// it also starts no earlier than the target's
+    /// [`bounding_box`](Dimensions::bounding_box).
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
         data: &HeatmapData<COLS, ROWS>,
@@ -424,35 +430,36 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                     return Err(ChartError::InvalidConfiguration);
                 };
                 // i64 position; skip cells that do not fit the i32 plane.
-                // A side of u32::MAX is skipped too: embedded-graphics adds 1
-                // to the width when stroking a border, which overflows. With a
-                // border, a side above i32::MAX is skipped as well: the right
-                // and bottom border offsets are cast to i32 and overflow.
+                // A side above i32::MAX is skipped too: displays add it to
+                // the corner in i32, and embedded-graphics does the same with
+                // a border, whose offsets it also casts to i32.
                 let x = ox + col as i64 * step_x;
                 let y = oy + row as i64 * step_y;
-                let max_len = if self.style.border.is_some() {
-                    i32::MAX as u32
-                } else {
-                    u32::MAX - 1
-                };
                 let fits = |v: i64, len: u32| {
-                    len <= max_len && v >= i32::MIN as i64 && v + len as i64 <= i32::MAX as i64
+                    len <= i32::MAX as u32
+                        && v >= i32::MIN as i64
+                        && v + len as i64 <= i32::MAX as i64
                 };
                 if !fits(x, cell.width) || !fits(y, cell.height) {
                     continue;
                 }
                 let pos = Point::new(x as i32, y as i32);
-                let mut style = PrimitiveStyleBuilder::new().fill_color(color);
-                if let Some((bc, bw)) = self.style.border {
-                    style = style
-                        .stroke_color(bc)
-                        .stroke_width(bw)
-                        .stroke_alignment(StrokeAlignment::Inside);
-                }
-                Rectangle::new(pos, cell)
-                    .into_styled(style.build())
-                    .draw(target)
-                    .map_err(|_| ChartError::RenderingError)?;
+                let rect = Rectangle::new(pos, cell);
+                let drawn = match self.style.border {
+                    // What a fill-only style draws, without the border code.
+                    None => target.fill_solid(&rect, color),
+                    Some((bc, bw)) => rect
+                        .into_styled(
+                            PrimitiveStyleBuilder::new()
+                                .fill_color(color)
+                                .stroke_color(bc)
+                                .stroke_width(bw)
+                                .stroke_alignment(StrokeAlignment::Inside)
+                                .build(),
+                        )
+                        .draw(target),
+                };
+                drawn.map_err(|_| ChartError::RenderingError)?;
             }
         }
         Ok(())

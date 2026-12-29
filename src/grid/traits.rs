@@ -4,6 +4,7 @@ use crate::error::ChartResult;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 use crate::axes::linear::{drawable_stroke_width, offset_coord};
+use crate::chart::axis_line::drawable_rect;
 use crate::math::{Math, NumericConversion};
 
 /// Core trait for all grid types
@@ -253,9 +254,11 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
                 } else if let Some(rect) =
                     crate::chart::axis_line::axis_line_rect(start, end, style.width)
                 {
-                    target
-                        .fill_solid(&rect, style.color)
-                        .map_err(|_| ChartError::RenderingError)?;
+                    if let Some(rect) = drawable_rect(rect, target.bounding_box()) {
+                        target
+                            .fill_solid(&rect, style.color)
+                            .map_err(|_| ChartError::RenderingError)?;
+                    }
                 } else {
                     let width = drawable_stroke_width(start, end, style.width);
                     Line::new(start, end)
@@ -531,7 +534,15 @@ where
     use crate::error::ChartError;
     use embedded_graphics::primitives::{Line, PrimitiveStyle};
 
+    if style.width == 0 {
+        // The styled `Line` draws nothing either, but may overflow next to the
+        // `i32` limits.
+        return Ok(());
+    }
     if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
+        let Some(rect) = drawable_rect(rect, target.bounding_box()) else {
+            return Ok(());
+        };
         target
             .fill_solid(&rect, style.color)
             .map_err(|_| ChartError::RenderingError)

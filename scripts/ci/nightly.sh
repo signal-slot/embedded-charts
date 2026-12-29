@@ -103,8 +103,15 @@ tests_32bit() {
 no_alloc_guard_scripts() {
     cd tests/no-alloc-link
     local status=0
-    bash ./check-coverage-selftest.sh || status=1
+    # --all (the four targets) in the weekly set, thumbv6m only otherwise.
+    if [ "$weekly" = 1 ]; then
+        bash ./check-coverage-selftest.sh --all || status=1
+    else
+        bash ./check-coverage-selftest.sh || status=1
+    fi
     bash ./check-backends.sh || status=1
+    # The link check above must fail when a fault is put into a copy of the crate.
+    bash ./check-backends-selftest.sh || status=1
     bash ./check-negative.sh || status=1
     return "$status"
 }

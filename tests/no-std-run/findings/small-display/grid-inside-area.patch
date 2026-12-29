@@ -1,0 +1,264 @@
+diff --git a/src/grid/mod.rs b/src/grid/mod.rs
+index d577a7b..1d80387 100644
+--- a/src/grid/mod.rs
++++ b/src/grid/mod.rs
+@@ -194,6 +194,7 @@ where
+         if !self.enabled {
+             return Ok(());
+         }
++        let target = &mut target.clipped(&types::clip_area(viewport));
+ 
+         // Draw grid lines aligned with axis ticks
+         if let Some(x_axis) = x_axis {
+diff --git a/src/grid/types.rs b/src/grid/types.rs
+index 268076a..14d097c 100644
+--- a/src/grid/types.rs
++++ b/src/grid/types.rs
+@@ -119,6 +119,7 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
+         if !self.visible || !self.style.visibility.any_visible() {
+             return Ok(());
+         }
++        let target = &mut target.clipped(&clip_area(viewport));
+ 
+         // Iterate the positions instead of collecting them into a Vec
+         let spacing = self.calculate_pixel_spacing(viewport);
+@@ -291,6 +292,7 @@ where
+         if !self.visible || !self.style.visibility.any_visible() {
+             return Ok(());
+         }
++        let target = &mut target.clipped(&clip_area(viewport));
+ 
+         // For basic grid drawing without axis, fall back to linear spacing.
+         // Iterate the positions instead of collecting them into a Vec.
+@@ -370,6 +372,7 @@ where
+         if !self.visible || !self.style.visibility.any_visible() {
+             return Ok(());
+         }
++        let target = &mut target.clipped(&clip_area(viewport));
+ 
+         // Iterate the axis ticks directly instead of collecting their
+         // screen positions into a second Vec
+@@ -439,6 +442,22 @@ where
+     }
+ }
+ 
++/// The area a grid may draw in: `viewport`, with its size and its last pixel cut
++/// at `i32::MAX`, because clipping computes that pixel in `i32`.
++///
++/// Grid lines run up to the pixel after the viewport, and wide lines and dots
++/// lie around their position, so all of them can reach past it.
++pub(super) fn clip_area(viewport: Rectangle) -> Rectangle {
++    let room = |start: i32, size: u32| size.min(i32::MAX.abs_diff(start)).min(i32::MAX as u32);
++    Rectangle::new(
++        viewport.top_left,
++        Size::new(
++            room(viewport.top_left.x, viewport.size.width),
++            room(viewport.top_left.y, viewport.size.height),
++        ),
++    )
++}
++
+ /// Evenly spaced grid line positions inside a viewport, produced lazily.
+ ///
+ /// Yields the same positions, in the same order, as the `calculate_positions`
+@@ -571,6 +590,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
+         if !self.visible || !self.style.visibility.any_visible() {
+             return Ok(());
+         }
++        let target = &mut target.clipped(&clip_area(viewport));
+ 
+         for &pos in self.positions.iter() {
+             let (start, end) = match self.orientation {
+diff --git a/tests/axes_grid_render_baseline.rs b/tests/axes_grid_render_baseline.rs
+index fab3634..9f04d32 100644
+--- a/tests/axes_grid_render_baseline.rs
++++ b/tests/axes_grid_render_baseline.rs
+@@ -281,14 +281,14 @@ mod with_axes {
+     #[cfg(feature = "floating-point")]
+     const AXES_W3: Pin = (0x69d41ef2fd338e88, 1095);
+     #[cfg(feature = "floating-point")]
+-    const CHART: Pin = (0x5adecb188d431161, 1396);
++    const CHART: Pin = (0x41a3b7b904c5c9c1, 1390);
+ 
+     #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+     const AXES_W1: Pin = (0xb3e619977ef4dbad, 880);
+     #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+     const AXES_W3: Pin = (0x69d41ef2fd338e88, 1095);
+     #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+-    const CHART: Pin = (0x5adecb188d431161, 1396);
++    const CHART: Pin = (0x41a3b7b904c5c9c1, 1390);
+ 
+     #[cfg(all(
+         feature = "fixed-point",
+@@ -304,7 +304,7 @@ mod with_axes {
+         feature = "fixed-point",
+         not(any(feature = "floating-point", feature = "libm-math"))
+     ))]
+-    const CHART: Pin = (0x5adecb188d431161, 1396);
++    const CHART: Pin = (0x41a3b7b904c5c9c1, 1390);
+ 
+     #[cfg(all(
+         not(any(
+@@ -332,5 +332,5 @@ mod with_axes {
+         )),
+         any(feature = "cordic-math", feature = "integer-math")
+     ))]
+-    const CHART: Pin = (0x5adecb188d431161, 1396);
++    const CHART: Pin = (0x41a3b7b904c5c9c1, 1390);
+ }
+diff --git a/tests/grid_inside_area.rs b/tests/grid_inside_area.rs
+new file mode 100644
+index 0000000..3c31b53
+--- /dev/null
++++ b/tests/grid_inside_area.rs
+@@ -0,0 +1,150 @@
++//! Grid lines end at the last pixel of the area they are drawn into, and an
++//! area without pixels gets none.
++
++use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
++use embedded_charts::grid::{
++    CustomGrid, Grid, GridContainer, GridSpacing, GridStyle, GridSystem, LinearGrid,
++    MajorGridStyle, TickAlignedGrid, TickBasedGrid,
++};
++use embedded_charts::prelude::*;
++use embedded_graphics::{prelude::*, primitives::Rectangle};
++
++/// A display that keeps where every pixel was written.
++struct Pixels(Vec<Point>);
++
++impl OriginDimensions for Pixels {
++    fn size(&self) -> Size {
++        Size::new(300, 200)
++    }
++}
++
++impl DrawTarget for Pixels {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        self.0.extend(pixels.into_iter().map(|p| p.0));
++        Ok(())
++    }
++}
++
++/// Sizes of small displays, away from the edges of the target.
++fn panels() -> impl Iterator<Item = Rectangle> {
++    [(128, 64), (128, 32), (96, 64), (72, 40), (64, 48), (96, 16)]
++        .map(|(w, h)| Rectangle::new(Point::new(60, 50), Size::new(w, h)))
++        .into_iter()
++}
++
++#[track_caller]
++fn assert_inside(panel: Rectangle, target: &Pixels) {
++    let outside: Vec<_> = target.0.iter().filter(|p| !panel.contains(**p)).collect();
++    assert!(outside.is_empty(), "{panel:?}: outside: {outside:?}");
++    assert!(!target.0.is_empty(), "{panel:?}: nothing drawn");
++}
++
++fn grid() -> GridSystem<Rgb565> {
++    GridSystem::builder()
++        .horizontal_linear(GridSpacing::Pixels(8))
++        .vertical_linear(GridSpacing::Pixels(8))
++        .build()
++}
++
++#[test]
++fn a_grid_reaches_the_last_pixel_of_its_panel_and_no_further() {
++    for panel in panels() {
++        let mut target = Pixels(Vec::new());
++        grid().draw(panel, &mut target).unwrap();
++        assert_inside(panel, &target);
++        let last = panel.bottom_right().unwrap();
++        assert!(target.0.iter().any(|p| p.x == last.x));
++        assert!(target.0.iter().any(|p| p.y == last.y));
++    }
++}
++
++#[test]
++fn a_grid_at_the_ticks_stays_inside_its_panel() {
++    let x: LinearAxis<f32, Rgb565> =
++        LinearAxis::new(0.0, 10.0, AxisOrientation::Horizontal, AxisPosition::Bottom);
++    let y: LinearAxis<f32, Rgb565> =
++        LinearAxis::new(0.0, 10.0, AxisOrientation::Vertical, AxisPosition::Left);
++    for panel in panels() {
++        let mut target = Pixels(Vec::new());
++        grid()
++            .draw_with_axes(panel, Some(&x), Some(&y), &mut target)
++            .unwrap();
++        assert_inside(panel, &target);
++    }
++}
++
++#[test]
++fn wide_and_patterned_lines_stay_inside_their_panel() {
++    let patterns = [
++        LinePattern::Solid,
++        LinePattern::Dashed,
++        LinePattern::Dotted,
++        LinePattern::DashDot,
++    ];
++    for panel in panels() {
++        for pattern in patterns {
++            let line = LineStyle::solid(Rgb565::RED).width(3).pattern(pattern);
++            let style = GridStyle::new().with_major(MajorGridStyle::new(line));
++            let mut grid = GridSystem::new();
++            grid.set_horizontal_grid(GridContainer::Linear(
++                LinearGrid::horizontal(GridSpacing::Pixels(5)).with_style(style.clone()),
++            ));
++            grid.set_vertical_grid(GridContainer::Linear(
++                LinearGrid::vertical(GridSpacing::Pixels(5)).with_style(style),
++            ));
++            let mut target = Pixels(Vec::new());
++            grid.draw(panel, &mut target).unwrap();
++            assert_inside(panel, &target);
++        }
++    }
++}
++
++#[test]
++fn a_grid_without_an_area_draws_nothing() {
++    for size in [Size::new(76, 0), Size::new(0, 40), Size::zero()] {
++        let mut target = Pixels(Vec::new());
++        let area = Rectangle::new(Point::new(60, 50), size);
++        grid().draw(area, &mut target).unwrap();
++        assert!(target.0.is_empty(), "{size:?}: {:?}", target.0);
++    }
++}
++
++#[test]
++fn tick_based_and_custom_grids_stay_inside_their_panel() {
++    let x: LinearAxis<f32, Rgb565> =
++        LinearAxis::new(0.0, 10.0, AxisOrientation::Horizontal, AxisPosition::Bottom);
++    let y: LinearAxis<f32, Rgb565> =
++        LinearAxis::new(0.0, 10.0, AxisOrientation::Vertical, AxisPosition::Left);
++    let horizontal: TickBasedGrid<f32, Rgb565> = TickBasedGrid::horizontal();
++    let vertical: TickBasedGrid<f32, Rgb565> = TickBasedGrid::vertical();
++    for panel in panels() {
++        let mut target = Pixels(Vec::new());
++        horizontal.draw(panel, &mut target).unwrap();
++        vertical.draw(panel, &mut target).unwrap();
++        assert_inside(panel, &target);
++
++        let mut target = Pixels(Vec::new());
++        horizontal.draw_with_axis(panel, &y, &mut target).unwrap();
++        vertical.draw_with_axis(panel, &x, &mut target).unwrap();
++        assert_inside(panel, &target);
++
++        let mut target = Pixels(Vec::new());
++        let rows = [panel.top_left.y, panel.top_left.y + 8];
++        let columns = [panel.top_left.x, panel.top_left.x + 8];
++        CustomGrid::horizontal()
++            .with_lines(&rows)
++            .draw(panel, &mut target)
++            .unwrap();
++        CustomGrid::vertical()
++            .with_lines(&columns)
++            .draw(panel, &mut target)
++            .unwrap();
++        assert_inside(panel, &target);
++    }
++}

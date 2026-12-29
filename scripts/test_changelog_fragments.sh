@@ -354,6 +354,50 @@ case_no_fragments() {
     done
 }
 
+# Comments without headings, and "<!--" that opens none, do not matter.
+case_comments() {
+    new_repo
+    cat > "$repo/docs/CHANGELOG.md" <<'EOF'
+<!--
+## [Unreleased]
+-->
+## [Unreleased]
+
+<!-- One line. --> <!-->
+- Text with `<!--` and ``a ` <!-- b`` in code spans.
+```html
+<!--
+```
+<!--
+- **Good.** Commented out.
+```
+-->
+
+### Added
+- **Old.** Text.
+<!-- A note
+over two lines. -->
+EOF
+    valid_fragment
+    cp "$repo/docs/CHANGELOG.md" "$work/want"
+    printf -- '- **Good.** Text.\n' >> "$work/want"
+    run assemble
+    want_rc 0
+    same "the changelog" "$work/want" "$repo/docs/CHANGELOG.md"
+}
+
+# An entry that differs from a released one, also one that is only its
+# beginning, is new.
+case_not_released() {
+    new_repo
+    printf '## [Unreleased]\n\n## [0.1.0]\n- **Long.** Text.\n\n  More.\n- **Short.** Text.\n' \
+        > "$repo/docs/CHANGELOG.md"
+    fragment a.md '### Fixed\n- **Long.** Text.\n- **Short.** Text.\n\n  More.\n'
+    run check
+    want_rc 0
+    want_err
+}
+
 # A title of a release, not of [Unreleased], may be used again.
 case_released_title() {
     new_repo
@@ -429,7 +473,7 @@ case_unclosed_code() {
 }
 case_title_in_unreleased() {
     bad_fragment '### Fixed\n- **Old added entry.** Other text.\n' \
-        'docs/changelog.d/bad.md:2: title already present in [Unreleased] (docs/CHANGELOG.md:14)'
+        "docs/changelog.d/bad.md:2: title already present in [Unreleased] (docs/CHANGELOG.md:14): Old added entry; to correct that entry, see 'Correct an entry' in docs/changelog.d/README.md"
 }
 case_title_with_prefix() {
     bad_fragment '### Fixed\n- perf: **Old free entry** again.\n' \
@@ -439,6 +483,70 @@ case_title_punctuation() {
     bad_fragment '### Fixed\n- **Old   added entry:** again.\n' \
         'docs/changelog.d/bad.md:2: title already present in [Unreleased]'
 }
+case_title_prefix_in_bold() {
+    bad_fragment '### Fixed\n- **fix: Old added entry.** again.\n' \
+        'docs/changelog.d/bad.md:2: title already present in [Unreleased]'
+}
+case_title_prefix_in_changelog() {
+    new_repo
+    printf '## [Unreleased]\n- **fix(pie)!: Foo bar.** Text.\n' > "$repo/docs/CHANGELOG.md"
+    fragment bad.md '### Fixed\n- **Foo bar.** Again.\n'
+    rejects 'docs/changelog.d/bad.md:2: title already present in [Unreleased] (docs/CHANGELOG.md:2)'
+}
+# The fragment was gathered, and then its entry was released.
+case_released_entry() {
+    new_repo
+    fragment a.md '### Fixed\n- **Gathered.** Text.\n\n  ```\n## code\n  ```\n'
+    cp "$repo/docs/changelog.d/a.md" "$work/a.md"
+    run assemble
+    want_rc 0
+    sed -i 's/^## \[Unreleased\]$/&\n\n## [0.2.0] - 2026-01-01/' "$repo/docs/CHANGELOG.md"
+    cp "$work/a.md" "$repo/docs/changelog.d/a.md"
+    rejects "docs/changelog.d/a.md:2: entry already released in [0.2.0] - 2026-01-01 (docs/CHANGELOG.md:"
+}
+case_released_last_entry() { # in an older release, at the end of the file
+    bad_fragment '### Fixed\n- **Old release.** Text.\n\n' \
+        'docs/changelog.d/bad.md:2: entry already released in [0.1.0] - 2025-01-01 (docs/CHANGELOG.md:22); remove it from the fragment'
+}
+
+# A changelog with TEXT, and one valid fragment.
+bad_changelog() { # TEXT PREFIX...
+    new_repo
+    valid_fragment
+    # shellcheck disable=SC2059
+    printf "$1" > "$repo/docs/CHANGELOG.md"
+    shift
+    rejects "$@"
+}
+case_heading_in_comment() {
+    bad_changelog '## [Unreleased]\n\n<!--\n## hidden\n-->\n\n### Added\n- Old.\n' \
+        'docs/CHANGELOG.md:4: heading inside an HTML comment in [Unreleased]'
+}
+case_section_in_comment() {
+    bad_changelog '## [Unreleased]\n- Old. <!-- `a`\n### Added\n-->\n' \
+        'docs/CHANGELOG.md:3: heading inside an HTML comment in [Unreleased]'
+}
+case_unclosed_comment() {
+    bad_changelog '## [Unreleased]\n\n<!-- a --> <!--\ntext\n' \
+        'docs/CHANGELOG.md:3: unclosed HTML comment in [Unreleased]'
+}
+case_crlf_changelog() {
+    bad_changelog '## [Unreleased]\r\n\r\n### Added\r\n- Old.\r\n' \
+        'docs/CHANGELOG.md:1: line ends with CR LF; use LF'
+}
+case_byte_order_mark() {
+    bad_fragment '\357\273\277### Added\n- **One.** Text.\n' \
+        'docs/changelog.d/bad.md:1: starts with a UTF-8 byte order mark'
+}
+case_symlinked_changelog() {
+    new_repo
+    valid_fragment
+    mv "$repo/docs/CHANGELOG.md" "$repo/CHANGELOG.md"
+    ln -s ../CHANGELOG.md "$repo/docs/CHANGELOG.md"
+    rejects 'docs/CHANGELOG.md:1: is a symbolic link'
+    [ -L "$repo/docs/CHANGELOG.md" ] || wrong "the link was replaced"
+}
+
 case_title_in_two_fragments() {
     new_repo
     fragment a.md '### Added\n- **Twice.** Text.\n'
@@ -682,7 +790,10 @@ awk_cases() { # LABEL
         empty_file blank_file entry_outside_section text_outside_section \
         text_before_entry crlf unclosed_code title_in_unreleased title_with_prefix \
         title_punctuation title_in_two_fragments title_twice_in_one two_faults \
-        empty_changelog no_unreleased unclosed_code_in_changelog; do
+        empty_changelog no_unreleased unclosed_code_in_changelog \
+        comments not_released title_prefix_in_bold title_prefix_in_changelog \
+        released_entry released_last_entry heading_in_comment section_in_comment \
+        unclosed_comment crlf_changelog byte_order_mark; do
         case_is "$1 $c" "case_$c"
     done
 }
@@ -714,6 +825,7 @@ else
     echo "skip unreadable fragment: root can read every file"
 fi
 case_is "missing changelog" case_missing_changelog
+case_is "symbolic link as changelog" case_symlinked_changelog
 
 # Another locale, preferably one that collates differently from C.
 locales="$(locale -a 2> /dev/null || true)"
@@ -802,6 +914,14 @@ detects "title already in [Unreleased]" 'if (t in listed)
 ' case_title_in_unreleased
 detects "title used by two fragment entries" 'else if (t in used)' 'else if (0)' case_title_in_two_fragments
 detects "title prefix is ignored" 'sub(/^[a-z]+(\([^)]*\))?!?: +/, "", bold)' 'bold = bold' case_title_with_prefix
+detects "title prefix inside the bold marks is ignored" 'sub(/^[a-z]+(\([^)]*\))?!?: +/, "", s)' 's = s' case_title_prefix_in_bold
+detects "released entry" 'if (k > lines || line[k] !~ /^[ \t]/) return i' 'continue' case_released_last_entry
+detects "beginning of a released entry is new" 'line[k] !~ /^[ \t]/' '1' case_not_released
+detects "heading in an HTML comment" 'if (state == 1 && /^##?#?([ \t]|$)/)' 'if (0)' case_heading_in_comment
+detects "unclosed HTML comment" 'if (comment && state == 1)' 'if (0)' case_unclosed_comment
+detects "CR LF changelog" 'if (!cr && $0 ~ /\r$/)' 'if (0)' case_crlf_changelog
+detects "symbolic link as changelog" 'if [ -L "$changelog" ]; then' 'if false; then' case_symlinked_changelog
+detects "byte order mark" 'FNR == 1 && index($0, "\357\273\277") == 1 {' '0 {' case_byte_order_mark
 detects "final . or : of a title is ignored" 'sub(/[.:]$/, "", s)' 's = s' case_title_punctuation
 detects "wrong file name" '"$name" | "" | -* | *[!a-z0-9-]* | readme)' 'disabled-check)' bad_name Upper.md
 detects "file name starting with a hyphen" '| -* |' '|' bad_name -a.md

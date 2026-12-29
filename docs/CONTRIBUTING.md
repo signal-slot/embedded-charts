@@ -293,17 +293,22 @@ Before pushing the tag:
    to the major and minor number of the last release, with the dot escaped:
    ```bash
    L='0\.4'
-   git grep -nE "\b$L(\.[0-9]+)?\"|v$L\.[0-9]+|(for |embedded-charts/)$L\.[0-9]+|next release" -- README.md src examples docs/MIGRATION.md ':!*.lock'
+   git grep -nE "\b$L(\.[0-9]+)?\"|v$L\.[0-9]+|(for |embedded-charts/)$L\.[0-9]+|next release|\[Unreleased\]" -- README.md src examples docs/MIGRATION.md ':!*.lock'
    ```
    At 0.4.0 these are:
-   - `README.md`: the dependency snippets, and the paragraph and docs.rs link
-     about what the released version lacks. Delete that paragraph and link: the
-     README now describes the released version.
+   - `README.md`: the dependency snippets, and the text about what the released
+     version lacks, from "This README describes the unreleased version" to the
+     docs.rs link, with the list between them. Delete all of it: the README now
+     describes the released version.
    - `src/lib.rs`: the dependency snippets in the crate documentation
    - `examples/boards/rp2040-st7789/README.md` and
      `examples/boards/stm32f4-ssd1306/README.md`
-   - `examples/memory_report.rs`: the printed title
    - `docs/MIGRATION.md`: the title (replace "the next release" with `X.Y.Z`)
+     and `[Unreleased]` in the first paragraph (replace it with `[X.Y.Z]`)
+
+   Also read [ROADMAP.md](../ROADMAP.md), which the command does not search:
+   correct what it calls unreleased, and its milestones if they give this
+   version number to other work.
 
    Write `X.Y.Z` where a full version stands and `X.Y` where only two numbers
    stand. For a [pre-release](#pre-releases), write the full version everywhere.
@@ -345,11 +350,15 @@ Before pushing the tag:
    less target/release-notes.md
    ```
    The script succeeds even if it finds no section, so read what it prints:
-   there must be no warning about a missing section. Check that your
+   there must be no warning about a missing section. The section must also have
+   text: for a heading alone the script prints no warning, but release.yml
+   stops. Check that your
    highlights, if any, and the breaking changes are there. A section over
    124,000 bytes is shortened: the highlights stay on top, the breaking changes
    come next, the text is cut at the end of a line and a link to the full
-   changelog follows. Commit any correction.
+   changelog follows. The script then prints a warning, and the entries at the
+   end are missing from the notes. Shorten the changelog section if you want
+   them there. Commit any correction.
 
 7. **Get the release commit onto `main`.** Push the branch, open a pull
    request and merge it:
@@ -515,19 +524,21 @@ in this order:
 The jobs run in this order:
 
 1. The quality checks, side by side:
-   - `version-check`: the tag matches `Cargo.toml`, the changelog has a section
-     for the version, the release notes script passes its test and
-     `cargo package --locked` builds the package
+   - `version-check`: the tag matches `Cargo.toml`, the lock files name the
+     version (`scripts/version_lock_check.sh`), the changelog has a section with
+     text for it, the release notes script passes its test,
+     `cargo package --locked` builds the package and `scripts/package_check.sh`
+     passes
    - `formatting-check`, `clippy-check`, `test-check`
    - `msrv-check` (Rust 1.88.0), `backend-test-check` (the other maths backends)
    - `no-std-check`, `feature-combinations-check`
    - `security-check` (`cargo audit`), `verify-docs-rs`
 
-   `all-checks-passed` waits for all of them. `version-check` is also to run
-   `scripts/package_check.sh` and `scripts/version_lock_check.sh`. Until
-   release.yml has these two steps, only you run them (steps 5 and 2).
+   `all-checks-passed` waits for all of them.
 2. `create-release` writes the release notes with `scripts/release_notes.sh` and
-   creates a **draft** GitHub release, which the public cannot see.
+   creates a **draft** GitHub release, which the public cannot see. A missing
+   changelog section does not get this far: it stops the release in
+   `version-check`.
 3. `build-artifacts` builds the archives on three platforms, without write
    access. `upload-artifacts` then attaches them to the draft.
 4. `publish-crates` waits for the approval (step 13) and runs `cargo publish`.
@@ -553,14 +564,16 @@ If a job failed before the crate was published, only a draft exists, or nothing:
 
 | Failed job | What to do |
 |---|---|
-| A quality check or `all-checks-passed` | Nothing was created. Follow the two points above. |
-| `create-release`, `build-artifacts`, `upload-artifacts` | The crate is not published. Follow the two points above. If the archives have expired, choose "Re-run all jobs". |
+| `version-check` | Nothing was created. Read the end of the log of the failed step. Unless the network or the runner failed, re-running does not help: correct the version, lock files, changelog or package and tag again, as in the second point above. |
+| Another quality check or `all-checks-passed` | Nothing was created. Follow the two points above. |
+| `create-release`, `build-artifacts`, `upload-artifacts` | The crate is not published. Follow the two points above. If one or all of the archives have expired, choose "Re-run all jobs". |
 | `publish-crates`, rejected | Nothing was published. "Re-run failed jobs" to decide again. |
 | `publish-crates`, not approved in 30 days | Nothing was published, and it is too late to re-run. Delete the draft and the tag, and tag again. |
+| `publish-crates`, "Cannot tell whether" or "its download failed" | crates.io did not answer as expected. This attempt uploaded nothing. Wait a few minutes and re-run the failed jobs. |
 | `publish-crates`, version not on crates.io | Follow the two points above. |
-| `publish-crates`, version on crates.io from the tagged commit, same files | Re-run the failed jobs. This is safe: publishing is skipped. |
+| `publish-crates`, version on crates.io from the tagged commit, same files | Re-run the failed jobs. This is safe: publishing is skipped. If cargo then reports that the version already exists, crates.io did not report it yet: wait and re-run again. |
 | `publish-crates`, "names this commit but has other files" | [Compare the files](#cratesio-has-this-version-with-other-files). |
-| `publish-crates`, version on crates.io from another commit | Delete the draft, whose archives come from the wrong commit, and release a new version. If nobody you know published it, also revoke the token and yank the version. |
+| `publish-crates`, version on crates.io from another commit, or "the commit it was built from cannot be read" | Delete the draft, whose archives come from the wrong commit, and release a new version. If nobody you know published it, also revoke the token and yank the version. |
 | `publish-release` | Re-run the failed jobs, or publish the draft by hand. |
 | `post-release-check` | The crate is published. The crates.io index can lag behind: wait a few minutes and re-run the failed jobs. If a new project cannot use the crate, yank it and release a new version. |
 | `release-complete` | It only prints text. Re-run it. |
@@ -576,7 +589,8 @@ If a job failed before the crate was published, only a draft exists, or nothing:
   failed jobs can end with `publish-release` creating a public release without
   notes or assets.
 - "Re-run all jobs" writes the release notes again from the changelog, so notes
-  edited by hand on GitHub are lost.
+  edited by hand on GitHub are lost. It also builds the archives again and
+  replaces those of the release, even if it is already public.
 - GitHub allows re-runs for 30 days.
 
 #### crates.io has this version with other files

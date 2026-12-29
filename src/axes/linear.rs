@@ -395,8 +395,7 @@ where
                     let label = ticks.label(value);
                     let tick_pos = self.calculate_tick_position(value, viewport);
                     let label_pos = self.calculate_label_position(tick_pos);
-                    self.renderer
-                        .draw_label(label.as_str(), label_pos, target)?;
+                    draw_label_text(label.as_str(), label_pos, self.style.labels.color, target)?;
                 }
             }
         }
@@ -652,6 +651,9 @@ where
         return Ok(());
     };
     if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
+        let Some(rect) = crate::chart::axis_line::drawable_rect(rect, target.bounding_box()) else {
+            return Ok(());
+        };
         return target
             .fill_solid(&rect, style.color)
             .map_err(|_| crate::error::ChartError::RenderingError);
@@ -661,6 +663,43 @@ where
         .into_styled(PrimitiveStyle::with_stroke(style.color, width))
         .draw(target)
         .map_err(|_| crate::error::ChartError::RenderingError)?;
+    Ok(())
+}
+
+/// Draws an axis label, centred on `position`, with `color`.
+fn draw_label_text<C, D>(text: &str, position: Point, color: C, target: &mut D) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    use embedded_graphics::{
+        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        text::{Alignment, Text},
+    };
+
+    // Skip a label that cannot reach the target: off-screen text is
+    // invisible, and embedded-graphics overflows laying out text near
+    // the i32 limits. The slack covers a 16-character label in FONT_6X10.
+    const SLACK: i64 = 128;
+    const LIMIT: i64 = 1 << 29;
+    let area = target.bounding_box();
+    let (x, y) = (position.x as i64, position.y as i64);
+    if x.abs() > LIMIT
+        || y.abs() > LIMIT
+        || x < area.top_left.x as i64 - SLACK
+        || y < area.top_left.y as i64 - SLACK
+        || x > area.top_left.x as i64 + area.size.width as i64 + SLACK
+        || y > area.top_left.y as i64 + area.size.height as i64 + SLACK
+    {
+        return Ok(());
+    }
+
+    let text_style = MonoTextStyle::new(&FONT_6X10, color);
+
+    Text::with_alignment(text, position, text_style, Alignment::Center)
+        .draw(target)
+        .map_err(|_| crate::error::ChartError::RenderingError)?;
+
     Ok(())
 }
 
@@ -728,40 +767,10 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
     where
         D: DrawTarget<Color = C>,
     {
-        // Implement proper text rendering using embedded-graphics text support
-        use embedded_graphics::{
-            mono_font::{ascii::FONT_6X10, MonoTextStyle},
-            text::{Alignment, Text},
-        };
-
-        // Skip a label that cannot reach the target: off-screen text is
-        // invisible, and embedded-graphics overflows laying out text near
-        // the i32 limits. The slack covers a 16-character label in FONT_6X10.
-        const SLACK: i64 = 128;
-        const LIMIT: i64 = 1 << 29;
-        let area = target.bounding_box();
-        let (x, y) = (position.x as i64, position.y as i64);
-        if x.abs() > LIMIT
-            || y.abs() > LIMIT
-            || x < area.top_left.x as i64 - SLACK
-            || y < area.top_left.y as i64 - SLACK
-            || x > area.top_left.x as i64 + area.size.width as i64 + SLACK
-            || y > area.top_left.y as i64 + area.size.height as i64 + SLACK
-        {
-            return Ok(());
-        }
-
-        // Try to convert Rgb565::BLACK to the target color type
-        let text_color = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
-
-        let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
-
-        // Draw the text with center alignment
-        Text::with_alignment(text, position, text_style, Alignment::Center)
-            .draw(target)
-            .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-        Ok(())
+        // The trait method has no color parameter; `LinearAxis` draws its
+        // labels with the color of its `LabelStyle` instead.
+        let black = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
+        draw_label_text(text, position, black, target)
     }
 }
 

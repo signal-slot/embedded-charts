@@ -15,6 +15,7 @@ bash tests/no-std-run/riscv-virt-imc/check.sh               # all five backends
 bash tests/no-std-run/riscv-virt-imc/check.sh fixed-point   # only this one
 bash tests/no-std-run/riscv-virt-imc/check.sh --compare     # compare the last outputs again
 bash tests/no-std-run/riscv-virt-imc/check.sh --help        # options, exit status
+bash tests/no-std-run/riscv-virt-imc/selftest.sh            # does the check still fail?
 ```
 
 There is no second crate: `check.sh` builds [`../riscv-virt`](../riscv-virt)
@@ -23,6 +24,14 @@ with another `--target` into its own `target/<backend>/`, where `target.out` and
 exit statuses, the deliberate faults (`--fault`) and the way QEMU is found are
 described there. `check.sh` takes the QEMU functions from that directory's
 `check.sh`, so they exist once. Backends are built and run one after another.
+
+`check.sh` deletes both programs before each build and ignores `RUSTFLAGS`,
+`CARGO_BUILD_TARGET` and the like of the caller, so no program of an earlier
+build can be run. `selftest.sh [<backend>]` shows on real images that the check
+passes without a fault, fails with each of the five `--fault` kinds for the
+reason it names, and does not run an old image or host program. Its files are in
+`target/selftest/<backend>/`, so different backends can be started side by side;
+their runs of the check take turns at its lock.
 
 ## No atomic instructions
 

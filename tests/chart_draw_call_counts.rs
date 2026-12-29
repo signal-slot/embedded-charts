@@ -823,6 +823,55 @@ fn dashboard_two_panels_draw_calls() {
     check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 29, 659);
 }
 
+/// Line panels of a 2x2 `SimpleDashboard` on 320x240, drawn straight into the
+/// target and through a `PanelTarget`. `LineChart` draws its line and area
+/// fill through `draw_iter`; with `PanelTarget` they arrive as `fill_solid`.
+#[cfg(feature = "line")]
+#[test]
+fn dashboard_line_panels_draw_calls() {
+    use embedded_charts::{
+        chart::LineChart,
+        dashboard::{GridPosition, PanelTarget, SimpleDashboard},
+    };
+    let dash = SimpleDashboard::new(2, 2, 8);
+    let panel = dash.get_viewport(GridPosition::new(0, 0), full(320, 240));
+    let flat = series(&[5.0; 6]);
+    let varying = wave(24);
+    let config = ChartConfig::default();
+
+    // Bounds: total calls through `PanelTarget`.
+    for (name, data, width, area, max_calls) in [
+        ("flat line w1", &flat, 1, false, 5),
+        ("flat line w2", &flat, 2, false, 10),
+        ("flat line w3", &flat, 3, false, 15),
+        ("flat area", &flat, 1, true, 141),
+        ("varying area", &varying, 1, true, 361),
+    ] {
+        let mut builder = LineChart::<Rgb565>::builder()
+            .line_color(Rgb565::YELLOW)
+            .line_width(width);
+        if area {
+            builder = builder.fill_area(Rgb565::BLUE);
+        }
+        let chart = builder.build().unwrap();
+
+        let mut direct = CountingTarget::<Rgb565>::new(320, 240);
+        chart.draw(data, &config, panel, &mut direct).unwrap();
+        report(&format!("dashboard {name} direct"), &direct.counts);
+
+        let mut display = CountingTarget::<Rgb565>::new(320, 240);
+        let mut target = PanelTarget::new(&mut display);
+        chart.draw(data, &config, panel, &mut target).unwrap();
+        target.finish().unwrap();
+        check(
+            &format!("dashboard {name} PanelTarget"),
+            &display.counts,
+            max_calls,
+            0,
+        );
+    }
+}
+
 /// 2x2 `SimpleDashboard` on 320x240 with a bar chart, a gauge (radius 40,
 /// three threshold zones, value 75), a heatmap and an error-bar chart drawn
 /// into the panel viewports, as the examples do. Panels add no draw calls:

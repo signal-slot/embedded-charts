@@ -35,8 +35,7 @@ not help either: the build still fails.
 If you install a second toolchain with `espup install --name`, note that this
 also moves the shared link `~/.espup/esp-clang` to it.
 
-To flash, see [../README.md](../README.md). Flashing overwrites what is on the
-board; that file also says how to back it up first.
+[Flashing](#flashing) has the commands for the board.
 
 ## Boot check
 
@@ -56,9 +55,10 @@ this directory:
 | 1 | failed: did not build, did not start or gave a wrong answer |
 | 2 | a tool is missing, or the arguments are wrong |
 
-The header of the script lists its environment variables. The script downloads
-QEMU on x86_64 Linux only; elsewhere, set `QEMU_XTENSA` to Espressif's
-`qemu-system-xtensa`.
+It also runs the standard line, bar and pie scenarios and compares them with
+the host reference. The header of the script says what it checks and lists its
+environment variables. The script downloads QEMU on x86_64 Linux only;
+elsewhere, set `QEMU_XTENSA` to Espressif's `qemu-system-xtensa`.
 
 A pass is not an on-board result, and the times printed in the emulator are not
 measurements.
@@ -89,24 +89,65 @@ toolchain did this.
 
 ## Chip revision
 
-The image requires **ESP32 v3.0** or later. This shows the revision of a board:
-
-```sh
-espflash board-info --chip esp32 --port <tty>
-```
-
-On an older chip the bootloader prints `chip revision check failed. Required >=
-v3.0, found ...` and restarts again and again (seen with an emulated v0.0
-chip). Building as follows lowers the required revision:
+The image requires **ESP32 v3.0** or later; `espflash board-info` shows the
+revision of a board ([Flashing](#flashing)). On an older chip espflash stops
+with `Minimum supported revision is 3.0` and writes nothing. Do not add
+`--force`: in the emulator the image was then written, but the bootloader
+printed `chip revision check failed. Required >= v3.0, found ...` and restarted
+again and again (seen with an emulated v0.0 chip). Building as follows lowers
+the required revision:
 
 | Chip | Build with |
 |---|---|
 | v1.x | `ESP_HAL_CONFIG_MIN_CHIP_REVISION=100 cargo build --release --locked` |
 | v0.x | `ESP_HAL_CONFIG_MIN_CHIP_REVISION=0 cargo build --release --locked` |
 
+Give the same variable to the `cargo run` in [Flashing](#flashing), or it
+builds the v3.0 image again.
+
 This removes the bootloader's refusal, but esp-hal says that revisions below
 v3.0 are not supported. Note the revision and the setting next to any
 measurement from such a board.
+
+## Flashing
+
+**None of these commands has been tried on a board.** `<tty>` is the board's
+serial port. You need espflash 4.7.0 ([Toolchain](#toolchain) has the install
+line).
+
+1. Check the chip before writing anything. The revision must be v3.0 or later
+   (see [Chip revision](#chip-revision)):
+
+   ```sh
+   espflash board-info --port <tty>
+   ```
+
+2. Optional: back up the flash, because flashing overwrites what is on the
+   board. `<size>` is the flash size that `board-info` prints (`0x1000000` for
+   16MB, `0x400000` for 4MB):
+
+   ```sh
+   espflash read-flash 0 <size> backup.bin --port <tty>
+   ```
+
+   To restore it:
+
+   ```sh
+   espflash write-bin 0x0 backup.bin --port <tty>
+   ```
+
+   `read-flash` could not be completed in the emulator. Only a 256 KiB file was
+   restored there with `write-bin`, not a full backup. Do not rely on a backup
+   as your only copy of something you need.
+
+3. Build and flash, in this directory:
+
+   ```sh
+   . ~/export-esp.sh
+   cargo run --release --locked -- --port <tty>
+   ```
+
+   It stays in espflash's monitor. Ctrl+C leaves it and frees the port.
 
 ## First look at the screen
 
@@ -137,3 +178,42 @@ confirmed on a board.**
 | Noise, stripes or partial drawing | Possibly the 40 MHz SPI clock or the wiring: try 10 MHz |
 | White and unchanging | The panel was probably never initialised |
 | No glow at all in a dim room | The backlight is off: check GPIO32 and power |
+
+## Traps in a serial session
+
+[../MEASURING.md](../MEASURING.md) has the session itself. **None of this has
+been tried on a real board.** It comes from trials with the emulated firmware
+and from the scripts and sources.
+
+- **Enter in the espflash monitor gets no answer.** `cargo run --release` ends in
+  that monitor. By the espflash 4.7.0 source, Enter sends only CR there. The
+  firmware ignores CR and acts on LF. Ctrl+J should send LF, but nobody has
+  tried it. Close the monitor (Ctrl+C), because it holds the port. Then use
+  [../run.sh](../run.sh), or a terminal that sends LF, such as
+  `picocom --omap crlf` (tried against the emulator).
+- **`READY` is printed once per boot.** A terminal opened later may not show it.
+  The firmware still answers `list`.
+- **Several commands for `run.sh`** go in one argument, joined with `;`, such as
+  `'list; std'`. An argument with several lines runs only its first line.
+- **Sending by hand:** send one line and wait for `END` before the next. In the
+  emulator, input beyond 128 bytes sent during a draw was lost, usually without
+  any `ERR`. `ERR uart rx error` means that input was lost or damaged and that
+  line was not run: send the command again.
+- **A failed start through `run.sh`** prints `no READY within 15s`, then
+  `no END within 300s (RUN_CMD_TIMEOUT)`, and exits with 2 about 315 seconds
+  after flashing. The boot loader's last lines are not on the terminal. They are
+  only in the file named by `RUN_RAWLOG`, so set it for the first run. For a
+  board on a local port, from the repository root:
+
+  ```sh
+  RUN_NO_ATTACH=1 RUN_PORT=<tty> RUN_RAWLOG=m5-raw.log hardware/run.sh m5stack-core-basic list
+  ```
+
+- **Another math backend:** the `READY` line names it, and the pie checksum
+  depends on it. Give `RUN_FEATURES=<backend>` to `hardware/run.sh check` only.
+  In a flashing run the firmware build would refuse it. To build another
+  backend, see [Math backend](../README.md#math-backend).
+- **`PANIC` means reset.** In the emulator, a forced stack overflow printed only
+  `PANIC .../esp-hal-1.3.0/src/exception_handler/mod.rs:31`. The line number is
+  specific to esp-hal 1.3.0. After a `PANIC` the firmware answers nothing until
+  a reset.

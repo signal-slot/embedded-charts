@@ -74,8 +74,9 @@ impl MemoryStats {
 
     /// Get memory utilization as a percentage
     ///
-    /// Exactly 100.0 if `used` equals `total_allocated`, and above 100.0 only
-    /// if `used` is larger.
+    /// 0.0 if `total_allocated` is 0, whatever `used` is. Otherwise exactly
+    /// 100.0 if `used` equals `total_allocated`, and above 100.0 only if
+    /// `used` is larger.
     pub fn utilization_percent(&self) -> f32 {
         if self.total_allocated == 0 {
             return 0.0;

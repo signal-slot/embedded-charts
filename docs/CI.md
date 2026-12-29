@@ -24,8 +24,10 @@ reuses one build directory (`target/`) for all its checks.
 - The summary at the end lists every check. The job fails if any check failed.
 - Checks that GitHub ran only when certain paths changed still run only then.
   The gate compares the change with its base: on a pull request, the base's tip
-  that the head was merged into; on a push, the commit before the push. A
-  change to `scripts/ci/` or to the two workflows runs them all.
+  that the head was merged into. A push to `main` runs them all, because its
+  runs do not cover every push: a running gate on `main` is never cancelled,
+  and only the newest waiting push waits behind it. A change to `scripts/ci/`
+  or to the two workflows runs them all.
 - Reports and logs go to `target/ci-reports/`. The gate keeps them when it
   fails; the nightly always keeps them, with `target/feature-sweep/`.
 

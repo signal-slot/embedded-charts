@@ -9,9 +9,10 @@
 //! - Hover: the nearest data point within 12 px is highlighted (`find_nearest_point`)
 //! - Right click: reset to the full data bounds (`DataViewport::reset`)
 //!
-//! The line chart is redrawn every frame from the points inside the visible
-//! window, with its axes pinned to `DataViewport::visible()`, so the chart and
-//! the hit testing share one data-to-screen mapping.
+//! The line chart is redrawn every frame from the points of the visible x range
+//! and one neighbour on each side, with its axes pinned to
+//! `DataViewport::visible()`, so the chart and the hit testing share one
+//! data-to-screen mapping. The line is cut at the edges of the plot area.
 //!
 //! Run with: cargo run --example zoom_pan_hit_test --features interaction
 
@@ -21,6 +22,7 @@ use embedded_charts::interaction::{
 };
 use embedded_charts::prelude::*;
 use embedded_graphics::{
+    draw_target::DrawTargetExt,
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
     pixelcolor::Rgb565,
     text::Text,
@@ -141,15 +143,20 @@ fn draw_frame(
 ) -> ChartResult<()> {
     let visible = viewport.visible();
 
-    // Only the points inside the visible window are drawn.
+    let text_style = MonoTextStyle::new(&FONT_6X10, Rgb565::BLACK);
+
+    // The points in the visible x range and one neighbour on each side, so that
+    // the line runs on to the edges. Filtering by y as well would join points
+    // that are not neighbours.
     let mut window_points: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
-    for point in data.iter_ref().filter(|p| viewport.contains(**p)) {
+    let samples = data.as_slice();
+    let first = samples.partition_point(|p| p.x < visible.min_x);
+    let end = samples.partition_point(|p| p.x <= visible.max_x);
+    for point in &samples[first.saturating_sub(1)..(end + 1).min(samples.len())] {
         window_points.push(*point).map_err(ChartError::from)?;
     }
 
-    let text_style = MonoTextStyle::new(&FONT_6X10, Rgb565::BLACK);
-
-    if window_points.is_empty() {
+    if !data.iter_ref().any(|p| viewport.contains(*p)) {
         Text::new(
             "No data in this window - right click to reset",
             Point::new(70, 120),
@@ -168,15 +175,40 @@ fn draw_frame(
             .tick_count(5)
             .show_grid(true)
             .build()?;
-        let chart = LineChart::builder()
-            .line_color(Rgb565::BLUE)
-            .line_width(2)
+
+        // First the axes and the grid: a chart of one point draws no line.
+        let mut one_point: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+        one_point.push(samples[0]).map_err(ChartError::from)?;
+        let frame = LineChart::builder()
             .background_color(Rgb565::WHITE)
             .margins(CHART_MARGINS)
-            .with_x_axis(x_axis)
-            .with_y_axis(y_axis)
+            .with_x_axis(x_axis.clone())
+            .with_y_axis(y_axis.clone())
             .build()?;
-        chart.draw(&window_points, chart.config(), chart_viewport, display)?;
+        frame.draw(&one_point, frame.config(), chart_viewport, display)?;
+
+        // Then the line, cut at the plot area: the chart itself does not cut it.
+        let line = LineChart::builder()
+            .line_color(Rgb565::BLUE)
+            .line_width(2)
+            .margins(CHART_MARGINS)
+            .with_x_axis(
+                x_axis
+                    .show_line(false)
+                    .show_ticks(false)
+                    .show_labels(false)
+                    .show_grid(false),
+            )
+            .with_y_axis(
+                y_axis
+                    .show_line(false)
+                    .show_ticks(false)
+                    .show_labels(false)
+                    .show_grid(false),
+            )
+            .build()?;
+        let mut plot = display.clipped(&CHART_MARGINS.apply_to(chart_viewport));
+        line.draw(&window_points, line.config(), chart_viewport, &mut plot)?;
     }
 
     if let Some(hit) = hit {

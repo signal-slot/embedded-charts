@@ -573,7 +573,11 @@ where
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
-        target.fill_solid(&Rectangle::new(origin, size), color)
+        let bounds = target.bounding_box();
+        match crate::chart::axis_line::drawable_rect(Rectangle::new(origin, size), bounds) {
+            Some(area) => target.fill_solid(&area, color),
+            None => Ok(()),
+        }
     };
     let result = match style.shape {
         HighlightShape::Crosshair => {

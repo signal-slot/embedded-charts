@@ -4,7 +4,7 @@ The emulator checks found faults in `src/`. While `src/` is held by other work,
 their patches are kept here as files. Everything below was checked against
 `main` at `faea42e3` on 2026-12-24.
 
-- Seven patches change `src/`. Apply them in the order of their numbers; only
+- Five patches change `src/`. Apply them in the order of their numbers; only
   patch 2 needs another one (patch 1).
 - Patches 8 and 9 hold **only a regression test**: both faults already have a
   fix in review.
@@ -30,9 +30,13 @@ on four cores.
 The copies have no dev-dependencies, so the check needs no SDL and the library
 is built without `std`, as on a small processor. Two parts run only if the clone
 has the commits: the tests of patches 8 and 9 on the fix in review, and the port
-of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`. The script
-names the fix in review by an old id, so the first part prints `SKIP` in a clone
-that has only the commits made again.
+of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`.
+
+The fix in review is a branch that is made again from time to time. The script
+lists its known tips, newest first, and tests the first one that the clone has:
+`b50bb6e` on `connected/01a2b774-29b7-721b-97b8-38b65df25a2f`, else `496dfe1` on
+`connected/01a2b3e0-9bf9-77ff-beef-7968982bdf5c`. Add a newer tip at the top of
+`render_fixes`.
 
 To apply all source patches in a checkout:
 
@@ -40,7 +44,7 @@ To apply all source patches in a checkout:
 git apply tests/no-std-run/findings/library-patches/0[1-7]-*[!e].patch
 ```
 
-(The pattern leaves out the port of patch 3.) With all nine applied,
+(The pattern leaves out the port of patch 3.) With all seven applied,
 `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
 `cargo +1.88.0 check --all-features` and the thumbv6m-none-eabi build with
 `no_std,basic-charts` pass.
@@ -53,8 +57,6 @@ git apply tests/no-std-run/findings/library-patches/0[1-7]-*[!e].patch
 | [2](02-nice-bounds-zero.patch) | Sign of zero in `nice_bounds()` | no | sign of a zero | open, needs patch 1 |
 | [3](03-median-nan.patch) | `Median` depends on a NaN's sign bit | no | yes | open, has a [port](03-median-nan.port-for-aggregation-rewrite.patch) |
 | [4](04-nice-range-cuts-data.patch) | `calculate_nice_range` cuts off data | if the program gives the range to an axis | yes | open |
-| [5](05-linear-scale-span.patch) | `LinearScale` returns NaN for a huge span | no | an error instead of NaN | open |
-| [6](06-log-scale-same-logarithm.patch) | `LogarithmicScale` returns NaN for nearly equal ends | no | an error instead of NaN | open |
 | [7](07-gauge-comments.patch) | Wrong gauge comments | no | no | open, comments only |
 | [8](08-clip-line-test-only.patch) | `clip_line` panics or never returns | not used by the charts | yes | fix in review |
 | [9](09-frame-clock-test-only.patch) | `AnimationFrameRenderer::update` overflows | no | debug builds no longer panic | fix in review |
@@ -84,6 +86,11 @@ On a branch with these commits, the tests of patches 8 and 9 and the three tests
 of the `draw_grid` example pass in debug and release (default features).
 
 ## The patches
+
+There are no patches 5 and 6: `efd7eef` "fix: reject invalid axis scale limits
+and map very wide ranges" fixed their faults on `main` (NaN from `LinearScale`
+with a huge span and from `LogarithmicScale` with nearly equal ends). It gives
+correct results for those finite ranges, which the patches refused.
 
 ### 1. Sign of zero in `RingBuffer::bounds()`
 
@@ -155,31 +162,6 @@ of the `draw_grid` example pass in debug and release (default features).
   version and add only the helper.
 - **Changelog:**
   > **`calculate_nice_range` no longer cuts off data or returns an empty range under `fixed-point`, `integer-math`, `cordic-math` or with no maths backend:** data 8..41 gave 0..40, and 0.008..0.09 gave 0..0, which an axis `build()` rejects. The limits now match those of the floating-point backends to within `f32` rounding. `calculate_nice_ranges_from_bounds` and `calculate_nice_ranges_separate_config` are fixed with it. Charts whose axes use these limits look different.
-
-### 5. `LinearScale` returns NaN for a huge span
-
-- **Source:** `src/axes/scale.rs:95`, `LinearScale::new`: `max - min` is infinite.
-- **Smallest call:** `LinearScale::new(ScaleConfig::new(-f32::MAX, f32::MAX))` is
-  accepted, and its results are then `Ok(NaN)`.
-- **Shown by:** every backend and none, on host and target alike.
-- **After:** `ChartError::InvalidRange`, also for an infinite end.
-- **Test:** `tests/axis_scales_span.rs`.
-- **Changelog:**
-  > **`LinearScale::new` returns `ChartError::InvalidRange` for a range wider than `f32::MAX`.** Before, its results were NaN. `CustomScale::get_ticks` returns the same error.
-
-### 6. `LogarithmicScale` returns NaN for nearly equal ends
-
-- **Source:** `src/axes/scale.rs:192`, `LogarithmicScale::new`: both ends have
-  the same `f32` logarithm, so `transform` divides by 0 (line 229).
-- **Smallest call:**
-  `AxisScale::new(AxisScaleType::Log10, ScaleConfig::new(9.0, 9.0f32.next_up()))`
-  is accepted, and `transform(9.0)` then gives `Ok(NaN)`.
-- **Shown by:** every backend and none, on host and target alike. Which ends
-  share a logarithm depends on the backend, so the test tries 2,000.
-- **After:** `ChartError::InvalidRange`.
-- **Test:** `tests/axis_scales_log_range.rs`.
-- **Changelog:**
-  > **`LogarithmicScale::new` returns `ChartError::InvalidRange` when both ends have the same `f32` logarithm.** Before, `transform` returned NaN.
 
 ### 7. Gauge comments
 

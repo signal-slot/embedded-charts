@@ -78,6 +78,11 @@ handler, a small 1-bit frame buffer and an `Rgb565` checksum target.
 
 Exit status 0 means passed. Any other status means failed or not run.
 
+The nightly (`scripts/ci/nightly.sh`) runs `check-coverage-selftest.sh`,
+`check-backends.sh`, `check-backends-selftest.sh` and `check-negative.sh`; only
+the weekly set (Mondays or by hand) gives the first one `--all`. It also runs
+`check-coverage.sh` for `thumbv7m-none-eabi` and `riscv32imc-unknown-none-elf`.
+
 ### `check-coverage.sh`: are the modules still in the images?
 
 ```sh
@@ -89,9 +94,10 @@ bash ./check-coverage.sh
 It builds the default backend (`floating-point`) and reads the symbols of all
 binaries together. It fails if a required module or symbol name is nowhere.
 The lists are `REQUIRED_MODULES` and `REQUIRED_SYMBOLS` in the script. The
-comment above them says which modules cannot be listed, and why. `--list` prints
-each entry as found or missing. With no target it checks the four targets of
-Setup.
+comment above them says which modules cannot be listed, and why. A module that
+is inlined away on one target only stays listed, and `INLINED_ON` excuses it for
+that target, with the reason. `--list` prints each entry as found, missing or
+inlined. With no target it checks the four targets of Setup.
 
 The gate (`scripts/ci/gate.sh`, "no-allocator link") builds the guard and
 runs this script.
@@ -268,7 +274,8 @@ nm -C target/thumbv6m-none-eabi/release/aggregation | grep 'embedded_charts::dat
 
 For an inlined module, keep one call out of line in the binary, for example
 through a `black_box` function pointer (see `fills.rs` and `fluent_errors.rs`).
-Check all four targets. If no call can keep a symbol, take the entry out of the
-list and add it to the "Not listed" comment in `check-coverage.sh`, with the
-reason. A missing symbol alone does not show that coverage was lost. Check the
-source of the binary before you decide.
+Check all four targets. If no call can keep a symbol on one target, add the
+module and that target to `INLINED_ON` in `check-coverage.sh`, with the reason.
+If none can on any target, take the entry out of the list and add it to the
+"Not listed" comment there, with the reason. A missing symbol alone does not
+show that coverage was lost. Check the source of the binary before you decide.

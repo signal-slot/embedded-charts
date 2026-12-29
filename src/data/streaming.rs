@@ -51,6 +51,15 @@ pub struct StreamingConfig {
     /// the buffer does not grow. The buffer clears it whenever a config is
     /// installed; it is false in every config built by this module.
     bounds_exact: bool,
+    /// Private, meaningful only with `bounds_exact`: x of the NaN-free points
+    /// never decreases in window order.
+    x_sorted: bool,
+}
+
+/// Whether neither coordinate is NaN. Other points do not count for bounds.
+#[allow(clippy::eq_op)]
+fn valid(p: &Point2D) -> bool {
+    p.x == p.x && p.y == p.y
 }
 
 impl StreamingConfig {
@@ -122,6 +131,7 @@ impl Default for StreamingConfig {
             auto_scale: true,
             memory_threshold: 100.0,
             bounds_exact: false,
+            x_sorted: false,
         }
     }
 }
@@ -328,38 +338,83 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     ///
     /// The result is always what `calculate_bounds` over the window gives,
     /// or `None` when no point in the window is free of NaN coordinates.
-    /// The cached bounds are extended with the new point; the window is
-    /// rescanned only when they are not known to be exact, or when the
-    /// evicted point lay on a bound (a tie included). An evicted point with a
-    /// NaN coordinate never contributed to the bounds, so it causes no rescan.
+    /// The window is rescanned only when the cached bounds are not known to
+    /// be exact, or when [`keep_bounds`](Self::keep_bounds) cannot update
+    /// them.
+    //
+    // The two steps stay out of line: the stack peak of a push depends on it.
     fn update_bounds(&mut self, added: Point2D, evicted: Option<Point2D>) {
-        // A NaN never compares equal, so NaN points are skipped like
-        // `calculate_bounds` skips them.
-        #[allow(clippy::eq_op)]
-        let valid = |p: &Point2D| p.x == p.x && p.y == p.y;
-        if let (true, Some(mut b)) = (self.config.bounds_exact, self.bounds) {
-            let on_bound = evicted.is_some_and(|e| {
-                valid(&e) && (e.x == b.min_x || e.x == b.max_x || e.y == b.min_y || e.y == b.max_y)
-            });
-            if !on_bound {
-                if valid(&added) {
-                    b.expand_to_include(&added);
-                    self.bounds = Some(b);
+        // No evicted point is passed on as a NaN point: neither is on a bound.
+        let gone = evicted.unwrap_or(Point2D::new(f32::NAN, f32::NAN));
+        if self.config.bounds_exact && self.keep_bounds(added, gone) {
+            return;
+        }
+        self.rescan_bounds();
+    }
+
+    /// Update the cached, exact bounds without reading the whole window.
+    /// Returns false when that is not possible: `gone` was on a y bound, or on
+    /// an x bound of a window that is not sorted by x. In a sorted window a
+    /// lost x bound is taken from the oldest NaN-free point.
+    #[inline(never)]
+    fn keep_bounds(&mut self, added: Point2D, gone: Point2D) -> bool {
+        let Some(b) = self.bounds.as_mut() else {
+            return false;
+        };
+        let mut sorted = self.config.x_sorted && (!valid(&added) || added.x >= b.max_x);
+        // An evicted point with a NaN coordinate never was part of the bounds.
+        if valid(&gone) {
+            if gone.y == b.min_y || gone.y == b.max_y {
+                return false;
+            }
+            if gone.x == b.min_x || gone.x == b.max_x {
+                if !sorted {
+                    return false;
                 }
-                return;
+                let Some(p) = self.buffer.iter().find(valid) else {
+                    return false;
+                };
+                // On `max_x` too: all x are equal, so the oldest has that one
+                // as well. Its bits are taken, as 0.0 and -0.0 compare equal.
+                if gone.x == b.max_x {
+                    b.max_x = p.x;
+                }
+                b.min_x = p.x;
+                sorted = true;
             }
         }
-        match crate::data::bounds::calculate_bounds(self.buffer.iter()) {
-            Ok(bounds) => {
-                self.bounds = Some(bounds);
-                self.config.bounds_exact = true;
-            }
-            // The only error is a window without a valid point: no bounds.
-            Err(_) => {
-                self.bounds = None;
-                self.config.bounds_exact = false;
+        if valid(&added) {
+            b.expand_to_include(&added);
+        }
+        self.config.x_sorted = sorted;
+        true
+    }
+
+    /// Compute the bounds from the whole window, as `calculate_bounds` does,
+    /// and note whether the window is sorted by x.
+    #[inline(never)]
+    fn rescan_bounds(&mut self) {
+        self.config.x_sorted = true;
+        self.bounds = None;
+        for p in self.buffer.iter().filter(valid) {
+            match self.bounds.as_mut() {
+                Some(b) => {
+                    if p.x < b.max_x {
+                        self.config.x_sorted = false;
+                    }
+                    b.expand_to_include(&p);
+                }
+                None => {
+                    self.bounds = Some(crate::data::bounds::DataBounds {
+                        min_x: p.x,
+                        max_x: p.x,
+                        min_y: p.y,
+                        max_y: p.y,
+                    });
+                }
             }
         }
+        self.config.bounds_exact = self.bounds.is_some();
     }
 
     /// Update memory usage metrics

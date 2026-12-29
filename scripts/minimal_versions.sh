@@ -2,15 +2,20 @@
 # Minimal versions: fails when a dependency bound in Cargo.toml is lower than
 # what works. In a scratch copy of the tracked files the dev-dependencies are
 # removed and the lowest direct versions are resolved
-# (`cargo +nightly update -Z direct-minimal-versions`). With Rust 1.88.0 it then
+# (`cargo +nightly update -Z direct-minimal-versions`). With Rust 1.88.0 and
+# again with stable, from the same lock file, it then
 #   host   builds the library: default, all features, no backend and each math
 #          backend alone
 #   thumb  builds for thumbv6m-none-eabi: no_std, no backend and each backend
 #          alone. All features include std and cannot build there, so that
 #          configuration is left out.
-#   tests  runs `cargo test --lib --tests`, with proptest as the only
-#          dev-dependency: default, all features and each backend alone, then
-#          the doc examples with all features
+#   tests  runs `cargo test --lib --tests` with Rust 1.88.0 only, with proptest
+#          as the only dev-dependency: default, all features and each backend
+#          alone, then the doc examples with all features
+# Newer compilers reject some old releases that 1.88.0 accepts, hence the builds
+# with stable. A missing 1.88.0, nightly or 1.88.0 thumbv6m target is installed;
+# a missing stable toolchain or stable thumbv6m target stops the script, when
+# the part that is run needs it.
 # A dependency that did not resolve to exactly its declared minimum (offline, or
 # a yanked release) is a FAIL too, as is a requirement that is not a plain
 # version such as 0.8 or 0.1.5, which cannot be compared.
@@ -21,12 +26,16 @@
 #   --with NAME=VERSION  replace the bound of a [dependencies] entry in the
 #                        scratch copy only (repeatable), e.g. --with micromath=2.0
 #   --only PART          run one part: host, thumb, tests, or builds (host+thumb)
+# Needs: the stable toolchain, for thumb builds with the target:
+#   rustup toolchain install stable --target thumbv6m-none-eabi
 # Env: MINIMAL_VERSIONS_NIGHTLY  nightly used to resolve (default: nightly)
-#      CARGO_TARGET_DIR          target dir (default: <repo>/target/minimal-versions)
+#      CARGO_TARGET_DIR          target dir (default: <repo>/target/minimal-versions),
+#                                with one subdirectory per toolchain
 #      TMPDIR                    parent of the scratch copy (default: <repo>/target)
 set -euo pipefail
 
 TOOLCHAIN=1.88.0
+BUILD_TOOLCHAINS=("$TOOLCHAIN" stable)
 NIGHTLY=${MINIMAL_VERSIONS_NIGHTLY:-nightly}
 THUMB=thumbv6m-none-eabi
 BACKENDS=(floating-point libm-math fixed-point integer-math cordic-math)
@@ -65,6 +74,23 @@ case "$CARGO_TARGET_DIR" in
 esac
 # Debug info and incremental data take most of the disk and change no result.
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+
+# Checked first, before anything is installed or built. Stable is not installed
+# here: which release "stable" means is left to whoever runs the script.
+if [[ $only != tests ]]; then
+    if ! rustup run stable rustc --version >/dev/null 2>&1; then
+        echo "error: the stable toolchain is missing, so the builds with stable cannot run." >&2
+        echo "       rustup toolchain install stable --profile minimal --target $THUMB" >&2
+        exit 1
+    fi
+    if [ "$only" != host ] &&
+        ! rustup target list --toolchain stable --installed | grep -qx "$THUMB"; then
+        echo "error: the stable toolchain lacks the $THUMB target, so the thumbv6m builds with stable cannot run." >&2
+        echo "       rustup target add --toolchain stable $THUMB" >&2
+        exit 1
+    fi
+    echo "stable is $(rustup run stable rustc --version)"
+fi
 
 for t in "$TOOLCHAIN" "$NIGHTLY"; do
     if ! rustup run "$t" rustc --version >/dev/null 2>&1; then
@@ -230,11 +256,13 @@ print_versions() {
     done
 }
 
-# run <label> <cargo subcommand and flags>...
+# run <toolchain> <label> <cargo subcommand and flags>...
+# Each toolchain has its own target dir.
 run() {
-    local label=$1 start=$SECONDS
-    shift
-    if (cd "$work" && cargo "+$TOOLCHAIN" "$@" --locked) >"$log" 2>&1; then
+    local toolchain=$1 label="$2, Rust $1" start=$SECONDS
+    shift 2
+    if (cd "$work" && CARGO_TARGET_DIR="$CARGO_TARGET_DIR/$toolchain" \
+        cargo "+$toolchain" "$@" --locked) >"$log" 2>&1; then
         pass "$label ($((SECONDS - start))s)"
     else
         fail "$label ($((SECONDS - start))s)" "$(first_error "$log")"
@@ -255,23 +283,25 @@ for b in "${BACKENDS[@]}"; do
     test_flags+=("$entry")
 done
 
-# The parts run one after another: cargo already uses every core, and one
-# shared target dir lets host and thumb builds and the tests reuse artifacts.
+# The parts run one after another: cargo already uses every core, and one target
+# dir per toolchain lets host and thumb builds and the tests reuse artifacts.
 if [[ $only =~ ^(all|builds|host|thumb)$ ]]; then
     if resolve none; then
         print_versions "builds, no dev-dependencies"
-        if [ "$only" != thumb ]; then
-            for entry in "${host_flags[@]}"; do
-                # shellcheck disable=SC2086
-                run "host build ${entry%%|*}" build --lib ${entry#*|}
-            done
-        fi
-        if [ "$only" != host ]; then
-            for entry in "${thumb_flags[@]}"; do
-                # shellcheck disable=SC2086
-                run "thumbv6m build ${entry%%|*}" build --lib --target "$THUMB" ${entry#*|}
-            done
-        fi
+        for tc in "${BUILD_TOOLCHAINS[@]}"; do
+            if [ "$only" != thumb ]; then
+                for entry in "${host_flags[@]}"; do
+                    # shellcheck disable=SC2086
+                    run "$tc" "host build ${entry%%|*}" build --lib ${entry#*|}
+                done
+            fi
+            if [ "$only" != host ]; then
+                for entry in "${thumb_flags[@]}"; do
+                    # shellcheck disable=SC2086
+                    run "$tc" "thumbv6m build ${entry%%|*}" build --lib --target "$THUMB" ${entry#*|}
+                done
+            fi
+        done
     else
         fail "resolve lowest versions (builds)" "$(first_error "$log")"
     fi
@@ -281,10 +311,10 @@ if [[ $only =~ ^(all|tests)$ ]]; then
         print_versions "tests, proptest only"
         for entry in "${test_flags[@]}"; do
             # shellcheck disable=SC2086
-            run "test ${entry%%|*}" test --lib --tests --no-fail-fast ${entry#*|}
+            run "$TOOLCHAIN" "test ${entry%%|*}" test --lib --tests --no-fail-fast ${entry#*|}
         done
         # --lib --tests skips the doc examples.
-        run "doc tests all-features" test --doc --all-features
+        run "$TOOLCHAIN" "doc tests all-features" test --doc --all-features
     else
         fail "resolve lowest versions (tests)" "$(first_error "$log")"
     fi

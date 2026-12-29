@@ -27,9 +27,11 @@ Without check, prints the RUN line each kernel scenario should print.
 
 check compares the RUN scn=... lines of a saved log, kernels and charts, and
 also reports:
-  FAULT    an ERR, PANIC or HARDFAULT line
+  FAULT    an ERR, PANIC or HARDFAULT line, a NUL byte after READY, or a
+           banner with another backend than floating-point
   BADRUN   a RUN line with neither scn= nor board=
-  BLOCK    a block without END n=, or with another number of RUN lines
+  BLOCK    a block without END n=, with another number of RUN lines or a gap
+           in i=, or a damaged END line
   MISSING  a scenario or variant of the board that the log does not contain
 
   --partial  MISSING lines are still printed but do not fail the check

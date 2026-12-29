@@ -1,8 +1,8 @@
 diff --git a/src/chart/gauge.rs b/src/chart/gauge.rs
-index 4241715..eef30b3 100644
+index 509a0d3..8fe1d0d 100644
 --- a/src/chart/gauge.rs
 +++ b/src/chart/gauge.rs
-@@ -310,9 +310,10 @@ where
+@@ -321,9 +321,10 @@ where
  
      /// Draw the background arc and the threshold zones.
      ///
@@ -16,7 +16,7 @@ index 4241715..eef30b3 100644
      /// writes exactly their pixels as runs. A gauge whose segments
      /// embedded-graphics cannot stroke (see [`Self::segments_drawable`]) gets
      /// the exact ring of [`Self::draw_arcs_ring`] instead.
-@@ -408,7 +409,7 @@ where
+@@ -424,7 +425,7 @@ where
          for index in 0..=self.style.threshold_zones.len() {
              if let Some(stroke) = self.arc_stroke(index) {
                  // A chord is at most the diameter and at most the arc length;
@@ -24,8 +24,8 @@ index 4241715..eef30b3 100644
 +                // the end points are rounded to whole pixels.
                  let chord = (radius as f32 * stroke.step.abs().to_radians().min(2.0)) as u64 + 3;
                  if !stroke.step.is_finite()
-                     || (stroke.width as u64 + 1) * chord > MAX_STROKE_PRODUCT
-@@ -812,7 +813,8 @@ where
+                     || stroke.step.abs() > MAX_SEGMENT_STEP
+@@ -832,7 +833,8 @@ where
      }
  
      /// Draw the needle: one thick line, plus two for the arrow head of the
@@ -35,7 +35,7 @@ index 4241715..eef30b3 100644
      #[inline(never)]
      fn draw_needle<D>(&self, center: Point, value: f32, target: &mut D) -> ChartResult<()>
      where
-@@ -830,12 +832,17 @@ where
+@@ -850,12 +852,17 @@ where
      fn needle_strokes(&self, center: Point, value: f32) -> ([(Point, Point, u32); 3], usize) {
          let angle = self.value_to_angle(value);
          let angle_rad = angle.to_radians();
@@ -59,7 +59,7 @@ index 4241715..eef30b3 100644
  
          let needle_end = Point::new(needle_end_x, needle_end_y);
          let width = self.style.needle_style.width;
-@@ -853,10 +860,10 @@ where
+@@ -873,10 +880,10 @@ where
              let (arrow_dx1, arrow_dy1) = polar(arrow_length as f32, arrow_angle1);
              let (arrow_dx2, arrow_dy2) = polar(arrow_length as f32, arrow_angle2);
  
@@ -74,7 +74,7 @@ index 4241715..eef30b3 100644
  
              let arrow_end1 = Point::new(arrow_x1, arrow_y1);
              let arrow_end2 = Point::new(arrow_x2, arrow_y2);
-@@ -1600,7 +1607,8 @@ fn segment_mask(
+@@ -1640,7 +1647,8 @@ fn segment_mask(
  
  /// Offset of an arc end point from the centre, in whole pixels, as 0.4.0
  /// computed it: the background multiplies in `f32`, the zones in the math
@@ -84,7 +84,7 @@ index 4241715..eef30b3 100644
  ///
  /// Under `integer-math` both use an `f32` product of a correctly rounded
  /// sine and cosine, which is what `libm-math` gives (that backend's own
-@@ -1620,7 +1628,10 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
+@@ -1660,7 +1668,10 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
      {
          let _ = background;
          let (sin, cos) = sin_cos_rounded(radians);
@@ -96,7 +96,7 @@ index 4241715..eef30b3 100644
      }
  
      #[cfg(not(all(
-@@ -1638,13 +1649,13 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
+@@ -1678,13 +1689,13 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
          if background {
              let r = f32::from_number(r);
              (
@@ -114,7 +114,7 @@ index 4241715..eef30b3 100644
              )
          }
      }
-@@ -2501,7 +2512,7 @@ mod tests {
+@@ -2541,7 +2552,7 @@ mod tests {
  
          /// What the group skipping in `arc_stroke_band` relies on: with
          /// accurate trigonometry an end point is within `radius / 64` pixels
@@ -123,7 +123,7 @@ index 4241715..eef30b3 100644
          #[test]
          fn test_arc_points_are_on_the_circle() {
              extern crate std;
-@@ -2525,6 +2536,26 @@ mod tests {
+@@ -2565,6 +2576,26 @@ mod tests {
              }
          }
  

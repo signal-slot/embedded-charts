@@ -3,7 +3,6 @@
 # and compares every line. Nothing is stored: all sides are built from this tree.
 #
 #   check.sh [<backend>...]      default: all five maths backends
-#   check.sh --findings [...]    only the cases left out because they never end
 #   check.sh --self-test         proves that the check can fail
 #
 # Targets: thumbv6m-none-eabi on QEMU mps2-an385 (a Cortex-M3 that runs
@@ -11,22 +10,34 @@
 #
 # Environment:
 #   RUN_TIMEOUT   seconds for one run of the host program or of an emulator
-#                 (default 120; with --findings and --self-test 10)
+#                 (default 120; with --self-test 10)
 #   QEMU_SYSTEM_ARM, QEMU_SYSTEM_RISCV32   the emulators to use
 #
-# Exit status: 0 all lines match; 1 a difference, missing case, panic, timeout
-# or failed build; 2 wrong usage or an emulator is missing.
+# Exit status: 0 all lines match; 1 a difference, missing case, wrong maths
+# backend, too few cases that succeed or draw, panic, timeout or failed build;
+# 2 wrong usage or an emulator is missing.
 set -euo pipefail
 export LC_ALL=C
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 all=(floating-point libm-math fixed-point integer-math cordic-math)
 out=$here/target/check
-# What every backend must run: a case whose name starts with each of these, and
-# so many cases in all. Fewer means that cases got lost on all sides.
-kinds=(line smoothed_line curve bar stacked_bars stacked_lines pie donut scatter gauge heatmap
-    box_plot error_bars nice_range nice_bounds ticks scale axis aggregate bounds)
-min_cases=8900
+# What every backend must run: cases of each of these kinds (the name up to the
+# first slash), and so many cases in all. Fewer means that cases got lost on all
+# sides. The kinds in `drawing` draw into the frame.
+drawing=(line smoothed_line curve bar stacked_bars stacked_lines pie donut scatter gauge heatmap
+    box_plot error_bars axis line_axes)
+kinds=("${drawing[@]}" nice_range nice_bounds ticks scale axis_value aggregate bounds)
+# The smallest count of a backend today; raise it when cases are added.
+min_cases=8996
+# The type of the maths backend that each feature must select.
+declare -A types=(
+    [floating-point]=FloatingPointBackend
+    [libm-math]=LibmBackend
+    [fixed-point]=FixedPointBackend
+    [integer-math]=IntegerBackend
+    [cordic-math]=CordicBackend
+)
 
 die() {
     echo "check.sh: $*" >&2
@@ -38,7 +49,6 @@ backends=()
 for arg in "$@"; do
     case $arg in
         --self-test) mode=self-test ;;
-        --findings) mode=findings ;;
         -h | --help)
             sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
             exit 0
@@ -80,7 +90,11 @@ seconds() { printf '%d.%d s' $((($2 - $1) / 1000)) $((($2 - $1) % 1000 / 100)); 
 build() {
     local dir=$1 features=$2 t flags=()
     shift 2
-    for t in "$@"; do flags+=(--target "$t"); done
+    for t in "$@"; do
+        flags+=(--target "$t")
+        # Else an old program is copied when the new one gets another name.
+        rm -f "$out/cargo/$t/release/extreme-inputs"
+    done
     (cd "$here" && cargo build --quiet --release --locked --no-default-features \
         --features "$features" --target-dir "$out/cargo" "${flags[@]}") || return 1
     for t in "$@"; do cp "$out/cargo/$t/release/extreme-inputs" "$dir/$t" || return 1; done
@@ -100,9 +114,31 @@ ended() {
     return "$bad"
 }
 
-# complete <label> <host file>: the host ran everything that it should.
+# complete <label> <host file>: the host ran everything that it should, with the
+# backend that the label starts with, and not only cases that fail or draw
+# nothing. The targets are compared with it line by line.
 complete() {
-    local label=$1 file=$2 kind cases bad=0
+    local label=$1 file=$2 kind cases bad=0 type=${types[${1%% *}]}
+    if ! head -n 1 "$file" | grep -q "^BEGIN backend=.*::$type\$"; then
+        echo "FAIL $label: the backend is not $type" && bad=1
+    fi
+    # At least a tenth of each kind; many inputs are refused on purpose.
+    awk -v label="$label" -v all="${kinds[*]}" -v drawing="${drawing[*]}" '
+        { split($1, part, "/"); kind = part[1]; n[kind]++ }
+        $2 == "ok" { ok[kind]++; if ($4 != "lit=0") lit[kind]++ }
+        END {
+            count = split(all, names, " ")
+            for (i = 1; i <= count; i++) if (10 * ok[names[i]] < n[names[i]]) {
+                print "FAIL " label ": only " ok[names[i]] + 0 " of " n[names[i]] " cases of " names[i] " are ok"
+                bad = 1
+            }
+            count = split(drawing, names, " ")
+            for (i = 1; i <= count; i++) if (10 * lit[names[i]] < n[names[i]]) {
+                print "FAIL " label ": only " lit[names[i]] + 0 " of " n[names[i]] " cases of " names[i] " drew something"
+                bad = 1
+            }
+            exit bad
+        }' "$file" || bad=1
     cases=$(sed -n 's/^END cases=//p' "$file")
     if [ "${cases:-0}" -lt "$min_cases" ]; then
         echo "FAIL $label: ${cases:-0} cases, fewer than $min_cases" && bad=1
@@ -159,7 +195,7 @@ run() {
     wait "$riscv_pid" || riscv_rc=$?
     sed 's/^/stderr: /' "$dir"/{host,arm,riscv}.err
     ended "$backend host" "$dir/host.txt" "$rc" || bad=1
-    [ "$mode" = findings ] || complete "$backend host" "$dir/host.txt" || bad=1
+    complete "$backend host" "$dir/host.txt" || bad=1
     ended "$backend thumbv6m" "$dir/arm.txt" "$arm_rc" || bad=1
     compare "$backend thumbv6m" "$dir/host.txt" "$dir/arm.txt" || bad=1
     ended "$backend riscv32imac" "$dir/riscv.txt" "$riscv_rc" || bad=1
@@ -233,29 +269,25 @@ if [ "$mode" = self-test ]; then
     expect hang "timeout after $limit s in case $second\$" || failed=1
     # A chart type that is gone on all sides.
     grep -v '^pie/' "$out/none/host.txt" >"$out/none/no-pie.txt"
-    lost=$(complete "no-pie" "$out/none/no-pie.txt") || true
-    if [ "$lost" = "FAIL no-pie: no case of pie" ]; then echo "ok lost: $lost"; else
+    lost=$(complete "$b no-pie" "$out/none/no-pie.txt") || true
+    if grep -qx "FAIL $b no-pie: no case of pie" <<<"$lost"; then echo "ok lost: $lost"; else
         echo "not ok lost: '$lost'" && failed=1
     fi
 else
     for b in "${backends[@]}"; do
-        dir=$b features=$b
-        [ "$mode" = check ] || dir=findings-$b features=$b,findings
-        prepare "$dir"
-        if build "$out/$dir" "$features" "$host" "${targets[@]}" 2>"$out/$dir/build.err"; then
-            run "$b" "$out/$dir" >"$out/$dir/report" 2>&1 9>&- &
+        prepare "$b"
+        if build "$out/$b" "$b" "$host" "${targets[@]}" 2>"$out/$b/build.err"; then
+            run "$b" "$out/$b" >"$out/$b/report" 2>&1 9>&- &
         else
-            cat "$out/$dir/build.err" >"$out/$dir/report"
-            echo "FAIL build error" >"$out/$dir/verdict"
+            cat "$out/$b/build.err" >"$out/$b/report"
+            echo "FAIL build error" >"$out/$b/verdict"
         fi
     done
     built=$(now)
     wait
     for b in "${backends[@]}"; do
-        dir=$b
-        [ "$mode" = check ] || dir=findings-$b
-        cat "$out/$dir/report"
-        verdict=$(cat "$out/$dir/verdict" 2>/dev/null || echo "FAIL did not finish")
+        cat "$out/$b/report"
+        verdict=$(cat "$out/$b/verdict" 2>/dev/null || echo "FAIL did not finish")
         echo "$b: $verdict"
         [ "$verdict" = PASS ] || failed=1
     done

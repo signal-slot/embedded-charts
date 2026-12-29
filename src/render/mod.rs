@@ -7,6 +7,7 @@
 
 mod base;
 pub mod optimized;
+pub(crate) mod span_target;
 
 #[cfg(feature = "anti-aliasing")]
 pub mod aa;
