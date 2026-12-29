@@ -1,0 +1,292 @@
+--- a/src/grid/traits.rs
++++ b/src/grid/traits.rs
+@@ -1,6 +1,7 @@
+ //! Core traits for grid implementations.
+ 
+ use crate::error::ChartResult;
++use core::cmp::Ordering;
+ use embedded_graphics::{prelude::*, primitives::Rectangle};
+ 
+ use crate::axes::linear::{drawable_stroke_width, offset_coord};
+@@ -294,6 +295,8 @@
+     unit_x: f32,
+     unit_y: f32,
+     length: f32,
++    /// Integer form of the unit vector, for a horizontal or vertical line.
++    steps: Option<AxisSteps>,
+     /// First distance worth drawing.
+     lo: i64,
+     /// Last distance worth drawing.
+@@ -321,8 +324,11 @@
+             } else {
+                 (start.y.abs_diff(p.y), start.y.abs_diff(end.y))
+             };
+-            if whole == 0 {
++            // The ends of a line that is not clipped need no division.
++            if part == 0 {
+                 0.0
++            } else if part == whole {
++                length as f64
+             } else {
+                 part as f64 / whole as f64 * length as f64
+             }
+@@ -336,13 +342,41 @@
+             unit_x,
+             unit_y,
+             length,
++            steps: AxisSteps::new(unit_x, unit_y, length),
+             lo,
+             hi,
+         }
+     }
+ 
+-    /// Pixel at `distance` from the start.
+-    fn point_at(&self, distance: f32) -> Point {
++    /// Compares `distance` with the length of the line.
++    fn compare(&self, distance: i64) -> Ordering {
++        match &self.steps {
++            Some(steps) if distance == steps.whole as i64 && steps.has_rest => Ordering::Less,
++            Some(steps) => distance.cmp(&(steps.whole as i64)),
++            None => self.compare_f32(distance),
++        }
++    }
++
++    /// Pixel at `distance` from the start, or the end if that comes first.
++    fn point_at(&self, distance: i64) -> Point {
++        match &self.steps {
++            Some(steps) if distance <= steps.whole as i64 => {
++                steps.point_at(self.start, distance as i32)
++            }
++            _ => self.point_at_f32(distance),
++        }
++    }
++
++    // Not inlined: the compiler would move the slow conversion of `distance` in
++    // front of the `match`, where every line pays for it.
++    #[inline(never)]
++    fn compare_f32(&self, distance: i64) -> Ordering {
++        (distance as f32).total_cmp(&self.length)
++    }
++
++    #[inline(never)]
++    fn point_at_f32(&self, distance: i64) -> Point {
++        let distance = (distance as f32).min(self.length);
+         Point::new(
+             offset_coord(self.start.x, (distance * self.unit_x) as i64),
+             offset_coord(self.start.y, (distance * self.unit_y) as i64),
+@@ -356,6 +390,72 @@
+     }
+ }
+ 
++/// Steps along a horizontal or vertical line in 32-bit integers: every `f32`
++/// operation is a slow call on processors without an FPU.
++///
++/// The unit vector is not exactly 1 if the maths backend only approximates the
++/// length, so its difference from 1 is kept.
++struct AxisSteps {
++    along_x: bool,
++    backwards: bool,
++    /// `(|unit| - 1) * 2^24`, exact.
++    excess: i32,
++    /// Length of the line: whole pixels, and whether a part of one follows.
++    whole: i32,
++    has_rest: bool,
++}
++
++impl AxisSteps {
++    /// `None` for a sloping line, and for one too long for `i32` products.
++    fn new(unit_x: f32, unit_y: f32, length: f32) -> Option<Self> {
++        const ONE: i32 = 1 << 24;
++        let along_x = unit_y == 0.0;
++        let unit = if along_x { unit_x } else { unit_y };
++        let bits = unit.to_bits();
++        // From 0.5 to below 2 the `f32` steps are 2^-24 or 2^-23.
++        let mantissa = (bits & 0x7f_ffff) as i32 | 0x80_0000;
++        let excess = match (bits >> 23) & 0xff {
++            126 => mantissa - ONE,
++            127 => 2 * mantissa - ONE,
++            _ => return None,
++        };
++        // `f32` holds every whole distance up to 2^24.
++        if !(along_x || unit_x == 0.0) || length >= (1 << 22) as f32 {
++            return None;
++        }
++        let whole = length as i32;
++        whole.checked_mul(excess)?;
++        Some(Self {
++            along_x,
++            backwards: unit < 0.0,
++            excess,
++            whole,
++            has_rest: (whole as f32) < length,
++        })
++    }
++
++    /// The same pixel as [`PatternLine::point_at_f32`], for a `distance` from 0
++    /// to `whole`.
++    fn point_at(&self, start: Point, distance: i32) -> Point {
++        let product = distance * self.excess;
++        let mut offset = distance + (product >> 24);
++        // An `f32` product has 24 bits. Rounding to them reaches the next pixel
++        // if no more than half of the last bit is missing.
++        let missing = (1 << 24) - (product & 0xff_ffff);
++        if missing <= offset && missing <= 1 << offset.ilog2() {
++            offset += 1;
++        }
++        if self.backwards {
++            offset = -offset;
++        }
++        if self.along_x {
++            Point::new(start.x.saturating_add(offset), start.y)
++        } else {
++            Point::new(start.x, start.y.saturating_add(offset))
++        }
++    }
++}
++
+ impl DefaultGridRenderer {
+     /// Draw a dashed line
+     fn draw_dashed_line<C, D>(
+@@ -371,8 +471,7 @@
+         const DASH_LENGTH: i64 = 8;
+         const GAP_LENGTH: i64 = 4;
+ 
+-        let length = line.length;
+-        if length < 1.0 {
++        if line.length < 1.0 {
+             return Ok(());
+         }
+ 
+@@ -381,13 +480,12 @@
+         let mut current_pos = line.first_period(DASH_LENGTH + GAP_LENGTH);
+         let mut drawing = true;
+ 
+-        while (current_pos as f32) < length && current_pos <= line.hi {
++        while line.compare(current_pos).is_lt() && current_pos <= line.hi {
+             let next = current_pos + if drawing { DASH_LENGTH } else { GAP_LENGTH };
+ 
+             if drawing && next >= line.lo {
+-                let next_pos = (next as f32).min(length);
+-                let seg_start = line.point_at(current_pos as f32);
+-                let seg_end = line.point_at(next_pos);
++                let seg_start = line.point_at(current_pos);
++                let seg_end = line.point_at(next);
+ 
+                 draw_dash(seg_start, seg_end, style, target)?;
+             }
+@@ -410,21 +508,17 @@
+         C: PixelColor,
+         D: DrawTarget<Color = C>,
+     {
+-        use embedded_graphics::primitives::PrimitiveStyle;
+-
+         const DOT_SPACING: i64 = 6;
+-        let primitive_style = PrimitiveStyle::with_fill(style.color);
+ 
+-        let length = line.length;
+-        if length < 1.0 {
++        if line.length < 1.0 {
+             return Ok(());
+         }
+ 
+         let mut current_pos = line.first_period(DOT_SPACING);
+ 
+-        while (current_pos as f32) <= length && current_pos <= line.hi {
++        while line.compare(current_pos).is_le() && current_pos <= line.hi {
+             if current_pos >= line.lo {
+-                draw_dot(line.point_at(current_pos as f32), primitive_style, target)?;
++                draw_dot(line.point_at(current_pos), style.color, target)?;
+             }
+             current_pos += DOT_SPACING;
+         }
+@@ -443,37 +537,32 @@
+         C: PixelColor,
+         D: DrawTarget<Color = C>,
+     {
+-        use embedded_graphics::primitives::PrimitiveStyle;
+-
+-        let dot_style = PrimitiveStyle::with_fill(style.color);
+         // dash, gap, dot, gap
+         const PATTERN: [i64; 4] = [8, 3, 2, 3];
+         const PERIOD: i64 = 16;
+ 
+-        let length = line.length;
+-        if length < 1.0 {
++        if line.length < 1.0 {
+             return Ok(());
+         }
+ 
+         let mut current_pos = line.first_period(PERIOD);
+         let mut pattern_index = 0;
+ 
+-        while (current_pos as f32) < length && current_pos <= line.hi {
++        while line.compare(current_pos).is_lt() && current_pos <= line.hi {
+             let next = current_pos + PATTERN[pattern_index % 4];
+ 
+             if next >= line.lo {
+                 match pattern_index % 4 {
+                     0 => {
+                         // Draw dash
+-                        let next_pos = (next as f32).min(length);
+-                        let seg_start = line.point_at(current_pos as f32);
+-                        let seg_end = line.point_at(next_pos);
++                        let seg_start = line.point_at(current_pos);
++                        let seg_end = line.point_at(next);
+ 
+                         draw_dash(seg_start, seg_end, style, target)?;
+                     }
+                     2 => {
+                         // Draw dot
+-                        draw_dot(line.point_at(current_pos as f32), dot_style, target)?;
++                        draw_dot(line.point_at(current_pos), style.color, target)?;
+                     }
+                     _ => {
+                         // Gap - do nothing
+@@ -489,26 +578,25 @@
+     }
+ }
+ 
+-/// Draws a 2 px dot centred on `center`. Dots beyond `±2^29` are skipped:
+-/// embedded-graphics doubles circle coordinates and would overflow.
+-fn draw_dot<C, D>(
+-    center: Point,
+-    style: embedded_graphics::primitives::PrimitiveStyle<C>,
+-    target: &mut D,
+-) -> ChartResult<()>
++/// Draws a 2 px dot centred on `center`, with the two calls that a styled
++/// `Circle` of that diameter makes. Dots beyond `±2^29` are skipped, as that
++/// circle would overflow there.
++fn draw_dot<C, D>(center: Point, color: C, target: &mut D) -> ChartResult<()>
+ where
+     C: PixelColor,
+     D: DrawTarget<Color = C>,
+ {
+-    use embedded_graphics::primitives::Circle;
+     const LIMIT: i32 = 1 << 29;
+     if center.x.unsigned_abs() > LIMIT as u32 || center.y.unsigned_abs() > LIMIT as u32 {
+         return Ok(());
+     }
+-    Circle::new(Point::new(center.x - 1, center.y - 1), 2)
+-        .into_styled(style)
+-        .draw(target)
+-        .map_err(|_| crate::error::ChartError::RenderingError)
++    for y in [center.y - 1, center.y] {
++        let row = Rectangle::new(Point::new(center.x - 1, y), Size::new(2, 1));
++        target
++            .fill_solid(&row, color)
++            .map_err(|_| crate::error::ChartError::RenderingError)?;
++    }
++    Ok(())
+ }
+ 
+ /// Draw one dash of a patterned grid line.
+@@ -578,6 +666,9 @@
+ }
+ 
+ #[cfg(test)]
++mod pattern_tests;
++
++#[cfg(test)]
+ mod tests {
+     use super::*;
+ 

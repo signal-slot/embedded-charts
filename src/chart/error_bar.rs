@@ -3,9 +3,17 @@
 //! Draws `value ± error` whiskers (with optional end caps) in y and,
 //! optionally, in x. The renderer is standalone: it is meant to be drawn on
 //! top of a `LineChart` or scatter chart
-//! that uses the same data bounds, viewport and margins. It maps data to the
-//! screen exactly like `LineChart` does, so the bar centres coincide with the
-//! line vertices.
+//! that uses the same data bounds, viewport and margins. Set the chart's bounds
+//! (its axis ranges, if it has axes) with
+//! [`ErrorBarRendererBuilder::bounds`]: the bounds that
+//! [`ErrorBarRenderer::draw`] computes otherwise include the error extents,
+//! which the chart's do not. It maps data to the
+//! screen like `LineChart` does, so the bar centres coincide with the line
+//! vertices. With the `fixed-point` and `integer-math` backends `LineChart`
+//! rounds positions more coarsely, so a vertex can be off the bar centre: by
+//! one pixel for data ranges of 10 or more (measured on viewports up to 1000
+//! pixels), and by more for small ranges, with `integer-math` by about 100
+//! pixels for a range of 0.01.
 //!
 //! All storage is heapless and only basic `f32` arithmetic is used, so the
 //! module behaves the same for every math backend.
@@ -22,40 +30,10 @@
 //! # let _ = (&data, &renderer, Rectangle::new(Point::zero(), Size::new(10, 10)));
 //! ```
 
-use crate::chart::axis_line::axis_line_rect;
 use crate::chart::traits::Margins;
 use crate::data::{DataBounds, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};
 use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectangle};
-
-/// The part of `rect` inside `viewport`, or `None` if nothing is left.
-///
-/// `Rectangle::intersection` is not used because it overflows `i32` for
-/// rectangles at the upper limit.
-fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
-    // Start and length of the common part in one axis.
-    let span = |a: i32, a_len: u32, b: i32, b_len: u32| {
-        let start = a.max(b);
-        let end = (a as i64 + a_len as i64)
-            .min(b as i64 + b_len as i64)
-            .min(i32::MAX as i64 + 1);
-        let len = end - start as i64;
-        (len > 0).then_some((start, len as u32))
-    };
-    let (x, width) = span(
-        rect.top_left.x,
-        rect.size.width,
-        viewport.top_left.x,
-        viewport.size.width,
-    )?;
-    let (y, height) = span(
-        rect.top_left.y,
-        rect.size.height,
-        viewport.top_left.y,
-        viewport.size.height,
-    )?;
-    Some(Rectangle::new(Point::new(x, y), Size::new(width, height)))
-}
 
 /// Error extent of one point. Extents are magnitudes (never negative).
 ///
@@ -63,7 +41,8 @@ fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
 /// and drawing both count a NaN or negative extent as 0, on that side only.
 /// An infinite extent is left out of the bounds, and its whisker is drawn to the
 /// viewport edge without a cap (in an axis whose bounds are empty, `max <= min`,
-/// every value is drawn in the middle instead).
+/// every value is drawn in the middle instead, and in a plot area one pixel wide
+/// or high every value is on that pixel).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ErrorValue {
     /// Extent below the value in y (`-lo`)
@@ -83,12 +62,13 @@ fn mag(v: f32) -> f32 {
 }
 
 impl ErrorValue {
-    /// Symmetric y error `±e`
+    /// Symmetric y error `±e`. A NaN or negative `e` is stored as 0.
     pub fn symmetric(e: f32) -> Self {
         Self::asymmetric(e, e)
     }
 
-    /// Asymmetric y error `−lo / +hi`
+    /// Asymmetric y error `−lo / +hi`. A NaN or negative value is stored as 0.
+    /// There is no x error until one is added.
     pub fn asymmetric(lo: f32, hi: f32) -> Self {
         Self {
             y_minus: mag(lo),
@@ -97,12 +77,13 @@ impl ErrorValue {
         }
     }
 
-    /// Add a symmetric x error `±e`
+    /// Add a symmetric x error `±e`. A NaN or negative `e` is stored as 0.
     pub fn with_x(self, e: f32) -> Self {
         self.with_x_asymmetric(e, e)
     }
 
-    /// Add an asymmetric x error `−lo / +hi`
+    /// Add an asymmetric x error `−lo / +hi`. A NaN or negative value is stored
+    /// as 0. It replaces an x error set before.
     pub fn with_x_asymmetric(mut self, lo: f32, hi: f32) -> Self {
         self.x = Some((mag(lo), mag(hi)));
         self
@@ -149,7 +130,8 @@ impl<const N: usize> ErrorBarData<N> {
         }
     }
 
-    /// Append a point; fails with `MemoryFull` when capacity is exhausted
+    /// Append a point; fails with `MemoryFull` when all `N` places are taken,
+    /// and the collection stays as it was
     pub fn push(&mut self, p: ErrorPoint) -> ChartResult<()> {
         self.points.push(p).map_err(|_| ChartError::MemoryFull)
     }
@@ -179,7 +161,12 @@ impl<const N: usize> ErrorBarData<N> {
     ///   still count. This only concerns the range: drawing runs that whisker
     ///   to the viewport edge (see [`ErrorValue`]).
     /// - A value plus or minus an extent that overflows `f32` is clamped to
-    ///   `f32::MIN..=f32::MAX`.
+    ///   `f32::MIN..=f32::MAX`. Drawing does not clamp: such an end can lie
+    ///   beyond the plot area.
+    ///
+    /// The limits of an axis are equal if all its values and ends are the same,
+    /// as in x for a single point without an x error. Drawing then puts every
+    /// value in the middle of that axis.
     ///
     /// # Errors
     ///
@@ -191,45 +178,68 @@ impl<const N: usize> ErrorBarData<N> {
         if self.points.is_empty() {
             return Err(ChartError::InsufficientData);
         }
-        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-        let clamp = |v: f32| v.clamp(f32::MIN, f32::MAX);
-        let mut it = self
-            .points
-            .iter()
-            .filter(|p| p.point.x.is_finite() && p.point.y.is_finite());
-        let first = it.next().ok_or(DataError::InsufficientData)?;
-        let ext = |p: &ErrorPoint| {
-            let e = p.error.magnitudes();
-            let (xl, xh) = e.x.unwrap_or((0.0, 0.0));
-            (
-                clamp(p.point.x - finite(xl)),
-                clamp(p.point.x + finite(xh)),
-                clamp(p.point.y - finite(e.y_minus)),
-                clamp(p.point.y + finite(e.y_plus)),
-            )
-        };
-        let (mut min_x, mut max_x, mut min_y, mut max_y) = ext(first);
-        for p in it {
-            let (a, b, c, d) = ext(p);
-            if a < min_x {
-                min_x = a;
-            }
-            if b > max_x {
-                max_x = b;
-            }
-            if c < min_y {
-                min_y = c;
-            }
-            if d > max_y {
-                max_y = d;
-            }
+        let (min_x, max_x) = self.range(false, 0.0);
+        let (min_y, max_y) = self.range(true, 0.0);
+        if min_x > max_x {
+            return Err(DataError::InsufficientData.into());
         }
         Ok(DataBounds {
-            min_x,
-            max_x,
-            min_y,
-            max_y,
+            min_x: min_x.clamp(f32::MIN, f32::MAX),
+            max_x: max_x.clamp(f32::MIN, f32::MAX),
+            min_y: min_y.clamp(f32::MIN, f32::MAX),
+            max_y: max_y.clamp(f32::MIN, f32::MAX),
         })
+    }
+
+    /// Lowest and highest end in y or x, relative to `origin`, which is
+    /// subtracted from the values before the extents are added. The lowest is
+    /// the larger one if no point is finite. An end that overflows is infinite.
+    fn range(&self, in_y: bool, origin: f32) -> (f32, f32) {
+        let finite = |v: f32| mag(if v.is_finite() { v } else { 0.0 });
+        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for p in &self.points {
+            let Point2D { x, y } = p.point;
+            if !(x.is_finite() && y.is_finite()) {
+                continue;
+            }
+            let (mut v, mut e) = (x, p.error.x.unwrap_or((0.0, 0.0)));
+            if in_y {
+                (v, e) = (y, (p.error.y_minus, p.error.y_plus));
+            }
+            let (lo, hi) = e;
+            let v = v - origin;
+            let lo = v - finite(lo);
+            let hi = v + finite(hi);
+            if lo < min {
+                min = lo;
+            }
+            if hi > max {
+                max = hi;
+            }
+        }
+        (min, max)
+    }
+
+    /// Choose the origin for drawing an axis and make its bounds relative to it.
+    ///
+    /// Often `f32` cannot hold the sum of a value and its extent: around 20 its
+    /// steps are 0.000002, a pixel once the plot spans 0.0004. In a range that is
+    /// narrow for its values the origin is therefore the lower bound. Subtracting
+    /// that first is exact there. In other ranges the origin is 0, which leaves
+    /// every position as it is.
+    fn shift(&self, in_y: bool, min: &mut f32, max: &mut f32) -> f32 {
+        let (origin, span) = (*min, *max - *min);
+        if !(span > 0.0 && span * 1024.0 < origin.abs()) {
+            return 0.0;
+        }
+        // Bounds that are those of the data, rounded, stand for the exact ones.
+        // Otherwise the outermost ends could miss the edges of the plot area.
+        let given = (*min, *max);
+        (*min, *max) = (0.0, span);
+        if self.range(in_y, 0.0) == given {
+            (*min, *max) = self.range(in_y, origin);
+        }
+        origin
     }
 }
 
@@ -244,12 +254,59 @@ impl<const N: usize> Default for ErrorBarData<N> {
 pub struct ErrorBarStyle<C: PixelColor> {
     /// Whisker colour
     pub color: C,
-    /// Whisker stroke width in pixels
+    /// Stroke width of whiskers and caps in pixels; 0 draws nothing. At most 4096
+    /// are drawn: a larger value is stored, but drawn as 4096.
     pub line_width: u32,
     /// Cap length in pixels (0 disables caps). A cap is centred on its whisker;
     /// for an even length the extra pixel is to the left of a y whisker and
-    /// above an x whisker.
+    /// above an x whisker. A zero extent has its cap too, across the centre.
     pub cap_width: u32,
+}
+
+/// One axis of the plot area.
+struct PlotAxis {
+    min: f32,
+    max: f32,
+    /// Pixel of `min`
+    start: i64,
+    len: u32,
+    /// Whether the pixels are counted against the axis, as in y
+    down: bool,
+}
+
+impl PlotAxis {
+    /// Pixel of the value `v` plus a signed extent `e`. The sum may lie beyond
+    /// the `f32` range, and the pixel beyond that of `i32`.
+    // Not inlined, because drawing calls it in six places.
+    #[inline(never)]
+    fn position(&self, v: f32, e: f32) -> i64 {
+        let (min, max) = (self.min, self.max);
+        // Position in `min..max` as a fraction. If a sum or difference
+        // overflows, all operands are divided by 4 first: at most three of them
+        // are added up. An infinite operand stays infinite.
+        let n = if max > min {
+            let (offset, span) = (v + e - min, max - min);
+            if offset.is_finite() && span.is_finite() {
+                offset / span
+            } else {
+                (v / 4.0 + e / 4.0 - min / 4.0) / (max / 4.0 - min / 4.0)
+            }
+        } else {
+            0.5
+        };
+        // Offsets are clamped first: an infinite or huge value saturates the
+        // float-to-int cast and would overflow the sum. `f32` holds lengths up
+        // to 2^24 exactly; in a longer plot the upper bound can round to a pixel
+        // past the last one.
+        let mut off = (n * (self.len as f32 - 1.0)).clamp(-1.0e10, 1.0e10) as i64;
+        if n <= 1.0 && self.len > 1 << 24 {
+            off = off.min(self.len as i64 - 1);
+        }
+        if self.down {
+            off = -off;
+        }
+        self.start + off
+    }
 }
 
 /// Renders error bars.
@@ -262,6 +319,10 @@ pub struct ErrorBarRenderer<C: PixelColor> {
 
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> ErrorBarRenderer<C> {
     /// Create a renderer with default style (red, width 1, cap 5, margins 10)
+    ///
+    /// On a one-bit (`BinaryColor`) display this red becomes `Off`, so the bars
+    /// cannot be seen on a black background: set the colour with
+    /// [`ErrorBarRendererBuilder::color`].
     pub fn new() -> Self {
         Self::builder().build()
     }
@@ -290,10 +351,20 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         &self.style
     }
 
-    /// Map a data position to the screen exactly as `LineChart` does for the
-    /// same bounds, viewport and margins. The exception is a range wider than
-    /// `f32::MAX` (for example `-f32::MAX..f32::MAX`): it is mapped across the
-    /// plot area here, but `LineChart` does not handle such a range.
+    /// Map a data position to the screen as `LineChart` does for the same
+    /// bounds, viewport and margins (to the pixel, except for the coarser
+    /// `fixed-point` and `integer-math` backends, see the module documentation).
+    /// The other exception is a range wider than `f32::MAX` (for example
+    /// `-f32::MAX..f32::MAX`), or a value further than that from the lower
+    /// bound: both are mapped to scale here, but `LineChart` does not handle
+    /// them.
+    ///
+    /// The `bounds` argument is used, not the configured ones. A value outside
+    /// them maps beyond the plot area, or onto its edge if it is less than a
+    /// pixel away. On an axis with equal or reversed limits every value maps to
+    /// the middle. Nothing is checked: with NaN or infinite input, or margins
+    /// that leave no plot area, the result has no meaning, even if it looks
+    /// like a position in the plot, so check the input first.
     pub fn to_screen(
         &self,
         x: f32,
@@ -301,37 +372,42 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         viewport: Rectangle,
         bounds: &DataBounds<f32, f32>,
     ) -> Point {
-        let area = self.margins.apply_to(viewport);
-        // Position of `v` in `min..max` as a fraction. If the difference of
-        // the bounds overflows, the operands are halved first.
-        let norm = |v: f32, min: f32, max: f32| {
-            if max > min {
-                let span = max - min;
-                if span.is_finite() {
-                    (v - min) / span
-                } else {
-                    (v / 2.0 - min / 2.0) / (max / 2.0 - min / 2.0)
-                }
-            } else {
-                0.5
-            }
-        };
-        let nx = norm(x, bounds.min_x, bounds.max_x);
-        let ny = norm(y, bounds.min_y, bounds.max_y);
-        // i64 so that viewports at extreme coordinates cannot overflow.
-        // Offsets are clamped first: an infinite or huge value saturates the
-        // float-to-int cast and would overflow the sum.
-        let off = |n: f32, len: u32| (n * (len as f32 - 1.0)).clamp(-4.0e9, 4.0e9) as i64;
-        let sx = area.top_left.x as i64 + off(nx, area.size.width);
-        let sy = area.top_left.y as i64 + area.size.height as i64 - 1 - off(ny, area.size.height);
-        Point::new(
-            sx.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-            sy.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        )
+        let [x_axis, y_axis] = self.plot_axes(viewport, bounds);
+        let (x, y) = (x_axis.position(x, 0.0), y_axis.position(y, 0.0));
+        let fit = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        Point::new(fit(x), fit(y))
+    }
+
+    /// The x and the y axis of the plot area.
+    fn plot_axes(&self, viewport: Rectangle, bounds: &DataBounds<f32, f32>) -> [PlotAxis; 2] {
+        let area = self.margins.apply_to(viewport).size;
+        // Not the corner from `apply_to`, which saturates at `i32::MAX`.
+        let left = viewport.top_left.x as i64 + self.margins.left as i64;
+        let top = viewport.top_left.y as i64 + self.margins.top as i64;
+        [
+            PlotAxis {
+                min: bounds.min_x,
+                max: bounds.max_x,
+                start: left,
+                len: area.width,
+                down: false,
+            },
+            PlotAxis {
+                min: bounds.min_y,
+                max: bounds.max_y,
+                start: top + area.height as i64 - 1,
+                len: area.height,
+                down: true,
+            },
+        ]
     }
 
     /// Draw using the explicit bounds if configured, else bounds computed
     /// from the data including error extents.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::draw_with_bounds`].
     pub fn draw<D, const N: usize>(
         &self,
         data: &ErrorBarData<N>,
@@ -353,17 +429,28 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         self.draw_with_bounds(data, viewport, &bounds, target)
     }
 
-    /// Draw with explicit data bounds (e.g. those of the chart underneath).
-    /// Whiskers and caps, with their whole stroke width, are clipped to the
-    /// viewport; a cap whose whisker end is clipped is omitted.
+    /// Draw with explicit data bounds (e.g. those of the chart underneath),
+    /// instead of any configured ones. Whiskers and caps, with their whole stroke
+    /// width, are clipped to the viewport; a cap whose whisker end is clipped is
+    /// omitted. Nothing is drawn in column or row `i32::MAX`.
     ///
     /// A point whose centre maps outside the viewport is skipped entirely,
     /// even if its whiskers would reach inside (for example `x = 12` with an
-    /// x error of 6 over x bounds `0..10` and no margins).
+    /// x error of 6 over x bounds `0..10` and no margins). A point outside the
+    /// bounds whose centre is still inside the viewport (in a margin) is drawn.
+    ///
+    /// On an axis with equal or reversed limits, every value is drawn in the
+    /// middle.
     ///
     /// If any of the four bounds is NaN or infinite, no point can be placed:
     /// nothing is drawn and the result is `Ok`. This holds for
-    /// [`Self::draw`] with configured bounds too.
+    /// [`Self::draw`] with configured bounds too, and for margins that leave no
+    /// plot area.
+    ///
+    /// On an axis where the bounds equal those of [`ErrorBarData::bounds`], the
+    /// outermost ends lie on the edges of the plot area. If the range is only a
+    /// few hundred `f32` steps of the values wide, the centres can then be
+    /// pixels away from [`Self::to_screen`], as `f32` cannot hold these ends.
     ///
     /// # Errors
     ///
@@ -389,86 +476,105 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         {
             return Ok(());
         }
+        let area = self.margins.apply_to(viewport).size;
+        if area.width == 0 || area.height == 0 {
+            return Ok(());
+        }
+        let mut bounds = *b;
+        let ox = data.shift(false, &mut bounds.min_x, &mut bounds.max_x);
+        let oy = data.shift(true, &mut bounds.min_y, &mut bounds.max_y);
+        let [x_axis, y_axis] = self.plot_axes(viewport, &bounds);
         let width = Self::draw_line_width(self.style.line_width);
-        let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
-        let vx1 = (vx0 as i64 + viewport.size.width as i64 - 1)
-            .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-        let vy1 = (vy0 as i64 + viewport.size.height as i64 - 1)
-            .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        // Positions stay i64 until they are cut to the viewport: near the limits
+        // of i32 a clamped one would look as if it were inside.
+        let (vx0, vy0) = (viewport.top_left.x as i64, viewport.top_left.y as i64);
+        let vx1 = vx0 + viewport.size.width as i64 - 1;
+        let vy1 = vy0 + viewport.size.height as i64 - 1;
+        // Stroke rows and columns before the centre line. Halved as `u32`: at
+        // opt-level z an `i64` division links a 64-bit division routine.
+        let w = width as i64;
+        let above = (width / 2) as i64;
+        let left_of = (width.saturating_sub(1) / 2) as i64;
         // Cap pixels before (left of, above) and after the whisker.
-        let side = |n: u32| n.min(i32::MAX as u32) as i32;
-        let before = side(self.style.cap_width / 2);
-        let after = side(self.style.cap_width.saturating_sub(1) / 2);
+        let before = (self.style.cap_width / 2) as i64;
+        let after = (self.style.cap_width.saturating_sub(1) / 2) as i64;
         let cap = self.style.cap_width > 0;
 
-        // Every whisker and cap is axis-aligned, so it is one `fill_solid`
-        // rectangle (a single window set-up) with the pixels of the styled
-        // `Line`, cut to the viewport because the stroke reaches past the
-        // centre line. Width 0 draws nothing.
-        let fill = |rect: Option<Rectangle>, target: &mut D| -> ChartResult<()> {
-            match rect.and_then(|r| clip_to(r, viewport)) {
-                Some(rect) => target
-                    .fill_solid(&rect, self.style.color)
-                    .map_err(|_| ChartError::RenderingError),
-                None => Ok(()),
-            }
-        };
-        let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
-            fill(axis_line_rect(a, b, width), target)
-        };
-        // Caps are not drawn with `line`: a vertical cap of one pixel has equal
-        // ends, which `axis_line_rect` takes for a horizontal line. The stroke
-        // is placed as for a line drawn rightwards or downwards.
-        let h_cap = |x: i32, y: i32, target: &mut D| -> ChartResult<()> {
-            let start = x.saturating_sub(before).max(vx0);
-            let len = x.saturating_add(after).min(vx1).abs_diff(start);
-            let top = y.saturating_sub((width / 2) as i32);
-            let size = Size::new(len.saturating_add(1), width);
-            fill(Some(Rectangle::new(Point::new(start, top), size)), target)
-        };
-        let v_cap = |x: i32, y: i32, target: &mut D| -> ChartResult<()> {
-            let start = y.saturating_sub(before).max(vy0);
-            let len = y.saturating_add(after).min(vy1).abs_diff(start);
-            let left = x.saturating_sub((width.saturating_sub(1) / 2) as i32);
-            let size = Size::new(width, len.saturating_add(1));
-            fill(Some(Rectangle::new(Point::new(left, start), size)), target)
-        };
+        // The stroke of a line drawn rightwards, and of one drawn downwards, as
+        // the first and last column and row: `[x0, y0, x1, y1]`.
+        let across = |x0: i64, x1: i64, y: i64| [x0, y - above, x1, y - above + w - 1];
+        let down = |x: i64, y0: i64, y1: i64| [x - left_of, y0, x - left_of + w - 1, y1];
 
         for p in data.iter() {
-            if !(p.point.x.is_finite() && p.point.y.is_finite()) {
+            if width == 0 || !(p.point.x.is_finite() && p.point.y.is_finite()) {
                 continue;
             }
-            let c = self.to_screen(p.point.x, p.point.y, viewport, bounds);
-            if c.x < vx0 || c.x > vx1 || c.y < vy0 || c.y > vy1 {
+            let (x, y) = (p.point.x - ox, p.point.y - oy);
+            let (cx, cy) = (x_axis.position(x, 0.0), y_axis.position(y, 0.0));
+            if cx < vx0 || cx > vx1 || cy < vy0 || cy > vy1 {
                 continue;
             }
             let e = p.error.magnitudes();
-            // y whisker (screen y grows downwards)
-            let top = self.to_screen(p.point.x, p.point.y + e.y_plus, viewport, bounds);
-            let bot = self.to_screen(p.point.x, p.point.y - e.y_minus, viewport, bounds);
-            let (ty, by) = (top.y.max(vy0).min(vy1), bot.y.min(vy1).max(vy0));
-            line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
-            if cap {
-                if top.y >= vy0 && top.y <= vy1 {
-                    h_cap(c.x, top.y, target)?;
+            let (top, bot) = (y_axis.position(y, e.y_plus), y_axis.position(y, -e.y_minus));
+            let (l, r) = e.x.map_or((0, 0), |(lo, hi)| {
+                (x_axis.position(x, -lo), x_axis.position(x, hi))
+            });
+            // Every whisker and cap is axis-aligned, so it is one `fill_solid`
+            // rectangle (a single window set-up) with the pixels of the styled
+            // `Line`, cut to the viewport because the stroke reaches past the
+            // centre line. All six are drawn by the same code to keep it small.
+            for part in 0..6 {
+                if part >= 3 && e.x.is_none() {
+                    break;
                 }
-                if bot.y <= vy1 && bot.y >= vy0 {
-                    h_cap(c.x, bot.y, target)?;
-                }
-            }
-            if let Some((xl, xh)) = e.x {
-                let l = self.to_screen(p.point.x - xl, p.point.y, viewport, bounds);
-                let r = self.to_screen(p.point.x + xh, p.point.y, viewport, bounds);
-                let (lx, rx) = (l.x.max(vx0).min(vx1), r.x.min(vx1).max(vx0));
-                line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
-                if cap {
-                    if l.x >= vx0 && l.x <= vx1 {
-                        v_cap(l.x, c.y, target)?;
+                let [x0, y0, x1, y1] = match part {
+                    // y whisker (screen y grows downwards)
+                    0 => {
+                        let (ty, by) = (top.max(vy0), bot.min(vy1));
+                        if ty == by {
+                            // A line of one pixel counts as horizontal.
+                            across(cx, cx, ty)
+                        } else {
+                            down(cx, ty, by)
+                        }
                     }
-                    if r.x <= vx1 && r.x >= vx0 {
-                        v_cap(r.x, c.y, target)?;
+                    3 => across(l, r, cy),
+                    1 | 2 => {
+                        let y = if part == 1 { top } else { bot };
+                        if !cap || y < vy0 || y > vy1 {
+                            continue;
+                        }
+                        across(cx - before, cx + after, y)
                     }
+                    _ => {
+                        let x = if part == 4 { l } else { r };
+                        if !cap || x < vx0 || x > vx1 {
+                            continue;
+                        }
+                        down(x, cy - before, cy + after)
+                    }
+                };
+                // Rectangles must not end past i32::MAX.
+                let last = i32::MAX as i64 - 1;
+                let (mut x0, mut y0) = (x0.max(vx0), y0.max(vy0));
+                let (mut x1, mut y1) = (x1.min(vx1).min(last), y1.min(vy1).min(last));
+                // embedded-graphics cannot add a side longer than i32::MAX to a
+                // corner, so such a rectangle is cut to the target too.
+                if (x1 - x0).max(y1 - y0) >= i32::MAX as i64 {
+                    let b = target.bounding_box();
+                    let (bx, by) = (b.top_left.x as i64, b.top_left.y as i64);
+                    (x0, y0) = (x0.max(bx), y0.max(by));
+                    x1 = x1.min(bx + b.size.width as i64 - 1);
+                    y1 = y1.min(by + b.size.height as i64 - 1);
                 }
+                if x0 > x1 || y0 > y1 {
+                    continue;
+                }
+                let size = Size::new((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
+                let rect = Rectangle::new(Point::new(x0 as i32, y0 as i32), size);
+                target
+                    .fill_solid(&rect, self.style.color)
+                    .map_err(|_| ChartError::RenderingError)?;
             }
         }
         Ok(())
@@ -507,13 +613,15 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> Default
 }
 
 impl<C: PixelColor> ErrorBarRendererBuilder<C> {
-    /// Whisker colour
+    /// Colour of whiskers and caps. The default is red, which cannot be seen on a
+    /// black one-bit display (see [`ErrorBarRenderer::new`]).
     pub fn color(mut self, color: C) -> Self {
         self.style.color = color;
         self
     }
 
-    /// Whisker stroke width
+    /// Stroke width of whiskers and caps (0 draws nothing); at most 4096 pixels
+    /// are drawn, see [`ErrorBarStyle::line_width`]
     pub fn line_width(mut self, width: u32) -> Self {
         self.style.line_width = width;
         self
@@ -531,7 +639,8 @@ impl<C: PixelColor> ErrorBarRendererBuilder<C> {
         self
     }
 
-    /// Explicit data bounds, to align with a chart drawn over the same bounds
+    /// Explicit data bounds, to align with a chart drawn over the same bounds.
+    /// Only [`ErrorBarRenderer::draw`] uses them.
     pub fn bounds(mut self, bounds: DataBounds<f32, f32>) -> Self {
         self.bounds = Some(bounds);
         self

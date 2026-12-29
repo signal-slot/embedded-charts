@@ -13,8 +13,9 @@ Measured on `9947777`, whose `src/` is that of `0306afe`, x86_64 Linux, micromat
 - One fault reaches a chart: with `floating-point`, the default backend,
   `Math::sqrt(-0.0)` is 2.8e19. A bubble chart draws a point of value -0.0 at the
   largest size instead of the smallest (F1).
-- 13 faults in all. No review branch fixes F1 to F7; there is a tested patch
-  below. F8 to F13 are fixed or documented on review branches.
+- 13 faults in all. No review branch fixes F1 to F7; there are tested patches
+  [below](#proposed-patches-for-f1-to-f7). Land F2 to F5 and F7, then F1; leave
+  F6 out. F8 to F13 are fixed or documented on review branches.
 - No function panicked, with overflow checks on. `libm-math` has no fault.
 
 ## Running
@@ -25,6 +26,7 @@ Measured on `9947777`, whose `src/` is that of `0306afe`, x86_64 Linux, micromat
 ./check.sh --examples          # the smallest call of each fault, and its effect
 ./check.sh --tables            # the error tables and the list of faults below
 ./check.sh --self-test         # prove that the check can fail
+./check.sh --patch atan2-pow-ceil --patch sqrt-zero   # try patches, see below
 ```
 
 The check fails on a fault that the list below does not have, on a listed one
@@ -69,13 +71,13 @@ input. Outside `src/math`, `src/` calls only `sqrt`, `abs`, `floor`, `pow`, `ln`
 
 | Id | Backend | Smallest call | Result | Exact | Source | Effect on a chart | State and patch |
 |---|---|---|---|---|---|---|---|
-| F1 | `floating-point` | `sqrt(-0.0)` | 2.8e19 | -0.0 | b:13 | **Yes**, see below | new, patch below |
-| F2 | `floating-point` | `atan2(0.0, 0.0)`, `atan2(0.0, 1e-23)`, `atan2(1e-23, -1e-22)` | NaN, NaN, 3.1416 | 0, 0, 3.0419 | b:95 | none found: nothing calls `atan2` | open, patch below. `1dd47b1` documents only NaN for (0, 0) |
-| F3 | `floating-point` | `atan2(-0.0, -1.0)`, `atan2(-1e-10, -1.0)` | +pi | -pi | b:95 | none found, as F2 | documented by `1dd47b1` for a tiny y, patch below |
-| F4 | `floating-point` | `pow(-4.0, 0.5)` | 2.0 | NaN | b:55 | none found: `pow` gets base 10 or a log tick base of at least 2 | new, patch below |
-| F5 | `floating-point` | `pow(-1.0, 5e9)` | NaN | 1.0 | b:55 | none found, as F4 | new, patch below |
-| F6 | `floating-point` | `sin(32000.5)`, `cos(1e6)` | 0.2330, 0.924 | 0.2350, 0.937 | b:70, b:75 | Only where the angle is that large, see below | new, patch below |
-| F7 | `integer-math` | `ceil(-2147483.648)` | -2147483.648 | -2147483 | b:771-778 | none found: nothing calls `ceil` | new, patch below |
+| F1 | `floating-point` | `sqrt(-0.0)` | 2.8e19 | -0.0 | b:13 | **Yes**, see below | new, patch `sqrt-zero` |
+| F2 | `floating-point` | `atan2(0.0, 0.0)`, `atan2(0.0, 1e-23)`, `atan2(1e-23, -1e-22)` | NaN, NaN, 3.1416 | 0, 0, 3.0419 | b:95 | none found: nothing calls `atan2` | open, patch `atan2-pow-ceil`. `1dd47b1` documents only NaN for (0, 0) |
+| F3 | `floating-point` | `atan2(-0.0, -1.0)`, `atan2(-1e-10, -1.0)` | +pi | -pi | b:95 | none found, as F2 | documented by `1dd47b1` for a tiny y, patch `atan2-pow-ceil` |
+| F4 | `floating-point` | `pow(-4.0, 0.5)` | 2.0 | NaN | b:55 | none found: `pow` gets base 10 or a log tick base of at least 2 | new, patch `atan2-pow-ceil` |
+| F5 | `floating-point` | `pow(-1.0, 5e9)` | NaN | 1.0 | b:55 | none found, as F4 | new, patch `atan2-pow-ceil` |
+| F6 | `floating-point` | `sin(32000.5)`, `cos(1e6)` | 0.2330, 0.924 | 0.2350, 0.937 | b:70, b:75 | Only where the angle is that large, see below | new, patch `large-angles`, not recommended |
+| F7 | `integer-math` | `ceil(-2147483.648)` | -2147483.648 | -2147483 | b:771-778 | none found: nothing calls `ceil` | new, patch `atan2-pow-ceil` |
 | F8 | `fixed-point`, `integer-math`, `cordic-math` | `atan2(1.0, 1.0)` (`fixed-point`, `cordic-math`); `atan2(12.0, -23.4)` (`integer-math`) | 0.724; 2.740 | 0.785; 2.668 | b:369-392; b:863-873 | none found, as F2 | fix in review, `1dd47b1` |
 | F9 | `integer-math`, `cordic-math` | `atan2(0.0, -1.0)` (`integer-math`); `atan2(-1e-10, -1.0)` (`cordic-math`) | -pi; +pi | +pi; -pi | b:880; b:1177-1180 | none found, as F2 | fix in review, `1dd47b1`; it documents that `cordic-math` does not tell -0.0 from 0.0 |
 | F10 | `fixed-point`, `integer-math`, `cordic-math` | `tan(1.571)` | 100 | -4910 | b:303; b:822; b:994 | none found: nothing calls `tan` | fix in review, `1dd47b1` |
@@ -114,7 +116,7 @@ patch makes it 0.
 `fill_aa_sector` passes its angles on unreduced. A sector of radius 40 and 1.5
 radians, compared with the one from the same angle reduced to one turn:
 
-| Start angle | Pixels that differ | With the patch |
+| Start angle | Pixels that differ | With `large-angles` |
 |---|---|---|
 | 1000 | 8 | 8 |
 | 32000.5 | 71 | 0 |
@@ -125,17 +127,135 @@ Its documentation already warns that a slice is inexact from about 10,000
 radians, because neighbouring `f32` angles are then 0.001 apart. Pie charts use
 angles within one turn.
 
-## Proposed patch for F1 to F7
+## Proposed patches for F1 to F7
 
-Against `0306afe`; it also applies to `46ac2bb`. The documentation comment that
-`1dd47b1` adds to `FloatingPointBackend` (NaN for `atan2(0, 0)`, +pi for a tiny
-negative y) must then go. No public API change. `F1` alone needs only the two
-`sqrt` parts.
+| Patch | Faults | Recommendation |
+|---|---|---|
+| [`atan2-pow-ceil.patch`](atan2-pow-ceil.patch) | F2, F3, F4, F5, F7 | **Land.** 0 bytes in the FRDM image. F2 must never land without F3: `atan2(0.0, -0.0)` would be 0 instead of pi. |
+| [`sqrt-zero.patch`](sqrt-zero.patch) | F1 | **Land after the change that frees flash in the FRDM image.** 12 bytes, and there are 12 left. |
+| [`large-angles.not-recommended.patch`](large-angles.not-recommended.patch) | F6 (`within_a_turn`) | **Leave out.** 216 bytes and a 2.3 % longer gauge draw in every program, and charts use angles within a few turns. |
 
-With it, F1 to F7 are gone on both commits, F6 for every tested angle up to the
-largest `f32`, and no new kind of fault appears. Angles are reduced with integer
-multiplications, without `f64`. The size and time on a processor were not
-measured.
+The first two apply to `0830e0c` alone and in either order. All three together
+give the same `src/` as the [combined patch](#combined-patch) below, which was
+made against `0306afe` and also applies to `46ac2bb`. No public API change. No
+part removes either of the two known picture errors, square-root bubble sizes and
+the gauge needle tip.
+
+```sh
+./check.sh --patch atan2-pow-ceil                    # F2, F3, F4, F5, F7 gone
+./check.sh --patch sqrt-zero                         # F1 gone
+./check.sh --patch atan2-pow-ceil --patch sqrt-zero  # only F6 of F1 to F7 left
+```
+
+`--patch` applies the files to a scratch copy under `$TMPDIR`, runs the check
+there and adds one `PATCHED` line per backend that sorts the listed faults into
+gone and present. `large-angles` names the third patch.
+
+**With `atan2-pow-ceil`, when `1dd47b1` (in review) is on the start commit:** the
+documentation comment that it adds to `FloatingPointBackend` (NaN for
+`atan2(0, 0)`, +pi for a tiny negative y) must go, and
+`tests/math_atan2_accuracy.rs` then expects 0 and not NaN at the origin
+(`at_the_origin_the_angle_is_as_documented`, for `floating-point`).
+
+### Cost and effect
+
+From a study on `d5d20a2` with rustc 1.100.1; not repeated by `check.sh`. No
+board was used. The instruction counts come from an emulator (QEMU 8.2.2
+`mps2-an505`, FRDM optimisation settings, 128 x 64 one-bit frame, a pie with 5
+slices and a semicircle gauge, both of radius 28) and are not board timings. The
+unpatched FRDM image has 28,660 bytes of text and data, 12 under the limit of
+28,672.
+
+The pixels are those of `floating-point`; the other backends changed none.
+"Ordinary" is 280 frames of pie, donut, gauge, curve, smoothed line and scatter.
+
+| Part | Ordinary pixels changed | Special frames (better / worse / changed) | Flash added | Free under 28,672 | Instructions added, pie / gauge |
+|---|---|---|---:|---:|---|
+| F1 | 0 | bubble of -0.0: 50,560 / 0 / 50,560 in 40 frames | +12 | 0 | 0 / 0 |
+| F2 | 0 | 0 | 0 | 12 | 0 / 0 |
+| F3 | 0 | 0 | 0 | 12 | 0 / 0 |
+| F4 | 0 | 0 | 0 | 12 | 0 / 0 |
+| F5 | 0 | 0 | 0 | 12 | 0 / 0 |
+| F6 | 0 | gauge beyond 4096 radians: 0 / 251 / 259 in 3 of 40 frames (1) | +216 | -204 | +672 (+0.1 %) / +57,617 (+2.3 %) |
+| F7 | 0 | 0 | 0 | 12 | 0 / 0 |
+| all | 0 | F1 and F6 | +228 | -216 | +672 / +57,617 |
+
+1. A small sample. In 3,000 needles per band, F6 is slightly better at large
+   angles (needle ends not exact: 335 instead of 354 from 4,096 to 10,000
+   radians, 288 instead of 361 up to 32,000) and changes nothing within one turn.
+
+- F2 to F5 and F7 add nothing to that image because it does not call these
+  functions. A program that calls `pow` or `atan2` will pay something; that was
+  not measured. Only programs that call `Math` directly gain, as no chart
+  reaches these inputs.
+- The 12 bytes of F1 come from its `backends.rs` half.
+- With the stored [`pie-title-size`](../pie-title-size/) change, ported by hand,
+  the image is 22,432 bytes and the parts cost the same.
+
+### Commit messages
+
+For `atan2-pow-ceil.patch`:
+
+```text
+fix: correct atan2, pow and the integer ceil at the edges of the maths backends
+
+floating-point: atan2 gave NaN or a wrong angle near zero and the wrong
+sign for a tiny negative y, and pow took some fractional exponents of a
+negative base for whole numbers. integer-math: ceil was wrong for the
+lowest values.
+
+Changelog:
+- **`floating-point`: `Math::atan2` is right near zero.** It returned NaN for two zeros or tiny values, and pi instead of -pi for a negative zero or a tiny negative y.
+- **`floating-point`: `Math::pow` with a negative base** returns NaN for every fractional exponent, and a number for whole exponents above 2^32.
+- **`integer-math`: `Math::ceil` is right for the lowest values.**
+```
+
+For `sqrt-zero.patch`:
+
+```text
+fix: return zero for the square root of zero under floating-point
+
+micromath gives 2.8e19 for -0.0, so a bubble chart with square-root
+sizes drew a value of -0.0 at the largest size.
+
+Changelog:
+- **`floating-point`: `Math::sqrt(-0.0)` is -0.0 instead of 2.8e19.** A bubble of value -0.0 was drawn at the largest size. `sqrt(0.0)` is 0.0 instead of 8.1e-20.
+```
+
+All of F1 to F7 together, tried in a clone of each commit:
+
+| Check | `0306afe` | `46ac2bb` |
+|---|---|---|
+| `check.sh`, all five backends | passes, F1 to F7 `GONE` | passes, F1 to F7 `GONE` |
+| `cargo test --all-features` | 3,545 passed, 0 failed | 3,476 passed, 2 failed (1) |
+| `cargo test` | 2,431 passed, 0 failed | 2,366 passed, 0 failed |
+| `cargo test`, `floating-point` without `std` (2) | 3,285 passed, 0 failed | 3,208 passed, 2 failed (1) |
+| the same with `integer-math` | 3,228 passed, 0 failed | 3,157 passed, 0 failed |
+| `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo +1.88.0 check --all-features`, `thumbv6m-none-eabi` release build | pass | pass |
+
+1. `scatter::distance_colour::negative` and `small` in `tests/backend_agreement.rs`.
+   They fail on `46ac2bb` without the patch too, with the same numbers.
+2. `--no-default-features` with `basic-charts`, `advanced-charts`, `heatmap`,
+   `box-plot`, `error-bars`, `interaction`, `animations` and `color-support`.
+
+On `46ac2bb` the patch also needs a change to `tests/math_atan2_accuracy.rs`:
+`at_the_origin_the_angle_is_as_documented` expects the documented NaN from
+`floating-point`. The runs above had 0.0 there, as for the other backends.
+
+`sin` and `cos` of 20 million `f32` angles of both signs from 4096 up to the
+largest are off by at most 0.0011 with `large-angles`; micromath documents 0.002.
+
+### Combined patch
+
+F1 to F7 as one diff, for
+[`../patch-order/check.sh`](../patch-order/check.sh), which reads the only
+`diff` block of this file. It contains `large-angles`, which is not recommended:
+do not land it from here. `patch-order` takes this step for landed only when
+`within_a_turn` exists, so it needs a change once the recommended patches are on
+`main`.
+
+<details>
+<summary>The diff</summary>
 
 ```diff
 diff --git a/src/math/backends.rs b/src/math/backends.rs
@@ -296,28 +416,7 @@ index a4fe6fa..14a45c2 100644
      fn log(self, base: f32) -> f32 {
 ```
 
-Tried in a clone of each commit:
-
-| Check | `0306afe` | `46ac2bb` |
-|---|---|---|
-| `check.sh`, all five backends | passes, F1 to F7 `GONE` | passes, F1 to F7 `GONE` |
-| `cargo test --all-features` | 3,545 passed, 0 failed | 3,476 passed, 2 failed (1) |
-| `cargo test` | 2,431 passed, 0 failed | 2,366 passed, 0 failed |
-| `cargo test`, `floating-point` without `std` (2) | 3,285 passed, 0 failed | 3,208 passed, 2 failed (1) |
-| the same with `integer-math` | 3,228 passed, 0 failed | 3,157 passed, 0 failed |
-| `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo +1.88.0 check --all-features`, `thumbv6m-none-eabi` release build | pass | pass |
-
-1. `scatter::distance_colour::negative` and `small` in `tests/backend_agreement.rs`.
-   They fail on `46ac2bb` without the patch too, with the same numbers.
-2. `--no-default-features` with `basic-charts`, `advanced-charts`, `heatmap`,
-   `box-plot`, `error-bars`, `interaction`, `animations` and `color-support`.
-
-On `46ac2bb` the patch also needs a change to `tests/math_atan2_accuracy.rs`:
-`at_the_origin_the_angle_is_as_documented` expects the documented NaN from
-`floating-point`. The runs above had 0.0 there, as for the other backends.
-
-`sin` and `cos` of 20 million `f32` angles of both signs from 4096 up to the
-largest are off by at most 0.0011 with the patch; micromath documents 0.002.
+</details>
 
 ## Largest errors
 

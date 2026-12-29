@@ -13,6 +13,14 @@ use alloc::boxed::Box;
 #[allow(unused_imports)]
 use crate::math::f32ops::F32Ops;
 
+/// `value` as `3.0e38`, for values whose plain form is too long or shows none
+/// of their digits.
+fn short_exponent(value: f32) -> heapless::String<16> {
+    let mut s = heapless::String::new();
+    let _ = write!(s, "{value:.1e}");
+    s
+}
+
 /// Trait for axis scale transformations
 pub trait ScaleTransform: Debug {
     /// Transform a data value to normalized coordinates [0, 1]
@@ -78,6 +86,21 @@ impl ScaleConfig {
     }
 }
 
+/// Rejects limits that are not finite numbers or give an empty range.
+fn check_limits(config: &ScaleConfig) -> ChartResult<()> {
+    // NaN compares false either way, so `min >= max` alone would let it pass.
+    if !config.min.is_finite() || !config.max.is_finite() || config.min >= config.max {
+        return Err(ChartError::InvalidRange);
+    }
+    Ok(())
+}
+
+/// The point `t` (0 to 1) of the way from `min` to `max`, without `max - min`,
+/// which can overflow.
+fn between(min: f32, max: f32, t: f32) -> f32 {
+    min * (1.0 - t) + max * t
+}
+
 /// Linear scale transformation
 #[derive(Debug, Clone)]
 pub struct LinearScale {
@@ -87,11 +110,15 @@ pub struct LinearScale {
 
 impl LinearScale {
     /// Create a new linear scale
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRange` if a limit is NaN or infinite, or if `min` is not below
+    /// `max`.
     pub fn new(config: ScaleConfig) -> ChartResult<Self> {
-        if config.min >= config.max {
-            return Err(ChartError::InvalidRange);
-        }
+        check_limits(&config)?;
 
+        // Infinite if the limits are more than `f32::MAX` apart
         let range = config.max - config.min;
         Ok(Self { config, range })
     }
@@ -103,7 +130,13 @@ impl ScaleTransform for LinearScale {
             return Err(ChartError::InvalidData);
         }
 
-        let normalized = (value - self.config.min) / self.range;
+        let min = self.config.min;
+        let normalized = if self.range.is_finite() {
+            (value - min) / self.range
+        } else {
+            // Halve the operands so that the differences stay finite
+            (value * 0.5 - min * 0.5) / (self.config.max * 0.5 - min * 0.5)
+        };
         Ok(normalized.clamp(0.0, 1.0))
     }
 
@@ -112,9 +145,19 @@ impl ScaleTransform for LinearScale {
             return Err(ChartError::InvalidRange);
         }
 
-        Ok(self.config.min + normalized * self.range)
+        let value = self.config.min + normalized * self.range;
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Ok(between(self.config.min, self.config.max, normalized))
+        }
     }
 
+    /// Evenly spaced ticks from `min` to `max`
+    ///
+    /// Returns `count` ticks, but at most 16, which are spread over the whole
+    /// range. The first one is `min`, the last one is exactly `max`, and none
+    /// is outside the limits. A `count` of 1 gives the middle of the range.
     fn get_ticks(&self, count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
         let mut ticks = heapless::Vec::new();
 
@@ -123,17 +166,30 @@ impl ScaleTransform for LinearScale {
         }
 
         if count == 1 {
-            let _ = ticks.push((self.config.min + self.config.max) / 2.0);
+            let middle = (self.config.min + self.config.max) / 2.0;
+            let _ = ticks.push(if middle.is_finite() {
+                middle
+            } else {
+                between(self.config.min, self.config.max, 0.5)
+            });
             return Ok(ticks);
         }
 
+        // The step must use the number of ticks that fit, not the number asked
+        // for, or they would stop short of `max`.
+        let count = count.min(ticks.capacity());
         let step = self.range / (count - 1) as f32;
-        for i in 0..count {
-            let tick = self.config.min + (i as f32) * step;
-            if ticks.push(tick).is_err() {
-                break;
+        for i in 0..count - 1 {
+            let mut tick = self.config.min + (i as f32) * step;
+            if !tick.is_finite() {
+                let t = i as f32 / (count - 1) as f32;
+                tick = between(self.config.min, self.config.max, t);
             }
+            // A step rounded up can pass `max`
+            let _ = ticks.push(tick.min(self.config.max));
         }
+        // Not computed from the step, which can miss `max` by rounding
+        let _ = ticks.push(self.config.max);
 
         Ok(ticks)
     }
@@ -144,8 +200,11 @@ impl ScaleTransform for LinearScale {
         // Simple formatting logic
         if value == 0.0 {
             let _ = write!(s, "0");
-        } else if value.abs() >= 1000.0 {
-            let _ = write!(s, "{:.1}k", value / 1000.0);
+        } else if value.is_finite() && value.abs() >= 1000.0 {
+            if write!(s, "{:.1}k", value / 1000.0).is_err() {
+                // Too long for the label
+                return short_exponent(value);
+            }
         } else if value.abs() >= 1.0 {
             let _ = write!(s, "{value:.0}");
         } else if value.abs() >= 0.01 {
@@ -159,6 +218,11 @@ impl ScaleTransform for LinearScale {
 }
 
 /// Logarithmic scale transformation
+///
+/// Limits may be as small as `f32` allows. But with the `fixed-point`,
+/// `integer-math` and `cordic-math` backends, or with none, powers below
+/// `f32::MIN_POSITIVE` (about 1.2e-38) round to zero: `inverse` then returns
+/// `min`. `get_ticks` does not use the backend and has its ticks there too.
 #[derive(Debug, Clone)]
 pub struct LogarithmicScale {
     config: ScaleConfig,
@@ -171,16 +235,20 @@ pub struct LogarithmicScale {
 
 impl LogarithmicScale {
     /// Create a new logarithmic scale with specified base
+    ///
+    /// # Errors
+    ///
+    /// - `InvalidRange` if a limit is NaN, infinite, zero or negative, or if
+    ///   `min` is not below `max`
+    /// - `InvalidConfiguration` if `base` is NaN, infinite, zero, negative or 1
     pub fn new(config: ScaleConfig, base: f32) -> ChartResult<Self> {
-        if config.min <= 0.0 || config.max <= 0.0 {
+        check_limits(&config)?;
+
+        if config.min <= 0.0 {
             return Err(ChartError::InvalidRange);
         }
 
-        if config.min >= config.max {
-            return Err(ChartError::InvalidRange);
-        }
-
-        if base <= 0.0 || base == 1.0 {
+        if !base.is_finite() || base <= 0.0 || base == 1.0 {
             return Err(ChartError::InvalidConfiguration);
         }
 
@@ -209,6 +277,17 @@ impl LogarithmicScale {
     pub fn natural(config: ScaleConfig) -> ChartResult<Self> {
         Self::new(config, core::f32::consts::E)
     }
+
+    /// Whether the logarithms of the limits differ, in the right order. For
+    /// limits a few `f32` steps apart they can be equal, or swapped by the
+    /// error of an approximate logarithm. So short a range is linear.
+    fn log_resolves_range(&self) -> bool {
+        if self.base > 1.0 {
+            self.log_range > 0.0
+        } else {
+            self.log_range < 0.0
+        }
+    }
 }
 
 impl ScaleTransform for LogarithmicScale {
@@ -219,6 +298,11 @@ impl ScaleTransform for LogarithmicScale {
 
         if value.is_nan() || value.is_infinite() {
             return Err(ChartError::InvalidData);
+        }
+
+        if !self.log_resolves_range() {
+            let (min, max) = (self.config.min, self.config.max);
+            return Ok(((value - min) / (max - min)).clamp(0.0, 1.0));
         }
 
         #[cfg(feature = "std")]
@@ -242,105 +326,178 @@ impl ScaleTransform for LogarithmicScale {
         #[cfg(not(feature = "std"))]
         let result = self.base.powf(log_value);
 
-        Ok(result)
+        // Near the ends of the `f32` range the power can round to infinity or
+        // zero, which no logarithmic scale contains.
+        if result > 0.0 && result.is_finite() {
+            Ok(result)
+        } else {
+            Ok(result.clamp(self.config.min, self.config.max))
+        }
     }
 
+    /// The powers of the base inside the limits, in ascending order
+    ///
+    /// With more than 16 powers, only every second, third, ... one is
+    /// returned, evenly over the whole range. A base-10 scale also gets the
+    /// ticks at 2 to 9 times each power, but only if all of them fit. `count`
+    /// is not used.
     fn get_ticks(&self, _count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
-        let mut ticks = heapless::Vec::new();
-
-        // Generate ticks at powers of the base
-        #[cfg(feature = "std")]
-        let start_power = self.config.min.log(self.base).floor();
-
-        #[cfg(not(feature = "std"))]
-        let start_power = self.config.min.log(self.base).floor();
-
-        let mut power = start_power;
-
-        // Generate up to 20 powers (to avoid infinite loop)
-        for _ in 0..20 {
-            #[cfg(feature = "std")]
-            let value = self.base.powf(power);
-
-            #[cfg(not(feature = "std"))]
-            let value = self.base.powf(power);
-
-            if value > self.config.max * 1.1 {
-                // Add small tolerance
-                break;
+        let powers = LogPowers::new(self.base, self.config.min, self.config.max);
+        if self.base == 10.0 {
+            if let Some(ticks) = powers.with_multiples() {
+                return Ok(ticks);
             }
-
-            if value >= self.config.min * 0.9 && value <= self.config.max * 1.1 {
-                // Round to avoid floating point precision issues
-                let rounded = if self.base == 10.0 {
-                    // For base 10, round to nearest power
-                    let log_val = value.log10();
-                    if (log_val - log_val.round()).abs() < 0.01 {
-                        10.0_f32.powf(log_val.round())
-                    } else {
-                        value
-                    }
-                } else {
-                    value
-                };
-
-                if rounded >= self.config.min && rounded <= self.config.max {
-                    let _ = ticks.push(rounded);
-                }
-            }
-
-            // Add intermediate ticks for base 10 only if we have space
-            // and the power is small enough to avoid too many ticks
-            if self.base == 10.0 && !ticks.is_full() && power < 3.0 {
-                for i in 2..10 {
-                    if ticks.is_full() {
-                        break;
-                    }
-                    let intermediate = value * (i as f32);
-                    if intermediate > self.config.max {
-                        break;
-                    }
-                    if intermediate >= self.config.min {
-                        let _ = ticks.push(intermediate);
-                    }
-                }
-            }
-
-            power += 1.0;
         }
-
-        Ok(ticks)
+        Ok(powers.thinned(16).collect())
     }
 
     fn format_value(&self, value: f32) -> heapless::String<16> {
         let mut s = heapless::String::new();
 
-        if self.base == 10.0 {
-            // For base 10, use scientific notation for round powers
-            #[cfg(feature = "std")]
+        // For base 10, use scientific notation for round powers
+        let base10 = self.base == 10.0;
+        if base10 && value < 1000.0 {
             let log_value = value.log10();
-
-            #[cfg(not(feature = "std"))]
-            let log_value = value.log10();
-            if (log_value - log_value.round()).abs() < 0.01 && value < 1000.0 {
+            if (log_value - log_value.round()).abs() < 0.01 {
                 let _ = write!(s, "10^{:.0}", log_value.round());
-            } else if value >= 1000.0 {
-                let _ = write!(s, "{value:.0}");
-            } else {
-                let _ = write!(s, "{value:.1}");
-            }
-        } else {
-            // For other bases, use regular formatting
-            if value >= 1000.0 {
-                let _ = write!(s, "{value:.0}");
-            } else if value >= 1.0 {
-                let _ = write!(s, "{value:.1}");
-            } else {
-                let _ = write!(s, "{value:.2}");
+                return s;
             }
         }
 
+        // One decimal shows nothing of a value below 0.095, two decimals
+        // nothing of one below 0.0095
+        let magnitude = value.abs();
+        let written = if value != 0.0 && magnitude < 0.0095 {
+            Err(core::fmt::Error)
+        } else if value >= 1000.0 {
+            write!(s, "{value:.0}")
+        } else if value >= 1.0 || (base10 && !(value != 0.0 && magnitude < 0.095)) {
+            write!(s, "{value:.1}")
+        } else {
+            write!(s, "{value:.2}")
+        };
+        if written.is_err() {
+            return short_exponent(value);
+        }
+
         s
+    }
+}
+
+/// The whole powers of a base inside a range: the positions of logarithmic
+/// ticks.
+///
+/// Powers are multiplied out in `f64`, not taken from the maths backend. So
+/// every backend gives the same ticks, and powers of ten are the `f32` nearest
+/// to them.
+struct LogPowers {
+    /// Above 1; a base below 1 has the same powers as its reciprocal
+    base: f64,
+    min: f32,
+    max: f32,
+    /// Lowest and highest exponent in the range; `first > last` if none is
+    first: i32,
+    last: i32,
+}
+
+impl LogPowers {
+    /// `base` must be positive and not 1, and `0 < min <= max`.
+    fn new(base: f32, min: f32, max: f32) -> Self {
+        let base = f64::from(base);
+        let base = if base < 1.0 { 1.0 / base } else { base };
+        let max = max.min(f32::MAX);
+        let mut powers = Self {
+            base,
+            min,
+            max,
+            // One further out each, for a limit that is itself a power
+            first: Self::exponent_below(base, min) - 1,
+            last: Self::exponent_below(base, max) + 1,
+        };
+        while powers.first <= powers.last && powers.tick(powers.first, 1).is_none() {
+            powers.first += 1;
+        }
+        while powers.first <= powers.last && powers.tick(powers.last, 1).is_none() {
+            powers.last -= 1;
+        }
+        powers
+    }
+
+    /// The exponent of the highest power up to `value`, or one less.
+    fn exponent_below(base: f64, value: f32) -> i32 {
+        let value = f64::from(value);
+        let mut rest = if value < 1.0 { 1.0 / value } else { value };
+        let mut exponent = 0;
+        while base <= rest {
+            // The highest of base, base^2, base^4, ... that fits
+            let (mut power, mut n) = (base, 1);
+            while power * power <= rest {
+                power *= power;
+                n *= 2;
+            }
+            rest /= power;
+            exponent += n;
+        }
+        if value < 1.0 {
+            -exponent - 1
+        } else {
+            exponent
+        }
+    }
+
+    /// `factor` times the power `exponent`, if that is inside the range.
+    ///
+    /// A limit such as `E.powi(3)` can miss the power it stands for by a
+    /// rounding error, which grows with the exponent. The limit is the tick
+    /// then.
+    fn tick(&self, exponent: i32, factor: u8) -> Option<f32> {
+        let mut power = 1.0;
+        let mut square = self.base;
+        let mut rest = exponent.unsigned_abs();
+        while rest > 0 {
+            if rest & 1 == 1 {
+                power *= square;
+            }
+            square *= square;
+            rest >>= 1;
+        }
+        if exponent < 0 {
+            power = 1.0 / power;
+        }
+
+        let value = (power * f64::from(factor)) as f32;
+        let slack = ((exponent.unsigned_abs() + 1) as f32 * f32::EPSILON).min(1e-5);
+        let inside = value.clamp(self.min, self.max);
+        ((value - inside).abs() <= inside * slack).then_some(inside)
+    }
+
+    /// At most `limit` powers, evenly spread: every power if they fit,
+    /// otherwise those whose exponent is a multiple of 2, 3, ...
+    fn thinned(&self, limit: usize) -> impl Iterator<Item = f32> + '_ {
+        // The exponents of a base close to 1 can be more than `i32::MAX` apart
+        let stride = self.last.abs_diff(self.first) / limit.clamp(1, 32) as u32 + 1;
+        let start = self.first + (-self.first).rem_euclid(stride as i32);
+        let mut previous = 0.0;
+        (start..=self.last)
+            .step_by(stride as usize)
+            .filter_map(|exponent| self.tick(exponent, 1))
+            // Powers of a base close to 1 can round to the same `f32`
+            .filter(move |&tick| core::mem::replace(&mut previous, tick) < tick)
+    }
+
+    /// Every power with its multiples from 2 to 9, for base 10. `None` if they
+    /// are more than 16.
+    fn with_multiples(&self) -> Option<heapless::Vec<f32, 16>> {
+        let mut ticks = heapless::Vec::new();
+        // The multiples of a power below the range can be inside it
+        for exponent in Self::exponent_below(self.base, self.min)..=self.last {
+            for tick in (1..10).filter_map(|factor| self.tick(exponent, factor)) {
+                if ticks.last().is_none_or(|&last| last < tick) {
+                    ticks.push(tick).ok()?;
+                }
+            }
+        }
+        Some(ticks)
     }
 }
 
@@ -405,7 +562,11 @@ where
     fn format_value(&self, value: f32) -> heapless::String<16> {
         // Use default formatting for custom scales
         let mut s = heapless::String::new();
-        let _ = write!(s, "{value:.2}");
+        // Two decimals show nothing of a smaller value
+        let too_small = value != 0.0 && value.abs() < 0.0095;
+        if too_small || write!(s, "{value:.2}").is_err() {
+            return short_exponent(value);
+        }
         s
     }
 }

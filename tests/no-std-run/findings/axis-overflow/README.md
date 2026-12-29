@@ -1,9 +1,13 @@
 # Finding: `LinearAxis` overflows `i32`
 
-**State:** present on main (`51a4044`; `src/axes/linear.rs` is as at `faea42e`).
-Fixed by the unmerged branch `connected/01a2a5cf-463a-70c2-aa16-4d7930fbfd0f`
-(tip `5eb800e`, pull request #2196, approved in review and waiting for CI on
-2026-12-24). This directory holds no patch of its own.
+**State: fixed on `main`** by `f46631f` "fix: saturate linear axis pixel
+arithmetic". Checked on `d6257b8`: `check.sh` exits 0 (0 wrong, 0 unexpected,
+0 timeouts with all five backends), and the 11 tests of
+[`regression_test.rs`](regression_test.rs) pass in debug and release with the
+default features. This directory holds no patch.
+
+The fault was present on `51a4044` (`src/axes/linear.rs` as at `faea42e`). What
+follows describes it as it was then.
 
 ## The fault
 
@@ -15,6 +19,8 @@ The two label calls overflow in `embedded-graphics`, to which the library hands
 the position unchecked.
 
 ## The calls
+
+"Without checks" is the result before the fix.
 
 `V(l,t,w,h)` is a viewport rectangle; `axis(o)` is
 `LinearAxis::<f32, Rgb565>::new(0.0, 10.0, o, Left or Bottom)`. For drawing,
@@ -52,7 +58,7 @@ Why these are correct:
 
 All five maths backends (floating-point, libm, fixed-point, integer, CORDIC),
 on the host and on `thumbv6m-none-eabi` under QEMU `mps2-an385` (a Cortex-M3
-running Cortex-M0 code), with the same values on every one:
+running Cortex-M0 code), with the same values on every one, before the fix:
 
 - without checks: calls 1-4 and 6-9 are wrong; 5, 10 and 11 look right;
 - with checks: all 11 panic.
@@ -87,14 +93,15 @@ overflow in the file named there (the line may move).
 
 ## With the fix
 
-The `src/` changes of `5eb800e` since `d78bc10`, applied to a copy of `51a4044`:
-`check.sh <copy>` exits 0. All 11 calls are correct in both modes, on host and
+Before it landed, the `src/` changes of the fix on its review branch were applied
+to a copy of `51a4044`: `check.sh <copy>` exited 0. All 11 calls are correct in both modes, on host and
 target, with all five backends. Calls 1-3 return `i32::MAX`, call 4 returns
 -169093200, and calls 5-11 draw nothing.
 
 ## Coverage by the fix's tests
 
-Measured on the fix's `tests/robustness_axes.rs` (floating-point, debug build):
+Measured on `tests/robustness_axes.rs` of the fix as it was in review
+(floating-point, debug build):
 each call's site in `src/axes/linear.rs` was put back to plain `i32`, one at a
 time, and the tests run. For 10 and 11 the `draw_label` guard was removed for
 positive or for negative positions.

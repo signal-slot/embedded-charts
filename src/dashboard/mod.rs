@@ -4,6 +4,10 @@
 //! on a single display, perfect for creating comprehensive dashboards in embedded
 //! systems.
 //!
+//! On a display without a frame buffer, draw the panels through a
+//! [`PanelTarget`]: it writes the single pixels of chart lines as solid
+//! fills, with the same image.
+//!
 //! ## Example
 //!
 //! Drawing a chart into the panel needs the `line` feature (on by default):
@@ -39,10 +43,12 @@
 
 mod grid;
 mod layout;
+mod panel_target;
 mod simple;
 
 pub use grid::{GridLayout, GridPosition};
 pub use layout::{DashboardLayout, LayoutPreset};
+pub use panel_target::PanelTarget;
 pub use simple::{SimpleDashboard, MAX_DASHBOARD_CHARTS};
 
 #[cfg(test)]

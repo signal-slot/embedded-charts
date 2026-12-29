@@ -9,8 +9,9 @@ rustflags = ["-C", "link-arg=-Tlink.x"]
 [target.thumbv7em-none-eabihf]
 rustflags = ["-C", "link-arg=-Tlink.x"]
 
-[target."thumbv8m.main-none-eabi"]
-rustflags = ["-C", "link-arg=-Tlink.x"]
+# thumbv8m.main-none-eabi gets its linker script from build.rs: cargo 1.88.0
+# silently ignores a quoted target table whose name contains a dot, and the
+# image would be linked empty.
 
 # riscv-rt does not include memory.x itself: pass it before link.x.
 [target.riscv32imac-unknown-none-elf]

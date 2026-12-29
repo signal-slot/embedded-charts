@@ -1,0 +1,50 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 9367000..b036564 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -846,8 +846,10 @@ where
+     /// Draw area fill under the line.
+     ///
+     /// `screen_points` yields the line's points in screen coordinates; it
+-    /// is called once per pass, so no point buffer is needed. Each column
+-    /// is filled from the first segment (in line order) that spans it.
++    /// is called once per pass, so no point buffer is needed. Where the
++    /// line turns back in x, as a smoothed line between unevenly spaced
++    /// points can, it passes over a column more than once: the column is then
++    /// filled from the topmost pass.
+     fn draw_area_fill<D, F, I>(
+         margins: &Margins,
+         screen_points: F,
+@@ -912,23 +914,18 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
+-        // The line is connected, so the columns that its segments have
+-        // spanned so far are a range without gaps, `start..end`. What a
+-        // segment adds lies left or right of it, and it is the first segment
+-        // to span those columns, also where the line steps back in x.
+-        let (mut start, mut end) = (p1.x, p1.x);
++        // Every segment fills the columns it spans, but for the one where the
++        // segment before it ended. Where the line turns back in x, it passes
++        // over columns again, and the highest pass decides what shows.
++        let mut joint = None;
+         for p2 in points {
+-            let left = p1.x.min(p2.x);
+-            let right = p1.x.max(p2.x);
+             // Columns outside the chart area are never drawn: skip them.
+-            for x in left.max(area_left)..start.min(area_right.saturating_add(1)) {
+-                fill_column(x, Some((p1, p2)))?;
+-            }
+-            for x in end.max(area_left)..=right.min(area_right) {
+-                fill_column(x, Some((p1, p2)))?;
++            for x in p1.x.min(p2.x).max(area_left)..=p1.x.max(p2.x).min(area_right) {
++                if joint != Some(x) {
++                    fill_column(x, Some((p1, p2)))?;
++                }
+             }
+-            start = start.min(left);
+-            end = end.max(right.saturating_add(1));
++            joint = Some(p2.x);
+             p1 = p2;
+         }
+ 

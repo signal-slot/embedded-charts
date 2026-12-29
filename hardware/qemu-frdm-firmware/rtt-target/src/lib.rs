@@ -9,12 +9,23 @@ use cortex_m_semihosting::{debug, hprint, hprintln};
 /// What the "host" types. For each kernel scenario, its own switch off, then
 /// on; switches set for earlier scenarios stay on. `../expected.txt` lists the
 /// same variants in the same order, and `../check.sh` expects 25 runs of each.
+///
+/// Then, from `std` on, the chart commands, one line of 81 bytes (one more
+/// than the firmware accepts) and a command it must still answer. `../check.sh`
+/// lists this part again (`chart_commands`), in the same order.
 const COMMANDS: &[u8] = b"help\nlist\n\
 scn k_sqrt\nopt sqrt off\nrun 25\nopt sqrt on\nrun 25\n\
 scn k_sin\nopt sin off\nrun 25\nopt sin on\nrun 25\n\
 scn k_cos\nopt cos off\nrun 25\nopt cos on\nrun 25\n\
 scn k_line\nopt line off\nrun 25\nopt line on\nrun 25\n\
-scn k_rect\nopt rect off\nrun 25\nopt rect on\nrun 25\n";
+scn k_rect\nopt rect off\nrun 25\nopt rect on\nrun 25\n\
+std\n\
+run kind=line n=1\nrun kind=line n=256\nrun kind=bar n=256\n\
+run kind=pie n=16 radius=1\nrun kind=pie n=16 radius=32\n\
+scn line\nrun 2\n\
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\
+run kind=bar n=1\n";
 
 pub enum ChannelMode {
     BlockIfFull,
@@ -51,7 +62,17 @@ impl DownChannel {
             hprintln!("# commands done");
             debug::exit(debug::EXIT_SUCCESS);
         }
-        let n = rest.len().min(buf.len());
+        // At most up to the next LF, so that the firmware has answered one
+        // line before the next one is announced. The `# cmd:` lines tell
+        // `../check.sh` which command the following output belongs to.
+        let line = rest.split(|&b| b == b'\n').next().unwrap_or(rest);
+        if self.0 == 0 || COMMANDS[self.0 - 1] == b'\n' {
+            match core::str::from_utf8(line) {
+                Ok(s) => hprintln!("# cmd: {}", s),
+                Err(_) => debug::exit(debug::EXIT_FAILURE),
+            }
+        }
+        let n = rest.len().min(line.len() + 1).min(buf.len());
         buf[..n].copy_from_slice(&rest[..n]);
         self.0 += n;
         n

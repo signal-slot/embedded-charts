@@ -61,6 +61,8 @@ fn main() -> ChartResult<()> {
             .theme(common::WindowTheme::Default)
             .background(Rgb565::WHITE),
         move |display, viewport, _elapsed| {
+            common::draw_title(display, viewport, "Temperature Over Time", Rgb565::BLACK)?;
+
             // Use automatic legend layout
             layout::draw_chart_with_auto_legend(
                 |chart_area, display| chart.draw(&series, chart.config(), chart_area, display),

@@ -1,0 +1,341 @@
+diff --git a/src/axes/scale.rs b/src/axes/scale.rs
+index 4371e1e..4ffaf24 100644
+--- a/src/axes/scale.rs
++++ b/src/axes/scale.rs
+@@ -247,64 +247,94 @@ impl ScaleTransform for LogarithmicScale {
+ 
++    /// Ticks at the powers of the base
++    ///
++    /// Base 10 also gets the values 2 to 9 times each power below 1000, if all
++    /// of them fit. With more than 16 powers in the range the ticks are at every
++    /// second, third, ... power. The requested count is not used.
+     fn get_ticks(&self, _count: usize) -> ChartResult<heapless::Vec<f32, 16>> {
+-        let mut ticks = heapless::Vec::new();
+-
+-        // Generate ticks at powers of the base
+-        #[cfg(feature = "std")]
+-        let start_power = self.config.min.log(self.base).floor();
+-
+-        #[cfg(not(feature = "std"))]
+-        let start_power = self.config.min.log(self.base).floor();
++        let mut ticks: heapless::Vec<f32, 16> = heapless::Vec::new();
++        let (min, max) = (self.config.min, self.config.max);
++
++        // The powers of a base below 1 fall, so count them downwards
++        let sign = if self.base < 1.0 { -1.0 } else { 1.0 };
++        let power = |n: f32| self.base.powf(sign * n);
++        // Some maths backends give 1000.00006 for 10^3. A power at a limit must
++        // not be lost to that.
++        let at_limit = |value: f32| {
++            let inside = value.max(min).min(max);
++            if (value - inside).abs() < value * 1e-5 {
++                inside
++            } else {
++                value
++            }
++        };
++        // Adds a tick inside the range. It must be above the last one: with
++        // a base near 1 or an infinite limit two powers can be the same number. Returns false if there was no place for it.
++        let add = |ticks: &mut heapless::Vec<f32, 16>, tick: f32| {
++            let rises = ticks.last().is_none_or(|&previous| tick > previous);
++            !(rises && tick >= min && tick <= max) || ticks.push(tick).is_ok()
++        };
+ 
+-        let mut power = start_power;
++        // All loops count their rounds: exponents beyond 2^24, of a base near 1,
++        // do not change when 1 is added, and `last` can be infinite.
+ 
+-        // Generate up to 20 powers (to avoid infinite loop)
++        // The first and the last power inside the range. The logarithms are not
++        // exact either, so both searches begin outside.
++        let start = (sign * self.log_min).floor();
++        let mut first = start;
+         for _ in 0..20 {
+-            #[cfg(feature = "std")]
+-            let value = self.base.powf(power);
+-
+-            #[cfg(not(feature = "std"))]
+-            let value = self.base.powf(power);
+-
+-            if value > self.config.max * 1.1 {
+-                // Add small tolerance
++            if at_limit(power(first)) >= min {
+                 break;
+             }
+-
+-            if value >= self.config.min * 0.9 && value <= self.config.max * 1.1 {
+-                // Round to avoid floating point precision issues
+-                let rounded = if self.base == 10.0 {
+-                    // For base 10, round to nearest power
+-                    let log_val = value.log10();
+-                    if (log_val - log_val.round()).abs() < 0.01 {
+-                        10.0_f32.powf(log_val.round())
+-                    } else {
+-                        value
+-                    }
+-                } else {
+-                    value
+-                };
+-
+-                if rounded >= self.config.min && rounded <= self.config.max {
+-                    let _ = ticks.push(rounded);
+-                }
++            first += 1.0;
++        }
++        let mut last = first + (sign * self.log_max).floor() - start + 1.0;
++        for _ in 0..20 {
++            if at_limit(power(last)) <= max {
++                break;
+             }
++            last -= 1.0;
++        }
+ 
+-            // Add intermediate ticks for base 10 only if we have space
+-            // and the power is small enough to avoid too many ticks
+-            if self.base == 10.0 && !ticks.is_full() && power < 3.0 {
+-                for i in 2..10 {
+-                    if ticks.is_full() {
+-                        break;
+-                    }
+-                    let intermediate = value * (i as f32);
+-                    if intermediate > self.config.max {
++        if self.base == 10.0 {
++            let mut all_fit = true;
++            let mut n = start;
++            // Up to 20 powers before the first one, and 17 ticks do not fit
++            for _ in 0..40 {
++                if !all_fit || n > last {
++                    break;
++                }
++                let value = power(n);
++                // No intermediate values from 1000 on
++                let multiples = if n < 3.0 { 1..10 } else { 1..2 };
++                for i in multiples {
++                    let tick = if i == 1 {
++                        at_limit(value)
++                    } else {
++                        value * i as f32
++                    };
++                    if !add(&mut ticks, tick) {
++                        all_fit = false;
+                         break;
+                     }
+-                    if intermediate >= self.config.min {
+-                        let _ = ticks.push(intermediate);
+-                    }
+                 }
++                n += 1.0;
++            }
++            // Beside a single power, 16 of 17 ticks are better than one
++            if all_fit || first >= last {
++                return Ok(ticks);
+             }
++            ticks.clear();
++        }
+ 
+-            power += 1.0;
++        let mut stride = ((last - first + 1.0) / ticks.capacity() as f32).ceil();
++        if !stride.is_finite() {
++            stride = 1.0;
++        }
++        let mut n = first;
++        for _ in 0..ticks.capacity() {
++            if n > last {
++                break;
++            }
++            add(&mut ticks, at_limit(power(n)));
++            n += stride;
+         }
+diff --git a/tests/axis_log_ticks.rs b/tests/axis_log_ticks.rs
+new file mode 100644
+index 0000000..b7e80d7
+--- /dev/null
++++ b/tests/axis_log_ticks.rs
+@@ -0,0 +1,187 @@
++//! `LogarithmicScale::get_ticks` puts a tick on every power of the base inside
++//! the range, as long as they fit into its 16 places.
++
++#![cfg(any(
++    feature = "floating-point",
++    feature = "libm-math",
++    feature = "fixed-point",
++    feature = "integer-math",
++    feature = "cordic-math"
++))]
++
++use embedded_charts::axes::scale::{LogarithmicScale, ScaleConfig, ScaleTransform};
++
++const E: f32 = core::f32::consts::E;
++
++fn ticks(base: f32, min: f32, max: f32) -> Vec<f32> {
++    let scale = LogarithmicScale::new(ScaleConfig::new(min, max), base).unwrap();
++    scale.get_ticks(5).unwrap().to_vec()
++}
++
++/// The power functions of most maths backends are not exact.
++#[track_caller]
++fn assert_ticks(base: f32, min: f32, max: f32, want: &[f32]) {
++    let got = ticks(base, min, max);
++    assert!(
++        got.len() == want.len()
++            && got
++                .iter()
++                .zip(want)
++                .all(|(a, b)| (a / b - 1.0).abs() < 1e-5),
++        "base {base}, {min:e}..{max:e}: got {got:?}, want {want:?}"
++    );
++    assert!(got.iter().all(|tick| (min..=max).contains(tick)));
++}
++
++fn power(base: f32, n: i32) -> f32 {
++    // The nearest `f32` also for 10^-3
++    if base == 10.0 {
++        format!("1e{n}").parse().unwrap()
++    } else {
++        f64::from(base).powi(n) as f32
++    }
++}
++
++/// `10^from..10^to` with all values 2 to 9 times a power below 1000.
++fn with_intermediates(from: i32, to: i32) -> Vec<f32> {
++    let mut want = Vec::new();
++    for n in from..to {
++        let last = if n < 3 { 9 } else { 1 };
++        want.extend((1..=last).map(|i| i as f32 * power(10.0, n)));
++    }
++    want.push(power(10.0, to));
++    want
++}
++
++#[test]
++fn every_decade_has_a_tick() {
++    assert_ticks(10.0, 1.0, 1000.0, &[1.0, 10.0, 100.0, 1000.0]);
++    assert_ticks(10.0, 1.0, 1e4, &[1.0, 10.0, 100.0, 1e3, 1e4]);
++    assert_ticks(10.0, 0.01, 50.0, &[0.01, 0.1, 1.0, 10.0]);
++    for from in -6..=1 {
++        for to in from + 2..=from + 9 {
++            let want: Vec<f32> = (from..=to).map(|n| power(10.0, n)).collect();
++            assert_ticks(10.0, power(10.0, from), power(10.0, to), &want);
++        }
++    }
++}
++
++#[test]
++fn more_than_16_powers_are_thinned_evenly() {
++    // 30 powers of 2, 21 of e and 77 of 10
++    let every = |base, step: usize, from: i32, to: i32| -> Vec<f32> {
++        (from..=to).step_by(step).map(|n| power(base, n)).collect()
++    };
++    assert_ticks(2.0, 1.0, 1e9, &every(2.0, 2, 0, 29));
++    assert_ticks(2.0, 0.001, 1e6, &every(2.0, 2, -9, 19));
++    assert_ticks(E, 1.0, 1e9, &every(E, 2, 0, 20));
++    assert_ticks(10.0, 1e-37, 3e38, &every(10.0, 5, -37, 38));
++}
++
++#[test]
++fn the_powers_of_a_base_below_one_rise_too() {
++    assert_ticks(0.5, 1.0, 40.0, &[1.0, 2.0, 4.0, 8.0, 16.0, 32.0]);
++}
++
++/// Some backends give 0.00099999993 for 10^-3 or 1000.00006 for 10^3.
++#[test]
++fn a_power_at_a_limit_is_kept() {
++    for (base, lowest, highest) in [(10.0, -9, 9), (2.0, -20, 20), (E, -20, 20)] {
++        for n in lowest..highest {
++            let (min, max) = (power(base, n), power(base, n + 1));
++            let got = ticks(base, min, max);
++            // Inside the range a backend's own value of the power stays
++            let ends =
++                (got[0] / min - 1.0).abs() < 1e-5 && (got[got.len() - 1] / max - 1.0).abs() < 1e-5;
++            assert!(ends, "base {base}, {min:e}..{max:e}: got {got:?}");
++        }
++    }
++}
++
++/// Passes without the change to `get_ticks` too: these ticks must stay.
++#[test]
++fn ticks_that_fit_do_not_change() {
++    let up_to_50 = [1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 20., 30., 40., 50.];
++    assert_ticks(10.0, 1.0, 50.0, &up_to_50);
++    assert_ticks(10.0, 10.5, 95.0, &[20., 30., 40., 50., 60., 70., 80., 90.]);
++    assert_ticks(10.0, 3.0, 8.5, &[3., 4., 5., 6., 7., 8.]);
++    assert_ticks(
++        10.0,
++        0.25,
++        4.5,
++        &[0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1., 2., 3., 4.],
++    );
++    // One decade with its intermediate values, then the powers above it
++    for to in 3..=9 {
++        assert_ticks(
++            10.0,
++            99.0,
++            1.1 * power(10.0, to),
++            &with_intermediates(2, to),
++        );
++    }
++    // 16 ticks: the list is exactly full
++    let two_to_eighty: Vec<f32> = with_intermediates(0, 2)[1..17].to_vec();
++    assert_ticks(10.0, 1.5, 85.0, &two_to_eighty);
++    // Other bases have powers only
++    let of_two: Vec<f32> = (0..16).map(|n| power(2.0, n)).collect();
++    assert_ticks(2.0, 0.9, 40_000.0, &of_two);
++    assert_ticks(E, 0.9, 25.0, &[1.0, E, E * E, E * E * E]);
++}
++
++/// 2..90 has 17 ticks. Its only power would be a lone tick at 10, so it keeps
++/// the first 16 as before.
++#[test]
++fn a_range_with_one_power_keeps_16_ticks() {
++    assert_ticks(10.0, 1.5, 95.0, &with_intermediates(0, 2)[1..17]);
++    assert_ticks(10.0, 15.0, 950.0, &with_intermediates(1, 3)[1..17]);
++}
++
++#[test]
++fn extreme_ranges_have_few_ticks_in_order() {
++    for base in [10.0, 2.0, E, 0.5, 1.5, 1e30, f32::MAX] {
++        for (min, max) in [
++            (f32::MIN_POSITIVE, f32::MAX),
++            (1.0, 1.0f32.next_up()),
++            (3e37, f32::MAX),
++        ] {
++            let got = ticks(base, min, max);
++            assert!(got.iter().all(|tick| (min..=max).contains(tick)));
++            assert!(got.windows(2).all(|pair| pair[0] < pair[1]));
++        }
++    }
++}
++
++/// The powers of a base near 1 have exponents beyond 2^24, which do not change
++/// when 1 is added: a loop up to the last one never ends. Below an infinite limit
++/// the powers end in equal infinite values. The calls run in a thread, so that
++/// this test fails instead of hanging.
++#[test]
++fn bases_near_one_and_infinite_limits_return() {
++    let (sender, receiver) = std::sync::mpsc::channel();
++    std::thread::spawn(move || {
++        let mut ranges = Vec::new();
++        for base in [1.0000033, 1.0000037, 1.0f32.next_up(), 1.0f32.next_down()] {
++            for min in [1e-37f32, 1e-30, 0.5, 1.0, 1e30] {
++                ranges.extend([(base, min, min * 1.0000001), (base, min, min * 10.0)]);
++            }
++        }
++        for base in [10.0, 2.0, 0.5, 1.0000033] {
++            ranges.extend([1e-30, 1.0, 1e5, 1e38].map(|min| (base, min, f32::INFINITY)));
++        }
++        for (base, min, max) in ranges {
++            // `new` may refuse such a scale
++            let Ok(scale) = LogarithmicScale::new(ScaleConfig::new(min, max), base) else {
++                continue;
++            };
++            let got = scale.get_ticks(5).unwrap();
++            let in_order = got.windows(2).all(|pair| pair[0] < pair[1]);
++            if !in_order || !got.iter().all(|tick| (min..=max).contains(tick)) {
++                panic!("base {base}, {min:e}..{max:e}: got {got:?}");
++            }
++        }
++        sender.send(()).unwrap();
++    });
++    let finished = receiver.recv_timeout(std::time::Duration::from_secs(20));
++    assert!(finished.is_ok(), "get_ticks: {finished:?}");
++}

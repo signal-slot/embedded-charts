@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Link every Rust block of README.md, docs/MIGRATION.md and the crate
-# documentation of src/lib.rs for thumbv6m-none-eabi: each in its own no_std
-# crate, without std and without a global allocator.
+# Link every Rust block of README.md, docs/DISPLAYS.md, docs/MIGRATION.md and the
+# crate documentation of src/lib.rs for thumbv6m-none-eabi: each in its own
+# no_std crate, without std and without a global allocator.
 #
 #   check.sh [TREE]       check the files of TREE (default: this repository)
 #   check.sh --patched    check a copy of HEAD with the patches of patches/

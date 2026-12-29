@@ -42,7 +42,7 @@ screen. `On` and `Off` are `BinaryColor::On` and `BinaryColor::Off`.
 | Box plot | `.box_color(On)`, `.median_color(Off)`, `.whisker_color(On)`, `.cap_width(3)`, `.margins(Margins::all(1))` |
 | Error bars | `.color(On)`, `.cap_width(3)`, `.margins(Margins::all(1))` |
 | Heatmap | a ramp with `add_stop(0.0, Off)` and `add_stop(0.5, On)`, and `.cell_gap(1)`. It shows only which half of the range a value is in |
-| Pie | `.colors(&[On, Off])`, `.radius(h / 2 - 1)` for a display `h` pixels high, no title. Draw a 1 pixel circle round it with embedded-graphics, so that dark slices have an edge |
+| Pie | `.colors(&[On, Off])`, `.radius(h.min(w) / 2 - 1)` for a display `w` pixels wide and `h` high, no title. Draw a 1 pixel circle round it with embedded-graphics, so that dark slices have an edge |
 | Donut | as pie, and `.donut_percentage(50)`, `.background_color(Off)` |
 
 Pie, donut and heatmap give only a rough shape on a 1-bit display. A line or bar
@@ -84,22 +84,25 @@ chart.draw(&data, &config, area, display)
 
 ### Text
 
-**Axis labels and legend text are always black**, whatever colour their style
-asks for. A pie chart title is black too, unless the chart's background colour
-is black (`Off`); then it is white. Below about 64 rows, leave out titles (they
-take 30 rows) and legends, and write one or two values yourself.
+**Axis labels and legend text are black (`Off`) unless you set a colour**: axis
+labels take that of their `LabelStyle`, and a legend renderer's `render` takes
+the legend's `style.text.color`. The renderers' `draw_label` and `render_entry`
+take no style and draw black. A pie chart title is black too, unless the chart's
+background colour is black (`Off`); then it is white. Below about 64 rows, leave
+out titles (they take 30 rows) and legends, and write one or two values yourself.
 
 For example, give a line chart `Margins::new(1, 1, 1, 18)` and write the largest
 and smallest value with embedded-graphics' `FONT_4X6` and `On`, at `(0, 6)` and
 `(0, h - 1)`.
 
-To use the library's axes, light the screen and draw everything else dark:
+The library's axes can be drawn lit on dark or dark on lit: set the colours of
+their lines, ticks and labels. This example lights the screen and draws
+everything else dark:
 
 ```rust
 let area = display.bounding_box();
 let tall = area.size.height > 32;
-// Labels are always black (`Off`), so the screen is lit and the rest
-// is drawn dark.
+// The screen is lit and everything else is drawn dark (`Off`).
 let style = AxisStyle::new()
     .with_axis_line(LineStyle::solid(Off))
     .with_major_ticks(TickStyle::new(Off, 2))

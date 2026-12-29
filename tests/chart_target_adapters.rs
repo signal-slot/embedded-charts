@@ -635,7 +635,6 @@ adapter_tests!(
 adapter_tests!(
     #[cfg(feature = "scatter")]
     scatter_connected,
-    ignore clipped: #[ignore = "known: a connection segment with both ends more than 10 px outside the target is skipped even when it crosses it"],
     |vp, t| {
         use embedded_charts::chart::{ConnectionStyle, LinePattern, PointShape, ScatterChart};
         ScatterChart::<Rgb565>::builder()
