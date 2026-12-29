@@ -50,6 +50,7 @@ branches=(
     "line-stack|connected/01a2b84f-43c5-7700-af64-98fafcc19f54|6e27ca0"
     "package-deps|connected/01a2b5f9-efb7-7134-94cd-3f0cecebd44c|aacf354"
     "aa-sqrt|connected/01a2b8fc-ca79-7073-9489-4a76aee919c0|5e29aeb"
+    "line-runs|connected/01a2b963-7081-777a-b33e-274a896a618d|0389f4f"
 )
 
 # step | how | where it is stored | file | texts | sign that it is in the start commit | texts after line-stack
@@ -161,6 +162,7 @@ steps=(
     "82 guide examples/simple_bar_chart.rs|patch|main|$guide/examples-simple_bar_chart.rs.patch|-|examples/simple_bar_chart.rs:This is a host program"
     "83 guide examples/simple_line_chart.rs|patch|main|$guide/examples-simple_line_chart.rs.patch|-|examples/simple_line_chart.rs:This is a host program"
     "84 guide examples/simple_pie_chart.rs|patch|main|$guide/examples-simple_pie_chart.rs.patch|-|examples/simple_pie_chart.rs:This is a host program"
+    "85 line-runs|patch -tests/chart_draw_call_counts.rs -tests/line_thin_segments.rs -tests/smoothed_line_draw_calls.rs|line-runs|$findings/line-runs/line-runs.patch|line-runs.on-late-order.patch|src/chart/line.rs:let (mut first, mut last) = (at, at);"
 )
 
 # SHA-256 of the texts here: damage in an added line would still apply. After an
@@ -174,6 +176,7 @@ declare -A sums=(
     [aa-sqrt.on-late-order.patch]=df929dec4e18c528e81481a278bb40418fb36a5c3d57e4a34099d9d75aa0aeef
     [grid-inside-area.on-grid-cost.patch]=6b15287ffda0883e4d01abbe85d2e15fe7c45e60b25a6d15afc9278b9c2d1aff
     [line-area-fill-one-pass.on-smooth-fill-holes.patch]=bcf6ea7e19cb6231acf43bd0c920ff55c9aad4272a0cc709a304763f1396a363
+    [line-runs.on-late-order.patch]=840a6f81746cb001c853a6d696602f4a3cbdd4b9294899bc9ce073338bd077e8
     [line-joints.on-line-stack.patch]=c43c2f64ccbd08f3fe5b3ecd7f6211d2cfda62a6ac7c3af43d87ac87627df0a1
     [line-stack.on-repeated-point.patch]=ea5f36c1336655b95299f759c4a3a30bba2dd28bc17c47cd017fabc76084ca78
     [pie-cost.on-thin-slices.patch]=8a9db35b5941257f087f94dafe45b9cec8c481ee48be05bf4cdbd9f4e74b1217
