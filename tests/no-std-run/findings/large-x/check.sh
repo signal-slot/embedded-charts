@@ -2,7 +2,7 @@
 # Runs the large-x finding with all five maths backends and compares the limits
 # with those in README.md. Host only; no std/alloc/no_std in the library.
 #
-#   check.sh           about 3 minutes (the f32 backends draw 16.8 million frames)
+#   check.sh           about 3 minutes (each backend draws 16.8 million frames)
 #
 # LARGE_X_TIMEOUT: time limit of each run in seconds (default 900).
 set -euo pipefail
@@ -18,8 +18,8 @@ expected() {
         floating-point) echo "FloatingPointBackend 16777216 16777217" ;;
         libm-math) echo "LibmBackend 16777216 16777217" ;;
         cordic-math) echo "CordicBackend 16777216 16777217" ;;
-        fixed-point) echo "FixedPointBackend 32768 32769" ;;
-        integer-math) echo "IntegerBackend 134218 134219" ;;
+        fixed-point) echo "FixedPointBackend 16777216 16777217" ;;
+        integer-math) echo "IntegerBackend 16777216 16777217" ;;
     esac
 }
 

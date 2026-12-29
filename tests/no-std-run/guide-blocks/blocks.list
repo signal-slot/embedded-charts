@@ -10,6 +10,9 @@
 # - `BEFORE` instead of features leaves the block out: it shows removed API. The
 #   line above such a block must be `Before:`.
 #
+# The blocks of docs/DISPLAYS.md are fragments: blocks.py puts `display`,
+# `data`, `value` and the imports in front of each.
+#
 # A block that is not listed is tried with every chart feature and no call. An
 # entry without a block is a failure.
 
@@ -29,6 +32,11 @@ README.md | Real-time Data Streaming | 1 | line,animations | streaming_dashboard
 README.md | Multi-Chart Dashboard | 1 | line,bar,pie | create_multi_chart_dashboard(&mut display)?;
 README.md | Custom Styling and Themes | 1 | line | themed_charts()?;
 README.md | 🛡️ Error Handling & Debugging | 1 | line | robust_chart_creation();
+
+docs/DISPLAYS.md | Small and monochrome displays | 1 | line | -
+docs/DISPLAYS.md | Small and monochrome displays | 2 | gauge | -
+docs/DISPLAYS.md | Text | 1 | line | -
+docs/DISPLAYS.md | E-paper | 1 | line | -
 
 src/lib.rs | Line Charts | 1 | line | -
 src/lib.rs | Bar Charts | 1 | bar | -

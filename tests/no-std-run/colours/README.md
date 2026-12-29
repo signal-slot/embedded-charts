@@ -76,7 +76,6 @@ drawing is not run here.
   them disappear on a one-bit display.
 - The layer colours of the stacked charts are `Rgb565` in the public API and are
   converted while drawing.
-- Axis labels and legend text are drawn in `Rgb565::BLACK` whatever the label
-  and text styles say, so they are invisible on a black (`Off`) background. The
-  `axes` and `legend` cases therefore draw dark on light paper.
+- The `axes` and `legend` cases draw their labels and text in the colour type's
+  default, black, on light paper. Other label and text colours are not tried.
 - A match shows that host and emulator agree, not that the picture is right.

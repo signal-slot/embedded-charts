@@ -3,7 +3,7 @@
 //! This module provides various interpolation algorithms optimized for embedded systems:
 //! - Cubic spline (local cubic Hermite) interpolation for smooth curves
 //! - Catmull-Rom spline for balanced smoothness and control
-//! - Bezier curve interpolation for artistic control
+//! - Bezier curve interpolation that never overshoots the data
 //! - Linear interpolation as a fallback
 //!
 //! All algorithms are designed to work with the no_std environment and use
@@ -14,6 +14,15 @@ use crate::error::{ChartError, ChartResult};
 use heapless::Vec;
 
 /// Maximum number of interpolated points that can be generated
+///
+/// The limit of [`CurveInterpolator::interpolate`]. A curve has
+/// `segments * max(subdivisions, 1) + 1` points, where an open curve through
+/// `n` points has `n - 1` segments and a closed one has `n`. With the default
+/// 8 subdivisions, 64 points fit in an open curve. A longer curve is not cut:
+/// the result is [`ChartError::MemoryFull`].
+///
+/// [`InterpolationIter`] stores no points and has no limit. `CurveChart` draws
+/// from a series of 256 points, so its limit is 256, not this one.
 pub const MAX_INTERPOLATED_POINTS: usize = 512;
 
 /// Type of curve interpolation to use
@@ -33,7 +42,22 @@ pub enum InterpolationType {
     CubicSpline,
     /// Catmull-Rom spline - smooth curves with local control
     CatmullRom,
-    /// Bezier curve approximation - artistic smooth curves
+    /// Bezier curve - smooth curves through all points that never overshoot
+    ///
+    /// One cubic Bezier segment between each pair of points. Its inner control
+    /// points lie on the tangents at both ends, a third of the tangent away;
+    /// [`InterpolationConfig::tension`] blends from the straight line (`0.0`)
+    /// to these tangents (`1.0`).
+    ///
+    /// The tangent at a point is computed for x and y separately: half the
+    /// distance between its neighbours, but at most twice the step to either of
+    /// them, and 0 where the coordinate turns back or stands still. The ends of
+    /// an open curve use the step of their segment. Therefore
+    ///
+    /// - scaling x or y of the data scales the curve in the same way,
+    /// - each segment stays in the box spanned by its two points, and x never
+    ///   runs backwards when the points are sorted by x,
+    /// - data on a straight line stays on it.
     Bezier,
 }
 
@@ -55,8 +79,9 @@ pub struct InterpolationConfig {
     /// - [`InterpolationType::CatmullRom`]: scales the tangents by
     ///   `1 - tension`. `0.5` is the standard Catmull-Rom curve, `1.0`
     ///   connects the points with straight lines.
-    /// - [`InterpolationType::Bezier`]: how far each segment bulges to the
-    ///   side; here `0.0` gives straight lines and `1.0` the largest bulge.
+    /// - [`InterpolationType::Bezier`]: how far each segment bends away from
+    ///   the straight line; here `0.0` gives straight lines and `1.0` the
+    ///   roundest curve.
     /// - [`InterpolationType::Linear`] and [`InterpolationType::CubicSpline`]
     ///   do not use it.
     pub tension: f32,
@@ -117,11 +142,16 @@ impl InterpolationConfig {
 
     /// Tension limited to `0.0..=1.0`; NaN counts as `0.0`.
     fn clamped_tension(&self) -> f32 {
-        if self.tension.is_nan() {
-            0.0
-        } else {
-            self.tension.clamp(0.0, 1.0)
-        }
+        clamp_unit(self.tension)
+    }
+}
+
+/// `value` limited to `0.0..=1.0`; NaN counts as `0.0`.
+fn clamp_unit(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
     }
 }
 
@@ -148,6 +178,11 @@ impl CurveInterpolator {
     ///
     /// # Returns
     /// A vector of interpolated points that form a smooth curve
+    ///
+    /// # Errors
+    /// * [`ChartError::InsufficientData`] for fewer than two points
+    /// * [`ChartError::MemoryFull`] if the curve has more than
+    ///   [`MAX_INTERPOLATED_POINTS`] points; no part of it is returned
     pub fn interpolate(
         points: &[Point2D],
         config: &InterpolationConfig,
@@ -165,9 +200,9 @@ impl CurveInterpolator {
     /// `smoothing_factor`, clamped to `0.0..=1.0`. The first and last point,
     /// and every point of a slice shorter than three, are returned unchanged.
     ///
-    /// A factor of 0 (also a negative one) returns the point unchanged,
-    /// whatever its neighbours are. With a larger factor a NaN or infinite
-    /// neighbour carries over into the result.
+    /// A factor of 0 (also a negative one or NaN, which count as 0) returns the
+    /// point unchanged, whatever its neighbours are. With a larger factor a NaN
+    /// or infinite neighbour carries over into the result.
     pub fn smooth_point(
         points: &[Point2D],
         index: usize,
@@ -187,7 +222,7 @@ impl CurveInterpolator {
         let next = points[index + 1];
 
         // Apply smoothing using weighted average
-        let factor = smoothing_factor.clamp(0.0, 1.0);
+        let factor = clamp_unit(smoothing_factor);
         let smoothed_x = curr.x * (1.0 - factor) + (prev.x + next.x) * 0.5 * factor;
         let smoothed_y = curr.y * (1.0 - factor) + (prev.y + next.y) * 0.5 * factor;
 
@@ -241,7 +276,8 @@ impl CurveInterpolator {
 /// order), one at a time, without the 4 KiB result buffer. The iterator keeps
 /// a slice reference and a few counters; the sliding window of at most four
 /// input points is read from the slice on demand, so its state does not grow
-/// with the number of input or output points.
+/// with the number of input or output points. There is no limit on the number
+/// of points it yields, so [`MAX_INTERPOLATED_POINTS`] does not apply.
 ///
 /// Supported methods: [`InterpolationType::Linear`],
 /// [`InterpolationType::CatmullRom`] and [`InterpolationType::Bezier`].
@@ -362,8 +398,18 @@ impl<'a> InterpolationIter<'a> {
                 let p0 = self.points[i];
                 let p1 = self.points[i + 1];
                 let h = p1.x - p0.x;
-                let m0 = h * spline_slope(self.points, i);
-                let m1 = h * spline_slope(self.points, i + 1);
+                // After a tiny step in x the slope can be so steep that it
+                // overflows over this segment; like a repeated x it is 0 then.
+                let tangent = |i| {
+                    let m = h * spline_slope(self.points, i);
+                    if m.is_finite() {
+                        m
+                    } else {
+                        0.0
+                    }
+                };
+                let m0 = tangent(i);
+                let m1 = tangent(i + 1);
                 let t2 = t * t;
                 let t3 = t2 * t;
                 // Cubic Hermite basis functions
@@ -405,19 +451,27 @@ impl<'a> InterpolationIter<'a> {
                 Point2D::new(x, y)
             }
             InterpolationType::Bezier => {
-                let p0 = self.points[i];
+                let p1 = self.points[i];
                 let p2 = self.point_after(1);
-                let mid_x = (p0.x + p2.x) * 0.5;
-                let mid_y = (p0.y + p2.y) * 0.5;
-                let offset_x = (p2.y - p0.y) * self.tension * 0.2;
-                let offset_y = (p0.x - p2.x) * self.tension * 0.2;
-                let p1 = Point2D::new(mid_x + offset_x, mid_y + offset_y);
-                let one_minus_t = 1.0 - t;
-                let t2 = t * t;
-                let one_minus_t2 = one_minus_t * one_minus_t;
-                let x = one_minus_t2 * p0.x + 2.0 * one_minus_t * t * p1.x + t2 * p2.x;
-                let y = one_minus_t2 * p0.y + 2.0 * one_minus_t * t * p1.y + t2 * p2.y;
-                Point2D::new(x, y)
+                // An open curve has no neighbour before its first and after
+                // its last point.
+                let p0 = match i.checked_sub(1) {
+                    Some(before) => Some(self.points[before]),
+                    None if self.closed => self.points.last().copied(),
+                    None => None,
+                };
+                let p3 = if self.closed || i + 2 < self.points.len() {
+                    Some(self.point_after(2))
+                } else {
+                    None
+                };
+                let axis = |p0: Option<f32>, p1, p2, p3: Option<f32>| {
+                    bezier_coordinate([p0, p3], p1, p2, self.tension, t)
+                };
+                Point2D::new(
+                    axis(p0.map(|p| p.x), p1.x, p2.x, p3.map(|p| p.x)),
+                    axis(p0.map(|p| p.y), p1.y, p2.y, p3.map(|p| p.y)),
+                )
             }
             InterpolationType::Linear => {
                 let p0 = self.points[i];
@@ -452,6 +506,47 @@ fn spline_slope(points: &[Point2D], i: usize) -> f32 {
         (Some((h0, s0)), Some((h1, s1))) => s0 + (s1 - s0) * (h0 / (h0 + h1)),
         (Some((_, slope)), None) | (None, Some((_, slope))) => slope,
         (None, None) => 0.0,
+    }
+}
+
+/// One coordinate of the Bezier segment from `p1` to `p2` at `t`;
+/// `neighbours` are the points before `p1` and after `p2`, if there are any.
+///
+/// The rule is documented at [`InterpolationType::Bezier`].
+fn bezier_coordinate(neighbours: [Option<f32>; 2], p1: f32, p2: f32, tension: f32, t: f32) -> f32 {
+    let step = p2 - p1;
+    let [m1, m2] = [
+        neighbours[0].map_or(step, |p0| bezier_tangent(p1 - p0, step)),
+        neighbours[1].map_or(step, |p3| bezier_tangent(step, p3 - p2)),
+    ];
+    // The cubic Bezier curve with the control points p1 + a / 3 and p2 - b / 3,
+    // where a and b lead from `step` to the tangents by `tension`, written as
+    // the straight line plus the bend.
+    let s = 1.0 - t;
+    let bend = s * t * (s * (m1 - step) - t * (m2 - step));
+    let value = p1 + (t * step + tension * bend);
+    // Rounding must not leave the segment either. A NaN stays one.
+    let (low, high) = if p1 <= p2 { (p1, p2) } else { (p2, p1) };
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
+/// Tangent between two steps of one coordinate: their mean, limited to twice
+/// the smaller one, or 0 if they do not go the same way. Tangents of at most
+/// three times the step keep a cubic segment monotone.
+fn bezier_tangent(before: f32, after: f32) -> f32 {
+    let mean = 0.5 * (before + after);
+    if before > 0.0 && after > 0.0 {
+        mean.min(2.0 * before).min(2.0 * after)
+    } else if before < 0.0 && after < 0.0 {
+        mean.max(2.0 * before).max(2.0 * after)
+    } else {
+        0.0
     }
 }
 

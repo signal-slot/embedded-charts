@@ -84,22 +84,25 @@ chart.draw(&data, &config, area, display)
 
 ### Text
 
-**Axis labels and legend text are always black**, whatever colour their style
-asks for. A pie chart title is black too, unless the chart's background colour
-is black (`Off`); then it is white. Below about 64 rows, leave out titles (they
-take 30 rows) and legends, and write one or two values yourself.
+**Axis labels and legend text are black (`Off`) unless you set a colour**: axis
+labels take that of their `LabelStyle`, and a legend renderer's `render` takes
+the legend's `style.text.color`. The renderers' `draw_label` and `render_entry`
+take no style and draw black. A pie chart title is black too, unless the chart's
+background colour is black (`Off`); then it is white. Below about 64 rows, leave
+out titles (they take 30 rows) and legends, and write one or two values yourself.
 
 For example, give a line chart `Margins::new(1, 1, 1, 18)` and write the largest
 and smallest value with embedded-graphics' `FONT_4X6` and `On`, at `(0, 6)` and
 `(0, h - 1)`.
 
-To use the library's axes, light the screen and draw everything else dark:
+The library's axes can be drawn lit on dark or dark on lit: set the colours of
+their lines, ticks and labels. This example lights the screen and draws
+everything else dark:
 
 ```rust
 let area = display.bounding_box();
 let tall = area.size.height > 32;
-// Labels are always black (`Off`), so the screen is lit and the rest
-// is drawn dark.
+// The screen is lit and everything else is drawn dark (`Off`).
 let style = AxisStyle::new()
     .with_axis_line(LineStyle::solid(Off))
     .with_major_ticks(TickStyle::new(Off, 2))

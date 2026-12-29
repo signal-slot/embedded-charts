@@ -49,19 +49,24 @@ panic | hang | checksum | missing) features+=,selftest-$NOBACKEND_SELFTEST ;;
 *) setup_error "unknown NOBACKEND_SELFTEST=$NOBACKEND_SELFTEST" ;;
 esac
 
-echo "== maths backend features (cargo tree -e features)"
+echo "== maths backend features (cargo tree -f '{lib} {f}')"
 for t in "$host" "$target"; do
-    tree=$(cargo tree --manifest-path "$manifest" --locked -e features,normal \
-        --target "$t" --features "$features") || setup_error "cargo tree failed for $t"
-    # A tree without this line would make the search below pass for nothing.
-    grep -q 'embedded-charts feature "line"' <<<"$tree" ||
+    # `-e features` would leave out the features that this crate's own
+    # [features] table switches on.
+    tree=$(cargo tree --manifest-path "$manifest" --locked -e normal \
+        --target "$t" --features "$features" --prefix none -f '{lib} {f}') ||
+        setup_error "cargo tree failed for $t"
+    # The whole name: another package may begin with embedded_charts.
+    enabled=$(sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' <<<"$tree" | tr ',' '\n' | sort -u)
+    # A tree without this feature would make the search below pass for nothing.
+    grep -qx line <<<"$enabled" ||
         setup_error "cargo tree does not list the features of embedded-charts"
     # Only embedded-charts' own features count: embedded-graphics depends on
     # micromath itself, which gives the charts no backend. The last four names
     # are the features of the optional backend crates.
-    active=$(grep -oE 'embedded-charts feature "(floating-point|libm-math|fixed-point|integer-math|cordic-math|std|no_std|micromath|libm|fixed|cordic)"' <<<"$tree" | sort -u || true)
+    active=$(grep -xE 'floating-point|libm-math|fixed-point|integer-math|cordic-math|std|no_std|micromath|libm|fixed|cordic' <<<"$enabled" || true)
     if [ -n "$active" ]; then
-        printf '%s\n' "$active"
+        while read -r name; do echo "embedded-charts feature \"$name\""; done <<<"$active"
         echo "DIFF $t: a maths backend is active"
         exit 1
     fi

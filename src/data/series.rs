@@ -494,24 +494,33 @@ where
     }
 
     /// Calculate combined bounds for all series
+    ///
+    /// Series without a usable point (empty, or only points with a NaN
+    /// coordinate) are skipped. Returns [`DataError::InsufficientData`] only
+    /// if no series has one.
     pub fn combined_bounds(&self) -> DataResult<DataBounds<T::X, T::Y>>
     where
         T: DataPoint + Clone,
         T::X: PartialOrd + Copy,
         T::Y: PartialOrd + Copy,
     {
-        if self.series.is_empty() {
-            return Err(DataError::InsufficientData);
+        let mut combined: Option<DataBounds<T::X, T::Y>> = None;
+
+        for series in &self.series {
+            match series.bounds() {
+                Ok(bounds) => {
+                    combined = Some(match combined {
+                        Some(previous) => previous.merge(&bounds),
+                        None => bounds,
+                    });
+                }
+                // No usable point in this series.
+                Err(DataError::InsufficientData) => {}
+                Err(error) => return Err(error),
+            }
         }
 
-        let mut combined_bounds = self.series[0].bounds()?;
-
-        for series in self.series.iter().skip(1) {
-            let series_bounds = series.bounds()?;
-            combined_bounds = combined_bounds.merge(&series_bounds);
-        }
-
-        Ok(combined_bounds)
+        combined.ok_or(DataError::InsufficientData)
     }
 
     /// Clear all series
