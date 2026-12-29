@@ -8,6 +8,14 @@ expected values? This check runs it on an emulated Cortex-M33 (QEMU
 **A pass is not an on-board result.** The `cycles` and `stack` values printed
 in the emulator are not measurements.
 
+`k_line` and `k_rect` compute the same checksum with their switch off and on, so
+checksums cannot show a switch that has no effect. QEMU therefore runs with
+`-icount shift=6`, which makes `cycles` follow executed instructions, and for
+such a kernel the lowest off and on counts must be more than 2 % apart. The
+counts are not measurements: they say nothing about the speed on a board, or
+which of the two is faster there. A difference shows only that the two paths
+are not the same, not that the `on` path is the intended one.
+
 ## Run
 
 ```sh
@@ -16,10 +24,11 @@ in the emulator are not measurements.
 ```
 
 Needs `qemu-system-arm` and the Rust target `thumbv8m.main-none-eabi`
-(`rustup target add thumbv8m.main-none-eabi`). Exit status: 0 everything
-matches; 1 a wrong value, a missing or extra run or answer, a `stack=` value
-missing or over the limit, an unexpected `ERR`, `PANIC`, `HARDFAULT`, a timeout,
-or a build or QEMU failure; 2 a tool is missing.
+(`rustup target add thumbv8m.main-none-eabi`), and Python 3.11 or later. Exit status: 0 everything
+matches; 1 a wrong value, a missing or extra run or answer, a switch without
+effect, a `stack=` value missing or over the limit, an unexpected `ERR`,
+`PANIC`, `HARDFAULT`, a timeout, a build setting that differs from the firmware's, or a
+build or QEMU failure; 2 a tool is missing.
 
 `LOG=<file> ./check.sh` saves the emulator's output, and
 `./check.sh --compare <file>` compares a saved log again without building the
@@ -49,10 +58,13 @@ Different:
   covered.
 - The `shield` feature is declared but not built.
 
-`Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo/config.toml` are copies.
-When the firmware's dependencies, features, profile or flags change, change
-them here too; `check.sh` does not compare them. For the lock file, copy
-`../frdm-mcxa153/Cargo.lock` here and run `cargo build --release` once.
+`Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo/config.toml` are copies, and
+`check.sh` first runs [`settings-check.sh`](settings-check.sh), which names each
+difference from the firmware's settings. Change the copy here to follow the
+firmware (the allowed differences are listed in the script). For a `Cargo.lock`
+difference, for example after a version bump of embedded-charts, run
+`cargo build --release` in `../frdm-mcxa153` if its own lock is out of date,
+then copy that `Cargo.lock` here and run `cargo build --release` once.
 
 ## Charts, stack and over-long line
 
