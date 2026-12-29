@@ -23,6 +23,7 @@ Co-Authored-By: A Name <name@example.com>
 
 - For a breaking change, write `Changelog (breaking):` instead of `Changelog:`. A message can have both blocks.
 - Below that line, write only Markdown bullets, in the style described under [Entries](#entries).
+- Write that line exactly so, at the start of the line. The script warns of other capitals and of spaces in front, and does not read such a block.
 - Do not start a line of ordinary text with `Changelog:`. The script reads it as the start of a block.
 - The commit type gives the section: `feat` Added, `fix` Fixed, `perf` Performance, `docs` Documentation, any other type Changed.
 - To choose another section, name it at the end of the bold title: `- **Title (Security):** text`. The script takes the name out of the title. A breaking entry always goes to "Breaking changes".
@@ -46,12 +47,14 @@ Work on the release branch, in a clone with the full history and the tags. Repla
 - The same text with other line breaks can get another title, if it has no bold title. `check` does not find that, so delete one of them.
 - The title is already in `[Unreleased]`. The entry is a double, or it corrects the entry there. Delete a double from its fragment. For a correction, see [Correct an entry](#correct-an-entry).
 
+Bullets after other text below a block are not entries. The script names each one in a note; check that none of them is missing.
+
 **The reports do not find everything, so read all fragments:**
 
 - A later commit can replace an earlier entry under a changed title. For example, "… does less work" can become "… does less work on ordinary data". Keep only the later one.
-- A bullet can be an instruction instead of an entry, such as "In the entry X, drop these words". Do what it says, and delete the bullet.
+- A bullet that only tells how to change another entry, such as "In the entry X, drop these words", is not an entry. It is an instruction for the person who prepares the release, who carries it out and deletes the bullet.
 
-**If a block is faulty**, for example without a bullet, the script names the commit, and `write` writes nothing. Go around that commit with two runs, and write its fragment by hand:
+**If a block is faulty**, for example without a bullet, or with a bullet after a trailer or a `---` line, the script names the commit, and `write` writes nothing. Go around that commit with two runs, and write its fragment by hand:
 
 ```bash
 scripts/changelog_from_commits.sh write 'v0.4.0..<commit>^'
@@ -125,12 +128,22 @@ The title must say what changed. Do not use only a label such as `**Box plot:**`
 
 A title must be new. It must not be the title of an entry in `[Unreleased]` or of another fragment entry.
 Titles that already occur twice in `docs/CHANGELOG.md` are not a fault.
+An entry whose whole text already stands in a released section is refused, too.
+
+### What `check` requires of the changelog
+
+With fragments present, `check`, `preview` and `assemble` also refuse:
+
+- a `docs/CHANGELOG.md` that is not a regular file, for example a symbolic link;
+- a `docs/CHANGELOG.md` with CR LF line ends;
+- a heading inside an HTML comment in `[Unreleased]`.
 
 ### Breaking changes
 
-[docs/POLICY.md](../POLICY.md) requires every breaking change under "Breaking changes" in the `[Unreleased]` section of the changelog.
-In a commit message, put such a change under `Changelog (breaking):`. In a fragment, it stands under `### Breaking changes`.
-`assemble` moves the entry to exactly that place, so the rule is met once the fragments are gathered.
+A breaking change is marked `Changelog (breaking):` in its commit message.
+When the release is prepared, it goes under `### Breaking changes`, and that is how the rule of [docs/POLICY.md](../POLICY.md) is met.
+In a fragment, the entry stands under `### Breaking changes`, and `assemble` moves it under that heading in `[Unreleased]`.
+So a fragment meets the rule once it is gathered.
 Therefore gather the entries before every release. Until then, `changelog_from_commits.sh list` shows the breaking changes since the last release that are not yet in the changelog.
 
 ## Correct an entry
@@ -141,6 +154,10 @@ Therefore gather the entries before every release. Until then, `changelog_from_c
 - **An entry in `docs/CHANGELOG.md` must only be removed:** write a bullet in the commit message that says which one. The person removes the entry, and deletes the bullet from the fragment.
 
 ## Commands
+
+The scripts need bash 3.1 or later, git, an awk and the usual POSIX tools.
+They are tested on Linux with gawk, mawk, busybox awk and one-true-awk.
+They have not been run on macOS or BSD.
 
 ```bash
 scripts/changelog_from_commits.sh list|missing|write <range>

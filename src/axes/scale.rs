@@ -13,6 +13,14 @@ use alloc::boxed::Box;
 #[allow(unused_imports)]
 use crate::math::f32ops::F32Ops;
 
+/// `value` as `3.0e38`, for values whose plain form is too long or shows none
+/// of their digits.
+fn short_exponent(value: f32) -> heapless::String<16> {
+    let mut s = heapless::String::new();
+    let _ = write!(s, "{value:.1e}");
+    s
+}
+
 /// Trait for axis scale transformations
 pub trait ScaleTransform: Debug {
     /// Transform a data value to normalized coordinates [0, 1]
@@ -192,8 +200,11 @@ impl ScaleTransform for LinearScale {
         // Simple formatting logic
         if value == 0.0 {
             let _ = write!(s, "0");
-        } else if value.abs() >= 1000.0 {
-            let _ = write!(s, "{:.1}k", value / 1000.0);
+        } else if value.is_finite() && value.abs() >= 1000.0 {
+            if write!(s, "{:.1}k", value / 1000.0).is_err() {
+                // Too long for the label
+                return short_exponent(value);
+            }
         } else if value.abs() >= 1.0 {
             let _ = write!(s, "{value:.0}");
         } else if value.abs() >= 0.01 {
@@ -207,6 +218,13 @@ impl ScaleTransform for LinearScale {
 }
 
 /// Logarithmic scale transformation
+///
+/// Limits may be as small as `f32` allows. But with the `fixed-point`,
+/// `integer-math` and `cordic-math` backends, or with none, powers below
+/// `f32::MIN_POSITIVE` (about 1.2e-38) round to zero: `inverse` then returns
+/// `min`, and `get_ticks` has no ticks there. With base 10, a power that rounds
+/// to zero also takes its multiples by 2 to 9 with it, so ticks can be missing
+/// up to 9e-38.
 #[derive(Debug, Clone)]
 pub struct LogarithmicScale {
     config: ScaleConfig,
@@ -389,29 +407,30 @@ impl ScaleTransform for LogarithmicScale {
     fn format_value(&self, value: f32) -> heapless::String<16> {
         let mut s = heapless::String::new();
 
-        if self.base == 10.0 {
-            // For base 10, use scientific notation for round powers
-            #[cfg(feature = "std")]
+        // For base 10, use scientific notation for round powers
+        let base10 = self.base == 10.0;
+        if base10 && value < 1000.0 {
             let log_value = value.log10();
-
-            #[cfg(not(feature = "std"))]
-            let log_value = value.log10();
-            if (log_value - log_value.round()).abs() < 0.01 && value < 1000.0 {
+            if (log_value - log_value.round()).abs() < 0.01 {
                 let _ = write!(s, "10^{:.0}", log_value.round());
-            } else if value >= 1000.0 {
-                let _ = write!(s, "{value:.0}");
-            } else {
-                let _ = write!(s, "{value:.1}");
+                return s;
             }
+        }
+
+        // One decimal shows nothing of a value below 0.095, two decimals
+        // nothing of one below 0.0095
+        let magnitude = value.abs();
+        let written = if value != 0.0 && magnitude < 0.0095 {
+            Err(core::fmt::Error)
+        } else if value >= 1000.0 {
+            write!(s, "{value:.0}")
+        } else if value >= 1.0 || (base10 && !(value != 0.0 && magnitude < 0.095)) {
+            write!(s, "{value:.1}")
         } else {
-            // For other bases, use regular formatting
-            if value >= 1000.0 {
-                let _ = write!(s, "{value:.0}");
-            } else if value >= 1.0 {
-                let _ = write!(s, "{value:.1}");
-            } else {
-                let _ = write!(s, "{value:.2}");
-            }
+            write!(s, "{value:.2}")
+        };
+        if written.is_err() {
+            return short_exponent(value);
         }
 
         s
@@ -479,7 +498,11 @@ where
     fn format_value(&self, value: f32) -> heapless::String<16> {
         // Use default formatting for custom scales
         let mut s = heapless::String::new();
-        let _ = write!(s, "{value:.2}");
+        // Two decimals show nothing of a smaller value
+        let too_small = value != 0.0 && value.abs() < 0.0095;
+        if too_small || write!(s, "{value:.2}").is_err() {
+            return short_exponent(value);
+        }
         s
     }
 }

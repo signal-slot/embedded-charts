@@ -26,40 +26,10 @@
 //! # let _ = (&data, &renderer, Rectangle::new(Point::zero(), Size::new(10, 10)));
 //! ```
 
-use crate::chart::axis_line::axis_line_rect;
 use crate::chart::traits::Margins;
 use crate::data::{DataBounds, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};
 use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectangle};
-
-/// The part of `rect` inside `viewport`, or `None` if nothing is left.
-///
-/// `Rectangle::intersection` is not used because it overflows `i32` for
-/// rectangles at the upper limit.
-fn clip_to(rect: Rectangle, viewport: Rectangle) -> Option<Rectangle> {
-    // Start and length of the common part in one axis.
-    let span = |a: i32, a_len: u32, b: i32, b_len: u32| {
-        let start = a.max(b);
-        let end = (a as i64 + a_len as i64)
-            .min(b as i64 + b_len as i64)
-            .min(i32::MAX as i64);
-        let len = end - start as i64;
-        (len > 0).then_some((start, len as u32))
-    };
-    let (x, width) = span(
-        rect.top_left.x,
-        rect.size.width,
-        viewport.top_left.x,
-        viewport.size.width,
-    )?;
-    let (y, height) = span(
-        rect.top_left.y,
-        rect.size.height,
-        viewport.top_left.y,
-        viewport.size.height,
-    )?;
-    Some(Rectangle::new(Point::new(x, y), Size::new(width, height)))
-}
 
 /// Error extent of one point. Extents are magnitudes (never negative).
 ///
@@ -272,12 +242,59 @@ impl<const N: usize> Default for ErrorBarData<N> {
 pub struct ErrorBarStyle<C: PixelColor> {
     /// Whisker colour
     pub color: C,
-    /// Whisker stroke width in pixels
+    /// Whisker stroke width in pixels. At most 4096 are drawn: a larger value is
+    /// stored, but drawn as 4096.
     pub line_width: u32,
     /// Cap length in pixels (0 disables caps). A cap is centred on its whisker;
     /// for an even length the extra pixel is to the left of a y whisker and
     /// above an x whisker.
     pub cap_width: u32,
+}
+
+/// One axis of the plot area.
+struct PlotAxis {
+    min: f32,
+    max: f32,
+    /// Pixel of `min`
+    start: i64,
+    len: u32,
+    /// Whether the pixels are counted against the axis, as in y
+    down: bool,
+}
+
+impl PlotAxis {
+    /// Pixel of the value `v` plus a signed extent `e`. The sum may lie beyond
+    /// the `f32` range, and the pixel beyond that of `i32`.
+    // Not inlined, because drawing calls it in six places.
+    #[inline(never)]
+    fn position(&self, v: f32, e: f32) -> i64 {
+        let (min, max) = (self.min, self.max);
+        // Position in `min..max` as a fraction. If a sum or difference
+        // overflows, all operands are divided by 4 first: at most three of them
+        // are added up. An infinite operand stays infinite.
+        let n = if max > min {
+            let (offset, span) = (v + e - min, max - min);
+            if offset.is_finite() && span.is_finite() {
+                offset / span
+            } else {
+                (v / 4.0 + e / 4.0 - min / 4.0) / (max / 4.0 - min / 4.0)
+            }
+        } else {
+            0.5
+        };
+        // Offsets are clamped first: an infinite or huge value saturates the
+        // float-to-int cast and would overflow the sum. `f32` holds lengths up
+        // to 2^24 exactly; in a longer plot the upper bound can round to a pixel
+        // past the last one.
+        let mut off = (n * (self.len as f32 - 1.0)).clamp(-1.0e10, 1.0e10) as i64;
+        if n <= 1.0 && self.len > 1 << 24 {
+            off = off.min(self.len as i64 - 1);
+        }
+        if self.down {
+            off = -off;
+        }
+        self.start + off
+    }
 }
 
 /// Renders error bars.
@@ -332,46 +349,34 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         viewport: Rectangle,
         bounds: &DataBounds<f32, f32>,
     ) -> Point {
-        self.end_to_screen((x, 0.0), (y, 0.0), viewport, bounds)
+        let [x_axis, y_axis] = self.plot_axes(viewport, bounds);
+        let (x, y) = (x_axis.position(x, 0.0), y_axis.position(y, 0.0));
+        let fit = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        Point::new(fit(x), fit(y))
     }
 
-    /// [`Self::to_screen`] for a value plus a signed extent in each axis. The
-    /// sum may lie beyond the `f32` range.
-    fn end_to_screen(
-        &self,
-        x: (f32, f32),
-        y: (f32, f32),
-        viewport: Rectangle,
-        bounds: &DataBounds<f32, f32>,
-    ) -> Point {
-        let area = self.margins.apply_to(viewport);
-        // Position of `v + e` in `min..max` as a fraction. If a sum or
-        // difference overflows, all operands are divided by 4 first: at most
-        // three of them are added up. An infinite operand stays infinite.
-        let norm = |(v, e): (f32, f32), min: f32, max: f32| {
-            if max > min {
-                let (offset, span) = (v + e - min, max - min);
-                if offset.is_finite() && span.is_finite() {
-                    offset / span
-                } else {
-                    (v / 4.0 + e / 4.0 - min / 4.0) / (max / 4.0 - min / 4.0)
-                }
-            } else {
-                0.5
-            }
-        };
-        let nx = norm(x, bounds.min_x, bounds.max_x);
-        let ny = norm(y, bounds.min_y, bounds.max_y);
-        // i64 so that viewports at extreme coordinates cannot overflow.
-        // Offsets are clamped first: an infinite or huge value saturates the
-        // float-to-int cast and would overflow the sum.
-        let off = |n: f32, len: u32| (n * (len as f32 - 1.0)).clamp(-4.0e9, 4.0e9) as i64;
-        let sx = area.top_left.x as i64 + off(nx, area.size.width);
-        let sy = area.top_left.y as i64 + area.size.height as i64 - 1 - off(ny, area.size.height);
-        Point::new(
-            sx.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-            sy.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        )
+    /// The x and the y axis of the plot area.
+    fn plot_axes(&self, viewport: Rectangle, bounds: &DataBounds<f32, f32>) -> [PlotAxis; 2] {
+        let area = self.margins.apply_to(viewport).size;
+        // Not the corner from `apply_to`, which saturates at `i32::MAX`.
+        let left = viewport.top_left.x as i64 + self.margins.left as i64;
+        let top = viewport.top_left.y as i64 + self.margins.top as i64;
+        [
+            PlotAxis {
+                min: bounds.min_x,
+                max: bounds.max_x,
+                start: left,
+                len: area.width,
+                down: false,
+            },
+            PlotAxis {
+                min: bounds.min_y,
+                max: bounds.max_y,
+                start: top + area.height as i64 - 1,
+                len: area.height,
+                down: true,
+            },
+        ]
     }
 
     /// Draw using the explicit bounds if configured, else bounds computed
@@ -446,93 +451,98 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         let mut bounds = *b;
         let ox = data.shift(false, &mut bounds.min_x, &mut bounds.max_x);
         let oy = data.shift(true, &mut bounds.min_y, &mut bounds.max_y);
-        let bounds = &bounds;
+        let [x_axis, y_axis] = self.plot_axes(viewport, &bounds);
         let width = Self::draw_line_width(self.style.line_width);
-        let (vx0, vy0) = (viewport.top_left.x, viewport.top_left.y);
-        let vx1 = (vx0 as i64 + viewport.size.width as i64 - 1)
-            .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-        let vy1 = (vy0 as i64 + viewport.size.height as i64 - 1)
-            .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        // Positions stay i64 until they are cut to the viewport: near the limits
+        // of i32 a clamped one would look as if it were inside.
+        let (vx0, vy0) = (viewport.top_left.x as i64, viewport.top_left.y as i64);
+        let vx1 = vx0 + viewport.size.width as i64 - 1;
+        let vy1 = vy0 + viewport.size.height as i64 - 1;
+        // Stroke rows and columns before the centre line. Halved as `u32`: at
+        // opt-level z an `i64` division links a 64-bit division routine.
+        let w = width as i64;
+        let above = (width / 2) as i64;
+        let left_of = (width.saturating_sub(1) / 2) as i64;
         // Cap pixels before (left of, above) and after the whisker.
-        let side = |n: u32| n.min(i32::MAX as u32) as i32;
-        let before = side(self.style.cap_width / 2);
-        let after = side(self.style.cap_width.saturating_sub(1) / 2);
+        let before = (self.style.cap_width / 2) as i64;
+        let after = (self.style.cap_width.saturating_sub(1) / 2) as i64;
         let cap = self.style.cap_width > 0;
 
-        // Every whisker and cap is axis-aligned, so it is one `fill_solid`
-        // rectangle (a single window set-up) with the pixels of the styled
-        // `Line`, cut to the viewport because the stroke reaches past the
-        // centre line. Width 0 draws nothing.
-        let fill = |rect: Option<Rectangle>, target: &mut D| -> ChartResult<()> {
-            let mut rect = rect.and_then(|r| clip_to(r, viewport));
-            // embedded-graphics cannot add a longer side to a corner.
-            if rect.is_some_and(|r| r.size.width.max(r.size.height) > i32::MAX as u32) {
-                rect = rect.and_then(|r| clip_to(r, target.bounding_box()));
-            }
-            match rect {
-                Some(rect) => target
-                    .fill_solid(&rect, self.style.color)
-                    .map_err(|_| ChartError::RenderingError),
-                None => Ok(()),
-            }
-        };
-        let line = |a: Point, b: Point, target: &mut D| -> ChartResult<()> {
-            fill(axis_line_rect(a, b, width), target)
-        };
-        // Caps are not drawn with `line`: a vertical cap of one pixel has equal
-        // ends, which `axis_line_rect` takes for a horizontal line. The stroke
-        // is placed as for a line drawn rightwards or downwards.
-        let h_cap = |x: i32, y: i32, target: &mut D| -> ChartResult<()> {
-            let start = x.saturating_sub(before).max(vx0);
-            let len = x.saturating_add(after).min(vx1).abs_diff(start);
-            let top = y.saturating_sub((width / 2) as i32);
-            let size = Size::new(len.saturating_add(1), width);
-            fill(Some(Rectangle::new(Point::new(start, top), size)), target)
-        };
-        let v_cap = |x: i32, y: i32, target: &mut D| -> ChartResult<()> {
-            let start = y.saturating_sub(before).max(vy0);
-            let len = y.saturating_add(after).min(vy1).abs_diff(start);
-            let left = x.saturating_sub((width.saturating_sub(1) / 2) as i32);
-            let size = Size::new(width, len.saturating_add(1));
-            fill(Some(Rectangle::new(Point::new(left, start), size)), target)
-        };
+        // The stroke of a line drawn rightwards, and of one drawn downwards, as
+        // the first and last column and row: `[x0, y0, x1, y1]`.
+        let across = |x0: i64, x1: i64, y: i64| [x0, y - above, x1, y - above + w - 1];
+        let down = |x: i64, y0: i64, y1: i64| [x - left_of, y0, x - left_of + w - 1, y1];
 
         for p in data.iter() {
-            if !(p.point.x.is_finite() && p.point.y.is_finite()) {
+            if width == 0 || !(p.point.x.is_finite() && p.point.y.is_finite()) {
                 continue;
             }
             let (x, y) = (p.point.x - ox, p.point.y - oy);
-            let c = self.to_screen(x, y, viewport, bounds);
-            if c.x < vx0 || c.x > vx1 || c.y < vy0 || c.y > vy1 {
+            let (cx, cy) = (x_axis.position(x, 0.0), y_axis.position(y, 0.0));
+            if cx < vx0 || cx > vx1 || cy < vy0 || cy > vy1 {
                 continue;
             }
             let e = p.error.magnitudes();
-            // y whisker (screen y grows downwards)
-            let top = self.end_to_screen((x, 0.0), (y, e.y_plus), viewport, bounds);
-            let bot = self.end_to_screen((x, 0.0), (y, -e.y_minus), viewport, bounds);
-            let (ty, by) = (top.y.max(vy0).min(vy1), bot.y.min(vy1).max(vy0));
-            line(Point::new(c.x, ty), Point::new(c.x, by), target)?;
-            if cap {
-                if top.y >= vy0 && top.y <= vy1 {
-                    h_cap(c.x, top.y, target)?;
+            let (top, bot) = (y_axis.position(y, e.y_plus), y_axis.position(y, -e.y_minus));
+            let (l, r) = e.x.map_or((0, 0), |(lo, hi)| {
+                (x_axis.position(x, -lo), x_axis.position(x, hi))
+            });
+            // Every whisker and cap is axis-aligned, so it is one `fill_solid`
+            // rectangle (a single window set-up) with the pixels of the styled
+            // `Line`, cut to the viewport because the stroke reaches past the
+            // centre line. All six are drawn by the same code to keep it small.
+            for part in 0..6 {
+                if part >= 3 && e.x.is_none() {
+                    break;
                 }
-                if bot.y <= vy1 && bot.y >= vy0 {
-                    h_cap(c.x, bot.y, target)?;
-                }
-            }
-            if let Some((xl, xh)) = e.x {
-                let l = self.end_to_screen((x, -xl), (y, 0.0), viewport, bounds);
-                let r = self.end_to_screen((x, xh), (y, 0.0), viewport, bounds);
-                let (lx, rx) = (l.x.max(vx0).min(vx1), r.x.min(vx1).max(vx0));
-                line(Point::new(lx, c.y), Point::new(rx, c.y), target)?;
-                if cap {
-                    if l.x >= vx0 && l.x <= vx1 {
-                        v_cap(l.x, c.y, target)?;
+                let [x0, y0, x1, y1] = match part {
+                    // y whisker (screen y grows downwards)
+                    0 => {
+                        let (ty, by) = (top.max(vy0), bot.min(vy1));
+                        if ty == by {
+                            // A line of one pixel counts as horizontal.
+                            across(cx, cx, ty)
+                        } else {
+                            down(cx, ty, by)
+                        }
                     }
-                    if r.x <= vx1 && r.x >= vx0 {
-                        v_cap(r.x, c.y, target)?;
+                    3 => across(l, r, cy),
+                    1 | 2 => {
+                        let y = if part == 1 { top } else { bot };
+                        if !cap || y < vy0 || y > vy1 {
+                            continue;
+                        }
+                        across(cx - before, cx + after, y)
                     }
+                    _ => {
+                        let x = if part == 4 { l } else { r };
+                        if !cap || x < vx0 || x > vx1 {
+                            continue;
+                        }
+                        down(x, cy - before, cy + after)
+                    }
+                };
+                // Rectangles must not end past i32::MAX.
+                let last = i32::MAX as i64 - 1;
+                let (mut x0, mut y0) = (x0.max(vx0), y0.max(vy0));
+                let (mut x1, mut y1) = (x1.min(vx1).min(last), y1.min(vy1).min(last));
+                // embedded-graphics cannot add a side longer than i32::MAX to a
+                // corner, so such a rectangle is cut to the target too.
+                if (x1 - x0).max(y1 - y0) >= i32::MAX as i64 {
+                    let b = target.bounding_box();
+                    let (bx, by) = (b.top_left.x as i64, b.top_left.y as i64);
+                    (x0, y0) = (x0.max(bx), y0.max(by));
+                    x1 = x1.min(bx + b.size.width as i64 - 1);
+                    y1 = y1.min(by + b.size.height as i64 - 1);
                 }
+                if x0 > x1 || y0 > y1 {
+                    continue;
+                }
+                let size = Size::new((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
+                let rect = Rectangle::new(Point::new(x0 as i32, y0 as i32), size);
+                target
+                    .fill_solid(&rect, self.style.color)
+                    .map_err(|_| ChartError::RenderingError)?;
             }
         }
         Ok(())
@@ -577,7 +587,8 @@ impl<C: PixelColor> ErrorBarRendererBuilder<C> {
         self
     }
 
-    /// Whisker stroke width
+    /// Whisker stroke width; at most 4096 pixels are drawn, see
+    /// [`ErrorBarStyle::line_width`]
     pub fn line_width(mut self, width: u32) -> Self {
         self.style.line_width = width;
         self

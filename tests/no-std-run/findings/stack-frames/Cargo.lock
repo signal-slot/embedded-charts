@@ -382,7 +382,6 @@ dependencies = [
  "cortex-m-rt",
  "cortex-m-semihosting",
  "embedded-charts",
- "embedded-graphics",
  "riscv-rt",
 ]
 

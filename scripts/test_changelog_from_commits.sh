@@ -4,7 +4,8 @@
 # Usage: scripts/test_changelog_from_commits.sh
 #
 # Builds small git repositories below ${TMPDIR:-/tmp}, which are removed on
-# exit. Runs every case with each awk that is installed (gawk, mawk, busybox),
+# exit. Runs every case with each awk that is installed (gawk, mawk, busybox,
+# original-awk),
 # and gathers the result with scripts/changelog_fragments.sh. Exits 1 if a case
 # fails.
 set -euo pipefail
@@ -463,8 +464,185 @@ cat > "$tmp/want-samples" <<'EOF'
 - **`downsample_lttb` does less work on ordinary data:** 26 to 31 % fewer instructions.
 EOF
 
+# A repository with a tag, for one message at a time.
+one="$tmp/one"
+new_repo "$one"
+
+# The stubs for a removal that fails: only the first link works.
+stubs="$tmp/stubs"
+mkdir "$stubs"
+cat > "$stubs/ln" <<EOF
+#!/bin/sh
+[ ! -e "$tmp/linked" ] || exit 1
+: > "$tmp/linked"
+exec "$(command -v ln)" "\$@"
+EOF
+cat > "$stubs/rm" <<EOF
+#!/bin/sh
+case "\$*" in *docs/changelog.d/*) exit 1 ;; esac
+exec "$(command -v rm)" "\$@"
+EOF
+chmod +x "$stubs/ln" "$stubs/rm"
+
+message() { # MESSAGE COMMAND: COMMAND on a commit with MESSAGE, a printf format
+    repo="$tmp/work-one"
+    rm -rf "$repo"
+    cp -R "$one" "$repo"
+    # shellcheck disable=SC2059  # MESSAGE is a format of this file
+    printf "$1" | commit "$repo"
+    run "$repo" "$2" HEAD~1..HEAD
+}
+
+entries_are() { # NAME LINE...: the entry lines that list printed
+    local name="$1"
+    shift
+    printf '%s\n' "$@" > "$tmp/want-lines"
+    grep -e '^- ' -e '^  ' "$tmp/out" > "$tmp/lines" || true
+    same "$name" "$tmp/want-lines" "$tmp/lines"
+}
+
+quiet() { # NAME: the last run had no fault, note or warning
+    printf 'commits: 1, entries: %s\n' "$(grep -c '^- ' "$tmp/out")" > "$tmp/want-err"
+    same "$1" "$tmp/want-err" "$tmp/err"
+}
+
+lost_cases() {
+    local head='fix: x\n\nChangelog:\n' line name left
+
+    # A line like a trailer, with more text after it, belongs to the entry.
+    for line in 'link: https://example.com/a' 'fix: #12 and' 'see: gh-3' 'commit 1234abc'; do
+        message "$head- **A.** see the\n$line\n- **B.** y\n" list
+        exits "wrapped-exit ($line)" 0
+        entries_are "wrapped ($line)" '- **A.** see the' "  $line" '- **B.** y'
+        quiet "wrapped-quiet ($line)"
+    done
+    message "$head- A see\nlink: https://example.com/a\nand more.\n" list
+    entries_are wrapped-before-text '- A see' '  link: https://example.com/a' '  and more.'
+    message "$head- A.\nlink: https://example.com/a\n" list
+    entries_are trailer-at-the-end '- A.'
+    quiet trailer-at-the-end-quiet
+
+    # A bullet after the end of a block stops the script and is named.
+    for left in '---' 'Signed-off-by: q' '\nCo-Authored-By: q\n' '(cherry picked from commit 1234567)' \
+        '\nlink: https://example.com/a'; do
+        for name in list write; do
+            message "$head- A.\n$left\n- **B.** y\n  more\n- C.\n" "$name"
+            exits "left-out-fault-$name ($left)" 1
+            says "left-out-fault-B ($left)" \
+                "commit $(id "$repo" HEAD): bullet after the end of the Changelog block would be left out: - **B.** y"
+            says "left-out-fault-C ($left)" "would be left out: - C."
+        done
+        same "left-out-writes-nothing ($left)" "$one/docs" "$repo/docs"
+    done
+
+    # After prose it is a note, which names each bullet.
+    message "$head- A.\n\nSome prose.\n\n- **B.** y\n- C.\n" list
+    exits left-out-after-prose 0
+    says left-out-prose "note: text after the entries is left out: Some prose."
+    says left-out-prose-B "note: bullet after the entries is left out: - **B.** y"
+    says left-out-prose-C "note: bullet after the entries is left out: - C."
+    message "$head- A.\n\nBREAKING CHANGE: gone:\n- thing\n" list
+    exits left-out-footer 0
+    says left-out-footer-note "note: bullet after the entries is left out: - thing"
+    message "$head- A.\n\n* fix: b\n" list
+    says left-out-star-note "note: bullet after the entries is left out: * fix: b"
+    message "$head* A.\n\n* fix: b\n" list
+    says left-out-star-block-note "note: bullet after the entries is left out: * fix: b"
+
+    # The bullets of another squashed commit are not of the block.
+    message "Sq (#1)\n\n* fix: one\n\nChangelog:\n- A.\n\n* fix: two\n\n- did\n\n---------\n\nCo-authored-by: q\n" list
+    exits squash-by-github 0
+    quiet squash-by-github-quiet
+    message "x\n\nSquashed commit of the following:\n\ncommit 0123456\n\n    fix: p\n\n    Changelog:\n    - A.\n\ncommit 1123456\n\n    fix: q\n\n    - did\n" list
+    exits squash-by-git 0
+    quiet squash-by-git-quiet
+}
+
+warning_cases() {
+    local line
+    for line in 'changelog:' '  Changelog:' 'CHANGELOG (Breaking):' '\tchangelog (breaking):'; do
+        message "fix: x\n\n$line\n- A.\n" list
+        exits "other-form-exit ($line)" 0
+        says "other-form-warning ($line)" "commit $(id "$repo" HEAD): warning: not read as a block"
+        says "other-form-no-entry ($line)" "entries: 0"
+    done
+    message 'fix: x\n\nChangelog:\n- A, with the line\n  changelog: in its text.\n' list
+    quiet indented-in-an-entry
+}
+
+full_disk_case() {
+    local long
+    long="$(printf '%03000d' 0)"
+    repo="$tmp/work-full"
+    rm -rf "$repo"
+    cp -R "$one" "$repo"
+    printf 'fix: long\n\nChangelog:\n- **Long.** %s\n' "$long" | commit "$repo"
+    rc=0
+    # A file of this shell may then have 1024 bytes. The pipe is not limited.
+    (trap '' XFSZ; ulimit -f 1; bash "$tool" --root "$repo" write HEAD~1..HEAD 2>&1) |
+        cat > "$tmp/err" || rc=$?
+    exits full-disk-exit 1
+    same full-disk-writes-nothing "$one/docs" "$repo/docs"
+}
+
+removal_case() {
+    local left
+    repo="$tmp/work-stuck"
+    rm -rf "$repo" "$tmp/linked"
+    cp -R "$one" "$repo"
+    printf 'fix: a\n\nChangelog:\n- A.\n' | commit "$repo"
+    printf 'fix: b\n\nChangelog:\n- B.\n' | commit "$repo"
+    PATH="$stubs:$PATH" run "$repo" write HEAD~2..HEAD
+    left="docs/changelog.d/0001-$(id "$repo" HEAD~1).md"
+    exits stuck-exit 1
+    says stuck-names-the-file "remove them by hand: $left"
+    left=0
+    grep -qF 'is as before' "$tmp/err" && left=1
+    verdict stuck-does-not-claim-as-before "$left" "$(cat "$tmp/err")"
+}
+
+link_cases() {
+    local link
+    for link in docs docs/changelog.d; do
+        repo="$tmp/work-link"
+        rm -rf "$repo" "$tmp/outside"
+        cp -R "$one" "$repo"
+        printf 'fix: a\n\nChangelog:\n- A.\n' | commit "$repo"
+        mv "$repo/$link" "$tmp/outside"
+        ln -s "$tmp/outside" "$repo/$link"
+        cp -R "$tmp/outside" "$tmp/outside-before"
+        run "$repo" write HEAD~1..HEAD
+        exits "link-exit ($link)" 1
+        says "link-named ($link)" "$link is a symbolic link"
+        same "link-writes-nothing ($link)" "$tmp/outside-before" "$tmp/outside"
+        rm -rf "$tmp/outside-before"
+    done
+}
+
+shallow_case() {
+    local command
+    repo="$tmp/work-shallow"
+    rm -rf "$repo" "$tmp/full"
+    cp -R "$one" "$tmp/full"
+    printf 'fix: a\n' | commit "$tmp/full"
+    printf 'fix: b\n' | commit "$tmp/full"
+    git clone -q --depth 2 "file://$tmp/full" "$repo"
+    for command in write missing; do
+        run "$repo" "$command" HEAD~1..HEAD
+        exits "shallow-$command" 0
+        says "shallow-$command-warns" "this is a shallow clone; commits of the range can be absent"
+    done
+}
+
 all_cases() {
     local repo command text bad
+
+    lost_cases
+    warning_cases
+    full_disk_case
+    removal_case
+    link_cases
+    shallow_case
 
     # --- Write, check and assemble -------------------------------------------
     repo="$tmp/work"
@@ -511,8 +689,8 @@ EOF
     grep '^### ' "$tmp/out" > "$tmp/headings" || true
     same list-sections "$tmp/want-headings" "$tmp/headings"
     # The same entries as in the fragments.
-    grep -hv '^###\|^$' "$want"/0*.md | sort > "$tmp/want-lines"
-    grep -v '^###\|^$\|^commit ' "$tmp/out" | sort > "$tmp/lines"
+    grep -h -v -e '^###' -e '^$' "$want"/0*.md | sort > "$tmp/want-lines"
+    grep -v -e '^###' -e '^$' -e '^commit ' "$tmp/out" | sort > "$tmp/lines"
     same list-entries "$tmp/want-lines" "$tmp/lines"
 
     run "$rules" missing "$range"
@@ -614,7 +792,7 @@ EOF
     # --- "git cherry-pick -x" --------------------------------------------------
     run "$picked" list "$range"
     exits picked-exit 0
-    grep '^- \|^  ' "$tmp/out" > "$tmp/lines" || true
+    grep -e '^- ' -e '^  ' "$tmp/out" > "$tmp/lines" || true
     same picked-entries "$tmp/want-picked" "$tmp/lines"
     printf 'commits: 3, entries: 3\n' > "$tmp/want-err"
     same picked-no-fault-or-note "$tmp/want-err" "$tmp/err"
@@ -679,6 +857,11 @@ EOF
     exits unknown-range 1
     run "$rules" list
     exits range-is-required 2
+    run "$rules" --help
+    exits help-exit 0
+    bad=0
+    grep -q -e BASH_VERSINFO -e '^set ' "$tmp/out" && bad=1
+    verdict help-is-the-header-only "$bad" "$(cat "$tmp/out")"
     run "$rules" list "--output=$tmp/ran-option"
     exits option-as-range 2
 }
@@ -699,7 +882,7 @@ fault_case() { # NAME BLOCK MESSAGE
 # --- Run the cases with every awk --------------------------------------------
 path="$PATH"
 tried=0
-for awk_name in gawk mawk busybox; do
+for awk_name in gawk mawk busybox original-awk; do
     program="$(command -v "$awk_name")" || { echo "skip $awk_name: not installed"; continue; }
     if [ "$awk_name" = busybox ] && ! busybox awk 'BEGIN { exit 0 }' 2> /dev/null; then
         echo "skip busybox: it has no awk"

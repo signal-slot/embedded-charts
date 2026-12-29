@@ -48,11 +48,8 @@ black.
 Exit status: 0 done, 1 a picture is missing or unusable (or the output can't
 be written), 2 bad arguments.
 
-The result is only as right as render's pictures. A `camera-ref` that builds
-its own charts (`chart_line` and `chart_bar` in `../render/src/lib.rs`)
-instead of calling chart-bench's `draw_scenario` draws 12 px bars where the
-board draws 16 px, and other line data from point 37 on. Check that before
-using the picture at the board.
+The result is only as right as render's pictures. `../render` draws the three
+charts with chart-bench's `draw_scenario`, as the firmware does.
 
 ## Calibrate with it
 

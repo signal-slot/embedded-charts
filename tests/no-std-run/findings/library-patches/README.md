@@ -30,9 +30,13 @@ on four cores.
 The copies have no dev-dependencies, so the check needs no SDL and the library
 is built without `std`, as on a small processor. Two parts run only if the clone
 has the commits: the tests of patches 8 and 9 on the fix in review, and the port
-of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`. The script
-names the fix in review by an old id, so the first part prints `SKIP` in a clone
-that has only the commits made again.
+of patch 3 on the aggregation rewrite. Otherwise they print `SKIP`.
+
+The fix in review is a branch that is made again from time to time. The script
+lists its known tips, newest first, and tests the first one that the clone has:
+`b50bb6e` on `connected/01a2b774-29b7-721b-97b8-38b65df25a2f`, else `496dfe1` on
+`connected/01a2b3e0-9bf9-77ff-beef-7968982bdf5c`. Add a newer tip at the top of
+`render_fixes`.
 
 To apply all source patches in a checkout:
 

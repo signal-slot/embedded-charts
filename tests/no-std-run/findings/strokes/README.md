@@ -38,6 +38,10 @@ Patches 1 and 5 only remove stray pixels, with one exception: if **all** points 
 a series share one pixel, the chart draws no line at all. Before, it drew one bar.
 A series of a single point never drew a line. Markers are not affected.
 
+Patch 4 builds its `draw_corner` only with the `line` or `scatter` feature: only
+`LineChart` and `ScatterChart` call it. Without the condition every build
+without both warns that the method is never used.
+
 ## Do line charts draw a stray bar for a repeated point?
 
 **Yes**, with every backend, from width 2. Smallest call, on the default margins:
@@ -71,7 +75,7 @@ Patch 5 skips such a segment in `draw_polyline` and in the outline loop of
 ## Check
 
 ```sh
-tests/no-std-run/findings/strokes/check.sh [<commit>]    # 80 s on 4 idle cores
+tests/no-std-run/findings/strokes/check.sh [<commit>]    # about 90 s on 4 cores
 ```
 
 `TMPDIR` must be set, and not to `/tmp`. The script copies the commit (default:
@@ -81,8 +85,19 @@ tests/no-std-run/findings/strokes/check.sh [<commit>]    # 80 s on 4 idle cores
    patch alone, where it must pass, on each backend that has the fault;
 2. applies all patches together and runs all regression tests on each backend,
    and with every feature also the five test files with changed stored values.
+   It also builds the patched library with `integer-math` and no chart feature,
+   with warnings denied;
+3. if the finding `line-joints` is next to this directory, applies its two patches
+   to a copy. There the test of patch 5 must fail without
+   [5 on line-joints](5-line-repeated-point.on-line-joints.patch) and pass with it,
+   on all five backends, and the tests of that finding must pass too. Without the
+   finding, with its first text (`18e174d`), or if one of the two fixes is in
+   `src/` already, it prints `SKIPPED` and the reason. It looks at the text of the
+   patch, not at a commit; any newer text must work.
 
-**On this commit it ends with status 0.**
+**On this commit it ends with status 0**, and prints `SKIPPED` for step 3. With
+`line-joints` of `624e6a3` added, step 3 runs and it ends with 0 as well, both on
+this commit and on `main` (`bcdae5d`).
 
 | Status | Meaning |
 |---|---|
@@ -91,12 +106,16 @@ tests/no-std-run/findings/strokes/check.sh [<commit>]    # 80 s on 4 idle cores
 | 2 | wrong usage, a tool is missing, or a step of the script failed |
 
 If a patch does not apply, the script tries its `.on-*.patch` version. Those three
-do not fit `main`, so there the script only compares their SHA-256 sums; after a
-deliberate edit, change the sums in the script.
+do not fit `main`, so apart from step 3 the script only compares their SHA-256 sums
+there; after a deliberate edit, change the sums in the script.
 
 Also tried on scratch commits: with all five patches already in `src/` it ends with
 0. With four damaged patches (a condition, a stored value, a context line, a hunk
 header) and one damaged `.on-*` file it ends with 1 and names each of the five.
+
+Step 3 also notices a damaged version when its sum in the script is changed along
+with it: cut off, with either of its two conditions made useless, or with the joint
+starting at the wrong point, it ends with 1.
 
 ## Stored values that change
 
@@ -121,24 +140,38 @@ git apply tests/no-std-run/findings/strokes/1-scatter-repeated-point.patch
 | Commit or finding | With the patches here |
 |---|---|
 | `d0fdfd8`, scatter connections on clipped targets | 1 conflicts (same `if`): use [1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch), which keeps its condition behind `p1 != p2 &&`. The others work. |
-| `line-joints` (`18e174d`), both patches | 5 conflicts (same loops): use [5 on line-joints](5-line-repeated-point.on-line-joints.patch). The others work. Its own check for repeated points is no longer needed and is removed there. |
+| `line-joints`, both patches, corrected text (`624e6a3`) | 5 conflicts (same loops): use [5 on line-joints](5-line-repeated-point.on-line-joints.patch), see [below](#patch-5-on-line-joints). The others work. |
+| `line-joints`, first text (`18e174d`) | **do not use:** it breaks the stack limit. The version of patch 5 for it is no longer here; it is in commit `b497f47`. |
 | `place-patches` (`10fb623`), both | works |
 | `axis-large` (`7d34ee1`) | works |
 | `single-tick` (`cfed992`), both, on a tick-steps patch | works |
 | `tick-labels` (`fd3c54d`), all three | works |
 | `bc87fa6`, less axis and grid code | 3 conflicts in two comments only: use [3 on bc87fa6](3-top-right-ticks.on-bc87fa6.patch). The others work. |
-| `f64-straight` | **not tried:** its branch (`01a2b785-6ff0-7312-97c9-5bb4772e83cd`, `284fd6a`) is not on GitHub and not in this clone. Its report prefers `bc87fa6`, which does the same job, so that was tried instead. |
+| `f64-straight` (`284fd6a`, branch `connected/01a2b785-6ff0-7312-97c9-5bb4772e83cd`), `f64-straight.patch` | works. It does the same job as `bc87fa6`; its report prefers that one. |
 
 **Tested:**
 
-- **All named patches at once** (`d0fdfd8`, `line-joints`, `place-patches`,
-  `axis-large`, `single-tick`, `tick-labels`) and then the five here, in the
+- **All named patches at once** (`d0fdfd8`, `line-joints` in its first text,
+  `place-patches`, `axis-large`, `single-tick`, `tick-labels`) and then the five here, in the
   versions above: the regression tests of this directory, the baseline files of
   patches 2 and 4, and the two `line-joints` tests pass with all features. The
   other findings' own checks were not run.
-- **The three merged versions:** `check.sh` on a commit with `d0fdfd8` and
-  `line-joints`, and on a merge of `bc87fa6`. Both end with status 0, on all
-  five backends.
+- **1 on `d0fdfd8` and 3 on `bc87fa6`:** `check.sh` on a commit with `d0fdfd8` and
+  the first text of `line-joints`, and on a merge of `bc87fa6`. Both end with
+  status 0, on all five backends.
+- **5 on the corrected `line-joints`:** `check.sh` on `bcdae5d` with step 3, and on
+  a commit of `bcdae5d` with both `line-joints` patches in `src/`, where the five
+  here also work together. Both end with status 0.
+- **`f64-straight.patch`:** `check.sh` on a commit of `bcdae5d` with it ends with
+  status 0.
+
+**Warnings:** `cargo check --lib` with `RUSTFLAGS="-D warnings"` is clean on
+`e30ff35` with each of the five patches alone and with all of them, in 25 feature
+sets: each of the five maths backends alone, and `integer-math` with each other
+feature of `Cargo.toml` except `std`, `no_std`, `alloc`, `capture`,
+`static-only` and `minimal-memory`. So are the `.on-*` versions on their trees,
+patch 4 on `d0fdfd8` and on `bc87fa6`, and all five with both `line-joints`
+patches. `check.sh` repeats only one of these builds, `integer-math` alone.
 
 Each patch also applies, without having been tested, on top of
 `size-and-dash/scatter-square-root.patch`, `grid-cost.patch`,
@@ -146,7 +179,26 @@ Each patch also applies, without having been tested, on top of
 `chart-size` patches and the two `stacked-stack` patches.
 `label-colour/axis-label-colour.patch` no longer applies to `main` itself.
 
-If `joint-stack` changes `line-joints.patch`, patch 5 on it needs a new look.
+### Patch 5 on line-joints
+
+The corrected `line-joints` still has the fault: it draws the segment without
+length and only leaves out its joint. On that tree all 4 tests of
+`line_repeated_point` fail without patch 5, on every backend. The version here
+skips the segment, so the check for repeated points at the joint is no longer
+needed and is removed.
+
+**It needs no more stack.** `scripts/stack_usage.sh` (32 points, line width 1,
+`floating-point`, Cortex-M33 code on QEMU `mps2-an505`, not a board), on `main`
+(`bcdae5d`). The limit for `line32` is 3,700 bytes:
+
+| Tree | `line32` | `smooth_line_bw` | `smooth_line_565` | Script |
+|---|---|---|---|---|
+| main | 3,684 | 4,140 | 4,436 | passes |
+| with `line-joints` and `scatter-joints` | 3,692 | 4,140 | 4,436 | passes |
+| with these and patch 5 on line-joints | **3,692** | 4,140 | 4,436 | passes |
+
+8 bytes stay free. If the text of `line-joints.patch` changes again, step 3 of the
+check shows whether this version still fits; measure the stack again too.
 
 ## Gates
 
@@ -161,7 +213,12 @@ In a scratch copy of `855afb4` with all five patches:
 | `cargo +1.88.0 check --all-features` | pass |
 | `cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts` | pass |
 
-No patch adds `alloc` or a public item. Flash, stack and time were not measured.
+The same commands pass in a scratch copy of `main` (`bcdae5d`) with `line-joints`,
+`scatter-joints` and patch 5 on line-joints: 2,619 tests passed, and 3,843 with all
+features.
+
+No patch adds `alloc` or a public item. Flash and time were not measured, and stack
+only for patch 5 on line-joints, see above.
 
 ## Proposed commit messages
 

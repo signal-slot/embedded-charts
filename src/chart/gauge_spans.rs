@@ -133,8 +133,11 @@ impl<C: Copy> RowRects<C> {
         D: DrawTarget<Color = C>,
     {
         let rect = self.open[index];
-        self.open.copy_within(index + 1..self.len, index);
         self.len -= 1;
+        // By hand: `copy_within` would link `memmove` for these few words.
+        for i in index..self.len {
+            self.open[i] = self.open[i + 1];
+        }
         target.fill_solid(
             &Rectangle::new(
                 Point::new(rect.x, rect.y),
@@ -214,8 +217,11 @@ where
     /// Write the open level `index` down to row `bottom` and close it.
     fn close(&mut self, index: usize, bottom: i32, color: D::Color) -> Result<(), D::Error> {
         let level = self.levels[index];
-        self.levels.copy_within(index + 1..self.len, index);
         self.len -= 1;
+        // By hand, as in `RowRects::write`.
+        for i in index..self.len {
+            self.levels[i] = self.levels[i + 1];
+        }
         // Rows and columns of a level come from scanlines the target was
         // handed, so their differences fit in `u32`.
         self.target.fill_solid(
@@ -474,9 +480,11 @@ impl BandCache {
                 (tail, n)
             };
             write_group(&next[start..end], row, 1, origin, palette, target)?;
-            next.copy_within(end.., start);
+            // By hand, as in `RowRects::write`.
             n -= end - start;
-            next[n..].fill(EMPTY);
+            for i in start..next.len() {
+                next[i] = if i < n { next[i + end - start] } else { EMPTY };
+            }
         }
         self.rows[row].copy_from_slice(&next[..ROW_RUNS]);
         Ok(())
@@ -641,8 +649,14 @@ impl BandCache {
 
 /// Remove `count` runs at `at`, moving the later ones down.
 fn remove(runs: &mut [u32; ROW_RUNS], at: usize, count: usize) {
-    runs.copy_within(at + count.., at);
-    runs[ROW_RUNS - count..].fill(EMPTY);
+    // By hand, as in `RowRects::write`.
+    for i in at..ROW_RUNS {
+        runs[i] = if i + count < ROW_RUNS {
+            runs[i + count]
+        } else {
+            EMPTY
+        };
+    }
 }
 
 /// Write touching runs, `height` rows tall, as one call.
