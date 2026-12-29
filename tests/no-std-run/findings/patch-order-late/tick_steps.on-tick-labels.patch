@@ -1,0 +1,17 @@
+Correction 1 of the report patches-newest-2 (agent 01a2b6e3-9202-7058-a949-5157afa2e02c).
+For ../tick-steps/tick_steps.rs after ../tick-labels/tick-labels.patch: the
+label "0.5" also reaches the column that the test samples.
+
+diff --git a/tests/tick_steps.rs b/tests/tick_steps.rs
+--- a/tests/tick_steps.rs
++++ b/tests/tick_steps.rs
+@@ -210,5 +210,8 @@ fn line_chart_from_zero_to_one_has_y_ticks() {
+         .filter(|y| frame.0[y * W + AXIS_X - 3] != Rgb565::WHITE)
+         .collect();
+     // 1.0 at the top of the plot area, 0.5 in the middle, 0.0 at the bottom
+-    assert_eq!(rows, [5, 30, 55]);
++    // The label "0.5" also reaches the sampled column
++    for row in [5, 30, 55] {
++        assert!(rows.contains(&row), "{rows:?}");
++    }
+ }
