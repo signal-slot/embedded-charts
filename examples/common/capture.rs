@@ -37,6 +37,9 @@ pub struct GifCapture {
 
 #[allow(dead_code)] // GIF capture methods
 impl GifCapture {
+    /// Longest recording, in frames
+    const MAX_FRAMES: usize = 900;
+
     pub fn new(delay_ms: u16) -> Self {
         Self {
             frames: Vec::new(),
@@ -45,6 +48,11 @@ impl GifCapture {
     }
 
     pub fn add_frame(&mut self, display: &SimulatorDisplay<Rgb565>) {
+        // Every frame is kept in memory, about 1 MB at 640x480, and the
+        // examples run until their window is closed
+        if self.frames.len() >= Self::MAX_FRAMES {
+            return;
+        }
         let output_image = display.to_rgb_output_image(&OutputSettingsBuilder::new().build());
 
         // Convert to image::RgbImage using the raw data

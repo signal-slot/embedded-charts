@@ -1,0 +1,230 @@
+diff --git a/src/axes/linear.rs b/src/axes/linear.rs
+index 6aa7308..a2f8a0a 100644
+--- a/src/axes/linear.rs
++++ b/src/axes/linear.rs
+@@ -281,6 +281,54 @@ where
+         }
+     }
+ 
++    /// Fill the corner where the lines of this horizontal axis and of the
++    /// vertical axis `y_axis` meet.
++    ///
++    /// Both lines end at the edge of `viewport`, so two wide ones leave a
++    /// notch outside it. Call this before the axes are drawn, so that their
++    /// ticks stay on top. It draws nothing if a line is hidden or both are one
++    /// pixel wide.
++    pub(crate) fn draw_corner<D>(
++        &self,
++        y_axis: &Self,
++        viewport: Rectangle,
++        target: &mut D,
++    ) -> ChartResult<()>
++    where
++        D: DrawTarget<Color = C>,
++    {
++        use crate::chart::axis_line::axis_line_rect;
++        let (x_line, y_line) = (&self.style.axis_line, &y_axis.style.axis_line);
++        let crossing = self.config.orientation == AxisOrientation::Horizontal
++            && y_axis.config.orientation == AxisOrientation::Vertical;
++        if !(crossing && self.config.show_line && y_axis.config.show_line)
++            || x_line.width.max(y_line.width) < 2
++            || viewport.is_zero_sized()
++        {
++            return Ok(());
++        }
++        // The ends moved to the corner give the rows of one line and the
++        // columns of the other.
++        let (_, x_end) = self.calculate_axis_line(viewport);
++        let (_, y_end) = y_axis.calculate_axis_line(viewport);
++        let corner = Point::new(y_end.x, x_end.y);
++        let above = Point::new(corner.x, corner.y.saturating_sub(1));
++        let (Some(rows), Some(columns)) = (
++            axis_line_rect(corner, corner, x_line.width),
++            axis_line_rect(above, corner, y_line.width),
++        ) else {
++            return Ok(());
++        };
++        let area = Rectangle::new(
++            Point::new(columns.top_left.x, rows.top_left.y),
++            Size::new(columns.size.width, rows.size.height),
++        );
++        // The vertical axis is drawn last, so the corner has its color.
++        target
++            .fill_solid(&area, y_line.color)
++            .map_err(|_| crate::error::ChartError::RenderingError)
++    }
++
+     /// Calculate the position for a tick mark
+     fn calculate_tick_position(&self, value: T, viewport: Rectangle) -> Point {
+         let screen_coord = self.transform_value(value, viewport);
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index f78e50c..ee96df0 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1103,6 +1103,10 @@ where
+         {
+             let chart_area = config.margins.apply_to(viewport);
+ 
++            if let (Some(x_axis), Some(y_axis)) = (&self.chart.x_axis, &self.chart.y_axis) {
++                x_axis.draw_corner(y_axis, chart_area, target)?;
++            }
++
+             // Draw X-axis (without grid lines)
+             if let Some(ref x_axis) = self.chart.x_axis {
+                 x_axis.draw_axis_only(chart_area, target)?;
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index b25a70c..927d22b 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -1283,6 +1283,9 @@ where
+         }
+ 
+         // Draw axes if configured
++        if let (Some(x_axis), Some(y_axis)) = (&self.x_axis, &self.y_axis) {
++            x_axis.draw_corner(y_axis, chart_area, target)?;
++        }
+         if let Some(ref x_axis) = self.x_axis {
+             x_axis.draw(chart_area, target)?;
+         }
+diff --git a/tests/axis_corner.rs b/tests/axis_corner.rs
+new file mode 100644
+index 0000000..e663a3f
+--- /dev/null
++++ b/tests/axis_corner.rs
+@@ -0,0 +1,120 @@
++//! Two wide axis lines close the corner in which they meet.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::axes::{style::AxisStyle, AxisOrientation, AxisPosition, LinearAxis};
++use embedded_charts::prelude::*;
++use embedded_charts::style::LineStyle;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 100;
++
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++
++    fn at(&self, x: i32, y: i32) -> Rgb565 {
++        self.0[(y * SIDE + x) as usize]
++    }
++
++    /// Rows and columns of the pixels that are not background.
++    fn lit(&self) -> Vec<(i32, i32)> {
++        (0..SIDE)
++            .flat_map(|y| (0..SIDE).map(move |x| (x, y)))
++            .filter(|&(x, y)| self.at(x, y) != Rgb565::BLACK)
++            .collect()
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            assert!((0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y));
++            self.0[(p.y * SIDE + p.x) as usize] = c;
++        }
++        Ok(())
++    }
++}
++
++/// Only the two axis lines: a series of one point draws no line.
++fn draw(x: AxisPosition, y: AxisPosition, widths: (u32, u32), scatter: bool) -> Frame {
++    let axis = |orientation, position, width| {
++        let line = LineStyle::solid(Rgb565::GREEN).width(width);
++        LinearAxis::<f32, Rgb565>::new(0.0, 10.0, orientation, position)
++            .show_labels(false)
++            .show_ticks(false)
++            .with_style(AxisStyle::new().with_axis_line(line))
++    };
++    let x = axis(AxisOrientation::Horizontal, x, widths.0);
++    let y = axis(AxisOrientation::Vertical, y, widths.1);
++    let mut frame = Frame::new();
++    let viewport = Rectangle::new(Point::zero(), frame.size());
++    let data = data_points![(5.0, 5.0)];
++    if scatter {
++        #[cfg(feature = "scatter")]
++        {
++            let chart = ScatterChart::builder().point_size(0);
++            let chart = chart.with_x_axis(x).with_y_axis(y).build().unwrap();
++            chart
++                .draw(&data, chart.config(), viewport, &mut frame)
++                .unwrap();
++        }
++    } else {
++        let chart = LineChart::builder().with_x_axis(x).with_y_axis(y);
++        let chart = chart.build().unwrap();
++        chart
++            .draw(&data, chart.config(), viewport, &mut frame)
++            .unwrap();
++    }
++    frame
++}
++
++#[test]
++fn wide_axis_lines_close_their_corner() {
++    use AxisPosition::{Bottom, Left, Right, Top};
++    for scatter in [false, cfg!(feature = "scatter")] {
++        for (x, y) in [(Bottom, Left), (Bottom, Right), (Top, Left), (Top, Right)] {
++            for widths in [(1, 1), (2, 2), (3, 3), (7, 7), (1, 5), (6, 3)] {
++                let frame = draw(x, y, widths, scatter);
++                let lit = frame.lit();
++                let (left, right) = (
++                    lit.iter().map(|p| p.0).min().unwrap(),
++                    lit.iter().map(|p| p.0).max().unwrap(),
++                );
++                let (top, bottom) = (lit[0].1, lit[lit.len() - 1].1);
++                // The bounding box of an L has no hole in its corner, and the
++                // two lines are all there is.
++                let column = if y == Left { left } else { right };
++                let row = if x == Bottom { bottom } else { top };
++                let case = format!("{x:?} {y:?} {widths:?} scatter {scatter}");
++                assert_eq!(frame.at(column, row), Rgb565::GREEN, "{case}");
++                let (w, h) = (right - left + 1, bottom - top + 1);
++                let (rows, columns) = (widths.0 as i32, widths.1 as i32);
++                assert_eq!(lit.len() as i32, w * rows + (h - rows) * columns, "{case}");
++            }
++        }
++    }
++}
+diff --git a/tests/chart_draw_call_counts.rs b/tests/chart_draw_call_counts.rs
+index 57ee93f..094de24 100644
+--- a/tests/chart_draw_call_counts.rs
++++ b/tests/chart_draw_call_counts.rs
+@@ -778,9 +778,9 @@ fn line_axes_grid_legend_draw_calls() {
+         )
+         .unwrap();
+     report("  (line+axes+grid without legend)", &chart_only);
+-    // Measured: 1078 draw_iter pixels (88 calls), identical with default and
++    // Measured: 1078 draw_iter pixels (89 calls), identical with default and
+     // all features. Bound is the measurement plus ~2% headroom.
+-    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 1100);
++    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 89, 1100);
+ }
+ 
+ // ------------------------------------------------------------ dashboard

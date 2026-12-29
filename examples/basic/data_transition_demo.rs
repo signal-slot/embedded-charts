@@ -170,7 +170,8 @@ fn main() -> ChartResult<()> {
 
             // Calculate layout for four charts (2x2 grid) using pre-calculated constants
             let chart_width = viewport.size.width / chart_width_divisor;
-            let chart_height = viewport.size.height / chart_height_divisor;
+            // The bottom 20 pixels are for the status line
+            let chart_height = (viewport.size.height - 20) / chart_height_divisor;
 
             // Linear chart (top-left)
             let linear_viewport = Rectangle::new(
@@ -225,7 +226,12 @@ fn main() -> ChartResult<()> {
                                          viewport: Rectangle|
              -> ChartResult<()> {
                 if !animated_series.is_empty() {
-                    chart.draw(animated_series, chart.config(), viewport, display)?;
+                    // The plots start below their labels
+                    let plot = Rectangle::new(
+                        viewport.top_left + Point::new(0, 14),
+                        Size::new(viewport.size.width, viewport.size.height - 14),
+                    );
+                    chart.draw(animated_series, chart.config(), plot, display)?;
                 }
                 Ok(())
             };
@@ -243,10 +249,7 @@ fn main() -> ChartResult<()> {
             // Chart labels using pre-created text style
             Text::with_baseline(
                 "Linear",
-                Point::new(
-                    linear_viewport.top_left.x + 5,
-                    linear_viewport.top_left.y + 15,
-                ),
+                Point::new(linear_viewport.top_left.x + 5, linear_viewport.top_left.y),
                 text_style,
                 Baseline::Top,
             )
@@ -255,10 +258,7 @@ fn main() -> ChartResult<()> {
 
             Text::with_baseline(
                 "Ease In",
-                Point::new(
-                    ease_in_viewport.top_left.x + 5,
-                    ease_in_viewport.top_left.y + 15,
-                ),
+                Point::new(ease_in_viewport.top_left.x + 5, ease_in_viewport.top_left.y),
                 text_style,
                 Baseline::Top,
             )
@@ -269,7 +269,7 @@ fn main() -> ChartResult<()> {
                 "Ease Out",
                 Point::new(
                     ease_out_viewport.top_left.x + 5,
-                    ease_out_viewport.top_left.y + 15,
+                    ease_out_viewport.top_left.y,
                 ),
                 text_style,
                 Baseline::Top,
@@ -281,7 +281,7 @@ fn main() -> ChartResult<()> {
                 "Ease In-Out",
                 Point::new(
                     ease_in_out_viewport.top_left.x + 5,
-                    ease_in_out_viewport.top_left.y + 15,
+                    ease_in_out_viewport.top_left.y,
                 ),
                 text_style,
                 Baseline::Top,

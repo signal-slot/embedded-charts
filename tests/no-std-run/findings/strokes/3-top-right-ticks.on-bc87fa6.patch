@@ -1,0 +1,151 @@
+diff --git a/src/axes/linear.rs b/src/axes/linear.rs
+index c061241..f388315 100644
+--- a/src/axes/linear.rs
++++ b/src/axes/linear.rs
+@@ -428,8 +428,21 @@ where
+                 };
+ 
+                 if tick_style.visible {
++                    // The renderer draws ticks downwards and to the left. On a
++                    // top or right axis that is into the plot, so there the
++                    // tick starts its length outside and ends on the axis.
++                    let length = tick_style.length;
++                    let start = match (self.config.orientation, self.config.position) {
++                        (AxisOrientation::Horizontal, AxisPosition::Top) => {
++                            Point::new(tick_pos.x, tick_pos.y.saturating_sub_unsigned(length))
++                        }
++                        (AxisOrientation::Vertical, AxisPosition::Right) => {
++                            Point::new(tick_pos.x.saturating_add_unsigned(length), tick_pos.y)
++                        }
++                        _ => tick_pos,
++                    };
+                     self.renderer.draw_tick(
+-                        tick_pos,
++                        start,
+                         tick_style.length,
+                         self.config.orientation,
+                         &tick_style.line,
+@@ -796,14 +809,14 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
+     {
+         let (start, end) = match orientation {
+             AxisOrientation::Horizontal => {
+-                // Vertical tick mark - draw downward for bottom axis, upward for top axis
++                // Vertical tick mark - drawn downward
+                 (
+                     Point::new(position.x, position.y),
+                     Point::new(position.x, position.y.saturating_add_unsigned(length)),
+                 )
+             }
+             AxisOrientation::Vertical => {
+-                // Horizontal tick mark - draw leftward for left axis
++                // Horizontal tick mark - drawn leftward
+                 (
+                     Point::new(position.x, position.y),
+                     Point::new(position.x.saturating_sub_unsigned(length), position.y),
+diff --git a/tests/axis_ticks_outside.rs b/tests/axis_ticks_outside.rs
+new file mode 100644
+index 0000000..05587aa
+--- /dev/null
++++ b/tests/axis_ticks_outside.rs
+@@ -0,0 +1,101 @@
++//! The ticks of an axis reach out of the plot on all four sides, towards the
++//! labels, and never into the data.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::axes::{
++    style::{AxisStyle, TickStyle},
++    traits::Axis,
++    AxisOrientation, AxisPosition, LinearAxis,
++};
++use embedded_charts::style::LineStyle;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 100;
++
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++
++    fn at(&self, x: i32, y: i32) -> Rgb565 {
++        self.0[(y * SIDE + x) as usize]
++    }
++
++    /// Rows and columns of the pixels that are not background.
++    fn lit(&self) -> Vec<(i32, i32)> {
++        (0..SIDE)
++            .flat_map(|y| (0..SIDE).map(move |x| (x, y)))
++            .filter(|&(x, y)| self.at(x, y) != Rgb565::BLACK)
++            .collect()
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            assert!((0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y));
++            self.0[(p.y * SIDE + p.x) as usize] = c;
++        }
++        Ok(())
++    }
++}
++
++const LENGTH: i32 = 7;
++/// First and last column, or row, of the plot.
++const FIRST: i32 = 20;
++const LAST: i32 = 79;
++
++#[test]
++fn ticks_point_away_from_the_plot() {
++    use AxisOrientation::{Horizontal, Vertical};
++    use AxisPosition::{Bottom, Left, Right, Top};
++    for (orientation, position, ends) in [
++        (Horizontal, Bottom, (LAST, LAST + LENGTH)),
++        (Horizontal, Top, (FIRST - LENGTH, FIRST)),
++        (Vertical, Left, (FIRST - LENGTH, FIRST)),
++        (Vertical, Right, (LAST, LAST + LENGTH)),
++    ] {
++        for width in 1..=5 {
++            let ticks = TickStyle::new(Rgb565::YELLOW, LENGTH as u32).with_width(width);
++            let style = AxisStyle::new()
++                .with_axis_line(LineStyle::solid(Rgb565::GREEN))
++                .with_major_ticks(ticks);
++            let axis = LinearAxis::<f32, Rgb565>::new(0.0, 10.0, orientation, position)
++                .show_labels(false)
++                .with_style(style);
++            let mut frame = Frame::new();
++            let side = (LAST - FIRST + 1) as u32;
++            let plot = Rectangle::new(Point::new(FIRST, FIRST), Size::new(side, side));
++            axis.draw(plot, &mut frame).unwrap();
++            let across: Vec<i32> = (frame.lit().iter())
++                .filter(|p| frame.at(p.0, p.1) == Rgb565::YELLOW)
++                .map(|p| if orientation == Horizontal { p.1 } else { p.0 })
++                .collect();
++            let drawn = (*across.iter().min().unwrap(), *across.iter().max().unwrap());
++            assert_eq!(drawn, ends, "{position:?}, width {width}");
++        }
++    }
++}

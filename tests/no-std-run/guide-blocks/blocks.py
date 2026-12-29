@@ -9,13 +9,57 @@ import pathlib
 import re
 import sys
 
-GUIDES = ["README.md", "docs/MIGRATION.md", "src/lib.rs"]
+GUIDES = ["README.md", "docs/DISPLAYS.md", "docs/MIGRATION.md", "src/lib.rs"]
 
 # For a block that blocks.list does not name.
 DEFAULT_FEATURES = (
     "basic-charts,advanced-charts,heatmap,box-plot,error-bars,interaction,"
     "animations,color-support,anti-aliasing"
 )
+
+# For a guide whose blocks are fragments: what its text says is there, put in
+# front of every block. The block then becomes a braced expression, so it may
+# end without `;`. The imports are globs because a block is built with its own
+# features only, and a named import of a gated item would not resolve.
+PREAMBLES = {
+    # "`display` is your draw target and `data` is your series", on a
+    # monochrome display; the gauge also takes a `value`.
+    "docs/DISPLAYS.md": """use ::embedded_charts::{axes::*, chart::*, data::*, grid::*, style::*};
+use ::embedded_graphics::{
+    pixelcolor::BinaryColor::{self, Off, On},
+    prelude::*,
+    primitives::Rectangle,
+};
+
+struct Screen;
+
+impl OriginDimensions for Screen {
+    fn size(&self) -> Size {
+        Size::new(128, 64)
+    }
+}
+
+impl DrawTarget for Screen {
+    type Color = BinaryColor;
+    type Error = ::core::convert::Infallible;
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        for pixel in pixels {
+            ::core::hint::black_box(pixel);
+        }
+        Ok(())
+    }
+}
+
+let display = &mut Screen;
+let value: f32 = ::core::hint::black_box(21.5);
+let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+series.push(Point2D::new(0.0, value))?;
+series.push(Point2D::new(1.0, value))?;
+let data = &series;""",
+}
 
 # Words that leave a fence a Rust block for rustdoc, as does no word at all.
 RUST_WORDS = re.compile(
@@ -82,9 +126,11 @@ pub extern "C" fn _start() -> ! {{
 }}
 
 fn guide_block(mut display: Display) -> Result<(), ::embedded_charts::error::ChartError> {{
+{before}
 // ---- the block, as a reader sees it
 {code}
 // ---- end of the block
+{after}
 {call}
 {tail}
 }}
@@ -167,10 +213,16 @@ def read_list(path):
     return entries
 
 
-def crate(code, call):
+def crate(name, code, call):
+    before, after = "", ""
+    if name in PREAMBLES:
+        before = PREAMBLES[name] + "\nlet _ = ::core::hint::black_box({"
+        after = "});"
     last = next((line.strip() for line in reversed(code) if line.strip()), "")
-    tail = "" if last == "Ok(())" and not call else "Ok(())"
-    return CRATE.format(code="\n".join(code), call=call, tail=tail)
+    tail = "" if last == "Ok(())" and not call and not after else "Ok(())"
+    return CRATE.format(
+        before=before, code="\n".join(code), after=after, call=call, tail=tail
+    )
 
 
 def extract(tree, list_path, work):
@@ -195,7 +247,7 @@ def extract(tree, list_path, work):
             row["features"] = features
             source = work / row["group"] / "src" / f"{row['bin']}.rs"
             source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text(crate(code, call), encoding="utf-8")
+            source.write_text(crate(name, code, call), encoding="utf-8")
     for name, heading, n in entries:
         note = f"blocks.list names block {n} under '{heading}', which does not exist"
         plan.append({"file": name, "line": 0, "result": "FAILED", "note": note})

@@ -25,24 +25,35 @@
 # "# Conflicts:") are left out too. Markers, trailers and revert lines in a
 # code block are not read.
 #
+# A marker with its text on the same line, as in "Changelog (breaking): text", is
+# not read; a warning names the commit. The subject, lines in a code block and
+# indented lines of an entry are not meant here.
+#
 # Known limits of telling a trailer from the text of an entry:
 #  - A "Word-word:" line that is the last line of an entry after a blank line,
 #    or a last line that starts "Fixes:" (also Closes:, Resolves:, Refs:,
-#    Link:, Cc:, Bug:), is read as a trailer and left out.
+#    Link:, Cc:, Bug:), is read as a trailer and left out. The latter is named in
+#    a warning when it stands right below the text of the entry.
 #  - A "Word-word:" trailer that does not end in "-by:" or "-Id:" and stands
 #    right below the last bullet, with no blank line, stays in the entry.
 #
 # Entries go to stdout as Markdown: the breaking ones first, then the others by
 # the commit type of the subject, the oldest first. The comment above each entry
-# names its commits; --no-ids leaves the comments out. The same entry in two
-# commits is printed once.
+# names its commits; --no-ids leaves the comments out. A bullet is printed once,
+# however many commits hold it; two bullets are the same if all their lines are,
+# continuation and nested lines included. If one of those commits has it as
+# breaking, it is printed among the breaking ones.
+# A commit type other than feat, fix and perf is printed as "Changed".
 #
 # stderr gets warnings (a marker without a bullet or one that is not read, a
-# breaking commit without a breaking entry, a reverted commit whose entry is
-# still listed, swapped range ends) and the commits that changed
-# docs/CHANGELOG.md themselves, whose lines are already in the file. Warnings do
-# not change the exit status: 0, also without any entry, 1 for an invalid range
-# or a shallow clone that cuts it off and 2 for wrong usage.
+# line right below an entry that is left out as a trailer, a breaking commit
+# without a breaking entry, a reverted commit whose entry is still listed,
+# swapped range ends) and the commits that changed
+# docs/CHANGELOG.md themselves, whose lines are already in the file. A breaking
+# commit among these that has no breaking entry gets no warning; the list marks
+# it as "(breaking commit)" instead. Warnings do not change the exit status: 0,
+# also without any entry, 1 for an invalid range or a shallow clone that cuts it
+# off and 2 for wrong usage.
 
 set -euo pipefail
 
@@ -111,21 +122,25 @@ fi
 # its message behind ">".
 : > "$work/messages"
 : > "$work/edited"
+: > "$work/breaking"
 while read -r commit _ second; do
   git log -1 --no-show-signature --encoding=UTF-8 --format='%h %H%n%B' "$commit" -- |
     sed -e '1s/^/=/' -e '1!s/^/>/' >> "$work/messages"
   if [ -n "$second" ]; then
     echo M >> "$work/messages"
   fi
+  # A line "E" if the commit changed the changelog.
   # --cc shows a merge only where it differs from all of its parents.
   git diff-tree --cc -p --root --no-commit-id "$commit" -- ':(top)docs/CHANGELOG.md' > "$work/diff"
   if grep -q '^@@' "$work/diff"; then
     git log -1 --no-show-signature --encoding=UTF-8 --format='  %h %s' "$commit" -- |
       tr -d '\000-\010\013-\037\177' >> "$work/edited"
+    echo E >> "$work/messages"
   fi
 done < "$work/commits"
 
-awk -v ids="$ids" '
+# awk writes to $work/breaking the ids of the commits to mark in that list.
+breaking_list="$work/breaking" awk -v ids="$ids" '
   function warn(text) {
     print "changelog_entries: warning: commit " id " " text > "/dev/stderr"
   }
@@ -173,9 +188,10 @@ awk -v ids="$ids" '
     return end
   }
 
-  # Marks the lines of closed code blocks.
+  # Marks the lines of closed code blocks, and in "opening" their first lines.
   function fences(    i, j, k, open, close_) {
     split("", fenced)
+    split("", opening)
     for (i = 1; i <= lines; i++) {
       if (!match(line[i], /^[ \t]*([-*+][ \t]+)?(```+|~~~+)/))
         continue
@@ -187,6 +203,7 @@ awk -v ids="$ids" '
         close_ = line[j]
         sub(/^[ \t]*/, "", close_)
         if (index(close_, open) == 1 && close_ ~ /^(`+|~+)$/) {
+          opening[i] = 1
           for (k = i; k <= j; k++)
             fenced[k] = 1
           i = j
@@ -196,9 +213,16 @@ awk -v ids="$ids" '
     }
   }
 
-  # Warns about a line that was probably meant as a marker.
-  function near_miss(i,    low, j) {
+  # Warns about a line that was probably meant as a marker. "open" says that the
+  # line is in an entry, where an indented line is its text.
+  function near_miss(i, open,    low, j) {
     low = tolower(line[i])
+    # The text on the line of the marker.
+    if (i > 1 && !(open && line[i] ~ /^[ \t]/) &&
+        low ~ /^[ \t]*(#+ )?[*_]*changelog ?(\(breaking( change)?\))? ?[*_]* ?:[*_]*[ \t]*[^ \t*_]/) {
+      warn("has a line \"" line[i] "\" that is not read as a marker")
+      return
+    }
     if (low !~ /^(#+ )?[*_]*changelog ?(\(breaking( change)?\))? ?[*_]*:?[*_]*$/ &&
         low !~ /^[ \t]+changelog ?\(breaking/ &&
         line[i] !~ /^    Changelog:$/)
@@ -209,12 +233,47 @@ awk -v ids="$ids" '
       warn("has a line \"" line[i] "\" that is not read as a marker")
   }
 
+  # The indent of a line that starts a bullet, or -1 for any other line.
+  function indent(text) {
+    if (text !~ /^ ? ? ?[-*+][ \t]+[^ \t]/)
+      return -1
+    match(text, /^ */)
+    return RLENGTH
+  }
+
+  # Stores the bullet that runs from line "first" to line "last".
+  function store_bullet(first, last, breaking,    i, text, gap) {
+    gap = blank(line[first - 1])
+    while (blank(line[last]))
+      last--
+    text = line[first]
+    for (i = first + 1; i <= last; i++)
+      text = text "\n" line[i]
+    if (!(text in seen)) {
+      seen[text] = ++count
+      entry[count] = text
+      group[count] = type
+      spaced[count] = gap
+    }
+    i = seen[text]
+    if (breaking)
+      group[i] = "breaking"
+    if (!((i, id) in named)) {
+      named[i, id] = 1
+      commits[i] = commits[i] (commits[i] == "" ? "" : " ") id
+    }
+  }
+
   # Stores the entry that runs from line "first" to line "last".
-  function store(first, last, breaking,    i, start, marker, text, key, dropped) {
+  function store(first, last, breaking,    i, start, marker, dropped, end, top, depth) {
     marker = breaking ? "Changelog (breaking):" : "Changelog:"
-    last = closing(first, last)
+    end = closing(first, last)
+    # Right below the text of the entry, it may be its last line, wrapped.
+    if (end < last && end >= first && !blank(line[end]) && footer_name(line[end + 1]))
+      warn("has a line \"" line[end + 1] "\" that is left out of the entry as a trailer")
+    last = end
     for (i = first; i <= last; i++) {
-      if (line[i] ~ /^ ? ? ?[-*+][ \t]+[^ \t]/) {
+      if (indent(line[i]) >= 0) {
         start = i
         break
       }
@@ -227,28 +286,20 @@ awk -v ids="$ids" '
     }
     if (dropped)
       warn("has text between \"" marker "\" and the first bullet, which is left out")
-    while (blank(line[last]))
-      last--
-    text = line[start]
-    for (i = start + 1; i <= last; i++)
-      text = text "\n" line[i]
 
     if (breaking)
       has_breaking = 1
-    key = text
-    if (!(key in seen)) {
-      seen[key] = ++count
-      entry[count] = text
-      group[count] = type
-    }
     listed[full] = id
-    i = seen[key]
-    if (breaking)
-      group[i] = "breaking"
-    if (!((i, id) in named)) {
-      named[i, id] = 1
-      commits[i] = commits[i] (commits[i] == "" ? "" : " ") id
+    # A bullet ends where the next one starts that is not nested in it.
+    top = indent(line[start])
+    for (i = start + 1; i <= last; i++) {
+      depth = indent(line[i])
+      if (depth < 0 || depth > top || ((i in fenced) && !(i in opening)))
+        continue
+      store_bullet(start, i - 1, breaking)
+      start = i
     }
+    store_bullet(start, last, breaking)
   }
 
   # Reads the message of one commit.
@@ -281,7 +332,7 @@ awk -v ids="$ids" '
         continue
       }
       if (!(i in fenced))
-        near_miss(i)
+        near_miss(i, open)
       if (!(i in fenced) && line[i] ~ /^This reverts commit [0-9a-f]+/) {
         target = line[i]
         sub(/^This reverts commit /, "", target)
@@ -299,30 +350,41 @@ awk -v ids="$ids" '
     if (open)
       store(first, lines, breaking)
 
-    if (!merge && !has_breaking && (bang || footer_seen))
-      warn("is marked as breaking but has no \"Changelog (breaking):\" entry")
+    if (!merge && !has_breaking && (bang || footer_seen)) {
+      # A commit that changed the changelog had to put its entry there.
+      if (edited)
+        print id > ENVIRON["breaking_list"]
+      else
+        warn("is marked as breaking but has no \"Changelog (breaking):\" entry")
+    }
   }
 
   # Prints the entries of one group.
-  function section(name, title,    i, any) {
+  function section(name, title,    i, any, above) {
     for (i = 1; i <= count; i++) {
       if (group[i] != name)
         continue
       if (!any) {
+        above = ""
         if (printed++)
           print ""
         print "### " title
         print ""
         any = 1
       }
-      if (ids)
+      # One comment above the bullets that follow each other from the same commits.
+      if (ids && commits[i] != above)
         print "<!-- commits: " commits[i] " -->"
+      else if (above != "" && spaced[i])
+        print ""
+      above = commits[i]
       print entry[i]
     }
   }
 
-  /^=/ { finish(); id = substr($1, 2); full = $2; lines = 0; merge = 0; next }
+  /^=/ { finish(); id = substr($1, 2); full = $2; lines = 0; merge = 0; edited = 0; next }
   /^M$/ { merge = 1; next }
+  /^E$/ { edited = 1; next }
   {
     text = substr($0, 2)
     # No control characters in what reaches the terminal.
@@ -337,7 +399,7 @@ awk -v ids="$ids" '
     section("feat", "Added")
     section("fix", "Fixed")
     section("perf", "Performance")
-    section("other", "Other")
+    section("other", "Changed")
     if (!count)
       print "changelog_entries: no changelog entries in this range" > "/dev/stderr"
   }
@@ -346,6 +408,7 @@ awk -v ids="$ids" '
 if [ -s "$work/edited" ]; then
   {
     echo "changelog_entries: these commits changed docs/CHANGELOG.md themselves; their lines are already in the file:"
-    cat "$work/edited"
+    awk 'FILENAME == ARGV[1] { breaking[$1] = 1; next }
+      { print $0 ($1 in breaking ? " (breaking commit)" : "") }' "$work/breaking" "$work/edited"
   } >&2
 fi

@@ -58,6 +58,8 @@ fn main() -> ChartResult<()> {
     window::run(
         WindowConfig::new("Basic Gauge Chart").background(Rgb565::WHITE),
         move |display, viewport, _elapsed| {
+            common::draw_title(display, viewport, "Basic Gauge", Rgb565::BLACK)?;
+
             // Calculate layout for chart and legend
             let legend_size = legend.calculate_size();
             let chart_width = viewport.size.width.saturating_sub(legend_size.width + 20);

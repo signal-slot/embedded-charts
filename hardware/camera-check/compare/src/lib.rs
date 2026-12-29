@@ -8,6 +8,7 @@ pub mod compare;
 pub mod detect;
 pub mod homography;
 pub mod img;
+pub mod orientation;
 
 use std::path::{Path, PathBuf};
 
@@ -481,6 +482,9 @@ pub fn run(args: &Args) -> Result<i32, String> {
             outcome,
             warped,
         } => {
+            if let Some(why) = orientation::warning(outcome, &reference, &args.params) {
+                eprintln!("camera-compare: warning: {why}");
+            }
             if let Some(p) = &args.save_warped {
                 warped.save(p)?;
             }

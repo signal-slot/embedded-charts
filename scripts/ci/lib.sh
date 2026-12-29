@@ -127,10 +127,9 @@ need_cargo_tool() {
 
 # The base the change is compared with, for the checks that GitHub ran only
 # when certain paths changed. Empty means "compare with nothing": every
-# path-limited check runs (a manual run, a schedule, an unknown base).
+# path-limited check runs (a push to main, a manual run, a schedule).
 #   pull_request: the checkout is the merge of the head into the base's tip,
 #                 so its first parent is the base.
-#   push:         GITHUB_EVENT_BEFORE (set by the workflow), when it exists.
 CI_BASE=""
 ci_find_base() {
     case "${GITHUB_EVENT_NAME:-}" in
@@ -139,14 +138,9 @@ ci_find_base() {
             CI_BASE=$(git rev-parse HEAD^1)
         fi
         ;;
-    push)
-        local before=${GITHUB_EVENT_BEFORE:-}
-        if [ -n "$before" ] && [ "$before" != 0000000000000000000000000000000000000000 ]; then
-            git cat-file -e "$before^{commit}" 2>/dev/null ||
-                git fetch -q --depth=1 origin "$before" 2>/dev/null || true
-            git cat-file -e "$before^{commit}" 2>/dev/null && CI_BASE=$before
-        fi
-        ;;
+    # A push to main runs every check: a waiting run on main is replaced by
+    # a newer push (gate.yml's concurrency), so the commit before this push
+    # may never have had its gate, and its changes would go unchecked.
     esac
     if [ -n "$CI_BASE" ]; then
         echo "Path-limited checks compare with $CI_BASE."
