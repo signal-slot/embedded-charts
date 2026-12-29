@@ -3,9 +3,7 @@
 //! The existing segment code (`DefaultGridRenderer::draw_dashed_line`) draws
 //! 8-long dashes and 4-long gaps. The expected gap positions are pinned from
 //! its output on a vertical line: the first dash ends at `LAST_ON`, the gap
-//! covers `GAP`, and the next dash starts right after. With `floating-point`
-//! the unit vector comes out a hair under 1, so every cut lands one pixel
-//! earlier than on the other backends.
+//! covers `GAP`, and the next dash starts right after, with every maths backend.
 
 #![cfg(feature = "line")]
 
@@ -14,9 +12,6 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 const W: usize = 128;
 const H: usize = 96;
-#[cfg(feature = "floating-point")]
-const LAST_ON: usize = 7;
-#[cfg(not(feature = "floating-point"))]
 const LAST_ON: usize = 8;
 const GAP: [usize; 3] = [LAST_ON + 1, LAST_ON + 2, LAST_ON + 3];
 
