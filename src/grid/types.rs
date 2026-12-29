@@ -360,7 +360,7 @@ where
         // screen positions into a second Vec
         let ticks = axis
             .tick_generator()
-            .generate_ticks(axis.min(), axis.max(), 16);
+            .generate_ticks(axis.min(), axis.max(), 32);
 
         for tick in ticks.iter() {
             if self.major_ticks_only && !tick.is_major {
@@ -392,7 +392,7 @@ where
         // Generate ticks for the axis range
         let ticks = axis
             .tick_generator()
-            .generate_ticks(axis.min(), axis.max(), 16);
+            .generate_ticks(axis.min(), axis.max(), 32);
 
         for tick in ticks.iter() {
             if self.major_ticks_only && !tick.is_major {
