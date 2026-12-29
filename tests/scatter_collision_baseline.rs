@@ -202,12 +202,12 @@ const EXPECTED: [(u64, usize); 28] = [
     (0x2a2f745b7acfa0b1, 866), // hide/overlap=false/n=200/mapped=true/conn=false
     (0x554fa194567c8b1e, 806), // hide/overlap=true/n=200/mapped=true/conn=true
     (0xa3db0ca0a0c2c548, 210), // offset/overlap=false/n=10/mapped=false/conn=false
-    (0x62a2ab56ce383ea6, 172), // offset/overlap=true/n=10/mapped=false/conn=false
-    (0x7a4b71fb1f0f788a, 2267), // offset/overlap=false/n=200/mapped=false/conn=false
-    (0x45ddac461e886c4c, 1695), // offset/overlap=true/n=200/mapped=false/conn=false
-    (0xd22e32fe4129cc2f, 212), // offset/overlap=true/n=10/mapped=true/conn=false
-    (0xf190c00c6374a176, 2078), // offset/overlap=false/n=200/mapped=true/conn=false
-    (0x04e9f7cbdf8f36d6, 1712), // offset/overlap=true/n=200/mapped=true/conn=true
+    (0xd9a7780aba310d30, 172), // offset/overlap=true/n=10/mapped=false/conn=false
+    (0xff117d845ff0dd79, 1957), // offset/overlap=false/n=200/mapped=false/conn=false
+    (0xb17b41a3abc20633, 1644), // offset/overlap=true/n=200/mapped=false/conn=false
+    (0xd15f767e87e60ef1, 206), // offset/overlap=true/n=10/mapped=true/conn=false
+    (0xc2bc85898a54b419, 1876), // offset/overlap=false/n=200/mapped=true/conn=false
+    (0x913776416cfbb90c, 1675), // offset/overlap=true/n=200/mapped=true/conn=true
     (0xa3db0ca0a0c2c548, 210), // merge/overlap=false/n=10/mapped=false/conn=false
     (0x5903445e523a47c7, 105), // merge/overlap=true/n=10/mapped=false/conn=false
     (0x279d352c2c68cfc6, 630), // merge/overlap=false/n=200/mapped=false/conn=false

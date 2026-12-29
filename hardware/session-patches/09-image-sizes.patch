@@ -1,0 +1,115 @@
+diff --git a/hardware/README.md b/hardware/README.md
+index 3aece82..64016e9 100644
+--- a/hardware/README.md
++++ b/hardware/README.md
+@@ -293,7 +293,8 @@ hardware/frdm-mcxa153/shield-image-check.sh   # MCXA153: read flash= in "IMAGE d
+ ```
+ 
+ The figures below are a record of commit ef98978 and earlier ones, made in the
+-task machine image on 2026-12-20. Later commits give larger images. All are
++task machine image on 2026-12-20, and of commit bcdae5d, made there on
++2026-12-27. Other commits give other sizes. All are
+ link-time figures, not on-board measurements; they move with the library and the
+ compiler version, and by a few bytes with the build directory. The MCXA153 firmware and, in an image with the esp
+ toolchain (see "Building the Core Basic firmware"), the Core Basic firmware
+@@ -310,17 +311,21 @@ bytes):
+ | after the shrink (earlier tip) | 1.100.1 | 30144 | 0 | 2196 |
+ | commit ef98978, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
+ | commit ef98978, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
++| commit bcdae5d, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 23780 | 0 | 2256 |
++| commit bcdae5d, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 44056 | 0 | 2256 |
+ 
+ The 1.88.0 build needs the target for that toolchain first:
+ `rustup target add --toolchain 1.88.0 thumbv8m.main-none-eabi`.
+ 
+ The image of ef98978 has about 3.0 KiB more text than the one before the
+-command port, and is 4060 bytes under the 28672-byte (28 KiB) budget. Later
+-commits leave less: compare the `flash=` of your build with 28672.
++command port, and is 4060 bytes under the 28672-byte (28 KiB) budget. The image
++of bcdae5d is 4892 bytes under it. For another commit, compare the `flash=` of
++your build with 28672.
+ 
+ **The 1.88.0 row is not a shippable size.** With the linker-script fix the
+ 1.88.0 build links, but at 36812 bytes of text it is about 36.8 KiB and exceeds
+-the 28 KiB budget. Build the firmware to flash with the stable toolchain.
++the 28 KiB budget. At bcdae5d it is 44056 bytes (about 43.0 KiB). Build the
++firmware to flash with the stable toolchain.
+ 
+ Core Basic (`cargo +esp build --release --locked` in
+ `hardware/m5stack-core-basic`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
+@@ -333,10 +338,13 @@ app.bin` (espflash 4.7.0):
+ | command firmware, before the shrink (task image 20261214-1445) | esp | 137904 | | | |
+ | after the shrink (task image 20261214-1445) | esp | 129152 | 80945 | 1748 | 194860 |
+ | commit ef98978 | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
++| commit bcdae5d | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 157360 | 110533 | 1524 | 195340 |
+ 
+ Most of `bss` is the `.stack` region (194744 bytes); real `.bss` is 116 bytes.
+ The image of ef98978 is 14928 bytes larger than the one measured after the
+-shrink; what was added in between was not traced here.
++shrink; what was added in between was not traced here. The image of bcdae5d is
++13280 bytes larger than that of ef98978, also not traced; its `.stack` region is
++194460 bytes and its real `.bss` 880 bytes.
+ 
+ ## Building the Core Basic firmware
+ 
+@@ -351,8 +359,9 @@ an image. It was never flashed or run on a board in this work, so no board
+ result exists.
+ Build checks already done at commit ef98978 (`cargo +esp build --release
+ --locked`, esp 1.100.0-nightly, espflash 4.7.0): item 1's build succeeds, and
+-item 2's `espflash save-image` gives 144080 bytes, equal to the table. The
+-other items need the board.
++item 2's `espflash save-image` gives 144080 bytes, equal to the table. At
++commit bcdae5d, with the same esp toolchain and espflash, the same build
++succeeds and `save-image` gives 157360 bytes. The other items need the board.
+ The math backend is chosen at build time with a cargo feature (see "Math
+ backend"), not by a run-time command. The person with the board checks:
+ 
+diff --git a/hardware/camera-check/README.md b/hardware/camera-check/README.md
+index 3cc0637..d073177 100644
+--- a/hardware/camera-check/README.md
++++ b/hardware/camera-check/README.md
+@@ -463,9 +463,10 @@ usbip port                  # note the port number for the detach
+ ```
+ 
+ Flash the image built with the shield feature, once. USB/IP moves about
+-21 KiB in 208 s, and the shield image (29260 bytes) is 4.8 KiB larger than the
+-default one (`../frdm-mcxa153/SHIELD.md` "Image sizes"), so expect a full
+-flash to take about five minutes. From the repository
++21 KiB in 208 s, and at commit bcdae5d (rustc 1.100.1) the shield image is
++30464 bytes, 6.5 KiB larger than the default one (a link-time figure;
++`../frdm-mcxa153/SHIELD.md` "Image sizes" says how to get today's), so expect a
++full flash to take about five minutes. From the repository
+ root:
+ 
+ ```sh
+diff --git a/hardware/frdm-mcxa153/.cargo/config.toml b/hardware/frdm-mcxa153/.cargo/config.toml
+index 74d3fbc..1a515db 100644
+--- a/hardware/frdm-mcxa153/.cargo/config.toml
++++ b/hardware/frdm-mcxa153/.cargo/config.toml
+@@ -5,7 +5,8 @@ target = "thumbv8m.main-none-eabi"
+ runner = "probe-rs run --chip MCXA153"
+ # inline-threshold=75: with LTO, inlining the chart builders into chart-bench's
+ # draw functions lets LLVM drop the axis, grid and smoothing code the
+-# scenarios never configure. The release image shrinks from about 32 KiB to
+-# about 27 KiB (opt-level "z" alone inlines too little to see it). Keep the
++# scenarios never configure. At commit bcdae5d with rustc 1.100.1 the flag
++# shrinks the release image from 43704 to 23780 bytes of text + data
++# (link-time; opt-level "z" alone inlines too little to see it). Keep the
+ # image within 28 KiB: a USB/IP flash runs at about 21 KiB in 208 s.
+ rustflags = ["-C", "llvm-args=-inline-threshold=75"]
+diff --git a/hardware/frdm-mcxa153/SHIELD.md b/hardware/frdm-mcxa153/SHIELD.md
+index ab06e3a..436cf08 100644
+--- a/hardware/frdm-mcxa153/SHIELD.md
++++ b/hardware/frdm-mcxa153/SHIELD.md
+@@ -179,7 +179,10 @@ At commit b0995fb with rustc 1.100.1 the shield image (driver, `draw_boot`,
+ `draw_frame`, font) was under 5 KiB larger than the default one, with no extra
+ static RAM. The default image was less than 100 bytes under the 28 KiB
+ (28672-byte) flash budget cited in `.cargo/config.toml`, and the shield image
+-was over it; the chip has 128 KiB of flash. The script fails if the default
++was over it; the chip has 128 KiB of flash. At commit bcdae5d with rustc
++1.100.1 the default image is 23780 bytes (4892 under the budget) and the shield
++image 30464 bytes (6684 larger, 1792 over the budget), both with 2256 bytes of
++bss. The script fails if the default
+ image has a `shield`, `frdm_shield` or `St7789` symbol.
+ 
+ ## Building and flashing (for a person at the board)

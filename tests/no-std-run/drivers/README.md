@@ -16,9 +16,30 @@ tests/no-std-run/drivers/check.sh --self-test  # the check notices faults
 cd tests/no-std-run/drivers && cargo test      # decoders and copied code
 ```
 
-Needs `qemu-system-arm`, `timeout` and
+Needs `qemu-system-arm`, `timeout`, `flock` and
 `rustup target add thumbv6m-none-eabi`. `QEMU_TIMEOUT` (seconds, default 60)
-limits each host or emulator run.
+limits each host or emulator run. A second `check.sh` started in the same
+checkout, with or without `--self-test`, says that it waits and starts when the
+first one has ended; the limits do not count that time.
+
+## Lints and tests of this crate
+
+On the host, in this directory:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+`cargo clippy --all-targets` and `cargo test --no-run` do not work with
+`--target thumbv6m-none-eabi`: the tests in `tests/` and the host program need
+`std`. The image and the library are checked and built with
+
+```sh
+cargo clippy --target thumbv6m-none-eabi --lib --bin image -- -D warnings
+cargo build --release --target thumbv6m-none-eabi --bin image
+```
 
 ## What runs where
 

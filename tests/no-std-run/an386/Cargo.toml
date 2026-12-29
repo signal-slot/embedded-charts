@@ -5,6 +5,13 @@ edition = "2021"
 publish = false
 description = "Runs chart-bench's line, bar and pie on an emulated Cortex-M4 with FPU (QEMU mps2-an386) so its lines can be compared with the host reference"
 
+# A no_std, no_main image: there is no test or bench harness to build for it.
+[[bin]]
+name = "qemu-an386-check"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 # The maths backend comes from the features below.
 chart-bench = { path = "../../../hardware/chart-bench", default-features = false }

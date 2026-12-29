@@ -85,6 +85,11 @@ impl RangeCalculationConfig {
 ///
 /// A tuple of (nice_min, nice_max) representing the calculated axis range
 ///
+/// For finite `min` and `max` both limits are finite. Where rounding one
+/// would overflow, or has no step to use (near `f32::MAX`, or for data only
+/// a few subnormals wide), the data value itself is that limit. The width
+/// `nice_max - nice_min` can still exceed `f32::MAX`.
+///
 /// # Examples
 ///
 /// ```rust
@@ -104,12 +109,16 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
     if max <= min {
         // Handle edge case where max <= min
         if min == max {
+            let mut widened = min * 1.2;
+            if min.is_finite() && widened.is_infinite() {
+                widened = f32::MAX.copysign(min);
+            }
             if min == 0.0 {
                 return (0.0, 1.0);
             } else if min > 0.0 {
-                return (0.0, min * 1.2);
+                return (0.0, widened);
             } else {
-                return (min * 1.2, 0.0);
+                return (widened, 0.0);
             }
         } else {
             return (max, min); // Swap them
@@ -258,7 +267,13 @@ pub fn calculate_nice_range(min: f32, max: f32, config: RangeCalculationConfig) 
     let ticks_from_min = -floor_f32(-((max - nice_min) / nice_step)); // Ceiling
     let nice_max = nice_min + (ticks_from_min * nice_step);
 
-    (nice_min, nice_max)
+    if min.is_finite() && max.is_finite() {
+        // A limit lost to overflow or a zero step gives way to the data.
+        let or_data = |limit: f32, data: f32| if limit.is_finite() { limit } else { data };
+        (or_data(nice_min, min), or_data(nice_max, max))
+    } else {
+        (nice_min, nice_max)
+    }
 }
 
 /// `10^floor(log10(value))` in plain `f32`, for builds without a float backend.

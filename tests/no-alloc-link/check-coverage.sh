@@ -20,6 +20,10 @@ set -eu
 #       custom_dashboard compiling and linking covers CustomChart),
 #       chart::heatmap (main.rs draws one), dashboard::simple, grid::style,
 #       math::backends, style::line
+#   may be inlined: legend::builder (no symbols once the methods are
+#       #[inline(always)], as in the legend-stack patch; legends.rs calls every
+#       builder). CustomLegend<, in REQUIRED_SYMBOLS, notices the loss of
+#       legends.rs as a whole, but not the loss of only its builder calls.
 #   inlined on thumbv7em only: memory (private; streaming.rs reaches it through
 #       StreamingDataBuffer::memory_stats)
 #   own code on thumbv6m and thumbv7em only: chart::traits (elsewhere the name
@@ -67,7 +71,6 @@ REQUIRED_MODULES=(
     interaction
     layout
     legend
-    legend::builder
     legend::position
     legend::style
     legend::symbol
@@ -94,6 +97,17 @@ REQUIRED_SYMBOLS=(
     'embedded_charts::style::gradient::RadialGradient<' # fills.rs
     'embedded_charts::data::point::lerp'               # series_time.rs
     'embedded_charts::data::bounds::nice_axis'         # series_time.rs
+    'embedded_charts::legend::types::CustomLegend<'    # legends.rs
+)
+
+# Required modules that have no symbol on one target, as "module target". The
+# module stays required on every other target. Each entry needs its reason.
+INLINED_ON=(
+    # The calls are linked but all inlined: debug info shows inlined f32ops
+    # calls in aggregation, axis_scales, fills and series_time, and no
+    # out-of-line copy. Whether axis_scales keeps powf, once the last symbol
+    # here, changed with unrelated library commits.
+    'math::f32ops thumbv7em-none-eabihf'
 )
 
 DEFAULT_TARGETS="thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf"
@@ -153,6 +167,8 @@ for t in $targets; do
         # Matches embedded_charts::m:: including inside <... as ...> impl forms.
         if grep -F -q "embedded_charts::${m}::" "$syms"; then
             [ "$list" -eq 0 ] || echo "   found:   $m"
+        elif [[ " ${INLINED_ON[*]} " == *" $m $t "* ]]; then
+            [ "$list" -eq 0 ] || echo "   inlined: $m (not required on $t)"
         else
             [ "$list" -eq 0 ] || echo "   MISSING: $m"
             missing="$missing $m"

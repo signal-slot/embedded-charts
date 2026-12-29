@@ -296,24 +296,32 @@ O4 was not used (see the id note below).
 - `UnifiedStreamingBuffer::update_bounds` rescanned the whole buffer
   (`calculate_bounds`) on every push when auto-scaling is on: O(N) per push.
   **Fixed** (plan #575): a push extends the cached bounds with the new point
-  and rescans only when the point it overwrote lay on a bound (ties included;
-  a point with a NaN coordinate never does), or when the cached bounds were
-  not exact (after `clear`, a config change, a push with auto-scale off, or a
-  window with no valid point). Reported bounds are bit-equal to a fresh
-  `calculate_bounds` (`tests/streaming_bounds_incremental.rs`). The exactness flag is a private
+  and, at first, rescanned only when the point it overwrote lay on a bound
+  (ties included; a point with a NaN coordinate never does), or when the
+  cached bounds were not exact (after `clear`, a config change, a push with
+  auto-scale off, or a window with no valid point). Reported bounds are
+  bit-equal to a fresh `calculate_bounds`
+  (`tests/streaming_bounds_incremental.rs`). The exactness flag is a private
   field of `StreamingConfig`, in padding, so no `size_of` changed. Stack
   peak, same harness run, base vs fix: `streambuffer` 2328 -> 2328 (check
   4261ebc7 unchanged), `streamsource` 2360 -> 2360 (689d3cd7 unchanged).
   These stack figures and checks are from the run of that fix.
 
-  Remaining cost: with increasing x the evicted oldest point always lies on
-  `min_x`, so a full buffer still reads all N points on each push (100 % of
-  pushes at N = 16, 64 and 256 when no point is NaN). A tried patch that takes
-  `min_x` from the oldest point of a sorted window and stops the search for a
-  lost y bound early reads about 1 to 3.3 points per push on average for most
-  such inputs at N = 64 and 256, but raised both peaks by 56 B, so it was not
-  applied. These figures come from the read-only item `stream-evict-cost` of
-  plan #575.
+  With increasing x the evicted oldest point always lies on `min_x`, so that
+  rule still read all N points on each push of a full buffer. The buffer now
+  also records, in a second private flag, whether x of the NaN-free points
+  never decreases in window order. In such a window a lost x bound is taken
+  from the oldest NaN-free point. On increasing x with sine y (`sin(0.1 i)`,
+  mean over 100 000 pushes into a full window) a push reads 12.66, 2.00 and
+  3.01 points at N = 16, 64 and 256.
+
+  Remaining cost: a push still reads all N points when the evicted point lay
+  on a y bound (so constant y and steadily rising y do on every push), and
+  when it lay on an x bound of a window not sorted by x. The two steps of the
+  upkeep are kept out of line because the stack peak of a push depends on
+  that. Stack peak, same harness run, base vs change: `streambuffer`
+  2320 -> 2320 (check 4261ebc7 unchanged), `streamsource` 2352 -> 2352
+  (09883632 unchanged), `pipeline` 18536 -> 18536 (56a42fa7 unchanged).
 - `aggregate` with `Median` kept only the first 32 points of a group
   (`heapless::Vec<_, 32>` for the coordinates); larger groups silently dropped
   the rest. **Fixed**: `aggregate_group` now finds the k-th smallest of each
@@ -354,9 +362,12 @@ stack was re-measured for it.
 caller, apart from the documented sliding windows that overwrite the oldest
 point. The 32-point `heapless::Vec` truncation of `Median` in `aggregate_group`
 (`aggregation.rs`) is **gone**: `kth_smallest` (`aggregation.rs:803`) needs no
-buffer. The full rescan in `update_bounds` (`streaming.rs:289`) is **fixed**: it
-is not a capacity, and `calculate_bounds` (`streaming.rs:306`) now runs only
-when the cached bounds cannot be extended (see Known issues above). One limit
+buffer. The full rescan on every push in `update_bounds` (`streaming.rs:289`)
+is **fixed**: it is not a capacity, and `update_bounds` no longer calls
+`calculate_bounds`. It reads the whole window (`rescan_bounds`, which computes
+the same bounds) only when the cached bounds are not exact, when the evicted
+point lay on a y bound, or when it lay on an x bound of a window not sorted by x
+(see Known issues above). One limit
 remains for later plans: the 32-byte series labels, truncated as documented. The
 memory threshold of the streaming buffer limited a default buffer at `b097d6c`
 (default 80 %); `aebde0f` fixed that by making the default 100.0.
