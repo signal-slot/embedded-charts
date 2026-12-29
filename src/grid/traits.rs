@@ -43,7 +43,12 @@ pub trait Grid<C: PixelColor> {
     /// Get the spacing between grid lines
     fn spacing(&self) -> f32;
 
-    /// Set the spacing between grid lines
+    /// Set the spacing between grid lines, in data units
+    ///
+    /// The library's grids do not place any line by this value:
+    /// [`LinearGrid`](crate::grid::LinearGrid) switches to
+    /// [`GridSpacing::DataUnits`](crate::grid::GridSpacing::DataUnits), which
+    /// ignores the number, and tick-based and custom grids ignore the call.
     fn set_spacing(&mut self, spacing: f32);
 
     /// Support for downcasting to concrete types

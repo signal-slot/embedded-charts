@@ -54,16 +54,18 @@ impl LinearTickGenerator {
             return T::from_f32(range.max(1.0)); // Fallback to range or 1.0
         }
 
-        if range <= 0.0 || !range.is_finite() {
+        if range <= 0.0 || range.is_nan() {
             return T::from_f32(1.0); // Fallback to 1.0
         }
 
-        let rough_step = range / (target_count - 1) as f32;
-
-        // Minimum step threshold to prevent infinite loops
-        if rough_step < 1e-10 {
-            return T::from_f32(1e-6); // Safe minimum step
-        }
+        let intervals = (target_count - 1) as f32;
+        let rough_step = if range.is_finite() {
+            // At least the smallest f32: a quotient of 0 would give step 1
+            (range / intervals).max(f32::from_bits(1))
+        } else {
+            // The limits are more than f32::MAX apart: halve them first
+            ((max_f32 / 2.0 - min_f32 / 2.0) / intervals * 2.0).min(f32::MAX)
+        };
 
         // A nice step in the decade of the rough step
         let step_f32 = nice_decade_step(rough_step);
@@ -92,7 +94,7 @@ impl LinearTickGenerator {
         let cap = max_ticks.min(32);
         let all_majors = MajorTicks::new(min, max, self.preferred_count);
         let decimals = match &all_majors {
-            MajorTicks::Stepped { step, .. } => step_decimals(*step).unwrap_or(0),
+            MajorTicks::Stepped { step, .. } => step_decimals(*step),
             MajorTicks::Fallback { .. } => 0,
         };
         let kept_majors = if self.include_minor_ticks {
@@ -103,8 +105,6 @@ impl LinearTickGenerator {
         let minors = if self.include_minor_ticks {
             MinorTicks::new(
                 all_majors.clone(),
-                min,
-                max,
                 self.minor_tick_ratio,
                 cap.saturating_sub(kept_majors).min(32),
             )
@@ -147,41 +147,41 @@ enum MajorTicks<T> {
 
 impl<T: AxisValue> MajorTicks<T> {
     fn new(min: T, max: T, preferred_count: usize) -> Self {
-        let first_step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
-        let mut step = first_step;
+        let mut step = LinearTickGenerator::calculate_nice_step(min, max, preferred_count);
+        let mut best = Self::with_step(min, max, step);
+        let mut best_count = 0;
 
         // A step can be rounded up so far that only one multiple of it (or
         // none) lies on the axis: 50 on -45..45. It is at most 2.5 times the
         // range, so the second smaller nice step fits twice.
         for _ in 0..3 {
             let ticks = Self::with_step(min, max, step);
-            if ticks.has_two() {
-                return ticks;
+            let count = ticks.clone().take(2).count();
+            // Without two ticks, one is better than none
+            if count > best_count {
+                best = ticks;
+                best_count = count;
             }
             // 0.35 of 1, 2, 5 or 10 rounds up to the next smaller nice step
             // and stays clear of the limits between the steps.
             let smaller = T::from_f32(f32::nice_step(step.to_f32() * 0.35));
-            // Not below the steps `with_step` takes: there the ticks would be
-            // `min` and `max`, also for a step an integer axis cuts to 0.
-            if smaller < step && smaller.to_f32() >= 1e-10 {
+            // Not a step that `with_step` refuses, such as one an integer
+            // axis cuts to 0: there the ticks would be `min` and `max`.
+            if count < 2 && smaller < step && smaller.to_f32() > 0.0 {
                 step = smaller;
             } else {
                 break;
             }
         }
-        Self::with_step(min, max, first_step)
-    }
-
-    /// Whether at least two ticks lie on the axis.
-    fn has_two(&self) -> bool {
-        self.clone().nth(1).is_some()
+        best
     }
 
     fn with_step(min: T, max: T, step: T) -> Self {
         let step_f32 = step.to_f32();
 
-        // Safety check: prevent infinite loops from zero or very small steps
-        if step_f32 <= 0.0 || step_f32 < 1e-10 || !step_f32.is_finite() {
+        // Safety check: a step that is zero, negative or not a number. A
+        // small step is safe, the iterator tries a bounded number of ticks.
+        if step_f32 <= 0.0 || !step_f32.is_finite() {
             return Self::Fallback {
                 min,
                 max,
@@ -223,10 +223,13 @@ fn nth_tick_value(first: f32, i: u32, step: f32) -> f32 {
 /// 0.1 is `0.3`, and the last tick is not lost to a sum just above `max`.
 fn tick_value(index: f32, step: f32) -> f32 {
     if step < 1.0 {
-        index / floor_f32(1.0 / step + 0.5)
-    } else {
-        index * step
+        let inverse = floor_f32(1.0 / step + 0.5);
+        // The inverse of a step below about 3e-39 is not finite
+        if inverse.is_finite() {
+            return index / inverse;
+        }
     }
+    index * step
 }
 
 impl<T: AxisValue> Iterator for MajorTicks<T> {
@@ -256,17 +259,19 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
                 while *emitted < 32 && *iterations < MAX_ITERATIONS {
                     let i = *iterations;
                     let value = value_at(i);
-                    if value.to_f32() > max.to_f32() {
+                    // Compared as `T`: from 2^24 on, an `i32` limit and its
+                    // `f32` differ
+                    if value > *max {
                         break;
                     }
                     *iterations += 1;
 
                     // A step finer than the values of `T` can repeat a value
-                    if i > 0 && value.to_f32() <= value_at(i - 1).to_f32() {
+                    if i > 0 && value <= value_at(i - 1) {
                         continue;
                     }
 
-                    if value.to_f32() >= min.to_f32() {
+                    if value >= *min {
                         *emitted += 1;
                         return Some(value);
                     }
@@ -284,18 +289,18 @@ struct MinorTicks<T> {
     majors: MajorTicks<T>,
     tick1: T,
     tick2: T,
+    /// The last value produced in the current window, or `tick1`
+    last: T,
     /// Next minor index within the window (1..=ratio)
     index: usize,
     ratio: usize,
     minor_step: f32,
-    min: T,
-    max: T,
     /// How many more minor ticks may be produced
     remaining: usize,
 }
 
 impl<T: AxisValue> MinorTicks<T> {
-    fn new(mut majors: MajorTicks<T>, min: T, max: T, ratio: usize, limit: usize) -> Option<Self> {
+    fn new(mut majors: MajorTicks<T>, ratio: usize, limit: usize) -> Option<Self> {
         let tick1 = majors.next()?;
         let tick2 = majors.next()?;
         // The step between the first two major ticks sets the minor step
@@ -304,11 +309,10 @@ impl<T: AxisValue> MinorTicks<T> {
             majors,
             tick1,
             tick2,
+            last: tick1,
             index: 1,
             ratio,
             minor_step: major_step / (ratio + 1) as f32,
-            min,
-            max,
             remaining: limit,
         })
     }
@@ -324,19 +328,20 @@ impl<T: AxisValue> Iterator for MinorTicks<T> {
                 let next = self.majors.next()?;
                 self.tick1 = self.tick2;
                 self.tick2 = next;
+                self.last = self.tick1;
                 self.index = 1;
             }
             let minor_value_f32 = self.tick1.to_f32() + self.minor_step * self.index as f32;
             self.index += 1;
 
-            // Only add if within range and before the next major tick
-            if minor_value_f32 >= self.min.to_f32() && minor_value_f32 <= self.max.to_f32() {
-                let distance_to_next_major = self.tick2.to_f32() - minor_value_f32;
-                // Relative to the spacing: steps can be far below 1
-                if distance_to_next_major > self.minor_step * 0.5 {
-                    self.remaining -= 1;
-                    return Some(T::from_f32(minor_value_f32));
-                }
+            // Only a value of `T` that lies between the two major ticks and
+            // after the last minor tick: rounding to `T` can make a minor
+            // tick equal to its neighbour (0.4 and 0.8 on an `i32` axis)
+            let value = T::from_f32(minor_value_f32);
+            if value > self.last && value < self.tick2 {
+                self.last = value;
+                self.remaining -= 1;
+                return Some(value);
             }
         }
         None
@@ -354,7 +359,7 @@ pub(crate) struct LinearTicks<T> {
     minors: Option<MinorTicks<T>>,
     next_major: Option<T>,
     next_minor: Option<T>,
-    /// Decimals the major step needs
+    /// Decimals the major step needs; negative for steps from 10 up
     decimals: i32,
 }
 
@@ -374,7 +379,7 @@ impl<T: AxisValue> Iterator for LinearTicks<T> {
             (None, None) => return None,
             (Some(_), None) => false,
             (None, Some(_)) => true,
-            (Some(major), Some(minor)) => major.to_f32() > minor.to_f32(),
+            (Some(major), Some(minor)) => major > minor,
         };
         if take_minor {
             let value = self.next_minor?;

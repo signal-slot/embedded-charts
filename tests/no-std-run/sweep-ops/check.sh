@@ -116,6 +116,20 @@ results=$PWD/target/results/$mode
 rm -rf "$results"
 mkdir -p "$results"
 
+# one_backend <backend> <cargo tree argument>...: the library is built with that
+# maths backend and no other one, and without std.
+one_backend() {
+    local want=$1 features others
+    shift
+    features=$(cargo tree --quiet --locked -e normal --prefix none -f '{lib} {f}' "$@" |
+        sed -n 's/^embedded_charts \([^ ]*\).*/\1/p' | tr ',' '\n' | sort -u) || return 1
+    others=$(grep -xE 'std|[a-z]+-(math|point)' <<<"$features" | grep -vx "$want" || true)
+    if [ -n "$others" ] || ! grep -qx "$want" <<<"$features"; then
+        echo "FAIL $want: the library is built with ${features//$'\n'/,}, not with $want only"
+        return 1
+    fi
+}
+
 # build NAME FEATURES: the programs NAME-<machine>. One cargo call and one
 # target directory for everything: the dependencies are compiled once, and
 # cargo spreads the three targets over the cores.
@@ -253,10 +267,18 @@ start_runs() {
 
 # --------------------------------------------------------------------- modes
 
+# one_backends BACKEND: one_backend for the host program and both images.
+one_backends() {
+    local triple
+    for triple in "${triples[@]}"; do
+        one_backend "$1" --target "$triple" --features "$1" || return 1
+    done
+}
+
 check() {
     local backend machine status=0 failed=""
     for backend in "${backends[@]}"; do
-        if build "$results/$backend" "$backend"; then
+        if one_backends "$backend" && build "$results/$backend" "$backend"; then
             start_runs "$results/$backend" "$limit" host "${machines[@]}"
         else
             failed+=" $backend "

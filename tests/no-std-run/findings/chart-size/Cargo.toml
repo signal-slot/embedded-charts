@@ -58,6 +58,7 @@ bench = false
 [lib]
 test = false
 doctest = false
+bench = false
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
