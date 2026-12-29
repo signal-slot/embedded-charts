@@ -6,7 +6,8 @@ what comes after those 48 steps: the order from step 49, and the merged texts
 that existed only in study reports.
 
 Checked on `main` at `552c253` on 2026-12-27. **All results come from the host
-and from emulators, none from a board.**
+and from emulators, none from a board.** [Step 85](#step-85-line-runs) was added on
+2026-12-28; it is checked on `c936dfe`.
 
 ## Check
 
@@ -18,8 +19,11 @@ $D/check.sh --line-stack-after-55   # line-stack in the recommended place
 ```
 
 The script clones the repository into `$TMPDIR` (else `target/`) and applies
-steps 1 to 84 there, one commit per step. Then it runs `cargo fmt --check`,
+steps 1 to 85 there, one commit per step. Then it runs `cargo fmt --check`,
 `cargo test` and `cargo test --all-features`. `--keep` leaves the clone.
+
+Since 2026-12-28 some of the branches are gone, and these commands need more
+arguments: see [Which start commit](#which-start-commit).
 
 | Status | Meaning |
 |---|---|
@@ -90,6 +94,7 @@ tried.
 | 76 | `02-readme` | F `package-deps/` | same | – | – |
 | 77 | `aa-sqrt`, without its parts for three tests; `aa_square_root.rs` | F `aa-sqrt/` | `5e29aeb`, `01a2b8fc-ca79-7073-9489-4a76aee919c0` | [aa-sqrt.on-late-order.patch](aa-sqrt.on-late-order.patch) | 36, 62, 69 |
 | 78–84 | `README.md`, `docs-MIGRATION.md`, `src-lib.rs`, `examples-memory_report.rs`, `examples-simple_{bar,line,pie}_chart.rs` | [`../../guide-blocks/patches/`](../../guide-blocks/patches/) | `main` | – | – |
+| 85 | `line-runs`, without its parts for three tests; **changes `draw=` checksums, [see below](#step-85-line-runs)** | F `line-runs/` | `0389f4f`, `01a2b963-7081-777a-b33e-274a896a618d` | [line-runs.on-late-order.patch](line-runs.on-late-order.patch) | 74; test counts: 63, 64, 65 |
 
 - **Parts of a patch:** use `git apply --include=<path>` or `--exclude=<path>`.
 - **`docs/CHANGELOG.md`** is left out of every patch, because the changelog is
@@ -141,6 +146,7 @@ read, so no text had to be rebuilt.
 | `01-line-point-map.on-late-order` | `patches-outside`, section 4 | – |
 | `02-scatter-unused-code.on-axis-corner` | `patches-outside`, section 4 | one context line: the `cfg` line of `624e12a` |
 | `aa-sqrt.on-late-order` | `patches-outside`, section 4 | written out as a patch from its description |
+| `line-runs.on-late-order` | `full-tree-3`, part 2 | – |
 
 Texts of the reports that are **not** needed: A (`c2be35f` replaces it), B
 (`b968053` has the values), the gauge diff (`3d5f1d4`), strokes 5 of
@@ -182,6 +188,77 @@ cargo test --lib --tests --no-default-features --features \
 input pass on the finished tree with each of the five backends, and panic with the
 first version of the patch (`eb9f67e`). The test uses random inputs, so this does
 not prove that no other input fails.
+
+## Step 85, `line-runs`
+
+A line one pixel wide goes out as one `fill_solid` call per horizontal or vertical
+run, so a display without a frame buffer needs fewer address windows. See
+[`../line-runs/`](../line-runs/) for the measurements and the costs.
+
+- **It needs `line-stack` (step 74).** Its `src/` part changes the function that
+  `line-stack` adds.
+- **The call counts in its tests depend on steps 63 to 65** (the ticks of the top and
+  right axis, the axis corner, the repeated point). The stored patch alone has other
+  numbers in three test files; the merged text has the numbers of this order.
+
+**It changes the `draw=` checksums of the `hardware/chart-bench` firmware**, which
+cover the drawing calls. The picture checksums (`fnv=`) do not change.
+
+- **Do not land it between flashing a board and comparing its output.**
+- **Build the firmware and the host reference from the same commit.**
+- **Correct the old `draw=` values when it lands,** in
+  [`hardware/README.md`](../../../../hardware/README.md) and
+  [`hardware/camera-check/render/README.md`](../../../../hardware/camera-check/render/README.md).
+  Take the new values from the host reference of that commit; those in the README of
+  `line-runs` were measured with `line-stack` alone, not with this order.
+
+### Which start commit
+
+`main` was at `c1330c4` on 2026-12-28.
+
+| Start commit | Steps 1–85 | Tests of the 85-step tree |
+|---|---|---|
+| `c1330c4` | **step 7 does not apply:** `efd7eef` changed `src/axes/scale.rs`, and says that it supersedes steps 7 and 8 (`library-patches/05` and `06`) | not run |
+| `c936dfe`, the parent of `efd7eef` | all apply | **2 tests fail** in `tests/scatter_mutants.rs`, see below |
+| `be0bf09`, the parent of `e885a55` | all apply | all pass |
+
+`e885a55` added `tests/scatter_mutants.rs`, after the order was made. Two of its
+tests pass at step 48 and fail on the finished tree, with or without step 85. The
+order has to deal with them before it can land on a newer `main`:
+
+- `a_line_that_touches_a_corner_draws_the_corner` fails from step 61
+  (`1-scatter-repeated-point`): nothing is drawn where `(0, 64)` is expected.
+- `anti_aliased_borders_without_width_or_without_fill` fails from step 62
+  (`2-aa-marker-border`): pixels of the fill remain under a wide border.
+
+It was not examined whether the steps or the tests are wrong.
+
+Four branches of the order are gone from the remote. Their patch files are on
+`main` by now, so name a commit of `main` in their place:
+
+```sh
+D=tests/no-std-run/findings/patch-order-late
+$D/check.sh be0bf09 axis-large=c1330c4 distance-colours=c1330c4
+```
+
+For `552c253` or `a88a8e8`, add `maths-split=c1330c4 size-and-dash=c1330c4` too.
+
+### Results with 85 steps
+
+rustc 1.100.1, QEMU 8.2.2, on `be0bf09`:
+
+| Check | Result |
+|---|---|
+| `check.sh`: `cargo fmt --check` | pass |
+| `check.sh`: `cargo test` | 2,940 passed, 0 failed, 70 ignored |
+| `check.sh`: `cargo test --all-features` | 4,317 passed, 0 failed, 118 ignored |
+| clippy with all targets and features, `-D warnings` | pass |
+| `scripts/stack_usage.sh` | exit 0, `line32` 3,360 of 3,700 bytes |
+
+On `c936dfe`, `cargo test` passes (2,948) and `cargo test --all-features` gives
+4,335 passed and the 2 failures above. The other rows of the table for 84 steps,
+and the emulator checks, were not run again here; the report `full-tree-3` ran the
+emulator checks with `line-runs` on `a88a8e8`.
 
 ## When landing
 

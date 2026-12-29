@@ -1,0 +1,146 @@
+Merged text of the report full-tree-3, part 2 (agent 01a2b9ae-4b62-762a-af2e-3b614804cd10).
+The parts of line-runs/line-runs.patch (commit 0389f4fc) for three test files, on the
+tree of steps 1 to 84.
+
+diff --git a/tests/chart_draw_call_counts.rs b/tests/chart_draw_call_counts.rs
+index 196c360..ed30162 100644
+--- a/tests/chart_draw_call_counts.rs
++++ b/tests/chart_draw_call_counts.rs
+@@ -636,7 +636,7 @@ fn curve_draw_calls() {
+     chart
+         .draw(&wave(8), &ChartConfig::default(), full(128, 64), &mut t)
+         .unwrap();
+-    check("curve 8 points 128x64 BinaryColor", &t.counts, 56, 171);
++    check("curve 8 points 128x64 BinaryColor", &t.counts, 126, 0);
+ }
+ 
+ // -------------------------------------------------------------- heatmap
+@@ -778,9 +778,9 @@ fn line_axes_grid_legend_draw_calls() {
+         )
+         .unwrap();
+     report("  (line+axes+grid without legend)", &chart_only);
+-    // Measured: 1078 draw_iter pixels (89 calls), identical with default and
+-    // all features. Bound is the measurement plus ~2% headroom.
+-    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 89, 1100);
++    // Measured: 382 draw_iter pixels (351 calls), identical with default and
++    // all features. Pixel bound is the measurement plus ~2% headroom.
++    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 351, 390);
+ }
+ 
+ // ------------------------------------------------------------ dashboard
+@@ -820,7 +820,7 @@ fn dashboard_two_panels_draw_calls() {
+         &mut t,
+     )
+     .unwrap();
+-    check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 29, 659);
++    check("dashboard 1x2 line+bar 320x240 Rgb565", &t.counts, 158, 0);
+ }
+ 
+ /// 2x2 `SimpleDashboard` on 320x240 with a bar chart, a gauge (radius 40,
+diff --git a/tests/line_thin_segments.rs b/tests/line_thin_segments.rs
+index def8d3f..870e694 100644
+--- a/tests/line_thin_segments.rs
++++ b/tests/line_thin_segments.rs
+@@ -1,5 +1,5 @@
+ //! A line one pixel wide draws the pixels of the styled `Line` of
+-//! embedded-graphics, in the same order and with one call per segment.
++//! embedded-graphics, with one `fill_solid` call per horizontal or vertical run.
+ 
+ #![cfg(feature = "line")]
+ 
+@@ -9,9 +9,19 @@ use embedded_graphics::{
+     primitives::{Line, PrimitiveStyle, Rectangle},
+ };
+ 
+-/// A display that keeps every call and its pixels in order.
++/// A display that keeps the pixels of every call.
+ #[derive(Default)]
+-struct Calls(Vec<Vec<Point>>);
++struct Calls {
++    iter: Vec<Vec<Point>>,
++    solid: Vec<Vec<Point>>,
++}
++
++/// All pixels, repeated ones too, in a fixed order.
++fn sorted(calls: &[Vec<Point>]) -> Vec<(i32, i32)> {
++    let mut all: Vec<_> = calls.iter().flatten().map(|p| (p.x, p.y)).collect();
++    all.sort_unstable();
++    all
++}
+ 
+ impl OriginDimensions for Calls {
+     fn size(&self) -> Size {
+@@ -27,7 +37,12 @@ impl DrawTarget for Calls {
+     where
+         I: IntoIterator<Item = Pixel<Rgb565>>,
+     {
+-        self.0.push(pixels.into_iter().map(|p| p.0).collect());
++        self.iter.push(pixels.into_iter().map(|p| p.0).collect());
++        Ok(())
++    }
++
++    fn fill_solid(&mut self, area: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
++        self.solid.push(area.points().collect());
+         Ok(())
+     }
+ }
+@@ -68,7 +83,15 @@ fn thin_segments_are_styled_lines() {
+                         .draw(&mut expected)
+                         .unwrap();
+                 }
+-                assert_eq!(drawn.0, expected.0, "{a:?} to {b:?}");
++                assert!(drawn.iter.is_empty(), "{a:?} to {b:?}");
++                assert_eq!(
++                    sorted(&drawn.solid),
++                    sorted(&expected.iter),
++                    "{a:?} to {b:?}"
++                );
++                // One run per row or column of the shorter side.
++                let runs = if a == b { 0 } else { w.min(h) };
++                assert_eq!(drawn.solid.len() as i32, runs, "{a:?} to {b:?}");
+             }
+         }
+     }
+diff --git a/tests/smoothed_line_draw_calls.rs b/tests/smoothed_line_draw_calls.rs
+index c5c3838..bf47240 100644
+--- a/tests/smoothed_line_draw_calls.rs
++++ b/tests/smoothed_line_draw_calls.rs
+@@ -9,8 +9,9 @@
+ //! `InterpolationIter` (no interpolated point array). The counts are the
+ //! same as before that rewrite, when the points were first collected into an
+ //! array: the stroke and the area fill draw the same segments in the same
+-//! order, so the call split did not change. A later rewrite that keeps the
+-//! pixels identical may change it; update the numbers then, deliberately.
++//! order, so the call split did not change. Since then the stroke, one pixel wide,
++//! goes out as one `fill_solid` per horizontal or vertical run instead of one
++//! `draw_iter` per segment, with the same pixels.
+ 
+ #![cfg(all(feature = "line", feature = "floating-point"))]
+ 
+@@ -131,8 +132,8 @@ where
+     t.counts()
+ }
+ 
+-// The numbers of the streaming rewrite, less 13 calls of one pixel each on the
+-// small screen: points of the curve that share a pixel are drawn once.
++// Points of the curve that share a pixel are drawn once: on the small screen
++// that leaves out 13 calls of one pixel each.
+ // [draw_iter, draw_iter pixels, fill_contiguous, fill_contiguous pixels,
+ //  fill_solid, fill_solid pixels]
+ 
+@@ -144,7 +145,7 @@ fn smoothed_line_128x64_binary_counts() {
+         .build()
+         .unwrap();
+     let got = count(128, 64, &chart);
+-    assert_eq!(got, [235, 640, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [0, 0, 0, 0, 329, 640], "observed {got:?}");
+ }
+ 
+ #[test]
+@@ -155,5 +156,5 @@ fn smoothed_line_320x240_rgb565_counts() {
+         .build()
+         .unwrap();
+     let got = count(320, 240, &chart);
+-    assert_eq!(got, [248, 2247, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [0, 0, 0, 0, 542, 2247], "observed {got:?}");
+ }
