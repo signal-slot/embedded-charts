@@ -1,0 +1,169 @@
+diff --git a/src/chart/joint.rs b/src/chart/joint.rs
+new file mode 100644
+index 0000000..14393b8
+--- /dev/null
++++ b/src/chart/joint.rs
+@@ -0,0 +1,62 @@
++//! Joints of wide strokes, shared by the charts that draw a line segment by
++//! segment.
++
++use embedded_graphics::{
++    draw_target::DrawTarget,
++    prelude::*,
++    primitives::{PrimitiveStyle, Triangle},
++};
++
++/// Close the outer side of the joint `at` between the strokes `before`-`at`
++/// and `at`-`after`, both `width` pixels wide.
++///
++/// embedded-graphics ends a stroke at a right angle to its direction, so two
++/// of them leave a wedge open where the line turns. It is filled to the
++/// straight edge between their corners (a bevel joint). Nothing is drawn where
++/// the corners are not more than a pixel apart: narrow strokes and slight
++/// turns, such as those within a smoothed curve.
++pub(super) fn draw_joint<C, D>(
++    [before, at, after]: [Point; 3],
++    width: u32,
++    color: C,
++    target: &mut D,
++) -> Result<(), D::Error>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    if width < 3 {
++        return Ok(());
++    }
++    let direction = |a: Point, b: Point| {
++        (
++            i64::from(b.x) - i64::from(a.x),
++            i64::from(b.y) - i64::from(a.y),
++        )
++    };
++    let (d1, d2) = (direction(before, at), direction(at, after));
++    let turn = (d1.0 * d2.1 - d1.1 * d2.0).signum();
++    // The outer edge of the stroke of direction `d`, half a stroke from `at`
++    // to the side the line turns away from, in whole pixels.
++    let reach = i64::from(width.min(255));
++    let corner = |(dx, dy): (i64, i64)| {
++        // Sixteen times the length, so that the root can be a whole number.
++        let length = (((dx * dx + dy * dy) as u64).saturating_mul(256).isqrt() as i64).max(1);
++        let offset = |across: i64| {
++            let twice = 16 * across * turn * reach;
++            // Half of twice / length, to the nearest whole number.
++            (twice + length).div_euclid(2 * length) as i32
++        };
++        Point::new(
++            at.x.saturating_add(offset(dy)),
++            at.y.saturating_add(offset(-dx)),
++        )
++    };
++    let (c1, c2) = (corner(d1), corner(d2));
++    if turn == 0 || ((c1.x - c2.x).abs() <= 1 && (c1.y - c2.y).abs() <= 1) {
++        return Ok(());
++    }
++    Triangle::new(at, c1, c2)
++        .into_styled(PrimitiveStyle::with_fill(color))
++        .draw(target)
++}
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 99b76d7..a31ad4b 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -113,6 +113,7 @@
+ //! ```
+ 
+ use crate::axes::traits::Axis;
++use crate::chart::joint::draw_joint;
+ use crate::chart::traits::AxisChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
+ use crate::data::{DataBounds, DataPoint, DataSeries};
+@@ -1135,6 +1136,8 @@ where
+     {
+         let cut = mapping.cut;
+         let mut previous = None;
++        // Ends and stroke width of the last segment, if it was drawn.
++        let mut last: Option<(Point, Point, u32)> = None;
+         for point in points {
+             let at = is_finite(&point).then(|| mapping.fractions(&point));
+             if let (Some(a), Some(b)) = (previous, at) {
+@@ -1145,14 +1148,26 @@ where
+                 };
+                 if let Some([a, b]) = ends {
+                     let (p1, p2) = (mapping.place(a), mapping.place(b));
+-                    if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
++                    let width = stroke_width_for(p1, p2, style.line_width);
++                    if let Some(w) = width {
+                         let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+                         Line::new(p1, p2)
+                             .into_styled(line_style)
+                             .draw(target)
+                             .map_err(|_| ChartError::RenderingError)?;
++                        // Not where the line was cut: it does not go on there.
++                        if let Some((p0, _, before)) = last.filter(|l| l.1 == p1) {
++                            draw_joint([p0, p1, p2], w.min(before), style.line_color, target)
++                                .map_err(|_| ChartError::RenderingError)?;
++                        }
++                    }
++                    // A repeated point has no direction: the joint waits for the next.
++                    if p1 != p2 {
++                        last = width.map(|w| (p1, p2, w));
+                     }
+                 }
++            } else {
++                last = None;
+             }
+             previous = at;
+         }
+diff --git a/src/chart/mod.rs b/src/chart/mod.rs
+index fb0ad8f..d1d1641 100644
+--- a/src/chart/mod.rs
++++ b/src/chart/mod.rs
+@@ -229,6 +229,8 @@
+ // `embedded_charts::chart::<Name>` re-export below (API review D5).
+ #[cfg(feature = "bar")]
+ mod bar;
++#[cfg(any(feature = "line", feature = "stacked-bars", feature = "stacked-lines"))]
++mod joint;
+ #[cfg(feature = "line")]
+ mod line;
+ #[cfg(feature = "pie")]
+diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
+index 343c7f1..1a41130 100644
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -5,6 +5,7 @@
+ 
+ #[cfg(feature = "animations")]
+ use crate::animation::Interpolatable;
++use crate::chart::joint::draw_joint;
+ #[cfg(feature = "animations")]
+ use crate::chart::traits::AnimatedChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartConfig, Margins};
+@@ -1018,12 +1019,26 @@ where
+             // Draw the outline for this layer
+             let line_style = PrimitiveStyle::with_stroke(color, self.line_width);
+             let mut start = layer_point(layer_idx, 0);
++            let mut before = start;
+             for point_idx in 1..data_point_count {
+                 let end = layer_point(layer_idx, point_idx);
+                 Line::new(start, end)
+                     .into_styled(line_style)
+                     .draw(target)
+                     .map_err(|_| ChartError::RenderingError)?;
++                // Repeated points have no direction and get no joint. Below a
++                // valley the layers underneath are drawn over it, but not
++                // below the first one, on the baseline.
++                if start != end {
++                    let (d1, d2) = (start - before, end - start);
++                    let peak =
++                        i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
++                    if peak || layer_idx == 0 {
++                        draw_joint([before, start, end], self.line_width, color, target)
++                            .map_err(|_| ChartError::RenderingError)?;
++                    }
++                    before = start;
++                }
+                 start = end;
+             }
+         }

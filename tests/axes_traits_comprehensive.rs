@@ -27,9 +27,9 @@ fn test_axis_value_f32_comprehensive() {
     assert_eq!(42.0f32.format(), "42");
     assert_eq!((-42.0f32).format(), "-42");
 
-    // Test fractional values (truncated in no_std)
-    assert_eq!(42.7f32.format(), "42");
-    assert_eq!((-42.7f32).format(), "-42");
+    // Test fractional values
+    assert_eq!(42.7f32.format(), "42.7");
+    assert_eq!((-42.7f32).format(), "-42.7");
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn test_axis_value_edge_cases() {
     // Test very small f32 values
     let small = 0.00001f32;
     assert_eq!(small.to_f32(), 0.00001);
-    assert_eq!(small.format(), "0"); // Fractional part truncated
+    assert_eq!(small.format(), "0.00001");
 
     // Test special float values
     let inf = f32::INFINITY;

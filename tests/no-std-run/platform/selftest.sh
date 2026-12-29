@@ -12,6 +12,11 @@ dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
 target_dir=$(realpath -m "${CARGO_TARGET_DIR:-$dir/target}/selftest") || exit 2
 export CARGO_TARGET_DIR="$target_dir"
 mkdir -p "$target_dir" || exit 2
+# check.sh turns Ctrl-C into a normal exit, so bash would go on without this.
+trap 'exit 130' INT
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$target_dir/selftest.lock" || exit 2
+flock 9 || exit 2
 unset PLATFORM_FEATURES PLATFORM_TARGETS PLATFORM_TIMEOUT
 
 m4=thumbv7em-none-eabihf

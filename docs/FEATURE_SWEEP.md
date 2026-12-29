@@ -41,8 +41,8 @@ floating-point > libm-math > fixed-point > cordic-math > integer-math.
 | `rustdoc_sweep.sh` | `cargo doc` with `-D warnings`: default, all features, each chart feature alone | `--quick` | under 1 min; exit 0 ok, 1 failed, 2 bad argument |
 | `check_sweep_coverage.sh` | every `Cargo.toml` feature is in the lists of `feature_sweep.sh` or the allowlist | none | about 1 s (builds nothing); exit 0 ok, 1 uncovered/stale/missing backend, 2 setup problem |
 
-The `Features` workflow (`.github/workflows/features.yml`) runs these on pushes
-and pull requests to `main` and `develop` and on manual dispatch, using `--quick`
+The gate (`scripts/ci/gate.sh`, see docs/CI.md) runs these on pull requests and
+pushes to `main` and on manual dispatch, using `--quick`
 where there is one (`no_alloc_check.sh` runs in its default form).
 `backend_combos.sh` runs only weekly and on manual dispatch; the weekly run also
 does `check_sweep_coverage.sh`.

@@ -255,6 +255,16 @@ fn zero_sized_grids_draw_nothing() {
 }
 
 #[test]
+fn regression_bordered_cell_wider_than_i32_max() {
+    // The cell fits the i32 plane, but embedded-graphics casts its width to
+    // i32 to place the right border.
+    let vp = Rectangle::new(Point::new(-10, 0), Size::new((1 << 31) + 1, 3));
+    let ch = chart(None, 0, Margins::all(0), Some(1), false).unwrap();
+    ch.draw(&HeatmapData::<1, 1>::from_rows([[1.0]]), vp, &mut Sink)
+        .unwrap();
+}
+
+#[test]
 fn regression_cell_size_overflow_gap_and_margins() {
     // gap * (COLS - 1) and left + right overflowed u32.
     let vp = Rectangle::new(Point::zero(), Size::new(100, 100));
@@ -270,4 +280,20 @@ fn regression_cell_position_overflow_at_i32_corner() {
     let ch = chart(None, 0, Margins::all(0), None, true).unwrap();
     ch.draw(&HeatmapData::<1, 1>::from_rows([[f32::MAX]]), vp, &mut Sink)
         .unwrap();
+}
+
+#[test]
+fn clipping_target_heatmap() {
+    let data = grid::<2, 2>(&[1.0, 2.0, 3.0, 4.0]);
+    for border in [None, Some(1)] {
+        let chart = chart(None, 0, Margins::all(0), border, true).unwrap();
+        // The errors below are ignored, so make sure that there is a drawing.
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let ordinary = Rectangle::new(Point::zero(), Size::new(240, 240));
+        chart.draw(&data, ordinary, &mut t).unwrap();
+        assert!(t.pixels() > 0);
+        assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
+            let _ = chart.draw(&data, viewport, target);
+        });
+    }
 }

@@ -297,3 +297,32 @@ fn highlight_at_extreme_pixels_does_not_overflow() {
         }
     }
 }
+
+/// The marker was filled as rectangles that do not fit `i32`, on which a
+/// display that clips with `Rectangle::intersection` overflows.
+#[test]
+fn highlight_at_the_limit_fits_a_clipping_display() {
+    use embedded_charts::interaction::HitResult;
+    let viewports = [
+        (i32::MAX, i32::MAX, 1, 1),
+        (i32::MAX - 2, 0, 1, 1),
+        (0, i32::MAX - 2, 1, 1),
+    ];
+    for size in [0, 4, u32::MAX] {
+        for style in [
+            HighlightStyle::crosshair(Rgb565::RED, size),
+            HighlightStyle::square(Rgb565::RED, size),
+        ] {
+            assert_draws_clipped(&viewports, |viewport, target| {
+                let hit = HitResult {
+                    series_index: 0,
+                    point_index: 0,
+                    point: Point2D::new(0.0, 0.0),
+                    screen_point: viewport.top_left,
+                    distance_sq: 0,
+                };
+                draw_highlight(&hit, &style, target).unwrap();
+            });
+        }
+    }
+}

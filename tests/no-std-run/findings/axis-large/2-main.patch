@@ -1,0 +1,51 @@
+diff --git a/src/axes/ticks.rs b/src/axes/ticks.rs
+index 6067e52..726187e 100644
+--- a/src/axes/ticks.rs
++++ b/src/axes/ticks.rs
+@@ -1,6 +1,6 @@
+ //! Tick generation algorithms for axes.
+ 
+-use crate::axes::traits::{nice_decade_step, AxisValue, Tick, TickGenerator};
++use crate::axes::traits::{AxisValue, Tick, TickGenerator};
+ use crate::math::{floor_f32, Math, NumericConversion};
+ use heapless::Vec;
+ 
+diff --git a/src/axes/traits.rs b/src/axes/traits.rs
+index 13a0be7..fa788d4 100644
+--- a/src/axes/traits.rs
++++ b/src/axes/traits.rs
+@@ -243,6 +243,10 @@ impl AxisValue for f32 {
+     }
+ 
+     fn format(&self) -> heapless::String<16> {
++        if is_beyond_i32(*self) {
++            return large_label(*self);
++        }
++
+         // Simple formatting for no_std
+         let self_num = self.to_number();
+         let fract_part = self_num - Math::floor(self_num);
+@@ -379,6 +383,23 @@ fn large_label(value: f32) -> heapless::String<16> {
+     label
+ }
+ 
++/// Appends `number` in decimal, with leading zeros up to `width` digits.
++fn push_digits(label: &mut heapless::String<16>, mut number: u64, width: usize) {
++    let mut digits = [b'0'; 20];
++    let mut len = 0;
++    for digit in digits.iter_mut() {
++        if number == 0 && len >= width {
++            break;
++        }
++        *digit = b'0' + (number % 10) as u8;
++        number /= 10;
++        len += 1;
++    }
++    for &digit in digits.iter().take(len).rev() {
++        let _ = label.push(char::from(digit));
++    }
++}
++
+ impl AxisValue for i32 {
+     fn to_f32(self) -> f32 {
+         self as f32

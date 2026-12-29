@@ -51,6 +51,15 @@ pub struct StreamingConfig {
     /// the buffer does not grow. The buffer clears it whenever a config is
     /// installed; it is false in every config built by this module.
     bounds_exact: bool,
+    /// Private, meaningful only with `bounds_exact`: x of the NaN-free points
+    /// never decreases in window order.
+    x_sorted: bool,
+}
+
+/// Whether neither coordinate is NaN. Other points do not count for bounds.
+#[allow(clippy::eq_op)]
+fn valid(p: &Point2D) -> bool {
+    p.x == p.x && p.y == p.y
 }
 
 impl StreamingConfig {
@@ -122,6 +131,7 @@ impl Default for StreamingConfig {
             auto_scale: true,
             memory_threshold: 100.0,
             bounds_exact: false,
+            x_sorted: false,
         }
     }
 }
@@ -145,22 +155,30 @@ pub struct UnifiedStreamingBuffer<const N: usize> {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct StreamingMetrics {
-    /// Number of accepted data points
+    /// Number of points stored by pushes since the buffer was created, cleared
+    /// or reset, including points that were evicted later.
     pub total_points: u64,
-    /// Number of points lost to the buffer limit: refused pushes and
-    /// overwritten oldest points
+    /// Number of points lost to a full buffer: 1 for each point evicted by a
+    /// push into a full buffer, and 1 for each push refused with
+    /// [`DataError::BufferFull`] (by
+    /// [`memory_threshold`](StreamingConfig::memory_threshold), or because `N`
+    /// is 0).
+    ///
+    /// Points that a [`StreamingDataSource`] rejects (inactive source,
+    /// non-finite value) are not counted, and neither are points removed by
+    /// [`clear`](UnifiedStreamingBuffer::clear) or
+    /// [`reset_with_config`](UnifiedStreamingBuffer::reset_with_config), which
+    /// both set this back to 0.
     pub dropped_points: u64,
     /// Has no effect today: always 0, because no point is removed by age (see
     /// [`StreamingConfig::max_data_age`]).
     pub pruned_points: u64,
-    /// Average update latency in microseconds. Not a measurement: no clock
-    /// is read, and it is 1000 once a point has been accepted.
+    /// Not measured: the library has no microsecond clock, so this is always 0.
     pub avg_latency_us: u32,
-    /// Most bytes of point data in the buffer after an accepted push. Restarts
-    /// on [`clear`](UnifiedStreamingBuffer::clear) and
-    /// [`reset_with_config`](UnifiedStreamingBuffer::reset_with_config).
+    /// Largest number of bytes taken by stored points since the buffer was
+    /// created, cleared or reset.
     pub peak_memory_usage: usize,
-    /// Current update rate (Hz). Always 0.
+    /// Not measured: the buffer has no clock, so this is always 0.0.
     pub current_update_rate: f32,
 }
 
@@ -214,8 +232,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
             self.metrics.dropped_points += 1;
             return Err(ChartError::DataError(DataError::BufferFull));
         }
-        let start_time = self.get_current_time_us();
-
         // Check memory usage
         if self.buffer.memory_stats().utilization_percent() > self.config.memory_threshold {
             self.metrics.dropped_points += 1;
@@ -242,8 +258,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         }
 
         // Update performance metrics
-        let end_time = self.get_current_time_us();
-        self.update_latency_metrics(end_time.wrapping_sub(start_time));
         self.update_memory_metrics();
 
         self.last_update = timestamp;
@@ -324,53 +338,83 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     ///
     /// The result is always what `calculate_bounds` over the window gives,
     /// or `None` when no point in the window is free of NaN coordinates.
-    /// The cached bounds are extended with the new point; the window is
-    /// rescanned only when they are not known to be exact, or when the
-    /// evicted point lay on a bound (a tie included). An evicted point with a
-    /// NaN coordinate never contributed to the bounds, so it causes no rescan.
+    /// The window is rescanned only when the cached bounds are not known to
+    /// be exact, or when [`keep_bounds`](Self::keep_bounds) cannot update
+    /// them.
+    //
+    // The two steps stay out of line: the stack peak of a push depends on it.
     fn update_bounds(&mut self, added: Point2D, evicted: Option<Point2D>) {
-        // A NaN never compares equal, so NaN points are skipped like
-        // `calculate_bounds` skips them.
-        #[allow(clippy::eq_op)]
-        let valid = |p: &Point2D| p.x == p.x && p.y == p.y;
-        if let (true, Some(mut b)) = (self.config.bounds_exact, self.bounds) {
-            let on_bound = evicted.is_some_and(|e| {
-                valid(&e) && (e.x == b.min_x || e.x == b.max_x || e.y == b.min_y || e.y == b.max_y)
-            });
-            if !on_bound {
-                if valid(&added) {
-                    b.expand_to_include(&added);
-                    self.bounds = Some(b);
-                }
-                return;
-            }
+        // No evicted point is passed on as a NaN point: neither is on a bound.
+        let gone = evicted.unwrap_or(Point2D::new(f32::NAN, f32::NAN));
+        if self.config.bounds_exact && self.keep_bounds(added, gone) {
+            return;
         }
-        match crate::data::bounds::calculate_bounds(self.buffer.iter()) {
-            Ok(bounds) => {
-                self.bounds = Some(bounds);
-                self.config.bounds_exact = true;
-            }
-            // The only error is a window without a valid point: no bounds.
-            Err(_) => {
-                self.bounds = None;
-                self.config.bounds_exact = false;
-            }
-        }
+        self.rescan_bounds();
     }
 
-    /// Update latency metrics
-    fn update_latency_metrics(&mut self, latency_us: u32) {
-        // Simple moving average for latency
-        if self.metrics.avg_latency_us == 0 {
-            self.metrics.avg_latency_us = latency_us;
-        } else {
-            self.metrics.avg_latency_us = (self
-                .metrics
-                .avg_latency_us
-                .saturating_mul(7)
-                .saturating_add(latency_us))
-                / 8;
+    /// Update the cached, exact bounds without reading the whole window.
+    /// Returns false when that is not possible: `gone` was on a y bound, or on
+    /// an x bound of a window that is not sorted by x. In a sorted window a
+    /// lost x bound is taken from the oldest NaN-free point.
+    #[inline(never)]
+    fn keep_bounds(&mut self, added: Point2D, gone: Point2D) -> bool {
+        let Some(b) = self.bounds.as_mut() else {
+            return false;
+        };
+        let mut sorted = self.config.x_sorted && (!valid(&added) || added.x >= b.max_x);
+        // An evicted point with a NaN coordinate never was part of the bounds.
+        if valid(&gone) {
+            if gone.y == b.min_y || gone.y == b.max_y {
+                return false;
+            }
+            if gone.x == b.min_x || gone.x == b.max_x {
+                if !sorted {
+                    return false;
+                }
+                let Some(p) = self.buffer.iter().find(valid) else {
+                    return false;
+                };
+                // On `max_x` too: all x are equal, so the oldest has that one
+                // as well. Its bits are taken, as 0.0 and -0.0 compare equal.
+                if gone.x == b.max_x {
+                    b.max_x = p.x;
+                }
+                b.min_x = p.x;
+                sorted = true;
+            }
         }
+        if valid(&added) {
+            b.expand_to_include(&added);
+        }
+        self.config.x_sorted = sorted;
+        true
+    }
+
+    /// Compute the bounds from the whole window, as `calculate_bounds` does,
+    /// and note whether the window is sorted by x.
+    #[inline(never)]
+    fn rescan_bounds(&mut self) {
+        self.config.x_sorted = true;
+        self.bounds = None;
+        for p in self.buffer.iter().filter(valid) {
+            match self.bounds.as_mut() {
+                Some(b) => {
+                    if p.x < b.max_x {
+                        self.config.x_sorted = false;
+                    }
+                    b.expand_to_include(&p);
+                }
+                None => {
+                    self.bounds = Some(crate::data::bounds::DataBounds {
+                        min_x: p.x,
+                        max_x: p.x,
+                        min_y: p.y,
+                        max_y: p.y,
+                    });
+                }
+            }
+        }
+        self.config.bounds_exact = self.bounds.is_some();
     }
 
     /// Update memory usage metrics
@@ -386,12 +430,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         // In a real embedded system, this would use a hardware timer
         // For now, we'll use a simple counter based on updates
         self.metrics.total_points as u32
-    }
-
-    /// Get current time in microseconds (placeholder implementation)
-    fn get_current_time_us(&self) -> u32 {
-        // In a real embedded system, this would use a high-resolution timer
-        self.get_current_time_ms().wrapping_mul(1000)
     }
 }
 
@@ -441,7 +479,9 @@ pub struct PipelineConfig {
     pub sync_mode: SyncMode,
     /// Error recovery strategy
     pub error_recovery: ErrorRecovery,
-    /// Performance monitoring enabled. Has no observable effect.
+    /// Performance monitoring enabled. When false,
+    /// [`update`](StreamingDataPipeline::update) does not set
+    /// [`PipelineMetrics::total_processed`].
     pub monitoring_enabled: bool,
 }
 
@@ -475,15 +515,23 @@ pub enum ErrorRecovery {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct PipelineMetrics {
-    /// Total data points processed across all sources. Always 0.
+    /// Number of points accepted by the current sources as of the last
+    /// [`update`](StreamingDataPipeline::update): the sum of their
+    /// [`total_points`](StreamingMetrics::total_points). It can fall when a
+    /// source is reset. With
+    /// [`monitoring_enabled`](PipelineConfig::monitoring_enabled) false,
+    /// `update` does not set it.
     pub total_processed: u64,
-    /// Number of synchronization events. Always 0.
+    /// Not measured: the pipeline does not synchronize its sources, so this is
+    /// always 0.
     pub sync_events: u64,
-    /// Number of errors encountered. Always 0.
+    /// Not measured: errors are returned to the caller and not counted, so
+    /// this is always 0.
     pub error_count: u64,
-    /// Average pipeline latency. Always 0.
+    /// Not measured: the library has no microsecond clock, so this is always 0.
     pub avg_pipeline_latency_us: u32,
-    /// Current throughput (points per second). Always 0.
+    /// Not measured: the pipeline keeps no elapsed time, so this is always
+    /// 0.0.
     pub throughput_pps: f32,
 }
 
@@ -619,7 +667,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     /// [`current_data`](Self::current_data) stays empty. `delta_time` changes
     /// no data, and the result is always `Ok(false)`.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<bool> {
-        let start_time = self.get_current_time_us();
         let mut updated = false;
 
         // Update animation
@@ -629,8 +676,8 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
 
         // Update metrics if monitoring is enabled
         if self.config.monitoring_enabled {
-            let end_time = self.get_current_time_us();
-            self.update_pipeline_metrics(end_time.wrapping_sub(start_time));
+            self.metrics.total_processed =
+                self.sources.iter().map(|s| s.metrics().total_points).sum();
         }
 
         Ok(updated)
@@ -656,27 +703,6 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     /// Get number of active sources
     pub fn source_count(&self) -> usize {
         self.sources.len()
-    }
-
-    /// Update pipeline performance metrics
-    fn update_pipeline_metrics(&mut self, latency_us: u32) {
-        // Update average latency using exponential moving average
-        if self.metrics.avg_pipeline_latency_us == 0 {
-            self.metrics.avg_pipeline_latency_us = latency_us;
-        } else {
-            self.metrics.avg_pipeline_latency_us = (self
-                .metrics
-                .avg_pipeline_latency_us
-                .saturating_mul(7)
-                .saturating_add(latency_us))
-                / 8;
-        }
-    }
-
-    /// Get current time in microseconds (placeholder)
-    fn get_current_time_us(&self) -> u32 {
-        // In a real system, this would use hardware timers
-        self.metrics.total_processed as u32
     }
 }
 
@@ -916,7 +942,9 @@ pub struct ManagerConfig {
     ///
     /// Stored, but has no effect.
     pub memory_strategy: MemoryStrategy,
-    /// Performance monitoring level. `Basic` and `Detailed` do the same.
+    /// Performance monitoring level.
+    ///
+    /// Stored, but has no effect.
     pub monitoring_level: MonitoringLevel,
 }
 
@@ -935,14 +963,16 @@ pub enum MemoryStrategy {
 }
 
 /// Performance monitoring level
+///
+/// The manager stores this value, but it has no effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum MonitoringLevel {
-    /// No monitoring
+    /// Stored, but has no effect.
     None,
-    /// Basic metrics only
+    /// Stored, but has no effect.
     Basic,
-    /// Detailed performance tracking
+    /// Stored, but has no effect.
     Detailed,
 }
 
@@ -1012,8 +1042,7 @@ pub struct ManagerMetrics {
     pub active_charts: u32,
     /// Number of [`update`](StreamingChartManager::update) calls.
     pub total_updates: u64,
-    /// Average update latency across all charts. Not a measurement: no clock
-    /// is read.
+    /// Not measured: the library has no microsecond clock, so this is always 0.
     pub avg_update_latency_us: u32,
     /// Not measured; always 0.
     pub total_memory_usage: usize,
@@ -1065,6 +1094,8 @@ impl ManagerConfig {
     }
 
     /// Set `monitoring_level`.
+    ///
+    /// Stored, but has no effect.
     #[must_use]
     pub fn with_monitoring_level(mut self, monitoring_level: MonitoringLevel) -> Self {
         self.monitoring_level = monitoring_level;
@@ -1095,8 +1126,9 @@ impl ChartInstance {
 }
 
 impl SyncState {
-    /// The number of updates before the last synchronizing one. It is a
-    /// count, not a time.
+    /// Not a time: the number of earlier
+    /// [`update`](StreamingChartManager::update) calls (truncated to `u32`)
+    /// at the last update with [`enable_sync`](ManagerConfig::enable_sync) set.
     pub fn last_sync_time(&self) -> u32 {
         self.last_sync_time
     }
@@ -1218,8 +1250,6 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
     ///
     /// No chart is updated and `delta_time` is ignored. Always returns `Ok`.
     pub fn update(&mut self, delta_time: crate::time::Milliseconds) -> ChartResult<()> {
-        let start_time = self.get_current_time_us();
-
         // Update synchronization state if enabled
         if self.config.enable_sync {
             self.update_sync_state(delta_time)?;
@@ -1227,12 +1257,6 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
 
         // Update metrics
         self.metrics.total_updates += 1;
-
-        // Update performance metrics if monitoring is enabled
-        if self.config.monitoring_level != MonitoringLevel::None {
-            let end_time = self.get_current_time_us();
-            self.update_manager_metrics(end_time.wrapping_sub(start_time));
-        }
 
         Ok(())
     }
@@ -1261,29 +1285,9 @@ impl<const MAX_CHARTS: usize> StreamingChartManager<MAX_CHARTS> {
         Ok(())
     }
 
-    /// Update manager performance metrics
-    fn update_manager_metrics(&mut self, latency_us: u32) {
-        // Update average latency using exponential moving average
-        if self.metrics.avg_update_latency_us == 0 {
-            self.metrics.avg_update_latency_us = latency_us;
-        } else {
-            self.metrics.avg_update_latency_us = (self
-                .metrics
-                .avg_update_latency_us
-                .saturating_mul(7)
-                .saturating_add(latency_us))
-                / 8;
-        }
-    }
-
     /// Get current time in milliseconds (placeholder)
     fn get_current_time_ms(&self) -> u32 {
         self.metrics.total_updates as u32
-    }
-
-    /// Get current time in microseconds (placeholder)
-    fn get_current_time_us(&self) -> u32 {
-        self.get_current_time_ms().wrapping_mul(1000)
     }
 }
 

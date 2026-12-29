@@ -39,13 +39,15 @@ pub struct TickStyle<C: PixelColor> {
 pub struct LabelStyle<C: PixelColor> {
     /// Text color
     pub color: C,
-    /// Font size (if supported by the font system)
+    /// Font size. Labels are always drawn in the 6x10 font; this value only
+    /// counts in the axis's `required_space`.
     pub font_size: u32,
     /// Whether to show labels
     pub visible: bool,
-    /// Text alignment relative to tick position
+    /// Text alignment. Stored only: labels are always centred.
     pub alignment: TextAlignment,
-    /// Rotation angle in degrees (0, 90, 180, 270)
+    /// Rotation angle in degrees (0, 90, 180, 270). Stored only: labels are
+    /// not rotated.
     pub rotation: u16,
 }
 
@@ -217,19 +219,22 @@ impl<C: PixelColor> LabelStyle<C> {
         self
     }
 
-    /// Set the font size
+    /// Set [`font_size`](Self::font_size), which does not change the drawn text
     pub fn with_font_size(mut self, size: u32) -> Self {
         self.font_size = size;
         self
     }
 
-    /// Set the text alignment
+    /// Set [`alignment`](Self::alignment), which does not change the drawing
     pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
         self.alignment = alignment;
         self
     }
 
-    /// Set the rotation angle (0, 90, 180, 270 degrees)
+    /// Set [`rotation`](Self::rotation), which does not change the drawing.
+    ///
+    /// Up to 315 degrees, the nearest of 0, 90, 180 and 270 is stored (the
+    /// lower one midway between two); a larger angle is stored as 0.
     pub fn with_rotation(mut self, degrees: u16) -> Self {
         self.rotation = match degrees {
             0..=45 => 0,

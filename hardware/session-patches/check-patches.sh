@@ -14,7 +14,10 @@
 #
 # The working tree is only read. Scratch files go to a new directory under
 # $TMPDIR, else under target/, which is removed at the end. The self-tests run
-# side by side; the mock test waits about 90 s for its timeouts.
+# side by side; the mock test waits about 90 s for its timeouts. It builds
+# chart-bench in a target directory of its own: the good logs of step 4 build it
+# too, in the same copy, and Cargo releases its lock before it starts the
+# program, so one run could start the binary the other built with other features.
 #
 # Exit status: 0 if all is well, 1 if a check failed, 2 if it could not run.
 set -euo pipefail
@@ -80,7 +83,8 @@ for tree in before after without; do
     selftest $tree run run-selftest.sh &
     selftest $tree tables measure-tables-selftest.sh &
 done
-selftest after mock tests/run_sh_mock.sh &
+mock_target=$work/mock-target
+CARGO_TARGET_DIR=$mock_target selftest after mock tests/run_sh_mock.sh &
 
 # ---------------------------------------------------------------- good logs
 # The std lines are those of the host reference, the switch-protocol blocks the
@@ -126,6 +130,13 @@ for name in run mock tables; do
         grep '^FAIL' "$work/after.$name" || tail -n 20 "$work/after.$name"
     fi
 done
+
+# Only the mock test is given this directory, so the binary shows that it used it.
+if [ -x "$mock_target/debug/examples/reference" ]; then
+    ok "self-test 'mock' built chart-bench in its own target directory"
+else
+    fail "self-test 'mock' did not build chart-bench in its own target directory"
+fi
 
 # ----------------------------------------- the new cases without the scripts
 # cases <file> <ok|FAIL>: the names of the cases, without the reason of a

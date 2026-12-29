@@ -153,21 +153,21 @@ to I11; those are not repeated unless the row has more to say.
 
 | Entry point | Inputs | Expected |
 |-------------|--------|----------|
-| `GaugeChartBuilder::build()` | range `min >= max`, NaN, inf, `radius(0 / u32::MAX)`, start/sweep angle NaN or huge, thresholds outside range, more thresholds than capacity | `Err(InvalidRange)` for bad range or clamp; `Err(MemoryFull)` for capacity |
+| `GaugeChartBuilder::build()` | range `min == max`, `min > max` (a reversed range is allowed), NaN, inf, a span that overflows `f32`, `radius(0 / u32::MAX)`, start/sweep angle NaN or huge, thresholds outside range, more thresholds than capacity | `Err(InvalidConfiguration)` for an empty or non-finite range or span, or clamp; `Err(MemoryFull)` for capacity |
 | `Chart::draw` (`GaugeChart`) with `draw_arcs`, `draw_needle`, `draw_center_hub` | I13: value below min, above max, NaN, inf | clamp value into the range; NaN: draw at min or skip needle |
 | | I4: `min == max` | no division by zero in the fraction; needle at min |
 | | I3: range `[f32::MIN, f32::MAX]` | `max - min` is `inf`: clamp, no `NaN` angle |
 | | I8, I9, I10 | nothing; radius clamps |
 | | I11 | centre near `i32::MAX`: no overflow |
 | Needle animation (`animations`) | progress NaN / out of `[0, 1]` | clamp |
-| `gauge_spans` (`SpanRecorder` / span `draw` for Rgb565; `Rectangle`, `Circle`, arc spans) | zero radius, spans at `i32::MIN/MAX`, `extend` on a full span buffer | full buffer: drop or `false`, no panic; ranges clamp to the target |
+| `gauge_spans` (crate-private `SpanTarget`, reached through `draw` for Rgb565) | zero radius, spans at `i32::MIN/MAX` | no panic; ranges clamp to the target |
 
 ### Stacked bars and lines (`src/chart/stacked.rs`, features `stacked-bars`, `stacked-lines`)
 
 | Entry point | Inputs | Expected |
 |-------------|--------|----------|
 | `StackedBarChartBuilder::build()`, `StackedLineChartBuilder::build()`, animated builders | colours empty, bar spacing huge | Ok / `Err(InvalidConfiguration)` |
-| `calculate_cumulative()` (public) | I1, I2 in layers; I3 (sum overflows to `inf`); different layer lengths; negative values; I5; more layers than the fixed `8` | `Err(InvalidData)` for non-finite, `Err(MemoryFull)` over capacity, never index past the shortest layer |
+| `calculate_cumulative()` (public) | I1, I2 in layers; I3 (sum overflows to `inf`); different layer lengths; negative values; I5; more layers than the fixed `8` | `Err(DataError::InvalidDataPoint)` for non-finite, `Err(MemoryFull)` over capacity, never index past the shortest layer |
 | `Chart::draw` for bars (`draw_stacked_bars`) | I3, I4, negative stacks, `N` stacks wider than the viewport (`calculate_bar_width` returns 0) | skip; no division by zero |
 | `Chart::draw` for lines/areas (`draw_stacked_areas`, `draw_filled_quad`, `draw_filled_triangle`) | I1, I2, degenerate triangle, quad with equal x, points at `i32::MAX` | skip; no area/edge division by zero |
 | `draw_animated` | progress NaN, `< 0`, `> 1` | clamp |
@@ -277,7 +277,6 @@ Always built; `AxisScale::Custom` needs `alloc`.
 | `GridLayout::calculate_cell_viewport`, `calculate_viewports::<N>`, `calculate_auto_viewports`; `GridPosition::with_span` (`src/dashboard/grid.rs`) | rows or columns 0, span 0, span past the grid, row or col `u8::MAX`, spacing larger than the viewport, I8, I9, I10, I11, more panels than `N` | zero-size cells for impossible fits, `Err` on `N` overflow; no `/ 0`, no `-` underflow |
 | `DashboardLayout::calculate_viewports`, `LayoutPreset::to_layout` (`src/dashboard/layout.rs`) | each preset on I8, I9, I10, I11 | cells fully inside the given viewport; `Err(MemoryFull)` over capacity |
 | `SimpleDashboard::get_viewport`, `get_all_viewports::<N>` | grid position out of range, rows/cols 0 | zero-size rectangle |
-| `Dashboard`/`Panel::draw`, `draw_erased` (`src/dashboard/panel*.rs`) | child viewport zero-size, draw error from the child | propagate the error; no panic |
 
 ### Aggregation (`src/data/aggregation.rs`)
 
@@ -324,11 +323,11 @@ They draw into an in-memory `DrawTarget` and never open an SDL window.
 | Item | Path | Role |
 |------|------|------|
 | Shared support | `tests/robustness_support/mod.rs` | Bounds-checking in-memory `DrawTarget` (records any pixel written outside the declared viewport, counts pixels); proptest strategies for adversarial `f32` (NaN, +-inf, `MAX`, `MIN`, `MIN_POSITIVE`, `-0.0`, small, ordinary), adversarial `Rectangle` and `Size` (zero, one, smaller than margins, extreme `i32` origins); helpers `assert_inside(viewport)` |
-| Per-module tests | `tests/robustness_<module>.rs` | One file per module of this inventory: `line`, `bar`, `pie`, `scatter`, `gauge`, `stacked`, `curve`, `heatmap`, `boxplot`, `errorbar`, `interaction`, `axes`, `legend`, `dashboard`, `aggregation`, `streaming`, `series`. Each declares `mod robustness_support;`, uses one `proptest!` block per entry point row, asserts **no panic** and, where it makes sense, **no pixel outside the viewport** (R2). Files for optional features start with `#![cfg(feature = "...")]`. |
+| Per-module tests | `tests/robustness_<module>.rs` | One file per module of this inventory: `line`, `bar`, `pie`, `scatter`, `gauge`, `stacked`, `curve`, `heatmap`, `boxplot`, `error_bar`, `interaction`, `axes`, `legend`, `dashboard`, `aggregation`, `streaming`, `series`, plus a `smoke` test of the support module. Each declares `mod robustness_support;`, uses one `proptest!` block per entry point row, asserts **no panic** and, where it makes sense, **no pixel outside the viewport** (R2). Files for optional features start with `#![cfg(feature = "...")]`. |
 | Backend gate | in each file | Tests that need real floating-point values (NaN, inf, `f32::MAX`) use `#[cfg(any(feature = "floating-point", feature = "libm-math"))]`. Tests for fixed-point, integer and CORDIC run the integer-safe strategies only. |
 | Matrix runner | `scripts/robustness_matrix.sh` | Runs `cargo test --test 'robustness_*'` for: default features, `--all-features`, and each math backend (`--no-default-features --features "<chart features>,fixed-point"`, `integer-math`, `cordic-math`, `libm-math`). |
-| Case count | `PROPTEST_CASES` | Default is the proptest default (256). Raise for deeper runs, for example `PROPTEST_CASES=10000 scripts/robustness_matrix.sh`. A failing case is stored in `proptest-regressions/` next to the test and replayed first. |
-| Regression tests | the same `robustness_<module>.rs` | Every fix adds a plain `#[test]` with the minimal failing input, in addition to the property. Each fix is a `fix:` commit with a `docs/CHANGELOG.md` line under Unreleased. |
+| Case count | `PROPTEST_CASES` | Default is the proptest default (256). Raise for deeper runs, for example `PROPTEST_CASES=10000 scripts/robustness_matrix.sh`. A failing case is stored in `tests/<name>.proptest-regressions` next to the test and replayed first. |
+| Regression tests | the same `robustness_<module>.rs` | Every fix adds a plain `#[test]` with the minimal failing input, in addition to the property. Each fix is a `fix:` commit. Its changelog entry goes in the commit message under `Changelog:`; `docs/CHANGELOG.md` is written at release time (the earlier fixes added their lines to it directly). |
 
 Run one module quickly:
 
@@ -340,8 +339,159 @@ scripts/robustness_matrix.sh
 
 Out of scope of this inventory: `src/prelude.rs` and the error enums (a needed
 new variant is recorded, not added), the draw-path rewrites for stack use and
-draw-call counts, `.github/workflows/`, and `hardware/`.
+draw-call counts and `hardware/`. CI runs the tests in `.github/workflows/robustness.yml`.
 
 ## Status and findings
 
-<!-- Filled in by a later item (robustness-status). -->
+Status at commit `6b3acb8` (2026-12-27). All robustness tests pass in every
+variant. Panics remain in public APIs that no chart was found to call (see
+[Panics still open](#panics-still-open)), so "no entry point panics" is not yet
+true.
+
+### Fixes per module
+
+Test files are `tests/robustness_<name>.rs`. "Float-gated" means some
+properties run only under `floating-point` or `libm-math`. Hashes are the
+commits that fixed panics, overflows or hangs on bad input.
+
+| Module | Test file | Feature gate; backend gate | Fixed | Commits |
+|--------|-----------|----------------------------|-------|---------|
+| Line | `line` | `line`; float-gated | margin arithmetic at `i32` limits; unbounded screen points, stroke widths, markers and area fill; fixed-point range overflow | `5ed23f0`, `c9af1b7`, `21964a0` |
+| Bar | `bar` | `bar` (animated cases also `animations`) | bars clipped to the draw area; non-finite values skipped | `b158abd` |
+| Pie / donut | `pie` | `pie`; float-gated, anti-aliased cases need `anti-aliasing` | centre and title overflow; donut hole embedded-graphics cannot draw; anti-aliased reach for huge radius | `22082b3`, `c920655`, `c123e71` |
+| Scatter / bubble | `scatter` | `scatter` (anti-aliased cases also `anti-aliasing`) | connection segment length; collision offset and bubble size ratio | `a855b00`, `f3f3261` |
+| Gauge | `gauge` | `gauge` | centre overflow; needle and hub near `i32` limits; needle width and length; background fill. Invalid and overflowing value ranges are now rejected | `e0a0e13`, `11599a8`, `2ad421b`, `e351b3d`, `eb90636`, `9974d50` |
+| Stacked | `stacked` | `stacked-charts`; float-gated | bar, line and area overflow; area scan-line rounding; non-finite values and sums in `calculate_cumulative` | `086bc36`, `ddeb398`, `bcfd372`, `e58b9c4` |
+| Curve | `curve` | `line`; float-gated, with a separate non-float case | marker overflow; tension limit; fixed-point normalisation | `d249be1`, `757d16c`, `5a159c0`, `0bb92a4` |
+| Heatmap | `heatmap` | `heatmap` | degenerate grids and non-finite values; huge cell gap, margins and cells | `31c7571`, `5f42114`, `ca955bc` |
+| Box plot | `boxplot` | `box-plot` | position overflow, fill clipping, quartile order; whisker caps cut at the plot edges | `d7c6dea`, `ffd9f37` |
+| Error bars | `error_bar` | `error-bars` | non-finite, empty and extreme input (also `axis_line_rect`); unbounded `line_width` | `f8837e1`, `bed600e` |
+| Interaction (zoom, pan, hit test) | `interaction` | `interaction` (some cases `line`) | `screen_to_data`, `zoom_at_screen`, `draw_highlight`, `highlight_bounds` overflow | `b5b06fc` (no `fix:` prefix) |
+| Axes and scales incl. log, grids | `axes` | always built; float-gated | pixel, grid and `required_space` overflow; unbounded `LogTickGenerator`, `evenly_spaced` and patterned-line loops; far labels and lines clipped; empty viewport draws nothing | `f46631f`, `2d96a5d`, `f12fff8`, `9253eec`, `e9d0912`, `99c3463`, `2a09617`, `4fe7a5f`, `14d6a6b`, `fa770f7`, `aebb275`, `8e7271b` |
+| Legend | `legend` | `line` | symbol, position, size and layout overflow; custom symbols capped at 256 px | `8d4dc1c` (no `fix:` prefix) |
+| Dashboard / layout | `dashboard` | none (one case needs `line` and `bar`) | grid cell, margin, transform and positioning overflow; zero rows or columns | `088c740`, `2354f84`, `4467ccb`, `6ab37be` |
+| Aggregation | `aggregation` | none | zero target points; huge group size; NaN in the median sort | `2289ede`, `233aebc`, `6cdd88c` |
+| Streaming / ring buffer | `streaming` | none (pipeline cases `animations`) | ring buffer and streaming buffer panics | `42d08d3` |
+| Series / bounds | `series` | `line` (some cases `animations`) | NaN points in bounds; push into a zero-capacity sliding window | `8e8dd4a`, `496a3d3` |
+
+Shared code was also fixed by work outside this plan: anti-aliased shapes with
+far-away coordinates (`7449ad8`), `PatternFill` (`5b53605`), `FallbackBackend`
+maths (`dbd04a5`) and animation interpolation and timing (`2a45f16`, `6ef8442`,
+`48635df`).
+
+`Margins::horizontal`, `vertical` and `apply_to` (`src/chart/traits.rs`) now
+saturate; several of the fixes above rely on it.
+
+The `gauge_extreme_inputs` cases (viewports at the `i32` limits, radius and
+needle width up to `u32::MAX`) pass under every backend; none is ignored.
+
+### Panics still open
+
+None of these has a robustness test. They come from a read-only probe of the
+shared code and from the module items, and were not re-run for this report. All
+are public, and no chart `draw` was found to reach them.
+
+| Where | Input | Effect |
+|-------|-------|--------|
+| `ChartRenderer::draw_grid` (`render/base.rs`) | grid spacing width or height `0` | loops forever; huge areas overflow |
+| `ChartRenderer::draw_circle` | centre near `i32::MIN`, radius `>= 2^31` | overflow |
+| Gradient fills in `render/base.rs` | diagonal gradient on a 0x0 rectangle; radial gradient at extreme coordinates | `u32` underflow, `i32` overflow |
+| Gradient, pattern and clear loops in `render/base.rs` | rectangle billions of rows tall | hang (not clipped to the target) |
+| `PrimitiveRenderer::draw_triangle`, `draw_diamond` | extreme centre or size | overflow |
+| `ClippingRenderer` | bounds or lines near the `i32` limits | overflow |
+| `TextRenderer::draw_centered_text` | container near the `i32` limits | overflow |
+| `AnimationFrameRenderer::update` | deltas that add up past `u32::MAX` | overflow |
+| `EPaperRenderer`, batch mode (`render/optimized.rs`) | lines or rectangles near the `i32` limits | overflow of the update region |
+| `StackedData::calculate_cumulative` with integer `T::Y` | sums past `i32::MAX` | overflow in debug builds (the generic bound has no checked add) |
+| `DataBounds::width`, `height` (incl. `IntBounds`) | `max - min` past `i32::MAX` | overflow in debug builds |
+
+### embedded-graphics coordinate limits
+
+embedded-graphics itself overflows on large geometry, so the crate has to skip
+or clamp before calling it. Any new draw path needs the same care:
+
+* a `Rectangle` whose size exceeds `i32::MAX`, or whose corner plus size does,
+  panics when offset or intersected;
+* `Circle` and `Line` double coordinates in `i32`, so they fail from about
+  `2^29` to `2^30`;
+* a thick `Line` squares a product of width and length, and panics once
+  `2 * (width + 1) * length` exceeds about 46340;
+* sizes around `2^15` can already overflow when squared inside a primitive.
+
+Calling these primitives directly, or through the renderers above, with such
+values can still panic.
+
+### Missing error variant
+
+No fix added or required a variant. One would be clearer:
+`calculate_cumulative` returns `DataError::BufferFull` for layers of different
+lengths. A `LengthMismatch` variant belongs with the error-type work, not here.
+
+### Behaviour that differs from the tables above (no panic)
+
+* Line charts clamp non-finite points to the plot edge instead of skipping them.
+* A NaN gauge value draws a zero-length needle.
+* Legend labels that are too long return `Err`; they are not truncated.
+* A heatmap with only NaN cells and no fixed range returns
+  `InvalidConfiguration`.
+* `Viewport::with_zoom(NaN)` stores NaN.
+* Grid cells can be positioned outside the viewport, with zero size, when the
+  spacing is wider than the viewport.
+* Grids have no empty-viewport guard, so a viewport with one side `0` may still
+  get pixels (not tested).
+* `InterpolationIter` with `u32::MAX` subdivisions is finite but very long; the
+  caller must bound it. Filling a huge area costs time in proportion to it.
+* Patterned lines have slightly uneven dashes (8 or 9 px).
+
+### Not covered by the property tests
+
+`AnimatedLineChart`, gauge needle animation, the `MultiSeries` hit test and
+legend `hit_test` (no type implements it). The streaming clock-overflow test is
+weak: with `N == 1` it never reaches the overflow. The backend variants of the
+matrix leave out `anti-aliasing` and `animations`.
+
+### Ignored tests
+
+No `tests/robustness_*.rs` test is ignored, and
+`tests/axes_linear_comprehensive.rs` and `tests/gauge_extreme_inputs.rs` have
+none left. Elsewhere, `cargo test` ignores 72 tests and
+`cargo test --all-features` ignores 120. Running the latter with `--ignored`
+gave 113 failures and 7 passes, with no overflow or out-of-bounds message.
+
+| File | Still failing / passing | Recorded reason |
+|------|------------------------|-----------------|
+| `chart_viewport_containment` | 41 / 6 | **R2 is not met**: markers, wide strokes, anti-aliased strokes, axis labels and pie or gauge radius can reach outside the viewport |
+| `builder_setter_equivalence` | 24 / 0 | builder options that are dropped, or clamped by the builder but not the setter |
+| `one_bit_display` | 14 / 0 | default colours invisible on 1-bit displays; curve shape defects; gauge arc holes |
+| `chart_metamorphic` | 11 / 1 | integer-math precision, rounding, containment (R2) |
+| `theme_palettes` | 11 / 0 | theme contrast thresholds |
+| `chart_series_capacity` | 7 / 0 | single-point series draw nothing |
+| `chart_target_adapters` | 3 / 0 | anti-aliased pixels depend on position; a crossing connection segment is skipped |
+| `legend_builder_options` | 2 / 0 | custom legend options with no effect |
+
+The 7 that pass can be un-ignored. `tests/backend_agreement.rs` also ignores
+some cases only under `fixed-point` or `integer-math` (large offsets and tiny
+spans lose precision).
+
+### Measured results
+
+4-core x86_64 Linux worker, stable toolchain, 18 test files. All passed with no
+failure and no ignored test.
+
+`scripts/robustness_matrix.sh` exited 0 in 433 s from a build directory holding
+no test artifacts. The wall times below are for each variant run separately
+afterwards with its build already cached.
+
+| Variant | Result | Tests passed | Wall time (s) |
+|---------|--------|--------------|---------------|
+| default features | pass | 156 | 35 |
+| `--all-features` | pass | 257 | 59 |
+| `libm-math` | pass | 244 | 54 |
+| `fixed-point` | pass | 233 | 51 |
+| `integer-math` | pass | 233 | 51 |
+| `cordic-math` | pass | 233 | 94 |
+| `PROPTEST_CASES=2048`, `--release --all-features` | pass | 257 | 110 (includes the release build) |
+
+CI (`.github/workflows/robustness.yml`) runs the same six variants in release
+mode with `PROPTEST_CASES=1024`. The workflow itself was not run for this
+report.

@@ -1,0 +1,154 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1260,7 +1260,7 @@ where
+                 style,
+                 data,
+                 curve,
+-                Some(&mut screen),
++                &mut screen,
+                 mapping,
+                 fill_color,
+                 aa,
+@@ -1328,11 +1328,15 @@ where
+         Ok(())
+     }
+ 
+-    /// Draw the pieces of `line` between its gaps anti-aliased.
++    /// The anti-aliased line straight through the points of `data`.
++    ///
++    /// Kept out of line, like `draw_smoothed_aa` and for the same reasons: with
++    /// dense data, segments are shorter than the line is wide here too.
+     #[cfg(feature = "anti-aliasing")]
+-    fn draw_aa_line<D>(
++    #[inline(never)]
++    fn draw_straight_aa<D>(
+         style: &LineChartStyle<C>,
+-        line: &mut impl Iterator<Item = Option<Fractions>>,
++        data: &[crate::data::point::Point2D],
+         mapping: &Mapping,
+         aa: &crate::render::aa::AntiAlias<C>,
+         target: &mut D,
+@@ -1340,23 +1344,29 @@ where
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        // Each call takes one piece, with the gap behind it.
+-        let mut more = true;
+-        while more {
+-            crate::render::aa::draw_aa_polyline_iter(
+-                core::iter::from_fn(|| {
+-                    let step = line.next();
+-                    more = step.is_some();
+-                    step?.map(|at| mapping.place_f32(at))
+-                }),
+-                style.line_width as f32,
+-                style.line_color,
++        let mut screen = [(0.0, 0.0); 256];
++        if let Some(fill_color) = Self::fill_color(style) {
++            return Self::draw_aa_over_fill(
++                style,
++                data,
++                |run| run.iter().copied(),
++                &mut screen,
++                mapping,
++                fill_color,
+                 aa,
+                 target,
+-            )
+-            .map_err(|_| ChartError::RenderingError)?;
++            );
+         }
+-        Ok(())
++        let mut line = mapping.cut_line(data.iter().copied());
++        Self::draw_aa_pieces(
++            style,
++            &mut line,
++            &mut screen,
++            mapping,
++            aa,
++            target,
++            |_, _| (),
++        )
+     }
+ 
+     /// The colour of the area fill, if the chart draws one.
+@@ -1367,8 +1377,8 @@ where
+ 
+     /// The anti-aliased line of a chart with an area fill, which is drawn
+     /// already: `curve` gives the points of the line through a run of finite
+-    /// points of `data`. A smoothed curve needs `screen` for its points on the
+-    /// screen (see [`Self::draw_smoothed_aa`]).
++    /// points of `data`, which are collected in `screen` (see
++    /// [`Self::draw_smoothed_aa`]).
+     ///
+     /// Kept out of line, so that it costs charts without a fill no stack.
+     #[cfg(feature = "anti-aliasing")]
+@@ -1378,7 +1388,7 @@ where
+         style: &LineChartStyle<C>,
+         data: &'p [crate::data::point::Point2D],
+         curve: F,
+-        mut screen: Option<&mut [(f32, f32); 256]>,
++        screen: &mut [(f32, f32); 256],
+         mapping: &Mapping,
+         fill_color: C,
+         aa: &crate::render::aa::AntiAlias<C>,
+@@ -1416,26 +1426,15 @@ where
+         };
+         for run in finite_runs(data) {
+             let mut line = mapping.cut_line(curve(run));
+-            if let Some(screen) = screen.as_deref_mut() {
+-                Self::draw_aa_pieces(
+-                    style,
+-                    &mut line,
+-                    screen,
+-                    mapping,
+-                    aa,
+-                    &mut over_fill,
+-                    |a, b| window.set([Some(a), Some(b), None]),
+-                )?;
+-                continue;
+-            }
+-            let mut line = core::iter::from_fn(|| {
+-                // Also at the end, where the renderer draws the last segment.
+-                let step = line.next();
+-                let [_, b, c] = window.get();
+-                window.set([b, c, step.flatten().map(|at| mapping.place_f32(at))]);
+-                step
+-            });
+-            Self::draw_aa_line(style, &mut line, mapping, aa, &mut over_fill)?;
++            Self::draw_aa_pieces(
++                style,
++                &mut line,
++                screen,
++                mapping,
++                aa,
++                &mut over_fill,
++                |a, b| window.set([Some(a), Some(b), None]),
++            )?;
+         }
+         Ok(())
+     }
+@@ -1716,21 +1715,7 @@ where
+         // drawn above.
+         #[cfg(feature = "anti-aliasing")]
+         if let Some(aa) = anti_alias.filter(|_| !smoothed) {
+-            if let Some(fill_color) = Self::fill_color(self.style) {
+-                Self::draw_aa_over_fill(
+-                    self.style,
+-                    points,
+-                    |run| run.iter().copied(),
+-                    None,
+-                    &mapping,
+-                    fill_color,
+-                    aa,
+-                    target,
+-                )?;
+-            } else {
+-                let mut line = mapping.cut_line(points.iter().copied());
+-                Self::draw_aa_line(self.style, &mut line, &mapping, aa, target)?;
+-            }
++            Self::draw_straight_aa(self.style, points, &mapping, aa, target)?;
+         }
+ 
+         // Draw markers

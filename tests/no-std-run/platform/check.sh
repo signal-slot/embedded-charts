@@ -47,6 +47,14 @@ riscv_qemu() {
     return 1
 }
 
+mkdir -p "$target_dir" || exit 2
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$target_dir/platform-check.lock" || exit 2
+flock 9 || exit 2
+
+# With --foreground below, so that Ctrl-C stops the emulator and the check.
+trap 'exit 130' INT
+
 broken=0
 findings=0
 fail() {
@@ -104,7 +112,7 @@ for target in $targets; do
     esac
 
     log=$target_dir/$target/platform-run.log
-    timeout --kill-after=5 "$limit" "${run[@]}" -display none -monitor none \
+    timeout --foreground --kill-after=5 "$limit" "${run[@]}" -display none -monitor none \
         -kernel "$image" </dev/null >"$log" 2>&1
     status=$?
     cat "$log"

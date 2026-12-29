@@ -234,6 +234,12 @@ command -v "$QEMU_XTENSA" >/dev/null || die "QEMU_XTENSA: '$QEMU_XTENSA' is not 
 # boot() changes directory, so a relative path must be resolved first.
 QEMU_XTENSA=$(realpath "$(command -v "$QEMU_XTENSA")")
 
+[ -z "$image" ] || variant=image
+mkdir -p "$out/$variant"
+# Two checks at once would overwrite each other's programs and logs.
+exec 9>"$out/$variant.lock"
+flock 9
+
 if [ -n "$image" ]; then
     [ -r "$image" ] || die "cannot read image '$image'"
     mkdir -p "$out/image"

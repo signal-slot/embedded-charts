@@ -10,13 +10,17 @@ as patches.
 
 Made for `main` at `b0995fb` and for `30e420c` (branch
 `connected/01a2ae24-f37f-7041-85d9-99921e1e0a59`, in review), 2026-12-26.
+`shield-guide.patch` was remade at `252c986`, after `37d059d7` rewrote the text
+about redrawing in `SHIELD.md`; it adds and removes the same text as before.
+`shield-guide-after-30e420c.patch` was not remade and does not apply to
+`252c986`. Its check needs `30e420c`, and is skipped in a clone without it.
 
 ## Apply and check
 
 Use **one** of the two, from the repository root:
 
 ```sh
-git apply hardware/shield-patches/shield-guide.patch                 # without 30e420c
+git apply hardware/shield-patches/shield-guide.patch                 # main (252c986)
 git apply hardware/shield-patches/shield-guide-after-30e420c.patch   # with it
 hardware/shield-patches/check-patches.sh [commit]                    # default: HEAD
 ```
@@ -30,7 +34,8 @@ leaves saying the opposite of its own table. Both patches touch `SHIELD.md` and
 to copies under `$TMPDIR` and builds the shield image before and after (same
 `text`, `data`, `bss` and loadable bytes). Neither patch touches the image size
 section, so `shield-guide.patch` applies before and after
-`session-patches/07-SHIELD.patch`; the script tests both orders. Patch 07 does
+`session-patches/07-SHIELD.patch`; the script tests both orders, with patch 07
+as committed. Patch 07 does
 not apply on top of `30e420c`'s branch, with or without this directory
 (`session-patches/README.md` lists that conflict). Delete this directory when
 the change has landed.
@@ -91,7 +96,7 @@ login. So the board facts rest on UM, ZEP and SDK.
 
 ## Matching change for the camera guide (not patched)
 
-`hardware/camera-check/README.md`, near line 365, now reads:
+`hardware/camera-check/README.md`, near line 449 at `252c986`, reads:
 
 > Pins, jumpers (SB1-SB3 must be bridged), the 5 V check, image sizes and what
 > the boot pattern should look like are in

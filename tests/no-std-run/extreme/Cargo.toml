@@ -37,8 +37,6 @@ libm-math = ["embedded-charts/libm-math"]
 fixed-point = ["embedded-charts/fixed-point"]
 integer-math = ["embedded-charts/integer-math"]
 cordic-math = ["embedded-charts/cordic-math"]
-# Runs only the cases that are left out because they never end.
-findings = []
 # Deliberate faults, for `check.sh --self-test` only.
 fault-checksum = []
 fault-missing = []

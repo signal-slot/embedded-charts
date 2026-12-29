@@ -3,10 +3,11 @@ name = "m5stack-core-basic-demo"
 version = "0.0.0"
 edition = "2021"
 publish = false
-# Cargo refuses to build this crate with an older Rust. With edition 2021 the
+# Cargo refuses to build this crate with an older Rust. The locked esp-hal needs
+# 1.100: use the esp toolchain 1.100 or newer (espup). With edition 2021 the
 # resolver does not look at this when it picks crate versions; Cargo.lock pins
 # them.
-rust-version = "1.97"
+rust-version = "1.100"
 description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 320x240 over SPI) without an allocator or a frame buffer"
 
 [dependencies]
@@ -14,11 +15,13 @@ description = "Draws embedded-charts on an M5Stack Core Basic (ESP32, ILI9342C 3
 # FRDM-MCXA153 firmware and the host reference. The math backend of
 # embedded-charts is a build-time choice made here: this firmware turns on
 # `floating-point`, with which chart-bench enables the library's
-# `floating-point` and `no_std` features. The library is `no_std` with every
-# backend (whenever its `std` feature is off). For `libm-math` or
-# `cordic-math`, change the feature below to that name (Cargo.lock then gains
-# crates, so build without `--locked`). `fixed-point` and `integer-math` do not
-# compile: the kernel scenarios in src/switches.rs need `f32` maths.
+# `floating-point` and `no_std` features (see hardware/chart-bench/Cargo.toml).
+# The library is `no_std` with every backend (whenever its `std` feature is
+# off). For `libm-math` or `cordic-math`, change the feature below to that name
+# (Cargo.lock then gains crates, so `--locked` fails: build without it).
+# `fixed-point` and `integer-math` do not compile: the kernel scenarios in
+# src/switches.rs need `f32` maths (they pass Math::sqrt/sin/cos as `f32`
+# functions).
 chart-bench = { path = "../chart-bench", default-features = false, features = ["floating-point"] }
 # Already in the graph through chart-bench (same path, features unified there):
 # the `scn`/`opt` switches call `platform`, `render::TFTRenderer` and `Math`
