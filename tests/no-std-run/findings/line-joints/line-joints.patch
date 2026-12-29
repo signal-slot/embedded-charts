@@ -1,0 +1,373 @@
+diff --git a/src/chart/joint.rs b/src/chart/joint.rs
+new file mode 100644
+index 0000000..14393b8
+--- /dev/null
++++ b/src/chart/joint.rs
+@@ -0,0 +1,62 @@
++//! Joints of wide strokes, shared by the charts that draw a line segment by
++//! segment.
++
++use embedded_graphics::{
++    draw_target::DrawTarget,
++    prelude::*,
++    primitives::{PrimitiveStyle, Triangle},
++};
++
++/// Close the outer side of the joint `at` between the strokes `before`-`at`
++/// and `at`-`after`, both `width` pixels wide.
++///
++/// embedded-graphics ends a stroke at a right angle to its direction, so two
++/// of them leave a wedge open where the line turns. It is filled to the
++/// straight edge between their corners (a bevel joint). Nothing is drawn where
++/// the corners are not more than a pixel apart: narrow strokes and slight
++/// turns, such as those within a smoothed curve.
++pub(super) fn draw_joint<C, D>(
++    [before, at, after]: [Point; 3],
++    width: u32,
++    color: C,
++    target: &mut D,
++) -> Result<(), D::Error>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    if width < 3 {
++        return Ok(());
++    }
++    let direction = |a: Point, b: Point| {
++        (
++            i64::from(b.x) - i64::from(a.x),
++            i64::from(b.y) - i64::from(a.y),
++        )
++    };
++    let (d1, d2) = (direction(before, at), direction(at, after));
++    let turn = (d1.0 * d2.1 - d1.1 * d2.0).signum();
++    // The outer edge of the stroke of direction `d`, half a stroke from `at`
++    // to the side the line turns away from, in whole pixels.
++    let reach = i64::from(width.min(255));
++    let corner = |(dx, dy): (i64, i64)| {
++        // Sixteen times the length, so that the root can be a whole number.
++        let length = (((dx * dx + dy * dy) as u64).saturating_mul(256).isqrt() as i64).max(1);
++        let offset = |across: i64| {
++            let twice = 16 * across * turn * reach;
++            // Half of twice / length, to the nearest whole number.
++            (twice + length).div_euclid(2 * length) as i32
++        };
++        Point::new(
++            at.x.saturating_add(offset(dy)),
++            at.y.saturating_add(offset(-dx)),
++        )
++    };
++    let (c1, c2) = (corner(d1), corner(d2));
++    if turn == 0 || ((c1.x - c2.x).abs() <= 1 && (c1.y - c2.y).abs() <= 1) {
++        return Ok(());
++    }
++    Triangle::new(at, c1, c2)
++        .into_styled(PrimitiveStyle::with_fill(color))
++        .draw(target)
++}
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index f78e50c..dafbc28 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -81,6 +81,7 @@
+ //! ```
+ 
+ use crate::axes::traits::Axis;
++use crate::chart::joint::draw_joint;
+ use crate::chart::traits::AxisChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
+ use crate::data::{DataBounds, DataPoint, DataSeries};
+@@ -692,7 +693,7 @@ where
+     }
+ 
+     /// Draw the line through `points` (screen coordinates), segment by
+-    /// segment as the points arrive.
++    /// segment as the points arrive, and close the joints of a wide one.
+     fn draw_polyline<D, I>(style: &LineChartStyle<C>, points: I, target: &mut D) -> ChartResult<()>
+     where
+         D: DrawTarget<Color = C>,
+@@ -702,13 +703,24 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
++        // Start and stroke width of the last segment, if it was drawn.
++        let mut last: Option<(Point, u32)> = None;
+         for p2 in points {
+-            if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
++            let width = stroke_width_for(p1, p2, style.line_width);
++            if let Some(w) = width {
+                 let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+                 Line::new(p1, p2)
+                     .into_styled(line_style)
+                     .draw(target)
+                     .map_err(|_| ChartError::RenderingError)?;
++                if let Some((p0, before)) = last {
++                    draw_joint([p0, p1, p2], w.min(before), style.line_color, target)
++                        .map_err(|_| ChartError::RenderingError)?;
++                }
++            }
++            // A repeated point has no direction: the joint waits for the next.
++            if p1 != p2 {
++                last = width.map(|w| (p1, w));
+             }
+             p1 = p2;
+         }
+diff --git a/src/chart/mod.rs b/src/chart/mod.rs
+index fb0ad8f..d1d1641 100644
+--- a/src/chart/mod.rs
++++ b/src/chart/mod.rs
+@@ -229,6 +229,8 @@
+ // `embedded_charts::chart::<Name>` re-export below (API review D5).
+ #[cfg(feature = "bar")]
+ mod bar;
++#[cfg(any(feature = "line", feature = "stacked-bars", feature = "stacked-lines"))]
++mod joint;
+ #[cfg(feature = "line")]
+ mod line;
+ #[cfg(feature = "pie")]
+diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
+index 343c7f1..1a41130 100644
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -5,6 +5,7 @@
+ 
+ #[cfg(feature = "animations")]
+ use crate::animation::Interpolatable;
++use crate::chart::joint::draw_joint;
+ #[cfg(feature = "animations")]
+ use crate::chart::traits::AnimatedChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartConfig, Margins};
+@@ -1018,12 +1019,26 @@ where
+             // Draw the outline for this layer
+             let line_style = PrimitiveStyle::with_stroke(color, self.line_width);
+             let mut start = layer_point(layer_idx, 0);
++            let mut before = start;
+             for point_idx in 1..data_point_count {
+                 let end = layer_point(layer_idx, point_idx);
+                 Line::new(start, end)
+                     .into_styled(line_style)
+                     .draw(target)
+                     .map_err(|_| ChartError::RenderingError)?;
++                // Repeated points have no direction and get no joint. Below a
++                // valley the layers underneath are drawn over it, but not
++                // below the first one, on the baseline.
++                if start != end {
++                    let (d1, d2) = (start - before, end - start);
++                    let peak =
++                        i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
++                    if peak || layer_idx == 0 {
++                        draw_joint([before, start, end], self.line_width, color, target)
++                            .map_err(|_| ChartError::RenderingError)?;
++                    }
++                    before = start;
++                }
+                 start = end;
+             }
+         }
+diff --git a/tests/line_joints.rs b/tests/line_joints.rs
+new file mode 100644
+index 0000000..8a9cca7
+--- /dev/null
++++ b/tests/line_joints.rs
+@@ -0,0 +1,200 @@
++//! The joints of a wide line are closed: no background shows inside the
++//! straight edge between the outer corners of two neighbouring strokes.
++//!
++//! The reference is computed here in `f64`, so it holds for every maths backend.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const SIDE: i32 = 121;
++const MARGIN: i32 = 10;
++/// Pixels between the first and the last column, or row, of the plot.
++const SPAN: f64 = 100.0;
++
++struct Frame(Vec<Rgb565>);
++
++impl Frame {
++    fn new() -> Self {
++        Self(vec![Rgb565::BLACK; (SIDE * SIDE) as usize])
++    }
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(SIDE as u32, SIDE as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            if (0..SIDE).contains(&p.x) && (0..SIDE).contains(&p.y) {
++                self.0[(p.y * SIDE + p.x) as usize] = c;
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Values in percent of the plot; the first and last x and one y must be 0 and
++/// 100, so that a percent is a pixel.
++type Points = [(f32, f32)];
++
++fn series(points: &Points) -> StaticDataSeries<Point2D, 256> {
++    let mut data = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    data
++}
++
++fn viewport() -> Rectangle {
++    Rectangle::new(Point::zero(), Size::new(SIDE as u32, SIDE as u32))
++}
++
++/// Pixels that `is_line` rejects although they lie in the wedge of a joint,
++/// more than a pixel inside its outer edge.
++fn open_pixels(
++    frame: &Frame,
++    points: &Points,
++    width: u32,
++    is_line: impl Fn(Rgb565) -> bool,
++) -> Vec<(i32, i32)> {
++    let half = f64::from(width) / 2.0;
++    let place = |&(x, y): &(f32, f32)| {
++        let left = f64::from(MARGIN);
++        (left + f64::from(x), left + SPAN - f64::from(y))
++    };
++    let unit = |a: (f64, f64), b: (f64, f64)| {
++        let (x, y) = (b.0 - a.0, b.1 - a.1);
++        (x / x.hypot(y), y / x.hypot(y))
++    };
++    let mut open = Vec::new();
++    for joint in points.windows(3) {
++        let (a, at, b) = (place(&joint[0]), place(&joint[1]), place(&joint[2]));
++        let (d1, d2) = (unit(a, at), unit(at, b));
++        let side = (d1.0 * d2.1 - d1.1 * d2.0).signum();
++        // Direction of the middle of the wedge, and how far its edge is.
++        let (x, y) = (side * (d1.1 + d2.1), -side * (d1.0 + d2.0));
++        let middle = (x / x.hypot(y), y / x.hypot(y));
++        let depth = half * side * (d1.1 * middle.0 - d1.0 * middle.1);
++        for y in 0..SIDE {
++            for x in 0..SIDE {
++                let q = (f64::from(x) - at.0, f64::from(y) - at.1);
++                let behind = q.0 * d1.0 + q.1 * d1.1 >= 0.0;
++                let before = q.0 * d2.0 + q.1 * d2.1 <= 0.0;
++                let out = q.0 * middle.0 + q.1 * middle.1;
++                if behind
++                    && before
++                    && out > 0.0
++                    && depth - out > 1.0
++                    && !is_line(frame.0[(y * SIDE + x) as usize])
++                {
++                    open.push((x, y));
++                }
++            }
++        }
++    }
++    open
++}
++
++const PEAK: &Points = &[(0.0, 0.0), (50.0, 100.0), (100.0, 0.0)];
++const RIGHT_ANGLES: &Points = &[
++    (0.0, 0.0),
++    (30.0, 30.0),
++    (60.0, 0.0),
++    (80.0, 20.0),
++    (100.0, 100.0),
++];
++const STEP: &Points = &[(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (100.0, 100.0)];
++const STEEP: &Points = &[(0.0, 0.0), (40.0, 2.0), (47.0, 95.0), (100.0, 100.0)];
++
++#[test]
++fn line_chart_joints_are_closed() {
++    for points in [PEAK, RIGHT_ANGLES, STEP, STEEP] {
++        for width in 1..=10 {
++            let chart = LineChart::builder()
++                .line_color(Rgb565::RED)
++                .line_width(width)
++                .build()
++                .unwrap();
++            let mut frame = Frame::new();
++            chart
++                .draw(&series(points), chart.config(), viewport(), &mut frame)
++                .unwrap();
++            let open = open_pixels(&frame, points, width, |c| c == Rgb565::RED);
++            assert_eq!(open, [], "width {width}, {points:?}");
++        }
++    }
++}
++
++#[test]
++fn a_repeated_point_does_not_open_the_joint() {
++    let chart = LineChart::builder()
++        .line_color(Rgb565::RED)
++        .line_width(9)
++        .build()
++        .unwrap();
++    let mut frame = Frame::new();
++    let data = series(&[(0.0, 0.0), (50.0, 100.0), (50.0, 100.0), (100.0, 0.0)]);
++    chart
++        .draw(&data, chart.config(), viewport(), &mut frame)
++        .unwrap();
++    assert_eq!(open_pixels(&frame, PEAK, 9, |c| c == Rgb565::RED), []);
++}
++
++#[test]
++fn a_straight_line_gets_no_joint() {
++    let draw = |points: &Points| {
++        let chart = LineChart::builder().line_width(8).build().unwrap();
++        let mut frame = Frame::new();
++        chart
++            .draw(&series(points), chart.config(), viewport(), &mut frame)
++            .unwrap();
++        frame.0
++    };
++    assert!(
++        draw(&[(0.0, 0.0), (50.0, 50.0), (100.0, 100.0)]) == draw(&[(0.0, 0.0), (100.0, 100.0)])
++    );
++}
++
++#[cfg(feature = "stacked-lines")]
++#[test]
++fn stacked_outline_joints_are_closed() {
++    let lower: Vec<_> = PEAK.iter().map(|p| (p.0, p.1 * 0.5)).collect();
++    for width in 1..=10 {
++        let mut data = StackedData::<Point2D, 256>::new();
++        data.add_layer(series(&lower), "lower", Rgb565::RED)
++            .unwrap();
++        data.add_layer(series(&lower), "upper", Rgb565::GREEN)
++            .unwrap();
++        let chart = AnimatedStackedLineChart::builder()
++            .line_width(width)
++            .build()
++            .unwrap();
++        let mut frame = Frame::new();
++        chart
++            .draw(&data, chart.config(), viewport(), &mut frame)
++            .unwrap();
++        let open = open_pixels(&frame, &lower, width, |c| c == Rgb565::RED);
++        assert_eq!(open, [], "lower layer, width {width}");
++        let open = open_pixels(&frame, PEAK, width, |c| c != Rgb565::BLACK);
++        assert_eq!(open, [], "upper layer, width {width}");
++    }
++}

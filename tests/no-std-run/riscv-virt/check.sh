@@ -22,6 +22,9 @@
 # $CONNECTED_DEPS_DIR/qemu-riscv32, or target/qemu-riscv32 without that variable.
 set -euo pipefail
 export LC_ALL=C
+# The caller must not decide what is built or where it is put. CDPATH would
+# also send the `cd` of HERE below to another checkout.
+unset CARGO_BUILD_TARGET CARGO_BUILD_RUSTFLAGS RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CDPATH
 
 TARGET=riscv32imac-unknown-none-elf
 ALL=(floating-point libm-math fixed-point integer-math cordic-math)
@@ -137,9 +140,14 @@ find_qemu() {
 # build <backend> <dir>: the host program and the image, both in release.
 build() {
     local features=$1 dir=$2
-    # The host program is built in the library's directory with its own lock
-    # file, as its README says.
-    (cd "$LIB" && cargo build --release --locked --quiet --bin host \
+    # A build can succeed and put the new program elsewhere, so no program of
+    # an earlier build may be left. Cargo puts it back even without a rebuild.
+    rm -f "${dir:?}/$HOST/release/host" "${dir:?}/$TARGET/release/riscv-virt" || return 1
+    # The host program is the library's, with the library's lock file. Cargo
+    # runs here so that no configuration of the caller's directory applies, and
+    # --target overrides a build.target from any other configuration.
+    (cd "$HERE" && cargo build --release --locked --quiet --bin host --target "$HOST" \
+        --manifest-path "$LIB/Cargo.toml" \
         --no-default-features --features "$features" --target-dir "$dir") || return 1
     if [ -n "$fault" ]; then features+=,fault-$fault; fi
     (cd "$HERE" && cargo build --release --locked --quiet --target "$TARGET" \
@@ -156,7 +164,7 @@ run_backend() {
         echo "FAIL build error" | tee "$dir/verdict"
         return
     fi
-    if ! "$dir/release/host" >"$dir/host.out"; then
+    if ! "$dir/$HOST/release/host" >"$dir/host.out"; then
         echo "FAIL host program error" | tee "$dir/verdict"
         return
     fi
@@ -190,11 +198,14 @@ seconds() { printf '%d.%03d s' $((($2 - $1) / 1000)) $((($2 - $1) % 1000)); }
 # --------------------------------------------------------------------- main
 
 begin=$(now)
+# Both from HERE: a toolchain file in the caller's directory must not count.
 if command -v rustup >/dev/null &&
-    ! rustup target list --installed | grep -x "$TARGET" >/dev/null; then
+    ! (cd "$HERE" && rustup target list --installed) | grep -x "$TARGET" >/dev/null; then
     log "Installing the $TARGET target..."
-    rustup target add "$TARGET" >&2
+    (cd "$HERE" && rustup target add "$TARGET") >&2
 fi
+HOST=$(cd "$HERE" && rustc -vV | sed -n 's/^host: //p')
+[ -n "$HOST" ] || { log "error: rustc does not name its host"; exit 2; }
 
 mkdir -p "$OUT"
 # Two checks at once would overwrite each other's images.
@@ -212,8 +223,6 @@ fi
 if [ "$jobs" -gt "${#backends[@]}" ]; then jobs=${#backends[@]}; fi
 # Share the cores between the cargo processes.
 export CARGO_BUILD_JOBS=$(((cores + jobs - 1) / jobs))
-# It would move the host program.
-unset CARGO_BUILD_TARGET
 
 echo "$("${QEMU[@]}" --version | sed -n 1p), machine virt; ${#backends[@]} backend(s), $jobs at a time"
 
@@ -221,7 +230,7 @@ for b in "${backends[@]}"; do
     dir=${OUT:?}/${b:?}
     mkdir -p "$dir"
     # Nothing of an earlier run may count for this one.
-    rm -f "${dir:?}/verdict" "${dir:?}/host.out" "${dir:?}/target.out"
+    rm -f "${dir:?}/verdict" "${dir:?}/report" "${dir:?}/host.out" "${dir:?}/target.out"
     while [ "$(jobs -pr | wc -l)" -ge "$jobs" ]; do wait -n || true; done
     run_backend "$b" >"$dir/report" 2>&1 9>&- &
 done

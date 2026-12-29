@@ -1,7 +1,8 @@
 //! The settings of `docs/DISPLAYS.md`.
 //!
 //! Each `draw_*` function holds the settings the guide gives for one chart,
-//! and the guide's Rust snippets are copies of lines from them. The tests draw
+//! and the guide's Rust snippets are copies of lines from them;
+//! `every_guide_block_is_tested_here` fails when a block differs. The tests draw
 //! into an in-memory frame buffer of 128x32 and 128x64 pixels and check what
 //! the guide says about the chart, not whole pictures. Nothing here was checked
 //! on a real display.
@@ -28,6 +29,47 @@ use embedded_graphics::{
     prelude::*,
     primitives::Rectangle,
 };
+
+/// The lines of a text without indentation and blank lines, each between newlines.
+fn normalized<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
+    lines
+        .into_iter()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .fold(String::from("\n"), |text, l| text + l + "\n")
+}
+
+/// Whether the guide hides this line of a block on purpose (`# ...`, as in
+/// rustdoc). Such lines are NOT compared with the tested code. The guide
+/// shortens no other line: every other line of a block has to be in this file.
+fn hidden(line: &str) -> bool {
+    let line = line.trim_start();
+    line == "#" || line.starts_with("# ")
+}
+
+/// Each Rust block of the guide has to be a run of whole lines of this file.
+#[test]
+fn every_guide_block_is_tested_here() {
+    let this_file = normalized(include_str!("display_guide.rs").lines());
+    let mut lines = include_str!("../docs/DISPLAYS.md").lines().enumerate();
+    let mut checked = 0;
+
+    while let Some((index, line)) = lines.next() {
+        if line.starts_with("```rust") {
+            let block = lines.by_ref().map(|(_, l)| l).take_while(|l| *l != "```");
+            let code = normalized(block.filter(|l| !hidden(l)));
+            assert!(
+                this_file.contains(&code),
+                "the Rust block at line {} of docs/DISPLAYS.md differs from the code \
+                 in tests/display_guide.rs:{code}",
+                index + 1
+            );
+            checked += 1;
+        }
+    }
+
+    assert_eq!(checked, 4, "number of Rust blocks in docs/DISPLAYS.md");
+}
 
 /// The display sizes of the guide.
 const SIZES: [(i32, i32); 2] = [(128, 32), (128, 64)];
@@ -207,8 +249,7 @@ mod line {
     {
         let area = display.bounding_box();
         let tall = area.size.height > 32;
-        // Labels are always black (`Off`), so the screen is lit and the rest
-        // is drawn dark.
+        // The screen is lit and everything else is drawn dark (`Off`).
         let style = AxisStyle::new()
             .with_axis_line(LineStyle::solid(Off))
             .with_major_ticks(TickStyle::new(Off, 2))
@@ -589,7 +630,7 @@ mod pie {
         D: DrawTarget<Color = BinaryColor>,
     {
         let area = display.bounding_box();
-        let radius = area.size.height / 2 - 1;
+        let radius = area.size.height.min(area.size.width) / 2 - 1;
         let chart = PieChart::builder()
             .radius(radius)
             .colors(&[On, Off])
@@ -603,7 +644,7 @@ mod pie {
         D: DrawTarget<Color = BinaryColor>,
     {
         let area = display.bounding_box();
-        let radius = area.size.height / 2 - 1;
+        let radius = area.size.height.min(area.size.width) / 2 - 1;
         let chart = PieChart::builder()
             .radius(radius)
             .colors(&[On, Off])
@@ -625,6 +666,37 @@ mod pie {
             .into_styled(PrimitiveStyle::with_stroke(On, 1))
             .draw(display)
             .map_err(|_| embedded_charts::error::ChartError::RenderingError)
+    }
+
+    /// On a portrait screen the smaller side is the width: the circle round
+    /// the pie has to be whole, clear of the left and right edge.
+    #[test]
+    fn pie_and_donut_fit_a_portrait_display() {
+        let (w, h) = (135, 240);
+        let mut data = Series::new();
+        for i in 0..4 {
+            data.push(embedded_charts::data::Point2D::new(i as f32, 1.0))
+                .unwrap();
+        }
+        for donut in [false, true] {
+            let mut fb = Fb::new((w, h), Off);
+            if donut {
+                draw_donut(&mut fb, &data).unwrap();
+            } else {
+                draw_pie(&mut fb, &data).unwrap();
+            }
+            for x in [0, w - 1] {
+                assert!(
+                    (0..h).all(|y| !fb.lit(x, y)),
+                    "cut at column {x}, donut: {donut}{}",
+                    fb.art()
+                );
+            }
+            // And it still fills the width: the circle is in the next columns.
+            for x in [1, w - 2] {
+                assert!(fb.lit(x, h / 2), "too small{}", fb.art());
+            }
+        }
     }
 
     #[test]

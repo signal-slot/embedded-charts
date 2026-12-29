@@ -10,7 +10,8 @@ host reference, and the run-mode tests use fake tools. No board was used.
 
 Made for `main` at `b0995fb` (2026-12-26). Checked against `main` at `d6257b8`
 (2026-12-27), with 03 and 04 remade after `ea6d0f1` changed how a CR-separated
-log is read.
+log is read. 07 was remade at `252c986`, after `37d059d7` rewrote "Image
+sizes" in `SHIELD.md`; the new text is the same. All nine patches apply there.
 
 ## Apply and check
 
@@ -25,7 +26,9 @@ hardware/session-patches/check-patches.sh [commit]      # default: HEAD
 to a copy of the commit under `$TMPDIR` and runs the three self-tests there. It
 also checks that each new case fails without its script patch, that a good log
 of each board passes both scripts, and that shellcheck is silent. It takes about
-two minutes, because the mock test waits for timeouts. A patch that has landed
+two minutes, because the mock test waits for timeouts. The mock test builds
+chart-bench in a target directory of its own, and the script checks that it did.
+A patch that has landed
 is a `note`. It exits 0 if all is well, 1 if a check failed and 2 if it could
 not run (no such commit, or the host reference does not build). Delete this
 directory when all have landed.
@@ -42,6 +45,7 @@ directory when all have landed.
 | 06 | `README.md` | 01 | D |
 | 07 | `frdm-mcxa153/SHIELD.md` | - | D |
 | 08 | `camera-check/render/README.md` | - | E |
+| 09 | `README.md`, `frdm-mcxa153/SHIELD.md`, `camera-check/README.md`, `frdm-mcxa153/.cargo/config.toml` | 06, 07 | F |
 
 Draft commit subjects:
 
@@ -50,6 +54,7 @@ Draft commit subjects:
 - C: `docs: send std in the MEASURING.md blocks and read the panel label by eye`
 - D: `docs: correct the commands, checksum and image sizes in the board guides`
 - E: `docs: correct the pie checksum in the render README`
+- F: `docs: add the image sizes of bcdae5d to the board guides`
 
 ### 01, 02: `run.sh check`
 
@@ -109,7 +114,42 @@ One log may still hold both boards. The column "Camera label confirmed" becomes
   commands say that they start in the repository root. The size table stays as a
   record of commit `ef98978`, and the command for today's size comes first.
 - `SHIELD.md`: the size table is replaced by the command that prints the sizes.
+  This includes the figures of `95f90c8` that `37d059d7` put there (default
+  28660, shield 33500); 09 adds the later ones of `bcdae5d`.
 - `render/README.md`: pie is `fnv=5aa5e979 fb=0a974213 lit=1522`.
+
+## 09: image sizes of `bcdae5d`
+
+Apply after 06 and 07, whose text it extends. Dated figures of older commits
+stay; those of `bcdae5d` are added beside them. **None of these numbers was
+measured on a board.** They are link-time sizes of host builds of 2026-12-27
+(rustc 1.100.1 and 1.88.0; esp rustc 1.100.0-nightly `860c29730`, espflash
+4.7.0). The build directory can move them by a few bytes. All figures in the
+table below were built again at `252c986` with the same toolchains, and are the
+same there.
+
+| Number | Command, from the repository root |
+|---|---|
+| default 23780, shield 30464, difference 6684, bss 2256 | `hardware/frdm-mcxa153/shield-image-check.sh` |
+| 1.88.0: 44056, bss 2256 | `cd hardware/frdm-mcxa153 && cargo +1.88.0 build --release --locked`, then `llvm-size` on the ELF |
+| without the inline flag: 43704 | `cd hardware/frdm-mcxa153 && RUSTFLAGS= cargo build --release --locked`, then `llvm-size` |
+| ESP32 app image 157360 | in `hardware/m5stack-core-basic`, after `. ~/export-esp.sh`: `cargo build --release --locked && espflash save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo app.bin && wc -c app.bin` |
+| ESP32 text 110533, data 1524, bss 195340 | `xtensa-esp32-elf-size <ELF>` |
+| ESP32 `.stack` 194460, `.bss` 880 | `llvm-size -A <ELF>` |
+
+The other numbers in the text follow from these: 28672 - 23780 = 4892,
+30464 - 28672 = 1792, 157360 - 144080 = 13280, 44056 / 1024 = 43.0 and
+6684 / 1024 = 6.5. A build of `ef98978` the same way gave its recorded app
+image of 144080 bytes.
+
+The patch does not repeat what 05 to 07 already correct: the `bar6` checksum and
+the "about 24 KiB" of `README.md`, and the sizes in `MEASURING.md`, which 05
+replaces with the command.
+
+`camera-check/README.md` is also changed by results in review that replace the
+29260 sentence with one that names no size (`connected/01a2b79a-...`,
+`01a2b7c7-...`). If one of them lands first, drop that file from this patch:
+`git apply --exclude=hardware/camera-check/README.md`.
 
 ## No patch needed
 

@@ -1,0 +1,196 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index f78e50c..e202bf3 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -846,8 +846,10 @@ where
+     /// Draw area fill under the line.
+     ///
+     /// `screen_points` yields the line's points in screen coordinates; it
+-    /// is called once per pass, so no point buffer is needed. Each column
+-    /// is filled from the first segment (in line order) that spans it.
++    /// is called once per pass, so no point buffer is needed. Where the
++    /// line turns back in x, as a smoothed line between unevenly spaced
++    /// points can, it passes over a column more than once: the column is then
++    /// filled from the topmost pass.
+     fn draw_area_fill<D, F, I>(
+         margins: &Margins,
+         screen_points: F,
+@@ -893,22 +895,21 @@ where
+             area_top.saturating_add(i32::try_from(chart_area.size.height - 1).unwrap_or(i32::MAX));
+         let line_style = PrimitiveStyle::with_stroke(fill_color, 1);
+ 
+-        // Fill column `x` from the curve, as found on segment `p1`-`p2`
+-        // (or the baseline when no segment spans it), to the baseline.
+-        let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
+-            if x < area_left || x > area_right {
+-                return Ok(());
++        // Row of segment `p1`-`p2`, which spans column `x`, in that column.
++        let row_at = |x: i32, p1: Point, p2: Point| -> i32 {
++            if p1.x == p2.x {
++                p1.y.min(p2.y)
++            } else {
++                // Linear interpolation between adjacent points
++                let t = (x - p1.x) as f32 / (p2.x - p1.x) as f32;
++                (p1.y as f32 + t * (p2.y - p1.y) as f32) as i32
+             }
++        };
+ 
+-            let mut curve_y = baseline_y;
+-            if let Some((p1, p2)) = segment {
+-                if p1.x == p2.x {
+-                    curve_y = p1.y.min(p2.y);
+-                } else {
+-                    // Linear interpolation between adjacent points
+-                    let t = (x - p1.x) as f32 / (p2.x - p1.x) as f32;
+-                    curve_y = (p1.y as f32 + t * (p2.y - p1.y) as f32) as i32;
+-                }
++        // Fill column `x` from row `curve_y` to the baseline.
++        let mut fill_column = |x: i32, mut curve_y: i32| -> ChartResult<()> {
++            if x < area_left || x > area_right {
++                return Ok(());
+             }
+ 
+             // Clip curve_y to chart area
+@@ -937,7 +938,7 @@ where
+                 // Columns outside the chart area are never drawn: stop at
+                 // its right edge (also keeps `next_x + 1` from overflowing).
+                 while next_x <= p2.x && next_x <= area_right {
+-                    fill_column(next_x, Some((p1, p2)))?;
++                    fill_column(next_x, row_at(next_x, p1, p2))?;
+                     next_x += 1;
+                 }
+                 p1 = p2;
+@@ -945,18 +946,17 @@ where
+         } else {
+             // Arbitrary order: search the segments for every column.
+             for x in min_x.max(area_left)..=max_x.min(area_right) {
+-                let mut segment = None;
++                let mut top = baseline_y;
+                 let mut points = screen_points();
+                 if let Some(mut p1) = points.next() {
+                     for p2 in points {
+                         if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
+-                            segment = Some((p1, p2));
+-                            break;
++                            top = top.min(row_at(x, p1, p2));
+                         }
+                         p1 = p2;
+                     }
+                 }
+-                fill_column(x, segment)?;
++                fill_column(x, top)?;
+             }
+         }
+ 
+diff --git a/tests/smoothed_fill_turning_back.rs b/tests/smoothed_fill_turning_back.rs
+new file mode 100644
+index 0000000..d50119d
+--- /dev/null
++++ b/tests/smoothed_fill_turning_back.rs
+@@ -0,0 +1,106 @@
++//! The area under a smoothed line has no hole where the curve turns back in x,
++//! as it does between two points much closer together than their neighbours.
++#![cfg(all(
++    feature = "line",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::prelude::*;
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
++
++const W: i32 = 80;
++const H: i32 = 54;
++const MARGIN: i32 = 6;
++
++struct Frame([Rgb565; (W * H) as usize]);
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new(W as u32, H as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I: IntoIterator<Item = Pixel<Rgb565>>>(
++        &mut self,
++        pixels: I,
++    ) -> Result<(), Self::Error> {
++        for Pixel(p, c) in pixels {
++            if (0..W).contains(&p.x) && (0..H).contains(&p.y) {
++                self.0[(p.y * W + p.x) as usize] = c;
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Pixels that show the background although the line runs above them in their
++/// column and in both columns next to it, within the plot area, which the fill
++/// does not leave. The smoothed curve can swing past the range of the data into
++/// the margin.
++fn holes(points: &[(f32, f32)]) -> Vec<(i32, i32)> {
++    let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
++    for &(x, y) in points {
++        data.push(Point2D::new(x, y)).unwrap();
++    }
++    let chart = LineChart::builder()
++        .smooth(true)
++        .line_color(Rgb565::RED)
++        .fill_area(Rgb565::BLUE)
++        .margins(Margins::all(MARGIN as u32))
++        .build()
++        .unwrap();
++    let mut frame = Frame([Rgb565::BLACK; (W * H) as usize]);
++    let viewport = Rectangle::new(Point::zero(), frame.size());
++    chart
++        .draw(&data, chart.config(), viewport, &mut frame)
++        .unwrap();
++    let at = |x: i32, y: i32| frame.0[(y * W + x) as usize];
++    let line_top = |x: i32| (0..H).find(|&y| at(x, y) == Rgb565::RED);
++    let mut holes = Vec::new();
++    for x in 1..W - 1 {
++        let (Some(a), Some(b), Some(c)) = (line_top(x - 1), line_top(x), line_top(x + 1)) else {
++            continue;
++        };
++        let roof = a.max(b).max(c).max(MARGIN - 1);
++        holes.extend(
++            (roof + 1..H - MARGIN)
++                .filter(|&y| at(x, y) == Rgb565::BLACK)
++                .map(|y| (x, y)),
++        );
++    }
++    holes
++}
++
++#[test]
++fn a_step_has_no_hole() {
++    assert_eq!(
++        holes(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (20.0, 10.0)]),
++        []
++    );
++}
++
++#[test]
++fn close_points_between_distant_ones_leave_no_hole() {
++    assert_eq!(
++        holes(&[(0.0, 10.0), (5.0, 20.0), (5.5, 90.0), (10.0, 95.0)]),
++        []
++    );
++}
++
++#[test]
++fn evenly_spaced_points_have_no_hole() {
++    assert_eq!(
++        holes(&[(0.0, 10.0), (3.0, 90.0), (6.0, 30.0), (9.0, 60.0)]),
++        []
++    );
++}

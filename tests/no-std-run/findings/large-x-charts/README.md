@@ -5,8 +5,15 @@ from it, as x. This measures how far x can grow before a chart draws a
 different picture, for every chart and function of the public API that reads x.
 
 ```sh
-tests/no-std-run/findings/large-x-charts/check.sh   # all five backends, about 5 minutes on 4 cores
+tests/no-std-run/findings/large-x-charts/check.sh   # all five backends, 4.5 to 6 minutes on 4 cores
 ```
+
+The time was measured from a clean build on a 4-core virtual machine (AMD Ryzen
+9 9955HX host), whose speed varies; a slow or busy machine takes several times
+as long. The script needs `setsid` and `timeout`. It runs one process per
+backend, case and kind of x, at most one per core, and most of the time goes
+into `hit_test`, which tries 512 touches in every window. Each backend's time
+limit, `LARGE_X_TIMEOUT` (default 1800 seconds), starts with its first process.
 
 It runs on the host only, with the library's `std`, `alloc` and `no_std`
 features off, and uses only the public API. Nothing was run on an emulator or a

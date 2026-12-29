@@ -206,8 +206,15 @@ impl Scene {
         self.frame.0[WIDTH * HEIGHT / 2] ^= 1;
     }
 
-    /// The `FRAME` line of frame `n`.
+    /// The `FRAME` line of frame `n`. Panics if one of the charts is empty.
     pub fn write_line(&self, n: u32, out: &mut impl fmt::Write) -> fmt::Result {
+        // The checksum covers both charts, so one that draws nothing on the host
+        // and on the target would go unnoticed. Not in `draw`, whose interrupts
+        // the target counts.
+        let (top, bottom) = self.frame.0.split_at(WIDTH * HEIGHT / 2);
+        for (chart, pixels) in [("line", top), ("bar", bottom)] {
+            assert!(pixels.iter().any(|p| *p != 0), "empty {chart} chart");
+        }
         let points = [&self.from_ring, &self.from_stream]
             .into_iter()
             .flat_map(|s| s.as_slice());

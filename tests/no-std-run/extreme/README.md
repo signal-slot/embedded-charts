@@ -10,7 +10,6 @@ feature. Overflow checks are off on all sides, as in a released firmware.
 ./check.sh                          # all five backends
 ./check.sh fixed-point libm-math    # only these
 ./check.sh --self-test              # proves that the check can fail
-./check.sh --findings               # the cases that are left out, see below
 ```
 
 | Target | Machine |
@@ -65,18 +64,19 @@ of its own.
 |---|---|---|
 | `ChartRenderer::draw_grid` | all | Known fault: it never returns for a zero spacing. Nothing here calls it; `line_axes` draws its grid with `GridSystem`. |
 | `nice_range/...` with `min < max` (or, for `nice_range/bounds`, two different ends) | `fixed-point`, `integer-math`, `cordic-math` | Known fault: the upper limit can lie below the data. 240 of the 270 single ranges meet it; the rule is simple rather than exact. |
-| `ticks/log.../nan..inf` | `floating-point`, `libm-math`, `cordic-math` | Never ends in practice, see [findings/extreme.md](../findings/extreme.md). |
-| `axis/...` at five viewports at the ends of `i32` | all | Draws billions of pixels, same file. |
 
-The last two are the list `HANGING` in `src/lib.rs`. `check.sh --findings` runs
-them and nothing else; a hang hides the cases after it. When that passes, the
-faults are fixed and the list can go.
+The logarithmic ticks from NaN to infinity and the axes at the ends of `i32`,
+which once never returned (see [findings/extreme.md](../findings/extreme.md)),
+run with all other cases. If one hangs again, the run ends at `RUN_TIMEOUT` and
+the check fails, naming the case; a hang hides the cases after it.
 
 ## check.sh
 
 Exit status: 0 all lines match; 1 a difference, missing case, panic, timeout or
 failed build; 2 wrong usage or an emulator is missing. It also fails if a kind of
-case is gone on all sides or if there are too few cases. The outputs stay in
+case is gone on all sides or if there are too few cases. Many inputs are refused
+on purpose, so only a twentieth of the cases of each kind must be `ok`; of each
+kind that draws, a tenth must draw something. The outputs stay in
 `target/check/<backend>/` (`host.txt`, `arm.txt`, `riscv.txt`). `RUN_TIMEOUT` is
 the limit in seconds for each run, of the host program too.
 

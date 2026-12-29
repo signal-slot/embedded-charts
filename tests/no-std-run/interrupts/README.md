@@ -9,11 +9,18 @@ tests/no-std-run/interrupts/check.sh              # all backends, both machines
 tests/no-std-run/interrupts/check.sh --self-test  # the check notices injected faults
 ```
 
-Needs `qemu-system-arm` and
+Needs `qemu-system-arm`, `flock` and
 `rustup target add thumbv6m-none-eabi thumbv7em-none-eabihf`. The script works
 from any directory. `INTERRUPTS_TIMEOUT` is the time limit of each host or
 emulator run in seconds (default 60). Exit 0: all equal; 1: a failure; 2: the
-check could not be set up.
+check could not be set up. A second `check.sh` started in the same checkout,
+with or without `--self-test`, says that it waits and starts when the first one
+has ended; the limits do not count that time.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test` work in this directory, for the host and with `--target` for both
+targets (`cargo test --no-run` there). The crate has no tests, so `cargo test`
+compiles neither the library nor the program; clippy and the check do.
 
 | QEMU machine | Code | Meaning |
 | --- | --- | --- |

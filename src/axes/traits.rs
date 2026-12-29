@@ -2,7 +2,7 @@
 
 use crate::axes::{AxisOrientation, AxisPosition};
 use crate::error::ChartResult;
-use crate::math::{floor_f32, Math, Number, NumericConversion};
+use crate::math::floor_f32;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Core trait for all axis types
@@ -195,34 +195,213 @@ pub trait AxisValue: Copy + PartialOrd + core::fmt::Display {
     fn format(&self) -> heapless::String<16>;
 }
 
-/// A "nice" step (1, 2, 5 or 10 times a power of ten) for `value`, whose
-/// decade is taken from `log_input` (normally `|value|` as a [`Number`]).
+/// `base` to the power `exponent`, in plain `f32` on every math backend.
 ///
-/// Only the decade (`log10`, `floor`, `pow`) goes through the math backend;
-/// the rest is done in `f32`, so the fixed-point and integer backends cannot
-/// overflow and the integer backend's scaled `Number` is never multiplied or
-/// divided by another `Number`. With an `f32` `Number` the operations are the
-/// same as before, so results do not change.
-pub(crate) fn nice_decade_step(log_input: Number, value: f32) -> f32 {
-    let magnitude = Math::floor(Math::log10(log_input));
-    let scale = f32::from_number(Math::pow(10.0f32.to_number(), magnitude));
-    let normalized = value / scale;
+/// Powers of ten up to `10^10` are exact and their inverses are correctly
+/// rounded. Overflow gives infinity, underflow 0.
+pub(crate) fn powi_f32(base: f32, exponent: i32) -> f32 {
+    let mut result = 1.0f32;
+    let mut square = base;
+    let mut rest = exponent.unsigned_abs();
+    while rest > 0 {
+        if rest & 1 == 1 {
+            result *= square;
+        }
+        square *= square;
+        rest >>= 1;
+    }
+    if exponent < 0 {
+        1.0 / result
+    } else {
+        result
+    }
+}
 
-    let nice_normalized = if normalized <= 1.0 {
+/// Split a positive finite value into `(normalized, exponent)` with
+/// `value = normalized * 10^exponent` and `normalized` in `1.0..10.0` (up to
+/// rounding; below 1 for values under `1e-38`).
+fn decade(value: f32) -> (f32, i32) {
+    let mut exponent = 0;
+    while exponent < 38 && value >= powi_f32(10.0, exponent + 1) {
+        exponent += 1;
+    }
+    while exponent > -38 && value * powi_f32(10.0, -exponent) < 1.0 {
+        exponent -= 1;
+    }
+    if exponent < 0 {
+        (value * powi_f32(10.0, -exponent), exponent)
+    } else {
+        (value / powi_f32(10.0, exponent), exponent)
+    }
+}
+
+/// A "nice" step (1, 2, 5 or 10 times a power of ten) for `value`, in the
+/// decade of `|value|`. 1 for zero and for values that are not finite.
+///
+/// Uses `f32` only, so every math backend gives the same step, including for
+/// steps below 1, which the integer backend's `Number` cannot hold.
+pub(crate) fn nice_decade_step(value: f32) -> f32 {
+    if value == 0.0 || !value.is_finite() {
+        return 1.0;
+    }
+    let (normalized, exponent) = decade(value.abs());
+    let normalized = if value < 0.0 { -normalized } else { normalized };
+
+    // The tolerance keeps a range such as 0.1..0.9, whose f32 width is not
+    // exactly 0.8, from falling into the next larger step.
+    let nice_normalized = if normalized <= 1.0001 {
         1.0
-    } else if normalized <= 2.0 {
+    } else if normalized <= 2.0002 {
         2.0
-    } else if normalized <= 5.0 {
+    } else if normalized <= 5.0005 {
         5.0
     } else {
         10.0
     };
 
-    if magnitude >= 0.0f32.to_number() && magnitude <= 10.0f32.to_number() {
-        nice_normalized * scale
+    if exponent < 0 {
+        // A division by the exact power gives the f32 nearest to the decimal
+        nice_normalized / powi_f32(10.0, -exponent)
     } else {
-        // Fallback for extreme magnitudes to prevent overflow
-        nice_normalized
+        nice_normalized * powi_f32(10.0, exponent)
+    }
+}
+
+/// Most decimals a label can have; `10^9` is the largest power of ten in `u32`.
+const MAX_DECIMALS: i32 = 9;
+
+/// Decimals needed to write every multiple of `step`: 0 from 1 upwards, 1 for
+/// 0.5, 2 for 0.05. `None` when that is more than [`MAX_DECIMALS`].
+pub(crate) fn step_decimals(step: f32) -> Option<i32> {
+    (0..=MAX_DECIMALS).find(|&d| step * powi_f32(10.0, d) >= 0.999)
+}
+
+/// `value` rounded to `decimals` (0..=9) places. The integer part saturates
+/// to the `i32` range.
+fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
+    let magnitude = value.abs();
+    let scale = powi_f32(10.0, decimals);
+    let mut integer = (value as i32).unsigned_abs();
+    // Adding 0.5 before the cut would itself round from 2^23 on
+    let scaled = (magnitude - floor_f32(magnitude)) * scale;
+    let whole = floor_f32(scaled);
+    let mut fraction = whole as u32 + u32::from(scaled - whole >= 0.5);
+    if fraction >= scale as u32 {
+        fraction -= scale as u32;
+        integer = integer.saturating_add(1);
+    }
+
+    // Digits from the last to the first, with the point in between
+    let mut reversed = heapless::Vec::<u8, 24>::new();
+    let negative = value < 0.0 && (integer > 0 || fraction > 0);
+    for _ in 0..decimals {
+        let _ = reversed.push((fraction % 10) as u8 + b'0');
+        fraction /= 10;
+    }
+    if decimals > 0 {
+        let _ = reversed.push(b'.');
+    }
+    loop {
+        let _ = reversed.push((integer % 10) as u8 + b'0');
+        integer /= 10;
+        if integer == 0 {
+            break;
+        }
+    }
+    if negative {
+        let _ = reversed.push(b'-');
+    }
+    let mut result = heapless::String::new();
+    for &c in reversed.iter().rev() {
+        let _ = result.push(c as char);
+    }
+    result
+}
+
+/// Limit for [`format_significant`]: at most six significant digits.
+const SIX_DIGITS: f32 = 99_999.5;
+
+/// Limit for [`format_significant`]: at most two significant digits.
+const TWO_DIGITS: f32 = 9.95;
+
+/// `value` without trailing zeros. Decimals are added until the digits, read
+/// as an integer, reach `limit`. The integer part is always written in full.
+fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
+    let mut decimals = 0;
+    while decimals < MAX_DECIMALS && value.abs() * powi_f32(10.0, decimals) < limit {
+        decimals += 1;
+    }
+    let mut result = format_fixed(value, decimals);
+    if decimals > 0 {
+        while result.ends_with('0') {
+            result.pop();
+        }
+        if result.ends_with('.') {
+            result.pop();
+        }
+    }
+    result
+}
+
+/// `value` as `1e11` or `-2.5e-7`, for magnitudes that do not fit a plain
+/// decimal label. `value` must be finite and not zero.
+fn format_scientific(value: f32, limit: f32) -> heapless::String<16> {
+    let (mantissa, mut exponent) = decade(value.abs());
+    let mut digits = format_trimmed(mantissa, limit);
+    if digits == "10" {
+        // Rounded up to the next decade
+        digits.pop();
+        exponent += 1;
+    }
+    let mut result = heapless::String::new();
+    if value < 0.0 {
+        let _ = result.push('-');
+    }
+    let _ = result.push_str(digits.as_str());
+    let _ = result.push('e');
+    let _ = result.push_str(exponent.format().as_str());
+    result
+}
+
+/// `value` as a plain number, or as `1e11` outside `1e-6..2^31`.
+fn format_significant(value: f32, limit: f32) -> heapless::String<16> {
+    let magnitude = value.abs();
+    if !magnitude.is_finite() {
+        let text = if value.is_nan() {
+            "NaN"
+        } else if value > 0.0 {
+            "inf"
+        } else {
+            "-inf"
+        };
+        return heapless::String::try_from(text).unwrap_or_default();
+    }
+    if magnitude >= 2_147_483_648.0 || (magnitude > 0.0 && magnitude < 1.0e-6) {
+        format_scientific(value, limit)
+    } else {
+        format_trimmed(value, limit)
+    }
+}
+
+/// `value` with at most two significant digits below 10: `0.05`, `2.5e-7`,
+/// `3e38`. For labels of logarithmic axes, whose ticks are far apart and carry
+/// the rounding errors of the math backend.
+pub(crate) fn format_short(value: f32) -> heapless::String<16> {
+    format_significant(value, TWO_DIGITS)
+}
+
+/// Label of the tick `value` on an axis whose major step needs `decimals`
+/// places, so that all labels of one axis line up: `0.0`, `0.5`, `1.0`.
+///
+/// Only labels that read like the plain number are padded; a type with its
+/// own [`AxisValue::format`] (a unit, a percentage) keeps its text.
+pub(crate) fn tick_label<T: AxisValue>(value: T, decimals: i32) -> heapless::String<16> {
+    let label = value.format();
+    let number = value.to_f32();
+    if decimals > 0 && label == number.format() {
+        format_fixed(number, decimals)
+    } else {
+        label
     }
 }
 
@@ -236,62 +415,15 @@ impl AxisValue for f32 {
     }
 
     fn nice_step(range: Self) -> Self {
-        nice_decade_step(Math::abs(range.to_number()), range)
+        nice_decade_step(range)
     }
 
+    /// At most six significant digits without trailing zeros: `0.5`, `2.75`,
+    /// `100`. The integer part is written in full up to the `i32` range;
+    /// larger magnitudes, and those below `1e-6`, are written as `1e11`. A
+    /// value that is not finite is written as `NaN`, `inf` or `-inf`.
     fn format(&self) -> heapless::String<16> {
-        // Simple formatting for no_std
-        let self_num = self.to_number();
-        let fract_part = self_num - Math::floor(self_num);
-        let zero = 0.0f32.to_number();
-
-        if fract_part == zero {
-            // Integer formatting
-            let int_val = *self as i32;
-            let mut result = heapless::String::new();
-            if int_val == 0 {
-                let _ = result.push('0');
-            } else {
-                // `unsigned_abs`: `abs` overflows for values that saturate
-                // to i32::MIN.
-                let mut val = int_val.unsigned_abs();
-                let mut digits = heapless::Vec::<u8, 16>::new();
-                while val > 0 {
-                    let _ = digits.push((val % 10) as u8 + b'0');
-                    val /= 10;
-                }
-                if int_val < 0 {
-                    let _ = result.push('-');
-                }
-                for &digit in digits.iter().rev() {
-                    let _ = result.push(digit as char);
-                }
-            }
-            result
-        } else {
-            // For floating point, just show as integer for simplicity in no_std
-            let int_val = *self as i32;
-            let mut result = heapless::String::new();
-            if int_val == 0 {
-                let _ = result.push('0');
-            } else {
-                // `unsigned_abs`: `abs` overflows for values that saturate
-                // to i32::MIN.
-                let mut val = int_val.unsigned_abs();
-                let mut digits = heapless::Vec::<u8, 16>::new();
-                while val > 0 {
-                    let _ = digits.push((val % 10) as u8 + b'0');
-                    val /= 10;
-                }
-                if int_val < 0 {
-                    let _ = result.push('-');
-                }
-                for &digit in digits.iter().rev() {
-                    let _ = result.push(digit as char);
-                }
-            }
-            result
-        }
+        format_significant(*self, SIX_DIGITS)
     }
 }
 
@@ -307,8 +439,7 @@ impl AxisValue for i32 {
     }
 
     fn nice_step(range: Self) -> Self {
-        let range_f32 = range.unsigned_abs() as f32;
-        let result = nice_decade_step(range_f32.to_number(), range_f32);
+        let result = nice_decade_step(range.unsigned_abs() as f32);
         floor_f32(result + 0.5) as i32
     }
 
@@ -377,7 +508,7 @@ mod tests {
         assert_eq!(i32::MIN.format().as_str(), "-2147483648");
         assert_eq!(i32::MAX.format().as_str(), "2147483647");
         assert_eq!((-42i32).format().as_str(), "-42");
-        assert_eq!((-3.0e9f32).format().as_str(), "-2147483648");
+        assert_eq!((-3.0e9f32).format().as_str(), "-3e9");
         assert_eq!((-42.0f32).format().as_str(), "-42");
 
         for &v in &[

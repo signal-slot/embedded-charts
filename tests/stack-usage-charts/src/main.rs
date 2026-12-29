@@ -14,13 +14,15 @@
 //!
 //! `scripts/stack_usage_charts.sh` builds this, runs it and prints a table.
 #![no_std]
+// Every `solo` image uses only its own scenario's part of this file.
+#![cfg_attr(feature = "solo", allow(dead_code, unused_imports))]
 #![no_main]
 
 use core::hint::black_box;
 use cortex_m_rt::{entry, exception};
 use cortex_m_semihosting::{debug, hprintln};
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
 use embedded_charts::grid::{GridSpacing, GridSystem};
 use embedded_charts::legend::{
@@ -174,12 +176,12 @@ fn fill(data: &mut Series, n: u8) {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 fn run<T>(r: ChartResult<T>) -> bool {
     r.is_ok()
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_gauge(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = StaticDataSeries::<Point2D, 1>::new();
@@ -200,7 +202,7 @@ fn draw_gauge(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_scatter(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -216,7 +218,7 @@ fn draw_scatter(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
 }
 
 /// Three layers of `n` points each.
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 fn stacked_data(n: u8) -> StackedData<Point2D, 256> {
     let mut stacked = StackedData::<Point2D, 256>::new();
     for layer in 0..3u8 {
@@ -230,7 +232,7 @@ fn stacked_data(n: u8) -> StackedData<Point2D, 256> {
     stacked
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_stacked_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let data = stacked_data(6);
@@ -249,7 +251,7 @@ fn draw_stacked_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_stacked_lines(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let data = stacked_data(16);
@@ -264,7 +266,7 @@ fn draw_stacked_lines(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_curve(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = Series::new();
@@ -275,7 +277,7 @@ fn draw_curve(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_heatmap(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = HeatmapData::<8, 4>::new();
@@ -295,7 +297,7 @@ fn draw_heatmap(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_boxplot(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut data = BoxPlotData::<8>::new();
@@ -316,7 +318,7 @@ fn draw_boxplot(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_error_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     let mut series = Series::new();
@@ -349,7 +351,7 @@ fn draw_error_bars(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     a && b
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     // The chart is built in its own block so the grid, axis and builder
@@ -412,7 +414,7 @@ fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     ok
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[inline(never)]
 fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     // Each quadrant builds its chart and data in its own block, so the
@@ -464,7 +466,7 @@ fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     ok
 }
 
-#[cfg(not(feature = "parts"))]
+#[cfg(not(any(feature = "parts", feature = "solo")))]
 #[entry]
 fn main() -> ! {
     static mut FB: FrameBuffer = FrameBuffer {
@@ -614,6 +616,205 @@ fn main() -> ! {
     measure("partsall", fb, |fb| {
         draw_line_parts::<true, true, true>(fb, viewport)
     });
+
+    hprintln!("DONE");
+    debug::exit(debug::EXIT_SUCCESS);
+    loop {
+        cortex_m::asm::nop();
+    }
+}
+
+/// Linear axes over the range of `fill(_, 32)`, as in `legendaxesgrid`.
+#[cfg(feature = "solo")]
+fn axes() -> (LinearAxis<f32, BinaryColor>, LinearAxis<f32, BinaryColor>) {
+    (
+        LinearAxis::new(0.0, 32.0, AxisOrientation::Horizontal, AxisPosition::Bottom),
+        LinearAxis::new(0.0, 40.0, AxisOrientation::Vertical, AxisPosition::Left),
+    )
+}
+
+/// A tick-based grid, or one with a line every 8 (x) and 10 (y) data units.
+#[cfg(feature = "solo")]
+fn grid<const TICKS: bool>() -> GridSystem<BinaryColor> {
+    let builder = GridSystem::<BinaryColor>::builder();
+    if TICKS {
+        builder
+            .horizontal_tick_based_f32()
+            .vertical_tick_based_f32()
+            .build()
+    } else {
+        builder
+            .horizontal_linear(GridSpacing::DataUnits(10.0))
+            .vertical_linear(GridSpacing::DataUnits(8.0))
+            .build()
+    }
+}
+
+/// The `legendaxesgrid` chart without its legend, with another kind of grid.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_line_grid<const TICKS: bool>(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    // The chart is built in its own block so the grid, axis and builder
+    // temporaries are dropped before the draw call.
+    let chart = {
+        let (x_axis, y_axis) = axes();
+        match LineChart::builder()
+            .line_color(BinaryColor::On)
+            .with_grid(grid::<TICKS>())
+            .with_x_axis(x_axis)
+            .with_y_axis(y_axis)
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return false,
+        }
+    };
+    let mut data = Series::new();
+    fill(&mut data, 32);
+    chart
+        .draw(black_box(&data), chart.config(), viewport, fb)
+        .is_ok()
+}
+
+/// The `scatter32` chart with axes and a tick-based grid.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_scatter_tick_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let chart = {
+        let (x_axis, y_axis) = axes();
+        match ScatterChart::builder()
+            .point_color(BinaryColor::On)
+            .point_size(3)
+            .with_grid(grid::<true>())
+            .with_x_axis(x_axis)
+            .with_y_axis(y_axis)
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return false,
+        }
+    };
+    let mut data = Series::new();
+    fill(&mut data, 32);
+    chart
+        .draw(black_box(&data), chart.config(), viewport, fb)
+        .is_ok()
+}
+
+/// The layers of `stacked_data`, filled in place instead of returned by value.
+/// Not inlined, so that the series each layer is built in is gone afterwards.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn fill_stacked(stacked: &mut StackedData<Point2D, 256>, n: u8) {
+    for layer in 0..3u8 {
+        let mut s = Series::new();
+        for i in 0..n {
+            let y = f32::from((i * 5 + layer * 3) % 11) + 2.0;
+            let _ = s.push(Point2D::new(f32::from(i), y));
+        }
+        let _ = stacked.add_layer(s, "s", Rgb565::new(31, 63, 31));
+    }
+}
+
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn build_stacked_bars() -> ChartResult<AnimatedStackedBarChart<BinaryColor>> {
+    AnimatedStackedBarChart::builder()
+        .bar_width(StackedBarWidth::Fixed(12))
+        .spacing(4)
+        .build()
+}
+
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn build_stacked_lines() -> ChartResult<AnimatedStackedLineChart<BinaryColor>> {
+    AnimatedStackedLineChart::builder().build()
+}
+
+/// Draws a stacked chart that is kept in memory next to its data, and prints
+/// the peak from the draw call on: the data, the chart and what drawing needs
+/// below them. Filling the data and building the chart need more stack than
+/// drawing, so in one number they could hide a change of the drawing code;
+/// their peak is printed on a `setup` line of its own.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn measure_stacked<T>(
+    name: &str,
+    fb: &mut FrameBuffer,
+    viewport: Rectangle,
+    n: u8,
+    build: fn() -> ChartResult<T>,
+) where
+    T: Chart<BinaryColor, Data = StackedData<Point2D, 256>, Config = ChartConfig<BinaryColor>>,
+{
+    fb.clear();
+    paint_stack();
+    let top = cortex_m::register::msp::read();
+    let (ok, setup, stack) = draw_stacked(black_box(fb), viewport, n, build, top);
+    hprintln!("setup {} stack={}", name, setup);
+    hprintln!(
+        "{} ok={} stack={} fnv={:08x} lit={}",
+        name,
+        ok,
+        stack,
+        fb.fnv(),
+        fb.lit()
+    );
+}
+
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_stacked<T>(
+    fb: &mut FrameBuffer,
+    viewport: Rectangle,
+    n: u8,
+    build: fn() -> ChartResult<T>,
+    top: u32,
+) -> (bool, u32, u32)
+where
+    T: Chart<BinaryColor, Data = StackedData<Point2D, 256>, Config = ChartConfig<BinaryColor>>,
+{
+    let config = ChartConfig::<BinaryColor>::default();
+    let mut data = StackedData::new();
+    fill_stacked(&mut data, n);
+    let chart = build();
+    let setup = stack_used(top);
+    paint_stack();
+    // `black_box` on the reference keeps the whole chart value in memory.
+    let ok = match black_box(&chart) {
+        Ok(chart) => chart.draw(black_box(&data), &config, viewport, fb).is_ok(),
+        Err(_) => false,
+    };
+    (ok, setup, stack_used(top))
+}
+
+/// One scenario per image. In a shared image LTO inlines the common chart code
+/// differently, which adds up to 1984 bytes to the grid scenarios (stable).
+#[cfg(feature = "solo")]
+#[entry]
+fn main() -> ! {
+    static mut FB: FrameBuffer = FrameBuffer {
+        bits: [0; W * H / 8],
+    };
+    let fb: &mut FrameBuffer = FB;
+    let viewport = Rectangle::new(Point::zero(), Size::new(W as u32, H as u32));
+
+    #[cfg(feature = "linetickgrid")]
+    measure("linetickgrid", fb, |fb| {
+        draw_line_grid::<true>(fb, viewport)
+    });
+    #[cfg(feature = "linedatagrid")]
+    measure("linedatagrid", fb, |fb| {
+        draw_line_grid::<false>(fb, viewport)
+    });
+    #[cfg(feature = "scattertickgrid")]
+    measure("scattertickgrid", fb, |fb| {
+        draw_scatter_tick_grid(fb, viewport)
+    });
+    #[cfg(feature = "stackedbarinplace")]
+    measure_stacked("stackedbarinplace", fb, viewport, 6, build_stacked_bars);
+    #[cfg(feature = "stackedlineinplace")]
+    measure_stacked("stackedlineinplace", fb, viewport, 16, build_stacked_lines);
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);

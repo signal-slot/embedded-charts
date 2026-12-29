@@ -1,0 +1,1287 @@
+diff --git a/src/chart/gauge.rs b/src/chart/gauge.rs
+index 509a0d3..8fe1d0d 100644
+--- a/src/chart/gauge.rs
++++ b/src/chart/gauge.rs
+@@ -321,9 +321,10 @@ where
+ 
+     /// Draw the background arc and the threshold zones.
+     ///
+-    /// The arcs are the thick line segments of 0.4.0: 60 for the background,
+-    /// one per 3 degrees or more for each zone, the zones over the background
+-    /// and a later zone over an earlier one. [`Self::draw_arc_segments`]
++    /// The arcs are the thick line segments of 0.4.0, with their end points
++    /// rounded to the nearest pixel: 60 for the background, one per 3 degrees
++    /// or more for each zone, the zones over the background and a later zone
++    /// over an earlier one. [`Self::draw_arc_segments`]
+     /// writes exactly their pixels as runs. A gauge whose segments
+     /// embedded-graphics cannot stroke (see [`Self::segments_drawable`]) gets
+     /// the exact ring of [`Self::draw_arcs_ring`] instead.
+@@ -424,7 +425,7 @@ where
+         for index in 0..=self.style.threshold_zones.len() {
+             if let Some(stroke) = self.arc_stroke(index) {
+                 // A chord is at most the diameter and at most the arc length;
+-                // the end points are truncated to whole pixels.
++                // the end points are rounded to whole pixels.
+                 let chord = (radius as f32 * stroke.step.abs().to_radians().min(2.0)) as u64 + 3;
+                 if !stroke.step.is_finite()
+                     || stroke.step.abs() > MAX_SEGMENT_STEP
+@@ -832,7 +833,8 @@ where
+     }
+ 
+     /// Draw the needle: one thick line, plus two for the arrow head of the
+-    /// `Arrow` and `Pointer` shapes, all in the needle colour.
++    /// `Arrow` and `Pointer` shapes, all in the needle colour. Their ends are
++    /// rounded to the nearest pixel.
+     #[inline(never)]
+     fn draw_needle<D>(&self, center: Point, value: f32, target: &mut D) -> ChartResult<()>
+     where
+@@ -850,12 +852,17 @@ where
+     fn needle_strokes(&self, center: Point, value: f32) -> ([(Point, Point, u32); 3], usize) {
+         let angle = self.value_to_angle(value);
+         let angle_rad = angle.to_radians();
+-        let needle_length = ((self.style.arc_style.radius as f32 * self.style.needle_style.length)
+-            as u32)
+-            .min(MAX_NEEDLE_LENGTH);
+-        let (needle_dx, needle_dy) = polar(needle_length as f32, angle_rad);
+-        let needle_end_x = center.x + needle_dx as i32;
+-        let needle_end_y = center.y + needle_dy as i32;
++        // Not cut to whole pixels: only the tip is rounded.
++        let needle_length = self.style.arc_style.radius as f32 * self.style.needle_style.length;
++        let needle_length = if needle_length > 0.0 {
++            needle_length.min(MAX_NEEDLE_LENGTH as f32)
++        } else {
++            // Also for a length that is NaN.
++            0.0
++        };
++        let (needle_dx, needle_dy) = polar(needle_length, angle_rad);
++        let needle_end_x = center.x + round_i32(needle_dx);
++        let needle_end_y = center.y + round_i32(needle_dy);
+ 
+         let needle_end = Point::new(needle_end_x, needle_end_y);
+         let width = self.style.needle_style.width;
+@@ -873,10 +880,10 @@ where
+             let (arrow_dx1, arrow_dy1) = polar(arrow_length as f32, arrow_angle1);
+             let (arrow_dx2, arrow_dy2) = polar(arrow_length as f32, arrow_angle2);
+ 
+-            let arrow_x1 = needle_end_x - arrow_dx1 as i32;
+-            let arrow_y1 = needle_end_y - arrow_dy1 as i32;
+-            let arrow_x2 = needle_end_x - arrow_dx2 as i32;
+-            let arrow_y2 = needle_end_y - arrow_dy2 as i32;
++            let arrow_x1 = needle_end_x - round_i32(arrow_dx1);
++            let arrow_y1 = needle_end_y - round_i32(arrow_dy1);
++            let arrow_x2 = needle_end_x - round_i32(arrow_dx2);
++            let arrow_y2 = needle_end_y - round_i32(arrow_dy2);
+ 
+             let arrow_end1 = Point::new(arrow_x1, arrow_y1);
+             let arrow_end2 = Point::new(arrow_x2, arrow_y2);
+@@ -1640,7 +1647,8 @@ fn segment_mask(
+ 
+ /// Offset of an arc end point from the centre, in whole pixels, as 0.4.0
+ /// computed it: the background multiplies in `f32`, the zones in the math
+-/// backend's [`Number`](crate::math::Number), then both truncate.
++/// backend's [`Number`](crate::math::Number), then both round to the nearest
++/// pixel.
+ ///
+ /// Under `integer-math` both use an `f32` product of a correctly rounded
+ /// sine and cosine, which is what `libm-math` gives (that backend's own
+@@ -1660,7 +1668,10 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
+     {
+         let _ = background;
+         let (sin, cos) = sin_cos_rounded(radians);
+-        ((radius as f32 * cos) as i32, (radius as f32 * sin) as i32)
++        (
++            round_i32(radius as f32 * cos),
++            round_i32(radius as f32 * sin),
++        )
+     }
+ 
+     #[cfg(not(all(
+@@ -1678,13 +1689,13 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
+         if background {
+             let r = f32::from_number(r);
+             (
+-                (r * f32::from_number(Math::cos(a))) as i32,
+-                (r * f32::from_number(Math::sin(a))) as i32,
++                round_i32(r * f32::from_number(Math::cos(a))),
++                round_i32(r * f32::from_number(Math::sin(a))),
+             )
+         } else {
+             (
+-                f32::from_number(r * Math::cos(a)) as i32,
+-                f32::from_number(r * Math::sin(a)) as i32,
++                round_i32(f32::from_number(r * Math::cos(a))),
++                round_i32(f32::from_number(r * Math::sin(a))),
+             )
+         }
+     }
+@@ -2541,7 +2552,7 @@ mod tests {
+ 
+         /// What the group skipping in `arc_stroke_band` relies on: with
+         /// accurate trigonometry an end point is within `radius / 64` pixels
+-        /// (and one for the truncation) of the true circle.
++        /// (and one for the rounding) of the true circle.
+         #[test]
+         fn test_arc_points_are_on_the_circle() {
+             extern crate std;
+@@ -2565,6 +2576,26 @@ mod tests {
+             }
+         }
+ 
++        /// Each end point is the pixel nearest to its place: half a pixel off
++        /// on each axis, plus the error of the backend's sine and cosine.
++        #[test]
++        fn test_arc_points_are_rounded() {
++            extern crate std;
++            let mut worst = 0.0f64;
++            for radius in [20u32, 44, 80, 110] {
++                for background in [true, false] {
++                    for step in 0..=720 {
++                        let degrees = step as f32 * 0.5;
++                        let (dx, dy) = arc_offset(radius, degrees.to_radians(), background);
++                        let angle = (degrees as f64).to_radians();
++                        let (x, y) = (radius as f64 * angle.cos(), radius as f64 * angle.sin());
++                        worst = worst.max((dx as f64 - x).abs()).max((dy as f64 - y).abs());
++                    }
++                }
++            }
++            assert!(worst <= 0.65, "{worst} pixels off");
++        }
++
+         /// What the segment skipping in `arc_stroke_band` relies on: a thick
+         /// line stays within its width plus 2 of the box around its ends.
+         #[test]
+diff --git a/tests/chart_draw_call_counts.rs b/tests/chart_draw_call_counts.rs
+index 57ee93f..7cd1efa 100644
+--- a/tests/chart_draw_call_counts.rs
++++ b/tests/chart_draw_call_counts.rs
+@@ -241,7 +241,7 @@ fn check_gauge(name: &str, c: &Counts, baseline: GaugeBaseline, max_raw_calls: u
+     );
+ }
+ 
+-/// 188 raw calls today: 144 for the arcs, 41 for the needle, 3 for the hub.
++/// 187 raw calls today: 143 for the arcs, 41 for the needle, 3 for the hub.
+ #[cfg(feature = "gauge")]
+ #[test]
+ fn gauge_default_draw_calls() {
+@@ -256,7 +256,7 @@ fn gauge_default_draw_calls() {
+     );
+ }
+ 
+-/// 188 raw calls today, as for the default gauge: the three zones lie over
++/// 189 raw calls today, about as for the default gauge: the zones lie over
+ /// the default ones, and the arcs are written as their final pixels.
+ #[cfg(feature = "gauge")]
+ #[test]
+@@ -418,12 +418,12 @@ fn gauge_arc_counts(
+ /// Before: 0.4.0 (commit 83278e8), measured with this target and these
+ /// gauges in a worktree of that commit: every arc segment was one `draw_iter`
+ /// call of a thick `Line`, each of its pixels a window set-up on a panel
+-/// without a frame buffer. After: the same pixels (`gauge_arc_identity.rs`)
++/// without a frame buffer. After: the same segments (`gauge_arc_identity.rs`)
+ /// as `fill_solid` and `fill_contiguous` runs, none through `draw_iter`.
+ ///
+ /// Transactions (calls plus `draw_iter` pixels) fall to less than a
+ /// thirtieth. Raw calls fall only where zones lie over each other (180 to
+-/// 144 with three more zones); otherwise they rise (120 to 144 for the
++/// 145 with three more zones); otherwise they rise (120 to 143 for the
+ /// default semicircle): a row of an arc is at least one run, and a gauge has
+ /// more rows than 0.4.0 had segments. They are bounded here by today's
+ /// values.
+@@ -442,7 +442,7 @@ fn gauge_arcs_zones_draw_calls() {
+             6120,
+             144,
+         ),
+-        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 144),
++        ("semicircle, 3 more zones", Semicircle, true, 180, 9180, 145),
+         (
+             "three-quarter, default zones",
+             ThreeQuarter,
+@@ -457,7 +457,7 @@ fn gauge_arcs_zones_draw_calls() {
+             false,
+             180,
+             11772,
+-            275,
++            293,
+         ),
+     ];
+     for (name, gauge_type, zones, before_calls, before_pixels, max_calls) in cases {
+diff --git a/tests/chart_target_adapters.rs b/tests/chart_target_adapters.rs
+index 5c3ba7f..cc9bb12 100644
+--- a/tests/chart_target_adapters.rs
++++ b/tests/chart_target_adapters.rs
+@@ -693,7 +693,7 @@ fn gauge<D: DrawTarget<Color = Rgb565>>(
+ adapter_tests!(
+     #[cfg(feature = "gauge")]
+     gauge_semicircle,
+-    |vp, t| { gauge(embedded_charts::chart::GaugeType::Semicircle, 30, vp, t) }
++    |vp, t| { gauge(embedded_charts::chart::GaugeType::Semicircle, 29, vp, t) }
+ );
+ 
+ adapter_tests!(
+diff --git a/tests/dashboard_backends_draw_calls.rs b/tests/dashboard_backends_draw_calls.rs
+index 866c197..fac2c79 100644
+--- a/tests/dashboard_backends_draw_calls.rs
++++ b/tests/dashboard_backends_draw_calls.rs
+@@ -250,11 +250,11 @@ fn dashboard_layout_has_four_panels() {
+ const FP: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 7, 67, 39, 3523],
+-        [0, 0, 0, 23, 393, 35, 3466],
++        [0, 0, 0, 8, 74, 46, 3530],
++        [0, 0, 0, 25, 397, 58, 3575],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 30, 460, 76, 12911],
++    [65, 1153, 1, 33, 471, 106, 13027],
+ );
+ /// `libm-math`; `integer-math` draws the same pixels and gives the same
+ /// counts. The backends round the arc end points differently, which moves
+@@ -263,33 +263,33 @@ const FP: Table = (
+ const LIBM: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 9, 85, 35, 3495],
+-        [0, 0, 0, 22, 348, 41, 3527],
++        [0, 0, 0, 8, 74, 46, 3530],
++        [0, 0, 0, 25, 397, 58, 3575],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 31, 433, 78, 12944],
++    [65, 1153, 1, 33, 471, 106, 13027],
+ );
+ /// `fixed-point`.
+ #[allow(dead_code)]
+ const FIXED: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 10, 94, 33, 3489],
+-        [0, 0, 0, 20, 288, 42, 3586],
++        [0, 0, 0, 8, 74, 46, 3530],
++        [0, 0, 0, 25, 397, 58, 3575],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 30, 382, 77, 12997],
++    [65, 1153, 1, 33, 471, 106, 13027],
+ );
+ /// `cordic-math`.
+ #[allow(dead_code)]
+ const CORDIC: Table = (
+     [
+         [54, 851, 1, 0, 0, 1, 2961],
+-        [0, 0, 0, 10, 94, 35, 3477],
+-        [0, 0, 0, 22, 380, 39, 3485],
++        [0, 0, 0, 8, 74, 46, 3530],
++        [0, 0, 0, 25, 397, 58, 3575],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 32, 474, 76, 12884],
++    [65, 1153, 1, 33, 471, 106, 13027],
+ );
+ 
+ #[cfg(feature = "floating-point")]
+diff --git a/tests/dashboard_backends_render_baseline.rs b/tests/dashboard_backends_render_baseline.rs
+index 4b14789..d4d5a5b 100644
+--- a/tests/dashboard_backends_render_baseline.rs
++++ b/tests/dashboard_backends_render_baseline.rs
+@@ -187,12 +187,12 @@ fn dashboard_layout_has_four_panels() {
+ 
+ #[cfg(feature = "floating-point")]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0x53477ece1800319c, 11844);
++    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
+ }
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xf0c4955a6e2ce1f9, 11844);
++    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
+ }
+ 
+ #[cfg(all(
+@@ -201,7 +201,7 @@ mod pins {
+     feature = "fixed-point"
+ ))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xd2b1b41b4059dac4, 11844);
++    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
+ }
+ 
+ #[cfg(all(
+@@ -211,7 +211,7 @@ mod pins {
+     feature = "cordic-math"
+ ))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0x2867e0683eaa19ff, 11844);
++    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
+ }
+ 
+ #[cfg(all(
+@@ -222,5 +222,5 @@ mod pins {
+     feature = "integer-math"
+ ))]
+ mod pins {
+-    pub const FRAME: (u64, u32) = (0xf0c4955a6e2ce1f9, 11844);
++    pub const FRAME: (u64, u32) = (0xbaa6faed7c5d2fe2, 11844);
+ }
+diff --git a/tests/gauge_arc_identity.rs b/tests/gauge_arc_identity.rs
+index 0c7a8b1..aa491c5 100644
+--- a/tests/gauge_arc_identity.rs
++++ b/tests/gauge_arc_identity.rs
+@@ -1,9 +1,10 @@
+ //! The gauge's background arc and threshold zones are, pixel for pixel, the
+-//! thick `Line` segments 0.4.0 drew.
++//! thick `Line` segments 0.4.0 drew, but with rounded end points.
+ //!
+ //! `reference_arcs` below is the arc and zone drawing of 0.4.0 (commit
+ //! 83278e8, `draw_background_arc` and `draw_threshold_zones`), copied with
+-//! its arithmetic unchanged: 60 segments for the background, one per 3
++//! one change: the end points are rounded to the nearest pixel, where 0.4.0 cut
++//! them towards the centre. 60 segments for the background, one per 3
+ //! degrees or more for each zone, every segment one embedded-graphics `Line`
+ //! with a stroke, the zones over the background and a later zone over an
+ //! earlier one. Each fixture renders the chart and the reference and compares
+@@ -120,7 +121,12 @@ impl DrawTarget for Fb {
+     }
+ }
+ 
+-// ---- The arc and zone drawing of 0.4.0 (83278e8), unchanged ----
++// ---- The arc and zone drawing of 0.4.0 (83278e8), end points rounded ----
++
++/// The nearest whole number.
++fn rounded(v: f32) -> i32 {
++    v.round() as i32
++}
+ 
+ fn get_angle_range(gauge_type: GaugeType) -> (f32, f32) {
+     match gauge_type {
+@@ -171,10 +177,10 @@ fn draw_background_arc(chart: &GaugeChart<Rgb565>, center: Point, target: &mut F
+         let cos2 = f32::from_number(Math::cos(angle2_num));
+         let sin2 = f32::from_number(Math::sin(angle2_num));
+ 
+-        let x1 = center.x + (f32::from_number(radius_num) * cos1) as i32;
+-        let y1 = center.y + (f32::from_number(radius_num) * sin1) as i32;
+-        let x2 = center.x + (f32::from_number(radius_num) * cos2) as i32;
+-        let y2 = center.y + (f32::from_number(radius_num) * sin2) as i32;
++        let x1 = center.x + rounded(f32::from_number(radius_num) * cos1);
++        let y1 = center.y + rounded(f32::from_number(radius_num) * sin1);
++        let x2 = center.x + rounded(f32::from_number(radius_num) * cos2);
++        let y2 = center.y + rounded(f32::from_number(radius_num) * sin2);
+ 
+         Line::new(Point::new(x1, y1), Point::new(x2, y2))
+             .into_styled(PrimitiveStyle::with_stroke(
+@@ -215,10 +221,10 @@ fn draw_threshold_zones(chart: &GaugeChart<Rgb565>, center: Point, target: &mut
+             let angle2_num = angle2_rad.to_number();
+             let radius_num = (radius as f32).to_number();
+ 
+-            let x1 = center.x + f32::from_number(radius_num * Math::cos(angle1_num)) as i32;
+-            let y1 = center.y + f32::from_number(radius_num * Math::sin(angle1_num)) as i32;
+-            let x2 = center.x + f32::from_number(radius_num * Math::cos(angle2_num)) as i32;
+-            let y2 = center.y + f32::from_number(radius_num * Math::sin(angle2_num)) as i32;
++            let x1 = center.x + rounded(f32::from_number(radius_num * Math::cos(angle1_num)));
++            let y1 = center.y + rounded(f32::from_number(radius_num * Math::sin(angle1_num)));
++            let x2 = center.x + rounded(f32::from_number(radius_num * Math::cos(angle2_num)));
++            let y2 = center.y + rounded(f32::from_number(radius_num * Math::sin(angle2_num)));
+ 
+             Line::new(Point::new(x1, y1), Point::new(x2, y2))
+                 .into_styled(PrimitiveStyle::with_stroke(
+@@ -231,7 +237,7 @@ fn draw_threshold_zones(chart: &GaugeChart<Rgb565>, center: Point, target: &mut
+     }
+ }
+ 
+-/// The background arc, then the zones in order, as 0.4.0 drew them.
++/// The background arc, then the zones in order.
+ fn reference_arcs(chart: &GaugeChart<Rgb565>, center: Point, target: &mut Fb) {
+     draw_background_arc(chart, center, target);
+     draw_threshold_zones(chart, center, target);
+@@ -438,7 +444,8 @@ fn gauge_arcs_equal_the_line_segments_around_the_needle() {
+     }
+ }
+ 
+-/// The reference is the drawing 967579d pinned: one of its scenarios
++/// The reference is the pinned drawing: one of the scenarios of
++/// `gauge_render_baseline.rs`
+ /// (`semi_mid`, 128x96, radius 40, needle of width 2), arcs by the copy above
+ /// and needle and hub by the chart, hashes to the value pinned there.
+ #[cfg(feature = "floating-point")]
+@@ -489,6 +496,6 @@ fn reference_is_the_pinned_drawing() {
+         }
+     }
+     let lit = frame.px.iter().filter(|&&c| c != UNTOUCHED).count();
+-    // `("semi_mid", 1227, 0x8b2f8bb1bbe70906)` in 967579d.
+-    assert_eq!((lit, h), (1227, 0x8b2f_8bb1_bbe7_0906));
++    // `semi_mid` in `gauge_render_baseline.rs`.
++    assert_eq!((lit, h), (1230, 0x56df_2078_09c8_18e5));
+ }
+diff --git a/tests/gauge_backends_baseline.rs b/tests/gauge_backends_baseline.rs
+index 56a84b3..22a9749 100644
+--- a/tests/gauge_backends_baseline.rs
++++ b/tests/gauge_backends_baseline.rs
+@@ -216,34 +216,34 @@ fn all() -> [(u64, u32); 12] {
+ 
+ #[cfg(feature = "floating-point")]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x0ac1799caef1ce9c, 499),  // mono semicircle default v50
+-    (0xe05631faa35f9c55, 498),  // mono semicircle v0
+-    (0x3358b09e2d2ee554, 499),  // mono semicircle v100
+-    (0xffa6e576396932a4, 1021), // mono full circle v50
+-    (0x36cec9be5df7256c, 881),  // mono three-quarter pointer v50
+-    (0x16849c746cb7a266, 2961), // rgb semicircle default v50
+-    (0x63c940844e4bac1a, 2958), // rgb semicircle v0
+-    (0x07fc6812bd354a6e, 2961), // rgb semicircle v100
+-    (0x47bac33e75366e4b, 5598), // rgb full circle v50
+-    (0x4c0077b6a3424b5f, 2952), // rgb semicircle 3 zones v75
+-    (0x0773d1e6e273d639, 4447), // rgb three-quarter 3 zones line v30
+-    (0xbfecfa2262ee345c, 4492), // rgb custom 45..315 3 zones arrow v60
++    (0x6fd0b67385a2acc4, 533),  // mono semicircle default v50
++    (0xe9392087d45e38ed, 532),  // mono semicircle v0
++    (0x4669f0fe17cbe6dc, 533),  // mono semicircle v100
++    (0xbc5c0f367341d56d, 1092), // mono full circle v50
++    (0xb2c68022ec46ad15, 870),  // mono three-quarter pointer v50
++    (0x1900477fc513a180, 3036), // rgb semicircle default v50
++    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
++    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
++    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
++    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
++    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
++    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x7716a6751a30e785, 496),  // mono semicircle default v50
+-    (0x1a347dddb7924f1c, 495),  // mono semicircle v0
+-    (0x2971aa657fae5c0d, 496),  // mono semicircle v100
+-    (0xa070be58f7254624, 1019), // mono full circle v50
+-    (0x440f3f40595e41bd, 880),  // mono three-quarter pointer v50
+-    (0x8ae2fbac1d2e3bf7, 2959), // rgb semicircle default v50
+-    (0x197869a0a296eeab, 2956), // rgb semicircle v0
+-    (0x9be41010292b0eb7, 2959), // rgb semicircle v100
+-    (0x1e23b7e614addab0, 5593), // rgb full circle v50
+-    (0xcf4a7d0f0d6c23a6, 2950), // rgb semicircle 3 zones v75
+-    (0x3f7172958e0f9460, 4380), // rgb three-quarter 3 zones line v30
+-    (0x46c9aeb9211f8332, 4428), // rgb custom 45..315 3 zones arrow v60
++    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
++    (0x4c14505c85707584, 529),  // mono semicircle v0
++    (0x08d01483966836d5, 530),  // mono semicircle v100
++    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
++    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
++    (0x1900477fc513a180, 3036), // rgb semicircle default v50
++    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
++    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
++    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
++    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
++    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
++    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(
+@@ -252,18 +252,18 @@ const EXPECTED: [(u64, u32); 12] = [
+     feature = "fixed-point"
+ ))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0xb74a04e3a5731465, 484),  // mono semicircle default v50
+-    (0xa48be5a0cab6de2c, 483),  // mono semicircle v0
+-    (0x7ee099434e1d836d, 484),  // mono semicircle v100
+-    (0xa684f696deb3a085, 996),  // mono full circle v50
+-    (0x17bdb76ab9bd5c9d, 882),  // mono three-quarter pointer v50
+-    (0xc16d52b9d17343dd, 2954), // rgb semicircle default v50
+-    (0xd29e0860b4492b01, 2951), // rgb semicircle v0
+-    (0x0717beb612e573bd, 2954), // rgb semicircle v100
+-    (0xb8d07920eac13e94, 5589), // rgb full circle v50
+-    (0x1efc294edf8cdafe, 2945), // rgb semicircle 3 zones v75
+-    (0xbd4f309e92ec55d3, 4375), // rgb three-quarter 3 zones line v30
+-    (0xb26ac95dc3c6be63, 4422), // rgb custom 45..315 3 zones arrow v60
++    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
++    (0x4c14505c85707584, 529),  // mono semicircle v0
++    (0x08d01483966836d5, 530),  // mono semicircle v100
++    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
++    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
++    (0x1900477fc513a180, 3036), // rgb semicircle default v50
++    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
++    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
++    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
++    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
++    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
++    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(
+@@ -273,18 +273,18 @@ const EXPECTED: [(u64, u32); 12] = [
+     feature = "cordic-math"
+ ))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0xac2de87fb7f64fa5, 488),  // mono semicircle default v50
+-    (0xe3dd00494079901c, 487),  // mono semicircle v0
+-    (0x55d1b8a3b685209d, 488),  // mono semicircle v100
+-    (0xf93035da0059354c, 1003), // mono full circle v50
+-    (0xa508ab9e4965780c, 875),  // mono three-quarter pointer v50
+-    (0xa8c5af1d5280018b, 2956), // rgb semicircle default v50
+-    (0xbb2b7d58cbaefb1f, 2953), // rgb semicircle v0
+-    (0x9a7103c6aa83f763, 2956), // rgb semicircle v100
+-    (0x605bb0a0ec789629, 5570), // rgb full circle v50
+-    (0x639ee62592a4e91a, 2950), // rgb semicircle 3 zones v75
+-    (0x332a638a5d2c20e2, 4361), // rgb three-quarter 3 zones line v30
+-    (0xbdd02f74ab63bbae, 4408), // rgb custom 45..315 3 zones arrow v60
++    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
++    (0x4c14505c85707584, 529),  // mono semicircle v0
++    (0x08d01483966836d5, 530),  // mono semicircle v100
++    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
++    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
++    (0x1900477fc513a180, 3036), // rgb semicircle default v50
++    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
++    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
++    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
++    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
++    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
++    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(all(
+@@ -297,18 +297,18 @@ const EXPECTED: [(u64, u32); 12] = [
+     ))
+ ))]
+ const EXPECTED: [(u64, u32); 12] = [
+-    (0x7716a6751a30e785, 496),  // mono semicircle default v50
+-    (0x1a347dddb7924f1c, 495),  // mono semicircle v0
+-    (0x2971aa657fae5c0d, 496),  // mono semicircle v100
+-    (0xa070be58f7254624, 1019), // mono full circle v50
+-    (0x440f3f40595e41bd, 880),  // mono three-quarter pointer v50
+-    (0x8ae2fbac1d2e3bf7, 2959), // rgb semicircle default v50
+-    (0x197869a0a296eeab, 2956), // rgb semicircle v0
+-    (0x9be41010292b0eb7, 2959), // rgb semicircle v100
+-    (0x1e23b7e614addab0, 5593), // rgb full circle v50
+-    (0xcf4a7d0f0d6c23a6, 2950), // rgb semicircle 3 zones v75
+-    (0x3f7172958e0f9460, 4380), // rgb three-quarter 3 zones line v30
+-    (0x46c9aeb9211f8332, 4428), // rgb custom 45..315 3 zones arrow v60
++    (0x09bad96011a4e4bd, 530),  // mono semicircle default v50
++    (0x4c14505c85707584, 529),  // mono semicircle v0
++    (0x08d01483966836d5, 530),  // mono semicircle v100
++    (0xd54097e2c4ae4f05, 1094), // mono full circle v50
++    (0xdeda7160f885fcbd, 874),  // mono three-quarter pointer v50
++    (0x1900477fc513a180, 3036), // rgb semicircle default v50
++    (0x5d569ce197d845d4, 3033), // rgb semicircle v0
++    (0xc93fc5dbde224f58, 3036), // rgb semicircle v100
++    (0x98e677bb9a0bd54c, 5785), // rgb full circle v50
++    (0x6301d249173508bb, 3025), // rgb semicircle 3 zones v75
++    (0xd175fc2469aaf2a1, 4505), // rgb three-quarter 3 zones line v30
++    (0x71371e0ff040b96d, 4554), // rgb custom 45..315 3 zones arrow v60
+ ];
+ 
+ #[cfg(any(
+diff --git a/tests/gauge_backends_draw_calls.rs b/tests/gauge_backends_draw_calls.rs
+index 1101f26..7b55186 100644
+--- a/tests/gauge_backends_draw_calls.rs
++++ b/tests/gauge_backends_draw_calls.rs
+@@ -201,18 +201,18 @@ type Table = [(&'static str, [usize; 6]); 12];
+ /// `floating-point` (micromath) counts. Always compiled in: it is also the
+ /// reference the other backends are bounded against.
+ const FP: Table = [
+-    ("semi_min_r40", [0, 0, 10, 110, 102, 1191]),
+-    ("semi_mid_bg_r40", [0, 0, 10, 110, 107, 13479]),
+-    ("semi_mid_zone_r40", [0, 0, 15, 229, 102, 1072]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 51, 852, 131, 13617]),
+-    ("full_mid_r40", [0, 0, 54, 984, 140, 1651]),
+-    ("full_max_bg_r40", [0, 0, 54, 984, 144, 13939]),
+-    ("semi_min_r24", [0, 0, 10, 89, 52, 687]),
+-    ("semi_mid_bg_r24", [0, 0, 10, 89, 53, 12975]),
+-    ("semi_mid_zone_r24", [0, 0, 13, 151, 51, 631]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 49, 688, 80, 12934]),
+-    ("full_mid_r24", [0, 0, 61, 893, 74, 731]),
+-    ("full_max_bg_r24", [0, 0, 61, 893, 75, 13019]),
++    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
++    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
++    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
++    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
++    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
++    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
++    ("full_mid_r24", [0, 0, 50, 860, 58, 759]),
++    ("full_max_bg_r24", [0, 0, 50, 860, 59, 13047]),
+ ];
+ 
+ #[cfg(feature = "floating-point")]
+@@ -254,18 +254,18 @@ const PINNED: Table = NO_BACKEND;
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+ const LIBM: Table = [
+-    ("semi_min_r40", [0, 0, 9, 95, 104, 1205]),
+-    ("semi_mid_bg_r40", [0, 0, 9, 95, 109, 13493]),
+-    ("semi_mid_zone_r40", [0, 0, 15, 223, 103, 1077]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 136, 13670]),
+-    ("full_mid_r40", [0, 0, 56, 955, 142, 1693]),
+-    ("full_max_bg_r40", [0, 0, 56, 955, 146, 13981]),
+-    ("semi_min_r24", [0, 0, 12, 117, 55, 666]),
+-    ("semi_mid_bg_r24", [0, 0, 12, 117, 56, 12954]),
+-    ("semi_mid_zone_r24", [0, 0, 14, 161, 55, 628]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 81, 12943]),
+-    ("full_mid_r24", [0, 0, 63, 902, 76, 750]),
+-    ("full_max_bg_r24", [0, 0, 63, 902, 77, 13038]),
++    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
++    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
++    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
++    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
++    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
++    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
++    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
++    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
+ ];
+ 
+ #[cfg(all(
+@@ -273,18 +273,18 @@ const LIBM: Table = [
+     feature = "fixed-point"
+ ))]
+ const FIXED: Table = [
+-    ("semi_min_r40", [0, 0, 8, 82, 105, 1216]),
+-    ("semi_mid_bg_r40", [0, 0, 8, 82, 110, 13504]),
+-    ("semi_mid_zone_r40", [0, 0, 13, 202, 105, 1096]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 43, 700, 135, 13644]),
+-    ("full_mid_r40", [0, 0, 55, 944, 144, 1703]),
+-    ("full_max_bg_r40", [0, 0, 55, 944, 148, 13991]),
+-    ("semi_min_r24", [0, 0, 11, 99, 59, 694]),
+-    ("semi_mid_bg_r24", [0, 0, 11, 99, 60, 12982]),
+-    ("semi_mid_zone_r24", [0, 0, 14, 162, 58, 638]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 46, 638, 86, 12996]),
+-    ("full_mid_r24", [0, 0, 56, 821, 88, 877]),
+-    ("full_max_bg_r24", [0, 0, 56, 821, 89, 13165]),
++    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
++    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
++    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
++    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
++    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
++    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
++    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
++    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
+ ];
+ 
+ #[cfg(all(
+@@ -296,18 +296,18 @@ const FIXED: Table = [
+     feature = "cordic-math"
+ ))]
+ const CORDIC: Table = [
+-    ("semi_min_r40", [0, 0, 8, 82, 95, 1208]),
+-    ("semi_mid_bg_r40", [0, 0, 8, 82, 97, 13496]),
+-    ("semi_mid_zone_r40", [0, 0, 13, 200, 92, 1090]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 38, 760, 123, 13626]),
+-    ("full_mid_r40", [0, 0, 43, 948, 125, 1634]),
+-    ("full_max_bg_r40", [0, 0, 43, 948, 126, 13922]),
+-    ("semi_min_r24", [0, 0, 10, 91, 51, 693]),
+-    ("semi_mid_bg_r24", [0, 0, 10, 91, 52, 12981]),
+-    ("semi_mid_zone_r24", [0, 0, 12, 155, 51, 636]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 42, 730, 68, 12911]),
+-    ("full_mid_r24", [0, 0, 48, 792, 66, 769]),
+-    ("full_max_bg_r24", [0, 0, 48, 792, 67, 13057]),
++    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
++    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
++    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
++    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
++    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
++    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
++    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
++    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
+ ];
+ 
+ /// `integer-math`. Not an outlier, and not an accident either: `gauge.rs`
+@@ -326,18 +326,18 @@ const CORDIC: Table = [
+     feature = "integer-math"
+ ))]
+ const INTEGER: Table = [
+-    ("semi_min_r40", [0, 0, 9, 95, 104, 1205]),
+-    ("semi_mid_bg_r40", [0, 0, 9, 95, 109, 13493]),
+-    ("semi_mid_zone_r40", [0, 0, 15, 223, 103, 1077]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 44, 746, 136, 13670]),
+-    ("full_mid_r40", [0, 0, 56, 955, 142, 1693]),
+-    ("full_max_bg_r40", [0, 0, 56, 955, 146, 13981]),
+-    ("semi_min_r24", [0, 0, 12, 117, 55, 666]),
+-    ("semi_mid_bg_r24", [0, 0, 12, 117, 56, 12954]),
+-    ("semi_mid_zone_r24", [0, 0, 14, 161, 55, 628]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 48, 679, 81, 12943]),
+-    ("full_mid_r24", [0, 0, 63, 902, 76, 750]),
+-    ("full_max_bg_r24", [0, 0, 63, 902, 77, 13038]),
++    ("semi_min_r40", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg_r40", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_zone_r40", [0, 0, 16, 235, 95, 1070]),
++    ("threeq_max_bg_zone_r40", [0, 0, 37, 677, 135, 13634]),
++    ("full_mid_r40", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg_r40", [0, 0, 47, 940, 144, 13964]),
++    ("semi_min_r24", [0, 0, 6, 57, 55, 755]),
++    ("semi_mid_bg_r24", [0, 0, 6, 57, 55, 13043]),
++    ("semi_mid_zone_r24", [0, 0, 11, 136, 50, 676]),
++    ("threeq_max_bg_zone_r24", [0, 0, 51, 850, 60, 12889]),
++    ("full_mid_r24", [0, 0, 54, 923, 63, 727]),
++    ("full_max_bg_r24", [0, 0, 54, 923, 64, 13015]),
+ ];
+ 
+ /// No math backend at all: `Number` is `f32` on the fallback math path, and
+@@ -351,26 +351,25 @@ const INTEGER: Table = [
+     feature = "integer-math"
+ )))]
+ const NO_BACKEND: Table = [
+-    ("semi_min_r40", [0, 0, 0, 0, 107, 1253]),
+-    ("semi_mid_bg_r40", [0, 0, 0, 0, 112, 13541]),
+-    ("semi_mid_zone_r40", [0, 0, 0, 0, 116, 1253]),
+-    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 155, 14028]),
+-    ("full_mid_r40", [0, 0, 0, 0, 185, 2258]),
+-    ("full_max_bg_r40", [0, 0, 0, 0, 189, 14546]),
+-    ("semi_min_r24", [0, 0, 0, 0, 75, 817]),
+-    ("semi_mid_bg_r24", [0, 0, 0, 0, 76, 13105]),
+-    ("semi_mid_zone_r24", [0, 0, 0, 0, 80, 817]),
+-    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 104, 13394]),
+-    ("full_mid_r24", [0, 0, 0, 0, 120, 1412]),
+-    ("full_max_bg_r24", [0, 0, 0, 0, 121, 13700]),
++    ("semi_min_r40", [0, 0, 0, 0, 109, 1255]),
++    ("semi_mid_bg_r40", [0, 0, 0, 0, 112, 13543]),
++    ("semi_mid_zone_r40", [0, 0, 0, 0, 116, 1255]),
++    ("threeq_max_bg_zone_r40", [0, 0, 0, 0, 157, 14035]),
++    ("full_mid_r40", [0, 0, 0, 0, 186, 2260]),
++    ("full_max_bg_r40", [0, 0, 0, 0, 189, 14548]),
++    ("semi_min_r24", [0, 0, 0, 0, 77, 819]),
++    ("semi_mid_bg_r24", [0, 0, 0, 0, 77, 13107]),
++    ("semi_mid_zone_r24", [0, 0, 0, 0, 81, 819]),
++    ("threeq_max_bg_zone_r24", [0, 0, 0, 0, 106, 13401]),
++    ("full_mid_r24", [0, 0, 0, 0, 121, 1414]),
++    ("full_max_bg_r24", [0, 0, 0, 0, 122, 13702]),
+ ];
+ 
+ /// How far a backend's per-scenario call count may drift from `floating-point`
+ /// before the test calls it an outlier. The backends round the arc end points
+ /// differently, which moves the edges of the line segments and with them the
+-/// number of runs: observed worst cases are 5 calls under `libm-math` and
+-/// `integer-math`, 29 under `cordic-math`, 9 under `fixed-point` and 27
+-/// without a backend (which draws the exact ring instead), out of 61..202.
++/// number of runs: by at most 9 calls between the backends and 19 without a
++/// backend (which draws the exact ring instead), out of 61 to 191.
+ /// A per-pixel fallback would be thousands of calls.
+ const MAX_CALL_DRIFT: usize = 64;
+ 
+@@ -380,23 +379,23 @@ const MAX_CALL_DRIFT: usize = 64;
+ /// drift apart unnoticed.
+ #[cfg(feature = "floating-point")]
+ const GAUGE_DRAW_CALLS: [(&str, &str, [usize; 6]); 5] = [
+-    ("semi_min", "semi_min_r40", [0, 0, 10, 110, 102, 1191]),
++    ("semi_min", "semi_min_r40", [0, 0, 10, 105, 97, 1199]),
+     (
+         "semi_mid_bg",
+         "semi_mid_bg_r40",
+-        [0, 0, 10, 110, 107, 13479],
++        [0, 0, 10, 105, 100, 13487],
+     ),
+     (
+         "semi_mid_extra_zone",
+         "semi_mid_zone_r40",
+-        [0, 0, 15, 229, 102, 1072],
++        [0, 0, 16, 235, 95, 1070],
+     ),
+     (
+         "threeq_max_bg_extra",
+         "threeq_max_bg_zone_r40",
+-        [0, 0, 51, 852, 131, 13617],
++        [0, 0, 37, 677, 135, 13634],
+     ),
+-    ("full_mid", "full_mid_r40", [0, 0, 54, 984, 140, 1651]),
++    ("full_mid", "full_mid_r40", [0, 0, 47, 940, 141, 1676]),
+ ];
+ 
+ /// The five shared fixtures must give the counts `gauge_draw_calls.rs` records,
+diff --git a/tests/gauge_draw_calls.rs b/tests/gauge_draw_calls.rs
+index f13c8c0..230f6b6 100644
+--- a/tests/gauge_draw_calls.rs
++++ b/tests/gauge_draw_calls.rs
+@@ -192,18 +192,18 @@ fn count(s: &Scenario) -> Counts {
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+ #[cfg(feature = "floating-point")]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 10, 110, 102, 1191]),
+-    ("semi_mid", [0, 0, 10, 110, 106, 1191]),
+-    ("semi_max", [0, 0, 10, 110, 102, 1191]),
+-    ("semi_mid_bg", [0, 0, 10, 110, 107, 13479]),
+-    ("semi_mid_extra_zone", [0, 0, 15, 229, 102, 1072]),
+-    ("semi_mid_line_needle", [0, 0, 10, 110, 97, 1171]),
+-    ("threeq_min", [0, 0, 47, 753, 116, 1274]),
+-    ("threeq_mid", [0, 0, 47, 753, 100, 1291]),
+-    ("threeq_max_bg_extra", [0, 0, 51, 852, 131, 13617]),
+-    ("full_min", [0, 0, 54, 984, 143, 1651]),
+-    ("full_mid", [0, 0, 54, 984, 140, 1651]),
+-    ("full_max_bg", [0, 0, 54, 984, 144, 13939]),
++    ("semi_min", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
++    ("semi_max", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
++    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
++    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
++    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
++    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
++    ("full_min", [0, 0, 47, 940, 143, 1676]),
++    ("full_mid", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
+ ];
+ 
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+@@ -215,18 +215,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
+     )
+ ))]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 9, 95, 104, 1205]),
+-    ("semi_mid", [0, 0, 9, 95, 108, 1205]),
+-    ("semi_max", [0, 0, 9, 95, 104, 1205]),
+-    ("semi_mid_bg", [0, 0, 9, 95, 109, 13493]),
+-    ("semi_mid_extra_zone", [0, 0, 15, 223, 103, 1077]),
+-    ("semi_mid_line_needle", [0, 0, 9, 95, 99, 1185]),
+-    ("threeq_min", [0, 0, 42, 673, 122, 1315]),
+-    ("threeq_mid", [0, 0, 42, 673, 106, 1332]),
+-    ("threeq_max_bg_extra", [0, 0, 44, 746, 136, 13670]),
+-    ("full_min", [0, 0, 56, 955, 145, 1693]),
+-    ("full_mid", [0, 0, 56, 955, 142, 1693]),
+-    ("full_max_bg", [0, 0, 56, 955, 146, 13981]),
++    ("semi_min", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
++    ("semi_max", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
++    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
++    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
++    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
++    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
++    ("full_min", [0, 0, 47, 940, 143, 1676]),
++    ("full_mid", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
+ ];
+ 
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+@@ -236,18 +236,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
+     not(feature = "libm-math")
+ ))]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 8, 82, 105, 1216]),
+-    ("semi_mid", [0, 0, 8, 82, 109, 1216]),
+-    ("semi_max", [0, 0, 8, 82, 105, 1216]),
+-    ("semi_mid_bg", [0, 0, 8, 82, 110, 13504]),
+-    ("semi_mid_extra_zone", [0, 0, 13, 202, 105, 1096]),
+-    ("semi_mid_line_needle", [0, 0, 8, 82, 100, 1196]),
+-    ("threeq_min", [0, 0, 39, 539, 124, 1407]),
+-    ("threeq_mid", [0, 0, 39, 539, 108, 1424]),
+-    ("threeq_max_bg_extra", [0, 0, 43, 700, 135, 13644]),
+-    ("full_min", [0, 0, 55, 944, 147, 1703]),
+-    ("full_mid", [0, 0, 55, 944, 144, 1703]),
+-    ("full_max_bg", [0, 0, 55, 944, 148, 13991]),
++    ("semi_min", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
++    ("semi_max", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
++    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
++    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
++    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
++    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
++    ("full_min", [0, 0, 47, 940, 143, 1676]),
++    ("full_mid", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
+ ];
+ 
+ /// (name, [draw_iter calls, draw_iter px, fill_contiguous calls, px, fill_solid calls, px])
+@@ -258,18 +258,18 @@ const PINNED: [(&str, [usize; 6]); 12] = [
+     not(feature = "fixed-point")
+ ))]
+ const PINNED: [(&str, [usize; 6]); 12] = [
+-    ("semi_min", [0, 0, 8, 82, 95, 1208]),
+-    ("semi_mid", [0, 0, 8, 82, 96, 1208]),
+-    ("semi_max", [0, 0, 8, 82, 95, 1208]),
+-    ("semi_mid_bg", [0, 0, 8, 82, 97, 13496]),
+-    ("semi_mid_extra_zone", [0, 0, 13, 200, 92, 1090]),
+-    ("semi_mid_line_needle", [0, 0, 8, 82, 90, 1188]),
+-    ("threeq_min", [0, 0, 35, 628, 114, 1394]),
+-    ("threeq_mid", [0, 0, 35, 628, 95, 1409]),
+-    ("threeq_max_bg_extra", [0, 0, 38, 760, 123, 13626]),
+-    ("full_min", [0, 0, 43, 948, 125, 1634]),
+-    ("full_mid", [0, 0, 43, 948, 125, 1634]),
+-    ("full_max_bg", [0, 0, 43, 948, 126, 13922]),
++    ("semi_min", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid", [0, 0, 10, 105, 99, 1199]),
++    ("semi_max", [0, 0, 10, 105, 97, 1199]),
++    ("semi_mid_bg", [0, 0, 10, 105, 100, 13487]),
++    ("semi_mid_extra_zone", [0, 0, 16, 235, 95, 1070]),
++    ("semi_mid_line_needle", [0, 0, 10, 105, 90, 1177]),
++    ("threeq_min", [0, 0, 34, 529, 126, 1401]),
++    ("threeq_mid", [0, 0, 34, 529, 108, 1413]),
++    ("threeq_max_bg_extra", [0, 0, 37, 677, 135, 13634]),
++    ("full_min", [0, 0, 47, 940, 143, 1676]),
++    ("full_mid", [0, 0, 47, 940, 141, 1676]),
++    ("full_max_bg", [0, 0, 47, 940, 144, 13964]),
+ ];
+ 
+ /// The counts of 0.4.0 (pinned in 967579d under `floating-point`), when every
+diff --git a/tests/gauge_edges.rs b/tests/gauge_edges.rs
+new file mode 100644
+index 0000000..64c9b61
+--- /dev/null
++++ b/tests/gauge_edges.rs
+@@ -0,0 +1,182 @@
++//! A gauge's arcs and needle end at the pixel nearest to their place.
++//!
++//! The places are computed here in `f64`, not taken from the library. The end
++//! points used to be cut towards the centre, which put them up to one pixel
++//! too far inside on each axis.
++
++#![cfg(all(
++    feature = "gauge",
++    any(
++        feature = "floating-point",
++        feature = "libm-math",
++        feature = "fixed-point",
++        feature = "integer-math",
++        feature = "cordic-math"
++    )
++))]
++
++use embedded_charts::{
++    chart::{
++        traits::{Chart, ChartConfig, Margins},
++        GaugeChart, GaugeType, NeedleShape,
++    },
++    data::{point::Point2D, series::StaticDataSeries},
++};
++use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
++
++const ZONE: Rgb565 = Rgb565::RED;
++const NEEDLE: Rgb565 = Rgb565::BLUE;
++/// The zone goes from 20 to 60 of 0 to 100.
++const ZONE_FROM: f64 = 0.2;
++const ZONE_TO: f64 = 0.6;
++const TYPES: [(GaugeType, f64, f64); 3] = [
++    (GaugeType::Semicircle, -90.0, 180.0),
++    (GaugeType::ThreeQuarter, -135.0, 270.0),
++    (GaugeType::FullCircle, 0.0, 360.0),
++];
++
++/// A square frame around the gauge's centre.
++struct Frame {
++    side: i32,
++    pixels: Vec<Option<Rgb565>>,
++}
++
++impl OriginDimensions for Frame {
++    fn size(&self) -> Size {
++        Size::new_equal(self.side as u32)
++    }
++}
++
++impl DrawTarget for Frame {
++    type Color = Rgb565;
++    type Error = core::convert::Infallible;
++
++    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++    where
++        I: IntoIterator<Item = Pixel<Rgb565>>,
++    {
++        for Pixel(p, color) in pixels {
++            if p.x >= 0 && p.y >= 0 && p.x < self.side && p.y < self.side {
++                self.pixels[(p.y * self.side + p.x) as usize] = Some(color);
++            }
++        }
++        Ok(())
++    }
++}
++
++impl Frame {
++    /// Every pixel's offset from the centre and its colour.
++    fn pixels(&self) -> impl Iterator<Item = (f64, f64, Option<Rgb565>)> + '_ {
++        let (side, half) = (self.side, self.side / 2);
++        self.pixels.iter().enumerate().map(move |(i, &color)| {
++            let i = i as i32;
++            (
++                f64::from(i % side - half),
++                f64::from(i / side - half),
++                color,
++            )
++        })
++    }
++}
++
++fn draw(gauge_type: GaugeType, radius: u32, needle_width: u32, value: f32) -> Frame {
++    let chart = GaugeChart::<Rgb565>::builder()
++        .gauge_type(gauge_type)
++        .radius(radius)
++        .needle_style(NeedleShape::Line, NEEDLE, 0.8, needle_width)
++        .clear_threshold_zones()
++        .add_threshold_zone(20.0, 60.0, ZONE)
++        .build()
++        .unwrap();
++    let mut data = StaticDataSeries::<Point2D, 1>::new();
++    data.push(Point2D::new(0.0, value)).unwrap();
++    let side = 2 * radius as i32 + 20;
++    let mut frame = Frame {
++        side,
++        pixels: vec![None; (side * side) as usize],
++    };
++    let config = ChartConfig {
++        margins: Margins::all(0),
++        ..ChartConfig::default()
++    };
++    let view = frame.bounding_box();
++    chart.draw(&data, &config, view, &mut frame).unwrap();
++    frame
++}
++
++/// Distance in pixels from the arcs' ideal edges to the farthest pixel of a
++/// wrong colour. The arcs are 8 pixels wide.
++fn worst_arc_pixel(gauge_type: GaugeType, start: f64, sweep: f64, radius: u32) -> f64 {
++    let (inner, outer) = (f64::from(radius) - 4.0, f64::from(radius) + 4.0);
++    let mut worst = 0.0f64;
++    for (x, y, color) in draw(gauge_type, radius, 0, 0.0).pixels() {
++        let r = x.hypot(y);
++        if color == Some(Rgb565::BLACK) || r < 6.0 {
++            continue; // the hub
++        }
++        // Where on the dial the pixel is: 0 at the start, 1 at the end.
++        let at = (y.atan2(x).to_degrees() - start).rem_euclid(360.0) / sweep;
++        let on_dial = at <= 1.0;
++        let want = (on_dial && r >= inner && r <= outer).then_some(
++            if (ZONE_FROM..=ZONE_TO).contains(&at) {
++                ZONE
++            } else {
++                Rgb565::CSS_GRAY
++            },
++        );
++        if color == want {
++            continue;
++        }
++        let mut distance = f64::INFINITY;
++        if on_dial {
++            distance = (r - inner).abs().min((r - outer).abs());
++        }
++        for edge in [0.0, ZONE_FROM, ZONE_TO, 1.0] {
++            let angle = (start + edge * sweep).to_radians();
++            // The nearest point of the edge's line from the inner to the
++            // outer radius.
++            let along = (x * angle.cos() + y * angle.sin()).clamp(inner, outer);
++            distance = distance.min((x - along * angle.cos()).hypot(y - along * angle.sin()));
++        }
++        worst = worst.max(distance);
++    }
++    worst
++}
++
++/// The radius that fits a 320x240 display.
++#[test]
++fn arcs_are_in_place_at_320x240() {
++    for (gauge_type, start, sweep) in TYPES {
++        let worst = worst_arc_pixel(gauge_type, start, sweep, 110);
++        println!("{gauge_type:?}: {worst:.3}");
++        assert!(worst <= 1.5, "{gauge_type:?}: {worst:.3} pixels off");
++    }
++}
++
++/// The needle's tip, its pixel farthest from the centre, is the pixel nearest
++/// to its place: at most half a pixel off on each axis, plus the error of the
++/// maths backend's sine and cosine.
++#[test]
++fn needle_tip_is_rounded() {
++    let mut worst = 0.0f64;
++    for radius in [20, 37, 58, 83, 110, 134] {
++        for (gauge_type, start, sweep) in TYPES {
++            for step in 0..=20 {
++                let share = f64::from(step) / 20.0;
++                let tip = draw(gauge_type, radius, 1, (share * 100.0) as f32)
++                    .pixels()
++                    .filter(|p| p.2 == Some(NEEDLE))
++                    .max_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))
++                    .expect("the needle is drawn");
++                let angle = (start + share * sweep).to_radians();
++                let length = f64::from(radius) * 0.8;
++                let off = (tip.0 - length * angle.cos())
++                    .abs()
++                    .max((tip.1 - length * angle.sin()).abs());
++                worst = worst.max(off);
++            }
++        }
++    }
++    println!("worst {worst:.3}");
++    assert!(worst <= 0.6, "the needle's tip is {worst:.3} pixels off");
++}
+diff --git a/tests/gauge_render_baseline.rs b/tests/gauge_render_baseline.rs
+index e60545d..8fbfa5a 100644
+--- a/tests/gauge_render_baseline.rs
++++ b/tests/gauge_render_baseline.rs
+@@ -2,11 +2,8 @@
+ //!
+ //! Pins the arcs and zones as the thick `Line` segments of 0.4.0 (60 for the
+ //! background, one per 3 degrees or more for each zone) plus the `Line`
+-//! needle and `Circle` hub. The `floating-point` table is the one pinned in
+-//! 967579d, before the arcs were written as runs; the `libm-math` and
+-//! `cordic-math` tables equal what that commit's tree renders under those
+-//! backends. The `fixed-point` table was taken again when that backend's sine
+-//! became accurate. Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
++//! needle and `Circle` hub, all with end points rounded to the nearest pixel.
++//! Set `GAUGE_DUMP=1` and run with `--nocapture` to dump
+ //! every scenario's frame as text (`.` untouched, otherwise the raw color in
+ //! hex) on stderr.
+ //!
+@@ -206,35 +203,35 @@ fn render(s: &Scenario) -> Fb {
+ /// (name, lit pixels, frame hash) under `floating-point`.
+ #[cfg(feature = "floating-point")]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1225, 0x1a1db005cc50877e),
+-    ("semi_mid", 1227, 0x8b2f8bb1bbe70906),
+-    ("semi_max", 1227, 0x539a934d1e01f0d6),
+-    ("semi_mid_bg", 12288, 0x5bd014bca3da538b),
+-    ("semi_mid_extra_zone", 1227, 0x92c1a09ee3d1fc11),
+-    ("semi_mid_line_needle", 1207, 0x25ee2bc5d6bf6976),
+-    ("threeq_min", 1790, 0x64a7f1106484bb84),
+-    ("threeq_mid", 1806, 0x004bb05dda3cce74),
+-    ("threeq_max_bg_extra", 12288, 0x0463a200e59baa98),
+-    ("full_min", 2332, 0x65befbab48ff4f3d),
+-    ("full_mid", 2330, 0x72928494c81694ed),
+-    ("full_max_bg", 12288, 0x2902d45465ee1569),
++    ("semi_min", 1228, 0x23d6245773d38cb5),
++    ("semi_mid", 1230, 0x56df207809c818e5),
++    ("semi_max", 1230, 0x519afaca2ee9c18d),
++    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
++    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
++    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
++    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
++    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
++    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
++    ("full_min", 2354, 0x0931aa2d6e1a68fc),
++    ("full_mid", 2352, 0x50df47b237ddaeb4),
++    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
+ ];
+ 
+ /// Same under `libm-math`.
+ #[cfg(all(feature = "libm-math", not(feature = "floating-point")))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1224, 0x27c32a6bde7016a5),
+-    ("semi_mid", 1226, 0xfd7b3d54f79cc2bd),
+-    ("semi_max", 1226, 0x2b6bf869689bd9ed),
+-    ("semi_mid_bg", 12288, 0x03ec11d1aba4822d),
+-    ("semi_mid_extra_zone", 1226, 0x11e193e3ba653632),
+-    ("semi_mid_line_needle", 1206, 0xe9713ed26edba15d),
+-    ("threeq_min", 1773, 0x7529353b3d374213),
+-    ("threeq_mid", 1789, 0x6c5d6a75fa7bdf83),
+-    ("threeq_max_bg_extra", 12288, 0x3b52802a41393b02),
+-    ("full_min", 2332, 0xa53981cc43a2c0b9),
+-    ("full_mid", 2330, 0xa6588b14edec1ab9),
+-    ("full_max_bg", 12288, 0xf8f70023d9fe30e1),
++    ("semi_min", 1228, 0x23d6245773d38cb5),
++    ("semi_mid", 1230, 0x56df207809c818e5),
++    ("semi_max", 1230, 0x519afaca2ee9c18d),
++    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
++    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
++    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
++    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
++    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
++    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
++    ("full_min", 2354, 0x0931aa2d6e1a68fc),
++    ("full_mid", 2352, 0x50df47b237ddaeb4),
++    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
+ ];
+ 
+ /// Same under `fixed-point`.
+@@ -243,18 +240,18 @@ const PINNED: [(&str, usize, u64); 12] = [
+     not(any(feature = "floating-point", feature = "libm-math"))
+ ))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1222, 0x7718283c7eff90ed),
+-    ("semi_mid", 1224, 0x7c25ac2a205a283d),
+-    ("semi_max", 1224, 0xfaa13022079efc35),
+-    ("semi_mid_bg", 12288, 0xc5aa2361a495f975),
+-    ("semi_mid_extra_zone", 1224, 0xd8414f97a4c8117a),
+-    ("semi_mid_line_needle", 1204, 0x75100bc81790465d),
+-    ("threeq_min", 1771, 0x6194b21b485ff257),
+-    ("threeq_mid", 1787, 0x5c80bd31e8e4b297),
+-    ("threeq_max_bg_extra", 12288, 0x2bf8cb34a9622cbe),
+-    ("full_min", 2332, 0xfccc6b684c94fd4d),
+-    ("full_mid", 2330, 0x7640c0e898dd70bd),
+-    ("full_max_bg", 12288, 0xb7b61ed5d932a0fd),
++    ("semi_min", 1228, 0x23d6245773d38cb5),
++    ("semi_mid", 1230, 0x56df207809c818e5),
++    ("semi_max", 1230, 0x519afaca2ee9c18d),
++    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
++    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
++    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
++    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
++    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
++    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
++    ("full_min", 2354, 0x0931aa2d6e1a68fc),
++    ("full_mid", 2352, 0x50df47b237ddaeb4),
++    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
+ ];
+ 
+ /// Same under `cordic-math`.
+@@ -267,18 +264,18 @@ const PINNED: [(&str, usize, u64); 12] = [
+     ))
+ ))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1214, 0x9612a3015feba098),
+-    ("semi_mid", 1216, 0xf88052e455c4db60),
+-    ("semi_max", 1216, 0x3aee798562734e40),
+-    ("semi_mid_bg", 12288, 0x89eea37b80cd86ac),
+-    ("semi_mid_extra_zone", 1216, 0xdf286674cc6ad637),
+-    ("semi_mid_line_needle", 1196, 0xdfa668df3230eac0),
+-    ("threeq_min", 1767, 0xf5897ebb9fae6fd7),
+-    ("threeq_mid", 1781, 0xdd141ae31acf7a47),
+-    ("threeq_max_bg_extra", 12288, 0x8f4fe32c6bcfefc6),
+-    ("full_min", 2318, 0x81cc7784de3de6a8),
+-    ("full_mid", 2316, 0x395e08268fa91ca8),
+-    ("full_max_bg", 12288, 0x827439b84711ccb0),
++    ("semi_min", 1228, 0x23d6245773d38cb5),
++    ("semi_mid", 1230, 0x56df207809c818e5),
++    ("semi_max", 1230, 0x519afaca2ee9c18d),
++    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
++    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
++    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
++    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
++    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
++    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
++    ("full_min", 2354, 0x0931aa2d6e1a68fc),
++    ("full_mid", 2352, 0x50df47b237ddaeb4),
++    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
+ ];
+ 
+ /// Same under `integer-math`.
+@@ -298,18 +295,18 @@ const PINNED: [(&str, usize, u64); 12] = [
+     ))
+ ))]
+ const PINNED: [(&str, usize, u64); 12] = [
+-    ("semi_min", 1224, 0x27c32a6bde7016a5),
+-    ("semi_mid", 1226, 0xfd7b3d54f79cc2bd),
+-    ("semi_max", 1226, 0x2b6bf869689bd9ed),
+-    ("semi_mid_bg", 12288, 0x03ec11d1aba4822d),
+-    ("semi_mid_extra_zone", 1226, 0x11e193e3ba653632),
+-    ("semi_mid_line_needle", 1206, 0xe9713ed26edba15d),
+-    ("threeq_min", 1773, 0x7529353b3d374213),
+-    ("threeq_mid", 1789, 0x6c5d6a75fa7bdf83),
+-    ("threeq_max_bg_extra", 12288, 0x3b52802a41393b02),
+-    ("full_min", 2332, 0xa53981cc43a2c0b9),
+-    ("full_mid", 2330, 0xa6588b14edec1ab9),
+-    ("full_max_bg", 12288, 0xf8f70023d9fe30e1),
++    ("semi_min", 1228, 0x23d6245773d38cb5),
++    ("semi_mid", 1230, 0x56df207809c818e5),
++    ("semi_max", 1230, 0x519afaca2ee9c18d),
++    ("semi_mid_bg", 12288, 0xd78f0800b68acb5d),
++    ("semi_mid_extra_zone", 1230, 0x0892e0c6789a7ced),
++    ("semi_mid_line_needle", 1208, 0xf6b3e2d7f057f405),
++    ("threeq_min", 1794, 0xcdf7d3cb9fc8e2c6),
++    ("threeq_mid", 1805, 0x4ac05fd2960c2312),
++    ("threeq_max_bg_extra", 12288, 0x7b054097fc18f842),
++    ("full_min", 2354, 0x0931aa2d6e1a68fc),
++    ("full_mid", 2352, 0x50df47b237ddaeb4),
++    ("full_max_bg", 12288, 0xdfbfd6d1d8b0878c),
+ ];
+ 
+ #[test]

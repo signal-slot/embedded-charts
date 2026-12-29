@@ -17,7 +17,7 @@
 # Not covered: other feature subsets (so an item gated on two features at once
 # can slip through), new variants of exhaustive enums, and changes in results.
 #
-# Needs: jq and the pinned nightly of .github/workflows/public-api.yml
+# Needs: jq and the pinned nightly of scripts/ci/gate.sh (PUBLIC_API_NIGHTLY)
 #   rustup toolchain install nightly-2026-12-13 --profile minimal
 # The listing tool (the `public-api` library) is built by the script, so the
 # first run needs access to crates.io. PUBLIC_API_NIGHTLY and
@@ -122,7 +122,7 @@ case "$target" in
 esac
 export CARGO_TARGET_DIR="$target"
 
-# The listing tool: like the wrapper in public-api.yml, but it keeps the auto
+# The listing tool: like the wrapper in scripts/ci/gate.sh, but it keeps the auto
 # trait impls, so that losing Send or Sync shows up.
 tool="$target/feature-additivity-tool"
 mkdir -p "$tool/src"

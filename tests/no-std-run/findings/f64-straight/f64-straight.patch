@@ -1,0 +1,559 @@
+diff --git a/src/axes/linear.rs b/src/axes/linear.rs
+index 6aa7308..bef4adb 100644
+--- a/src/axes/linear.rs
++++ b/src/axes/linear.rs
+@@ -30,19 +30,9 @@ pub(crate) fn end(origin: i32, size: u32) -> i32 {
+     offset_coord(origin, size as i64)
+ }
+ 
+-/// Clips a segment to `area` grown by `pad` pixels on every side (in `i64`,
+-/// or `f64` for a diagonal segment, so nothing overflows). Returns `None`
+-/// if the segment misses the grown area.
+-///
+-/// Drawing only the visible part keeps long lines cheap and keeps the
+-/// coordinates handed to embedded-graphics inside the target, away from the
+-/// `i32` limits where its primitives overflow.
+-pub(crate) fn clip_segment(
+-    start: Point,
+-    end: Point,
+-    area: Rectangle,
+-    pad: u32,
+-) -> Option<(Point, Point)> {
++/// The corners `(x0, y0, x1, y1)` of `area` grown by `pad` pixels on every
++/// side, both inclusive; `None` if nothing is left.
++fn grown_area(area: Rectangle, pad: u32) -> Option<(i64, i64, i64, i64)> {
+     // A thick line centred just off the area still reaches into it; wider
+     // strokes than this are not meaningful and must not undo the clipping.
+     let pad = pad.min(1024) as i64;
+@@ -50,9 +40,20 @@ pub(crate) fn clip_segment(
+     let y0 = area.top_left.y as i64 - pad;
+     let x1 = area.top_left.x as i64 + area.size.width as i64 - 1 + pad;
+     let y1 = area.top_left.y as i64 + area.size.height as i64 - 1 + pad;
+-    if x1 < x0 || y1 < y0 {
+-        return None;
+-    }
++    (x1 >= x0 && y1 >= y0).then_some((x0, y0, x1, y1))
++}
++
++/// [`clip_segment`] for a horizontal or vertical segment. Kept apart so that
++/// code which only draws such lines does not link `f64` arithmetic, which
++/// processors without an FPU do in software.
++pub(crate) fn clip_straight(
++    start: Point,
++    end: Point,
++    area: Rectangle,
++    pad: u32,
++) -> Option<(Point, Point)> {
++    debug_assert!(start.x == end.x || start.y == end.y);
++    let (x0, y0, x1, y1) = grown_area(area, pad)?;
+     let clamp = |v: i64, lo: i64, hi: i64| v.clamp(lo, hi) as i32;
+     if start.y == end.y {
+         let y = start.y as i64;
+@@ -63,7 +64,7 @@ pub(crate) fn clip_segment(
+         // Keep the direction of the segment.
+         let (sx, ex) = (clamp(start.x as i64, x0, x1), clamp(end.x as i64, x0, x1));
+         Some((Point::new(sx, start.y), Point::new(ex, end.y)))
+-    } else if start.x == end.x {
++    } else {
+         let x = start.x as i64;
+         let (lo, hi) = (start.y.min(end.y) as i64, start.y.max(end.y) as i64);
+         if x < x0 || x > x1 || hi < y0 || lo > y1 {
+@@ -71,39 +72,57 @@ pub(crate) fn clip_segment(
+         }
+         let (sy, ey) = (clamp(start.y as i64, y0, y1), clamp(end.y as i64, y0, y1));
+         Some((Point::new(start.x, sy), Point::new(end.x, ey)))
+-    } else {
+-        // Liang-Barsky in f64, which holds every i32 difference exactly.
+-        // Neither delta is zero here, so no division by zero.
+-        let (sx, sy) = (start.x as f64, start.y as f64);
+-        let (dx, dy) = (end.x as f64 - sx, end.y as f64 - sy);
+-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+-        for (p, q) in [
+-            (-dx, sx - x0 as f64),
+-            (dx, x1 as f64 - sx),
+-            (-dy, sy - y0 as f64),
+-            (dy, y1 as f64 - sy),
+-        ] {
+-            let r = q / p;
+-            if p < 0.0 {
+-                if r > t1 {
+-                    return None;
+-                }
+-                t0 = t0.max(r);
+-            } else {
+-                if r < t0 {
+-                    return None;
+-                }
+-                t1 = t1.min(r);
++    }
++}
++
++/// Clips a segment to `area` grown by `pad` pixels on every side (in `i64`,
++/// or `f64` for a diagonal segment, so nothing overflows). Returns `None`
++/// if the segment misses the grown area.
++///
++/// Drawing only the visible part keeps long lines cheap and keeps the
++/// coordinates handed to embedded-graphics inside the target, away from the
++/// `i32` limits where its primitives overflow.
++pub(crate) fn clip_segment(
++    start: Point,
++    end: Point,
++    area: Rectangle,
++    pad: u32,
++) -> Option<(Point, Point)> {
++    if start.y == end.y || start.x == end.x {
++        return clip_straight(start, end, area, pad);
++    }
++    let (x0, y0, x1, y1) = grown_area(area, pad)?;
++    // Liang-Barsky in f64, which holds every i32 difference exactly.
++    // Neither delta is zero here, so no division by zero.
++    let (sx, sy) = (start.x as f64, start.y as f64);
++    let (dx, dy) = (end.x as f64 - sx, end.y as f64 - sy);
++    let (mut t0, mut t1) = (0.0f64, 1.0f64);
++    for (p, q) in [
++        (-dx, sx - x0 as f64),
++        (dx, x1 as f64 - sx),
++        (-dy, sy - y0 as f64),
++        (dy, y1 as f64 - sy),
++    ] {
++        let r = q / p;
++        if p < 0.0 {
++            if r > t1 {
++                return None;
++            }
++            t0 = t0.max(r);
++        } else {
++            if r < t0 {
++                return None;
+             }
++            t1 = t1.min(r);
+         }
+-        // An end inside the area is kept as it is, so a line that needs no
+-        // clipping is drawn exactly as before.
+-        let at = |t: f64| Point::new((sx + t * dx) as i32, (sy + t * dy) as i32);
+-        Some((
+-            if t0 > 0.0 { at(t0) } else { start },
+-            if t1 < 1.0 { at(t1) } else { end },
+-        ))
+     }
++    // An end inside the area is kept as it is, so a line that needs no
++    // clipping is drawn exactly as before.
++    let at = |t: f64| Point::new((sx + t * dx) as i32, (sy + t * dy) as i32);
++    Some((
++        if t0 > 0.0 { at(t0) } else { start },
++        if t1 < 1.0 { at(t1) } else { end },
++    ))
+ }
+ 
+ /// Stroke width embedded-graphics can draw for the line `start..end`: its
+@@ -430,8 +449,7 @@ where
+         {
+             if is_major {
+                 let (start, end) = self.calculate_grid_line(value, viewport, chart_area);
+-                self.renderer
+-                    .draw_grid_line(start, end, grid_style, target)?;
++                draw_straight(start, end, grid_style, target)?;
+             }
+         }
+ 
+@@ -451,8 +469,7 @@ where
+         // Draw the main axis line
+         if self.config.show_line {
+             let (start, end) = self.calculate_axis_line(viewport);
+-            self.renderer
+-                .draw_axis_line(start, end, &self.style.axis_line, target)?;
++            draw_straight(start, end, &self.style.axis_line, target)?;
+         }
+ 
+         self.draw_ticks_and_labels(viewport, target)?;
+@@ -633,8 +650,32 @@ where
+     }
+ }
+ 
+-/// Draws a styled line, as one `fill_solid` when it is axis-aligned.
+-fn draw_axis_aligned<C, D>(
++/// Draws a horizontal or vertical styled line as one `fill_solid`.
++///
++/// The axis draws only such lines. It calls this and not [`draw_line`], so an
++/// image without diagonal lines does not link their `f64` clipping.
++fn draw_straight<C, D>(
++    start: Point,
++    end: Point,
++    style: &LineStyle<C>,
++    target: &mut D,
++) -> ChartResult<()>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    if let Some(rect) = clip_straight(start, end, target.bounding_box(), style.width / 2 + 1)
++        .and_then(|(start, end)| crate::chart::axis_line::axis_line_rect(start, end, style.width))
++    {
++        target
++            .fill_solid(&rect, style.color)
++            .map_err(|_| crate::error::ChartError::RenderingError)?;
++    }
++    Ok(())
++}
++
++/// Draws a styled line in any direction.
++fn draw_line<C, D>(
+     start: Point,
+     end: Point,
+     style: &LineStyle<C>,
+@@ -644,6 +685,9 @@ where
+     C: PixelColor,
+     D: DrawTarget<Color = C>,
+ {
++    if start.x == end.x || start.y == end.y {
++        return draw_straight(start, end, style, target);
++    }
+     if style.width == 0 {
+         return Ok(());
+     }
+@@ -651,6 +695,7 @@ where
+     else {
+         return Ok(());
+     };
++    // Clipping can leave a straight piece of a diagonal line.
+     if let Some(rect) = crate::chart::axis_line::axis_line_rect(start, end, style.width) {
+         return target
+             .fill_solid(&rect, style.color)
+@@ -677,7 +722,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        draw_axis_aligned(start, end, style, target)
++        draw_line(start, end, style, target)
+     }
+ 
+     fn draw_tick<D>(
+@@ -708,7 +753,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
+             }
+         };
+ 
+-        draw_axis_aligned(start, end, style, target)
++        draw_straight(start, end, style, target)
+     }
+ 
+     fn draw_grid_line<D>(
+@@ -721,7 +766,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
+     where
+         D: DrawTarget<Color = C>,
+     {
+-        draw_axis_aligned(start, end, style, target)
++        draw_line(start, end, style, target)
+     }
+ 
+     fn draw_label<D>(&self, text: &str, position: Point, target: &mut D) -> ChartResult<()>
+diff --git a/src/grid/mod.rs b/src/grid/mod.rs
+index d577a7b..54499cd 100644
+--- a/src/grid/mod.rs
++++ b/src/grid/mod.rs
+@@ -218,8 +218,7 @@ where
+ 
+                     // Goes through the renderer so the pattern is honoured;
+                     // its solid arm keeps the fill fast path.
+-                    traits::GridRenderer::<C>::draw_grid_line(
+-                        &traits::DefaultGridRenderer,
++                    traits::DefaultGridRenderer.draw_straight_line(
+                         start,
+                         end,
+                         &self.style.major.line.line_style,
+@@ -251,8 +250,7 @@ where
+ 
+                     // Goes through the renderer so the pattern is honoured;
+                     // its solid arm keeps the fill fast path.
+-                    traits::GridRenderer::<C>::draw_grid_line(
+-                        &traits::DefaultGridRenderer,
++                    traits::DefaultGridRenderer.draw_straight_line(
+                         start,
+                         end,
+                         &self.style.major.line.line_style,
+diff --git a/src/grid/traits.rs b/src/grid/traits.rs
+index c5e2c61..eb49205 100644
+--- a/src/grid/traits.rs
++++ b/src/grid/traits.rs
+@@ -232,6 +232,10 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
+         use crate::error::ChartError;
+         use embedded_graphics::primitives::{Line, PrimitiveStyle};
+ 
++        if start.x == end.x || start.y == end.y {
++            return self.draw_straight_line(start, end, style, target);
++        }
++
+         // Only the part on the target is drawn: long lines stay cheap and
+         // embedded-graphics never sees coordinates near the i32 limits.
+         let Some((clipped_start, clipped_end)) = crate::axes::linear::clip_segment(
+@@ -264,22 +268,9 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
+                         .map_err(|_| ChartError::RenderingError)?;
+                 }
+             }
+-            // A pattern is laid out from the unclipped start, so its phase
+-            // does not depend on the target; only the dashes and dots that
+-            // can reach the target are drawn.
+-            pattern => {
++            _ => {
+                 let line = PatternLine::new(start, end, clipped_start, clipped_end);
+-                match pattern {
+-                    crate::style::LinePattern::Dashed => {
+-                        self.draw_dashed_line(&line, style, target)?;
+-                    }
+-                    crate::style::LinePattern::Dotted => {
+-                        self.draw_dotted_line(&line, style, target)?;
+-                    }
+-                    _ => {
+-                        self.draw_dash_dot_line(&line, style, target)?;
+-                    }
+-                }
++                self.draw_pattern(&line, style, target)?;
+             }
+         }
+ 
+@@ -287,6 +278,47 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
+     }
+ }
+ 
++/// `part / whole * length`, rounded towards zero.
++///
++/// Gives exactly what `(part as f64 / whole as f64 * length as f64) as i64`
++/// gives, both roundings to 53 bits included, in integers: a processor
++/// without an FPU would link 3 KB of `f64` routines for it.
++fn part_of_length(part: u32, whole: u32, length: f32) -> i64 {
++    if part == 0 || whole == 0 || length < 1.0 {
++        return 0;
++    }
++    // `top` with `dropped / unit` of its last bit cut off, to nearest or even.
++    let round = |top: u64, dropped: u64, unit: u64| {
++        top + u64::from(dropped * 2 > unit || (dropped * 2 == unit && top & 1 == 1))
++    };
++
++    // The quotient is `q * 2^(exponent - 52)`, `q` with 53 bits.
++    let mut exponent = whole.leading_zeros() as i32 - part.leading_zeros() as i32;
++    let mut dividend = u64::from(part << part.leading_zeros());
++    let divisor = u64::from(whole << whole.leading_zeros());
++    if dividend < divisor {
++        dividend <<= 1;
++        exponent -= 1;
++    }
++    let (high, rest) = ((dividend << 31) / divisor, (dividend << 31) % divisor);
++    let (low, rest) = ((rest << 21) / divisor, (rest << 21) % divisor);
++    let q = round(high << 21 | low, rest, divisor);
++
++    // Times the 24-bit mantissa of `length`: `high * 2^32 + low`.
++    let bits = length.to_bits();
++    let mantissa = u64::from(bits & 0x7f_ffff | 0x80_0000);
++    let low = (q & 0xffff_ffff) * mantissa;
++    let high = (q >> 32) * mantissa + (low >> 32);
++    let low = low & 0xffff_ffff;
++    // The leading 53 bits: all of `high` and `32 - cut` bits of `low`.
++    let cut = 32 - (high.leading_zeros() - 11);
++    let unit = 1u64 << cut;
++    let product = round(high << (32 - cut) | low >> cut, low & (unit - 1), unit);
++    // `product * 2^-shift` is the result; it is below 2^53.
++    let shift = 202 - (bits >> 23) as i32 - exponent - cut as i32;
++    product.checked_shr(shift as u32).unwrap_or(0) as i64
++}
++
+ /// A patterned line: the full line that fixes the pattern's phase, and the
+ /// part of it (distances from `start`, in pixels) that can reach the target.
+ struct PatternLine {
+@@ -313,23 +345,19 @@ impl PatternLine {
+         };
+ 
+         // Distance of a point of the line from `start`, measured along the
+-        // longer axis (f64 holds every i32 difference exactly).
++        // longer axis.
+         let along_x = start.x.abs_diff(end.x) >= start.y.abs_diff(end.y);
+-        let distance = |p: Point| -> f64 {
++        let distance = |p: Point| -> i64 {
+             let (part, whole) = if along_x {
+                 (start.x.abs_diff(p.x), start.x.abs_diff(end.x))
+             } else {
+                 (start.y.abs_diff(p.y), start.y.abs_diff(end.y))
+             };
+-            if whole == 0 {
+-                0.0
+-            } else {
+-                part as f64 / whole as f64 * length as f64
+-            }
++            part_of_length(part, whole, length)
+         };
+         // Two pixels of slack for the rounding of the clipped ends.
+-        let lo = (distance(clipped_start) as i64 - 2).max(0);
+-        let hi = distance(clipped_end) as i64 + 3;
++        let lo = (distance(clipped_start) - 2).max(0);
++        let hi = distance(clipped_end) + 3;
+ 
+         Self {
+             start,
+@@ -357,6 +385,72 @@ impl PatternLine {
+ }
+ 
+ impl DefaultGridRenderer {
++    /// Draws a horizontal or vertical grid line.
++    ///
++    /// The grids draw only such lines. They call this and not
++    /// [`GridRenderer::draw_grid_line`], so an image without diagonal lines
++    /// does not link their `f64` clipping.
++    pub(crate) fn draw_straight_line<C, D>(
++        &self,
++        start: Point,
++        end: Point,
++        style: &crate::style::LineStyle<C>,
++        target: &mut D,
++    ) -> ChartResult<()>
++    where
++        C: PixelColor,
++        D: DrawTarget<Color = C>,
++    {
++        let Some((clipped_start, clipped_end)) = crate::axes::linear::clip_straight(
++            start,
++            end,
++            target.bounding_box(),
++            style.width / 2 + 1,
++        ) else {
++            return Ok(());
++        };
++
++        match style.pattern {
++            // Custom patterns fall back to solid
++            crate::style::LinePattern::Solid | crate::style::LinePattern::Custom => {
++                if let Some(rect) =
++                    crate::chart::axis_line::axis_line_rect(clipped_start, clipped_end, style.width)
++                {
++                    target
++                        .fill_solid(&rect, style.color)
++                        .map_err(|_| crate::error::ChartError::RenderingError)?;
++                }
++                Ok(())
++            }
++            _ => {
++                let line = PatternLine::new(start, end, clipped_start, clipped_end);
++                self.draw_pattern(&line, style, target)
++            }
++        }
++    }
++
++    /// Draws a dashed, dotted or dash-dot line.
++    ///
++    /// The pattern is laid out from the unclipped start, so its phase does not
++    /// depend on the target; only the dashes and dots that can reach the
++    /// target are drawn.
++    fn draw_pattern<C, D>(
++        &self,
++        line: &PatternLine,
++        style: &crate::style::LineStyle<C>,
++        target: &mut D,
++    ) -> ChartResult<()>
++    where
++        C: PixelColor,
++        D: DrawTarget<Color = C>,
++    {
++        match style.pattern {
++            crate::style::LinePattern::Dashed => self.draw_dashed_line(line, style, target),
++            crate::style::LinePattern::Dotted => self.draw_dotted_line(line, style, target),
++            _ => self.draw_dash_dot_line(line, style, target),
++        }
++    }
++
+     /// Draw a dashed line
+     fn draw_dashed_line<C, D>(
+         &self,
+@@ -581,6 +675,47 @@ fn segment_length(dx: i32, dy: i32) -> f32 {
+ mod tests {
+     use super::*;
+ 
++    /// The integer code rounds like the `f64` expression it stands for: small
++    /// lines, exact integers and halves, and any size up to the `u32` limits.
++    #[test]
++    fn part_of_length_equals_f64() {
++        let check = |part: u32, whole: u32, length: f32| {
++            let expected = if whole == 0 {
++                0
++            } else {
++                (part as f64 / whole as f64 * length as f64) as i64
++            };
++            assert_eq!(
++                part_of_length(part, whole, length),
++                expected,
++                "{part} / {whole} * {length}"
++            );
++        };
++        for whole in 0..200u32 {
++            for part in 0..=whole {
++                for factor in [1.0, 0.97, 1.0001, core::f32::consts::SQRT_2] {
++                    check(part, whole, whole as f32 * factor);
++                }
++            }
++        }
++        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
++        let mut next = || {
++            state ^= state << 13;
++            state ^= state >> 7;
++            state ^= state << 17;
++            (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
++        };
++        for _ in 0..200_000 {
++            let whole = (next() >> (next() % 32)).max(1);
++            let part = (u64::from(next()) % (u64::from(whole) + 1)) as u32;
++            let factor = 0.9 + (next() % 1000) as f32 / 1800.0;
++            check(part, whole, whole as f32);
++            check(part, whole, whole as f32 * factor);
++        }
++        check(u32::MAX, u32::MAX, u32::MAX as f32);
++        check(1, u32::MAX, 0.0);
++    }
++
+     #[test]
+     fn test_grid_orientation() {
+         assert_eq!(GridOrientation::Horizontal, GridOrientation::Horizontal);
+diff --git a/src/grid/types.rs b/src/grid/types.rs
+index 268076a..99f81c9 100644
+--- a/src/grid/types.rs
++++ b/src/grid/types.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::error::ChartResult;
+ use crate::grid::style::GridStyle;
+-use crate::grid::traits::{DefaultGridRenderer, Grid, GridOrientation, GridRenderer};
++use crate::grid::traits::{DefaultGridRenderer, Grid, GridOrientation};
+ use embedded_graphics::{prelude::*, primitives::Rectangle};
+ 
+ use crate::axes::linear::end;
+@@ -137,7 +137,7 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
+ 
+             // Draw major grid lines
+             if self.style.major.enabled && self.style.visibility.major {
+-                self.renderer.draw_major_line(
++                self.renderer.draw_straight_line(
+                     start,
+                     end,
+                     &self.style.major.line.line_style,
+@@ -308,7 +308,7 @@ where
+ 
+             // Draw major grid lines
+             if self.style.major.enabled && self.style.visibility.major {
+-                self.renderer.draw_major_line(
++                self.renderer.draw_straight_line(
+                     start,
+                     end,
+                     &self.style.major.line.line_style,
+@@ -395,7 +395,7 @@ where
+ 
+             // Draw grid lines based on tick type
+             if self.style.major.enabled && self.style.visibility.major {
+-                self.renderer.draw_major_line(
++                self.renderer.draw_straight_line(
+                     start,
+                     end,
+                     &self.style.major.line.line_style,
+@@ -586,7 +586,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
+ 
+             // Draw grid lines
+             if self.style.major.enabled && self.style.visibility.major {
+-                self.renderer.draw_major_line(
++                self.renderer.draw_straight_line(
+                     start,
+                     end,
+                     &self.style.major.line.line_style,
