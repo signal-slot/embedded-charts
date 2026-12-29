@@ -7,6 +7,7 @@ blocks.py report WORK              print a line per block; exit 1 if one failed
 import json
 import pathlib
 import re
+import struct
 import sys
 
 GUIDES = ["README.md", "docs/DISPLAYS.md", "docs/MIGRATION.md", "src/lib.rs"]
@@ -267,9 +268,28 @@ def extract(tree, list_path, work):
     (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
 
 
+def has_code(path):
+    """Whether a 32-bit little-endian ELF file has code to load.
+
+    Without an entry point the linker drops everything, so a block that needs an
+    allocator would link too.
+    """
+    data = path.read_bytes()
+    if data[:6] != b"\x7fELF\x01\x01":
+        return False
+    (table,) = struct.unpack_from("<I", data, 28)
+    size, count = struct.unpack_from("<HH", data, 42)
+    for i in range(count):
+        kind, _, _, _, file_size, _, flags = struct.unpack_from("<7I", data, table + i * size)
+        # PT_LOAD and PF_X
+        if kind == 1 and flags & 1 and file_size > 0:
+            return True
+    return False
+
+
 def report(work):
     plan = json.loads((work / "plan.json").read_text(encoding="utf-8"))
-    linked, errors = set(), {}
+    linked, empty, errors = set(), set(), {}
     for group in {row["group"] for row in plan if "group" in row}:
         for line in (work / f"{group}.json").read_text(encoding="utf-8").splitlines():
             if not line.startswith("{"):
@@ -277,8 +297,9 @@ def report(work):
             message = json.loads(line)
             target = (group, message.get("target", {}).get("name"))
             if message["reason"] == "compiler-artifact" and message.get("executable"):
-                if pathlib.Path(message["executable"]).is_file():
-                    linked.add(target)
+                executable = pathlib.Path(message["executable"])
+                if executable.is_file():
+                    (linked if has_code(executable) else empty).add(target)
             elif message["reason"] == "compiler-message":
                 if message["message"]["level"].startswith("error"):
                     errors.setdefault(target, message["message"])
@@ -290,8 +311,9 @@ def report(work):
             row["result"] = "ok" if target in linked else "FAILED"
             if row["result"] == "FAILED":
                 error = errors.get(target)
-                broken_run |= error is None
-                reason = error["message"].splitlines()[0] if error else "was not built"
+                broken_run |= error is None and target not in empty
+                reason = "the image has no code" if target in empty else "was not built"
+                reason = error["message"].splitlines()[0] if error else reason
                 row["note"] = "; ".join(filter(None, [reason, row["note"]]))
                 if error:
                     log = work / "errors.txt"

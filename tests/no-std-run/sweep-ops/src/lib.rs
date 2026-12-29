@@ -59,6 +59,10 @@ const LOST_TYPE: &str = "manager";
 pub fn drive(mut subject: impl Subject, rng: &mut Rng, sum: &mut Sum, fault: Fault) -> u32 {
     let length = rng.length();
     subject.state(sum);
+    // Operations that do nothing on the host and on the target give equal
+    // checksums, so this is checked apart.
+    let start = state_of(&mut subject);
+    let mut changed = false;
     for index in 0..length {
         let op = subject.next_op(rng);
         sum.operation(index, &op);
@@ -74,8 +78,17 @@ pub fn drive(mut subject: impl Subject, rng: &mut Rng, sum: &mut Sum, fault: Fau
             }
         }
         subject.state(sum);
+        changed = changed || state_of(&mut subject) != start;
     }
+    assert!(changed, "no operation changed the object");
     length
+}
+
+/// A checksum of the state alone.
+fn state_of(subject: &mut impl Subject) -> u64 {
+    let mut sum = Sum::new(None);
+    subject.state(&mut sum);
+    sum.value()
 }
 
 /// Runs all sequences and prints
