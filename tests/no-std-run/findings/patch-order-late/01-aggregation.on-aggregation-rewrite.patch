@@ -1,0 +1,24 @@
+Correction 3 of the report full-tree-stack (agent 01a2b8fb-d5cd-74a7-bfbc-a5ec582cbda4).
+For tests/data_path_linear.rs, the only part of data-cost/01-aggregation.patch
+that is still used: since c2be35f the median of two values near the f32 limit is
+finite.
+
+diff --git a/tests/data_path_linear.rs b/tests/data_path_linear.rs
+--- a/tests/data_path_linear.rs
++++ b/tests/data_path_linear.rs
+@@ -101,7 +101,14 @@ fn median_equals_the_middle_of_a_sorted_copy() {
+         let middle = |mut v: Vec<f32>| {
+             v.sort_by(f32::total_cmp);
+             if len.is_multiple_of(2) {
+-                (v[len / 2 - 1] + v[len / 2]) / 2.0
++                // Halved first where the sum would leave the range of `f32`
++                let (a, b) = (v[len / 2 - 1], v[len / 2]);
++                let sum = a + b;
++                if sum.is_finite() || !a.is_finite() || !b.is_finite() {
++                    sum / 2.0
++                } else {
++                    a / 2.0 + b / 2.0
++                }
+             } else {
+                 v[len / 2]
+             }
