@@ -7,6 +7,7 @@ each instruction takes or the display bus.
 
 ```sh
 scripts/instr_count.sh                          # build, run, print the table
+scripts/instr_count.sh --check                  # also compare with limits.txt
 scripts/instr_count.sh --backend integer-math   # another math backend
 scripts/instr_count.sh --calibration-expect 1   # shows that a wrong count fails
 scripts/instr_count.sh --help
@@ -16,6 +17,22 @@ It needs the `thumbv8m.main-none-eabi` target and `qemu-system-arm` with the
 `mps2-an505` machine (`$QEMU_SYSTEM_ARM`, else from `PATH`); it installs
 nothing. `--backend` takes `floating-point` (the default), `fixed-point`,
 `integer-math`, `cordic-math` or `libm-math`.
+
+## Limits
+
+`--check` prints the same table and then compares each scene's instruction count
+with its limit in [`limits.txt`](limits.txt) (a scene name and a limit per
+line, `#` starts a comment). It prints every scene over its limit with both
+numbers and exits non-zero. A scene without a limit, a limit without a scene, a
+second limit for a scene and a line it cannot read also fail. The limits are for
+the floating-point backend: `--check` with another `--backend` is refused.
+
+To update the limits, run `scripts/instr_count.sh`, and for each scene that
+changed on purpose set its limit to the count plus 25 %, rounded up to a
+multiple of 100. Do this when a chart gets faster too, or the old limit lets a
+later slowdown through. `limits.txt` explains the margin and names the compiler
+the limits were measured with; change that line when all of them are measured
+again. A new scene needs a line, and a removed scene's line must go.
 
 ## Method
 
