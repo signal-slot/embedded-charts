@@ -66,6 +66,7 @@ any scenario has `ok=false`. Peak stack includes the data built on the stack.
 | `line32`, `line32panel` | The `partsplain` chart (32-point `LineChart`, no axes, legend or grid), drawn directly and through a `PanelTarget` |
 | `curve16own`, `curve16panel` | The `curve16` chart, drawn directly and through a `PanelTarget` |
 | `dashboard2x2own`, `dashboard2x2panel` | The `dashboard2x2` panels, drawn directly and through one `PanelTarget` around the display |
+| `griddashed` | `gridonly` with `dashed()` called on the grid builder. It is the parts image built with the `griddashed` feature, of which only this row is reported, so compare it with `gridonly` |
 
 Notes:
 

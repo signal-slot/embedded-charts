@@ -29,12 +29,13 @@
 # tests/stack-usage (scripts/stack_usage.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=34
-# Scenarios with a firmware image (a cargo feature) of their own.
+EXPECTED_ROWS=35
+# Scenarios with a firmware image (a cargo feature) of their own. griddashed is
+# the parts image with a dashed grid; only its own row is reported.
 SOLO=(linetickgrid linedatagrid scattertickgrid stackedbarinplace stackedlineinplace
     legendbuilder legendnew gaugezones8 curvemax errorbarsonly legendbuilder16
     compactbuilder8 panelcustomgrid line32 line32panel curve16own curve16panel
-    dashboard2x2own dashboard2x2panel)
+    dashboard2x2own dashboard2x2panel griddashed)
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -216,6 +217,7 @@ for name in "${SOLO[@]}"; do
         check_linker_script "$CRATE/target/$TARGET/release/stack-usage-charts-$name"
         exit 1
     fi
+    [ "$name" != griddashed ] || SOUT="$(grep '^griddashed' <<<"$SOUT" || true)"
     OUT="$OUT"$'\n'"$SOUT"
 done
 
@@ -257,6 +259,7 @@ describe() {
         curve16panel) echo "own image: curve16 through a PanelTarget" ;;
         dashboard2x2own) echo "own image: dashboard2x2, the direct counterpart of dashboard2x2panel" ;;
         dashboard2x2panel) echo "own image: dashboard2x2 through a PanelTarget" ;;
+        griddashed) echo "own parts image: line chart + dashed grid only" ;;
         *) echo "$1" ;;
     esac
 }
