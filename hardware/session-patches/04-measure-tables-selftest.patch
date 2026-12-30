@@ -1,15 +1,10 @@
 diff --git a/hardware/measure-tables-selftest.sh b/hardware/measure-tables-selftest.sh
 --- a/hardware/measure-tables-selftest.sh
 +++ b/hardware/measure-tables-selftest.sh
-@@ -127,6 +127,20 @@ sed 's/^ERR draw failed i=0$/READY board=m5stack-core-basic backend=floating-poi
+@@ -128,6 +128,15 @@ sed 's/^ERR draw failed i=0$/READY board=m5stack-core-basic backend=floating-poi
  grep -v '^RUN scn=\|^END n=[1-9]' "$m5fail" >"$tmp/m5only.log"
  # Other ERR lines outside a block.
  sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/otherr.log"
-+# A refused rerun of a configuration that has a valid block: cut off, or with a
-+# checksum that changes.
-+sqrt=$(grep 'RUN scn=k_sqrt sqrt=off' "$frdm")
-+{ cat "$frdm"; printf '%s\n' "$sqrt"; } >"$tmp/recut.log"
-+{ cat "$frdm"; printf '%s\nEND n=25\n' "$sqrt" | sed '/ i=9 /s/fnv=00000001/fnv=00000002/'; } >"$tmp/refnv.log"
 +# The firmware stops when no block is open.
 +{ cat "$frdm"; echo PANIC; } >"$tmp/panicend.log"
 +{ cat "$m5"; echo 'PANIC src/main.rs:1'; } >"$tmp/m5panicend.log"
@@ -20,9 +15,9 @@ diff --git a/hardware/measure-tables-selftest.sh b/hardware/measure-tables-selft
 +sed 's/^READY .*/READY frdm-mcxa153/' "$m5" >"$tmp/m5asfrdm.log"
 +{ cat "$frdm"; echo 'READY board=m5stack-core-basic backend=floating-point'; } >"$tmp/readyend.log"
  
- # Every awk on the machine, through an `awk` early in PATH.
- awks=()
-@@ -166,7 +180,7 @@ for a in "${awks[@]}"; do
+ # NUL bytes (serial noise), before the last RUN line of the line block and
+ # inside its lit=371, which is the value the table prints.
+@@ -346,7 +355,7 @@ for a in "${awks[@]}"; do
  
      # --------------------------------------------------------------------- M5
      run "M5" 0 "${t[@]}" "$m5"
@@ -31,14 +26,10 @@ diff --git a/hardware/measure-tables-selftest.sh b/hardware/measure-tables-selft
      has "tft row" '| M5Stack Core Basic | k_line | renderer | tft | 24 | 4111.5 | 4100 | 23 | aaaa0000 |  |'
      has "shape row" '| M5Stack Core Basic | k_rect | platform (renderer none) | math | 24 | 8011.5 | 8000 | 23 | bbbb0000 |  |'
      has "keep, ESP32" '- keep: M5Stack k_sqrt ESP32Platform vs math: gain 49.43%'
-@@ -294,6 +308,26 @@ for a in "${awks[@]}"; do
-     run "the same log with LF" 1 "${t[@]}" "$tmp/barecr-lf.log"
-     if cmp -s "$tmp/out" "$tmp/barecr"; then pass "bare CR and LF agree"; else fail "bare CR and LF differ"; fi
+@@ -618,6 +627,22 @@ for a in "${awks[@]}"; do
+     run "refused rerun repaired" 0 "${t[@]}" "$tmp/p-cleared.log"
+     has "the refusal stays in the notes" 'the lit value changes within the block (0, 9)'
  
-+    # ----------------------------------------- a refused rerun of a valid block
-+    run "rerun without END" 1 "${t[@]}" "$tmp/recut.log"
-+    run "rerun with a changing checksum" 1 "${t[@]}" "$tmp/refnv.log"
-+
 +    # ----------------------------------------------- a fault outside a block
 +    run "PANIC after all blocks" 1 "${t[@]}" "$tmp/panicend.log"
 +    has "PANIC after all blocks: warning" '- WARNING: the firmware panicked at '

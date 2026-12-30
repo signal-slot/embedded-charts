@@ -32,13 +32,13 @@ diff --git a/hardware/run-selftest.sh b/hardware/run-selftest.sh
 +{ cat "$log"; block off; echo 'OK opt sin=on'; echo END; block on; echo 'END n=3'; } >"$tmp/noend-opt.log"
 +{ cat "$log"; echo 'ERR unknown scenario'; echo END; } >"$tmp/refused.log"
 +{ echo 'READY board=frdm-mcxa153 backend=floating-point'; cat "$ref"; } >"$tmp/backend.ref"
+ # A NUL byte, as a serial line can deliver one, behind the last field of every RUN line.
+ sed 's/lit=[0-9]*/&\x00/' "$log" >"$tmp/nul.log"
  # The reference itself is a valid log.
- cp "$ref" "$tmp/ref.log"
- 
 @@ -124,6 +144,27 @@ for a in "${awks[@]}"; do
+         '^check frdm-mcxa153: 3 match, 0 bad' \
+         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/legacy.log" "$ref"
      if grep -q 'NOREF' "$tmp/out"; then fail "[$a] legacy RUN line reported as NOREF"; fi
-     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
-         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
 +    # broken <name> <log> <pattern>: exit 1 with that line.
 +    broken() {
 +        expect "[$a] check: $1" 1 "$3" env PATH="$p" "$run" check frdm-mcxa153 "$tmp/$2.log" "$ref"
@@ -60,6 +60,6 @@ diff --git a/hardware/run-selftest.sh b/hardware/run-selftest.sh
 +    expect "[$a] check: another backend only warns" 0 \
 +        '^WARN backend=micromath \(reference floating-point\)$' \
 +        env PATH="$p" "$run" check frdm-mcxa153 "$log" "$tmp/backend.ref"
- done
- # Core Basic: a serial log with boot noise and real microsecond timings.
- cbfix_log=$fix/m5stack-core-basic.log
+     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
+         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
+     expect "[$a] check: NUL at the end of a RUN line" 0 '^check frdm-mcxa153: 3 match, 0 bad' \

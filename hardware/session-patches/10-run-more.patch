@@ -1,0 +1,243 @@
+diff --git a/hardware/run.sh b/hardware/run.sh
+--- a/hardware/run.sh
++++ b/hardware/run.sh
+@@ -62,6 +62,8 @@ Run mode (<board> <command...>):
+   6. Stops probe-rs (it never exits on its own) or closes the serial port, and
+      detaches the adapter (sudo usbip detach -p <port>). This also happens on
+      errors and Ctrl-C.
++  A run that failed, a wrong number of runs (run <n>, reps=<n>) or a restart of
++  the firmware between or during the commands gives a message and a non-zero exit.
+   Progress and errors go to stderr, so `run.sh <board> std > board.log` keeps
+   only the protocol lines.
+ 
+@@ -93,11 +95,17 @@ Check mode (check <board> <logfile> [<reference-file>]):
+     - a PANIC or HARDFAULT line
+     - "ERR draw failed", or any ERR line between a RUN line and its END
+     - RUN lines without their END (or END n=<n>)
++    - a READY or RUN line that names another board
++    - a RUN line whose cycles=, us= or stack= is not a plain number from 1 to
++      4294967295 (or "-")
++  and from a reference that has no RUN line, is cut off (no END) or holds
++  measured times (then it is a board log, not the host reference).
+   Any other ERR line answers a command that the firmware refused before it ran
+   anything. It is printed as "WARN refused command: ..." and does not change
+   the exit status; send the corrected command. "WARN backend=<log> (reference
+   <ref>)" says that a READY line of the log names another math backend than
+-  the reference; that does not change the exit status either.
++  the reference; that does not change the exit status either. Nor do the WARN
++  lines for a log without a "READY board=" line and for one with several boots.
+   Needs no board; only bash, coreutils and awk (and cargo without a reference
+   file).
+ 
+@@ -240,6 +248,11 @@ check_mode() {
+             die "the host reference failed"
+     fi
+     clean <"$log" >"$tmp/log"
++    # With an empty reference, awk would take the log for the reference.
++    if ! grep -q '^RUN ' "$tmp/ref"; then
++        echo "ERROR the reference has no RUN line"
++        exit 1
++    fi
+ 
+     LC_ALL=C awk -v board="$board" '
+     function parse(line, f,    i, n, kv, eq) {
+@@ -268,11 +281,17 @@ check_mode() {
+         sub(/ i=.*/, "", cfg)
+         return lastboard || cfg != lastcfg || f["i"] + 0 <= lasti
+     }
+-    BEGIN { nf = split("name kind n radius ok draw fnv lit", field, " ") }
++    BEGIN {
++        nf = split("name kind n radius ok draw fnv lit", field, " ")
++        nt = split("cycles us stack", timed, " ")
++    }
+     FNR == NR {
+         if (backend($0) != "") refbackend = backend($0)
++        if ($1 == "END") refend = 1
+         if ($1 == "RUN") {
++            refend = 0
+             parse($0, r)
++            if (r["cycles"] r["us"] ~ /[0-9]/) reftime = 1
+             if (!("name" in r) || !("board" in r)) next
+             nm = r["name"]
+             if (!(nm in have)) { order[++nref] = nm; have[nm] = 1 }
+@@ -287,6 +306,10 @@ check_mode() {
+         printf "WARN backend=%s (reference %s)\n", backend($0), refbackend
+         warned[backend($0)] = 1
+     }
++    /^READY board=/ {
++        boots++
++        if ($2 != "board=" board) error("the log is of another board: " $0)
++    }
+     $1 == "PANIC" || $1 == "HARDFAULT" { error("the firmware stopped: " $0); open = "" }
+     $1 == "ERR" {
+         if (open != "" || /^ERR draw failed/) error("failed run: " $0)
+@@ -304,10 +327,15 @@ check_mode() {
+         sub(/ i=.*/, "", lastcfg)
+         lasti = b["i"] + 0
+         if (!("board" in b)) next   # legacy RUN line without chart-bench fields
+-        nm = ("name" in b) ? b["name"] : "(none)"
++        nm = (b["name"] != "") ? b["name"] : "(none)"
+         nlog++
+-        if (("board" in b) && b["board"] != board)
+-            printf "WARN %s board=%s (checking against %s)\n", nm, b["board"], board
++        if (b["board"] != board)
++            error(nm " board=" b["board"] " (checking against " board ")")
++        for (i = 1; i <= nt; i++) {
++            v = b[timed[i]]
++            if (v != "-" && (v !~ /^[0-9]+$/ || v + 0 < 1 || v + 0 > 4294967295))
++                error(nm " has an impossible " timed[i] "=" v)
++        }
+         if (!(nm in have)) { print "NOREF " nm; bad++; next }
+         seen[nm] = 1
+         out = ""
+@@ -320,10 +348,14 @@ check_mode() {
+     }
+     END {
+         if (nref == 0) { print "ERROR the reference has no RUN line"; exit 1 }
++        if (!refend) error("the reference is cut off: no END after its last RUN line")
++        if (reftime) error("the reference holds measured times: it is a board log")
+         for (i = 1; i <= nref; i++)
+             if (!(order[i] in seen)) { print "MISSING " order[i]; bad++; missing++ }
+         unfinished()
+         if (nlog == 0) error("the log has no RUN line")
++        else if (!boots) print "WARN no \"READY board=\" line: the log does not say which math backend ran"
++        if (boots > 1) print "WARN the log has " boots " boots: right only if you started the firmware that often"
+         printf "check %s: %d match, %d bad (%d missing), %d errors\n", board, good, bad, missing, errors
+         exit (bad > 0 || errors > 0) ? 1 : 0
+     }' "$tmp/ref" "$tmp/log"
+@@ -338,10 +370,13 @@ reader_pid=
+ work=
+ # The line of the last END seen; a fault below it belongs to the current boot.
+ last_end=
++ready= # the READY lines of the latest boot, once seen
+ 
+ cleanup() {
+     local rc=$?
+-    trap - EXIT INT TERM
++    trap - EXIT
++    # A second Ctrl-C must not stop the cleanup before the detach.
++    trap '' INT TERM HUP
+     stop_session
+     stop_reader
+     exec 3>&- 4>&-
+@@ -349,7 +384,7 @@ cleanup() {
+         cp "$work/raw" "$RUN_RAWLOG" || true
+     fi
+     if [ "$attached_here" = 1 ] && [ "${RUN_KEEP_ATTACHED:-0}" != 1 ]; then
+-        detach || true
++        detach || say "NOT detached: run '$SUDO $USBIP port' and '$SUDO $USBIP detach -p <port>'"
+     fi
+     [ -n "$work" ] && rm -rf "$work"
+     exit "$rc"
+@@ -401,8 +436,9 @@ attach() {
+         return
+     fi
+     say "attaching $adapter: $SUDO $USBIP attach -r $adapter -b $RUN_BUSID"
+-    "$SUDO" "$USBIP" attach -r "$adapter" -b "$RUN_BUSID" || die "usbip attach failed"
++    # Before the attach: Ctrl-C during it must still detach what it attached.
+     attached_here=1
++    "$SUDO" "$USBIP" attach -r "$adapter" -b "$RUN_BUSID" || die "usbip attach failed"
+     for _ in $(seq 100); do
+         found=$(usbip_lookup)
+         [ -n "$found" ] && [ -e "$RUN_SYSFS/bus/usb/devices/${found#* }" ] && break
+@@ -459,7 +495,9 @@ build() {
+     [ -n "$feats" ] && args+=(--features "$feats")
+     say "building: (cd ${crate#"$repo"/} && $CARGO ${args[*]})"
+     # The crate's .cargo/config.toml (target, runner) applies only from inside it.
+-    (cd "$crate" && "$CARGO" "${args[@]}") || die "build failed"
++    # The target directory is set, so that the image below is the one just built
++    # and not an old one, whatever CARGO_TARGET_DIR or cargo's configuration says.
++    (cd "$crate" && CARGO_TARGET_DIR=$crate/target "$CARGO" "${args[@]}") || die "build failed"
+     elf=$crate/target/$triple/release/$bin
+     [ -f "$elf" ] || die "no image at $elf"
+ }
+@@ -542,6 +580,54 @@ send_line() {
+     fi
+ }
+ 
++# Whether the output stops inside an END line: "END n=25" can arrive in pieces.
++end_arriving() {
++    local last
++    last=$(tail -c 64 "$work/raw" | LC_ALL=C tr '\r\000' '\n '; echo x)
++    [[ ${last##*$'\n'} == *END* ]]
++}
++
++# Reports a bad answer; the session goes on, but the script exits 1.
++bad_answers=0
++bad_answer() {
++    say "BAD: $*"
++    bad_answers=$((bad_answers + 1))
++}
++
++# Judges the answer to command $1 (its lines on stdin).
++judge_answer() {
++    local cmd=$1 answer line want
++    answer=$(cat)
++    line=$(grep -m 1 '^ERR draw failed\|^RUN .* ok=0 ' <<<"$answer" || true)
++    [ -z "$line" ] || bad_answer "'$cmd': a draw failed: $line"
++    line=$(grep -m 1 '^ERR ' <<<"$answer" || true)
++    case $line in
++    '' | 'ERR draw failed'*) ;;
++    *) say "warning: '$cmd' was refused: $line" ;;
++    esac
++    # A character lost on the way to the board can change the count.
++    if [[ $cmd =~ ^run\ +([0-9]+)$ ]] && [ -z "$line" ]; then
++        want=$((10#${BASH_REMATCH[1]}))
++        line=$(tail -n 1 <<<"$answer")
++        [ "$line" = "END n=$want" ] || bad_answer "'$cmd' was answered with '$line'"
++    elif [[ $cmd =~ \ reps=([0-9]+)( |$) ]]; then
++        want=$((10#${BASH_REMATCH[1]}))
++        line=$(grep '^RUN board=' <<<"$answer" | grep -v -m 1 " reps=$want " || true)
++        [ -z "$line" ] || bad_answer "'$cmd' ran another number of repetitions: $line"
++    fi
++}
++
++# Dies if the firmware started again after clean line $1: its settings are lost.
++# Only if this boot's READY was seen; else it may still have to come.
++check_restart() {
++    [ -n "$ready" ] || return 0
++    local line
++    line=$(awk -v from="$1" 'NR > from && /^READY board=/ { print; exit }' "$work/clean")
++    [ -n "$line" ] || return 0
++    sed -n "$(($1 + 1)),\$p" "$work/clean"
++    die "the firmware restarted: $line"
++}
++
+ # Sends one command and prints its lines up to and including END.
+ run_command() {
+     local cmd=$1 before start end fault
+@@ -557,8 +643,11 @@ run_command() {
+         if [ -n "$fault" ] && { [ -z "$end" ] || [ "$fault" -lt "$end" ]; }; then
+             die_on_fault "$((before + 1))" "$fault"
+         fi
+-        if [ -n "$end" ]; then
++        check_restart "${last_end:-$before}"
++        if [ -n "$end" ] && ! end_arriving; then
++            clean <"$work/raw" >"$work/clean" # the rest may have come just now
+             sed -n "$((before + 1)),${end}p" "$work/clean"
++            judge_answer "$cmd" < <(sed -n "$((before + 1)),${end}p" "$work/clean")
+             last_end=$end
+             return 0
+         fi
+@@ -657,7 +746,7 @@ run_mode() {
+ 
+     # The latest boot: the last run of consecutive READY lines, from its last
+     # board= line on (an earlier boot's lines are not printed).
+-    local ready named
++    local named
+     ready=$(awk '
+         /^READY/ { if (!open || / board=/) n = 0; open = 1; line[++n] = $0; next }
+         { open = 0 }
+@@ -677,9 +766,12 @@ run_mode() {
+     # A fault can follow the last END. Look while the session is up (the rest
+     # of a HARDFAULT line can still arrive) and again after it has ended.
+     check_after_end
++    # Ctrl-C while the session ends must not leave probe-rs or the board attached.
++    trap '' INT TERM HUP
+     stop_session
+     stop_reader
+     check_after_end
++    [ "$bad_answers" = 0 ] || exit 1
+ }
+ 
+ # ---------------------------------------------------------------------- main
