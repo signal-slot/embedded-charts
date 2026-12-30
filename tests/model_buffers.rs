@@ -624,10 +624,7 @@ mod streaming {
         window: Window,
         /// `MemoryStats::peak_usage`: it lasts as long as the statistics.
         stats_peak: usize,
-        /// Left out: `bounds` after a push with `auto_scale` off, until a push
-        /// with it on, a `clear` or a reset. The documentation does not say
-        /// what they are then.
-        bounds_known: bool,
+        /// Those of the window with `auto_scale` on, `None` with it off.
         bounds: Option<Bounds>,
         config: StreamingConfig,
     }
@@ -637,7 +634,6 @@ mod streaming {
             Self {
                 window: Window::default(),
                 stats_peak: 0,
-                bounds_known: true,
                 bounds: None,
                 config,
             }
@@ -650,18 +646,27 @@ mod streaming {
             }
             self.window.push(p, capacity);
             self.stats_peak = self.stats_peak.max(self.window.points.len() * POINT_BYTES);
-            self.bounds_known = self.config.auto_scale;
-            if self.config.auto_scale {
-                self.bounds = scan(self.window.points.iter());
-            }
+            self.update_bounds();
             Ok(())
+        }
+
+        fn update_config(&mut self, config: StreamingConfig) {
+            self.config = config;
+            self.update_bounds();
+        }
+
+        fn update_bounds(&mut self) {
+            self.bounds = if self.config.auto_scale {
+                scan(self.window.points.iter())
+            } else {
+                None
+            };
         }
 
         /// The documentation of `clear` does not mention the metrics; that it
         /// resets them is taken from the code.
         fn clear(&mut self) {
             self.window = Window::default();
-            self.bounds_known = true;
             self.bounds = None;
         }
     }
@@ -675,14 +680,12 @@ mod streaming {
         assert_eq!(buffer.is_empty(), len == 0, "is_empty");
         assert_eq!(buffer.capacity(), N, "capacity");
 
-        if model.bounds_known {
-            let bounds = visible(buffer.bounds());
-            assert!(
-                same_bounds(bounds, model.bounds),
-                "bounds {bounds:?}, model {:?}",
-                model.bounds
-            );
-        }
+        let bounds = visible(buffer.bounds());
+        assert!(
+            same_bounds(bounds, model.bounds),
+            "bounds {bounds:?}, model {:?}",
+            model.bounds
+        );
 
         let memory = buffer.memory_stats();
         assert_eq!(memory.total_allocated, N * POINT_BYTES, "total_allocated");
@@ -728,7 +731,7 @@ mod streaming {
                 }
                 BufferOp::UpdateConfig(config) => {
                     buffer.update_config(config);
-                    model.config = config;
+                    model.update_config(config);
                 }
                 BufferOp::ResetWithConfig(config) => {
                     buffer.reset_with_config(config);

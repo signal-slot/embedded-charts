@@ -458,8 +458,9 @@ fn colors(list: &str) -> Vec<Rgb565> {
 
 /// Most colours are CSS colours, which the source names, or from the Tailwind
 /// CSS palette (`3b82f6` is its blue-500, `48bb78` and `f56565` are from its
-/// version 1). `fdfdfd`, `fff8f0`, `0d0d0d`, `404040` and `dc267f` are in
-/// neither list and are taken from the source.
+/// version 1). `fff8f0`, `0d0d0d`, `404040`, `dc267f` and the colours chosen for
+/// contrast (`e74194`, `009ade`, `312e46`, `009ace`, `ef5531`, `c57100`,
+/// `8c7594` and `ad7d00`) are in neither list and are taken from the source.
 #[test]
 fn the_built_in_themes_have_their_named_colours() {
     // background, primary, secondary, text, grid, accent, success, warning, error
@@ -474,11 +475,11 @@ fn the_built_in_themes_have_their_named_colours() {
         ),
         (
             Theme::vibrant(),
-            "fffbeb ec4899 0ea5e9 1e293b fed7aa a855f7 10b981 f56565 dc267f",
+            "fffbeb e74194 009ade 1e293b fed7aa a855f7 10b981 f56565 dc267f",
         ),
         (
             Theme::pastel(),
-            "fdfdfd 93c5fd fca5a5 4b5563 f3f4f6 c4b5fd a7f3d0 fed7aa fecaca",
+            "312e46 93c5fd fca5a5 f3f4f6 4b5563 c4b5fd a7f3d0 fed7aa fecaca",
         ),
         (
             Theme::nature(),
@@ -486,11 +487,11 @@ fn the_built_in_themes_have_their_named_colours() {
         ),
         (
             Theme::ocean(),
-            "f0f8ff 1e90ff 00bfff 191970 e6e6fa 48d1cc 20b2aa ffd700 dc143c",
+            "f0f8ff 1e90ff 009ace 191970 e6e6fa 48d1cc 20b2aa ffd700 dc143c",
         ),
         (
             Theme::sunset(),
-            "fff8f0 ff6347 ffa500 8b4513 ffe4c4 ff1493 ffd700 ff8c00 b22222",
+            "fff8f0 ef5531 c57100 8b4513 ffe4c4 ff1493 ffd700 ff8c00 b22222",
         ),
         (
             Theme::cyberpunk(),
@@ -498,11 +499,11 @@ fn the_built_in_themes_have_their_named_colours() {
         ),
         (
             Theme::minimal(),
-            "fafafa 374151 6b7280 1f2937 f1f5f9 6366f1 10b981 f59e0b ef4444",
+            "fafafa 374151 8c7594 1f2937 f1f5f9 6366f1 10b981 f59e0b ef4444",
         ),
         (
             Theme::retro(),
-            "f5f5dc cd5c5c daa520 8b4513 deb887 a0522d 6b8e23 ff8c00 b22222",
+            "f5f5dc cd5c5c ad7d00 8b4513 deb887 a0522d 6b8e23 ff8c00 b22222",
         ),
     ];
     for (t, expected) in themes {
