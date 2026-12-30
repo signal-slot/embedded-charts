@@ -24,7 +24,7 @@ A production-ready, high-performance chart library for embedded systems and reso
 ## 🎨 Visual Showcase
 
 ### Professional Theme Collection
-![Theme Showcase - All Themes](docs/assets/theme_showcase_-_all_themes.png)
+![Theme Showcase - All Themes](https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/theme_showcase_-_all_themes.png)
 *Complete collection of professional color themes optimized for different display types and use cases*
 
 ### Chart Type Gallery
@@ -32,33 +32,33 @@ A production-ready, high-performance chart library for embedded systems and reso
   <table>
     <tr>
       <td align="center">
-        <img src="docs/assets/line_chart_example.png" width="280" alt="Line Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/line_chart_example.png" width="280" alt="Line Chart"/>
         <br><b>Line Charts</b><br><sub>One series per draw, markers, area filling</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/temperature_over_time_-_smooth_curve.png" width="280" alt="Smooth Curve Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/temperature_over_time_-_smooth_curve.png" width="280" alt="Smooth Curve Chart"/>
         <br><b>Smooth Curve Charts</b><br><sub>Cubic spline, Catmull-Rom, Bezier interpolation</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/bar_chart_example.png" width="280" alt="Bar Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/bar_chart_example.png" width="280" alt="Bar Chart"/>
         <br><b>Bar Charts</b><br><sub>Vertical/horizontal, stacked support</sub>
       </td>
     </tr>
     <tr>
       <td align="center">
-        <img src="docs/assets/pie_chart_example.png" width="280" alt="Pie Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/pie_chart_example.png" width="280" alt="Pie Chart"/>
         <br><b>Pie Charts</b><br><sub>Full circles, custom colors, professional styling</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/donut_chart_examples_-_storage_usage.png" width="280" alt="Donut Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/donut_chart_examples_-_storage_usage.png" width="280" alt="Donut Chart"/>
         <br><b>Donut Charts</b><br><sub>Hollow centers, percentage-based sizing, embedded-optimized</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/basic_gauge_chart.png" width="280" alt="Gauge Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/basic_gauge_chart.png" width="280" alt="Gauge Chart"/>
         <br><b>Gauge Charts</b><br><sub>Semicircle/full circle, threshold zones, line or arrow needle</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif" width="280" alt="Scatter Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif" width="280" alt="Scatter Chart"/>
         <br><b>Scatter Charts</b><br><sub>Bubble charts, collision handling</sub>
       </td>
     </tr>
@@ -70,11 +70,11 @@ A production-ready, high-performance chart library for embedded systems and reso
   <table>
     <tr>
       <td align="center">
-        <img src="docs/assets/v0.3.0/gradient_showcase.png" width="380" alt="Gradient Fills"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/v0.3.0/gradient_showcase.png" width="380" alt="Gradient Fills"/>
         <br><b>Gradient Fills & Patterns</b><br><sub>Linear/radial gradients, pattern fills, optimized rendering</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/v0.3.0/dashboard_layouts.gif" width="380" alt="Dashboard Layouts"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/v0.3.0/dashboard_layouts.gif" width="380" alt="Dashboard Layouts"/>
         <br><b>Dashboard Composition</b><br><sub>Grid layouts, flexible positioning, responsive design</sub>
       </td>
     </tr>
@@ -87,21 +87,21 @@ A production-ready, high-performance chart library for embedded systems and reso
   <table>
     <tr>
       <td align="center">
-        <img src="docs/assets/streaming_animation_demo.gif" width="300" alt="Streaming Animation"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/streaming_animation_demo.gif" width="300" alt="Streaming Animation"/>
         <br><b>Real-time Streaming</b><br><sub>Live data updates with smooth animations</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/iot_sensor_dashboard.gif" width="300" alt="IoT Dashboard"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/iot_sensor_dashboard.gif" width="300" alt="IoT Dashboard"/>
         <br><b>IoT Sensor Dashboard</b><br><sub>Multi-sensor real-time monitoring</sub>
       </td>
     </tr>
     <tr>
       <td align="center">
-        <img src="docs/assets/production_ready_demo_-_auto_redraw.gif" width="300" alt="Production Demo Animation"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/production_ready_demo_-_auto_redraw.gif" width="300" alt="Production Demo Animation"/>
         <br><b>Production Auto-Redraw</b><br><sub>Real-time production monitoring with automatic updates</sub>
       </td>
       <td align="center">
-        <img src="docs/assets/system_dashboard.gif" width="300" alt="System Dashboard"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/system_dashboard.gif" width="300" alt="System Dashboard"/>
         <br><b>System Monitoring</b><br><sub>Comprehensive system metrics visualization</sub>
       </td>
     </tr>
@@ -111,7 +111,7 @@ A production-ready, high-performance chart library for embedded systems and reso
 ### 🔄 Real-time Data Streaming with Ring Buffers
 
 <div align="center">
-  <img src="docs/assets/ring_buffer_demo.gif" width="600" alt="Ring Buffer Real-time Demo"/>
+  <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/ring_buffer_demo.gif" width="600" alt="Ring Buffer Real-time Demo"/>
   <br><b>High-Performance Ring Buffer</b><br>
   <sub>Real-time data streaming with chronological ordering, moving averages, and buffer visualization</sub>
 </div>
@@ -189,7 +189,7 @@ This README describes the unreleased version in this repository. The following d
 
 - The `heatmap`, `box-plot`, `error-bars` and `interaction` features do not exist.
 - The data aggregation, theme and error handling examples do not compile.
-- Bare-metal builds need the `no_std` feature, which always selects `floating-point`. So the `line,integer-math` and `basic-charts,fixed-point` feature sets shown under [Math backend selection](#math-backend-selection) do not build for a microcontroller.
+- Bare-metal builds need the `no_std` feature, which always selects `floating-point`. So the `line,integer-math` and `basic-charts,fixed-point` feature sets shown under [Math backend selection](https://github.com/signal-slot/embedded-charts#math-backend-selection) do not build for a microcontroller.
 
 For the released version, see [docs.rs/embedded-charts/0.4.0](https://docs.rs/embedded-charts/0.4.0).
 
@@ -478,7 +478,7 @@ fn aggregate_large_dataset<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> Ch
 
 The crate is `no_std` whenever the `std` feature is off, so you do not need the `no_std` feature to build for bare metal. `no_std` is only an alias that enables the `floating-point` (micromath) backend. The error types implement `core::error::Error` without any feature; only `AxisScale::Custom` needs `alloc` (or `std`).
 
-No global allocator is required. With `default-features = false` and the `no_std` feature the crate never references the `alloc` crate, so a bare-metal binary links without `#[global_allocator]` (this was broken in 0.3.0, see [#50](https://github.com/signal-slot/embedded-charts/issues/50)). CI links an allocator-free binary for `thumbv6m-none-eabi` to guard this (see [`tests/no-alloc-link`](tests/no-alloc-link)).
+No global allocator is required. With `default-features = false` and the `no_std` feature the crate never references the `alloc` crate, so a bare-metal binary links without `#[global_allocator]` (this was broken in 0.3.0, see [#50](https://github.com/signal-slot/embedded-charts/issues/50)). CI links an allocator-free binary for `thumbv6m-none-eabi` to guard this (see [`tests/no-alloc-link`](https://github.com/signal-slot/embedded-charts/tree/main/tests/no-alloc-link)).
 
 ```toml
 [dependencies]
@@ -834,7 +834,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 - flash = `.text` + `.rodata`; static RAM = `.data` + `.bss`. `.vector_table` and `.boot2` are listed separately and not counted in flash.
 - Static RAM does not include stack or heap use at runtime.
 - On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
-- The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
+- The maintainer's separate on-board measurements on other boards are in [hardware/README.md](https://github.com/signal-slot/embedded-charts/blob/main/hardware/README.md).
 - Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `77ce6f9` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
 
 | example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
@@ -861,10 +861,10 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 ## 📚 Documentation & Resources
 
 - 📖 [API Documentation](https://docs.rs/embedded-charts) - Complete API reference
-- 🎯 [Examples Collection](examples/) - 20+ working examples
-- 🔄 [Changelog](docs/CHANGELOG.md) - Version history and updates
-- 🤝 [Contributing Guide](docs/CONTRIBUTING.md) - How to contribute
-- 🛡️ [Robustness inventory](docs/ROBUSTNESS.md) - Entry points, adversarial inputs and how they are tested
+- 🎯 [Examples Collection](https://github.com/signal-slot/embedded-charts/tree/main/examples) - 20+ working examples
+- 🔄 [Changelog](https://github.com/signal-slot/embedded-charts/blob/main/docs/CHANGELOG.md) - Version history and updates
+- 🤝 [Contributing Guide](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md) - How to contribute
+- 🛡️ [Robustness inventory](https://github.com/signal-slot/embedded-charts/blob/main/docs/ROBUSTNESS.md) - Entry points, adversarial inputs and how they are tested
 
 ### Example Categories
 - **Basic Charts**: Simple chart creation and styling
@@ -877,13 +877,13 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 We welcome contributions! The library is actively maintained with:
 
 - ✅ **Test suite**: 87.6 % line coverage (`cargo llvm-cov --all-features`, doctests not counted; measured 2026-12-22 at commit `d47c9e2`)
-- ✅ **CI/CD pipeline**: the `Gate` workflow runs fmt, clippy, tests, MSRV, bare-metal builds and the sweeps below on every pull request and push to `main`; the `Nightly` workflow runs the examples, the math backends with `basic-charts` and `advanced-charts` and the other longer checks (see [docs/CI.md](docs/CI.md)). CI does not test each chart with each math backend: `scripts/feature_sweep.sh --quick` (a blocking check whose logs are kept on failure) takes each feature alone, and each chart feature except `pie` with only one of `libm-math`, `fixed-point`, `integer-math` or `cordic-math`, in turn; it runs clippy and tests on the host and clippy for two thumb targets. The gate also runs `feature_pairs.sh --quick`, `no_alloc_check.sh`, `msrv_sweep.sh --quick`, `rustdoc_sweep.sh --quick`, `target_sweep.sh --quick` (no backend beside the chart features) and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](docs/CONTRIBUTING.md#feature-combinations) to run them locally
+- ✅ **CI/CD pipeline**: the `Gate` workflow runs fmt, clippy, tests, MSRV, bare-metal builds and the sweeps below on every pull request and push to `main`; the `Nightly` workflow runs the examples, the math backends with `basic-charts` and `advanced-charts` and the other longer checks (see [docs/CI.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/CI.md)). CI does not test each chart with each math backend: `scripts/feature_sweep.sh --quick` (a blocking check whose logs are kept on failure) takes each feature alone, and each chart feature except `pie` with only one of `libm-math`, `fixed-point`, `integer-math` or `cordic-math`, in turn; it runs clippy and tests on the host and clippy for two thumb targets. The gate also runs `feature_pairs.sh --quick`, `no_alloc_check.sh`, `msrv_sweep.sh --quick`, `rustdoc_sweep.sh --quick`, `target_sweep.sh --quick` (no backend beside the chart features) and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#feature-combinations) to run them locally
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
 
 To contribute:
 1. Check existing [issues](https://github.com/signal-slot/embedded-charts/issues)
-2. Read the [Contributing Guide](docs/CONTRIBUTING.md)
+2. Read the [Contributing Guide](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md)
 3. Submit a pull request with tests and documentation
 
 ## 🏆 Project Status
@@ -899,14 +899,14 @@ This library is **production-ready** and actively used in:
 - **Memory Safety**: No unsafe code, comprehensive testing
 - **Performance**: Optimized for resource-constrained environments
 - **Compatibility**: Maintained compatibility with embedded-graphics ecosystem
-- **Policies**: MSRV and public-dependency policy in [docs/POLICY.md](docs/POLICY.md)
+- **Policies**: MSRV and public-dependency policy in [docs/POLICY.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/POLICY.md)
 
 ## 📄 License
 
 This project is dual-licensed under either of:
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or [apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0))
-- MIT License ([LICENSE-MIT](LICENSE-MIT) or [opensource.org/licenses/MIT](http://opensource.org/licenses/MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/signal-slot/embedded-charts/blob/main/LICENSE-APACHE) or [apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0))
+- MIT License ([LICENSE-MIT](https://github.com/signal-slot/embedded-charts/blob/main/LICENSE-MIT) or [opensource.org/licenses/MIT](http://opensource.org/licenses/MIT))
 
 at your option.
 
@@ -921,6 +921,6 @@ at your option.
 <div align="center">
   <b>Ready to create beautiful charts in your embedded project?</b><br>
   <a href="https://docs.rs/embedded-charts">📖 Read the Docs</a> |
-  <a href="examples/">🎯 Try Examples</a> |
+  <a href="https://github.com/signal-slot/embedded-charts/tree/main/examples">🎯 Try Examples</a> |
   <a href="https://github.com/signal-slot/embedded-charts/issues">💬 Get Help</a>
 </div>

@@ -132,10 +132,10 @@ When evaluating benchmarks for embedded deployment:
 
 1. **Target Architecture**: Results on x86_64 may differ from ARM Cortex-M
 2. **Memory Constraints**: Host type sizes are only a first hint; for stack use see
-   [`docs/STACK_AND_DRAW_CALLS.md`](../docs/STACK_AND_DRAW_CALLS.md) (drawing) and
-   [`docs/STACK_DATA_PATHS.md`](../docs/STACK_DATA_PATHS.md) (data, animation, interaction)
+   [`docs/STACK_AND_DRAW_CALLS.md`](https://github.com/signal-slot/embedded-charts/blob/main/docs/STACK_AND_DRAW_CALLS.md) (drawing) and
+   [`docs/STACK_DATA_PATHS.md`](https://github.com/signal-slot/embedded-charts/blob/main/docs/STACK_DATA_PATHS.md) (data, animation, interaction)
 3. **Real-time Requirements**: Criterion does not report a worst case; measure on the target
-   (see [`hardware/README.md`](../hardware/README.md))
+   (see [`hardware/README.md`](https://github.com/signal-slot/embedded-charts/blob/main/hardware/README.md))
 4. **Feature Selection**: Test with your specific feature combination
 
 ## Adding New Benchmarks
@@ -164,7 +164,7 @@ To add a new benchmark:
 ## CI Integration
 
 Which benchmarks CI runs, when, and which artifacts it uploads is described in
-[`docs/BENCHMARK_TRACKING.md`](../docs/BENCHMARK_TRACKING.md). CI does not compare
+[`docs/BENCHMARK_TRACKING.md`](https://github.com/signal-slot/embedded-charts/blob/main/docs/BENCHMARK_TRACKING.md). CI does not compare
 against a baseline; use Criterion's `--save-baseline` / `--baseline` locally.
 
 ## Optimization Workflow
