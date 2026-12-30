@@ -204,6 +204,9 @@ where
     type Data = crate::data::series::StaticDataSeries<Point2D, 256>;
     type Config = ChartConfig<C>;
 
+    // Inlined into the caller, where the compiler can see which options the
+    // chart was built with. The drawing itself is behind `draw_sized`.
+    #[inline(always)]
     fn draw<D>(
         &self,
         data: &Self::Data,
@@ -226,42 +229,95 @@ where
         // the viewport: cut everything there.
         let target = &mut target.clipped(&clip_area(viewport));
 
-        // Handle case with only one point (can't interpolate)
-        if data.len() == 1 {
-            let points = data.as_slice();
-            return draw_curve(&self.base_chart, points, points, config, viewport, target);
-        }
-
-        // The series for the interpolated points lives in the frame of
-        // `draw_sized`: size it to the curve. It is chosen before
-        // interpolating, so that no curve is interpolated or drawn twice.
-        let points = data.as_slice();
-        if interpolated_len(points, &self.interpolation_config) <= SHORT_CURVE {
-            draw_sized::<SHORT_CURVE, C, _>(
+        // Decided here, where the compiler can still see how the chart was
+        // built: the copy that no chart of a program needs is not linked.
+        let style = self.base_chart.style();
+        if self.base_chart.has_axes_or_grid() || style.fill_area || style.markers.is_some() {
+            draw_points::<false, C, _>(
                 &self.base_chart,
                 self.interpolation_config.interpolation_type,
                 self.interpolation_config.subdivisions,
                 self.interpolation_config.tension,
                 self.interpolation_config.closed,
-                points,
+                data.as_slice(),
                 config,
                 viewport,
                 target,
             )
         } else {
-            // The limit: a longer curve fails here with `MemoryFull`.
-            draw_sized::<256, C, _>(
+            draw_points::<true, C, _>(
                 &self.base_chart,
                 self.interpolation_config.interpolation_type,
                 self.interpolation_config.subdivisions,
                 self.interpolation_config.tension,
                 self.interpolation_config.closed,
-                points,
+                data.as_slice(),
                 config,
                 viewport,
                 target,
             )
         }
+    }
+}
+
+/// Draw a chart of one or more `points`; `PLAIN` if it has no axes, grid, area
+/// or markers.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_points<const PLAIN: bool, C, D>(
+    base: &LineChart<C>,
+    interpolation_type: InterpolationType,
+    subdivisions: u32,
+    tension: f32,
+    closed: bool,
+    points: &[Point2D],
+    config: &ChartConfig<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
+    D: DrawTarget<Color = C>,
+{
+    if points.len() == 1 {
+        // Nothing to interpolate, and no line: only the rest of the chart.
+        return draw_curve::<PLAIN, C, D>(base, points, points, config, viewport, target);
+    }
+
+    // The series for the interpolated points lives in the frame of
+    // `draw_sized`: size it to the curve. It is chosen before interpolating,
+    // so that no curve is interpolated or drawn twice.
+    let interpolation = InterpolationConfig {
+        interpolation_type,
+        subdivisions,
+        tension,
+        closed,
+    };
+    if interpolated_len(points, &interpolation) <= SHORT_CURVE {
+        draw_sized::<SHORT_CURVE, PLAIN, C, D>(
+            base,
+            interpolation_type,
+            subdivisions,
+            tension,
+            closed,
+            points,
+            config,
+            viewport,
+            target,
+        )
+    } else {
+        // The limit: a longer curve fails here with `MemoryFull`.
+        draw_sized::<256, PLAIN, C, D>(
+            base,
+            interpolation_type,
+            subdivisions,
+            tension,
+            closed,
+            points,
+            config,
+            viewport,
+            target,
+        )
     }
 }
 
@@ -301,13 +357,53 @@ fn interpolated_len(points: &[Point2D], config: &InterpolationConfig) -> usize {
         .saturating_add(1)
 }
 
+/// Passes everything on to the target it wraps, under a type of its own.
+///
+/// Gives a plain chart its own copy of the line chart's drawing code. That copy
+/// then has a single caller, so the compiler inlines it there, sees that the
+/// options are unset and leaves their code out.
+struct Plain<'a, D>(&'a mut D);
+
+impl<D: DrawTarget> Dimensions for Plain<'_, D> {
+    fn bounding_box(&self) -> Rectangle {
+        self.0.bounding_box()
+    }
+}
+
+impl<D: DrawTarget> DrawTarget for Plain<'_, D> {
+    type Color = D::Color;
+    type Error = D::Error;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        self.0.draw_iter(pixels)
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Self::Color>,
+    {
+        self.0.fill_contiguous(area, colors)
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
+        self.0.fill_solid(area, color)
+    }
+
+    fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
+        self.0.clear(color)
+    }
+}
+
 /// Interpolate `points` into a series of `N` points and draw it.
 ///
 /// Kept out of line so that each series is only in the frame of its own size,
 /// and not in that of the single-point path.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn draw_sized<const N: usize, C, D>(
+fn draw_sized<const N: usize, const PLAIN: bool, C, D>(
     base: &LineChart<C>,
     interpolation_type: InterpolationType,
     subdivisions: u32,
@@ -333,7 +429,7 @@ where
         closed,
     };
     interpolate_into(points, &interpolation, &mut curve_data)?;
-    draw_curve(
+    draw_curve::<PLAIN, C, D>(
         base,
         curve_data.as_slice(),
         points,
@@ -349,7 +445,7 @@ where
 /// Out of line: one copy for every size of the series. The axes and grid stay
 /// borrowed.
 #[inline(never)]
-fn draw_curve<C, D>(
+fn draw_curve<const PLAIN: bool, C, D>(
     base: &LineChart<C>,
     curve: &[Point2D],
     points: &[Point2D],
@@ -364,23 +460,33 @@ where
     // The base style, except that the line is not smoothed again, its width is
     // limited as in the builder, and an area without a fill color is filled
     // with the line color.
-    let style = LineChartStyle {
+    let mut style = LineChartStyle {
         line_width: base.style().line_width.clamp(1, 10),
         fill_color: Some(base.style().fill_color.unwrap_or(base.style().line_color)),
         smooth: false,
         ..*base.style()
     };
 
-    // No effect: the margins no longer depend on this. The call keeps `line.rs`
-    // free of a dead-code warning until the method is removed there.
-    let _ = base.has_axes_or_grid();
+    if !PLAIN {
+        return LineView {
+            chart: base,
+            style: &style,
+            margins: &config.margins,
+        }
+        .draw(curve, points, config, viewport, target);
+    }
 
+    // Already so. Said again for the compiler, which cannot see it from here;
+    // likewise a chart without axes and grid stands in for `base`.
+    style.fill_area = false;
+    style.markers = None;
+    let bare = LineChart::new();
     LineView {
-        chart: base,
+        chart: &bare,
         style: &style,
         margins: &config.margins,
     }
-    .draw(curve, points, config, viewport, target)
+    .draw(curve, points, config, viewport, &mut Plain(target))
 }
 
 /// Write the points [`CurveInterpolator::interpolate`](crate::math::interpolation::CurveInterpolator::interpolate) would return for
