@@ -41,6 +41,12 @@ errorbarsonly = ["solo"]
 legendbuilder16 = ["solo"]
 compactbuilder8 = ["solo"]
 panelcustomgrid = ["solo"]
+line32 = ["solo"]
+line32panel = ["solo"]
+curve16own = ["solo"]
+curve16panel = ["solo"]
+dashboard2x2own = ["solo"]
+dashboard2x2panel = ["solo"]
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
