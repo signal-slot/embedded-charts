@@ -10,13 +10,13 @@ with 24 KiB (24576 bytes) of RAM. The details are in two dated records:
 
 One draw into a 128x64 `BinaryColor` frame buffer, rounded up to the next
 0.5 KiB. Measured with [`scripts/stack_usage_charts.sh`][script] at commit
-`369eb8a`, target `thumbv8m.main-none-eabi`, rustc 1.101.0 (release,
+`0c53160`, target `thumbv8m.main-none-eabi`, rustc 1.101.0 (release,
 `opt-level = "s"`, LTO, `floating-point` backend, QEMU 8.2.2).
 
 | Chart (what was drawn) | Approximate peak |
 |---|---:|
 | Line chart, 32 points (for comparison) | 4.0 KiB |
-| Gauge: semicircle with threshold zones | 2.0 KiB |
+| Gauge: semicircle with threshold zones | 3.0 KiB |
 | Scatter, 32 points | 4.0 KiB |
 | Stacked bars, 3 layers x 6, data returned by value | 36.0 KiB |
 | Stacked lines, 3 layers x 16, data returned by value | 36.0 KiB |
@@ -49,8 +49,8 @@ Filled in place, filling and building still peaked at about 19.5 KiB, so on a
 (`add_layer` still takes each series by value.)
 
 **Values that live on the stack.** In the scatter scenario the series and the
-chart value are most of a 3192-byte frame ([record][draw], commit `b89f979`).
-A chart draws from a `&` reference, so build the
+chart value are most of a 3192-byte frame (the script with `--frames 40`,
+commit `0c53160`). A chart draws from a `&` reference, so build the
 chart once, keep one series, and refill it (second sample below) instead of
 making new ones in deeper functions. Moving a value to a `static` takes it off
 the stack but not out of RAM: budget it as static RAM.
@@ -65,23 +65,32 @@ point). Where you can choose the capacity (`HeatmapData`, `BoxPlotData`,
 
 **By-value data methods.** With animations, `value_at` on an animated 256-point
 series peaked at 12664 bytes and `value_into`, which writes into your own
-series, at 8512 (rustc 1.100.1; [record][data]).
+series, at 8512 (`scripts/stack_usage_data.sh`, commit `0c53160`, rustc
+1.101.0; method in the [record][data]). The pipeline sizes above are from the
+same run.
 
 **Long curves.** A curve has `(points - 1) * subdivisions + 1` interpolated
 points (open curve; default 8 subdivisions). Up to 128 it uses a smaller
-buffer: 121 points took 5260 bytes, 129 took 6284 (earlier commits;
-[record][draw]). Use up to 16 points, or lower `subdivisions`.
+buffer: 121 points (16 data points) took 5244 bytes, 129 (17) took 6268
+(commit `0c53160`; for 129 the `curve16` scenario was edited temporarily to
+17 points). Use up to 16 points, or lower `subdivisions`.
 
 **Extra parts.** For a 32-point line chart, the grid added most: 4992 bytes
 against 3724 without it. Axes alone gave 3952, a `DefaultLegend` alone 3832,
 all three 5048 (same run as the table). These rows, and the table's line chart
-row, are from one image; do not compare them with the table's legend row. For
-`StandardLegend` and `StandardLegendBuilder` see the current figures in the
-[record][draw].
+row, are from one image; do not compare them with the table's legend row.
 
-**Math backend.** It hardly matters: the five backends differed by at most
-180 bytes, with `fixed-point` adding the most (rustc 1.100.1, commit
-`016a373`). Choose it for other reasons.
+**Legend builder chains.** Without a chart, a 3-entry `StandardLegend` took
+1796 bytes from `StandardLegendBuilder` and 1960 from `StandardLegend::new`
+with `add_entry`. Long chains are different: 16 entries in one builder chain
+took 22388 bytes, nearly all of a 24 KiB part, against 2064 with `add_entry`
+(that one from a temporary edit of the `legendbuilder16` scenario). An 8-entry
+`CompactLegendBuilder` chain took 3088 bytes. For many `StandardLegend`
+entries, use `add_entry`. (Same run as the table.)
+
+**Math backend.** It hardly matters: across the script's scenarios the five
+backends differed by at most 32 bytes, on the gauge and dashboard ones
+(`--backend`, commit `0c53160`, rustc 1.101.0). Choose it for other reasons.
 
 ## Samples
 
