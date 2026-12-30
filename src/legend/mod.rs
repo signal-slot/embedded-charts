@@ -555,15 +555,24 @@ where
 
     let n = size as i32;
     let row = |y| marker_row(marker.shape, n, y);
-    if marker.filled {
-        symbol::fill_rows(origin, n, color, target, row)
-    } else if marker.shape == MarkerShape::Circle {
-        symbol::fill_rows(origin, n, color, target, |y| {
-            symbol::circle_outline_row(n, y)
-        })
-    } else {
-        symbol::fill_rows(origin, n, color, target, |y| outline_row(n, y, row))
-    }
+    let circle = marker.shape == MarkerShape::Circle;
+    // One `fill_rows` for all three kinds of rows: each instance of it is a few
+    // hundred bytes of flash. The two-span rows are padded with `None`, which
+    // changes neither the runs nor the order of the fills.
+    symbol::fill_rows(origin, n, color, target, |y| {
+        if marker.filled {
+            widen(row(y))
+        } else if circle {
+            widen(symbol::circle_outline_row(n, y))
+        } else {
+            outline_row(n, y, row)
+        }
+    })
+}
+
+/// `row` with four empty spans after it, the width of [`outline_row`].
+fn widen([first, second]: symbol::Row) -> [Option<(i32, i32)>; 6] {
+    [first, second, None, None, None, None]
 }
 
 /// Columns of row `y` covered by a filled `n` x `n` marker. Like the custom
