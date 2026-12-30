@@ -1505,9 +1505,10 @@ const MAX_SEGMENT_STEP: f32 = 30.0;
 /// a whole turn each.
 const MAX_ARC_SEGMENTS: u32 = 60 + 8 * 120;
 
-/// Arc end points an [`ArcPoints`] keeps, 4 bytes each: the default gauge has
+/// Arc end points an [`ArcPoints`] keeps on a ring of radius 127 or less, 2
+/// bytes each; half as many, of 4 bytes, on a larger one. The default gauge has
 /// 124 (61 of the background and 63 of its three zones).
-const MAX_ARC_POINTS: usize = 128;
+const MAX_ARC_POINTS: usize = 256;
 
 /// Columns of the mask that collects one line segment's pixels.
 const MASK_COLUMNS: u32 = 32;
@@ -1607,36 +1608,60 @@ impl ArcStroke {
 /// sine and a cosine, in software on a Cortex-M.
 ///
 /// The points of all strokes are numbered through in drawing order (their
-/// slots) and computed when first asked for. Those from slot
-/// [`MAX_ARC_POINTS`] on, or too far out for `i16`, are computed every time.
+/// slots) and computed when first asked for. Those that find no room (see
+/// [`MAX_ARC_POINTS`]), or are too far out for the type they are kept in, are
+/// computed every time.
 struct ArcPoints<'a> {
     center: Point,
     radius: u32,
-    /// Offsets from the centre by slot, [`Self::EMPTY`] where not known.
-    offsets: &'a mut [(i16, i16); MAX_ARC_POINTS],
+    /// Offsets from the centre by slot, [`Self::EMPTY`] where not known: x and
+    /// y as the two `i8` halves of one entry where the radius fits in `i8`, as
+    /// two entries otherwise.
+    offsets: &'a mut [i16; MAX_ARC_POINTS],
 }
 
 impl ArcPoints<'_> {
-    /// Not an offset that is kept.
-    const EMPTY: (i16, i16) = (i16::MIN, i16::MIN);
+    /// Not the (first) entry of an offset that is kept.
+    const EMPTY: i16 = i16::MIN;
 
     /// End point `k` of `stroke`, which is the one with number `slot`.
     ///
     /// Not inlined, as [`ArcStroke::point`].
     #[inline(never)]
     fn get(&mut self, stroke: &ArcStroke, k: u32, slot: u32) -> Point {
-        let kept = self.offsets.get_mut(slot as usize);
-        if let Some(&mut (x, y)) = kept {
-            if (x, y) != Self::EMPTY {
-                return self.center + Point::new(x.into(), y.into());
+        let near = self.radius <= i8::MAX as u32;
+        let at = if near { slot } else { slot * 2 } as usize;
+        if let Some(&kept) = self.offsets.get(at) {
+            if kept != Self::EMPTY {
+                let (x, y) = if near {
+                    let [x, y] = kept.to_le_bytes();
+                    (i32::from(x as i8), i32::from(y as i8))
+                } else {
+                    // `at` is even here and the table's length is, too.
+                    let y = self.offsets.get(at + 1).copied().unwrap_or(0);
+                    (kept.into(), y.into())
+                };
+                return self.center + Point::new(x, y);
             }
         }
         let point = stroke.point(self.center, self.radius, k);
         let offset = point - self.center;
-        if let (Some(kept), Ok(x), Ok(y)) = (kept, i16::try_from(offset.x), i16::try_from(offset.y))
-        {
-            // Were this `EMPTY` itself, the point would be computed again.
-            *kept = (x, y);
+        // Were the first entry `EMPTY` itself, the point would be computed
+        // again.
+        if near {
+            if let (Some(kept), Ok(x), Ok(y)) = (
+                self.offsets.get_mut(at),
+                i8::try_from(offset.x),
+                i8::try_from(offset.y),
+            ) {
+                *kept = i16::from_le_bytes([x as u8, y as u8]);
+            }
+        } else if let (Some([kept_x, kept_y]), Ok(x), Ok(y)) = (
+            self.offsets.get_mut(at..at + 2),
+            i16::try_from(offset.x),
+            i16::try_from(offset.y),
+        ) {
+            (*kept_x, *kept_y) = (x, y);
         }
         point
     }
@@ -3107,6 +3132,43 @@ mod tests {
                             "r={radius} {degrees} deg: ({dx}, {dy}), true ({x}, {y})"
                         );
                     }
+                }
+            }
+        }
+
+        /// [`ArcPoints`] gives the points of [`ArcStroke::point`] whether it
+        /// has kept them or not, on both sides of the radius where an offset
+        /// takes two entries and past the end of the table.
+        #[test]
+        fn test_arc_points_are_kept_unchanged() {
+            let center = Point::new(-7, 300);
+            for radius in [0, 28, 126, 127, 128, 129, 1000, MAX_SEGMENT_RADIUS] {
+                let stroke = ArcStroke {
+                    start: -90.0,
+                    step: 1.25,
+                    segments: 299,
+                    width: 1,
+                    background: true,
+                };
+                let mut offsets = [ArcPoints::EMPTY; MAX_ARC_POINTS];
+                let mut points = ArcPoints {
+                    center,
+                    radius,
+                    offsets: &mut offsets,
+                };
+                for pass in 0..3 {
+                    for k in 0..=stroke.segments {
+                        assert_eq!(
+                            points.get(&stroke, k, k),
+                            stroke.point(center, radius, k),
+                            "radius {radius}, point {k}, pass {pass}"
+                        );
+                    }
+                }
+                // Every place is used, but for the backends whose points may
+                // leave the circle.
+                if ACCURATE_TRIG {
+                    assert!(offsets.iter().all(|&kept| kept != ArcPoints::EMPTY));
                 }
             }
         }
