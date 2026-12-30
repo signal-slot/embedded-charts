@@ -2,15 +2,18 @@
 # Collects the changelog entries from the commit messages of a range, for a
 # release.
 #
-# Usage: scripts/changelog_entries.sh [--no-ids] START
+# Usage: scripts/changelog_entries.sh [--no-ids]
+#        scripts/changelog_entries.sh [--no-ids] START
 #        scripts/changelog_entries.sh [--no-ids] FROM..TO
+#        scripts/changelog_entries.sh [--no-ids] FROM TO
 #
-# START is short for START..HEAD. The range holds what `git log FROM..TO` lists,
+# Without a start, it is the last release tag (v*) that HEAD contains. START is
+# short for START..HEAD, and FROM TO is the same as FROM..TO. The range holds what `git log FROM..TO` lists,
 # so the start commit itself is left out. Run it in the repository whose history
 # is to be read. It changes no file.
 #
 # Choosing the start commit: it is the commit of the previous release. With a
-# release tag, that is the tag (`git tag --list 'v*'`). Without one, take the
+# release tag, that is the tag, which is the default. Without one, take the
 # first commit that this prints, with the previous version filled in:
 #
 #   git log --reverse --format='%h %ad %s' -G'^version = "0.4.0"' -- Cargo.toml
@@ -20,7 +23,9 @@
 #
 # An entry starts at a line that is exactly "Changelog:" or
 # "Changelog (breaking):" and holds Markdown bullets. It ends at the next such
-# line, at the trailers (Co-Authored-By: and the like) or with the message. The
+# line, at the trailers (Co-Authored-By: and the like), at the "* " line with
+# which a squash merge starts the next commit (after a blank line, in an entry
+# of "- " bullets) or with the message. The
 # lines that git adds there ("(cherry picked from commit ...)", "---------",
 # "# Conflicts:") are left out too. Markers, trailers and revert lines in a
 # code block are not read.
@@ -36,6 +41,8 @@
 #    a warning when it stands right below the text of the entry.
 #  - A "Word-word:" trailer that does not end in "-by:" or "-Id:" and stands
 #    right below the last bullet, with no blank line, stays in the entry.
+#
+# The messages of merge commits are not read.
 #
 # Entries go to stdout as Markdown: the breaking ones first, then the others by
 # the commit type of the subject, the oldest first. The comment above each entry
@@ -61,7 +68,7 @@ set -euo pipefail
 export LC_ALL=C
 
 usage() {
-  echo "usage: $0 [--no-ids] START | FROM..TO" >&2
+  echo "usage: $0 [--no-ids] [START | FROM..TO | FROM TO]" >&2
   exit 2
 }
 
@@ -75,10 +82,22 @@ if [ "${1:-}" = --no-ids ]; then
   ids=0
   shift
 fi
-[ "$#" -eq 1 ] || usage
+[ "$#" -le 2 ] || usage
+for argument in "$@"; do
+  case $argument in
+    '' | -*) usage ;;
+  esac
+done
+if [ "$#" -eq 2 ]; then
+  set -- "$1..$2"
+elif [ "$#" -eq 0 ]; then
+  git rev-parse --git-dir > /dev/null 2>&1 || die "not in a git repository"
+  tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2> /dev/null) ||
+    die "no release tag found; fetch the tags or give the start commit"
+  set -- "$tag"
+fi
 range=$1
 case $range in
-  '' | -*) usage ;;
   *...*) die "invalid range '$range': use FROM..TO, not three dots" ;;
   *..*)
     from=${range%%..*}
@@ -118,17 +137,16 @@ if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
   fi
 fi
 
-# For each commit a line "=ID", a line "M" if it is a merge, and the lines of
-# its message behind ">".
+# For each commit a line "=ID" and, unless it is a merge, the lines of its
+# message behind ">".
 : > "$work/messages"
 : > "$work/edited"
 : > "$work/breaking"
 while read -r commit _ second; do
-  git log -1 --no-show-signature --encoding=UTF-8 --format='%h %H%n%B' "$commit" -- |
+  format='%h %H%n%B'
+  [ -z "$second" ] || format='%h %H'
+  git log -1 --no-show-signature --encoding=UTF-8 --format="$format" "$commit" -- |
     sed -e '1s/^/=/' -e '1!s/^/>/' >> "$work/messages"
-  if [ -n "$second" ]; then
-    echo M >> "$work/messages"
-  fi
   # A line "E" if the commit changed the changelog.
   # --cc shows a merge only where it differs from all of its parents.
   git diff-tree --cc -p --root --no-commit-id "$commit" -- ':(top)docs/CHANGELOG.md' > "$work/diff"
@@ -286,6 +304,13 @@ breaking_list="$work/breaking" awk -v ids="$ids" '
     }
     if (dropped)
       warn("has text between \"" marker "\" and the first bullet, which is left out")
+    # The next commit of a squash merge is not part of the entry.
+    for (i = start + 1; i <= last; i++) {
+      if (line[start] ~ /^ *-/ && !(i in fenced) && line[i] ~ /^\* / && blank(line[i - 1])) {
+        last = i - 1
+        break
+      }
+    }
 
     if (breaking)
       has_breaking = 1
@@ -304,7 +329,8 @@ breaking_list="$work/breaking" awk -v ids="$ids" '
 
   # Reads the message of one commit.
   function finish(    i, open, first, breaking, bang, footer_seen, target) {
-    if (id == "")
+    # A merge commit has no lines.
+    if (id == "" || !lines)
       return
     type = "other"
     if (line[1] ~ /^[A-Za-z]+(\([^)]*\))?!?:/) {
@@ -350,7 +376,7 @@ breaking_list="$work/breaking" awk -v ids="$ids" '
     if (open)
       store(first, lines, breaking)
 
-    if (!merge && !has_breaking && (bang || footer_seen)) {
+    if (!has_breaking && (bang || footer_seen)) {
       # A commit that changed the changelog had to put its entry there.
       if (edited)
         print id > ENVIRON["breaking_list"]
@@ -382,8 +408,7 @@ breaking_list="$work/breaking" awk -v ids="$ids" '
     }
   }
 
-  /^=/ { finish(); id = substr($1, 2); full = $2; lines = 0; merge = 0; edited = 0; next }
-  /^M$/ { merge = 1; next }
+  /^=/ { finish(); id = substr($1, 2); full = $2; lines = 0; edited = 0; next }
   /^E$/ { edited = 1; next }
   {
     text = substr($0, 2)
