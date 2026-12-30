@@ -158,11 +158,15 @@ The later tables are dated by the commits they name. This is the output of
 `scripts/stack_usage_charts.sh` at b89f979 (exit 0; QEMU 8.2.2,
 `floating-point`; rustc 1.101.0). Since the edition measured at a60ec70 the
 `curve16` row changed and the two `StandardLegend` rows are new (see "Curve
-and `StandardLegendBuilder`, before and after" below).
+and `StandardLegendBuilder`, before and after" below). The `gauge` and
+`dashboard2x2` rows are the exception: they are the script's output at
+edd88b9 (rustc 1.101.0). 569b840 keeps the gauge's arc end points between
+bands, which took `gauge` from 2044 to 2596 B and `dashboard2x2` from 4396 to
+4948 B (its commit message); def4365 then added 16 B to the dashboard.
 
 | Scenario | peak (bytes) |
 |---|---:|
-| `gauge` | 2044 |
+| `gauge` | 2596 |
 | `scatter32` | 3712 |
 | `stackedbar3x6` | 36564 |
 | `stackedline3x16` | 36756 |
@@ -171,7 +175,7 @@ and `StandardLegendBuilder`, before and after" below).
 | `boxplot5` | 560 |
 | `errorbars8` | 4516 |
 | `legendaxesgrid` | 4184 |
-| `dashboard2x2` | 4396 |
+| `dashboard2x2` | 4964 |
 | `partsplain` | 3748 |
 | `legendonly` | 3824 |
 | `axesonly` | 3976 |
@@ -316,7 +320,8 @@ chart, axes, grid" column was not re-measured.
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
 "Peak after" is the value of a `scripts/stack_usage_charts.sh` run at
-016a373 with rustc 1.100.1 (QEMU emulator, not a board). The harness scoping
+016a373 with rustc 1.100.1 (QEMU emulator, not a board), except in the gauge
+and dashboard rows, which are from edd88b9 with rustc 1.101.0. The harness scoping
 f763699 had earlier lowered the error bars (-112 B), dashboard (-24 B) and
 combined legend (-716 B) rows against their 6531b89 values: it scopes the
 harness temporaries in inner blocks, a change in
@@ -324,7 +329,7 @@ harness temporaries in inner blocks, a change in
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
-| gauge (semicircle, 3 zones) | 1620 | 2092 | 1600 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373, 2044 B at 9934828. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
+| gauge (semicircle, 3 zones) | 1620 | 2596 | 2104 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373, 2044 B at 9934828. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below, which predates 569b840. 2596 B at edd88b9: 569b840 keeps the arc end points in a table on the stack |
 | scatter (32 points) | 7532 | 3696 | 2632 | measured only by this plan; `scatter.rs` was changed by another plan, and the peak fell from 7532 B to 3624 B (7ca8490; 3696 B at 016a373). The collision buffer was shrunk earlier by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG) |
 | stacked bars (3x6) | 36420 | 36564 | 19512 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
 | stacked lines/area (3x16) | 53724 | 36620 | 19568 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
@@ -333,7 +338,7 @@ harness temporaries in inner blocks, a change in
 | box plot (5 categories) | 464 | 560 | 436 | already optimal in draw calls; 496 B at 7ca8490, 560 B at 016a373 (+64 B, more than the ~50 B noise band) |
 | error bars (8 points over a line) | 4444 | 4492 | 4444 | before = e052dd3^; 4452 at 6531b89, 4340 B after -112 B from the harness scoping f763699 (not the library), 4492 B at 016a373; the chart's own frames are small (below) |
 | line + axes + grid + 3-entry legend | 4820 | 4368 | 2276 | series256 subtracted; before = earlier measurement, before the axis-line and grid-line fills (a98bfe1, 67e36b0); 4104 measured after the scoping and the parts-ELF change (4112 at 7ed242d, same within noise). The -600 B against 4712 is the harness scoping f763699 (the scenario's data, chart and legend temporaries moved into inner blocks; no library code and no scenario draw changed), not the dashed-grid fill 7ed242d, which leaves this scenario's peak and frame hash (cd32200d) unchanged: 4664 B at e15fc90 just before the scoping, 4112 B both at eba775b just before the fill and at 7ed242d, 4104 B in the last run of that edition; 4368 B at 016a373 |
-| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 4444 | n/a | `SimpleDashboard` itself is about 184 B; 7756 before the 7ca8490 re-run, which includes the scatter and gauge changes (the drop was not broken down). fa774ab (gauge stack trim) took it from 4604 to 4436 B; it reads 4444 B at f98d579 and at 016a373 |
+| dashboard 2x2 (line, scatter, gauge, heatmap) | 7780 | 4964 | n/a | `SimpleDashboard` itself is about 184 B; 7756 before the 7ca8490 re-run, which includes the scatter and gauge changes (the drop was not broken down). fa774ab (gauge stack trim) took it from 4604 to 4436 B; it read 4444 B at f98d579 and at 016a373. 4964 B at edd88b9, mainly from the gauge's arc end point table (569b840), with 16 B from def4365 |
 
 The same run also reports the parts scenarios from a second image, so the
 cost of each part can be read separately:
@@ -1134,6 +1139,91 @@ The `no_std` chart features were also built for this target with rustc
 1.88.0 (`msrv-thumbv6m`): all 17 builds passed at ecabc6f.
 `nostd-feature-sweep` reported that every feature builds alone
 and that `--all-features` builds on 1.88.0 at commit 65b0cd4.
+
+## Instructions per frame (2026-12-30)
+
+Cortex-M instructions for one draw into a 128x64 `BinaryColor` target that
+only counts calls. **All counts are emulated on QEMU; none is a time on a
+board.** They leave out flash wait states, the cycles each instruction takes
+and the display bus.
+
+```sh
+scripts/instr_count.sh                          # floating-point
+scripts/instr_count.sh --backend fixed-point
+scripts/instr_count.sh --backend integer-math
+```
+
+Method: `tests/instr-count` on `mps2-an505` (Cortex-M33 without FPU) with
+`-icount shift=0`, `opt-level = "s"`, LTO, one image per scene; SysTick ticks
+once per 50 instructions, and two draws of a scene agree within 100. Rustc
+1.101.0, QEMU 8.2.2. The scenes are described in
+[tests/instr-count/README.md](../tests/instr-count/README.md); the error bar
+scene draws the bars without a line chart.
+
+"Before" is the library at `4f19db0`, taken from that README and not
+re-measured here. "Now" was measured at `edd88b9`.
+
+Floating-point backend:
+
+| Chart | Scene | before (`4f19db0`) | now (`edd88b9`) | change |
+|---|---|---:|---:|---:|
+| gauge | `gauge` | 1,976,850 | 1,141,250 | -42 % |
+| gauge with 3 extra zones | `gauge3extra` | 2,998,450 | 2,147,850 | -28 % |
+| scatter | `scatter32` | 53,550 | 53,500 | -0.1 % |
+| stacked bars | `stackedbar3x6` | 13,450 | 13,450 | 0 % |
+| stacked lines | `stackedline3x16` | 698,800 | 698,800 | 0 % |
+| curve | `curve16` | 650,800 | 718,500 | +10 % |
+| heatmap | `heatmap8x4` | 17,050 | 13,850 | -19 % |
+| box plot | `boxplot5` | 17,050 | 16,100 | -6 % |
+| error bars | `errorbars8` | 28,600 | 23,500 | -18 % |
+| legend | `legend3` | 8,700 | 10,850 | +25 % |
+| line+axes+grid+legend | `lineaxesgridlegend` | 207,550 | 219,700 | +6 % |
+| 2x2 dashboard | `dashboard2x2` | 1,632,750 | 1,082,950 | -34 % |
+
+Fixed-point and integer-math, at `edd88b9`:
+
+| Scene | floating-point | fixed-point | integer-math |
+|---|---:|---:|---:|
+| `gauge` | 1,141,250 | 981,550 | 1,549,700 |
+| `curve16` | 718,500 | 718,500 | 718,500 |
+| `heatmap8x4` | 13,850 | 13,850 | 13,850 |
+
+The curve and the heatmap compute in `f32` under every backend, so choosing a
+non-float backend saves nothing there.
+
+### Commits behind the changes
+
+Each was measured by running the floating-point count on the commit and on its
+parent.
+
+| Commit | What it does | Instructions, parent -> commit |
+|---|---|---|
+| 569b840 (2f1bd0b on its item branch) | the gauge keeps its arc end points between bands | `gauge` 1,976,850 -> 1,141,250; `gauge3extra` 2,998,450 -> 2,147,850; `dashboard2x2` 1,632,450 -> 1,075,950 |
+| def4365 | the heatmap resolves its value range once per draw | `heatmap8x4` 16,850 -> 13,850; `dashboard2x2` 1,075,950 -> 1,075,250 |
+| f4db5fe | axis labels step the power of ten instead of recomputing it | `lineaxesgridlegend` 208,350 -> 193,850 |
+| 51fa7fe | error bars compute their axis ranges once per axis | `errorbars8` 28,600 -> 23,500 |
+| edd88b9 | the box plot computes its value range once per draw | `boxplot5` 17,050 -> 16,100 |
+| 9f964bd | axis and legend text is drawn as solid fills | `legend3` 8,750 -> 10,850; `lineaxesgridlegend` 193,850 -> 197,150 |
+| 42378a3 | a fix: line and curve data is cut at the plot area of a fixed range | `curve16` 654,150 -> 718,500; `lineaxesgridlegend` 197,150 -> 219,700; `dashboard2x2` 1,075,250 -> 1,082,950 |
+
+The remaining differences from the `4f19db0` column are at most 3,350
+instructions per row and were not traced to commits.
+
+The higher legend count comes with 3 fill calls and 41 `draw_iter` pixels
+becoming 19 fill calls and none. The counting target makes a pixel cost almost
+nothing, so these counts do not show what that saves on a display. Since
+569b840 the arc end points are no longer computed again in every band, unlike
+what the gauge note under "Per-chart notes" says (up to 128 points are kept).
+
+### Findings in code this plan does not change
+
+Both come from a study at `4f19db0` and were not re-measured.
+
+- **Curve.** For 16 data points it evaluates `spline_slope`
+  (`src/math/interpolation.rs`) 210 times, 35 % of its instructions at that
+  commit.
+- **Stacked lines.** One 128x64 frame makes 2,313 64-bit divisions, mainly in
+  `line_intersection_x` (`src/chart/stacked.rs`).
 
 ## Follow-ups for other plans
 
