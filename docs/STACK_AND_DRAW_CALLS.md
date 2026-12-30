@@ -135,6 +135,8 @@ All stack figures (not the draw-call counts) were then re-measured at
 for 016a373 below replace any earlier ones. For the error bar, legend and box
 plot rows the commits behind the differences are given under "Current stack
 peaks and causes"; for the other rows they were not all broken down.
+The section on the other math backends has since been replaced by a run at
+9934828.
 
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
@@ -182,7 +184,29 @@ The two `inplace` rows start at the draw call. Filling the data and building
 the chart before it peak at 19524 B (bars) and 19908 B (lines). Two frame
 hashes differ from those named further down: curve is `30965fd5` (230 lit
 pixels) and stacked lines is `06baf102` (3837). The two `StandardLegend`
-rows share one frame, `a619c3cf` (51 lit pixels).
+rows share one frame, `a619c3cf` (51 lit pixels). Since this run, 297ccf2
+took `legendbuilder` from 1852 to 1796 B and `legendnew` from 1988 to 1960 B
+(its commit message; rustc 1.101.0, `floating-point`).
+
+#### Grid temporary and size of chart values
+
+Measured with rustc 1.101.0, `floating-point`, on the b98f854 tree
+(`thumbv8m.main-none-eabi`; the sizes report names no commit of its own).
+
+- **Grid temporary.** `GridBuilder::build` builds the 712 B `GridSystem` by
+  value; its frame in the parts image is 1064 B. The best shape tried lowers
+  `gridonly` by 324 B and `partsall` by 320 B without moving another row on
+  1.101.0, but on rustc 1.88.0 it raises `legendaxesgrid` by 624 B and three
+  other grid rows by 112 to 360 B, and it raises rows for callers of
+  `dashed()` on both. It is **not applied**.
+- **Chart values.** `LineChart` is 1008 B, `CurveChart` 1020 B and
+  `ScatterChart` 1064 B (`BinaryColor`). `GridSystem` is 712 B of each, set or
+  not: two 324 B containers sized by the 64-position custom grid. Every
+  `ChartConfig` holds a 72 B title. A `StandardLegend` entry was 88 B (84 B
+  since 297ccf2, which made the legend 64 B smaller). The one further
+  reduction measured, tick counts stored as `u8`, saves 16 B per line, curve or
+  scatter chart and 16 B of stack on most rows (24 B on `axesonly`). It is
+  **not applied**.
 
 #### Curve and `StandardLegendBuilder`, before and after
 
@@ -258,8 +282,8 @@ Deepest path of each scenario at b89f979, from a QEMU instruction trace
 Curve went from 7060 to 6100 B mainly with cfff549 (`curve::draw_curve`
 borrows the line chart instead of copying it; 14d456c added 72 B back), and
 all five backends gave 6100 B at a88a8e8 (rustc 1.100.1). It read 6212 B at
-a60ec70 and 5260 B since e846b98 (above); the other backends were not
-re-measured after that change. Scatter went from 3624 to 3696 B with cd56fcc,
+a60ec70 and 5260 B since e846b98 (above), and all five backends gave 5260 B
+at 9934828. Scatter went from 3624 to 3696 B with cd56fcc,
 d0ebbd0, a5ed6ed and cebf07a.
 
 #### Other chart configurations
@@ -284,14 +308,6 @@ the current "legend alone" figures of committed scenarios; their harness
 differs from this one, so compare each only with itself). The "with line
 chart, axes, grid" column was not re-measured.
 
-#### Dashboard panel target
-
-A 32-point line chart in the top-left panel of a 2x2 `SimpleDashboard` peaks
-at 3692 B drawn direct and 3732 B through `PanelTarget` including `finish()`
-(+40 B, same frame; 73f6c9b, rustc 1.101.0, uncommitted harness). The harness
-frame buffer has no `fill_solid` of its own, so a display driver's may use
-more or less.
-
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
 "Peak after" is the value of a `scripts/stack_usage_charts.sh` run at
@@ -303,7 +319,7 @@ harness temporaries in inner blocks, a change in
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
-| gauge (semicircle, 3 zones) | 1620 | 2092 | 1600 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
+| gauge (semicircle, 3 zones) | 1620 | 2092 | 1600 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373, 2044 B at 9934828. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below |
 | scatter (32 points) | 7532 | 3696 | 2632 | measured only by this plan; `scatter.rs` was changed by another plan, and the peak fell from 7532 B to 3624 B (7ca8490; 3696 B at 016a373). The collision buffer was shrunk earlier by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG) |
 | stacked bars (3x6) | 36420 | 36564 | 19512 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
 | stacked lines/area (3x16) | 53724 | 36620 | 19568 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
@@ -408,45 +424,51 @@ scenarios here do not draw a smoothed `LineChart`.
 #### Stack use under the other math backends
 
 `scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
-with one math backend. All five backends were run once each on QEMU
-`mps2-an505` (an emulator, not a board) at 016a373 with rustc 1.100.1; no run
-failed. Peak stack per scenario (bytes; the parts rows come from the second,
-"parts" image of the same run).
+with one math backend. All five were run at 9934828 with rustc 1.101.0, and
+the default backend also with rustc 1.88.0 (QEMU 8.2.2, `mps2-an505`; an
+emulator, not a board). All 22 scenarios drew (`ok=true`) in every run. Peak
+stack in bytes:
+
+| Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math | 1.88.0 (floating-point) |
+|---|---:|---:|---:|---:|---:|---:|
+| `gauge` | 2044 | 2044 | 2044 | 2044 | 2044 | 2556 |
+| `scatter32` | 3712 | 3712 | 3712 | 3712 | 3712 | 3696 |
+| `stackedbar3x6` | 36564 | 36564 | 36564 | 36564 | 36564 | 36556 |
+| `stackedline3x16` | 36756 | 36756 | 36756 | 36756 | 36756 | 36740 |
+| `curve16` | 5260 | 5260 | 5260 | 5260 | 5260 | 5304 |
+| `heatmap8x4` | 464 | 464 | 464 | 464 | 464 | 464 |
+| `boxplot5` | 560 | 560 | 560 | 560 | 560 | 536 |
+| `errorbars8` | 4516 | 4516 | 4516 | 4516 | 4516 | 4544 |
+| `legendaxesgrid` | 4184 | 4184 | 4184 | 4184 | 4184 | 4472 |
+| `dashboard2x2` | 4396 | 4396 | 4396 | 4396 | 4396 | 6396 |
+| `partsplain` | 3748 | 3748 | 3748 | 3748 | 3748 | 3800 |
+| `legendonly` | 3824 | 3824 | 3824 | 3824 | 3824 | 3848 |
+| `axesonly` | 3976 | 3976 | 3976 | 3976 | 3976 | 4008 |
+| `gridonly` | 5008 | 5008 | 5008 | 5008 | 5008 | 5008 |
+| `partsall` | 5048 | 5048 | 5048 | 5048 | 5048 | 5024 |
+| `linetickgrid` | 3936 | 3936 | 3936 | 3936 | 3936 | 4376 |
+| `linedatagrid` | 3936 | 3936 | 3936 | 3936 | 3936 | 4384 |
+| `scattertickgrid` | 3984 | 3984 | 3984 | 3984 | 3984 | 4800 |
+| `stackedbarinplace` | 17496 | 17496 | 17496 | 17496 | 17496 | 17372 |
+| `stackedlineinplace` | 18184 | 18184 | 18184 | 18184 | 18184 | 18128 |
+| `legendbuilder` | 1852 | 1852 | 1852 | 1852 | 1852 | 1876 |
+| `legendnew` | 1988 | 1988 | 1988 | 1988 | 1988 | 1956 |
+| setup before the draw call, bars | 19524 | 19524 | 19524 | 19524 | 19524 | 19532 |
+| setup before the draw call, lines | 19908 | 19908 | 19908 | 19908 | 19908 | 19900 |
+
+On 1.101.0 the five backends give the same peak in every scenario. Rust 1.88.0
+differs most on `dashboard2x2` (+2000 B), `scattertickgrid` (+816), `gauge`
+(+512), `linedatagrid` (+448), `linetickgrid` (+440), `legendaxesgrid` (+288)
+and `stackedbarinplace` (-124); the other rows are within 60 B. The legend
+rows predate 297ccf2 (see "Current stack peaks and causes").
+
+Frame hashes and lit pixels agree on all five backends except for two
+scenarios, and 1.88.0 matches the `floating-point` frames:
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
-|---|---:|---:|---:|---:|---:|
-| gauge (semicircle, 3 zones) | 2092 | 2076 | 2092 | 2060 | 2092 |
-| scatter (32 points) | 3696 | 3696 | 3696 | 3696 | 3696 |
-| stacked bars (3x6) | 36564 | 36564 | 36564 | 36564 | 36564 |
-| stacked lines/area (3x16) | 36620 | 36620 | 36620 | 36620 | 36620 |
-| curve (16 points) | 6100 | 6232 | 6100 | 6100 | 6100 |
-| heatmap (8x4) | 584 | 584 | 584 | 584 | 584 |
-| box plot (5 categories) | 560 | 560 | 560 | 560 | 560 |
-| error bars (8 points) | 4492 | 4632 | 4492 | 4492 | 4492 |
-| line + axes + grid + legend | 4368 | 4368 | 4368 | 4368 | 4368 |
-| dashboard 2x2 | 4444 | 4428 | 4444 | 4412 | 4444 |
-| parts: line chart alone | 3756 | 3936 | 3756 | 3756 | 3756 |
-| parts: line + legend only | 4032 | 4032 | 4032 | 4032 | 4032 |
-| parts: line + axes only | 3960 | 3984 | 3960 | 3952 | 3960 |
-| parts: line + grid only | 5008 | 5008 | 5008 | 5008 | 5008 |
-| parts: line + axes + grid + legend | 5048 | 5048 | 5048 | 5048 | 5048 |
-
-The backends differ by at most 180 B. `integer-math` and `libm-math` match
-`floating-point` on every scenario. `cordic-math` is never higher: it is 32 B
-lower on the gauge and dashboard and 8 B lower on the parts axes-only one.
-`fixed-point` adds at most +180 B, on the parts line-alone scenario (+4.8%),
-+140 B on error bars (+3.1%), +132 B on the curve (+2.2%) and +24 B on the
-parts axes-only one; on the gauge and dashboard it is 16 B *below*
-`floating-point`. The frame hashes do not all agree. The gauge frame hash
-is *not* the same on all five backends: `floating-point` `b08b2c61` (677 lit
-pixels), `libm-math` and `integer-math` `b85952d8` (674), `fixed-point`
-`37969f45` (657) and `cordic-math` `b9a54fdd` (667). The dashboard hash is
-`918a1b9a` under `floating-point` and `libm-math`, `cfa33ea6` under
-`fixed-point`, `5a2a927a` under `cordic-math` and `dd0c75ae` under
-`integer-math`. The curve differs under `integer-math` (`407da36c`) from the
-other four (`30965fd5`), and `integer-math` also renders the line-based parts
-and combined scenarios with its own rounding. Scatter, the stacked charts,
-heatmap, box plot and error bars have the same frame hash on all five.
+|---|---|---|---|---|---|
+| `gauge` | `b08b2c61` / 677 | `37969f45` / 657 | `b85952d8` / 674 | `b9a54fdd` / 667 | `b85952d8` / 674 |
+| `dashboard2x2` | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `5a2a927a` / 1094 | `918a1b9a` / 1100 |
 
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
@@ -682,12 +704,12 @@ own values, so a per-pixel fallback cannot hide in any of them.
   later band repeats, cbe359b), an arc end point's sine and cosine are
   computed about 4.3 times as often as in 0.4.0, and the needle's strokes
   are rasterised into their per-band mask about twice per band; the QEMU gauge scenario peaks at 2092 B on
-  `floating-point` (at 016a373), against 1620 B for the 0.4.0 Line-segment drawing,
+  `floating-point` at 016a373 (2044 B at 9934828), against 1620 B for the 0.4.0 Line-segment drawing,
   2044 B for the ring-span stage, 2260 B at gauge-exact-arcs and 2268 B
   before fa774ab. fa774ab inlines the arc-stroke walk into the band loop and
   makes the mask-to-cache copy, the segment check, the background fill and
   the needle's span fallback separate calls (`fixed-point` and `cordic-math`:
-  2292 -> 2084 B). The peak path on `floating-point` is 1080 B `draw_gauge`
+  2292 -> 2084 B). The 2092 B peak path on `floating-point` (f98d579) was 1080 B `draw_gauge`
   (scenario function, with the chart inlined; it holds the builder and chart
   copies) -> 48 B `GaugeChart::draw` -> 472 B `draw_arc_segments` (456 B
   under `fixed-point`, 440 B under `cordic-math`) -> 208 B `segment_mask` -> 192 B
@@ -826,6 +848,61 @@ Bar, stacked bars, pie, gauge, heatmap, box plot, error bars, legend, axes and
 grid already sent no non-text pixels through `draw_iter` in a panel (the
 `panel-draw-iter-audit` of this plan).
 
+#### What the wrapper costs
+
+**CPU time (host figures; they say nothing about a device).** Microseconds per
+draw, median of 7 interleaved rounds, at b47a98d (`da28336` on its branch),
+default bench profile, a 156x116 panel on 320x240 Rgb565. The benchmark is not
+committed, and its report records no rustc version (the measurement machines'
+stable is 1.101.0).
+
+| Case | counting target: direct | wrapped | RAM frame buffer: direct | wrapped |
+|---|---:|---:|---:|---:|
+| flat line | 0.696 | 1.052 | 0.799 | 1.072 |
+| 45 degree line | 0.386 | 0.721 | 0.440 | 1.643 |
+| area-filled line | 30.72 | 51.09 | 33.99 | 63.69 |
+| scatter | 1.038 | 1.107 | 2.788 | 2.827 |
+| gauge | 62.36 | 63.36 | 63.83 | 65.50 |
+
+**Stack.** Peak bytes at b98f854, rustc 1.101.0, `floating-point` (QEMU,
+`mps2-an505`; uncommitted harness), the top-left 63x31 panel of a 2x2
+`SimpleDashboard` on a 128x64 one-bit frame buffer. Wrapped includes
+`finish()`; the frames are the same as direct.
+
+| Chart | no own `fill_solid`: direct | wrapped | own `fill_solid`: direct | wrapped |
+|---|---:|---:|---:|---:|
+| plain line, 32 points | 3684 | 3716 | 3676 | 3720 |
+| line with area fill, 32 points | 3940 | 3972 | 3932 | 3976 |
+| curve, 16 points | 5092 | 5116 | 5092 | 5192 |
+| scatter, solid connections, 32 points | 3852 | 3900 | 3852 | 3900 |
+| stacked line 3x16, from the draw call | 18184 | 18264 | 18224 | 18304 |
+| gauge, radius 12 | 1500 | 1556 | 1500 | 1556 |
+
+The wrapper adds 24 to 100 B. The five backends give the same area-fill row;
+on rustc 1.88.0 it reads 3992 -> 4032 B (4000 -> 4032 B with an own fill).
+
+**`.text`.** A plain 32-point line chart at b98f854, rustc 1.101.0, `opt-level`
+s, LTO, `codegen-units = 1`, `floating-point`; bytes added by the wrapper:
+
+| Target | no own `fill_solid` | own `fill_solid` |
+|---|---:|---:|
+| `thumbv6m-none-eabi` | +548 | +540 |
+| `thumbv7em-none-eabihf` | +464 | +472 |
+
+The stack and `.text` figures predate b47a98d, which made the wrapper faster.
+Its commit message gives the further cost: 0 to 80 B more stack for a line
+chart through the wrapper, and 124 to 540 B more `.text` with LTO on
+`thumbv6m` (an area-filled line).
+
+**When it does not pay:**
+
+- The display is backed by a frame buffer in RAM: there is no bus
+  transaction to save, only CPU time to lose.
+- The chart already sends solid fills (gauge, scatter circles, bars, heatmap).
+- The line runs near 45 degrees and has hardly any runs to join.
+- The driver already joins the pixels of a `draw_iter` call; see
+  [DISPLAYS.md](DISPLAYS.md) and measure your chart.
+
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
 Run from the repository root; every line printed `ok` at 6531b89.
@@ -880,6 +957,22 @@ These were found while measuring and are not changed by this plan.
   span fill (found by `diagnose-pie5-frame`). It has been re-pinned on
   main (10cfc9f) and the test passes at 6531b89. Any further pie change
   needs another re-pin; `pie.rs` belongs to #709.
+- **Direct fills in `LineChart` (needs `src/chart/line.rs`).** A patch draws
+  horizontal and vertical segments and area-fill columns with `fill_solid`, so
+  line and curve charts drawn direct in a dashboard panel send no axis-aligned
+  stroke through `draw_iter` (up to 7072 pixels a panel before), with identical
+  frames; it also moves pins in five test files. It was proven on b98f854;
+  `line.rs` has changed since, so re-run the proof and the pins.
+- **Grid builder (needs `src/grid/builder.rs`).** Moving the fields straight
+  into `GridSystem`, with a separate path for `dashed()`, lowers `gridonly` by
+  324 B and `partsall` by 320 B on rustc 1.101.0; not recommended, because it
+  raises other rows on 1.88.0 and for `dashed()` callers (see "Grid temporary
+  and size of chart values").
+- **Tick counts as `u8` (needs `src/axes/ticks.rs`).** Saves 16 B per line,
+  curve or scatter chart value and 16 B of stack on most rows; run the
+  non-float backends before landing it. Larger reductions of chart values
+  change the public API (for example borrowed custom-grid positions in
+  `src/grid/`, about 496 B per chart), which is for the v1.0.0 API review.
 - **Dashboard panel wrapper.** `study-dashboard` found the dashboard panel
   files were not compiled and not used on the measured path. They have
   been removed (2aff5b5, cd28c61). `PanelTarget` (above) is a later,
