@@ -1,0 +1,165 @@
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index d6da097..2306715 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -672,6 +672,12 @@ where
+             + self.style.collision_detection.min_distance as u64)
+             .min(1 << 30);
+ 
++        // Points this far apart on one axis never collide: no backend's
++        // square root comes out below the longer side.
++        if dx as u64 >= min_distance || dy as u64 >= min_distance {
++            return false;
++        }
++
+         // Close points use the `Number` backend (its results are pinned by
+         // `tests/scatter_collision_baseline.rs`); 20 keeps the squares inside
+         // every backend (`integer-math` scales by 1000). Further apart,
+@@ -786,26 +792,7 @@ where
+                     .map_err(|_| ChartError::RenderingError)?;
+             }
+             PointShape::Cross => {
+-                let stroke_style = PrimitiveStyle::with_stroke(point_style.color, 2);
+-                let half_size = radius as i32;
+-
+-                // Vertical line
+-                Line::new(
+-                    Point::new(center.x, center.y - half_size),
+-                    Point::new(center.x, center.y + half_size),
+-                )
+-                .into_styled(stroke_style)
+-                .draw(target)
+-                .map_err(|_| ChartError::RenderingError)?;
+-
+-                // Horizontal line
+-                Line::new(
+-                    Point::new(center.x - half_size, center.y),
+-                    Point::new(center.x + half_size, center.y),
+-                )
+-                .into_styled(stroke_style)
+-                .draw(target)
+-                .map_err(|_| ChartError::RenderingError)?;
++                fill_cross(center, radius as i32, point_style.color, target)?;
+             }
+             PointShape::X => {
+                 let stroke_style = PrimitiveStyle::with_stroke(point_style.color, 2);
+@@ -1315,7 +1302,10 @@ where
+         // the whole series onto the stack.
+         let points = data.as_slice();
+         if let Some(data_bounds) = data_bounds {
+-            if self.style.collision_detection.enabled {
++            // `CollisionStrategy::None` keeps every point where it is, so it
++            // needs neither the checks nor the buffer.
++            let collisions = &self.style.collision_detection;
++            if collisions.enabled && collisions.strategy != CollisionStrategy::None {
+                 self.draw_with_collisions(points, &data_bounds, chart_area, target)?;
+             } else {
+                 self.draw_streaming(points, &data_bounds, chart_area, target)?;
+@@ -1656,12 +1646,22 @@ impl<D: DrawTarget> DrawTarget for DashedSegment<'_, D> {
+         let (from, (dx, dy), phase) = (self.from, self.delta, self.phase as i64);
+         let length = self.length.max(1) as i64;
+         let Dashes { on, period } = self.dashes;
++        // The 32-bit forms of `length` and `phase`; `short` below them the
++        // 32-bit division gives the same quotient and remainder, and needs no
++        // 64-bit division routine per pixel.
++        let short = (i32::MAX / 2) as i64;
++        let fits = length <= short && phase <= short && period <= short as u32;
+         let on_dash = move |Pixel(p, _): &Pixel<D::Color>| {
+             // Projection on the segment; only pixels of drawn segments get
+             // here, and those are short enough for this not to overflow.
+             let dot = (p.x as i64 - from.x as i64) * dx + (p.y as i64 - from.y as i64) * dy;
+-            let along = dot * (SUBPIXELS * SUBPIXELS) as i64 / length;
+-            (phase + along).rem_euclid(period as i64) < on as i64
++            let scaled = dot * (SUBPIXELS * SUBPIXELS) as i64;
++            if fits && scaled.unsigned_abs() <= short as u64 {
++                let along = scaled as i32 / length as i32;
++                (phase as i32 + along).rem_euclid(period as i32) < on as i32
++            } else {
++                (phase + scaled / length).rem_euclid(period as i64) < on as i64
++            }
+         };
+         self.target.draw_iter(pixels.into_iter().filter(on_dash))
+     }
+@@ -1702,6 +1702,26 @@ fn offset_inside(at: i32, offset: u32, start: i32, length: u32) -> i32 {
+     }
+ }
+ 
++/// Fill the two arms of a cross marker, 2 pixels wide: the pixels of a
++/// vertical and then a horizontal `Line` with that stroke.
++///
++/// Kept out of line, like [`draw_star`].
++#[inline(never)]
++fn fill_cross<C, D>(center: Point, half_size: i32, color: C, target: &mut D) -> ChartResult<()>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    for arm in [Point::new(0, half_size), Point::new(half_size, 0)] {
++        if let Some(rect) = crate::chart::axis_line::axis_line_rect(center - arm, center + arm, 2) {
++            target
++                .fill_solid(&rect, color)
++                .map_err(|_| ChartError::RenderingError)?;
++        }
++    }
++    Ok(())
++}
++
+ /// Draw a star marker and its border; see [`PointShape::Star`].
+ ///
+ /// Kept out of line so that its locals do not add to the stack frame that
+@@ -1864,10 +1884,17 @@ fn floor_mul_div(t: u32, m: i32, d: u32) -> i32 {
+     if factor == 0 {
+         return 0;
+     }
++    // Most markers are small enough for the product to fit: one division.
+     let (mut quotient, mut rest) = (0u32, 0u32);
++    let mut bits = u32::BITS - factor.leading_zeros();
++    if let Some(product) = t.checked_mul(factor) {
++        quotient = product / d;
++        rest = product - quotient * d;
++        bits = 0;
++    }
+     // Long division of `t * factor`, one bit of `factor` at a time. The leading
+     // zero bits are skipped: they would leave `quotient` and `rest` at 0.
+-    for bit in (0..u32::BITS - factor.leading_zeros()).rev() {
++    for bit in (0..bits).rev() {
+         quotient <<= 1;
+         rest <<= 1;
+         if rest >= d {
+diff --git a/tests/dashboard_panel_target_charts.rs b/tests/dashboard_panel_target_charts.rs
+index 70a899e..0876361 100644
+--- a/tests/dashboard_panel_target_charts.rs
++++ b/tests/dashboard_panel_target_charts.rs
+@@ -314,10 +314,10 @@ mod scatter {
+         );
+     }
+ 
++    /// Cross markers are two fills each: the panel has nothing to join.
+     #[test]
+-    fn cross_markers() {
+-        println!("{HEADER}");
+-        for (shape, points) in xy::SHAPES {
++    fn cross_markers_send_no_pixels() {
++        for (_, points) in xy::SHAPES {
+             for size in [6, 12] {
+                 let chart = ScatterChart::<Rgb565>::builder()
+                     .point_shape(PointShape::Cross)
+@@ -325,11 +325,13 @@ mod scatter {
+                     .point_color(Rgb565::YELLOW)
+                     .build()
+                     .unwrap();
+-                case(
+-                    &format!("scatter Cross {shape}, size {size}"),
+-                    &chart,
+-                    points,
+-                );
++                let data = xy::series(points);
++                let mut display = Display::new();
++                chart
++                    .draw(&data, chart.config(), panel(), &mut display)
++                    .unwrap();
++                assert_eq!(display.draw_iter_pixels(), 0);
++                assert_eq!(display.fill_solid, 2 * points.len());
+             }
+         }
+     }
