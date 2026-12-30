@@ -61,7 +61,7 @@ Dependencies that do not appear in the public API (`micromath`, `libm`, `cordic`
 - Config and output structs are `#[non_exhaustive]` and offer a constructor (`new`), a builder or `Default`, so downstream code can still create them. Fields stay readable and writable; only struct literals outside the crate are lost.
 - Plain value types (points, colors) may stay exhaustive. Users build them with struct literals and their shape is not expected to change. Keep a type exhaustive on purpose, not by omission.
 - Adding a field to a `#[non_exhaustive]` struct is not a breaking change, as for variants.
-- Marking an existing type `#[non_exhaustive]` is breaking and needs a `Changelog (breaking):` bullet.
+- Marking an existing type `#[non_exhaustive]` is breaking and needs a `Changelog (breaking):` entry in the commit message (see [Breaking changes](#breaking-changes)).
 - Any change to the prelude also updates `tests/prelude_api.rs`.
 
 ### Breaking changes
@@ -73,7 +73,7 @@ These are breaking changes of the public API:
 - Removing a trait impl.
 - A behaviour change that callers depend on.
 
-Every breaking change is marked `Changelog (breaking):` in its commit message, followed by the entry as Markdown bullets. At release it goes under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md); changes do not edit that file ([CONTRIBUTING.md](CONTRIBUTING.md#changelog-entries)).
+Every breaking change is listed under "Breaking changes" in [CHANGELOG.md](CHANGELOG.md). The change does not edit that file: it writes a [`Changelog (breaking):` entry](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#changelog-entries) in its commit message, and the entry is moved into the changelog at release time.
 
 ### Releases
 

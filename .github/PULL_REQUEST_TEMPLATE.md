@@ -144,7 +144,7 @@ Related to #(issue number)
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] All new and existing tests pass
 - [ ] I have updated the documentation accordingly
-- [ ] I have written the changelog entry in the commit message, not in docs/CHANGELOG.md (if applicable; see [CONTRIBUTING](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#changelog-entries))
+- [ ] My commit message ends with a [`Changelog:` or `Changelog (breaking):` entry](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#changelog-entries), and I did not edit docs/CHANGELOG.md (if applicable)
 
 ## Screenshots (if applicable)
 
