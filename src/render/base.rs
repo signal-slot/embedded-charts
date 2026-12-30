@@ -1620,8 +1620,15 @@ impl PrimitiveRenderer {
         /// `f32` holds every integer up to this one.
         const EXACT: i64 = 1 << 24;
         let length = i64::from(to) - i64::from(from);
+        // Most long triangle and diamond edges are vertical: no division.
+        if length == 0 {
+            return from;
+        }
         let offset = if length.abs() <= EXACT && whole <= EXACT {
-            (length as f32 * (part as f32 / whole as f32)) as i64
+            // `length`, `whole` and `part` (0..=whole) fit `i32`, whose
+            // conversions to and from `f32` are much cheaper than those of
+            // `i64` on a processor without an FPU.
+            i64::from((length as i32 as f32 * (part as i32 as f32 / whole as i32 as f32)) as i32)
         } else {
             // `length * part / whole` bit by bit, which needs no 64-bit division:
             // that would add about 1 KB to firmware for a Cortex-M.
