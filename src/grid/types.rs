@@ -357,16 +357,16 @@ where
         }
 
         // Iterate the axis ticks directly instead of collecting their
-        // screen positions into a second Vec
+        // screen positions into a Vec
         let ticks = axis
             .tick_generator()
-            .generate_ticks(axis.min(), axis.max(), 32);
+            .__tick_values(axis.min(), axis.max(), 32);
 
-        for tick in ticks.iter() {
-            if self.major_ticks_only && !tick.is_major {
+        for (value, is_major) in ticks {
+            if self.major_ticks_only && !is_major {
                 continue;
             }
-            let pos = axis.transform_value(tick.value, viewport);
+            let pos = axis.transform_value(value, viewport);
             let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw grid lines based on tick type

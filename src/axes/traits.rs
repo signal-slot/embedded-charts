@@ -72,6 +72,20 @@ pub trait TickGenerator<T> {
 
     /// Set the preferred number of ticks
     fn set_preferred_tick_count(&mut self, count: usize);
+
+    /// The ticks of [`generate_ticks`](Self::generate_ticks), in the same
+    /// order, as `(value, is_major)` pairs without their labels, for grids.
+    /// Not public API: implement `generate_ticks`.
+    // `Sized` keeps `dyn TickGenerator` possible.
+    #[doc(hidden)]
+    fn __tick_values(&self, min: T, max: T, max_ticks: usize) -> impl Iterator<Item = (T, bool)>
+    where
+        Self: Sized,
+    {
+        self.generate_ticks(min, max, max_ticks)
+            .into_iter()
+            .map(|tick| (tick.value, tick.is_major))
+    }
 }
 
 /// Trait for rendering axis components
