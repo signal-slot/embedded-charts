@@ -257,23 +257,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             return Ok(());
         }
 
-        // Render background if configured
-        if let Some(bg_color) = legend
-            .style
-            .background
-            .color
-            .filter(|_| crate::legend::rect_fits_i32(viewport))
-        {
-            use embedded_graphics::primitives::PrimitiveStyle;
-            use embedded_graphics::primitives::Rectangle as EgRectangle;
-
-            EgRectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| crate::error::ChartError::RenderingError)?;
-        }
-
-        draw_border(&legend.style.background, viewport, target)?;
+        draw_background(&legend.style.background, viewport, target)?;
 
         // Render each visible entry
         let bounds_iter = layout_iter(
@@ -371,23 +355,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             return Ok(());
         }
 
-        // Render background if configured
-        if let Some(bg_color) = legend
-            .style()
-            .background
-            .color
-            .filter(|_| crate::legend::rect_fits_i32(viewport))
-        {
-            use embedded_graphics::primitives::PrimitiveStyle;
-            use embedded_graphics::primitives::Rectangle as EgRectangle;
-
-            EgRectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| crate::error::ChartError::RenderingError)?;
-        }
-
-        draw_border(&legend.style().background, viewport, target)?;
+        draw_background(&legend.style().background, viewport, target)?;
 
         // Render each visible entry
         let bounds_iter = layout_iter(
@@ -541,12 +509,13 @@ where
     Ok(())
 }
 
-/// Draws the background border inside `viewport` as filled rectangles.
+/// Draws the background and the border of `viewport` as filled rectangles.
 ///
-/// Nothing is drawn without a border colour, with a zero width, or for a
-/// viewport that does not fit `i32`. A border that would meet itself fills the
-/// whole viewport.
-fn draw_border<C, D>(
+/// Nothing is drawn for a viewport that does not fit `i32`. There is no border
+/// without a border colour, with a zero width, or for an empty viewport. A
+/// border that would meet itself fills the whole viewport. The background
+/// fills only what the border leaves free, so no pixel is written twice.
+fn draw_background<C, D>(
     background: &crate::legend::style::BackgroundStyle<C>,
     viewport: Rectangle,
     target: &mut D,
@@ -555,34 +524,46 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    let width = background.border_width;
-    let Some(color) = background.border_color else {
-        return Ok(());
-    };
-    if width == 0 || viewport.is_zero_sized() || !crate::legend::rect_fits_i32(viewport) {
+    if !crate::legend::rect_fits_i32(viewport) {
         return Ok(());
     }
+    let width = background.border_width;
+    let border = background
+        .border_color
+        .filter(|_| width > 0 && !viewport.is_zero_sized());
 
     let Size {
         width: w,
         height: h,
     } = viewport.size;
-    let mut fill = |x: u32, y: u32, size: Size| {
-        // `x < w` and `y < h`, and the viewport fits `i32`.
+    let twice = width.saturating_mul(2);
+    let covers = twice >= w || twice >= h;
+    let mut fill = |x: u32, y: u32, size: Size, color: C| {
+        // `x < w` and `y < h`, or both are zero; the viewport fits `i32`.
         let top_left = viewport.top_left + Point::new(x as i32, y as i32);
         target
             .fill_solid(&Rectangle::new(top_left, size), color)
             .map_err(|_| crate::error::ChartError::RenderingError)
     };
 
-    let twice = width.saturating_mul(2);
-    if twice >= w || twice >= h {
-        return fill(0, 0, viewport.size);
+    if let Some(color) = background.color {
+        if border.is_none() {
+            fill(0, 0, viewport.size, color)?;
+        } else if !covers {
+            fill(width, width, Size::new(w - twice, h - twice), color)?;
+        }
     }
-    fill(0, 0, Size::new(w, width))?;
-    fill(0, h - width, Size::new(w, width))?;
-    fill(0, width, Size::new(width, h - twice))?;
-    fill(w - width, width, Size::new(width, h - twice))
+
+    let Some(color) = border else {
+        return Ok(());
+    };
+    if covers {
+        return fill(0, 0, viewport.size, color);
+    }
+    fill(0, 0, Size::new(w, width), color)?;
+    fill(0, h - width, Size::new(w, width), color)?;
+    fill(0, width, Size::new(width, h - twice), color)?;
+    fill(w - width, width, Size::new(width, h - twice), color)
 }
 
 /// Entry bounds computed on the fly (no fixed-capacity buffer), so a legend
