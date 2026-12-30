@@ -1050,10 +1050,58 @@ background adds one write under everything drawn on it.
 | stacked areas | no | 1.04 | shared columns and outlines | up to 797 |
 | error bars | no | 1.03 to 1.06 | caps over whisker ends | 16 to 32 |
 
-The heatmap and legend rows describe `ff19605`: b0fd31b (heatmap background)
-and 09fc7ed (legend background under its border) have since changed them.
-`tests/chart_overdraw.rs` bounds the repeated writes of the gauge, heatmap,
-box plot, error bar, curve and legend drawings.
+The table is the `ff19605` state. Two of its rows have since been fixed: b0fd31b
+no longer paints the heatmap background under the cells, and 09fc7ed no longer
+paints the legend background under its border. Both leave the picture
+unchanged.
+
+#### After the heatmap and legend background fixes
+
+Host counts, 320x240 `Rgb565`, `--all-features`, on the fixtures of
+`tests/chart_overdraw.rs` (the legend: 3 entries in a 120x80 viewport, with
+background and 1 px border). "Before" is the parent of the fix (b47a98d for the
+heatmap, 2a8b642 for the legend). "After" was measured at the fix (b0fd31b,
+09fc7ed) and reads the same at f47eb69. Nothing was verified on a display.
+
+| Drawing, with background | pixels written, before -> after | repeated writes, before -> after | `fill_solid` calls, before -> after |
+|---|---:|---:|---:|
+| heatmap 8x4, gap 0 | 153600 -> 76800 | 76800 -> 0 | 33 -> 32 |
+| heatmap 8x4, gap 2 | 147328 -> 76884 | 70528 -> 84 | 33 -> 44 |
+| legend, 3 entries, 1 px border | 10571 -> 10175 | 971 -> 575 | 8 -> 8 |
+
+- The heatmap's 84 repeats are where the gap lines cross. b0fd31b's message has
+  more sizes; with gaps, margins or missing cells the background can take
+  more calls than the one full fill did.
+- The legend's 575 repeats are the entries drawn over the background. For a
+  legend with only background and border (hidden entry), 09fc7ed's message
+  gives 9996 -> 9600 pixels.
+
+Peak stack in bytes, `scripts/stack_usage_charts.sh` (QEMU `mps2-an505`, not a
+board), `floating-point`, rustc 1.101.0:
+
+| Scenario | before | after | at f47eb69 |
+|---|---:|---:|---:|
+| `heatmap8x4` (no background), b47a98d -> b0fd31b | 464 | 464 | 480 |
+| `legendonly`, 2a8b642 -> 09fc7ed | 3824 | 3832 | 3832 |
+
+The 16 B that `heatmap8x4` gained by f47eb69 came with def4365 (value range
+resolved once per draw; its commit message), not with the background fix. No
+committed scenario draws a heatmap with a background. b0fd31b's message gives
+these, measured with a temporary edit of the scenario: gap 0 592 -> 560 B, gap 1
+600 -> 608 B; its Cortex-M0 stack budget scenario stayed at 404 B.
+
+`tests/chart_overdraw.rs` guards the repeated writes of the gauge, heatmap, box
+plot, error bar, curve and legend drawings with upper bounds (tightened to the
+figures after both fixes in c0664cf). Print its rows with
+`cargo test --all-features --test chart_overdraw -- --nocapture`.
+
+The remaining repeats in scatter, stacked and bar charts are measured only.
+
+A larger gauge run cache (`ROW_RUNS` 4 to 6 in `src/chart/gauge_spans.rs`) was
+tried and not adopted. Re-measured at f47eb69 with that one temporary edit: for
+a three-quarter gauge with three extra zones it cut repeats from 601 to 141,
+but the `gauge` stack scenario rose from 2596 to 2708 B (+112 B), and
+`dashboard2x2` from 4964 to 5076 B.
 
 ### Text
 
@@ -1180,7 +1228,8 @@ These were found while measuring and are not changed by this plan.
   - `src/chart/stacked.rs`: trim areas that share a column; up to 797 pixels.
   - `src/chart/gauge_spans.rs`: raise `ROW_RUNS` from 4 to 6 (or 8); up to 460
     (530) pixels on gauges with extra zones, for +112 B (+224 B) of gauge and
-    dashboard stack and new call-count pins.
+    dashboard stack and new call-count pins. 6 was tried and not adopted (see
+    "After the heatmap and legend background fixes").
   - `src/chart/error_bar.rs`: end whiskers at the caps; 16 pixels, 32 with x
     errors.
   - `src/chart/gauge.rs`: do not overlap the hub rectangles; 64 pixels for two
