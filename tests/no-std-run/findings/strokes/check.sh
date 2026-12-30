@@ -54,9 +54,9 @@ baselines=(aa_clipped_targets aa_pie_scatter_variants_baseline aa_scatter_border
 pixel=clipped_pixel
 pixel_patches=(1-scatter-repeated-point 5-line-repeated-point)
 
-# Versions for trees that have another change. They do not apply to main, so
-# main can only show that the files are the ones that were tested. The one on
-# line-joints is tested as well if that finding is there.
+# Versions for trees that have another change. One that <commit> does not need
+# is not tested, so its sum shows that the file is the one that was tested
+# elsewhere. The one on line-joints is tested as well if that finding is there.
 sums='3847cd2636d3d95acbdc521ef7c23c3b5220e92136911f070841aba939cc2976  1-scatter-repeated-point.on-d0fdfd8.patch
 b2a7eac8ff440e6ff569f6994a63610d61ad363d4b0a5854c106803398b4a5ee  3-top-right-ticks.on-bc87fa6.patch
 3e8fd5867a72b8e5f973be95288f23981a5cd0d915b5c44912b7e88f8903f5a3  5-line-repeated-point.on-line-joints.patch'

@@ -1,8 +1,11 @@
 # Finding: five strokes that are drawn in the wrong place
 
-**State:** open on main (`855afb4`). The five patches here are tested but not
+**State:** open on `main` at `b98f854`. The five patches here are tested but not
 applied, because `src/` is held by other work. They are independent: each can be
 taken or declined alone.
+
+A result here holds for the commit named with it. `b98f854` is the `main` that this
+text was last checked on.
 
 | Patch | Fault | Source at `855afb4` | Backends |
 |---|---|---|---|
@@ -139,13 +142,13 @@ tests/no-std-run/findings/strokes/check.sh [<commit>]    # 1 to 4 minutes on 4 c
    `src/` already, it prints `SKIPPED` and the reason. It looks at the text of the
    patch, not at a commit; any newer text must work.
 
-**On this commit and on `main` (`d2af754`) it ends with status 0**, and prints
-`SKIPPED` for step 4, because `line-joints` is here in its first text. With the
-corrected text ported to this tree, see [below](#patch-5-on-line-joints), step 4 runs
-and it ends with 0 as well. With the corrected text as it is in `624e6a3` it ends
-with 1: that patch no longer applies since `55da57f`.
+**On `b98f854` it ends with status 0**, and prints `SKIPPED` for step 4, because
+`line-joints` is there in its first text. With the corrected text ported to
+`b98f854`, see [below](#patch-5-on-line-joints), step 4 runs and it ends with 0 as
+well. With the corrected text as it is in `624e6a3` it ends with 1: those patches do
+not apply to `b98f854`.
 
-With a wrong text of one patch it ends with 1 (tried on this commit):
+With a wrong text of one patch it ends with 1 (tried on `b98f854`):
 
 | Wrong text | What fails |
 |---|---|
@@ -193,25 +196,27 @@ git apply tests/no-std-run/findings/strokes/1-scatter-repeated-point.patch
 
 ### Together with other patches
 
-"Works" means: it applies, and the tests named under "Tested" pass.
+"Works" means: it applied, and the tests named under "Tested" passed, on the commit
+named there. Most of those are older than `b98f854`, to which many of these patches
+no longer apply, see the end of this section.
 
 | Commit or finding | With the patches here |
 |---|---|
 | `d0fdfd8`, scatter connections on clipped targets | 1 conflicts (same `if`): use [1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch), which puts `has_length &&` before its condition. This is the one for `main` since `e4c1bc0`. The others work. |
-| `line-joints`, both patches, corrected text (`624e6a3`) | Its own part in `stacked.rs` conflicts with `55da57f` and must be ported first. Then 5 conflicts (same loops): use [5 on line-joints](5-line-repeated-point.on-line-joints.patch), see [below](#patch-5-on-line-joints). The others work. |
+| `line-joints`, both patches, corrected text (`624e6a3`) | Neither patch applies to `b98f854`: both conflict in `src/chart/mod.rs`, and `line-joints.patch` in `stacked.rs` too. Port them first, see [below](#patch-5-on-line-joints). Then 5 conflicts (same loops): use [5 on line-joints](5-line-repeated-point.on-line-joints.patch). The other four were tested with it only on `bcdae5d`. |
 | `55da57f`, an outline width for each segment | works; patch 5 is made for it and does not apply to older commits |
 | `line-joints`, first text (`18e174d`) | **do not use:** it breaks the stack limit. The version of patch 5 for it is no longer here; it is in commit `b497f47`. |
 | `place-patches` (`10fb623`), both | works |
 | `axis-large` (`7d34ee1`) | works |
 | `single-tick` (`cfed992`), both, on a tick-steps patch | works |
 | `tick-labels` (`fd3c54d`), all three | works |
-| `bc87fa6`, less axis and grid code | 3 conflicts in two comments only: use [3 on bc87fa6](3-top-right-ticks.on-bc87fa6.patch), also on `main` at `d2af754`. The others work. |
+| `bc87fa6`, less axis and grid code | 3 conflicts in two comments only: use [3 on bc87fa6](3-top-right-ticks.on-bc87fa6.patch), also on `main` at `b98f854`. The others work. |
 | `f64-straight` (`284fd6a`, branch `connected/01a2b785-6ff0-7312-97c9-5bb4772e83cd`), `f64-straight.patch` | works. It does the same job as `bc87fa6`; its report prefers that one. |
 
 **Tested** with the first text of patches 1, 2 and 5, unless a line says otherwise:
 
-- **The text here:** `check.sh` on this commit, which has `d0fdfd8` as `e4c1bc0` and
-  contains `55da57f`, there also with step 4, and on `main` at `d2af754`, see
+- **The text here:** `check.sh` on `b98f854`, which has `d0fdfd8` as `e4c1bc0` and
+  contains `55da57f`, and there also with step 4 on the ported `line-joints`, see
   [Check](#check). The items below were not repeated with it.
 - **All named patches at once** (`d0fdfd8`, `line-joints` in its first text,
   `place-patches`, `axis-large`, `single-tick`, `tick-labels`) and then the five here, in the
@@ -235,14 +240,17 @@ feature of `Cargo.toml` except `std`, `no_std`, `alloc`, `capture`,
 patch 4 on `d0fdfd8` and on `bc87fa6`, and all five with both `line-joints`
 patches. `check.sh` repeats only one of these builds, `integer-math` alone.
 
-Each patch also applies to this commit, without having been tested, on top of
-`size-and-dash/scatter-square-root.patch`, `grid-cost.patch`,
-`scatter-collision.patch`, `chart-size/01-line-point-map.patch`,
-`place-patches/aa-line-far-from-origin.patch`, `single-tick/1-two-ticks.patch` or
-one of the two `stacked-stack` patches. `large-x-fix/line-large-values.patch`,
-`chart-size/02-scatter-unused-code.patch`, `place-patches/marker-edges.patch`,
-`single-tick/2-exact-ticks.patch` and the patches of `axis-large` and `tick-labels`
-do not apply to this commit themselves; the table above is about older ones.
+**On `b98f854`**, tried with `git apply` only, no test run:
+
+- These apply, each alone, and all five patches here apply on top:
+  `size-and-dash/scatter-square-root.patch`, `scatter-collision.patch`,
+  `chart-size/01-line-point-map.patch`, `place-patches/aa-line-far-from-origin.patch`
+  and each of the two `stacked-stack` patches.
+- These do not apply themselves: `grid-cost.patch`, `f64-straight.patch`,
+  `large-x-fix/line-large-values.patch`, `chart-size/02-scatter-unused-code.patch`,
+  `place-patches/marker-edges.patch`, both `single-tick` patches (nor the two they
+  need), both `line-joints` patches, and the patches of `axis-large` and
+  `tick-labels`.
 
 ### Patch 5 on line-joints
 
@@ -252,14 +260,21 @@ without length and only leaves out its joint. On that tree 5 of the 6 tests of
 skips the segment. In `line.rs` the check for repeated points at the joint is then
 no longer needed and is removed; in `stacked.rs` it stays, for a line on one pixel.
 
-**`line-joints.patch` of `624e6a3` must be ported first.** `55da57f` rewrote the
-outline loop in `stacked.rs`, so that hunk no longer applies; all others do. The
-version here is for this port, which only moves the added lines: `let mut before =
-start;` stays before the loop, and the block `if start != end { .. }` with the joint
-goes after the closing brace of `if let Some(width) = outline_width(..)`, before
-`start = end;`. The port was made in a scratch copy only and is not in this
-repository. If the finding is ported in another way, step 4 shows whether this
-version fits.
+**Both patches of `624e6a3` must be ported first.** On `b98f854` two places
+conflict; all other hunks apply:
+
+- **`src/chart/mod.rs`, both patches:** `mod clip;` now stands between `mod bar;` and
+  `mod line;`. Put `mod joint;` and its `#[cfg(..)]` after `mod clip;`.
+  `scatter-joints.patch` then adds `feature = "scatter"` to that condition.
+- **`src/chart/stacked.rs`, `line-joints.patch`:** `55da57f` rewrote the outline loop.
+  `let mut before = start;` stays before the loop. The block `if start != end { .. }`
+  with the joint goes after the closing brace of
+  `if let Some(width) = outline_width(..)`, before `start = end;`.
+
+The port only moves the added lines. It was made in a scratch copy of `b98f854` and is
+not in this repository. There step 4 passes on all five backends: 5 of the 6 tests of
+`line_repeated_point` fail without the version here, and all pass with it. If the
+finding is ported in another way, step 4 shows whether this version fits.
 
 **It needs no more stack.** `scripts/stack_usage.sh` (32 points, line width 1,
 `floating-point`, Cortex-M33 code on QEMU `mps2-an505`, not a board), on `main`
@@ -271,27 +286,28 @@ version fits.
 | with `line-joints` and `scatter-joints` | 3,692 | 4,140 | 4,436 | passes |
 | with these and patch 5 on line-joints | **3,692** | 4,140 | 4,436 | passes |
 
-Measured with the first text of patch 5 on `bcdae5d`, not on this commit; `line.rs`
-is the same in the new one. The stack of a stacked chart was not measured.
+Measured with the first text of patch 5 on `bcdae5d`, not on `b98f854`; the part
+for `line.rs` is the same in the new one. The stack of a stacked chart was not measured.
 8 bytes stay free. If the text of `line-joints.patch` changes again, step 4 of the
 check shows whether this version still fits; measure the stack again too.
 
 ## Gates
 
-In a scratch copy of this commit with all five patches, patch 1 as
-[1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch):
+In a scratch copy of `b98f854` with all five patches, patches 1 and 3 as
+[1 on d0fdfd8](1-scatter-repeated-point.on-d0fdfd8.patch) and
+[3 on bc87fa6](3-top-right-ticks.on-bc87fa6.patch):
 
 | Command | Result |
 |---|---|
 | `cargo fmt --check` | pass |
 | `cargo clippy --all-targets --all-features -- -D warnings` | pass |
-| `cargo test` | 3,126 passed, 0 failed, 81 ignored |
-| `cargo test --all-features` | 4,675 passed, 0 failed, 130 ignored |
+| `cargo test` | 3,382 passed, 0 failed, 65 ignored |
+| `cargo test --all-features` | 5,007 passed, 0 failed, 115 ignored |
 | `cargo +1.88.0 check --all-features` | pass |
 | `cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,basic-charts` | pass |
 
-With patches 1 and 2 alone, `cargo test --test scatter_mutants` passes 12 tests with
-`--all-features` and 11 with `--features scatter`. With the default features it
+On `b98f854` with patches 1 and 2 alone, `cargo test --test scatter_mutants` passes 12
+tests with `--all-features` and 11 with `--features scatter`. With the default features it
 passes too, but the file is then empty: `scatter` is not a default feature.
 
 Earlier, the same commands passed in a scratch copy of `main` (`bcdae5d`) with the first text
