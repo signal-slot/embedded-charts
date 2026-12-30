@@ -208,6 +208,13 @@ fn reference<const C: usize, const R: usize>(
     (target, drawn)
 }
 
+/// The most calls that the background takes: one for the whole viewport, or
+/// the margins, the gaps and the cells that are not drawn.
+fn background_limit<const C: usize, const R: usize>(config: &Config, drawn: usize) -> usize {
+    let gaps = if config.gap == 0 { 0 } else { C + R - 2 };
+    usize::from(config.background) * (4 + gaps + C * R - drawn)
+}
+
 /// The most calls a draw of `drawn` cells may take, the background included.
 fn call_limit<const C: usize, const R: usize>(config: &Config, drawn: usize) -> usize {
     let Some(cell) = config.chart().cell_size::<C, R>(config.viewport) else {
@@ -226,7 +233,7 @@ fn call_limit<const C: usize, const R: usize>(config: &Config, drawn: usize) -> 
     } else {
         5 * drawn
     };
-    cells + usize::from(config.background)
+    cells + background_limit::<C, R>(config, drawn)
 }
 
 fn check<const C: usize, const R: usize>(
