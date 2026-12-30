@@ -442,8 +442,9 @@ Before pushing the tag:
    and repeat steps 5 to 7. The newest commit that you gathered is then the last
    gathered one.
 
-   With nothing uncommitted, build the package from the commit to release. This fails on uncommitted changes, an out-of-date
-   `Cargo.lock` or a package that does not build:
+   With nothing uncommitted, build the package from the commit to release. This
+   fails on uncommitted changes, an out-of-date `Cargo.lock` or a package that
+   does not build:
    ```bash
    cargo package --locked
    ```
@@ -457,7 +458,7 @@ Before pushing the tag:
    ```bash
    git push origin <commit>:refs/heads/check-X.Y.Z
    gh workflow run gate.yml --ref check-X.Y.Z
-   gh workflow run nightly.yml --ref check-X.Y.Z
+   gh workflow run nightly.yml --ref check-X.Y.Z -f weekly=true
    ```
    List the runs, with the full hash of the commit:
    ```bash
@@ -465,7 +466,13 @@ Before pushing the tag:
    ```
    There must be two runs, and both must succeed. Skipped or queued checks have
    not passed, and neither have cancelled ones: wait, or start the run again.
-   Then delete the branch:
+   `weekly=true` adds the weekly checks, which the nightly run otherwise leaves
+   out except on a Monday (UTC): among them the feature combinations of the
+   maths backends, the no-std checks in QEMU and the benchmarks. This run takes
+   many hours. Its job stops after 360 minutes; if that cancels it, run all of
+   its checks on your machine instead, on the release commit
+   (`bash scripts/ci/nightly.sh --weekly`, on Linux; it installs what is missing,
+   packages with `sudo`). Then delete the branch:
    ```bash
    git push origin :refs/heads/check-X.Y.Z
    ```
@@ -477,8 +484,8 @@ Before pushing the tag:
    scripts/release_preflight.sh X.Y.Z
    cargo +stable clippy --all-targets --all-features -- -D warnings
    ```
-   If stable Rust is newer than the one CI used (step "Install Rust" of its
-   "Clippy" job), repeat all the review commands too.
+   CI does not update the stable Rust of its machine, so yours may be newer than
+   the one CI used: repeat all the review commands with it too.
 
 9. **Check whether the repository has immutable releases switched on**
    (Settings, "Releases", "Enable release immutability"). If it has, the tag and
