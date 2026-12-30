@@ -11,7 +11,8 @@ use embedded_charts::axes::{
 };
 use embedded_charts::error::ChartResult;
 use embedded_charts::grid::{
-    traits::TickAlignedGrid, GridOrientation, GridStyle, GridSystem, TickBasedGrid,
+    traits::{Grid, TickAlignedGrid},
+    CustomGrid, GridOrientation, GridSpacing, GridStyle, GridSystem, LinearGrid, TickBasedGrid,
 };
 use embedded_charts::style::LinePattern;
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle, Pixel};
@@ -286,4 +287,88 @@ fn the_built_in_generator_makes_no_label_for_a_grid() {
 fn a_tick_generator_can_still_be_a_trait_object() {
     let generator: &dyn TickGenerator<f32> = &OnlyGenerate(LinearTickGenerator::new(5));
     assert!(!generator.generate_ticks(0.0, 1.0, 32).is_empty());
+}
+
+/// `LinearGrid::draw` stops at the far edge of the target. `CustomGrid` tries
+/// every position it is given, so it shows what must be drawn.
+#[test]
+fn a_linear_grid_draws_every_line_that_reaches_the_target() {
+    const MAX: i32 = i32::MAX;
+    const MIN: i32 = i32::MIN;
+    // (target, viewport) as start and size on the axis across the lines
+    let mut cases = vec![
+        ((0, 240), (0, 240)),
+        ((0, 240), (0, 960)),
+        ((0, 240), (-500, 960)),
+        ((0, 240), (300, 960)),
+        ((0, 240), (-960, 960)),
+        ((0, 0), (0, 240)),
+        ((-100, 50), (-300, 960)),
+        ((100, 50), (0, 960)),
+        // At the ends of `i32`, and positions that wrap around to the target
+        ((0, 240), (100, u32::MAX)),
+        ((0, 240), (MIN, u32::MAX)),
+        ((0, 240), (MAX - 100, 960)),
+        ((MAX - 240, 240), (MAX - 960, 960)),
+        ((MAX - 240, 240), (MAX - 959, 960)),
+        ((MAX - 240, 240), (MAX - 300, 960)),
+        ((MIN, 240), (MIN, 960)),
+        ((MIN, 240), (MAX - 100, 960)),
+        ((MIN, u32::MAX), (-200, 960)),
+    ];
+    // The bands of a display, and each distance of a line from the last row
+    cases.extend((0..15).map(|band| ((band * 16, 16), (0, 240))));
+    cases.extend((0..30).map(|start| ((0, 40), (start, 300))));
+
+    let spacings = [0, 1, 7, 16, 100, 1 << 31, u32::MAX - 99, u32::MAX - 49];
+    let widths = [0, 1, 2, 3, 8, 41, 5000, u32::MAX];
+    let mut lines = 0;
+    let mut wrapped = 0;
+    for &((at, size), (start, extent)) in &cases {
+        for orientation in [GridOrientation::Horizontal, GridOrientation::Vertical] {
+            let rect = |start, size, other| match orientation {
+                GridOrientation::Horizontal => {
+                    Rectangle::new(Point::new(0, start), Size::new(other, size))
+                }
+                GridOrientation::Vertical => {
+                    Rectangle::new(Point::new(start, 0), Size::new(size, other))
+                }
+            };
+            let (area, viewport) = (rect(at, size, 60), rect(start, extent, 50));
+            for spacing in spacings {
+                for width in widths {
+                    for pattern in [
+                        LinePattern::Solid,
+                        LinePattern::Dashed,
+                        LinePattern::Dotted,
+                        LinePattern::DashDot,
+                    ] {
+                        let mut style = GridStyle::new();
+                        style.major.line.line_style.pattern = pattern;
+                        style.major.line.line_style.width = width;
+                        let grid = LinearGrid::new(orientation, GridSpacing::Pixels(spacing))
+                            .with_style(style.clone());
+                        let positions = grid.calculate_positions(viewport);
+                        let every = CustomGrid::new(orientation)
+                            .with_lines(&positions)
+                            .with_style(style);
+
+                        let mut drawn = Recorder::new(area);
+                        grid.draw(viewport, &mut drawn).unwrap();
+                        let mut expected = Recorder::new(area);
+                        every.draw(viewport, &mut expected).unwrap();
+                        assert!(
+                            drawn.calls == expected.calls,
+                            "{area:?}, {viewport:?}, {spacing} px apart, {width} px {pattern:?}"
+                        );
+                        lines += drawn.calls.len();
+                        if start == 100 && extent == u32::MAX && spacing > 1 << 31 {
+                            wrapped += drawn.calls.len();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(lines > 0 && wrapped > 0);
 }
