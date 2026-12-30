@@ -150,22 +150,16 @@ impl GridLayout {
         }
 
         let mut viewports = Vec::new();
-        let mut index = 0;
+        let mut position = GridPosition::new(0, 0);
 
-        'outer: for row in 0..rows {
-            for col in 0..cols {
-                if index >= panel_count {
-                    break 'outer;
-                }
-                let viewport = self.calculate_cell_viewport(
-                    total_viewport,
-                    GridPosition::new(row, col),
-                    spacing,
-                );
-                viewports
-                    .push(viewport)
-                    .map_err(|_| crate::error::ChartError::MemoryFull)?;
-                index += 1;
+        for _ in 0..panel_count {
+            let viewport = self.calculate_cell_viewport(total_viewport, position, spacing);
+            viewports
+                .push(viewport)
+                .map_err(|_| crate::error::ChartError::MemoryFull)?;
+            position.col += 1;
+            if position.col == cols {
+                position = GridPosition::new(position.row + 1, 0);
             }
         }
 
