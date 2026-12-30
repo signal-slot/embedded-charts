@@ -104,7 +104,7 @@ pictures at those pixels, but then radial and linear gradients would differ, and
 
 ### Draft changelog line
 
-For `docs/CHANGELOG.md`, under `[Unreleased]`, when the patch lands:
+For the `Changelog:` entry in the commit message, when the patch lands:
 
 ```markdown
 - **Radial gradient fills no longer depend on the `color-support` feature.** Exactly half way between two stops, `RadialGradient::color_at_distance`, and so a radial gradient rectangle, now returns the stop with the higher position in every build, as `LinearGradient::color_at` does. Without `color-support` (the default) it returned the lower one, so a few pixels of such a fill change. If all stops share one position, a greater distance now gives the first stop's colour.
