@@ -126,6 +126,19 @@ no_alloc_extra() {
     bash ./check-coverage.sh "$1"
 }
 
+# The scenarios of tests/no-std-run as thumbv6m-none-eabi code on QEMU
+# mps2-an385 (a Cortex-M3 running Cortex-M0 code), compared with a host build
+# for all five maths backends. New on the self-hosted CI: no old workflow ran it.
+no_std_an385() {
+    need_pkgs qemu-system-arm
+    local status=0
+    cargo test --locked --manifest-path tests/no-std-run/Cargo.toml || status=1
+    bash tests/no-std-run/compare-selftest.sh || status=1
+    bash tests/no-std-run/an385/check.sh || status=1
+    bash tests/no-std-run/an385/selftest.sh || status=1
+    return "$status"
+}
+
 # camera-tools.yml crates (one crate directory); its check-selftest job runs
 # in the gate's sweep coverage check.
 camera_crate() {
@@ -335,6 +348,7 @@ check "no-allocator guard scripts (no-alloc-guard.yml scripts)" no_alloc_guard_s
 for t in thumbv7m-none-eabi riscv32imc-unknown-none-elf; do
     check "no-allocator link $t (no-alloc-guard.yml extra-targets)" no_alloc_extra "$t"
 done
+check "no-std scenarios, mps2-an385 against the host (tests/no-std-run)" no_std_an385
 for d in hardware/camera-check/compare hardware/camera-check/calibrate hardware/camera-check/render hardware/camera-check/combined-ref hardware/frdm-shield; do
     check "$d (camera-tools.yml)" camera_crate "$d"
 done

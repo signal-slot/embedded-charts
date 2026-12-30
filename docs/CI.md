@@ -54,8 +54,9 @@ still builds on 1.88.0 (the MSRV sweep) and checks the feature pairs.
 Daily: the feature sweep, the tests on 1.88.0, the 17 feature combinations,
 the examples, the math backends on no-std
 targets and on the host, the tests on beta, the documentation, the tests on
-i686, the no-allocator guard scripts and extra targets, the camera tool crates,
-the security audit, cargo deny, the supply chain and licence reports, and
+i686, the no-allocator guard scripts and extra targets, the `tests/no-std-run`
+scenarios on QEMU mps2-an385 compared with the host (all five math backends),
+the camera tool crates, the security audit, cargo deny, the supply chain and licence reports, and
 coverage (`lcov.info`, no upload).
 
 Weekly: the backend combinations, the no-std QEMU checks, the minimal and newest
