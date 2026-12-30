@@ -1,0 +1,378 @@
+perf: fill the straight strokes and area columns of line charts
+
+LineChart drew every segment, and every column of its area fill, as a styled
+Line, which sends the pixels through draw_iter. A horizontal or vertical one
+covers exactly one rectangle: send it with fill_solid. CurveChart draws with
+the same code.
+
+The helper stays out of line: inlined, it raised the line32 stack scenario
+above its reference of 3700 bytes.
+
+Changelog:
+- `LineChart` (and the curve chart) draws horizontal and vertical segments and area-fill columns with `fill_solid` instead of pixel by pixel; the output is unchanged.
+
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index c55e29e..9e2dfb4 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -95,6 +95,7 @@
+ //! ```
+ 
+ use crate::axes::traits::Axis;
++use crate::chart::axis_line::axis_line_rect;
+ use crate::chart::traits::AxisChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
+ use crate::data::{DataBounds, DataPoint, DataSeries};
+@@ -325,6 +326,21 @@ pub(super) struct LineView<'a, C: PixelColor> {
+     pub(super) margins: &'a Margins,
+ }
+ 
++/// Fills the pixels of the styled `Line` from `a` to `b` as one rectangle, or
++/// returns `None` for a line that is neither horizontal nor vertical.
++///
++/// Out of line: the rectangle would otherwise add to the frame of the caller.
++#[inline(never)]
++fn fill_axis_line<D: DrawTarget>(
++    a: Point,
++    b: Point,
++    width: u32,
++    color: D::Color,
++    target: &mut D,
++) -> Option<Result<(), D::Error>> {
++    axis_line_rect(a, b, width).map(|rect| target.fill_solid(&rect, color))
++}
++
+ /// Widest stroke drawn; wider values are clamped.
+ const MAX_STROKE_WIDTH: u32 = 255;
+ 
+@@ -702,11 +718,14 @@ where
+         for point in points {
+             if let (Some(p1), Some(p2)) = (previous, point) {
+                 if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+-                    let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+-                    Line::new(p1, p2)
+-                        .into_styled(line_style)
+-                        .draw(target)
+-                        .map_err(|_| ChartError::RenderingError)?;
++                    // A horizontal or vertical segment is one solid rectangle.
++                    match fill_axis_line(p1, p2, w, style.line_color, target) {
++                        Some(drawn) => drawn,
++                        None => Line::new(p1, p2)
++                            .into_styled(PrimitiveStyle::with_stroke(style.line_color, w))
++                            .draw(target),
++                    }
++                    .map_err(|_| ChartError::RenderingError)?;
+                 }
+             }
+             previous = point;
+@@ -1019,13 +1038,14 @@ where
+             curve_y = curve_y.clamp(area_top, baseline_y);
+ 
+             // Draw vertical line from curve to baseline
+-            if curve_y <= baseline_y
+-                && stroke_width_for(Point::new(x, curve_y), Point::new(x, baseline_y), 1).is_some()
+-            {
+-                Line::new(Point::new(x, curve_y), Point::new(x, baseline_y))
+-                    .into_styled(line_style)
+-                    .draw(target)
+-                    .map_err(|_| ChartError::RenderingError)?;
++            let top = Point::new(x, curve_y);
++            let bottom = Point::new(x, baseline_y);
++            if curve_y <= baseline_y && stroke_width_for(top, bottom, 1).is_some() {
++                match fill_axis_line(top, bottom, 1, fill_color, target) {
++                    Some(drawn) => drawn,
++                    None => Line::new(top, bottom).into_styled(line_style).draw(target),
++                }
++                .map_err(|_| ChartError::RenderingError)?;
+             }
+             Ok(())
+         };
+diff --git a/tests/curve_backends_draw_calls.rs b/tests/curve_backends_draw_calls.rs
+index 0c84665..f8c3d69 100644
+--- a/tests/curve_backends_draw_calls.rs
++++ b/tests/curve_backends_draw_calls.rs
+@@ -168,27 +168,27 @@ fn check(name: &str, c: &Counts, pins: Pins) {
+ // cordic-math > integer-math. `std`/`no_std` enable floating-point and win.
+ 
+ #[cfg(feature = "floating-point")]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (49, 151, 0, 0, 7, 21);
+ #[cfg(feature = "floating-point")]
+-const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
++const CATMULL_PINS: Pins = (49, 277, 0, 0, 7, 42);
+ 
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (49, 151, 0, 0, 7, 21);
+ #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
+-const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
++const CATMULL_PINS: Pins = (49, 277, 0, 0, 7, 42);
+ 
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+     feature = "fixed-point"
+ ))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (49, 151, 0, 0, 7, 21);
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+     feature = "fixed-point"
+ ))]
+-const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
++const CATMULL_PINS: Pins = (49, 277, 0, 0, 7, 42);
+ 
+ #[cfg(all(
+     not(feature = "floating-point"),
+@@ -196,14 +196,14 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+     not(feature = "fixed-point"),
+     feature = "cordic-math"
+ ))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (49, 151, 0, 0, 7, 21);
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+     not(feature = "fixed-point"),
+     feature = "cordic-math"
+ ))]
+-const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
++const CATMULL_PINS: Pins = (49, 277, 0, 0, 7, 42);
+ 
+ #[cfg(all(
+     not(feature = "floating-point"),
+@@ -212,7 +212,7 @@ const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
+     not(feature = "cordic-math"),
+     feature = "integer-math"
+ ))]
+-const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
++const CUBIC_PINS: Pins = (49, 151, 0, 0, 7, 21);
+ #[cfg(all(
+     not(feature = "floating-point"),
+     not(feature = "libm-math"),
+@@ -220,7 +220,7 @@ const CUBIC_PINS: Pins = (56, 172, 0, 0, 0, 0);
+     not(feature = "cordic-math"),
+     feature = "integer-math"
+ ))]
+-const CATMULL_PINS: Pins = (56, 319, 0, 0, 0, 0);
++const CATMULL_PINS: Pins = (49, 277, 0, 0, 7, 42);
+ 
+ #[cfg(any(
+     feature = "floating-point",
+diff --git a/tests/dashboard_backends_draw_calls.rs b/tests/dashboard_backends_draw_calls.rs
+index 866c197..dfd647d 100644
+--- a/tests/dashboard_backends_draw_calls.rs
++++ b/tests/dashboard_backends_draw_calls.rs
+@@ -219,19 +219,16 @@ fn dashboard_draw_calls_are_pinned_per_backend() {
+ /// Criterion c5: nothing draws an axis-aligned line one pixel at a time.
+ ///
+ /// This dashboard has no axes or grid, so its only axis-aligned lines are the
+-/// gauge and line-chart strokes. The gauge panels and the line panel without
+-/// an area fill make no single-pixel call. The one single-pixel `draw_iter`
+-/// call of the whole frame comes from `LineChart::draw_area_fill` in panel 0
+-/// (a one-pixel column at the first data point, not an axis-aligned line); it
+-/// is pinned here, not hidden, and is the same on every backend.
++/// gauge and line-chart strokes and the area-fill columns of panel 0. None of
++/// them makes a single-pixel `draw_iter` call, on any backend.
+ #[test]
+ fn no_single_pixel_draw_iter_calls() {
+     let (per, total) = render();
+     assert_eq!(per[1].draw_iter_single_calls, 0, "gauge panel 1");
+     assert_eq!(per[2].draw_iter_single_calls, 0, "gauge panel 2");
+     assert_eq!(per[3].draw_iter_single_calls, 0, "line panel without fill");
+-    assert_eq!(per[0].draw_iter_single_calls, total.draw_iter_single_calls);
+-    assert!(total.draw_iter_single_calls <= 1);
++    assert_eq!(per[0].draw_iter_single_calls, 0, "line panel with fill");
++    assert_eq!(total.draw_iter_single_calls, 0, "whole frame");
+ }
+ 
+ #[test]
+@@ -249,12 +246,12 @@ fn dashboard_layout_has_four_panels() {
+ #[allow(dead_code)]
+ const FP: Table = (
+     [
+-        [54, 851, 1, 0, 0, 1, 2961],
++        [11, 254, 0, 0, 0, 44, 3558],
+         [0, 0, 0, 7, 67, 39, 3523],
+         [0, 0, 0, 23, 393, 35, 3466],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 30, 460, 76, 12911],
++    [22, 556, 0, 30, 460, 119, 13508],
+ );
+ /// `libm-math`; `integer-math` draws the same pixels and gives the same
+ /// counts. The backends round the arc end points differently, which moves
+@@ -262,34 +259,34 @@ const FP: Table = (
+ #[allow(dead_code)]
+ const LIBM: Table = (
+     [
+-        [54, 851, 1, 0, 0, 1, 2961],
++        [11, 254, 0, 0, 0, 44, 3558],
+         [0, 0, 0, 9, 85, 35, 3495],
+         [0, 0, 0, 22, 348, 41, 3527],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 31, 433, 78, 12944],
++    [22, 556, 0, 31, 433, 121, 13541],
+ );
+ /// `fixed-point`.
+ #[allow(dead_code)]
+ const FIXED: Table = (
+     [
+-        [54, 851, 1, 0, 0, 1, 2961],
++        [11, 254, 0, 0, 0, 44, 3558],
+         [0, 0, 0, 10, 94, 33, 3489],
+         [0, 0, 0, 20, 288, 42, 3586],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 30, 382, 77, 12997],
++    [22, 556, 0, 30, 382, 120, 13594],
+ );
+ /// `cordic-math`.
+ #[allow(dead_code)]
+ const CORDIC: Table = (
+     [
+-        [54, 851, 1, 0, 0, 1, 2961],
++        [11, 254, 0, 0, 0, 44, 3558],
+         [0, 0, 0, 10, 94, 35, 3477],
+         [0, 0, 0, 22, 380, 39, 3485],
+         [11, 302, 0, 0, 0, 1, 2961],
+     ],
+-    [65, 1153, 1, 32, 474, 76, 12884],
++    [22, 556, 0, 32, 474, 119, 13481],
+ );
+ 
+ #[cfg(feature = "floating-point")]
+diff --git a/tests/dashboard_panel_target_charts.rs b/tests/dashboard_panel_target_charts.rs
+index 70a899e..6ab27f3 100644
+--- a/tests/dashboard_panel_target_charts.rs
++++ b/tests/dashboard_panel_target_charts.rs
+@@ -146,6 +146,7 @@ fn panel() -> Rectangle {
+ /// each caller passes the same draw call twice.
+ fn compare(
+     name: &str,
++    sends_runs: bool,
+     draw_direct: impl FnOnce(Rectangle, &mut Display),
+     draw_wrapped: impl FnOnce(Rectangle, &mut PanelTarget<'_, Display>),
+ ) {
+@@ -169,10 +170,12 @@ fn compare(
+         wrapped.transactions(),
+     );
+ 
+-    // Without runs to remove, the case would not test anything.
+-    assert!(
++    // Without runs to remove, a case would not test the wrapper. A chart that
++    // fills its straight strokes itself must send none.
++    assert_eq!(
+         !direct.run_pairs().is_empty(),
+-        "{name}: the chart sends no run through draw_iter"
++        sends_runs,
++        "{name}: runs sent to the display through draw_iter"
+     );
+     let different: Vec<_> = (0..direct.frame.len())
+         .filter(|&i| direct.frame[i] != wrapped.frame[i])
+@@ -271,7 +274,10 @@ fn curve_panels() {
+     };
+ 
+     println!("{HEADER}");
+-    for (shape, points) in xy::SHAPES {
++    // Straight segments and fill columns are solid fills in the chart itself;
++    // only a sloped stroke leaves runs for the wrapper.
++    let sloped: (&str, &[(f32, f32)]) = ("sloped", &[(0.0, 5.0), (1.0, 12.0), (2.0, 40.0)]);
++    for (shape, points) in xy::SHAPES.into_iter().chain([sloped]) {
+         for (kind, interpolation) in [
+             ("spline", InterpolationType::CubicSpline),
+             ("linear", InterpolationType::Linear),
+@@ -288,6 +294,7 @@ fn curve_panels() {
+                 let config = ChartConfig::default();
+                 compare(
+                     &format!("curve {kind} {shape}, width {width}"),
++                    shape == "sloped",
+                     |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
+                     |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
+                 );
+@@ -309,6 +316,7 @@ mod scatter {
+         let config = ChartConfig::default();
+         compare(
+             name,
++            true,
+             |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
+             |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
+         );
+@@ -410,6 +418,7 @@ fn stacked_line_panels() {
+             let config = ChartConfig::default();
+             compare(
+                 &format!("stacked lines {shape}, width {width}"),
++                true,
+                 |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
+                 |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
+             );
+diff --git a/tests/smoothed_fill_draw_calls.rs b/tests/smoothed_fill_draw_calls.rs
+index a062ff5..d937847 100644
+--- a/tests/smoothed_fill_draw_calls.rs
++++ b/tests/smoothed_fill_draw_calls.rs
+@@ -169,8 +169,8 @@ fn smoothed_fill_anti_aliased_binary_128x64() {
+ }
+ 
+ // (draw_iter calls, draw_iter pixels, fill_solid, fill_contiguous), current code.
+-const EXPECT_BIN: (usize, usize, usize, usize) = (196, 2724, 0, 0);
+-const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
++const EXPECT_BIN: (usize, usize, usize, usize) = (80, 270, 116, 0);
++const EXPECT_RGB: (usize, usize, usize, usize) = (85, 1030, 303, 0);
+ // The anti-aliased counts moved when `draw_aa_polyline_iter` switched to row
+ // spans (see `src/render/aa.rs`): the blended pixels between full runs are
+ // batched into fewer `draw_iter` calls, and the fully covered runs go out as
+@@ -187,7 +187,10 @@ const EXPECT_RGB: (usize, usize, usize, usize) = (388, 34926, 0, 0);
+ // (300, 33882, 0, 944), AA_BIN (108, 2437, 0, 197)). The curve line is
+ // collected row by row across all its segments, so a row stretch that two
+ // segments share is one call.
++// Area-fill columns and axis-aligned segments then became `fill_solid`
++// rectangles. Before that: BIN (196, 2724, 0, 0), RGB (388, 34926, 0, 0),
++// AA_RGB (300, 33882, 0, 931), AA_BIN (108, 2437, 0, 184).
+ #[cfg(feature = "anti-aliasing")]
+-const EXPECT_AA_RGB: (usize, usize, usize, usize) = (300, 33882, 0, 931);
++const EXPECT_AA_RGB: (usize, usize, usize, usize) = (0, 0, 300, 931);
+ #[cfg(feature = "anti-aliasing")]
+-const EXPECT_AA_BIN: (usize, usize, usize, usize) = (108, 2437, 0, 184);
++const EXPECT_AA_BIN: (usize, usize, usize, usize) = (0, 0, 108, 184);
+diff --git a/tests/smoothed_line_draw_calls.rs b/tests/smoothed_line_draw_calls.rs
+index 024e49f..40b2693 100644
+--- a/tests/smoothed_line_draw_calls.rs
++++ b/tests/smoothed_line_draw_calls.rs
+@@ -9,8 +9,8 @@
+ //! `InterpolationIter` (no interpolated point array). The counts are the
+ //! same as before that rewrite, when the points were first collected into an
+ //! array: the stroke and the area fill draw the same segments in the same
+-//! order, so the call split did not change. A later rewrite that keeps the
+-//! pixels identical may change it; update the numbers then, deliberately.
++//! order, so the call split did not change. Horizontal and vertical segments
++//! are since drawn with `fill_solid`, which moved them out of `draw_iter`.
+ 
+ #![cfg(all(feature = "line", feature = "floating-point"))]
+ 
+@@ -131,7 +131,7 @@ where
+     t.counts()
+ }
+ 
+-// Numbers before and after the streaming rewrite (unchanged):
++// Current numbers:
+ // [draw_iter, draw_iter pixels, fill_contiguous, fill_contiguous pixels,
+ //  fill_solid, fill_solid pixels]
+ 
+@@ -143,7 +143,7 @@ fn smoothed_line_128x64_binary_counts() {
+         .build()
+         .unwrap();
+     let got = count(128, 64, &chart);
+-    assert_eq!(got, [248, 653, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [94, 269, 0, 0, 154, 384], "observed {got:?}");
+ }
+ 
+ #[test]
+@@ -154,5 +154,5 @@ fn smoothed_line_320x240_rgb565_counts() {
+         .build()
+         .unwrap();
+     let got = count(320, 240, &chart);
+-    assert_eq!(got, [248, 2247, 0, 0, 0, 0], "observed {got:?}");
++    assert_eq!(got, [246, 2241, 0, 0, 2, 6], "observed {got:?}");
+ }
