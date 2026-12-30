@@ -10,6 +10,7 @@ stack fixes.
 ```sh
 scripts/stack_usage_charts.sh              # build, run, print the table
 scripts/stack_usage_charts.sh --max 8192   # also fail if a scenario needs > 8192 B
+scripts/stack_usage_charts.sh --check      # also fail if a scenario is over its own limit
 scripts/stack_usage_charts.sh --frames 15  # also list the 15 largest stack frames
 scripts/stack_usage_charts.sh --backend integer-math  # another math backend
 ```
@@ -27,6 +28,39 @@ feature, which forwards to the library feature of the same name.
 QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 `$STACK_USAGE_DEPS_DIR`/`$CONNECTED_DEPS_DIR`/`target/stack-usage-deps`) and
 the `--frames` tooling are the same as for `scripts/stack_usage.sh`.
+
+## Stack limits
+
+`--check` compares the peak of every row with its limit in
+[`limits.txt`](limits.txt): one `<scenario> <bytes>` per line, `#` starts a
+comment. After the table it prints every mismatch to stderr and exits non-zero
+when
+
+- a scenario uses more than its limit (both numbers are printed),
+- a scenario has no limit,
+- a limit names no scenario, a scenario has two limits, or a line cannot be
+  read.
+
+A peak equal to the limit passes. The setup peaks printed below the table are
+not checked, as with `--max`. The limits are for the default floating-point
+backend, so `--check` with another `--backend` is an error.
+
+Each limit is the larger of the peaks on stable and on 1.88.0, plus 128 bytes.
+Because one limit serves both toolchains, a row whose two peaks are far apart
+(the comment behind each limit gives both) can grow by that distance, plus the
+margin, on the toolchain with the smaller peak before the check fails.
+
+To update the limits, when a scenario is added, renamed or removed, or a rise
+in stack is intended, run the script on both toolchains:
+
+```sh
+scripts/stack_usage_charts.sh
+RUSTUP_TOOLCHAIN=1.88.0 scripts/stack_usage_charts.sh
+```
+
+Set the limit of each affected scenario to the larger of its two peaks plus 128,
+and note both peaks in its comment. Lower a limit the same way after a stack
+fix, so that the gain is kept. Say in the commit message why a limit went up.
 
 ## Scenarios
 
