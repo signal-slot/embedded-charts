@@ -237,7 +237,9 @@ fn decade_from_1e38(value: f32) -> (f32, i32) {
     while exponent < 38 && value >= powi_f32(10.0, exponent + 1) {
         exponent += 1;
     }
-    while exponent > -38 && value * powi_f32(10.0, -exponent) < 1.0 {
+    // Only below 1: a product just below 1 would lower an exponent that the
+    // first loop found
+    while value < 1.0 && exponent > -38 && value * powi_f32(10.0, -exponent) < 1.0 {
         exponent -= 1;
     }
     if exponent < 0 {
@@ -260,8 +262,22 @@ pub(crate) fn nice_decade_step(value: f32) -> f32 {
     if value == 0.0 || !value.is_finite() {
         return 1.0;
     }
-    let (normalized, exponent) = decade(value.abs());
-    let normalized = if value < 0.0 { -normalized } else { normalized };
+    let magnitude = value.abs();
+    let (normalized, exponent) = decade(magnitude);
+    if value < 0.0 {
+        // `decade` can put a power of ten, rounded in `f32`, one decade low,
+        // as `normalized` of about 10. Positive input then takes 10 times that
+        // decade's power, so the same step is the power of ten of `|value|`.
+        // It can be one `f32` step above `|value|`. Up to 1e10 the powers are
+        // exact and need no such care; 1e39 is not finite.
+        if !(-11..10).contains(&exponent) && (-38..38).contains(&exponent) {
+            let next = decade_step(10.0, exponent);
+            if magnitude.to_bits() + 1 >= next.to_bits() {
+                return next;
+            }
+        }
+        return decade_step(1.0, exponent);
+    }
 
     // The tolerance keeps a range such as 0.1..0.9, whose f32 width is not
     // exactly 0.8, from falling into the next larger step.
@@ -274,7 +290,12 @@ pub(crate) fn nice_decade_step(value: f32) -> f32 {
     } else {
         10.0
     };
+    decade_step(nice_normalized, exponent)
+}
 
+/// `nice_normalized` (1, 2, 5 or 10) times `10^exponent`, within the ends of
+/// `f32` as [`nice_decade_step`] describes.
+fn decade_step(nice_normalized: f32, exponent: i32) -> f32 {
     if exponent < -38 {
         // 10^39 and up are not finite: divide in two parts
         nice_normalized / 1.0e38 / powi_f32(10.0, -38 - exponent)
