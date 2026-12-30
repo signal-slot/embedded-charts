@@ -236,11 +236,20 @@ where
             .draw(points, points, config, viewport, target);
         }
 
-        // In its own frame: the interpolated series lives there only.
-        draw_curve(
+        // The series for the interpolated points lives in the frame of
+        // `draw_sized`: size it to the curve. It is chosen before
+        // interpolating, so that no curve is interpolated or drawn twice.
+        let points = data.as_slice();
+        let draw = if interpolated_len(points, &self.interpolation_config) <= SHORT_CURVE {
+            draw_sized::<SHORT_CURVE, C, _>
+        } else {
+            // The limit: a longer curve fails here with `MemoryFull`.
+            draw_sized::<256, C, _>
+        };
+        draw(
             &self.base_chart,
             &self.interpolation_config,
-            data.as_slice(),
+            points,
             config,
             viewport,
             target,
@@ -265,18 +274,36 @@ fn clip_area(viewport: Rectangle) -> Rectangle {
     }
 }
 
-/// Interpolate `points` and draw the result the way a line chart does: with
-/// the axes, grid and style of `base`, and its markers at `points`.
+/// Curves of up to this many interpolated points take half the stack for them.
+const SHORT_CURVE: usize = 128;
+
+/// How many points [`InterpolationIter`] yields for two or more `points`:
+/// `max(subdivisions, 1)` for every segment and the end point. Saturates.
+fn interpolated_len(points: &[Point2D], config: &InterpolationConfig) -> usize {
+    let n = points.len();
+    let segments = match points {
+        // A closed curve that already repeats its first point, as the
+        // iterator treats it.
+        [first, _, .., last] if config.closed && first == last => n - 1,
+        _ if config.closed => n,
+        _ => n.saturating_sub(1),
+    };
+    segments
+        .saturating_mul(config.subdivisions.max(1) as usize)
+        .saturating_add(1)
+}
+
+/// Interpolate `points` into a series of `N` points and draw it.
 ///
-/// Kept out of line so the 2 KiB interpolated series is not part of the
-/// frame of the single-point path. The axes and grid stay borrowed.
+/// Kept out of line so that each series is only in the frame of its own size,
+/// and not in that of the single-point path.
 #[inline(never)]
-fn draw_curve<C, D>(
+fn draw_sized<const N: usize, C, D>(
     base: &LineChart<C>,
     interpolation: &InterpolationConfig,
     points: &[Point2D],
     config: &ChartConfig<C>,
-    viewport: embedded_graphics::primitives::Rectangle,
+    viewport: Rectangle,
     target: &mut D,
 ) -> ChartResult<()>
 where
@@ -284,12 +311,37 @@ where
     D: DrawTarget<Color = C>,
 {
     // Interpolate straight into the series the curve is drawn from: no
-    // intermediate `Vec<Point2D, 512>` and no copy of the input series. The
-    // 256-point capacity is the limit the previous path hit when it copied the
-    // interpolated points into such a series, so the errors are unchanged.
-    let mut curve_data = crate::data::series::StaticDataSeries::<Point2D, 256>::new();
+    // intermediate `Vec<Point2D, 512>` and no copy of the input series.
+    let mut curve_data = crate::data::series::StaticDataSeries::<Point2D, N>::new();
     interpolate_into(points, interpolation, &mut curve_data)?;
+    draw_curve(
+        base,
+        curve_data.as_slice(),
+        points,
+        config,
+        viewport,
+        target,
+    )
+}
 
+/// Draw the interpolated `curve` the way a line chart does: with the axes, grid
+/// and style of `base`, and its markers at `points`.
+///
+/// Out of line: one copy for every size of the series. The axes and grid stay
+/// borrowed.
+#[inline(never)]
+fn draw_curve<C, D>(
+    base: &LineChart<C>,
+    curve: &[Point2D],
+    points: &[Point2D],
+    config: &ChartConfig<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565> + 'static,
+    D: DrawTarget<Color = C>,
+{
     // The base style, except that the line is not smoothed again, its width is
     // limited as in the builder, and an area without a fill color is filled
     // with the line color.
@@ -309,7 +361,7 @@ where
         style: &style,
         margins: &config.margins,
     }
-    .draw(curve_data.as_slice(), points, config, viewport, target)
+    .draw(curve, points, config, viewport, target)
 }
 
 /// Write the points [`CurveInterpolator::interpolate`](crate::math::interpolation::CurveInterpolator::interpolate) would return for
@@ -628,11 +680,41 @@ mod tests {
                         let mut streamed: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
                         interpolate_into(data.as_slice(), &config, &mut streamed).unwrap();
                         assert_eq!(streamed.len(), expected.len());
+                        assert_eq!(interpolated_len(data.as_slice(), &config), expected.len());
                         for (a, b) in streamed.as_slice().iter().zip(expected.iter()) {
                             assert_eq!(a.x.to_bits(), b.x.to_bits());
                             assert_eq!(a.y.to_bits(), b.y.to_bits());
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_interpolated_len_matches_iterator() {
+        // The capacity of the series is chosen from this count: rings that
+        // repeat their first point, pairs and any number of subdivisions.
+        let shapes: [&[(f32, f32)]; 4] = [
+            &[(0.0, 0.0), (1.0, 3.0)],
+            &[(0.0, 0.0), (0.0, 0.0)],
+            &[(0.0, 0.0), (1.0, 3.0), (0.0, 0.0)],
+            &[(0.0, 0.0), (1.0, 3.0), (2.0, 1.0), (0.0, 0.0)],
+        ];
+        for shape in shapes {
+            let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+            for &(x, y) in shape {
+                data.push(Point2D::new(x, y)).unwrap();
+            }
+            for subdivisions in [0, 1, 2, 63, 64, 128, 300] {
+                for closed in [false, true] {
+                    let config = InterpolationConfig::default()
+                        .with_subdivisions(subdivisions)
+                        .with_closed(closed);
+                    let yielded = InterpolationIter::for_any_type(data.as_slice(), &config)
+                        .unwrap()
+                        .count();
+                    assert_eq!(interpolated_len(data.as_slice(), &config), yielded);
                 }
             }
         }
