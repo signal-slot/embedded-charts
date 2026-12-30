@@ -208,14 +208,24 @@ pub trait AxisValue: Copy + PartialOrd + core::fmt::Display {
     }
 }
 
-/// `base` to the power `exponent`, in plain `f32` on every math backend.
-///
-/// Powers of ten up to `10^10` are exact and their inverses are correctly
-/// rounded. Overflow gives infinity, underflow 0.
-pub(crate) fn powi_f32(base: f32, exponent: i32) -> f32 {
+/// The powers of ten that `f32` has, `10^0` to `10^38`; exact up to `10^10`.
+static POWERS_OF_TEN: [f32; 39] = {
+    let mut powers = [1.0; 39];
+    let mut exponent = 0;
+    while exponent < powers.len() {
+        powers[exponent] = power_by_squaring(exponent);
+        exponent += 1;
+    }
+    powers
+};
+
+/// `10^exponent`, only to build [`POWERS_OF_TEN`]. From `10^18` on some
+/// results are one `f32` step off the nearest one, and nice steps and labels
+/// depend on them.
+const fn power_by_squaring(exponent: usize) -> f32 {
     let mut result = 1.0f32;
-    let mut square = base;
-    let mut rest = exponent.unsigned_abs();
+    let mut square = 10.0f32;
+    let mut rest = exponent;
     while rest > 0 {
         if rest & 1 == 1 {
             result *= square;
@@ -223,11 +233,16 @@ pub(crate) fn powi_f32(base: f32, exponent: i32) -> f32 {
         square *= square;
         rest >>= 1;
     }
-    if exponent < 0 {
-        1.0 / result
-    } else {
-        result
-    }
+    result
+}
+
+/// `10^exponent` for an exponent from 0, the same on every math backend.
+/// Infinity from `10^39`, which `f32` does not have.
+fn power_of_ten(exponent: i32) -> f32 {
+    POWERS_OF_TEN
+        .get(exponent as usize)
+        .copied()
+        .unwrap_or(f32::INFINITY)
 }
 
 /// Split a positive finite value into `(normalized, exponent)` with
@@ -247,18 +262,18 @@ fn decade(value: f32) -> (f32, i32) {
 /// [`decade`] for values from `1e-38`.
 fn decade_from_1e38(value: f32) -> (f32, i32) {
     let mut exponent = 0;
-    while exponent < 38 && value >= powi_f32(10.0, exponent + 1) {
+    while exponent < 38 && value >= power_of_ten(exponent + 1) {
         exponent += 1;
     }
     // Only below 1: a product just below 1 would lower an exponent that the
     // first loop found
-    while value < 1.0 && exponent > -38 && value * powi_f32(10.0, -exponent) < 1.0 {
+    while value < 1.0 && exponent > -38 && value * power_of_ten(-exponent) < 1.0 {
         exponent -= 1;
     }
     if exponent < 0 {
-        (value * powi_f32(10.0, -exponent), exponent)
+        (value * power_of_ten(-exponent), exponent)
     } else {
-        (value / powi_f32(10.0, exponent), exponent)
+        (value / power_of_ten(exponent), exponent)
     }
 }
 
@@ -311,12 +326,12 @@ pub(crate) fn nice_decade_step(value: f32) -> f32 {
 fn decade_step(nice_normalized: f32, exponent: i32) -> f32 {
     if exponent < -38 {
         // 10^39 and up are not finite: divide in two parts
-        nice_normalized / 1.0e38 / powi_f32(10.0, -38 - exponent)
+        nice_normalized / 1.0e38 / power_of_ten(-38 - exponent)
     } else if exponent < 0 {
         // A division by the exact power gives the f32 nearest to the decimal
-        nice_normalized / powi_f32(10.0, -exponent)
+        nice_normalized / power_of_ten(-exponent)
     } else {
-        let power = powi_f32(10.0, exponent);
+        let power = power_of_ten(exponent);
         let step = nice_normalized * power;
         if step.is_finite() {
             step
@@ -361,7 +376,7 @@ fn fraction_digits(fraction: f32, scale: u32) -> u32 {
 /// to the `i32` range.
 fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
     let magnitude = value.abs();
-    let scale = powi_f32(10.0, decimals) as u32;
+    let scale = power_of_ten(decimals) as u32;
     let mut integer = (value as i32).unsigned_abs();
     let mut fraction = fraction_digits(magnitude - floor_f32(magnitude), scale);
     if fraction >= scale {
@@ -406,11 +421,7 @@ const TWO_DIGITS: f32 = 9.95;
 /// as an integer, reach `limit`. The integer part is always written in full.
 fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     let mut decimals = 0;
-    // 10^decimals, stepped along: `f32` holds these powers exactly, and each
-    // `powi_f32` is several software multiplications without an FPU
-    let mut power = 1.0f32;
-    while decimals < MAX_DECIMALS && value.abs() * power < limit {
-        power *= 10.0;
+    while decimals < MAX_DECIMALS && value.abs() * power_of_ten(decimals) < limit {
         decimals += 1;
     }
     format_without_zeros(value, decimals)
