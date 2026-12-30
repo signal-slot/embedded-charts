@@ -178,69 +178,71 @@ impl<const N: usize> ErrorBarData<N> {
         if self.points.is_empty() {
             return Err(ChartError::InsufficientData);
         }
-        let (min_x, max_x) = self.range(false, 0.0);
-        let (min_y, max_y) = self.range(true, 0.0);
+        let (min_x, max_x) = range(&self.points, false, 0.0);
+        let (min_y, max_y) = range(&self.points, true, 0.0);
         if min_x > max_x {
             return Err(DataError::InsufficientData.into());
         }
+        let [min_x, max_x, min_y, max_y] =
+            [min_x, max_x, min_y, max_y].map(|v| v.clamp(f32::MIN, f32::MAX));
         Ok(DataBounds {
-            min_x: min_x.clamp(f32::MIN, f32::MAX),
-            max_x: max_x.clamp(f32::MIN, f32::MAX),
-            min_y: min_y.clamp(f32::MIN, f32::MAX),
-            max_y: max_y.clamp(f32::MIN, f32::MAX),
+            min_x,
+            max_x,
+            min_y,
+            max_y,
         })
     }
+}
 
-    /// Lowest and highest end in y or x, relative to `origin`, which is
-    /// subtracted from the values before the extents are added. The lowest is
-    /// the larger one if no point is finite. An end that overflows is infinite.
-    fn range(&self, in_y: bool, origin: f32) -> (f32, f32) {
-        let finite = |v: f32| mag(if v.is_finite() { v } else { 0.0 });
-        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
-        for p in &self.points {
-            let Point2D { x, y } = p.point;
-            if !(x.is_finite() && y.is_finite()) {
-                continue;
-            }
-            let (mut v, mut e) = (x, p.error.x.unwrap_or((0.0, 0.0)));
-            if in_y {
-                (v, e) = (y, (p.error.y_minus, p.error.y_plus));
-            }
-            let (lo, hi) = e;
-            let v = v - origin;
-            let lo = v - finite(lo);
-            let hi = v + finite(hi);
-            if lo < min {
-                min = lo;
-            }
-            if hi > max {
-                max = hi;
-            }
+/// Lowest and highest end in y or x, relative to `origin`, which is
+/// subtracted from the values before the extents are added. The lowest is
+/// the larger one if no point is finite. An end that overflows is infinite.
+fn range(points: &[ErrorPoint], in_y: bool, origin: f32) -> (f32, f32) {
+    let finite = |v: f32| mag(if v.is_finite() { v } else { 0.0 });
+    let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in points {
+        let Point2D { x, y } = p.point;
+        if !(x.is_finite() && y.is_finite()) {
+            continue;
         }
-        (min, max)
+        let (mut v, mut e) = (x, p.error.x.unwrap_or((0.0, 0.0)));
+        if in_y {
+            (v, e) = (y, (p.error.y_minus, p.error.y_plus));
+        }
+        let (lo, hi) = e;
+        let v = v - origin;
+        let lo = v - finite(lo);
+        let hi = v + finite(hi);
+        if lo < min {
+            min = lo;
+        }
+        if hi > max {
+            max = hi;
+        }
     }
+    (min, max)
+}
 
-    /// Choose the origin for drawing an axis and make its bounds relative to it.
-    ///
-    /// Often `f32` cannot hold the sum of a value and its extent: around 20 its
-    /// steps are 0.000002, a pixel once the plot spans 0.0004. In a range that is
-    /// narrow for its values the origin is therefore the lower bound. Subtracting
-    /// that first is exact there. In other ranges the origin is 0, which leaves
-    /// every position as it is.
-    fn shift(&self, in_y: bool, min: &mut f32, max: &mut f32) -> f32 {
-        let (origin, span) = (*min, *max - *min);
-        if !(span > 0.0 && span * 1024.0 < origin.abs()) {
-            return 0.0;
-        }
-        // Bounds that are those of the data, rounded, stand for the exact ones.
-        // Otherwise the outermost ends could miss the edges of the plot area.
-        let given = (*min, *max);
-        (*min, *max) = (0.0, span);
-        if self.range(in_y, 0.0) == given {
-            (*min, *max) = self.range(in_y, origin);
-        }
-        origin
+/// Choose the origin for drawing an axis and make its bounds relative to it.
+///
+/// Often `f32` cannot hold the sum of a value and its extent: around 20 its
+/// steps are 0.000002, a pixel once the plot spans 0.0004. In a range that is
+/// narrow for its values the origin is therefore the lower bound. Subtracting
+/// that first is exact there. In other ranges the origin is 0, which leaves
+/// every position as it is.
+fn shift(points: &[ErrorPoint], in_y: bool, min: &mut f32, max: &mut f32) -> f32 {
+    let (origin, span) = (*min, *max - *min);
+    if !(span > 0.0 && span * 1024.0 < origin.abs()) {
+        return 0.0;
     }
+    // Bounds that are those of the data, rounded, stand for the exact ones.
+    // Otherwise the outermost ends could miss the edges of the plot area.
+    let given = (*min, *max);
+    (*min, *max) = (0.0, span);
+    if range(points, in_y, 0.0) == given {
+        (*min, *max) = range(points, in_y, origin);
+    }
+    origin
 }
 
 impl<const N: usize> Default for ErrorBarData<N> {
@@ -474,7 +476,22 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        if data.is_empty() {
+        self.draw_slice(&data.points, viewport, bounds, target)
+    }
+
+    /// Draw points of any capacity, so that data sets of several capacities
+    /// share one copy of the code.
+    fn draw_slice<D>(
+        &self,
+        points: &[ErrorPoint],
+        viewport: Rectangle,
+        bounds: &DataBounds<f32, f32>,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        if points.is_empty() {
             return Err(ChartError::InsufficientData);
         }
         let b = bounds;
@@ -489,8 +506,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             return Ok(());
         }
         let mut bounds = *b;
-        let ox = data.shift(false, &mut bounds.min_x, &mut bounds.max_x);
-        let oy = data.shift(true, &mut bounds.min_y, &mut bounds.max_y);
+        let ox = shift(points, false, &mut bounds.min_x, &mut bounds.max_x);
+        let oy = shift(points, true, &mut bounds.min_y, &mut bounds.max_y);
         let [x_axis, y_axis] = self.plot_axes(viewport, &bounds);
         let width = Self::draw_line_width(self.style.line_width);
         // Positions stay i64 until they are cut to the viewport: near the limits
@@ -513,7 +530,7 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
         let across = |x0: i64, x1: i64, y: i64| [x0, y - above, x1, y - above + w - 1];
         let down = |x: i64, y0: i64, y1: i64| [x - left_of, y0, x - left_of + w - 1, y1];
 
-        for p in data.iter() {
+        for p in points {
             if width == 0 || !(p.point.x.is_finite() && p.point.y.is_finite()) {
                 continue;
             }
