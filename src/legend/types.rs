@@ -197,6 +197,21 @@ where
         }
     }
 
+    /// A legend that takes over entries collected elsewhere.
+    pub(crate) fn from_parts(
+        entries: heapless::Vec<CompactLegendEntry<C>, 8>,
+        position: LegendPosition,
+        orientation: LegendOrientation,
+        style: LegendStyle<C>,
+    ) -> Self {
+        Self {
+            entries,
+            position,
+            orientation,
+            style,
+        }
+    }
+
     /// Set the legend orientation
     pub fn set_orientation(&mut self, orientation: LegendOrientation) {
         self.orientation = orientation;

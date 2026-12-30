@@ -73,6 +73,32 @@ pub struct StandardLegendBuilder<C: PixelColor> {
 /// characters). Beyond either limit the add method returns
 /// [`ChartError::InvalidConfiguration`]. A failed add method consumes the
 /// builder, so the entries added before are lost.
+///
+/// # Stack use
+///
+/// The builder is passed by value and holds room for all 8 entries, so every
+/// copy of it that the compiler keeps costs stack. How many copies a method
+/// chain or a loop needs depends on the compiler and its settings. For a full
+/// legend on a part with little RAM, use [`CompactLegend::new`] and add the
+/// entries to the legend in place with [`add_entry`](Legend::add_entry):
+///
+/// ```
+/// use embedded_charts::legend::types::{CompactLegendEntry, SymbolShape};
+/// use embedded_charts::legend::{CompactLegend, Legend, LegendEntryType, LegendPosition};
+/// use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+///
+/// let mut legend = CompactLegend::<Rgb565>::new(LegendPosition::Right);
+/// for label in ["North", "East", "South", "West"] {
+///     let circle = LegendEntryType::Custom {
+///         color: Rgb565::RED,
+///         shape: SymbolShape::Circle,
+///         size: 8,
+///     };
+///     legend.add_entry(CompactLegendEntry::new(label, circle)?)?;
+/// }
+/// assert_eq!(legend.entries().len(), 4);
+/// # Ok::<(), embedded_charts::error::ChartError>(())
+/// ```
 #[derive(Debug)]
 pub struct CompactLegendBuilder<C: PixelColor> {
     position: LegendPosition,
@@ -359,7 +385,11 @@ impl<C: PixelColor> CompactLegendBuilder<C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
 {
+    // As in `StandardLegendBuilder`: the builder holds all its entries inline,
+    // and the inline attributes let the compiler merge the copies a method
+    // chain makes. Measure the stack again before changing them.
     /// Create a new compact legend builder
+    #[inline(always)]
     pub fn new() -> Self {
         Self {
             position: LegendPosition::Right,
@@ -372,18 +402,21 @@ where
     }
 
     /// Set the legend position
+    #[inline(always)]
     pub fn position(mut self, position: LegendPosition) -> Self {
         self.position = position;
         self
     }
 
     /// Set the legend orientation
+    #[inline(always)]
     pub fn orientation(mut self, orientation: LegendOrientation) -> Self {
         self.orientation = orientation;
         self
     }
 
     /// Add a simple entry with just color
+    #[inline]
     pub fn add_simple_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
         let entry_type = LegendEntryType::Custom {
             color,
@@ -406,16 +439,12 @@ where
     type Error = ChartError;
 
     fn build(self) -> Result<Self::Legend, Self::Error> {
-        let mut legend = CompactLegend::new(self.position);
-        legend.set_orientation(self.orientation);
-        legend.set_style(self.style);
-
-        // Add all entries
-        for entry in self.entries {
-            legend.add_entry(entry)?;
-        }
-
-        Ok(legend)
+        Ok(CompactLegend::from_parts(
+            self.entries,
+            self.position,
+            self.orientation,
+            self.style,
+        ))
     }
 }
 
