@@ -149,7 +149,9 @@ fn default_render_entry_draws_symbol_and_black_label() {
         .unwrap();
     assert!(target.fills.iter().any(|&(_, c)| c == Rgb565::RED));
     assert!(target
-        .pixels
+        .fills
         .iter()
-        .any(|&(p, c)| p.x >= 35 && c == Rgb565::BLACK));
+        .any(|&(r, c)| r.top_left.x >= 35 && c == Rgb565::BLACK));
+    // The label too arrives only as solid fills.
+    assert_eq!(target.pixels, []);
 }

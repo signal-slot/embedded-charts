@@ -228,19 +228,19 @@ fn render_default(legend: &DefaultLegend<Rgb565>) -> Counts {
 #[cfg(feature = "floating-point")]
 mod pins {
     use super::Pins;
-    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
-    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
-    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_VERTICAL: Pins = (0, 0, 0, 0, 0, 73, 614);
+    pub const STD_HORIZONTAL: Pins = (0, 0, 0, 0, 0, 46, 347);
+    pub const STD_FILLED_BG: Pins = (0, 0, 0, 0, 0, 74, 10214);
+    pub const DEFAULT: Pins = (0, 0, 0, 0, 0, 73, 614);
 }
 
 #[cfg(all(not(feature = "floating-point"), feature = "libm-math"))]
 mod pins {
     use super::Pins;
-    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
-    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
-    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_VERTICAL: Pins = (0, 0, 0, 0, 0, 73, 614);
+    pub const STD_HORIZONTAL: Pins = (0, 0, 0, 0, 0, 46, 347);
+    pub const STD_FILLED_BG: Pins = (0, 0, 0, 0, 0, 74, 10214);
+    pub const DEFAULT: Pins = (0, 0, 0, 0, 0, 73, 614);
 }
 
 #[cfg(all(
@@ -250,10 +250,10 @@ mod pins {
 ))]
 mod pins {
     use super::Pins;
-    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
-    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
-    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_VERTICAL: Pins = (0, 0, 0, 0, 0, 73, 614);
+    pub const STD_HORIZONTAL: Pins = (0, 0, 0, 0, 0, 46, 347);
+    pub const STD_FILLED_BG: Pins = (0, 0, 0, 0, 0, 74, 10214);
+    pub const DEFAULT: Pins = (0, 0, 0, 0, 0, 73, 614);
 }
 
 #[cfg(all(
@@ -264,10 +264,10 @@ mod pins {
 ))]
 mod pins {
     use super::Pins;
-    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
-    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
-    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_VERTICAL: Pins = (0, 0, 0, 0, 0, 73, 614);
+    pub const STD_HORIZONTAL: Pins = (0, 0, 0, 0, 0, 46, 347);
+    pub const STD_FILLED_BG: Pins = (0, 0, 0, 0, 0, 74, 10214);
+    pub const DEFAULT: Pins = (0, 0, 0, 0, 0, 73, 614);
 }
 
 #[cfg(all(
@@ -279,10 +279,10 @@ mod pins {
 ))]
 mod pins {
     use super::Pins;
-    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
-    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
-    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_VERTICAL: Pins = (0, 0, 0, 0, 0, 73, 614);
+    pub const STD_HORIZONTAL: Pins = (0, 0, 0, 0, 0, 46, 347);
+    pub const STD_FILLED_BG: Pins = (0, 0, 0, 0, 0, 74, 10214);
+    pub const DEFAULT: Pins = (0, 0, 0, 0, 0, 73, 614);
 }
 
 // No math backend: Number falls back to f32; counts match the other backends.
@@ -295,10 +295,10 @@ mod pins {
 )))]
 mod pins {
     use super::Pins;
-    pub const STD_VERTICAL: Pins = (14, 200, 0, 0, 0, 3, 401);
-    pub const STD_HORIZONTAL: Pins = (9, 129, 0, 0, 0, 2, 209);
-    pub const STD_FILLED_BG: Pins = (14, 200, 0, 0, 0, 4, 10001);
-    pub const DEFAULT: Pins = (14, 200, 0, 0, 0, 3, 401);
+    pub const STD_VERTICAL: Pins = (0, 0, 0, 0, 0, 73, 614);
+    pub const STD_HORIZONTAL: Pins = (0, 0, 0, 0, 0, 46, 347);
+    pub const STD_FILLED_BG: Pins = (0, 0, 0, 0, 0, 74, 10214);
+    pub const DEFAULT: Pins = (0, 0, 0, 0, 0, 73, 614);
 }
 
 #[test]
