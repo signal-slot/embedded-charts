@@ -158,8 +158,10 @@ The later tables are dated by the commits they name. This is the output of
 `scripts/stack_usage_charts.sh` at b89f979 (exit 0; QEMU 8.2.2,
 `floating-point`; rustc 1.101.0). Since the edition measured at a60ec70 the
 `curve16` row changed and the two `StandardLegend` rows are new (see "Curve
-and `StandardLegendBuilder`, before and after" below). The `gauge` and
-`dashboard2x2` rows are the exception: they are the script's output at
+and `StandardLegendBuilder`, before and after" below). The rows of the b89f979
+run predate 9f964bd, which moved the legend and axes rows (see "Text"); the six
+rows marked "added" (b5916f6) already include it and a6d866a. The `gauge` and
+`dashboard2x2` rows are also exceptions: they are the script's output at
 edd88b9 (rustc 1.101.0). 569b840 keeps the gauge's arc end points between
 bands, which took `gauge` from 2044 to 2596 B and `dashboard2x2` from 4396 to
 4948 B (its commit message); def4365 then added 16 B to the dashboard.
@@ -663,21 +665,23 @@ scenarios, and 1.88.0 matches the `floating-point` frames:
 
 `iter` = calls / pixels through `draw_iter`; `fill` = `fill_solid` calls /
 pixels filled. Every `single_px_calls` count is 0. The "after" columns of
-every row are the output of
-`cargo test --all-features --test chart_draw_call_counts -- --nocapture` at
-1a4dab5 (15 tests pass). Three rows changed since the edition measured at
-6531b89: stacked bars (51525 -> 51300 filled pixels), stacked lines (1937 ->
-1160 calls, 1922 / 58038 -> 1145 / 58884 filled) and curve (171 -> 165
-`draw_iter` pixels); the changes were not bisected. The three-stage history of
-the gauge rows (0.4.0, the span change, gauge-raw-merge) is in the Gauge
-bullet below. The two
-line + axes + grid rows were re-run with `--all-features` at 7ed242d after the dashed-grid
-fill and are unchanged (47 `draw_iter` calls / 904 pixels, and 60 /
-1078), because their fixtures draw solid grid lines. The dashed, dotted
-and dash-dot grid fixtures are pinned by `tests/grid_dashed_draw_calls.rs`,
-which after 7ed242d requires 0 `draw_iter` calls on every axis-aligned
-grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
-`draw_iter` calls / 516 pixels to 0, with 60 `fill_solid` / 510 pixels).
+every row are the output of `cargo test --all-features --test
+chart_draw_call_counts -- --nocapture` at 1a4dab5 (15 tests pass). Three rows
+changed since the edition measured at 6531b89: stacked bars (51525 -> 51300
+filled pixels), stacked lines (1937 -> 1160 calls, 1922 / 58038 -> 1145 /
+58884 filled) and curve (171 -> 165 `draw_iter` pixels); the changes were not
+bisected. The legend row and the two line + axes + grid rows are newer:
+9f964bd draws their labels as fills (see "Text"), and their "after" columns
+come from the same command at 174ca99. The three-stage history of the gauge
+rows (0.4.0, the span change, gauge-raw-merge) is in the Gauge bullet below.
+The two line + axes + grid rows were re-run with `--all-features` at 7ed242d
+after the dashed-grid fill and were unchanged there (47 `draw_iter` calls /
+904 pixels, and 60 / 1078, before 9f964bd), because their fixtures draw solid
+grid lines. The dashed, dotted and dash-dot grid fixtures are pinned by
+`tests/grid_dashed_draw_calls.rs`, which after 7ed242d requires 0 `draw_iter`
+calls on every axis-aligned grid (e.g. a dashed horizontal+vertical pair at
+width 1 went from 60 `draw_iter` calls / 516 pixels to 0, with 60 `fill_solid`
+/ 510 pixels).
 
 | Chart | calls before | calls after | draw_iter px before | draw_iter px after | fill after |
 |---|---:|---:|---:|---:|---|
@@ -690,9 +694,9 @@ grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
 | heatmap 8x4 | 32 | 32 | 0 | 0 | 32 / 76800 |
 | box plot, 5 categories | 30 | 30 | 0 | 0 | 30 / 9984 |
 | error bars, 8 points | 24 | 24 | 0 | 0 | 24 / 491 |
-| line + axes + grid (no legend) | 72 | 72 | 6217 | 904 | 25 / 5313, iter 47 calls |
-| line + axes + grid + legend | 88 | 88 | 6391 | 1078 | 28 / 5714, iter 60 calls |
-| legend, 3 entries (standard) | 16 | 16 | 174 | 174 | 3 / 401, iter 13 calls |
+| line + axes + grid (no legend) | 72 | 160 | 6217 | 696 | 129 / 5494, iter 31 calls |
+| line + axes + grid + legend | 88 | 223 | 6391 | 696 | 192 / 6077, iter 31 calls |
+| legend, 3 entries (standard) | 16 | 63 | 174 | 0 | 63 / 583 |
 | dashboard 2x2 (host fixture: gauge r40, heatmap, error bars, bar) | 243 | 196 | 0 | 0 | 189 / 26159, contiguous 7 / 76 |
 
 Sources of the "before" figures:
@@ -808,8 +812,9 @@ Sources of the "before" figures:
 - **Box plot.** `fix-boxplot` found it needs no work: whiskers and caps
   already go through `fill_solid` (30 calls, 9984 px, 0 `draw_iter`).
 - **Legend.** `audit-legend` found no outlier. Its earlier fixture gave 16
-  calls, 191 `draw_iter` pixels and 2 `fill_solid`; the figures above are
-  the test's own fixture. Legends of 9 to 16 entries used to fail to
+  calls, 191 `draw_iter` pixels and 2 `fill_solid`; the figures above are the
+  test's own fixture (16 calls and 174 `draw_iter` pixels before 9f964bd,
+  which made the label text fills). Legends of 9 to 16 entries used to fail to
   render; that fix changed no pixels of legends of 8 entries or fewer.
 - **Dashboard.** `tests/chart_draw_call_counts.rs` pins that a 2x2 dashboard
   draws exactly the sum of its panels alone (196 calls: 189 `fill_solid` /
@@ -995,28 +1000,29 @@ own values, so a per-pixel fallback cannot hide in any of them.
 
   The stack peaks it moved are under "Current stack peaks and causes".
 - **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
-  `draw_iter` pixels, with no `fill_*` call at all. After a98bfe1 (axis
-  lines and ticks as fills) and 67e36b0 (solid grid lines as fills) the
-  same draw is 72 calls, 25 of them `fill_solid` (5313 px), and 904
-  `draw_iter` pixels in 47 calls; with the legend 88 calls and 1078
-  pixels. Both commits pin pixel-identical output (CHANGELOG). The 1078
-  `draw_iter` pixels left with the legend split into 696 for the line, 208
-  for the axis labels and 174 for the legend text (174 is also what the
-  legend alone delivers), from the read-only `axes-legend-breakdown` audit;
-  without the legend, 696 + 208 = 904. `GridBuilder::dashed()` now draws dashed grid lines
-  (4793f71, CHANGELOG); it used to leave the output identical to a solid
-  grid. Its axis-aligned dashes and the dash-dot segments went through
-  per-pixel `draw_iter` until 7ed242d (CHANGELOG), which draws each as one
-  `fill_solid` of the axis-line rectangle covering exactly the pixels the
-  styled `Line` covered; diagonal segments and width 0 keep the `Line`
-  path, and dots were already fills. The pixels are identical — the pinned
-  hashes of `tests/grid_dashed_draw_calls.rs` are unchanged on every math
-  backend — and no axis-aligned grid fixture uses `draw_iter` any more
-  (dashed h+v width 1: 60 calls / 516 pixels -> 0, with 60 `fill_solid` /
-  510 pixels; under `integer-math` the dashed and dash-dot fixtures fell
-  from 24-57 `draw_iter` calls to 0). Solid and dotted grids render as
-  before, and the solid-grid fixtures of the table above (47 and 60
-  `draw_iter` calls, 904 and 1078 pixels) are unchanged by the fill.
+  `draw_iter` pixels, with no `fill_*` call at all. After a98bfe1 (axis lines
+  and ticks as fills) and 67e36b0 (solid grid lines as fills) the same draw
+  was 72 calls, 25 of them `fill_solid` (5313 px), and 904 `draw_iter` pixels
+  in 47 calls; with the legend 88 calls and 1078 pixels. Both commits pin
+  pixel-identical output (CHANGELOG). The 1078 `draw_iter` pixels left with
+  the legend split into 696 for the line, 208 for the axis labels and 174 for
+  the legend text (174 is also what the legend alone delivers), from the
+  read-only `axes-legend-breakdown` audit; without the legend, 696 + 208 =
+  904. Since 9f964bd the labels and legend text are fills too, and only the
+  line's 696 pixels are left (see "Text"). `GridBuilder::dashed()` now draws
+  dashed grid lines (4793f71, CHANGELOG); it used to leave the output
+  identical to a solid grid. Its axis-aligned dashes and the dash-dot segments
+  went through per-pixel `draw_iter` until 7ed242d (CHANGELOG), which draws
+  each as one `fill_solid` of the axis-line rectangle covering exactly the
+  pixels the styled `Line` covered; diagonal segments and width 0 keep the
+  `Line` path, and dots were already fills. The pixels are identical — the
+  pinned hashes of `tests/grid_dashed_draw_calls.rs` are unchanged on every
+  math backend — and no axis-aligned grid fixture uses `draw_iter` any more
+  (dashed h+v width 1: 60 calls / 516 pixels -> 0, with 60 `fill_solid` / 510
+  pixels; under `integer-math` the dashed and dash-dot fixtures fell from
+  24-57 `draw_iter` calls to 0). Solid and dotted grids render as before, and
+  the fill left the solid-grid fixtures of the table above unchanged (then 47
+  and 60 `draw_iter` calls, 904 and 1078 pixels).
 - **Patterned grid line instructions.** 369eb8a steps horizontal and vertical
   dashed, dotted and dash-dot lines in integers instead of `f32`, with the
   same pictures and draw calls. Instructions for 8 lines of width 1,
@@ -1097,13 +1103,15 @@ What does not gain:
   gain in the vertical curve and connection cases.
 - Sloped segments take one fill per short run, and 45 degree segments one per
   pixel. So do the two diagonals of an X marker.
-- Text glyphs stay mostly per pixel: their dots merge only where they follow
-  each other along a row or column.
+- Text drawn with embedded-graphics' `Text`, such as the pie title, stays
+  mostly per pixel: its dots merge only where they follow each other along a
+  row or column. Axis and legend labels are fills since 9f964bd and do not
+  need the wrapper (see "Text").
 - Stacked lines with many points are dominated by the chart's own per-row
   area fills (the vertical case has 256 points).
 
 Bar, stacked bars, pie, gauge, heatmap, box plot, error bars, legend, axes and
-grid already sent no non-text pixels through `draw_iter` in a panel (the
+grid sent no non-text pixels through `draw_iter` in a panel (the
 `panel-draw-iter-audit` of this plan).
 
 #### What the wrapper costs
@@ -1173,7 +1181,8 @@ into rows of up to 50, and equal rows below each other into blocks of up to
 
 "Transactions" is this document's count (calls plus `draw_iter` pixels) for
 the same drawing. The sizes differ from the tables above, so some counts do
-too.
+too. The legend and line + axes + grid rows predate 9f964bd, which draws
+their labels as fills (see "Text").
 
 | Drawing | transactions | windows | bytes | pixels sent |
 |---|---:|---:|---:|---:|
@@ -1256,7 +1265,10 @@ heatmap, 2a8b642 for the legend). "After" was measured at the fix (b0fd31b,
 - The heatmap's 84 repeats are where the gap lines cross. b0fd31b's message has
   more sizes; with gaps, margins or missing cells the background can take
   more calls than the one full fill did.
-- The legend's 575 repeats are the entries drawn over the background. For a
+- The legend's 575 repeats are the entries drawn over the background. Since
+  9f964bd they are 583 (10183 pixels written), because the rectangles of one
+  glyph may overlap; without a background the legend repeats 8 pixels. The
+  `fill_solid` calls in the legend row predate that commit. For a
   legend with only background and border (hidden entry), 09fc7ed's message
   gives 9996 -> 9600 pixels.
 
@@ -1289,16 +1301,94 @@ but the `gauge` stack scenario rose from 2596 to 2708 B (+112 B), and
 
 ### Text
 
-Axis and legend labels reach the display through `draw_iter`, mostly as single
-dots and short runs. A study at `ff19605` drew each glyph as `fill_solid`
-rectangles instead, with identical pixels. On the simulated ST7789 with
-`mipidsi` 0.10, address windows fell from 82 to 64 for the ten digits, 156 to
-113 for a set of visible axis labels, 98 to 63 for a 3-entry legend and 740 to
-668 for the 320x240 line + axes + grid + legend fixture (21658 to 20894
-bytes). In that fixture `draw_iter` pixels fell from 1078 to 696 (line strokes
-only) while draw calls rose from 88 to 223. Drawing only through `SpanTarget`
-saved no `mipidsi` window. The change is not in the library as of this
-edition; its costs are under the follow-ups. Nothing was measured on a device.
+Since 9f964bd, axis and legend labels (FONT_6X10) reach the display only as
+`fill_solid` calls: the crate-private `render::glyph_fill` covers the set
+pixels of each glyph with rectangles, one call each, clipped to the target.
+Layout and pixels are those of embedded-graphics' `Text`, and no pinned frame
+hash changed. The rectangles of one glyph may overlap, so a few pixels are
+written twice (8 in the 3-entry legend). The pie title still uses `Text`.
+
+Calls / `draw_iter` pixels, `--all-features`, parent of 9f964bd -> 9f964bd
+(from its commit message):
+
+| Fixture | before | after |
+|---|---:|---:|
+| 3-entry legend, 320x240 | 16 / 174 | 63 / 0 |
+| line + axes + grid, 320x240 | 72 / 904 | 160 / 696 |
+| line + axes + grid + legend, 320x240 | 88 / 1078 | 223 / 696 |
+| line + axes + grid + legend, 128x96 | 69 / 523 | 171 / 260 |
+
+The remaining `draw_iter` pixels are the line's strokes. **Calls go up while
+display windows go down:** each rectangle is now its own call, whereas one
+`draw_iter` call per glyph hid many address windows.
+
+Peak stack in bytes, `scripts/stack_usage_charts.sh`, `floating-point` (QEMU,
+not a board), parent of 9f964bd -> 9f964bd (from its commit message):
+
+| Scenario | before | after |
+|---|---:|---:|
+| `legendaxesgrid` | 4160 | 4104 |
+| `legendonly` | 3832 | 3788 |
+| `axesonly` | 3952 | 3936 |
+| `partsall` | 5048 | 5048 |
+| `linetickgrid` | 3960 | 4008 |
+| `linedatagrid` | 3960 | 4008 |
+| `scattertickgrid` | 3984 | 4032 |
+| `legendbuilder` | 1796 | 1888 |
+| `legendnew` | 1960 | 2008 |
+| `legendbuilder16` | 22388 | 22472 |
+| `curvemax` | 6400 | 6416 |
+| `line32panel` | 3748 | 3732 |
+
+The other rows did not change. The stack tables under "Results" come from
+other, mostly older runs, so compare these figures only with each other.
+a6d866a later shrank the flash cost of the glyph fills, with the same pixels
+and draw calls; its commit message gives `legendbuilder` 1888 -> 1860 B and
+`legendbuilder16` 22472 -> 22444 B as the rows that moved.
+
+**Glyph rows from a table (81d4f24).** The glyph fills now read the rows of
+each character from a static table instead of reading the font pixel by pixel,
+and skip the blank; fills and pixels are unchanged. Its commit message gives
+these instructions per frame (`scripts/instr_count.sh`, `floating-point`,
+emulated), parent -> 81d4f24: `legend3` 8200 -> 4750 and `lineaxesgridlegend`
+204750 -> 182400. It also gives these label, legend and axes stack rows
+(`scripts/stack_usage_charts.sh`, bytes):
+
+| Scenario | before | after |
+|---|---:|---:|
+| `legendaxesgrid` | 4160 | 4160 |
+| `legendonly` | 3812 | 3812 |
+| `axesonly` | 3960 | 3960 |
+| `linetickgrid` | 3992 | 3880 |
+| `linedatagrid` | 3992 | 3880 |
+| `scattertickgrid` | 4032 | 3920 |
+| `legendbuilder` | 1860 | 1940 |
+| `legendnew` | 2016 | 2060 |
+| `legendbuilder16` | 22436 | 22524 |
+| `compactbuilder8` | 3088 | 3088 |
+
+A program with labels and a pie chart title carries both the font and the table
+and is about 700 bytes larger (same commit message).
+
+**Display windows and costs, from the study.** Before the change landed, a
+study measured it as its "variant D" against `ff19605`, with `mipidsi` 0.10 on
+a simulated ST7789. These figures are the study's and were not re-measured on
+9f964bd or later:
+
+| Drawing | address windows, before -> variant D |
+|---|---:|
+| ten digits | 82 -> 64 |
+| a set of visible axis labels | 156 -> 113 |
+| 3-entry legend | 98 -> 63 |
+| line + axes + grid + legend, 320x240 | 740 -> 668 |
+
+The 320x240 fixture went from 21658 to 20894 bytes on the bus. Drawing only
+through `SpanTarget` saved no `mipidsi` window. Flash grew by 300 to 550 B in
+images that use only axes or only a legend. Host instructions for drawing text
+rose by up to 18 % at opt-level `s` and about 1 % at opt-level 3. a6d866a has
+since taken about 630 to 720 B off legend and axes programs on thumbv6m and
+thumbv8m.main (opt-level `s` and `z`, its commit message). Nothing was measured
+on a device.
 
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
@@ -1523,26 +1613,21 @@ These were found while measuring and are not changed by this plan.
   files were not compiled and not used on the measured path. They have
   been removed (2aff5b5, cd28c61). `PanelTarget` (above) is a later,
   different wrapper.
-- **Axes and grid (`study-axes-grid`).** The 6217 per-pixel draws (before the fixes) came from
-  styled `Line`s for axis lines, ticks and grid lines. `axis_line_rect` is
-  the fix helper; sites of the study, in order: `grid/traits.rs` (239, 255), `axes/linear.rs`
-  (509, 544, 561), `grid/mod.rs` (186, 214). The study held text glyphs
-  (`linear.rs` 584) and dotted circles (`grid/traits.rs` 382, 464) not to be
-  replaceable by rectangles; both can be, see "Text as fills" and "Grid dots as
-  fills" below. Solid axis-aligned lines are fixed (see Line + axes + grid
-  above), and the dashed segments (`traits.rs` 325, 452) are drawn as fills too
-  (7ed242d), with the truncated endpoints covered by the pinned hashes of
+- **Axes and grid (`study-axes-grid`).** The 6217 per-pixel draws (before the
+  fixes) came from styled `Line`s for axis lines, ticks and grid lines.
+  `axis_line_rect` is the fix helper; sites of the study, in order:
+  `grid/traits.rs` (239, 255), `axes/linear.rs` (509, 544, 561), `grid/mod.rs`
+  (186, 214). The study held text glyphs (`linear.rs` 584) and dotted circles
+  (`grid/traits.rs` 382, 464) not to be replaceable by rectangles; both can
+  be, see "Text" above (landed, 9f964bd) and "Grid dots as fills" below. Solid
+  axis-aligned lines are fixed (see Line + axes + grid above), and the dashed
+  segments (`traits.rs` 325, 452) are drawn as fills too (7ed242d), with the
+  truncated endpoints covered by the pinned hashes of
   `tests/grid_dashed_draw_calls.rs`. `GridBuilder::dashed()` used to have no
   visible effect (`study-grid-dashed`); `fix-grid-dashed` is merged (4793f71)
   and it now draws dashed grid lines.
-- **Text as fills (`src/axes/linear.rs`, `src/legend/traits.rs`, a new
-  `src/render/glyph_fill.rs`).** Saves the windows listed under "Text". At
-  `ff19605` it cost -56 to +88 B of stack; flash grew by 300 to 550 B in images
-  that use only axes or only a legend and shrank by about 2 KB in the images
-  that hold many scenarios (FRDM default image unchanged at 22616 B); host
-  instructions for drawing text into a plain frame buffer rose by up to 18 % at
-  opt-level `s` and about 1 % at opt-level 3. The pie title could then use it too (`src/chart/pie.rs`, 100 ->
-  67 windows).
+- **Pie title as fills (`src/chart/pie.rs`).** The pie title could use the
+  glyph fills of 9f964bd (100 -> 67 windows in the study, see "Text").
 - **Grid dots as fills (`src/grid/traits.rs`, needs `src/chart/line.rs`).**
   Writing each dot (`draw_dot`, still a `Circle`) as its two `fill_solid` calls
   takes 134,840 instead of 160,400 instructions for the 280 px dotted lines of
