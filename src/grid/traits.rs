@@ -1,6 +1,7 @@
 //! Core traits for grid implementations.
 
 use crate::error::ChartResult;
+use core::cmp::Ordering;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 use crate::axes::linear::{
@@ -245,11 +246,9 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
             return draw_solid_line(start, end, style, target);
         }
         match clip_diagonal(start, end, target.bounding_box(), style.width) {
-            Some(visible) => PatternLine::new(start, end, visible, diagonal_distance).draw(
-                style,
-                target,
-                draw_diagonal_dash,
-            ),
+            Some(visible) => {
+                PatternLine::diagonal(start, end, visible).draw(style, target, draw_diagonal_dash)
+            }
             None => Ok(()),
         }
     }
@@ -276,11 +275,9 @@ impl DefaultGridRenderer {
             return draw_straight_line(start, end, style, target);
         }
         match clip_straight(start, end, target.bounding_box(), style.width) {
-            Some(visible) => PatternLine::new(start, end, visible, straight_distance).draw(
-                style,
-                target,
-                draw_straight_dash,
-            ),
+            Some(visible) => {
+                PatternLine::straight(start, end, visible).draw(style, target, draw_straight_dash)
+            }
             None => Ok(()),
         }
     }
@@ -294,18 +291,20 @@ fn is_solid<C: PixelColor>(style: &crate::style::LineStyle<C>) -> bool {
 
 /// `part * length / whole` in whole pixels, for `part <= whole` and `whole > 0`.
 ///
-/// Long division bit by bit, because a 64-bit division links about 900 bytes.
-///
 /// Gives the distance of a point of a straight line from its start: `part` of
 /// the `whole` pixels, on a line of the given length.
-fn straight_distance(part: u32, whole: u32, length: f32) -> u32 {
-    let factor = length as u32;
+fn straight_distance(part: u32, whole: u32, length: u32) -> u32 {
+    if length == whole {
+        return part;
+    }
+    // Only a line above 2^24 pixels, whose length is rounded. Long division bit
+    // by bit, because a 64-bit division links about 900 bytes.
     let (part, whole) = (part as u64, whole as u64);
     let (mut quotient, mut rest) = (0u32, 0u64);
     for bit in (0..32).rev() {
         quotient <<= 1;
         rest <<= 1;
-        if factor >> bit & 1 != 0 {
+        if length >> bit & 1 != 0 {
             rest += part;
         }
         // `rest < 3 * whole`, so at most twice.
@@ -324,36 +323,106 @@ fn diagonal_distance(part: u32, whole: u32, length: f32) -> u32 {
     (part as f64 / whole as f64 * length as f64) as u32
 }
 
-/// A patterned line: the full line that fixes the pattern's phase, and the
-/// part of it (distances from `start`, in pixels) that can reach the target.
-struct PatternLine {
+/// `distance` rounded to the 24 bits of an `f32`, without the slow conversion
+/// for the distances that fit.
+fn round_to_f32(distance: u32) -> u32 {
+    if distance <= 1 << 24 {
+        distance
+    } else {
+        distance as f32 as u32
+    }
+}
+
+/// How a [`PatternLine`] turns distances from its start, in whole pixels, into
+/// points.
+trait Course {
+    /// Compares `distance` with the length of the line.
+    fn compare(&self, distance: u32) -> Ordering;
+
+    /// Pixel at `distance` from the start, or the end if that comes first.
+    fn point_at(&self, distance: u32) -> Point;
+}
+
+/// A horizontal or vertical line. In integers, because every `f32` operation is
+/// a slow call on processors without an FPU.
+struct Straight {
+    start: Point,
+    end: Point,
+    length: u32,
+}
+
+impl Course for Straight {
+    fn compare(&self, distance: u32) -> Ordering {
+        round_to_f32(distance).cmp(&self.length)
+    }
+
+    fn point_at(&self, distance: u32) -> Point {
+        let offset = round_to_f32(distance).min(self.length);
+        let step = |from: i32, to: i32| match to.cmp(&from) {
+            Ordering::Less => from.saturating_sub_unsigned(offset),
+            Ordering::Equal => from,
+            Ordering::Greater => from.saturating_add_unsigned(offset),
+        };
+        Point::new(
+            step(self.start.x, self.end.x),
+            step(self.start.y, self.end.y),
+        )
+    }
+}
+
+/// A line that is neither horizontal nor vertical.
+struct Diagonal {
     start: Point,
     unit_x: f32,
     unit_y: f32,
     length: f32,
+}
+
+impl Course for Diagonal {
+    fn compare(&self, distance: u32) -> Ordering {
+        (distance as f32).total_cmp(&self.length)
+    }
+
+    fn point_at(&self, distance: u32) -> Point {
+        let distance = (distance as f32).min(self.length);
+        Point::new(
+            offset_coord(self.start.x, distance * self.unit_x),
+            offset_coord(self.start.y, distance * self.unit_y),
+        )
+    }
+}
+
+/// A patterned line: the full line that fixes the pattern's phase, and the
+/// part of it (distances from its start, in pixels) that can reach the target.
+struct PatternLine<L> {
+    course: L,
     /// First distance worth drawing.
     lo: u32,
     /// Last distance worth drawing.
     hi: u32,
 }
 
-impl PatternLine {
+impl PatternLine<Straight> {
     /// `visible` holds the ends of the part of `start..end` on the target.
-    fn new(
-        start: Point,
-        end: Point,
-        visible: (Point, Point),
-        distance_of: fn(u32, u32, f32) -> u32,
-    ) -> Self {
+    fn straight(start: Point, end: Point, visible: (Point, Point)) -> Self {
+        // One of the two differences is 0.
+        let between = |a: Point, b: Point| a.x.abs_diff(b.x) | a.y.abs_diff(b.y);
+        let whole = between(start, end);
+        // Lines of 2^31 pixels and more count as 2^31 or one less, which are the
+        // same length in an `f32`.
+        let length = round_to_f32(whole.min(1 << 31));
+        let distance = |p: Point| straight_distance(between(start, p), whole.max(1), length);
+        let (lo, hi) = (distance(visible.0), distance(visible.1));
+        Self::new(Straight { start, end, length }, lo, hi)
+    }
+}
+
+impl PatternLine<Diagonal> {
+    /// `visible` holds the ends of the part of `start..end` on the target.
+    fn diagonal(start: Point, end: Point, visible: (Point, Point)) -> Self {
         let dx = end.x.saturating_sub(start.x);
         let dy = end.y.saturating_sub(start.y);
         let length = segment_length(dx, dy);
-        let (unit_x, unit_y) = if length < 1.0 {
-            (0.0, 0.0)
-        } else {
-            (dx as f32 / length, dy as f32 / length)
-        };
-
         // Distance of a point of the line from `start`, measured along the
         // longer axis. The length is below 2^32, so distances fit in u32.
         let (width, height) = (start.x.abs_diff(end.x), start.y.abs_diff(end.y));
@@ -363,26 +432,29 @@ impl PatternLine {
             } else {
                 (start.y.abs_diff(p.y), height)
             };
-            distance_of(part, whole.max(1), length)
+            diagonal_distance(part, whole, length)
         };
-
-        Self {
+        let (lo, hi) = (distance(visible.0), distance(visible.1));
+        // Both differences are at least 1, and so is the length.
+        let course = Diagonal {
             start,
-            unit_x,
-            unit_y,
+            unit_x: dx as f32 / length,
+            unit_y: dy as f32 / length,
             length,
-            // Slack for the rounding of the clipped ends.
-            lo: distance(visible.0).saturating_sub(2),
-            hi: distance(visible.1).saturating_add(3),
-        }
+        };
+        Self::new(course, lo, hi)
     }
+}
 
-    /// Pixel at `distance` from the start.
-    fn point_at(&self, distance: f32) -> Point {
-        Point::new(
-            offset_coord(self.start.x, distance * self.unit_x),
-            offset_coord(self.start.y, distance * self.unit_y),
-        )
+impl<L: Course> PatternLine<L> {
+    /// A line whose visible part goes from about `lo` to about `hi`.
+    fn new(course: L, lo: u32, hi: u32) -> Self {
+        Self {
+            course,
+            // Slack for the rounding of the clipped ends.
+            lo: lo.saturating_sub(2),
+            hi: hi.saturating_add(3),
+        }
     }
 
     /// Draws the dashes and dots that can reach the target. The pattern is
@@ -409,7 +481,7 @@ impl PatternLine {
         let period: u32 = pattern.iter().sum();
         let dotted = pattern[0] == 0;
 
-        if self.length < 1.0 {
+        if self.course.compare(0).is_eq() {
             return Ok(());
         }
 
@@ -422,19 +494,17 @@ impl PatternLine {
             if step == 0 {
                 continue;
             }
-            let from = position as f32;
             // A dotted line may end with a dot exactly at its end.
-            if position > self.hi || from > self.length || (from == self.length && !dotted) {
+            let order = self.course.compare(position);
+            if position > self.hi || order.is_gt() || (order.is_eq() && !dotted) {
                 break;
             }
             let next = position + step;
             if part == 0 && next >= self.lo {
-                let to = (next as f32).min(self.length);
-                draw_dash(self.point_at(from), self.point_at(to), style, target)?;
+                let (from, to) = (self.course.point_at(position), self.course.point_at(next));
+                draw_dash(from, to, style, target)?;
             } else if part == 2 && (if dotted { position } else { next }) >= self.lo {
-                let dot_style =
-                    embedded_graphics::primitives::PrimitiveStyle::with_fill(style.color);
-                draw_dot(self.point_at(from), dot_style, target)?;
+                draw_dot(self.course.point_at(position), style.color, target)?;
             }
             position = next;
         }
@@ -445,22 +515,20 @@ impl PatternLine {
 
 /// Draws a 2 px dot centred on `center`. Dots beyond `±2^29` are skipped:
 /// embedded-graphics doubles circle coordinates and would overflow.
-fn draw_dot<C, D>(
-    center: Point,
-    style: embedded_graphics::primitives::PrimitiveStyle<C>,
-    target: &mut D,
-) -> ChartResult<()>
+fn draw_dot<C, D>(center: Point, color: C, target: &mut D) -> ChartResult<()>
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    use embedded_graphics::primitives::Circle;
+    use embedded_graphics::primitives::{Circle, PrimitiveStyle};
     const LIMIT: i32 = 1 << 29;
     if center.x.unsigned_abs() > LIMIT as u32 || center.y.unsigned_abs() > LIMIT as u32 {
         return Ok(());
     }
+    // Two fills of 2x1 pixels, but not written as such: the code of the circle
+    // would then be inlined into the chart that shares it, whose stack grows.
     Circle::new(Point::new(center.x - 1, center.y - 1), 2)
-        .into_styled(style)
+        .into_styled(PrimitiveStyle::with_fill(color))
         .draw(target)
         .map_err(|_| crate::error::ChartError::RenderingError)
 }
@@ -518,12 +586,12 @@ where
 
 /// Length of the segment `(dx, dy)` in pixels.
 ///
-/// Horizontal and vertical segments, which are all that the library's own
-/// grids draw, need no root. The others go through the math backend: with an
-/// `f32` [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`. The
-/// fixed-point (`I16F16`, about ±32768) and integer (`i32` scaled by 1000)
-/// backends cannot hold `dx²` for screen-sized segments, so there the
-/// components are halved until they fit, and the result is scaled back up.
+/// Only sloping lines are measured here; the library's own grids draw
+/// horizontal and vertical ones, which need no root. With an `f32`
+/// [`Number`](crate::math::Number) this is `sqrt(dx² + dy²)`. The fixed-point
+/// (`I16F16`, about ±32768) and integer (`i32` scaled by 1000) backends cannot
+/// hold `dx²` for screen-sized segments, so there the components are halved
+/// until they fit, and the result is scaled back up.
 fn segment_length(dx: i32, dy: i32) -> f32 {
     if dx == 0 || dy == 0 {
         return dx.unsigned_abs().max(dy.unsigned_abs()) as f32;
