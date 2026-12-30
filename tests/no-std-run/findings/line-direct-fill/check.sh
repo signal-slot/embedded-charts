@@ -148,7 +148,7 @@ bad() {
     status=1
 }
 changed=(curve_backends_draw_calls dashboard_backends_draw_calls dashboard_panel_target_charts
-    smoothed_fill_draw_calls smoothed_line_draw_calls)
+    line_gaps smoothed_fill_draw_calls smoothed_line_draw_calls)
 for c in "${configs[@]}"; do
     names=()
     for t in "${changed[@]}"; do names+=(--test "$t"); done
@@ -167,8 +167,8 @@ for c in "${configs[@]}"; do
     done < <(sed -n 's/^error: test failed, to rerun pass `--test \(.*\)`$/\1/p' "$work/tests.$c")
     # The smoothed_* files hold tests with floating-point only.
     files=$(grep -c '^test result: ok\. [1-9]' "$work/tests.$c" || true)
-    want=3
-    case $c in all-features | floating-point) want=5 ;; esac
+    want=4
+    case $c in all-features | floating-point) want=6 ;; esac
     passed=$(awk '/^test result: ok/ { n += $4 } END { print n + 0 }' "$work/tests.$c")
     if [ "$ok" -eq 1 ] && [ "$files" -ne "$want" ]; then
         bad "$c: $files test files ran tests instead of $want"

@@ -1,6 +1,6 @@
 # Finding: straight line strokes and area fills are sent pixel by pixel
 
-**State:** open, last checked on main at `b47a98d`.
+**State:** open, last checked on main at `9f964bd`.
 [`line-direct-fill.patch`](line-direct-fill.patch) is not applied, because
 `src/chart/line.rs` is held by other work.
 
@@ -16,6 +16,11 @@ code.
 the user who wraps the display. The patch removes them when a chart is drawn
 straight into the display.
 
+Criterion c5 of plan 466 (error bars and charts in dashboard panels send no
+axis-aligned line or fill pixel by pixel) needs this patch: the plan's acceptance
+check found a `LineChart` in a panel still doing so, for flat data and for the
+area fill.
+
 ## The patch
 
 A private function `fill_axis_line` in `src/chart/line.rs` asks `axis_line_rect`
@@ -26,16 +31,21 @@ buffer.
 
 **Keep the helper `#[inline(never)]`.** In an earlier run, on a tip that needed
 more stack, inlining it raised the `line32` row of `scripts/stack_usage.sh` above
-its reference of 3,700 bytes. Measured again at `b47a98d`, `#[inline(always)]`
-stays below it, but needs more than the patch:
+its reference of 3,700 bytes, which the commit message records. At `9f964bd`,
+`#[inline(always)]` stays below it, but needs more than the patch:
 
-| Bytes of stack at `b47a98d` | Without | Patch | Patch, helper inlined |
+| Bytes of stack at `9f964bd` | Without | Patch | Patch, helper inlined |
 |---|--:|--:|--:|
 | `line32` (reference 3,700) | 3,644 | **3,652** | 3,668 |
-| `smooth_line_bw` | 4,188 | 4,196 | 4,220 |
-| `smooth_line_565` | 4,260 | 4,260 | 4,276 |
+| `smooth_line_bw` | 4,196 | 4,204 | 4,228 |
+| `smooth_line_565` | 4,268 | 4,268 | 4,284 |
 
-The patch also changes five tests, which pin draw calls:
+**Base.** The patch is made for `9f964bd`. The version made at `49c482c` stopped
+applying with `7b66814`, which rewrote the area fill. The change of the area fill
+was carried over by hand to the closure `fill_column`; the rest of the source
+change is the same.
+
+The patch also changes six tests. Five of them pin draw calls:
 
 | Test | Change |
 |---|---|
@@ -44,6 +54,11 @@ The patch also changes five tests, which pin draw calls:
 | `dashboard_panel_target_charts` | straight curves must send no run through `draw_iter`; a sloped shape is added so the wrapper is still used |
 | `smoothed_fill_draw_calls` | new counts |
 | `smoothed_line_draw_calls` | new counts |
+
+The sixth, `line_gaps`, records into a target whose `fill_solid` drops huge
+backgrounds. It dropped an area with *either* side above 4,096, and so also the
+8,192 pixel line of `the_longest_line_that_fits_is_drawn`, which then failed with
+the patch. It now drops an area only when *both* sides are above 4,096.
 
 One comment becomes out of date: `dashboard_line_panels_draw_calls` in
 `tests/chart_draw_call_counts.rs` says that `LineChart` draws its line and area
@@ -63,7 +78,7 @@ patch, and none with it. With the patch, the tests passed under each backend and
 with all features, and `errorbars8` and `legendaxesgrid` of
 `scripts/stack_usage_charts.sh` each needed 8 bytes more.
 
-### Measured at `b47a98d`
+### Measured at `9f964bd`
 
 `check.sh`, over all frames of `line_fill_frames.rs`: no frame differs.
 
@@ -80,14 +95,15 @@ With the patch:
 
 | Check | Result |
 |---|---|
-| `cargo test --all-features` | 5,152 passed, 0 failed |
-| `cargo test` | 3,478 passed, 0 failed |
-| the five changed tests, each backend | pass (`check.sh`) |
+| `cargo test --all-features` | 5,244 passed, 0 failed, 113 ignored |
+| `cargo test` | 3,528 passed, 0 failed, 63 ignored |
+| the six changed tests, each backend | pass (`check.sh`) |
+| `cargo fmt --check` | pass |
 | clippy with all targets and features, `-D warnings` | pass |
 | `cargo +1.88.0 check --all-features` | pass |
 | thumbv6m-none-eabi build with `no_std,basic-charts` | passes |
 | `scripts/stack_usage.sh --max 4096` | passes, rows above |
-| `scripts/stack_usage_charts.sh --max 40448` | passes; `errorbars8` 4,484 → 4,492, `legendaxesgrid` 4,160 → 4,168, no checksum changes |
+| `scripts/stack_usage_charts.sh --max 40448` | passes; 8 bytes more for `errorbars8` (4,484 → 4,492), `legendaxesgrid` (4,104 → 4,112), `panelcustomgrid` (5,596 → 5,604), `line32` (3,644 → 3,652) and `line32panel` (3,732 → 3,740); no other row and no checksum changes |
 
 Stack was measured on QEMU (Cortex-M33). **Nothing ran on a board**, and no time
 was measured.
@@ -106,19 +122,19 @@ Changelog:
 ```
 
 **Order with [`line-stack`](../line-stack/) and [`line-runs`](../line-runs/):**
-at `b47a98d`, `git apply --check` refuses `line-stack.patch` and `line-runs.patch`
-with or without this patch, so no order of the three works as the files are. This
-patch applies to the tip as it is. It does not apply after `line-stack.patch` was
-applied to the tree it was made for either, because all of them rewrite the drawing
-of a segment. Whoever brings `line-stack` up to date has to merge the two by hand:
-this patch's rectangle goes first, and `draw_segment` handles what is left. That was
-not tried. `line-runs.patch` covers the straight runs of sloped lines one pixel
-wide, which this patch does not.
+this patch should land before both. At `9f964bd`, `git apply --check` refuses
+`line-stack.patch` and `line-runs.patch` with or without this patch, so they have
+to be brought up to date anyway. All three rewrite the drawing of a segment.
+Whoever brings `line-stack` up to date has to merge the two by hand: this patch's
+rectangle goes first, and `draw_segment` handles what is left. That was not tried.
+`line-runs.patch` covers the straight runs of sloped lines one pixel wide, which
+this patch does not.
 
 ## Not covered
 
 - Sloped segments, and anti-aliased lines, still use `draw_iter`.
-- Scatter and stacked line charts draw their strokes in their own files.
+- The connection lines of scatter charts and the line strokes of stacked line
+  charts: they are drawn in their own files.
 
 ## Check
 
@@ -130,7 +146,7 @@ wide, which this patch does not.
 ```
 
 It copies the library, draws the frames of [`line_fill_frames.rs`](line_fill_frames.rs),
-applies the patch, runs the five changed tests and draws the frames again. The frames
+applies the patch, runs the six changed tests and draws the frames again. The frames
 are `LineChart` and `CurveChart` (linear, spline, Catmull-Rom) with flat, vertical,
 sloped, stepped and unsorted data, widths 0 to 16, area fill and smoothing on and
 off, default and no margins, in a full viewport and two partly clipped ones. It needs
