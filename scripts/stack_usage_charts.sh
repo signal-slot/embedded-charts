@@ -8,12 +8,15 @@
 # scenario and scans it afterwards, and reports over semihosting.
 #
 # Usage: scripts/stack_usage_charts.sh [--max <bytes>] [--frames [<n>]]
-#                                      [--backend <name>]
+#                                      [--backend <name>] [--check]
 #
 #   --backend <name>  math backend of the library: floating-point (default),
 #                  fixed-point, integer-math, cordic-math or libm-math
 #   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
 #                  stack in total
+#   --check        exit non-zero when a scenario uses more stack than its limit
+#                  in tests/stack-usage-charts/limits.txt, has no limit there,
+#                  or a limit there has no scenario (floating-point only)
 #   --frames [<n>] also list the <n> largest stack frames of the firmware
 #                  (20 when <n> is omitted)
 #                  (from the disassembly; needs `rustup component add
@@ -40,10 +43,12 @@ TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CRATE="$ROOT/tests/stack-usage-charts"
+LIMITS="$CRATE/limits.txt"
 DEPS="${STACK_USAGE_DEPS_DIR:-${CONNECTED_DEPS_DIR:-$ROOT/target/stack-usage-deps}}"
 
 max=""
 frames=""
+check=""
 backend="floating-point"
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -57,11 +62,12 @@ while [ $# -gt 0 ]; do
                 *) frames="$2"; shift 2 ;;
             esac ;;
         --frames=*) frames="${1#--frames=}"; shift ;;
+        --check) check=1; shift ;;
         --backend)
             [ $# -ge 2 ] || { echo "error: --backend needs a value" >&2; exit 2; }
             backend="$2"; shift 2 ;;
         --backend=*) backend="${1#--backend=}"; shift ;;
-        -h|--help) sed -n "2,28p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n "2,32p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -77,6 +83,13 @@ for v in "$max" "$frames"; do
 done
 
 log() { echo "$*" >&2; }
+
+# Checked before the build, which takes a while.
+if [ -n "$check" ]; then
+    [ "$backend" = floating-point ] ||
+        { log "error: --check has limits for the floating-point backend only, not $backend"; exit 2; }
+    [ -r "$LIMITS" ] || { log "error: --check cannot read $LIMITS"; exit 2; }
+fi
 
 # For a firmware that did not finish: without link.x all code is
 # garbage-collected and QEMU boots an empty image, which locks up.
@@ -274,10 +287,12 @@ echo "|---|---:|---|---:|"
 over=0
 failed=0
 rows=0
+peaks=""
 while read -r name ok stack fnv lit; do
     ok="${ok#ok=}"; stack="${stack#stack=}"; fnv="${fnv#fnv=}"; lit="${lit#lit=}"
     echo "| $name: $(describe "$name") | $stack | $fnv | $lit |"
     rows=$((rows + 1))
+    peaks+="$name $stack"$'\n'
     [ "$ok" = "true" ] || { log "error: $name: draw returned an error"; failed=1; }
     if [ -n "$max" ] && [ "$stack" -gt "$max" ]; then
         log "FAIL: $name uses $stack bytes, limit is $max"
@@ -292,6 +307,30 @@ echo "data and building the chart, before it, peak at (not checked by --max):"
 while read -r _ name stack; do
     echo "- $name: ${stack#stack=} bytes"
 done < <(grep '^setup ' <<<"$OUT")
+
+# --check: compares the "name stack" lines of the table with limits.txt and
+# reports every mismatch, not only the first one.
+if [ -n "$check" ]; then
+    awk '
+    FILENAME != "-" {
+        sub(/#.*/, "")
+        if (NF == 0) next
+        if (NF != 2 || $2 !~ /^[0-9]+$/) { print "FAIL: limits.txt line " FNR " is not \"<scenario> <bytes>\""; bad = 1; next }
+        if ($1 in limit) { print "FAIL: " $1 " has more than one limit (limits.txt line " FNR ")"; bad = 1; next }
+        limit[$1] = $2; names[++n] = $1
+        next
+    }
+    NF == 2 {
+        seen[$1] = 1
+        if (!($1 in limit)) { print "FAIL: " $1 " uses " $2 " bytes and has no limit in limits.txt"; bad = 1 }
+        else if ($2 + 0 > limit[$1] + 0) { print "FAIL: " $1 " uses " $2 " bytes, limit is " limit[$1]; bad = 1 }
+    }
+    END {
+        for (i = 1; i <= n; i++)
+            if (!(names[i] in seen)) { print "FAIL: limits.txt has a limit for " names[i] ", which is not a scenario"; bad = 1 }
+        exit bad
+    }' "$LIMITS" - <<<"$peaks" >&2 || over=1
+fi
 
 if [ -n "$frames" ]; then
     sysroot="$(rustc --print sysroot)"
