@@ -261,14 +261,7 @@ impl BandCache {
         // run around the pixels becomes two.
         let mut next = [EMPTY; ROW_RUNS + 2];
         let mut n = 0;
-        let mut push = |run: u32| {
-            if n > 0 && color(next[n - 1]) == color(run) && touches(next[n - 1], run) {
-                next[n - 1] = pack(first(next[n - 1]), last(run), color(run));
-            } else {
-                next[n] = run;
-                n += 1;
-            }
-        };
+        let mut push = |run: u32| put(&mut next, &mut n, run);
         for &run in runs.iter() {
             if run != EMPTY && first(run) < from {
                 push(pack(first(run), last(run).min(from - 1), color(run)));
@@ -466,6 +459,23 @@ impl BandCache {
         }
         remove(runs, at, group.len());
         true
+    }
+}
+
+/// Put `run` behind the `n` runs in `next`, or grow the last one by it.
+///
+/// Not inlined: [`BandCache::set`] would get it three times.
+#[inline(never)]
+fn put(next: &mut [u32; ROW_RUNS + 2], n: &mut usize, run: u32) {
+    if let Some(before) = n.checked_sub(1).and_then(|at| next.get_mut(at)) {
+        if color(*before) == color(run) && touches(*before, run) {
+            *before = pack(first(*before), last(run), color(run));
+            return;
+        }
+    }
+    if let Some(slot) = next.get_mut(*n) {
+        *slot = run;
+        *n += 1;
     }
 }
 
