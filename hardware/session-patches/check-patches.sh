@@ -8,7 +8,9 @@
 #      already in the tree is a note, not an error.
 #   2. With all patches, hardware/run-selftest.sh, hardware/tests/run_sh_mock.sh
 #      and hardware/measure-tables-selftest.sh pass.
-#   3. Every case the self-test patches add fails without the script patches.
+#   3. Every case that 02 and 04 add fails without the script patches, and every
+#      case that 11 and 13 add fails with 01 to 04 but without 10 and 12. The few
+#      that only accompany such a case are listed in this script.
 #   4. A good log of each board passes run.sh check and measure-tables.sh.
 #   5. shellcheck reports nothing on the patched scripts (skipped without it).
 #
@@ -49,26 +51,42 @@ apply() {
 }
 
 echo "Session patches on ${rev:0:12}"
-# before: as committed; after: all patches; without: the self-test patches only
-for tree in before after without; do
+# before: as committed; after: all patches; without: of 01 to 04 only the
+# self-test patches; stored: all patches but 10 and 12. peeled: scratch.
+trees=(before after without stored)
+for tree in "${trees[@]}" peeled; do
     mkdir "$work/$tree"
     git -C "$root" archive "$rev" | tar -x -C "$work/$tree"
 done
 
+# Which patches have landed: taken out from the last to the first, because a
+# later patch changes lines that an earlier one of the same file wrote.
+patches=("$here"/[0-9]*.patch)
 landed=
-for patch in "$here"/[0-9]*.patch; do
+for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
+    if apply peeled "${patches[i]}" --reverse; then landed+=" ${patches[i]##*/}"; fi
+done
+
+for patch in "${patches[@]}"; do
     name=${patch##*/}
+    case "$landed " in
+    *" $name "*)
+        echo "note  $name is already in this commit"
+        continue
+        ;;
+    esac
     if apply after "$patch"; then
         ok "$name applies"
-    elif apply after "$patch" --reverse --check; then
-        echo "note  $name is already in this commit"
-        landed+=" $name"
     else
         fail "$name does not apply"
         tail -n 3 "$work/apply.log"
     fi
     case $name in
-    *-selftest.patch) apply without "$patch" || true ;;
+    02-* | 04-*) apply without "$patch" || true ;;
+    esac
+    case $name in
+    10-* | 12-*) ;;
+    *) apply stored "$patch" || true ;;
     esac
 done
 
@@ -79,9 +97,16 @@ selftest() {
     bash "$work/$1/hardware/$3" >"$work/$1.$2" 2>&1 || rc=$?
     echo "$rc" >"$work/$1.$2.rc"
 }
-for tree in before after without; do
-    selftest $tree run run-selftest.sh &
-    selftest $tree tables measure-tables-selftest.sh &
+# The host reference is built and compared in the patched tree only: in the other
+# trees no new case needs it, and the builds would slow each other down. There,
+# CARGO names no program, and run-selftest.sh skips those cases.
+for tree in "${trees[@]}"; do
+    if [ "$tree" = after ]; then
+        selftest "$tree" run run-selftest.sh &
+    else
+        CARGO=$work/no-cargo selftest "$tree" run run-selftest.sh &
+    fi
+    selftest "$tree" tables measure-tables-selftest.sh &
 done
 mock_target=$work/mock-target
 CARGO_TARGET_DIR=$mock_target selftest after mock tests/run_sh_mock.sh &
@@ -139,34 +164,56 @@ else
 fi
 
 # ----------------------------------------- the new cases without the scripts
-# cases <file> <ok|FAIL>: the names of the cases, without the reason of a
-# failure and without the exit status that measure-tables-selftest.sh adds.
+# cases <file> <ok|FAIL>...: the names of the cases with that result, without
+# what differs between a pass and a failure: the reason, and the exit status that
+# measure-tables-selftest.sh adds.
 cases() {
-    sed -n "s/^$2  *//p" "$1" |
-        sed 's/: exit [0-9]*\(, wanted [0-9]*\)\{0,1\}$//; s/: no line \(with\|matching\) .*//' | sort -u
+    local file=$1 result
+    shift
+    for result; do sed -n "s/^$result  *//p" "$file"; done |
+        sed 's/: exit [0-9]*\(, wanted [0-9]*\)\{0,1\}$//; s/: no line \(with\|matching\) .*//
+            s/ (exit [0-9]*, wanted .*)$//; s/^\(run: Ctrl-C during [^:]*\): .*/\1/
+            s/^\(run: CARGO_TARGET_DIR: the\) .* image \(is\|was\) flashed$/\1 new image is flashed/' | sort -u
 }
-for name in run:02 tables:04; do
-    number=${name#*:} name=${name%:*}
+# Cases of 11 and 13 that pass without 10 and 12 too: the exit status 0 beside a
+# case for the warning, and the good log.
+cat >"$work/companions" <<'EOF'
+a short chart block
+a time lost a digit
+no warning for the good log
+run: CARGO_TARGET_DIR is set
+the good log again
+EOF
+# new_cases <name> <number of the self-test patch> <tree without the script
+# patch> <tree whose cases are the old ones>...
+new_cases() {
+    local name=$1 number=$2 without=$3 tree count
+    shift 3
     case $landed in
     *" $number-"*)
         echo "note  self-test '$name': no new cases, patch $number is in this commit"
-        continue
+        return
         ;;
     esac
     # New: the case is not in the old output, or a patch changed what it wants,
     # so that it fails without the script patch.
-    cases "$work/before.$name" ok >"$work/old"
-    cases "$work/without.$name" FAIL >"$work/failed"
-    cases "$work/after.$name" ok | comm -13 "$work/old" - | sort -u - "$work/failed" >"$work/new"
-    comm -23 "$work/new" "$work/failed" >"$work/useless"
-    count=$(wc -l <"$work/new")
-    if [ "$count" = 0 ] || [ -s "$work/useless" ]; then
-        fail "self-test '$name': new cases that pass without the script patch: $(cat "$work/useless")"
+    for tree; do cases "$work/$tree.$name" ok FAIL; done | sort -u >"$work/old"
+    cases "$work/$without.$name" FAIL >"$work/failed"
+    cases "$work/$without.$name" ok FAIL | comm -13 "$work/old" - | sort -u - "$work/failed" >"$work/new"
+    comm -23 "$work/new" "$work/failed" | sed 's/^\[[^]]*\] //' | sort -u |
+        comm -23 - "$work/companions" >"$work/useless"
+    count=$(wc -l <"$work/failed")
+    if [ "$(cat "$work/$without.$name.rc")" = 0 ] || [ "$count" = 0 ] || [ -s "$work/useless" ]; then
+        fail "self-test '$name': new cases of patch $number that pass without the script patch: $(cat "$work/useless")"
     else
-        ok "self-test '$name': all $count new or changed cases fail without the script patch:"
-        sed 's/^\[[^]]*\] //' "$work/new" | sort -u | sed 's/^/        /'
+        ok "self-test '$name': $count new or changed cases of patch $number fail without the script patch:"
+        sed 's/^\[[^]]*\] //' "$work/failed" | sort -u | sed 's/^/        /'
     fi
-done
+}
+new_cases run 02 without before
+new_cases tables 04 without before
+new_cases run 11 stored before without
+new_cases tables 13 stored before without
 
 if command -v shellcheck >/dev/null; then
     scripts=()

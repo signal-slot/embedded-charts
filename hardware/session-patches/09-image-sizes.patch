@@ -1,8 +1,7 @@
 diff --git a/hardware/README.md b/hardware/README.md
-index 3aece82..64016e9 100644
 --- a/hardware/README.md
 +++ b/hardware/README.md
-@@ -293,7 +293,8 @@ hardware/frdm-mcxa153/shield-image-check.sh   # MCXA153: read flash= in "IMAGE d
+@@ -298,7 +298,8 @@ hardware/frdm-mcxa153/shield-image-check.sh   # MCXA153: read flash= in "IMAGE d
  ```
  
  The figures below are a record of commit ef98978 and earlier ones, made in the
@@ -12,7 +11,7 @@ index 3aece82..64016e9 100644
  link-time figures, not on-board measurements; they move with the library and the
  compiler version, and by a few bytes with the build directory. The MCXA153 firmware and, in an image with the esp
  toolchain (see "Building the Core Basic firmware"), the Core Basic firmware
-@@ -310,17 +311,21 @@ bytes):
+@@ -315,17 +316,21 @@ bytes):
  | after the shrink (earlier tip) | 1.100.1 | 30144 | 0 | 2196 |
  | commit ef98978, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
  | commit ef98978, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
@@ -37,7 +36,7 @@ index 3aece82..64016e9 100644
  
  Core Basic (`cargo +esp build --release --locked` in
  `hardware/m5stack-core-basic`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
-@@ -333,10 +338,13 @@ app.bin` (espflash 4.7.0):
+@@ -338,10 +343,13 @@ app.bin` (espflash 4.7.0):
  | command firmware, before the shrink (task image 20261214-1445) | esp | 137904 | | | |
  | after the shrink (task image 20261214-1445) | esp | 129152 | 80945 | 1748 | 194860 |
  | commit ef98978 | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
@@ -52,7 +51,7 @@ index 3aece82..64016e9 100644
  
  ## Building the Core Basic firmware
  
-@@ -351,8 +359,9 @@ an image. It was never flashed or run on a board in this work, so no board
+@@ -356,8 +364,9 @@ an image. It was never flashed or run on a board in this work, so no board
  result exists.
  Build checks already done at commit ef98978 (`cargo +esp build --release
  --locked`, esp 1.100.0-nightly, espflash 4.7.0): item 1's build succeeds, and
@@ -64,26 +63,7 @@ index 3aece82..64016e9 100644
  The math backend is chosen at build time with a cargo feature (see "Math
  backend"), not by a run-time command. The person with the board checks:
  
-diff --git a/hardware/camera-check/README.md b/hardware/camera-check/README.md
-index 3cc0637..d073177 100644
---- a/hardware/camera-check/README.md
-+++ b/hardware/camera-check/README.md
-@@ -463,9 +463,10 @@ usbip port                  # note the port number for the detach
- ```
- 
- Flash the image built with the shield feature, once. USB/IP moves about
--21 KiB in 208 s, and the shield image (29260 bytes) is 4.8 KiB larger than the
--default one (`../frdm-mcxa153/SHIELD.md` "Image sizes"), so expect a full
--flash to take about five minutes. From the repository
-+21 KiB in 208 s, and at commit bcdae5d (rustc 1.100.1) the shield image is
-+30464 bytes, 6.5 KiB larger than the default one (a link-time figure;
-+`../frdm-mcxa153/SHIELD.md` "Image sizes" says how to get today's), so expect a
-+full flash to take about five minutes. From the repository
- root:
- 
- ```sh
 diff --git a/hardware/frdm-mcxa153/.cargo/config.toml b/hardware/frdm-mcxa153/.cargo/config.toml
-index 74d3fbc..1a515db 100644
 --- a/hardware/frdm-mcxa153/.cargo/config.toml
 +++ b/hardware/frdm-mcxa153/.cargo/config.toml
 @@ -5,7 +5,8 @@ target = "thumbv8m.main-none-eabi"
@@ -98,10 +78,9 @@ index 74d3fbc..1a515db 100644
  # image within 28 KiB: a USB/IP flash runs at about 21 KiB in 208 s.
  rustflags = ["-C", "llvm-args=-inline-threshold=75"]
 diff --git a/hardware/frdm-mcxa153/SHIELD.md b/hardware/frdm-mcxa153/SHIELD.md
-index ab06e3a..436cf08 100644
 --- a/hardware/frdm-mcxa153/SHIELD.md
 +++ b/hardware/frdm-mcxa153/SHIELD.md
-@@ -179,7 +179,10 @@ At commit b0995fb with rustc 1.100.1 the shield image (driver, `draw_boot`,
+@@ -191,7 +191,10 @@ At commit b0995fb with rustc 1.100.1 the shield image (driver, `draw_boot`,
  `draw_frame`, font) was under 5 KiB larger than the default one, with no extra
  static RAM. The default image was less than 100 bytes under the 28 KiB
  (28672-byte) flash budget cited in `.cargo/config.toml`, and the shield image

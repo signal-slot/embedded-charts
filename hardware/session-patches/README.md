@@ -8,25 +8,38 @@ hold these files, so the fixes are kept here as patches for their owners.
 **Nothing here was verified on hardware.** The logs are invented or come from the
 host reference, and the run-mode tests use fake tools. No board was used.
 
-Made for `main` at `b0995fb` (2026-12-26). Checked against `main` at `d6257b8`
-(2026-12-27), with 03 and 04 remade after `ea6d0f1` changed how a CR-separated
-log is read. 07 was remade at `252c986`, after `37d059d7` rewrote "Image
-sizes" in `SHIELD.md`; the new text is the same. All nine patches apply there.
+Checked on 2026-12-30 against `main` at `d2af754`: all thirteen patches apply
+there in order, and `check-patches.sh` passes. Made for `b0995fb` (2026-12-26),
+10 to 13 for `a3fa701` (2026-12-28). Remade for `d2af754`:
+
+- 02: only its context moved; its added and removed lines are the same.
+- 03, 04: `21b0e17` (NUL bytes), `03f355e` and `7411e8c` changed the script and
+  its self-test. Their rules and cases stay. The exit code 1 for a refused rerun
+  is on `main` since `7411e8c`, so 03 and 04 no longer add it.
+- 09: no longer changes `camera-check/README.md`; `6333346` took the size out of
+  the sentence it corrected.
+- 10, 11: `28e7a8f` (a fault right after `END`) changed the same lines of
+  `run.sh`. 11 also changes a case of `05a60a6`: a log of another board is now
+  an error, not a warning.
+- 12, 13: the check of `lit=` and the note about a rerun with another checksum
+  are on `main` since `7411e8c`, so they are left out. 13 also changes the case
+  `gap zeroref` of `bfca96b`: a time of 0 is now refused as impossible.
 
 ## Apply and check
 
 From the repository root, in the order of the numbers:
 
 ```sh
-git apply hardware/session-patches/0*.patch
+git apply hardware/session-patches/[0-9]*.patch
 hardware/session-patches/check-patches.sh [commit]      # default: HEAD
 ```
 
 `check-patches.sh` changes nothing in the working tree. It applies the patches
 to a copy of the commit under `$TMPDIR` and runs the three self-tests there. It
-also checks that each new case fails without its script patch, that a good log
-of each board passes both scripts, and that shellcheck is silent. It takes about
-two minutes, because the mock test waits for timeouts. The mock test builds
+also checks that each new case fails without its script patch (those of 11 and 13
+with 01 to 04 in place, but without 10 and 12), that a good log
+of each board passes both scripts, and that shellcheck is silent. It takes two
+to three minutes, because the mock test waits for timeouts. The mock test builds
 chart-bench in a target directory of its own, and the script checks that it did.
 A patch that has landed
 is a `note`. It exits 0 if all is well, 1 if a check failed and 2 if it could
@@ -45,16 +58,25 @@ directory when all have landed.
 | 06 | `README.md` | 01 | D |
 | 07 | `frdm-mcxa153/SHIELD.md` | - | D |
 | 08 | `camera-check/render/README.md` | - | E |
-| 09 | `README.md`, `frdm-mcxa153/SHIELD.md`, `camera-check/README.md`, `frdm-mcxa153/.cargo/config.toml` | 06, 07 | F |
+| 09 | `README.md`, `frdm-mcxa153/SHIELD.md`, `frdm-mcxa153/.cargo/config.toml` | 06, 07 | F |
+| 10 | `run.sh` | 01 | G |
+| 11 | `run-selftest.sh` | 02, 10 | G |
+| 12 | `measure-tables.sh` | 03 | H |
+| 13 | `measure-tables-selftest.sh` | 04, 12 | H |
 
 Draft commit subjects:
 
 - A: `fix: run.sh check fails on a log of a failed or cut-off run`
-- B: `fix: measure-tables.sh exits 1 on a refused rerun, a stray fault or another board`
+- B: `fix: measure-tables.sh exits 1 on a fault outside a block or another board`
 - C: `docs: send std in the MEASURING.md blocks and read the panel label by eye`
 - D: `docs: correct the commands, checksum and image sizes in the board guides`
 - E: `docs: correct the pie checksum in the render README`
 - F: `docs: add the image sizes of bcdae5d to the board guides`
+- G: `fix: run.sh flashes the new image, always detaches and reports bad answers`
+- H: `fix: measure-tables.sh exits 1 on mixed maths backends and impossible times`
+
+A script patch and its self-test patch belong in one commit. 10 and 11 land after
+or with A, 12 and 13 after or with B.
 
 ### 01, 02: `run.sh check`
 
@@ -89,8 +111,6 @@ Patch 02 also adds the missing `END n=1` to an invented log of an old case.
 
 Exit 1, where it was 0, for:
 
-- a rerun that is refused while an older block of the same configuration is
-  used; a later valid rerun clears it
 - a `PANIC` or `HARDFAULT` line outside a block, because the log does not say
   which run it ended
 - blocks that follow the `READY` line of another board (they are refused), and a
@@ -146,10 +166,60 @@ The patch does not repeat what 05 to 07 already correct: the `bar6` checksum and
 the "about 24 KiB" of `README.md`, and the sizes in `MEASURING.md`, which 05
 replaces with the command.
 
-`camera-check/README.md` is also changed by results in review that replace the
-29260 sentence with one that names no size (`connected/01a2b79a-...`,
-`01a2b7c7-...`). If one of them lands first, drop that file from this patch:
-`git apply --exclude=hardware/camera-check/README.md`.
+## 10 to 13: more faults in the two scripts
+
+Found by a study of 2026-12-28 with invented logs and fake tools.
+
+### 10, 11: `run.sh`
+
+Run mode:
+
+- It flashes the image it just built. With `CARGO_TARGET_DIR` or cargo's
+  configuration set, it flashed an old one in the crate directory.
+- Ctrl-C during the attach or the cleanup no longer leaves the board attached or
+  probe-rs running. A failed detach prints `NOT detached` with the commands.
+- A restart of the firmware between two commands ends the session with exit 2.
+  Before, it went on with the default switches.
+- An `END n=` line that arrives in two pieces is no longer cut.
+- A failed draw or a wrong number of runs prints `BAD:`, and the exit status is 1
+  at the end. A refused command prints a warning.
+
+`check`:
+
+- Exit 1 for a time that is not from 1 to 4294967295, a `READY` or `RUN` line of
+  another board, a cut reference and a board log given as the reference.
+- `WARN`, with the exit status left alone, for several boots or no `READY` line.
+
+**A log of another maths backend stays a `WARN` with exit 0.** All five backends
+give the same three checksums on the FRDM, so that `WARN` is the only sign. Read
+it.
+
+### 12, 13: `measure-tables.sh`
+
+- Exit 1 for one board's `READY` lines with different maths backends (their times
+  were mixed silently), a second log without a `RUN scn=` line, and a time that
+  is not from 1 to 4294967295. The report names the backend.
+- `WARNING`, with the exit status left alone, for a time under half or over twice
+  the median (a lost digit), and a chart block with fewer than 4 kept runs.
+
+### Until they land
+
+In a board session: unset `CARGO_TARGET_DIR`, read stderr as well as the exit
+status, set `RUN_RAWLOG`, and run `usbip port` after any Ctrl-C.
+
+### What cannot be judged without a board
+
+Both would change the serial protocol, so they are needs, not patches:
+
+- a flash that was wrongly skipped: needs a build id in the `READY` line
+- a lost digit in a single time: needs a checksum per line
+
+### Together with `28e7a8f`
+
+`28e7a8f` ends the session inside `run_mode`, to look for a fault behind the last
+`END`. Patch 10 ignores Ctrl-C from there on: otherwise Ctrl-C at that moment
+leaves probe-rs running. The case "Ctrl-C during the cleanup" of patch 11 fails
+without that line.
 
 ## No patch needed
 
@@ -158,46 +228,21 @@ has fixed that: both lines are printed, and `run_sh_mock.sh` tests it.
 
 ## Conflicts with results in review
 
-Trial merges of the patched `d6257b8` with the branches `connected/...` in a
-clone of 2026-12-27. The clone did not hold every branch.
+Trial merges of the patched `d2af754` on 2026-12-30, with the branches
+`connected/...` that the clone held and that change one of the patched files.
+**The clone did not hold every branch**, so others may conflict.
 
-| Branch `connected/...` | Conflicts with | What to do |
+| Branch `connected/...` | Conflicts with | State |
 |---|---|---|
-| `01a2b333-fc25-7676-8bff-36b1973625d0`, `01a2b04b-0893-75e4-a9b4-796f764a296c` | 03, 04 | Their `07d4a3b` or `121d749` also fixes the refused rerun. See below |
-| `01a29f40-1028-...`, `01a2b003-1c64-...`, `01a2b033-fd1c-...`, `01a2b2c8-0b8e-...`, `01a2b2fe-78a8-...` | 03, 04 | Earlier commits of the same series, without that fix. Keep both sides |
-| `01a2b00d-99ea-...`, `01a2a119-2823-...`, `01a2b2d8-ad1a-...`, `01a2b30d-2eea-...` | 02 | Both add cases; keep both |
-| `01a2b4da-5d5b-7487-b596-04372bc29b14` | 07 | It writes new sizes where 07 removes the table. Prefer 07 in "Image sizes" and in the sentence on the larger image; keep its other changes |
-| `01a2b105-c276-...` | 01, 03, 04, 05 | It holds older forms of fixes that are on `main` (`cd7005f`, `87141e6`). Not resolved here |
+| `01a2a040-...` | 01, 02, 10, 11 | Its commits are on `main` as `05a60a6` and `28e7a8f` |
+| `01a2b69b-...` | 03, 04, 12, 13 | Its commits are on `main` as `03f355e` and `bfca96b`; it conflicts with `main` too |
+| `01a2b702-e31d-...`, `01a2bb7c-8457-...` | 03, 04, 12, 13 | Their commit for the script is on `main` as `7411e8c` |
+| `01a2bb0c-...`, `01a2bb14-...`, `01a2bb22-...`, `01a2bb3f-...`, `01a2bb59-...` | 07 | Their change of `SHIELD.md` is on `main` as `37d059d`; they conflict with `main` in other files |
 
-Two branches named on 2026-12-26, `01a2adea-...` and `01a2ae24-...`, were not in
-the clone and were not checked again. Both conflicted with 07.
+Each is an older copy of what `main` has, so in the patched files keep the
+patched side. Three branches conflict with `main` in `camera-check/README.md`,
+which no patch changes any more.
 
-### If `07d4a3b` lands before patch 03
-
-It lands with `f8f4837`, `e0b23c9` and `8387a8b` before it. Drop from patch 03,
-because `main` then has it:
-
-- `if (key in n) passed_over[key] = 1` and `delete passed_over[key]` in
-  `close_block`
-- the `for (key in passed_over)` loop at the end
-- the two phrases of the `--help` text on a refused rerun
-
-Drop from patch 04, because these cases then pass without patch 03 and
-`check-patches.sh` fails on that:
-
-- `recut.log`, `refnv.log` and the `sqrt=` line that builds them
-- the cases `rerun without END` and `rerun with a changing checksum`
-
-The rest of both patches is still needed, but it no longer applies and has to be
-remade. Where they overlap, keep both:
-
-- `--help`: the sentences on `READY` lines and faults outside a block, next to
-  the new rules of the branch
-- `close_block`: the branch's `why =` line, followed by the patch's `READY` check;
-  the branch's rerun note stays
-- `END`: the branch's rerun note, then the patch's `stale = ...` block. Remove
-  the branch's later `stale = unnamed_failure`, which would reset it
-- the self-test: the branch's cases and the patch's cases
-
-A scratch merge made this way, without the two cases, passed
-`measure-tables-selftest.sh` and shellcheck on 2026-12-27.
+Of the branches listed here on 2026-12-27, the clone held none that still
+conflicts with a patch. `01a2ae24-...` (`30e420c`), which conflicted with 07 on
+2026-12-26, was not in it and was not checked again.

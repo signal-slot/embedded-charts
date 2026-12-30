@@ -1,0 +1,54 @@
+diff --git a/hardware/measure-tables-selftest.sh b/hardware/measure-tables-selftest.sh
+--- a/hardware/measure-tables-selftest.sh
++++ b/hardware/measure-tables-selftest.sh
+@@ -317,6 +317,17 @@ sed '/scn=k_sqrt .*sqrt=off /s/cycles=[0-9]*/cycles=0/' "$frdm" >"$tmp/g-zeroref
+     grep '^RUN scn=line \|^END n=' "$frdm" | grep -B5 '^END n=5' | sed 's/fnv=0072c9ca/fnv=0072c9cb/'
+ } >"$tmp/g-failfnv.log"
+ 
++# Numbers that lost a digit, and times that no run can have.
++on5='/scn=k_sqrt .*sqrt=on .* i=5 /'
++sed "${on5}s/cycles=\\([0-9]*\\)[0-9] /cycles=\\1 /" "$frdm" >"$tmp/digit.log"
++sed "${on5}s/cycles=[0-9]*/cycles=0/" "$frdm" >"$tmp/zero.log"
++sed "${on5}s/cycles=[0-9]*/cycles=4294967296/" "$frdm" >"$tmp/overflow.log"
++# A chart block that is too short.
++{ cat "$frdm"; grep 'RUN scn=line .* i=[01] ' "$frdm"; echo 'END n=2'; } >"$tmp/short.log"
++# A second boot with another math backend; a second log without RUN lines.
++{ cat "$frdm"; echo 'READY board=frdm-mcxa153 backend=libm-math'; } >"$tmp/backends.log"
++: >"$tmp/empty.log"
++
+ # Every awk on the machine, through an `awk` early in PATH.
+ awks=()
+ for a in awk gawk mawk nawk original-awk "busybox awk"; do
+@@ -547,7 +558,7 @@ for a in "${awks[@]}"; do
+     gap 499 1 '- remove: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: gain 4.99%'
+     gap refspread 1 '- remove: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: gain 10.00% (median ref 1000, opt 900; spread ref 100, opt 0; N 20/20); gain not larger than the spread'
+     gap twospreads 1 '- keep: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: gain 10.00%'
+-    gap zeroref 1 '- not enough data: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: the reference median is 0'
++    gap zeroref 1 '- not enough data: FRDM-MCXA153 k_sqrt CortexM4Platform vs off: reference "k_sqrt off" missing'
+     gap nopie 1 '- no valid block: FRDM-MCXA153 pie: not in the logs'
+     gap genline 1 '- remove: M5Stack k_line GenericPlatform vs math: gain 50.00% (median ref 1000, opt 500; spread ref 0, opt 0; N 20/20); CORRECTNESS FAILURE'
+     gap tftline 1 '- remove: M5Stack k_line TFTRenderer vs renderer=none platform=math: gain 50.00% (median ref 1000, opt 500; spread ref 0, opt 0; N 20/20); CORRECTNESS FAILURE'
+@@ -643,6 +654,23 @@ for a in "${awks[@]}"; do
+     run "READY of a board without RUN lines" 1 "${t[@]}" "$tmp/readyend.log"
+     has "READY of a board without RUN lines: warning" 'but no RUN scn= line of that board'
+ 
++    # ------------------------------------------------- damage that looks valid
++    run "a time lost a digit" 0 "${t[@]}" "$tmp/digit.log"
++    has "a time lost a digit: warning" 'a time is less than half or more than twice the median'
++    run "a time of 0" 1 "${t[@]}" "$tmp/zero.log"
++    has "a time of 0: reason" 'impossible time 0'
++    run "a time above 32 bits" 1 "${t[@]}" "$tmp/overflow.log"
++    has "a time above 32 bits: reason" 'impossible time 4294967296'
++    run "a short chart block" 0 "${t[@]}" "$tmp/short.log"
++    has "a short chart block: warning" 'has only 1 kept runs, the guide asks for "run 5"'
++    run "two math backends" 1 "${t[@]}" "$tmp/backends.log"
++    has "two math backends: warning" '- WARNING: math backend libm-math at '
++    run "an empty second log" 1 "${t[@]}" "$frdm" "$tmp/empty.log"
++    has "an empty second log: warning" 'empty.log has no RUN scn= line'
++    run "the good log again" 0 "${t[@]}" "$frdm"
++    has "the math backend is named" 'Math backend: micromath'
++    hasnt "no warning for the good log" 'WARNING'
++
+     # Every awk prints the same report.
+     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
+     "${t[@]}" "$frdmfail" "$m5fail" >>"$tmp/this" || true
