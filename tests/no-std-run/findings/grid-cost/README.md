@@ -1,11 +1,38 @@
 # A dashed grid costs many times a solid one without an FPU
 
-Checked against `main` at `80843298` on 2026-12-27. `src/` is held by other
-work, so the patch is kept here; the library is unchanged.
+> **Fixed on `main`**: the improvement landed as commit `369eb8a`, "perf: step
+> dashed and dotted grid lines in integers", in another form than the patch kept
+> here. Its test is
+> [`tests/grid_pattern_cost_identity.rs`](../../../grid_pattern_cost_identity.rs).
+
+How the landed form differs from the patch:
+
+- Horizontal and vertical lines step in `u32`, without the correction for an
+  inexact root: their length is exact since `5a7832d`, with every maths backend.
+  Distances above 2^24, which an `f32` rounds, are still rounded the same way.
+- A dot is still drawn as a `Circle`. Two direct `fill_solid` calls would need
+  fewer instructions, but made the `curve16` stack scenario grow by 80 bytes.
+- The test is an integration test, not the unit test `pattern_tests.rs`. It
+  compares every draw call and the result with a copy of the old calculation,
+  and pins the calls of sloping lines per backend.
+
+The commit message gives these instruction counts for 8 lines of 280 pixels,
+`floating-point`, before → after: solid 41,280 → 41,240, dashed 342,240 →
+109,320, dotted 363,280 → 160,400, dash-dot 395,680 → 135,320.
+
+[`grid-cost.patch`](grid-cost.patch), [`pattern_tests.rs`](pattern_tests.rs) and
+`check.sh` are a record for commit `80843298` and apply only there. That commit
+does not contain these files, which were added in `7a44f97`: take the patch and
+the test from there (see [Patch](#patch)), and run `check.sh` from a current
+checkout with `80843298` as its argument (without it, it checks `HEAD` and exits
+with 2).
+
+**The rest of this file is the investigation as of `80843298`, 2026-12-27.** Its
+numbers, line references and statements about `main` are of that commit.
 
 On a processor without a floating-point unit, 8 dashed horizontal lines of
 280 pixels need 9 to 10 times the instructions of solid ones, dotted and dash-dot
-ones 11 to 13 times. With [`grid-cost.patch`](grid-cost.patch) it is 3 to 4 times.
+ones 11 to 13 times. With `grid-cost.patch` it is 3 to 4 times.
 **Every picture, draw call and error stays the same**, and the image gets smaller.
 
 All counts are instructions on an emulator, not times. Nothing ran on a board.
@@ -37,10 +64,12 @@ The cost grows linearly with the length of the line, so this is a constant facto
 
 It uses no `alloc`, changes no public item and touches only `src/grid/traits.rs`.
 
+In a checkout of `80843298`, with the files of `7a44f97`:
+
 ```sh
-git apply tests/no-std-run/findings/grid-cost/grid-cost.patch
+git show 7a44f97:tests/no-std-run/findings/grid-cost/grid-cost.patch | git apply
 mkdir -p src/grid/traits
-cp tests/no-std-run/findings/grid-cost/pattern_tests.rs src/grid/traits/
+git show 7a44f97:tests/no-std-run/findings/grid-cost/pattern_tests.rs >src/grid/traits/pattern_tests.rs
 ```
 
 Both steps are needed: the patch declares the test module. It is a unit test and
@@ -107,7 +136,7 @@ for all patterns is linked in both.
 ## Check
 
 ```sh
-tests/no-std-run/findings/grid-cost/check.sh [--counts] [--period <file>] [<commit>]
+tests/no-std-run/findings/grid-cost/check.sh [--counts] [--period <file>] 80843298
 ```
 
 It applies the patch to a copy of the committed tree in `$TMPDIR` and runs the
@@ -138,8 +167,8 @@ above, compares the pictures on the emulator too, and takes about two minutes.
 | 1 | One of these does not hold |
 | 2 | The check could not run: wrong usage, missing tool, patch that does not apply, build error, timeout or unexpected output |
 
-It exits with 0 today, and also once the patch is in `src/` (then without
-`--counts`).
+It exited with 0 at `80843298`. The landed form is not the patch, so on the
+current source the script exits with 2.
 
 **Left out of the test:** a dashed line of width 0 on a target at the `i32`
 limits. There `Line` of embedded-graphics overflows and panics in a debug build,
@@ -164,7 +193,7 @@ there. Until then:
 
 ```sh
 git show 880fc60:tests/no-std-run/findings/size-and-dash/grid-pattern-period.patch >"$TMPDIR/period.patch"
-tests/no-std-run/findings/grid-cost/check.sh --counts --period "$TMPDIR/period.patch"
+tests/no-std-run/findings/grid-cost/check.sh --counts --period "$TMPDIR/period.patch" 80843298
 ```
 
 No other patch stored under `tests/no-std-run/findings` at `80843298` touches
