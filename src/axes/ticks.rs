@@ -140,6 +140,8 @@ enum MajorTicks<T> {
         min: T,
         max: T,
         step: f32,
+        /// [`whole_inverse`] of `step`, for all ticks
+        inverse: Option<f32>,
         iterations: u32,
         emitted: usize,
     },
@@ -196,6 +198,7 @@ impl<T: AxisValue> MajorTicks<T> {
             min,
             max,
             step: step_f32,
+            inverse: whole_inverse(step_f32),
             iterations: 0,
             emitted: 0,
         }
@@ -207,29 +210,37 @@ impl<T: AxisValue> MajorTicks<T> {
 /// From 2^24 on, `f32` cannot tell neighbouring whole numbers apart, so the
 /// sum of the indices could stay at `first`. There the offset is added to the
 /// first tick instead, which moves on as soon as `f32` has another value.
-fn nth_tick_value(first: f32, i: u32, step: f32) -> f32 {
+fn nth_tick_value(first: f32, i: u32, step: f32, inverse: Option<f32>) -> f32 {
     const EXACT_INDEX_LIMIT: f32 = 16_777_216.0 - MAX_ITERATIONS as f32;
     if first.abs() < EXACT_INDEX_LIMIT {
-        tick_value(first + i as f32, step)
+        tick_value(first + i as f32, step, inverse)
     } else {
-        tick_value(first, step) + i as f32 * step
+        tick_value(first, step, inverse) + i as f32 * step
     }
 }
 
-/// `index * step`, without adding up rounding errors.
+/// `index * step`, without adding up rounding errors. `inverse` is the
+/// [`whole_inverse`] of `step`.
 ///
 /// A nice step below 1 is one over an integer (0.5, 0.2, 0.1, 0.05, ...), so
 /// the division gives the `f32` nearest to the decimal value: tick 3 of step
 /// 0.1 is `0.3`, and the last tick is not lost to a sum just above `max`.
-fn tick_value(index: f32, step: f32) -> f32 {
+fn tick_value(index: f32, step: f32, inverse: Option<f32>) -> f32 {
+    match inverse {
+        Some(inverse) => index / inverse,
+        None => index * step,
+    }
+}
+
+/// The integer that a step below 1 is one over, for [`tick_value`].
+fn whole_inverse(step: f32) -> Option<f32> {
     if step < 1.0 {
         let inverse = floor_f32(1.0 / step + 0.5);
         // The inverse of a step below about 3e-39 is not finite
-        if inverse.is_finite() {
-            return index / inverse;
-        }
+        inverse.is_finite().then_some(inverse)
+    } else {
+        None
     }
-    index * step
 }
 
 impl<T: AxisValue> Iterator for MajorTicks<T> {
@@ -251,14 +262,14 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
                 min,
                 max,
                 step,
+                inverse,
                 iterations,
                 emitted,
             } => {
-                let value_at = |i: u32| T::from_f32(nth_tick_value(*first, i, *step));
                 // Safety limits: at most 32 ticks and a bounded search
                 while *emitted < 32 && *iterations < MAX_ITERATIONS {
                     let i = *iterations;
-                    let value = value_at(i);
+                    let value = T::from_f32(nth_tick_value(*first, i, *step, *inverse));
                     // Compared as `T`: from 2^24 on, an `i32` limit and its
                     // `f32` differ
                     if value > *max {
@@ -267,7 +278,8 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
                     *iterations += 1;
 
                     // A step finer than the values of `T` can repeat a value
-                    if i > 0 && value <= value_at(i - 1) {
+                    if i > 0 && value <= T::from_f32(nth_tick_value(*first, i - 1, *step, *inverse))
+                    {
                         continue;
                     }
 
@@ -414,6 +426,11 @@ impl<T: AxisValue> TickGenerator<T> for LinearTickGenerator {
 
     fn set_preferred_tick_count(&mut self, count: usize) {
         self.preferred_count = count.clamp(2, 20);
+    }
+
+    /// Without formatting any label.
+    fn __tick_values(&self, min: T, max: T, max_ticks: usize) -> impl Iterator<Item = (T, bool)> {
+        self.ticks(min, max, max_ticks)
     }
 }
 

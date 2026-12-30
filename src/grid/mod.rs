@@ -211,15 +211,15 @@ where
         // Draw grid lines aligned with axis ticks
         if let Some(x_axis) = x_axis {
             // Draw vertical grid lines at X-axis tick positions
-            let ticks = TickGenerator::generate_ticks(
+            let ticks = TickGenerator::__tick_values(
                 x_axis.tick_generator(),
                 x_axis.min(),
                 x_axis.max(),
                 32, // all that the axis draws
             );
 
-            for tick in &ticks {
-                let x_pos = x_axis.transform_value(tick.value, viewport);
+            for (value, _) in ticks {
+                let x_pos = x_axis.transform_value(value, viewport);
                 if x_pos >= viewport.top_left.x
                     && x_pos <= crate::axes::linear::end(viewport.top_left.x, viewport.size.width)
                 {
@@ -243,15 +243,15 @@ where
 
         if let Some(y_axis) = y_axis {
             // Draw horizontal grid lines at Y-axis tick positions
-            let ticks = TickGenerator::generate_ticks(
+            let ticks = TickGenerator::__tick_values(
                 y_axis.tick_generator(),
                 y_axis.min(),
                 y_axis.max(),
                 32, // all that the axis draws
             );
 
-            for tick in &ticks {
-                let y_pos = y_axis.transform_value(tick.value, viewport);
+            for (value, _) in ticks {
+                let y_pos = y_axis.transform_value(value, viewport);
                 if y_pos >= viewport.top_left.y
                     && y_pos <= crate::axes::linear::end(viewport.top_left.y, viewport.size.height)
                 {
