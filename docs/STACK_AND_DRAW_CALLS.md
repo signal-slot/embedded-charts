@@ -188,6 +188,26 @@ bands, which took `gauge` from 2044 to 2596 B and `dashboard2x2` from 4396 to
 | `stackedlineinplace` | 18184 |
 | `legendbuilder` | 1852 |
 | `legendnew` | 1988 |
+| `gaugezones8` (added, d022e2d) | 3036 |
+| `curvemax` (added, d022e2d) | 6604 |
+| `errorbarsonly` (added, d022e2d) | 848 |
+| `legendbuilder16` (added, d022e2d) | 22472 |
+| `compactbuilder8` (added, d022e2d) | 3088 |
+| `panelcustomgrid` (added, d022e2d) | 5620 |
+
+The six rows marked "added" are worst-case options. They are not part of the
+b89f979 run: they come from one run of `scripts/stack_usage_charts.sh` at
+d022e2d (exit 0; QEMU 8.2.2, `floating-point`, rustc 1.101.0). That run also
+read the older rows again, within 92 B of the values named here and below.
+
+| Added scenario | What it draws |
+|---|---|
+| `gaugezones8` | gauge with the maximum of 8 threshold zones |
+| `curvemax` | curve chart of 128 points with area, markers, axes and grid |
+| `errorbarsonly` | error bars in x and y, 8 points, without a chart |
+| `legendbuilder16` | 16-entry `StandardLegend` from a builder chain |
+| `compactbuilder8` | 8-entry `CompactLegend` from a builder chain, size and symbols |
+| `panelcustomgrid` | line chart in a dashboard panel with a custom grid of 64 + 64 lines |
 
 The two `inplace` rows start at the draw call. Filling the data and building
 the chart before it peak at 19524 B (bars) and 19908 B (lines). Two frame
@@ -297,11 +317,17 @@ d0ebbd0, a5ed6ed and cebf07a.
 
 #### Other chart configurations
 
-Of the gauge, heatmap, box plot, error bar, curve and `DefaultLegend` options
-tried with an uncommitted harness (e885a55, rustc 1.100.1,
-`floating-point`), none needed over 500 B more than its chart's scenario.
-`StandardLegend` built with `StandardLegendBuilder` did. These are the
-figures of that commit, before b98f854:
+An early, small set of gauge, heatmap, box plot, error bar, curve and
+`DefaultLegend` options (e885a55, rustc 1.100.1, `floating-point`, uncommitted
+harness) stayed close to its charts' scenarios. A wider study (next
+subsection) shows that this does not hold in general: **long curves, 8-zone
+gauges and large heatmaps need over 500 B more than the same chart's existing
+scenario**, and so do the legend builders and a large custom grid.
+For a large heatmap the extra stack is the caller's own data, not the
+library's.
+
+`StandardLegend` built with `StandardLegendBuilder` already stood out in the
+early set. These are the figures of e885a55, before b98f854:
 
 | Legend, 3 line entries | with line chart, axes, grid | legend alone |
 |---|---:|---:|
@@ -313,9 +339,159 @@ At that commit `legendaxesgrid` was 4368 B. The builder's frame held four
 1532 B builder values, and `StandardLegend::new` with `add_entry` drew the
 same pixels with much less stack. b98f854 has since cut the builder's stack
 (see "Curve and `StandardLegendBuilder`, before and after" above, which has
-the current "legend alone" figures of committed scenarios; their harness
-differs from this one, so compare each only with itself). The "with line
-chart, axes, grid" column was not re-measured.
+the "legend alone" figures of committed scenarios; their harness differs from
+this one, so compare each only with itself). The "with line chart, axes, grid"
+column was not re-measured.
+
+#### Stack of chart options and layouts (0538814)
+
+**Commit** 0538814. **Compiler** rustc 1.101.0, with a cross-check on 1.88.0.
+**Method:** QEMU 8.2.2 `mps2-an505`, `thumbv8m.main-none-eabi`,
+`floating-point`, the harness's release profile and its paint and scan code,
+one image per scene, scene code not committed. These are emulator figures.
+Each peak includes the data the scene holds on its stack.
+
+"Δ alone" is the peak minus that of the chart's existing scenario **rebuilt in
+an image of its own**. Do not compare an option with the shared harness row:
+the shared image adds stack of its own (`gauge` read 2044 B there and 1500 B
+alone).
+
+| Existing scenario | shared harness | alone |
+|---|---:|---:|
+| `gauge` | 2044 | 1500 |
+| `heatmap8x4` | 464 | 456 |
+| `boxplot5` | 560 | 376 |
+| `errorbars8` | 4516 | 4404 |
+| `curve16` | 5260 | 5092 |
+| `legendnew` | 1960 | 1960 |
+| `legendbuilder` | 1796 | 1796 |
+| `dashboard2x2` | 4396 | 4428 |
+| 3-entry legend without the line chart of `legendonly` | 3832 (with the chart) | 932 |
+| grid without the line chart of `gridonly` | 5008 (with the chart) | 1164 |
+
+Later commits changed the drawing or building code behind some of these rows,
+and they were not measured again: the gauge (569b840), heatmap (def4365,
+b0fd31b), curve (42378a3), error bars (51fa7fe), box plot (edd88b9), text
+(9f964bd) and `CompactLegendBuilder` (6d44081). In particular, every gauge and
+gauge dashboard figure here predates the arc end point table of 569b840.
+
+Gauge (52 B of data). The arc type (including a custom sweep of 2000°), the
+needle shape, width and length, the default radius and removing the added
+zones all leave the peak at 1500 B (Δ alone 0).
+
+| Scene | peak | Δ alone |
+|---|---:|---:|
+| default zones + 5 more | 1996 | +496 |
+| 8 zones (two builder chains) | 2396 to 2484 | +896 to +984 |
+| 8 zones, full circle, wide needle, title | 2996 | +1496 |
+
+Heatmap. A gap, background, margins, fixed range or 8-stop ramp changes the
+peak by -8 to +24 B.
+
+| Scene | peak | Δ alone | data |
+|---|---:|---:|---:|
+| cell border (with or without gap, NaN cell) | 504 to 624 | +48 to +168 | 128 |
+| 32-stop ramp | 852 | +396 | 128 |
+| border, gap, background, range, margins | 640 | +184 | 128 |
+| 32x16 cells | 2376 | +1920 | 2048 |
+| 128x64 cells, one per pixel | 33096 | +32640 | 32768 |
+
+Outside the data, both large grids use 328 B.
+
+Box plot (164 B of data; 644 B for 32 categories). Fixed or fractional width,
+a cap of 15, no cap, a clipped range, background and margins, and
+`from_samples` stay within -24 to +48 B of the 376 B. 32 categories take 856 B
+(+480), the data being 480 B larger.
+
+Error bars (452 B of data; 2544 B with the line chart). `errorbars8` mostly
+measures the line chart under the bars.
+
+| Scene | peak | Δ alone |
+|---|---:|---:|
+| bars without a line chart: symmetric, asymmetric, x and y, x only, cap 0 or 11, line width 3, automatic bounds | 776 to 856 | -3628 to -3548 |
+| every option, over a line chart | 4420 | +16 |
+
+Curve (2092 B of data). The interpolation type, closing the curve, width 5 and
+the four markers leave the peak at 5092 B.
+
+| Scene | peak | Δ alone |
+|---|---:|---:|
+| area fill | 5244 | +152 |
+| grid | 5168 | +76 |
+| axes, with or without grid | 5400 | +308 |
+| 1 point | 3688 | -1404 |
+| 32 points (249 interpolated) or 128 points (255, the maximum) | 6116 | +1024 |
+| 128 points, fill, markers | 6268 | +1176 |
+| 128 points, fill, markers, axes, grid | 6424 | +1332 |
+
+Legends. The compact and custom legends have no renderer; they were measured
+by building them, `calculate_size` and `render_symbol`.
+
+| Scene | peak | Δ alone | against | data |
+|---|---:|---:|---|---:|
+| `DefaultLegend`, 8 entries (maximum) | 932 | 0 | 3-entry legend | 556 |
+| same, mixed symbols | 1384 | +452 | 3-entry legend | 556 |
+| `DefaultLegend`, all 10 positions x 2 orientations | 980 | +48 | 3-entry legend | 556 |
+| `StandardLegend::new`, 16 entries (maximum) | 2056 | +96 | `legendnew` | 1452 |
+| same, every symbol kind | 2328 | +368 | `legendnew` | 1452 |
+| `StandardLegendBuilder`, 4 mixed entries, professional style | 3712 | +1916 | `legendbuilder` | 1452 |
+| same, 8 entries | 9204 | +7408 | `legendbuilder` | 1452 |
+| same, 16 entries, chained | 22388 | +20592 | `legendbuilder` | 1452 |
+| same, 16 entries, added in a loop | 4736 | +2940 | `legendbuilder` | 1452 |
+| `CompactLegend::new`, 8 mixed entries | 1096 | -864 | `legendnew` | 428 |
+| `CustomLegend::new`, 12 entries (maximum) | 1688 | -272 | `legendnew` | 992 |
+| `CustomLegendBuilder`, 12 entries added after `build` | 1688 | -108 | `legendbuilder` | 992 |
+
+Dashboards and grids. None of the 8 presets and no panel count up to 16
+changes the stack by itself.
+
+| Scene | peak | Δ alone | against | data |
+|---|---:|---:|---|---:|
+| 8 presets, heatmap panels | 840 | -3588 | `dashboard2x2` | 32 |
+| 8 presets, line panels | 3948 | -480 | `dashboard2x2` | 2092 |
+| 16 panels, `get_all_viewports` | 3940 | -488 | `dashboard2x2` | 2092 |
+| panels with spans | 3716 | -712 | `dashboard2x2` | 2092 |
+| one line panel, no grid | 3692 | -736 | `dashboard2x2` | 2092 |
+| same with a linear, dashed or tick grid | 3772 | -656 | `dashboard2x2` | 2092 |
+| same with a custom grid, 64 + 64 lines (maximum) | 5636 | +1208 | `dashboard2x2` | 2092 |
+| grid alone, linear or dashed | 1164 | 0 | grid alone | 0 |
+| grid alone, custom, 64 + 64 lines | 2788 | +1624 | grid alone | 0 |
+
+The same outliers appear on rustc 1.88.0:
+
+| Scene, rustc 1.88.0 | peak |
+|---|---:|
+| `StandardLegendBuilder`, 16 entries | 22412 |
+| curve, 128 points, fill, markers, axes, grid | 6520 |
+| custom grid panel | 5800 |
+| mixed standard legend (4 entries, builder) | 3776 |
+
+Where the stack of the outliers goes (0538814, rustc 1.101.0):
+
+| Outlier | Cause | What lowers it, same pixels |
+|---|---|---|
+| `StandardLegendBuilder` chain | a 22032 B caller frame: about one 1468 B builder copy per `add_line_entry(..)?` | add the entries in place (below) |
+| curve over 128 interpolated points | `draw_sized::<256>` is 2200 B (1176 B for 128) | only streaming the points; not tried |
+| custom grid in a panel | the caller's frame holds copies of two 64-line grids | partly: build the chart in its own `#[inline(never)]` function (5636 -> 5000 B) |
+| 8-zone gauge | the caller's frame holds copies of the 492 B builder; drawing needs no more | partly: the same (2396 to 2484 -> 2132 B) |
+| heatmap 32x16 and 128x64 | the caller's data | not a library cost |
+
+**Long builder chains are avoidable.** Create the legend with
+`StandardLegend::new` or `CompactLegend::new` and call `add_entry` on it in
+place. For 16 standard entries that took 2056 B instead of 22388 B, and for
+the 4 mixed entries 2248 B instead of 3712 B (0538814).
+
+`CompactLegendBuilder` was the other outlier. 6d44081 lowered its stack; these
+are the figures of its commit message (QEMU `mps2-an505`,
+`thumbv8m.main-none-eabi`, `floating-point`, harness release profile, one
+uncommitted scene per image; parent of 6d44081 -> 6d44081). The scene code
+differs from the study's, so do not compare them with the table above.
+
+| Compact legend | rustc 1.101.0 | rustc 1.88.0 |
+|---|---:|---:|
+| builder chain, 3 entries | 3504 -> 872 | 3512 -> 880 |
+| builder chain, 8 entries | 7936 -> 3088 | 8912 -> 3976 |
+| `new` + `add_entry`, 8 entries | 936 -> 936 | 944 -> 944 |
 
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
@@ -411,9 +587,11 @@ The `inplace` rows measure data filled in place with the chart kept in memory
 `StackedData<_, 256>`; a change to it in `src/chart/stacked.rs` belongs to
 plan #709.
 
-Every other scenario stays under 8 KiB apart from the two `inplace` rows; the
-next largest are the curve (5260 B) and the line + grid parts scenarios (up
-to 5048 B).
+Every other scenario of the b89f979 run stays under 8 KiB apart from the two
+`inplace` rows; the next largest are the curve (5260 B) and the line + grid
+parts scenarios (up to 5048 B). Of the six added rows (d022e2d),
+`legendbuilder16` needs 22472 B, 2104 B less than the whole 24 KiB; the other
+five stay under 8 KiB.
 
 Largest frames of the firmware at 016a373 (`--frames 14`, push + `sub sp` of
 the prologue; LTO inlines chart draws into the scenario functions): 19224
@@ -1214,6 +1392,70 @@ becoming 19 fill calls and none. The counting target makes a pixel cost almost
 nothing, so these counts do not show what that saves on a display. Since
 569b840 the arc end points are no longer computed again in every band, unlike
 what the gauge note under "Per-chart notes" says (up to 128 points are kept).
+
+### Dashboards and the cordic-math and libm-math backends (0538814)
+
+**Commit** 0538814. **Compiler** rustc 1.101.0. **Method:** QEMU 8.2.2,
+`mps2-an505`, `thumbv8m.main-none-eabi`, the stack harness's release profile,
+one image per scene, instructions counted by a QEMU plugin around the drawing
+only (uncommitted harness). A second method (`-icount` with SysTick) agreed
+within two ticks, and a second run gave identical counts. **These are QEMU
+instruction counts, not times.** They predate the gauge arc end point table
+(569b840) and the faster `PanelTarget` (b47a98d), so the gauge, dashboard and
+`PanelTarget` figures are higher than today's; later changes to the heatmap,
+curve, error bars, box plot and text are not in them either. The scenes and
+method differ from those above, so do not compare across the two.
+
+2x2 dashboard (line, scatter, gauge, heatmap), `floating-point`. The gauge has
+radius 12 at 128x64 and 46 at 320x240.
+
+| Scene | 128x64 `BinaryColor` | 320x240 `Rgb565` |
+|---|---:|---:|
+| four panels, viewports computed beforehand | 1,634,031 | 2,401,828 |
+| same with `SimpleDashboard::get_viewport` | 1,634,537 (+0.03 %) | 2,402,208 (+0.02 %) |
+| dashboard with one `PanelTarget` per panel | 1,643,416 (+0.5 %) | 2,447,412 (+1.9 %) |
+| four panels with `PanelTarget`, without the layout | 1,642,866 | 2,446,836 |
+
+The layout itself costs next to nothing, and the gauge is 96 % of the
+dashboard at 128x64. Each panel alone, in its own image (the compiler inlines
+differently there, so the sums differ from the four-panel figures by up to
+0.5 %):
+
+| Panel | 128x64 direct | with `PanelTarget` | 320x240 direct | with `PanelTarget` |
+|---|---:|---:|---:|---:|
+| line, 16 points | 28,871 | 34,652 (+20.0 %) | 44,622 | 89,784 (+101.2 %) |
+| scatter, 16 points | 29,397 | 32,231 (+9.6 %) | 29,399 | 32,396 (+10.2 %) |
+| gauge | 1,569,356 | 1,569,910 (+0.04 %) | 2,312,683 | 2,314,097 (+0.06 %) |
+| heatmap 4x2 | 4,252 | 4,342 (+2.1 %) | 4,252 | 4,323 (+1.7 %) |
+
+On the 320x240 line panel `PanelTarget` turned 511 `draw_iter` pixels into 335
+fills for 45,162 more instructions, about 88 per pixel, mainly the clip test
+and run comparison in `src/render/span_target.rs`.
+
+Math backends, 128x64. Only the gauge changes; the other five scenes give the
+same count under all three.
+
+| Scene | floating-point | cordic-math | libm-math |
+|---|---:|---:|---:|
+| default gauge, radius 28 | 1,978,134 | 2,686,875 (x1.36) | 2,286,962 (x1.16) |
+| curve, 16 points | 650,213 | 650,213 | 650,213 |
+| line + axes + grid + legend | 204,562 | 204,562 | 204,562 |
+| error bars, 8 points (bars only) | 28,552 | 28,552 | 28,552 |
+| box plot, 5 categories | 16,957 | 16,957 | 16,957 |
+| heatmap 8x4 | 16,844 | 16,844 | 16,844 |
+
+Where the gauge's instructions went (each including what it calls):
+
+| Function, `src/chart/gauge.rs` | floating-point | cordic-math | libm-math | dashboard gauge, 128x64 |
+|---|---:|---:|---:|---:|
+| `ArcStroke::point` | 1,139,749 (58 %) | 1,859,536 (69 %) | 1,441,031 (63 %) | 857,881 (55 %) |
+| of which `sin` + `cos` | 892,990 | 1,420,822 | 1,196,755 | 673,397 |
+| `segment_mask` | 518,264 | 513,002 | 521,617 | 407,148 |
+| calls of `point` | 494 | 868 | 494 | 372 |
+
+cordic-math called `point` more often because `ArcStroke::group` does not skip
+segments without accurate trigonometry, and `cordic_f32_trig`
+(`src/math/backends.rs`) computes sine and cosine together and discards one.
 
 ### Findings in code this plan does not change
 
