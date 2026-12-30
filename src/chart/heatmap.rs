@@ -119,7 +119,11 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
     /// `None` if empty.
     /// Exactly at a position shared by several stops, the one added last wins.
     pub fn color_at(&self, t: f32) -> Option<C> {
-        let t = clamp01(t);
+        self.color_at_clamped(clamp01(t))
+    }
+
+    /// [`color_at`](Self::color_at) for a `t` that is already in 0..=1.
+    fn color_at_clamped(&self, t: f32) -> Option<C> {
         let first = self.stops.first()?;
         let mut color = first.1;
         for &(pos, c) in self.stops.iter() {
@@ -184,6 +188,54 @@ fn clamp01(v: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// What [`HeatmapChart::normalize`] finds out about a range before it looks at
+/// the value, so that a draw does it once and not for every cell. Two words and
+/// a tag, to keep the draw's stack small.
+#[derive(Clone, Copy)]
+enum ValueScale {
+    /// `max <= min` or a NaN difference.
+    Flat,
+    /// `span` is `max - min`.
+    Finite { min: f32, span: f32 },
+    /// `max - min` overflows.
+    Wide { min: f32, max: f32 },
+}
+
+impl ValueScale {
+    fn new(min: f32, max: f32) -> Self {
+        let span = max - min;
+        if span.is_nan() || span <= 0.0 {
+            Self::Flat
+        } else if span.is_infinite() {
+            Self::Wide { min, max }
+        } else {
+            Self::Finite { min, span }
+        }
+    }
+
+    /// `value` normalised to 0..=1.
+    fn normalize(self, value: f32) -> f32 {
+        match self {
+            Self::Flat => 0.5,
+            Self::Finite { min, span } => clamp01((value - min) / span),
+            Self::Wide { min, max } => normalize_wide(value, min, max),
+        }
+    }
+}
+
+/// [`HeatmapChart::normalize`] for a range whose `max - min` overflows. Out of
+/// line: it is rare, and keeps the draw's registers and stack free.
+#[inline(never)]
+fn normalize_wide(value: f32, min: f32, max: f32) -> f32 {
+    // Halved operands cannot overflow for finite bounds. The divisor is hidden
+    // from the compiler, which would turn the divisions into multiplications
+    // (with equal results) and link the software float multiply, about 0.5 KB
+    // on Cortex-M0, only for this rare case.
+    let two = core::hint::black_box(2.0f32);
+    let low = min / two;
+    clamp01((value / two - low) / (max / two - low))
 }
 
 /// A fixed `COLS` x `ROWS` grid of `f32` cells (row-major, initially 0.0).
@@ -339,25 +391,7 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// whose difference overflows `f32` are handled. With an infinite bound
     /// and `max > min`, every value maps to 0.
     pub fn normalize(value: f32, min: f32, max: f32) -> f32 {
-        let span = max - min;
-        if span.is_nan() || span <= 0.0 {
-            return 0.5;
-        }
-        if span.is_infinite() {
-            // Halved operands cannot overflow for finite bounds. The divisor is
-            // hidden from the compiler, which would turn the divisions into
-            // multiplications (with equal results) and link the software float
-            // multiply, about 0.5 KB on Cortex-M0, only for this rare case.
-            let two = core::hint::black_box(2.0f32);
-            let low = min / two;
-            return clamp01((value / two - low) / (max / two - low));
-        }
-        clamp01((value - min) / span)
-    }
-
-    /// Ramp colour for `value` over the already resolved range `(lo, hi)`.
-    fn color_in_range(&self, value: f32, (lo, hi): (f32, f32)) -> Option<C> {
-        self.ramp.color_at(Self::normalize(value, lo, hi))
+        ValueScale::new(min, max).normalize(value)
     }
 
     /// Pixel size of one cell of a `COLS` x `ROWS` grid for a viewport, after
@@ -458,13 +492,14 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         let step_y = cell.height as i64 + self.style.cell_gap as i64;
         // Resolve the value range once: scanning the grid per cell would make
         // a draw quadratic in the number of cells.
-        let range = match self.range {
+        let (lo, hi) = match self.range {
             Some(r) => r,
             None => match (data.min(), data.max()) {
                 (Some(lo), Some(hi)) => (lo, hi),
                 _ => return Err(ChartError::InvalidConfiguration),
             },
         };
+        let scale = ValueScale::new(lo, hi);
         // A border of width 0 draws nothing.
         let border = self.style.border.filter(|&(_, width)| width > 0);
         // It covers the cell if the borders of two opposite sides meet.
@@ -495,7 +530,8 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 if value.is_nan() {
                     continue;
                 }
-                let Some(color) = self.color_in_range(value, range) else {
+                // The normalised value is in 0..=1: no need to clamp again.
+                let Some(color) = self.ramp.color_at_clamped(scale.normalize(value)) else {
                     return Err(ChartError::InvalidConfiguration);
                 };
                 // i64 position; skip cells that do not fit the i32 plane.
