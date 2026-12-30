@@ -46,7 +46,7 @@ fault-missing = []
 [workspace]
 
 # Part of the measurement: other settings give other figures (with
-# codegen-units = 16 some are 2 KB higher). check.sh clears the environment
+# codegen-units = 16 some are 1.6 KB higher). check.sh clears the environment
 # variables that would override it.
 [profile.release]
 panic = "abort"
