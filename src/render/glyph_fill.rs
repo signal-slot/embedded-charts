@@ -13,6 +13,12 @@ pub(crate) const ALPHABETIC: i32 = 7;
 /// Glyph row on the baseline of `Text` with `Baseline::Middle`.
 pub(crate) const MIDDLE: i32 = 4;
 
+/// `text.chars().count()`, in less flash: the bytes that do not continue a
+/// UTF-8 sequence.
+pub(crate) fn char_count(text: &str) -> usize {
+    text.bytes().filter(|&b| (b as i8) >= -0x40).count()
+}
+
 /// Index of `c` in the font image: `FONT_6X10.glyph_mapping.index(c)` for its
 /// ASCII mapping, without the flash the general mapping code takes.
 fn glyph_index(c: char) -> u32 {
@@ -154,7 +160,7 @@ where
         let mut x = position.x;
         if centred {
             // Counts a trailing '\r', as `Text` does.
-            let width = (line.chars().count() as i32).saturating_mul(6);
+            let width = (char_count(line) as i32).saturating_mul(6);
             x = x.saturating_sub(width.saturating_sub(1) / 2);
         }
         for c in line.strip_suffix('\r').unwrap_or(line).chars() {
@@ -301,6 +307,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn char_count_is_the_number_of_chars() {
+        // One to four bytes each, and the ends of each length.
+        let text = "a\0\u{7f}\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}é€";
+        for (end, _) in text.char_indices() {
+            let part = &text[..end];
+            assert_eq!(char_count(part), part.chars().count(), "{part:?}");
+        }
+        assert_eq!(char_count(text), text.chars().count());
     }
 
     #[track_caller]
