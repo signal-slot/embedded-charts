@@ -171,10 +171,10 @@ Heatmap (584), dashboard (4444) and the two parts rows with a grid (5008 and
 and in `tests/stack-usage-charts/README.md`: curve is `30965fd5` (230 lit
 pixels) and stacked lines is `06baf102` (3837).
 
-Draw calls (`chart_draw_call_counts`): stacked bars fill 51300 pixels (table:
-51525); stacked lines make 1984 calls, 1969 of them `fill_solid` with 59708
-pixels (table: 1937, 1922 and 58038); the curve sends 165 `draw_iter` pixels
-(table: 171). Every other row is unchanged.
+Draw calls (`chart_draw_call_counts`): stacked bars fill 51300 pixels (table
+then: 51525); stacked lines make 1984 calls, 1969 of them `fill_solid` with
+59708 pixels (table then: 1937, 1922 and 58038); the curve sends 165
+`draw_iter` pixels (table then: 171). Every other row was unchanged.
 
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
@@ -328,19 +328,16 @@ heatmap, box plot and error bars have the same frame hash on all five.
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
 `iter` = calls / pixels through `draw_iter`; `fill` = `fill_solid` calls /
-pixels filled. Every `single_px_calls` count is 0. The "after" columns are
-the output of the test at 6531b89 with `--all-features` (13 tests pass),
-except the stacked bars row, re-measured at c3317c5: the stacked
-clamp/overflow fixes (086bc36, ddeb398, bcfd372) changed its filled pixel
-count from 53715 to 51525, now pinned per backend by
-`tests/stacked_bar_backends_draw_calls.rs`. The two gauge rows were
-re-measured at the current tip (14 tests pass with `--all-features`, the
-tip containing cbe359b, gauge-raw-merge): their "after" figures are the
-output of `cargo test --all-features --test chart_draw_call_counts --
---nocapture gauge` on that tip, and the three-stage history (0.4.0, the
-span change, gauge-raw-merge) is in the Gauge bullet below. The two
-line + axes + grid
-rows were re-run with `--all-features` at 7ed242d after the dashed-grid
+pixels filled. Every `single_px_calls` count is 0. The "after" columns of
+every row are the output of
+`cargo test --all-features --test chart_draw_call_counts -- --nocapture` at
+1a4dab5 (15 tests pass). Three rows changed since the edition measured at
+6531b89: stacked bars (51525 -> 51300 filled pixels), stacked lines (1937 ->
+1160 calls, 1922 / 58038 -> 1145 / 58884 filled) and curve (171 -> 165
+`draw_iter` pixels); the changes were not bisected. The three-stage history of
+the gauge rows (0.4.0, the span change, gauge-raw-merge) is in the Gauge
+bullet below. The two
+line + axes + grid rows were re-run with `--all-features` at 7ed242d after the dashed-grid
 fill and are unchanged (47 `draw_iter` calls / 904 pixels, and 60 /
 1078), because their fixtures draw solid grid lines. The dashed, dotted
 and dash-dot grid fixtures are pinned by `tests/grid_dashed_draw_calls.rs`,
@@ -353,9 +350,9 @@ grid (e.g. a dashed horizontal+vertical pair at width 1 went from 60
 | gauge, default r100 | 133 | 188 | 6292 | 0 | 177 / 2806, contiguous 11 / 131 |
 | gauge, 3 threshold zones r100 | 193 | 188 | 9352 | 0 | 177 / 2811, contiguous 11 / 126 |
 | scatter, 32 circles | 160 | 160 | 0 | 0 | 160 / 672 (measured only) |
-| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 51525 (pinned per backend) |
-| stacked lines 3x6 | 1937 | 1937 | 1823 | 1823 | 1922 / 58038, iter 15 calls (pinned per backend) |
-| curve, 8 points, 128x64 BinaryColor | 56 | 56 | 171 | 171 | 0 (measured only; 56 `draw_iter` calls) |
+| stacked bars 3x6 | 18 | 18 | 0 | 0 | 18 / 51300 (pinned per backend) |
+| stacked lines 3x6 | 1160 | 1160 | 1823 | 1823 | 1145 / 58884, iter 15 calls (pinned per backend) |
+| curve, 8 points, 128x64 BinaryColor | 56 | 56 | 165 | 165 | 0 (measured only; 56 `draw_iter` calls) |
 | heatmap 8x4 | 32 | 32 | 0 | 0 | 32 / 76800 |
 | box plot, 5 categories | 30 | 30 | 0 | 0 | 30 / 9984 |
 | error bars, 8 points | 24 | 24 | 0 | 0 | 24 / 491 |
@@ -522,14 +519,13 @@ floating-point table and each single-backend build checks its own):
   with error bars required to keep 0 `draw_iter` px; the same bounds under
   every backend.
 - `tests/curve_backends_draw_calls.rs` — cubic spline: 56 `draw_iter`
-  calls / 180 px; Catmull-Rom: 56 / 319 px, except `integer-math`, which
-  pins 316 px; identical across the other backends.
+  calls / 172 px; Catmull-Rom: 56 / 319 px; identical on all five backends.
 - `tests/stacked_bar_backends_draw_calls.rs` — 18 `fill_solid` calls /
-  51525 px, 0 `draw_iter`; identical on all five backends (fixed-point and
+  51300 px, 0 `draw_iter`; identical on all five backends (fixed-point and
   CORDIC rounding may move a segment edge but must not push segments onto
   the per-pixel path).
 - `tests/stacked_line_backends_draw_calls.rs` — 15 `draw_iter` calls /
-  1823 px and 1922 `fill_solid` / 58038 px; identical on all five backends
+  1823 px and 1145 `fill_solid` / 58884 px; identical on all five backends
   (the stacked path rounds to integer pixels and does not go through the
   backend trig).
 - `tests/dashboard_backends_render_baseline.rs` — pixel baseline (FNV-1a
@@ -542,9 +538,8 @@ floating-point table and each single-backend build checks its own):
 
 Where the counts are identical across backends, one table serves all five;
 where a backend rounds geometry differently (the gauge under every
-non-`floating-point` backend, the curve under integer-math, the dashboard
-pixels), each backend pins its own values, so a per-pixel fallback cannot
-hide in any of them.
+non-`floating-point` backend, the dashboard pixels), each backend pins its
+own values, so a per-pixel fallback cannot hide in any of them.
 
 ### Per-chart notes
 
@@ -600,15 +595,15 @@ hide in any of them.
   buffer; c34eb98 (another plan) shrank it to 4096 B and the
   `draw_with_collisions` frame went from 10424 B to 6320 B. At 016a373 it is
   4296 B, of which 4 KiB is the buffer.
-- **Stacked bars.** Measured only. 18 `fill_solid` calls / 51525 px, no
+- **Stacked bars.** Measured only. 18 `fill_solid` calls / 51300 px, no
   per-pixel work (pinned per backend by
   `tests/stacked_bar_backends_draw_calls.rs`). The stack figure is
   dominated by the 17 KiB data the scenario holds.
-- **Stacked lines.** Measured only. 1937 calls: 1922 `fill_solid` (area fills
+- **Stacked lines.** Measured only. 1160 calls: 1145 `fill_solid` (area fills
   per row) and 15 `draw_iter` calls with 1823 pixels (the lines); pinned per
   backend by `tests/stacked_line_backends_draw_calls.rs`, identical on all
   five backends.
-- **Curve.** Measured only. 56 `draw_iter` calls for 171 pixels at 128x64
+- **Curve.** Measured only. 56 `draw_iter` calls for 165 pixels at 128x64
   (the curve is drawn through `draw_iter`); static frames: `curve::draw_curve` 2216 B (about
   2.2 KiB at 016a373), the largest library frame on the curve path.
 - **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
@@ -637,6 +632,75 @@ hide in any of them.
   before, and the solid-grid fixtures of the table above (47 and 60
   `draw_iter` calls, 904 and 1078 pixels) are unchanged by the fill.
 
+### Dashboard panels with and without `PanelTarget`
+
+`dashboard::PanelTarget` wraps the display and writes each run of same-colour
+`draw_iter` pixels, left to right along a row or top to bottom along a column,
+with one `fill_solid`. It helps on displays where each `draw_iter` pixel costs
+an address window. The image does not change.
+
+The gain is in **transactions** (address windows: calls plus `draw_iter`
+pixels), not in method calls, which often rise. Through `PanelTarget` no
+`draw_iter` call reaches the display in any case below, so its figure is also
+its number of `fill_solid` calls. All figures are host counts at 1a4dab5,
+`--all-features`, on a 320x240 Rgb565 2x2 dashboard.
+
+Line chart, upper left panel (`chart_draw_call_counts`,
+`dashboard_line_panels_draw_calls`; the flat data is six equal points):
+
+| Case | direct: calls | direct: `draw_iter` px | direct: transactions | `PanelTarget`: transactions |
+|---|---:|---:|---:|---:|
+| flat line, width 1 | 5 | 140 | 145 | 5 |
+| flat line, width 2 | 5 | 280 | 285 | 10 |
+| flat line, width 3 | 5 | 420 | 425 | 15 |
+| flat data, area fill | 141 | 6668 | 6809 | 141 |
+| varying data (24 points), area fill | 159 | 8260 | 8419 | 361 |
+
+Curve, scatter and stacked lines, lower right panel
+(`cargo test --all-features --test dashboard_panel_target_charts -- --nocapture
+--test-threads=1`). Each cell is transactions, direct -> `PanelTarget`; the two
+columns are line width 1 and 2, except for Cross markers, where they are point
+size 6 and 12:
+
+| Case | width 1 / size 6 | width 2 / size 12 |
+|---|---:|---:|
+| curve (spline, area fill), flat | 6863 -> 168 | 7030 -> 200 |
+| curve, step | 6316 -> 226 | 6650 -> 353 |
+| curve, vertical | 130 -> 112 | 241 -> 208 |
+| scatter Cross markers, flat | 150 -> 20 | 270 -> 20 |
+| scatter Cross markers, step | 180 -> 24 | 324 -> 24 |
+| scatter Cross markers, vertical | 90 -> 12 | 162 -> 12 |
+| scatter solid connections, flat | 173 -> 34 | 312 -> 38 |
+| scatter solid connections, step | 340 -> 136 | 639 -> 235 |
+| scatter solid connections, vertical | 117 -> 115 | 214 -> 211 |
+| scatter dashed connections, flat | 120 -> 46 | 206 -> 62 |
+| scatter dashed connections, step | 223 -> 114 | 405 -> 191 |
+| scatter dashed connections, vertical | 81 -> 79 | 142 -> 139 |
+| scatter dotted connections, flat | 104 -> 66 | 174 -> 102 |
+| scatter dotted connections, step | 193 -> 137 | 345 -> 237 |
+| scatter dotted connections, vertical | 68 -> 66 | 116 -> 114 |
+| stacked lines, flat | 775 -> 495 | 1055 -> 505 |
+| stacked lines, step | 721 -> 495 | 1042 -> 598 |
+| stacked lines, vertical | 18025 -> 17245 | 18901 -> 17849 |
+
+A linear curve gives the same figures as the spline, except one transaction
+more when drawn direct in the vertical case.
+
+What does not gain:
+
+- Strokes drawn bottom to top or right to left do not merge, hence the small
+  gain in the vertical curve and connection cases.
+- Sloped segments take one fill per short run, and 45 degree segments one per
+  pixel. So do the two diagonals of an X marker.
+- Text glyphs stay mostly per pixel: their dots merge only where they follow
+  each other along a row or column.
+- Stacked lines with many points are dominated by the chart's own per-row
+  area fills (the vertical case has 256 points).
+
+Bar, stacked bars, pie, gauge, heatmap, box plot, error bars, legend, axes and
+grid already sent no non-text pixels through `draw_iter` in a panel (the
+`panel-draw-iter-audit` of this plan).
+
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
 Run from the repository root; every line printed `ok` at 6531b89.
@@ -661,7 +725,7 @@ and that `--all-features` builds on 1.88.0 at commit 65b0cd4.
 These were found while measuring and are not changed by this plan.
 
 - **Stacked per-row area fills and the scatter collision buffer (#709).**
-  Stacked lines/area draw one `fill_solid` per row of each layer (1922 calls
+  Stacked lines/area draw one `fill_solid` per row of each layer (1145 calls
   for a 3x6 chart). `ScatterChart::draw_with_collisions` held a 9216 B
   buffer (frame 10424 B); it is now 4096 B (c34eb98; frame 4296 B at 016a373), so what
   remains is whether 256 entries is the right capacity. Both files belong
@@ -694,7 +758,8 @@ These were found while measuring and are not changed by this plan.
   needs another re-pin; `pie.rs` belongs to #709.
 - **Dashboard panel wrapper.** `study-dashboard` found the dashboard panel
   files were not compiled and not used on the measured path. They have
-  been removed (2aff5b5, cd28c61).
+  been removed (2aff5b5, cd28c61). `PanelTarget` (above) is a later,
+  different wrapper.
 - **Axes and grid (`study-axes-grid`).** The 6217 per-pixel draws (before the fixes) came from
   styled `Line`s for axis lines, ticks and grid lines. `axis_line_rect` is
   the fix helper; sites of the study, in order: `grid/traits.rs` (239, 255), `axes/linear.rs`

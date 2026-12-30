@@ -1,6 +1,8 @@
 //! Dashboard layouts showcase - demonstrates various layout configurations
 
-use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
+use embedded_charts::dashboard::{GridPosition, PanelTarget, SimpleDashboard};
+use embedded_charts::data_points;
+use embedded_charts::prelude::*;
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
     pixelcolor::{Rgb565, Rgb888},
@@ -204,6 +206,8 @@ fn render_dashboard(
     .draw(display)
     .map_err(|_| embedded_charts::error::ChartError::RenderingError)?;
 
+    let data = data_points![(0.0, 2.0), (1.0, 5.0), (2.0, 5.0), (3.0, 3.0), (4.0, 6.0)];
+
     // Draw each chart in the layout
     for (position, label, color) in &layout.charts {
         let viewport = layout.dashboard.get_viewport(*position, total_viewport);
@@ -231,6 +235,25 @@ fn render_dashboard(
             .draw(display)
             .map_err(|_| embedded_charts::error::ChartError::RenderingError)?;
         }
+
+        // Draw a line chart into the lower part of the panel. `PanelTarget`
+        // helps on displays where each `draw_iter` pixel costs an address
+        // window; the simulator only shows that the image is the same.
+        let top = viewport.center().y + 25;
+        let bottom = viewport.top_left.y + viewport.size.height as i32 - 8;
+        let plot = Rectangle::new(
+            Point::new(viewport.top_left.x + 8, top),
+            Size::new(
+                viewport.size.width.saturating_sub(16),
+                (bottom - top).max(0) as u32,
+            ),
+        );
+        let chart = LineChart::builder().line_color(*color).build()?;
+        let mut target = PanelTarget::new(display);
+        chart.draw(&data, chart.config(), plot, &mut target)?;
+        target
+            .finish()
+            .map_err(|_| embedded_charts::error::ChartError::RenderingError)?;
     }
 
     // Draw the hint between the title and the panels
