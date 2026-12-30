@@ -141,7 +141,7 @@ for 016a373 below replace any earlier ones. For the error bar, legend and box
 plot rows the commits behind the differences are given under "Current stack
 peaks and causes"; for the other rows they were not all broken down.
 The section on the other math backends has since been replaced by a run at
-9934828.
+45900f2.
 
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
@@ -154,14 +154,15 @@ unrelated code), so read differences under about 50 bytes as noise.
 
 ### Current stack peaks and causes (b89f979)
 
-The later tables are dated by the commits they name. This is the output of
-`scripts/stack_usage_charts.sh` at b89f979 (exit 0; QEMU 8.2.2,
+The later tables are dated by the commits they name; the newest peaks of every
+scenario are in "Stack use under the other math backends" (45900f2). This is
+the output of `scripts/stack_usage_charts.sh` at b89f979 (exit 0; QEMU 8.2.2,
 `floating-point`; rustc 1.101.0). Since the edition measured at a60ec70 the
 `curve16` row changed and the two `StandardLegend` rows are new (see "Curve
 and `StandardLegendBuilder`, before and after" below). The rows of the b89f979
-run predate 9f964bd, which moved the legend and axes rows (see "Text"); the six
-rows marked "added" (b5916f6) already include it and a6d866a. The `gauge` and
-`dashboard2x2` rows are also exceptions: they are the script's output at
+run predate 9f964bd, which moved the legend and axes rows (see "Text"); the
+six rows marked "added" (b5916f6) already include it and a6d866a. The `gauge`
+and `dashboard2x2` rows are also exceptions: they are the script's output at
 edd88b9 (rustc 1.101.0). 569b840 keeps the gauge's arc end points between
 bands, which took `gauge` from 2044 to 2596 B and `dashboard2x2` from 4396 to
 4948 B (its commit message); def4365 then added 16 B to the dashboard.
@@ -508,7 +509,7 @@ harness temporaries in inner blocks, a change in
 
 | Chart | peak before | peak after | beyond data after | Notes |
 |---|---:|---:|---:|---|
-| gauge (semicircle, 3 zones) | 1620 | 2596 | 2104 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373, 2044 B at 9934828. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the other backends are in the per-backend table below, which predates 569b840. 2596 B at edd88b9: 569b840 keeps the arc end points in a table on the stack |
+| gauge (semicircle, 3 zones) | 1620 | 2596 | 2104 | before = the 0.4.0 Line-segment arcs and `draw_iter` needle (before b1b188a); 2044 with the ring-span arcs and the `SpanTarget` needle (56feee8), which changed the frame. 86c6b59 (gauge-exact-arcs) draws the 0.4.0 segments again, as runs written per band: +216 B over the ring spans and +640 B over 0.4.0 at that commit, traded for 6425 -> 261 window set-ups (the figure of that stage; 188 now). cbe359b (gauge-raw-merge) cuts the raw calls with identical pixels (needle mask rectangles, hub stairs, arc rows merged across bands): +8 B over 86c6b59, transactions 261 -> 188 (see below). fa774ab (gauge stack trim) reshapes the frames without changing pixels, draw calls or transactions: 2268 -> 2100 B, still +480 B over 0.4.0 at that stage; 2092 B at 016a373, 2044 B at 9934828. The 128x64 frame is the 0.4.0 one again: hash `b08b2c61`, 677 lit pixels (the ring-span stage was `d1096b08`, 718). Measured on QEMU `floating-point`; the per-backend table below (45900f2) has all five backends. 2596 B at edd88b9: 569b840 keeps the arc end points in a table on the stack |
 | scatter (32 points) | 7532 | 3696 | 2632 | measured only by this plan; `scatter.rs` was changed by another plan, and the peak fell from 7532 B to 3624 B (7ca8490; 3696 B at 016a373). The collision buffer was shrunk earlier by c34eb98 (9,216 to 4,096 B, pixels identical; see CHANGELOG) |
 | stacked bars (3x6) | 36420 | 36564 | 19512 | measured only; +136 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
 | stacked lines/area (3x16) | 53724 | 36620 | 19568 | measured only; -17144 B at c3317c5 after the stacked clamp fixes; over the 24 KiB RAM model (see below) |
@@ -615,51 +616,77 @@ scenarios here do not draw a smoothed `LineChart`.
 #### Stack use under the other math backends
 
 `scripts/stack_usage_charts.sh --backend <name>` builds the scenario crate
-with one math backend. All five were run at 9934828 with rustc 1.101.0, and
-the default backend also with rustc 1.88.0 (QEMU 8.2.2, `mps2-an505`; an
-emulator, not a board). All 22 scenarios drew (`ok=true`) in every run. Peak
-stack in bytes:
+with one math backend. All five were run at 45900f2 with rustc 1.101.0, and
+the default backend also with rustc 1.88.0 (QEMU 8.2.2, `mps2-an505`). These
+are emulator measurements, not board measurements. All 35 scenarios drew
+(`ok=true`) in every run. Peak stack in bytes:
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math | 1.88.0 (floating-point) |
 |---|---:|---:|---:|---:|---:|---:|
-| `gauge` | 2044 | 2044 | 2044 | 2044 | 2044 | 2556 |
-| `scatter32` | 3712 | 3712 | 3712 | 3712 | 3712 | 3696 |
+| `gauge` | 2596 | 2572 | 2596 | 2564 | 2596 | 3100 |
+| `scatter32` | 3712 | 3712 | 3712 | 3712 | 3712 | 3704 |
 | `stackedbar3x6` | 36564 | 36564 | 36564 | 36564 | 36564 | 36556 |
 | `stackedline3x16` | 36756 | 36756 | 36756 | 36756 | 36756 | 36740 |
-| `curve16` | 5260 | 5260 | 5260 | 5260 | 5260 | 5304 |
-| `heatmap8x4` | 464 | 464 | 464 | 464 | 464 | 464 |
-| `boxplot5` | 560 | 560 | 560 | 560 | 560 | 536 |
-| `errorbars8` | 4516 | 4516 | 4516 | 4516 | 4516 | 4544 |
-| `legendaxesgrid` | 4184 | 4184 | 4184 | 4184 | 4184 | 4472 |
-| `dashboard2x2` | 4396 | 4396 | 4396 | 4396 | 4396 | 6396 |
+| `curve16` | 4940 | 4940 | 4940 | 4940 | 4940 | 4944 |
+| `heatmap8x4` | 480 | 480 | 480 | 480 | 480 | 472 |
+| `boxplot5` | 568 | 568 | 568 | 568 | 568 | 544 |
+| `errorbars8` | 4548 | 4548 | 4548 | 4548 | 4548 | 4584 |
+| `legendaxesgrid` | 4192 | 4192 | 4192 | 4192 | 4192 | 4496 |
+| `dashboard2x2` | 4964 | 4940 | 4964 | 4932 | 4964 | 7444 |
 | `partsplain` | 3748 | 3748 | 3748 | 3748 | 3748 | 3800 |
-| `legendonly` | 3824 | 3824 | 3824 | 3824 | 3824 | 3848 |
-| `axesonly` | 3976 | 3976 | 3976 | 3976 | 3976 | 4008 |
-| `gridonly` | 5008 | 5008 | 5008 | 5008 | 5008 | 5008 |
+| `legendonly` | 3812 | 3812 | 3812 | 3812 | 3812 | 3864 |
+| `axesonly` | 3952 | 3952 | 3952 | 3952 | 3952 | 3992 |
+| `gridonly` | 4992 | 4992 | 4992 | 4992 | 4992 | 5008 |
 | `partsall` | 5048 | 5048 | 5048 | 5048 | 5048 | 5024 |
-| `linetickgrid` | 3936 | 3936 | 3936 | 3936 | 3936 | 4376 |
-| `linedatagrid` | 3936 | 3936 | 3936 | 3936 | 3936 | 4384 |
-| `scattertickgrid` | 3984 | 3984 | 3984 | 3984 | 3984 | 4800 |
+| `linetickgrid` | 3864 | 3864 | 3864 | 3864 | 3864 | 4224 |
+| `linedatagrid` | 3864 | 3864 | 3864 | 3864 | 3864 | 4224 |
+| `scattertickgrid` | 3904 | 3904 | 3904 | 3904 | 3904 | 4656 |
 | `stackedbarinplace` | 17496 | 17496 | 17496 | 17496 | 17496 | 17372 |
 | `stackedlineinplace` | 18184 | 18184 | 18184 | 18184 | 18184 | 18128 |
-| `legendbuilder` | 1852 | 1852 | 1852 | 1852 | 1852 | 1876 |
-| `legendnew` | 1988 | 1988 | 1988 | 1988 | 1988 | 1956 |
-| setup before the draw call, bars | 19524 | 19524 | 19524 | 19524 | 19524 | 19532 |
-| setup before the draw call, lines | 19908 | 19908 | 19908 | 19908 | 19908 | 19900 |
+| `legendbuilder` | 1940 | 1940 | 1940 | 1940 | 1940 | 1956 |
+| `legendnew` | 2060 | 2060 | 2060 | 2060 | 2060 | 2076 |
+| `gaugezones8` | 3036 | 3012 | 3036 | 3004 | 3036 | 3220 |
+| `curvemax` | 6556 | 6556 | 6556 | 6556 | 6556 | 6584 |
+| `errorbarsonly` | 848 | 848 | 848 | 848 | 848 | 840 |
+| `legendbuilder16` | 22524 | 22524 | 22524 | 22524 | 22524 | 22540 |
+| `compactbuilder8` | 3088 | 3088 | 3088 | 3088 | 3088 | 3976 |
+| `panelcustomgrid` | 5620 | 5620 | 5620 | 5620 | 5620 | 5648 |
+| `line32` | 2676 | 2676 | 2676 | 2676 | 2676 | 3768 |
+| `line32panel` | 2764 | 2764 | 2764 | 2764 | 2764 | 3848 |
+| `curve16own` | 4916 | 4916 | 4916 | 4916 | 4916 | 4928 |
+| `curve16panel` | 5020 | 5020 | 5020 | 5020 | 5020 | 5024 |
+| `dashboard2x2own` | 4972 | 4948 | 4972 | 4940 | 4972 | 5188 |
+| `dashboard2x2panel` | 5060 | 5044 | 5060 | 5036 | 5060 | 5268 |
+| `griddashed` | 5720 | 5720 | 5720 | 5720 | 5720 | 5720 |
 
-On 1.101.0 the five backends give the same peak in every scenario. Rust 1.88.0
-differs most on `dashboard2x2` (+2000 B), `scattertickgrid` (+816), `gauge`
-(+512), `linedatagrid` (+448), `linetickgrid` (+440), `legendaxesgrid` (+288)
-and `stackedbarinplace` (-124); the other rows are within 60 B. The legend
-rows predate 297ccf2 (see "Current stack peaks and causes").
+The two `inplace` rows start at the draw call. Filling the data and building
+the chart before it peak at 19524 B (bars) and 19908 B (lines) under all
+five backends, and at 19532 B and 19900 B with 1.88.0.
 
-Frame hashes and lit pixels agree on all five backends except for two
-scenarios, and 1.88.0 matches the `floating-point` frames:
+On 1.101.0, 30 of the 35 scenarios give the same peak under all five backends.
+The other 5 are the gauge and dashboard ones: `gauge`, `dashboard2x2`,
+`gaugezones8`, `dashboard2x2own`, `dashboard2x2panel`. In those rows
+`integer-math` and `libm-math` match `floating-point`, `fixed-point` needs 16
+to 24 B less and `cordic-math` 24 to 32 B less.
+
+Rust 1.88.0 (`floating-point`) differs from 1.101.0 by more than 60 B on
+`dashboard2x2` (+2480 B), `line32` (+1092 B), `line32panel` (+1084 B),
+`compactbuilder8` (+888 B), `scattertickgrid` (+752 B), `gauge` (+504 B),
+`linetickgrid` (+360 B), `linedatagrid` (+360 B), `legendaxesgrid` (+304 B),
+`dashboard2x2own` (+216 B), `dashboard2x2panel` (+208 B), `gaugezones8` (+184
+B) and `stackedbarinplace` (-124 B); the other rows are within 56 B.
+
+Frame hashes and lit pixels (hash / lit) agree on all five backends except for
+the 5 scenarios below, and 1.88.0 matches the `floating-point` frames in
+every scenario:
 
 | Scenario | floating-point | fixed-point | integer-math | cordic-math | libm-math |
 |---|---|---|---|---|---|
 | `gauge` | `b08b2c61` / 677 | `37969f45` / 657 | `b85952d8` / 674 | `b9a54fdd` / 667 | `b85952d8` / 674 |
 | `dashboard2x2` | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `5a2a927a` / 1094 | `918a1b9a` / 1100 |
+| `gaugezones8` | `1fce5d29` / 338 | `5f6086be` / 336 | `81f073a1` / 336 | `d40f3d50` / 334 | `81f073a1` / 336 |
+| `dashboard2x2own` | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `5a2a927a` / 1094 | `918a1b9a` / 1100 |
+| `dashboard2x2panel` | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `918a1b9a` / 1100 | `5a2a927a` / 1094 | `918a1b9a` / 1100 |
 
 ### Draw calls (host, `chart_draw_call_counts`, 320x240 Rgb565 unless noted)
 
