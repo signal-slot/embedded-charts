@@ -1999,10 +1999,14 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
     }
 }
 
-/// `(sin, cos)` of `radians`, each the `f32` nearest to the true value.
+/// `(sin, cos)` of `radians`, each the `f32` nearest to the true value, for
+/// angles up to [`MAX_SEGMENT_ANGLE`].
 ///
-/// Computed in `f64`: the angle is reduced to `[-π/4, π/4]` by quarter turns
-/// and two Taylor polynomials (error below 1e-13) are evaluated there.
+/// Computed in 64-bit fixed point, which on a Cortex-M takes a fraction of
+/// the instructions of software `f64`: the angle is reduced to `[-π/4, π/4]`
+/// by quarter turns and two Taylor polynomials (error below 1e-13) are
+/// evaluated there. An angle below 2^-40, whose bits the fixed point does not
+/// hold, is its own sine.
 #[cfg(all(
     feature = "integer-math",
     not(any(
@@ -2013,42 +2017,76 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
     ))
 ))]
 fn sin_cos_rounded(radians: f32) -> (f32, f32) {
-    use core::f64::consts::{FRAC_2_PI, FRAC_PI_2};
-    let x = radians as f64;
-    // Nearest quarter turn (no `f64::round` in `core`).
-    let turns = x * FRAC_2_PI;
-    let k = if turns >= 0.0 {
-        (turns + 0.5) as i64
+    /// 1 and π/2, scaled by 2^63.
+    const ONE: u64 = 1 << 63;
+    const FRAC_PI_2: u64 = 0xc90f_daa2_2168_c235;
+    /// 1/3!, 1/5! ... 1/13! and 1/2!, 1/4! ... 1/14!, scaled by 2^63.
+    const SIN: [u64; 6] = inverse_factorials(3);
+    const COS: [u64; 7] = inverse_factorials(2);
+
+    const fn inverse_factorials<const N: usize>(first: u64) -> [u64; N] {
+        let mut terms = [0; N];
+        let (mut factorial, mut next, mut i) = (1, 2, 0);
+        while i < N {
+            while next <= first + 2 * i as u64 {
+                factorial *= next;
+                next += 1;
+            }
+            terms[i] = (ONE + factorial / 2) / factorial;
+            i += 1;
+        }
+        terms
+    }
+
+    /// `a * b / 2^64`, at most 3 too small.
+    #[inline(always)]
+    fn mul(a: u64, b: u64) -> u64 {
+        let (a1, a0) = (a >> 32, a & 0xffff_ffff);
+        let (b1, b0) = (b >> 32, b & 0xffff_ffff);
+        a1 * b1 + ((a1 * b0) >> 32) + ((a0 * b1) >> 32)
+    }
+
+    /// `1 - y2 * (terms[0] - y2 * (terms[1] - ...))`, scaled by 2^63; `y2` is
+    /// scaled by 2^64.
+    #[inline(always)]
+    fn series(y2: u64, terms: &[u64]) -> u64 {
+        ONE - terms.iter().rev().fold(0, |sum, term| mul(y2, term - sum))
+    }
+
+    let x = radians.abs();
+    let shift = (x.to_bits() >> 23) as i32 - (150 - 63);
+    if shift < 0 {
+        return (radians, 1.0);
+    }
+    // The nearest quarter turn; either one does for an angle halfway.
+    let turns = (x * core::f32::consts::FRAC_2_PI + 0.5) as u32;
+    // Whole multiples of 2 drop out of both terms, their difference is small.
+    let bits = u64::from(x.to_bits() & 0x007f_ffff | 0x0080_0000);
+    let y =
+        (bits.wrapping_shl(shift as u32)).wrapping_sub(FRAC_PI_2.wrapping_mul(turns.into())) as i64;
+
+    let size = y.unsigned_abs() << 1;
+    let y2 = mul(size, size);
+    let unit = |value: u64, negative: bool| {
+        let value = value as f32 * (1.0 / ONE as f32);
+        if negative {
+            -value
+        } else {
+            value
+        }
+    };
+    let (sin, cos) = (mul(size, series(y2, &SIN)), series(y2, &COS));
+    // sin(y) and cos(y) turned by quarter turns: they swap at every one.
+    let (sin, sin_down, cos, cos_down) = if turns & 1 == 0 {
+        (sin, y < 0, cos, false)
     } else {
-        (turns - 0.5) as i64
+        (cos, false, sin, y >= 0)
     };
-    let y = x - k as f64 * FRAC_PI_2;
-    let y2 = y * y;
-    let sin = y
-        * (1.0
-            - y2 / 6.0
-                * (1.0
-                    - y2 / 20.0
-                        * (1.0
-                            - y2 / 42.0
-                                * (1.0 - y2 / 72.0 * (1.0 - y2 / 110.0 * (1.0 - y2 / 156.0))))));
-    let cos = 1.0
-        - y2 / 2.0
-            * (1.0
-                - y2 / 12.0
-                    * (1.0
-                        - y2 / 30.0
-                            * (1.0
-                                - y2 / 56.0
-                                    * (1.0
-                                        - y2 / 90.0 * (1.0 - y2 / 132.0 * (1.0 - y2 / 182.0))))));
-    let (sin, cos) = match k & 3 {
-        0 => (sin, cos),
-        1 => (cos, -sin),
-        2 => (-sin, -cos),
-        _ => (-cos, sin),
-    };
-    (sin as f32, cos as f32)
+    let back = turns & 2 != 0;
+    (
+        unit(sin, (sin_down != back) != (radians < 0.0)),
+        unit(cos, cos_down != back),
+    )
 }
 
 /// Fixed-point scale of the arc edge vectors (2^20).
@@ -3235,6 +3273,20 @@ mod tests {
                 let x = radians as f64;
                 assert_eq!(sin, x.sin() as f32, "sin({radians})");
                 assert_eq!(cos, x.cos() as f32, "cos({radians})");
+            }
+            // Up to the largest angle of an arc, and close to quarter turns,
+            // where the sine or the cosine is tiny.
+            for step in -40_000..=40_000 {
+                let near_axis = (step / 101) as f32 * core::f32::consts::FRAC_PI_2;
+                for radians in [(step as f32 * 0.9).to_radians(), near_axis] {
+                    let (sin, cos) = sin_cos_rounded(radians);
+                    let x = radians as f64;
+                    assert_eq!(sin, x.sin() as f32, "sin({radians})");
+                    assert_eq!(cos, x.cos() as f32, "cos({radians})");
+                }
+            }
+            for radians in [1e-30, -1e-12, 1e-12, 1e-6] {
+                assert_eq!(sin_cos_rounded(radians), (radians, 1.0));
             }
             // Exact where it matters most: the axes.
             assert_eq!(sin_cos_rounded(0.0), (0.0, 1.0));
