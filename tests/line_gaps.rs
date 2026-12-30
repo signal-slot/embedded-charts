@@ -20,7 +20,6 @@ use embedded_charts::{
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
-const BACKGROUND: Rgb565 = Rgb565::new(0, 0, 0);
 const LINE: Rgb565 = Rgb565::new(31, 0, 0);
 const FILL: Rgb565 = Rgb565::new(0, 0, 31);
 const MARKER: Rgb565 = Rgb565::new(0, 63, 0);
@@ -398,6 +397,8 @@ mod animated {
         traits::{AnimatedChart, AxisChart},
         AnimatedLineChart,
     };
+
+    const BACKGROUND: Rgb565 = Rgb565::new(0, 0, 0);
 
     #[test]
     fn builder_options_are_kept() {
