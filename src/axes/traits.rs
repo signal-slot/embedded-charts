@@ -372,7 +372,11 @@ const TWO_DIGITS: f32 = 9.95;
 /// as an integer, reach `limit`. The integer part is always written in full.
 fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     let mut decimals = 0;
-    while decimals < MAX_DECIMALS && value.abs() * powi_f32(10.0, decimals) < limit {
+    // 10^decimals, stepped along: `f32` holds these powers exactly, and each
+    // `powi_f32` is several software multiplications without an FPU
+    let mut power = 1.0f32;
+    while decimals < MAX_DECIMALS && value.abs() * power < limit {
+        power *= 10.0;
         decimals += 1;
     }
     format_without_zeros(value, decimals)
