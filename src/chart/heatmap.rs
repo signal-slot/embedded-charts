@@ -22,7 +22,7 @@ use embedded_graphics::{
     draw_target::DrawTarget,
     pixelcolor::Rgb888,
     prelude::*,
-    primitives::{PrimitiveStyleBuilder, Rectangle, StrokeAlignment},
+    primitives::{PrimitiveStyleBuilder, Rectangle},
 };
 use heapless::Vec;
 
@@ -417,6 +417,12 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// longer than `i32::MAX` it also starts no earlier than the target's
     /// [`bounding_box`](Dimensions::bounding_box).
     ///
+    /// Cells and borders are drawn with
+    /// [`fill_solid`](DrawTarget::fill_solid). With a border, no gap and every
+    /// cell drawn, the borders are lines across the whole grid. With more than
+    /// one row, the pixels where a vertical line crosses an inner horizontal one
+    /// are written twice.
+    ///
     /// An error of the target is returned as [`ChartError::RenderingError`].
     pub fn draw<D, const COLS: usize, const ROWS: usize>(
         &self,
@@ -453,6 +459,31 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 _ => return Err(ChartError::InvalidConfiguration),
             },
         };
+        // A border of width 0 draws nothing.
+        let border = self.style.border.filter(|&(_, width)| width > 0);
+        // It covers the cell if the borders of two opposite sides meet.
+        let covers = |width: u32| width >= cell.width.min(cell.height).div_ceil(2);
+        // Without a gap the borders of neighbours touch. If every cell is drawn,
+        // they are sent after the cells, as lines across the whole grid.
+        let lines = border.and_then(|(color, width)| {
+            if self.style.cell_gap != 0 || covers(width) {
+                return None;
+            }
+            // Every cell has a value and fits the i32 plane, and so does a line.
+            let side = |start: i64, len: u32, count: usize| {
+                let total = len as i64 * count as i64;
+                (total <= i32::MAX as i64
+                    && start >= i32::MIN as i64
+                    && start + total <= i32::MAX as i64)
+                    .then_some(total as u32)
+            };
+            let size = Size::new(side(ox, cell.width, COLS)?, side(oy, cell.height, ROWS)?);
+            if data.cells.iter().flatten().any(|v| v.is_nan()) {
+                return None;
+            }
+            let area = Rectangle::new(Point::new(ox as i32, oy as i32), size);
+            Some((area, color, width))
+        });
         for (row, cells) in data.cells.iter().enumerate() {
             for (col, &value) in cells.iter().enumerate() {
                 if value.is_nan() {
@@ -463,8 +494,7 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 };
                 // i64 position; skip cells that do not fit the i32 plane.
                 // A side above i32::MAX is skipped too: displays add it to
-                // the corner in i32, and embedded-graphics does the same with
-                // a border, whose offsets it also casts to i32.
+                // the corner in i32.
                 let x = ox + col as i64 * step_x;
                 let y = oy + row as i64 * step_y;
                 let fits = |v: i64, len: u32| {
@@ -477,25 +507,91 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 }
                 let pos = Point::new(x as i32, y as i32);
                 let rect = Rectangle::new(pos, cell);
-                let drawn = match self.style.border {
+                let drawn = match border {
                     // What a fill-only style draws, without the border code.
                     None => target.fill_solid(&rect, color),
-                    Some((bc, bw)) => rect
-                        .into_styled(
-                            PrimitiveStyleBuilder::new()
-                                .fill_color(color)
-                                .stroke_color(bc)
-                                .stroke_width(bw)
-                                .stroke_alignment(StrokeAlignment::Inside)
-                                .build(),
-                        )
-                        .draw(target),
+                    Some((bc, bw)) if covers(bw) => target.fill_solid(&rect, bc),
+                    Some((bc, bw)) => {
+                        let inner = Rectangle::new(
+                            pos + Size::new(bw, bw),
+                            Size::new(cell.width - 2 * bw, cell.height - 2 * bw),
+                        );
+                        match target.fill_solid(&inner, color) {
+                            Ok(()) if lines.is_none() => draw_cell_border(target, rect, bw, bc),
+                            filled => filled,
+                        }
+                    }
                 };
                 drawn.map_err(|_| ChartError::RenderingError)?;
             }
         }
+        if let Some((area, color, width)) = lines {
+            draw_border_lines(target, area, cell, width, color)
+                .map_err(|_| ChartError::RenderingError)?;
+        }
         Ok(())
     }
+}
+
+/// The border of one cell, `width` pixels inside `cell`: top, bottom, left and
+/// right. Twice the width is less than each side of the cell.
+#[inline(never)]
+fn draw_cell_border<D: DrawTarget>(
+    target: &mut D,
+    cell: Rectangle,
+    width: u32,
+    color: D::Color,
+) -> Result<(), D::Error> {
+    let (pos, size) = (cell.top_left, cell.size);
+    let across = Size::new(size.width, width);
+    let down = Size::new(width, size.height - 2 * width);
+    for (x, y, strip) in [
+        (0, 0, across),
+        (0, size.height - width, across),
+        (0, width, down),
+        (size.width - width, width, down),
+    ] {
+        target.fill_solid(&Rectangle::new(pos + Size::new(x, y), strip), color)?;
+    }
+    Ok(())
+}
+
+/// The borders of the cells that fill `area` without gaps, as lines across it:
+/// `width` pixels at its edges and twice that where two cells meet. The vertical
+/// lines run between the outer horizontal ones and cross the inner ones, where
+/// pixels are written twice. Twice the width is less than each side of a cell,
+/// and `area` ends within `i32`.
+#[inline(never)]
+fn draw_border_lines<D: DrawTarget>(
+    target: &mut D,
+    area: Rectangle,
+    cell: Size,
+    width: u32,
+    color: D::Color,
+) -> Result<(), D::Error> {
+    let size = area.size;
+    // The start and length of the line at `edge` of `len` pixels.
+    let span = |edge: u32, len: u32| {
+        let start = edge.saturating_sub(width);
+        (start, (edge + width).min(len) - start)
+    };
+    for row in 0..=size.height / cell.height {
+        let (y, height) = span(row * cell.height, size.height);
+        let line = Rectangle::new(
+            area.top_left + Size::new(0, y),
+            Size::new(size.width, height),
+        );
+        target.fill_solid(&line, color)?;
+    }
+    for col in 0..=size.width / cell.width {
+        let (x, line_width) = span(col * cell.width, size.width);
+        let line = Rectangle::new(
+            area.top_left + Size::new(x, width),
+            Size::new(line_width, size.height - 2 * width),
+        );
+        target.fill_solid(&line, color)?;
+    }
+    Ok(())
 }
 
 /// The part of the `len` pixels from `start` that embedded-graphics can add up
