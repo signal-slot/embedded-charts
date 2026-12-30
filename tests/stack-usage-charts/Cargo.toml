@@ -25,6 +25,9 @@ libm-math = ["embedded-charts/libm-math"]
 
 # Builds the legend/axes/grid part scenarios instead of the default ones.
 parts = []
+# The parts image with `dashed()` called on its grid builder, for the
+# `griddashed` row.
+griddashed = ["parts"]
 
 # One scenario per image; enable exactly one of the features below `solo`.
 solo = []
