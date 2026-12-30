@@ -630,6 +630,31 @@ Sources of the "before" figures:
   temporary position list, a stack-temporary fix; draw calls are not
   affected). Dashboard panels are not a draw-call outlier.
 
+#### Bordered heatmap and circle legend symbols
+
+`fill_solid` calls, before -> after. These are host counts; nothing was
+measured on a board. The "before" figures are from the commit messages; the
+"after" figures were re-run with
+`cargo test --all-features --test NAME -- --nocapture`.
+
+| Fixture | calls | commit, test |
+|---|---:|---|
+| heatmap 8x6, gap 0, border 1, 3 or 19 px | 240 -> 64 | bf18db6, `heatmap_border_draw_calls` |
+| heatmap 8x6, gap 0, border 20 or 40 px (covers the cell) | 144 -> 48 | the same |
+| heatmap 8x6, gap 2, border 1 or 3 px | 240 -> 240 | the same |
+| heatmap 8x6, gap 2, border 19, 20 or 40 px (covers the cell) | 144 -> 48 | the same |
+| heatmap 8x6, gap 0, one NaN, border 1, 3 or 19 px | 235 -> 235 | the same |
+| heatmap 8x6, gap 0, one NaN, border 20 or 40 px | 141 -> 47 | the same |
+| legend circle, filled (custom symbol or line marker), 12 px | 12 -> 7 | be283bf, `legend_circle_draw_calls` |
+| legend circle, filled (custom symbol or line marker), 20 px | 20 -> 11 | the same |
+| legend circle, outlined line marker, 12 px | 22 -> 12 | the same |
+| legend circle, outlined line marker, 20 px | 38 -> 24 | the same |
+
+The heatmap fixture is a 320x240 Rgb565 viewport without margins or
+background. The legend fixture is a one-entry `DefaultLegend` without
+background or border in a 100x40 viewport; only calls in the circle's colour
+are counted.
+
 #### Per-backend draw-call and baseline pin tests
 
 The draw-call table above is measured under one backend. The files below
@@ -753,8 +778,18 @@ own values, so a per-pixel fallback cannot hide in any of them.
   series to the curve (6212 -> 5260 B for `curve16`); the largest library
   frame on that path is now `curve::draw_sized::<128>`, 1176 B (2200 B for
   `draw_sized::<256>`, used above 128 interpolated points).
-- **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
-  per-pixel path.
+- **Heatmap, box plot.** One `fill_solid` per rectangle, and per heatmap
+  cell without a cell border; no per-pixel path. A bordered cell took five
+  fills, or three if the border covered it. Since bf18db6 a covering border
+  is one fill, and a grid with gap 0 and every cell drawn is one fill per
+  cell plus the border lines (64 calls for 8x6; this also needs every cell
+  to fit `i32` and a grid no longer than `i32::MAX`). Otherwise a bordered
+  cell still takes five. Where the merged lines cross, pixels are written
+  twice in the border colour, which a `MockDisplay` rejects unless overdraw
+  is allowed.
+- **Legend symbols.** Since be283bf circle symbols and circle line markers
+  are filled as merged rectangles, about half the calls, with unchanged
+  pixels (table above).
 - **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
   `draw_iter` pixels, with no `fill_*` call at all. After a98bfe1 (axis
   lines and ticks as fills) and 67e36b0 (solid grid lines as fills) the
