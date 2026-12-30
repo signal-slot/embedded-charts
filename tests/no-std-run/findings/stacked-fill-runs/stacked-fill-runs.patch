@@ -1,0 +1,355 @@
+perf: fill stacked line layers as merged rectangles
+
+AnimatedStackedLineChart filled each segment of a layer row by row, with a
+64-bit division per edge and row. Step each edge from one run of rows with
+the same column to the next with an integer remainder, and fill neighbouring
+rows with the same spans as one rectangle. The diagonal of a segment is only
+needed where opposite edges cross. The pictures are unchanged; the tests that
+pin the number of fill calls, and the recorder that took fills one row high,
+are updated.
+
+Changelog:
+- `AnimatedStackedLineChart` fills its layers with fewer, taller `fill_solid` calls and much less arithmetic; the output is unchanged.
+
+diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
+index f52fc65..6acdf79 100644
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -1037,11 +1037,12 @@ where
+         Ok(())
+     }
+ 
+-    /// Fill the quadrilateral `p1`, `p2`, `p3`, `p4` with horizontal spans: the
++    /// Fill the quadrilateral `p1`, `p2`, `p3`, `p4` with rectangles: the
+     /// union of the triangles on both sides of the diagonal `p1`-`p3`.
+     ///
+-    /// A row takes one span. Only where opposite edges cross can the triangles
+-    /// be apart in a row, which then takes one span for each of them.
++    /// A row takes one span, and neighbouring rows with the same spans are one
++    /// rectangle. Only where opposite edges cross can the triangles be apart
++    /// in a row, which then takes one span for each of them.
+     ///
+     /// Not inlined, so that its locals are off the stack while the outline is
+     /// drawn.
+@@ -1061,31 +1062,60 @@ where
+         let min_y = p1.y.min(p2.y).min(p3.y).min(p4.y);
+         let max_y = p1.y.max(p2.y).max(p3.y).max(p4.y);
+ 
+-        for y in min_y..=max_y {
+-            let crossing = |start, end| self.line_intersection_x(start, end, y);
+-            let diagonal = crossing(p1, p3);
+-            let first = Self::row_span([crossing(p1, p2), crossing(p2, p3), diagonal]);
+-            let second = Self::row_span([diagonal, crossing(p3, p4), crossing(p4, p1)]);
++        // Without crossing edges the shape is convex, and the diagonal lies inside
++        // each row's span; an edge from `p1` to `p1` crosses no row.
++        let crossed = (p1.y < p4.y && p2.y > p3.y) || (p1.y > p4.y && p2.y < p3.y);
++        let mut diagonal = Edge::new(p1, if crossed { p3 } else { p1 });
++        let mut upper = Edge::new(p1, p2);
++        let mut lower = Edge::new(p3, p4);
++        let mut right = Edge::new(p2, p3);
++        let mut left = Edge::new(p4, p1);
++
++        // Rows from `held_top` on have the spans `held`, not filled yet.
++        let mut held = [None, None];
++        let mut held_top = min_y;
++        let mut y = min_y;
++        loop {
++            // Last row with the same crossings as row `y`.
++            let mut last = max_y;
++            let across = diagonal.crossing(y, &mut last);
++            let first = Self::row_span([
++                upper.crossing(y, &mut last),
++                right.crossing(y, &mut last),
++                across,
++            ]);
++            let second = Self::row_span([
++                across,
++                lower.crossing(y, &mut last),
++                left.crossing(y, &mut last),
++            ]);
+ 
+             let spans = match (first, second) {
+                 // Overlapping or side by side: one span covers the same pixels.
+-                (Some(a), Some(b)) if a.0 <= b.1 + 1 && b.0 <= a.1 + 1 => {
++                (Some(a), Some(b)) if !crossed || (a.0 <= b.1 + 1 && b.0 <= a.1 + 1) => {
+                     [Some((a.0.min(b.0), a.1.max(b.1))), None]
+                 }
+                 spans => [spans.0, spans.1],
+             };
+-            for (start_x, end_x) in spans.into_iter().flatten() {
+-                let rect = Rectangle::new(
+-                    Point::new(start_x, y),
+-                    Size::new((end_x - start_x) as u32 + 1, 1),
+-                );
+-                rect.into_styled(PrimitiveStyle::with_fill(color))
+-                    .draw(target)
+-                    .map_err(|_| ChartError::RenderingError)?;
++            // Past the last row no edge crosses, so the held rows are filled.
++            if spans != held {
++                for (start_x, end_x) in held.into_iter().flatten() {
++                    let rect = Rectangle::new(
++                        Point::new(start_x, held_top),
++                        Size::new((end_x - start_x) as u32 + 1, y.abs_diff(held_top)),
++                    );
++                    target
++                        .fill_solid(&rect, color)
++                        .map_err(|_| ChartError::RenderingError)?;
++                }
++                held = spans;
++                held_top = y;
+             }
++            if y > max_y {
++                return Ok(());
++            }
++            y = last + 1;
+         }
+-
+-        Ok(())
+     }
+ 
+     /// First and last column of a triangle in one row, from where its three
+@@ -1102,28 +1132,89 @@ where
+                 Some((start, end)) => Some((x.min(start), x.max(end))),
+             })
+     }
++}
+ 
+-    /// Find x-coordinate where a line segment intersects a horizontal line at y
+-    fn line_intersection_x(&self, start: Point, end: Point, y: i32) -> Option<i32> {
+-        if start.y == end.y {
+-            // Horizontal line - no single intersection point
++/// The column where an edge crosses each row, stepped from one run of rows with
++/// the same column to the next.
++///
++/// The column is `start.x + dx * row / dy` rounded half up, kept as an integer
++/// part and the remainder of the division by `dy`, so a step needs no 64-bit
++/// product or division.
++struct Edge {
++    /// First and last row; the last is `i32::MIN` for a horizontal edge, which
++    /// has no single crossing.
++    top: i32,
++    bottom: i32,
++    /// Column of the current run, its last row and the remainder there.
++    x: i32,
++    until: i32,
++    rem: u32,
++    /// Rows from the first to the last, at least 1.
++    rows: u32,
++    /// Columns per row: whole columns, and the rest as a part of `rows`.
++    whole: i32,
++    part: u32,
++    /// Direction of the columns, 1 or -1.
++    sign: i32,
++}
++
++impl Edge {
++    fn new(a: Point, b: Point) -> Self {
++        let (start, end) = if a.y <= b.y { (a, b) } else { (b, a) };
++        let rows = end.y.abs_diff(start.y).max(1);
++        let columns = end.x.abs_diff(start.x);
++        let sign = if end.x < start.x { -1 } else { 1 };
++        let mut edge = Self {
++            top: start.y,
++            bottom: if start.y == end.y { i32::MIN } else { end.y },
++            x: start.x,
++            until: start.y,
++            // A half rounds towards the larger column in both directions.
++            rem: if sign < 0 { (rows - 1) / 2 } else { rows / 2 },
++            rows,
++            whole: sign * (columns / rows) as i32,
++            part: columns % rows,
++            sign,
++        };
++        edge.extend_run();
++        edge
++    }
++
++    /// Move `until` from the first to the last row of the current run.
++    fn extend_run(&mut self) {
++        if self.whole != 0 || self.until >= self.bottom {
++            return;
++        }
++        let left = self.bottom.abs_diff(self.until);
++        // `None`: a vertical edge.
++        let same = (self.rows - 1 - self.rem).checked_div(self.part);
++        let same = same.map_or(left, |same| same.min(left));
++        self.rem += same * self.part;
++        self.until = self.until.saturating_add_unsigned(same);
++    }
++
++    /// Column in row `y`, and in all rows up to `last`, which is lowered to the
++    /// last such row. `y` is not after the row that follows the previous `last`.
++    fn crossing(&mut self, y: i32, last: &mut i32) -> Option<i32> {
++        if y > self.bottom {
+             return None;
+         }
+-
+-        if (start.y <= y && y <= end.y) || (end.y <= y && y <= start.y) {
+-            // Linear interpolation in integers, rounded half up: the
+-            // fixed-point backends cannot hold coordinates this large.
+-            let mut num = (y as i64 - start.y as i64) * (end.x as i64 - start.x as i64);
+-            let mut den = end.y as i64 - start.y as i64;
+-            if den < 0 {
+-                num = -num;
+-                den = -den;
++        if y < self.top {
++            *last = (*last).min(self.top - 1);
++            return None;
++        }
++        if y > self.until {
++            self.until = y;
++            self.x += self.whole;
++            self.rem += self.part;
++            if self.rem >= self.rows {
++                self.rem -= self.rows;
++                self.x += self.sign;
+             }
+-            let offset = (2 * num + den).div_euclid(2 * den);
+-            Some((start.x as i64 + offset) as i32)
+-        } else {
+-            None
++            self.extend_run();
+         }
++        *last = (*last).min(self.until);
++        Some(self.x)
+     }
+ }
+ 
+@@ -1445,21 +1536,31 @@ mod tests {
+         );
+     }
+ 
++    /// Every row of an edge is in one run, with the column of the rounded
++    /// quotient.
+     #[test]
+-    fn test_line_intersection() {
+-        let chart = AnimatedStackedLineChart::<Rgb565>::new();
+-
+-        // Test horizontal line intersection
+-        let start = Point::new(0, 0);
+-        let end = Point::new(10, 10);
+-        let y = 5;
+-
+-        let intersection = chart.line_intersection_x(start, end, y);
+-        assert_eq!(intersection, Some(5));
+-
+-        // Test no intersection
+-        let y_outside = 15;
+-        let no_intersection = chart.line_intersection_x(start, end, y_outside);
+-        assert_eq!(no_intersection, None);
++    fn test_edge_runs() {
++        for rows in -9..=9 {
++            for columns in -20..=20 {
++                let start = Point::new(3, -2);
++                let end = start + Point::new(columns, rows);
++                let mut edge = Edge::new(start, end);
++                let (top, bottom) = (start.y.min(end.y), start.y.max(end.y));
++                let mut y = top - 2;
++                while y <= bottom + 2 {
++                    let mut last = bottom + 2;
++                    let x = edge.crossing(y, &mut last);
++                    assert!(last >= y);
++                    for row in y..=last {
++                        let expected = (rows != 0 && (top..=bottom).contains(&row)).then(|| {
++                            let exact = f64::from((row - start.y) * columns) / f64::from(rows);
++                            start.x + (exact + 0.5).floor() as i32
++                        });
++                        assert_eq!(x, expected, "{columns}x{rows}, row {row}");
++                    }
++                    y = last + 1;
++                }
++            }
++        }
+     }
+ }
+diff --git a/tests/stacked_backends_draw_calls.rs b/tests/stacked_backends_draw_calls.rs
+index d2f6130..dbc2deb 100644
+--- a/tests/stacked_backends_draw_calls.rs
++++ b/tests/stacked_backends_draw_calls.rs
+@@ -112,7 +112,7 @@ fn viewport() -> Rectangle {
+ /// Expected `[iter calls, iter pixels, solid calls, solid pixels,
+ /// contiguous calls, contiguous pixels]`.
+ const BARS: [usize; 6] = [0, 0, 18, 51300, 0, 0];
+-const LINES: [usize; 6] = [45, 1870, 2401, 43827, 0, 0];
++const LINES: [usize; 6] = [45, 1870, 620, 43827, 0, 0];
+ 
+ #[test]
+ fn stacked_bars_3x6_draw_calls() {
+diff --git a/tests/stacked_line_backends_draw_calls.rs b/tests/stacked_line_backends_draw_calls.rs
+index b9dbb82..4089203 100644
+--- a/tests/stacked_line_backends_draw_calls.rs
++++ b/tests/stacked_line_backends_draw_calls.rs
+@@ -192,7 +192,7 @@ const EXPECTED: Counts = Counts {
+     draw_iter_single_calls: 0,
+     fill_contiguous_calls: 0,
+     fill_contiguous_pixels: 0,
+-    fill_solid_calls: 1145,
++    fill_solid_calls: 348,
+     fill_solid_pixels: 58884,
+ };
+ 
+@@ -203,7 +203,7 @@ const EXPECTED: Counts = Counts {
+     draw_iter_single_calls: 0,
+     fill_contiguous_calls: 0,
+     fill_contiguous_pixels: 0,
+-    fill_solid_calls: 1145,
++    fill_solid_calls: 348,
+     fill_solid_pixels: 58884,
+ };
+ 
+@@ -218,7 +218,7 @@ const EXPECTED: Counts = Counts {
+     draw_iter_single_calls: 0,
+     fill_contiguous_calls: 0,
+     fill_contiguous_pixels: 0,
+-    fill_solid_calls: 1145,
++    fill_solid_calls: 348,
+     fill_solid_pixels: 58884,
+ };
+ 
+@@ -234,7 +234,7 @@ const EXPECTED: Counts = Counts {
+     draw_iter_single_calls: 0,
+     fill_contiguous_calls: 0,
+     fill_contiguous_pixels: 0,
+-    fill_solid_calls: 1145,
++    fill_solid_calls: 348,
+     fill_solid_pixels: 58884,
+ };
+ 
+@@ -251,7 +251,7 @@ const EXPECTED: Counts = Counts {
+     draw_iter_single_calls: 0,
+     fill_contiguous_calls: 0,
+     fill_contiguous_pixels: 0,
+-    fill_solid_calls: 1145,
++    fill_solid_calls: 348,
+     fill_solid_pixels: 58884,
+ };
+ 
+diff --git a/tests/stacked_line_spans.rs b/tests/stacked_line_spans.rs
+index 25eb0ba..f13a129 100644
+--- a/tests/stacked_line_spans.rs
++++ b/tests/stacked_line_spans.rs
+@@ -95,16 +95,18 @@ impl DrawTarget for Recorder {
+     }
+ 
+     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+-        assert_eq!(area.size.height, 1, "a fill is one row");
+-        let (x, y) = (area.top_left.x, area.top_left.y);
++        let x = area.top_left.x;
+         let end = x + area.size.width as i32 - 1;
+         if self.fills.is_empty() {
+             self.fills.push(Vec::new());
+         }
+-        self.fills.last_mut().unwrap().push((y, x, end));
+-        self.solid_pixels += area.size.width as usize;
+-        for column in x..=end {
+-            self.pixels.insert((column, y), color);
++        // A taller fill counts as one span in each of its rows.
++        for y in area.rows() {
++            self.fills.last_mut().unwrap().push((y, x, end));
++            self.solid_pixels += area.size.width as usize;
++            for column in x..=end {
++                self.pixels.insert((column, y), color);
++            }
+         }
+         Ok(())
+     }
