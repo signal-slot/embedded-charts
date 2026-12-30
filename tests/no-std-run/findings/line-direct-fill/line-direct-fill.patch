@@ -12,7 +12,7 @@ Changelog:
 - `LineChart` (and the curve chart) draws horizontal and vertical segments and area-fill columns with `fill_solid` instead of pixel by pixel; the output is unchanged.
 
 diff --git a/src/chart/line.rs b/src/chart/line.rs
-index c55e29e..9e2dfb4 100644
+index 2529ff2..203aec2 100644
 --- a/src/chart/line.rs
 +++ b/src/chart/line.rs
 @@ -95,6 +95,7 @@
@@ -23,7 +23,7 @@ index c55e29e..9e2dfb4 100644
  use crate::chart::traits::AxisChart;
  use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
  use crate::data::{DataBounds, DataPoint, DataSeries};
-@@ -325,6 +326,21 @@ pub(super) struct LineView<'a, C: PixelColor> {
+@@ -326,6 +327,21 @@ pub(super) struct LineView<'a, C: PixelColor> {
      pub(super) margins: &'a Margins,
  }
  
@@ -45,7 +45,7 @@ index c55e29e..9e2dfb4 100644
  /// Widest stroke drawn; wider values are clamped.
  const MAX_STROKE_WIDTH: u32 = 255;
  
-@@ -702,11 +718,14 @@ where
+@@ -937,11 +953,14 @@ where
          for point in points {
              if let (Some(p1), Some(p2)) = (previous, point) {
                  if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
@@ -65,20 +65,16 @@ index c55e29e..9e2dfb4 100644
                  }
              }
              previous = point;
-@@ -1019,13 +1038,14 @@ where
-             curve_y = curve_y.clamp(area_top, baseline_y);
- 
-             // Draw vertical line from curve to baseline
--            if curve_y <= baseline_y
--                && stroke_width_for(Point::new(x, curve_y), Point::new(x, baseline_y), 1).is_some()
--            {
--                Line::new(Point::new(x, curve_y), Point::new(x, baseline_y))
+@@ -1347,10 +1366,13 @@ where
+         // (or the baseline when no segment spans it), to the baseline.
+         let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
+             if let Some(top) = area.column_top(x, segment) {
+-                Line::new(Point::new(x, top), Point::new(x, area.baseline))
 -                    .into_styled(line_style)
 -                    .draw(target)
 -                    .map_err(|_| ChartError::RenderingError)?;
-+            let top = Point::new(x, curve_y);
-+            let bottom = Point::new(x, baseline_y);
-+            if curve_y <= baseline_y && stroke_width_for(top, bottom, 1).is_some() {
++                let top = Point::new(x, top);
++                let bottom = Point::new(x, area.baseline);
 +                match fill_axis_line(top, bottom, 1, fill_color, target) {
 +                    Some(drawn) => drawn,
 +                    None => Line::new(top, bottom).into_styled(line_style).draw(target),
@@ -308,6 +304,19 @@ index 70a899e..6ab27f3 100644
                  |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
                  |viewport, target| chart.draw(&data, &config, viewport, target).unwrap(),
              );
+diff --git a/tests/line_gaps.rs b/tests/line_gaps.rs
+index 2443413..2284c9a 100644
+--- a/tests/line_gaps.rs
++++ b/tests/line_gaps.rs
+@@ -74,7 +74,7 @@ impl DrawTarget for Recorder {
+ 
+     // Backgrounds of the huge viewports used here must not be materialised.
+     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+-        if area.size.width > 4096 || area.size.height > 4096 {
++        if area.size.width > 4096 && area.size.height > 4096 {
+             return Ok(());
+         }
+         self.draw_iter(area.points().map(|p| Pixel(p, color)))
 diff --git a/tests/smoothed_fill_draw_calls.rs b/tests/smoothed_fill_draw_calls.rs
 index a062ff5..d937847 100644
 --- a/tests/smoothed_fill_draw_calls.rs
