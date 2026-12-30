@@ -118,7 +118,7 @@ pass. "Both orders" means that both apply and give the same tree.
 
 | Patch | Applies | Works together |
 |---|---|---|
-| `grid-cost` (`0b6eff1`) | **conflicts** in either order | **yes**, with the merged text below; the grid image saves 4,780 to 4,840 bytes |
+| `grid-cost` (`0b6eff1`), since landed in another form, see below | **conflicts** in either order | **yes**, with the merged text below; the grid image saves 4,780 to 4,840 bytes |
 | `size-and-dash/grid-pattern-period` (`880fc60`, the newest found) | both orders | yes |
 | `axis-large`, `1-common` and `2-main` (`7d34ee1`) | both orders | drawings yes, **flash only in part**, see below |
 | `single-tick`, `1-two-ticks` (`cfed992`), and with `needs/tick-steps` and `2-exact-ticks` | both orders | yes |
@@ -127,17 +127,17 @@ pass. "Both orders" means that both apply and give the same tree.
 | its merged version, [`patch-order/axis-label-colour.on-axes-branch.patch`](../patch-order/axis-label-colour.on-axes-branch.patch) | both orders | yes |
 | [`chart-size/02-scatter-unused-code.patch`](../chart-size/02-scatter-unused-code.patch) | both orders | yes, see below |
 
-**`grid-cost`** changes the same closure in `PatternLine::new`. If it lands first,
-apply [`f64-straight.on-grid-cost.patch`](f64-straight.on-grid-cost.patch) in
-place of `f64-straight.patch`. If this patch lands first:
+**`grid-cost`** has landed, as `369eb8a` and in another form than
+`grid-cost.patch`: see [its README](../grid-cost/README.md). On `369eb8a`,
+`git apply --check` rejects `grid-cost.patch`, `f64-straight.patch` and
+`f64-straight.on-grid-cost.patch`, so none of them can be applied there.
+[`f64-straight.on-grid-cost.patch`](f64-straight.on-grid-cost.patch) is a record
+of the merge with the stored patch. It applies to the source of `80843298` or
+`c81a734e` after `grid-cost.patch`, in place of `f64-straight.patch`. Neither
+commit contains these patch files: take them from a later one, `grid-cost.patch`
+from `7a44f97` and the other from `cd24ed4`.
 
-```sh
-git apply -R tests/no-std-run/findings/f64-straight/f64-straight.patch
-git apply tests/no-std-run/findings/grid-cost/grid-cost.patch
-git apply tests/no-std-run/findings/f64-straight/f64-straight.on-grid-cost.patch
-```
-
-The merged closure keeps the shortcut of `grid-cost` for lines that are not
+The merged closure keeps the shortcut of `grid-cost.patch` for lines that are not
 clipped, and has no `f64` left:
 
 ```rust
@@ -149,8 +149,8 @@ if part == whole {
 }
 ```
 
-`grid-cost` also needs its `pattern_tests.rs`; its four tests pass on the merged
-text with every backend.
+`grid-cost.patch` also needs its `pattern_tests.rs`; its four tests passed on the
+merged text with every backend.
 
 **`axis-large`** uses `f64` itself for the step and the labels of large values
 (`1-common.patch`). With it, axis and line chart images still have 14 `f64`
