@@ -295,15 +295,8 @@ where
             (value - self.value_range.min) / (self.value_range.max - self.value_range.min);
         let normalized = normalized.clamp(0.0, 1.0);
 
-        match self.gauge_type {
-            GaugeType::Semicircle => -90.0 + (normalized * 180.0),
-            GaugeType::ThreeQuarter => -135.0 + (normalized * 270.0),
-            GaugeType::FullCircle => normalized * 360.0,
-            GaugeType::Custom {
-                start_angle,
-                end_angle,
-            } => start_angle + (normalized * (end_angle - start_angle)),
-        }
+        let (start_angle, end_angle) = self.get_angle_range();
+        start_angle + (normalized * (end_angle - start_angle))
     }
 
     /// The start and end angles of `zone` within the gauge's range; `None` if
@@ -423,7 +416,8 @@ where
         }
         let radius = self.style.arc_style.radius;
         let (start_angle, end_angle) = self.get_angle_range();
-        let angle_ok = |a: f32| a.is_finite() && a.abs() <= MAX_SEGMENT_ANGLE;
+        // False for NaN and infinities as well.
+        let angle_ok = |a: f32| a.abs() <= MAX_SEGMENT_ANGLE;
         if !drawable_center(center)
             || radius > MAX_SEGMENT_RADIUS
             || bounds.size.width > MAX_BAND_WIDTH
