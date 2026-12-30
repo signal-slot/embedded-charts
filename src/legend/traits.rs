@@ -532,8 +532,12 @@ where
     let twice = width.saturating_mul(2);
     let covers = twice >= w || twice >= h;
     let mut fill = |x: u32, y: u32, size: Size, color: C| {
-        // `x < w` and `y < h`, or both are zero; the viewport fits `i32`.
-        let top_left = viewport.top_left + Point::new(x as i32, y as i32);
+        // `x < w` and `y < h`, or both are zero; the viewport fits `i32`, so
+        // neither sum saturates, even for an offset above `i32::MAX`.
+        let top_left = Point::new(
+            viewport.top_left.x.saturating_add_unsigned(x),
+            viewport.top_left.y.saturating_add_unsigned(y),
+        );
         target
             .fill_solid(&Rectangle::new(top_left, size), color)
             .map_err(|_| crate::error::ChartError::RenderingError)
