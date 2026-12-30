@@ -154,7 +154,7 @@ pub struct StandardLegend<C: PixelColor> {
 #[derive(Debug, Clone)]
 pub struct StandardLegendEntry<C: PixelColor> {
     /// Entry label
-    label: heapless::String<64>,
+    label: heapless::String<64, u8>,
     /// Entry type
     entry_type: LegendEntryType<C>,
     /// Visibility flag
@@ -540,7 +540,7 @@ fn arranged_size(
 #[derive(Debug, Clone)]
 pub struct CustomLegendEntry<C: PixelColor> {
     /// Entry label
-    label: heapless::String<32>,
+    label: heapless::String<32, u8>,
     /// Entry type
     entry_type: LegendEntryType<C>,
     /// Visibility flag
