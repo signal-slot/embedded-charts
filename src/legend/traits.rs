@@ -110,7 +110,7 @@ pub trait LegendRenderer<C: PixelColor> {
     ///
     /// This method takes no legend style, so the implementations in this crate
     /// draw the label in black here, with the symbol and text positions of the
-    /// default [`SpacingStyle`](crate::legend::style::SpacingStyle): the label
+    /// default [`SpacingStyle`]: the label
     /// starts 25 px from the left of `bounds`.
     /// [`render`](Self::render) uses the legend's `style.text.color` and
     /// `style.spacing`. Entry bounds computed for a narrower style are too

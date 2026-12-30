@@ -2,8 +2,7 @@
 #![cfg(feature = "pie")]
 use embedded_charts::chart::LabelStyle;
 use embedded_charts::prelude::*;
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle, Pixel};
-use std::collections::BTreeMap;
+use embedded_graphics::pixelcolor::Rgb565;
 
 #[test]
 fn accessors_set_center() {
@@ -46,6 +45,8 @@ fn builder_keeps_labels_and_border() {
 #[cfg(feature = "anti-aliasing")]
 mod anti_aliased {
     use super::*;
+    use embedded_graphics::{prelude::*, primitives::Rectangle, Pixel};
+    use std::collections::BTreeMap;
 
     /// Records the pixels inside `bb` and every area that was filled.
     struct Rec {

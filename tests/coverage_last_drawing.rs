@@ -60,8 +60,9 @@ fn the_default_standard_legend_renderer_draws_what_the_new_one_draws() {
     );
 }
 
+// With `line` alone nothing in here runs: its test needs `animations`.
 #[cfg(any(
-    feature = "line",
+    all(feature = "line", feature = "animations"),
     feature = "bar",
     feature = "pie",
     feature = "scatter",

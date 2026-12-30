@@ -8,9 +8,12 @@ mod robustness_support;
 
 use embedded_charts::data::{Point2D, StaticDataSeries};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+// Not every set of features draws.
+#[allow(unused_imports)]
 use robustness_support::ClippingTarget;
 use std::collections::BTreeMap;
 
+#[allow(dead_code)]
 const VIEWPORT: Rectangle = Rectangle::new(Point::new(20, 10), Size::new(121, 81));
 
 /// Keeps the colour of every pixel, wherever it is.
@@ -60,6 +63,7 @@ impl Canvas {
 /// Draws on a [`Canvas`], which takes every pixel, and on a display that clips
 /// rectangles like a driver. Both must give the same result. Returns it with the
 /// picture on the canvas.
+#[allow(unused_macros)]
 macro_rules! draw {
     (|$target:ident| $draw:expr) => {{
         let mut canvas = Canvas::default();
@@ -77,6 +81,7 @@ macro_rules! draw {
     }};
 }
 
+#[allow(dead_code)]
 fn series<const N: usize>(points: &[(f32, f32)]) -> StaticDataSeries<Point2D, N> {
     let mut data = StaticDataSeries::new();
     for &(x, y) in points {
