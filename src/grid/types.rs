@@ -125,8 +125,12 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
 
         // Iterate the positions instead of collecting them into a Vec
         let spacing = self.calculate_pixel_spacing(viewport);
+        let positions = SpacedPositions::new(viewport, self.orientation, spacing).up_to_target(
+            target.bounding_box(),
+            self.style.major.line.line_style.width,
+        );
 
-        for pos in SpacedPositions::new(viewport, self.orientation, spacing) {
+        for pos in positions {
             let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
             // Draw major grid lines
@@ -436,6 +440,7 @@ fn grid_line_ends(orientation: GridOrientation, pos: i32, viewport: Rectangle) -
 /// of [`LinearGrid`] and [`TickBasedGrid`] collect (at most 64), so the draw
 /// paths do not need a `heapless::Vec<i32, 64>` on the stack.
 struct SpacedPositions {
+    orientation: GridOrientation,
     start: i32,
     // Distances from `start`: the positions themselves may overflow i32.
     next: u32,
@@ -454,12 +459,36 @@ impl SpacedPositions {
             GridOrientation::Vertical => (viewport.top_left.x, viewport.size.width),
         };
         Self {
+            orientation,
             start,
             next: spacing,
             extent,
             step: spacing,
             remaining: Self::MAX_POSITIONS,
         }
+    }
+
+    /// Without the positions past the far edge of `area`, where a line of
+    /// `width` pixels, whatever its pattern, draws nothing.
+    fn up_to_target(mut self, area: Rectangle, width: u32) -> Self {
+        // In a viewport that reaches over the end of `i32` the positions wrap
+        // around and can come back to the target.
+        if self.start.checked_add_unsigned(self.extent).is_none() {
+            return self;
+        }
+        let edge = match self.orientation {
+            GridOrientation::Horizontal => end(area.top_left.y, area.size.height),
+            GridOrientation::Vertical => end(area.top_left.x, area.size.width),
+        };
+        // Not below the limit of `clip_straight`, which skips such lines
+        let last = end(edge, width / 2);
+        let visible = if last < self.start {
+            0
+        } else {
+            last.abs_diff(self.start).saturating_add(1)
+        };
+        self.extent = self.extent.min(visible);
+        self
     }
 }
 
