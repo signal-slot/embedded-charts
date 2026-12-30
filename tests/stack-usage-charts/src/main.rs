@@ -486,7 +486,7 @@ fn main() -> ! {
     let viewport = Rectangle::new(Point::zero(), Size::new(W as u32, H as u32));
 
     hprintln!(
-        "embedded-charts stack usage (remaining chart types) on QEMU mps2-an505, {}x{} 1bpp",
+        "embedded-charts stack usage (remaining chart types) on QEMU, {}x{} 1bpp",
         W,
         H
     );
@@ -623,7 +623,7 @@ fn main() -> ! {
     let fb: &mut FrameBuffer = FB;
     let viewport = Rectangle::new(Point::zero(), Size::new(W as u32, H as u32));
 
-    hprintln!("embedded-charts stack usage (legend/axes/grid parts) on QEMU mps2-an505");
+    hprintln!("embedded-charts stack usage (legend/axes/grid parts) on QEMU");
     hprintln!("sizes series256={}", core::mem::size_of::<Series>());
 
     measure("partsplain", fb, |fb| {
