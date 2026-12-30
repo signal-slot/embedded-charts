@@ -606,6 +606,21 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> StandardLegend
         }
     }
 
+    /// A legend that takes over entries collected elsewhere.
+    pub(crate) fn from_parts(
+        entries: heapless::Vec<StandardLegendEntry<C>, 16>,
+        position: LegendPosition,
+        orientation: LegendOrientation,
+        style: LegendStyle<C>,
+    ) -> Self {
+        Self {
+            entries,
+            position,
+            orientation,
+            style,
+        }
+    }
+
     /// Set the legend style
     pub fn set_style(&mut self, style: LegendStyle<C>) {
         self.style = style;

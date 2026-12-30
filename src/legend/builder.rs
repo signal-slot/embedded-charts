@@ -95,7 +95,12 @@ impl<C: PixelColor> StandardLegendBuilder<C>
 where
     C: From<embedded_graphics::pixelcolor::Rgb565>,
 {
+    // The builder holds all 16 entries inline, so each copy of it costs well
+    // over 1 KB of stack. The inline attributes let the compiler merge the
+    // copies a method chain makes. Measured by the `legendbuilder` scenario of
+    // tests/stack-usage-charts; measure again before changing them.
     /// Create a new standard legend builder
+    #[inline(always)]
     pub fn new() -> Self {
         Self {
             position: LegendPosition::Right,
@@ -108,36 +113,42 @@ where
     }
 
     /// Set the legend position
+    #[inline(always)]
     pub fn position(mut self, position: LegendPosition) -> Self {
         self.position = position;
         self
     }
 
     /// Set the legend orientation
+    #[inline(always)]
     pub fn orientation(mut self, orientation: LegendOrientation) -> Self {
         self.orientation = orientation;
         self
     }
 
     /// Set the legend style
+    #[inline(always)]
     pub fn style(mut self, style: LegendStyle<C>) -> Self {
         self.style = style;
         self
     }
 
     /// Use minimal styling for small displays
+    #[inline(always)]
     pub fn minimal_style(mut self) -> Self {
         self.style = LegendStyle::minimal();
         self
     }
 
     /// Use professional styling
+    #[inline(always)]
     pub fn professional_style(mut self) -> Self {
         self.style = LegendStyle::professional();
         self
     }
 
     /// Use compact styling
+    #[inline(always)]
     pub fn compact_style(mut self) -> Self {
         self.style = LegendStyle::compact();
         self
@@ -149,6 +160,7 @@ where
     /// value, because `StandardLegend` does not store it. To place a legend with
     /// alignment, use
     /// [`PositionCalculator::with_alignment`](crate::legend::PositionCalculator::with_alignment).
+    #[inline(always)]
     pub fn alignment(mut self, alignment: LegendAlignment) -> Self {
         self.alignment = alignment;
         self
@@ -160,12 +172,14 @@ where
     /// value, because `StandardLegend` does not store it. To place a legend with
     /// margins, use
     /// [`PositionCalculator::with_margins`](crate::legend::PositionCalculator::with_margins).
+    #[inline(always)]
     pub fn margins(mut self, margins: LegendMargins) -> Self {
         self.margins = margins;
         self
     }
 
     /// Add a line entry to the legend
+    #[inline]
     pub fn add_line_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
         let entry_type = LegendEntryType::Line {
             color,
@@ -181,6 +195,7 @@ where
     }
 
     /// Add a line entry with marker to the legend
+    #[inline]
     pub fn add_line_entry_with_marker(
         mut self,
         label: &str,
@@ -201,6 +216,7 @@ where
     }
 
     /// Add a bar entry to the legend
+    #[inline]
     pub fn add_bar_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
         let entry_type = LegendEntryType::Bar {
             color,
@@ -215,6 +231,7 @@ where
     }
 
     /// Add a bar entry with border to the legend
+    #[inline]
     pub fn add_bar_entry_with_border(
         mut self,
         label: &str,
@@ -235,6 +252,7 @@ where
     }
 
     /// Add a pie entry to the legend
+    #[inline]
     pub fn add_pie_entry(mut self, label: &str, color: C) -> ChartResult<Self> {
         let entry_type = LegendEntryType::Pie {
             color,
@@ -249,6 +267,7 @@ where
     }
 
     /// Add a custom symbol entry to the legend
+    #[inline]
     pub fn add_custom_entry(
         mut self,
         label: &str,
@@ -265,6 +284,7 @@ where
     }
 
     /// Add a generic entry to the legend
+    #[inline]
     pub fn add_entry(mut self, label: &str, entry_type: LegendEntryType<C>) -> ChartResult<Self> {
         let entry = StandardLegendEntry::new(label, entry_type)?;
         self.entries
@@ -274,6 +294,7 @@ where
     }
 
     /// Clear all entries
+    #[inline(always)]
     pub fn clear_entries(mut self) -> Self {
         self.entries.clear();
         self
@@ -288,16 +309,12 @@ where
     type Error = ChartError;
 
     fn build(self) -> Result<Self::Legend, Self::Error> {
-        let mut legend = StandardLegend::new(self.position);
-        legend.set_orientation(self.orientation);
-        legend.set_style(self.style);
-
-        // Add all entries
-        for entry in self.entries {
-            legend.add_entry(entry)?;
-        }
-
-        Ok(legend)
+        Ok(StandardLegend::from_parts(
+            self.entries,
+            self.position,
+            self.orientation,
+            self.style,
+        ))
     }
 }
 
