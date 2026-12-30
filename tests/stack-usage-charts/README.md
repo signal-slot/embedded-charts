@@ -55,6 +55,7 @@ any scenario has `ok=false`. Peak stack includes the data built on the stack.
 | `linetickgrid`, `linedatagrid` | The `legendaxesgrid` chart without its legend and with a tick-based grid, or a grid with a line every 10 (y) and 8 (x) data units, instead of the 16 px one |
 | `scattertickgrid` | The `scatter32` chart with the same axes and a tick-based grid |
 | `stackedbarinplace`, `stackedlineinplace` | The `stackedbar3x6` and `stackedline3x16` charts, with the data filled in place and the chart kept in memory. The row starts at the draw call, see the notes |
+| `legendbuilder`, `legendnew` | A 3-entry `StandardLegend` (line entries, top right) rendered by `StandardLegendRenderer` without a chart, made with `StandardLegendBuilder` or with `StandardLegend::new` and `add_entry`. Both give the same frame |
 | `dashboard2x2` | `SimpleDashboard::new(2, 2, 2)`: line, scatter, gauge (radius 12) and heatmap, one per quadrant |
 
 Notes:
@@ -76,7 +77,8 @@ Notes:
   code. Filling the data and building the chart need more than that; the
   script prints this peak below the table, and `--max` does not check it. A
   whole program needs the larger of the two.
-- The rows from `linetickgrid` to `stackedlineinplace` run in an image of
+- The rows from `linetickgrid` to `stackedlineinplace`, `legendbuilder` and
+  `legendnew` run in an image of
   their own (a cargo feature with the scenario's name), and `--frames` does
   not list the frames of these images. With the three grid scenarios in one
   image their rows were 1136 to 1984 bytes higher on stable (696 to 1432 with

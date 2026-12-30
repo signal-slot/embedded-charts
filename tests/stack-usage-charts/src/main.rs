@@ -25,6 +25,11 @@ use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
 #[cfg(not(any(feature = "parts", feature = "solo")))]
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
 use embedded_charts::grid::{GridSpacing, GridSystem};
+#[cfg(feature = "solo")]
+use embedded_charts::legend::{
+    types::StandardLegendEntry, Legend, LegendBuilder, StandardLegend, StandardLegendBuilder,
+    StandardLegendRenderer,
+};
 use embedded_charts::legend::{
     DefaultLegend, DefaultLegendRenderer, LegendEntryType, LegendPosition, LegendRenderer,
 };
@@ -788,6 +793,37 @@ where
     (ok, setup, stack_used(top))
 }
 
+/// A 3-entry legend from `StandardLegendBuilder`, rendered without a chart.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_legend_builder(fb: &mut FrameBuffer, viewport: Rectangle) -> ChartResult<()> {
+    let legend = StandardLegendBuilder::<BinaryColor>::new()
+        .position(LegendPosition::TopRight)
+        .add_line_entry("a", BinaryColor::On)?
+        .add_line_entry("b", BinaryColor::On)?
+        .add_line_entry("c", BinaryColor::On)?
+        .build()?;
+    StandardLegendRenderer::new().render(black_box(&legend), viewport, fb)
+}
+
+/// The legend of `draw_legend_builder`, made with `StandardLegend::new` and
+/// `add_entry`.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_legend_new(fb: &mut FrameBuffer, viewport: Rectangle) -> ChartResult<()> {
+    let mut legend = StandardLegend::<BinaryColor>::new(LegendPosition::TopRight);
+    for label in ["a", "b", "c"] {
+        let entry_type = LegendEntryType::Line {
+            color: BinaryColor::On,
+            width: 2,
+            pattern: LinePattern::Solid,
+            marker: None,
+        };
+        legend.add_entry(StandardLegendEntry::new(label, entry_type)?)?;
+    }
+    StandardLegendRenderer::new().render(black_box(&legend), viewport, fb)
+}
+
 /// One scenario per image. In a shared image LTO inlines the common chart code
 /// differently, which adds up to 1984 bytes to the grid scenarios (stable).
 #[cfg(feature = "solo")]
@@ -815,6 +851,12 @@ fn main() -> ! {
     measure_stacked("stackedbarinplace", fb, viewport, 6, build_stacked_bars);
     #[cfg(feature = "stackedlineinplace")]
     measure_stacked("stackedlineinplace", fb, viewport, 16, build_stacked_lines);
+    #[cfg(feature = "legendbuilder")]
+    measure("legendbuilder", fb, |fb| {
+        draw_legend_builder(fb, viewport).is_ok()
+    });
+    #[cfg(feature = "legendnew")]
+    measure("legendnew", fb, |fb| draw_legend_new(fb, viewport).is_ok());
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);

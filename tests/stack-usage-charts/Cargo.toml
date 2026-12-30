@@ -33,6 +33,8 @@ linedatagrid = ["solo"]
 scattertickgrid = ["solo"]
 stackedbarinplace = ["solo"]
 stackedlineinplace = ["solo"]
+legendbuilder = ["solo"]
+legendnew = ["solo"]
 
 # Standalone: not part of the main package or any workspace.
 [workspace]

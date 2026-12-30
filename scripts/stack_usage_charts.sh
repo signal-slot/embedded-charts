@@ -29,9 +29,10 @@
 # tests/stack-usage (scripts/stack_usage.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=20
+EXPECTED_ROWS=22
 # Scenarios with a firmware image (a cargo feature) of their own.
-SOLO=(linetickgrid linedatagrid scattertickgrid stackedbarinplace stackedlineinplace)
+SOLO=(linetickgrid linedatagrid scattertickgrid stackedbarinplace stackedlineinplace
+    legendbuilder legendnew)
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -239,6 +240,8 @@ describe() {
         scattertickgrid) echo "own image: scatter chart + linear axes + tick-based grid" ;;
         stackedbarinplace) echo "own image: stacked bars, 3 layers x 6, data in place, draw call" ;;
         stackedlineinplace) echo "own image: stacked lines/area, 3 layers x 16, data in place, draw call" ;;
+        legendbuilder) echo "own image: 3-entry StandardLegend from the builder, rendered without a chart" ;;
+        legendnew) echo "own image: 3-entry StandardLegend from new + add_entry, rendered without a chart" ;;
         dashboard2x2) echo "2x2 SimpleDashboard: line, scatter, gauge, heatmap" ;;
         *) echo "$1" ;;
     esac
