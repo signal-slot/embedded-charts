@@ -429,12 +429,13 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         let span = (h - 1) as f32;
         // `hi - lo` overflows for a range wider than `f32::MAX`. Halving every
         // term keeps the ratio and brings the differences back in range.
-        let wide = !(hi - lo).is_finite();
+        let range = hi - lo;
+        let wide = !range.is_finite();
         let map_y = |v: f32| -> i32 {
             let t = if wide {
                 (v * 0.5 - lo * 0.5) / (hi * 0.5 - lo * 0.5)
             } else {
-                (v - lo) / (hi - lo)
+                (v - lo) / range
             }
             .clamp(0.0, 1.0);
             // `span` rounds up in a plot of more than 2^24 rows. The offset can
