@@ -124,11 +124,8 @@ fn large_coordinates_that_fit_i32_are_filled() {
     ] {
         // Empty grid: the background only.
         assert_eq!(fills::<0, 0>(Some(BinaryColor::On), viewport), [viewport]);
-        // One cell: the background, then the cell over all of it.
-        assert_eq!(
-            fills::<1, 1>(Some(BinaryColor::On), viewport),
-            [viewport, viewport]
-        );
+        // One cell over all of it: no background under the cell.
+        assert_eq!(fills::<1, 1>(Some(BinaryColor::On), viewport), [viewport]);
     }
 }
 

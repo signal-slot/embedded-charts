@@ -19,10 +19,7 @@
 use crate::chart::traits::Margins;
 use crate::error::{ChartError, ChartResult};
 use embedded_graphics::{
-    draw_target::DrawTarget,
-    pixelcolor::Rgb888,
-    prelude::*,
-    primitives::{PrimitiveStyleBuilder, Rectangle},
+    draw_target::DrawTarget, pixelcolor::Rgb888, prelude::*, primitives::Rectangle,
 };
 use heapless::Vec;
 
@@ -285,7 +282,8 @@ pub struct HeatmapStyle<C: PixelColor> {
     /// Optional cell border `(colour, width)`, drawn inside each cell. A width
     /// of 0 draws none; a wide one covers the whole cell.
     pub border: Option<(C, u32)>,
-    /// Optional background filled over the whole viewport first.
+    /// Optional background of the whole viewport, filled first. Where a cell
+    /// will cover it, it can be left out.
     pub background: Option<C>,
     /// Margins around the grid; 0 by default, unlike [`Margins::default`].
     pub margins: Margins,
@@ -408,8 +406,16 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     /// top colour and `-inf` the bottom colour. The automatic range uses the
     /// finite values only; if there are none and at least one cell fits the
     /// viewport, the draw fails with `InvalidConfiguration`; the background,
-    /// if set, has been painted by then. If no cell fits, it returns `Ok`
-    /// without needing a range.
+    /// if set, has been painted over the whole viewport by then. If no cell
+    /// fits, it returns `Ok` without needing a range.
+    ///
+    /// The background is filled first, only where no cell will be drawn: the
+    /// margins, the gaps, the pixels left over and the missing cells. The
+    /// pixels where two gaps cross, and those of a gap between two missing
+    /// cells in a row, are written twice. The whole viewport is filled instead,
+    /// in one call, if the split would save fewer than 16 pixels for each
+    /// additional call, or if the viewport ends past `i32::MAX` or has a side
+    /// longer than that.
     ///
     /// A cell whose corner plus size is past `i32::MAX`, or that has a side
     /// longer than that, is left out; this alone is not an error. The background
@@ -434,13 +440,13 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         D: DrawTarget<Color = C>,
     {
         if let Some(bg) = self.style.background {
-            let screen = target.bounding_box().top_left;
-            let (corner, size) = (viewport.top_left, viewport.size);
-            let (x, width) = fill_span(corner.x, size.width, screen.x);
-            let (y, height) = fill_span(corner.y, size.height, screen.y);
-            Rectangle::new(Point::new(x, y), Size::new(width, height))
-                .into_styled(PrimitiveStyleBuilder::new().fill_color(bg).build())
-                .draw(target)
+            let (m, gap) = (self.style.margins, self.style.cell_gap);
+            let origin = Size::new(m.left, m.top);
+            // Without a value range the draw fails before the first cell.
+            let cell = self
+                .cell_size::<COLS, ROWS>(viewport)
+                .filter(|_| self.range.is_some() || data.min().is_some());
+            fill_background(target, data, viewport, origin, cell, gap, bg)
                 .map_err(|_| ChartError::RenderingError)?;
         }
         let Some(cell) = self.cell_size::<COLS, ROWS>(viewport) else {
@@ -528,6 +534,162 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
         if let Some((area, color, width)) = lines {
             draw_border_lines(target, area, cell, width, color)
                 .map_err(|_| ChartError::RenderingError)?;
+        }
+        Ok(())
+    }
+}
+
+/// Fill the background of `viewport` where no cell will be drawn, or all of it
+/// if there will be no cells (`cell` is `None`) or splitting it does not pay
+/// off. `origin` is the first cell, from the corner of the viewport.
+///
+/// It takes no reference to the chart: that would keep the compiler from
+/// leaving out the code for borders and backgrounds that a chart does not have,
+/// and the stack it needs.
+#[inline(never)]
+fn fill_background<D: DrawTarget, const COLS: usize, const ROWS: usize>(
+    target: &mut D,
+    data: &HeatmapData<COLS, ROWS>,
+    viewport: Rectangle,
+    origin: Size,
+    cell: Option<Size>,
+    gap: u32,
+    color: D::Color,
+) -> Result<(), D::Error> {
+    let screen = target.bounding_box().top_left;
+    let (corner, size) = (viewport.top_left, viewport.size);
+    let (x, width) = fill_span(corner.x, size.width, screen.x);
+    let (y, height) = fill_span(corner.y, size.height, screen.y);
+    let area = Rectangle::new(Point::new(x, y), Size::new(width, height));
+    // In an uncut viewport every cell fits the i32 plane, so only NaN cells
+    // are left out, and the offsets in `Strips` are at most i32::MAX.
+    if let Some(cell) = cell.filter(|_| area == viewport) {
+        let strips = Strips {
+            viewport,
+            origin,
+            cell,
+            gap,
+            cols: COLS as u32,
+            rows: ROWS as u32,
+        };
+        if strips.pay_off(data) {
+            return strips.fill(data, color, target);
+        }
+    }
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    target.fill_solid(&area, color)
+}
+
+/// The parts of a viewport that the cells of a grid leave free. The viewport
+/// ends within `i32`, has no side longer than `i32::MAX` and holds the grid.
+struct Strips {
+    viewport: Rectangle,
+    /// The first cell, from the corner of the viewport.
+    origin: Size,
+    cell: Size,
+    gap: u32,
+    cols: u32,
+    rows: u32,
+}
+
+impl Strips {
+    /// The size of the grid, gaps included.
+    fn grid(&self) -> Size {
+        let side = |cell: u32, count: u32| cell * count + self.gap * (count - 1);
+        Size::new(
+            side(self.cell.width, self.cols),
+            side(self.cell.height, self.rows),
+        )
+    }
+
+    /// Whether [`fill`](Self::fill) saves at least 16 pixels for each call it
+    /// takes more than one fill of the viewport.
+    fn pay_off<const COLS: usize, const ROWS: usize>(
+        &self,
+        data: &HeatmapData<COLS, ROWS>,
+    ) -> bool {
+        let (origin, grid, size) = (self.origin, self.grid(), self.viewport.size);
+        let (inner_cols, inner_rows) = (self.cols as u64 - 1, self.rows as u64 - 1);
+        let gap = self.gap as u64;
+        let mut calls = [
+            origin.width,
+            origin.height,
+            size.width - origin.width - grid.width,
+            size.height - origin.height - grid.height,
+        ]
+        .iter()
+        .filter(|&&side| side > 0)
+        .count() as u64;
+        if gap > 0 {
+            calls += inner_cols + inner_rows;
+        }
+        let crossings = (inner_cols * gap) * (inner_rows * gap);
+        let (mut drawn, mut joined) = (0u64, 0u64);
+        for cells in &data.cells {
+            let mut missing = false;
+            for value in cells {
+                match (value.is_nan(), missing) {
+                    (false, _) => drawn += 1,
+                    (true, false) => calls += 1,
+                    (true, true) => joined += 1,
+                }
+                missing = value.is_nan();
+            }
+        }
+        let covered = drawn * (self.cell.width as u64 * self.cell.height as u64);
+        let twice = crossings + joined * (gap * self.cell.height as u64);
+        covered >= twice + 16 * calls.saturating_sub(1)
+    }
+
+    /// Fill the margins and the pixels left over, then the gaps as lines across
+    /// the grid, then each run of NaN cells in a row.
+    fn fill<D: DrawTarget, const COLS: usize, const ROWS: usize>(
+        &self,
+        data: &HeatmapData<COLS, ROWS>,
+        color: D::Color,
+        target: &mut D,
+    ) -> Result<(), D::Error> {
+        let (origin, grid, size) = (self.origin, self.grid(), self.viewport.size);
+        let (cell, gap) = (self.cell, self.gap);
+        let mut fill = |x: u32, y: u32, width: u32, height: u32| {
+            if width == 0 || height == 0 {
+                return Ok(());
+            }
+            let corner = self.viewport.top_left + Size::new(x, y);
+            target.fill_solid(&Rectangle::new(corner, Size::new(width, height)), color)
+        };
+        let (right, bottom) = (origin.width + grid.width, origin.height + grid.height);
+        fill(0, 0, size.width, origin.height)?;
+        fill(0, bottom, size.width, size.height - bottom)?;
+        fill(0, origin.height, origin.width, grid.height)?;
+        fill(right, origin.height, size.width - right, grid.height)?;
+        // The gap of a single row or column is not limited by the viewport.
+        let step_x = cell.width.saturating_add(gap);
+        let step_y = cell.height.saturating_add(gap);
+        for row in 1..self.rows {
+            let y = origin.height + row * step_y - gap;
+            fill(origin.width, y, grid.width, gap)?;
+        }
+        for col in 1..self.cols {
+            let x = origin.width + col * step_x - gap;
+            fill(x, origin.height, gap, grid.height)?;
+        }
+        for (row, cells) in (0..).zip(&data.cells) {
+            let y = origin.height + row * step_y;
+            let mut start = None;
+            for (col, value) in (0..).zip(cells) {
+                let x = origin.width + col * step_x;
+                if value.is_nan() {
+                    start.get_or_insert(x);
+                } else if let Some(start) = start.take() {
+                    fill(start, y, x - gap - start, cell.height)?;
+                }
+            }
+            if let Some(start) = start {
+                fill(start, y, right - start, cell.height)?;
+            }
         }
         Ok(())
     }
