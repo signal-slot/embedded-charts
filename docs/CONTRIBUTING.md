@@ -157,7 +157,8 @@ embedded-charts/
 1. **Fork the repository** and create a feature branch
 2. **Make your changes** following the coding guidelines
 3. **Add tests** for new functionality
-4. **Update documentation** as needed
+4. **Update documentation** as needed, and write the
+   [changelog entry](#changelog-entries) in the commit message
 5. **Run the review commands** listed under Development Setup, plus the docs build:
    ```bash
    cargo doc --no-deps
@@ -174,22 +175,24 @@ embedded-charts/
 
 ### Changelog entries
 
-Do not edit [CHANGELOG.md](CHANGELOG.md) in a pull request. If users can see the
-change, write its entry at the end of the commit message body: a line
-`Changelog:`, or `Changelog (breaking):` for a breaking change, followed by
-Markdown bullets. Trailers such as `Co-Authored-By:` may follow after a blank
-line.
+A change does not edit [CHANGELOG.md](CHANGELOG.md), and normally it adds no
+file to `docs/changelog.d/`. If users can notice the change, write its entry at
+the end of the commit message body: a line `Changelog:`, or
+`Changelog (breaking):` for a breaking change, followed by Markdown bullets.
+Trailers such as `Co-Authored-By:` may follow after a blank line.
 
 ```text
-fix: keep the last tick label inside the chart
+fix: draw a pie slice of 0 degrees as nothing
 
 Changelog:
-- The last tick label of an axis is no longer cut off.
+- **Pie charts draw a slice of 0 degrees as nothing.** Before, it was a full circle.
 ```
 
-Pull requests are squashed or rebased when they are merged. When squashing, keep
-these lines in the message of the squashed commit. The entries are added to the
-changelog at release.
+A message can have both blocks. To correct or remove an older entry, say so in a
+bullet. Pull requests are squashed or rebased when they are merged. When
+squashing, keep the blocks in the message of the squashed commit. The changelog
+is written from these entries when a release is made
+([release step 3](#-release-process)).
 
 ## 🐛 Bug Reports
 
@@ -275,7 +278,7 @@ git switch -c release-X.Y.Z
 
 You need the tools and targets of [Development Setup](#development-setup), push
 access to the repository (`origin` below is `signal-slot/embedded-charts`, not a
-fork) and about 15 GB of free disk space for the builds. In the commands,
+fork) and about 20 GB of free disk space for the builds. In the commands,
 replace `X.Y.Z` with the new version and `A.B.C` with the last released one.
 
 Before pushing the tag:
@@ -297,24 +300,41 @@ Before pushing the tag:
    scripts/version_lock_check.sh
    ```
 
-3. **Write and date the changelog.** In [CHANGELOG.md](CHANGELOG.md), rename
-   `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
-   `## [Unreleased]` above it. Move the note about commit messages back under
-   the new heading. Then print the entries of the commits since the last
-   release tag, and paste them at the end of the `## [X.Y.Z]` section:
+3. **Gather the changelog entries, then date the changelog.** The entries of
+   the changes since the last release are in their commit messages
+   ([Changelog entries](#changelog-entries)). Neither
+   `scripts/release_preflight.sh` nor release.yml notices if you skip them.
+   The release workflow does not write them.
    ```bash
    git fetch --tags
-   bash scripts/changelog_entries.sh --no-ids
+   mkdir -p target
+   scripts/changelog_entries.sh --no-ids vA.B.C..HEAD > target/entries.md 2> target/entries.log
+   git rev-parse HEAD
+   cat target/entries.log
    ```
-   Check any warning it prints. To correct the entries as fragments first, you
-   may instead follow [changelog.d](changelog.d/README.md) before you rename
-   the heading. Use only one of the two ways, or entries appear twice. If
-   changelog.d holds other fragments, run
-   `scripts/changelog_fragments.sh assemble` before you rename the heading.
+   Note the hash that is printed: it is the last gathered commit (step 7). Read
+   the log. Check every warning, and check that the change of each commit marked
+   `(breaking commit)` is under "Breaking changes". The lines of the commits that
+   changed `docs/CHANGELOG.md` themselves are in the file already.
 
-   The release notes are the section whose heading starts with `## [X.Y.Z]`, so
-   it must be complete in the commit you tag. The release workflow does not
-   write it. You may write highlights directly under that
+   Copy the bullets of `target/entries.md` into `[Unreleased]` in
+   [CHANGELOG.md](CHANGELOG.md), each under the subsection with the same name.
+   Leave out what the file already holds, and bullets about internal tools or
+   tests only. Where a bullet asks to correct or remove an older entry, do that.
+   Make `### Breaking changes` the first subsection: release notes that are not
+   shortened keep the order of the file.
+
+   To correct the entries as fragments, you may instead follow
+   [changelog.d](changelog.d/README.md) before you rename the heading. Use only
+   one of the two ways, or entries appear twice. If changelog.d holds other
+   fragments, run `scripts/changelog_fragments.sh assemble` before you rename the
+   heading.
+
+   Then rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new, empty
+   `## [Unreleased]` above it. Move the note about commit messages back under
+   the new heading. The release notes are the section whose heading starts with
+   `## [X.Y.Z]`, so it must be complete in the commit you tag. You may write
+   highlights directly under that
    heading, above the first `###` subsection; shortened release notes keep them
    on top. At the end of the file, change the `[Unreleased]` link to compare
    `vX.Y.Z...HEAD` and add this line below it:
@@ -374,7 +394,10 @@ Before pushing the tag:
    "semver requires new major version". This is expected in a minor release
    before 1.0. Check that every reported item is listed under "Breaking changes"
    in the changelog, add what is missing, and do not release it as a patch (go
-   back to step 1). Commit any fix and repeat this step.
+   back to step 1). The reports can list hundreds of items, so compare by group:
+   each removed module or prelude item, and each newly `#[non_exhaustive]` type,
+   needs a bullet that names it or its group. Commit any fix and repeat this
+   step.
 
 6. **Read the release notes** as the workflow will write them:
    ```bash
@@ -408,19 +431,58 @@ Before pushing the tag:
    git pull --ff-only
    git rev-parse HEAD
    ```
-   If `main` got other commits that are not in the changelog section, add them on
-   a new branch and repeat steps 5 to 7. With nothing uncommitted, build the
-   package from this commit. This fails on uncommitted changes, an out-of-date
-   `Cargo.lock` or a package that does not build:
+   `main` may have got commits after step 3. Gather their entries, with the hash
+   noted there:
+   ```bash
+   git fetch origin
+   scripts/changelog_entries.sh --no-ids <last gathered commit>..origin/main
+   ```
+   Read the warnings and the commits it lists, as in step 3. If an entry or a
+   line is missing from the section of the version, add it there on a new branch
+   and repeat steps 5 to 7. The newest commit that you gathered is then the last
+   gathered one.
+
+   With nothing uncommitted, build the package from the commit to release. This
+   fails on uncommitted changes, an out-of-date `Cargo.lock` or a package that
+   does not build:
    ```bash
    cargo package --locked
    ```
 
-8. **Wait for green CI** on the release commit on `main`, and check by hand that
-   it passed on exactly that commit, not on an earlier or later one:
-   `https://github.com/signal-slot/embedded-charts/commits/<commit>` shows its
-   checks. `main` has no branch protection, so a commit on it may have failed or
-   unfinished checks, or none at all, and release.yml does not look at them.
+8. **Check the release commit completely.** A later push to `main` may replace
+   the CI run that still waits for this commit, and release.yml does not look at
+   the checks. `main` has no branch protection either. So start every workflow in
+   `.github/workflows` except `release.yml` by hand, once each, on a branch that stays at the release commit. A manual start
+   takes a branch or a tag, not a hash. This needs
+   [`gh`](https://cli.github.com), logged in:
+   ```bash
+   git push origin <commit>:refs/heads/check-X.Y.Z
+   gh workflow run gate.yml --ref check-X.Y.Z
+   gh workflow run nightly.yml --ref check-X.Y.Z -f weekly=true
+   gh workflow run frdm-emulator.yml --ref check-X.Y.Z
+   gh workflow run msrv-images.yml --ref check-X.Y.Z
+   ```
+   List the runs, with the full hash of the commit:
+   ```bash
+   gh run list --commit <commit> --event workflow_dispatch --limit 50
+   ```
+   There must be four runs, and all must succeed. Skipped or queued checks have
+   not passed, and neither have cancelled ones: wait, or start the run again.
+   Also look at all the checks of the commit, those of pushes too, on
+   `https://github.com/signal-slot/embedded-charts/commits/<commit>`: none may
+   have failed.
+   `weekly=true` adds the weekly checks, which the nightly run otherwise leaves
+   out except on a Monday (UTC): among them the feature combinations of the
+   maths backends, the no-std checks in QEMU and the benchmarks. This run takes
+   many hours. Its job stops after 360 minutes; if that cancels it, run all of
+   its checks on your machine instead, on the release commit
+   (`bash scripts/ci/nightly.sh --weekly`, on Linux; it installs what is missing,
+   packages with `sudo`). `frdm-emulator.yml` runs the FRDM firmware in QEMU and
+   `msrv-images.yml` checks that the board and emulator images are not empty with
+   Rust 1.88.0; the gate and nightly scripts do neither. Then delete the branch:
+   ```bash
+   git push origin :refs/heads/check-X.Y.Z
+   ```
 
    CI can take a day. release.yml uses the newest Rust and the newest security
    advisories, so a check can fail although nothing changed here. Right before
@@ -429,8 +491,8 @@ Before pushing the tag:
    scripts/release_preflight.sh X.Y.Z
    cargo +stable clippy --all-targets --all-features -- -D warnings
    ```
-   If stable Rust is newer than the one CI used (step "Install Rust" of its
-   "Clippy" job), repeat all the review commands too.
+   CI does not update the stable Rust of its machine, so yours may be newer than
+   the one CI used: repeat all the review commands with it too.
 
 9. **Check whether the repository has immutable releases switched on**
    (Settings, "Releases", "Enable release immutability"). If it has, the tag and
@@ -459,7 +521,13 @@ Before pushing the tag:
     ```bash
     git show <commit>:.github/workflows/release.yml | grep 'environment: release'
     ```
-    Then:
+    The workflow line protects nothing if the environment has no reviewer. This
+    must print a line `required_reviewers`:
+    ```bash
+    gh api repos/signal-slot/embedded-charts/environments/release --jq '.protection_rules[].type'
+    ```
+    If it does not, do the
+    [one-time setup](#one-time-setup-the-release-environment) first. Then:
     ```bash
     git tag vX.Y.Z <commit>
     git push origin vX.Y.Z
@@ -506,14 +574,22 @@ Follow the steps above, with these differences:
   git show origin/main:scripts/version_lock_check.sh > ../version_lock_check.sh
   bash ../version_lock_check.sh --root .
   ```
+  Step 3: run the script that gathers the entries from `main` too:
+  ```bash
+  git show origin/main:scripts/changelog_entries.sh > ../changelog_entries.sh
+  bash ../changelog_entries.sh --no-ids vA.B.C..HEAD
+  ```
 - Step 5: use `--release-type patch`. It must report no breaking change.
   Without `scripts/package_check.sh`, look through `cargo package --list` and run
   `cargo package --locked`.
 - Step 6: without `scripts/release_notes.sh`, read the changelog section.
 - Step 7: do not merge into `main`. Push the branch; its last commit is the one
-  to release.
-- Step 8: `ci.yml` and `features.yml` do not run for this branch. The review
-  commands you ran yourself are the check.
+  to release. Gather no late commits from `main`.
+- Step 8: `gate.yml` does not run when this branch is pushed, and an older commit
+  may have other workflows, or some without a manual start (those of `v0.4.0`
+  have none). Start each workflow of the release commit that has
+  `workflow_dispatch`, and expect one run for each. Where a workflow is missing
+  or cannot be started, the review commands you ran yourself are the check.
 - [What the workflow does](#what-the-workflow-does) and
   [the failure table](#if-a-job-fails) describe the workflow on `main`. An older
   one differs, so read it first. That of `v0.4.0` makes the GitHub release public
