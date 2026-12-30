@@ -4,9 +4,12 @@
 //! on a single display, perfect for creating comprehensive dashboards in embedded
 //! systems.
 //!
-//! [`PanelTarget`] helps on displays where each `draw_iter` pixel costs an
-//! address window (no frame buffer): it writes the pixels of chart lines as
-//! solid fills, with the same image.
+//! [`PanelTarget`] writes the pixel runs of chart lines as solid fills, with the
+//! same image. It helps on a display without a frame buffer whose driver opens
+//! an address window for every `draw_iter` pixel. A driver that joins the pixels
+//! of one `draw_iter` call itself, as `mipidsi` does by default, gains little or
+//! nothing. With a frame buffer the wrapper only costs CPU time. See "Drawing
+//! cost on a display bus" in `docs/DISPLAYS.md`.
 //!
 //! ## Example
 //!

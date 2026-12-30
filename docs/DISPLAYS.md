@@ -1,10 +1,11 @@
-# Small, monochrome and e-paper displays
+# Displays: small, monochrome, e-paper and drawing cost
 
 Charts draw on any embedded-graphics 0.8 `DrawTarget`. The default settings are
 made for colour screens of about 128x128 pixels and larger. This guide lists
-what to change on other displays. Nothing in it was checked on a real display:
-pictures were drawn into memory on a computer, and drivers ran with a stand-in
-bus.
+what to change on other displays, and ends with
+[what drawing costs on a display bus](#drawing-cost-on-a-display-bus). Nothing
+in it was checked on a real display: pictures were drawn into memory on a
+computer, and drivers ran with a stand-in bus.
 
 The code is taken from [the guide's tests](../tests/display_guide.rs), which
 also hold the `use` lines. In it, `display` is your draw target and `data` is
@@ -174,3 +175,62 @@ bus. None was run on a real display.
 
 A driver's error does not convert to `ChartError`: handle the result of `init`
 or `flush` separately from the result of `draw`.
+
+## Drawing cost on a display bus
+
+A colour display on SPI or a parallel bus takes pixels in an **address
+window**: the driver names a rectangle, then sends its pixels. Without a frame
+buffer in the microcontroller, the cost of drawing is the number of windows
+plus the pixels sent. On an ST7789 with `mipidsi` in `Rgb565`, one window costs
+11 bytes and each pixel 2 bytes.
+
+[`PanelTarget`](../src/dashboard/panel_target.rs)
+(`embedded_charts::dashboard::PanelTarget`) wraps a display, also outside a
+dashboard. It writes each run of same-colour pixels, left to right or top to
+bottom, with one `fill_solid`. The image does not change. It costs CPU time, so
+it pays only if it saves enough on the bus. Find your kind of driver:
+
+| Your driver | How to tell | `PanelTarget` |
+|---|---|---|
+| Draws into a frame buffer | Nothing shows until you call `flush` or an update function. Example: `ssd1306` after `into_buffered_graphics_mode()` | **Do not use it.** How a chart is drawn does not change what is sent; the wrapper only costs CPU time |
+| No frame buffer, joins the pixels of one `draw_iter` call | Its `draw_iter` collects neighbouring pixels into rows or blocks. Example: `mipidsi` 0.10.0 with its `batch` feature, on by default | **Usually not worth it.** It saves no window or only a few. It can help wide sloped lines and curves: measure your chart |
+| No frame buffer, one window for each `draw_iter` pixel | Its `draw_iter` writes pixel by pixel. Example: `mipidsi` 0.10.0 with `default-features = false` and without `batch` | **Use it** for line, curve, scatter and stacked line charts. The other charts already send fills, apart from text |
+
+`mipidsi` 0.10.0 joins pixels that follow each other left to right, up to 50 in
+a row, and then rows with the same ends that follow each other downward, up to
+100 pixels in a block. It does not join pixels that arrive right to left or
+bottom to top, or pixels of different calls.
+
+**What costs most**
+
+- **Sloped lines** break into short runs, and often need a window for each.
+- **Text** arrives as single dots and short runs, so it needs many windows.
+- **Large fills** need few windows but many bytes: an area of 240x240 pixels is
+  115,200 bytes. An 8x4 heatmap on such a screen took 32 windows and 115,552
+  bytes.
+
+**Figures.** They were counted on a simulated ST7789 bus, not on a display, at
+commit `ff19605`: `mipidsi` 0.10.0 with `batch`, a 240x240 screen,
+floating-point. They are not times. Line and curve charts in a 116x116 panel:
+
+| Chart | Windows, direct | Through `PanelTarget` |
+|---|---:|---:|
+| Flat line, width 1 | 5 | 5 |
+| Flat line with area fill | 101 | 101 |
+| Varying line, width 2 | 414 | 400 |
+| 45 degree line, width 2 | 195 | 191 |
+| Varying curve, width 2 | 358 | 322 |
+| 45 degree curve, width 2 | 230 | 191 |
+
+All other width 1 and flat cases of that set were equal too. A flat line across
+the whole screen is longer than one `mipidsi` row: through `PanelTarget` it
+took 1 window instead of 5, and with an area fill 221 instead of 445. No chart
+needed more windows through `PanelTarget`. With a driver that opens a window
+for every `draw_iter` pixel, the flat line with area fill in the panel took
+4,809 windows direct and 101 through `PanelTarget`.
+
+Whole charts, in windows and bytes: a gauge with 3 zones 188 and 7,942; line,
+axes, grid and legend 705 and 18,765; a 2x2 dashboard 196 and 40,642.
+
+[Stack and draw calls](https://github.com/signal-slot/embedded-charts/blob/main/docs/STACK_AND_DRAW_CALLS.md#dashboard-panels-with-and-without-paneltarget)
+has more cases, counted for a driver with one window for each `draw_iter` pixel.
