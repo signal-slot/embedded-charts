@@ -7,6 +7,7 @@ use crate::axes::{
     AxisConfig, AxisOrientation, AxisPosition,
 };
 use crate::error::ChartResult;
+use crate::render::glyph_fill::ALPHABETIC;
 use crate::style::LineStyle;
 use embedded_graphics::{
     draw_target::DrawTarget,
@@ -449,13 +450,32 @@ where
 
         // Draw labels
         if self.config.show_labels && self.style.labels.visible {
+            let area = target.bounding_box();
+            let bottom = end(area.top_left.y, area.size.height);
+            // `draw_label_text` puts the glyph cells of the first line
+            // `ALPHABETIC` rows above the label position and further lines
+            // below them, so from `bottom` on a label has no pixel on the
+            // target. The other sides depend on the text.
+            let below = |tick_pos: Point| {
+                let label_pos = self.calculate_label_position(tick_pos);
+                label_pos.y.saturating_sub(ALPHABETIC) >= bottom
+            };
+            // No tick lies above that of `max`: if its label is below the
+            // target, all are, and the ticks need not be generated
+            if below(self.calculate_tick_position(self.config.max, viewport)) {
+                return Ok(());
+            }
             let mut ticks = self
                 .tick_generator
                 .ticks(self.config.min, self.config.max, MAX_TICKS);
             while let Some((value, is_major)) = ticks.next() {
                 if is_major {
-                    let label = ticks.label(value);
                     let tick_pos = self.calculate_tick_position(value, viewport);
+                    // Skipped before it is formatted
+                    if below(tick_pos) {
+                        continue;
+                    }
+                    let label = ticks.label(value);
                     let label_pos = self.calculate_label_position(tick_pos);
                     draw_label_text(label.as_str(), label_pos, self.style.labels.color, target)?;
                 }
@@ -748,7 +768,7 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    use crate::render::glyph_fill::{draw_text, ALPHABETIC};
+    use crate::render::glyph_fill::draw_text;
 
     // Skip a label that cannot reach the target: off-screen text is
     // invisible. The slack covers a 16-character label in FONT_6X10.
