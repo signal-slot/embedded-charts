@@ -56,6 +56,12 @@ any scenario has `ok=false`. Peak stack includes the data built on the stack.
 | `scattertickgrid` | The `scatter32` chart with the same axes and a tick-based grid |
 | `stackedbarinplace`, `stackedlineinplace` | The `stackedbar3x6` and `stackedline3x16` charts, with the data filled in place and the chart kept in memory. The row starts at the draw call, see the notes |
 | `legendbuilder`, `legendnew` | A 3-entry `StandardLegend` (line entries, top right) rendered by `StandardLegendRenderer` without a chart, made with `StandardLegendBuilder` or with `StandardLegend::new` and `add_entry`. Both give the same frame |
+| `gaugezones8` | The `gauge` chart with the maximum of 8 threshold zones, the three default zones removed |
+| `curvemax` | `CurveChart`, 128 points (255 interpolated, the maximum), area fill, circle markers of size 5, line width 3, two axes and a 16 px grid |
+| `errorbarsonly` | `ErrorBarRenderer`, errors in x and y, 8 points, without a chart beneath, whose stack would hide theirs |
+| `legendbuilder16` | The `legendbuilder` legend with the maximum of 16 entries, added in one builder chain. Only the entries that fit the 64 px height are drawn, so the frame is that of `legendbuilder` |
+| `compactbuilder8` | A `CompactLegend` with the maximum of 8 entries from one `CompactLegendBuilder` chain; its size is computed and its symbols are drawn one by one, as it has no renderer |
+| `panelcustomgrid` | A 16-point `LineChart` in one panel of a 2x2 `SimpleDashboard`, with a custom grid of 64 lines each way |
 | `dashboard2x2` | `SimpleDashboard::new(2, 2, 2)`: line, scatter, gauge (radius 12) and heatmap, one per quadrant |
 
 Notes:
@@ -77,9 +83,13 @@ Notes:
   code. Filling the data and building the chart need more than that; the
   script prints this peak below the table, and `--max` does not check it. A
   whole program needs the larger of the two.
-- The rows from `linetickgrid` to `stackedlineinplace`, `legendbuilder` and
-  `legendnew` run in an image of
-  their own (a cargo feature with the scenario's name), and `--frames` does
+- `legendbuilder16` and `compactbuilder8` show the cost of long builder
+  chains: each `add_*_entry(..)?` can leave another copy of the builder in the
+  caller's frame. Adding the entries in place to `StandardLegend::new` or
+  `CompactLegend::new` avoids it.
+- The rows from `linetickgrid` to `stackedlineinplace`, `legendbuilder`,
+  `legendnew` and the rows from `gaugezones8` to `panelcustomgrid` run in an
+  image of their own (a cargo feature with the scenario's name), and `--frames` does
   not list the frames of these images. With the three grid scenarios in one
   image their rows were 1136 to 1984 bytes higher on stable (696 to 1432 with
   1.88.0), because LTO inlines the chart code differently.

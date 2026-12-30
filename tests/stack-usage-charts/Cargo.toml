@@ -35,6 +35,12 @@ stackedbarinplace = ["solo"]
 stackedlineinplace = ["solo"]
 legendbuilder = ["solo"]
 legendnew = ["solo"]
+gaugezones8 = ["solo"]
+curvemax = ["solo"]
+errorbarsonly = ["solo"]
+legendbuilder16 = ["solo"]
+compactbuilder8 = ["solo"]
+panelcustomgrid = ["solo"]
 
 # Standalone: not part of the main package or any workspace.
 [workspace]
