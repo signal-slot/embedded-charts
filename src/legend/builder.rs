@@ -29,6 +29,34 @@ pub trait LegendBuilder<C: PixelColor> {
 /// characters). Beyond either limit the add methods return
 /// [`ChartError::InvalidConfiguration`]. A failed add method consumes the
 /// builder, so the entries added before are lost.
+///
+/// # Stack use
+///
+/// The builder is passed by value and holds room for all 16 entries, so every
+/// copy of it that the compiler keeps costs stack. A short method chain can be
+/// optimised well, but a long chain, or adding entries in a loop, can need
+/// several copies at once. How many depends on the compiler and its settings.
+/// For a legend with many entries on a part with little RAM, use
+/// [`StandardLegend::new`] and add the entries to the legend in place with
+/// [`add_entry`](Legend::add_entry):
+///
+/// ```
+/// use embedded_charts::legend::types::StandardLegendEntry;
+/// use embedded_charts::legend::{Legend, LegendEntryType, LegendPosition, StandardLegend};
+/// use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+///
+/// let mut legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
+/// for label in ["North", "East", "South", "West"] {
+///     let bar = LegendEntryType::Bar {
+///         color: Rgb565::RED,
+///         border_color: None,
+///         border_width: 0,
+///     };
+///     legend.add_entry(StandardLegendEntry::new(label, bar)?)?;
+/// }
+/// assert_eq!(legend.entries().len(), 4);
+/// # Ok::<(), embedded_charts::error::ChartError>(())
+/// ```
 #[derive(Debug)]
 pub struct StandardLegendBuilder<C: PixelColor> {
     position: LegendPosition,
