@@ -302,10 +302,10 @@ fn curve_overdraw() {
 
 // --------------------------------------------------------------- legend
 
-/// Repeats of a legend with a background and a 1 px border: the text,
-/// symbols and border are drawn over the background. 396 of them are the
-/// background under the border.
-const LEGEND_BACKGROUND_REPEATS: u64 = 971;
+/// Repeats of a legend with a background and a 1 px border: the text and
+/// symbols are drawn over the background (575), and the rectangles of a glyph
+/// can overlap (8).
+const LEGEND_BACKGROUND_REPEATS: u64 = 583;
 
 /// Line, bar and pie entry in a 120x80 viewport.
 #[test]
@@ -315,7 +315,8 @@ fn legend_overdraw() {
     };
 
     for (name, background, max_repeats) in [
-        ("legend 3 entries", false, 0),
+        // The rectangles of a glyph can overlap: 8 pixels of these labels.
+        ("legend 3 entries", false, 8),
         (
             "legend 3 entries, background and border",
             true,

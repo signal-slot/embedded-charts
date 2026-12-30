@@ -233,5 +233,7 @@ fn line_axes_grid_legend_draw_calls() {
             &mut t,
         )
         .unwrap();
-    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 80, 650);
+    // Measured: 171 calls and 260 draw_iter pixels, all of the line; labels
+    // are fills.
+    check("line+axes+grid+legend 128x96 Rgb565", &t.counts, 175, 265);
 }

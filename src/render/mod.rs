@@ -6,6 +6,7 @@
 //! - Performance optimizations for embedded systems
 
 mod base;
+pub(crate) mod glyph_fill;
 pub mod optimized;
 pub(crate) mod span_target;
 

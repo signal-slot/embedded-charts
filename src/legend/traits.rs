@@ -469,6 +469,8 @@ where
     E: LegendEntry<C>,
     D: DrawTarget<Color = C>,
 {
+    use crate::render::glyph_fill::{draw_text, MIDDLE};
+
     // Render symbol
     let symbol_width = symbol_area_width(spacing).min(crate::legend::MAX_SYMBOL_SIZE);
     let symbol_bounds = Rectangle::new(
@@ -489,24 +491,15 @@ where
         return Ok(());
     }
 
-    // Use embedded-graphics text rendering
-    use embedded_graphics::{
-        mono_font::{ascii::FONT_6X10, MonoTextStyle},
-        text::{Baseline, Text},
-    };
-
-    let text_style = MonoTextStyle::new(&FONT_6X10, text_color);
-
-    Text::with_baseline(
+    draw_text(
         entry.label(),
         Point::new(text_x, text_y),
-        text_style,
-        Baseline::Middle,
+        MIDDLE,
+        false,
+        text_color,
+        target,
     )
-    .draw(target)
-    .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-    Ok(())
+    .map_err(|_| crate::error::ChartError::RenderingError)
 }
 
 /// Draws the background and the border of `viewport` as filled rectangles.

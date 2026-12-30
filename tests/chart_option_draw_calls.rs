@@ -1,12 +1,12 @@
 //! Draw calls of the gauge, heatmap, box plot, error bar and legend options
 //! that the other draw-call tests leave at their defaults.
 //!
-//! Every case requires that no pixel of a shape arrives through
+//! Every case requires that no pixel arrives through
 //! `DrawTarget::draw_iter` (a window set-up per pixel on a panel without a
 //! frame buffer), that each of the case's colours is filled at least once, and
 //! that the number of fills (`fill_solid` and `fill_contiguous` calls) is at
-//! most a bound. Legend labels do go through `draw_iter`; they have a colour,
-//! [`TEXT`], that nothing else uses.
+//! most a bound. The fills of legend labels are counted apart; they have a
+//! colour, [`TEXT`], that nothing else uses.
 //!
 //! Each bound is the count at the time it was written, the largest over the
 //! five math backends. They are upper bounds: a change that needs fewer fills
@@ -30,10 +30,11 @@ const TEXT: Rgb565 = Rgb565::new(1, 2, 3);
 /// Counts calls and remembers the colours filled; draws nothing.
 #[derive(Default)]
 struct Recorder {
-    /// `draw_iter` pixels of the label colour.
-    text_pixels: usize,
-    /// `draw_iter` pixels of any other colour.
-    shape_pixels: usize,
+    /// Pixels through `draw_iter`.
+    iter_pixels: usize,
+    /// `fill_solid` calls of the label colour.
+    text_fills: usize,
+    /// `fill_solid` calls of any other colour.
     fill_solid: usize,
     fill_contiguous: usize,
     /// Colours of the fills that reached the target.
@@ -62,13 +63,7 @@ impl DrawTarget for Recorder {
     where
         I: IntoIterator<Item = Pixel<Rgb565>>,
     {
-        for Pixel(_, color) in pixels {
-            if color == TEXT {
-                self.text_pixels += 1;
-            } else {
-                self.shape_pixels += 1;
-            }
-        }
+        self.iter_pixels += pixels.into_iter().count();
         Ok(())
     }
 
@@ -87,7 +82,11 @@ impl DrawTarget for Recorder {
     }
 
     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
-        self.fill_solid += 1;
+        if color == TEXT {
+            self.text_fills += 1;
+        } else {
+            self.fill_solid += 1;
+        }
         if !area.intersection(&self.bounding_box()).is_zero_sized() {
             self.saw(color);
         }
@@ -95,7 +94,7 @@ impl DrawTarget for Recorder {
     }
 }
 
-/// Require no shape pixel through `draw_iter`, a fill of each of `colors`
+/// Require no pixel through `draw_iter`, a fill of each of `colors`
 /// (those of the shapes of the case) and at most `max_fills` fills.
 #[track_caller]
 fn check(name: &str, r: &Recorder, colors: &[Rgb565], max_fills: usize) {
@@ -104,7 +103,7 @@ fn check(name: &str, r: &Recorder, colors: &[Rgb565], max_fills: usize) {
         "{name}: fills {fills} (fill_solid {}, fill_contiguous {}), bound {max_fills}",
         r.fill_solid, r.fill_contiguous,
     );
-    assert_eq!(r.shape_pixels, 0, "{name}: shape pixels through draw_iter");
+    assert_eq!(r.iter_pixels, 0, "{name}: pixels through draw_iter");
     assert!(!colors.is_empty(), "{name}: no colour to look for");
     for color in colors {
         assert!(r.colors.contains(color), "{name}: nothing in {color:?}");
@@ -332,12 +331,14 @@ mod heatmap {
                 with(&[BORDER]),
                 160,
             ),
+            // Without a gap the cells cover the whole background, so it is not
+            // painted; "all of them" below sees its colour.
             (
                 "background",
                 builder().background(BACKGROUND),
                 false,
-                with(&[BACKGROUND]),
-                33,
+                plain.clone(),
+                32,
             ),
             (
                 "margins",
@@ -356,7 +357,9 @@ mod heatmap {
                     .margins(Margins::all(17)),
                 true,
                 with(&[BORDER, BACKGROUND]),
-                106,
+                // 105 of cells and borders; the background is 4 margins,
+                // 10 gaps and 11 missing cells.
+                130,
             ),
         ] {
             check(
@@ -566,7 +569,7 @@ fn check_legends(
         let layout = renderer.calculate_layout(&standard, viewport).unwrap();
         assert_eq!(layout.len(), entries.len(), "{name}: entries left out");
         renderer.render(&standard, viewport, &mut r).unwrap();
-        assert!(r.text_pixels > 0, "{name}: no label");
+        assert!(r.text_fills > 0, "{name}: no label");
         check(
             &format!("StandardLegend {orientation:?} {name}"),
             &r,
@@ -579,7 +582,7 @@ fn check_legends(
         let layout = renderer.calculate_layout(&default, viewport).unwrap();
         assert_eq!(layout.len(), entries.len(), "{name}: entries left out");
         renderer.render(&default, viewport, &mut r).unwrap();
-        assert!(r.text_pixels > 0, "{name}: no label");
+        assert!(r.text_fills > 0, "{name}: no label");
         check(
             &format!("DefaultLegend {orientation:?} {name}"),
             &r,

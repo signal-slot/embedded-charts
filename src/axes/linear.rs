@@ -748,14 +748,10 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    use embedded_graphics::{
-        mono_font::{ascii::FONT_6X10, MonoTextStyle},
-        text::{Alignment, Text},
-    };
+    use crate::render::glyph_fill::{draw_text, ALPHABETIC};
 
     // Skip a label that cannot reach the target: off-screen text is
-    // invisible, and embedded-graphics overflows laying out text near
-    // the i32 limits. The slack covers a 16-character label in FONT_6X10.
+    // invisible. The slack covers a 16-character label in FONT_6X10.
     const SLACK: i32 = 128;
     const LIMIT: u32 = 1 << 29;
     let area = target.bounding_box();
@@ -770,13 +766,8 @@ where
         return Ok(());
     }
 
-    let text_style = MonoTextStyle::new(&FONT_6X10, color);
-
-    Text::with_alignment(text, position, text_style, Alignment::Center)
-        .draw(target)
-        .map_err(|_| crate::error::ChartError::RenderingError)?;
-
-    Ok(())
+    draw_text(text, position, ALPHABETIC, true, color, target)
+        .map_err(|_| crate::error::ChartError::RenderingError)
 }
 
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C>
