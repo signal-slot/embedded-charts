@@ -1,11 +1,11 @@
 diff --git a/src/chart/mod.rs b/src/chart/mod.rs
-index d1d1641..a05361f 100644
+index feb3c77..3a0aef4 100644
 --- a/src/chart/mod.rs
 +++ b/src/chart/mod.rs
-@@ -229,7 +229,12 @@
- // `embedded_charts::chart::<Name>` re-export below (API review D5).
- #[cfg(feature = "bar")]
- mod bar;
+@@ -240,7 +240,12 @@ pub mod traits;
+ #[cfg(feature = "scatter")]
+ mod scatter;
+ 
 -#[cfg(any(feature = "line", feature = "stacked-bars", feature = "stacked-lines"))]
 +#[cfg(any(
 +    feature = "line",
@@ -14,10 +14,10 @@ index d1d1641..a05361f 100644
 +    feature = "stacked-lines"
 +))]
  mod joint;
- #[cfg(feature = "line")]
- mod line;
+ 
+ #[cfg(feature = "gauge")]
 diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
-index b25a70c..9c07110 100644
+index d6da097..6d30cc2 100644
 --- a/src/chart/scatter.rs
 +++ b/src/chart/scatter.rs
 @@ -5,6 +5,7 @@
@@ -28,7 +28,7 @@ index b25a70c..9c07110 100644
  use crate::chart::traits::AxisChart;
  use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
  use crate::data::bounds::calculate_bounds;
-@@ -893,7 +894,7 @@ where
+@@ -926,7 +927,7 @@ where
          line_style: PrimitiveStyle<C>,
          target_bounds: Rectangle,
          target: &mut D,
@@ -37,7 +37,7 @@ index b25a70c..9c07110 100644
      where
          D: DrawTarget<Color = C>,
      {
-@@ -918,13 +919,13 @@ where
+@@ -948,13 +949,13 @@ where
                  .iter()
                  .any(|c| c.unsigned_abs() > LIMIT)
              {
@@ -53,7 +53,7 @@ index b25a70c..9c07110 100644
              }
              let mut line_style = line_style;
              while line_style.stroke_width > 1
-@@ -936,12 +937,15 @@ where
+@@ -966,12 +967,15 @@ where
                  .into_styled(line_style)
                  .draw(target)
                  .map_err(|_| ChartError::RenderingError)?;
@@ -71,7 +71,7 @@ index b25a70c..9c07110 100644
      ///
      /// Kept out of line so that solid lines do not pay for its stack frame.
      #[inline(never)]
-@@ -952,13 +956,13 @@ where
+@@ -982,13 +986,13 @@ where
          line_style: PrimitiveStyle<C>,
          target_bounds: Rectangle,
          target: &mut D,
@@ -88,7 +88,7 @@ index b25a70c..9c07110 100644
      }
  
      /// Connection line style, if connections are enabled
-@@ -1025,10 +1029,13 @@ where
+@@ -1055,10 +1059,13 @@ where
          // Data position of the last point the line went to, and its screen
          // position if it is inside the axis ranges.
          let mut previous: Option<((f32, f32), Option<Point>)> = None;
@@ -102,7 +102,7 @@ index b25a70c..9c07110 100644
                  phase = 0;
                  continue;
              }
-@@ -1052,7 +1059,9 @@ where
+@@ -1082,7 +1089,9 @@ where
                      }),
                  };
                  if let Some((p0, p1)) = ends {
@@ -113,7 +113,7 @@ index b25a70c..9c07110 100644
                          None => Self::draw_connection_segment(
                              p0,
                              p1,
-@@ -1061,15 +1070,31 @@ where
+@@ -1091,15 +1100,31 @@ where
                              target,
                          )?,
                          Some(dashes) => {
