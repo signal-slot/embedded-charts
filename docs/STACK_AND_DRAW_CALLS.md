@@ -145,11 +145,13 @@ data size). The painted peak jitters by a few tens of bytes when LTO
 inlines differently (error bars read 4404, 4444 and 4452 in three builds of
 unrelated code), so read differences under about 50 bytes as noise.
 
-### Current stack peaks and causes (a60ec70)
+### Current stack peaks and causes (b89f979)
 
 The later tables are dated by the commits they name. This is the output of
-`scripts/stack_usage_charts.sh` at a60ec70 (exit 0; QEMU 8.2.2,
-`floating-point`; rustc 1.101.0 and 1.100.1 give the same rows).
+`scripts/stack_usage_charts.sh` at b89f979 (exit 0; QEMU 8.2.2,
+`floating-point`; rustc 1.101.0). Since the edition measured at a60ec70 the
+`curve16` row changed and the two `StandardLegend` rows are new (see "Curve
+and `StandardLegendBuilder`, before and after" below).
 
 | Scenario | peak (bytes) |
 |---|---:|
@@ -157,7 +159,7 @@ The later tables are dated by the commits they name. This is the output of
 | `scatter32` | 3712 |
 | `stackedbar3x6` | 36564 |
 | `stackedline3x16` | 36756 |
-| `curve16` | 6212 |
+| `curve16` | 5260 |
 | `heatmap8x4` | 464 |
 | `boxplot5` | 560 |
 | `errorbars8` | 4516 |
@@ -173,11 +175,42 @@ The later tables are dated by the commits they name. This is the output of
 | `scattertickgrid` | 3984 |
 | `stackedbarinplace` | 17496 |
 | `stackedlineinplace` | 18184 |
+| `legendbuilder` | 1852 |
+| `legendnew` | 1988 |
 
 The two `inplace` rows start at the draw call. Filling the data and building
 the chart before it peak at 19524 B (bars) and 19908 B (lines). Two frame
 hashes differ from those named further down: curve is `30965fd5` (230 lit
-pixels) and stacked lines is `06baf102` (3837).
+pixels) and stacked lines is `06baf102` (3837). The two `StandardLegend`
+rows share one frame, `a619c3cf` (51 lit pixels).
+
+#### Curve and `StandardLegendBuilder`, before and after
+
+Peak stack in bytes (QEMU, `floating-point`, rustc 1.101.0). The frame
+hashes did not change.
+
+| Scenario | before | after | changed by |
+|---|---:|---:|---|
+| `curve16` (121 interpolated points) | 6212 | 5260 | e846b98 |
+| `legendbuilder` (3 entries, no chart) | 11040 | 1852 | b98f854 |
+| `legendnew` (`new` + `add_entry`, no chart) | 1988 | 1988 | unchanged |
+
+- **Curve.** `CurveChart::draw` used to reserve a 256-point series for every
+  curve. It now takes a 128-point one for curves of up to 128 interpolated
+  points. Longer curves (up to 256 points) need 72 B more than before: 6284
+  instead of 6212 B at 129 and at 249 points (figures from e846b98's message,
+  measured with a temporary edit of the scenario, not a committed one).
+- **`StandardLegendBuilder`.** `build()` moves the collected entries into the
+  legend instead of pushing them into a new one, and the builder's methods
+  carry inline attributes. The "before" values are from b98f854's message,
+  measured at 9fae88c, which added the two scenarios. With rustc 1.88.0 the
+  same message gives 11032 -> 1876 B (`legendbuilder`) and 1956 -> 1956 B
+  (`legendnew`).
+- **The builder is not as cheap as `new` in general.** Longer chains and
+  loops gain less (b98f854's message, temporary edits of the scenario; rustc
+  1.101.0, 1.88.0 in brackets): 8 entries with mixed add methods 23520 ->
+  11752 B (27572 -> 14944 B), three entries added in a loop 7816 -> 4928 B
+  (6252 -> 4780 B). `new` with `add_entry` needs less stack in both.
 
 #### Error bars, legend and box plot
 
@@ -197,8 +230,8 @@ that grew is the scenario function, into which LTO inlines the library.
 pixels (rustc 1.100.1). Against its parent, `legendaxesgrid` went 4424 ->
 4192 B and `legendonly` 4088 -> 3816 B. The same diff applied to 016a373 gave
 4368 -> 4128 B and 4032 -> 3804 B. `partsall` stayed at 5048 B in all four
-builds. These two rows and error bars read differently at a60ec70 (table
-above); the later moves were not attributed to commits.
+builds. These two rows and error bars have read differently since a60ec70
+(table above); the later moves were not attributed to commits.
 
 No code change was made for error bars: `errorbars8` is at 4516 B. Keeping
 `ErrorBarRenderer::draw_with_bounds` out of line gave 4308 B instead of
@@ -207,14 +240,15 @@ but cost 96 to 112 B more for error bars drawn alone, so it was not adopted.
 
 #### Curve and scatter
 
-Deepest path of each scenario at a60ec70, from a QEMU instruction trace
+Deepest path of each scenario at b89f979, from a QEMU instruction trace
 (bytes per frame):
 
-- **`curve16`, 6212 B:** scenario `draw_curve` 3216 (with `CurveChart::draw`
-  inlined), `curve::draw_curve` 2200, `LineView::draw` 208, styled `Line`
-  draw 304, `ThickPoints::new` 192, `next_parallel` 92. The scenario's data
-  series is 2092 B and the chart value 1020 B; `curve::draw_curve` holds the
-  256-point interpolated series.
+- **`curve16`, 5260 B:** scenario `draw_curve` 3216 (with `CurveChart::draw`
+  inlined), `curve::draw_sized::<128>` 1176, `curve::draw_curve` 72,
+  `LineView::draw` 208, styled `Line` draw 304, `ThickPoints::new` 192,
+  `next_parallel` 92. The scenario's data series is 2092 B and the chart value
+  1020 B; `draw_sized` holds the interpolated series. Above 128 interpolated
+  points `draw_sized::<256>` (2200 B) takes its place.
 - **`scatter32`, 3712 B:** scenario `draw_scatter` 3192, `ScatterChart::draw`
   232, `draw_point` 112, styled `Circle` draw 144, `Scanlines::next` 32. The
   data series (2092 B) and the chart value (1064 B) are most of it.
@@ -223,15 +257,18 @@ Deepest path of each scenario at a60ec70, from a QEMU instruction trace
 
 Curve went from 7060 to 6100 B mainly with cfff549 (`curve::draw_curve`
 borrows the line chart instead of copying it; 14d456c added 72 B back), and
-all five backends gave 6100 B at a88a8e8 (rustc 1.100.1). Scatter went from
-3624 to 3696 B with cd56fcc, d0ebbd0, a5ed6ed and cebf07a.
+all five backends gave 6100 B at a88a8e8 (rustc 1.100.1). It read 6212 B at
+a60ec70 and 5260 B since e846b98 (above); the other backends were not
+re-measured after that change. Scatter went from 3624 to 3696 B with cd56fcc,
+d0ebbd0, a5ed6ed and cebf07a.
 
 #### Other chart configurations
 
 Of the gauge, heatmap, box plot, error bar, curve and `DefaultLegend` options
 tried with an uncommitted harness (e885a55, rustc 1.100.1,
 `floating-point`), none needed over 500 B more than its chart's scenario.
-`StandardLegend` built with `StandardLegendBuilder` did:
+`StandardLegend` built with `StandardLegendBuilder` did. These are the
+figures of that commit, before b98f854:
 
 | Legend, 3 line entries | with line chart, axes, grid | legend alone |
 |---|---:|---:|
@@ -239,10 +276,13 @@ tried with an uncommitted harness (e885a55, rustc 1.100.1,
 | `StandardLegend`, `new` + `add_entry` | 4080 | 2044 |
 | `StandardLegend`, `StandardLegendBuilder` | 7640 | 6568 |
 
-At that commit `legendaxesgrid` was 4368 B. The builder's frame holds four
-1532 B builder values. `StandardLegend::new` with `add_entry` draws the same
-pixels with much less stack. `src/legend/` has changed since (e6ce8eb,
-4d1b868) and these rows were not re-measured.
+At that commit `legendaxesgrid` was 4368 B. The builder's frame held four
+1532 B builder values, and `StandardLegend::new` with `add_entry` drew the
+same pixels with much less stack. b98f854 has since cut the builder's stack
+(see "Curve and `StandardLegendBuilder`, before and after" above, which has
+the current "legend alone" figures of committed scenarios; their harness
+differs from this one, so compare each only with itself). The "with line
+chart, axes, grid" column was not re-measured.
 
 #### Dashboard panel target
 
@@ -325,7 +365,7 @@ dashboard code need no change (the legend was changed later, 116ff53; see above)
 Two scenarios need more stack than the whole RAM of the 24 KiB
 (24576 B) model, and run here only because the QEMU machine has 64 KiB:
 
-| Scenario (a60ec70) | peak | draw frame | `stacked_data` frame |
+| Scenario (b89f979) | peak | draw frame | `stacked_data` frame |
 |---|---:|---:|---:|
 | `stackedline3x16` (stacked lines/area, 3 layers x 16) | 36756 | 17496 | 19224 |
 | `stackedbar3x6` (stacked bars, 3 layers x 6) | 36564 | 17304 | 19224 |
@@ -346,7 +386,7 @@ The `inplace` rows measure data filled in place with the chart kept in memory
 plan #709.
 
 Every other scenario stays under 8 KiB apart from the two `inplace` rows; the
-next largest are the curve (6212 B) and the line + grid parts scenarios (up
+next largest are the curve (5260 B) and the line + grid parts scenarios (up
 to 5048 B).
 
 Largest frames of the firmware at 016a373 (`--frames 14`, push + `sub sp` of
@@ -686,9 +726,11 @@ own values, so a per-pixel fallback cannot hide in any of them.
   per row) and 15 `draw_iter` calls with 1823 pixels (the lines); pinned per
   backend by `tests/stacked_line_backends_draw_calls.rs`, identical on all
   five backends.
-- **Curve.** Measured only. 56 `draw_iter` calls for 165 pixels at 128x64
-  (the curve is drawn through `draw_iter`); static frames: `curve::draw_curve` 2216 B (about
-  2.2 KiB at 016a373), the largest library frame on the curve path.
+- **Curve.** 56 `draw_iter` calls for 165 pixels at 128x64
+  (the curve is drawn through `draw_iter`). e846b98 sized the interpolated
+  series to the curve (6212 -> 5260 B for `curve16`); the largest library
+  frame on that path is now `curve::draw_sized::<128>`, 1176 B (2200 B for
+  `draw_sized::<256>`, used above 128 interpolated points).
 - **Heatmap, box plot.** One `fill_solid` per cell or rectangle; no
   per-pixel path.
 - **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
@@ -819,8 +861,8 @@ These were found while measuring and are not changed by this plan.
 - **Curve and line frames (#709).** The two frames named here before are
   gone: `LineChart::draw_smoothed` went from 12464 B to 264 B (328 B at 016a373) and the
   4192 B `CurveInterpolator::linear_interpolation` frame no longer exists
-  (6531b89). What is left on the curve path is `draw_curve` at 2216 B (at
-  016a373), in `curve.rs`.
+  (6531b89). The 2216 B `curve::draw_curve` frame left on the curve path at
+  016a373 was split by e846b98; see "Curve and scatter" above.
 - **Math-backend overflow sites.** The integer-math gauge scale error (a
   x1000 error at the needle and arrow-head ends, which panicked) is fixed
   by `gauge-integer-scale` (0c09897) and has its CHANGELOG line. The
