@@ -267,6 +267,10 @@ pub struct ErrorBarStyle<C: PixelColor> {
 struct PlotAxis {
     min: f32,
     max: f32,
+    /// `max - min`, computed once per axis. It can be infinite.
+    span: f32,
+    /// `len - 1` in `f32`, the offset of the last pixel.
+    last: f32,
     /// Pixel of `min`
     start: i64,
     len: u32,
@@ -285,7 +289,7 @@ impl PlotAxis {
         // overflows, all operands are divided by 4 first: at most three of them
         // are added up. An infinite operand stays infinite.
         let n = if max > min {
-            let (offset, span) = (v + e - min, max - min);
+            let (offset, span) = (v + e - min, self.span);
             if offset.is_finite() && span.is_finite() {
                 offset / span
             } else {
@@ -298,7 +302,7 @@ impl PlotAxis {
         // float-to-int cast and would overflow the sum. `f32` holds lengths up
         // to 2^24 exactly; in a longer plot the upper bound can round to a pixel
         // past the last one.
-        let mut off = (n * (self.len as f32 - 1.0)).clamp(-1.0e10, 1.0e10) as i64;
+        let mut off = (n * self.last).clamp(-1.0e10, 1.0e10) as i64;
         if n <= 1.0 && self.len > 1 << 24 {
             off = off.min(self.len as i64 - 1);
         }
@@ -388,6 +392,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             PlotAxis {
                 min: bounds.min_x,
                 max: bounds.max_x,
+                span: bounds.max_x - bounds.min_x,
+                last: area.width as f32 - 1.0,
                 start: left,
                 len: area.width,
                 down: false,
@@ -395,6 +401,8 @@ impl<C: PixelColor> ErrorBarRenderer<C> {
             PlotAxis {
                 min: bounds.min_y,
                 max: bounds.max_y,
+                span: bounds.max_y - bounds.min_y,
+                last: area.height as f32 - 1.0,
                 start: top + area.height as i64 - 1,
                 len: area.height,
                 down: true,
