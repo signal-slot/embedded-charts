@@ -1,5 +1,5 @@
 diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
-index b25a70c..32825d2 100644
+index 7ed95fd..1b0f383 100644
 --- a/src/chart/scatter.rs
 +++ b/src/chart/scatter.rs
 @@ -845,9 +845,10 @@ where
@@ -32,7 +32,7 @@ index b25a70c..32825d2 100644
          }
          if fill_radius > 0.0 {
 diff --git a/tests/aa_clipped_targets.rs b/tests/aa_clipped_targets.rs
-index b008e9a..46c7ace 100644
+index fc89f1d..b2829dc 100644
 --- a/tests/aa_clipped_targets.rs
 +++ b/tests/aa_clipped_targets.rs
 @@ -530,9 +530,9 @@ mod aa {
@@ -207,3 +207,19 @@ index 4f75c0a..6e50d76 100644
 -    assert_eq!(rgb565(12, true), (1317638501553688001, 0, 0, 0, 256));
 +    assert_eq!(rgb565(12, true), (6697432429872636681, 0, 0, 0, 384));
  }
+diff --git a/tests/scatter_mutants.rs b/tests/scatter_mutants.rs
+index 534cd9d..4aa811f 100644
+--- a/tests/scatter_mutants.rs
++++ b/tests/scatter_mutants.rs
+@@ -447,8 +447,9 @@ fn anti_aliased_borders_without_width_or_without_fill() {
+     };
+     // A border of width 0 changes nothing.
+     assert_eq!(circle(Some(0)), circle(None));
+-    // One as wide as the radius leaves no room for the fill, which is red.
+-    for width in [6, 7] {
++    // Half of the border is inside the marker: only one as wide as the marker,
++    // twice the radius, leaves no room for the fill, which is red.
++    for width in [12, 13] {
+         let covered = circle(Some(width));
+         assert!(covered.len() > 100);
+         assert!(covered.values().all(|color| color.r() == 0));
