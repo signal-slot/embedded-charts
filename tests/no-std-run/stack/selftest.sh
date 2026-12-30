@@ -2,9 +2,11 @@
 # Proves with real images that check.sh passes without a fault and fails for a
 # budget set too low, an operation missing from the output or from the budget
 # file, a changed checksum, a panic, a timeout, a failed build with an old image
-# in place, and a missing emulator.
+# in place, and a missing emulator; and that it names a budget that is looser
+# than the rule without failing.
 #
 # Usage: selftest.sh [<backend>]      (default: floating-point)
+# The cases for the rule build all five backends, whatever <backend> is.
 #
 # The faulty images are built through crate features that are off by default.
 # Every case names all FAIL lines it expects, so another failure does not count.
@@ -63,6 +65,60 @@ if [ "$fails" -ne 0 ]; then
     echo "== the check fails without a fault, so the other cases would prove nothing"
     exit 1
 fi
+
+# expect_notes <name> <note...>: the "note:" lines of that case are exactly
+# these, in this order.
+expect_notes() {
+    local name=$1 got want
+    shift
+    got=$(grep '^note:' "$dir/$name.out") || got=''
+    want=$([ "$#" -eq 0 ] || printf '%s\n' "$@")
+    if [ "$got" != "$want" ]; then
+        echo "FAIL $name: wanted these notes:"
+        printf '     | %s\n' "${want:-(none)}"
+        echo "     got:"
+        printf '     | %s\n' "${got:-(none)}"
+        fails=$((fails + 1))
+    else
+        [ -z "$got" ] || printf '       %s\n' "$@"
+    fi
+}
+
+# Budgets exactly by the rule of README.md, from a run of all five backends:
+# no note. Then `line` one step of 8 above it and `pie` far above: both are
+# named, and the check still passes. The committed budgets are not used, so that
+# an improvement in src/ cannot fail these cases.
+all=(floating-point integer-math fixed-point libm-math cordic-math)
+expect all-backends 0 -- bash "$here/check.sh" "${all[@]}"
+if [ "$fails" -ne 0 ]; then
+    echo "== the check fails with all backends, so the other cases would prove nothing"
+    exit 1
+fi
+for b in "${all[@]}"; do cat "$here/target/$b/"{"$arm","$riscv"}.values; done |
+    awk '$2 > max[$1] { max[$1] = $2 }
+        END { for (o in max) {
+            v = max[o]; r = int((v * 11 + 9) / 10); if (r < v + 128) r = v + 128
+            print o, int((r + 7) / 8) * 8, v } }' | sort >"$dir/peaks.txt"
+awk '{ print $1, $2 }' "$dir/peaks.txt" >"$dir/exact.txt"
+expect budgets-by-the-rule 0 -- bash "$here/check.sh" --budgets "$dir/exact.txt" "${all[@]}"
+expect_notes budgets-by-the-rule
+
+read -r line_rule line_peak < <(awk '$1 == "line" { print $2, $3 }' "$dir/peaks.txt")
+read -r pie_rule pie_peak < <(awk '$1 == "pie" { print $2, $3 }' "$dir/peaks.txt")
+awk -v line="$((line_rule + 8))" -v pie="$((pie_rule * 3))" \
+    '$1 == "line" { $2 = line } $1 == "pie" { $2 = pie } { print }' "$dir/exact.txt" >"$dir/loose.txt"
+expect loose-budget 0 -- bash "$here/check.sh" --budgets "$dir/loose.txt" "${all[@]}"
+# The rows are in the order of the budget file, which is sorted here.
+note() { echo "note: $1: the budget of $2 bytes is above the $3 that the rule gives for the largest value, $4"; }
+expect_notes loose-budget \
+    "$(note line "$((line_rule + 8))" "$line_rule" "$line_peak")" \
+    "$(note pie "$((pie_rule * 3))" "$pie_rule" "$pie_peak")"
+
+# With one backend the rule is not known: only the far looser budget is named.
+expect loose-budget-one-backend 0 -- check --budgets "$dir/loose.txt"
+pie_one=$(sort -k2n "$here/target/$backend/"{"$arm","$riscv"}.values | awk '$1 == "pie" { v = $2 } END { print v }')
+expect_notes loose-budget-one-backend \
+    "note: pie: the budget of $((pie_rule * 3)) bytes is far above the largest value of this run, $pie_one"
 
 # The budget of `line` one byte below the larger value; that of `pie` equal to
 # it, which is still allowed.

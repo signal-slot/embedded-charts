@@ -53,7 +53,7 @@ image panics if less than 1 KiB of the region is left. No interrupt is enabled.
 - Every figure includes the call itself (`empty` below).
 - Space that is reserved but never written is not seen.
 - The profile in `Cargo.toml` is part of the measurement: with
-  `codegen-units = 16`, cargo's default, some figures are up to 2 KB higher. The
+  `codegen-units = 16`, cargo's default, some figures are up to 1.6 KB higher. The
   script clears `RUSTFLAGS` and the `CARGO_PROFILE_*` variables.
 
 Each image first measures functions of known depth, and the script checks them:
@@ -82,15 +82,19 @@ bash tests/no-std-run/stack/check.sh floating-point integer-math fixed-point lib
 ```
 
 - **Lower** it when a change has reduced the use, so that the gain cannot be lost
-  unnoticed. The script prints a note when a budget is far above the largest
-  value; it does not fail.
+  unnoticed. With all five backends the script prints a `note:` line for every
+  budget that is above what the rule gives; with fewer, the largest value is not
+  known, and only a budget far above it (more than 1.25 times plus 256 bytes) is
+  named. Neither changes the exit status, so that an improvement in `src/` does
+  not fail the check.
 - **Raise** it only when the extra stack is wanted, and say why in the commit.
 - A new operation needs an entry in `OPS` and a line in `budgets.txt`; the check
   fails while one of them is missing.
 
-The budgets were measured with rustc 1.100.1. They hold for
-current stable Rust: with 1.88.0 the checksums also match, but the gauge (3204
-bytes), the dashboard (3340) and the line chart with axes, grid and legend (3048)
+The budgets follow from figures measured with rustc 1.101.0 on main commit
+`b89f979`; 1.100.1 gives the same results of the rule there. They hold for
+current stable Rust: with 1.88.0 the checksums also match, but the gauge (2676
+bytes), the dashboard (4388) and the line chart with axes, grid and legend (2776)
 need more than their budgets.
 
 ## Self-test
@@ -101,9 +105,13 @@ file, a budget without an operation, a changed checksum, a panic, a timeout, a
 failed build with an old image in place, and a missing emulator. The faulty
 images are built through the features `fault-*`, which are off by default.
 
+It also runs all five backends to show that budgets exactly by the rule give no
+note, that a budget 8 bytes above it and one far above it are named while the
+check passes, and that with one backend only the second is named.
+
 ## Run time
 
-On 4 cores: about 40 seconds for the three default backends after a clean, 80 to
-115 seconds for all five, under a second when nothing has to be built, and about
-30 seconds for the self-test with the programs already built. The emulator needs
-less than 0.2 seconds per target and backend.
+On 4 cores: 40 to 70 seconds for the three default backends after a clean, 80 to
+165 seconds for all five, about 2 seconds or less when nothing has to be built,
+and 30 to 55 seconds for the self-test with the programs of all five backends
+already built. The emulator needs less than 1 second per target and backend.
