@@ -492,6 +492,14 @@ where
             .arc_style
             .background_width
             .max(self.style.arc_style.value_width) as i32;
+        // A local of its own: inside `ArcPoints` the compiler builds it twice
+        // and copies it.
+        let mut offsets = [ArcPoints::EMPTY; MAX_ARC_POINTS];
+        let mut points = ArcPoints {
+            center,
+            radius,
+            offsets: &mut offsets,
+        };
         let (mut first, mut last);
         if ACCURATE_TRIG {
             let reach = (radius + radius / 16) as i32 + width + 4;
@@ -502,12 +510,14 @@ where
             // rows from the end points themselves.
             first = i32::MAX;
             last = i32::MIN;
+            let mut slot = 0;
             for index in 0..=strokes {
                 if let Some(stroke) = self.arc_stroke(index) {
                     for k in 0..=stroke.segments {
-                        let y = stroke.point(center, radius, k).y;
+                        let y = points.get(&stroke, k, slot).y;
                         first = first.min(y - width - 2);
                         last = last.max(y + width + 2);
+                        slot += 1;
                     }
                 }
             }
@@ -535,8 +545,9 @@ where
                 ),
                 columns,
             };
+            let mut slot = 0;
             for index in 0..=strokes {
-                self.arc_stroke_band(index, center, &band, &mut cache, target)?;
+                self.arc_stroke_band(index, &band, (&mut points, &mut slot), &mut cache, target)?;
             }
             // Runs on the band's last row are kept back, to grow into the
             // next band where its first rows repeat them.
@@ -555,6 +566,9 @@ where
 
     /// Put the pixels of stroke `index` that fall into `band` into `cache`.
     ///
+    /// `slot` is the place of the stroke's first point in `points`; it is
+    /// moved on to the next stroke's.
+    ///
     /// Inlined into [`Self::draw_arc_segments`]: as a frame of its own it
     /// would sit with its saved registers and arguments between the band
     /// cache and the rasteriser, at the deepest point of the gauge's stack.
@@ -562,23 +576,31 @@ where
     fn arc_stroke_band<D>(
         &self,
         index: usize,
-        center: Point,
         band: &ArcBandRows,
+        (points, slot): (&mut ArcPoints, &mut u32),
         cache: &mut BandCache,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        let Some(mut stroke) = self.arc_stroke(index).filter(|stroke| stroke.width > 0) else {
+        let Some(mut stroke) = self.arc_stroke(index) else {
             return Ok(());
         };
-        let radius = self.style.arc_style.radius;
+        // Places of the stroke's first and last point. Merging the segments
+        // below changes the last point's number, not its place.
+        let first_slot = *slot;
+        let last_slot = first_slot + stroke.segments;
+        *slot = last_slot + 1;
+        if stroke.width == 0 {
+            return Ok(());
+        }
+        let ArcPoints { center, radius, .. } = *points;
         // On a small ring a zone about a pixel long has several segments, each
         // shorter than a pixel: draw it as one, for `across_the_ring` to turn.
         if !stroke.background && radius < 24 && (2..=20).contains(&stroke.segments) {
-            let a = stroke.point(center, radius, 0);
-            let b = stroke.point(center, radius, stroke.segments);
+            let a = points.get(&stroke, 0, first_slot);
+            let b = points.get(&stroke, stroke.segments, last_slot);
             if a == b || across_the_ring(center, a, b) != b {
                 stroke.step *= stroke.segments as f32;
                 stroke.segments = 1;
@@ -593,10 +615,11 @@ where
 
         let mut mask = [0u32; BAND_ROWS];
         let mut i = 0;
-        let mut a = stroke.point(center, radius, 0);
+        let mut a = points.get(&stroke, 0, first_slot);
         while i < stroke.segments {
             let j = (i + group).min(stroke.segments);
-            let mut b = stroke.point(center, radius, j);
+            let last = j == stroke.segments;
+            let mut b = points.get(&stroke, j, if last { last_slot } else { first_slot + j });
             if stroke.segments == 1 {
                 b = across_the_ring(center, a, b);
             }
@@ -606,7 +629,7 @@ where
                     let q = if k == j {
                         b
                     } else {
-                        stroke.point(center, radius, k)
+                        points.get(&stroke, k, first_slot + k)
                     };
                     if band.reached(p, q, segment_margin) {
                         self.arc_segment_band(
@@ -1488,6 +1511,10 @@ const MAX_SEGMENT_STEP: f32 = 30.0;
 /// a whole turn each.
 const MAX_ARC_SEGMENTS: u32 = 60 + 8 * 120;
 
+/// Arc end points an [`ArcPoints`] keeps, 4 bytes each: the default gauge has
+/// 124 (61 of the background and 63 of its three zones).
+const MAX_ARC_POINTS: usize = 128;
+
 /// Columns of the mask that collects one line segment's pixels.
 const MASK_COLUMNS: u32 = 32;
 
@@ -1579,6 +1606,45 @@ impl ArcStroke {
         }
         // `step` is finite; a tiny or zero step gives the upper limit.
         ((30.0 / self.step.abs()) as u32).clamp(1, 16)
+    }
+}
+
+/// The end points of a gauge's arcs, kept from band to band: each costs a
+/// sine and a cosine, in software on a Cortex-M.
+///
+/// The points of all strokes are numbered through in drawing order (their
+/// slots) and computed when first asked for. Those from slot
+/// [`MAX_ARC_POINTS`] on, or too far out for `i16`, are computed every time.
+struct ArcPoints<'a> {
+    center: Point,
+    radius: u32,
+    /// Offsets from the centre by slot, [`Self::EMPTY`] where not known.
+    offsets: &'a mut [(i16, i16); MAX_ARC_POINTS],
+}
+
+impl ArcPoints<'_> {
+    /// Not an offset that is kept.
+    const EMPTY: (i16, i16) = (i16::MIN, i16::MIN);
+
+    /// End point `k` of `stroke`, which is the one with number `slot`.
+    ///
+    /// Not inlined, as [`ArcStroke::point`].
+    #[inline(never)]
+    fn get(&mut self, stroke: &ArcStroke, k: u32, slot: u32) -> Point {
+        let kept = self.offsets.get_mut(slot as usize);
+        if let Some(&mut (x, y)) = kept {
+            if (x, y) != Self::EMPTY {
+                return self.center + Point::new(x.into(), y.into());
+            }
+        }
+        let point = stroke.point(self.center, self.radius, k);
+        let offset = point - self.center;
+        if let (Some(kept), Ok(x), Ok(y)) = (kept, i16::try_from(offset.x), i16::try_from(offset.y))
+        {
+            // Were this `EMPTY` itself, the point would be computed again.
+            *kept = (x, y);
+        }
+        point
     }
 }
 
