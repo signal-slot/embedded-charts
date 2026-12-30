@@ -1,0 +1,164 @@
+# Flash size limits of scripts/flash_size_check.sh --check, in bytes as in the
+# table of the script (.text + .rodata + .data, empty program subtracted).
+#
+# A "toolchain" line holds the full output of `rustc -V`; the limits after it,
+# up to the next such line, apply to that rustc only. The listed ones are
+# 1.101.0, the stable toolchain active in the repository when they were
+# measured, and 1.88.0, the MSRV. Each other line is
+# "PROGRAM:TARGET:OPT BYTES", as in --max.
+#
+# Headroom rule: each limit is the measured size plus 128 bytes, the same for
+# every cell. It is room for the small shifts a change in unrelated code, a
+# dependency in Cargo.lock or the path of the checkout makes (a path 135
+# characters longer moved cells by at most 4 bytes), while an increase of a few
+# hundred bytes is reported even in the smallest program.
+#
+# To update the limits, see the header of scripts/flash_size_check.sh.
+
+toolchain rustc 1.101.0 (4fe83d837 2026-12-22)
+line:thumbv6m-none-eabi:s 6868  # measured 6740
+line:thumbv6m-none-eabi:z 7056  # measured 6928
+line:thumbv7em-none-eabihf:s 4480  # measured 4352
+line:thumbv7em-none-eabihf:z 4912  # measured 4784
+line-twice:thumbv6m-none-eabi:s 31624  # measured 31496
+line-twice:thumbv6m-none-eabi:z 29888  # measured 29760
+line-twice:thumbv7em-none-eabihf:s 27232  # measured 27104
+line-twice:thumbv7em-none-eabihf:z 25720  # measured 25592
+bar:thumbv6m-none-eabi:s 5368  # measured 5240
+bar:thumbv6m-none-eabi:z 5756  # measured 5628
+bar:thumbv7em-none-eabihf:s 3056  # measured 2928
+bar:thumbv7em-none-eabihf:z 3564  # measured 3436
+line-bar-pie:thumbv6m-none-eabi:s 14724  # measured 14596
+line-bar-pie:thumbv6m-none-eabi:z 15000  # measured 14872
+line-bar-pie:thumbv7em-none-eabihf:s 11504  # measured 11376
+line-bar-pie:thumbv7em-none-eabihf:z 12120  # measured 11992
+scatter:thumbv6m-none-eabi:s 5504  # measured 5376
+scatter:thumbv6m-none-eabi:z 32520  # measured 32392
+scatter:thumbv7em-none-eabihf:s 3536  # measured 3408
+scatter:thumbv7em-none-eabihf:z 28788  # measured 28660
+gauge:thumbv6m-none-eabi:s 16608  # measured 16480
+gauge:thumbv6m-none-eabi:z 16140  # measured 16012
+gauge:thumbv7em-none-eabihf:s 13088  # measured 12960
+gauge:thumbv7em-none-eabihf:z 12852  # measured 12724
+line-gauge:thumbv6m-none-eabi:s 20336  # measured 20208
+line-gauge:thumbv6m-none-eabi:z 30892  # measured 30764
+line-gauge:thumbv7em-none-eabihf:s 16476  # measured 16348
+line-gauge:thumbv7em-none-eabihf:z 26908  # measured 26780
+line-scatter:thumbv6m-none-eabi:s 10052  # measured 9924
+line-scatter:thumbv6m-none-eabi:z 37780  # measured 37652
+line-scatter:thumbv7em-none-eabihf:s 7464  # measured 7336
+line-scatter:thumbv7em-none-eabihf:z 34060  # measured 33932
+curve:thumbv6m-none-eabi:s 33292  # measured 33164
+curve:thumbv6m-none-eabi:z 30896  # measured 30768
+curve:thumbv7em-none-eabihf:s 28928  # measured 28800
+curve:thumbv7em-none-eabihf:z 26740  # measured 26612
+stacked-bar:thumbv6m-none-eabi:s 5448  # measured 5320
+stacked-bar:thumbv6m-none-eabi:z 5724  # measured 5596
+stacked-bar:thumbv7em-none-eabihf:s 3020  # measured 2892
+stacked-bar:thumbv7em-none-eabihf:z 3444  # measured 3316
+stacked-line:thumbv6m-none-eabi:s 10132  # measured 10004
+stacked-line:thumbv6m-none-eabi:z 9772  # measured 9644
+stacked-line:thumbv7em-none-eabihf:s 7900  # measured 7772
+stacked-line:thumbv7em-none-eabihf:z 7440  # measured 7312
+heatmap:thumbv6m-none-eabi:s 3796  # measured 3668
+heatmap:thumbv6m-none-eabi:z 3868  # measured 3740
+heatmap:thumbv7em-none-eabihf:s 2312  # measured 2184
+heatmap:thumbv7em-none-eabihf:z 2380  # measured 2252
+box-plot:thumbv6m-none-eabi:s 5908  # measured 5780
+box-plot:thumbv6m-none-eabi:z 6056  # measured 5928
+box-plot:thumbv7em-none-eabihf:s 3532  # measured 3404
+box-plot:thumbv7em-none-eabihf:z 3560  # measured 3432
+error-bar:thumbv6m-none-eabi:s 6032  # measured 5904
+error-bar:thumbv6m-none-eabi:z 6200  # measured 6072
+error-bar:thumbv7em-none-eabihf:s 4004  # measured 3876
+error-bar:thumbv7em-none-eabihf:z 4172  # measured 4044
+line-aa:thumbv6m-none-eabi:s 9424  # measured 9296
+line-aa:thumbv6m-none-eabi:z 9464  # measured 9336
+line-aa:thumbv7em-none-eabihf:s 7540  # measured 7412
+line-aa:thumbv7em-none-eabihf:z 7228  # measured 7100
+line-axes:thumbv6m-none-eabi:s 16644  # measured 16516
+line-axes:thumbv6m-none-eabi:z 17240  # measured 17112
+line-axes:thumbv7em-none-eabihf:s 13172  # measured 13044
+line-axes:thumbv7em-none-eabihf:z 13688  # measured 13560
+legend:thumbv6m-none-eabi:s 10080  # measured 9952
+legend:thumbv6m-none-eabi:z 10168  # measured 10040
+legend:thumbv7em-none-eabihf:s 9744  # measured 9616
+legend:thumbv7em-none-eabihf:z 10972  # measured 10844
+compact-legend:thumbv6m-none-eabi:s 9688  # measured 9560
+compact-legend:thumbv6m-none-eabi:z 9656  # measured 9528
+compact-legend:thumbv7em-none-eabihf:s 9360  # measured 9232
+compact-legend:thumbv7em-none-eabihf:z 10460  # measured 10332
+
+toolchain rustc 1.88.0 (6b00bc388 2025-06-23)
+line:thumbv6m-none-eabi:s 7004  # measured 6876
+line:thumbv6m-none-eabi:z 7312  # measured 7184
+line:thumbv7em-none-eabihf:s 4588  # measured 4460
+line:thumbv7em-none-eabihf:z 5068  # measured 4940
+line-twice:thumbv6m-none-eabi:s 32676  # measured 32548
+line-twice:thumbv6m-none-eabi:z 30892  # measured 30764
+line-twice:thumbv7em-none-eabihf:s 27860  # measured 27732
+line-twice:thumbv7em-none-eabihf:z 26272  # measured 26144
+bar:thumbv6m-none-eabi:s 5660  # measured 5532
+bar:thumbv6m-none-eabi:z 9112  # measured 8984
+bar:thumbv7em-none-eabihf:s 3180  # measured 3052
+bar:thumbv7em-none-eabihf:z 6668  # measured 6540
+line-bar-pie:thumbv6m-none-eabi:s 43380  # measured 43252
+line-bar-pie:thumbv6m-none-eabi:z 19640  # measured 19512
+line-bar-pie:thumbv7em-none-eabihf:s 38828  # measured 38700
+line-bar-pie:thumbv7em-none-eabihf:z 16320  # measured 16192
+scatter:thumbv6m-none-eabi:s 10476  # measured 10348
+scatter:thumbv6m-none-eabi:z 33440  # measured 33312
+scatter:thumbv7em-none-eabihf:s 8336  # measured 8208
+scatter:thumbv7em-none-eabihf:z 29172  # measured 29044
+gauge:thumbv6m-none-eabi:s 16952  # measured 16824
+gauge:thumbv6m-none-eabi:z 16672  # measured 16544
+gauge:thumbv7em-none-eabihf:s 13308  # measured 13180
+gauge:thumbv7em-none-eabihf:z 13136  # measured 13008
+line-gauge:thumbv6m-none-eabi:s 45296  # measured 45168
+line-gauge:thumbv6m-none-eabi:z 43280  # measured 43152
+line-gauge:thumbv7em-none-eabihf:s 39612  # measured 39484
+line-gauge:thumbv7em-none-eabihf:z 37732  # measured 37604
+line-scatter:thumbv6m-none-eabi:s 23368  # measured 23240
+line-scatter:thumbv6m-none-eabi:z 43800  # measured 43672
+line-scatter:thumbv7em-none-eabihf:s 19460  # measured 19332
+line-scatter:thumbv7em-none-eabihf:z 38668  # measured 38540
+curve:thumbv6m-none-eabi:s 34120  # measured 33992
+curve:thumbv6m-none-eabi:z 31668  # measured 31540
+curve:thumbv7em-none-eabihf:s 29368  # measured 29240
+curve:thumbv7em-none-eabihf:z 27172  # measured 27044
+stacked-bar:thumbv6m-none-eabi:s 5692  # measured 5564
+stacked-bar:thumbv6m-none-eabi:z 5964  # measured 5836
+stacked-bar:thumbv7em-none-eabihf:s 3092  # measured 2964
+stacked-bar:thumbv7em-none-eabihf:z 3476  # measured 3348
+stacked-line:thumbv6m-none-eabi:s 10404  # measured 10276
+stacked-line:thumbv6m-none-eabi:z 10232  # measured 10104
+stacked-line:thumbv7em-none-eabihf:s 8096  # measured 7968
+stacked-line:thumbv7em-none-eabihf:z 7672  # measured 7544
+heatmap:thumbv6m-none-eabi:s 4504  # measured 4376
+heatmap:thumbv6m-none-eabi:z 4464  # measured 4336
+heatmap:thumbv7em-none-eabihf:s 2944  # measured 2816
+heatmap:thumbv7em-none-eabihf:z 2928  # measured 2800
+box-plot:thumbv6m-none-eabi:s 6228  # measured 6100
+box-plot:thumbv6m-none-eabi:z 6784  # measured 6656
+box-plot:thumbv7em-none-eabihf:s 3600  # measured 3472
+box-plot:thumbv7em-none-eabihf:z 4024  # measured 3896
+error-bar:thumbv6m-none-eabi:s 6204  # measured 6076
+error-bar:thumbv6m-none-eabi:z 6464  # measured 6336
+error-bar:thumbv7em-none-eabihf:s 4044  # measured 3916
+error-bar:thumbv7em-none-eabihf:z 4240  # measured 4112
+line-aa:thumbv6m-none-eabi:s 9636  # measured 9508
+line-aa:thumbv6m-none-eabi:z 45336  # measured 45208
+line-aa:thumbv7em-none-eabihf:s 7420  # measured 7292
+line-aa:thumbv7em-none-eabihf:z 39992  # measured 39864
+line-axes:thumbv6m-none-eabi:s 20360  # measured 20232
+line-axes:thumbv6m-none-eabi:z 21316  # measured 21188
+line-axes:thumbv7em-none-eabihf:s 16568  # measured 16440
+line-axes:thumbv7em-none-eabihf:z 17356  # measured 17228
+legend:thumbv6m-none-eabi:s 11020  # measured 10892
+legend:thumbv6m-none-eabi:z 10784  # measured 10656
+legend:thumbv7em-none-eabihf:s 10412  # measured 10284
+legend:thumbv7em-none-eabihf:z 11376  # measured 11248
+compact-legend:thumbv6m-none-eabi:s 10524  # measured 10396
+compact-legend:thumbv6m-none-eabi:z 10416  # measured 10288
+compact-legend:thumbv7em-none-eabihf:s 10012  # measured 9884
+compact-legend:thumbv7em-none-eabihf:z 11104  # measured 10976

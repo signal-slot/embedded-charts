@@ -1,7 +1,7 @@
 #!/bin/bash
-# Flash size of small chart programs, with optional limits.
+# Flash size of small chart programs, with stored or hand-written limits.
 #
-# Usage: scripts/flash_size_check.sh [--toolchain NAME]
+# Usage: scripts/flash_size_check.sh [--toolchain NAME] [--check]
 #            [--max PROGRAM[:TARGET:OPT]=BYTES]...
 #
 # Generates the programs below in a temporary directory under ${TMPDIR:-target}
@@ -53,6 +53,9 @@
 #
 #   --toolchain NAME     build with this rustup toolchain, for example 1.88.0
 #                        (default: the toolchain active in the repository)
+#   --check              fail if a program is larger than its limit in
+#                        scripts/flash_size_limits.txt for this rustc (see
+#                        below)
 #   --max PROGRAM=BYTES  fail if PROGRAM is larger than BYTES on any target or
 #                        opt-level. BYTES is compared with the table values
 #                        (empty program subtracted). May be repeated.
@@ -63,24 +66,46 @@
 #                        one.
 #   -h, --help           show this help
 #
-# Without --max the script only reports and exits 0 when everything builds.
+# Without --check and --max the script only reports and exits 0 when everything
+# builds.
 #
-# Setting limits: a limit belongs to one program, target, opt-level and
-# toolchain. The sizes of one program differ several times over between these (a
-# scatter chart is a few KB in one build and tens of KB in another), so one limit
-# taken from the largest value hides growth in the smaller builds. Run the script
-# without --max with each toolchain you care about, take each table cell, add
-# some headroom for compiler updates and pass it with that toolchain, for example
+# Limits: a limit belongs to one program, target, opt-level and toolchain. The
+# sizes of one program differ several times over between these (a scatter chart
+# is a few KB in one build and tens of KB in another), so one limit taken from
+# the largest value hides growth in the smaller builds.
 #
-#   scripts/flash_size_check.sh --toolchain 1.88.0 \
-#       --max line:thumbv6m-none-eabi:s=BYTES \
-#       --max line:thumbv6m-none-eabi:z=BYTES
+# --check reads scripts/flash_size_limits.txt, which holds those limits for the
+# exact rustc versions it names. It prints every mismatch to stderr, after the
+# table, and exits 1 when
+#   - a program is larger than its limit (both numbers are printed),
+#   - a program has no limit for a target, opt-level and toolchain listed in the
+#     file (checked for every listed toolchain, not only the one in use),
+#   - the file names a program, target or opt-level that the script does not
+#     have, or has a line it cannot read or a second limit for one cell.
+# When the file has no limits for the rustc in use, it exits 2 before building.
 #
-# No limits are built in.
+# --check and --max combine: both are checked, all failures of both are printed
+# and any one of them makes the script exit 1. A --max never raises or replaces
+# a stored limit.
 #
-# Exit status: 0 success, 1 a program is over its limit, 2 wrong usage, a
-# missing tool, a cargo configuration with release settings that cannot be
-# overridden or a work directory that cannot be set up; a failed build exits with cargo's status.
+# Refreshing the limits after an intended change: run the script without --check
+# with each toolchain in the file,
+#
+#   scripts/flash_size_check.sh
+#   scripts/flash_size_check.sh --toolchain 1.88.0
+#
+# and for each cell that changed on purpose write the new size plus the headroom
+# stated in the file, with the size in its "# measured" comment. A new program
+# needs a line for every target, opt-level and toolchain. When the stable
+# toolchain moves to a new version, --check refuses it until its section is
+# replaced: measure every cell with it and change the "toolchain" line to the
+# output of `rustc -V`. Run --check with each toolchain afterwards.
+#
+# Exit status: 0 success, 1 a program is over its limit or --check found another
+# mismatch with the limits file, 2 wrong usage, a missing tool, an unreadable
+# limits file or one without limits for the rustc in use, a cargo configuration
+# with release settings that cannot be overridden or a work directory that
+# cannot be set up; a failed build exits with cargo's status.
 #
 # Each toolchain needs both targets and llvm-size:
 #   rustup target add --toolchain NAME thumbv6m-none-eabi thumbv7em-none-eabihf
@@ -91,6 +116,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+limits="$repo_root/scripts/flash_size_limits.txt"
 targets=(thumbv6m-none-eabi thumbv7em-none-eabihf)
 opts=(s z)
 programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter
@@ -103,6 +129,7 @@ max_names=()
 max_targets=()
 max_opts=()
 max_bytes=()
+check=""
 
 usage_error() {
     echo "error: $*" >&2
@@ -160,6 +187,10 @@ while [ $# -gt 0 ]; do
             add_max "${1#--max=}"
             shift
             ;;
+        --check)
+            check=1
+            shift
+            ;;
         -h | --help)
             awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
             exit 0
@@ -190,6 +221,62 @@ for tool in cargo rustc; do
     command -v "$tool" >/dev/null 2>&1 || usage_error "'$tool' not found on PATH"
 done
 rustc_version="$(rustc -V)" || usage_error "cannot run rustc (is the toolchain installed?)"
+
+# read_limits: fills `limit` ("RUSTC_VERSION|PROGRAM:TARGET:OPT" to bytes) and
+# `limit_versions` from the limits file, and `limit_errors` with its mistakes.
+declare -A limit
+limit_versions=()
+limit_errors=()
+read_limits() {
+    local line number=0 version="" key bytes rest program target opt where
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        where="${limits##*/} line $number"
+        read -r key bytes rest <<<"${line%%#*}" || true
+        [ -n "$key" ] || continue
+        if [ "$key" = toolchain ] && [ -n "$bytes" ]; then
+            version="$bytes${rest:+ $rest}"
+            if contains "$version" "${limit_versions[@]}"; then
+                limit_errors+=("$where: toolchain $version is listed twice")
+            else
+                limit_versions+=("$version")
+            fi
+            continue
+        fi
+        if [ -n "$rest" ] || ! [[ "$key" =~ ^([^:]+):([^:]+):([^:]+)$ && "$bytes" =~ ^[0-9]{1,9}$ ]]; then
+            limit_errors+=("$where is not \"PROGRAM:TARGET:OPT BYTES\" or \"toolchain RUSTC_VERSION\"")
+            continue
+        fi
+        IFS=: read -r program target opt <<<"$key"
+        contains "$program" "${programs[@]}" ||
+            limit_errors+=("$where: unknown program '$program'")
+        contains "$target" "${targets[@]}" ||
+            limit_errors+=("$where: unknown target '$target'")
+        contains "$opt" "${opts[@]}" ||
+            limit_errors+=("$where: unknown opt-level '$opt'")
+        if [ -z "$version" ]; then
+            limit_errors+=("$where: a limit before the first \"toolchain\" line")
+        elif [ -n "${limit["$version|$key"]-}" ]; then
+            limit_errors+=("$where: $key has more than one limit for $version")
+        else
+            limit["$version|$key"]=$((10#$bytes))
+        fi
+    done <"$limits"
+}
+
+# Checked before the build, which takes a while.
+if [ -n "$check" ]; then
+    [ -f "$limits" ] && [ -r "$limits" ] || usage_error "--check cannot read $limits"
+    read_limits
+    if ! contains "$rustc_version" "${limit_versions[@]}"; then
+        # The mistakes of the file may be the reason, so they are shown too.
+        for message in "${limit_errors[@]}"; do
+            echo "FAIL: $message" >&2
+        done
+        listed="$(printf '%s, ' "${limit_versions[@]}")"
+        usage_error "--check has no limits for $rustc_version in $limits (it has: ${listed%, })"
+    fi
+fi
 
 size_tool=""
 for cand in "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-size; do
@@ -825,4 +912,26 @@ for i in "${!max_names[@]}"; do
         done
     done
 done
+if [ -n "$check" ]; then
+    for message in "${limit_errors[@]}"; do
+        echo "FAIL: $message" >&2
+        status=1
+    done
+    for version in "${limit_versions[@]}"; do
+        for p in "${programs[@]}"; do
+            for target in "${targets[@]}"; do
+                for opt in "${opts[@]}"; do
+                    bytes="${limit["$version|$p:$target:$opt"]-}"
+                    if [ -z "$bytes" ]; then
+                        echo "FAIL: $p has no limit on $target at opt-level $opt for $version" >&2
+                        status=1
+                    elif [ "$version" = "$rustc_version" ] && [ "${size["$p $target $opt"]}" -gt "$bytes" ]; then
+                        echo "FAIL: $p is ${size["$p $target $opt"]} bytes on $target at opt-level $opt, limit $bytes (${limits##*/})" >&2
+                        status=1
+                    fi
+                done
+            done
+        done
+    done
+fi
 exit "$status"
