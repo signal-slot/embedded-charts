@@ -537,6 +537,49 @@ where
     Ok(())
 }
 
+/// One direction of a grid: the area, and the part of it that can be seen
+struct GridAxis {
+    start: i64,
+    /// First and last visible coordinate; `low > high` if nothing is visible
+    low: i64,
+    high: i64,
+}
+
+impl GridAxis {
+    fn new(start: i32, size: u32, target: i32, target_size: u32, margin: i64) -> Self {
+        let (start, target) = (i64::from(start), i64::from(target));
+        let target_end = target + i64::from(target_size) - 1;
+        Self {
+            start,
+            low: start.max(target - margin).max(i64::from(i32::MIN)),
+            high: (start + i64::from(size))
+                .min(target_end + margin)
+                .min(i64::from(i32::MAX)),
+        }
+    }
+
+    fn visible(&self) -> Option<(i32, i32)> {
+        (self.low <= self.high).then_some((self.low as i32, self.high as i32))
+    }
+
+    /// Pixels of the area before the first visible one
+    fn skipped(&self) -> u64 {
+        (self.low - self.start).unsigned_abs()
+    }
+
+    /// The visible grid lines that are `spacing` apart, none for a spacing of 0
+    fn lines(&self, spacing: u32) -> impl Iterator<Item = i32> {
+        let spacing = i64::from(spacing);
+        // `low` is not before `start`, so this rounds up to the next line.
+        let first = (spacing > 0)
+            .then(|| self.start + (self.low - self.start + spacing - 1) / spacing * spacing);
+        let high = self.high;
+        core::iter::successors(first, move |line| Some(line + spacing))
+            .take_while(move |line| *line <= high)
+            .map(|line| line as i32)
+    }
+}
+
 /// Main renderer for chart components
 pub struct ChartRenderer;
 
@@ -772,6 +815,12 @@ impl ChartRenderer {
     }
 
     /// Draw a grid
+    ///
+    /// Vertical lines are `grid_spacing.width` apart, starting at the left edge
+    /// of `area`, and horizontal lines `grid_spacing.height` apart, starting at
+    /// the top. A spacing of 0 draws no lines in that direction. Lines and parts
+    /// of lines that are off the target are skipped, so any `area` and spacing
+    /// can be given.
     pub fn draw_grid<C, D>(
         area: Rectangle,
         grid_spacing: Size,
@@ -782,22 +831,54 @@ impl ChartRenderer {
         C: PixelColor,
         D: DrawTarget<Color = C>,
     {
+        let bounds = target.bounding_box();
+        if bounds.is_zero_sized() {
+            return Ok(());
+        }
+        let dashes = Dashes::new(style.pattern, style.width).filter(|_| style.width > 0);
+        // A line this far outside of the target does not reach into it.
+        let margin = i64::from(style.width) + 1;
+        let x = GridAxis::new(
+            area.top_left.x,
+            area.size.width,
+            bounds.top_left.x,
+            bounds.size.width,
+            margin,
+        );
+        let y = GridAxis::new(
+            area.top_left.y,
+            area.size.height,
+            bounds.top_left.y,
+            bounds.size.height,
+            margin,
+        );
+        let mut draw = |start: Point, end: Point, skipped: u64| match dashes {
+            // The pattern starts at the edge of `area`, seen or not.
+            Some(dashes) => draw_patterned_line(start, end, style, dashes, skipped, target)
+                .map_err(|_| RenderError::DrawingFailed),
+            None => Self::draw_line(start, end, style, target),
+        };
+
         // Draw vertical lines
-        let mut x = area.top_left.x;
-        while x <= area.top_left.x + area.size.width as i32 {
-            let start = Point::new(x, area.top_left.y);
-            let end = Point::new(x, area.top_left.y + area.size.height as i32);
-            Self::draw_line(start, end, style, target)?;
-            x += grid_spacing.width as i32;
+        if let Some((top, bottom)) = y.visible() {
+            for line_x in x.lines(grid_spacing.width) {
+                draw(
+                    Point::new(line_x, top),
+                    Point::new(line_x, bottom),
+                    y.skipped(),
+                )?;
+            }
         }
 
         // Draw horizontal lines
-        let mut y = area.top_left.y;
-        while y <= area.top_left.y + area.size.height as i32 {
-            let start = Point::new(area.top_left.x, y);
-            let end = Point::new(area.top_left.x + area.size.width as i32, y);
-            Self::draw_line(start, end, style, target)?;
-            y += grid_spacing.height as i32;
+        if let Some((left, right)) = x.visible() {
+            for line_y in y.lines(grid_spacing.height) {
+                draw(
+                    Point::new(left, line_y),
+                    Point::new(right, line_y),
+                    x.skipped(),
+                )?;
+            }
         }
 
         Ok(())
