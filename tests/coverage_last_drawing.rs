@@ -60,8 +60,9 @@ fn the_default_standard_legend_renderer_draws_what_the_new_one_draws() {
     );
 }
 
+// Of the line charts only the animated one is tested here.
 #[cfg(any(
-    feature = "line",
+    all(feature = "line", feature = "animations"),
     feature = "bar",
     feature = "pie",
     feature = "scatter",
