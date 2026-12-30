@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Newer entries are in the commit messages and are added here at release.
+
 ### Camera tools refuse unusable input
 - **`camera-compare` and `camera-calibrate` now exit with status 2 on a cut-off JPEG and on impossible corners.** A JPEG without its end-of-image marker used to be decoded and judged (even `verdict=PASS`), and given corners outside the picture or crossed were accepted. Neither tool prints a `corners = [...]` line any more when saving a picture fails, and `camera-calibrate` checks the reference before it prints anything.
 
