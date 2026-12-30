@@ -1959,19 +1959,23 @@ fn arc_offset(radius: u32, radians: f32, background: bool) -> (i32, i32) {
         ))
     )))]
     {
-        let a = radians.to_number();
-        let r = (radius as f32).to_number();
-        if background {
-            let r = f32::from_number(r);
+        // Only `I16F16` tells the two apart: elsewhere the products are the
+        // same `f32` ones.
+        let fixed = cfg!(all(
+            feature = "fixed-point",
+            not(any(feature = "floating-point", feature = "libm-math"))
+        ));
+        if background && fixed {
+            let (cos, sin) = cos_sin(radians);
+            // The radius is at most `MAX_SEGMENT_RADIUS`, exact in `I16F16`.
+            let r = radius as f32;
             (
-                (r * f32::from_number(Math::cos(a))) as i32,
-                (r * f32::from_number(Math::sin(a))) as i32,
+                (r * f32::from_number(cos)) as i32,
+                (r * f32::from_number(sin)) as i32,
             )
         } else {
-            (
-                f32::from_number(r * Math::cos(a)) as i32,
-                f32::from_number(r * Math::sin(a)) as i32,
-            )
+            let (dx, dy) = polar(radius as f32, radians);
+            (dx as i32, dy as i32)
         }
     }
 }
@@ -2276,7 +2280,9 @@ fn rem_360(degrees: f32) -> f32 {
 /// piecewise-linear approximation (off by up to 0.21). That backend goes
 /// through [`direction`] instead. Every other backend keeps the `Number`
 /// multiply, so its output is unchanged.
-#[inline]
+///
+/// Not inlined: the needle and the arcs share it.
+#[inline(never)]
 fn polar(length: f32, radians: f32) -> (f32, f32) {
     #[cfg(all(
         feature = "integer-math",
@@ -2305,13 +2311,34 @@ fn polar(length: f32, radians: f32) -> (f32, f32) {
         ))
     )))]
     {
-        let a = radians.to_number();
+        let (cos, sin) = cos_sin(radians);
         let l = length.to_number();
-        (
-            f32::from_number(l * Math::cos(a)),
-            f32::from_number(l * Math::sin(a)),
-        )
+        (f32::from_number(l * cos), f32::from_number(l * sin))
     }
+}
+
+/// Cosine and sine of `radians` in the math backend's
+/// [`Number`](crate::math::Number).
+///
+/// Not inlined under the fixed-point backends, where the conversion and the
+/// two calls are several hundred bytes, which every caller would get.
+#[cfg(not(all(
+    feature = "integer-math",
+    not(any(
+        feature = "floating-point",
+        feature = "libm-math",
+        feature = "fixed-point",
+        feature = "cordic-math"
+    ))
+)))]
+#[cfg_attr(any(feature = "floating-point", feature = "libm-math"), inline)]
+#[cfg_attr(
+    not(any(feature = "floating-point", feature = "libm-math")),
+    inline(never)
+)]
+fn cos_sin(radians: f32) -> (crate::math::Number, crate::math::Number) {
+    let a = radians.to_number();
+    (Math::cos(a), Math::sin(a))
 }
 
 /// `(cos, sin)` of `degrees` in `[0, 45]`.
@@ -2348,10 +2375,10 @@ fn octant_cos_sin(degrees: f32) -> (f32, f32) {
         ))
     )))]
     {
-        let t = degrees.to_radians().to_number();
+        let (cos, sin) = cos_sin(degrees.to_radians());
         (
-            f32::from_number(Math::cos(t)).clamp(-1.0, 1.0),
-            f32::from_number(Math::sin(t)).clamp(-1.0, 1.0),
+            f32::from_number(cos).clamp(-1.0, 1.0),
+            f32::from_number(sin).clamp(-1.0, 1.0),
         )
     }
 }
