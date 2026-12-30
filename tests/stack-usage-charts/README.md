@@ -13,6 +13,7 @@ scripts/stack_usage_charts.sh --max 8192   # also fail if a scenario needs > 819
 scripts/stack_usage_charts.sh --check      # also fail if a scenario is over its own limit
 scripts/stack_usage_charts.sh --frames 15  # also list the 15 largest stack frames
 scripts/stack_usage_charts.sh --backend integer-math  # another math backend
+scripts/stack_usage_charts.sh --target thumbv6m-none-eabi  # ARMv6-M code
 ```
 
 The stack values recorded for this crate and the reference values of
@@ -24,6 +25,13 @@ reference 3424) are above their references.
 `--backend` takes `floating-point` (the default), `fixed-point`, `integer-math`,
 `cordic-math` or `libm-math`; it builds the crate with the matching crate
 feature, which forwards to the library feature of the same name.
+
+`--target` takes `thumbv8m.main-none-eabi` (the default) or
+`thumbv6m-none-eabi`. The latter builds ARMv6-M code, as for a Cortex-M0 or
+M0+, and runs it on the **Cortex-M3 model** of QEMU `mps2-an385` (that board
+refuses a `cortex-m0` CPU) with 64 KiB RAM (`memory-an385.x`). The figures are
+emulated, not measurements of a Cortex-M0 or of any board. The stored limits,
+the recorded numbers below and the method section are for ARMv8-M.
 
 QEMU discovery (`$QEMU_SYSTEM_ARM`, `PATH`, or `.deb`s unpacked into
 `$STACK_USAGE_DEPS_DIR`/`$CONNECTED_DEPS_DIR`/`target/stack-usage-deps`) and
@@ -42,8 +50,9 @@ when
   read.
 
 A peak equal to the limit passes. The setup peaks printed below the table are
-not checked, as with `--max`. The limits are for the default floating-point
-backend, so `--check` with another `--backend` is an error.
+not checked, as with `--max`. The limits were measured for ARMv8-M with the
+default floating-point backend, so `--check` with another `--backend` or with
+`--target thumbv6m-none-eabi` is an error.
 
 Each limit is the larger of the peaks on stable and on 1.88.0, plus 128 bytes.
 Because one limit serves both toolchains, a row whose two peaks are far apart

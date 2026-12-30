@@ -2,7 +2,8 @@
 //!
 //! QEMU runs with `-icount shift=0`, so every instruction advances the
 //! emulated clock by 1 ns. SysTick runs from the 20 MHz core clock of
-//! `mps2-an505` and therefore ticks once per 50 instructions. It is read just
+//! `mps2-an505` and therefore ticks once per 50 instructions; the ARMv6-M
+//! build runs on `mps2-an385`, 25 MHz and 40 instructions. It is read just
 //! before and just after the draw call. A loop of known length checks that
 //! factor on every run.
 //!
@@ -47,8 +48,9 @@ use embedded_graphics::{
 const W: u32 = 128;
 const H: u32 = 64;
 
-/// 1 GHz of instructions (`shift=0`) over the 20 MHz SysTick clock.
-const INSTR_PER_TICK: u32 = 50;
+/// 1 GHz of instructions (`shift=0`) over the SysTick clock: 20 MHz on
+/// `mps2-an505`, 25 MHz on `mps2-an385`, where the ARMv6-M build runs.
+const INSTR_PER_TICK: u32 = if cfg!(armv6m) { 40 } else { 50 };
 /// Largest difference accepted between two counts of the same thing.
 const TOLERANCE: u32 = 2 * INSTR_PER_TICK;
 const SYST_MAX: u32 = 0x00FF_FFFF;

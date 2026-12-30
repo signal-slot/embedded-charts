@@ -8,15 +8,20 @@
 # scenario and scans it afterwards, and reports over semihosting.
 #
 # Usage: scripts/stack_usage_charts.sh [--max <bytes>] [--frames [<n>]]
-#                                      [--backend <name>] [--check]
+#                                      [--backend <name>] [--target <triple>]
+#                                      [--check]
 #
 #   --backend <name>  math backend of the library: floating-point (default),
 #                  fixed-point, integer-math, cordic-math or libm-math
+#   --target <triple>  thumbv8m.main-none-eabi (default), or
+#                  thumbv6m-none-eabi: ARMv6-M code, run on the Cortex-M3
+#                  model of mps2-an385 (emulated, not a Cortex-M0)
 #   --max <bytes>  exit non-zero when any scenario uses more than <bytes> of
 #                  stack in total
 #   --check        exit non-zero when a scenario uses more stack than its limit
 #                  in tests/stack-usage-charts/limits.txt, has no limit there,
-#                  or a limit there has no scenario (floating-point only)
+#                  or a limit there has no scenario (floating-point and the
+#                  default target only)
 #   --frames [<n>] also list the <n> largest stack frames of the firmware
 #                  (20 when <n> is omitted)
 #                  (from the disassembly; needs `rustup component add
@@ -39,7 +44,6 @@ SOLO=(linetickgrid linedatagrid scattertickgrid stackedbarinplace stackedlineinp
     legendbuilder legendnew gaugezones8 curvemax errorbarsonly legendbuilder16
     compactbuilder8 panelcustomgrid line32 line32panel curve16own curve16panel
     dashboard2x2own dashboard2x2panel griddashed)
-TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CRATE="$ROOT/tests/stack-usage-charts"
@@ -50,6 +54,7 @@ max=""
 frames=""
 check=""
 backend="floating-point"
+TARGET=thumbv8m.main-none-eabi
 while [ $# -gt 0 ]; do
     case "$1" in
         --max)
@@ -67,13 +72,22 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "error: --backend needs a value" >&2; exit 2; }
             backend="$2"; shift 2 ;;
         --backend=*) backend="${1#--backend=}"; shift ;;
-        -h|--help) sed -n "2,32p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --target)
+            [ $# -ge 2 ] || { echo "error: --target needs a value" >&2; exit 2; }
+            TARGET="$2"; shift 2 ;;
+        --target=*) TARGET="${1#--target=}"; shift ;;
+        -h|--help) sed -n "2,37p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 case "$backend" in
     floating-point|fixed-point|integer-math|cordic-math|libm-math) ;;
     *) echo "error: unknown backend '$backend' (floating-point, fixed-point, integer-math, cordic-math, libm-math)" >&2; exit 2 ;;
+esac
+case "$TARGET" in
+    thumbv8m.main-none-eabi) MACHINE=mps2-an505 CPU=cortex-m33 ;;
+    thumbv6m-none-eabi) MACHINE=mps2-an385 CPU=cortex-m3 ;;
+    *) echo "error: unknown target '$TARGET' (thumbv8m.main-none-eabi, thumbv6m-none-eabi)" >&2; exit 2 ;;
 esac
 for v in "$max" "$frames"; do
     if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+$ ]]; then
@@ -86,6 +100,8 @@ log() { echo "$*" >&2; }
 
 # Checked before the build, which takes a while.
 if [ -n "$check" ]; then
+    [ "$TARGET" = thumbv8m.main-none-eabi ] ||
+        { log "error: --check has limits measured for ARMv8-M (thumbv8m.main-none-eabi) only, not $TARGET"; exit 2; }
     [ "$backend" = floating-point ] ||
         { log "error: --check has limits for the floating-point backend only, not $backend"; exit 2; }
     [ -r "$LIMITS" ] || { log "error: --check cannot read $LIMITS"; exit 2; }
@@ -105,14 +121,14 @@ check_linker_script() {
 qemu_works() {
     local machines
     machines="$("$@" -machine help 2>/dev/null)" || return 1
-    grep -q '^mps2-an505 ' <<<"$machines"
+    grep -q "^$MACHINE " <<<"$machines"
 }
 
 # Unpacks qemu-system-arm and the libraries it needs that are not installed
 # into $DEPS/qemu-debs/root, from the distribution's packages.
 install_qemu_debs() {
     command -v apt-get >/dev/null && command -v dpkg >/dev/null || {
-        log "error: no usable qemu-system-arm (with mps2-an505) found, and no apt-get"
+        log "error: no usable qemu-system-arm (with $MACHINE) found, and no apt-get"
         log "       to fetch one. Install QEMU >= 6 or set QEMU_SYSTEM_ARM."
         exit 1
     }
@@ -141,7 +157,7 @@ install_qemu_debs() {
 find_qemu() {
     if [ -n "${QEMU_SYSTEM_ARM:-}" ]; then
         QEMU=("$QEMU_SYSTEM_ARM")
-        qemu_works "${QEMU[@]}" || { log "error: $QEMU_SYSTEM_ARM has no mps2-an505 machine"; exit 1; }
+        qemu_works "${QEMU[@]}" || { log "error: $QEMU_SYSTEM_ARM has no $MACHINE machine"; exit 1; }
         return
     fi
     if command -v qemu-system-arm >/dev/null && qemu_works qemu-system-arm; then
@@ -174,25 +190,25 @@ fi
 log "Building tests/stack-usage-charts (release, $TARGET)..."
 # The crate's .cargo/config.toml (target) is found from the working directory,
 # so build from inside the crate. The linker script comes from its build.rs.
-(cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend" >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --no-default-features --features "$backend" >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage-charts"
 # The legend/axes/grid part scenarios are a second image (feature "parts"):
 # in the same image they would share one LineChart::draw with the combined
 # scenario and change how LTO inlines it, moving the existing numbers.
 PARTS_ELF="$CRATE/target/$TARGET/release/stack-usage-charts-parts"
 cp "$ELF" "$ELF.main"
-(cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend,parts" >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --no-default-features --features "$backend,parts" >&2)
 cp "$ELF" "$PARTS_ELF"
 for name in "${SOLO[@]}"; do
-    (cd "$CRATE" && cargo build --release --locked --quiet --no-default-features --features "$backend,$name" >&2)
+    (cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --no-default-features --features "$backend,$name" >&2)
     cp "$ELF" "$CRATE/target/$TARGET/release/stack-usage-charts-$name"
 done
 mv "$ELF.main" "$ELF"
 
 find_qemu
-log "Running on $("${QEMU[@]}" --version | head -1), machine mps2-an505..."
+log "Running on $("${QEMU[@]}" --version | head -1), machine $MACHINE..."
 set +e
-OUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+OUT="$(timeout 300 "${QEMU[@]}" -machine "$MACHINE" -cpu "$CPU" -nographic \
     -monitor none -serial none \
     -semihosting-config enable=on,target=native -kernel "$ELF" 2>&1)"
 status=$?
@@ -204,7 +220,7 @@ if [ $status -ne 0 ] || ! grep -q '^DONE$' <<<"$OUT"; then
     exit 1
 fi
 set +e
-POUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+POUT="$(timeout 300 "${QEMU[@]}" -machine "$MACHINE" -cpu "$CPU" -nographic \
     -monitor none -serial none \
     -semihosting-config enable=on,target=native -kernel "$PARTS_ELF" 2>&1)"
 status=$?
@@ -218,7 +234,7 @@ fi
 OUT="$OUT"$'\n'"$POUT"
 for name in "${SOLO[@]}"; do
     set +e
-    SOUT="$(timeout 300 "${QEMU[@]}" -machine mps2-an505 -cpu cortex-m33 -nographic \
+    SOUT="$(timeout 300 "${QEMU[@]}" -machine "$MACHINE" -cpu "$CPU" -nographic \
         -monitor none -serial none \
         -semihosting-config enable=on,target=native \
         -kernel "$CRATE/target/$TARGET/release/stack-usage-charts-$name" 2>&1)"
@@ -280,7 +296,7 @@ describe() {
 sizes="$(grep -m1 '^sizes ' <<<"$OUT" || true)"
 echo "Stack used by one draw into a 128x64 BinaryColor frame buffer, including the"
 echo "data each scenario builds on its own stack"
-echo "(QEMU mps2-an505, $TARGET, math backend $backend, opt-level \"s\", LTO; ${sizes#sizes })"
+echo "(QEMU $MACHINE, $TARGET, math backend $backend, opt-level \"s\", LTO; ${sizes#sizes })"
 echo
 echo "| Scenario | Peak stack (bytes) | Frame FNV-1a | Lit pixels |"
 echo "|---|---:|---|---:|"
@@ -352,15 +368,26 @@ if [ -n "$frames" ]; then
         echo "|---:|---|"
         "$objdump" -d --no-show-raw-insn -C "$elf" | awk '
         function hex(s,  i, v) { v = 0; s = tolower(s); for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
-        function flush() { if (fn != "") print frame "\t" fn }
-        /^[0-9a-f]+ </ { flush(); fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn); frame = 0; n = 0; next }
+        /^[0-9a-f]+ </ { fn = $0; sub(/^[0-9a-f]+ </, "", fn); sub(/>:$/, "", fn); name[++k] = fn; n = 0; split("", pool); next }
+        # ARMv6-M takes a frame above 508 bytes from a literal: `ldr rN, [pc, ..]`
+        # and `add sp, rN`. The `.word` follows the code, so resolve it at the end.
+        /\t\.word\t0x/ { at = $1; sub(/:$/, "", at); v = $0; sub(/.*\.word\t0x/, "", v); word[at] = hex(v); next }
         fn != "" && n < 12 {
             n++
-            if ($0 ~ /\tpush(\.w)?\t\{/) { r = $0; sub(/.*\{/, "", r); sub(/\}.*/, "", r); frame += 4 * split(r, a, ",") }
-            else if ($0 ~ /\tstr(\.w)?\t[a-z0-9]+, \[sp, #-4\]!/) { frame += 4 }
-            else if ($0 ~ /\tsubw?(\.w)?\tsp, (sp, )?#0x/) { v = $0; sub(/.*#0x/, "", v); sub(/[^0-9a-fA-F].*/, "", v); frame += hex(v) }
+            if ($0 ~ /\tldr\tr[0-7], \[pc.*@ 0x/) { r = $0; sub(/.*\tldr\t/, "", r); sub(/,.*/, "", r); at = $0; sub(/.*@ 0x/, "", at); sub(/ .*/, "", at); pool[r] = at }
+            else if ($0 ~ /\tadd\tsp, r[0-7]$/) { r = $NF; if (r in pool) lit[k] = lit[k] " " pool[r] }
+            else if ($0 ~ /\tpush(\.w)?\t\{/) { r = $0; sub(/.*\{/, "", r); sub(/\}.*/, "", r); frame[k] += 4 * split(r, a, ",") }
+            else if ($0 ~ /\tstr(\.w)?\t[a-z0-9]+, \[sp, #-4\]!/) { frame[k] += 4 }
+            else if ($0 ~ /\tsubw?(\.w)?\tsp, (sp, )?#0x/) { v = $0; sub(/.*#0x/, "", v); sub(/[^0-9a-fA-F].*/, "", v); frame[k] += hex(v) }
         }
-        END { flush() }' | sort -rn \
+        END {
+            for (i = 1; i <= k; i++) {
+                m = split(lit[i], a, " ")
+                # A negative literal grows the stack; a positive one is an epilogue.
+                for (j = 1; j <= m; j++) if (word[a[j]] >= 2147483648) frame[i] += 4294967296 - word[a[j]]
+                print frame[i] + 0 "\t" name[i]
+            }
+        }' | sort -rn \
         | awk -F '\t' -v n="$frames" 'NR <= n { f = $2; if (length(f) > 160) f = substr(f, 1, 157) "..."; gsub(/\|/, "\\|", f); printf "| %s | `%s` |\n", $1, f }'
     }
     list_frames "Largest stack frames of the main image (push + sub sp in each prologue; LTO inlines the

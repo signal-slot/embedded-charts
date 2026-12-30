@@ -9,14 +9,22 @@ each instruction takes or the display bus.
 scripts/instr_count.sh                          # build, run, print the table
 scripts/instr_count.sh --check                  # also compare with limits.txt
 scripts/instr_count.sh --backend integer-math   # another math backend
+scripts/instr_count.sh --target thumbv6m-none-eabi  # ARMv6-M code
 scripts/instr_count.sh --calibration-expect 1   # shows that a wrong count fails
 scripts/instr_count.sh --help
 ```
 
 It needs the `thumbv8m.main-none-eabi` target and `qemu-system-arm` with the
-`mps2-an505` machine (`$QEMU_SYSTEM_ARM`, else from `PATH`); it installs
-nothing. `--backend` takes `floating-point` (the default), `fixed-point`,
-`integer-math`, `cordic-math` or `libm-math`.
+`mps2-an505` machine (`$QEMU_SYSTEM_ARM`, else from `PATH`); with
+`--target thumbv6m-none-eabi` it needs that target and the `mps2-an385` machine
+instead. It installs nothing. `--backend` takes `floating-point` (the default),
+`fixed-point`, `integer-math`, `cordic-math` or `libm-math`.
+
+`--target` takes `thumbv8m.main-none-eabi` (the default) or
+`thumbv6m-none-eabi`. The latter builds ARMv6-M code, as for a Cortex-M0 or
+M0+, and runs it on the **Cortex-M3 model** of QEMU `mps2-an385` (that board
+refuses a `cortex-m0` CPU). The counts are emulated instruction counts of
+ARMv6-M code, not measurements of a Cortex-M0 or of any board.
 
 ## Limits
 
@@ -25,7 +33,8 @@ with its limit in [`limits.txt`](limits.txt) (a scene name and a limit per
 line, `#` starts a comment). It prints every scene over its limit with both
 numbers and exits non-zero. A scene without a limit, a limit without a scene, a
 second limit for a scene and a line it cannot read also fail. The limits are for
-the floating-point backend: `--check` with another `--backend` is refused.
+ARMv8-M code with the floating-point backend: `--check` with another
+`--backend` or with `--target thumbv6m-none-eabi` is refused.
 
 To update the limits, run `scripts/instr_count.sh`, and for each scene that
 changed on purpose set its limit to the count plus 25 %, rounded up to a
@@ -40,14 +49,16 @@ again. A new scene needs a line, and a removed scene's line must go.
   embedded-charts by path, `default-features = false` and no allocator, built
   for `thumbv8m.main-none-eabi` (release, `opt-level = "s"`, LTO,
   `codegen-units = 1`, `panic = "abort"`) and run on QEMU `mps2-an505`
-  (Cortex-M33).
+  (Cortex-M33). For ARMv6-M: `thumbv6m-none-eabi`, the same profile, on
+  `mps2-an385` (Cortex-M3), with the memory map in `memory-an385.x`.
 - QEMU runs with `-icount shift=0`, so each instruction advances the emulated
   clock by 1 ns. SysTick runs from the 20 MHz core clock and ticks once per 50
   instructions; it is read just before and after the draw call. Counts are
-  therefore multiples of 50.
+  therefore multiples of 50. On `mps2-an385` the core clock is 25 MHz, a tick
+  is 40 instructions and counts are multiples of 40.
 - Every run of every image first counts a `subs`/`bne` loop of 2,000,000
   instructions and fails unless the result is within two ticks (100
-  instructions) of that.
+  instructions; 80 for ARMv6-M) of that.
 - A measurement in which the 24-bit counter reached zero (about 838 million
   instructions) fails the run.
 - Each scene is drawn twice and the two counts must agree within two ticks.
@@ -61,8 +72,9 @@ again. A new scene needs a line, and a removed scene's line must go.
   In one shared image LTO inlines the common chart code differently: at
   `4f19db0` that moved the box plot row by 15 %, the heatmap row by 9 % and the
   line, curve and stacked line rows by 3 to 4 %.
-- Stack is not measured here (see `tests/stack-usage-charts`), so `memory.x`
-  gives 256 KiB of RAM instead of the 24 KiB of the board model.
+- Stack is not measured here (see `tests/stack-usage-charts`), so
+  `memory-an505.x` and `memory-an385.x` give 256 KiB of RAM instead of the
+  24 KiB of the board model.
 
 ## Scenes
 
@@ -122,6 +134,30 @@ most one tick.
 The gauge's fill calls also differ: 71 / 77 (floating-point), 72 / 76
 (fixed-point), 72 / 78 (integer-math and libm-math) and 64 / 66 (cordic-math)
 for `gauge` / `gauge3extra`.
+
+### ARMv6-M
+
+`scripts/instr_count.sh --target thumbv6m-none-eabi`, floating-point backend,
+library at `ed76f99`, rustc 1.101.0, QEMU 8.2.2 (`mps2-an385`, Cortex-M3
+model). Emulated instruction counts, not time on a board. The ARMv8-M column is
+a run of the default target on the same commit; fill calls and `draw_iter`
+pixels are the same for both targets in every row. No limits are stored for
+ARMv6-M.
+
+| Scene | ARMv6-M instructions | ARMv8-M instructions | Ratio |
+|---|---:|---:|---:|
+| `gauge` | 1,627,760 | 1,141,250 | 1.43 |
+| `gauge3extra` | 3,184,880 | 2,147,850 | 1.48 |
+| `scatter32` | 75,240 | 53,500 | 1.41 |
+| `stackedbar3x6` | 18,440 | 13,450 | 1.37 |
+| `stackedline3x16` | 1,201,160 | 698,800 | 1.72 |
+| `curve16` | 1,147,720 | 718,500 | 1.60 |
+| `heatmap8x4` | 20,680 | 13,850 | 1.49 |
+| `boxplot5` | 21,960 | 16,100 | 1.36 |
+| `errorbars8` | 32,640 | 23,500 | 1.39 |
+| `legend3` | 9,640 | 8,200 | 1.18 |
+| `lineaxesgridlegend` | 290,040 | 204,750 | 1.42 |
+| `dashboard2x2` | 1,565,600 | 1,082,950 | 1.45 |
 
 ### Against the earlier studies
 
