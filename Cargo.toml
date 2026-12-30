@@ -259,7 +259,7 @@ required-features = ["std", "line", "animations"]
 [[example]]
 name = "dashboard_layouts_showcase"
 path = "examples/basic/dashboard_layouts_showcase.rs"
-required-features = ["std"]
+required-features = ["std", "line"]
 
 [[example]]
 name = "gradient_showcase"

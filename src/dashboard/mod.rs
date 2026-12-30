@@ -4,9 +4,9 @@
 //! on a single display, perfect for creating comprehensive dashboards in embedded
 //! systems.
 //!
-//! On a display without a frame buffer, draw the panels through a
-//! [`PanelTarget`]: it writes the single pixels of chart lines as solid
-//! fills, with the same image.
+//! [`PanelTarget`] helps on displays where each `draw_iter` pixel costs an
+//! address window (no frame buffer): it writes the pixels of chart lines as
+//! solid fills, with the same image.
 //!
 //! ## Example
 //!
@@ -17,7 +17,7 @@
 //! # #[cfg(feature = "line")]
 //! # {
 //! use embedded_charts::data_points;
-//! use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
+//! use embedded_charts::dashboard::{GridPosition, PanelTarget, SimpleDashboard};
 //! use embedded_charts::prelude::*;
 //! use embedded_graphics::{mock_display::MockDisplay, primitives::Rectangle};
 //! # use embedded_graphics::primitives::PointsIter;
@@ -34,7 +34,9 @@
 //! let panel = dashboard.get_viewport(GridPosition::new(0, 0), screen);
 //! let chart = LineChart::new();
 //! let data = data_points![(0.0, 1.0), (1.0, 3.0), (2.0, 2.0)];
-//! chart.draw(&data, chart.config(), panel, &mut display)?;
+//! let mut target = PanelTarget::new(&mut display);
+//! chart.draw(&data, chart.config(), panel, &mut target)?;
+//! target.finish().unwrap(); // writes the last run
 //! # assert!(panel.points().any(|p| display.get_pixel(p).is_some()));
 //! # }
 //! # Ok(())
