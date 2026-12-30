@@ -1,23 +1,49 @@
 # Axis, grid and line chart images link 64-bit float routines they do not need
 
-Checked on `main` at `c81a734e` on 2026-12-27. `src/` is held by other work, so
-the patch is kept here; the library is unchanged.
+> **Fixed on `main`**: the fix landed as commit `f9a5d0a`, "perf: link less axis
+> and grid code into small programs", and not as the patch kept here.
+
+Checked at `5e74222` on 2026-12-30 with rustc 1.101.0. `check.sh` exits with 0:
+
+```text
+Patch f64-straight: conflicts
+...
+FIXED: no axis, grid or line chart image links f64 routines
+```
+
+With each of the five maths backends, the images `axis`, `grid`, `line` and
+`line_axes` have 0 `f64` routines. `scatter` and `renderer` still have 15 and 17;
+the script does not require anything else of them. Neither `f64-straight.patch`
+nor `f64-straight.on-grid-cost.patch` passes `git apply --check`, so the script
+does not compare drawings or run the unit test of the patch.
+
+| Commit, all five backends | `f64` routines in `axis`, `grid`, `line`, `line_axes` | `check.sh` |
+|---|---|---|
+| `f2e561e`, before the fix | 15, 18, 17, 17 | exits with 5: the patch conflicts |
+| `f9a5d0a`, the fix | 0 | exits with 0 |
+| `5e74222` | 0 | exits with 0 |
+
+[`f64-straight.patch`](f64-straight.patch) is a record of the other way to remove
+the routines. **The rest of this file is the investigation as of `c81a734e`,
+2026-12-27,** when the library was unchanged. Its numbers, line references and
+statements about `main`, the patch and the fix "in review" are of that time.
 
 An image that draws only an axis, a grid or a line chart links 15 to 18 software
 `f64` routines, with every maths backend. The library uses them there only to
 clip **diagonal** lines and to place the dashes of clipped lines. Axes and grids
-draw horizontal and vertical lines only. [`f64-straight.patch`](f64-straight.patch)
-leaves the routines out and saves **4.3 to 6.0 KB** of flash on
-`thumbv6m-none-eabi`. No picture and no draw call changes.
+draw horizontal and vertical lines only. The patch leaves the routines out and
+saves **4.3 to 6.0 KB** of flash on `thumbv6m-none-eabi`. No picture and no draw
+call changes.
 
 The images are only linked, and the drawings run on the host. Nothing here ran on
 an emulator or a board.
 
-> **Take only one:** commit `bc87fa6`, "perf: link less axis and grid code into
-> small programs" (branch `connected/01a2b76a-5a5e-768e-b53a-157d53650ad6`, in
-> review on 2026-12-27), removes the same routines in another way and saves more.
-> The two conflict. If it lands, this patch is not needed; see
-> [below](#the-other-fix-in-review).
+> **Take only one** (as of 2026-12-27): commit `bc87fa6`, "perf: link less axis
+> and grid code into small programs" (branch
+> `connected/01a2b76a-5a5e-768e-b53a-157d53650ad6`, in review then), removes the
+> same routines in another way and saves more. The two conflict. If it lands, this
+> patch is not needed; see [below](#the-other-fix-in-review). It has since landed,
+> carried over to a newer `main`, as `f9a5d0a`.
 
 ## Check
 
@@ -29,12 +55,13 @@ tests/no-std-run/findings/f64-straight/check.sh <commit>         # another versi
 
 It takes 3 to 4.5 minutes on four cores; `--backend floating-point --cases 20000`
 takes 50 seconds. It works on copies of the committed tree in `$TMPDIR`.
-**On `main` today it exits with 1.**
+At `c81a734e` it exited with 1. Those times are of that state: without the
+drawings, the run at `5e74222` took 54 seconds.
 
 | Exit status | Meaning |
 |---|---|
 | 0 | **Fixed library:** no axis, grid or line chart image has an `f64` routine |
-| 1 | **Open fault** (`main` today): they have them, and the patch removes them with the same pictures and draw calls |
+| 1 | **Open fault** (`main` at `c81a734e`): they have them, and the patch removes them with the same pictures and draw calls |
 | 2 | Wrong usage, or a tool is missing |
 | 3 | Build error |
 | 4 | The host program timed out |
