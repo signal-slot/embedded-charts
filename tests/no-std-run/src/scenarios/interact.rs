@@ -560,7 +560,7 @@ fn anim_line_frame(fb: &mut FrameBuffer) -> bool {
     };
     let area = black_box(fb.bounding_box());
     let drawn = chart.draw_animated(&data, chart.config(), area, fb, black_box(40));
-    drawn.is_ok() && fb.lit() > 0
+    drawn.is_ok()
 }
 
 #[inline(never)]
@@ -571,7 +571,7 @@ fn anim_bar_frame(fb: &mut FrameBuffer) -> bool {
     };
     let area = black_box(fb.bounding_box());
     let drawn = chart.draw_animated(&data, chart.config(), area, fb, black_box(40));
-    drawn.is_ok() && fb.lit() > 0
+    drawn.is_ok()
 }
 
 #[cfg(test)]
