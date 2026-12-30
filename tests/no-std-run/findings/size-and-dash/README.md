@@ -1,11 +1,41 @@
 # Bubble sizes, error bar ends and the dash period
 
+> **Faults 2 and 3 are fixed on `main`, fault 1 is open.**
+
+Checked at `5e74222` on 2026-12-30 with rustc 1.101.0:
+
+| Fault | State at `5e74222` | Its test without the patch | Its patch, `git apply --check` |
+|---|---|---|---|
+| 1. Square-root marker sizes | **open** | fails with `floating-point` (2 of 3) and `integer-math` (1 of 3), passes with the other backends and none; with the patch it passes everywhere | [`scatter-square-root.patch`](scatter-square-root.patch) applies |
+| 2. Error bar ends | **fixed**, in `8be31e0`, "fix: error bar ends in very narrow ranges" | passes with all five backends and none (6 of 6) | [`error-bar-ends.patch`](error-bar-ends.patch) does not apply |
+| 3. Dash period | **fixed**, in `5a7832d`, "fix: repeat dashed grid lines every 12 pixels under floating-point" | passes with all five backends and none (3 of 3) | [`grid-pattern-period.patch`](grid-pattern-period.patch) does not apply |
+
+`check.sh` exits with 0. For faults 2 and 3 it prints "the fault is fixed in
+src/". The fixing commits are confirmed by runs on each of them and on its parent:
+
+| Commit | Fault 2 test | Fault 3 test, `floating-point` | `check.sh` |
+|---|---|---|---|
+| `73a7f9e`, parent of `8be31e0` | fails (4 of 6, all backends and none) | fails (3 of 3) | exits with 1: fault 2 is there, its patch does not apply |
+| `8be31e0` | passes | fails (3 of 3) | exits with 0 |
+| `6df7f25`, parent of `5a7832d` | passes | fails (3 of 3) | exits with 1: fault 3 is there, its patch does not apply |
+| `5a7832d` | passes | passes | exits with 0 |
+
+`369eb8a` changed the code of fault 3 again; the test still passes at `5e74222`.
+
+Flash of the programs of `check.sh` at `5e74222`, `floating-point`, without →
+with the one patch that applies: `scatter-square-root` 14,284 → 14,460 (+176).
+The other three programs do not change.
+
+**The rest of this file is the investigation as of `db99ee3`.** Its numbers, line
+references, proposed commit messages and statements about `main` and the branches
+are of that commit. The branches were not searched again.
+
 Three small inaccuracies that [small-range](../small-range/README.md) (C, F) and
 [display-size](../display-size/README.md) name. Reproduced on `main` at `db99ee3`
 on the host, through the public API. No emulator or board was used. `src/**` is
 not edited here.
 
-| Fault | Source at `db99ee3` | Backends | State |
+| Fault | Source at `db99ee3` | Backends | State at `db99ee3` |
 |---|---|---|---|
 | 1. Square-root marker sizes are up to 6 % of the size range too large | `src/chart/scatter.rs:522-525`, `src/math/backends.rs:13` | `floating-point`; slightly `integer-math` | open, [patch](scatter-square-root.patch), [test](scatter_square_root_size.rs) |
 | 2. Error bar ends are off by more than a pixel in a very narrow range | `src/chart/error_bar.rs:205-208`, `447-448`, `460-461` | all five, and none | open, [patch](error-bar-ends.patch), [test](error_bar_exact_ends.rs) |
