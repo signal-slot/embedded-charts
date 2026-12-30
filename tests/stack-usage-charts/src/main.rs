@@ -540,12 +540,28 @@ fn draw_line_parts<const LEGEND: bool, const AXES: bool, const GRID: bool>(
     let chart = {
         let mut builder = LineChart::builder().line_color(BinaryColor::On);
         if GRID {
-            builder = builder.with_grid(
-                GridSystem::<BinaryColor>::builder()
-                    .horizontal_linear(GridSpacing::Pixels(16))
-                    .vertical_linear(GridSpacing::Pixels(16))
-                    .build(),
-            );
+            // Two whole chains, so the source of the `gridonly` build is as it
+            // was: a const-generic `if` around `dashed()`, false for it, moved
+            // its peak by 720 B on rustc 1.101.0.
+            #[cfg(not(feature = "griddashed"))]
+            {
+                builder = builder.with_grid(
+                    GridSystem::<BinaryColor>::builder()
+                        .horizontal_linear(GridSpacing::Pixels(16))
+                        .vertical_linear(GridSpacing::Pixels(16))
+                        .build(),
+                );
+            }
+            #[cfg(feature = "griddashed")]
+            {
+                builder = builder.with_grid(
+                    GridSystem::<BinaryColor>::builder()
+                        .horizontal_linear(GridSpacing::Pixels(16))
+                        .vertical_linear(GridSpacing::Pixels(16))
+                        .dashed()
+                        .build(),
+                );
+            }
         }
         if AXES {
             builder = builder
@@ -619,7 +635,13 @@ fn main() -> ! {
     measure("axesonly", fb, |fb| {
         draw_line_parts::<false, true, false>(fb, viewport)
     });
-    measure("gridonly", fb, |fb| {
+    // The script keeps only this row of the `griddashed` image.
+    let gridonly = if cfg!(feature = "griddashed") {
+        "griddashed"
+    } else {
+        "gridonly"
+    };
+    measure(gridonly, fb, |fb| {
         draw_line_parts::<false, false, true>(fb, viewport)
     });
     measure("partsall", fb, |fb| {
