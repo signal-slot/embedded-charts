@@ -1,0 +1,44 @@
+perf: map each point of a line or curve chart to the screen once
+
+Since 42378a3 (the cut at the plot area of a fixed range) draw_polyline mapped
+both ends of every segment to pixels, so every inner point was mapped and
+range-checked twice. Keep the pixel of an in-range point for the segment that
+starts there. A segment with an end outside a fixed range is cut and mapped as
+before.
+
+Changelog:
+- **Line and curve charts draw with fewer instructions.** Each point is mapped to the screen once instead of twice; the pictures are unchanged.
+
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 496d3c4..c58e9de 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1159,17 +1159,20 @@ where
+         I: IntoIterator<Item = crate::data::point::Point2D>,
+     {
+         let cut = mapping.cut;
++        // The last point and, if it is in range, its pixel: the next segment
++        // starts there.
+         let mut previous = None;
+         for point in points {
+-            let at = is_finite(&point).then(|| mapping.fractions(&point));
+-            if let (Some(a), Some(b)) = (previous, at) {
+-                let ends = if in_range(a, cut) && in_range(b, cut) {
+-                    Some([a, b])
+-                } else {
+-                    cut_segment(a, b, cut)
++            let at = is_finite(&point).then(|| {
++                let at = mapping.fractions(&point);
++                (at, in_range(at, cut).then(|| mapping.place(at)))
++            });
++            if let (Some((a, a_pixel)), Some((b, b_pixel))) = (previous, at) {
++                let ends = match (a_pixel, b_pixel) {
++                    (Some(p1), Some(p2)) => Some((p1, p2)),
++                    _ => cut_segment(a, b, cut).map(|[a, b]| (mapping.place(a), mapping.place(b))),
+                 };
+-                if let Some([a, b]) = ends {
+-                    let (p1, p2) = (mapping.place(a), mapping.place(b));
++                if let Some((p1, p2)) = ends {
+                     if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+                         let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+                         Line::new(p1, p2)
