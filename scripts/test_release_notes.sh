@@ -96,17 +96,24 @@ awk '
 [ -s "$work/current.md" ] || fail "no section found"
 
 # real_section FILE: the notes of a section taken from docs/CHANGELOG.md, copied
-# if it fits and shortened if not. $work/old is then what the old awk step gives
-# for the copy without links, whose size is what the script goes by for it.
+# if it fits and shortened if not.
 real_section() {
-  # First the text as it is, which the release job will be given.
+  # First the text as it is, which the release job will be given. $work/full is
+  # the whole section with its links rewritten, whose size is what the script
+  # goes by.
+  sed 's/^MAX_BYTES=.*/MAX_BYTES=999999999/' "$script" > "$work/unlimited.sh"
+  bash "$work/unlimited.sh" 9.9.9 "$1" "$url" > "$work/full" 2> "$work/err" ||
+    fail "the script failed without a limit: $(cat "$work/err")"
   run "$1"
   [ "$(size "$work/out")" -le "$limit" ] || fail "$(size "$work/out") bytes is over the limit"
-  if grep -q '^::warning::' "$work/err"; then
-    tail -n 1 "$work/out" | grep -qF "($url)." || fail "does not end with the link"
-    echo "$case_name: $(size "$1") bytes, shortened to $(size "$work/out")"
+  if [ "$(size "$work/full")" -le 124000 ]; then
+    echo "$case_name: $(size "$work/full") bytes, not shortened"
+    cmp -s "$work/full" "$work/out" || fail "a section that fits was not copied whole"
+    [ ! -s "$work/err" ] || fail "unexpected message: $(cat "$work/err")"
   else
-    echo "$case_name: $(size "$1") bytes, not shortened"
+    echo "$case_name: $(size "$work/full") bytes, shortened to $(size "$work/out")"
+    tail -n 1 "$work/out" | grep -qF "($url)." || fail "does not end with the link"
+    check_shortened "$work/full"
   fi
   # Rewritten links make lines differ from the changelog's, so the lines are
   # compared on a copy in which a space keeps every link from being one.
@@ -128,7 +135,8 @@ case_name="newest section, lengthened"
   repeat 1800 "$filler"
 } > "$work/lengthened.md"
 real_section "$work/lengthened.md"
-[ "$(size "$work/old")" -gt 124000 ] || fail "not over the limit"
+[ "$(size "$work/full")" -gt 124000 ] || fail "not over the limit"
+[ "$(size "$work/old")" -gt 124000 ] || fail "not over the limit without links"
 
 case_name="section over the limit"
 {

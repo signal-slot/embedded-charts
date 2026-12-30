@@ -179,6 +179,28 @@ run "$base"
 expect "$work/out" '### Fixed' '' "<!-- commits: $side -->" '- From the side.'
 expect "$work/err"
 
+start_case "message of a merge commit"
+git checkout -q -b side2
+commit 'fix: branch work' '' 'Changelog:' '- Branch work.'
+work_commit=$id
+git checkout -q main
+commit 'chore!: just before the merge' '' 'Changelog (breaking):' '- Before the merge.'
+before_merge=$id
+git merge -q --no-ff -m 'Merge branch side2' -m 'Changelog:
+- Entry of a merge commit.' side2
+run "$base"
+expect "$work/out" '### Breaking changes' '' "<!-- commits: $before_merge -->" '- Before the merge.' '' \
+  '### Fixed' '' "<!-- commits: $work_commit -->" '- Branch work.'
+expect "$work/err"
+
+start_case "squash merge of two commits"
+commit 'fix: squash (#2)' '' '* part one' '' 'Changelog:' '- Squashed one.' '' '* part two' '' \
+  'Changelog:' '- Squashed two.' '' '---------' '' "$co"
+pair=$id
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $pair -->" '- Squashed one.' '- Squashed two.'
+expect "$work/err"
+
 start_case "commits that changed the changelog"
 mkdir docs
 echo '# Changelog' > docs/CHANGELOG.md
@@ -214,9 +236,11 @@ run "$start...HEAD"
 [ "$status" -eq 1 ] || fail "three dots: exit status $status"
 expect "$work/err" "changelog_entries: invalid range '$start...HEAD': use FROM..TO, not three dots"
 for arguments in '' --all; do
-  run ${arguments:+"$arguments"}
+  run "$arguments"
   [ "$status" -eq 2 ] || fail "'$arguments': exit status $status"
 done
+run "$start" HEAD HEAD
+[ "$status" -eq 2 ] || fail "three arguments: exit status $status"
 
 start_case "text inside an entry that looks like a trailer"
 commit 'fix: wrapped' '' 'Changelog:' '- Works on' 'Cortex-M0: again.' '- Second.' 'Built-in: fonts too.' '' "$co"
@@ -327,15 +351,13 @@ git checkout -q main
 commit 'chore: meanwhile again'
 git merge -q --no-ff -m 'Merge branch topic' -m 'Changelog (breaking):
 - From the merge.' topic
-merged=$(git log -1 --format=%h)
 git checkout -q -b topic2
 commit 'chore: more topic work'
 git checkout -q main
 git merge -q --no-ff -m 'Merge branch topic2' -m 'Changelog (breaking): One line on a merge.' topic2
-merged_oneline=$(git log -1 --format=%h)
 run "$base"
-expect "$work/out" '### Breaking changes' '' "<!-- commits: $merged -->" '- From the merge.'
-expect "$work/err" "$warning $merged_oneline has a line \"Changelog (breaking): One line on a merge.\" that is not read as a marker"
+expect "$work/out"
+expect "$work/err" "$none"
 
 start_case "last line that wraps to a word with a colon"
 commit 'fix: wrapped word' '' 'Changelog:' '- Runs on' 'Cortex-M0: the tick.' '' "$co"
@@ -425,6 +447,26 @@ start_case "entries of other commit types"
 commit 'chore: tidy' '' 'Changelog:' '- Tidied.'
 run --no-ids "$base"
 expect "$work/out" '### Changed' '' '- Tidied.'
+expect "$work/err"
+
+case_name="default range"
+run --no-ids
+[ "$status" -eq 1 ] || fail "no release tag: exit status $status"
+expect "$work/out"
+expect "$work/err" 'changelog_entries: no release tag found; fetch the tags or give the start commit'
+git tag -a v0.1.0 -m v0.1.0
+commit 'fix: after the release' '' 'Changelog:' '- After the release.'
+released=$id
+git tag not-a-release
+commit 'chore: last'
+run
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Fixed' '' "<!-- commits: $released -->" '- After the release.'
+expect "$work/err"
+
+start_case "two refs"
+run --no-ids v0.1.0 HEAD~1
+expect "$work/out" '### Fixed' '' '- After the release.'
 expect "$work/err"
 
 if [ "$failures" -ne 0 ]; then
