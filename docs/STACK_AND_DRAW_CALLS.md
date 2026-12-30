@@ -11,20 +11,25 @@ scatter, stacked, curve, heatmap, box plot, error bars, legend with axes and
 grid, and dashboard layouts), and records what was fixed and what changed.
 
 **Nothing in this document was measured on a board.** All numbers come from
-the host (draw-call counts) and from QEMU (stack use). Board numbers may be
-a few dozen bytes higher for the stack, and say nothing about time.
+the host (draw-call counts, pixel writes), from a simulated display bus and
+from QEMU (stack use, instruction counts). Board numbers may be a few dozen
+bytes higher for the stack. None of the figures is a time on a device.
 
 ## Why the draw-call count matters
 
-A panel without a frame buffer (for example an ST7789 or SSD1306 driven
-directly) takes one bus transaction, with address window setup, per
-`draw_iter` pixel, but one per rectangle for `fill_solid` and one per run for
-`fill_contiguous`. A shape that reaches the target through `draw_iter`
-costs time proportional to its pixel count, while the same shape drawn as
-rectangles or spans costs time proportional to its height. This is why
-per-pixel pie slices were slow and why they were changed to horizontal
-spans. The aim is to find charts that still draw large areas, or many
-1-px items, through `draw_iter`.
+On a panel without a frame buffer (for example an ST7789 driven directly), a
+driver that does not join pixels sets up one address window per `draw_iter`
+pixel, but one per rectangle for `fill_solid` and one per call for
+`fill_contiguous`. The **transaction** count used in this document is the draw
+calls plus the `draw_iter` pixels. For a driver that opens a window for each
+`draw_iter` pixel it is an upper bound on the windows set up. `mipidsi` joins
+neighbouring pixels of one `draw_iter` call and then opens fewer (see "Bus
+traffic through mipidsi" below). A shape that reaches the target through
+`draw_iter` costs time proportional to its pixel count, while the same shape
+drawn as rectangles or spans costs time proportional to its height. This is
+why per-pixel pie slices were slow and why they were changed to horizontal
+spans. The aim is to find charts that still draw large areas, or many 1-px
+items, through `draw_iter`.
 
 ## Tools
 
@@ -70,8 +75,8 @@ The test counts calls on a recording `DrawTarget`, in the style of
 - **Calls**: the number of `DrawTarget` method calls (`draw_iter`,
   `fill_solid`, `fill_contiguous`, `clear`) for one `draw`.
 - **draw_iter pixels**: the number of pixels delivered through `draw_iter`
-  in that draw. It is the part that costs time per pixel on a panel
-  without a frame buffer.
+  in that draw. It is the part that can cost a window per pixel on a panel
+  without a frame buffer (at most; see "Why the draw-call count matters").
 
 ## How pixel identity is guaranteed
 
@@ -542,13 +547,15 @@ Sources of the "before" figures:
 
   Transactions — raw calls plus `draw_iter` pixels — are the unit
   acceptance check c4 watches, and the right one for a panel without a
-  frame buffer: every call, and every `draw_iter` pixel, is one window
-  set-up, i.e. one per-pixel display write on such a panel. That per-pixel
-  cost is what made the pie chart slow on the boards (hardware/README.md
-  and ROADMAP v0.5.0: the pie's frame was dominated by per-pixel draws and
-  `atan2`, 11.1 M cycles for the radius-28 scenario). Raw calls alone
-  misread this: one 0.4.0 `draw_iter` call carried a whole arc segment (the
-  6120-pixel baseline delivered about 51 pixels per call on average, up to
+  frame buffer whose driver opens a window for each `draw_iter` pixel:
+  every call, and every `draw_iter` pixel, is then one window set-up.
+  With a driver that joins pixels, such as `mipidsi`, the figure is an
+  upper bound. That per-pixel cost is what made the pie chart slow on
+  the boards (hardware/README.md and ROADMAP v0.5.0: the pie's frame was
+  dominated by per-pixel draws and `atan2`, 11.1 M cycles for the
+  radius-28 scenario). Raw calls alone misread this: one 0.4.0
+  `draw_iter` call carried a whole arc segment (the 6120-pixel baseline
+  delivered about 51 pixels per call on average, up to
   about 65 on the full-circle fixture), so 0.4.0's 133 calls were already
   6425 transactions.
 
@@ -790,6 +797,19 @@ own values, so a per-pixel fallback cannot hide in any of them.
 - **Legend symbols.** Since be283bf circle symbols and circle line markers
   are filled as merged rectangles, about half the calls, with unchanged
   pixels (table above).
+- **Legend value size.** 297ccf2 stores the private labels of
+  `StandardLegendEntry` and `CustomLegendEntry` with a `u8` length, with no
+  public signature changed. `size_of` on `thumbv8m.main-none-eabi`, rustc
+  1.101.0, before -> after (from its commit message):
+
+  | Type | `BinaryColor` | `Rgb565` | `Rgb888` |
+  |---|---:|---:|---:|
+  | `StandardLegend` | 1516 -> 1452 | 1524 -> 1460 | 1668 -> 1604 |
+  | `StandardLegendEntry` | 88 -> 84 | 88 -> 84 | 96 -> 92 |
+  | `CustomLegend` | 1040 -> 992 | 1048 -> 1000 | 1160 -> 1112 |
+  | `CustomLegendEntry` | 76 -> 72 | 76 -> 72 | 84 -> 80 |
+
+  The stack peaks it moved are under "Current stack peaks and causes".
 - **Line + axes + grid.** Was the per-pixel hot spot: 72 calls and 6217
   `draw_iter` pixels, with no `fill_*` call at all. After a98bfe1 (axis
   lines and ticks as fills) and 67e36b0 (solid grid lines as fills) the
@@ -813,15 +833,34 @@ own values, so a per-pixel fallback cannot hide in any of them.
   from 24-57 `draw_iter` calls to 0). Solid and dotted grids render as
   before, and the solid-grid fixtures of the table above (47 and 60
   `draw_iter` calls, 904 and 1078 pixels) are unchanged by the fill.
+- **Patterned grid line instructions.** 369eb8a steps horizontal and vertical
+  dashed, dotted and dash-dot lines in integers instead of `f32`, with the
+  same pictures and draw calls. Instructions for 8 lines of width 1,
+  `thumbv6m` release code on QEMU `mps2-an385`, counted with SysTick in steps
+  of 40, `floating-point` (the other backends differ by at most 40), before ->
+  after (from its commit message; emulator counts, not times):
+
+  | Line style | horizontal 140 px | horizontal 280 px |
+  |---|---:|---:|
+  | solid | 22,240 -> 22,200 | 41,280 -> 41,240 |
+  | dashed | 181,560 -> 56,280 | 342,240 -> 109,320 |
+  | dotted | 195,640 -> 83,480 | 363,280 -> 160,400 |
+  | dash-dot | 211,240 -> 70,640 | 395,680 -> 135,320 |
+
+  Vertical and clipped lines need 31 to 44 % of the old count. Sloping lines,
+  which only a direct call of `GridRenderer` can draw, change by -0.4 to
+  +6.5 %. All 22 stack rows are unchanged.
 
 ### Dashboard panels with and without `PanelTarget`
 
 `dashboard::PanelTarget` wraps the display and writes each run of same-colour
 `draw_iter` pixels, left to right along a row or top to bottom along a column,
 with one `fill_solid`. It helps on displays where each `draw_iter` pixel costs
-an address window. The image does not change.
+an address window. The image does not change. The transaction figures below
+are upper bounds: `mipidsi` already joins most of these runs itself (see "Bus
+traffic through mipidsi").
 
-The gain is in **transactions** (address windows: calls plus `draw_iter`
+The gain is in **transactions** (calls plus `draw_iter`
 pixels), not in method calls, which often rise. Through `PanelTarget` no
 `draw_iter` call reaches the display in any case below, so its figure is also
 its number of `fill_solid` calls. All figures are host counts at 1a4dab5,
@@ -938,6 +977,95 @@ chart through the wrapper, and 124 to 540 B more `.text` with LTO on
 - The driver already joins the pixels of a `draw_iter` call; see
   [DISPLAYS.md](DISPLAYS.md) and measure your chart.
 
+### Bus traffic through mipidsi
+
+Measured at `ff19605` on the host: `mipidsi` 0.10.0 (default `batch` feature)
+driving a simulated ST7789 bus, `floating-point`, rustc 1.101.0, 240x240
+`Rgb565` (the curve: 128x64), with an uncommitted harness. Nothing here comes
+from a board. One window costs 11 bytes, and each pixel 2 bytes. `mipidsi`
+joins the pixels of one `draw_iter` call that follow each other left to right
+into rows of up to 50, and equal rows below each other into blocks of up to
+100 pixels. It does not join right to left or bottom to top, or across calls.
+
+"Transactions" is this document's count (calls plus `draw_iter` pixels) for
+the same drawing. The sizes differ from the tables above, so some counts do
+too.
+
+| Drawing | transactions | windows | bytes | pixels sent |
+|---|---:|---:|---:|---:|
+| gauge semicircle, 3 zones, r100 | 188 | 188 | 7942 | 2937 |
+| gauge full circle, default zones | 331 | 331 | 14819 | 5589 |
+| scatter, 32 circles | 160 | 160 | 3104 | 672 |
+| stacked bars 3x6 | 18 | 18 | 73158 | 36480 |
+| stacked lines 3x6 | 2501 | 1590 | 107068 | 44789 |
+| curve, 8 points | 221 | 128 | 1738 | 165 |
+| heatmap 8x4 | 32 | 32 | 115552 | 57600 |
+| heatmap 8x4, 1 px border (before bf18db6) | 160 | 160 | 116960 | 57600 |
+| box plot, 5 categories | 30 | 30 | 14958 | 7314 |
+| error bars, 8 points | 24 | 24 | 1246 | 491 |
+| legend, 3 entries (before be283bf) | 190 | 98 | 2228 | 575 |
+| line + axes + grid | 962 | 607 | 16537 | 4930 |
+| line + axes + grid + legend (before be283bf) | 1152 | 705 | 18765 | 5505 |
+| dashboard 2x2 | 196 | 196 | 40642 | 19243 |
+| line panel, flat, width 1, area fill | 4809 | 101 | 10527 | 4708 |
+| line panel, varying, width 2 | 621 | 414 | 5750 | 598 |
+
+The default gauge of 0.4.0, through the same driver, took 4100 windows and
+57844 bytes (6102 and 85986 with 3 zones), against 188 and 7942 now.
+
+`PanelTarget` still saves windows with this driver where a run continues into
+another `draw_iter` call, or is longer than a row or block `mipidsi` builds.
+In a 116x116 panel:
+
+- at width 2 only, among the flat, varying and 45 degree cases: varying line
+  2 to 3 %, 45 degree line 1 to 2 %, varying curve 8 to 10 %, 45 degree curve
+  12 to 17 % of the windows (the varying line: 414 -> 400);
+- a step line with area fill, also at widths 1, 3 and 4 (196 -> 165 at
+  width 1);
+- scatter connections, 7 windows at most; scatter cross markers save none.
+
+On a 240x240 flat line it takes 1 window instead of 5, or 221 instead of 445
+with area fill. No width 1 or flat case in the panel saves anything. None of
+the 135 chart cases cost more; a synthetic 10x10 block sent in one
+`draw_iter` call did (1 window direct, 10 through `PanelTarget`). Advice for
+users is in [DISPLAYS.md](DISPLAYS.md#drawing-cost-on-a-display-bus).
+
+### Pixels written more than once
+
+Measured at `ff19605` by counting writes per pixel on the host, 320x240
+`Rgb565`, with an uncommitted probe; nothing was checked on a display. The
+ratio is pixels written divided by distinct pixels. Without a background most
+charts stay under 1.15; scatter with borders or connections reaches 1.61. A
+background adds one write under everything drawn on it.
+
+| Drawing | background | ratio | main repeated write | avoidable pixels |
+|---|---|---:|---|---:|
+| heatmap 8x4 | yes | 1.92 to 2.00 | background under cells | 70,500 to 76,800 |
+| stacked bars | yes | 1.67 | background under bars | 51,300 |
+| scatter, 100 bordered markers | no | 1.40 to 1.47 | border over fill | 2,000 to 2,800 |
+| gauge, extra zones, not semicircle | no | 1.04 to 1.14 | arc runs written early | up to 530 |
+| legend with border | yes | 1.10 | background under border and content | 396 (border part) |
+| stacked areas | no | 1.04 | shared columns and outlines | up to 797 |
+| error bars | no | 1.03 to 1.06 | caps over whisker ends | 16 to 32 |
+
+The heatmap and legend rows describe `ff19605`: b0fd31b (heatmap background)
+and 09fc7ed (legend background under its border) have since changed them.
+`tests/chart_overdraw.rs` bounds the repeated writes of the gauge, heatmap,
+box plot, error bar, curve and legend drawings.
+
+### Text
+
+Axis and legend labels reach the display through `draw_iter`, mostly as single
+dots and short runs. A study at `ff19605` drew each glyph as `fill_solid`
+rectangles instead, with identical pixels. On the simulated ST7789 with
+`mipidsi` 0.10, address windows fell from 82 to 64 for the ten digits, 156 to
+113 for a set of visible axis labels, 98 to 63 for a 3-entry legend and 740 to
+668 for the 320x240 line + axes + grid + legend fixture (21658 to 20894
+bytes). In that fixture `draw_iter` pixels fell from 1078 to 696 (line strokes
+only) while draw calls rose from 88 to 223. Drawing only through `SpanTarget`
+saved no `mipidsi` window. The change is not in the library as of this
+edition; its costs are under the follow-ups. Nothing was measured on a device.
+
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
 Run from the repository root; every line printed `ok` at 6531b89.
@@ -1023,5 +1151,31 @@ These were found while measuring and are not changed by this plan.
   pinned hashes of `tests/grid_dashed_draw_calls.rs`. `GridBuilder::dashed()` used to have no visible effect
   (`study-grid-dashed`); `fix-grid-dashed` is merged (4793f71) and it now
   draws dashed grid lines.
+- **Text as fills (`src/axes/linear.rs`, `src/legend/traits.rs`, a new
+  `src/render/glyph_fill.rs`).** Saves the windows listed under "Text". At
+  `ff19605` it cost -56 to +88 B of stack; flash grew by 300 to 550 B in images
+  that use only axes or only a legend and shrank by about 2 KB in the images
+  that hold many scenarios (FRDM default image unchanged at 22616 B); host
+  instructions for text rose by up to 18 % at opt-level `s` and about 1 % at
+  opt-level 3. The pie title could then use it too (`src/chart/pie.rs`, 100 ->
+  67 windows).
+- **Repeated writes, not fixed (measured at `ff19605`, see "Pixels written
+  more than once").**
+  - `src/chart/scatter.rs`: draw a marker's fill and border as one style;
+    saves 2000 pixels (circles) to 2800 (squares) in the 100-marker fixtures.
+  - `src/chart/stacked.rs` and `src/chart/bar.rs`: do not paint the background
+    under the bars; 51300 pixels (stacked), 7056 (the bar panel of the
+    dashboard), for roughly 15 fills instead of 1 with 6 stacked bars.
+  - `src/chart/stacked.rs`: trim areas that share a column; up to 797 pixels.
+  - `src/chart/gauge_spans.rs`: raise `ROW_RUNS` from 4 to 6 (or 8); up to 460
+    (530) pixels on gauges with extra zones, for +112 B (+224 B) of gauge and
+    dashboard stack and new call-count pins.
+  - `src/chart/error_bar.rs`: end whiskers at the caps; 16 pixels, 32 with x
+    errors.
+  - `src/chart/gauge.rs`: do not overlap the hub rectangles; 64 pixels for two
+    more fills, marginal.
+- **Clipped y labels.** With a viewport at x = 0, line + axes sends 33 label
+  pixels to negative x (-3 to -1) at `ff19605`; the display drops them, and the
+  draw-call counts include them.
 - **Out of scope but noted.** The legend's `calculate_layout` still returns
   at most 8 rectangles, and `prelude_api` needed fixes from #713.
