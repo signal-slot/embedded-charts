@@ -824,6 +824,183 @@ fn draw_legend_new(fb: &mut FrameBuffer, viewport: Rectangle) -> ChartResult<()>
     StandardLegendRenderer::new().render(black_box(&legend), viewport, fb)
 }
 
+/// A gauge with the maximum of 8 threshold zones, the defaults removed.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_gauge_zones8(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let (on, off) = (BinaryColor::On, BinaryColor::Off);
+    let mut data = StaticDataSeries::<Point2D, 1>::new();
+    let _ = data.push(Point2D::new(0.0, 65.0));
+    match GaugeChart::builder()
+        .value_range(0.0, 100.0)
+        .radius(28)
+        .clear_threshold_zones()
+        .add_threshold_zone(0.0, 12.0, on)
+        .add_threshold_zone(12.0, 25.0, off)
+        .add_threshold_zone(25.0, 37.0, on)
+        .add_threshold_zone(37.0, 50.0, off)
+        .add_threshold_zone(50.0, 62.0, on)
+        .add_threshold_zone(62.0, 75.0, off)
+        .add_threshold_zone(75.0, 87.0, on)
+        .add_threshold_zone(87.0, 100.0, off)
+        .build()
+    {
+        Ok(chart) => chart
+            .draw(black_box(&data), chart.config(), viewport, fb)
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// The longest curve (128 points, 255 interpolated) with area, markers, axes
+/// and grid.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_curve_max(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let mut data = Series::new();
+    for i in 0..128u16 {
+        let x = f32::from(i);
+        let _ = data.push(Point2D::new(x, f32::from((i * 7) % 23) + x * 0.5));
+    }
+    let (x_axis, y_axis) = axes();
+    match CurveChart::builder()
+        .line_color(BinaryColor::On)
+        .subdivisions(2)
+        .fill_area(BinaryColor::On)
+        .with_markers(MarkerStyle {
+            shape: MarkerShape::Circle,
+            size: 5,
+            color: BinaryColor::On,
+            visible: true,
+        })
+        .line_width(3)
+        .with_x_axis(x_axis)
+        .with_y_axis(y_axis)
+        .with_grid(
+            GridSystem::<BinaryColor>::builder()
+                .horizontal_linear(GridSpacing::Pixels(16))
+                .vertical_linear(GridSpacing::Pixels(16))
+                .build(),
+        )
+        .build()
+    {
+        Ok(chart) => chart
+            .draw(black_box(&data), chart.config(), viewport, fb)
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Error bars in x and y without a chart, whose stack would hide theirs.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_error_bars_only(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let mut data = ErrorBarData::<16>::new();
+    for i in 0..8u8 {
+        let x = f32::from(i);
+        let y = f32::from((i * 7) % 23) + x * 0.5;
+        let error = ErrorValue::symmetric(2.0).with_x(0.4);
+        let _ = data.push(ErrorPoint::new(Point2D::new(x, y), error));
+    }
+    ErrorBarRenderer::<BinaryColor>::builder()
+        .color(BinaryColor::On)
+        .build()
+        .draw(black_box(&data), viewport, fb)
+        .is_ok()
+}
+
+// `legendbuilder16` and `compactbuilder8` show what long builder chains cost:
+// each `add_*_entry(..)?` of a chain can leave another copy of the builder in
+// the caller's frame. Adding the entries in place to a `StandardLegend::new`
+// or `CompactLegend::new` value avoids it.
+
+/// `draw_legend_builder` with the maximum of 16 entries.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_legend_builder16(fb: &mut FrameBuffer, viewport: Rectangle) -> ChartResult<()> {
+    let on = BinaryColor::On;
+    let legend = StandardLegendBuilder::<BinaryColor>::new()
+        .position(LegendPosition::TopRight)
+        .add_line_entry("a", on)?
+        .add_line_entry("b", on)?
+        .add_line_entry("c", on)?
+        .add_line_entry("d", on)?
+        .add_line_entry("e", on)?
+        .add_line_entry("f", on)?
+        .add_line_entry("g", on)?
+        .add_line_entry("h", on)?
+        .add_line_entry("i", on)?
+        .add_line_entry("j", on)?
+        .add_line_entry("k", on)?
+        .add_line_entry("l", on)?
+        .add_line_entry("m", on)?
+        .add_line_entry("n", on)?
+        .add_line_entry("o", on)?
+        .add_line_entry("p", on)?
+        .build()?;
+    StandardLegendRenderer::new().render(black_box(&legend), viewport, fb)
+}
+
+/// A `CompactLegend` with the maximum of 8 entries from its builder. It has no
+/// renderer: its size is computed and its symbols are drawn one by one.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_compact_builder8(fb: &mut FrameBuffer, viewport: Rectangle) -> ChartResult<()> {
+    use embedded_charts::legend::{CompactLegendBuilder, LegendEntry, SymbolStyle};
+    let on = BinaryColor::On;
+    let legend = CompactLegendBuilder::<BinaryColor>::new()
+        .position(LegendPosition::TopRight)
+        .add_simple_entry("a", on)?
+        .add_simple_entry("b", on)?
+        .add_simple_entry("c", on)?
+        .add_simple_entry("d", on)?
+        .add_simple_entry("e", on)?
+        .add_simple_entry("f", on)?
+        .add_simple_entry("g", on)?
+        .add_simple_entry("h", on)?
+        .build()?;
+    let legend = black_box(&legend);
+    black_box(legend.calculate_size());
+    for (i, entry) in legend.entries().iter().enumerate() {
+        let at = viewport.top_left + Point::new((i % 6) as i32 * 20, (i / 6) as i32 * 20);
+        let bounds = Rectangle::new(at, Size::new(18, 18));
+        entry.render_symbol(bounds, &SymbolStyle::default(), fb)?;
+    }
+    Ok(())
+}
+
+/// A line chart in one dashboard panel, with a custom `GridBuilder` grid of
+/// the maximum of 64 lines each way.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_panel_custom_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
+    let mut lines = [0i32; 64];
+    for (i, line) in lines.iter_mut().enumerate() {
+        *line = i as i32 * 2;
+    }
+    let chart = {
+        let grid = GridSystem::<BinaryColor>::builder()
+            .horizontal_custom(&lines)
+            .vertical_custom(&lines)
+            .build();
+        match LineChart::builder()
+            .line_color(BinaryColor::On)
+            .with_grid(grid)
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return false,
+        }
+    };
+    let mut data = Series::new();
+    fill(&mut data, 16);
+    let panel = SimpleDashboard::new(2, 2, 2).get_viewport(GridPosition::new(0, 0), viewport);
+    chart
+        .draw(black_box(&data), chart.config(), panel, fb)
+        .is_ok()
+}
+
 /// One scenario per image. In a shared image LTO inlines the common chart code
 /// differently, which adds up to 1984 bytes to the grid scenarios (stable).
 #[cfg(feature = "solo")]
@@ -857,6 +1034,24 @@ fn main() -> ! {
     });
     #[cfg(feature = "legendnew")]
     measure("legendnew", fb, |fb| draw_legend_new(fb, viewport).is_ok());
+    #[cfg(feature = "gaugezones8")]
+    measure("gaugezones8", fb, |fb| draw_gauge_zones8(fb, viewport));
+    #[cfg(feature = "curvemax")]
+    measure("curvemax", fb, |fb| draw_curve_max(fb, viewport));
+    #[cfg(feature = "errorbarsonly")]
+    measure("errorbarsonly", fb, |fb| draw_error_bars_only(fb, viewport));
+    #[cfg(feature = "legendbuilder16")]
+    measure("legendbuilder16", fb, |fb| {
+        draw_legend_builder16(fb, viewport).is_ok()
+    });
+    #[cfg(feature = "compactbuilder8")]
+    measure("compactbuilder8", fb, |fb| {
+        draw_compact_builder8(fb, viewport).is_ok()
+    });
+    #[cfg(feature = "panelcustomgrid")]
+    measure("panelcustomgrid", fb, |fb| {
+        draw_panel_custom_grid(fb, viewport)
+    });
 
     hprintln!("DONE");
     debug::exit(debug::EXIT_SUCCESS);
