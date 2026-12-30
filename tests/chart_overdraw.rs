@@ -168,15 +168,17 @@ fn gauge_overdraw() {
 
 // -------------------------------------------------------------- heatmap
 
-/// Repeats of a heatmap with a background and no gap: the cells are drawn
-/// over the background, so every pixel a cell covers is written twice. Here
-/// the cells cover the whole 320x240 area.
+/// Repeats of a heatmap with a background and no gap: the background is not
+/// painted where cells cover it. Here the cells cover the whole 320x240 area,
+/// so no pixel is written twice.
 #[cfg(feature = "heatmap")]
-const HEATMAP_BACKGROUND_REPEATS: u64 = 76_800;
+const HEATMAP_BACKGROUND_REPEATS: u64 = 0;
 
-/// The same with a 2 px gap: the pixels under the cells, without the gaps.
+/// The same with a 2 px gap: the background is painted in the gaps as lines
+/// across the grid, and the pixels where they cross are written twice: 7 x 3
+/// crossings of 2x2 px.
 #[cfg(feature = "heatmap")]
-const HEATMAP_BACKGROUND_GAP_REPEATS: u64 = 70_528;
+const HEATMAP_BACKGROUND_GAP_REPEATS: u64 = 84;
 
 /// 8x4 heatmap over the full target.
 #[cfg(feature = "heatmap")]
@@ -302,10 +304,11 @@ fn curve_overdraw() {
 
 // --------------------------------------------------------------- legend
 
-/// Repeats of a legend with a background and a 1 px border: the text,
-/// symbols and border are drawn over the background. 396 of them are the
-/// background under the border.
-const LEGEND_BACKGROUND_REPEATS: u64 = 971;
+/// Repeats of a legend with a background and a 1 px border: the text and
+/// symbols are drawn over the background, so each of their pixels is written
+/// twice (the legend without a background writes the same 575 pixels). The
+/// background is not painted under the border.
+const LEGEND_BACKGROUND_REPEATS: u64 = 575;
 
 /// Line, bar and pie entry in a 120x80 viewport.
 #[test]
