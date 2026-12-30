@@ -5,9 +5,12 @@
 # mps2-an505 with `-icount shift=0`, where SysTick ticks once per 50
 # instructions. These are emulated instruction counts, not time on a board.
 #
-# Usage: scripts/instr_count.sh [--backend <name>]
+# Usage: scripts/instr_count.sh [--check] [--backend <name>]
 #                               [--calibration-expect <instructions>]
 #
+#   --check        also fail if a scene needs more instructions than its limit
+#                  in tests/instr-count/limits.txt, or if a scene has no limit
+#                  or a limit no scene; floating-point backend only
 #   --backend <name>  math backend of the library: floating-point (default),
 #                  fixed-point, integer-math, cordic-math or libm-math
 #   --calibration-expect <instructions>
@@ -22,8 +25,8 @@
 # Every scene is built and run as an image of its own.
 #
 # Exit status: 0 a row for every scene; 1 a build or run failed, the
-# calibration was off, a count was unstable or too long for SysTick, or a draw
-# returned an error; 2 bad usage or a missing tool.
+# calibration was off, a count was unstable or too long for SysTick, a draw
+# returned an error, or --check failed; 2 bad usage or a missing tool.
 #
 # See tests/instr-count/README.md.
 set -euo pipefail
@@ -35,14 +38,17 @@ TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CRATE="$ROOT/tests/instr-count"
+LIMITS="$CRATE/limits.txt"
 
 log() { echo "$*" >&2; }
 die() { log "error: $1"; exit "${2:-1}"; }
 
 backend="floating-point"
 expect=""
+check=0
 while [ $# -gt 0 ]; do
     case "$1" in
+        --check) check=1; shift ;;
         --backend)
             [ $# -ge 2 ] || die "--backend needs a value" 2
             backend="$2"; shift 2 ;;
@@ -59,8 +65,27 @@ case "$backend" in
     floating-point|fixed-point|integer-math|cordic-math|libm-math) ;;
     *) die "unknown backend '$backend' (floating-point, fixed-point, integer-math, cordic-math, libm-math)" 2 ;;
 esac
+if [ "$check" -eq 1 ] && [ "$backend" != floating-point ]; then
+    die "--check cannot be used with --backend $backend: the limits apply to the floating-point backend only" 2
+fi
 if [ -n "$expect" ] && ! [[ "$expect" =~ ^[0-9]{1,9}$ ]]; then
     die "expected a number of instructions, got '$expect'" 2
+fi
+
+# Read before the build, so that a broken file fails at once.
+declare -A limits=()
+if [ "$check" -eq 1 ]; then
+    [[ -f "$LIMITS" && -r "$LIMITS" ]] || die "cannot read $LIMITS"
+    number=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        read -r name limit rest <<<"${line%%#*}" || true
+        [ -n "$name" ] || continue
+        [[ "$name" =~ ^[a-z0-9_]+$ && "$limit" =~ ^[1-9][0-9]{0,8}$ && -z "$rest" ]] ||
+            die "$LIMITS:$number: expected a scene name and a limit, got '$line'"
+        [ -z "${limits[$name]:-}" ] || die "$LIMITS:$number: second limit for $name"
+        limits[$name]="$limit"
+    done <"$LIMITS"
 fi
 
 command -v cargo >/dev/null || die "cargo not found" 2
@@ -137,4 +162,25 @@ for row in "${rows[@]}"; do
     echo "| $name: $(describe "$name") | ${instr#instr=} | ${fills#fills=} | ${pixels#pixels=} |"
     [ "$ok" = "ok=true" ] || { log "error: $name: the scene could not be built or drawn"; failed=1; }
 done
+if [ "$check" -eq 1 ]; then
+    # What is left in `limits` after the scenes are taken out has no scene.
+    for row in "${rows[@]}"; do
+        read -r name _ instr _ <<<"$row"
+        instr="${instr#instr=}"
+        limit="${limits[$name]:-}"
+        unset "limits[$name]"
+        if [ -z "$limit" ]; then
+            log "error: $name: no limit in $LIMITS ($instr instructions measured)"
+            failed=1
+        elif [ "$instr" -gt "$limit" ]; then
+            log "error: $name: $instr instructions, over its limit of $limit"
+            failed=1
+        fi
+    done
+    for name in "${!limits[@]}"; do
+        log "error: $name: a limit in $LIMITS, but no such scene"
+        failed=1
+    done
+    [ "$failed" -ne 0 ] || log "All scenes are within their limits."
+fi
 exit "$failed"
