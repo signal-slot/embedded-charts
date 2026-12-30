@@ -35,6 +35,11 @@ struct Run<C> {
 }
 
 impl<C> Run<C> {
+    /// The rectangle the run covers.
+    fn area(&self) -> Rectangle {
+        Rectangle::new(self.start, Size::new(self.width, self.height))
+    }
+
     /// Grow the run by `point` if it is the next pixel to the right of a row
     /// run or below a column run. A single pixel can grow either way.
     fn extend(&mut self, point: Point) -> bool {
@@ -51,6 +56,20 @@ impl<C> Run<C> {
         } else {
             false
         }
+    }
+}
+
+/// The pending run while `draw_iter` holds it in a local, so that the per-pixel
+/// loop does not go through `&mut SpanTarget`, which costs CPU time. Dropping it
+/// stores the run back, also when the pixel iterator panics.
+struct Held<'r, C: Copy> {
+    slot: &'r mut Option<Run<C>>,
+    run: Option<Run<C>>,
+}
+
+impl<C: Copy> Drop for Held<'_, C> {
+    fn drop(&mut self) {
+        *self.slot = self.run;
     }
 }
 
@@ -85,10 +104,7 @@ where
     /// Write the pending run, if any.
     fn flush(&mut self) -> Result<(), D::Error> {
         match self.run.take() {
-            Some(run) => self.target.fill_solid(
-                &Rectangle::new(run.start, Size::new(run.width, run.height)),
-                run.color,
-            ),
+            Some(run) => self.target.fill_solid(&run.area(), run.color),
             None => Ok(()),
         }
     }
@@ -129,19 +145,29 @@ where
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
+        let clip = self.clip;
+        let target = &mut *self.target;
+        let run = self.run.take();
+        let mut held = Held {
+            slot: &mut self.run,
+            run,
+        };
         for Pixel(point, color) in pixels {
-            if !self.clip.contains(point) {
+            if !clip.contains(point) {
                 // Off-screen: the wrapped target would ignore it, and it
                 // cannot cover any on-screen pixel, so the run stays pending.
                 continue;
             }
-            if let Some(run) = self.run.as_mut() {
+            if let Some(run) = held.run.as_mut() {
                 if run.color == color && run.extend(point) {
                     continue;
                 }
             }
-            self.flush()?;
-            self.run = Some(Run {
+            // On an error the run is gone, as after `flush`.
+            if let Some(done) = held.run.take() {
+                target.fill_solid(&done.area(), done.color)?;
+            }
+            held.run = Some(Run {
                 start: point,
                 width: 1,
                 height: 1,
