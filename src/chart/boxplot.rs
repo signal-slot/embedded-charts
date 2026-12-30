@@ -157,6 +157,12 @@ impl BoxPlotStats {
             }
             prev = v;
         }
+        Self::summary(sorted)
+    }
+
+    /// The stats of finite, sorted, non-empty samples.
+    fn summary(sorted: &[f32]) -> ChartResult<Self> {
+        let n = sorted.len();
         Self::new(
             sorted[0],
             quantile(sorted, 0.25),
@@ -183,7 +189,10 @@ impl BoxPlotStats {
             }
             samples[j] = key;
         }
-        Self::from_sorted(samples)
+        if samples.is_empty() {
+            return Err(ChartError::InsufficientData);
+        }
+        Self::summary(samples)
     }
 }
 
@@ -380,6 +389,20 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
     where
         D: DrawTarget<Color = C>,
     {
+        self.draw_stats(&data.stats, viewport, target)
+    }
+
+    /// [`draw`](Self::draw) without the capacity, so that data sets of several
+    /// capacities share one copy of the code.
+    fn draw_stats<D>(
+        &self,
+        data: &[BoxPlotStats],
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
         if data.is_empty() {
             return Err(ChartError::InsufficientData);
         }
@@ -444,10 +467,14 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
         };
 
         // Only a fixed range can leave values outside (see the module docs).
-        let below = |v: f32| self.value_range.is_some_and(|(lo, _)| v < lo);
-        let above = |v: f32| self.value_range.is_some_and(|(_, hi)| v > hi);
-        // True if nothing between `a` and `b` is inside the range.
-        let outside = |a: f32, b: f32| (below(a) && below(b)) || (above(a) && above(b));
+        // -1 below it, 1 above it, 0 inside.
+        let side = |v: f32| match self.value_range {
+            Some((lo, _)) if v < lo => -1i8,
+            Some((_, hi)) if v > hi => 1,
+            _ => 0,
+        };
+        // True if nothing between two values on these sides is inside the range.
+        let outside = |a: i8, b: i8| a != 0 && a == b;
         // Rows from `from` down to, but without, `to`, and one more for `to`
         // itself if `with_to`; none if `to` is above `from`. In `u32`: a plot can
         // be more than `i32::MAX` rows high.
@@ -476,38 +503,29 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             let Some(cx) = area.top_left.x.checked_add_unsigned(offset) else {
                 break;
             };
-            let (y_max, y_q3, y_med, y_q1, y_min) = (
-                map_y(s.max),
-                map_y(s.q3),
-                map_y(s.median),
-                map_y(s.q1),
-                map_y(s.min),
-            );
+            let [(y_max, max), (y_q3, q3), (y_med, median), (y_q1, q1), (y_min, min)] =
+                [s.max, s.q3, s.median, s.q1, s.min].map(|v| (map_y(v), side(v)));
             let wc = self.style.whisker_color;
             // Whiskers (outside the box only). The row at a box end belongs to
             // the box, unless that end is beyond the range and the box stops
             // short of the edge row (or is not drawn at all).
-            let upper = rows(y_max, y_q3, below(s.q3));
-            if upper > 0 && !outside(s.q3, s.max) {
+            let upper = rows(y_max, y_q3, q3 < 0);
+            if upper > 0 && !outside(q3, max) {
                 fill(target, Point::new(cx, y_max), Size::new(1, upper), wc)?;
             }
-            let lower = rows(y_q1, y_min, above(s.q1));
-            if lower > 0 && !outside(s.min, s.q1) {
-                let start = y_q1.saturating_add(i32::from(!above(s.q1)));
+            let lower = rows(y_q1, y_min, q1 > 0);
+            if lower > 0 && !outside(min, q1) {
+                let start = y_q1.saturating_add(i32::from(q1 <= 0));
                 fill(target, Point::new(cx, start), Size::new(1, lower), wc)?;
             }
             // Caps
-            // Cut at the plot edges, in `i64` so that no width or position
-            // overflows.
-            let left = i64::from(cx) - i64::from(cap_w / 2);
-            let x0 = left.max(i64::from(area.top_left.x));
-            let x1 = (left + i64::from(cap_w))
-                .min(i64::from(area.top_left.x) + i64::from(area.size.width));
-            if x1 > x0 {
-                // `x0` is at most `cx` or the plot's left edge: it fits.
-                let (x, w) = (x0 as i32, (x1 - x0) as u32);
-                for (v, y) in [(s.max, y_max), (s.min, y_min)] {
-                    if !(below(v) || above(v)) {
+            // Cut at the plot edges: `offset` columns lie left of the whisker.
+            let before = (cap_w / 2).min(offset);
+            let w = before + (cap_w - cap_w / 2).min(area.size.width - offset);
+            if w > 0 {
+                let x = cx.wrapping_sub_unsigned(before);
+                for (side, y) in [(max, y_max), (min, y_min)] {
+                    if side == 0 {
                         fill(target, Point::new(x, y), Size::new(w, 1), wc)?;
                     }
                 }
@@ -519,7 +537,8 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
             } else {
                 (y_q1, y_q3)
             };
-            if !outside(s.q1, s.q3) {
+            let box_drawn = !outside(q1, q3);
+            if box_drawn {
                 fill(
                     target,
                     Point::new(bx, box_top),
@@ -528,8 +547,8 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
                 )?;
             }
             // The median line would hide all of a box one row high.
-            let hides_box = !outside(s.q1, s.q3) && box_top == box_bottom && y_med == box_top;
-            if !(below(s.median) || above(s.median) || hides_box) {
+            let hides_box = box_drawn && box_top == box_bottom && y_med == box_top;
+            if median == 0 && !hides_box {
                 fill(
                     target,
                     Point::new(bx, y_med),
@@ -546,14 +565,13 @@ impl<C: PixelColor + From<Rgb565>> BoxPlotChart<C> {
 /// in `i32`: it ends at `i32::MAX`, and one still too long starts no earlier
 /// than the target, at `screen`.
 fn fill_span(start: i32, len: u32, screen: i32) -> (i32, u32) {
-    const MAX: i64 = i32::MAX as i64;
-    let end = (start as i64 + len as i64).min(MAX);
-    let start = if len as i64 > MAX {
-        start.max(screen)
-    } else {
-        start
-    };
-    (start, (end - start as i64).clamp(0, MAX) as u32)
+    const MAX: u32 = i32::MAX as u32;
+    let end = start.saturating_add_unsigned(len);
+    let start = if len > MAX { start.max(screen) } else { start };
+    if end <= start {
+        return (start, 0);
+    }
+    (start, end.abs_diff(start).min(MAX))
 }
 
 fn fill<C: PixelColor, D: DrawTarget<Color = C>>(
