@@ -104,7 +104,6 @@ cargo build --target thumbv6m-none-eabi --no-default-features --features no_std,
 - [ ] Updated inline documentation (doc comments)
 - [ ] Updated README.md (if applicable)
 - [ ] Updated examples (if applicable)
-- [ ] Updated docs/CHANGELOG.md (if applicable)
 
 ## Code Quality
 
@@ -145,7 +144,7 @@ Related to #(issue number)
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] All new and existing tests pass
 - [ ] I have updated the documentation accordingly
-- [ ] I have added an entry to docs/CHANGELOG.md (if applicable)
+- [ ] I have written the changelog entry in the commit message, not in docs/CHANGELOG.md (if applicable; see [CONTRIBUTING](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#changelog-entries))
 
 ## Screenshots (if applicable)
 

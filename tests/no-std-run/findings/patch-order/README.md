@@ -151,7 +151,8 @@ Steps 13, 14, 15 and 17 had no line. Drafts:
    0, 0.5 and 1 but reads "0, 0, 1". `f32::format` in `src/axes/traits.rs` does
    this, and `tests/axes_traits_comprehensive.rs` (lines 31, 32 and 72) pins it.
    `LogTickGenerator` labels every value below 1 "0.1". Best fixed in the same
-   release; otherwise add to the changelog: "Labels still show whole numbers only."
+   release; otherwise add a `Changelog:` entry to the commit message:
+   "Labels still show whole numbers only."
 2. **Legend colour:** step 13 or `1ee5502`.
 3. **Text that stays black:** pie titles and direct `render_entry` and
    `draw_label` calls have no colour setting. The `label-colour` README proposes

@@ -78,10 +78,10 @@ input. Outside `src/math`, `src/` calls only `sqrt`, `abs`, `floor`, `pow`, `ln`
 | F5 | `floating-point` | `pow(-1.0, 5e9)` | NaN | 1.0 | b:55 | none found, as F4 | new, patch `atan2-pow-ceil` |
 | F6 | `floating-point` | `sin(32000.5)`, `cos(1e6)` | 0.2330, 0.924 | 0.2350, 0.937 | b:70, b:75 | Only where the angle is that large, see below | new, patch `large-angles`, not recommended |
 | F7 | `integer-math` | `ceil(-2147483.648)` | -2147483.648 | -2147483 | b:771-778 | none found: nothing calls `ceil` | new, patch `atan2-pow-ceil` |
-| F8 | `fixed-point`, `integer-math`, `cordic-math` | `atan2(1.0, 1.0)` (`fixed-point`, `cordic-math`); `atan2(12.0, -23.4)` (`integer-math`) | 0.724; 2.740 | 0.785; 2.668 | b:369-392; b:863-873 | none found, as F2 | fix in review, `1dd47b1` |
-| F9 | `integer-math`, `cordic-math` | `atan2(0.0, -1.0)` (`integer-math`); `atan2(-1e-10, -1.0)` (`cordic-math`) | -pi; +pi | +pi; -pi | b:880; b:1177-1180 | none found, as F2 | fix in review, `1dd47b1`; it documents that `cordic-math` does not tell -0.0 from 0.0 |
-| F10 | `fixed-point`, `integer-math`, `cordic-math` | `tan(1.571)` | 100 | -4910 | b:303; b:822; b:994 | none found: nothing calls `tan` | fix in review, `1dd47b1` |
-| F11 | `fixed-point`, `integer-math` | `tan(1.57)` | 100 | 1256 | b:301-307; b:820-826 | none found, as F10 | kept. The proposed patch is the documentation change in `1dd47b1`; `cordic-math` documents the cut on `main` |
+| F8 | `fixed-point`, `integer-math`, `cordic-math` | `atan2(1.0, 1.0)` (`fixed-point`, `cordic-math`); `atan2(12.0, -23.4)` (`integer-math`) | 0.724; 2.740 | 0.785; 2.668 | b:369-392; b:863-873 | none found, as F2 | fixed; what is listed for `cordic-math` is F9's signed zeros |
+| F9 | `integer-math`, `cordic-math` | `atan2(0.0, -1.0)` (`integer-math`); `atan2(-1e-10, -1.0)` (`cordic-math`) | -pi; +pi | +pi; -pi | b:880; b:1177-1180 | none found, as F2 | fixed; `cordic-math` still does not tell -0.0 from 0.0, as it documents |
+| F10 | `fixed-point`, `integer-math`, `cordic-math` | `tan(1.571)` | 100 | -4910 | b:303; b:822; b:994 | none found: nothing calls `tan` | fixed |
+| F11 | `fixed-point`, `integer-math` | `tan(1.57)` | 100 | 1256 | b:301-307; b:820-826 | none found, as F10 | kept, and documented on the three backends |
 | F12 | `fixed-point`, `integer-math` | `to_degrees(1.0)`; `to_radians(720.0)` | 57.29588 and 57.288; 12.56635 and 12.568 | 57.29578; 12.56637 | b:317-318, b:325-326; b:835, b:841 | none found: nothing calls either | fix in review, `358eb86` |
 | F13 | `fixed-point` | `log10(0.0)` | -43.43 | -100 stands in for minus infinity, as in `ln` | b:279-281 | A linear axis calls it for a step below 1/65536, but gets the same step (10) with -43.43 and with -100 | fix in review, `46ac2bb` |
 
@@ -553,18 +553,12 @@ floating-point atan2 nan zero,near-zero,limit inf inf F2
 floating-point atan2 sign chart,quarter-turn,zero,near-zero,limit 6.28e0 2.18e0 F3
 fixed-point log10 undefined chart,quarter-turn,zero,near-zero,limit inf inf F13
 fixed-point tan large quarter-turn 3.27e4 9.97e-1 F11
-fixed-point tan sign quarter-turn 3.29e4 1.01e0 F10
 fixed-point to_radians large chart,quarter-turn,limit 1.17e-3 5.73e-5 F12
 fixed-point to_degrees large chart,quarter-turn 4.63e-2 2.02e-6 F12
-fixed-point atan2 large chart,quarter-turn,near-zero,limit 6.16e-2 7.84e-2 F8
 integer-math ceil large limit 6.48e-1 3.02e-7 F7
 integer-math tan large quarter-turn 5.43e4 9.98e-1 F11
-integer-math tan sign quarter-turn 5.45e4 1.34e0 F10
 integer-math to_radians large chart,quarter-turn,limit 4.86e0 1.30e-4 F12
 integer-math to_degrees large chart,quarter-turn 2.38e2 2.75e-4 F12
-integer-math atan2 large chart,quarter-turn,near-zero,limit 7.24e-2 1.00e0 F8
-integer-math atan2 sign zero,near-zero,limit 6.28e0 2.00e0 F9
-cordic-math tan sign quarter-turn 2.80e7 1.01e0 F10
 cordic-math atan2 large chart,quarter-turn,zero,near-zero,limit 3.14e0 1.00e0 F8
 cordic-math atan2 sign zero,near-zero,limit 6.28e0 2.00e0 F9
 ```
