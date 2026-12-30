@@ -12,22 +12,27 @@
 # on the host, and 280 pictures are drawn on the host and on QEMU mps2-an385: a
 # Cortex-M3 running Cortex-M0 code (thumbv6m-none-eabi), not a board. The
 # expected checksums come from the host build of the same copy; none is stored.
+# scripts/stack_usage.sh of the library tree must pass with the patches: one line
+# chart must stay within its stack limit on an emulated Cortex-M33. It measures
+# the floating-point backend, so it does not run for another --backend.
 #
-#   --patch      another text of the fix, such as on-d7f8717.patch for a tree
+#   --patch      another text of the fix, such as on-941920c.patch for a tree
 #                with that commit; its test always comes from line-joints.patch
 #   --scatter    another text of the extension; its test always comes from
 #                scatter-joints.patch
 #   --backend    only this maths backend (default: all five)
-#   --self-test  damage the patches in several ways and expect status 1 each time
+#   --self-test  check the patches as they are, which must give status 0, then
+#                damage them in several ways and expect status 1 each time
 #
 # Environment: TMPDIR (required), RUN_TIMEOUT (seconds for one program, default
 # 120), QEMU_SYSTEM_ARM.
 #
 # Exit status:
-#   0  the tests fail without the patches and pass with them, and host and
-#      target draw the same; or a fix is in the library tree already, which is
-#      said, and the same checks pass on the tree as it is
-#   1  a patch does not apply, build or help, or host and target differ
+#   0  the tests fail without the patches and pass with them, host and target
+#      draw the same, and the stack limit holds; or a fix is in the library tree
+#      already, which is said, and the same checks pass on the tree as it is
+#   1  a patch does not apply, build or help, or needs too much stack, or host
+#      and target differ
 #   2  wrong usage, or a tool is missing
 #   3  build error
 #   4  a program timed out
@@ -91,8 +96,10 @@ for tool in cargo git rustc size timeout; do
     command -v "$tool" >/dev/null || die "$tool not found"
 done
 arm=${QEMU_SYSTEM_ARM:-qemu-system-arm}
-"$arm" -machine help 2>/dev/null | grep '^mps2-an385 ' >/dev/null ||
-    die "$arm does not run or has no mps2-an385 machine"
+for machine in mps2-an385 mps2-an505; do
+    "$arm" -machine help 2>/dev/null | grep "^$machine " >/dev/null ||
+        die "$arm does not run or has no $machine machine"
+done
 
 # Everything is built in here: a second run has a directory of its own.
 work=$(mktemp -d "$TMPDIR/line-joints.XXXXXX")
@@ -100,32 +107,53 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/out"
 
 if [ "$self_test" = yes ]; then
-    bad=0
-    # refuses <name> <patch|scatter> <sed command>: one thing changed in a patch
+    # A patch that is refused as it is would make every damaged one look caught.
+    if ! "${BASH_SOURCE[0]}" --patch "$patch" --scatter "$extension" \
+        --backend floating-point "$tree" >"$work/out/undamaged" 2>&1; then
+        echo "FAIL  the patches as they are do not pass, so damage cannot be told:"
+        { grep '^FAIL' "$work/out/undamaged" || tail -n 5 "$work/out/undamaged"; } | sed 's/^/      /'
+        exit 1
+    fi
+    echo "ok    undamaged: the patches as they are pass"
+    # Two at a time: each of them builds with several processes.
+    # refuses <name> <patch|scatter> <sed command> [<text>]: one thing changed in
+    # a patch; a line that begins with FAIL must have the text
     refuses() {
-        local rc=0 reason from=$patch
+        local from=$patch
         [ "$2" = patch ] || from=$extension
+        while [ "$(jobs -rp | wc -l)" -ge 2 ]; do wait -n || true; done
         sed "$3" "$from" >"$work/$1.patch"
         ! cmp -s "$from" "$work/$1.patch" || die "self-test: '$1' changes nothing in the patch"
+        judge_refusal "$@" &
+    }
+    judge_refusal() {
+        local rc=0 reason
         "${BASH_SOURCE[0]}" --patch "$patch" --scatter "$extension" "--$2" "$work/$1.patch" \
-            --backend "${backends[0]}" "$tree" >"$work/out/$1" 2>&1 || rc=$?
-        reason=$(grep '^FAIL' "$work/out/$1" | head -n 1) || true
+            --backend floating-point "$tree" >"$work/out/$1" 2>&1 || rc=$?
+        reason=$(grep '^FAIL' "$work/out/$1" | grep -m 1 -e "${4:-}") || true
         if [ "$rc" = 1 ] && [ -n "$reason" ]; then
             echo "ok    $1: refused: ${reason#FAIL  }"
         else
-            echo "FAIL  $1: status $rc instead of 1"
+            echo "FAIL  $1: status $rc instead of 1, or for another reason"
             tail -n 5 "$work/out/$1"
-            bad=1
+            touch "$work/out/self-test-failed"
         fi
     }
     refuses cut-off patch "80,\$d"
     refuses other-context patch 's/^     \(.*\)A smoothed/     \1/; s/^         let Some(mut p1) = /         let Some(mut q1) = /'
     refuses inner-side patch 's/^+\(.*\)(d1\.0 \* d2\.1 - d1\.1 \* d2\.0)/+\1(d1.1 * d2.0 - d1.0 * d2.1)/'
     refuses half-width patch 's/^+\(.*\)i64::from(width\.min(255))/+\1i64::from(width \/ 2)/'
-    refuses repeated-point patch 's/^+            if p1 != p2 {/+            if p1 != p2 || width.is_some() {/'
+    refuses repeated-point patch 's/^+\( *\)if p1 != p2 {/+\1if true {/'
+    # What the patch had at first: the same pictures, but too much stack.
+    refuses triangle patch 's/^+    fill_triangle(\[at, c1, c2\], color, target)$/+    use embedded_graphics::primitives::{PrimitiveStyle, Triangle}; Triangle::new(at, c1, c2).into_styled(PrimitiveStyle::with_fill(color)).draw(target)/' \
+        'stack_usage.sh ends with status 1: FAIL: line32 peak stack'
+    refuses far-corner patch 's/^+\(.*FARTHEST: u32 = i32::MAX as u32\) - 256;/+\1;/'
+    refuses edge-rounding patch 's/^+\(.*\)-length < twice/+\1-length <= twice/'
     refuses scatter-cut-off scatter "40,\$d"
     refuses scatter-dash-gap scatter 's/^+\(.*\)from_screen\.is_some() && on_dash;/+\1on_dash || from_screen.is_some();/'
-    exit "$bad"
+    wait
+    [ ! -e "$work/out/self-test-failed" ] || exit 1
+    exit 0
 fi
 
 # Settings from outside that would change what is built or where.
@@ -191,6 +219,7 @@ if apply both "$extension" '--include=src/*' && ! diff -rq "$work/$base/lib/src"
     echo "Extension: $(basename "$extension") applies on top"
 fi
 now=${copies[-1]}
+joint=$work/$now/lib/src/chart/joint.rs
 declare -A label=([before]="as it is" [patched]="with the patch" [both]="with the extension")
 
 # As many programs at a time as there are processors.
@@ -217,9 +246,18 @@ build_host() {
             mv "$program" "$work/out/$copy-$b-test-$t" || return 1
         done
         cargo_in "$dir" build --locked --target "$host" --manifest-path "$work/$copy/program/Cargo.toml" \
-            --no-default-features --features "$b" --bin line-joints || return 1
+            --no-default-features --features "$b" --bin line-joints --bin cost || return 1
         mv "$dir/$host/debug/line-joints" "$work/out/$copy-$b-host" || return 1
+        mv "$dir/$host/debug/cost" "$work/out/$copy-$b-calls" || return 1
     done
+    # The unit tests of the joint, which has no maths backend in it.
+    [ "$copy" = "$now" ] || return 0
+    log=$work/out/unit-build
+    cargo_in "$dir" test --no-run --target "$host" --manifest-path "$work/$copy/lib/Cargo.toml" \
+        --no-default-features --features "line,scatter,stacked-lines,${backends[0]}" \
+        --lib >"$log" 2>&1 || { cat "$log"; return 1; }
+    program=$(sed -n 's|^ *Executable unittests src/lib.rs (\(.*\))$|\1|p' "$log")
+    mv "$program" "$work/out/unit-test" || return 1
 }
 # build_images <copy>: as in a firmware, optimised for size. The extension
 # changes nothing that the image with one line chart contains.
@@ -282,6 +320,45 @@ wait_build() {
     fi
 }
 
+# The stack limit, with the script of the library tree, in a copy of its own.
+stack_pid=
+start_stack() {
+    [[ " ${backends[*]} " = *" floating-point "* ]] || return 0
+    local dir=$work/stack
+    mkdir -p "$dir/scripts" "$dir/tests"
+    cp -r "$work/$now/lib/"{Cargo.toml,Cargo.lock,README.md,src,benches,examples} "$dir"
+    cp "$tree/scripts/stack_usage.sh" "$dir/scripts"
+    (cd "$tree/tests/stack-usage" && tar -c --exclude=./target .) |
+        (mkdir "$dir/tests/stack-usage" && tar -x -C "$dir/tests/stack-usage")
+    {
+        rc=0
+        CARGO_TARGET_DIR=$dir/tests/stack-usage/target QEMU_SYSTEM_ARM=$arm \
+            "$dir/scripts/stack_usage.sh" >"$work/out/stack" 2>&1 </dev/null || rc=$?
+        echo "$rc" >"$work/out/stack.rc"
+    } &
+    stack_pid=$!
+}
+judge_stack() {
+    if [ -z "$stack_pid" ]; then
+        echo "note  scripts/stack_usage.sh did not run: it measures floating-point only"
+        return
+    fi
+    wait "$stack_pid"
+    local rc used over
+    rc=$(<"$work/out/stack.rc")
+    used=$(sed -n 's/^| line32: [^|]*| ok=true | \([0-9]*\) |.*| \([0-9]*\)\/[0-9a-f]* |$/\1 of \2 bytes/p' "$work/out/stack")
+    over=$(grep '^FAIL: ' "$work/out/stack" | paste -sd ' ') || true
+    if [ "$rc" = 0 ] && [ -n "$used" ]; then
+        echo "ok    ${label[$now]}: scripts/stack_usage.sh passes: line32 needs $used of stack on mps2-an505"
+    elif [ -n "$over" ]; then
+        bad "${label[$now]}: scripts/stack_usage.sh ends with status $rc: $over"
+    else
+        tail -n 20 "$work/out/stack" >&2
+        echo "check.sh: scripts/stack_usage.sh did not measure line32 (status $rc)" >&2
+        exit 5
+    fi
+}
+
 # start <name> <command>...: output to out/<name>, exit status to out/<name>.rc
 declare -A started=()
 start() {
@@ -320,7 +397,7 @@ collect() {
 
 # The host programs and the images at the same time, but for a single backend
 # the images only if the tests give a reason to.
-[ "${#backends[@]}" = 1 ] || start_build images
+[ "${#backends[@]}" = 1 ] || { start_build images; start_stack; }
 start_build host
 wait_build host
 for copy in "${copies[@]}"; do
@@ -330,6 +407,7 @@ for copy in "${copies[@]}"; do
         done
     done
 done
+start unit.tests-joint "$work/out/unit-test" chart::joint::
 collect
 
 # verdict <copy> <backend> <line|scatter>: "open", "closed", or what it is instead
@@ -384,8 +462,22 @@ for b in "${backends[@]}"; do
     done
 done
 [ "$failed" = 0 ] || { wait; finish "the patches must not be used"; }
+units=$(sed -n 's/^test result: ok\. \([1-9][0-9]*\) passed.*/\1/p' "$work/out/unit.tests-joint")
+if [ -n "$units" ]; then
+    echo "ok    ${label[$now]}: $units unit tests of joint.rs pass, with overflow checks"
+elif [ -f "$joint" ]; then
+    bad "${label[$now]}: the unit tests of joint.rs fail or are missing: $(grep -m 1 '^test .*FAILED' "$work/out/unit.tests-joint" || echo none ran)"
+else
+    echo "note  ${label[$now]}: there is no src/chart/joint.rs, so its unit tests did not run"
+fi
+if [ "$failed" != 0 ]; then
+    [ -n "$stack_pid" ] || start_stack
+    judge_stack
+    wait
+    finish "the patches must not be used"
+fi
 
-[ -n "${building[images]:-}" ] || start_build images
+[ -n "${building[images]:-}" ] || { start_build images; start_stack; }
 wait_build images
 machine=(-machine mps2-an385 -nographic -monitor none -serial none -semihosting-config "enable=on,target=native")
 for copy in "${copies[@]}"; do
@@ -393,6 +485,7 @@ for copy in "${copies[@]}"; do
         start "$copy-$b.pictures" "$work/out/$copy-$b-host"
         start "$copy-$b.target" "$arm" "${machine[@]}" -kernel "$work/out/$copy-$b-image-line-joints"
         [ "$copy" = both ] || start "$copy-$b.cost" "$arm" "${machine[@]}" -kernel "$work/out/$copy-$b-image-cost"
+        [ "$copy" = both ] || start "$copy-$b.calls" "$work/out/$copy-$b-calls"
     done
 done
 collect
@@ -437,6 +530,7 @@ for b in "${backends[@]}"; do
         bad "$b, ${label[$now]}: $narrow pictures of width 1 or 2 changed"
     fi
 done
+judge_stack
 
 # table <backend>: pictures with an open corner and their most open pixels, for
 # each kind and copy, then how many pictures the patches change
@@ -485,13 +579,15 @@ done
 
 echo
 echo "A $target image that draws one line chart: flash (text + data), and peak stack"
-echo "of the draw call at line width 1 and 6, in bytes, on the emulated processor"
+echo "of the draw call at line width 1 and 6, in bytes, on the emulated processor;"
+echo "calls of the display and pixels in them, at width 1 and 6, counted on the host"
 for b in "${backends[@]}"; do
     for copy in "${copies[@]}"; do
         [ "$copy" != both ] || continue
-        printf '  %-15s %-19s flash %6d  stack %s\n' "$b" "${label[$copy]}" \
+        printf '  %-15s %-19s flash %6d  stack %s  calls %s\n' "$b" "${label[$copy]}" \
             "$(size "$work/out/$copy-$b-image-cost" | awk 'NR == 2 { print $1 + $2 }')" \
-            "$(awk '$1 == "stack" { printf "%s%d", s, $2; s = " / " }' "$work/out/$copy-$b.cost")"
+            "$(awk '$1 == "stack" { printf "%s%d", s, $2; s = " / " }' "$work/out/$copy-$b.cost")" \
+            "$(awk '{ printf "%s%d (%d px)", s, $2, $4; s = " / " }' "$work/out/$copy-$b.calls")"
     done
 done
 

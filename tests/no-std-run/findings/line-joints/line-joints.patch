@@ -1,17 +1,13 @@
 diff --git a/src/chart/joint.rs b/src/chart/joint.rs
 new file mode 100644
-index 0000000..14393b8
+index 0000000..d55a712
 --- /dev/null
 +++ b/src/chart/joint.rs
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,250 @@
 +//! Joints of wide strokes, shared by the charts that draw a line segment by
 +//! segment.
 +
-+use embedded_graphics::{
-+    draw_target::DrawTarget,
-+    prelude::*,
-+    primitives::{PrimitiveStyle, Triangle},
-+};
++use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectangle};
 +
 +/// Close the outer side of the joint `at` between the strokes `before`-`at`
 +/// and `at`-`after`, both `width` pixels wide.
@@ -21,6 +17,9 @@ index 0000000..14393b8
 +/// straight edge between their corners (a bevel joint). Nothing is drawn where
 +/// the corners are not more than a pixel apart: narrow strokes and slight
 +/// turns, such as those within a smoothed curve.
++///
++/// Kept out of line so that narrow lines do not pay for its stack frame.
++#[inline(never)]
 +pub(super) fn draw_joint<C, D>(
 +    [before, at, after]: [Point; 3],
 +    width: u32,
@@ -31,6 +30,10 @@ index 0000000..14393b8
 +    C: PixelColor,
 +    D: DrawTarget<Color = C>,
 +{
++    // No stroke is longer, or can be drawn closer to the limits of `i32`: up
++    // to here nothing below overflows.
++    const LONGEST: i64 = 1 << 26;
++    const FARTHEST: u32 = i32::MAX as u32 - 256;
 +    if width < 3 {
 +        return Ok(());
 +    }
@@ -41,33 +44,218 @@ index 0000000..14393b8
 +        )
 +    };
 +    let (d1, d2) = (direction(before, at), direction(at, after));
++    if [d1.0, d1.1, d2.0, d2.1].iter().any(|d| d.abs() > LONGEST)
++        || at.x.unsigned_abs().max(at.y.unsigned_abs()) > FARTHEST
++    {
++        return Ok(());
++    }
 +    let turn = (d1.0 * d2.1 - d1.1 * d2.0).signum();
 +    // The outer edge of the stroke of direction `d`, half a stroke from `at`
 +    // to the side the line turns away from, in whole pixels.
 +    let reach = i64::from(width.min(255));
 +    let corner = |(dx, dy): (i64, i64)| {
 +        // Sixteen times the length, so that the root can be a whole number.
-+        let length = (((dx * dx + dy * dy) as u64).saturating_mul(256).isqrt() as i64).max(1);
++        let length = ((256 * (dx * dx + dy * dy)) as u64).isqrt().max(1) as i64;
 +        let offset = |across: i64| {
 +            let twice = 16 * across * turn * reach;
 +            // Half of twice / length, to the nearest whole number.
 +            (twice + length).div_euclid(2 * length) as i32
 +        };
-+        Point::new(
-+            at.x.saturating_add(offset(dy)),
-+            at.y.saturating_add(offset(-dx)),
-+        )
++        at + Point::new(offset(dy), offset(-dx))
 +    };
 +    let (c1, c2) = (corner(d1), corner(d2));
 +    if turn == 0 || ((c1.x - c2.x).abs() <= 1 && (c1.y - c2.y).abs() <= 1) {
 +        return Ok(());
 +    }
-+    Triangle::new(at, c1, c2)
-+        .into_styled(PrimitiveStyle::with_fill(color))
-+        .draw(target)
++    fill_triangle([at, c1, c2], color, target)
++}
++
++/// Fill the triangle between `corners`, which are within a stroke width of each
++/// other and far from the limits of `i32`.
++///
++/// These are the pixels of embedded-graphics' `Triangle`. That one shares code
++/// with `Line`, which then needs more stack in every line chart.
++fn fill_triangle<C, D>(mut corners: [Point; 3], color: C, target: &mut D) -> Result<(), D::Error>
++where
++    C: PixelColor,
++    D: DrawTarget<Color = C>,
++{
++    corners.sort_unstable_by_key(|c| (c.y, c.x));
++    let [top, middle, bottom] = corners;
++    let area = Rectangle::with_corners(
++        top.component_min(middle).component_min(bottom),
++        top.component_max(middle).component_max(bottom),
++    )
++    .intersection(&target.bounding_box());
++    target.draw_iter(
++        area.points()
++            .filter(|&p| {
++                let sides = [
++                    side_of(top, middle, p),
++                    side_of(middle, bottom, p),
++                    side_of(top, bottom, p).map(|side| -side),
++                ];
++                sides.contains(&None) || !(sides.contains(&Some(1)) && sides.contains(&Some(-1)))
++            })
++            .map(|p| Pixel(p, color)),
++    )
++}
++
++/// The side of the edge from `a` down to `b` (or to the right, if it is level)
++/// on which `p` lies, or `None` if a line of one pixel along the edge has `p`,
++/// rounded as embedded-graphics does it.
++///
++/// The three are within a stroke width of each other, so the products are small.
++fn side_of(a: Point, b: Point, p: Point) -> Option<i32> {
++    let (edge, to) = (b - a, p - a);
++    let across = edge.x * to.y - edge.y * to.x;
++    let width = edge.x.abs();
++    let steep = edge.y >= width;
++    let (length, along) = if steep {
++        (edge.y, to.y)
++    } else {
++        (width, to.x * edge.x.signum())
++    };
++    // Half a pixel to either side; exactly half counts on one side only.
++    let twice = if steep == (edge.x >= 0) { 2 } else { -2 } * across;
++    let on_line = (0..=length).contains(&along) && -length < twice && twice <= length;
++    (!on_line).then_some(across.signum())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use embedded_graphics::{
++        pixelcolor::BinaryColor,
++        primitives::{PrimitiveStyle, Triangle},
++    };
++
++    const SIDE: u32 = 64;
++
++    /// 64x64 pixels from `corner`, one bit each. A pixel outside panics.
++    #[derive(Clone, PartialEq, Debug)]
++    struct Frame {
++        corner: Point,
++        rows: [u64; SIDE as usize],
++    }
++
++    impl Frame {
++        fn new(corner: Point) -> Self {
++            Self {
++                corner,
++                rows: [0; SIDE as usize],
++            }
++        }
++    }
++
++    impl Dimensions for Frame {
++        fn bounding_box(&self) -> Rectangle {
++            Rectangle::new(self.corner, Size::new_equal(SIDE))
++        }
++    }
++
++    impl DrawTarget for Frame {
++        type Color = BinaryColor;
++        type Error = core::convert::Infallible;
++
++        fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++        where
++            I: IntoIterator<Item = Pixel<BinaryColor>>,
++        {
++            for Pixel(p, _) in pixels {
++                let at = p - self.corner;
++                self.rows[at.y as usize] |= 1 << u32::try_from(at.x).unwrap();
++            }
++            Ok(())
++        }
++    }
++
++    fn joint(points: [Point; 3], width: u32, corner: Point) -> Frame {
++        let mut frame = Frame::new(corner);
++        draw_joint(points, width, BinaryColor::On, &mut frame).unwrap();
++        frame
++    }
++
++    #[test]
++    fn the_pixels_are_those_of_a_triangle() {
++        let at = Point::new(32, 32);
++        let ends = || (-5..=5).flat_map(|x| (-5..=5).map(move |y| Point::new(32 + x, 32 + y)));
++        for (a, b) in ends().flat_map(|a| ends().map(move |b| (a, b))) {
++            // The large ones have other slopes.
++            for (a, b) in [(a, b), (at + (a - at) * 4, b + Point::new(3, 5))] {
++                let mut expected = Frame::new(Point::zero());
++                Triangle::new(at, a, b)
++                    .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
++                    .draw(&mut expected)
++                    .unwrap();
++                let mut got = Frame::new(Point::zero());
++                fill_triangle([at, a, b], BinaryColor::On, &mut got).unwrap();
++                assert_eq!(got, expected, "{a}, {b}");
++            }
++        }
++    }
++
++    #[test]
++    fn a_joint_outside_the_target_draws_nothing() {
++        let empty = Frame::new(Point::zero());
++        for at in [
++            Point::new(-200, 32),
++            Point::new(32, -200),
++            Point::new(300, 32),
++            Point::new(32, 300),
++            Point::new(1_000_000, -1_000_000),
++        ] {
++            let points = [at - Point::new(30, 40), at, at + Point::new(30, -40)];
++            assert_eq!(joint(points, 40, Point::zero()), empty, "{at}");
++        }
++        // Cut at the edge of the target, not left out.
++        let points = [Point::new(20, 30), Point::new(32, -5), Point::new(44, 30)];
++        assert_eq!(joint(points, 40, Point::zero()), empty);
++        let points = [Point::new(20, -30), Point::new(32, -5), Point::new(44, -30)];
++        assert_ne!(joint(points, 40, Point::zero()), empty);
++    }
++
++    /// Nothing overflows: tests are built with overflow checks.
++    #[test]
++    fn joints_near_the_limits_of_i32_do_not_overflow() {
++        const FAR: [i32; 10] = [
++            i32::MIN,
++            i32::MIN + 1,
++            i32::MIN + 100,
++            -(1 << 26),
++            -1,
++            0,
++            1 << 26,
++            i32::MAX - 100,
++            i32::MAX - 1,
++            i32::MAX,
++        ];
++        let points = || FAR.iter().flat_map(|&x| FAR.map(|y| Point::new(x, y)));
++        for at in points() {
++            for before in points().step_by(3) {
++                for after in points().step_by(17) {
++                    for width in [3, u32::MAX] {
++                        joint([before, at, after], width, Point::zero());
++                    }
++                }
++            }
++            // Short strokes, as they can be drawn, with a target around them.
++            let near = |x: i32, y: i32| Point::new(at.x.saturating_add(x), at.y.saturating_add(y));
++            let corner = Point::new(
++                at.x.clamp(i32::MIN + 32, i32::MAX - 64) - 32,
++                at.y.clamp(i32::MIN + 32, i32::MAX - 64) - 32,
++            );
++            for (x, y) in [(40, 30), (-40, 30), (40, -30), (-40, -30)] {
++                for width in [3, 40, u32::MAX] {
++                    joint([near(x, y), at, near(-x, y)], width, corner);
++                    joint([near(x, y), at, near(x, -y)], width, corner);
++                }
++            }
++        }
++    }
 +}
 diff --git a/src/chart/line.rs b/src/chart/line.rs
-index f78e50c..dafbc28 100644
+index 90a76c7..b572b35 100644
 --- a/src/chart/line.rs
 +++ b/src/chart/line.rs
 @@ -81,6 +81,7 @@
@@ -78,7 +266,7 @@ index f78e50c..dafbc28 100644
  use crate::chart::traits::AxisChart;
  use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
  use crate::data::{DataBounds, DataPoint, DataSeries};
-@@ -692,7 +693,7 @@ where
+@@ -655,7 +656,7 @@ where
      }
  
      /// Draw the line through `points` (screen coordinates), segment by
@@ -87,47 +275,46 @@ index f78e50c..dafbc28 100644
      fn draw_polyline<D, I>(style: &LineChartStyle<C>, points: I, target: &mut D) -> ChartResult<()>
      where
          D: DrawTarget<Color = C>,
-@@ -702,13 +703,24 @@ where
+@@ -665,6 +666,8 @@ where
          let Some(mut p1) = points.next() else {
              return Ok(());
          };
-+        // Start and stroke width of the last segment, if it was drawn.
-+        let mut last: Option<(Point, u32)> = None;
++        // The start of the last segment that has a direction.
++        let mut p0 = p1;
          for p2 in points {
--            if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
-+            let width = stroke_width_for(p1, p2, style.line_width);
-+            if let Some(w) = width {
+             if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
                  let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
-                 Line::new(p1, p2)
+@@ -672,6 +675,14 @@ where
                      .into_styled(line_style)
                      .draw(target)
                      .map_err(|_| ChartError::RenderingError)?;
-+                if let Some((p0, before)) = last {
-+                    draw_joint([p0, p1, p2], w.min(before), style.line_color, target)
++                if let Some(before) = stroke_width_for(p0, p1, w) {
++                    draw_joint([p0, p1, p2], before, style.line_color, target)
 +                        .map_err(|_| ChartError::RenderingError)?;
 +                }
 +            }
 +            // A repeated point has no direction: the joint waits for the next.
 +            if p1 != p2 {
-+                last = width.map(|w| (p1, w));
++                p0 = p1;
              }
              p1 = p2;
          }
 diff --git a/src/chart/mod.rs b/src/chart/mod.rs
-index fb0ad8f..d1d1641 100644
+index a987223..de0fde6 100644
 --- a/src/chart/mod.rs
 +++ b/src/chart/mod.rs
-@@ -229,6 +229,8 @@
- // `embedded_charts::chart::<Name>` re-export below (API review D5).
- #[cfg(feature = "bar")]
- mod bar;
+@@ -240,6 +240,9 @@ pub mod traits;
+ #[cfg(feature = "scatter")]
+ mod scatter;
+ 
 +#[cfg(any(feature = "line", feature = "stacked-bars", feature = "stacked-lines"))]
 +mod joint;
- #[cfg(feature = "line")]
- mod line;
- #[cfg(feature = "pie")]
++
+ #[cfg(feature = "gauge")]
+ mod gauge;
+ 
 diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
-index 343c7f1..1a41130 100644
+index f52fc65..27cd08b 100644
 --- a/src/chart/stacked.rs
 +++ b/src/chart/stacked.rs
 @@ -5,6 +5,7 @@
@@ -138,17 +325,18 @@ index 343c7f1..1a41130 100644
  #[cfg(feature = "animations")]
  use crate::chart::traits::AnimatedChart;
  use crate::chart::traits::{shortened_title, Chart, ChartConfig, Margins};
-@@ -1018,12 +1019,26 @@ where
+@@ -1022,6 +1023,7 @@ where
+ 
              // Draw the outline for this layer
-             let line_style = PrimitiveStyle::with_stroke(color, self.line_width);
              let mut start = layer_point(layer_idx, 0);
 +            let mut before = start;
              for point_idx in 1..data_point_count {
                  let end = layer_point(layer_idx, point_idx);
-                 Line::new(start, end)
-                     .into_styled(line_style)
-                     .draw(target)
-                     .map_err(|_| ChartError::RenderingError)?;
+                 if let Some(width) = outline_width(start, end, self.line_width) {
+@@ -1030,6 +1032,23 @@ where
+                         .draw(target)
+                         .map_err(|_| ChartError::RenderingError)?;
+                 }
 +                // Repeated points have no direction and get no joint. Below a
 +                // valley the layers underneath are drawn over it, but not
 +                // below the first one, on the baseline.
@@ -157,8 +345,12 @@ index 343c7f1..1a41130 100644
 +                    let peak =
 +                        i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
 +                    if peak || layer_idx == 0 {
-+                        draw_joint([before, start, end], self.line_width, color, target)
-+                            .map_err(|_| ChartError::RenderingError)?;
++                        // As wide as the thinner stroke, if both are drawn.
++                        let width = |a, b| outline_width(a, b, self.line_width);
++                        if let (Some(a), Some(b)) = (width(before, start), width(start, end)) {
++                            draw_joint([before, start, end], a.min(b), color, target)
++                                .map_err(|_| ChartError::RenderingError)?;
++                        }
 +                    }
 +                    before = start;
 +                }
