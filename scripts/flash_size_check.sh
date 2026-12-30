@@ -32,6 +32,17 @@
 #   box-plot       one box plot of four groups
 #   error-bar      one set of error bars, without a chart below them
 #   line-aa        one anti-aliased line chart
+#   line-axes      the line chart of `line` with an x and a y LinearAxis, both
+#                  with labels
+#   legend         a legend of three line entries from StandardLegendBuilder,
+#                  drawn by StandardLegendRenderer, without a chart
+#   compact-legend a legend of three entries from CompactLegendBuilder: its size
+#                  is computed, its symbols are drawn and its labels are drawn
+#                  with embedded-graphics' Text in FONT_6X10 (the library has no
+#                  renderer for it)
+#
+# line-axes, legend and compact-legend draw text, so they link the FONT_6X10
+# bitmap. Their labels or axis limits are read at run time too.
 #
 # The programs that need a library feature (scatter, gauge, stacked-charts,
 # heatmap, box-plot, error-bars or anti-aliasing) are built separately, with
@@ -83,7 +94,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 targets=(thumbv6m-none-eabi thumbv7em-none-eabihf)
 opts=(s z)
 programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter
-    curve stacked-bar stacked-line heatmap box-plot error-bar line-aa)
+    curve stacked-bar stacked-line heatmap box-plot error-bar line-aa
+    line-axes legend compact-legend)
 # The programs that need a library feature, as FEATURE:PROGRAM.
 feature_programs=(stacked-bars:stacked-bar stacked-lines:stacked-line
     heatmap:heatmap box-plot:box-plot error-bars:error-bar anti-aliasing:line-aa)
@@ -640,6 +652,91 @@ program line-aa <<'EOF'
     };
     let data = common::data();
     let _ = black_box(line.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
+program line-axes <<'EOF'
+    use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+    let x_axis = LinearAxis::new(
+        0.0,
+        black_box(15.0),
+        AxisOrientation::Horizontal,
+        AxisPosition::Bottom,
+    );
+    let y_axis = LinearAxis::new(
+        0.0,
+        black_box(10.0),
+        AxisOrientation::Vertical,
+        AxisPosition::Left,
+    );
+    let Ok(line) = LineChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .with_x_axis(x_axis)
+        .with_y_axis(y_axis)
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let _ = black_box(line.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
+program legend <<'EOF'
+    use embedded_charts::error::ChartResult;
+    use embedded_charts::legend::{
+        LegendBuilder, LegendRenderer, StandardLegendBuilder, StandardLegendRenderer,
+    };
+    let _ = &config; // Its draw call takes no configuration.
+    let build = || -> ChartResult<_> {
+        StandardLegendBuilder::<BinaryColor>::new()
+            .add_line_entry(black_box("one"), BinaryColor::On)?
+            .add_line_entry(black_box("two"), BinaryColor::On)?
+            .add_line_entry(black_box("three"), BinaryColor::On)?
+            .build()
+    };
+    let Ok(legend) = build() else {
+        loop {}
+    };
+    let renderer = StandardLegendRenderer::new();
+    let _ = black_box(renderer.render(&legend, common::viewport(), &mut fb));
+EOF
+
+program compact-legend <<'EOF'
+    use embedded_charts::error::ChartResult;
+    use embedded_charts::legend::{
+        CompactLegendBuilder, Legend, LegendBuilder, LegendEntry, SymbolStyle,
+    };
+    use embedded_graphics::{
+        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        prelude::*,
+        primitives::Rectangle,
+        text::{Baseline, Text},
+    };
+    let _ = &config; // A legend takes no chart configuration.
+    let build = || -> ChartResult<_> {
+        CompactLegendBuilder::<BinaryColor>::new()
+            .add_simple_entry(black_box("one"), BinaryColor::On)?
+            .add_simple_entry(black_box("two"), BinaryColor::On)?
+            .add_simple_entry(black_box("three"), BinaryColor::On)?
+            .build()
+    };
+    let Ok(legend) = build() else {
+        loop {}
+    };
+    // One row per entry: a square symbol, then the label.
+    let size = legend.calculate_size();
+    let side = size.height / 3;
+    let text = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
+    let mut at = common::viewport().top_left;
+    for entry in legend.entries() {
+        let symbol = Rectangle::new(at, Size::new(side.min(size.width), side));
+        let _ = black_box(entry.render_symbol(symbol, &SymbolStyle::default(), &mut fb));
+        let label = at + Point::new(side as i32 + 2, 0);
+        let _ = black_box(
+            Text::with_baseline(entry.label(), label, text, Baseline::Top).draw(&mut fb),
+        );
+        at.y += side as i32;
+    }
 EOF
 
 # Flags and profile overrides from the environment would change the sizes; an
