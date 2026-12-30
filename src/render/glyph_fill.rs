@@ -4,9 +4,7 @@
 use embedded_graphics::{
     draw_target::DrawTarget,
     geometry::{Point, Size},
-    image::GetPixel,
-    mono_font::ascii::FONT_6X10,
-    pixelcolor::{BinaryColor, PixelColor},
+    pixelcolor::PixelColor,
     primitives::Rectangle,
 };
 
@@ -24,25 +22,121 @@ fn glyph_index(c: char) -> u32 {
     }
 }
 
+/// Rows of the glyphs of `FONT_6X10`, in the order of its image; bit `x` of a
+/// row is column `x`. A copy, because the image can only be read one pixel at a
+/// time, which takes over a thousand instructions per character.
+#[rustfmt::skip]
+static GLYPH_ROWS: [[u8; 10]; 96] = [
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 4, 4, 4, 4, 4, 0, 4, 0, 0],
+    [0, 10, 10, 10, 0, 0, 0, 0, 0, 0],
+    [0, 10, 10, 31, 10, 31, 10, 10, 0, 0],
+    [0, 4, 14, 5, 14, 20, 14, 4, 0, 0],
+    [0, 18, 21, 10, 4, 10, 21, 9, 0, 0],
+    [0, 2, 5, 5, 2, 21, 9, 22, 0, 0],
+    [0, 4, 4, 4, 0, 0, 0, 0, 0, 0],
+    [0, 8, 4, 2, 2, 2, 4, 8, 0, 0],
+    [0, 2, 4, 8, 8, 8, 4, 2, 0, 0],
+    [0, 0, 17, 10, 31, 10, 17, 0, 0, 0],
+    [0, 0, 4, 4, 31, 4, 4, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 12, 4, 2, 0],
+    [0, 0, 0, 0, 31, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 4, 14, 4, 0],
+    [0, 16, 16, 8, 4, 2, 1, 1, 0, 0],
+    [0, 4, 10, 17, 17, 17, 10, 4, 0, 0],
+    [0, 4, 6, 5, 4, 4, 4, 31, 0, 0],
+    [0, 14, 17, 16, 12, 2, 1, 31, 0, 0],
+    [0, 31, 16, 8, 12, 16, 17, 14, 0, 0],
+    [0, 8, 12, 10, 9, 31, 8, 8, 0, 0],
+    [0, 31, 1, 13, 19, 16, 17, 14, 0, 0],
+    [0, 12, 2, 1, 13, 19, 17, 14, 0, 0],
+    [0, 31, 16, 8, 8, 4, 2, 2, 0, 0],
+    [0, 14, 17, 17, 14, 17, 17, 14, 0, 0],
+    [0, 14, 17, 25, 22, 16, 8, 6, 0, 0],
+    [0, 0, 4, 14, 4, 0, 4, 14, 4, 0],
+    [0, 0, 4, 14, 4, 0, 12, 4, 2, 0],
+    [0, 16, 8, 4, 2, 4, 8, 16, 0, 0],
+    [0, 0, 0, 31, 0, 31, 0, 0, 0, 0],
+    [0, 2, 4, 8, 16, 8, 4, 2, 0, 0],
+    [0, 14, 17, 8, 4, 4, 0, 4, 0, 0],
+    [0, 14, 17, 25, 21, 13, 1, 14, 0, 0],
+    [0, 4, 10, 17, 17, 31, 17, 17, 0, 0],
+    [0, 15, 18, 18, 14, 18, 18, 15, 0, 0],
+    [0, 14, 17, 1, 1, 1, 17, 14, 0, 0],
+    [0, 15, 18, 18, 18, 18, 18, 15, 0, 0],
+    [0, 31, 1, 1, 15, 1, 1, 31, 0, 0],
+    [0, 31, 1, 1, 15, 1, 1, 1, 0, 0],
+    [0, 14, 17, 1, 1, 25, 17, 14, 0, 0],
+    [0, 17, 17, 17, 31, 17, 17, 17, 0, 0],
+    [0, 14, 4, 4, 4, 4, 4, 14, 0, 0],
+    [0, 28, 8, 8, 8, 8, 9, 6, 0, 0],
+    [0, 17, 9, 5, 3, 5, 9, 17, 0, 0],
+    [0, 1, 1, 1, 1, 1, 1, 31, 0, 0],
+    [0, 17, 17, 27, 21, 17, 17, 17, 0, 0],
+    [0, 17, 17, 19, 21, 25, 17, 17, 0, 0],
+    [0, 14, 17, 17, 17, 17, 17, 14, 0, 0],
+    [0, 15, 17, 17, 15, 1, 1, 1, 0, 0],
+    [0, 14, 17, 17, 17, 17, 21, 14, 16, 0],
+    [0, 15, 17, 17, 15, 5, 9, 17, 0, 0],
+    [0, 14, 17, 1, 14, 16, 17, 14, 0, 0],
+    [0, 31, 4, 4, 4, 4, 4, 4, 0, 0],
+    [0, 17, 17, 17, 17, 17, 17, 14, 0, 0],
+    [0, 17, 17, 17, 10, 10, 10, 4, 0, 0],
+    [0, 17, 17, 17, 21, 21, 27, 17, 0, 0],
+    [0, 17, 17, 10, 4, 10, 17, 17, 0, 0],
+    [0, 17, 17, 10, 4, 4, 4, 4, 0, 0],
+    [0, 31, 16, 8, 4, 2, 1, 31, 0, 0],
+    [0, 14, 2, 2, 2, 2, 2, 14, 0, 0],
+    [0, 1, 1, 2, 4, 8, 16, 16, 0, 0],
+    [0, 14, 8, 8, 8, 8, 8, 14, 0, 0],
+    [0, 4, 10, 17, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 31, 0],
+    [4, 8, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 14, 16, 30, 17, 30, 0, 0],
+    [0, 1, 1, 13, 19, 17, 19, 13, 0, 0],
+    [0, 0, 0, 14, 17, 1, 17, 14, 0, 0],
+    [0, 16, 16, 22, 25, 17, 25, 22, 0, 0],
+    [0, 0, 0, 14, 17, 31, 1, 14, 0, 0],
+    [0, 12, 18, 2, 15, 2, 2, 2, 0, 0],
+    [0, 0, 0, 30, 17, 17, 30, 16, 17, 14],
+    [0, 1, 1, 13, 19, 17, 17, 17, 0, 0],
+    [0, 4, 0, 6, 4, 4, 4, 14, 0, 0],
+    [0, 16, 0, 24, 16, 16, 16, 18, 18, 12],
+    [0, 1, 1, 17, 9, 7, 9, 17, 0, 0],
+    [0, 6, 4, 4, 4, 4, 4, 14, 0, 0],
+    [0, 0, 0, 11, 21, 21, 21, 17, 0, 0],
+    [0, 0, 0, 13, 19, 17, 17, 17, 0, 0],
+    [0, 0, 0, 14, 17, 17, 17, 14, 0, 0],
+    [0, 0, 0, 13, 19, 17, 19, 13, 1, 1],
+    [0, 0, 0, 22, 25, 17, 25, 22, 16, 16],
+    [0, 0, 0, 13, 19, 1, 1, 1, 0, 0],
+    [0, 0, 0, 14, 1, 14, 16, 15, 0, 0],
+    [0, 2, 2, 15, 2, 2, 18, 12, 0, 0],
+    [0, 0, 0, 17, 17, 17, 25, 22, 0, 0],
+    [0, 0, 0, 17, 17, 10, 10, 4, 0, 0],
+    [0, 0, 0, 17, 17, 21, 21, 10, 0, 0],
+    [0, 0, 0, 17, 10, 4, 10, 17, 0, 0],
+    [0, 0, 0, 17, 17, 25, 22, 16, 17, 14],
+    [0, 0, 0, 31, 8, 4, 2, 31, 0, 0],
+    [0, 24, 4, 8, 6, 8, 4, 24, 0, 0],
+    [0, 4, 4, 4, 4, 4, 4, 4, 0, 0],
+    [0, 6, 8, 4, 24, 4, 8, 6, 0, 0],
+    [0, 18, 21, 9, 0, 0, 0, 0, 0, 0],
+    [0, 14, 17, 8, 4, 4, 0, 4, 0, 0],
+];
+
 /// Rows of one glyph; bit `x` of a row is column `x`.
-fn glyph_rows(c: char) -> [u8; 10] {
-    let index = glyph_index(c);
-    let origin = Point::new((index % 16 * 6) as i32, (index / 16 * 10) as i32);
-    let mut rows = [0u8; 10];
-    for (y, row) in rows.iter_mut().enumerate() {
-        for x in 0..6 {
-            let p = origin + Point::new(x, y as i32);
-            if FONT_6X10.image.pixel(p) == Some(BinaryColor::On) {
-                *row |= 1 << x;
-            }
-        }
-    }
-    rows
+fn glyph_rows(c: char) -> &'static [u8; 10] {
+    GLYPH_ROWS
+        .get(glyph_index(c) as usize)
+        .unwrap_or(&GLYPH_ROWS[0])
 }
 
 /// Draws `text` as `Text` does. `position` is the baseline point of the first
 /// line; `baseline` is the row of a glyph that lies on it, and with `centred`
 /// each line is centred on `position.x`.
+// Out of line: inlined into its callers it grew a legend program by 370 bytes.
+#[inline(never)]
 pub(crate) fn draw_text<C, D>(
     text: &str,
     position: Point,
@@ -66,8 +160,9 @@ where
         for c in line.strip_suffix('\r').unwrap_or(line).chars() {
             let at = Point::new(x, y);
             let cell = Rectangle::new(at, Size::new(6, 10));
-            if clip(cell, target.bounding_box()).is_some() {
-                draw_glyph(&glyph_rows(c), at, color, target)?;
+            // The blank has no pixels to draw.
+            if c != ' ' && clip(cell, target.bounding_box()).is_some() {
+                draw_glyph(glyph_rows(c), at, color, target)?;
             }
             x = x.saturating_add(6);
         }
@@ -148,8 +243,11 @@ where
 mod tests {
     use super::*;
     use embedded_graphics::{
+        geometry::Dimensions,
+        image::GetPixel,
         mock_display::MockDisplay,
-        mono_font::MonoTextStyle,
+        mono_font::{ascii::FONT_6X10, MonoTextStyle},
+        pixelcolor::BinaryColor,
         text::{Alignment, Baseline, Text, TextStyleBuilder},
         Drawable, Pixel,
     };
@@ -157,7 +255,7 @@ mod tests {
     /// A `MockDisplay` that fails when pixels arrive other than by `fill_solid`.
     struct FillsOnly(MockDisplay<BinaryColor>);
 
-    impl embedded_graphics::geometry::Dimensions for FillsOnly {
+    impl Dimensions for FillsOnly {
         fn bounding_box(&self) -> Rectangle {
             self.0.bounding_box()
         }
@@ -184,6 +282,24 @@ mod tests {
         for c in '\0'..='\u{ffff}' {
             let mapped = FONT_6X10.glyph_mapping.index(c);
             assert_eq!(glyph_index(c) as usize, mapped, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn glyph_rows_are_the_fonts_image() {
+        // The image is 16 glyphs wide, so these are all of it.
+        assert_eq!(
+            FONT_6X10.image.bounding_box().size,
+            Size::new(16 * 6, GLYPH_ROWS.len() as u32 / 16 * 10)
+        );
+        for (i, rows) in (0i32..).zip(&GLYPH_ROWS) {
+            for (y, row) in (0i32..).zip(rows) {
+                for x in 0..8 {
+                    let p = Point::new(i % 16 * 6 + x, i / 16 * 10 + y);
+                    let set = x < 6 && FONT_6X10.image.pixel(p) == Some(BinaryColor::On);
+                    assert_eq!(row >> x & 1 == 1, set, "glyph {i}, column {x}, row {y}");
+                }
+            }
         }
     }
 
