@@ -268,7 +268,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .entries
                 .iter()
                 .filter(|e| e.visible)
-                .map(|e| e.label.chars().count()),
+                .map(|e| crate::render::glyph_fill::char_count(&e.label)),
         );
         for (entry, bounds) in legend.entries.iter().filter(|e| e.visible).zip(bounds_iter) {
             draw_entry(
@@ -293,7 +293,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .entries
             .iter()
             .filter(|e| e.visible)
-            .map(|e| e.label.chars().count());
+            .map(|e| crate::render::glyph_fill::char_count(&e.label));
         for bounds in layout_iter(legend.orientation, &legend.style, viewport, label_lens) {
             if layouts.push(bounds).is_err() {
                 return Err(crate::error::ChartError::InvalidConfiguration);
@@ -366,7 +366,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
                 .entries()
                 .iter()
                 .filter(|e| e.is_visible())
-                .map(|e| e.label().chars().count()),
+                .map(|e| crate::render::glyph_fill::char_count(e.label())),
         );
         for (entry, bounds) in legend
             .entries()
@@ -396,7 +396,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> LegendRenderer
             .entries()
             .iter()
             .filter(|e| e.is_visible())
-            .map(|e| e.label().chars().count());
+            .map(|e| crate::render::glyph_fill::char_count(e.label()));
         for bounds in layout_iter(legend.orientation(), legend.style(), viewport, label_lens) {
             if layouts.push(bounds).is_err() {
                 return Err(crate::error::ChartError::InvalidConfiguration);

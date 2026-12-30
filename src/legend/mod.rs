@@ -289,7 +289,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> DefaultLegend<
                         crate::legend::traits::entry_width(
                             sp,
                             self.style.text.char_width,
-                            e.label.chars().count(),
+                            crate::render::glyph_fill::char_count(&e.label),
                         )
                     })
                     .fold(0u32, |a, w| a.saturating_add(w));
@@ -331,7 +331,7 @@ impl<C: PixelColor> LegendEntry<C> for DefaultLegendEntry<C> {
         let total_width = crate::legend::traits::entry_width(
             &style.spacing,
             style.text.char_width,
-            self.label.chars().count(),
+            crate::render::glyph_fill::char_count(&self.label),
         );
         Size::new(total_width, style.text.line_height)
     }

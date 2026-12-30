@@ -809,7 +809,7 @@ impl<C: PixelColor> LegendEntry<C> for StandardLegendEntry<C> {
         let total_width = crate::legend::traits::entry_width(
             &style.spacing,
             style.text.char_width,
-            self.label.chars().count(),
+            crate::render::glyph_fill::char_count(&self.label),
         );
         Size::new(total_width, style.text.line_height)
     }
@@ -914,7 +914,7 @@ impl<C: PixelColor> LegendEntry<C> for CompactLegendEntry<C> {
         let total_width = crate::legend::traits::entry_width(
             &style.spacing,
             style.text.char_width,
-            self.label.chars().count(),
+            crate::render::glyph_fill::char_count(&self.label),
         );
         Size::new(total_width, style.text.line_height)
     }
@@ -1113,7 +1113,7 @@ impl<C: PixelColor> LegendEntry<C> for CustomLegendEntry<C> {
         let total_width = crate::legend::traits::entry_width(
             &style.spacing,
             style.text.char_width,
-            self.label.chars().count(),
+            crate::render::glyph_fill::char_count(&self.label),
         );
 
         // Use size override if available
