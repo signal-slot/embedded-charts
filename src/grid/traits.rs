@@ -247,7 +247,21 @@ impl<C: PixelColor> GridRenderer<C> for DefaultGridRenderer {
         }
         match clip_diagonal(start, end, target.bounding_box(), style.width) {
             Some(visible) => {
-                PatternLine::diagonal(start, end, visible).draw(style, target, draw_diagonal_dash)
+                let dx = end.x.checked_sub(start.x);
+                let dy = end.y.checked_sub(start.y);
+                if let (Some(dx), Some(dy)) = (dx, dy) {
+                    PatternLine::diagonal(start, end, (dx, dy), visible).draw(
+                        style,
+                        target,
+                        draw_diagonal_dash,
+                    )
+                } else {
+                    PatternLine::long_diagonal(start, end, visible).draw(
+                        style,
+                        target,
+                        draw_diagonal_dash,
+                    )
+                }
             }
             None => Ok(()),
         }
@@ -370,7 +384,8 @@ impl Course for Straight {
     }
 }
 
-/// A line that is neither horizontal nor vertical.
+/// A line that is neither horizontal nor vertical, with differences that fit an
+/// `i32`.
 struct Diagonal {
     start: Point,
     unit_x: f32,
@@ -388,6 +403,43 @@ impl Course for Diagonal {
         Point::new(
             offset_coord(self.start.x, distance * self.unit_x),
             offset_coord(self.start.y, distance * self.unit_y),
+        )
+    }
+}
+
+/// A sloping line whose ends are too far apart for an `i32` on some axis. In
+/// `f64`: at such distances an `f32` is off by more than 100 pixels, on each
+/// axis separately, which moves the dashes off the line.
+struct LongDiagonal {
+    start: Point,
+    end: Point,
+    length: f64,
+    /// Distance of the pattern's position 0 from `start`, a whole number of
+    /// periods. The line may be longer than 2^32 pixels, so positions are
+    /// counted from here.
+    base: f64,
+}
+
+impl Course for LongDiagonal {
+    fn compare(&self, distance: u32) -> Ordering {
+        (self.base + distance as f64).total_cmp(&self.length)
+    }
+
+    fn point_at(&self, distance: u32) -> Point {
+        let part = ((self.base + distance as f64) / self.length).min(1.0);
+        // Both axes use the same `part`, so an error in it or in the length
+        // moves the point along the line only.
+        let step = |from: i32, to: i32| {
+            let offset = (part * from.abs_diff(to) as f64 + 0.5) as u32;
+            if to < from {
+                from.saturating_sub_unsigned(offset)
+            } else {
+                from.saturating_add_unsigned(offset)
+            }
+        };
+        Point::new(
+            step(self.start.x, self.end.x),
+            step(self.start.y, self.end.y),
         )
     }
 }
@@ -418,10 +470,9 @@ impl PatternLine<Straight> {
 }
 
 impl PatternLine<Diagonal> {
-    /// `visible` holds the ends of the part of `start..end` on the target.
-    fn diagonal(start: Point, end: Point, visible: (Point, Point)) -> Self {
-        let dx = end.x.saturating_sub(start.x);
-        let dy = end.y.saturating_sub(start.y);
+    /// `(dx, dy)` is `end - start`; `visible` holds the ends of the part of
+    /// `start..end` on the target.
+    fn diagonal(start: Point, end: Point, (dx, dy): (i32, i32), visible: (Point, Point)) -> Self {
         let length = segment_length(dx, dy);
         // Distance of a point of the line from `start`, measured along the
         // longer axis. The length is below 2^32, so distances fit in u32.
@@ -443,6 +494,43 @@ impl PatternLine<Diagonal> {
             length,
         };
         Self::new(course, lo, hi)
+    }
+}
+
+impl PatternLine<LongDiagonal> {
+    /// Like [`PatternLine::diagonal`], for a line with a difference that does
+    /// not fit an `i32`.
+    fn long_diagonal(start: Point, end: Point, visible: (Point, Point)) -> Self {
+        /// A multiple of every pattern's period (6, 12 and 16).
+        const PERIODS: f64 = 48.0;
+
+        // Half of any difference fits an `i32`.
+        let half = |from: i32, to: i32| ((to as i64 - from as i64) / 2) as i32;
+        let length = segment_length(half(start.x, end.x), half(start.y, end.y)) as f64 * 2.0;
+        // Along the longer axis, as in `diagonal`.
+        let (width, height) = (start.x.abs_diff(end.x), start.y.abs_diff(end.y));
+        let distance = |p: Point| {
+            let (part, whole) = if width >= height {
+                (start.x.abs_diff(p.x), width)
+            } else {
+                (start.y.abs_diff(p.y), height)
+            };
+            part as f64 / whole as f64 * length
+        };
+        let (lo, hi) = (distance(visible.0), distance(visible.1));
+        // At least 2 pixels before `lo`, for the slack that `new` adds.
+        let base = ((lo - 2.0).max(0.0) / PERIODS) as u32 as f64 * PERIODS;
+        let course = LongDiagonal {
+            start,
+            end,
+            length,
+            base,
+        };
+        // Only a target with a side near 2^32 shows more than 2^32 pixels of
+        // the line; the rest of them is not drawn. 32 is room for the slack and
+        // one step.
+        let hi = ((hi - base) as u32).min(u32::MAX - 32);
+        Self::new(course, (lo - base) as u32, hi)
     }
 }
 
@@ -487,7 +575,8 @@ impl<L: Course> PatternLine<L> {
 
         // Distances are whole pixels: counted in u32 they always advance (an
         // f32 stops advancing past 2^24). They stay below 2^32, because `hi`
-        // is about 1.42 * 2^31 at most. The periods before `lo` are skipped.
+        // is about 1.42 * 2^31 at most, or clamped by `long_diagonal`. The
+        // periods before `lo` are skipped.
         let mut position = self.lo / period * period;
         for part in (0..4usize).cycle() {
             let step = pattern[part];
