@@ -229,11 +229,7 @@ where
         // Handle case with only one point (can't interpolate)
         if data.len() == 1 {
             let points = data.as_slice();
-            return LineView {
-                margins: &config.margins,
-                ..self.base_chart.view()
-            }
-            .draw(points, points, config, viewport, target);
+            return draw_curve(&self.base_chart, points, points, config, viewport, target);
         }
 
         // The series for the interpolated points lives in the frame of
