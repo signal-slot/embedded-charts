@@ -61,9 +61,14 @@ pub struct BackgroundStyle<C: PixelColor> {
     pub border_color: Option<C>,
     /// Border width
     pub border_width: u32,
-    /// Corner radius for rounded backgrounds
+    /// Corner radius for rounded backgrounds.
+    ///
+    /// Stored but not applied: the renderers of this crate draw square corners.
     pub corner_radius: u32,
-    /// Background opacity (0-255, 255 = opaque)
+    /// Background opacity (0-255, 255 = opaque).
+    ///
+    /// Stored but not applied: the renderers of this crate draw the background
+    /// and border opaque.
     pub opacity: u8,
 }
 
@@ -312,6 +317,9 @@ impl<C: PixelColor> SymbolStyle<C> {
 
 impl<C: PixelColor> BackgroundStyle<C> {
     /// Create a new background style with default values
+    ///
+    /// `corner_radius` and `opacity` are stored but not applied by the renderers
+    /// of this crate.
     pub fn new() -> Self {
         Self {
             color: None, // Transparent by default
@@ -323,6 +331,9 @@ impl<C: PixelColor> BackgroundStyle<C> {
     }
 
     /// Create a minimal background style
+    ///
+    /// `corner_radius` and `opacity` are stored but not applied by the renderers
+    /// of this crate.
     pub fn minimal() -> Self {
         Self {
             color: None,
@@ -334,6 +345,9 @@ impl<C: PixelColor> BackgroundStyle<C> {
     }
 
     /// Create a professional background style
+    ///
+    /// `corner_radius` and `opacity` are stored but not applied by the renderers
+    /// of this crate.
     pub fn professional() -> Self
     where
         C: From<embedded_graphics::pixelcolor::Rgb565>,
@@ -352,6 +366,9 @@ impl<C: PixelColor> BackgroundStyle<C> {
     }
 
     /// Create a compact background style
+    ///
+    /// `corner_radius` and `opacity` are stored but not applied by the renderers
+    /// of this crate.
     pub fn compact() -> Self {
         Self {
             color: None,
@@ -621,6 +638,8 @@ impl<C: PixelColor> BackgroundStyle<C> {
     }
 
     /// Set the corner radius
+    ///
+    /// The value is stored but not applied by the renderers of this crate.
     #[must_use]
     pub fn with_corner_radius(mut self, corner_radius: u32) -> Self {
         self.corner_radius = corner_radius;
@@ -628,6 +647,8 @@ impl<C: PixelColor> BackgroundStyle<C> {
     }
 
     /// Set the opacity
+    ///
+    /// The value is stored but not applied by the renderers of this crate.
     #[must_use]
     pub fn with_opacity(mut self, opacity: u8) -> Self {
         self.opacity = opacity;
