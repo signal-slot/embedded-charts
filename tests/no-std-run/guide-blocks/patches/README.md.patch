@@ -100,7 +100,7 @@ index ae651b2..fdb08e3 100644
 @@ -835,12 +846,12 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
  - Static RAM does not include stack or heap use at runtime.
  - On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
- - The maintainer's separate on-board measurements on other boards are in [hardware/README.md](hardware/README.md).
+ - The maintainer's separate on-board measurements on other boards are in [hardware/README.md](https://github.com/signal-slot/embedded-charts/blob/main/hardware/README.md).
 -- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `77ce6f9` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
 +- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `b0995fb` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
  

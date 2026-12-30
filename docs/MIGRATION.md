@@ -7,7 +7,7 @@ interpolation, grid, streaming, animation, fluent, layout and dashboard modules.
 [Section 7](#7-behaviour-changes) lists calls that still compile but fail or
 give another result. The full list of changes is under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md) and in the `Changelog (breaking):` entries of
-newer commit messages; the reasoning is in [API_REVIEW.md](API_REVIEW.md).
+newer commit messages; the reasoning is in [API_REVIEW.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/API_REVIEW.md).
 
 MSRV 1.88, heapless 0.9, the default features and the math backend precedence
 are not new in the next release. They came with 0.4.0; see the `[0.4.0]` entry
