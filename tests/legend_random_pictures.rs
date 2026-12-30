@@ -21,8 +21,6 @@
 //!
 //! - A legend without any entry: nothing says whether it has a background.
 //!   Every legend here has an entry, though all of them may be hidden.
-//! - `BackgroundStyle::corner_radius` and `opacity` are described as rounding
-//!   and blending, which the renderers do not do. They stay 0 and 255.
 //! - The pixels of a star of 5 px or more. Stars here are smaller than that,
 //!   where they are documented to be the square.
 //! - Labels with control characters such as `'\n'`.
@@ -40,11 +38,12 @@
 //! - The symbol area is no wider than the entry, so a viewport narrower than
 //!   `spacing.symbol_width` shrinks the symbols of a vertical legend.
 //! - The arms of the upright plus are a quarter of its size, at least 1 px,
-//!   widened by 1 px where needed to have the parity of the size. (So a plus of
-//!   6 px has 2 px arms, although `MarkerStyle` says 1 px below 8 px.)
+//!   widened by 1 px where needed to have the parity of the size.
 //! - Triangle and diamond are the pixels described at [`Shape::covers`].
 //! - `SymbolStyle`, `font_size`, `max_text_width`, `alignment`, padding,
 //!   margins and the line `width` do not change the picture.
+//! - `BackgroundStyle::corner_radius` and `opacity` are not applied. They stay
+//!   0 and 255.
 
 use std::sync::LazyLock;
 

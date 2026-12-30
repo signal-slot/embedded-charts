@@ -78,9 +78,15 @@ pub enum LegendEntryType<C: PixelColor> {
 /// The marker fits a `size` x `size` box centred on the line symbol; `size` is
 /// limited to the symbol area and to 256. A marker that is not `filled` is the
 /// 1-pixel edge of the filled one, with the line showing inside it. Below 5
-/// pixels, triangle, diamond, cross and plus are drawn as the square. Below
-/// 8 pixels the arms of cross and plus are 1 pixel wide, so the cross looks the
-/// same filled and outlined and the plus differs only in its centre pixel.
+/// pixels, triangle, diamond, cross and plus are drawn as the square.
+///
+/// The diagonal arms of the cross are `(size / 4) | 1` pixels wide, measured
+/// along a row. The arms of the plus are `size / 4` pixels wide, at least 1,
+/// and 1 more where needed to have the parity of `size`. For sizes 5, 6, 7 and
+/// 8 the cross has arms of 1, 1, 1 and 3 pixels, and the plus of 1, 2, 1 and 2.
+/// So the cross looks the same filled and outlined at 5 to 7 pixels but not at
+/// 8, and filled and outlined plus differ only in the centre pixel at 5 and 7
+/// and in the four centre pixels at 6 and 8.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MarkerStyle<C: PixelColor> {
