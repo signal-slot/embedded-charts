@@ -2,7 +2,9 @@
 # Checks line-direct-fill.patch: applies it to a scratch copy of the library,
 # runs the tests that the patch changes, and compares the frames of LineChart
 # and CurveChart (line_fill_frames.rs) without and with the patch. No picture
-# may change, and fewer pixels must go through draw_iter.
+# may change, fewer pixels must go through draw_iter, and a line or curve chart
+# with flat data in a dashboard panel must send none that way (without
+# anti-aliasing).
 #
 #   check.sh [--tree <checkout>] [configuration...]
 #   check.sh --self-test
@@ -16,7 +18,7 @@
 #
 # Exit status:
 #   0  all of this is so, or the library contains the change already
-#   1  a test fails, a picture changes, or the patch saves nothing
+#   1  a test fails, a picture changes, or the patch saves too little
 #   2  wrong usage, or a tool is missing
 #   3  the patch does not apply, or a build failed
 set -Eeuo pipefail
@@ -91,7 +93,7 @@ if [ -n "$self_test" ]; then
         's/^+\( *axis_line_rect(a, b, width)\)\.map/+\1.map(|r| Rectangle::new(r.top_left, r.size + Size::new(1, 0))).map/' ||
         failed=1
     damage old-limit 1 '^DIFF .*curve_backends' 's/(49, 151, 0, 0, 7, 21)/(49, 151, 0, 0, 7, 20)/' || failed=1
-    damage other-context 3 'does not apply' 's/^                 if let Some(w)/                 if let Some(width)/' ||
+    damage other-context 3 'does not apply' 's/^                     if let Some(w)/                     if let Some(width)/' ||
         failed=1
     [ "$failed" -eq 0 ] || exit 1
     echo "== self-test passed"
@@ -135,7 +137,7 @@ frames() {
         cat "$work/$1.$2.log" >&2
         stop 3 "line_fill_frames does not build or run ($1, $2)"
     }
-    grep -E '^(FRAME|CALLS) ' "$work/$1.$2.log" >"$work/$1.$2"
+    grep -E '^(FRAME|CALLS|PANEL) ' "$work/$1.$2.log" >"$work/$1.$2"
 }
 
 for c in "${configs[@]}"; do frames without "$c"; done
@@ -195,6 +197,21 @@ for c in "${configs[@]}"; do
             "$iter0 -> $iter1, fill_solid calls $fill0 -> $fill1"
     fi
     [ "$iter1" -lt "$iter0" ] || bad "$c: draw_iter pixels do not fall ($iter0 -> $iter1)"
+
+    # Flat data has nothing sloped: all of the line and its fill is rectangles.
+    # panel <side>: the number of such cases and their draw_iter pixels
+    panel() {
+        awk '$1 == "PANEL" && $2 ~ /^(line|linear|spline|catmull-rom),flat,/ &&
+            $2 !~ /aa=true/ { n++; p += $3 } END { print n + 0, p + 0 }' "$work/$1.$c"
+    }
+    read -r cases0 flat0 < <(panel without)
+    read -r cases1 flat1 < <(panel with)
+    if [ "$cases1" -gt 0 ] && [ "$cases0" -eq "$cases1" ] && [ "$flat0" -gt 0 ] && [ "$flat1" -eq 0 ]; then
+        echo "PANEL $c: $cases1 flat charts in a dashboard panel, draw_iter pixels $flat0 -> $flat1"
+    else
+        bad "$c: flat charts in a dashboard panel: $cases0 -> $cases1 cases," \
+            "draw_iter pixels $flat0 -> $flat1, want 0"
+    fi
 done
 
 if [ "$status" -eq 0 ]; then echo "== passed"; else echo "== failed" >&2; fi

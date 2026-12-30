@@ -5,13 +5,19 @@
 //!
 //! `FRAME <case> <hash> <lit pixels> <draw result>` for every frame, then
 //! `CALLS <draw_iter pixels> <fill_solid calls>` over all frames, which tells
-//! whether the two builds draw differently at all.
+//! whether the two builds draw differently at all, and
+//! `PANEL <case> <draw_iter pixels>` for every chart drawn in a dashboard panel.
+//!
+//! The `ranged` cases have fixed axes, 0 to 4 and 0 to 10, and data that leaves
+//! them, so that the line is cut at the plot area.
 
 use embedded_charts::{
+    axes::{AxisOrientation, AxisPosition, LinearAxis},
     chart::{
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
         CurveChart, LineChart,
     },
+    dashboard::{GridPosition, SimpleDashboard},
     data::{point::Point2D, series::StaticDataSeries},
     math::interpolation::InterpolationType,
 };
@@ -98,6 +104,57 @@ const DATA: [(&str, &[(f32, f32)]); 6] = [
     ),
 ];
 
+/// Data that leaves the axis ranges of the `ranged` cases.
+const OUTSIDE: [(&str, &[(f32, f32)]); 8] = [
+    // Flat, past the left and the right end.
+    (
+        "left-right",
+        &[(-3.0, 5.0), (1.0, 5.0), (3.0, 5.0), (7.0, 5.0)],
+    ),
+    // Vertical, past the top and the bottom end.
+    ("top-bottom", &[(2.0, -6.0), (2.0, 4.0), (2.0, 17.0)]),
+    // One segment of each direction leaves on each side and comes back.
+    (
+        "left",
+        &[(2.0, 2.0), (-2.0, 2.0), (-2.0, 8.0), (2.0, 8.0), (3.0, 4.0)],
+    ),
+    (
+        "right",
+        &[(2.0, 2.0), (6.0, 2.0), (6.0, 8.0), (2.0, 8.0), (1.0, 4.0)],
+    ),
+    (
+        "top",
+        &[(0.0, 3.0), (1.0, 3.0), (1.0, 14.0), (3.0, 14.0), (3.0, 6.0)],
+    ),
+    (
+        "bottom",
+        &[(0.0, 6.0), (1.0, 6.0), (1.0, -4.0), (3.0, -4.0), (3.0, 3.0)],
+    ),
+    // Sloped, through every side.
+    (
+        "sloped",
+        &[
+            (-1.0, 5.0),
+            (1.0, 13.0),
+            (5.0, 6.0),
+            (3.0, -3.0),
+            (1.0, 2.0),
+        ],
+    ),
+    // Wholly outside, and along the limits.
+    (
+        "limits",
+        &[
+            (0.0, 12.0),
+            (4.0, 12.0),
+            (4.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+            (4.0, 0.0),
+        ],
+    ),
+];
+
 const WIDTHS: [u32; 8] = [0, 1, 2, 3, 4, 5, 8, 16];
 
 /// The whole display, and the same size pushed over two of its corners.
@@ -113,6 +170,19 @@ struct Totals {
     fills: u64,
 }
 
+fn draw<T>(chart: &T, series: &StaticDataSeries<Point2D, 256>, area: Rectangle) -> (Frame, String)
+where
+    T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
+{
+    let mut frame = Frame {
+        pixels: vec![0; (W * H) as usize],
+        iter_pixels: 0,
+        fills: 0,
+    };
+    let result = chart.draw(series, &ChartConfig::default(), area, &mut frame);
+    (frame, format!("{result:?}"))
+}
+
 fn frames<T>(name: &str, data: &[(f32, f32)], chart: &T, totals: &mut Totals)
 where
     T: Chart<Rgb565, Data = StaticDataSeries<Point2D, 256>, Config = ChartConfig<Rgb565>>,
@@ -121,15 +191,18 @@ where
     for &(x, y) in data {
         series.push(Point2D::new(x, y)).unwrap();
     }
-    let config = ChartConfig::default();
-    for (viewport, x, y) in VIEWPORTS {
-        let mut frame = Frame {
-            pixels: vec![0; (W * H) as usize],
-            iter_pixels: 0,
-            fills: 0,
-        };
-        let area = Rectangle::new(Point::new(x, y), Size::new(W, H));
-        let result = chart.draw(&series, &config, area, &mut frame);
+    // The second panel of a 2x2 dashboard: away from the display's origin.
+    let panel = SimpleDashboard::new(2, 2, 2).get_viewport(
+        GridPosition::new(0, 1),
+        Rectangle::new(Point::zero(), Size::new(W, H)),
+    );
+    let full = Size::new(W, H);
+    let mut areas = VIEWPORTS
+        .map(|(viewport, x, y)| (viewport, Rectangle::new(Point::new(x, y), full)))
+        .to_vec();
+    areas.push(("panel", panel));
+    for (viewport, area) in areas {
+        let (frame, result) = draw(chart, &series, area);
         // FNV-1a
         let hash = frame
             .pixels
@@ -139,7 +212,10 @@ where
                 (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
             });
         let lit = frame.pixels.iter().filter(|&&v| v != 0).count();
-        println!("FRAME {name},{viewport} {hash:016x} {lit} {result:?}");
+        println!("FRAME {name},{viewport} {hash:016x} {lit} {result}");
+        if viewport == "panel" {
+            println!("PANEL {name} {}", frame.iter_pixels);
+        }
         totals.iter_pixels += frame.iter_pixels;
         totals.fills += frame.fills;
     }
@@ -155,7 +231,21 @@ fn line_fill_frames() {
     } else {
         &[false]
     };
-    for (shape, data) in DATA {
+    let shapes = DATA
+        .iter()
+        .map(|&(shape, data)| (shape, data, false))
+        .chain(OUTSIDE.iter().map(|&(shape, data)| (shape, data, true)));
+    for (shape, data, ranged) in shapes {
+        // The case name says which data and whether the axes are fixed.
+        let shape = format!("{}{shape}", if ranged { "ranged-" } else { "" });
+        let x_axis = || {
+            LinearAxis::new(0.0, 4.0, AxisOrientation::Horizontal, AxisPosition::Bottom)
+                .show_labels(false)
+        };
+        let y_axis = || {
+            LinearAxis::new(0.0, 10.0, AxisOrientation::Vertical, AxisPosition::Left)
+                .show_labels(false)
+        };
         for width in WIDTHS {
             for fill in [false, true] {
                 for (margin, m) in margins {
@@ -168,6 +258,9 @@ fn line_fill_frames() {
                                 .smooth(smooth);
                             if fill {
                                 b = b.fill_area(Rgb565::BLUE);
+                            }
+                            if ranged {
+                                b = b.with_x_axis(x_axis()).with_y_axis(y_axis());
                             }
                             #[cfg(feature = "anti-aliasing")]
                             if aa {
@@ -195,6 +288,9 @@ fn line_fill_frames() {
                             .interpolation_type(interpolation);
                         if fill {
                             b = b.fill_area(Rgb565::BLUE);
+                        }
+                        if ranged {
+                            b = b.with_x_axis(x_axis()).with_y_axis(y_axis());
                         }
                         let name = format!("{kind},{shape},w{width},fill={fill},{margin}");
                         match b.build() {
