@@ -332,12 +332,13 @@ mod heatmap {
                 with(&[BORDER]),
                 160,
             ),
+            // Filled only where no cell is drawn: here, the NaN cells.
             (
-                "background",
+                "background, NaN cells",
                 builder().background(BACKGROUND),
-                false,
+                true,
                 with(&[BACKGROUND]),
-                33,
+                32,
             ),
             (
                 "margins",
@@ -356,7 +357,9 @@ mod heatmap {
                     .margins(Margins::all(17)),
                 true,
                 with(&[BORDER, BACKGROUND]),
-                106,
+                // 105 for the cells and borders; 4 margins, 10 gaps and 11 NaN
+                // cells in the background.
+                130,
             ),
         ] {
             check(
