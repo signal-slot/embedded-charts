@@ -33,55 +33,35 @@ index 468f1ee..3a6a1db 100644
          }
          Ok(())
 diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
-index e00fde1..e491289 100644
+index b29711b..f9e934f 100644
 --- a/src/chart/stacked.rs
 +++ b/src/chart/stacked.rs
-@@ -1022,23 +1022,25 @@ where
+@@ -1024,8 +1024,17 @@ where
+             // Draw the outline for this layer
+             let mut start = layer_point(layer_idx, 0);
              let mut before = start;
++            let mut has_length = false;
              for point_idx in 1..data_point_count {
                  let end = layer_point(layer_idx, point_idx);
 +                // Two points on the same pixel: without a direction, the
-+                // segment would be a bar that sticks out of a steep line. The
-+                // joint waits for the next point.
-+                if start == end {
++                // segment would be a bar that sticks out of a steep line. Only
++                // a line that is on one pixel as a whole draws it, once.
++                has_length |= start != end;
++                let is_last = point_idx + 1 == data_point_count;
++                if start == end && (has_length || !is_last) {
 +                    continue;
 +                }
-                 Line::new(start, end)
-                     .into_styled(line_style)
-                     .draw(target)
-                     .map_err(|_| ChartError::RenderingError)?;
--                // Repeated points have no direction and get no joint. Below a
--                // valley the layers underneath are drawn over it, but not
--                // below the first one, on the baseline.
--                if start != end {
--                    let (d1, d2) = (start - before, end - start);
--                    let peak =
--                        i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
--                    if peak || layer_idx == 0 {
--                        draw_joint([before, start, end], self.line_width, color, target)
--                            .map_err(|_| ChartError::RenderingError)?;
--                    }
--                    before = start;
-+                // Below a valley the layers underneath are drawn over it, but
-+                // not below the first one, on the baseline.
-+                let (d1, d2) = (start - before, end - start);
-+                let peak = i64::from(d1.x) * i64::from(d2.y) > i64::from(d1.y) * i64::from(d2.x);
-+                if peak || layer_idx == 0 {
-+                    draw_joint([before, start, end], self.line_width, color, target)
-+                        .map_err(|_| ChartError::RenderingError)?;
-                 }
-+                before = start;
-                 start = end;
-             }
-         }
+                 if let Some(width) = outline_width(start, end, self.line_width) {
+                     Line::new(start, end)
+                         .into_styled(PrimitiveStyle::with_stroke(color, width))
 diff --git a/tests/line_repeated_point.rs b/tests/line_repeated_point.rs
 new file mode 100644
-index 0000000..42668d2
+index 0000000..5da4495
 --- /dev/null
 +++ b/tests/line_repeated_point.rs
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,217 @@
 +//! Two points in a row on the same pixel do not change a line: the segment
-+//! between them has no length and draws nothing.
++//! between them has no length and adds nothing.
 +//!
 +//! embedded-graphics draws a line without length as a bar one pixel wide and
 +//! as high as the stroke, which sticks out of a steep line.
@@ -234,30 +214,67 @@ index 0000000..42668d2
 +    }
 +}
 +
++/// One stacked layer in a plot `columns` pixels wide
++#[cfg(feature = "stacked-lines")]
++fn stacked(values: &[f32], width: u32, columns: u32) -> Frame {
++    use embedded_charts::chart::{AnimatedStackedLineChart, StackedData};
++    let points: Vec<_> = (0u8..).map(f32::from).zip(values.iter().copied()).collect();
++    let mut data = StackedData::<Point2D, 256>::new();
++    data.add_layer(series(&points), "", Rgb565::RED).unwrap();
++    let chart = AnimatedStackedLineChart::builder().line_width(width);
++    let chart = chart.build().unwrap();
++    let mut frame = Frame::new();
++    let viewport = Rectangle::new(Point::new(30, 5), Size::new(20 + columns, 90));
++    chart
++        .draw(&data, chart.config(), viewport, &mut frame)
++        .unwrap();
++    frame
++}
++
 +#[cfg(feature = "stacked-lines")]
 +#[test]
 +fn a_stacked_peak_ends_at_its_top() {
 +    // Five points in a plot three pixels wide: the third and fourth are both
 +    // the peak in the middle column.
-+    use embedded_charts::chart::{AnimatedStackedLineChart, StackedData};
-+    let draw = |values: &[f32], width: u32| {
-+        let points: Vec<_> = (0u8..).map(f32::from).zip(values.iter().copied()).collect();
-+        let mut data = StackedData::<Point2D, 256>::new();
-+        data.add_layer(series(&points), "", Rgb565::RED).unwrap();
-+        let chart = AnimatedStackedLineChart::builder().line_width(width);
-+        let chart = chart.build().unwrap();
-+        let mut frame = Frame::new();
-+        let viewport = Rectangle::new(Point::new(30, 5), Size::new(23, 90));
-+        chart
-+            .draw(&data, chart.config(), viewport, &mut frame)
-+            .unwrap();
-+        frame
-+    };
 +    for width in 1..=9 {
 +        // The same three screen points, with one point for each
-+        let once = draw(&[0.0, 10.0, 0.0], width);
-+        let twice = draw(&[0.0, 0.0, 10.0, 10.0, 0.0], width);
++        let once = stacked(&[0.0, 10.0, 0.0], width, 3);
++        let twice = stacked(&[0.0, 0.0, 10.0, 10.0, 0.0], width, 3);
 +        assert!(twice == once, "width {width}");
++    }
++}
++
++#[cfg(feature = "stacked-lines")]
++#[test]
++fn a_stacked_line_in_one_column_draws_a_repeated_point_once() {
++    for width in 1..=9 {
++        let once = stacked(&[5.0, 10.0], width, 1);
++        for values in [[5.0, 5.0, 10.0], [5.0, 10.0, 10.0]] {
++            let twice = stacked(&values, width, 1);
++            assert!(twice == once, "width {width}, {values:?}");
++        }
++    }
++}
++
++#[cfg(feature = "stacked-lines")]
++#[test]
++fn a_stacked_line_on_one_pixel_stays() {
++    // Negative stacks are clamped to the baseline. In a plot one pixel wide the
++    // whole line is then on one pixel.
++    assert_eq!(
++        stacked(&[-5.0, -3.0], 1, 1).extent(),
++        [40, 40, BOTTOM, BOTTOM]
++    );
++    // A wider line is as high as its width, whatever the number of points.
++    for width in 1..=9 {
++        for values in [&[-5.0, -3.0][..], &[-5.0, -3.0, -4.0, -1.0]] {
++            let [left, right, top, bottom] = stacked(values, width, 1).extent();
++            assert_eq!(
++                (left, right, bottom - top + 1),
++                (40, 40, width as i32),
++                "width {width}, {values:?}"
++            );
++        }
 +    }
 +}
 diff --git a/tests/smoothed_line_draw_calls.rs b/tests/smoothed_line_draw_calls.rs
