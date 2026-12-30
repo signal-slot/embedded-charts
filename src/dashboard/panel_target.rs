@@ -7,13 +7,13 @@ use embedded_graphics::{
 
 /// Draw target wrapper that writes the pixel runs of charts as solid fills.
 ///
-/// A display without a frame buffer sets up one address window for each pixel
-/// it gets through `draw_iter`, but only one for a whole `fill_solid`
-/// rectangle. `LineChart` draws its line and area fill as embedded-graphics
-/// `Line`s, which arrive pixel by pixel. `PanelTarget` collects consecutive
-/// pixels of one colour along a row (left to right) or a column (top to
-/// bottom) and writes each run with one `fill_solid`, so `draw_iter` of the
-/// display is never called. Steep and shallow sloped lines still take one
+/// On a display without a frame buffer, a simple driver sets up one address
+/// window for each pixel it gets through `draw_iter`, but only one for a whole
+/// `fill_solid` rectangle. `LineChart` draws its line and area fill as
+/// embedded-graphics `Line`s, which arrive pixel by pixel. `PanelTarget`
+/// collects consecutive pixels of one colour along a row (left to right) or a
+/// column (top to bottom) and writes each run with one `fill_solid`, so
+/// `draw_iter` of the display is never called. Steep and shallow sloped lines still take one
 /// fill for each of their short runs.
 ///
 /// The wrapper keeps the coordinates and the bounding box of the display: it
@@ -26,11 +26,21 @@ use embedded_graphics::{
 /// writes it too, but discards the display's error, so call `finish`.
 ///
 /// The wrapper costs CPU time, because it looks at each pixel that arrives
-/// through `draw_iter`. It saves display transactions only, so it does not pay
-/// on a display backed by a frame buffer in RAM, where a pixel costs little.
-/// Nor does it pay for charts that already send solid fills (gauge, scatter
-/// circles, bars, heatmap), or for lines near 45 degrees, which have hardly any
-/// runs to join. Draw those to the display directly.
+/// through `draw_iter`. It saves display transactions only, so whether that
+/// pays depends on the driver:
+///
+/// - A driver that opens a window for every `draw_iter` pixel can gain a lot.
+/// - A driver that joins the pixels of one `draw_iter` call itself, as
+///   `mipidsi` 0.10 does by default, gains little or nothing. Wide sloped lines
+///   and curves may gain a little: measure your chart.
+/// - A display backed by a frame buffer in RAM gains nothing.
+///
+/// Even with a window per pixel, it does not pay for charts that already send
+/// solid fills (gauge, scatter circles, bars, heatmap), or for lines of width 1
+/// near 45 degrees, which have hardly any runs to join. Draw those to the
+/// display directly. See
+/// [Drawing cost on a display bus](https://github.com/signal-slot/embedded-charts/blob/main/docs/DISPLAYS.md#drawing-cost-on-a-display-bus)
+/// for figures.
 ///
 /// ```rust
 /// # fn main() -> Result<(), embedded_charts::error::ChartError> {
