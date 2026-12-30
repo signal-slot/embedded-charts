@@ -132,8 +132,9 @@ gauge and dashboard stack figures, on all five backends, and the gauge frame
 list below were re-measured at f98d579 and replace the ones named above.
 All stack figures (not the draw-call counts) were then re-measured at
 016a373, built with rustc 1.100.1 and run on QEMU 8.2.2: the values given
-for 016a373 below replace any earlier ones, and the differences from the
-earlier figures were not broken down by commit.
+for 016a373 below replace any earlier ones. For the error bar, legend and box
+plot rows the commits behind the differences are given under "Current stack
+peaks and causes"; for the other rows they were not all broken down.
 
 The stack figures are the peak stack of one scenario into a 128x64
 `BinaryColor` frame buffer, *including* the data the scenario builds on its
@@ -144,37 +145,112 @@ data size). The painted peak jitters by a few tens of bytes when LTO
 inlines differently (error bars read 4404, 4444 and 4452 in three builds of
 unrelated code), so read differences under about 50 bytes as noise.
 
-### Re-run at d28c17c
+### Current stack peaks and causes (a60ec70)
 
-The tables below are dated by the commits they name, and the library has
-changed since. At d28c17c (rustc 1.100.1, QEMU 8.2.2, `floating-point` only)
-these values differ from the "after" columns; the causes were not bisected.
+The later tables are dated by the commits they name. This is the output of
+`scripts/stack_usage_charts.sh` at a60ec70 (exit 0; QEMU 8.2.2,
+`floating-point`; rustc 1.101.0 and 1.100.1 give the same rows).
 
-Peak stack (bytes, `scripts/stack_usage_charts.sh`):
+| Scenario | peak (bytes) |
+|---|---:|
+| `gauge` | 2044 |
+| `scatter32` | 3712 |
+| `stackedbar3x6` | 36564 |
+| `stackedline3x16` | 36756 |
+| `curve16` | 6212 |
+| `heatmap8x4` | 464 |
+| `boxplot5` | 560 |
+| `errorbars8` | 4516 |
+| `legendaxesgrid` | 4184 |
+| `dashboard2x2` | 4396 |
+| `partsplain` | 3748 |
+| `legendonly` | 3824 |
+| `axesonly` | 3976 |
+| `gridonly` | 5008 |
+| `partsall` | 5048 |
+| `linetickgrid` | 3936 |
+| `linedatagrid` | 3936 |
+| `scattertickgrid` | 3984 |
+| `stackedbarinplace` | 17496 |
+| `stackedlineinplace` | 18184 |
 
-| Scenario | table below | d28c17c |
-|---|---:|---:|
-| gauge | 2100 | 2092 |
-| scatter | 3624 | 3696 |
-| stacked bars | 36556 | 36564 |
-| stacked lines/area | 36580 | 36620 |
-| curve | 7060 | 6100 |
-| box plot | 496 | 560 |
-| error bars | 4340 | 4492 |
-| line + axes + grid + legend | 4104 | 4368 |
-| parts: line chart alone | 3764 | 3756 |
-| parts: line + legend only | 3812 | 4032 |
-| parts: line + axes only | 3976 | 3960 |
-
-Heatmap (584), dashboard (4444) and the two parts rows with a grid (5008 and
-5048) are unchanged. Two frames differ from the hashes named in this document
-and in `tests/stack-usage-charts/README.md`: curve is `30965fd5` (230 lit
+The two `inplace` rows start at the draw call. Filling the data and building
+the chart before it peak at 19524 B (bars) and 19908 B (lines). Two frame
+hashes differ from those named further down: curve is `30965fd5` (230 lit
 pixels) and stacked lines is `06baf102` (3837).
 
-Draw calls (`chart_draw_call_counts`): stacked bars fill 51300 pixels (table
-then: 51525); stacked lines make 1984 calls, 1969 of them `fill_solid` with
-59708 pixels (table then: 1937, 1922 and 58038); the curve sends 165
-`draw_iter` pixels (table then: 171). Every other row was unchanged.
+#### Error bars, legend and box plot
+
+These three rows rose between 7ca8490 and 016a373. Each step was measured
+with rustc 1.100.1; the frame hashes did not change. In each case the frame
+that grew is the scenario function, into which LTO inlines the library.
+
+- **Error bars, 4340 -> 4492 B.** 80f2bf1 (clip wide error-bar strokes to the
+  viewport) adds 152 B; the other steps cancel out.
+- **Line + axes + grid + legend, 4104 -> 4368 B.** 90f1d0c (triangle,
+  diamond, star and cross legend symbols) adds 120 B and 217b1bd (legend line
+  markers, patterns and borders) adds 160 B; smaller steps make up the rest.
+- **Box plot, 496 -> 560 B.** d28e2a8 (+8), ffd9f37 (+40) and cb5a42b (+16),
+  the clipping and range handling of three fixes. It is left as it is.
+
+116ff53 then kept the legend's `draw_marker` out of line, with the same
+pixels (rustc 1.100.1). Against its parent, `legendaxesgrid` went 4424 ->
+4192 B and `legendonly` 4088 -> 3816 B. The same diff applied to 016a373 gave
+4368 -> 4128 B and 4032 -> 3804 B. `partsall` stayed at 5048 B in all four
+builds. These two rows and error bars read differently at a60ec70 (table
+above); the later moves were not attributed to commits.
+
+No code change was made for error bars: `errorbars8` is at 4516 B. Keeping
+`ErrorBarRenderer::draw_with_bounds` out of line gave 4308 B instead of
+4492 B when a line chart is drawn first in the same function (rustc 1.100.1),
+but cost 96 to 112 B more for error bars drawn alone, so it was not adopted.
+
+#### Curve and scatter
+
+Deepest path of each scenario at a60ec70, from a QEMU instruction trace
+(bytes per frame):
+
+- **`curve16`, 6212 B:** scenario `draw_curve` 3216 (with `CurveChart::draw`
+  inlined), `curve::draw_curve` 2200, `LineView::draw` 208, styled `Line`
+  draw 304, `ThickPoints::new` 192, `next_parallel` 92. The scenario's data
+  series is 2092 B and the chart value 1020 B; `curve::draw_curve` holds the
+  256-point interpolated series.
+- **`scatter32`, 3712 B:** scenario `draw_scatter` 3192, `ScatterChart::draw`
+  232, `draw_point` 112, styled `Circle` draw 144, `Scanlines::next` 32. The
+  data series (2092 B) and the chart value (1064 B) are most of it.
+  `draw_with_collisions`, the largest scatter frame in the image, is not on
+  this path.
+
+Curve went from 7060 to 6100 B mainly with cfff549 (`curve::draw_curve`
+borrows the line chart instead of copying it; 14d456c added 72 B back), and
+all five backends gave 6100 B at a88a8e8 (rustc 1.100.1). Scatter went from
+3624 to 3696 B with cd56fcc, d0ebbd0, a5ed6ed and cebf07a.
+
+#### Other chart configurations
+
+Of the gauge, heatmap, box plot, error bar, curve and `DefaultLegend` options
+tried with an uncommitted harness (e885a55, rustc 1.100.1,
+`floating-point`), none needed over 500 B more than its chart's scenario.
+`StandardLegend` built with `StandardLegendBuilder` did:
+
+| Legend, 3 line entries | with line chart, axes, grid | legend alone |
+|---|---:|---:|
+| `DefaultLegend` | 4072 | 1080 |
+| `StandardLegend`, `new` + `add_entry` | 4080 | 2044 |
+| `StandardLegend`, `StandardLegendBuilder` | 7640 | 6568 |
+
+At that commit `legendaxesgrid` was 4368 B. The builder's frame holds four
+1532 B builder values. `StandardLegend::new` with `add_entry` draws the same
+pixels with much less stack. `src/legend/` has changed since (e6ce8eb,
+4d1b868) and these rows were not re-measured.
+
+#### Dashboard panel target
+
+A 32-point line chart in the top-left panel of a 2x2 `SimpleDashboard` peaks
+at 3692 B drawn direct and 3732 B through `PanelTarget` including `finish()`
+(+40 B, same frame; 73f6c9b, rustc 1.101.0, uncommitted harness). The harness
+frame buffer has no `fill_solid` of its own, so a display driver's may use
+more or less.
 
 ### Stack (QEMU Cortex-M33, `scripts/stack_usage_charts.sh`)
 
@@ -242,29 +318,36 @@ The styled `Line` fallback in `draw_error_bars` (lines that are not
 axis-aligned) was also checked as a source of that frame and is not the
 cause: `errorbars8` did not move (4340 B then, 4492 B at 016a373). A read-only audit of the static stack
 frames (`static-frames-audit`) found that heatmap, box plot, legend and
-dashboard code need no change.
+dashboard code need no change (the legend was changed later, 116ff53; see above).
 
 #### Outliers that remain against the 24 KiB RAM model
 
 Two scenarios need more stack than the whole RAM of the 24 KiB
 (24576 B) model, and run here only because the QEMU machine has 64 KiB:
 
-| Scenario | peak | data it holds | beyond data |
+| Scenario (a60ec70) | peak | draw frame | `stacked_data` frame |
 |---|---:|---:|---:|
-| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 36620 (53724 at 6531b89) | 17052 | 19568 |
-| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36564 (36420 at 6531b89) | 17052 | 19512 |
+| `stackedline3x16` (stacked lines/area, 3 layers x 16) | 36756 | 17496 | 19224 |
+| `stackedbar3x6` (stacked bars, 3 layers x 6) | 36564 | 17304 | 19224 |
 
-Most of it is the data they hold: the 17052 B stacked data set is built
-on the scenario's stack by `stacked_data` (19224 B frame), and the draw
-frames are 17360 B (`draw_stacked_lines`, was 34472 B at 6531b89) and
-17304 B (`draw_stacked_bars`) at 016a373. The stacked clamp/overflow fixes
-shrank the `draw_stacked_lines` frame by exactly the 17144 B the scenario
-peak dropped at c3317c5. What the frames hold beyond the data set was not
-broken down here. `stacked.rs` belongs to #709, so this plan measures these
-two and does not change them. Every other scenario stays under 8 KiB; at
-016a373 the next largest are the curve (6100 B), the line + grid parts
-scenarios (up to 5048 B), the error bars (4492 B), the dashboard (4444 B)
-and the combined line + axes + grid + legend scenario (4368 B).
+The cause is that the scenario's `stacked_data` returns the 17052 B
+`StackedData` by value. The draw function's frame holds the destination
+(`draw_stacked_lines`, `draw_stacked_bars`, with the chart draw inlined), and
+`stacked_data` builds a second copy in its own frame and copies it over. The
+peak is reached while the data is built: the two frames plus 36 B. The draw
+code makes no copy of the data set.
+
+So `stacked.rs` needs no change for these two frames. Filling the data set in
+place, a change to the harness only, gave 19556 B (lines) and 19508 B (bars)
+with the same pixels (f655a5b, rustc 1.100.1); that patch is not committed.
+The `inplace` rows measure data filled in place with the chart kept in memory
+(table above). What remains is mostly the fixed capacity of
+`StackedData<_, 256>`; a change to it in `src/chart/stacked.rs` belongs to
+plan #709.
+
+Every other scenario stays under 8 KiB apart from the two `inplace` rows; the
+next largest are the curve (6212 B) and the line + grid parts scenarios (up
+to 5048 B).
 
 Largest frames of the firmware at 016a373 (`--frames 14`, push + `sub sp` of
 the prologue; LTO inlines chart draws into the scenario functions): 19224
@@ -730,10 +813,9 @@ These were found while measuring and are not changed by this plan.
   buffer (frame 10424 B); it is now 4096 B (c34eb98; frame 4296 B at 016a373), so what
   remains is whether 256 entries is the right capacity. Both files belong
   to #709.
-- **Stacked data on the stack (#709).** `stackedline3x16` (36620 B at
-  016a373, 53724 B at 6531b89) and `stackedbar3x6` (36564 B) are the two
-  scenarios over the 24 KiB RAM model, mostly the data they hold (see
-  "Outliers that remain" above).
+- **Stacked data on the stack.** `stackedline3x16` and `stackedbar3x6` are
+  over the 24 KiB RAM model because of how the harness returns the data set;
+  the capacity of `StackedData` is #709's (see "Outliers that remain" above).
 - **Curve and line frames (#709).** The two frames named here before are
   gone: `LineChart::draw_smoothed` went from 12464 B to 264 B (328 B at 016a373) and the
   4192 B `CurveInterpolator::linear_interpolation` frame no longer exists
