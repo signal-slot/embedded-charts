@@ -5,17 +5,17 @@ Line, which sends the pixels through draw_iter. A horizontal or vertical one
 covers exactly one rectangle: send it with fill_solid. CurveChart draws with
 the same code.
 
-The helper stays out of line: inlined, it raised the line32 stack scenario
-above its reference of 3700 bytes.
+The helper stays out of line: inlined, the line32 stack scenario needs 16
+bytes more.
 
 Changelog:
-- `LineChart` (and the curve chart) draws horizontal and vertical segments and area-fill columns with `fill_solid` instead of pixel by pixel; the output is unchanged.
+- `LineChart` (and the curve chart) draws area-fill columns, and the horizontal and vertical segments of lines without anti-aliasing, with `fill_solid` instead of pixel by pixel; the output is unchanged.
 
 diff --git a/src/chart/line.rs b/src/chart/line.rs
-index 2529ff2..203aec2 100644
+index 496d3c4..4080128 100644
 --- a/src/chart/line.rs
 +++ b/src/chart/line.rs
-@@ -95,6 +95,7 @@
+@@ -113,6 +113,7 @@
  //! ```
  
  use crate::axes::traits::Axis;
@@ -23,7 +23,7 @@ index 2529ff2..203aec2 100644
  use crate::chart::traits::AxisChart;
  use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig, Margins};
  use crate::data::{DataBounds, DataPoint, DataSeries};
-@@ -326,6 +327,21 @@ pub(super) struct LineView<'a, C: PixelColor> {
+@@ -352,6 +353,21 @@ pub(super) struct LineView<'a, C: PixelColor> {
      pub(super) margins: &'a Margins,
  }
  
@@ -45,27 +45,27 @@ index 2529ff2..203aec2 100644
  /// Widest stroke drawn; wider values are clamped.
  const MAX_STROKE_WIDTH: u32 = 255;
  
-@@ -937,11 +953,14 @@ where
-         for point in points {
-             if let (Some(p1), Some(p2)) = (previous, point) {
-                 if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
--                    let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
--                    Line::new(p1, p2)
--                        .into_styled(line_style)
--                        .draw(target)
--                        .map_err(|_| ChartError::RenderingError)?;
-+                    // A horizontal or vertical segment is one solid rectangle.
-+                    match fill_axis_line(p1, p2, w, style.line_color, target) {
-+                        Some(drawn) => drawn,
-+                        None => Line::new(p1, p2)
-+                            .into_styled(PrimitiveStyle::with_stroke(style.line_color, w))
-+                            .draw(target),
-+                    }
-+                    .map_err(|_| ChartError::RenderingError)?;
+@@ -1171,11 +1187,14 @@ where
+                 if let Some([a, b]) = ends {
+                     let (p1, p2) = (mapping.place(a), mapping.place(b));
+                     if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
+-                        let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
+-                        Line::new(p1, p2)
+-                            .into_styled(line_style)
+-                            .draw(target)
+-                            .map_err(|_| ChartError::RenderingError)?;
++                        // A horizontal or vertical segment is one solid rectangle.
++                        match fill_axis_line(p1, p2, w, style.line_color, target) {
++                            Some(drawn) => drawn,
++                            None => Line::new(p1, p2)
++                                .into_styled(PrimitiveStyle::with_stroke(style.line_color, w))
++                                .draw(target),
++                        }
++                        .map_err(|_| ChartError::RenderingError)?;
+                     }
                  }
              }
-             previous = point;
-@@ -1347,10 +1366,13 @@ where
+@@ -1601,10 +1620,13 @@ where
          // (or the baseline when no segment spans it), to the baseline.
          let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
              if let Some(top) = area.column_top(x, segment) {
