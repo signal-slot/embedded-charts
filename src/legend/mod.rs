@@ -129,7 +129,7 @@ use crate::error::ChartResult;
 use crate::style::LinePattern;
 use embedded_graphics::{
     prelude::*,
-    primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, StrokeAlignment},
+    primitives::{PrimitiveStyle, Rectangle},
 };
 use types::{MarkerShape, MarkerStyle, SymbolShape};
 
@@ -546,40 +546,33 @@ where
     if size == 0 || !is_drawable_coord(center) {
         return Ok(());
     }
+    // For the circle this is the box of `Circle::new`, not of `with_center`:
+    // the latter puts an even circle one pixel right and down, outside bounds
+    // of the same size.
     let half = (size / 2) as i32;
     let origin = center - Point::new(half, half);
     let color = marker.color;
-
-    if marker.shape == MarkerShape::Circle {
-        // `Circle::new`, not `with_center`: the latter puts an even circle one
-        // pixel right and down, outside bounds of the same size.
-        let style = if marker.filled {
-            PrimitiveStyle::with_fill(color)
-        } else {
-            PrimitiveStyleBuilder::new()
-                .stroke_color(color)
-                .stroke_width(1)
-                .stroke_alignment(StrokeAlignment::Inside)
-                .build()
-        };
-        return Circle::new(origin, size).into_styled(style).draw(target);
-    }
 
     let n = size as i32;
     let row = |y| marker_row(marker.shape, n, y);
     if marker.filled {
         symbol::fill_rows(origin, n, color, target, row)
+    } else if marker.shape == MarkerShape::Circle {
+        symbol::fill_rows(origin, n, color, target, |y| {
+            symbol::circle_outline_row(n, y)
+        })
     } else {
         symbol::fill_rows(origin, n, color, target, |y| outline_row(n, y, row))
     }
 }
 
-/// Columns of row `y` covered by a filled `n` x `n` marker other than the
-/// circle. Like the custom symbols, small shapes are drawn as the square.
+/// Columns of row `y` covered by a filled `n` x `n` marker. Like the custom
+/// symbols, small shapes other than the circle are drawn as the square.
 fn marker_row(shape: MarkerShape, n: i32, y: i32) -> symbol::Row {
     let shape = match shape {
+        MarkerShape::Circle => SymbolShape::Circle,
         _ if n < symbol::MIN_SHAPED_SIZE as i32 => SymbolShape::Square,
-        MarkerShape::Circle | MarkerShape::Square => SymbolShape::Square,
+        MarkerShape::Square => SymbolShape::Square,
         MarkerShape::Triangle => SymbolShape::Triangle,
         MarkerShape::Diamond => SymbolShape::Diamond,
         MarkerShape::Plus => SymbolShape::Cross,
@@ -724,4 +717,72 @@ pub(crate) fn rect_fits_i32(r: Rectangle) -> bool {
     let end = |p: i32, len: u32| p as i64 + len as i64;
     end(r.top_left.x, r.size.width) < i32::MAX as i64
         && end(r.top_left.y, r.size.height) < i32::MAX as i64
+}
+
+#[cfg(test)]
+mod circle_marker_tests {
+    use super::*;
+    use embedded_graphics::{
+        pixelcolor::BinaryColor,
+        primitives::{Circle, PrimitiveStyleBuilder, StrokeAlignment},
+    };
+
+    /// Room for the largest circle and a margin on every side.
+    const N: usize = MAX_SYMBOL_SIZE as usize + 8;
+
+    /// Pixel grid; the default `fill_solid` ends in `draw_iter`.
+    #[derive(PartialEq)]
+    struct Grid([[bool; N]; N]);
+
+    impl OriginDimensions for Grid {
+        fn size(&self) -> Size {
+            Size::new(N as u32, N as u32)
+        }
+    }
+
+    impl DrawTarget for Grid {
+        type Color = BinaryColor;
+        type Error = core::convert::Infallible;
+
+        fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(
+            &mut self,
+            pixels: I,
+        ) -> Result<(), Self::Error> {
+            for Pixel(p, _) in pixels {
+                // Panics on a pixel outside the grid.
+                self.0[p.y as usize][p.x as usize] = true;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn circle_marker_is_the_styled_circle() {
+        let outline = PrimitiveStyleBuilder::new()
+            .stroke_color(BinaryColor::On)
+            .stroke_width(1)
+            .stroke_alignment(StrokeAlignment::Inside)
+            .build();
+        for size in 0..=MAX_SYMBOL_SIZE {
+            for filled in [true, false] {
+                let bounds = Rectangle::new(Point::new(3, 3), Size::new_equal(size));
+                let marker = MarkerStyle::new(MarkerShape::Circle, BinaryColor::On, size, filled);
+                let mut got = Grid([[false; N]; N]);
+                draw_marker(bounds, &marker, &mut got).unwrap();
+
+                let half = (size / 2) as i32;
+                let style = if filled {
+                    PrimitiveStyle::with_fill(BinaryColor::On)
+                } else {
+                    outline
+                };
+                let mut expected = Grid([[false; N]; N]);
+                Circle::new(center_of(bounds) - Point::new(half, half), size)
+                    .into_styled(style)
+                    .draw(&mut expected)
+                    .unwrap();
+                assert!(got == expected, "size {size} filled {filled}");
+            }
+        }
+    }
 }

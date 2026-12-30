@@ -6,7 +6,7 @@ use crate::legend::clamp_i32;
 use crate::legend::types::SymbolShape;
 use embedded_graphics::{
     prelude::*,
-    primitives::{Circle, PrimitiveStyle, Rectangle},
+    primitives::{PrimitiveStyle, Rectangle},
 };
 
 /// Below this size there is no room for an outline, so triangle, diamond,
@@ -19,9 +19,10 @@ pub(crate) type Row = [Option<(i32, i32)>; 2];
 /// Draws the filled `shape` of `size` pixels around `center`.
 ///
 /// The symbol box is the square's: `size` x `size` with its top-left at
-/// `center - size / 2`. The circle is left to `embedded-graphics`, whose box
-/// for an even size lies one pixel right and down of that. The other shapes
-/// are one `fill_solid` per run of equal rows and span.
+/// `center - size / 2`. The circle's box is that of
+/// `embedded_graphics::primitives::Circle::with_center`, which for an even
+/// size lies one pixel right and down of that. All shapes but the square are
+/// one `fill_solid` per run of equal rows and span.
 ///
 /// The caller guarantees `is_drawable_coord(center)` and
 /// `size <= MAX_SYMBOL_SIZE`.
@@ -38,26 +39,56 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    let style = PrimitiveStyle::with_fill(color);
-    if shape == SymbolShape::Circle {
-        return Circle::with_center(center, size)
-            .into_styled(style)
-            .draw(target);
-    }
-
-    let half = (size / 2) as i64;
+    let circle = shape == SymbolShape::Circle;
+    // For the circle, the top-left of `Circle::with_center`.
+    let half = if circle {
+        size.saturating_sub(1) / 2
+    } else {
+        size / 2
+    } as i64;
     let origin = Point::new(
         clamp_i32(center.x as i64 - half),
         clamp_i32(center.y as i64 - half),
     );
-    if shape == SymbolShape::Square || size < MIN_SHAPED_SIZE {
+    if shape == SymbolShape::Square || (size < MIN_SHAPED_SIZE && !circle) {
         return Rectangle::new(origin, Size::new(size, size))
-            .into_styled(style)
+            .into_styled(PrimitiveStyle::with_fill(color))
             .draw(target);
     }
 
     let n = size as i32;
     fill_rows(origin, n, color, target, |y| symbol_row(shape, n, y))
+}
+
+/// Columns of row `y` of an `n` x `n` box that lie in the circle of diameter
+/// `d` around the centre of the box.
+///
+/// The rule of `embedded-graphics`: a pixel is inside when the square of its
+/// doubled offset from the centre is below `d * d`, lowered by `d / 2` for the
+/// smallest circles so that they look round.
+fn circle_span(n: i32, d: i32, y: i32) -> Option<(i32, i32)> {
+    let limit = d * d - if d <= 4 { d / 2 } else { 0 };
+    let dy = 2 * y - (n - 1);
+    let first = (0..(n + 1) / 2).find(|x| {
+        let dx = 2 * x - (n - 1);
+        dx * dx + dy * dy < limit
+    })?;
+    Some((first, n - 1 - first))
+}
+
+/// Row `y` of the 1-px inside stroke of an `n` x `n` circle: the circle without
+/// the circle two smaller.
+pub(crate) fn circle_outline_row(n: i32, y: i32) -> Row {
+    let Some((first, last)) = circle_span(n, n, y) else {
+        return [None; 2];
+    };
+    match circle_span(n, (n - 2).max(0), y) {
+        Some((inner_first, inner_last)) => [
+            (first < inner_first).then_some((first, inner_first - 1)),
+            (inner_last < last).then_some((inner_last + 1, last)),
+        ],
+        None => [Some((first, last)), None],
+    }
 }
 
 /// Fills rows `0..n` below `origin` with the spans `row` returns, one
@@ -115,8 +146,9 @@ pub(crate) fn symbol_row(shape: SymbolShape, n: i32, y: i32) -> Row {
             }
         }
         SymbolShape::Star => star_row(n, y),
+        SymbolShape::Circle => [circle_span(n, n, y), None],
         // Drawn whole by `draw_symbol`.
-        SymbolShape::Circle | SymbolShape::Square => inset(0),
+        SymbolShape::Square => inset(0),
     }
 }
 
@@ -180,4 +212,108 @@ fn star_row(n: i32, y: i32) -> Row {
         }
     }
     row
+}
+
+#[cfg(test)]
+mod circle_tests {
+    use super::*;
+    use crate::legend::MAX_SYMBOL_SIZE;
+    use embedded_graphics::{
+        pixelcolor::BinaryColor,
+        primitives::{Circle, PrimitiveStyleBuilder, StrokeAlignment},
+    };
+
+    /// Room for the largest circle and a margin on every side.
+    const N: usize = MAX_SYMBOL_SIZE as usize + 8;
+    const CENTER: Point = Point::new(N as i32 / 2, N as i32 / 2);
+
+    /// Pixel grid; the default `fill_solid` ends in `draw_iter`.
+    #[derive(PartialEq)]
+    struct Grid([[bool; N]; N]);
+
+    impl OriginDimensions for Grid {
+        fn size(&self) -> Size {
+            Size::new(N as u32, N as u32)
+        }
+    }
+
+    impl DrawTarget for Grid {
+        type Color = BinaryColor;
+        type Error = core::convert::Infallible;
+
+        fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(
+            &mut self,
+            pixels: I,
+        ) -> Result<(), Self::Error> {
+            for Pixel(p, _) in pixels {
+                // Panics on a pixel outside the grid.
+                self.0[p.y as usize][p.x as usize] = true;
+            }
+            Ok(())
+        }
+    }
+
+    fn styled(circle: Circle, filled: bool) -> Grid {
+        let style = if filled {
+            PrimitiveStyle::with_fill(BinaryColor::On)
+        } else {
+            PrimitiveStyleBuilder::new()
+                .stroke_color(BinaryColor::On)
+                .stroke_width(1)
+                .stroke_alignment(StrokeAlignment::Inside)
+                .build()
+        };
+        let mut grid = Grid([[false; N]; N]);
+        circle.into_styled(style).draw(&mut grid).unwrap();
+        grid
+    }
+
+    #[test]
+    fn custom_symbol_is_the_styled_circle() {
+        for size in 0..=MAX_SYMBOL_SIZE {
+            let mut grid = Grid([[false; N]; N]);
+            draw_symbol(
+                SymbolShape::Circle,
+                CENTER,
+                size,
+                BinaryColor::On,
+                &mut grid,
+            )
+            .unwrap();
+            assert!(
+                grid == styled(Circle::with_center(CENTER, size), true),
+                "size {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_are_the_styled_circle_filled_and_outlined() {
+        for size in 0..=MAX_SYMBOL_SIZE {
+            let half = Point::new_equal((size / 2) as i32);
+            // The two placements of the legend.
+            for circle in [
+                Circle::new(CENTER - half, size),
+                Circle::with_center(CENTER, size),
+            ] {
+                for filled in [true, false] {
+                    let mut grid = Grid([[false; N]; N]);
+                    let n = size as i32;
+                    fill_rows(circle.top_left, n, BinaryColor::On, &mut grid, |y| {
+                        if filled {
+                            symbol_row(SymbolShape::Circle, n, y)
+                        } else {
+                            circle_outline_row(n, y)
+                        }
+                    })
+                    .unwrap();
+                    assert!(
+                        grid == styled(circle, filled),
+                        "size {size} filled {filled} at {:?}",
+                        circle.top_left
+                    );
+                }
+            }
+        }
+    }
 }

@@ -391,26 +391,23 @@ const COUNTS_TABLE: &[(Key, [usize; 6])] = &[
         (false, "rect", 8, "horizontal"),
         [320, 4130, 0, 0, 80, 8832],
     ),
-    ((false, "circle", 1, "vertical"), [10, 160, 0, 0, 100, 800]),
-    (
-        (false, "circle", 1, "horizontal"),
-        [10, 160, 0, 0, 100, 800],
-    ),
+    ((false, "circle", 1, "vertical"), [10, 160, 0, 0, 50, 800]),
+    ((false, "circle", 1, "horizontal"), [10, 160, 0, 0, 50, 800]),
     (
         (false, "circle", 3, "vertical"),
-        [130, 1680, 0, 0, 300, 2400],
+        [130, 1680, 0, 0, 150, 2400],
     ),
     (
         (false, "circle", 3, "horizontal"),
-        [130, 1680, 0, 0, 300, 2400],
+        [130, 1680, 0, 0, 150, 2400],
     ),
     (
         (false, "circle", 8, "vertical"),
-        [320, 4130, 0, 0, 800, 6220],
+        [320, 4130, 0, 0, 400, 6220],
     ),
     (
         (false, "circle", 8, "horizontal"),
-        [320, 4130, 0, 0, 800, 3680],
+        [320, 4130, 0, 0, 400, 3680],
     ),
     ((true, "line", 1, "vertical"), [10, 160, 0, 0, 10, 170]),
     ((true, "line", 1, "horizontal"), [10, 160, 0, 0, 10, 170]),
@@ -424,22 +421,22 @@ const COUNTS_TABLE: &[(Key, [usize; 6])] = &[
     ((true, "rect", 3, "horizontal"), [130, 1680, 0, 0, 30, 5760]),
     ((true, "rect", 8, "vertical"), [320, 4130, 0, 0, 80, 14832]),
     ((true, "rect", 8, "horizontal"), [320, 4130, 0, 0, 80, 8832]),
-    ((true, "circle", 1, "vertical"), [10, 160, 0, 0, 100, 800]),
-    ((true, "circle", 1, "horizontal"), [10, 160, 0, 0, 100, 800]),
+    ((true, "circle", 1, "vertical"), [10, 160, 0, 0, 50, 800]),
+    ((true, "circle", 1, "horizontal"), [10, 160, 0, 0, 50, 800]),
     (
         (true, "circle", 3, "vertical"),
-        [130, 1680, 0, 0, 300, 2400],
+        [130, 1680, 0, 0, 150, 2400],
     ),
     (
         (true, "circle", 3, "horizontal"),
-        [130, 1680, 0, 0, 300, 2400],
+        [130, 1680, 0, 0, 150, 2400],
     ),
     (
         (true, "circle", 8, "vertical"),
-        [320, 4130, 0, 0, 800, 6220],
+        [320, 4130, 0, 0, 400, 6220],
     ),
     (
         (true, "circle", 8, "horizontal"),
-        [320, 4130, 0, 0, 800, 3680],
+        [320, 4130, 0, 0, 400, 3680],
     ),
 ];
