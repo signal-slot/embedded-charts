@@ -1,0 +1,138 @@
+perf: fill the area under a line in one pass over its points
+
+draw_area_fill read the line twice while x never decreases, and searched it
+from the start for every pixel column otherwise, mapping each point to the
+screen again on every step. A closed curve always took the slow way.
+
+Consecutive segments share an end point, so the columns spanned so far are a
+range without a gap: a segment only adds columns to the left or the right of
+it, and is the first one to span them. One pass is enough for any order of x.
+segment_over is now used by the anti-aliased line over a fill only.
+
+Changelog:
+- Line and curve charts with an area fill draw with far fewer instructions where the line runs backwards in x, as in closed curves, and with fewer elsewhere; the pixels are unchanged.
+
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 496d3c4..ca54984 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -737,6 +737,7 @@ impl FillArea {
+ 
+ /// The first segment of the line through `points` that spans column `x`:
+ /// the one the area fill of that column follows.
++#[cfg(feature = "anti-aliasing")]
+ fn segment_over(mut points: impl Iterator<Item = Point>, x: i32) -> Option<(Point, Point)> {
+     let mut p1 = points.next()?;
+     for p2 in points {
+@@ -1241,7 +1242,7 @@ where
+                 for run in finite_runs(data).filter(|run| run.len() > 1) {
+                     let curve = Self::smoothed_curve(style, run)?;
+                     Self::draw_area_fill(
+-                        || mapping.fill_edge(curve.clone()),
++                        &mut mapping.fill_edge(curve),
+                         fill_color,
+                         mapping,
+                         target,
+@@ -1545,7 +1546,7 @@ where
+     {
+         for run in finite_runs(data) {
+             Self::draw_area_fill(
+-                || mapping.fill_edge(run.iter().copied()),
++                &mut mapping.fill_edge(run.iter().copied()),
+                 fill_color,
+                 mapping,
+                 target,
+@@ -1556,41 +1557,23 @@ where
+ 
+     /// Draw area fill under the line.
+     ///
+-    /// `screen_points` yields the line's points in screen coordinates; it
+-    /// is called once per pass, so no point buffer is needed. Each column
+-    /// is filled from the first segment (in line order) that spans it.
++    /// `points` yields the line's points in screen coordinates and is read
++    /// once, whatever their order in x, so no point buffer is needed. Each
++    /// column is filled from the first segment (in line order) that spans it.
++    /// By reference: a copy of the iterator would add to the stack.
+     ///
+     /// Kept out of line, so that it costs charts without a fill no stack.
+     #[inline(never)]
+-    fn draw_area_fill<D, F, I>(
+-        screen_points: F,
++    fn draw_area_fill<D, I>(
++        points: &mut I,
+         fill_color: C,
+         mapping: &Mapping,
+         target: &mut D,
+     ) -> ChartResult<()>
+     where
+         D: DrawTarget<Color = C>,
+-        F: Fn() -> I,
+         I: Iterator<Item = Point>,
+     {
+-        // One pass for the extent, and whether x never decreases along
+-        // the line (the common case, filled in a single further pass).
+-        let mut count = 0usize;
+-        let mut min_x = i32::MAX;
+-        let mut max_x = i32::MIN;
+-        let mut last_x = i32::MIN;
+-        let mut x_sorted = true;
+-        for p in screen_points() {
+-            count += 1;
+-            min_x = min_x.min(p.x);
+-            max_x = max_x.max(p.x);
+-            x_sorted &= p.x >= last_x;
+-            last_x = p.x;
+-        }
+-        if count < 2 {
+-            return Ok(());
+-        }
+-
+         // Get the chart area (with margins applied)
+         let Some(area) = FillArea::new(mapping.plot) else {
+             return Ok(());
+@@ -1609,27 +1592,25 @@ where
+             Ok(())
+         };
+ 
+-        if x_sorted {
+-            // Segments arrive left to right: each column belongs to the
+-            // first segment reaching it, so walk them once.
+-            let mut points = screen_points();
+-            let (Some(mut p1), mut next_x) = (points.next(), min_x.max(area.left)) else {
+-                return Ok(());
+-            };
+-            for p2 in points {
+-                // Columns outside the chart area are never drawn: stop at
+-                // its right edge (also keeps `next_x + 1` from overflowing).
+-                while next_x <= p2.x && next_x <= area.right {
+-                    fill_column(next_x, Some((p1, p2)))?;
+-                    next_x += 1;
+-                }
+-                p1 = p2;
+-            }
+-        } else {
+-            // Arbitrary order: search the segments for every column.
+-            for x in min_x.max(area.left)..=max_x.min(area.right) {
+-                fill_column(x, segment_over(screen_points(), x))?;
++        let Some(mut p1) = points.next() else {
++            return Ok(());
++        };
++        // Consecutive segments share an end point, so the columns spanned so
++        // far are a range without a gap, `start..end`. The columns a segment
++        // adds lie to the left or the right of it, and it is the first
++        // segment to span them, also where the line runs backwards in x.
++        let (mut start, mut end) = (p1.x, p1.x);
++        for p2 in points {
++            let (left, right) = (p1.x.min(p2.x), p1.x.max(p2.x));
++            // Columns outside the chart area are never drawn: skip them.
++            let before = left.max(area.left)..start.min(area.right + 1);
++            let after = end.max(area.left)..right.min(area.right) + 1;
++            for x in before.chain(after) {
++                fill_column(x, Some((p1, p2)))?;
+             }
++            start = start.min(left);
++            end = end.max(right + 1);
++            p1 = p2;
+         }
+ 
+         Ok(())
