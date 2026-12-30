@@ -193,6 +193,19 @@ pub trait AxisValue: Copy + PartialOrd + core::fmt::Display {
 
     /// Format this value for display
     fn format(&self) -> heapless::String<16>;
+
+    /// Label of a tick at this value on an axis whose major step has
+    /// `decimals` decimals. Not public API: implement [`AxisValue::format`].
+    #[doc(hidden)]
+    fn __tick_label(&self, decimals: i32) -> heapless::String<16> {
+        let label = self.format();
+        let number = self.to_f32();
+        if (decimals > 0 || has_exponent_label(number, decimals)) && label == number.format() {
+            number_label(number, decimals)
+        } else {
+            label
+        }
+    }
 }
 
 /// `base` to the power `exponent`, in plain `f32` on every math backend.
@@ -494,20 +507,25 @@ pub(crate) fn format_short(value: f32) -> heapless::String<16> {
 /// Only labels that read like the plain number are changed; a type with its
 /// own [`AxisValue::format`] (a unit, a percentage) keeps its text.
 pub(crate) fn tick_label<T: AxisValue>(value: T, decimals: i32) -> heapless::String<16> {
-    let label = value.format();
-    let number = value.to_f32();
-    let exponent_form = number != 0.0
+    value.__tick_label(decimals)
+}
+
+/// Whether [`number_label`] writes `number` in exponent form.
+fn has_exponent_label(number: f32, decimals: i32) -> bool {
+    number != 0.0
         && number.is_finite()
-        && (number.abs() >= 2_147_483_648.0 || decimals > MAX_DECIMALS);
-    if !(exponent_form || decimals > 0) || label != number.format() {
-        label
-    } else if exponent_form {
+        && (number.abs() >= 2_147_483_648.0 || decimals > MAX_DECIMALS)
+}
+
+/// [`tick_label`] of a plain number.
+fn number_label(number: f32, decimals: i32) -> heapless::String<16> {
+    if has_exponent_label(number, decimals) {
         format_scientific(number, Digits::Step(decimals))
-    } else if decimals <= MAX_DECIMALS {
+    } else if (1..=MAX_DECIMALS).contains(&decimals) {
         format_fixed(number, decimals)
     } else {
-        // Zero on an axis with tiny steps
-        label
+        // A whole step, or zero on an axis with tiny steps
+        number.format()
     }
 }
 
@@ -530,6 +548,11 @@ impl AxisValue for f32 {
     /// value that is not finite is written as `NaN`, `inf` or `-inf`.
     fn format(&self) -> heapless::String<16> {
         format_significant(*self, SIX_DIGITS)
+    }
+
+    /// Without the comparison of the default, which an `f32` always passes.
+    fn __tick_label(&self, decimals: i32) -> heapless::String<16> {
+        number_label(*self, decimals)
     }
 }
 
