@@ -63,6 +63,9 @@ any scenario has `ok=false`. Peak stack includes the data built on the stack.
 | `compactbuilder8` | A `CompactLegend` with the maximum of 8 entries from one `CompactLegendBuilder` chain; its size is computed and its symbols are drawn one by one, as it has no renderer |
 | `panelcustomgrid` | A 16-point `LineChart` in one panel of a 2x2 `SimpleDashboard`, with a custom grid of 64 lines each way |
 | `dashboard2x2` | `SimpleDashboard::new(2, 2, 2)`: line, scatter, gauge (radius 12) and heatmap, one per quadrant |
+| `line32`, `line32panel` | The `partsplain` chart (32-point `LineChart`, no axes, legend or grid), drawn directly and through a `PanelTarget` |
+| `curve16own`, `curve16panel` | The `curve16` chart, drawn directly and through a `PanelTarget` |
+| `dashboard2x2own`, `dashboard2x2panel` | The `dashboard2x2` panels, drawn directly and through one `PanelTarget` around the display |
 
 Notes:
 
@@ -88,7 +91,7 @@ Notes:
   caller's frame. Adding the entries in place to `StandardLegend::new` or
   `CompactLegend::new` avoids it.
 - The rows from `linetickgrid` to `stackedlineinplace`, `legendbuilder`,
-  `legendnew` and the rows from `gaugezones8` to `panelcustomgrid` run in an
+  `legendnew` and the rows from `gaugezones8` to `dashboard2x2panel` run in an
   image of their own (a cargo feature with the scenario's name), and `--frames` does
   not list the frames of these images. With the three grid scenarios in one
   image their rows were 1136 to 1984 bytes higher on stable (696 to 1432 with
@@ -129,6 +132,35 @@ figures from QEMU, not from a board.
 | `stackedlineinplace` | 18072 | 18024 | 06baf102 | 3837 |
 | *Setup before the draw call, bars* | 19524 | 19532 | | |
 | *Setup before the draw call, lines* | 19828 | 19820 | | |
+
+## Drawing through `PanelTarget`
+
+Each `panel` row draws what the row above it draws, into the same frame buffer,
+so the difference between the two is what the wrapper adds in stack. Both run
+in an image of their own. Compare `curve16panel` with `curve16own` and
+`dashboard2x2panel` with `dashboard2x2own`, not with `curve16` and
+`dashboard2x2`: those share the main image, where LTO inlines the chart code
+differently (`curve16` is 176 bytes above `curve16own`, more than the wrapper
+adds).
+
+Measured with `scripts/stack_usage_charts.sh` on main at `7b66814` with these
+scenarios added, rustc 1.101.0, QEMU 8.2.2 (`mps2-an505`). These are figures
+from QEMU, not from a board. Peak stack in bytes:
+
+| Scenario | floating-point | libm-math | fixed-point | integer-math | cordic-math | Frame FNV-1a |
+|---|---:|---:|---:|---:|---:|---|
+| `line32` | 3644 | 3644 | 3644 | 3644 | 3644 | 0072c9ca |
+| `line32panel` | 3748 | 3748 | 3748 | 3748 | 3748 | 0072c9ca |
+| `curve16own` | 5068 | 5068 | 5068 | 5068 | 5068 | 30965fd5 |
+| `curve16panel` | 5156 | 5156 | 5156 | 5156 | 5156 | 30965fd5 |
+| `dashboard2x2own` | 4996 | 4996 | 4972 | 4996 | 4964 | 918a1b9a, cordic-math 5a2a927a |
+| `dashboard2x2panel` | 5076 | 5076 | 5060 | 5076 | 5052 | 918a1b9a, cordic-math 5a2a927a |
+
+The wrapper adds 104 bytes to the line chart, 88 to the curve and 80 to 88 to
+the dashboard. The frame buffer has no `fill_solid` of its own, so the joined
+runs reach it through the default of `DrawTarget`; a display driver with its
+own `fill_solid` puts other code, and another amount of stack, below the
+wrapper.
 
 ## Baseline
 

@@ -22,7 +22,9 @@ use core::hint::black_box;
 use cortex_m_rt::{entry, exception};
 use cortex_m_semihosting::{debug, hprintln};
 use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
-#[cfg(not(any(feature = "parts", feature = "solo")))]
+#[cfg(feature = "solo")]
+use embedded_charts::dashboard::PanelTarget;
+#[cfg(not(feature = "parts"))]
 use embedded_charts::dashboard::{GridPosition, SimpleDashboard};
 use embedded_charts::grid::{GridSpacing, GridSystem};
 #[cfg(feature = "solo")]
@@ -181,7 +183,7 @@ fn fill(data: &mut Series, n: u8) {
     }
 }
 
-#[cfg(not(any(feature = "parts", feature = "solo")))]
+#[cfg(not(feature = "parts"))]
 fn run<T>(r: ChartResult<T>) -> bool {
     r.is_ok()
 }
@@ -271,9 +273,11 @@ fn draw_stacked_lines(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     }
 }
 
-#[cfg(not(any(feature = "parts", feature = "solo")))]
+/// Generic so that the `panel` images draw the same chart through a
+/// `PanelTarget`.
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
-fn draw_curve(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+fn draw_curve<D: DrawTarget<Color = BinaryColor>>(fb: &mut D, viewport: Rectangle) -> bool {
     let mut data = Series::new();
     fill(&mut data, 16);
     match CurveChart::builder().line_color(BinaryColor::On).build() {
@@ -419,9 +423,9 @@ fn draw_legend_axes_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
     ok
 }
 
-#[cfg(not(any(feature = "parts", feature = "solo")))]
+#[cfg(not(feature = "parts"))]
 #[inline(never)]
-fn draw_dashboard(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+fn draw_dashboard<D: DrawTarget<Color = BinaryColor>>(fb: &mut D, viewport: Rectangle) -> bool {
     // Each quadrant builds its chart and data in its own block, so the
     // builder and per-quadrant data temporaries are dropped before the next
     // quadrant runs and only the line/scatter data stays live across both.
@@ -1001,6 +1005,52 @@ fn draw_panel_custom_grid(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
         .is_ok()
 }
 
+/// A plain line chart of 32 points, the data of `partsplain`: no axes, legend
+/// or grid.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_line<D: DrawTarget<Color = BinaryColor>>(fb: &mut D, viewport: Rectangle) -> bool {
+    let chart = match LineChart::builder().line_color(BinaryColor::On).build() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let mut data = Series::new();
+    fill(&mut data, 32);
+    chart
+        .draw(black_box(&data), chart.config(), viewport, fb)
+        .is_ok()
+}
+
+// The `*panel` scenarios draw what their direct counterparts draw, into the
+// same frame buffer, through a `PanelTarget`. The counterparts `line32`,
+// `curve16own` and `dashboard2x2own` are built the same way, one per image, so
+// that a pair differs by the wrapper only and not by how LTO treats the image.
+
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_line_panel(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let mut panel = PanelTarget::new(fb);
+    let ok = draw_line(&mut panel, viewport);
+    ok & panel.finish().is_ok()
+}
+
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_curve_panel(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let mut panel = PanelTarget::new(fb);
+    let ok = draw_curve(&mut panel, viewport);
+    ok & panel.finish().is_ok()
+}
+
+/// One `PanelTarget` around the whole display, used for all four quadrants.
+#[cfg(feature = "solo")]
+#[inline(never)]
+fn draw_dashboard_panel(fb: &mut FrameBuffer, viewport: Rectangle) -> bool {
+    let mut panel = PanelTarget::new(fb);
+    let ok = draw_dashboard(&mut panel, viewport);
+    ok & panel.finish().is_ok()
+}
+
 /// One scenario per image. In a shared image LTO inlines the common chart code
 /// differently, which adds up to 1984 bytes to the grid scenarios (stable).
 #[cfg(feature = "solo")]
@@ -1051,6 +1101,20 @@ fn main() -> ! {
     #[cfg(feature = "panelcustomgrid")]
     measure("panelcustomgrid", fb, |fb| {
         draw_panel_custom_grid(fb, viewport)
+    });
+    #[cfg(feature = "line32")]
+    measure("line32", fb, |fb| draw_line(fb, viewport));
+    #[cfg(feature = "line32panel")]
+    measure("line32panel", fb, |fb| draw_line_panel(fb, viewport));
+    #[cfg(feature = "curve16own")]
+    measure("curve16own", fb, |fb| draw_curve(fb, viewport));
+    #[cfg(feature = "curve16panel")]
+    measure("curve16panel", fb, |fb| draw_curve_panel(fb, viewport));
+    #[cfg(feature = "dashboard2x2own")]
+    measure("dashboard2x2own", fb, |fb| draw_dashboard(fb, viewport));
+    #[cfg(feature = "dashboard2x2panel")]
+    measure("dashboard2x2panel", fb, |fb| {
+        draw_dashboard_panel(fb, viewport)
     });
 
     hprintln!("DONE");

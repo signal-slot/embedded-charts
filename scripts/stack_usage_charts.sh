@@ -29,11 +29,12 @@
 # tests/stack-usage (scripts/stack_usage.sh).
 set -euo pipefail
 
-EXPECTED_ROWS=28
+EXPECTED_ROWS=34
 # Scenarios with a firmware image (a cargo feature) of their own.
 SOLO=(linetickgrid linedatagrid scattertickgrid stackedbarinplace stackedlineinplace
     legendbuilder legendnew gaugezones8 curvemax errorbarsonly legendbuilder16
-    compactbuilder8 panelcustomgrid)
+    compactbuilder8 panelcustomgrid line32 line32panel curve16own curve16panel
+    dashboard2x2own dashboard2x2panel)
 TARGET=thumbv8m.main-none-eabi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -250,6 +251,12 @@ describe() {
         compactbuilder8) echo "own image: 8-entry CompactLegend from a builder chain, size and symbols" ;;
         panelcustomgrid) echo "own image: line chart in a dashboard panel, 64+64 line custom grid" ;;
         dashboard2x2) echo "2x2 SimpleDashboard: line, scatter, gauge, heatmap" ;;
+        line32) echo "own image: plain line chart, 32 points" ;;
+        line32panel) echo "own image: line32 through a PanelTarget" ;;
+        curve16own) echo "own image: curve16, the direct counterpart of curve16panel" ;;
+        curve16panel) echo "own image: curve16 through a PanelTarget" ;;
+        dashboard2x2own) echo "own image: dashboard2x2, the direct counterpart of dashboard2x2panel" ;;
+        dashboard2x2panel) echo "own image: dashboard2x2 through a PanelTarget" ;;
         *) echo "$1" ;;
     esac
 }
