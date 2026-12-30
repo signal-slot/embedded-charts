@@ -341,15 +341,18 @@ fn draw_label(area: Rectangle, x: i32, y: i32) -> bool {
 }
 
 /// "Skips a label that lies more than 128 px outside the target or beyond
-/// ±2^29."
+/// ±2^29." A label beside the target has no pixel on it, on either side of the
+/// 128 px margin, so nothing is sent to the display.
 #[test]
 fn labels_far_from_the_target_are_skipped() {
     let area = rect(1000, -500, 30, 20);
     let (left, right, top, bottom) = (872, 1158, -628, -352);
-    for (x, y) in [(left, -490), (right, -490), (1010, top), (1010, bottom)] {
-        assert!(draw_label(area, x, y), "{x}, {y}");
-    }
+    assert!(draw_label(area, 1010, -490));
     for (x, y) in [
+        (left, -490),
+        (right, -490),
+        (1010, top),
+        (1010, bottom),
         (left - 1, -490),
         (right + 1, -490),
         (1010, top - 1),

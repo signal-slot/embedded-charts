@@ -726,12 +726,7 @@ fn legend_draw_calls() {
     StandardLegendRenderer::<Rgb565>::new()
         .render(&legend, full(120, 80), &mut t)
         .unwrap();
-    check(
-        "legend 3 entries standard 320x240 Rgb565",
-        &t.counts,
-        16,
-        191,
-    );
+    check("legend 3 entries standard 320x240 Rgb565", &t.counts, 63, 0);
 }
 
 #[cfg(feature = "line")]
@@ -778,9 +773,10 @@ fn line_axes_grid_legend_draw_calls() {
         )
         .unwrap();
     report("  (line+axes+grid without legend)", &chart_only);
-    // Measured: 1078 draw_iter pixels (88 calls), identical with default and
-    // all features. Bound is the measurement plus ~2% headroom.
-    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 88, 1100);
+    // Measured: 696 draw_iter pixels, all of the line, and 223 calls (labels
+    // are one fill per rectangle), identical with default and all features.
+    // The pixel bound is the measurement plus ~2% headroom.
+    check("line+axes+grid+legend 320x240 Rgb565", &t.counts, 223, 710);
 }
 
 // ------------------------------------------------------------ dashboard

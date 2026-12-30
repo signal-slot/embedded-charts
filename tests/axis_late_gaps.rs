@@ -5,6 +5,8 @@
 //! same on every maths backend. The powers behind logarithmic ticks are not:
 //! those tests compare each label with the value of its own tick.
 
+use std::collections::BTreeSet;
+
 use embedded_charts::{
     axes::{
         traits::{AxisRenderer, AxisValue, TickGenerator},
@@ -14,7 +16,7 @@ use embedded_charts::{
 };
 use embedded_graphics::{
     mono_font::{ascii::FONT_6X10, MonoTextStyle},
-    pixelcolor::Rgb565,
+    pixelcolor::{IntoStorage, Rgb565},
     prelude::*,
     primitives::Rectangle,
     text::{Alignment, Text},
@@ -40,11 +42,12 @@ fn labels(min: f32, max: f32, count: usize) -> Vec<String> {
 // --- Drawing labels ---------------------------------------------------------
 
 /// A display with any bounding box. Keeps the pixels inside it and counts all
-/// that it is given.
+/// that it is given, and those of them that did not come by `fill_solid`.
 struct Display {
     area: Rectangle,
     shown: Vec<(Point, Rgb565)>,
     received: usize,
+    not_filled: usize,
     broken: bool,
 }
 
@@ -54,8 +57,24 @@ impl Display {
             area,
             shown: Vec::new(),
             received: 0,
+            not_filled: 0,
             broken: false,
         }
+    }
+
+    fn receive(&mut self, point: Point, color: Rgb565) {
+        self.received += 1;
+        if self.area.contains(point) {
+            self.shown.push((point, color));
+        }
+    }
+
+    /// What the display shows, whatever the order it arrived in.
+    fn pixel_set(&self) -> BTreeSet<(i32, i32, u16)> {
+        self.shown
+            .iter()
+            .map(|&(p, c)| (p.x, p.y, c.into_storage()))
+            .collect()
     }
 }
 
@@ -73,10 +92,18 @@ impl DrawTarget for Display {
             return Err(());
         }
         for Pixel(point, color) in pixels {
-            self.received += 1;
-            if self.area.contains(point) {
-                self.shown.push((point, color));
-            }
+            self.not_filled += 1;
+            self.receive(point, color);
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), ()> {
+        if self.broken {
+            return Err(());
+        }
+        for point in area.points() {
+            self.receive(point, color);
         }
         Ok(())
     }
@@ -92,7 +119,8 @@ const AREAS: [Rectangle; 3] = [
 const LONGEST: &str = "WWWWWWWWWWWWWWWW";
 
 /// The part of a label that lies on the display is drawn, in black, and looks
-/// like the text of embedded-graphics.
+/// like the text of embedded-graphics. It arrives only as solid fills that do
+/// not leave the display.
 #[test]
 fn labels_across_the_edge_of_the_display_are_drawn() {
     let renderer = DefaultAxisRenderer::<Rgb565>::new();
@@ -116,7 +144,13 @@ fn labels_across_the_edge_of_the_display_are_drawn() {
                 .draw(&mut wanted)
                 .unwrap();
             assert!(!wanted.shown.is_empty(), "{area:?} {position:?}");
-            assert_eq!(display.shown, wanted.shown, "{area:?} {position:?}");
+            assert_eq!(
+                display.pixel_set(),
+                wanted.pixel_set(),
+                "{area:?} {position:?}"
+            );
+            assert_eq!(display.not_filled, 0, "{area:?} {position:?}");
+            assert_eq!(display.received, display.shown.len());
         }
     }
 }
