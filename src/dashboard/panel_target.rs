@@ -25,6 +25,13 @@ use embedded_graphics::{
 /// The last run is written by [`finish`](Self::finish). Dropping the wrapper
 /// writes it too, but discards the display's error, so call `finish`.
 ///
+/// The wrapper costs CPU time, because it looks at each pixel that arrives
+/// through `draw_iter`. It saves display transactions only, so it does not pay
+/// on a display backed by a frame buffer in RAM, where a pixel costs little.
+/// Nor does it pay for charts that already send solid fills (gauge, scatter
+/// circles, bars, heatmap), or for lines near 45 degrees, which have hardly any
+/// runs to join. Draw those to the display directly.
+///
 /// ```rust
 /// # fn main() -> Result<(), embedded_charts::error::ChartError> {
 /// # #[cfg(feature = "line")]
