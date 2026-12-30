@@ -825,7 +825,7 @@ fn robust_chart_creation() {
 | `StaticDataSeries<Point2D, 256>` | 2092 bytes | Charts and data processing |
 | `StaticDataSeries<Point2D, 1024>` | 8236 bytes | Data processing |
 
-These are `size_of` values of the series alone. They do not include the chart, the stack, a framebuffer or your program.
+These are `size_of` values of the series alone. They do not include the chart, the stack, a framebuffer or your program. For the stack, see the [stack guide](https://github.com/signal-slot/embedded-charts/blob/main/docs/STACK_GUIDE.md).
 
 ### Link-time size on bare-metal targets
 
