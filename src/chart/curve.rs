@@ -236,20 +236,32 @@ where
         // `draw_sized`: size it to the curve. It is chosen before
         // interpolating, so that no curve is interpolated or drawn twice.
         let points = data.as_slice();
-        let draw = if interpolated_len(points, &self.interpolation_config) <= SHORT_CURVE {
-            draw_sized::<SHORT_CURVE, C, _>
+        if interpolated_len(points, &self.interpolation_config) <= SHORT_CURVE {
+            draw_sized::<SHORT_CURVE, C, _>(
+                &self.base_chart,
+                self.interpolation_config.interpolation_type,
+                self.interpolation_config.subdivisions,
+                self.interpolation_config.tension,
+                self.interpolation_config.closed,
+                points,
+                config,
+                viewport,
+                target,
+            )
         } else {
             // The limit: a longer curve fails here with `MemoryFull`.
-            draw_sized::<256, C, _>
-        };
-        draw(
-            &self.base_chart,
-            &self.interpolation_config,
-            points,
-            config,
-            viewport,
-            target,
-        )
+            draw_sized::<256, C, _>(
+                &self.base_chart,
+                self.interpolation_config.interpolation_type,
+                self.interpolation_config.subdivisions,
+                self.interpolation_config.tension,
+                self.interpolation_config.closed,
+                points,
+                config,
+                viewport,
+                target,
+            )
+        }
     }
 }
 
@@ -294,9 +306,13 @@ fn interpolated_len(points: &[Point2D], config: &InterpolationConfig) -> usize {
 /// Kept out of line so that each series is only in the frame of its own size,
 /// and not in that of the single-point path.
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn draw_sized<const N: usize, C, D>(
     base: &LineChart<C>,
-    interpolation: &InterpolationConfig,
+    interpolation_type: InterpolationType,
+    subdivisions: u32,
+    tension: f32,
+    closed: bool,
     points: &[Point2D],
     config: &ChartConfig<C>,
     viewport: Rectangle,
@@ -309,7 +325,14 @@ where
     // Interpolate straight into the series the curve is drawn from: no
     // intermediate `Vec<Point2D, 512>` and no copy of the input series.
     let mut curve_data = crate::data::series::StaticDataSeries::<Point2D, N>::new();
-    interpolate_into(points, interpolation, &mut curve_data)?;
+    // By value, so that the compiler sees settings no chart changes.
+    let interpolation = InterpolationConfig {
+        interpolation_type,
+        subdivisions,
+        tension,
+        closed,
+    };
+    interpolate_into(points, &interpolation, &mut curve_data)?;
     draw_curve(
         base,
         curve_data.as_slice(),
@@ -371,8 +394,38 @@ fn interpolate_into<const N: usize>(
     config: &InterpolationConfig,
     out: &mut crate::data::series::StaticDataSeries<Point2D, N>,
 ) -> ChartResult<()> {
-    for point in InterpolationIter::for_any_type(points, config)? {
-        out.push(point).map_err(|_| ChartError::MemoryFull)?;
+    for_each_interpolated(
+        points,
+        config.interpolation_type,
+        config.subdivisions,
+        config.tension,
+        config.closed,
+        &mut |point| out.push(point).map_err(|_| ChartError::MemoryFull),
+    )
+}
+
+/// Hand the interpolated points to `push` until it fails.
+///
+/// Neither generic nor given a reference to the settings, so that there is one
+/// copy for every size of the series, in which the compiler leaves out the
+/// interpolation types that no chart of a program uses.
+#[inline(never)]
+fn for_each_interpolated(
+    points: &[Point2D],
+    interpolation_type: InterpolationType,
+    subdivisions: u32,
+    tension: f32,
+    closed: bool,
+    push: &mut dyn FnMut(Point2D) -> ChartResult<()>,
+) -> ChartResult<()> {
+    let config = InterpolationConfig {
+        interpolation_type,
+        subdivisions,
+        tension,
+        closed,
+    };
+    for point in InterpolationIter::for_any_type(points, &config)? {
+        push(point)?;
     }
     Ok(())
 }
