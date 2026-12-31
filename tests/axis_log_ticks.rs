@@ -88,6 +88,31 @@ fn limits_that_are_rounded_powers_have_a_tick() {
     assert_eq!(ticks(10.0, 1.0, 9999.0), [1.0, 10.0, 100.0, 1000.0]);
 }
 
+/// Every 431,148th power of `1 / 0.99999`: the error of a multiplication must
+/// not add up to a wrong last digit. The values are from decimal arithmetic.
+#[test]
+fn powers_of_a_base_close_to_one_are_exact() {
+    let nearest = [
+        7.497852e-29,
+        5.62265e-27,
+        4.2164334e-25,
+        3.1619098e-23,
+        2.371121e-21,
+        1.778107e-19,
+        1.33340506e-17,
+        9.999224e-16,
+        7.498433e-14,
+        5.623086e-12,
+        4.2167606e-10,
+        3.162155e-8,
+        2.3713048e-6,
+        1.7782449e-4,
+        1.33350855e-2,
+        1.0,
+    ];
+    assert_eq!(ticks(0.99999, 1e-30, 1.0), nearest);
+}
+
 #[test]
 fn every_scale_type_uses_the_same_rule() {
     let config = ScaleConfig::new(0.001, 1000.0);

@@ -566,12 +566,13 @@ impl ScaleTransform for LogarithmicScale {
 /// The whole powers of a base inside a range: the positions of logarithmic
 /// ticks.
 ///
-/// Powers are multiplied out in `f64`, not taken from the maths backend. So
-/// every backend gives the same ticks, and powers of ten are the `f32` nearest
-/// to them.
+/// Powers are multiplied out as [`Wide`] numbers, not taken from the maths
+/// backend. So every backend gives the same ticks, and powers of ten are the
+/// `f32` nearest to them.
 pub(crate) struct LogPowers {
-    /// Above 1; a base below 1 has the same powers as its reciprocal
-    base: f64,
+    /// The base, above 1, and its reciprocal for negative exponents. A base
+    /// below 1 has the same powers as its reciprocal, so the two are swapped.
+    bases: [Wide; 2],
     min: f32,
     max: f32,
     /// Lowest and highest exponent in the range; `first > last` if none is
@@ -582,11 +583,15 @@ pub(crate) struct LogPowers {
 impl LogPowers {
     /// `base` must be positive and not 1, and `0 < min <= max`.
     pub(crate) fn new(base: f32, min: f32, max: f32) -> Self {
-        let base = f64::from(base);
-        let base = if base < 1.0 { 1.0 / base } else { base };
+        let (wide, reciprocal) = (Wide::new(base), Wide::new(base).reciprocal());
+        let (base, inverse) = if base < 1.0 {
+            (reciprocal, wide)
+        } else {
+            (wide, reciprocal)
+        };
         let max = max.min(f32::MAX);
         let mut powers = Self {
-            base,
+            bases: [base, inverse],
             min,
             max,
             // One further out each, for a limit that is itself a power
@@ -603,19 +608,29 @@ impl LogPowers {
     }
 
     /// The exponent of the highest power up to `value`, or one less.
-    fn exponent_below(base: f64, value: f32) -> i32 {
-        let value = f64::from(value);
-        let mut rest = if value < 1.0 { 1.0 / value } else { value };
+    fn exponent_below(base: Wide, value: f32) -> i32 {
+        // Below 1, the powers that take `value` up to 1 are counted
+        let (mut product, limit) = if value < 1.0 {
+            (Wide::new(value), Wide::ONE)
+        } else {
+            (Wide::ONE, Wide::new(value))
+        };
         let mut exponent = 0;
-        while base <= rest {
-            // The highest of base, base^2, base^4, ... that fits
-            let (mut power, mut n) = (base, 1);
-            while power * power <= rest {
-                power *= power;
+        let (mut power, mut n) = (base, 1);
+        // Multiplies by base, base^2, base^4, ... and starts again when one is
+        // too much, until `base` itself is
+        loop {
+            let next = product.times(power);
+            if next <= limit {
+                product = next;
+                exponent += n;
+                power = power.times(power);
                 n *= 2;
+            } else if n > 1 {
+                (power, n) = (base, 1);
+            } else {
+                break;
             }
-            rest /= power;
-            exponent += n;
         }
         if value < 1.0 {
             -exponent - 1
@@ -630,21 +645,23 @@ impl LogPowers {
     /// rounding error, which grows with the exponent. The limit is the tick
     /// then.
     fn tick(&self, exponent: i32, factor: u8) -> Option<f32> {
-        let mut power = 1.0;
-        let mut square = self.base;
+        let mut power = Wide::ONE;
+        let mut square = self.bases[usize::from(exponent < 0)];
         let mut rest = exponent.unsigned_abs();
         while rest > 0 {
             if rest & 1 == 1 {
-                power *= square;
+                power = power.times(square);
             }
-            square *= square;
+            square = square.times(square);
             rest >>= 1;
         }
-        if exponent < 0 {
-            power = 1.0 / power;
-        }
 
-        let value = (power * f64::from(factor)) as f32;
+        let value = power
+            .times(Wide {
+                exponent: -60,
+                mantissa: u64::from(factor) << 60,
+            })
+            .to_f32();
         let slack = ((exponent.unsigned_abs() + 1) as f32 * f32::EPSILON).min(1e-5);
         let inside = value.clamp(self.min, self.max);
         ((value - inside).abs() <= inside * slack).then_some(inside)
@@ -669,7 +686,7 @@ impl LogPowers {
     fn with_multiples(&self) -> Option<heapless::Vec<f32, 16>> {
         let mut ticks = heapless::Vec::new();
         // The multiples of a power below the range can be inside it
-        for exponent in Self::exponent_below(self.base, self.min)..=self.last {
+        for exponent in Self::exponent_below(self.bases[0], self.min)..=self.last {
             for tick in (1..10).filter_map(|factor| self.tick(exponent, factor)) {
                 if ticks.last().is_none_or(|&last| last < tick) {
                     ticks.push(tick).ok()?;
@@ -677,6 +694,98 @@ impl LogPowers {
             }
         }
         Some(ticks)
+    }
+}
+
+/// A positive number, `mantissa * 2^exponent`.
+///
+/// 64 bits keep the error of a power far below half a step of `f32`, and take
+/// less code than the arithmetic of `f64` on chips without it.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Wide {
+    // First, as numbers are compared by their exponent, then their mantissa
+    exponent: i32,
+    /// The highest bit is set
+    mantissa: u64,
+}
+
+impl Wide {
+    const ONE: Self = Self {
+        exponent: -63,
+        mantissa: 1 << 63,
+    };
+
+    /// `value` must be positive and finite.
+    #[inline(never)]
+    fn new(value: f32) -> Self {
+        let bits = value.to_bits();
+        // Subnormal numbers have no hidden bit
+        let (mantissa, exponent) = match bits >> 23 {
+            0 => (bits, -149),
+            field => (bits & 0x7f_ffff | 0x80_0000, field as i32 - 150),
+        };
+        // The product sets the highest bit
+        Self::ONE.times(Self {
+            exponent: exponent - 40,
+            mantissa: u64::from(mantissa) << 40,
+        })
+    }
+
+    /// `1 / value`, rounded down.
+    fn reciprocal(self) -> Self {
+        let (divisor, exponent) = ((self.mantissa >> 40) as i32, self.exponent + 40);
+        // Long division of 2^23, bit by bit until the highest one is set
+        let (mut mantissa, mut exponent) = (0u64, -exponent - 22);
+        let mut rest = 0x80_0000;
+        while mantissa >> 63 == 0 {
+            // A negative difference has the highest bit set
+            let less = rest - divisor;
+            let fits = less >= 0;
+            if fits {
+                rest = less;
+            }
+            mantissa = mantissa << 1 | u64::from(fits);
+            rest <<= 1;
+            exponent -= 1;
+        }
+        Self { exponent, mantissa }
+    }
+
+    /// The product, rounded down. The highest bit of one of the two may be
+    /// missing.
+    #[inline(never)]
+    fn times(self, other: Self) -> Self {
+        let (a, b) = (self.mantissa >> 32, self.mantissa & 0xffff_ffff);
+        let (c, d) = (other.mantissa >> 32, other.mantissa & 0xffff_ffff);
+        // The upper half; `b * d` is too small to matter
+        let mut mantissa = a * c + ((a * d) >> 32) + ((b * c) >> 32);
+        let mut exponent = self.exponent + other.exponent + 64;
+        while mantissa >> 63 == 0 {
+            mantissa <<= 1;
+            exponent -= 1;
+        }
+        Self { exponent, mantissa }
+    }
+
+    /// The nearest `f32`: 0 or infinite outside its range.
+    fn to_f32(self) -> f32 {
+        // 32 bits, the last one set if any bit below it is
+        let bits = (self.mantissa >> 32) as u32 | u32::from(self.mantissa as u32 != 0);
+        // As the exponent is stored in an `f32`; below 1 for subnormal numbers
+        let field = self.exponent + 190;
+        let dropped = 8 + (1 - field).max(0);
+        if field > 254 {
+            return f32::INFINITY;
+        }
+        if dropped > 32 {
+            return 0.0;
+        }
+        // One bit more than is kept, to round to the nearest, or to even
+        let half = bits >> (dropped - 1);
+        let below = u32::from(bits & ((1 << (dropped - 1)) - 1) != 0);
+        let rounded = (half >> 1) + (half & (half >> 1 | below) & 1);
+        // A carry goes into the exponent, where it belongs
+        f32::from_bits(((field.max(1) as u32 - 1) << 23) + rounded)
     }
 }
 
@@ -855,6 +964,29 @@ use core::fmt::Write;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The product of two `f32` is exact in `f64`, so its conversion shows the
+    /// right rounding: to even, to subnormal numbers, to 0 and to infinity.
+    #[test]
+    fn wide_numbers_round_like_f64() {
+        let mut seed = 1u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as u32
+        };
+        for i in 0..200_000 {
+            // Few bits in every second pair, for products between two `f32`
+            let mask = if i % 2 == 0 { !0 } else { !0 << 11 };
+            let mut positive = || f32::from_bits((random() & mask) % 0x7f7f_ffff + 1);
+            let (a, b) = (positive(), positive());
+            let (wide, exact) = (Wide::new(a), f64::from(a));
+            let product = wide.times(Wide::new(b)).to_f32();
+            assert_eq!(product, (exact * f64::from(b)) as f32, "{a:e} * {b:e}");
+            assert_eq!(wide.to_f32(), a);
+            let reciprocal = wide.reciprocal().to_f32();
+            assert_eq!(reciprocal, (1.0 / exact) as f32, "1 / {a:e}");
+        }
+    }
 
     #[test]
     fn test_linear_scale() {
