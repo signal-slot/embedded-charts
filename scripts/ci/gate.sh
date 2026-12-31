@@ -235,6 +235,12 @@ m5stack_boot() {
     export QEMU_CACHE_DIR="$CI_ROOT/.cache/esp-qemu"
     export BOOT_LOG="$CI_REPORTS/m5stack-serial.log"
     bash hardware/m5stack-boot-check.sh
+    # The pixel check boots the firmware built above once more, with a serial
+    # log of its own so that the boot check's one is kept.
+    shellcheck hardware/m5stack-pixels/check.sh hardware/m5stack-pixels/check-selftest.sh
+    bash hardware/m5stack-pixels/check-selftest.sh
+    BOOT_LOG="$CI_REPORTS/m5stack-pixels-serial.log" bash hardware/m5stack-pixels/check.sh \
+        hardware/m5stack-core-basic/target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo
 }
 
 # security.yml security-audit and cargo-deny (the licence report moved to
@@ -307,7 +313,7 @@ if changed hardware/; then
 else
     skip "hardware.yml jobs" "no change under hardware/"
 fi
-if changed hardware/m5stack-core-basic/ hardware/chart-bench/ hardware/m5stack-boot-check.sh hardware/run.sh src/ Cargo.toml; then
+if changed hardware/m5stack-core-basic/ hardware/chart-bench/ hardware/m5stack-boot-check.sh hardware/m5stack-pixels/ hardware/run.sh src/ Cargo.toml; then
     check "m5stack boot in QEMU (m5stack-boot.yml)" m5stack_boot
 else
     skip "m5stack boot in QEMU (m5stack-boot.yml)" "no change to its paths"
