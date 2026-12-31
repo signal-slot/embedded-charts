@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the scenarios of tests/no-std-run as thumbv6m-none-eabi code on QEMU's
 # mps2-an385 (a Cortex-M3) and compares every line with the host program built
-# from the same source tree with the same maths backend.
+# from the same source tree with the same maths backend. It also fails if a
+# scenario of ../scenarios.txt is missing or the host drew an empty frame.
 #
 #   tests/no-std-run/an385/check.sh [backend...]
 #
@@ -118,7 +119,7 @@ seconds() { printf '%d.%03d s' $(($1 / 1000)) $(($1 % 1000)); }
 # Builds, runs and compares one backend. Prints the report; returns 1 on any
 # failure. Called in a condition, so `set -e` is off in here.
 check_backend() {
-    local backend=$1 dir=$2 start built ran rc=0 failed=0
+    local backend=$1 dir=$2 start built ran rc=0 failed=0 empty
     local features=$backend${fault:+,selftest-$fault}
     local build=(cargo build --quiet --release --locked --jobs "$cargo_jobs"
         --target-dir "$dir" --no-default-features)
@@ -176,7 +177,13 @@ check_backend() {
         echo "DIFF $backend: the host program ended with exit status $rc"
         failed=1
     fi
-    bash "$lib/compare.sh" "$dir/target.txt" "$dir/host.txt" 2>&1 || failed=1
+    bash "$lib/compare.sh" "$dir/target.txt" "$dir/host.txt" "$lib/scenarios.txt" 2>&1 || failed=1
+    # The same empty frame on both sides matches, so compare.sh accepts it.
+    empty=$(sed -n 's/^RUN name=\([^ ]*\) .* lit=0$/DIFF \1: the host drew an empty frame (lit=0)/p' "$dir/host.txt")
+    if [ -n "$empty" ]; then
+        echo "$empty"
+        failed=1
+    fi
     echo "-- $backend: QEMU run $(seconds $((ran - built))), build $(seconds $((built - start)))"
     return "$failed"
 }

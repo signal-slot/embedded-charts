@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the an385 image for thumbv7m-none-eabi (Cortex-M3), runs it on QEMU's
 # mps2-an385 and compares every line with the host program built from the same
-# source tree with the same maths backend.
+# source tree with the same maths backend. It also fails if a scenario of
+# ../scenarios.txt is missing or the host drew an empty frame.
 #
 #   tests/no-std-run/an385-v7m/check.sh [--compare-only] [backend...]
 #
@@ -63,12 +64,27 @@ case $fault in
     *) die "unknown AN385_SELFTEST '$fault'" ;;
 esac
 
+# compare <dir>: the two outputs in <dir>. Returns 2 if one cannot be read,
+# else 1 on any DIFF.
+compare() {
+    local rc=0 empty
+    bash "$lib/compare.sh" "$1/target.txt" "$1/host.txt" "$lib/scenarios.txt" 2>&1 || rc=$?
+    [ "$rc" -ne 2 ] || return 2
+    # The same empty frame on both sides matches, so compare.sh accepts it.
+    empty=$(sed -n 's/^RUN name=\([^ ]*\) .* lit=0$/DIFF \1: the host drew an empty frame (lit=0)/p' "$1/host.txt")
+    if [ -n "$empty" ]; then
+        echo "$empty"
+        rc=1
+    fi
+    return "$rc"
+}
+
 if [ "$compare_only" -eq 1 ]; then
     failed=0
     for b in "${backends[@]}"; do
         echo "== $b"
         rc=0
-        bash "$lib/compare.sh" "$here/target/$b/target.txt" "$here/target/$b/host.txt" || rc=$?
+        compare "$here/target/$b" || rc=$?
         [ "$rc" -ne 2 ] || die "no captured outputs for $b; run it first"
         [ "$rc" -eq 0 ] || failed=1
     done
@@ -174,7 +190,7 @@ check_backend() {
         echo "DIFF $backend: the host program ended with exit status $rc"
         failed=1
     fi
-    bash "$lib/compare.sh" "$dir/target.txt" "$dir/host.txt" 2>&1 || failed=1
+    compare "$dir" || failed=1
     return "$failed"
 }
 
