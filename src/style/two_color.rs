@@ -20,13 +20,6 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 /// [`config_with_axes`](Self::config_with_axes) for a chart with axes. Both fill
 /// the viewport with `paper` first.
 ///
-/// # Axis labels on a dark display
-///
-/// [`LinearAxis`](crate::axes::LinearAxis) currently draws its labels in black,
-/// whatever its label style says. With a `paper` that shows as black, the axis
-/// lines and ticks can be seen but the labels cannot. With a light `paper` the
-/// labels can be seen.
-///
 /// ```rust
 /// # #[cfg(feature = "line")]
 /// # fn main() -> Result<(), embedded_charts::error::ChartError> {
@@ -70,7 +63,7 @@ impl<C: PixelColor> TwoColorPreset<C> {
         Self { ink, paper }
     }
 
-    /// The color that data and axis lines are drawn in.
+    /// The color that data, axes and text are drawn in.
     pub const fn ink(&self) -> C {
         self.ink
     }
@@ -92,8 +85,6 @@ impl<C: PixelColor> TwoColorPreset<C> {
 
     /// Configuration of a chart without axes: `paper` as the background and
     /// margins of one pixel.
-    ///
-    /// A curve chart without axes or grid keeps margins of 10 pixels.
     pub fn config(&self) -> ChartConfig<C> {
         self.config_with(Margins::all(1))
     }
@@ -110,10 +101,7 @@ impl<C: PixelColor> TwoColorPreset<C> {
 }
 
 impl<C: PixelColor + From<Rgb565>> TwoColorPreset<C> {
-    /// Axis style with thin lines, short ticks and `ink` as the label color.
-    ///
-    /// The axis does not use the label color yet: see
-    /// [Axis labels on a dark display](Self#axis-labels-on-a-dark-display).
+    /// Axis style with thin lines, short ticks and labels in `ink`.
     pub fn axis_style(&self) -> AxisStyle<C> {
         AxisStyle {
             axis_line: LineStyle::solid(self.ink),

@@ -1,8 +1,5 @@
 //! `TwoColorPreset` on a 128x64 one-bit display: with its settings, the data of
-//! every chart can be seen, on dark and on light paper.
-//!
-//! Axis labels are drawn in black whatever their style says, so they are checked
-//! on light paper here, and on dark paper only in ignored tests.
+//! every chart and the axis labels can be seen, on dark and on light paper.
 
 use embedded_charts::{
     axes::{Axis, LinearAxis},
@@ -92,34 +89,13 @@ fn draw_both(
     })
 }
 
-/// Whether the light picture is the dark one inverted, in columns `x` and rows
-/// `y`, ends included.
-fn assert_inverted(pictures: &[Fb; 2], x: (i32, i32), y: (i32, i32)) {
-    for row in y.0..=y.1 {
-        for col in x.0..=x.1 {
-            assert_eq!(
-                pictures[0].get(col, row),
-                pictures[1].get(col, row).invert(),
-                "pixel ({col}, {row})"
-            );
-        }
-    }
-}
-
-/// [`draw_both`] for a picture without axis labels that has no color of its own.
+/// [`draw_both`] for a picture that has no color of its own: the light picture
+/// is the dark one inverted.
 fn on_both(draw: impl Fn(TwoColorPreset<BinaryColor>, &mut Fb), check: impl Fn(&Fb, BinaryColor)) {
     let pictures = draw_both(draw, check);
-    assert_inverted(&pictures, (0, W - 1), (0, H - 1));
-}
-
-/// [`draw_both`] for a picture with axes: everything but the labels, which are
-/// left of column 14 and below row 53, is the same on both papers.
-fn on_both_with_axes(
-    draw: impl Fn(TwoColorPreset<BinaryColor>, &mut Fb),
-    check: impl Fn(&Fb, BinaryColor),
-) {
-    let pictures = draw_both(draw, check);
-    assert_inverted(&pictures, (14, W - 1), (0, 53));
+    for (dark, light) in pictures[0].0.iter().zip(&pictures[1].0) {
+        assert_eq!(*dark, light.invert());
+    }
 }
 
 /// The y axis, the x axis and their ticks, where `config_with_axes` puts them:
@@ -153,23 +129,11 @@ fn draw_axes(preset: TwoColorPreset<BinaryColor>, fb: &mut Fb) {
 }
 
 #[test]
-fn axis_lines_and_ticks_are_visible() {
-    on_both_with_axes(draw_axes, assert_axis_lines);
-}
-
-#[test]
-fn axis_labels_are_visible_on_light_paper() {
-    let mut fb = Fb::new(On);
-    draw_axes(TwoColorPreset::new(Off, On), &mut fb);
-    assert_labels(&fb, Off);
-}
-
-#[test]
-#[ignore = "known: axis labels are drawn in black whatever their style says"]
-fn axis_labels_are_visible_on_dark_paper() {
-    let mut fb = Fb::new(Off);
-    draw_axes(TwoColorPreset::new(On, Off), &mut fb);
-    assert_labels(&fb, On);
+fn axis_lines_ticks_and_labels_are_visible() {
+    on_both(draw_axes, |fb, ink| {
+        assert_axis_lines(fb, ink);
+        assert_labels(fb, ink);
+    });
 }
 
 fn draw_legend(preset: TwoColorPreset<BinaryColor>, fb: &mut Fb) {
@@ -251,18 +215,16 @@ mod series {
         };
     }
 
-    /// Finds the data and axes on both papers and the labels on light paper.
+    /// Finds the data, the axes and the labels on both papers.
     #[cfg(any(feature = "line", feature = "scatter"))]
     macro_rules! check_with_axes {
         ($builder:ident) => {
-            on_both_with_axes(draw_with_axes!($builder), |fb, ink| {
+            on_both(draw_with_axes!($builder), |fb, ink| {
                 // Inside the axes.
                 assert!(fb.count((19, 123), (8, 49), ink) > 60, "data");
                 assert_axis_lines(fb, ink);
+                assert_labels(fb, ink);
             });
-            let mut fb = Fb::new(On);
-            draw_with_axes!($builder)(TwoColorPreset::new(Off, On), &mut fb);
-            assert_labels(&fb, Off);
         };
     }
 
@@ -332,24 +294,6 @@ mod series {
     fn points_are_visible() {
         check_values!(scatter_chart);
         check_with_axes!(scatter_chart);
-    }
-
-    #[test]
-    #[cfg(any(feature = "line", feature = "scatter"))]
-    #[ignore = "known: axis labels are drawn in black whatever their style says"]
-    fn chart_axis_labels_are_visible_on_dark_paper() {
-        let check = |draw: &dyn Fn(TwoColorPreset<BinaryColor>, &mut Fb)| {
-            let mut fb = Fb::new(Off);
-            draw(TwoColorPreset::new(On, Off), &mut fb);
-            assert_labels(&fb, On);
-        };
-        #[cfg(feature = "line")]
-        {
-            check(&draw_with_axes!(line_chart));
-            check(&draw_with_axes!(curve_chart));
-        }
-        #[cfg(feature = "scatter")]
-        check(&draw_with_axes!(scatter_chart));
     }
 
     #[test]
