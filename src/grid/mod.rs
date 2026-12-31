@@ -216,9 +216,9 @@ where
     /// of the system, at each one inside the viewport.
     /// [`LinearTickGenerator`](crate::axes::LinearTickGenerator) gives the
     /// first 32 major ticks at most, and minor ticks, from the low end, only
-    /// in the places left over. The configured grids, the visibility flags and
-    /// whether major lines are enabled are not consulted;
-    /// [`set_enabled(false)`](Self::set_enabled) turns this off.
+    /// in the places left over. The visibility flags of the system style and
+    /// whether its major lines are enabled are obeyed. The configured grids are
+    /// not consulted; [`set_enabled(false)`](Self::set_enabled) turns this off.
     pub fn draw_with_axes<T, D, XA, YA>(
         &self,
         viewport: Rectangle,
@@ -235,6 +235,11 @@ where
         if !self.enabled {
             return Ok(());
         }
+
+        let visibility = self.style.visibility;
+        let major = self.style.major.enabled && visibility.major;
+        let x_axis = x_axis.filter(|_| major && visibility.vertical);
+        let y_axis = y_axis.filter(|_| major && visibility.horizontal);
 
         // Draw grid lines aligned with axis ticks
         if let Some(x_axis) = x_axis {

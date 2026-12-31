@@ -130,6 +130,10 @@ where
     }
 
     /// Set the visibility flags of the system style
+    ///
+    /// A later [`style`](Self::style), [`professional`](Self::professional),
+    /// [`minimal`](Self::minimal) or [`dashed`](Self::dashed) replaces them. A
+    /// grid with a style of its own keeps the flags of that style.
     pub fn visibility(mut self, visibility: GridVisibility) -> Self {
         self.styled = true;
         self.style.visibility = visibility;
