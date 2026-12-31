@@ -229,7 +229,11 @@
 // `embedded_charts::chart::<Name>` re-export below (API review D5).
 #[cfg(feature = "bar")]
 mod bar;
-#[cfg(any(feature = "bar", all(feature = "line", feature = "anti-aliasing")))]
+#[cfg(any(
+    feature = "bar",
+    feature = "scatter",
+    all(feature = "line", feature = "anti-aliasing")
+))]
 mod clip;
 #[cfg(feature = "line")]
 mod line;

@@ -332,8 +332,8 @@ fn on_display_and_cut_out(
     chart: &ScatterChart<Rgb565>,
     center: Point,
 ) -> [Vec<(Point, Rgb565)>; 2] {
-    // A plot of one pixel puts its only point there.
-    let plot = Rectangle::new(center, Size::new(1, 1));
+    // The only point is in the middle of the plot, which holds the marker.
+    let plot = Rectangle::new(center - Point::new_equal(30), Size::new_equal(61));
     let everything = Rectangle::new(Point::new(-100, -100), Size::new(220, 220));
     [DISPLAY, everything].map(|bounds| {
         let mut pixels = draw(chart, &[(0.0, 0.0)], plot, bounds).pixels;

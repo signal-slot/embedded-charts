@@ -427,7 +427,8 @@ fn star_partly_off_the_target_does_not_panic() {
                 let viewport = Rectangle::new(Point::new(dx, dy), Size::new(n, n));
                 draw(PointShape::Star, size, border, viewport, &mut c);
                 assert!(c.px.iter().flatten().count() > 0, "{dx} {dy} {size}");
-                assert!(c.outside > 0, "{dx} {dy} {size}");
+                // The chart is clipped to the part of its viewport on the target.
+                assert_eq!(c.outside, 0, "{dx} {dy} {size}");
             }
         }
     }

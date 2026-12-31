@@ -101,18 +101,26 @@ fn builder() -> ScatterChartBuilder<Rgb565> {
     ScatterChart::builder()
 }
 
+/// Draws the chart with `plot` as its plot area. The viewport is larger, so
+/// that markers and lines around the plot are not clipped.
 fn draw(
     builder: ScatterChartBuilder<Rgb565>,
     points: &[(f32, f32)],
-    viewport: Rectangle,
+    plot: Rectangle,
     screen: &mut Screen,
 ) {
+    // Half of the largest marker or line.
+    const ROOM: u32 = 256;
+    let viewport = Rectangle::new(
+        plot.top_left - Point::new_equal(ROOM as i32),
+        plot.size + Size::new_equal(2 * ROOM),
+    );
     let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
     for &(x, y) in points {
         data.push(Point2D::new(x, y)).unwrap();
     }
     let config = ChartConfig {
-        margins: Margins::all(0),
+        margins: Margins::all(ROOM),
         ..Default::default()
     };
     builder
@@ -253,7 +261,8 @@ fn segment_through_a_corner_marks_the_corner() {
 
 /// Widths of the square markers for the values `ys`.
 fn widths(scaling: SizeScaling, min_size: u32, max_size: u32, ys: &[f32]) -> Vec<u32> {
-    let mut screen = Screen::sized(101, 101);
+    // Holds the whole of every marker: the display cuts them too.
+    let mut screen = Screen::new(rect(-256, -256, 613, 613));
     let chart = builder()
         .point_shape(PointShape::Square)
         .with_size_mapping(SizeMapping {
