@@ -1,13 +1,15 @@
 # Migrating from 0.4.0 to the next release
 
-This guide covers the breaking API changes since 0.4.0 that concern the
-prelude, the chart module paths, the error types and the `#[non_exhaustive]`
-config types of the axes, aggregation, ring-buffer, legend, memory, style,
-interpolation, grid, streaming, animation, fluent, layout and dashboard modules.
-[Section 7](#7-behaviour-changes) lists calls that still compile but fail or
-give another result. The full list of changes is under `[Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md) and in the `Changelog (breaking):` entries of
-newer commit messages; the reasoning is in [API_REVIEW.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/API_REVIEW.md).
+This guide covers the breaking changes since 0.4.0 that concern the prelude,
+the chart module paths, the series iterators, the error types, the fluent
+builders, builds without `std`, the minimum dependency versions and the
+`#[non_exhaustive]` config types of the axes, aggregation, ring-buffer, legend,
+memory, style, interpolation, grid, streaming, animation, fluent, layout and
+dashboard modules. [Section 7](#7-behaviour-changes) lists the main calls that
+still compile but fail or give another result. The full list of changes is under
+`[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) and in the `Changelog (breaking):`
+entries of newer commit messages; the reasoning is in
+[API_REVIEW.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/API_REVIEW.md).
 
 MSRV 1.88, heapless 0.9, the default features and the math backend precedence
 are not new in the next release. They came with 0.4.0; see the `[0.4.0]` entry
@@ -129,15 +131,31 @@ with that Cargo feature.
 | `ColorInterpolation`, `ColorUtils`, `FillPattern`, `LineCap`, `LineJoin`, `rgb565_palettes` | `embedded_charts::style::<name>`. Only `rgb565_palettes` needs `color-support` to be named; the `Rgb565` implementation of `ColorInterpolation` and the `ColorUtils` methods (`from_hex`, `contrasting_color`) need it too |
 | `ChartLayout`, `ComponentPositioning`, `Viewport` | `embedded_charts::layout::<Name>` |
 | `DataError`, `DataResult`, `LayoutError`, `LayoutResult`, `RenderError`, `RenderResult` | `embedded_charts::error::<Name>` (`?` still converts them into `ChartError`) |
-| `FluentChart`, `ChartPreset` | `embedded_charts::fluent::{Chart, ChartPreset}` |
+| `FluentChart`, `ChartPreset` | `embedded_charts::fluent::{Chart as FluentChart, ChartPreset}`. Keep the `as FluentChart`: a plain `Chart` hides the trait `Chart` of the prelude, and `chart.draw(..)` then fails with E0599 |
 | `fluent_quick` | `embedded_charts::fluent::quick` |
 | `chart_config!` | `embedded_charts::chart_config!` |
+
+With `FluentChart`, the trait `Chart` stays in scope for `draw`:
+
+```rust
+use embedded_charts::prelude::*;
+use embedded_charts::fluent::Chart as FluentChart;
+
+fn draw_line<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    let data = data_points![(0.0, 10.0), (1.0, 20.0)];
+    let chart = FluentChart::line().build()?;
+    let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+    chart.draw(&data, chart.config(), viewport, display) // Chart
+}
+```
 
 ### Other prelude changes
 
 - **`heapless::String` / `heapless::Vec` are no longer re-exported**, so a glob
   import no longer shadows the standard `String` and `Vec`. Use
-  `embedded_charts::heapless::{String, Vec}` where you need them.
+  `embedded_charts::heapless::{String, Vec}` where you need them. With `std`
+  the errors are E0747 on `Vec<T, N>`, E0107 on `String<N>` and E0599 on the
+  result of `.push()`.
 - **`embedded_graphics::prelude::*` is no longer re-exported.** If you call
   `.into_styled(..)`, `.bounding_box()` or `.size()`, or name `Pixel`,
   `Primitive`, `Dimensions` or `OriginDimensions`, add
@@ -150,7 +168,9 @@ with that Cargo feature.
   | `types::StandardLabelStorage` | `heapless::Vec<heapless::String<32>, 16>` |
   | other `types::*` aliases | write the generic out: `LineChart<Rgb565>`, `StaticDataSeries<Point2D, 256>`, `ColorPalette<Rgb565, 8>` |
   | `constants::*` | `Margins::all(10)`, `Margins::all(5)`, `Size::new(..)` |
-  | `quick::*` chart functions | `LineChart::builder()`, `CurveChart::builder()` |
+  | `quick::line_chart`, `quick::curve_chart` | `LineChart::builder()`, `CurveChart::builder()` |
+  | `quick::professional_line_chart`, `quick::professional_curve_chart` | the builder with `.line_color(Rgb565::new(8, 32, 22)).line_width(2)`; for the curve also `.interpolation_type(InterpolationType::CubicSpline).subdivisions(12)` |
+  | `quick::data_series_from_tuples(&points)` | `StaticDataSeries::<Point2D, 256>::from_tuples(&points)`. Its error is `DataError`; `?` converts it to `ChartError` |
   | `quick::*` themes | `Theme::light()` etc. |
   | `quick::*` palettes | `embedded_charts::style::rgb565_palettes::*_palette()` (`color-support`) |
 
@@ -160,8 +180,38 @@ with that Cargo feature.
   `heapless::Vec::from_slice(&[..])`.
 - **`embedded_charts::Number` is removed**; use `embedded_charts::math::Number`.
 - **`config::system_category()` is removed**; use `config::math_backend()`.
-- **Legend builders and renderers** need the `LegendBuilder` / `LegendRenderer`
-  traits in scope to call `.build()` / `.render()`.
+- **Traits left the prelude too**, so some method calls need an import; see
+  [the next section](#traits-to-import-for-their-methods).
+
+### Traits to import for their methods
+
+Without the import, the call fails with "no method named ..." (E0599).
+
+| Method | Import |
+|---|---|
+| `.build()` on legend builders | `embedded_charts::legend::LegendBuilder` |
+| `.render()` on legend renderers | `embedded_charts::legend::LegendRenderer` |
+| `.calculate_size()`, `.position()` and `.entries()` on legends other than `DefaultLegend`, which has its own | `embedded_charts::legend::Legend` |
+| `.draw_animated()` on animated charts (`animations`) | `embedded_charts::chart::traits::AnimatedChart` |
+| `.current_time_ms()` on time providers | `embedded_charts::time::TimeProvider` |
+
+The other traits in the [name to path table](#name-to-path-table) work the same
+way.
+
+```rust
+use embedded_charts::prelude::*;
+use embedded_charts::legend::{Legend, LegendBuilder, LegendPosition, StandardLegendBuilder};
+use embedded_charts::time::{ManualTimeProvider, TimeProvider};
+
+let legend = StandardLegendBuilder::<Rgb565>::new()
+    .position(LegendPosition::Right)
+    .add_line_entry("Temp", Rgb565::RED)
+    .unwrap()
+    .build() // LegendBuilder
+    .unwrap();
+let size = legend.calculate_size(); // Legend
+let now = ManualTimeProvider::new().current_time_ms(); // TimeProvider
+```
 
 ## 2. Error types
 
@@ -353,7 +403,7 @@ let ring = RingBufferConfig::new().with_overflow_mode(OverflowMode::Reject);
 | `MarkerStyle { shape, color, size, filled }` | `MarkerStyle::new(shape, color, size, filled)`; also `with_shape`, `with_color`, `with_size`, `with_filled` |
 | `CustomLayoutParams { auto_layout: false, ..Default::default() }` | `CustomLayoutParams::default().with_auto_layout(false)`; also `with_entry_spacing`, `with_symbol_size`, `with_text_offset` |
 | `DefaultLegendEntry { label, entry_type, visible }`, `CompactLegendEntry { .. }` | `DefaultLegendEntry::new(label, entry_type)?` / `CompactLegendEntry::new(label, entry_type)?` (they return `ChartResult`, and fail when the label does not fit), then `.with_visible(false)` |
-| `legend.entries`, `.position`, `.orientation`, `.style` (public fields of `DefaultLegend`) | `legend.entries()`, `.position()`, `.orientation()`, `.style()`; change with `add_entry`, `set_orientation`, `set_style` |
+| `legend.entries`, `.position`, `.orientation`, `.style` (public fields of `DefaultLegend`) | `legend.entries()`, `.position()`, `.orientation()`, `.style()`; change with `add_entry`, `set_orientation`, `set_style`. For `set_position`, `remove_entry`, `clear_entries` and `entries_mut`, import the trait `embedded_charts::legend::Legend` |
 
 ```rust
 use embedded_charts::legend::types::{CompactLegendEntry, MarkerShape, MarkerStyle};
@@ -364,7 +414,6 @@ use embedded_charts::legend::{
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
-# fn demo() -> embedded_charts::prelude::ChartResult<()> {
 let entry_type = LegendEntryType::Bar {
     color: Rgb565::RED,
     border_color: None,
@@ -379,9 +428,6 @@ let marker = MarkerStyle::new(MarkerShape::Circle, Rgb565::RED, 6, true);
 
 let legend = DefaultLegend::<Rgb565>::new(LegendPosition::TopRight);
 let count = legend.entries().len();
-# let _ = (entry, compact, style, marker, count);
-# Ok(())
-# }
 ```
 
 ### Memory
@@ -421,9 +467,9 @@ public fields stay readable.
 `fluent::Chart`, `layout::ComponentPositioning` and the fluent builders stay
 exhaustive. The `*Metrics` structs are output-only: read them, do not build them.
 `ChartInstance` and `SyncState` (streaming) and `GridSystem` (grid) are not
-marked; their fields are now private, so use the accessors below. A `match` on
-`EasingFunction`, `ChartPreset` or any enum above needs a `_ =>` arm, as in
-section 3.
+marked; their fields are now private, and the tables below say what to use. A
+`match` on `EasingFunction`, `ChartPreset` or any enum above needs a `_ =>` arm,
+as in section 3.
 
 ### Style and interpolation
 
@@ -453,7 +499,6 @@ let interp = InterpolationConfig::new(InterpolationType::CatmullRom)
     .with_subdivisions(16)
     .with_tension(0.7)
     .with_closed(true);
-# let _ = (border, stroke, font, theme, interp);
 ```
 
 ### Grid
@@ -464,7 +509,11 @@ let interp = InterpolationConfig::new(InterpolationType::CatmullRom)
 | `MajorGridStyle { enabled: false, .. }` / `MinorGridStyle { .. }` | `MajorGridStyle::new(line_style).with_enabled(false)`; also `with_line`, `with_spacing`, and for the minor style `with_subdivisions` |
 | `GridLineStyle { line_style, .. }` | `GridLineStyle::new(line_style)` with `with_line_style`, `with_anti_alias`, `with_opacity` |
 | `GridVisibility { horizontal, vertical, major, minor }` | `GridVisibility::new(h, v, major, minor)` or `.with_horizontal(..)`, `.with_vertical(..)`, `.with_major(..)`, `.with_minor(..)` |
-| `grid_system.horizontal_grid`, `.vertical_grid`, `.style` (public fields) | `grid_system.horizontal_grid()`, `.vertical_grid()`, `.style()`; change with `set_horizontal_grid`, `set_vertical_grid`, `set_style` |
+| `grid_system.horizontal`, `.vertical`, `.style`, `.enabled` (public fields) | `grid_system.horizontal_grid()`, `.vertical_grid()`, `.style()`, `.is_enabled()`; change with `set_horizontal_grid`, `set_vertical_grid`, `set_style`, `set_enabled` |
+
+`GridSystem` has no mutable getter for a grid and no call that removes one. To
+edit a grid or drop it, start again from `GridSystem::new()` and set the grids
+you want.
 
 ```rust
 use embedded_charts::grid::style::{GridLineStyle, GridStyle, GridVisibility, MajorGridStyle};
@@ -477,7 +526,6 @@ let style = GridStyle::<Rgb565>::new()
     .with_major(major)
     .with_visibility(GridVisibility::new(true, true, true, false));
 let line = GridLineStyle::new(LineStyle::dotted(Rgb565::CSS_GRAY)).with_opacity(0.5);
-# let _ = (style, line);
 ```
 
 ### Streaming
@@ -489,7 +537,7 @@ let line = GridLineStyle::new(LineStyle::dotted(Rgb565::CSS_GRAY)).with_opacity(
 | `SourceConfig { .. }` | `SourceConfig::new()` with `with_update_interval`, `with_priority`, `with_max_errors`, `with_validate_data` |
 | `ManagerConfig { .. }` | `ManagerConfig::new()` with `with_global_update_rate`, `with_memory_strategy`, `with_monitoring_level`, `with_enable_sync` |
 | `ChartInstanceConfig { .. }` | `ChartInstanceConfig::new()` with `with_priority`, `with_animations_enabled`, `with_memory_limit_bytes` |
-| `instance.id`, `.chart_type`, `.pipeline_id`, `.config` (fields of `ChartInstance`) | `instance.id()`, `.chart_type()`, `.pipeline_id()`, `.config()` |
+| `ChartInstance { .. }`, `instance.id` and its other fields | None: no public function returns a `ChartInstance`. `StreamingChartManager::add_chart(chart_type, pipeline_id, config)` registers a chart and returns its id |
 | `sync_state.last_sync_time`, `.pending_sync_count`, `.sync_drift_us` | `sync_state.last_sync_time()`, `.pending_sync_count()`, `.sync_drift_us()` |
 
 `new()` returns the same value as `Default::default()`.
@@ -525,16 +573,25 @@ let layout = ChartLayout::new(area).with_title(20).unwrap();
 let view = Viewport::new(area).with_zoom(2.0).with_offset(Point::new(4, 4));
 let grid = GridLayout::new(2, 3);
 let pos = GridPosition::with_span(0, 0, 1, 2);
-# let _ = (layout, view, grid, pos);
 ```
 
 ## 5. Smaller changes that can break callers
 
-- `StaticDataSeries::iter()` is an inherent method returning
-  `core::iter::Copied<core::slice::Iter<'_, T>>` instead of
-  `StaticDataSeriesIter<T, N>`. Code breaks only if it names the iterator type
-  or keeps it past the series; a `use ...DataSeries` kept only for `.iter()`
-  now warns as unused.
+- `StaticDataSeries::iter()` and `SlidingWindowSeries::iter()` (feature
+  `animations`) are now inherent methods that borrow the series. Code breaks if
+  it names the old iterator type, keeps the iterator after the series is moved
+  or dropped (for example returns it from a function), or changes the series
+  (for example with `push`) while iterating. The `SlidingWindowSeries` iterator
+  is now only an `Iterator`, so `clone`, `rev`, `len` and `{:?}` no longer
+  compile on it. For the old owning iterator, call `DataSeries::iter(&series)`.
+  A `use ...DataSeries` kept only for `.iter()` now warns as unused.
+- A build with neither the `std` nor the `no_std` feature no longer links the
+  standard library. A `#![no_std]` program that relied on that needs its own
+  `#[panic_handler]` (and a `#[global_allocator]` if it uses `alloc`), or the
+  `std` feature, which also selects the `floating-point` math backend.
+- The minimum versions of `micromath` (2.2), `fixed` (1.16) and `cordic`
+  (0.1.5) rose. If your `Cargo.toml` pins an older one, Cargo reports
+  "failed to select a version"; raise that requirement.
 - The `memory` module is removed; section 3 lists the replacements.
 - The `fluent` builders and `fluent::quick` functions no longer take data,
   series or a title. They used to discard them, so the built chart is the same
@@ -572,41 +629,78 @@ use embedded_charts::chart::{BarChart, BarWidth};
 
 ## 7. Behaviour changes
 
-These calls compile as before. They fail or give another result. Fixes that
-only change pixels are left out; they are in [CHANGELOG.md](CHANGELOG.md).
+These calls compile as before. They fail or give another result. The table is
+not complete: most fixes that only change pixels are left out, and so are some
+that change a returned value or an order. They are in
+[CHANGELOG.md](CHANGELOG.md) and in the entries of newer commit messages.
 "Before" is what 0.4.0 does. Both sides of every row were measured: a program
 ran the same calls with 0.4.0 from crates.io and with this version, and
 `tests/migration_behaviour.rs` checks what each row says happens now.
+
+Many charts look different from 0.4.0. If your tests compare pictures, make the
+reference pictures again.
 
 | What you do | What happens now | What to do |
 |---|---|---|
 | Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells | `Err(ChartError::InvalidConfiguration)`. Before, you got only as many rectangles as the grid has cells, or `ChartError::MemoryFull` if the result could not hold even those | Use a larger grid or ask for fewer panels |
 | Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate | `Err(DataError::InsufficientData)`. Before, `Ok` with NaN bounds. Points with a NaN coordinate are now skipped as a whole, so their other coordinate no longer counts and bounds can shrink | Handle the error as for empty data |
-| Draw a `LineChart`, `CurveChart` or `ScatterChart` with data in which every point has a NaN coordinate | `Err(ChartError::DataError(DataError::InsufficientData))`, and nothing is drawn, not even the background. Before, `Ok`. A `BarChart` still returns `Ok`: it draws no bar for a NaN `y`, and it does not use `x` | Handle the error as for empty data |
+| Draw a `LineChart`, `CurveChart` or `ScatterChart` with data in which every point has a NaN coordinate | `Err(ChartError::DataError(DataError::InsufficientData))`, and nothing is drawn, not even the background. Before, `Ok`. A `BarChart` still returns `Ok`: it draws no bar for a NaN or infinite `y`, and it does not use `x` | Handle the error as for empty data |
 | Call `validate_point` with a NaN coordinate | `Err(DataError::InvalidDataPoint)`. Before, `Ok` | Remove or replace such points |
 | Call `LinearAxisBuilder::build` or `CustomAxisBuilder::build` with a NaN or infinite limit | `Err(ChartError::InvalidConfiguration)`, as for an empty range. Before, `Ok` | Give two finite limits |
-| Build a gauge with `value_range` where both ends are equal, or one is NaN or infinite | `Err(ChartError::InvalidConfiguration)`. Before, `Ok` | Give two different finite values |
+| Build a gauge with `value_range` where both ends are equal, one is NaN or infinite, or `max - min` overflows `f32` | `Err(ChartError::InvalidConfiguration)`. Before, `Ok` | Give two different finite values |
+| Call `LinearScale::new`, `LogarithmicScale::new` or `AxisScale::new` with a limit or a logarithm base that is NaN or infinite | `Err(ChartError::InvalidRange)` for a limit, `Err(ChartError::InvalidConfiguration)` for a base. Before, `Ok` for most of them, and the scale gave wrong or NaN positions. `LogarithmicScale::base10` and `natural` and `CustomScale::get_ticks` also refuse such limits | Give finite values, or handle the errors |
 | Call `StackedData::calculate_cumulative` with a NaN or infinite value, or with values whose sum overflows | `Err(ChartError::DataError(DataError::InvalidDataPoint))`. Before, `Ok` with values that were not finite | Remove or replace such values first |
 | Draw a `PieChart` with an `f32::INFINITY` value and no finite value above zero | `Err(ChartError::InsufficientData)`. Before, `Ok`, and one colour filled the whole pie (default features). NaN and infinite values are now skipped like negative ones | Handle the error as for a pie of zeros |
+| Draw a `BarChart` or `AnimatedBarChart` | Bars start at zero, so their length is proportional to the value, and negative bars go down from the zero line. Before, they started at the smallest value of the data | To show small differences, subtract a base value from the data |
 | Use `BarWidth::Percentage` | The share is of each bar's slot, not of the whole chart. Bar positions change, and with two or more bars also their width | Choose the share of one slot, for example `Percentage(0.8)` |
 | Use `StackedBarWidth::Auto` with two or more bars and a spacing above 0 (the default is 5) | The spacing is taken off the width before it is shared out, so bars are narrower, but at least 1 px wide | Nothing. For the old width, set `StackedBarWidth::Fixed` |
 | Call `donut_percentage` (or `balanced_donut`, `thin_donut`, `thick_donut`) before `radius` | The percentage applies to the final radius, so the call order does not matter. Between `donut` and these, the last call still wins | For a fixed hole size, use `donut(pixels)` |
 | Read a ring buffer that has wrapped with `pop`, `peek`, `peek_newest`, `recent`, `moving_average` or `rate_of_change` | They use time order, oldest to newest. `iter`, `find`, `for_each` and `downsample*` still use storage order, which a `pop` after a wrap puts into time order | Use `iter_chronological` where you need time order |
 | Read `bounds()` of a ring buffer filled with `push_point` after points were overwritten or popped | The bounds shrink when a lowest or highest point leaves. Before, they kept it | Keep your own minimum and maximum if you need all values ever pushed |
 | Count ring-buffer events or `stats` | With events enabled, `DataAdded` is sent for every stored point and `DataOverwritten` for every replaced one. A push refused by `OverflowMode::Reject` no longer counts in `total_writes` | Check counters in your event handler and statistics |
+| Handle the ring-buffer event `BufferFull`, or read `overflow_count` in `OverflowMode::Callback` | `BufferFull` is sent once, by the push that fills the buffer. Before, later pushes that overwrote a point sent it too. `overflow_count` counts the overwritten points; before, it stayed 0 in this mode | Count lost points with `DataOverwritten` or `overflow_count`. Ask `is_full()` whether the buffer is full |
 | Call `rate_of_change` | Very close `x` values now give a value instead of `None`. A result that is not finite gives `None` | Handle `None` |
+| Push into a `UnifiedStreamingBuffer` or `StreamingDataSource` that is more than 80 % full, with the default `StreamingConfig` (`animations`) | The point is stored; a full buffer drops its oldest point. Before, the push failed with `DataError::BufferFull` | For the old limit of a buffer, use `StreamingConfig::new().with_memory_threshold(80.0)`. `StreamingDataSource` has no such setting |
+| Read `StreamingMetrics::dropped_points` (`animations`) | It counts refused and overwritten points. Before, always 0 | Check limits and alarms that use it |
+| Call `downsample_uniform` with `preserve_endpoints` (the default) | It keeps the first and the last point. 10 points cut to 5 give the points 0, 2, 5, 7, 9. Before, they gave 0, 2, 4, 6, 8 | For the old choice, use `with_preserve_endpoints(false)` |
+| Call `downsample_lttb` | It can keep other points. With `max_points` 0 the result is empty; before, it held one point | Update expected values |
+| Call `aggregate` with `Median` on groups of more than 32 points, or with `Median`, `Max`, `Min` or `MinMax` on data with NaN values | The median is that of the whole group, not of its first 32 points, and does not depend on where a NaN stands. `Max`, `Min` and `MinMax` skip NaN values. Before, a NaN could give NaN or a wrong value | Update expected values |
+| Call `FloatBounds::nice_bounds` | Each end is rounded outwards to a round step: 13..20 stays 13..20, and 0..97 gives 0..100. Before, they gave 11.5..21.5 and -1.5..98.5 | For space around the data, add it yourself |
+| Call `Point2D::distance_to` with the `libm-math` backend | The straight distance: (0, 0) to (3, 4) gives 5. Before, `dx + dy`, which is 7 | Check limits that you compare it with |
+| Call `i32::from_number` with a negative fraction and the `fixed-point` backend | It rounds towards zero, as with the other backends: -1.5 gives -1. Before, -2 | Round down before the conversion if you need that |
+| Call `ChartAnimator::value_at` with a progress above 100 | You get the value at 100. Before, `Linear` went past the target, and `EaseOut` at 200 was back at the start | Work out an overshoot yourself |
 | Set a series label over 32 bytes with `set_label` or `with_label` | The label is cut to at most 32 bytes, at a character boundary. Before, it was ignored | Use a shorter label if the cut text is not enough |
 | Call `StackedData::add_layer` with a label over 32 bytes | It still returns an error, and now adds no layer. Before, it returned the error but left the layer behind, without its label and colour | Use a shorter label |
+| Set a chart title over 64 bytes with `with_title` | The title is cut to at most 64 bytes, at a character boundary. A pie shows it and moves down to make room. Before, the title was not set | Use a shorter title. On a pie, one character takes 6 px |
 | Call `Viewport::visible_data_bounds` with a zoom, an offset or a zero-size area | The result is the part of the data in view. It has size zero if nothing is in view. Before, you always got the full bounds; you still do if the public `zoom` field is NaN, infinite, zero or negative | Pass the full data bounds, and handle an empty result |
 | Call `Viewport::transform_point` with a point left of or above the data bounds | The result is rounded down, not towards zero, so it can be 1 px further left or up. Without an offset, a point just outside the bounds lands on -1 instead of 0, and `is_point_visible` is false for it | Nothing |
-| Ask `SimpleDashboard::get_viewport` for a position outside the grid, or a span past its edge | A position outside gives a zero-size rectangle and a span is cut at the edge. Before, the rectangle reached outside the dashboard | Keep positions and spans inside the grid |
+| Ask `SimpleDashboard::get_viewport` or `GridLayout::calculate_cell_viewport` for a position outside the grid, or a span past its edge | A position outside gives a zero-size rectangle and a span is cut at the edge. Before, the rectangle reached outside the dashboard | Keep positions and spans inside the grid |
 | Pass such a position or span to `GridLayout::calculate_viewports` | `Err(ChartError::InvalidConfiguration)`. Before, `Ok` if the result could hold all rectangles | Keep positions and spans inside the grid |
 | Call `ChartLayout::with_legend` with a `Top` or `Bottom` legend wider than the chart area, or a `Left` or `Right` one taller than it | `Err(LayoutError::InsufficientSpace)`. Before, `Ok` if the legend fitted in the other direction | Handle the error |
 | Call `ComponentPositioning::distribute_horizontal` or `distribute_vertical` with a component larger than the container across the direction of distribution | `Err(LayoutError::InsufficientSpace)`. Before, `Ok` if the components fitted along that direction | Handle the error |
 | Call `ChartLayout::with_margins` after `with_title`, `with_legend`, `with_x_axis`, `with_y_axis` or another `with_margins` | The margins are taken off the area that is left, so the chart area is smaller. Before, they were taken off the total area, and the space reserved earlier was lost | Do not allow for that space twice |
-| Pass `draw` of a line, bar, scatter or curve chart a config with other margins than those set in the chart | The margins of the config passed to `draw` place the chart. Before, they had no effect: line, bar and scatter charts used the margins set in the chart, and a curve had margins of 10 px | Pass `chart.config()`, or set the margins in the config you pass |
+| Pass `draw` of a line, bar, scatter or curve chart a config with other margins than those set in the chart | The margins of the config passed to `draw` place the chart. Before, they had no effect: line, bar and scatter charts used the margins set in the chart, and a curve had margins of 10 px, but its markers and a curve of one point used the margins set in the chart | Pass `chart.config()`, or set the margins in the config you pass |
 | Draw a line, bar, scatter or curve chart whose margins leave no plot area | `Ok`, and only the background is drawn. Before, a few pixels of the line, bars, markers or axes were still drawn, and a curve was drawn in full | Reduce the margins or enlarge the viewport |
-| Draw a `CurveChart` that has an axis, with two or more points | The axis is drawn. Before, it was missing unless the data had one point | Nothing. Build the chart without the axis for the old picture |
-| Draw a `PieChart` with a radius that does not fit the viewport | It is drawn with the largest radius that fits | Enlarge the viewport for a larger pie |
+| Draw a `LineChart` with the `fixed-point` or `integer-math` backend and values that the backend cannot hold | The values are in the right place, for example 40000 with `fixed-point`, or steps below 0.001 with `integer-math`. Before, the chart panicked, or the line was flat or in the wrong place | Remove any scaling of the data that you added only for this |
+| Draw a `CurveChart` that has an axis or a grid, with two or more points | The axis and the grid are drawn. Before, they were missing unless the data had one point | Nothing. Build the chart without them for the old picture |
+| Draw a `CurveChart` with the default `CubicSpline` | The curve has another shape. Points on a straight line now give a straight line | For straight parts between the points, use `interpolation_type(InterpolationType::Linear)` |
+| Draw a `CurveChart` with `closed(true)`, with `CatmullRom` and a `tension` other than 0.5, or with markers other than circles | These settings have an effect. Before, they were ignored | Remove the setting for the old curve |
+| Draw a `ScatterChart` with `Dashed` or `Dotted` connections, or with `PointShape::Star` | You get dashes, dots and stars. Before, solid lines and circles | Use `LinePattern::Solid` or `PointShape::Circle` for the old picture |
+| Draw a `ScatterChart` with values outside the range of its axes | Those markers are left out. Before, they were drawn on the edge of the plot | Widen the range of the axis |
+| Draw a `PieChart` without `anti_alias` in which only one value is above zero | The whole disc, or the ring of a donut, has the colour of that value. Before, only a line 1 px wide from the centre to the rim was drawn | Remove any workaround, such as a second small value or a circle that you drew yourself |
+| Draw a `PieChart` without `anti_alias` and with a radius that fits | The disc has the full radius: `radius(100)` is 201 px wide. Before, 193 px with the default features. With `anti_alias` it was full already | Use a smaller radius if something stands close to the pie |
+| Draw a `PieChart` with a radius that does not fit the viewport | It is drawn with the largest radius that fits. Half the width or height does not fit: `radius(32)` in 64x64 pixels is drawn with 31. With a title, the pie has 30 rows less. `radius()` still returns the value you set | For a larger pie, use a viewport of at least `2 * radius + 1` pixels each way |
+| Draw a `PieChart` with a title in a viewport of fewer than 18 rows | The title is not drawn. Before, it was | Use a higher viewport |
+| Draw a `PieChart` with a title and a black background in the config passed to `draw` | The title is white. Before, it was black, so it could not be seen | Nothing. On another dark background the title is still black: draw it yourself with `embedded_graphics::text::Text` |
+| Draw a donut with a background in the config passed to `draw` | The hole has that colour. Before, it had the background colour set on the chart, or white | Pass the colour of the hole as the background |
+| Draw a stacked chart with a background in the config passed to `draw` | The viewport is filled with it. Before, it was ignored | Set `background_color` to `None` to keep what is on the display |
+| Draw a stacked chart with negative, NaN or infinite values | The scale reaches up to the highest running total, so nothing is drawn above the plot. NaN and infinite values count as 0. Before, bars could reach past the plot, and an infinite value left the chart empty | Remove or replace such values if 0 is misleading |
+| Draw an `AnimatedStackedLineChart` | The fill ends at the zero line and reaches the right edge of the plot. Before, it went one row below the plot and left out the last column | Make reference pictures again |
+| Draw a grid made with `GridBuilder::dashed()` | The lines are dashed and a lighter grey. Before, they were solid | Leave out `dashed()` for the old grid |
+| Draw a legend with `professional_style()`, or with a text colour or background border of your own | Labels have `style.text.color` and the border is drawn. Before, labels were always black and there was no border. `professional_style()` gives dark gray labels and a 1 px gray border | For the old look, call `set_style(LegendStyle::professional().with_text(TextStyle::professional().with_color(Rgb565::BLACK)).with_background(BackgroundStyle::professional().with_border_color(None)))` on the legend |
+| Draw a legend with line markers, line patterns, borders or a `SymbolShape` other than `Circle` | They are drawn. Before, all of them but the `Square` of a `StandardLegend` were ignored | Leave out the setting for the old symbol |
+| Call `calculate_size` of a vertical `DefaultLegend`, or of a `DefaultLegend` or `StandardLegend` with non-ASCII labels | The width follows the longest label, counted in characters. Before, a vertical `DefaultLegend` reserved `max_text_width` for the text, and a non-ASCII character counted as several | Place the legend from the returned size |
+| Call `remove_entry` on a `CompactLegend` or `CustomLegend` | The other entries keep their order. Before, the last entry moved into the gap: removing `a` from `a, b, c, d` left `d, b, c` | Check indices that you keep |
+| Call `ColorUtils::from_hex` with a sign in the digits, such as `"#+1+2+3"` | `None`. Before, `Some` | Pass `#` and six hex digits |
 | Call `ColorUtils::contrasting_color` | It gives black for more colours, such as red and mid grey | Check the colours |
 | Call `ColorInterpolation::gradient` with three or more colours, or with more than 256 steps | The steps are spread evenly over all colours, and with two or more steps the last one is the last colour. Before, the gradient could stop short of it | Check the colours |

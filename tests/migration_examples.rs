@@ -46,6 +46,46 @@ use embedded_charts::grid::GridSystem;
 use embedded_charts::render::aa::AntiAlias;
 }
 
+#[cfg(feature = "line")]
+#[rustfmt::skip]
+mod fluent_after {
+use embedded_charts::prelude::*;
+use embedded_charts::fluent::Chart as FluentChart;
+
+fn draw_line<D: DrawTarget<Color = Rgb565>>(display: &mut D) -> ChartResult<()> {
+    let data = data_points![(0.0, 10.0), (1.0, 20.0)];
+    let chart = FluentChart::line().build()?;
+    let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+    chart.draw(&data, chart.config(), viewport, display) // Chart
+}
+
+#[test]
+fn draws() {
+    use embedded_graphics::{mock_display::MockDisplay, prelude::*};
+
+    let mut display = MockDisplay::<Rgb565>::new();
+    display.set_allow_overdraw(true);
+    draw_line(&mut display).unwrap();
+    assert!(!display.affected_area().is_zero_sized());
+}
+}
+
+#[rustfmt::skip]
+fn traits_after() {
+use embedded_charts::prelude::*;
+use embedded_charts::legend::{Legend, LegendBuilder, LegendPosition, StandardLegendBuilder};
+use embedded_charts::time::{ManualTimeProvider, TimeProvider};
+
+let legend = StandardLegendBuilder::<Rgb565>::new()
+    .position(LegendPosition::Right)
+    .add_line_entry("Temp", Rgb565::RED)
+    .unwrap()
+    .build() // LegendBuilder
+    .unwrap();
+let size = legend.calculate_size(); // Legend
+let now = ManualTimeProvider::new().current_time_ms(); // TimeProvider
+}
+
 #[rustfmt::skip]
 mod wildcard_arm_after {
 use embedded_charts::error::ChartError;
@@ -250,5 +290,5 @@ fn every_guide_block_is_compiled_here() {
         }
     }
 
-    assert_eq!(compiled, 13, "number of Rust blocks outside 'Before:'");
+    assert_eq!(compiled, 15, "number of Rust blocks outside 'Before:'");
 }
