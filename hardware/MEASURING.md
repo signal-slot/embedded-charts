@@ -42,10 +42,46 @@ frdm-mcxa153`; wait for the second. No scenario runs before `READY`, so every
 
 **M5Stack Core Basic** (UART0 over the USB serial port, 115200 8N1):
 
+Before flashing, check the chip revision (`<tty>` is the board's serial port).
+The image requires **ESP32 v3.0** or later. For an older chip, see
+[m5stack-core-basic/README.md](m5stack-core-basic/README.md#chip-revision), and
+do not add `--force`.
+
+```sh
+espflash board-info --port <tty>
+```
+
+Then build and flash:
+
 ```sh
 cd hardware/m5stack-core-basic
 . ~/export-esp.sh
-cargo run --release                     # espflash, once
+cargo run --release --locked -- --port <tty>   # espflash, once
+```
+
+**After flashing, wait for the `READY` line before sending any command.** It
+shows in the monitor that `cargo run` stays in; close the monitor (Ctrl+C) to
+free the port. `READY` is printed once per boot, so a terminal opened later may
+not show it: a running firmware still answers `list`.
+
+If `READY` does not come and the last line is `boot: Loaded app from partition
+at offset 0x10000`, with no `PANIC`, the firmware did not reach `main`. The
+known cause is an older `Cargo.lock` (esp-hal 1.2.3 with xtensa-lx-rt 0.23.0)
+built with the esp 1.100 toolchain. The committed lockfile has since been
+updated (esp-hal 1.3.0, xtensa-lx-rt 0.24.0), so no crate update is needed:
+use a checkout that has it, and build with `--locked`. With that lockfile, no
+cause for a missing `READY` is known: keep the serial output. **This finding
+comes from an emulator (Espressif's QEMU) and was not confirmed on a board.**
+
+With every M5 measurement, record the lockfile state and the toolchain version.
+From `hardware/m5stack-core-basic`, these print the commit, any local change to
+the lockfile (no output means none), the two crate versions and the compiler:
+
+```sh
+git log -1 --format=%h
+git status --short Cargo.lock
+grep -A1 -E '^name = "(esp-hal|xtensa-lx-rt)"$' Cargo.lock
+rustc +esp --version
 ```
 
 Then open the serial port with any terminal that sends `\n` line ends
@@ -325,6 +361,11 @@ firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
 are back at their defaults) and repeat the block. `hardware/run.sh` prints the
 `PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`.
 
+**Save a rerun after an error in a separate log** (for example `m5-rerun.log`),
+with the whole block, `scn` and `opt` included. `hardware/kernel-reference`
+`check` fails a whole file that contains an `ERR` line, even if a later block in
+it is good.
+
 ### Checking the log against the host
 
 `hardware/kernel-reference` is a host program that compares the `RUN scn=...`
@@ -355,6 +396,9 @@ cargo run --release -- frdm-mcxa153 check --partial frdm.log
 
 `--partial` still lists the `MISSING` scenarios, but they no longer fail the
 check. Everything else still does.
+
+Check a rerun log on its own, with `--partial`. The first log keeps failing
+because of its `ERR` line; its other `MATCH` and `DIFF` lines still apply.
 
 | Exit code | Meaning |
 |---|---|
@@ -462,6 +506,11 @@ file with `>> frdm.log`. Then pass the log of one board, or one log of each:
 hardware/measure-tables.sh m5.log
 hardware/measure-tables.sh frdm.log m5.log
 ```
+
+With a rerun log, pass the first log and then the rerun log of the same board:
+`hardware/measure-tables.sh m5.log m5-rerun.log`. The script takes at most two
+logs, so for both boards join each board's logs first, the rerun last:
+`cat m5.log m5-rerun.log > m5-all.log`.
 
 The printed tables have a "Spread" column (max minus min) that the tables in
 section 4 do not have. `hardware/measure-tables.sh --help` gives the details.
