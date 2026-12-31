@@ -36,6 +36,33 @@ firmware (it still needs `cargo`, for the host reference of the charts).
 The comparison expects exactly the command list of this check (25 runs per
 variant), so it is not a checker for logs from a board.
 
+## ELF check of the real image
+
+`check.sh` runs an emulator build of the firmware source, linked for the
+AN505's addresses. `elf-check.sh` instead reads the real firmware image, the ELF
+built in `../frdm-mcxa153` that gets flashed. It runs nothing. It checks that:
+
+- `.vector_table` is at address 0 and holds at least two words;
+- the initial stack pointer is 8-byte aligned, above `0x20000000` and at most
+  `0x20006000` (the top of the 24 KiB RAM);
+- the reset vector has its Thumb bit set and points into `.text`.
+
+```sh
+./elf-check.sh            # build the firmware and check its ELF
+./elf-check.sh <ELF>      # check an ELF that is already built
+./elf-check-selftest.sh   # show that elf-check.sh rejects patched copies
+```
+
+Needs `readelf` (binutils) and, to build, `cargo` with the target
+`thumbv8m.main-none-eabi`; the self-test also needs `objcopy` and `dd`. Exit
+status of `elf-check.sh`: 0 pass, 1 a check or the build failed, 2 a tool or
+file is missing. The self-test exits 0 when `elf-check.sh` behaves as expected,
+1 when it does not and 2 when a tool or file is missing.
+
+The check reads the ELF section headers, not the load segments or a flashed
+image. **A pass of either check is not an on-board result**: flashing, the boot
+ROM and the start on a board are not covered.
+
 ## What is the real firmware here
 
 Compiled unchanged: [`../frdm-mcxa153/src/main.rs`](../frdm-mcxa153/src/main.rs),
