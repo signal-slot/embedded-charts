@@ -107,3 +107,18 @@ fn every_backend_gives_the_same_bits() {
     }
     assert_eq!(hash, 0xaa42_6884, "{hash:#010x}");
 }
+
+/// The widened limit is counted from whole units of the step's own decade, so
+/// a range that already ends on a step stays as it is.
+#[test]
+fn a_range_that_ends_on_its_step_is_not_widened() {
+    let got = calculate_nice_range(-345_269.0, -345_268.5, presets::percentage());
+    assert_eq!(got, (-345_269.0, -345_268.5));
+}
+
+/// Zero as the lower limit is `0.0`, also for data that starts at `-0.0`.
+#[test]
+fn a_range_from_zero_has_no_negative_zero() {
+    let (lo, hi) = nice(-0.0, 0.15);
+    assert_eq!((lo.to_bits(), hi), (0.0f32.to_bits(), 0.15));
+}
