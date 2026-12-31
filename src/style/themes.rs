@@ -84,8 +84,8 @@ where
             text: embedded_graphics::pixelcolor::Rgb565::new(17 >> 3, 24 >> 2, 39 >> 3).into(), // Dark gray
             grid: embedded_graphics::pixelcolor::Rgb565::new(229 >> 3, 231 >> 2, 235 >> 3).into(), // Light gray
             accent: embedded_graphics::pixelcolor::Rgb565::new(147 >> 3, 51 >> 2, 234 >> 3).into(), // Purple
-            success: embedded_graphics::pixelcolor::Rgb565::new(34 >> 3, 197 >> 2, 94 >> 3).into(), // Green
-            warning: embedded_graphics::pixelcolor::Rgb565::new(245 >> 3, 158 >> 2, 11 >> 3).into(), // Amber
+            success: embedded_graphics::pixelcolor::Rgb565::new(0 >> 3, 170 >> 2, 66 >> 3).into(), // Dark green
+            warning: embedded_graphics::pixelcolor::Rgb565::new(206 >> 3, 130 >> 2, 0 >> 3).into(), // Dark amber
             error: embedded_graphics::pixelcolor::Rgb565::new(239 >> 3, 68 >> 2, 68 >> 3).into(), // Red
         }
     }
@@ -118,9 +118,8 @@ where
             text: embedded_graphics::pixelcolor::Rgb565::new(30 >> 3, 41 >> 2, 59 >> 3).into(), // Dark blue
             grid: embedded_graphics::pixelcolor::Rgb565::new(254 >> 3, 215 >> 2, 170 >> 3).into(), // Peach
             accent: embedded_graphics::pixelcolor::Rgb565::new(168 >> 3, 85 >> 2, 247 >> 3).into(), // Electric purple
-            success: embedded_graphics::pixelcolor::Rgb565::new(16 >> 3, 185 >> 2, 129 >> 3).into(), // Teal green
-            warning: embedded_graphics::pixelcolor::Rgb565::new(245 >> 3, 101 >> 2, 101 >> 3)
-                .into(), // Coral
+            success: embedded_graphics::pixelcolor::Rgb565::new(0 >> 3, 166 >> 2, 115 >> 3).into(), // Dark teal green
+            warning: embedded_graphics::pixelcolor::Rgb565::new(239 >> 3, 93 >> 2, 90 >> 3).into(), // Deep coral
             error: embedded_graphics::pixelcolor::Rgb565::new(220 >> 3, 38 >> 2, 127 >> 3).into(), // Deep pink
         }
     }
@@ -156,8 +155,8 @@ where
             text: embedded_graphics::pixelcolor::Rgb565::new(41 >> 3, 37 >> 2, 36 >> 3).into(), // Dark brown
             grid: embedded_graphics::pixelcolor::Rgb565::new(229 >> 3, 229 >> 2, 229 >> 3).into(), // Light gray
             accent: embedded_graphics::pixelcolor::Rgb565::new(107 >> 3, 142 >> 2, 35 >> 3).into(), // Olive green
-            success: embedded_graphics::pixelcolor::Rgb565::new(72 >> 3, 187 >> 2, 120 >> 3).into(), // Medium sea green
-            warning: embedded_graphics::pixelcolor::Rgb565::new(218 >> 3, 165 >> 2, 32 >> 3).into(), // Goldenrod
+            success: embedded_graphics::pixelcolor::Rgb565::new(49 >> 3, 166 >> 2, 107 >> 3).into(), // Dark sea green
+            warning: embedded_graphics::pixelcolor::Rgb565::new(189 >> 3, 138 >> 2, 0 >> 3).into(), // Dark goldenrod
             error: embedded_graphics::pixelcolor::Rgb565::new(178 >> 3, 34 >> 2, 34 >> 3).into(), // Fire brick
         }
     }
@@ -172,9 +171,9 @@ where
                 .into(), // Cerulean
             text: embedded_graphics::pixelcolor::Rgb565::new(25 >> 3, 25 >> 2, 112 >> 3).into(), // Midnight blue
             grid: embedded_graphics::pixelcolor::Rgb565::new(230 >> 3, 230 >> 2, 250 >> 3).into(), // Lavender
-            accent: embedded_graphics::pixelcolor::Rgb565::new(72 >> 3, 209 >> 2, 204 >> 3).into(), // Medium turquoise
-            success: embedded_graphics::pixelcolor::Rgb565::new(32 >> 3, 178 >> 2, 170 >> 3).into(), // Light sea green
-            warning: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 215 >> 2, 0 >> 3).into(), // Gold
+            accent: embedded_graphics::pixelcolor::Rgb565::new(25 >> 3, 162 >> 2, 156 >> 3).into(), // Dark turquoise
+            success: embedded_graphics::pixelcolor::Rgb565::new(8 >> 3, 162 >> 2, 156 >> 3).into(), // Teal
+            warning: embedded_graphics::pixelcolor::Rgb565::new(173 >> 3, 142 >> 2, 0 >> 3).into(), // Dark gold
             error: embedded_graphics::pixelcolor::Rgb565::new(220 >> 3, 20 >> 2, 60 >> 3).into(), // Crimson
         }
     }
@@ -190,8 +189,8 @@ where
             text: embedded_graphics::pixelcolor::Rgb565::new(139 >> 3, 69 >> 2, 19 >> 3).into(), // Saddle brown
             grid: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 228 >> 2, 196 >> 3).into(), // Bisque
             accent: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 20 >> 2, 147 >> 3).into(), // Deep pink
-            success: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 215 >> 2, 0 >> 3).into(), // Gold
-            warning: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 140 >> 2, 0 >> 3).into(), // Dark orange
+            success: embedded_graphics::pixelcolor::Rgb565::new(173 >> 3, 142 >> 2, 0 >> 3).into(), // Dark gold
+            warning: embedded_graphics::pixelcolor::Rgb565::new(222 >> 3, 117 >> 2, 0 >> 3).into(), // Deep orange
             error: embedded_graphics::pixelcolor::Rgb565::new(178 >> 3, 34 >> 2, 34 >> 3).into(), // Fire brick
         }
     }
@@ -224,8 +223,8 @@ where
             text: embedded_graphics::pixelcolor::Rgb565::new(31 >> 3, 41 >> 2, 55 >> 3).into(), // Dark slate gray
             grid: embedded_graphics::pixelcolor::Rgb565::new(241 >> 3, 245 >> 2, 249 >> 3).into(), // Very light blue
             accent: embedded_graphics::pixelcolor::Rgb565::new(99 >> 3, 102 >> 2, 241 >> 3).into(), // Indigo
-            success: embedded_graphics::pixelcolor::Rgb565::new(16 >> 3, 185 >> 2, 129 >> 3).into(), // Emerald
-            warning: embedded_graphics::pixelcolor::Rgb565::new(245 >> 3, 158 >> 2, 11 >> 3).into(), // Amber
+            success: embedded_graphics::pixelcolor::Rgb565::new(0 >> 3, 166 >> 2, 115 >> 3).into(), // Dark emerald
+            warning: embedded_graphics::pixelcolor::Rgb565::new(206 >> 3, 130 >> 2, 0 >> 3).into(), // Dark amber
             error: embedded_graphics::pixelcolor::Rgb565::new(239 >> 3, 68 >> 2, 68 >> 3).into(), // Red
         }
     }
@@ -242,7 +241,7 @@ where
             grid: embedded_graphics::pixelcolor::Rgb565::new(222 >> 3, 184 >> 2, 135 >> 3).into(), // Burlywood
             accent: embedded_graphics::pixelcolor::Rgb565::new(160 >> 3, 82 >> 2, 45 >> 3).into(), // Sienna
             success: embedded_graphics::pixelcolor::Rgb565::new(107 >> 3, 142 >> 2, 35 >> 3).into(), // Olive drab
-            warning: embedded_graphics::pixelcolor::Rgb565::new(255 >> 3, 140 >> 2, 0 >> 3).into(), // Dark orange
+            warning: embedded_graphics::pixelcolor::Rgb565::new(214 >> 3, 117 >> 2, 0 >> 3).into(), // Deep orange
             error: embedded_graphics::pixelcolor::Rgb565::new(178 >> 3, 34 >> 2, 34 >> 3).into(), // Fire brick
         }
     }

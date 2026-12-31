@@ -28,6 +28,10 @@
 //! that practically every viewer sees the difference. That is the threshold.
 //! It does not model colour vision deficiencies.
 //!
+//! **Status colours against the background** (e): `accent`, `success`,
+//! `warning` and `error` draw highlights and state marks, so they are graphical
+//! objects too, and the 3.0 of (b) applies to each of them.
+//!
 //! **Grid** (c): only has to differ from the background; it is meant to be
 //! faint.
 //!
@@ -116,6 +120,26 @@ fn secondary_shows_on_background(theme: Theme<Rgb565>) {
     assert!(ratio >= LINE_CONTRAST, "secondary contrast {ratio:.2}");
 }
 
+fn accent_shows_on_background(theme: Theme<Rgb565>) {
+    let ratio = contrast(theme.accent, theme.background);
+    assert!(ratio >= LINE_CONTRAST, "accent contrast {ratio:.2}");
+}
+
+fn success_shows_on_background(theme: Theme<Rgb565>) {
+    let ratio = contrast(theme.success, theme.background);
+    assert!(ratio >= LINE_CONTRAST, "success contrast {ratio:.2}");
+}
+
+fn warning_shows_on_background(theme: Theme<Rgb565>) {
+    let ratio = contrast(theme.warning, theme.background);
+    assert!(ratio >= LINE_CONTRAST, "warning contrast {ratio:.2}");
+}
+
+fn error_shows_on_background(theme: Theme<Rgb565>) {
+    let ratio = contrast(theme.error, theme.background);
+    assert!(ratio >= LINE_CONTRAST, "error contrast {ratio:.2}");
+}
+
 fn series_are_distinct(theme: Theme<Rgb565>) {
     let distance = line_distance(theme.primary, theme.secondary);
     assert!(
@@ -198,6 +222,54 @@ case!(sunset_series, series_are_distinct, sunset);
 case!(cyberpunk_series, series_are_distinct, cyberpunk);
 case!(minimal_series, series_are_distinct, minimal);
 case!(retro_series, series_are_distinct, retro);
+
+// (e) accent against background
+case!(light_accent, accent_shows_on_background, light);
+case!(dark_accent, accent_shows_on_background, dark);
+case!(vibrant_accent, accent_shows_on_background, vibrant);
+case!(pastel_accent, accent_shows_on_background, pastel);
+case!(nature_accent, accent_shows_on_background, nature);
+case!(ocean_accent, accent_shows_on_background, ocean);
+case!(sunset_accent, accent_shows_on_background, sunset);
+case!(cyberpunk_accent, accent_shows_on_background, cyberpunk);
+case!(minimal_accent, accent_shows_on_background, minimal);
+case!(retro_accent, accent_shows_on_background, retro);
+
+// (e) success against background
+case!(light_success, success_shows_on_background, light);
+case!(dark_success, success_shows_on_background, dark);
+case!(vibrant_success, success_shows_on_background, vibrant);
+case!(pastel_success, success_shows_on_background, pastel);
+case!(nature_success, success_shows_on_background, nature);
+case!(ocean_success, success_shows_on_background, ocean);
+case!(sunset_success, success_shows_on_background, sunset);
+case!(cyberpunk_success, success_shows_on_background, cyberpunk);
+case!(minimal_success, success_shows_on_background, minimal);
+case!(retro_success, success_shows_on_background, retro);
+
+// (e) warning against background
+case!(light_warning, warning_shows_on_background, light);
+case!(dark_warning, warning_shows_on_background, dark);
+case!(vibrant_warning, warning_shows_on_background, vibrant);
+case!(pastel_warning, warning_shows_on_background, pastel);
+case!(nature_warning, warning_shows_on_background, nature);
+case!(ocean_warning, warning_shows_on_background, ocean);
+case!(sunset_warning, warning_shows_on_background, sunset);
+case!(cyberpunk_warning, warning_shows_on_background, cyberpunk);
+case!(minimal_warning, warning_shows_on_background, minimal);
+case!(retro_warning, warning_shows_on_background, retro);
+
+// (e) error against background
+case!(light_error, error_shows_on_background, light);
+case!(dark_error, error_shows_on_background, dark);
+case!(vibrant_error, error_shows_on_background, vibrant);
+case!(pastel_error, error_shows_on_background, pastel);
+case!(nature_error, error_shows_on_background, nature);
+case!(ocean_error, error_shows_on_background, ocean);
+case!(sunset_error, error_shows_on_background, sunset);
+case!(cyberpunk_error, error_shows_on_background, cyberpunk);
+case!(minimal_error, error_shows_on_background, minimal);
+case!(retro_error, error_shows_on_background, retro);
 
 // (c) grid against background
 case!(light_grid, grid_differs_from_background, light);

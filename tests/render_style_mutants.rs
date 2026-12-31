@@ -460,14 +460,16 @@ fn colors(list: &str) -> Vec<Rgb565> {
 /// CSS palette (`3b82f6` is its blue-500, `48bb78` and `f56565` are from its
 /// version 1). `fff8f0`, `0d0d0d`, `404040`, `dc267f` and the colours chosen for
 /// contrast (`e74194`, `009ade`, `312e46`, `009ace`, `ef5531`, `c57100`,
-/// `8c7594` and `ad7d00`) are in neither list and are taken from the source.
+/// `8c7594`, `ad7d00`, `00aa42`, `ce8200`, `00a673`, `ef5d5a`, `31a66b`,
+/// `bd8a00`, `19a29c`, `08a29c`, `ad8e00`, `de7500` and `d67500`) are in neither
+/// list and are taken from the source.
 #[test]
 fn the_built_in_themes_have_their_named_colours() {
     // background, primary, secondary, text, grid, accent, success, warning, error
     let themes: [(Theme<Rgb565>, &str); 10] = [
         (
             Theme::light(),
-            "ffffff 3b82f6 ef4444 111827 e5e7eb 9333ea 22c55e f59e0b ef4444",
+            "ffffff 3b82f6 ef4444 111827 e5e7eb 9333ea 00aa42 ce8200 ef4444",
         ),
         (
             Theme::dark(),
@@ -475,7 +477,7 @@ fn the_built_in_themes_have_their_named_colours() {
         ),
         (
             Theme::vibrant(),
-            "fffbeb e74194 009ade 1e293b fed7aa a855f7 10b981 f56565 dc267f",
+            "fffbeb e74194 009ade 1e293b fed7aa a855f7 00a673 ef5d5a dc267f",
         ),
         (
             Theme::pastel(),
@@ -483,15 +485,15 @@ fn the_built_in_themes_have_their_named_colours() {
         ),
         (
             Theme::nature(),
-            "f9fafb 228b22 8b4513 292524 e5e5e5 6b8e23 48bb78 daa520 b22222",
+            "f9fafb 228b22 8b4513 292524 e5e5e5 6b8e23 31a66b bd8a00 b22222",
         ),
         (
             Theme::ocean(),
-            "f0f8ff 1e90ff 009ace 191970 e6e6fa 48d1cc 20b2aa ffd700 dc143c",
+            "f0f8ff 1e90ff 009ace 191970 e6e6fa 19a29c 08a29c ad8e00 dc143c",
         ),
         (
             Theme::sunset(),
-            "fff8f0 ef5531 c57100 8b4513 ffe4c4 ff1493 ffd700 ff8c00 b22222",
+            "fff8f0 ef5531 c57100 8b4513 ffe4c4 ff1493 ad8e00 de7500 b22222",
         ),
         (
             Theme::cyberpunk(),
@@ -499,11 +501,11 @@ fn the_built_in_themes_have_their_named_colours() {
         ),
         (
             Theme::minimal(),
-            "fafafa 374151 8c7594 1f2937 f1f5f9 6366f1 10b981 f59e0b ef4444",
+            "fafafa 374151 8c7594 1f2937 f1f5f9 6366f1 00a673 ce8200 ef4444",
         ),
         (
             Theme::retro(),
-            "f5f5dc cd5c5c ad7d00 8b4513 deb887 a0522d 6b8e23 ff8c00 b22222",
+            "f5f5dc cd5c5c ad7d00 8b4513 deb887 a0522d 6b8e23 d67500 b22222",
         ),
     ];
     for (t, expected) in themes {
