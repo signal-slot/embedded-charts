@@ -3,7 +3,7 @@
 use crate::axes::{
     style::AxisStyle,
     ticks::LinearTickGenerator,
-    traits::{Axis, AxisRenderer, AxisValue},
+    traits::{distance, Axis, AxisRenderer, AxisValue},
     AxisConfig, AxisOrientation, AxisPosition,
 };
 use crate::error::ChartResult;
@@ -565,18 +565,18 @@ where
     }
 
     fn transform_value(&self, value: T, viewport: Rectangle) -> i32 {
-        let min_f32 = self.config.min.to_f32();
-        let max_f32 = self.config.max.to_f32();
-        let value_f32 = value.to_f32();
+        let (min, max) = (self.config.min, self.config.max);
+        let range = distance(min, max);
 
-        if max_f32 <= min_f32 {
+        // Also for limits that differ, but not in f32
+        if max <= min || range <= 0.0 {
             return match self.config.orientation {
                 AxisOrientation::Horizontal => end(viewport.top_left.x, viewport.size.width / 2),
                 AxisOrientation::Vertical => end(viewport.top_left.y, viewport.size.height / 2),
             };
         }
 
-        let normalized = (value_f32 - min_f32) / (max_f32 - min_f32);
+        let normalized = distance(min, value) / range;
 
         match self.config.orientation {
             AxisOrientation::Horizontal => offset_coord(
