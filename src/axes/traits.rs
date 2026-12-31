@@ -448,7 +448,7 @@ fn write_digits(negative: bool, reversed: &[u8], places: usize) -> heapless::Str
 /// Append `e` and the exponent.
 fn push_exponent(result: &mut heapless::String<16>, exponent: i32) {
     let _ = result.push('e');
-    let _ = result.push_str(exponent.format().as_str());
+    let _ = result.push_str(format_fixed(exponent as f32, 0).as_str());
 }
 
 /// Limit for [`format_significant`]: at most six significant digits.
