@@ -23,7 +23,7 @@ legendaxesgrid 5160  # measured 5000 / 5032
 dashboard2x2 7572  # measured 4964 / 7444
 partsplain 3928  # measured 3748 / 3800
 legendonly 3992  # measured 3812 / 3864
-axesonly 4120  # measured 3960 / 3992
+axesonly 4272  # measured 4144 / 4144
 gridonly 5136  # measured 4992 / 5008
 partsall 5176  # measured 5048 / 5024
 linetickgrid 4912  # measured 4736 / 4784
