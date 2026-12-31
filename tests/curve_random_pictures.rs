@@ -484,7 +484,18 @@ impl Case {
             line = line.with_y_axis(axis);
         }
         let mut line = line.build().unwrap();
-        line.set_style(self.line_style());
+        let mut style = self.line_style();
+        // A single point with a marker gets no dot. A marker without a size
+        // says so and draws nothing.
+        if self.points.len() == 1 && self.marker_style().is_some_and(|m| m.visible) {
+            style.markers = Some(MarkerStyle {
+                shape: MarkerShape::Square,
+                size: 0,
+                color: LINE,
+                visible: true,
+            });
+        }
+        line.set_style(style);
         let target = &mut frame.clipped(&self.viewport);
         line.draw(&curve, &config, self.viewport, target)?;
 

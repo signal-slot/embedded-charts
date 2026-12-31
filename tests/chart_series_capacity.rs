@@ -361,17 +361,9 @@ mod line {
             .unwrap()
     }
 
-    /// What a variant does with a single point.
-    #[derive(PartialEq)]
-    enum OnePoint {
-        Drawn,
-        /// Nothing is drawn and the result is `Ok`; an ignored test covers it.
-        Blank,
-    }
-
     /// Run a variant at every contract size and around its `limit`, the most
     /// points it takes: every point visible up to the limit, refused above.
-    fn assert_sizes<C>(name: &str, chart: C, limit: usize, local: bool, one: OnePoint)
+    fn assert_sizes<C>(name: &str, chart: C, limit: usize, local: bool)
     where
         C: Chart<Rgb565, Data = Series, Config = ChartConfig<Rgb565>>,
     {
@@ -382,9 +374,6 @@ mod line {
         sizes.sort_unstable();
         sizes.dedup();
         for n in sizes {
-            if n == 1 && one == OnePoint::Blank {
-                continue;
-            }
             if n <= limit {
                 assert_all_visible(name, WIDE, n, &spread(n, local), &draw);
             } else {
@@ -402,11 +391,10 @@ mod line {
 
     #[test]
     fn line_draws_every_point() {
-        assert_sizes("line", plain(), CAPACITY, true, OnePoint::Blank);
+        assert_sizes("line", plain(), CAPACITY, true);
     }
 
     #[test]
-    #[ignore = "known: LineChart without markers draws nothing for a single point and returns Ok"]
     fn line_draws_a_single_point() {
         assert_single_point("line", plain());
     }
@@ -414,28 +402,26 @@ mod line {
     #[test]
     fn line_with_markers_draws_every_point() {
         let name = "line, markers";
-        assert_sizes(name, markers(), CAPACITY, true, OnePoint::Drawn);
+        assert_sizes(name, markers(), CAPACITY, true);
     }
 
     #[test]
     fn smooth_line_draws_up_to_32_points_and_refuses_more() {
         let name = "smooth line";
-        assert_sizes(name, smooth(), SMOOTH_LIMIT, false, OnePoint::Blank);
+        assert_sizes(name, smooth(), SMOOTH_LIMIT, false);
     }
 
     #[test]
-    #[ignore = "known: a smooth LineChart draws nothing for a single point and returns Ok"]
     fn smooth_line_draws_a_single_point() {
         assert_single_point("smooth line", smooth());
     }
 
     #[test]
     fn curve_draws_up_to_32_points_and_refuses_more() {
-        assert_sizes("curve", curve(), SMOOTH_LIMIT, false, OnePoint::Blank);
+        assert_sizes("curve", curve(), SMOOTH_LIMIT, false);
     }
 
     #[test]
-    #[ignore = "known: CurveChart without markers draws nothing for a single point and returns Ok"]
     fn curve_draws_a_single_point() {
         assert_single_point("curve", curve());
     }
@@ -444,18 +430,17 @@ mod line {
     fn curve_with_markers_draws_up_to_32_points_and_refuses_more() {
         let name = "curve, markers";
         let chart = curve_with_markers();
-        assert_sizes(name, chart, SMOOTH_LIMIT, false, OnePoint::Drawn);
+        assert_sizes(name, chart, SMOOTH_LIMIT, false);
     }
 
     #[test]
     fn curve_with_two_subdivisions_draws_up_to_128_points_and_refuses_more() {
         let name = "curve, 2 subdivisions";
         let chart = curve_with_two_subdivisions();
-        assert_sizes(name, chart, TWO_SUBDIVISIONS_LIMIT, true, OnePoint::Blank);
+        assert_sizes(name, chart, TWO_SUBDIVISIONS_LIMIT, true);
     }
 
     #[test]
-    #[ignore = "known: CurveChart with 2 subdivisions draws nothing for a single point and returns Ok"]
     fn curve_with_two_subdivisions_draws_a_single_point() {
         assert_single_point("curve, 2 subdivisions", curve_with_two_subdivisions());
     }
@@ -466,11 +451,10 @@ mod line {
         // and a change stays between the neighbours.
         let name = "curve, 1 subdivision";
         let chart = curve_without_subdivisions();
-        assert_sizes(name, chart, CAPACITY, true, OnePoint::Blank);
+        assert_sizes(name, chart, CAPACITY, true);
     }
 
     #[test]
-    #[ignore = "known: CurveChart with 1 subdivision draws nothing for a single point and returns Ok"]
     fn curve_without_subdivisions_draws_a_single_point() {
         assert_single_point("curve, 1 subdivision", curve_without_subdivisions());
     }
@@ -864,7 +848,8 @@ mod stacked {
         fn stacked_lines_draw_every_point() {
             let chart = AnimatedStackedLineChart::<Rgb565>::new();
             for layers in [1, LAYERS] {
-                // One point: see `assert_single_point`.
+                // One point: see `assert_single_point`; a single layer's dot
+                // stays at the top whatever its value.
                 for n in &SIZES[1..] {
                     assert_stack_visible(&chart, WIDE, layers, *n, &spread(*n, true));
                 }
@@ -873,7 +858,7 @@ mod stacked {
 
         fn assert_single_point(layers: usize) {
             let chart = AnimatedStackedLineChart::<Rgb565>::new();
-            // Nothing is drawn: look at the whole plot, not at one column.
+            // Look at the whole plot, not at one column.
             let frame = render(&chart, WIDE, &data(layers, 1, 0, None));
             assert!(
                 frame.has_ink(Axis::X, 0, WIDTH as i32 - 1),

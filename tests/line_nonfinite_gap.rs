@@ -210,7 +210,13 @@ fn expected(mode: fn(Builder) -> Builder, data: &[(f32, f32)]) -> Fb {
         .unwrap();
     for run in data.split(|p| !is_finite(p)).filter(|run| !run.is_empty()) {
         let builder = with_range(mode(LineChart::builder()), xs, ys);
-        draw(builder, run, None, &mut fb).unwrap();
+        // A chart of one point draws a dot, but a lone point between gaps has
+        // only its marker: a second point that is a gap keeps it that way.
+        let mut run = run.to_vec();
+        if run.len() == 1 {
+            run.push((f32::NAN, f32::NAN));
+        }
+        draw(builder, &run, None, &mut fb).unwrap();
     }
     fb
 }
