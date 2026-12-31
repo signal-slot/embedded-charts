@@ -152,20 +152,16 @@ data size). The painted peak jitters by a few tens of bytes when LTO
 inlines differently (error bars read 4404, 4444 and 4452 in three builds of
 unrelated code), so read differences under about 50 bytes as noise.
 
-### Current stack peaks and causes (b89f979)
+### Current stack peaks and causes (2b6b86e)
 
-The later tables are dated by the commits they name; the newest peaks of every
-scenario are in "Stack use under the other math backends" (45900f2). This is
-the output of `scripts/stack_usage_charts.sh` at b89f979 (exit 0; QEMU 8.2.2,
-`floating-point`; rustc 1.101.0). Since the edition measured at a60ec70 the
-`curve16` row changed and the two `StandardLegend` rows are new (see "Curve
-and `StandardLegendBuilder`, before and after" below). The rows of the b89f979
-run predate 9f964bd, which moved the legend and axes rows (see "Text"); the
-six rows marked "added" (b5916f6) already include it and a6d866a. The `gauge`
-and `dashboard2x2` rows are also exceptions: they are the script's output at
-edd88b9 (rustc 1.101.0). 569b840 keeps the gauge's arc end points between
-bands, which took `gauge` from 2044 to 2596 B and `dashboard2x2` from 4396 to
-4948 B (its commit message); def4365 then added 16 B to the dashboard.
+The later tables are dated by the commits they name. The table below is the
+output of `scripts/stack_usage_charts.sh` at 2b6b86e (exit 0; QEMU 8.2.2,
+`floating-point`, rustc 1.101.0; emulated, not a board). The run also draws the
+`line32`, `line32panel`, `curve16own`, `curve16panel`, `dashboard2x2own` and
+`dashboard2x2panel` scenarios; they are not repeated here, and read the same as
+the `floating-point` column under "Stack use under the other math backends"
+(45900f2). `boxplot5` reads 592 B against 568 B there: 45f3ab5 came later and
+its message gives that step.
 
 | Scenario | peak (bytes) |
 |---|---:|
@@ -173,36 +169,35 @@ bands, which took `gauge` from 2044 to 2596 B and `dashboard2x2` from 4396 to
 | `scatter32` | 3712 |
 | `stackedbar3x6` | 36564 |
 | `stackedline3x16` | 36756 |
-| `curve16` | 5260 |
-| `heatmap8x4` | 464 |
-| `boxplot5` | 560 |
-| `errorbars8` | 4516 |
-| `legendaxesgrid` | 4184 |
+| `curve16` | 4940 |
+| `heatmap8x4` | 480 |
+| `boxplot5` | 592 |
+| `errorbars8` | 4548 |
+| `legendaxesgrid` | 4192 |
 | `dashboard2x2` | 4964 |
 | `partsplain` | 3748 |
-| `legendonly` | 3824 |
-| `axesonly` | 3976 |
-| `gridonly` | 5008 |
+| `legendonly` | 3812 |
+| `axesonly` | 3952 |
+| `gridonly` | 4992 |
+| `griddashed` | 5720 |
 | `partsall` | 5048 |
-| `linetickgrid` | 3936 |
-| `linedatagrid` | 3936 |
-| `scattertickgrid` | 3984 |
+| `linetickgrid` | 3864 |
+| `linedatagrid` | 3864 |
+| `scattertickgrid` | 3904 |
 | `stackedbarinplace` | 17496 |
 | `stackedlineinplace` | 18184 |
-| `legendbuilder` | 1852 |
-| `legendnew` | 1988 |
-| `gaugezones8` (added, b5916f6) | 3036 |
-| `curvemax` (added, b5916f6) | 6604 |
-| `errorbarsonly` (added, b5916f6) | 848 |
-| `legendbuilder16` (added, b5916f6) | 22436 |
-| `compactbuilder8` (added, b5916f6) | 3088 |
-| `panelcustomgrid` (added, b5916f6) | 5620 |
+| `legendbuilder` | 1940 |
+| `legendnew` | 2060 |
+| `gaugezones8` | 3036 |
+| `curvemax` | 6556 |
+| `errorbarsonly` | 848 |
+| `legendbuilder16` | 22524 |
+| `compactbuilder8` | 3088 |
+| `panelcustomgrid` | 5620 |
 
-The six rows marked "added" are worst-case options. They are not part of the
-b89f979 run: they come from one run of `scripts/stack_usage_charts.sh` at
-b5916f6 (exit 0; QEMU 8.2.2, `floating-point`, rustc 1.101.0). That run also
-read the rows of the table above again, within 56 B; `legendbuilder` read
-64 B and `legendnew` 56 B above the 297ccf2 figures given below.
+`griddashed` is the parts scenario with a dashed grid only; `gridonly` draws a
+solid one. The six rows from `gaugezones8` to `panelcustomgrid` are worst-case
+options:
 
 | Added scenario | What it draws |
 |---|---|
@@ -214,12 +209,10 @@ read the rows of the table above again, within 56 B; `legendbuilder` read
 | `panelcustomgrid` | line chart in a dashboard panel with a custom grid of 64 + 64 lines |
 
 The two `inplace` rows start at the draw call. Filling the data and building
-the chart before it peak at 19524 B (bars) and 19908 B (lines). Two frame
-hashes differ from those named further down: curve is `30965fd5` (230 lit
-pixels) and stacked lines is `06baf102` (3837). The two `StandardLegend`
-rows share one frame, `a619c3cf` (51 lit pixels). Since this run, 297ccf2
-took `legendbuilder` from 1852 to 1796 B and `legendnew` from 1988 to 1960 B
-(its commit message; rustc 1.101.0, `floating-point`).
+the chart before it peak at 19524 B (bars) and 19908 B (lines). The frame
+hashes of curve (`30965fd5`, 230 lit pixels) and stacked lines (`06baf102`,
+3837) differ from those named further down. The two `StandardLegend` rows share
+one frame, `a619c3cf` (51 lit pixels).
 
 #### Grid temporary and size of chart values
 
@@ -290,9 +283,9 @@ pixels (rustc 1.100.1). Against its parent, `legendaxesgrid` went 4424 ->
 builds. These two rows and error bars have read differently since a60ec70
 (table above); the later moves were not attributed to commits.
 
-No code change was made for error bars: `errorbars8` is at 4516 B. Keeping
-`ErrorBarRenderer::draw_with_bounds` out of line gave 4308 B instead of
-4492 B when a line chart is drawn first in the same function (rustc 1.100.1),
+No code change was made for error bars: `errorbars8` was at 4516 B at
+b89f979. Keeping `ErrorBarRenderer::draw_with_bounds` out of line gave 4308 B
+instead of 4492 B when a line chart is drawn first in the same function (rustc 1.100.1),
 but cost 96 to 112 B more for error bars drawn alone, so it was not adopted.
 
 #### Curve and scatter
@@ -1410,12 +1403,46 @@ a simulated ST7789. These figures are the study's and were not re-measured on
 | line + axes + grid + legend, 320x240 | 740 -> 668 |
 
 The 320x240 fixture went from 21658 to 20894 bytes on the bus. Drawing only
-through `SpanTarget` saved no `mipidsi` window. Flash grew by 300 to 550 B in
-images that use only axes or only a legend. Host instructions for drawing text
-rose by up to 18 % at opt-level `s` and about 1 % at opt-level 3. a6d866a has
-since taken about 630 to 720 B off legend and axes programs on thumbv6m and
-thumbv8m.main (opt-level `s` and `z`, its commit message). Nothing was measured
-on a device.
+through `SpanTarget` saved no `mipidsi` window. Host instructions for drawing
+text rose by up to 18 % at opt-level `s` and about 1 % at opt-level 3. Nothing was
+measured on a device. The flash cost of the change as landed is under "Flash
+(program size)" below.
+
+### Flash (program size)
+
+All figures here are link-time sizes, not measurements on a board.
+
+**Labels as glyph rectangles.** The measured cost of 9f964bd was +472 to
++648 B for a legend of 3 line entries and +200 to +308 B for a line chart with
+two labelled axes. a6d866a then shrank `src/render/glyph_fill.rs` and took this
+back. Its commit message gives, for its own `legend` and `axes` programs
+(`.text` + `.rodata`, rustc 1.101.0, thumbv6m and thumbv8m.main, opt-level `s`
+and `z`), 656 to 716 B less for the legend and 632 to 696 B less for the axes.
+
+**Other landed changes.** From a one-time study: the change in `.text` +
+`.rodata` bytes, as ranges over `thumbv6m-none-eabi` and
+`thumbv8m.main-none-eabi` at opt-level `s` and `z`, rustc 1.101.0.
+
+| Change | Commit | Flash (B) |
+|---|---|---:|
+| gauge arc end points kept between bands, `floating-point` and `integer-math` | 569b840 | +172 to +248 |
+| the same, `fixed-point` | 569b840 | +116 to +192 |
+| heatmap value range resolved once per draw | def4365 | +16 to +60 |
+| smaller `CompactLegendBuilder` | 6d44081 | -484 to -320 |
+| axis label power-of-ten stepping | f4db5fe | +12 to +20 |
+
+**Current sizes.** `scripts/flash_size_check.sh` at 2b6b86e, rustc 1.101.0
+(exit 0). Unlike the figures above, these are whole programs: `.text` +
+`.rodata` + `.data` in bytes with an empty program subtracted, and the second
+target is `thumbv7em-none-eabihf`. Do not subtract one set from the other. The
+script's header describes the programs.
+
+| Program | thumbv6m `s` | thumbv6m `z` | thumbv7em `s` | thumbv7em `z` |
+|---|---:|---:|---:|---:|
+| `line-axes` | 16372 | 17096 | 12672 | 13556 |
+| `legend` | 9260 | 9264 | 8888 | 9792 |
+| `compact-legend` | 8972 | 8852 | 8584 | 9596 |
+| `gauge` | 16216 | 16004 | 12724 | 12700 |
 
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
