@@ -603,23 +603,26 @@ impl<L: Course> PatternLine<L> {
 }
 
 /// Draws a 2 px dot centred on `center`. Dots beyond `±2^29` are skipped:
-/// embedded-graphics doubles circle coordinates and would overflow.
+/// the circle this dot was drawn as doubles its coordinates.
+// Out of line, so that the stack of the chart that shares it does not grow.
+#[inline(never)]
 fn draw_dot<C, D>(center: Point, color: C, target: &mut D) -> ChartResult<()>
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    use embedded_graphics::primitives::{Circle, PrimitiveStyle};
     const LIMIT: i32 = 1 << 29;
     if center.x.unsigned_abs() > LIMIT as u32 || center.y.unsigned_abs() > LIMIT as u32 {
         return Ok(());
     }
-    // Two fills of 2x1 pixels, but not written as such: the code of the circle
-    // would then be inlined into the chart that shares it, whose stack grows.
-    Circle::new(Point::new(center.x - 1, center.y - 1), 2)
-        .into_styled(PrimitiveStyle::with_fill(color))
-        .draw(target)
-        .map_err(|_| crate::error::ChartError::RenderingError)
+    // The fills of a filled `Circle` of diameter 2, without its code.
+    for y in [center.y - 1, center.y] {
+        let row = Rectangle::new(Point::new(center.x - 1, y), Size::new(2, 1));
+        target
+            .fill_solid(&row, color)
+            .map_err(|_| crate::error::ChartError::RenderingError)?;
+    }
+    Ok(())
 }
 
 /// Draws one dash of a horizontal or vertical grid line, as one `fill_solid`:
