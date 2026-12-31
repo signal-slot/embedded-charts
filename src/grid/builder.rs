@@ -334,8 +334,7 @@ where
         self
     }
 
-    /// Set grid visibility. Has no effect: [`build`](Self::build) drops it, so
-    /// the grid is visible. Call [`Grid::set_visible`] on the built grid.
+    /// Set grid visibility
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
         self
@@ -355,8 +354,9 @@ where
     where
         C: From<embedded_graphics::pixelcolor::Rgb565>,
     {
-        let grid =
-            TickBasedGrid::new(self.orientation).with_major_ticks_only(self.major_ticks_only);
+        let grid = TickBasedGrid::new(self.orientation)
+            .with_major_ticks_only(self.major_ticks_only)
+            .with_visibility(self.visible);
         match self.style {
             Some(style) => grid.with_style(style),
             None => grid,
