@@ -1,0 +1,20 @@
+diff --git a/src/chart/scatter.rs b/src/chart/scatter.rs
+index f45df4e7..e1f7a52b 100644
+--- a/src/chart/scatter.rs
++++ b/src/chart/scatter.rs
+@@ -715,12 +715,13 @@ where
+ 
+         // Check if the marker can reach the target. Half of a border is drawn
+         // outside the marker's size (a star's is all inside, so a star just
+-        // outside the target may be drawn in vain).
++        // outside the target may be drawn in vain), and so is one side of the
++        // 2 pixels wide stroke of `Cross` and `X`.
+         let border_width = point_style
+             .border
+             .map_or(0, |b| b.width.min(MAX_MARKER_SIZE)) as i64;
+         let (cx, cy) = (center.x as i64, center.y as i64);
+-        let r = radius as i64 + border_width / 2;
++        let r = radius as i64 + (border_width / 2).max(1);
+         let (bx, by) = (
+             target_bounds.top_left.x as i64,
+             target_bounds.top_left.y as i64,

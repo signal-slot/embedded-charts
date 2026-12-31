@@ -1,0 +1,77 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 5d9aa5ce..babb0723 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1605,24 +1605,6 @@ where
+         F: Fn() -> I,
+         I: Iterator<Item = Point>,
+     {
+-        // One pass for the extent, and whether x never decreases along
+-        // the line (the common case, filled in a single further pass).
+-        let mut count = 0usize;
+-        let mut min_x = i32::MAX;
+-        let mut max_x = i32::MIN;
+-        let mut last_x = i32::MIN;
+-        let mut x_sorted = true;
+-        for p in screen_points() {
+-            count += 1;
+-            min_x = min_x.min(p.x);
+-            max_x = max_x.max(p.x);
+-            x_sorted &= p.x >= last_x;
+-            last_x = p.x;
+-        }
+-        if count < 2 {
+-            return Ok(());
+-        }
+-
+         // Get the chart area (with margins applied)
+         let Some(area) = FillArea::new(mapping.plot) else {
+             return Ok(());
+@@ -1641,27 +1623,28 @@ where
+             Ok(())
+         };
+ 
+-        if x_sorted {
+-            // Segments arrive left to right: each column belongs to the
+-            // first segment reaching it, so walk them once.
+-            let mut points = screen_points();
+-            let (Some(mut p1), mut next_x) = (points.next(), min_x.max(area.left)) else {
+-                return Ok(());
+-            };
+-            for p2 in points {
+-                // Columns outside the chart area are never drawn: stop at
+-                // its right edge (also keeps `next_x + 1` from overflowing).
+-                while next_x <= p2.x && next_x <= area.right {
+-                    fill_column(next_x, Some((p1, p2)))?;
+-                    next_x += 1;
+-                }
+-                p1 = p2;
++        let mut points = screen_points();
++        let Some(mut p1) = points.next() else {
++            return Ok(());
++        };
++        // The line is connected, so the columns that its segments have
++        // spanned so far are a range without gaps, `start..end`. What a
++        // segment adds lies left or right of it, and it is the first segment
++        // to span those columns, also where the line steps back in x.
++        let (mut start, mut end) = (p1.x, p1.x);
++        for p2 in points {
++            let left = p1.x.min(p2.x);
++            let right = p1.x.max(p2.x);
++            // Columns outside the chart area are never drawn: skip them.
++            for x in left.max(area.left)..start.min(area.right.saturating_add(1)) {
++                fill_column(x, Some((p1, p2)))?;
+             }
+-        } else {
+-            // Arbitrary order: search the segments for every column.
+-            for x in min_x.max(area.left)..=max_x.min(area.right) {
+-                fill_column(x, segment_over(screen_points(), x))?;
++            for x in end.max(area.left)..=right.min(area.right) {
++                fill_column(x, Some((p1, p2)))?;
+             }
++            start = start.min(left);
++            end = end.max(right.saturating_add(1));
++            p1 = p2;
+         }
+ 
+         Ok(())
