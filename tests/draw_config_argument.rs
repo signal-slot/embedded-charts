@@ -14,8 +14,6 @@
 //!
 //! `HeatmapChart`, `BoxPlotChart` and `ErrorBarRenderer` take no config in
 //! their draw functions, so they have no case here.
-//!
-//! Ignored tests are known defects; each states the behaviour that is correct.
 
 #![cfg(any(
     feature = "floating-point",
@@ -356,7 +354,7 @@ mod curve {
     fn curve_without_axes_obeys_the_passed_background() {
         let mut undrawn = title_cases();
         undrawn.extend(grid_cases());
-        // Margins are only required to agree here; see the ignored test below.
+        // Margins are only required to agree here; the test below requires an effect.
         undrawn.extend(margin_cases());
         obeys(
             |stored, passed| frame(false, stored, passed, &POINTS),
@@ -366,7 +364,6 @@ mod curve {
     }
 
     #[test]
-    #[ignore = "known: src/chart/curve.rs draw_curve uses Margins::default() without axes or grid"]
     fn curve_without_axes_obeys_the_passed_margins() {
         obeys(
             |stored, passed| frame(false, stored, passed, &POINTS),

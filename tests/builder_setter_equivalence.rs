@@ -1114,22 +1114,18 @@ mod stacked {
         data
     }
 
-    fn stacked_picture<T>(chart: &T) -> Picture
+    fn stacked_picture<T>(chart: &T, config: &ChartConfig<Rgb565>) -> Picture
     where
         T: Chart<Rgb565, Data = StackedData<Point2D, 256>, Config = ChartConfig<Rgb565>>,
     {
         let data = data();
-        let writes = record(|t| {
-            chart
-                .draw(&data, &ChartConfig::default(), viewport(), t)
-                .unwrap()
-        });
+        let writes = record(|t| chart.draw(&data, config, viewport(), t).unwrap());
         assert!(!writes.is_empty(), "nothing drawn");
         writes
     }
 
-    // The stacked charts have no `set_config`, so title, background and
-    // margins exist only on the builder.
+    // Title, background and margins are compared as the builder stores them:
+    // each chart is drawn with its own `config()`.
 
     #[test]
     fn bar_builder_and_setters_agree() {
@@ -1145,7 +1141,10 @@ mod stacked {
             set.set_spacing(9);
             set.set_frame_rate(30);
             assert_same_debug(&built, &set);
-            assert_eq!(stacked_picture(&built), stacked_picture(&set));
+            assert_eq!(
+                stacked_picture(&built, built.config()),
+                stacked_picture(&set, set.config())
+            );
         }
     }
 
@@ -1163,7 +1162,10 @@ mod stacked {
         set.set_frame_rate(30);
         assert_same_debug(&built, &set);
         assert_eq!(built.frame_rate(), set.frame_rate());
-        assert_eq!(stacked_picture(&built), stacked_picture(&set));
+        assert_eq!(
+            stacked_picture(&built, built.config()),
+            stacked_picture(&set, set.config())
+        );
     }
 
     #[test]
@@ -1173,14 +1175,20 @@ mod stacked {
             .unwrap();
         let set = AnimatedStackedBarChart::<Rgb565>::new();
         assert_same_debug(&built, &set);
-        assert_eq!(stacked_picture(&built), stacked_picture(&set));
+        assert_eq!(
+            stacked_picture(&built, built.config()),
+            stacked_picture(&set, set.config())
+        );
 
         let built = AnimatedStackedLineChart::<Rgb565>::builder()
             .build()
             .unwrap();
         let set = AnimatedStackedLineChart::<Rgb565>::new();
         assert_same_debug(&built, &set);
-        assert_eq!(stacked_picture(&built), stacked_picture(&set));
+        assert_eq!(
+            stacked_picture(&built, built.config()),
+            stacked_picture(&set, set.config())
+        );
     }
 
     const BAR_METHODS: &[Method<AnimatedStackedBarChartBuilder<Rgb565>>] = &[
@@ -1225,59 +1233,56 @@ mod stacked {
         );
     }
 
-    // Title, background and margins are stored, but there is no getter and
-    // `draw` uses only the configuration passed to it.
+    // Each method must change the picture drawn with the chart's `config()`.
 
     fn bar_method_is_visible(method: &str) {
         let (_, _, set) = BAR_METHODS.iter().find(|m| m.0 == method).unwrap();
         let built = set(AnimatedStackedBarChart::builder()).build().unwrap();
+        let plain = AnimatedStackedBarChart::new();
         assert_ne!(
-            stacked_picture(&built),
-            stacked_picture(&AnimatedStackedBarChart::new())
+            stacked_picture(&built, built.config()),
+            stacked_picture(&plain, plain.config())
         );
     }
 
     fn line_method_is_visible(method: &str) {
         let (_, _, set) = LINE_METHODS.iter().find(|m| m.0 == method).unwrap();
         let built = set(AnimatedStackedLineChart::builder()).build().unwrap();
+        let plain = AnimatedStackedLineChart::new();
         assert_ne!(
-            stacked_picture(&built),
-            stacked_picture(&AnimatedStackedLineChart::new())
+            stacked_picture(&built, built.config()),
+            stacked_picture(&plain, plain.config())
         );
     }
 
     #[test]
-    #[ignore = "known: AnimatedStackedBarChartBuilder::background_color is never drawn or readable"]
     fn bar_background_is_visible() {
         bar_method_is_visible("background_color");
     }
 
     #[test]
-    #[ignore = "known: AnimatedStackedBarChartBuilder::margins is never used or readable"]
     fn bar_margins_are_visible() {
         bar_method_is_visible("margins");
     }
 
     #[test]
-    #[ignore = "known: AnimatedStackedBarChartBuilder::with_title is never used or readable"]
+    #[ignore = "known: AnimatedStackedBarChartBuilder::with_title is stored in config(), but stacked charts draw no title"]
     fn bar_title_is_visible() {
         bar_method_is_visible("with_title");
     }
 
     #[test]
-    #[ignore = "known: AnimatedStackedLineChartBuilder::background_color is never drawn or readable"]
     fn line_background_is_visible() {
         line_method_is_visible("background_color");
     }
 
     #[test]
-    #[ignore = "known: AnimatedStackedLineChartBuilder::margins is never used or readable"]
     fn line_margins_are_visible() {
         line_method_is_visible("margins");
     }
 
     #[test]
-    #[ignore = "known: AnimatedStackedLineChartBuilder::with_title is never used or readable"]
+    #[ignore = "known: AnimatedStackedLineChartBuilder::with_title is stored in config(), but stacked charts draw no title"]
     fn line_title_is_visible() {
         line_method_is_visible("with_title");
     }

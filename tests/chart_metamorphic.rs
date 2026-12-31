@@ -649,7 +649,6 @@ mod curve {
         }
 
         #[test]
-        #[ignore = "Bezier offsets control points in x by a multiple of the y difference"]
         fn scaling_y() {
             check_scaling(BEZIER, &SIZES);
         }
@@ -715,8 +714,8 @@ mod gauge {
 
     const NEEDLE: Rgb565 = Rgb565::MAGENTA;
 
-    /// The value and the range are scaled together, and so are the added zones.
-    /// The three default zones (0 to 100) cannot be removed or scaled.
+    /// The value, the range and the zones are scaled together. The default
+    /// zones (0 to 100) are removed, as they do not follow the range.
     fn draw(
         gauge_type: GaugeType,
         radius: u32,
@@ -729,6 +728,7 @@ mod gauge {
             .radius(radius)
             .value_range(0.0, 100.0 * factor)
             .needle_style(NeedleShape::Arrow, NEEDLE, 0.8, 2)
+            .clear_threshold_zones()
             .add_threshold_zone(0.0, 30.0 * factor, Rgb565::GREEN)
             .add_threshold_zone(70.0 * factor, 100.0 * factor, Rgb565::RED)
             .build()
@@ -759,7 +759,7 @@ mod gauge {
         draw: |a, f, t| draw(GaugeType::FullCircle, 25, a, f, t),
     }];
 
-    /// Only the needle's pixels: the arcs hold the default zones.
+    /// Only the needle's pixels.
     fn check_needle_scaling(cases: &[Case]) {
         for case in cases {
             let area = viewport(POSITIONS[0], SIZES[0]);
@@ -797,7 +797,6 @@ mod gauge {
             }
 
             #[test]
-            #[ignore = "the default threshold zones stay at 0..100 whatever the value range"]
             fn scaling_y() {
                 check_scaling($cases, &SIZES);
             }
@@ -1061,7 +1060,7 @@ mod zero_margins {
         }
 
         #[test]
-        #[ignore = "strokes wider than one pixel are not clipped to the viewport (ROBUSTNESS R2)"]
+        #[ignore = "line chart strokes wider than one pixel are not clipped to the viewport (ROBUSTNESS R2)"]
         fn containment_of_wide_lines() {
             const CASES: &[Case] = &[Case {
                 name: "line, width 3",
@@ -1071,7 +1070,7 @@ mod zero_margins {
         }
 
         #[test]
-        #[ignore = "line and curve markers are not clipped to the viewport (ROBUSTNESS R2)"]
+        #[ignore = "line chart markers are not clipped to the viewport (ROBUSTNESS R2)"]
         fn containment_of_markers() {
             const CASES: &[Case] = &[
                 Case {
@@ -1158,7 +1157,7 @@ mod zero_margins {
 
     #[cfg(feature = "stacked-lines")]
     #[test]
-    #[ignore = "stacked line fills one row below the plot area and does not clip its outline"]
+    #[ignore = "a stacked line outline of width 2 is not clipped to the viewport (ROBUSTNESS R2)"]
     fn containment_of_stacked_lines() {
         use embedded_charts::chart::AnimatedStackedLineChart;
         fn stacked(width: u32, area: Rectangle, factor: f32, target: &mut Recorder) -> bool {

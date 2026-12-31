@@ -46,7 +46,7 @@ const BAR: Rgb565 = Rgb565::new(6, 0, 0);
 const TICK_LENGTH: u32 = 3;
 
 /// (x range, y range): from zero, all negative, across zero, away from zero,
-/// two pairs narrower than the tick generator copes with (see
+/// two pairs with steps below 1 (see
 /// [`narrow_ranges_have_several_ticks_inside_them`]) and one with fractional
 /// ends but wide enough to have ticks.
 const RANGES: [((f32, f32), (f32, f32)); 7] = [
@@ -569,7 +569,6 @@ fn whole_number_step_has_ticks_on_both_plot_ends() {
 }
 
 #[test]
-#[ignore = "nice_decade_step drops the power of ten when it is negative, so a step of 0.5 becomes 5 and such a range gets one tick or none (src/axes/traits.rs:221)"]
 fn narrow_ranges_have_several_ticks_inside_them() {
     for (min, max) in [(0.25, 1.75), (-0.5, 0.5), (0.0, 1.0), (0.1, 0.9)] {
         let (_, columns) = tick_columns(min, max);
