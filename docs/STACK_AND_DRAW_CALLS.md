@@ -162,6 +162,8 @@ output of `scripts/stack_usage_charts.sh` at 2b6b86e (exit 0; QEMU 8.2.2,
 the `floating-point` column under "Stack use under the other math backends"
 (45900f2). `boxplot5` reads 592 B against 568 B there: 45f3ab5 came later and
 its message gives that step.
+A run at 545236e (same QEMU, backend and rustc) gave the same value for every
+row of the table below.
 
 | Scenario | peak (bytes) |
 |---|---:|
@@ -1431,18 +1433,68 @@ and `z`), 656 to 716 B less for the legend and 632 to 696 B less for the axes.
 | smaller `CompactLegendBuilder` | 6d44081 | -484 to -320 |
 | axis label power-of-ten stepping | f4db5fe | +12 to +20 |
 
-**Current sizes.** `scripts/flash_size_check.sh` at 2b6b86e, rustc 1.101.0
-(exit 0). Unlike the figures above, these are whole programs: `.text` +
-`.rodata` + `.data` in bytes with an empty program subtracted, and the second
-target is `thumbv7em-none-eabihf`. Do not subtract one set from the other. The
-script's header describes the programs.
+**Current sizes.** `scripts/flash_size_check.sh` at 545236e, rustc 1.101.0
+(4fe83d837 2026-12-22), `thumbv6m-none-eabi` and `thumbv7em-none-eabihf` at
+opt-level `s` and `z` (exit 0). Unlike the figures above, these are whole
+programs: `.text` + `.rodata` + `.data` in bytes at link time, with an empty
+program (80 B on thumbv6m, 108 B on thumbv7em) subtracted. They are not
+measurements on a board. Do not subtract one set from the other. The script's
+header describes the programs.
 
 | Program | thumbv6m `s` | thumbv6m `z` | thumbv7em `s` | thumbv7em `z` |
 |---|---:|---:|---:|---:|
+| `line` | 6740 | 6928 | 4352 | 4784 |
+| `line-twice` | 31204 | 29572 | 26540 | 25360 |
 | `line-axes` | 16372 | 17096 | 12672 | 13556 |
+| `scatter` | 5376 | 32320 | 3408 | 28576 |
+| `line-scatter` | 9824 | 37592 | 7144 | 33832 |
+| `curve` | 10028 | 11596 | 7296 | 8696 |
+| `gauge` | 16216 | 16004 | 12724 | 12700 |
 | `legend` | 9260 | 9264 | 8888 | 9792 |
 | `compact-legend` | 8972 | 8852 | 8584 | 9596 |
-| `gauge` | 16216 | 16004 | 12724 | 12700 |
+
+**Curve, gauge, labels and legends, before and after.** Each figure, "before"
+included, comes from a run of the script as it is at 545236e on the source of
+the commit named, with the same compiler, targets and opt-levels. Commit
+messages give somewhat different figures where they were measured on another
+base. Each row compares the two ends of one step, so do not expect one row's
+"after" to equal the next row's "before": other commits landed in between.
+
+| Program, change (commits), source before -> after | thumbv6m `s` | thumbv6m `z` | thumbv7em `s` | thumbv7em `z` |
+|---|---:|---:|---:|---:|
+| `curve`: one-point path, settings by value, plain copy (3e8baa3, 846409d, 87092cd), 174ca99 -> 87092cd | 33264 -> 10028 | 30956 -> 11596 | 28624 -> 7296 | 26780 -> 8696 |
+| `gauge`: shared trigonometry, run merging, angle formula (da6b091, 4c41247, 20923c4), 294a599 -> 20923c4 | 16480 -> 16108 | 16012 -> 15888 | 12960 -> 12648 | 12724 -> 12596 |
+| `gauge`: twice as many arc points (a66938b), 1d43f45 -> a66938b | 16108 -> 16216 | 15888 -> 16004 | 12648 -> 12724 | 12596 -> 12700 |
+| `line-axes`: glyph row table (81d4f24), 1a99c2b -> 81d4f24 | 16524 -> 16684 | 17232 -> 17400 | 12880 -> 12956 | 13760 -> 13824 |
+| `line-axes`: character count (25e5237; b59bb10 leaves it unchanged), 65affa3 -> 25e5237 | 16732 -> 16372 | 17472 -> 17096 | 13012 -> 12672 | 13852 -> 13556 |
+| `legend`: glyph row table (81d4f24), 1a99c2b -> 81d4f24 | 9952 -> 9548 | 10040 -> 10004 | 9616 -> 9332 | 10844 -> 10676 |
+| `legend`: one marker row loop, character count (b59bb10, 25e5237), 65affa3 -> 25e5237 | 9548 -> 9260 | 10004 -> 9264 | 9332 -> 8888 | 10676 -> 9792 |
+
+bfbea6f also changed the gauge, under `integer-math` only; the script's
+programs use `floating-point`. Its message gives the gauge program with
+`integer-math` as 20736 -> 17040 B (thumbv6m `s`), 20532 -> 16768 (thumbv6m
+`z`), 17432 -> 13340 (thumbv7em `s`) and 17224 -> 13316 (thumbv7em `z`).
+
+**Programs with several charts.** The figures in these two items are from
+commit messages and were not re-measured; the programs are temporary ones, not
+those of the script.
+
+- *Curves (87092cd).* A chart without axes, grid, area fill or markers gets its
+  own copy of the drawing code. A program that also draws a curve with one of
+  these options links both copies. The saving from the three curve commits
+  then mostly disappears, and at `z` the program can be larger than before
+  them. On thumbv6m, `s` / `z`, parent of 87092cd -> 87092cd:
+  a curve with axes, grid and markers plus a default curve 31188 -> 31320 /
+  29984 -> 32396 B (before all three: 33776 / 31712). Two default curves
+  30884 -> 10392 / 29616 -> 31548 B, and a line chart plus a default curve
+  30364 -> 11216 / 37400 -> 38572 B. So at `z` the saving is for a program
+  whose only line or curve chart is one plain curve; at `s` it also held for
+  the two plain cases measured.
+- *Labels and a pie title (81d4f24).* The pie chart draws its title from the
+  font itself, so a program that also has legend labels carries both the font
+  and the glyph row table. A pie chart with a title and a three-entry legend
+  went from 20024 to 20720 B (thumbv6m `s`), 19740 to 20504 (thumbv6m `z`),
+  17256 to 17932 (thumbv7em `s`) and 17172 to 17824 (thumbv7em `z`).
 
 ### Regression check: each feature alone for thumbv6m (no alloc)
 
