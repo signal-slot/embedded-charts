@@ -569,7 +569,7 @@ impl ScaleTransform for LogarithmicScale {
 /// Powers are multiplied out in `f64`, not taken from the maths backend. So
 /// every backend gives the same ticks, and powers of ten are the `f32` nearest
 /// to them.
-struct LogPowers {
+pub(crate) struct LogPowers {
     /// Above 1; a base below 1 has the same powers as its reciprocal
     base: f64,
     min: f32,
@@ -581,7 +581,7 @@ struct LogPowers {
 
 impl LogPowers {
     /// `base` must be positive and not 1, and `0 < min <= max`.
-    fn new(base: f32, min: f32, max: f32) -> Self {
+    pub(crate) fn new(base: f32, min: f32, max: f32) -> Self {
         let base = f64::from(base);
         let base = if base < 1.0 { 1.0 / base } else { base };
         let max = max.min(f32::MAX);
@@ -652,7 +652,7 @@ impl LogPowers {
 
     /// At most `limit` powers, evenly spread: every power if they fit,
     /// otherwise those whose exponent is a multiple of 2, 3, ...
-    fn thinned(&self, limit: usize) -> impl Iterator<Item = f32> + '_ {
+    pub(crate) fn thinned(&self, limit: usize) -> impl Iterator<Item = f32> + '_ {
         // The exponents of a base close to 1 can be more than `i32::MAX` apart
         let stride = self.last.abs_diff(self.first) / limit.clamp(1, 32) as u32 + 1;
         let start = self.first + (-self.first).rem_euclid(stride as i32);

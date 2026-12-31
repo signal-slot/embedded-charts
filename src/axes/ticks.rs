@@ -1,10 +1,11 @@
 //! Tick generation algorithms for axes.
 
+use crate::axes::scale::LogPowers;
 use crate::axes::traits::{
     distance, format_short, nice_decade_step, AxisValue, StepDigits, Tick, TickGenerator,
     EXACT_NUMBERS, NO_NUMBER,
 };
-use crate::math::{floor_f32, Math, NumericConversion};
+use crate::math::floor_f32;
 use heapless::Vec;
 
 /// Linear tick generator that creates evenly spaced ticks
@@ -577,56 +578,30 @@ impl TickGenerator<f32> for LogTickGenerator {
     fn generate_ticks(&self, min: f32, max: f32, max_ticks: usize) -> Vec<Tick<f32>, 32> {
         let mut ticks = Vec::new();
 
-        if min <= 0.0 || max <= 0.0 {
-            return ticks; // Logarithmic scale requires positive values
+        // Logarithmic scales need positive values; the comparisons are false
+        // for NaN
+        if !(min > 0.0 && min.is_finite() && min <= max) || max_ticks == 0 {
+            return ticks;
         }
 
-        let min_num = min.to_number();
-        let max_num = max.to_number();
-        let base_num = self.base.to_number();
+        // The rule of `LogarithmicScale::get_ticks`: the same powers with
+        // every maths backend, thinned over the whole range if necessary
+        for value in LogPowers::new(self.base, min, max).thinned(max_ticks.min(32)) {
+            let label = if (1000.0..1.0e11).contains(&value) {
+                let mut label = ((value / 1000.0) as i32).format();
+                let _ = label.push('k');
+                label
+            } else if (1.0..1000.0).contains(&value) {
+                (value as i32).format()
+            } else {
+                format_short(value)
+            };
 
-        // The quotients are formed in f32: under the integer backend a
-        // `Number` divided by a `Number` loses its scale.
-        let ln_base = f32::from_number(Math::ln(base_num));
-        let log_min = f32::from_number(Math::ln(min_num)) / ln_base;
-        let log_max = f32::from_number(Math::ln(max_num)) / ln_base;
-
-        // The base is at least 2, so powers outside -150..=130 are 0 or
-        // infinite in f32; clamping bounds the loop for a range such as
-        // `MIN_POSITIVE..MAX` or an infinite logarithm.
-        const POWER_LIMIT: i32 = 150;
-        let start_power = (floor_f32(log_min) as i32).clamp(-POWER_LIMIT, POWER_LIMIT);
-        let end_power = (-floor_f32(-log_max) as i32).clamp(-POWER_LIMIT, POWER_LIMIT);
-
-        for power in start_power..=end_power {
-            if ticks.len() >= max_ticks.min(32) {
-                break;
-            }
-
-            let power_num = (power as f32).to_number();
-            let value_num = Math::pow(base_num, power_num);
-            let value = f32::from_number(value_num);
-            if value > max {
-                // Powers only grow from here
-                break;
-            }
-            if value >= min && value <= max {
-                let label = if (1000.0..1.0e11).contains(&value) {
-                    let mut label = ((value / 1000.0) as i32).format();
-                    let _ = label.push('k');
-                    label
-                } else if (1.0..1000.0).contains(&value) {
-                    (value as i32).format()
-                } else {
-                    format_short(value)
-                };
-
-                let _ = ticks.push(Tick {
-                    value,
-                    is_major: true,
-                    label: Some(label),
-                });
-            }
+            let _ = ticks.push(Tick {
+                value,
+                is_major: true,
+                label: Some(label),
+            });
         }
 
         ticks
@@ -650,6 +625,7 @@ impl Default for LogTickGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::{Math, NumericConversion};
 
     #[test]
     fn test_linear_tick_generator() {

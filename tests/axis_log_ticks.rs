@@ -4,6 +4,7 @@
 use embedded_charts::axes::scale::{
     AxisScale, AxisScaleType, LogarithmicScale, ScaleConfig, ScaleTransform,
 };
+use embedded_charts::axes::{traits::TickGenerator, LogTickGenerator};
 
 const E: f32 = core::f32::consts::E;
 
@@ -227,5 +228,49 @@ fn a_base_next_to_one_and_a_short_range_have_at_most_16_ticks() {
             assert!(ticks.windows(2).all(|w| w[0] < w[1]), "{ticks:?}");
             assert!(ticks.iter().all(|t| (start..=max).contains(t)));
         }
+    }
+}
+
+/// `LogTickGenerator` places its ticks by the same rule.
+#[test]
+fn the_tick_generator_agrees_with_the_scale() {
+    let generated = |base, min, max, count| -> Vec<f32> {
+        LogTickGenerator::with_base(base)
+            .generate_ticks(min, max, count)
+            .iter()
+            .map(|tick| tick.value)
+            .collect()
+    };
+    for (base, min, max) in [
+        (10.0, 0.001, 1000.0),
+        (10.0, 100.0, 1e6),
+        (10.0, 1e-9, 1e9),
+        (E, 0.01, 100.0),
+        (2.0, f32::from_bits(1), f32::MAX),
+    ] {
+        assert_eq!(generated(base, min, max, 16), ticks(base, min, max));
+    }
+    assert_eq!(generated(10.0, 1.0, 1e6, 4), [1.0, 1e2, 1e4, 1e6]);
+    assert_eq!(generated(10.0, 1e-45, 1.0, 32).last(), Some(&1.0));
+    assert_eq!(generated(10.0, 1e37, f32::INFINITY, 32), [1e37, 1e38]);
+    for (min, max, count) in [
+        (1.0, 100.0, 0),
+        (100.0, 1.0, 9),
+        (0.0, 10.0, 9),
+        (f32::NAN, 10.0, 9),
+        (1.0, f32::NAN, 9),
+        (f32::INFINITY, f32::INFINITY, 9),
+    ] {
+        assert!(generated(10.0, min, max, count).is_empty());
+    }
+}
+
+/// The lower limit is a tick even where the maths backend rounds it.
+#[test]
+fn a_base_10_scale_keeps_the_tick_at_its_lower_limit() {
+    for (min, max) in [(0.1, 1.0), (0.1, 0.3), (0.001, 0.02)] {
+        let scale = LogarithmicScale::base10(ScaleConfig::new(min, max)).unwrap();
+        let ticks = scale.get_ticks(10).unwrap();
+        assert_eq!(ticks.first(), Some(&min), "{min}..{max}: {ticks:?}");
     }
 }
