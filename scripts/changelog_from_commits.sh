@@ -173,6 +173,23 @@ gather() {
         return substr(s, 1, 1) == substr(mark, 1, 1) && length(s) >= length(mark)
     }
 
+    # Follows HTML comments through line s, which starts inside one if open
+    # is 1. Returns 1 if a comment is open at its end.
+    # The same rule as in changelog_fragments.sh.
+    function comment_after(s, open,    found) {
+        while (1) {
+            if (open) {
+                if (!(found = index(s, "-->"))) return 1
+                s = substr(s, found + 3)
+                open = 0
+            }
+            if (!match(s, /``[^`]*``|`[^`]*`|<!--/)) return 0
+            open = substr(s, RSTART, 1) == "<"
+            # Two characters of "<!--" stay, so that "<!-->" closes itself.
+            s = substr(s, RSTART + (open ? 2 : RLENGTH))
+        }
+    }
+
     # Looks for bold text at the start of entry line s, also after a prefix such
     # as "perf: ". If it ends in s, returns 1 and sets bold_from and bold_to to
     # its first character and to the closing mark. If it does not, returns -1.
@@ -484,10 +501,14 @@ gather() {
 
     # docs/CHANGELOG.md: the titles in [Unreleased].
     !part {
+        # What an HTML comment hides is no entry and no heading.
+        if (comment) { comment = comment_after($0, 1); next }
         if (fence != "") { if (closes($0, fence)) fence = ""; next }
         if (/^##?([ \t]|$)/) unreleased = /^## \[Unreleased\][ \t]*$/ && !past++
         else if (unreleased && /^- / && !((t = title($0)) in listed)) listed[t] = FNR
         fence = fence_mark($0)
+        # The line that opens a code block opens no comment.
+        if (fence == "") comment = comment_after($0, 0)
         next
     }
 
