@@ -16,6 +16,19 @@ weekly=${CI_WEEKLY:-0}
 [ "$(date -u +%u)" = 1 ] && weekly=1
 [ "$weekly" = true ] && weekly=1
 
+# Disk (docs/CI.md): all checks run on one machine's disk, so none writes what
+# it does not use (debug information, incremental data), and what no later
+# check can reuse is removed after it, also when it failed.
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+
+# drop_crate_builds [+TOOLCHAIN]: removes this crate's libraries, test programs
+# and examples from ./target and keeps the dependencies. Another feature set or
+# compiler builds them anew. TOOLCHAIN is the one that built them.
+drop_crate_builds() {
+    cargo "$@" clean -p embedded-charts
+    cargo "$@" clean -p embedded-charts --release # not covered by the line above
+}
+
 setup() {
     need_toolchain stable rustfmt clippy llvm-tools
     need_targets stable thumbv6m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabi riscv32imac-unknown-none-elf
@@ -300,9 +313,13 @@ bench_memory_usage() {
     cargo tree --no-default-features --features "integer-math,minimal-memory" >>"$r"
 }
 
-# benchmarks.yml compile-time (cleans target/, so it runs last)
+# benchmarks.yml compile-time. It cleans between its builds, so it has a target
+# directory of its own: cleaning target/ would delete the reports. It measures
+# cargo's usual dev build, with debug information and incremental data.
 bench_compile_time() {
     local r="$CI_REPORTS/compile-time-report.md"
+    export CARGO_TARGET_DIR="$CI_ROOT/target/compile-time"
+    unset CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG
     printf '## Compile Time Analysis\n\n' >"$r"
     cargo clean
     echo "### Default features" >>"$r"
@@ -314,7 +331,7 @@ bench_compile_time() {
     printf '\n### All features\n' >>"$r"
     { time cargo build --all-features --timings; } 2>&1 | tee -a "$r"
     mkdir -p "$CI_REPORTS/cargo-timings"
-    cp target/cargo-timings/cargo-timing-*.html "$CI_REPORTS/cargo-timings/" 2>/dev/null || true
+    cp "$CARGO_TARGET_DIR"/cargo-timings/cargo-timing-*.html "$CI_REPORTS/cargo-timings/" 2>/dev/null || true
 }
 
 # Moved from the gate (2026-12-28): the longest checks, once a day.
@@ -333,46 +350,66 @@ check "setup: toolchains and packages" setup
 
 for f in "${FEATURE_COMBINATIONS[@]}"; do
     check "feature combination $f (ci.yml feature-combinations)" feature_combination "$f"
+    drop_crate_builds
 done
 check "examples (ci.yml examples)" examples
+drop_crate_builds
 check "math backends on no-std targets (ci.yml no-std-backends)" no_std_backends
 for b in libm-math fixed-point integer-math cordic-math; do
     check "math backend $b host tests (ci.yml backend-host-tests)" backend_host_test "$b"
+    drop_crate_builds
 done
 check "tests, beta (ci.yml test)" test_beta
+drop_crate_builds +beta
 check "tests, 1.88.0 (ci.yml test)" test_msrv
+drop_crate_builds +1.88.0
 check "feature sweep (features.yml feature-sweep)" feature_sweep
+rm -rf target/feature-sweep-build # not target/feature-sweep, the logs
 check "documentation (ci.yml docs)" docs
 check "tests, i686 (tests-32bit.yml)" tests_32bit
+rm -rf target/i686-unknown-linux-musl
 check "no-allocator guard scripts (no-alloc-guard.yml scripts)" no_alloc_guard_scripts
 for t in thumbv7m-none-eabi riscv32imc-unknown-none-elf; do
     check "no-allocator link $t (no-alloc-guard.yml extra-targets)" no_alloc_extra "$t"
 done
+rm -rf tests/no-alloc-link/target
 check "no-std scenarios, mps2-an385 against the host (tests/no-std-run)" no_std_an385
+rm -rf tests/no-std-run/target tests/no-std-run/an385/target
 for d in hardware/camera-check/compare hardware/camera-check/calibrate hardware/camera-check/render hardware/camera-check/combined-ref hardware/frdm-shield; do
     check "$d (camera-tools.yml)" camera_crate "$d"
+    rm -rf "$d/target"
 done
 check "security audit (security.yml)" security_audit
 check "cargo deny (security.yml)" cargo_deny
 check "supply chain report (security.yml)" supply_chain
 check "licence report (security.yml)" license_report
 check "coverage (ci.yml coverage)" coverage
+rm -rf target/llvm-cov-target
 
 if [ "$weekly" = 1 ]; then
     check "backend combinations (features.yml backend-combos)" backend_combos
+    rm -rf target/backend-combos
     for row in "${NO_STD_WEEKLY[@]}"; do
         check "${row%%|*} (no-std-weekly.yml)" no_std_weekly "$row"
+        rm -rf "${row%%|*}/target"
     done
     check "minimal dependency versions (minimal-versions.yml)" minimal_versions
+    rm -rf target/minimal-versions
     check "newest dependency versions (newest-versions.yml)" newest_versions
     check "beta compiler (next-rust.yml)" next_rust
+    drop_crate_builds +beta
     check "full benchmarks (benchmarks.yml benchmark-full)" bench_full
+    drop_crate_builds
     for f in "no_std,line,bar,minimal-memory" "basic-charts,integer-math" "std,basic-charts,floating-point" "std,basic-charts,advanced-charts,animations"; do
         check "memory benchmarks $f (benchmarks.yml memory-benchmarks)" bench_memory "$f"
+        drop_crate_builds
     done
     check "test timing (benchmarks.yml test-timing)" bench_test_timing
+    # not dropped here: the next check reuses its release builds
     check "memory usage analysis (benchmarks.yml memory-usage)" bench_memory_usage
+    drop_crate_builds
     check "compile time analysis (benchmarks.yml compile-time)" bench_compile_time
+    rm -rf target/compile-time
 else
     skip "weekly set" "not Monday; run with --weekly"
 fi

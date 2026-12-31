@@ -61,8 +61,27 @@ coverage (`lcov.info`, no upload).
 
 Weekly: the backend combinations, the no-std QEMU checks, the minimal and newest
 dependency versions, the beta compiler, and the benchmarks (full, memory,
-test timing, memory use, compile time; the compile time check cleans `target/`,
-so it runs last).
+test timing, memory use, compile time).
+
+### Disk use
+
+All checks of a run share one disk, and until 2026-12-31 the nightly filled it:
+nothing was removed, and each feature combination left 5 to 10 GiB of test
+programs that no later check uses. Now the nightly:
+
+- writes no debug information and no incremental data. A backtrace in a failed
+  test still names the functions, without files and lines; the panic message
+  keeps its file and line.
+- removes this crate's builds after each check that makes test programs or
+  examples (`cargo clean -p embedded-charts`), and keeps the dependencies.
+- removes the target directory of a check that has its own (the sweep, i686,
+  coverage, the guard, scenario, camera and weekly crates), but not the reports
+  in `target/ci-reports` and `target/feature-sweep`.
+
+A check added to `nightly.sh` should do the same. The compile time check cleans
+between its builds, so it uses `target/compile-time`; it keeps debug information
+and incremental data, because it measures an ordinary dev build. A local run
+removes these builds from your checkout too.
 
 ## Run them locally
 
