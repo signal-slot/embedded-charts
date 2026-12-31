@@ -130,7 +130,7 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        if !self.visible || !self.style.visibility.any_visible() {
+        if !self.visible || !self.style.visibility.shows(self.orientation) {
             return Ok(());
         }
 
@@ -301,7 +301,7 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        if !self.visible || !self.style.visibility.any_visible() {
+        if !self.visible || !self.style.visibility.shows(self.orientation) {
             return Ok(());
         }
 
@@ -367,7 +367,7 @@ where
         D: DrawTarget<Color = C>,
         A: crate::axes::traits::Axis<T, C>,
     {
-        if !self.visible || !self.style.visibility.any_visible() {
+        if !self.visible || !self.style.visibility.shows(self.orientation) {
             return Ok(());
         }
 
@@ -686,7 +686,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
     where
         D: DrawTarget<Color = C>,
     {
-        if !self.visible || !self.style.visibility.any_visible() {
+        if !self.visible || !self.style.visibility.shows(self.orientation) {
             return Ok(());
         }
 

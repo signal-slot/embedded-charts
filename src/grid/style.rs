@@ -1,5 +1,6 @@
 //! Grid styling configuration.
 
+use crate::grid::traits::GridOrientation;
 use crate::style::{LinePattern, LineStyle};
 use embedded_graphics::prelude::*;
 
@@ -63,12 +64,9 @@ pub struct GridLineStyle<C: PixelColor> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GridVisibility {
-    /// Horizontal grid lines flag. A grid does not match it against its own
-    /// orientation: it draws nothing if both this and [`vertical`](Self::vertical)
-    /// are off, or if [`major`](Self::major) is off.
+    /// Whether horizontal grid lines are visible
     pub horizontal: bool,
-    /// Vertical grid lines flag, with the same limit as
-    /// [`horizontal`](Self::horizontal)
+    /// Whether vertical grid lines are visible
     pub vertical: bool,
     /// Whether major grid lines are visible
     pub major: bool,
@@ -445,13 +443,13 @@ impl GridVisibility {
         }
     }
 
-    /// Set the [`horizontal`](Self::horizontal) flag
+    /// Set whether horizontal grid lines are visible
     pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
         self
     }
 
-    /// Set the [`vertical`](Self::vertical) flag
+    /// Set whether vertical grid lines are visible
     pub const fn with_vertical(mut self, vertical: bool) -> Self {
         self.vertical = vertical;
         self
@@ -500,9 +498,6 @@ impl GridVisibility {
     }
 
     /// Create visibility settings with `vertical` off and the other flags on
-    ///
-    /// A vertical grid with these settings still draws; see
-    /// [`horizontal`](Self::horizontal).
     pub const fn horizontal_only() -> Self {
         Self {
             horizontal: true,
@@ -513,9 +508,6 @@ impl GridVisibility {
     }
 
     /// Create visibility settings with `horizontal` off and the other flags on
-    ///
-    /// A horizontal grid with these settings still draws; see
-    /// [`horizontal`](Self::horizontal).
     pub const fn vertical_only() -> Self {
         Self {
             horizontal: false,
@@ -523,6 +515,15 @@ impl GridVisibility {
             major: true,
             minor: true,
         }
+    }
+
+    /// Check if any grid lines of this direction are visible
+    pub(crate) const fn shows(&self, orientation: GridOrientation) -> bool {
+        let direction = match orientation {
+            GridOrientation::Horizontal => self.horizontal,
+            GridOrientation::Vertical => self.vertical,
+        };
+        direction && (self.major || self.minor)
     }
 
     /// Check the flags: `horizontal` or `vertical`, and `major` or `minor`
