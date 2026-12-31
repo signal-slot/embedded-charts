@@ -127,11 +127,10 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
         let first = self.stops.first()?;
         let mut color = first.1;
         for &(pos, c) in self.stops.iter() {
-            if pos <= t {
-                color = c;
-            } else {
+            if pos > t {
                 break;
             }
+            color = c;
         }
         Some(color)
     }
@@ -181,7 +180,7 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
 
 fn clamp01(v: f32) -> f32 {
     // NaN fails both comparisons and is mapped to 0.
-    if v >= 1.0 {
+    if v > 1.0 {
         1.0
     } else if v > 0.0 {
         v
@@ -206,12 +205,14 @@ enum ValueScale {
 impl ValueScale {
     fn new(min: f32, max: f32) -> Self {
         let span = max - min;
-        if span.is_nan() || span <= 0.0 {
-            Self::Flat
-        } else if span.is_infinite() {
-            Self::Wide { min, max }
+        if span > 0.0 {
+            if span.is_finite() {
+                Self::Finite { min, span }
+            } else {
+                Self::Wide { min, max }
+            }
         } else {
-            Self::Finite { min, span }
+            Self::Flat
         }
     }
 
@@ -301,8 +302,9 @@ impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
             .copied()
             .filter(|v| v.is_finite())
             .fold(None, |m, v| match m {
-                Some(x) if x <= v => Some(x),
-                _ => Some(v),
+                Some(x) if x > v => Some(v),
+                None => Some(v),
+                least => least,
             })
     }
 
@@ -316,8 +318,9 @@ impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
             .copied()
             .filter(|v| v.is_finite())
             .fold(None, |m, v| match m {
-                Some(x) if x >= v => Some(x),
-                _ => Some(v),
+                Some(x) if v > x => Some(v),
+                None => Some(v),
+                most => most,
             })
     }
 }
@@ -525,8 +528,14 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
             let area = Rectangle::new(Point::new(ox as i32, oy as i32), size);
             Some((area, color, width))
         });
-        for (row, cells) in data.cells.iter().enumerate() {
-            for (col, &value) in cells.iter().enumerate() {
+        let mut next_y = oy;
+        for cells in data.cells.iter() {
+            let y = next_y;
+            next_y += step_y;
+            let mut next_x = ox;
+            for &value in cells.iter() {
+                let x = next_x;
+                next_x += step_x;
                 if value.is_nan() {
                     continue;
                 }
@@ -537,8 +546,6 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
                 // i64 position; skip cells that do not fit the i32 plane.
                 // A side above i32::MAX is skipped too: displays add it to
                 // the corner in i32.
-                let x = ox + col as i64 * step_x;
-                let y = oy + row as i64 * step_y;
                 let fits = |v: i64, len: u32| {
                     len <= i32::MAX as u32
                         && v >= i32::MIN as i64
@@ -773,16 +780,21 @@ fn draw_border_lines<D: DrawTarget>(
         let start = edge.saturating_sub(width);
         (start, (edge + width).min(len) - start)
     };
-    for row in 0..=size.height / cell.height {
-        let (y, height) = span(row * cell.height, size.height);
+    // Steps instead of a division, which Cortex-M0 does in software.
+    let mut edge = 0;
+    while edge <= size.height {
+        let (y, height) = span(edge, size.height);
+        edge += cell.height;
         let line = Rectangle::new(
             area.top_left + Size::new(0, y),
             Size::new(size.width, height),
         );
         target.fill_solid(&line, color)?;
     }
-    for col in 0..=size.width / cell.width {
-        let (x, line_width) = span(col * cell.width, size.width);
+    let mut edge = 0;
+    while edge <= size.width {
+        let (x, line_width) = span(edge, size.width);
+        edge += cell.width;
         let line = Rectangle::new(
             area.top_left + Size::new(x, width),
             Size::new(line_width, size.height - 2 * width),
