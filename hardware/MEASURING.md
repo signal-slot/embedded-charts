@@ -80,7 +80,8 @@ progress**: the UART FIFO is 128 bytes and is not read until `END`.
 > log against the host, use chart-bench's `draw=` (and, on the FRDM, `fnv=`
 > and `lit=`) with `hardware/run.sh check <board> <log>`, which compares it
 > with `cargo run -q --manifest-path hardware/chart-bench/Cargo.toml
-> --example reference -- <board>`.
+> --example reference -- <board>`. For the `RUN scn=...` lines of this
+> protocol, see "Checking the log against the host" in section 3.
 
 Common commands (both boards): `help`, `list`, `scn <name>`,
 `opt <name> <value>`, `run <n>` with n in 1..=1000 (a bare number; `run kind=...`
@@ -104,7 +105,7 @@ Scenarios on the FRDM (128x64 `BinaryColor`): `line` (32 points), `bar`
 (256 inputs each), `k_line` (16 segments), `k_rect` (8 rects).
 
 Scenarios on the M5 (320x240 `Rgb565`): `line` (48 points), `bar` (6 bars,
-`Fixed(12)`), `pie` (5 slices, radius 50), `k_sqrt`, `k_sin`, `k_cos`
+`Fixed(16)`), `pie` (5 slices, radius 50), `k_sqrt`, `k_sin`, `k_cos`
 (2048 inputs each), `k_line` (64 lines), `k_rect` (32 rects). The M5 charts
 differ in size from the FRDM ones: do not compare absolute numbers across boards,
 compare the gain of each switch.
@@ -135,6 +136,14 @@ friends are measured only on the M5 (`renderer=tft`).
 | `opt renderer` | `none` (default) \| `tft` | `k_line`, `k_rect` | `tft` = `TFTRenderer` over embedded-graphics; `none` = platform/math path | `us` and fnv against `renderer=none` at `platform=math` (`opt platform` does not act on `tft`) |
 
 In RUN lines `platform=-` / `renderer=-` means the switch did not apply.
+
+**A matching checksum does not show that a switch took effect.** For `k_line`
+and `k_rect` the host expects the same `fnv` (and, on the FRDM, `lit`) from
+every variant: `off` and `on` on the FRDM; `native`, `generic`, `math` and
+`renderer=tft` on the M5. A match therefore says that the output is the expected
+one, not which code drew it. The `line=`, `rect=`, `platform=` and `renderer=`
+fields of the `RUN` line only repeat the settings. Check that the `OK opt` reply
+and these fields show what you meant to measure.
 
 ### What must match (host-derived findings, not board data)
 
@@ -316,6 +325,49 @@ firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
 are back at their defaults) and repeat the block. `hardware/run.sh` prints the
 `PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`.
 
+### Checking the log against the host
+
+`hardware/kernel-reference` is a host program that compares the `RUN scn=...`
+lines of a saved log (kernels and charts) with what the host computes. Run it on
+each board's log after the session, before you use the numbers, and again after
+any rerun. It needs no board. Use a checkout of the same commit as the flashed
+firmware, built with the default `floating-point` backend. It takes one board
+and one log at a time:
+
+```sh
+cd hardware/kernel-reference
+cargo run --release -- frdm-mcxa153 check frdm.log
+cargo run --release -- m5stack-core-basic check m5.log
+cargo run --release -- --help
+```
+
+(`frdm.log` and `m5.log` stand for the paths of your logs.)
+
+It fails on `ERR`, `PANIC` and `HARDFAULT` lines, on a block with lost runs (no
+`END n=<n>`, another number of `RUN` lines or a gap in `i=`), and on a scenario
+or switch value of section 3 that the log does not contain. An `ERR` that
+answered a mistyped command fails it too: you decide what that means. For a log
+of only part of the session, add `--partial`:
+
+```sh
+cargo run --release -- frdm-mcxa153 check --partial frdm.log
+```
+
+`--partial` still lists the `MISSING` scenarios, but they no longer fail the
+check. Everything else still does.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | at least one line matches and nothing is wrong |
+| 1 | a `DIFF`, `NOREF`, `FAULT`, `BADRUN` or `BLOCK`, a `MISSING` without `--partial`, or no line matches |
+| 2 | wrong usage, or the log cannot be read |
+
+A `DIFF` gives exit code 1 even where "What must match" (section 2) does not ask
+for equality; the line then says so. The exit code does not say that a block has
+enough runs (`hardware/measure-tables.sh` decides that), or that a result is
+accurate. See [kernel-reference/README.md](kernel-reference/README.md) for each
+line it prints.
+
 ## 4. Tables to fill in
 
 Per row: N is the number of runs kept (after dropping `i=0`). Take median and
@@ -433,6 +485,25 @@ is 1 in both cases. Read "Log notes" in the output.
 - `remove`: the gain is too small or within the spread, or a checksum that must
   match exactly differs (then: fix before keeping).
 - `not enough data`: a block it needs is missing or refused. Rerun it.
+
+**A `keep` with a note is no proof of correct output.** This holds for the
+per-board lines and for the "Both boards" lines, which repeat the notes:
+
+- `fnv hashes result bits, correctness is not decided by the log` (`sqrt`,
+  `sin`, `cos`): the result rests on timing alone. Run the kernel reference check
+  (section 3): a `MATCH` says that the board computed what the host computed. It
+  says nothing about accuracy, for which run the host tests of the platform
+  kernels, `cargo test --lib kernel_tests` in the repository root. They run on
+  the host, not on the board. For `k_sqrt` on the M5, see also "Core Basic
+  platform comparison" (section 2).
+- `M5 fnv differs, not a failure by itself: check the pixels (1 px allowed)`
+  (`line`, `rect`; the per-board line says `fnv differs` and gives both
+  values): compare the pixels of `platform=native` with those of
+  `platform=math`, at most 1 px apart per primitive. The log does not hold the
+  pixels, the M5 does not draw these kernels on the panel with `renderer=none`,
+  and no script here compares them (`hardware/m5stack-pixels` compares the
+  charts only). Until you have compared them by some other means, record the
+  correctness as unproven.
 
 **How the script reads this guide:**
 
