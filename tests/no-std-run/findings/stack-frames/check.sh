@@ -94,7 +94,8 @@ skipped=
 if "$riscv" -machine help 2>/dev/null | grep '^virt ' >/dev/null; then
     machines+=(riscv)
 else
-    skipped="SKIPPED riscv32imac: $riscv does not run or has no virt machine (Debian/Ubuntu: qemu-system-misc)"
+    skipped="SKIPPED riscv32imac: $riscv does not run or has no virt machine (Debian/Ubuntu: qemu-system-riscv,"
+    skipped+=" before 26.04 qemu-system-misc)"
     echo "$skipped"
 fi
 

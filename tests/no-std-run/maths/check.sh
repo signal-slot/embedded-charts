@@ -92,11 +92,41 @@ fi
 qemu_timeout=${QEMU_TIMEOUT:-60}
 [[ $qemu_timeout =~ ^[1-9][0-9]*$ ]] || die "QEMU_TIMEOUT must be whole seconds"
 qemu_arm=$(command -v qemu-system-arm) || die "qemu-system-arm not found"
-qemu_riscv=${QEMU_RISCV32:-$(command -v qemu-system-riscv32 || true)}
-if [ -z "$qemu_riscv" ] && [ -n "${CONNECTED_DEPS_DIR:-}" ]; then
-    qemu_riscv=$CONNECTED_DEPS_DIR/qemu-system-misc/usr/bin/qemu-system-riscv32
-fi
-[ -x "$qemu_riscv" ] || die "qemu-system-riscv32 not found; README.md says how to get it"
+# qemu-system-riscv32 is looked for in the same way by every check: the
+# variable, then PATH, then a copy unpacked under $CONNECTED_DEPS_DIR (target/
+# without it). One counts only if it runs and has the virt machine.
+qemu_works() { "$@" -machine help 2>/dev/null | grep '^virt ' >/dev/null; }
+
+# use_unpacked <root>: QEMU_RISCV runs the program that was unpacked there.
+use_unpacked() {
+    local root=$1 libs
+    [ -x "$root/usr/bin/qemu-system-riscv32" ] || return 1
+    libs=$root/usr/lib/$(uname -m)-linux-gnu:$root/lib/$(uname -m)-linux-gnu
+    QEMU_RISCV=(env "LD_LIBRARY_PATH=$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        "$root/usr/bin/qemu-system-riscv32")
+    qemu_works "${QEMU_RISCV[@]}"
+}
+
+find_riscv() {
+    local deps=${CONNECTED_DEPS_DIR:-$PWD/target} root
+    local name=QEMU_RISCV32 other=QEMU_SYSTEM_RISCV32
+    [ -n "${!name:-}" ] || name=$other
+    if [ -n "${!name:-}" ]; then
+        QEMU_RISCV=("${!name}")
+        qemu_works "${QEMU_RISCV[@]}" ||
+            die "\$$name (${!name}) does not run or has no virt machine"
+        return
+    fi
+    QEMU_RISCV=(qemu-system-riscv32)
+    if qemu_works "${QEMU_RISCV[@]}"; then return; fi
+    # qemu-riscv32 is where checks unpack it; the others are older places.
+    for root in "$deps"/{qemu-riscv32/root,qemu-riscv/root,qemu-system-misc,qemu-system-misc/root}; do
+        if use_unpacked "$root"; then return; fi
+    done
+    die "no usable qemu-system-riscv32. Install it (Debian/Ubuntu: qemu-system-riscv," \
+        "before 26.04 qemu-system-misc) or set QEMU_RISCV32; see README.md"
+}
+find_riscv
 
 # Backends at once: one per core, and 1.5 GiB of free memory for each.
 cores=$(nproc)
@@ -145,7 +175,7 @@ run() {
                 -semihosting-config "enable=on,target=native" -kernel "$program")
             ;;
         riscv32-virt)
-            command=("$qemu_riscv" -machine virt -bios none -display none
+            command=("${QEMU_RISCV[@]}" -machine virt -bios none -display none
                 -monitor none -serial stdio -kernel "$program")
             ;;
     esac
@@ -360,7 +390,7 @@ expect() {
     [ "$profile" != dev ] || args=(--dev)
     (
         cd "$tree/tests/no-std-run" &&
-            env -u CARGO_TARGET_DIR QEMU_RISCV32="$qemu_riscv" "$@" \
+            env -u CARGO_TARGET_DIR CONNECTED_DEPS_DIR="${CONNECTED_DEPS_DIR:-$PWD/target}" "$@" \
                 bash maths/check.sh "${args[@]}" integer-math
     ) >"$out" 2>&1 || code=$?
     if [[ " $statuses " == *" $code "* ]] && grep -qE "$want" "$out"; then

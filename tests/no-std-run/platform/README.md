@@ -27,14 +27,15 @@ on-board result, and emulator times are not measurements.
 ## What is needed
 
 The three Rust targets, `qemu-system-arm` and `qemu-system-riscv32`. On Ubuntu
-the last is in `qemu-system-misc`; without root, unpack it, and `check.sh`
+26.04 the last is in `qemu-system-riscv`, on older releases such as 24.04 in
+`qemu-system-misc`; without root, unpack it, and `check.sh`
 finds it through `CONNECTED_DEPS_DIR` (or set `QEMU_SYSTEM_RISCV32`):
 
 ```bash
 mkdir -p "$CONNECTED_DEPS_DIR/qemu-system-misc/pkg"
 cd "$CONNECTED_DEPS_DIR/qemu-system-misc/pkg"
-apt-get download qemu-system-misc
-dpkg -x qemu-system-misc_*.deb ../root
+apt-get download qemu-system-riscv || apt-get download qemu-system-misc
+dpkg -x qemu-system-*.deb ../root
 ```
 
 Without it `check.sh` builds the RISC-V image, says it was not run, and fails.

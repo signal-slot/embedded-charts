@@ -81,27 +81,86 @@ limit=${QEMU_TIMEOUT:-60}
 
 # ---------------------------------------------------------------------- QEMU
 
-# Ubuntu's package, unpacked without root.
-qemu_dir=${CONNECTED_DEPS_DIR:-$PWD/target}/qemu-system-misc
+qemu_arm=$(command -v qemu-system-arm) || die "qemu-system-arm not found"
+# qemu-system-riscv32 is looked for in the same way by every check: the
+# variable, then PATH, then a copy unpacked under $CONNECTED_DEPS_DIR (target/
+# without it). One counts only if it runs and has the virt machine.
+qemu_works() { "$@" -machine help 2>/dev/null | grep '^virt ' >/dev/null; }
 
-fetch_qemu() {
-    local new
-    echo "unpacking qemu-system-misc into $qemu_dir" >&2
-    mkdir -p "$(dirname "$qemu_dir")"
-    new=$(mktemp -d "$qemu_dir.XXXXXX")
-    (cd "$new" && apt-get download qemu-system-misc) >&2 &&
-        dpkg-deb -x "$new"/qemu-system-misc_*.deb "$new/root" &&
-        mv -T "$new/root" "$qemu_dir" &&
-        rm -rf "${new:?}"
+# use_unpacked <root>: QEMU_RISCV runs the program that was unpacked there.
+use_unpacked() {
+    local root=$1 libs
+    [ -x "$root/usr/bin/qemu-system-riscv32" ] || return 1
+    libs=$root/usr/lib/$(uname -m)-linux-gnu:$root/lib/$(uname -m)-linux-gnu
+    QEMU_RISCV=(env "LD_LIBRARY_PATH=$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        "$root/usr/bin/qemu-system-riscv32")
+    qemu_works "${QEMU_RISCV[@]}"
 }
 
-qemu_arm=$(command -v qemu-system-arm) || die "qemu-system-arm not found"
-qemu_riscv=${QEMU_RISCV32:-$(command -v qemu-system-riscv32 || true)}
-if [ -z "$qemu_riscv" ]; then
-    qemu_riscv=$qemu_dir/usr/bin/qemu-system-riscv32
-    [ -x "$qemu_riscv" ] || fetch_qemu || die "cannot get qemu-system-riscv32"
-fi
-"$qemu_riscv" --version >/dev/null || die "$qemu_riscv does not run"
+# fetch_qemu <directory> <package> [<library package>...]: unpacks them into a
+# new directory and, if the emulator in it runs, moves that into place. A copy
+# that another check put there first is kept and used.
+fetch_qemu() {
+    local dir=$1 new deb
+    shift
+    mkdir -p "$(dirname "$dir")" || return 1
+    new=$(mktemp -d "$dir.XXXXXX") || return 1
+    mkdir "$new/debs" "$new/root" || return 1
+    echo "Fetching $* into $dir (no root needed)..." >&2
+    if (cd "$new/debs" && apt-get download "$@") >&2 &&
+        (for deb in "$new"/debs/*.deb; do dpkg-deb -x "$deb" "$new/root" || exit 1; done) &&
+        use_unpacked "$new/root"; then
+        rm -rf "${new:?}/debs"
+        (
+            flock 8 || exit 1
+            use_unpacked "$dir/root" && exit 0
+            [ ! -e "$dir" ] || mv -T "$dir" "$new.old" || exit 1
+            mv -T "$new" "$dir"
+        ) 8>"$dir.lock"
+    fi
+    rm -rf "${new:?}" "${new:?}.old"
+    use_unpacked "$dir/root"
+}
+
+# Ubuntu 26.04 has the emulator in qemu-system-riscv, older releases have it in
+# qemu-system-misc. Where it does not run as unpacked, its libraries come too.
+fetch_emulator() {
+    local dir=$1 package libs
+    command -v apt-get >/dev/null && command -v dpkg-deb >/dev/null || return 1
+    for package in qemu-system-riscv qemu-system-misc; do
+        if fetch_qemu "$dir" "$package"; then return; fi
+        mapfile -t libs < <(apt-cache depends --recurse --no-recommends --no-suggests \
+            --no-conflicts --no-breaks --no-replaces --no-enhances "$package" 2>/dev/null |
+            grep '^lib' | sort -u | while read -r lib; do
+            dpkg-query -W -f='${Status}' "$lib" 2>/dev/null |
+                grep 'install ok installed' >/dev/null || echo "$lib"
+        done)
+        if [ "${#libs[@]}" -gt 0 ] && fetch_qemu "$dir" "$package" "${libs[@]}"; then return; fi
+    done
+    return 1
+}
+
+find_riscv() {
+    local deps=${CONNECTED_DEPS_DIR:-$PWD/target} root
+    local name=QEMU_RISCV32 other=QEMU_SYSTEM_RISCV32
+    [ -n "${!name:-}" ] || name=$other
+    if [ -n "${!name:-}" ]; then
+        QEMU_RISCV=("${!name}")
+        qemu_works "${QEMU_RISCV[@]}" ||
+            die "\$$name (${!name}) does not run or has no virt machine"
+        return
+    fi
+    QEMU_RISCV=(qemu-system-riscv32)
+    if qemu_works "${QEMU_RISCV[@]}"; then return; fi
+    # qemu-riscv32 is where checks unpack it; the others are older places.
+    for root in "$deps"/{qemu-riscv32/root,qemu-riscv/root,qemu-system-misc,qemu-system-misc/root}; do
+        if use_unpacked "$root"; then return; fi
+    done
+    if fetch_emulator "$deps/qemu-riscv32"; then return; fi
+    die "no usable qemu-system-riscv32. Install it (Debian/Ubuntu: qemu-system-riscv," \
+        "before 26.04 qemu-system-misc) or set QEMU_RISCV32; see README.md"
+}
+find_riscv
 
 # ------------------------------------------------------------- build and run
 
@@ -143,7 +202,7 @@ run() {
                 -semihosting-config "enable=on,target=native" -kernel "$program")
             ;;
         riscv32-virt)
-            command=("$qemu_riscv" -M virt -bios none -display none
+            command=("${QEMU_RISCV[@]}" -M virt -bios none -display none
                 -monitor none -serial stdio -kernel "$program")
             ;;
     esac

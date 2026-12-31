@@ -104,7 +104,10 @@ unpack() { # <directory> <package...>
     mkdir -p "$(dirname "$dir")" && new=$(mktemp -d "$dir.XXXXXX") &&
         mkdir "$new/debs" "$new/root" || return 1
     echo "Fetching $1 and $(($# - 1)) libraries into $dir (no root needed)..." >&2
-    (cd "$new/debs" && apt-get download "$@") >&2 || return 1
+    if ! (cd "$new/debs" && apt-get download "$@") >&2; then
+        rm -rf "${new:?}"
+        return 1
+    fi
     for deb in "$new"/debs/*.deb; do dpkg -x "$deb" "$new/root" || return 1; done
     if [ -e "$dir" ]; then mv -T "$dir" "$new/replaced" || return 1; fi
     mv -T "$new" "$dir"
@@ -121,8 +124,9 @@ missing_libraries() { # <package>
 }
 
 # Sets QEMU to the command, or ends the script: nothing passes without QEMU.
-find_qemu() { # <program> <machine> <package> <directory> <variable>
-    local program=$1 machine=$2 package=$3 dir=$4 variable=$5 path arch libs
+# The packages are tried in the order given, until one has the program.
+find_qemu() { # <program> <machine> <packages> <directory> <variable>
+    local program=$1 machine=$2 packages=$3 dir=$4 variable=$5 path arch package libs
     if [ -n "${!variable:-}" ]; then
         QEMU=("${!variable}")
         has_machine "$machine" "${QEMU[@]}" ||
@@ -137,12 +141,15 @@ find_qemu() { # <program> <machine> <package> <directory> <variable>
         "$dir/root/usr/bin/$program")
     if has_machine "$machine" "${QEMU[@]}"; then return; fi
     if command -v apt-get >/dev/null && command -v dpkg >/dev/null; then
-        if unpack "$dir" "$package" && has_machine "$machine" "${QEMU[@]}"; then return; fi
-        mapfile -t libs < <(missing_libraries "$package")
-        if [ "${#libs[@]}" -gt 0 ] && unpack "$dir" "$package" "${libs[@]}" &&
-            has_machine "$machine" "${QEMU[@]}"; then return; fi
+        for package in $packages; do
+            if unpack "$dir" "$package" && has_machine "$machine" "${QEMU[@]}"; then return; fi
+            mapfile -t libs < <(missing_libraries "$package")
+            if [ "${#libs[@]}" -gt 0 ] && unpack "$dir" "$package" "${libs[@]}" &&
+                has_machine "$machine" "${QEMU[@]}"; then return; fi
+        done
     fi
-    die "no usable $program with $machine; install $package or set $variable. Nothing was run."
+    die "no usable $program with $machine; install ${packages// / or } or set $variable." \
+        "Nothing was run."
 }
 
 # -------------------------------------------------------------- one backend
@@ -327,7 +334,10 @@ flock 9
 deps=${CONNECTED_DEPS_DIR:-$out}
 find_qemu qemu-system-arm mps2-an385 qemu-system-arm "$deps/qemu-arm" QEMU_SYSTEM_ARM
 QEMU_ARM=("${QEMU[@]}")
-find_qemu qemu-system-riscv32 virt qemu-system-misc "$deps/qemu-riscv32" QEMU_SYSTEM_RISCV32
+# Ubuntu 26.04 has this emulator in qemu-system-riscv, older releases have it in
+# qemu-system-misc.
+find_qemu qemu-system-riscv32 virt "qemu-system-riscv qemu-system-misc" "$deps/qemu-riscv32" \
+    QEMU_SYSTEM_RISCV32
 QEMU_RISCV=("${QEMU[@]}")
 if command -v rustup >/dev/null; then
     for t in "${TARGETS[@]}"; do

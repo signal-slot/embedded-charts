@@ -52,11 +52,17 @@ and the self-test, which checks one backend seven times, 6 to 8 minutes. The
 outputs of the last check are in `target/results/<backend>/`.
 
 Needed are the Rust targets `thumbv6m-none-eabi` and
-`riscv32imac-unknown-none-elf`, `qemu-system-arm` and `qemu-system-riscv32`. For
-the last one the script looks at `$QEMU_RISCV32`, `PATH` and
-`$CONNECTED_DEPS_DIR/qemu-system-misc`. If it is in none of them, the script
-unpacks the Ubuntu package there (without the variable: into `target/`), which
-needs no root.
+`riscv32imac-unknown-none-elf`, `qemu-system-arm` and `qemu-system-riscv32`.
+
+`qemu-system-riscv32` is taken from `$QEMU_RISCV32` (or `$QEMU_SYSTEM_RISCV32`),
+then `PATH`, then a copy unpacked in `$CONNECTED_DEPS_DIR/qemu-riscv32/root`
+(without that variable: in `$CARGO_TARGET_DIR` or `target/`). One counts only
+if it runs and has the `virt` machine; a variable that names one that does not
+is an error. If none is there, the script unpacks the package into that directory, which needs no root
+(about 60 MB to download).
+Ubuntu 26.04 has the program in the package `qemu-system-riscv`, older
+releases such as 24.04 in `qemu-system-misc`.
+It asks for the first and then for the second.
 
 ## Families
 

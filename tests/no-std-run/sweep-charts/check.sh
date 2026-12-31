@@ -62,16 +62,41 @@ arm=${QEMU_SYSTEM_ARM:-qemu-system-arm}
 "$arm" -machine help 2>/dev/null | grep '^mps2-an385 ' >/dev/null ||
     die "$arm does not run or has no mps2-an385 machine (Debian/Ubuntu: qemu-system-arm)"
 
-riscv_works() { "$1" -machine help 2>/dev/null | grep '^virt ' >/dev/null; }
-unpacked=${CONNECTED_DEPS_DIR:-$here/target}/qemu-riscv/root/usr/bin/qemu-system-riscv32
-if [ -n "${QEMU_SYSTEM_RISCV32:-}" ]; then
-    riscv=$QEMU_SYSTEM_RISCV32
-elif riscv_works qemu-system-riscv32; then
-    riscv=qemu-system-riscv32
-else
-    riscv=$unpacked
-fi
-riscv_works "$riscv" || die "no usable qemu-system-riscv32; see README.md for how to unpack one"
+# qemu-system-riscv32 is looked for in the same way by every check: the
+# variable, then PATH, then a copy unpacked under $CONNECTED_DEPS_DIR (target/
+# without it). One counts only if it runs and has the virt machine.
+qemu_works() { "$@" -machine help 2>/dev/null | grep '^virt ' >/dev/null; }
+
+# use_unpacked <root>: QEMU_RISCV runs the program that was unpacked there.
+use_unpacked() {
+    local root=$1 libs
+    [ -x "$root/usr/bin/qemu-system-riscv32" ] || return 1
+    libs=$root/usr/lib/$(uname -m)-linux-gnu:$root/lib/$(uname -m)-linux-gnu
+    QEMU_RISCV=(env "LD_LIBRARY_PATH=$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        "$root/usr/bin/qemu-system-riscv32")
+    qemu_works "${QEMU_RISCV[@]}"
+}
+
+find_riscv() {
+    local deps=${CONNECTED_DEPS_DIR:-$here/target} root
+    local name=QEMU_SYSTEM_RISCV32 other=QEMU_RISCV32
+    [ -n "${!name:-}" ] || name=$other
+    if [ -n "${!name:-}" ]; then
+        QEMU_RISCV=("${!name}")
+        qemu_works "${QEMU_RISCV[@]}" ||
+            die "\$$name (${!name}) does not run or has no virt machine"
+        return
+    fi
+    QEMU_RISCV=(qemu-system-riscv32)
+    if qemu_works "${QEMU_RISCV[@]}"; then return; fi
+    # qemu-riscv32 is where checks unpack it; the others are older places.
+    for root in "$deps"/{qemu-riscv32/root,qemu-riscv/root,qemu-system-misc,qemu-system-misc/root}; do
+        if use_unpacked "$root"; then return; fi
+    done
+    die "no usable qemu-system-riscv32. Install it (Debian/Ubuntu: qemu-system-riscv," \
+        "before 26.04 qemu-system-misc) or set QEMU_SYSTEM_RISCV32; see README.md"
+}
+find_riscv
 
 # -------------------------------------------------------------- one backend
 
@@ -172,7 +197,7 @@ run() {
         -semihosting-config enable=on,target=native -kernel "$dir/thumbv6m-none-eabi" \
         </dev/null >"$dir/arm.txt" 2>"$dir/arm.err" &
     arm_pid=$!
-    timeout -k 5 "$limit" "$riscv" -M virt -bios none -nodefaults -display none \
+    timeout -k 5 "$limit" "${QEMU_RISCV[@]}" -M virt -bios none -nodefaults -display none \
         -monitor none -serial stdio -kernel "$dir/riscv32imac-unknown-none-elf" \
         </dev/null >"$dir/riscv.txt" 2>"$dir/riscv.err" || riscv_rc=$?
     wait "$arm_pid" || arm_rc=$?
