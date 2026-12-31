@@ -5,6 +5,10 @@ use crate::legend::clamp_i32;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Legend position options
+///
+/// A legend's position does not move it when it is rendered: only the viewport
+/// given to `render` does.
+/// [`PositionCalculator::calculate_legend_rect`] turns a position into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum LegendPosition {
@@ -32,6 +36,8 @@ pub enum LegendPosition {
 }
 
 /// Legend alignment within its position
+///
+/// The alignment has no effect at the four corners, `Custom` and `Floating`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LegendAlignment {
     /// Start alignment (left for horizontal, top for vertical)
@@ -85,12 +91,16 @@ impl PositionCalculator {
     }
 
     /// Set legend margins
+    ///
+    /// The margins have no effect on `Custom` and `Floating` positions.
     pub fn with_margins(mut self, margins: LegendMargins) -> Self {
         self.margins = margins;
         self
     }
 
     /// Set legend alignment
+    ///
+    /// The alignment has no effect at the four corners, `Custom` and `Floating`.
     pub fn with_alignment(mut self, alignment: LegendAlignment) -> Self {
         self.alignment = alignment;
         self

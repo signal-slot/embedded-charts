@@ -68,7 +68,8 @@ pub enum LegendEntryType<C: PixelColor> {
         color: C,
         /// Symbol shape
         shape: SymbolShape,
-        /// Symbol size
+        /// Symbol size in pixels, cut to the smaller side of the symbol area and
+        /// to 256
         size: u32,
     },
 }

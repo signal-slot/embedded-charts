@@ -55,7 +55,8 @@
 //!
 //! ## Theme System
 //!
-//! Complete styling themes for different use cases:
+//! Complete styling themes for different use cases. No chart takes a [`Theme`]
+//! by itself: pass its colors to the chart and its config.
 //! ```rust
 //! use embedded_charts::prelude::*;
 //!
@@ -127,7 +128,8 @@
 //! See [`LinePattern`] for the dash lengths.
 //!
 //! ### Line Caps and Joins
-//! Line ending and connection styles:
+//! Line ending and connection styles. They are stored in [`LineStyle`], but no
+//! chart or renderer of this crate reads them:
 //! - `LineCap::Butt` - Square end, flush with line
 //! - `LineCap::Round` - Rounded end
 //! - `LineCap::Square` - Square end, extended beyond line
@@ -156,7 +158,8 @@
 //!
 //! ## Border Styles
 //!
-//! Customizable border styling:
+//! Customizable border styling. The corner radius has no effect: the charts of
+//! this crate draw square corners.
 //! ```rust
 //! use embedded_charts::prelude::*;
 //! use embedded_graphics::pixelcolor::Rgb565;

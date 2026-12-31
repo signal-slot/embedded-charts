@@ -13,8 +13,12 @@ pub struct LineStyle<C: PixelColor> {
     /// Line pattern
     pub pattern: LinePattern,
     /// Line cap style
+    ///
+    /// Has no effect: no chart or renderer of this crate reads it.
     pub cap: LineCap,
     /// Line join style
+    ///
+    /// Has no effect: no chart or renderer of this crate reads it.
     pub join: LineJoin,
 }
 
@@ -120,12 +124,16 @@ impl<C: PixelColor> LineStyle<C> {
     }
 
     /// Set the line cap style
+    ///
+    /// Has no effect: no chart or renderer of this crate reads it.
     pub const fn cap(mut self, cap: LineCap) -> Self {
         self.cap = cap;
         self
     }
 
     /// Set the line join style
+    ///
+    /// Has no effect: no chart or renderer of this crate reads it.
     pub const fn join(mut self, join: LineJoin) -> Self {
         self.join = join;
         self
@@ -148,6 +156,8 @@ pub struct BorderStyle<C: PixelColor> {
     /// Line style for the border
     pub line: LineStyle<C>,
     /// Border radius (for rounded corners)
+    ///
+    /// Has no effect: the charts of this crate draw square corners.
     pub radius: u32,
     /// Whether the border is visible
     pub visible: bool,
@@ -164,6 +174,8 @@ impl<C: PixelColor> BorderStyle<C> {
     }
 
     /// Create a border with rounded corners
+    ///
+    /// `radius` has no effect: the charts of this crate draw square corners.
     pub const fn rounded(line: LineStyle<C>, radius: u32) -> Self {
         Self {
             line,
@@ -173,6 +185,8 @@ impl<C: PixelColor> BorderStyle<C> {
     }
 
     /// Set the border radius
+    ///
+    /// Has no effect: the charts of this crate draw square corners.
     pub const fn radius(mut self, radius: u32) -> Self {
         self.radius = radius;
         self
