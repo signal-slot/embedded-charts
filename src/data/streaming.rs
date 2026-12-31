@@ -1,7 +1,9 @@
-//! Unified streaming data functionality for real-time chart updates.
+//! Fixed-capacity buffers for streaming data.
 //!
-//! This module provides a comprehensive streaming data architecture that combines
-//! the best of both streaming implementations with enhanced performance and reliability.
+//! [`UnifiedStreamingBuffer`] keeps the newest points and their bounds,
+//! [`StreamingDataSource`] adds a state and validation to it,
+//! [`StreamingDataPipeline`] holds several sources, and
+//! [`StreamingChartManager`] records charts. None of them draws anything.
 
 use crate::data::point::{DataPoint, Point2D};
 use crate::error::{ChartError, ChartResult, DataError};
@@ -14,11 +16,11 @@ use heapless::Vec;
 #[non_exhaustive]
 pub struct StreamingConfig {
     /// Buffer capacity for data points.
-    /// Stored, but without effect: the capacity of a
+    /// Stored, but has no effect: the capacity of a
     /// [`UnifiedStreamingBuffer<N>`] is `N`, whatever this value is.
     pub buffer_capacity: usize,
     /// Update interval in milliseconds.
-    /// Stored, but without effect: nothing reads it.
+    /// Stored, but has no effect: nothing reads it.
     pub update_interval: u32,
     /// Has no effect today: the value is stored, and nothing reads it to
     /// change the data.
@@ -73,7 +75,7 @@ impl StreamingConfig {
 
     /// Set `buffer_capacity`.
     ///
-    /// Stored, but without effect. See
+    /// Stored, but has no effect. See
     /// [`buffer_capacity`](Self::buffer_capacity).
     #[must_use]
     pub fn with_buffer_capacity(mut self, buffer_capacity: usize) -> Self {
@@ -83,7 +85,7 @@ impl StreamingConfig {
 
     /// Set `update_interval`.
     ///
-    /// Stored, but without effect. See
+    /// Stored, but has no effect. See
     /// [`update_interval`](Self::update_interval).
     #[must_use]
     pub fn with_update_interval(mut self, update_interval: u32) -> Self {
@@ -227,6 +229,9 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
 
     /// Add a new data point to the buffer with timestamp
     ///
+    /// `timestamp` has no effect: it is not stored with the point, and nothing
+    /// reads it.
+    ///
     /// With the default [`memory_threshold`](StreamingConfig::memory_threshold)
     /// of 100.0, a push into a full buffer overwrites the oldest point.
     ///
@@ -273,7 +278,10 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         Ok(())
     }
 
-    /// Add a new data point to the buffer (uses current time)
+    /// Add a new data point to the buffer, without a timestamp
+    ///
+    /// The buffer has no clock. Otherwise the same as
+    /// [`push_with_timestamp`](Self::push_with_timestamp).
     ///
     /// With the default [`memory_threshold`](StreamingConfig::memory_threshold)
     /// of 100.0, a push into a full buffer overwrites the oldest point.
@@ -502,10 +510,11 @@ pub struct PipelineConfig {
     /// Maximum number of data sources. At most 8 fit, whatever the value.
     pub max_sources: usize,
     /// Synchronization mode for multiple sources.
-    /// Stored, but without effect: no sources are synchronised. See
+    /// Stored, but has no effect: no sources are synchronised. See
     /// [`SyncMode`].
     pub sync_mode: SyncMode,
-    /// Error recovery strategy
+    /// Error recovery strategy.
+    /// Stored, but has no effect: nothing reads it. See [`ErrorRecovery`].
     pub error_recovery: ErrorRecovery,
     /// Performance monitoring enabled. When false,
     /// [`update`](StreamingDataPipeline::update) does not set
@@ -520,28 +529,29 @@ pub struct PipelineConfig {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum SyncMode {
-    /// No synchronization - sources update independently. Stored, but without
+    /// No synchronization - sources update independently. Stored, but has no
     /// effect: this is what happens with every variant.
     Independent,
-    /// Meant to synchronize updates across all sources. Stored, but without
+    /// Meant to synchronize updates across all sources. Stored, but has no
     /// effect: nothing is synchronised.
     Synchronized,
-    /// Meant to use the fastest source as the master clock. Stored, but without
+    /// Meant to use the fastest source as the master clock. Stored, but has no
     /// effect: nothing is synchronised.
     FastestMaster,
 }
 
 /// Error recovery strategy
 ///
-/// The pipeline stores this value but does not act on it yet.
+/// The pipeline stores this value, but it has no effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum ErrorRecovery {
-    /// Stop pipeline on first error
+    /// Meant to stop the pipeline on the first error. Stored, but has no effect.
     StopOnError,
-    /// Continue with other sources on error
+    /// Meant to continue with the other sources on error. Stored, but has no
+    /// effect.
     ContinueOnError,
-    /// Retry failed operations
+    /// Meant to retry failed operations. Stored, but has no effect.
     RetryOnError,
 }
 
@@ -584,7 +594,7 @@ impl PipelineConfig {
 
     /// Set `sync_mode`.
     ///
-    /// Stored, but without effect. See [`SyncMode`].
+    /// Stored, but has no effect. See [`SyncMode`].
     #[must_use]
     pub fn with_sync_mode(mut self, sync_mode: SyncMode) -> Self {
         self.sync_mode = sync_mode;
@@ -592,6 +602,8 @@ impl PipelineConfig {
     }
 
     /// Set `error_recovery`.
+    ///
+    /// Stored, but has no effect. See [`ErrorRecovery`].
     #[must_use]
     pub fn with_error_recovery(mut self, error_recovery: ErrorRecovery) -> Self {
         self.error_recovery = error_recovery;
@@ -744,10 +756,11 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StreamingDataPipeline<T, N> {
     }
 }
 
-/// Enhanced streaming data source with improved capabilities
+/// A streaming buffer with an identifier, a state and optional validation
 ///
 /// A source cannot be given a [`StreamingConfig`]: its buffer uses the default
-/// one, including `memory_threshold`.
+/// one, including `memory_threshold`, except that it gets the source's
+/// `update_interval`, which has no effect.
 pub struct StreamingDataSource<const N: usize> {
     /// Unified streaming buffer
     buffer: UnifiedStreamingBuffer<N>,
