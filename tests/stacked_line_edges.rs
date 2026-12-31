@@ -210,10 +210,18 @@ fn a_layer_of_zeros_between_others_is_hidden() {
 }
 
 #[test]
-fn a_single_point_draws_nothing() {
+fn a_single_point_is_a_dot_per_layer() {
     for (margin, line_width, smooth) in cases() {
         let pixels = draw(&[&[10.0], &[30.0]], SIDE, margin, line_width, smooth);
-        assert!(pixels.is_empty());
+        // The upper layer's dot is on the top row, so it loses the rows above.
+        let columns = 20 - line_width as i32 / 2..=20;
+        let expected: BTreeMap<_, _> = columns
+            .flat_map(|x| {
+                let lower = (31 - line_width as i32..=30).map(move |y| ((x, y), COLORS[0]));
+                lower.chain([((x, 0), COLORS[1])])
+            })
+            .collect();
+        assert_eq!(pixels, expected, "margin {margin}, line width {line_width}");
     }
 }
 

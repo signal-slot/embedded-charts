@@ -827,6 +827,10 @@ where
 /// Area heights follow the rules for negative and non-finite values described
 /// under [`StackedData`].
 ///
+/// With one point there is no area: every layer is drawn as a square dot in
+/// its colour at its height, in the middle of the plot area, as wide as the
+/// line (at least one and at most 255 pixels) and cut at the plot area.
+///
 /// Drawing fills the viewport with the `background_color` of the config passed
 /// to `draw`, when it has one. With no layers or no points nothing is drawn.
 #[derive(Debug)]
@@ -983,7 +987,13 @@ where
         let bottom_y = draw_area.top_left.y + draw_area.size.height as i32 - 1;
 
         let screen_x = |point_idx: usize| -> i32 {
-            draw_area.top_left.x + ((point_idx as f32 / x_span) * width_f32) as i32
+            // A single point sits in the middle, as in a line chart.
+            let fraction = if data_point_count == 1 {
+                0.5
+            } else {
+                point_idx as f32 / x_span
+            };
+            draw_area.top_left.x + (fraction * width_f32) as i32
         };
         // Screen point of a layer's cumulative top edge at `point_idx`.
         let layer_point = |layer_idx: usize, point_idx: usize| -> Point {
@@ -1031,6 +1041,16 @@ where
                         .map_err(|_| ChartError::RenderingError)?;
                 }
                 start = end;
+            }
+
+            // One point has no area and no outline: a dot shows it.
+            if data_point_count == 1 {
+                let side = self.line_width.clamp(1, 255);
+                let half = Point::new_equal((side / 2) as i32);
+                let dot = Rectangle::new(start - half, Size::new_equal(side));
+                target
+                    .fill_solid(&dot.intersection(&draw_area), color)
+                    .map_err(|_| ChartError::RenderingError)?;
             }
         }
 

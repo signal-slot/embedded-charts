@@ -325,3 +325,78 @@ mod line {
         );
     }
 }
+
+#[cfg(feature = "stacked-lines")]
+mod stacked {
+    use super::*;
+    use embedded_charts::chart::{AnimatedStackedLineChart, StackedData};
+
+    type Data = StackedData<Point2D, 256>;
+
+    fn data(values: &[(f32, Rgb565)]) -> Data {
+        let mut data = Data::new();
+        for &(value, color) in values {
+            data.add_layer(series(&[(0.0, value)]), "layer", color)
+                .unwrap();
+        }
+        data
+    }
+
+    fn draw(width: u32, margin: u32, data: &Data) -> Frame {
+        let mut chart: AnimatedStackedLineChart<Rgb565> = AnimatedStackedLineChart::new();
+        chart.set_line_width(width);
+        let mut frame = Frame::new();
+        let viewport = Rectangle::new(Point::zero(), SIZE);
+        chart
+            .draw(data, &config(margin), viewport, &mut frame)
+            .unwrap();
+        frame
+    }
+
+    /// The pixels of `color`, as their number and their first one.
+    fn of(frame: &Frame, color: Rgb565) -> (usize, Option<Point>) {
+        let mut all = Rectangle::new(Point::zero(), SIZE)
+            .points()
+            .zip(&frame.pixels)
+            .filter(|(_, &c)| c == color)
+            .map(|(p, _)| p);
+        let first = all.next();
+        (first.map_or(0, |_| 1 + all.count()), first)
+    }
+
+    #[test]
+    fn each_layer_gets_a_dot_at_its_height() {
+        let data = data(&[(1.0, Rgb565::RED), (1.0, Rgb565::GREEN)]);
+        let frame = draw(3, 10, &data);
+        // The plot is 81 x 61 from (10, 10). The dots are in its middle
+        // column; the total is the top row, half of it row 40. The upper one
+        // is cut at the top of the plot.
+        assert_eq!(of(&frame, Rgb565::RED), (9, Some(Point::new(49, 39))));
+        assert_eq!(of(&frame, Rgb565::GREEN), (6, Some(Point::new(49, 10))));
+        assert_eq!(frame.per_pixel, 0);
+    }
+
+    #[test]
+    fn one_layer_follows_the_margins_and_the_line_width() {
+        let data = data(&[(4.0, Rgb565::RED)]);
+        for (width, side, height) in [(0, 1, 1), (1, 1, 1), (2, 2, 1), (5, 5, 3)] {
+            let frame = draw(width, 20, &data);
+            let expected = Rectangle::new(
+                Point::new(50 - side / 2, 20),
+                Size::new(side as u32, height),
+            );
+            assert_eq!(frame.dot(), Some((expected, Rgb565::RED)), "width {width}");
+        }
+    }
+
+    #[test]
+    fn a_zero_value_is_on_the_bottom_row() {
+        let frame = draw(1, 10, &data(&[(0.0, Rgb565::RED)]));
+        assert_eq!(frame.dot(), Some((square(50, 70, 1), Rgb565::RED)));
+    }
+
+    #[test]
+    fn margins_that_leave_no_plot_area_draw_nothing() {
+        assert_eq!(draw(3, 60, &data(&[(1.0, Rgb565::RED)])).dot(), None);
+    }
+}
