@@ -293,89 +293,39 @@ where
 
     /// Calculate the axis line endpoints for the given viewport
     fn calculate_axis_line(&self, viewport: Rectangle) -> (Point, Point) {
+        let Rectangle { top_left, size } = viewport;
+        let across = self.coord_across(viewport);
+        match self.config.orientation {
+            AxisOrientation::Horizontal => (
+                Point::new(top_left.x, across),
+                Point::new(edge(top_left.x, size.width), across),
+            ),
+            AxisOrientation::Vertical => (
+                Point::new(across, top_left.y),
+                Point::new(across, edge(top_left.y, size.height)),
+            ),
+        }
+    }
+
+    /// Row of a horizontal axis or column of a vertical one. A position that
+    /// does not fit the orientation counts as bottom or left.
+    fn coord_across(&self, viewport: Rectangle) -> i32 {
+        let Rectangle { top_left, size } = viewport;
         match (self.config.orientation, self.config.position) {
-            (AxisOrientation::Horizontal, AxisPosition::Bottom) => {
-                let y = edge(viewport.top_left.y, viewport.size.height);
-                (
-                    Point::new(viewport.top_left.x, y),
-                    Point::new(edge(viewport.top_left.x, viewport.size.width), y),
-                )
-            }
-            (AxisOrientation::Horizontal, AxisPosition::Top) => {
-                let y = viewport.top_left.y;
-                (
-                    Point::new(viewport.top_left.x, y),
-                    Point::new(edge(viewport.top_left.x, viewport.size.width), y),
-                )
-            }
-            (AxisOrientation::Vertical, AxisPosition::Left) => {
-                let x = viewport.top_left.x;
-                (
-                    Point::new(x, viewport.top_left.y),
-                    Point::new(x, edge(viewport.top_left.y, viewport.size.height)),
-                )
-            }
-            (AxisOrientation::Vertical, AxisPosition::Right) => {
-                let x = edge(viewport.top_left.x, viewport.size.width);
-                (
-                    Point::new(x, viewport.top_left.y),
-                    Point::new(x, edge(viewport.top_left.y, viewport.size.height)),
-                )
-            }
-            // Invalid combinations - treat as defaults
-            (AxisOrientation::Horizontal, AxisPosition::Left)
-            | (AxisOrientation::Horizontal, AxisPosition::Right) => {
-                // Default to bottom for horizontal axis
-                let y = edge(viewport.top_left.y, viewport.size.height);
-                (
-                    Point::new(viewport.top_left.x, y),
-                    Point::new(edge(viewport.top_left.x, viewport.size.width), y),
-                )
-            }
-            (AxisOrientation::Vertical, AxisPosition::Bottom)
-            | (AxisOrientation::Vertical, AxisPosition::Top) => {
-                // Default to left for vertical axis
-                let x = viewport.top_left.x;
-                (
-                    Point::new(x, viewport.top_left.y),
-                    Point::new(x, edge(viewport.top_left.y, viewport.size.height)),
-                )
-            }
+            (AxisOrientation::Horizontal, AxisPosition::Top) => top_left.y,
+            (AxisOrientation::Horizontal, _) => edge(top_left.y, size.height),
+            (AxisOrientation::Vertical, AxisPosition::Right) => edge(top_left.x, size.width),
+            (AxisOrientation::Vertical, _) => top_left.x,
         }
     }
 
     /// Calculate the position for a tick mark
     fn calculate_tick_position(&self, value: T, viewport: Rectangle) -> Point {
-        let screen_coord = self.transform_value(value, viewport);
-
-        match (self.config.orientation, self.config.position) {
-            (AxisOrientation::Horizontal, AxisPosition::Bottom) => Point::new(
-                screen_coord,
-                edge(viewport.top_left.y, viewport.size.height),
-            ),
-            (AxisOrientation::Horizontal, AxisPosition::Top) => {
-                Point::new(screen_coord, viewport.top_left.y)
-            }
-            (AxisOrientation::Vertical, AxisPosition::Left) => {
-                Point::new(viewport.top_left.x, screen_coord)
-            }
-            (AxisOrientation::Vertical, AxisPosition::Right) => {
-                Point::new(edge(viewport.top_left.x, viewport.size.width), screen_coord)
-            }
-            // Invalid combinations - treat as defaults
-            (AxisOrientation::Horizontal, AxisPosition::Left)
-            | (AxisOrientation::Horizontal, AxisPosition::Right) => {
-                // Default to bottom for horizontal axis
-                Point::new(
-                    screen_coord,
-                    edge(viewport.top_left.y, viewport.size.height),
-                )
-            }
-            (AxisOrientation::Vertical, AxisPosition::Bottom)
-            | (AxisOrientation::Vertical, AxisPosition::Top) => {
-                // Default to left for vertical axis
-                Point::new(viewport.top_left.x, screen_coord)
-            }
+        let along = self.transform_value(value, viewport);
+        let across = self.coord_across(viewport);
+        match self.config.orientation {
+            AxisOrientation::Horizontal => Point::new(along, across),
+            AxisOrientation::Vertical => Point::new(across, along),
         }
     }
 
@@ -668,35 +618,16 @@ where
 {
     /// Calculate the position for a label
     fn calculate_label_position(&self, tick_pos: Point) -> Point {
+        let Point { x, y } = tick_pos;
+        let offset = self.style.label_offset;
+        // A position that does not fit the orientation counts as bottom or left
         match (self.config.orientation, self.config.position) {
-            (AxisOrientation::Horizontal, AxisPosition::Bottom) => {
-                Point::new(tick_pos.x, end(tick_pos.y, self.style.label_offset))
+            (AxisOrientation::Horizontal, AxisPosition::Top) => {
+                Point::new(x, y.saturating_sub_unsigned(offset))
             }
-            (AxisOrientation::Horizontal, AxisPosition::Top) => Point::new(
-                tick_pos.x,
-                tick_pos.y.saturating_sub_unsigned(self.style.label_offset),
-            ),
-            (AxisOrientation::Vertical, AxisPosition::Left) => Point::new(
-                tick_pos.x.saturating_sub_unsigned(self.style.label_offset),
-                tick_pos.y,
-            ),
-            (AxisOrientation::Vertical, AxisPosition::Right) => {
-                Point::new(end(tick_pos.x, self.style.label_offset), tick_pos.y)
-            }
-            // Invalid combinations - treat as defaults
-            (AxisOrientation::Horizontal, AxisPosition::Left)
-            | (AxisOrientation::Horizontal, AxisPosition::Right) => {
-                // Default to bottom for horizontal axis
-                Point::new(tick_pos.x, end(tick_pos.y, self.style.label_offset))
-            }
-            (AxisOrientation::Vertical, AxisPosition::Bottom)
-            | (AxisOrientation::Vertical, AxisPosition::Top) => {
-                // Default to left for vertical axis
-                Point::new(
-                    tick_pos.x.saturating_sub_unsigned(self.style.label_offset),
-                    tick_pos.y,
-                )
-            }
+            (AxisOrientation::Horizontal, _) => Point::new(x, end(y, offset)),
+            (AxisOrientation::Vertical, AxisPosition::Right) => Point::new(end(x, offset), y),
+            (AxisOrientation::Vertical, _) => Point::new(x.saturating_sub_unsigned(offset), y),
         }
     }
 }
