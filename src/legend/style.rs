@@ -23,6 +23,8 @@ pub struct TextStyle<C: PixelColor> {
     /// Text color
     pub color: C,
     /// Font size (in pixels)
+    ///
+    /// Has no effect: the renderers always draw the 6x10 pixel font.
     pub font_size: u32,
     /// Line height (in pixels)
     pub line_height: u32,
@@ -30,10 +32,16 @@ pub struct TextStyle<C: PixelColor> {
     ///
     /// The renderers draw a 6 px wide font: a smaller value counts as 6, a
     /// larger one leaves extra room after the label.
+    ///
+    /// In a vertical legend it changes only the calculated size, not the drawing.
     pub char_width: u32,
     /// Maximum text width (for layout calculations)
+    ///
+    /// Has no effect: labels are not cut, and no size or layout reads it.
     pub max_text_width: u32,
     /// Text alignment
+    ///
+    /// Has no effect: the renderers always draw labels left-aligned.
     pub alignment: TextAlignment,
 }
 
@@ -42,12 +50,20 @@ pub struct TextStyle<C: PixelColor> {
 #[non_exhaustive]
 pub struct SymbolStyle<C: PixelColor> {
     /// Default symbol size
+    ///
+    /// Has no effect: no renderer reads it.
     pub size: u32,
     /// Symbol border width
+    ///
+    /// Has no effect: no renderer reads it.
     pub border_width: u32,
     /// Default symbol color (used as fallback)
+    ///
+    /// Has no effect: symbols take the color of their entry type.
     pub default_color: C,
     /// Symbol rendering quality
+    ///
+    /// Has no effect: no renderer reads it.
     pub quality: SymbolQuality,
 }
 
@@ -89,8 +105,12 @@ pub struct SpacingStyle {
     /// Spacing between legend entries
     pub entry_spacing: u32,
     /// Padding around the entire legend
+    ///
+    /// Has no effect: no renderer or size calculation reads it.
     pub padding: Padding,
     /// Margins outside the legend
+    ///
+    /// Has no effect: no renderer or size calculation reads it.
     pub margins: Margins,
 }
 
@@ -550,6 +570,8 @@ impl<C: PixelColor> TextStyle<C> {
     }
 
     /// Set the font size
+    ///
+    /// Has no effect: the renderers always draw the 6x10 pixel font.
     #[must_use]
     pub fn with_font_size(mut self, font_size: u32) -> Self {
         self.font_size = font_size;
@@ -564,6 +586,8 @@ impl<C: PixelColor> TextStyle<C> {
     }
 
     /// Set the char width
+    ///
+    /// In a vertical legend it changes only the calculated size, not the drawing.
     #[must_use]
     pub fn with_char_width(mut self, char_width: u32) -> Self {
         self.char_width = char_width;
@@ -571,6 +595,8 @@ impl<C: PixelColor> TextStyle<C> {
     }
 
     /// Set the max text width
+    ///
+    /// Has no effect: labels are not cut, and no size or layout reads it.
     #[must_use]
     pub fn with_max_text_width(mut self, max_text_width: u32) -> Self {
         self.max_text_width = max_text_width;
@@ -578,6 +604,8 @@ impl<C: PixelColor> TextStyle<C> {
     }
 
     /// Set the alignment
+    ///
+    /// Has no effect: the renderers always draw labels left-aligned.
     #[must_use]
     pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
         self.alignment = alignment;
@@ -587,6 +615,8 @@ impl<C: PixelColor> TextStyle<C> {
 
 impl<C: PixelColor> SymbolStyle<C> {
     /// Set the size
+    ///
+    /// Has no effect: no renderer reads it.
     #[must_use]
     pub fn with_size(mut self, size: u32) -> Self {
         self.size = size;
@@ -594,6 +624,8 @@ impl<C: PixelColor> SymbolStyle<C> {
     }
 
     /// Set the border width
+    ///
+    /// Has no effect: no renderer reads it.
     #[must_use]
     pub fn with_border_width(mut self, border_width: u32) -> Self {
         self.border_width = border_width;
@@ -601,6 +633,8 @@ impl<C: PixelColor> SymbolStyle<C> {
     }
 
     /// Set the default color
+    ///
+    /// Has no effect: symbols take the color of their entry type.
     #[must_use]
     pub fn with_default_color(mut self, default_color: C) -> Self {
         self.default_color = default_color;
@@ -608,6 +642,8 @@ impl<C: PixelColor> SymbolStyle<C> {
     }
 
     /// Set the quality
+    ///
+    /// Has no effect: no renderer reads it.
     #[must_use]
     pub fn with_quality(mut self, quality: SymbolQuality) -> Self {
         self.quality = quality;
@@ -679,6 +715,8 @@ impl SpacingStyle {
     }
 
     /// Set the padding
+    ///
+    /// Has no effect: no renderer or size calculation reads it.
     #[must_use]
     pub fn with_padding(mut self, padding: Padding) -> Self {
         self.padding = padding;
@@ -686,6 +724,8 @@ impl SpacingStyle {
     }
 
     /// Set the margins
+    ///
+    /// Has no effect: no renderer or size calculation reads it.
     #[must_use]
     pub fn with_margins(mut self, margins: Margins) -> Self {
         self.margins = margins;

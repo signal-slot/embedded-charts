@@ -3,6 +3,9 @@
 use embedded_graphics::prelude::*;
 
 /// A color theme for charts
+///
+/// No chart takes a `Theme` by itself: pass its colors to the chart and its
+/// config.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Theme<C: PixelColor> {

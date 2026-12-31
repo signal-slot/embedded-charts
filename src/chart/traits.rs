@@ -96,7 +96,8 @@ pub trait AnimatedChart<C: PixelColor>: Chart<C> {
     /// * `config` - Chart configuration
     /// * `viewport` - The area to draw the chart in
     /// * `target` - The display target to draw to
-    /// * `progress` - Animation progress (0-100)
+    /// * `progress` - Animation progress (0-100). The charts of this crate ignore
+    ///   it: interpolate the data before the call.
     fn draw_animated<D>(
         &self,
         data: &Self::Data,
@@ -291,8 +292,14 @@ pub struct ChartConfig<C: PixelColor> {
     /// Chart margins
     pub margins: Margins,
     /// Whether to show grid lines
+    ///
+    /// Has no effect: no chart reads it. Draw a grid with the `with_grid` method
+    /// of the line, curve or scatter chart builder.
     pub show_grid: bool,
     /// Grid color
+    ///
+    /// Has no effect: no chart reads it. The grid given to `with_grid` has its own
+    /// colors.
     pub grid_color: Option<C>,
 }
 

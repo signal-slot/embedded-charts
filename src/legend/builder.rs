@@ -167,6 +167,10 @@ where
     }
 
     /// Set the legend position
+    ///
+    /// This does not move the drawn legend: only the viewport given to `render`
+    /// does. [`PositionCalculator::calculate_legend_rect`](crate::legend::PositionCalculator::calculate_legend_rect)
+    /// turns a position into such a viewport.
     #[inline(always)]
     pub fn position(mut self, position: LegendPosition) -> Self {
         self.position = position;
@@ -321,6 +325,9 @@ where
     }
 
     /// Add a custom symbol entry to the legend
+    ///
+    /// `size` is in pixels and is cut to the smaller side of the symbol area and
+    /// to 256.
     #[inline]
     pub fn add_custom_entry(
         mut self,
@@ -402,6 +409,10 @@ where
     }
 
     /// Set the legend position
+    ///
+    /// This does not move the drawn legend: only the viewport given to `render`
+    /// does. [`PositionCalculator::calculate_legend_rect`](crate::legend::PositionCalculator::calculate_legend_rect)
+    /// turns a position into such a viewport.
     #[inline(always)]
     pub fn position(mut self, position: LegendPosition) -> Self {
         self.position = position;
@@ -475,6 +486,10 @@ where
     }
 
     /// Set the legend position
+    ///
+    /// This does not move the drawn legend: only the viewport given to `render`
+    /// does. [`PositionCalculator::calculate_legend_rect`](crate::legend::PositionCalculator::calculate_legend_rect)
+    /// turns a position into such a viewport.
     pub fn position(mut self, position: LegendPosition) -> Self {
         self.position = position;
         self
@@ -546,6 +561,9 @@ where
 
 // Convenience functions for creating common legend configurations
 /// Preset legend configurations for common use cases
+///
+/// The position a preset sets does not move the drawn legend; only the viewport
+/// given to `render` does.
 pub mod presets {
     use super::*;
     use embedded_graphics::pixelcolor::Rgb565;
