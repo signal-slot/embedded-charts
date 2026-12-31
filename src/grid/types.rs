@@ -267,6 +267,12 @@ where
         (!self.own_style).then_some(&mut self.style)
     }
 
+    /// Set grid visibility. The public way is [`Grid::set_visible`].
+    pub(crate) fn with_visibility(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
     /// Set whether to show only major tick grid lines
     pub fn with_major_ticks_only(mut self, major_only: bool) -> Self {
         self.major_ticks_only = major_only;

@@ -5,8 +5,9 @@
 use embedded_charts::{
     axes::{AxisOrientation, AxisPosition, LinearAxis},
     grid::{
-        traits::TickAlignedGrid, CustomGrid, GridBuilder, GridContainer, GridOrientation,
+        traits::TickAlignedGrid, CustomGrid, Grid, GridBuilder, GridContainer, GridOrientation,
         GridSpacing, GridStyle, GridSystem, GridVisibility, LinearGrid, TickBasedGrid,
+        TickBasedGridBuilder,
     },
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
@@ -167,4 +168,24 @@ fn draw_with_axes_obeys_the_visibility() {
         grid.draw_with_axes(area(), Some(&x), Some(&y), fb).unwrap();
     });
     assert_eq!(found, (false, false));
+}
+
+#[test]
+fn a_tick_based_grid_built_invisible_draws_nothing() {
+    let (x, _) = axes();
+    for visible in [false, true] {
+        let grid = TickBasedGridBuilder::<f32, Rgb565>::vertical()
+            .visible(visible)
+            .build();
+        assert_eq!(grid.is_visible(), visible);
+        let found = directions(|fb| grid.draw(area(), fb).unwrap());
+        assert_eq!(found, (false, visible));
+        let found = directions(|fb| grid.draw_with_axis(area(), &x, fb).unwrap());
+        assert_eq!(found, (false, visible));
+
+        let mut system = GridSystem::new();
+        system.set_vertical_grid(GridContainer::TickBasedF32(grid));
+        let found = directions(|fb| system.draw(area(), fb).unwrap());
+        assert_eq!(found, (false, visible));
+    }
 }

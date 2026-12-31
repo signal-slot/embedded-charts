@@ -1821,7 +1821,7 @@ mod grid_builders {
             TickBasedGridBuilder::horizontal,
             |b| b.build(),
             TICK,
-            &["visible"],
+            &[],
             &[],
         );
         let grid = TickBasedGridBuilder::<f32, Rgb565>::vertical()
@@ -1833,7 +1833,6 @@ mod grid_builders {
     }
 
     #[test]
-    #[ignore = "known: TickBasedGridBuilder::visible is discarded by build()"]
     fn tick_based_visibility_is_kept() {
         let grid = TickBasedGridBuilder::<f32, Rgb565>::horizontal()
             .visible(false)
