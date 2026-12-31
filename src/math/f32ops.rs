@@ -200,9 +200,10 @@ mod fallback {
             if n == 0.0 || self == 1.0 {
                 return 1.0;
             }
-            // Only integral exponents are defined for negative bases. `floor`
-            // leaves infinities and everything from 2^23 up unchanged.
-            if self < 0.0 && n != F32Ops::floor(n) {
+            // Only integral exponents are defined for finite negative bases;
+            // -inf takes any exponent. `floor` leaves infinities and everything
+            // from 2^23 up unchanged.
+            if self < 0.0 && self.is_finite() && n != F32Ops::floor(n) {
                 return f32::NAN;
             }
             // ln(0) = -inf, so a zero base gives 0, inf or (for NaN) NaN.
@@ -452,6 +453,7 @@ mod fallback_tests {
             0.5,
             1.0,
             2.0,
+            2.5,
             3.0,
             8_388_607.0,
             8_388_608.0,
@@ -463,11 +465,6 @@ mod fallback_tests {
         ];
         for x in values.iter().flat_map(|&v| [v, -v]) {
             for y in values.iter().flat_map(|&v| [v, -v]) {
-                // Known difference: std gives +inf or +0 for (-inf)^y with a
-                // finite fraction y, this helper NaN.
-                if x == f32::NEG_INFINITY && y.is_finite() && y != F32Ops::floor(y) {
-                    continue;
-                }
                 assert_like_std(x, y);
             }
         }
