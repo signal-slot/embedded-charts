@@ -1204,4 +1204,31 @@ mod tests {
         assert_eq!((bounds.min_x, bounds.max_x), (2.0, 65.0));
         assert_eq!(bounds.max_y, 0.0);
     }
+
+    /// `push_point` documents about `sqrt(2 * N)` visited points per overwrite
+    /// of a time series. A point is visited if a change to it, made behind the
+    /// buffer's back, shows in the bounds.
+    #[test]
+    fn overwrites_in_a_time_series_visit_few_points_on_average() {
+        const N: usize = 64;
+        const OVERWRITES: usize = 2 * N;
+        let point = |i: usize| Point2D::new(i as f32, 0.0);
+        let mut visits = 0;
+        for overwrite in 0..OVERWRITES {
+            for slot in 0..N {
+                let mut buffer = PointRingBuffer::<N>::new();
+                for i in 0..N + overwrite {
+                    buffer.push_point(point(i)).unwrap();
+                }
+                if slot == buffer.write_pos as usize {
+                    continue; // the point that is overwritten
+                }
+                buffer.data[slot].y = 99.0;
+                buffer.push_point(point(N + overwrite)).unwrap();
+                visits += usize::from(buffer.bounds().unwrap().max_y == 99.0);
+            }
+        }
+        let limit = OVERWRITES as f32 * ((2 * N) as f32).sqrt();
+        assert!(visits as f32 <= limit, "{visits} visits, limit {limit}");
+    }
 }

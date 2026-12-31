@@ -117,3 +117,16 @@ fn infinite_extent_still_runs_to_the_viewport_edge_without_a_cap() {
     assert_eq!(rows(&display, column).first(), Some(&0));
     assert_eq!(display.get_pixel(Point::new(column - 1, 0)), None);
 }
+
+/// Three finite terms are added up for an end. Even where their sum is 1.5 times
+/// the widest range, the end has its place, here in the margin, and its cap.
+#[test]
+fn an_end_past_f32_max_in_the_margin_keeps_its_place() {
+    let error = ErrorValue::asymmetric(0.0, f32::MAX);
+    let b = bounds(0.0, 10.0, -f32::MAX, f32::MAX);
+    let display = draw((5.0, f32::MAX, error), Margins::all(20), (61, 61), Some(b));
+    // The plot area is rows 20..=40: the value is on row 20, its end 10 above.
+    let column = display.affected_area().center().x;
+    assert_eq!(rows(&display, column), (10..=20).collect::<Vec<_>>());
+    assert_eq!(rows(&display, column - 1), [10, 20]);
+}

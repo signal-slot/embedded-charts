@@ -225,3 +225,42 @@ fn to_screen_stays_within_i32() {
     let empty = renderer.to_screen(5.0, 5.0, rect(0, 0, 0, 0), &BOUNDS);
     assert_eq!(empty, Point::new(0, -1));
 }
+
+/// A point outside the viewport is left out on each side, also if its whiskers
+/// reach inside.
+#[test]
+fn a_point_beside_the_viewport_is_left_out_with_its_whiskers() {
+    let error = ErrorValue::symmetric(6.0).with_x(6.0);
+    for point in [(12.0, 5.0), (-2.0, 5.0), (5.0, 12.0), (5.0, -2.0)] {
+        let fills = draw(&renderer(1, 3, NONE), point, error, rect(0, 0, 11, 11));
+        assert_eq!(fills, [], "{point:?}");
+    }
+}
+
+/// `f32` rounds the length of this plot up. The point on the upper bound still
+/// is on the last pixel, not past it.
+#[test]
+fn a_point_on_the_upper_bound_of_a_plot_just_over_2_to_the_24_pixels() {
+    let none = ErrorValue::symmetric(0.0);
+    let renderer = renderer(1, 0, NONE);
+    let len = (1 << 24) + 3;
+    let last = len as i32 - 1;
+    let fills = draw(&renderer, (10.0, 0.0), none, rect(0, 0, len, 1));
+    assert_eq!(fills, [rect(last, 0, 1, 1)]);
+    let fills = draw(&renderer, (0.0, 10.0), none, rect(0, 0, 1, len));
+    assert_eq!(fills, [rect(0, 0, 1, 1)]);
+}
+
+/// A whisker cut to one pixel by the viewport is drawn like any line of one
+/// pixel: one column wide, with the stroke across it.
+#[test]
+fn a_whisker_cut_to_one_pixel_is_one_column_wide() {
+    let viewport = rect(0, 0, 11, 11);
+    let renderer = renderer(3, 0, NONE);
+    let up = ErrorValue::asymmetric(0.0, 5.0);
+    let fills = draw(&renderer, (5.0, 10.0), up, viewport);
+    assert_eq!(fills, [rect(5, 0, 1, 2)]);
+    let down = ErrorValue::asymmetric(5.0, 0.0);
+    let fills = draw(&renderer, (5.0, 0.0), down, viewport);
+    assert_eq!(fills, [rect(5, 9, 1, 2)]);
+}

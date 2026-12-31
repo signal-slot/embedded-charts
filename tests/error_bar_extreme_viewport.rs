@@ -4,7 +4,7 @@
 
 use embedded_charts::chart::traits::Margins;
 use embedded_charts::chart::{ErrorBarData, ErrorBarRenderer, ErrorPoint, ErrorValue};
-use embedded_charts::data::Point2D;
+use embedded_charts::data::{DataBounds, Point2D};
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 
 /// A display of 60 x 60 pixels at any place that, like many drivers, fills the
@@ -119,5 +119,33 @@ fn a_whisker_across_a_huge_viewport_reaches_the_display() {
                 "{viewport:?}, {at}"
             );
         }
+    }
+}
+
+/// The last pixel of the longest viewport is the last one that can be drawn.
+#[test]
+fn a_whisker_across_a_huge_viewport_reaches_its_last_pixel() {
+    // One point, which is in the middle, so that only its long whisker gets
+    // to the end.
+    let mut data = ErrorBarData::<1>::new();
+    let error = ErrorValue::symmetric(f32::INFINITY).with_x(f32::INFINITY);
+    data.push(ErrorPoint::new(Point2D::new(0.0, 0.0), error))
+        .unwrap();
+    let renderer = ErrorBarRenderer::builder().color(Rgb565::RED).build();
+    let bounds = DataBounds::new(-1.0, 1.0, -1.0, 1.0).unwrap();
+    let last = i32::MAX - 1;
+    for (viewport, x, y) in [
+        (rect(i32::MIN, 0, u32::MAX, 60), i32::MAX, 0),
+        (rect(0, i32::MIN, 60, u32::MAX), 0, i32::MAX),
+    ] {
+        let mut window = Window::at(x, y);
+        renderer
+            .draw_with_bounds(&data, viewport, &bounds, &mut window)
+            .unwrap();
+        let on_last = |p: &Point| p.x == last || p.y == last;
+        assert!(
+            window.pixels.iter().any(|(p, _)| on_last(p)),
+            "{viewport:?}"
+        );
     }
 }

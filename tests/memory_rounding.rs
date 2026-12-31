@@ -98,3 +98,11 @@ fn a_total_of_zero_reads_zero_percent() {
         assert_eq!(percent(used, 0), 0.0, "{used} of 0");
     }
 }
+
+/// `f32` cannot tell these two sizes apart, and the plain formula reads
+/// 100.00001 for them.
+#[test]
+fn one_free_byte_is_not_above_100_percent() {
+    let total = 32 * LARGE;
+    assert_eq!(percent(total - 1, total), 100.0);
+}

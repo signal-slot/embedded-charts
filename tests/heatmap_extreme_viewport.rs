@@ -123,3 +123,67 @@ fn the_background_of_a_viewport_that_ends_past_i32_max_is_cut_off_there() {
         assert_eq!(window.count(BACKGROUND), 30 * 30, "{viewport:?}");
     }
 }
+
+/// On a side longer than `i32::MAX` the background starts at the corner of the
+/// display, on each axis its own, also where that is negative.
+#[test]
+fn the_background_of_a_huge_viewport_reaches_a_display_left_of_or_above_zero() {
+    let viewport = rect(i32::MIN, i32::MIN, u32::MAX, u32::MAX);
+    for (x, y) in [(-100, -300), (-300, -100)] {
+        let mut window = Window::at(x, y);
+        draw(viewport, &mut window);
+        assert_eq!(window.count(BACKGROUND), 60 * 60, "display at {x}, {y}");
+    }
+}
+
+/// A side longer than `i32::MAX` is only cut before the display: it still
+/// starts where the viewport does, and one that ends before the display
+/// paints nothing there.
+#[test]
+fn a_huge_background_starts_and_ends_with_its_viewport() {
+    let painted = |viewport, x, y| {
+        let mut window = Window::at(x, y);
+        draw(viewport, &mut window);
+        window.count(BACKGROUND)
+    };
+    assert_eq!(painted(rect(20, 0, u32::MAX, 60), 0, 0), 40 * 60);
+    assert_eq!(painted(rect(0, 20, 60, u32::MAX), 0, 0), 40 * 60);
+    // These end before column or row 0.
+    assert_eq!(painted(rect(i32::MIN, 0, 1 << 31, 60), 5, 0), 0);
+    assert_eq!(painted(rect(0, i32::MIN, 60, 1 << 31), 0, 5), 0);
+}
+
+/// A background that needs no cut is passed on as it is, so that a target which
+/// moves its drawing does not lose a part.
+#[test]
+fn an_ordinary_background_is_not_cut_at_the_display() {
+    struct Fills(Vec<Rectangle>);
+    impl Dimensions for Fills {
+        fn bounding_box(&self) -> Rectangle {
+            rect(10, 10, 60, 60)
+        }
+    }
+    impl DrawTarget for Fills {
+        type Color = Rgb565;
+        type Error = core::convert::Infallible;
+        fn draw_iter<I>(&mut self, _: I) -> Result<(), Self::Error>
+        where
+            I: IntoIterator<Item = Pixel<Rgb565>>,
+        {
+            Ok(())
+        }
+        fn fill_solid(&mut self, area: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
+            self.0.push(*area);
+            Ok(())
+        }
+    }
+    let ramp = ColorRamp::<_, 4>::from_colors(&[Rgb565::BLUE, Rgb565::RED]).unwrap();
+    let builder = HeatmapChart::builder().ramp(ramp).background(BACKGROUND);
+    let chart = builder.build().unwrap();
+    let mut target = Fills(Vec::new());
+    let viewport = rect(0, 0, 100, 100);
+    chart
+        .draw(&HeatmapData::from_rows([[1.0]]), viewport, &mut target)
+        .unwrap();
+    assert_eq!(target.0[0], viewport);
+}
