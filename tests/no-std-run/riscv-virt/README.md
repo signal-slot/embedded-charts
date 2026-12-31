@@ -28,8 +28,10 @@ Backends are built and run in parallel, as many as cores and available memory
 `host.out` are the two outputs of the last run.
 
 QEMU (tried: 8.2.2) is taken from `$QEMU_SYSTEM_RISCV32`, then `PATH`. If neither
-works, the script unpacks the Debian/Ubuntu package `qemu-system-misc` without
-root into `$CONNECTED_DEPS_DIR/qemu-riscv32`, or into `target/qemu-riscv32`.
+works, the script unpacks the package without root into
+`$CONNECTED_DEPS_DIR/qemu-riscv32`, or into `target/qemu-riscv32`: first
+`qemu-system-riscv` (Ubuntu 26.04), else `qemu-system-misc` (older releases such
+as 24.04).
 
 ## The image
 

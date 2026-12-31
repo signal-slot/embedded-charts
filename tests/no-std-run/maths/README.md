@@ -68,14 +68,22 @@ get their own values as raw `Number` bits.
 ## Requirements
 
 - Rust targets `thumbv6m-none-eabi` and `riscv32imac-unknown-none-elf`
-- `qemu-system-arm` and `qemu-system-riscv32`. Without root on Ubuntu 24.04:
+- `qemu-system-arm` and `qemu-system-riscv32`
 
-  ```sh
-  apt-get download qemu-system-misc
-  dpkg -x qemu-system-misc_*.deb "$CONNECTED_DEPS_DIR/qemu-system-misc"
-  ```
+The last one is taken from `$QEMU_RISCV32` (or `$QEMU_SYSTEM_RISCV32`),
+then `PATH`, then a copy unpacked in `$CONNECTED_DEPS_DIR/qemu-riscv32/root`
+(without that variable: in `target/`). One counts only if it runs and has the
+`virt` machine; a variable that names one that does not is an error.
+Ubuntu 26.04 has the program in the package `qemu-system-riscv`, older
+releases such as 24.04 in `qemu-system-misc`.
+Without root, unpack it there:
 
-  The check looks there, or takes the program from `QEMU_RISCV32`.
+```sh
+mkdir -p "$CONNECTED_DEPS_DIR/qemu-riscv32"
+cd "$CONNECTED_DEPS_DIR/qemu-riscv32"
+apt-get download qemu-system-riscv || apt-get download qemu-system-misc
+dpkg-deb -x qemu-system-*.deb root
+```
 
 `JOBS` sets how many backends are built at once (default: one per core, limited
 by free memory) and `QEMU_TIMEOUT` the seconds per run (60).

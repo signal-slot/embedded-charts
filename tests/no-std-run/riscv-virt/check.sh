@@ -89,17 +89,27 @@ use_unpacked() {
     [ -x "$root/usr/bin/qemu-system-riscv32" ] && qemu_works "${QEMU[@]}"
 }
 
-# fetch_qemu [<library package>...]: unpacks qemu-system-misc and the libraries
-# into a new directory and puts it in place only when it is complete.
+# fetch_qemu [<library package>...]: unpacks the emulator's package and the
+# libraries into a new directory and puts it in place only when it is complete.
+# Ubuntu 26.04 has the emulator in qemu-system-riscv, older releases have it in
+# qemu-system-misc.
 fetch_qemu() {
     local new deb
     mkdir -p "$(dirname "$QEMU_DIR")" || return 1
     new=$(mktemp -d "$QEMU_DIR.XXXXXX") || return 1
-    mkdir "$new/debs" "$new/root" || return 1
-    log "Fetching qemu-system-misc and $# libraries into $QEMU_DIR (no root needed)..."
-    (cd "$new/debs" && apt-get download qemu-system-misc "$@") >&2 || return 1
-    for deb in "$new"/debs/*.deb; do
-        dpkg -x "$deb" "$new/root" || return 1
+    for QEMU_PACKAGE in qemu-system-riscv qemu-system-misc ''; do
+        if [ -z "$QEMU_PACKAGE" ]; then
+            log "error: neither package gave a qemu-system-riscv32"
+            return 1
+        fi
+        rm -rf "${new:?}/debs" "${new:?}/root"
+        mkdir "$new/debs" "$new/root" || return 1
+        log "Fetching $QEMU_PACKAGE and $# libraries into $QEMU_DIR (no root needed)..."
+        (cd "$new/debs" && apt-get download "$QEMU_PACKAGE" "$@") >&2 || continue
+        for deb in "$new"/debs/*.deb; do
+            dpkg -x "$deb" "$new/root" || return 1
+        done
+        if [ -x "$new/root/usr/bin/qemu-system-riscv32" ]; then break; fi
     done
     if [ -e "$QEMU_DIR" ]; then mv -T "$QEMU_DIR" "$new/replaced" || return 1; fi
     mv -T "$new" "$QEMU_DIR"
@@ -108,7 +118,7 @@ fetch_qemu() {
 missing_libraries() {
     local p
     apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
-        --no-breaks --no-replaces --no-enhances qemu-system-misc 2>/dev/null |
+        --no-breaks --no-replaces --no-enhances "${QEMU_PACKAGE:-qemu-system-misc}" 2>/dev/null |
         grep '^lib' | sort -u | while read -r p; do
         dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'install ok installed' >/dev/null ||
             echo "$p"
@@ -130,7 +140,8 @@ find_qemu() {
         mapfile -t libs < <(missing_libraries)
         if [ "${#libs[@]}" -gt 0 ] && fetch_qemu "${libs[@]}" && use_unpacked; then return; fi
     fi
-    log "error: no usable qemu-system-riscv32. Install it (Debian/Ubuntu: qemu-system-misc)"
+    log "error: no usable qemu-system-riscv32. Install it (Debian/Ubuntu: qemu-system-riscv,"
+    log "       before 26.04 qemu-system-misc)"
     log "       or set QEMU_SYSTEM_RISCV32. Nothing was run."
     exit 2
 }

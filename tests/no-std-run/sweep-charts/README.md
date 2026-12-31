@@ -42,15 +42,22 @@ runs fewer than 200 cases. The outputs stay in `target/check/<backend>/`
 (`host.txt`, `arm.txt`, `riscv.txt`).
 
 Requirements: both Rust targets, `qemu-system-arm` and `qemu-system-riscv32`.
-Without root on Ubuntu, unpack the second where the script looks for it:
+`qemu-system-riscv32` is taken from `$QEMU_SYSTEM_RISCV32` (or `$QEMU_RISCV32`),
+then `PATH`, then a copy unpacked in `$CONNECTED_DEPS_DIR/qemu-riscv32/root`
+(without that variable: in `target/`). One counts only if it runs and has the
+`virt` machine; a variable that names one that does not is an error.
+Ubuntu 26.04 has the program in the package `qemu-system-riscv`, older
+releases such as 24.04 in `qemu-system-misc`.
+Without root, unpack it there:
 
 ```sh
-mkdir -p "$CONNECTED_DEPS_DIR/qemu-riscv" && cd "$CONNECTED_DEPS_DIR/qemu-riscv"
-apt-get download qemu-system-misc
-dpkg-deb -x qemu-system-misc_*.deb root
+mkdir -p "$CONNECTED_DEPS_DIR/qemu-riscv32"
+cd "$CONNECTED_DEPS_DIR/qemu-riscv32"
+apt-get download qemu-system-riscv || apt-get download qemu-system-misc
+dpkg-deb -x qemu-system-*.deb root
 ```
 
-or name it in `QEMU_SYSTEM_RISCV32`. `QEMU_TIMEOUT` is the limit in seconds for
+`QEMU_TIMEOUT` is the limit in seconds for
 one emulator run (120, in the self-test 10).
 
 A difference is a finding: reduce it to the smallest call, and do not store or
