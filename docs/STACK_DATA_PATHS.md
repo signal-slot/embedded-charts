@@ -53,8 +53,11 @@ $S/llvm-objdump -d --no-show-raw-insn -C $ELF | awk ...   # the awk of scripts/s
 
 "Before" is the run on the commit that published this document; "After" is one
 run of the committed `scripts/stack_usage_data.sh` at commit `ee38669`
-(rustc 1.100.1, QEMU 8.2.2), which printed 34 scenarios, all `ok`. A run of the
-same commit with rustc 1.101.0 gave the same checks and, except for
+(rustc 1.100.1, QEMU 8.2.2), which printed 34 scenarios, all `ok`, except for
+the `streambuffer`, `streamsource`, `pipeline`, `pipelineadd16` and
+`pipelineaddwith16` rows, which are from a later run with the same compiler
+(the streaming paths expand their bounds without a second NaN check). A run of
+commit `ee38669` with rustc 1.101.0 gave the same checks and, except for
 `sortbyx256` (3504 B), the same peaks. The check column is the output
 fingerprint: a cut that keeps behaviour unchanged keeps the check and lowers the
 stack.
@@ -83,9 +86,9 @@ purpose by a `fix:` commit:
 | slidingwindow | `SlidingWindowSeries<Point2D,256>`: 384 push, iter_chronological, get | 6304 | 2224 | c3855fb7 |
 | slidingseriesiter | the same, read through `DataSeries::iter` | 8328 | 6304 | 5d334d42 |
 | managedwindow | `ManagedSlidingWindow<Point2D,256>`: 384 push, iter, memory_stats | 6264 | 2176 | aef8f9ba |
-| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2336 | 4261ebc7 |
-| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2368 | 09883632 |
-| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18552 | 56a42fa7 |
+| streambuffer | `UnifiedStreamingBuffer<256>`: 384 push_with_timestamp, data, bounds | 6432 | 2320 | 4261ebc7 |
+| streamsource | `StreamingDataSource<256>`: 384 update, data | 6456 | 2352 | 09883632 |
+| pipeline | `StreamingDataPipeline<Point2D,256>`: 2 sources x 64 points built in place (`add_source_with`, `reset_with_config`, `source_mut`), 4 update | 33416 | 18536 | 56a42fa7 |
 | aggmean | `aggregate_into::<256>` Mean, 256 -> 64 | 6568 | 4416 | 1a693a80 |
 | aggmedian | Median | 6568 | 4592 | 9420d82b |
 | aggmedianlarge | Median, 256 -> 3 (one group of 254 points between the endpoints; new scenario, no before) | n/a | 4416 | 3f8c3949 |
@@ -109,8 +112,8 @@ purpose by a `fix:` commit:
 | pool | `MemoryPool<64,32>`: 33 allocate, 16 deallocate | 136 | 136 | 358e4a3d |
 | poolmanager | `MemoryPoolManager<16,8,4,2>`: 12 allocate, 6 deallocate, stats | 720 | 720 | 68f2f44d |
 | streamnew16 | `StreamingDataSource<16>::new` by value | 832 | 312 | 4b95f515 |
-| pipelineadd16 | `StreamingDataPipeline<Point2D,16>::add_source`, one 8-point source by value, read back through `source_mut` | n/a (see below) | 3696 | 360bbaf5 |
-| pipelineaddwith16 | the same through `add_source_with` (source built in place), fed and read back through `source_mut` | n/a | 3176 | 360bbaf5 |
+| pipelineadd16 | `StreamingDataPipeline<Point2D,16>::add_source`, one 8-point source by value, read back through `source_mut` | n/a (see below) | 3680 | 360bbaf5 |
+| pipelineaddwith16 | the same through `add_source_with` (source built in place), fed and read back through `source_mut` | n/a | 3160 | 360bbaf5 |
 | managedclear | `ManagedSlidingWindow<Point2D,256>::clear` on a full window | 6256 | 2160 | 9be17165 |
 | sortbyx256 | `StaticDataSeries<IntPoint,256>::sort_by_x`, 256 descending points | 4732 | 3448 | f036567f |
 | multiaddseries | `MultiSeries<Point2D,4,256>::push_series`, 3 series filled in place | 12712 | 8528 | ec005d15 |
@@ -152,7 +155,7 @@ here.
 For scale: a 24 KiB MCU has 24576 bytes of RAM in total. Before the cuts,
 `pipeline` (33416) and `multistateseries` (21024) did not fit or left almost
 nothing, and `animseries` (18888) and `multiaddseries` (12712) took most of it.
-After: `pipeline` 18552 and `multistateseries` 14804 (12732 through `value_into`) fit but still take most of
+After: `pipeline` 18536 and `multistateseries` 14804 (12732 through `value_into`) fit but still take most of
 the RAM; `animseries` is 12664.
 
 **Reading the after column.** Apart from the four kept rows, every number is from the committed
@@ -169,7 +172,7 @@ about 40 B deeper than the old code (6608/6512/6456 in an earlier run).
 only read `current_data()`, which is empty, so LLVM dropped the pipeline and
 the peak covered untouched stack. The scenario now feeds the source, calls
 `update`, reads the source back through `source_mut` and folds the points into
-the check, so the whole pipeline is live: 3696 B (by value) and 3176 B with
+the check, so the whole pipeline is live: 3680 B (by value) and 3160 B with
 `add_source_with` (the 520 B difference is the source moved through the
 caller's frame; the pipeline itself is 2992 B, pinned in
 `tests/data_type_sizes.rs`). The 2992 B stays: it is 8 sources of 264 B
@@ -361,6 +364,10 @@ O4 was not used (see the id note below).
   that. Stack peak, same harness run, base vs change: `streambuffer`
   2320 -> 2320 (check 4261ebc7 unchanged), `streamsource` 2352 -> 2352
   (09883632 unchanged), `pipeline` 18536 -> 18536 (56a42fa7 unchanged).
+
+  `4c6b336` (the NaN check in `DataBounds::expand_to_include`) later added 16 B
+  to these three peaks for a time, until the upkeep, which already skips NaN
+  points, stopped repeating that check.
 - `aggregate` with `Median` kept only the first 32 points of a group
   (`heapless::Vec<_, 32>` for the coordinates); larger groups silently dropped
   the rest. **Fixed**: `aggregate_group` now finds the k-th smallest of each
@@ -382,7 +389,7 @@ Candidates with no measured cost:
 - **O7** (see table): the `[None; N]` temporaries in `memory.rs` and
   `series.rs` are elided.
 - **`stream_new16` / `pipeline_add16`**: a 16-point source is small
-  (264 B; 312 B and 3696 B peaks, the latter being the whole 2992 B pipeline), so the by-value hop only matters at
+  (264 B; 312 B and 3680 B peaks, the latter being the whole 2992 B pipeline), so the by-value hop only matters at
   N = 256, where it is O2.
 - **`bounds256` (2448), `hittest256` (2544), `zoompan` (440), `pool` (136),
   `poolmanager` (720), `animkeyframes` (320)**: no cut was made or tried for

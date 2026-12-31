@@ -221,7 +221,6 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
         self.config.bounds_exact = false;
         self.last_update = 0;
         self.bounds = None;
-        self.config.bounds_exact = false;
         self.metrics = StreamingMetrics::default();
     }
 
@@ -407,7 +406,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
             }
         }
         if valid(&added) {
-            b.expand_to_include(&added);
+            b.expand_unchecked(&added);
         }
         self.config.x_sorted = sorted;
         true
@@ -425,7 +424,7 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
                     if p.x < b.max_x {
                         self.config.x_sorted = false;
                     }
-                    b.expand_to_include(&p);
+                    b.expand_unchecked(&p);
                 }
                 None => {
                     self.bounds = Some(crate::data::bounds::DataBounds {

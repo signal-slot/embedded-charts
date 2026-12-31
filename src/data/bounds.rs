@@ -102,6 +102,16 @@ where
         if point.x() != point.x() || point.y() != point.y() {
             return;
         }
+        self.expand_unchecked(point);
+    }
+
+    /// [`expand_to_include`](Self::expand_to_include) without its NaN check,
+    /// for a caller that has already made it.
+    #[inline]
+    pub(crate) fn expand_unchecked<P>(&mut self, point: &P)
+    where
+        P: DataPoint<X = X, Y = Y>,
+    {
         if point.x() < self.min_x {
             self.min_x = point.x();
         }
