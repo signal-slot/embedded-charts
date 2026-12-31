@@ -1,0 +1,14 @@
+diff --git a/tests/scatter_collision_distance.rs b/tests/scatter_collision_distance.rs
+index 0652da1b..2095e684 100644
+--- a/tests/scatter_collision_distance.rs
++++ b/tests/scatter_collision_distance.rs
+@@ -90,7 +90,8 @@ fn a_point_closer_than_the_minimum_distance_is_hidden() {
+ fn a_point_closer_than_the_minimum_distance_is_moved() {
+     // 3 pixels right and 4 up are 5 pixels: too close for 6, not for 5.
+     let close = draw(3, 4, 6, CollisionStrategy::Offset);
+-    assert_eq!(close, [Point::new(0, 4), Point::new(3 + 5, 5)]);
++    // A point that would leave the plot area goes to its last pixel.
++    assert_eq!(close, [Point::new(0, 4), Point::new(3, 4)]);
+     let apart = draw(3, 4, 5, CollisionStrategy::Offset);
+     assert_eq!(apart, [Point::new(0, 4), Point::new(3, 0)]);
+ }

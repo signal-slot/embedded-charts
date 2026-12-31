@@ -1,0 +1,19 @@
+diff --git a/tests/scatter_square_root_size.rs b/tests/scatter_square_root_size.rs
+--- a/tests/scatter_square_root_size.rs
++++ b/tests/scatter_square_root_size.rs
+@@ -52,9 +52,12 @@ fn widths(values: &[f32], min_size: u32, max_size: u32) -> Vec<u32> {
+         .unwrap();
+     let mut target = Markers::default();
+     let viewport = Rectangle::new(Point::zero(), Size::new(400, 400));
+-    chart
+-        .draw(&data, &ChartConfig::default(), viewport, &mut target)
+-        .unwrap();
++    // A chart cuts its markers off at the viewport: no marker may reach it.
++    let config = ChartConfig {
++        margins: Margins::all(40),
++        ..ChartConfig::default()
++    };
++    chart.draw(&data, &config, viewport, &mut target).unwrap();
+     assert_eq!(target.0.len(), values.len());
+     target.0.iter().map(|size| size.width).collect()
+ }

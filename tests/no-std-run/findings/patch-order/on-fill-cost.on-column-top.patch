@@ -1,0 +1,166 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index babb0723..7f96f770 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -743,17 +743,23 @@ impl FillArea {
+     }
+ }
+ 
+-/// The first segment of the line through `points` that spans column `x`:
+-/// the one the area fill of that column follows.
+-fn segment_over(mut points: impl Iterator<Item = Point>, x: i32) -> Option<(Point, Point)> {
++/// First filled row of column `x` under the line through `points`, if it is
++/// filled: the highest of the segments that `draw_area_fill` fills the column
++/// from. It leaves out the column where the segment before ended.
++#[cfg(feature = "anti-aliasing")]
++fn fill_top_over(area: &FillArea, mut points: impl Iterator<Item = Point>, x: i32) -> Option<i32> {
+     let mut p1 = points.next()?;
++    let mut joint = None;
++    let mut highest: Option<i32> = None;
+     for p2 in points {
+-        if (p1.x <= x && x <= p2.x) || (p2.x <= x && x <= p1.x) {
+-            return Some((p1, p2));
++        if joint != Some(x) && p1.x.min(p2.x) <= x && x <= p1.x.max(p2.x) {
++            let top = area.column_top(x, Some((p1, p2)));
++            highest = highest.into_iter().chain(top).min();
+         }
++        joint = Some(p2.x);
+         p1 = p2;
+     }
+-    None
++    highest
+ }
+ 
+ /// What the line renderer is drawing, to colour its pixels again.
+@@ -1460,10 +1466,7 @@ where
+         // Runs may overlap in x; all of them are filled down to the baseline.
+         let fill_top = |x: i32| {
+             finite_runs(data)
+-                .filter_map(|run| {
+-                    let points = mapping.fill_edge(curve(run));
+-                    area.column_top(x, Some(segment_over(points, x)?))
+-                })
++                .filter_map(|run| fill_top_over(&area, mapping.fill_edge(curve(run)), x))
+                 .min()
+         };
+         let window = core::cell::Cell::new([None; 3]);
+@@ -1589,8 +1592,10 @@ where
+     /// Draw area fill under the line.
+     ///
+     /// `screen_points` yields the line's points in screen coordinates; it
+-    /// is called once per pass, so no point buffer is needed. Each column
+-    /// is filled from the first segment (in line order) that spans it.
++    /// is called once per pass, so no point buffer is needed. Where the
++    /// line turns back in x, as a smoothed line between unevenly spaced
++    /// points can, it passes over a column more than once: the column is then
++    /// filled from the topmost pass.
+     ///
+     /// Kept out of line, so that it costs charts without a fill no stack.
+     #[inline(never)]
+@@ -1627,23 +1632,18 @@ where
+         let Some(mut p1) = points.next() else {
+             return Ok(());
+         };
+-        // The line is connected, so the columns that its segments have
+-        // spanned so far are a range without gaps, `start..end`. What a
+-        // segment adds lies left or right of it, and it is the first segment
+-        // to span those columns, also where the line steps back in x.
+-        let (mut start, mut end) = (p1.x, p1.x);
++        // Every segment fills the columns it spans, but for the one where the
++        // segment before it ended. Where the line turns back in x, it passes
++        // over columns again, and the highest pass decides what shows.
++        let mut joint = None;
+         for p2 in points {
+-            let left = p1.x.min(p2.x);
+-            let right = p1.x.max(p2.x);
+             // Columns outside the chart area are never drawn: skip them.
+-            for x in left.max(area.left)..start.min(area.right.saturating_add(1)) {
+-                fill_column(x, Some((p1, p2)))?;
+-            }
+-            for x in end.max(area.left)..=right.min(area.right) {
+-                fill_column(x, Some((p1, p2)))?;
++            for x in p1.x.min(p2.x).max(area.left)..=p1.x.max(p2.x).min(area.right) {
++                if joint != Some(x) {
++                    fill_column(x, Some((p1, p2)))?;
++                }
+             }
+-            start = start.min(left);
+-            end = end.max(right.saturating_add(1));
++            joint = Some(p2.x);
+             p1 = p2;
+         }
+ 
+diff --git a/tests/area_fill_unsorted_baseline.rs b/tests/area_fill_unsorted_baseline.rs
+index 99fb0be6..29d0dd45 100644
+--- a/tests/area_fill_unsorted_baseline.rs
++++ b/tests/area_fill_unsorted_baseline.rs
+@@ -9,8 +9,8 @@
+ //!   untouched sentinel).
+ //! - `matches_reference`: the pixels painted in the fill colour (also those
+ //!   the line covers afterwards) are those of a simple model in this file:
+-//!   every column is filled from the first segment that spans it down to the
+-//!   baseline. Neither the order nor the number of draw calls is pinned.
++//!   every column is filled from the highest segment that spans it down to the
++//!   baseline, the segments that start in the column left out. Neither the order nor the number of draw calls is pinned.
+ //!
+ //! Every picture without anti-aliasing is the same under all five math
+ //! backends (`floating-point`, `libm-math`, `fixed-point`, `cordic-math`,
+@@ -278,8 +278,9 @@ impl Case {
+     }
+ 
+     /// The pixels the fill has to paint: in each run of finite points of the
+-    /// drawn line, every column is filled from the first segment that spans
+-    /// it down to the baseline.
++    /// drawn line, every column is filled from the highest segment that spans
++    /// it down to the baseline. A segment that starts where the one before it
++    /// ended does not count for the column of that point.
+     fn reference(self) -> Mask {
+         // The points of the line in data coordinates.
+         let points: Vec<(f32, f32)> = match self.interpolation() {
+@@ -326,17 +327,23 @@ impl Case {
+             for x in left.max(0)..=right.min(W as i32 - 1) {
+                 let spanning = run
+                     .windows(2)
+-                    .find(|s| s[0].x.min(s[1].x) <= x && x <= s[0].x.max(s[1].x));
+-                let Some(&[a, b]) = spanning else {
+-                    continue;
++                    .enumerate()
++                    .filter(|&(i, s)| i == 0 || s[0].x != x)
++                    .map(|(_, s)| s)
++                    .filter(|s| s[0].x.min(s[1].x) <= x && x <= s[0].x.max(s[1].x));
++                let edge_of = |s: &[Point]| {
++                    let (a, b) = (s[0], s[1]);
++                    if a.x == b.x {
++                        a.y.min(b.y)
++                    } else {
++                        // Rounded down, also where y decreases. Multiplying
++                        // first keeps a whole quotient exact.
++                        let rise = f64::from(x - a.x) * f64::from(b.y - a.y);
++                        a.y + (rise / f64::from(b.x - a.x)).floor() as i32
++                    }
+                 };
+-                let edge = if a.x == b.x {
+-                    a.y.min(b.y)
+-                } else {
+-                    // Rounded down, also where y decreases. Multiplying first
+-                    // keeps a whole quotient exact.
+-                    let rise = f64::from(x - a.x) * f64::from(b.y - a.y);
+-                    a.y + (rise / f64::from(b.x - a.x)).floor() as i32
++                let Some(edge) = spanning.map(edge_of).min() else {
++                    continue;
+                 };
+                 for y in edge.clamp(top, baseline).max(0)..=baseline.min(H as i32 - 1) {
+                     mask[y as usize * W + x as usize] = true;
+@@ -449,8 +456,8 @@ case!(
+     aa: (0x3ac59a6190074fd5, 3432),
+ );
+ case!(open_ring, Case::OpenRing, plain: (0xbc1c4976331642d6, 3345), aa: (0xd5b6f2607601022a, 3408));
+-case!(line_unsorted, Case::Line(&ZIGZAG), plain: (0x5d16cbdb09b40e76, 2041), aa: (0xd5e1ab00fef4d319, 2178));
++case!(line_unsorted, Case::Line(&ZIGZAG), plain: (0x0df3d7bd4198b046, 2529), aa: (0x23a4c07ca0470619, 2582));
+ case!(line_gap, Case::Line(&GAP), plain: (0x1b7c4f3d0d7cfb8f, 2777), aa: (0x48575a3a1a34e533, 2797));
+-case!(line_axes_grid, Case::LineAxesGrid, plain: (0xd98c7e4b56708753, 2640), aa: (0xbb7af0b652ba3200, 2694));
+-case!(line_vertical, Case::Line(&VERTICAL), plain: (0x109b46d97e03db0f, 2311), aa: (0xd52a3f4d75ef19de, 2413));
+-case!(line_outside, Case::LineOutside, plain: (0x224fe6ba77959b43, 1419), aa: (0xf675bd3ef4608155, 1482));
++case!(line_axes_grid, Case::LineAxesGrid, plain: (0x781de4f0a79fb10f, 2797), aa: (0x4dd6b6ed11b3e5b2, 2837));
++case!(line_vertical, Case::Line(&VERTICAL), plain: (0xe886695f7dbb70bd, 2438), aa: (0xb3723d755b318ed7, 2496));
++case!(line_outside, Case::LineOutside, plain: (0xaae507dee60967d5, 1688), aa: (0x7743fd7ed76b8cfb, 1715));
