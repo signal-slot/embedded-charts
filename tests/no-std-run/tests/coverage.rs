@@ -3,9 +3,10 @@
 //! The host run and the emulated images share the registry, so a scenario
 //! removed from it vanishes from both outputs and `compare.sh` still passes.
 //! This test runs the registry and requires, by name, at least one scenario for
-//! each thing the comparison is meant to cover. No checksum is stored.
+//! each thing the comparison is meant to cover, and that `scenarios.txt` names
+//! every registered scenario. No checksum is stored.
 
-use no_std_run::{all_scenarios, run_all, Body, FrameBuffer, Sink};
+use no_std_run::{all_scenarios, run_all, Body, FrameBuffer, Sink, BACKEND};
 use std::collections::{HashMap, HashSet};
 
 /// What must be covered, and the scenario names that cover it. A name ending in
@@ -142,4 +143,31 @@ fn every_required_scenario_runs_succeeds_and_draws() {
     }
 
     assert!(faults.is_empty(), "\n{}", faults.join("\n"));
+}
+
+/// The list that the full emulator checks hand to `compare.sh` names every
+/// scenario: one left out of it could disappear from both sides unnoticed.
+#[test]
+fn the_scenario_list_matches_the_registry() {
+    let listed: Vec<&str> = include_str!("../scenarios.txt")
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next()?;
+            words
+                .next()
+                .is_none_or(|only| only == BACKEND)
+                .then_some(name)
+        })
+        .collect();
+    let names: HashSet<&str> = listed.iter().copied().collect();
+    assert_eq!(names.len(), listed.len(), "scenarios.txt has a name twice");
+
+    let registered: HashSet<&str> = all_scenarios().map(|s| s.name).collect();
+    let unlisted: Vec<_> = registered.difference(&names).collect();
+    let unregistered: Vec<_> = names.difference(&registered).collect();
+    assert!(
+        unlisted.is_empty() && unregistered.is_empty(),
+        "with {BACKEND}: add to scenarios.txt {unlisted:?}; listed but not registered {unregistered:?}"
+    );
 }

@@ -120,7 +120,7 @@ for e in "$root"/* "$root"/tests/*; do
         *) ln -s "$e" "$tree/${e#"$root"/}" ;;
     esac
 done
-for e in Cargo.toml Cargo.lock compare.sh src; do
+for e in Cargo.toml Cargo.lock compare.sh scenarios.txt src; do
     cp -R "$here/../$e" "$lib/"
 done
 for e in "$here"/../riscv-virt/*; do

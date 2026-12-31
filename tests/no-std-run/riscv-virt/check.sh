@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the scenarios of tests/no-std-run as riscv32imac-unknown-none-elf code on
 # QEMU's riscv32 `virt` machine and compares every line with a host program
-# built from the same sources with the same maths backend.
+# built from the same sources with the same maths backend. It also fails if a
+# scenario of ../scenarios.txt is missing or the host drew an empty frame.
 #
 # Usage: check.sh [--jobs <n>] [--timeout <seconds>] [--fault <kind>] [<backend>...]
 #
@@ -157,7 +158,7 @@ build() {
 # run_backend <backend>: prints the report and leaves "PASS" or "FAIL <reason>"
 # in the backend's directory. No verdict file means that it did not finish.
 run_backend() {
-    local backend=$1 dir=$OUT/$1 rc=0 start built stopped reason=''
+    local backend=$1 dir=$OUT/$1 rc=0 start built stopped reason='' empty
     start=$(now)
     echo "=== $backend${fault:+ (deliberate fault: $fault)}"
     if ! build "$backend" "$dir"; then
@@ -185,8 +186,14 @@ run_backend() {
         *) reason="QEMU error (exit status $rc)" ;;
     esac
     # Also after a failed run: it shows how far the image came.
-    if ! bash "$LIB/compare.sh" "$dir/target.out" "$dir/host.out"; then
+    if ! bash "$LIB/compare.sh" "$dir/target.out" "$dir/host.out" "$LIB/scenarios.txt"; then
         reason+="${reason:+, }output differs from the host's"
+    fi
+    # The same empty frame on both sides matches, so compare.sh accepts it.
+    empty=$(sed -n 's/^RUN name=\([^ ]*\) .* lit=0$/DIFF \1: the host drew an empty frame (lit=0)/p' "$dir/host.out")
+    if [ -n "$empty" ]; then
+        echo "$empty"
+        reason+="${reason:+, }empty frame on the host"
     fi
     echo "time $backend: build $(seconds "$start" "$built"), QEMU run $(seconds "$built" "$stopped")"
     echo "${reason:+FAIL }${reason:-PASS}" | tee "$dir/verdict"

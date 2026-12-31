@@ -18,6 +18,7 @@ This is a standalone package. The root crate's `cargo test` does not build it.
 | `src/out.rs` | `Sink`, number output without `core::fmt` |
 | `src/scenarios/*.rs` | one file per scenario family |
 | `src/bin/host.rs` | the host program |
+| `scenarios.txt` | the name of every scenario, required by the full emulator checks |
 | `compare.sh` | compares two outputs |
 | `compare-selftest.sh` | proves that `compare.sh` finds each kind of difference |
 
@@ -117,3 +118,14 @@ does not change.
 - Do not use `std` or `alloc`. The frame is black when a scenario starts.
 - `cargo test` fails if a scenario returns `false`, draws nothing or adds no
   value.
+- Add the name to `scenarios.txt`, on its own line. If the scenario exists with
+  one backend only, write the backend after it, as for the `aa_` lines.
+
+`scenarios.txt` catches a scenario that disappears from the library, and so from
+both outputs. `an385/check.sh`, `an385-v7m/check.sh`, `riscv-virt/check.sh` and
+`riscv-virt-imc/check.sh` hand it to `compare.sh` for every backend, and also
+fail if the host drew a frame with `lit=0`. After removing or renaming a
+scenario, change its line too. `cargo test` fails if the list and the registry
+differ; it checks the backend it is built with, so run it with another backend
+after adding a scenario that exists only there. The list has no comments:
+`compare.sh` would read one as a name.

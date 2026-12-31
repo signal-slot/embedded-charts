@@ -2,7 +2,8 @@
 # Builds the image of ../riscv-virt for riscv32imc-unknown-none-elf (no atomic
 # instructions, as on the ESP32-C3), runs it on QEMU's riscv32 `virt` machine
 # with the atomic extension switched off, and compares every line with a host
-# program built from the same sources with the same maths backend.
+# program built from the same sources with the same maths backend. It also fails
+# if a scenario of ../scenarios.txt is missing or the host drew an empty frame.
 #
 # Usage: check.sh [--timeout <seconds>] [--fault <kind>] [--compare] [<backend>...]
 #
@@ -91,6 +92,19 @@ summary() {
     exit "$failed"
 }
 
+# compare <dir>: the two outputs in <dir>. Returns 1 on any DIFF.
+compare() {
+    local rc=0 empty
+    bash "$LIB/compare.sh" "$1/target.out" "$1/host.out" "$LIB/scenarios.txt" || rc=1
+    # The same empty frame on both sides matches, so compare.sh accepts it.
+    empty=$(sed -n 's/^RUN name=\([^ ]*\) .* lit=0$/DIFF \1: the host drew an empty frame (lit=0)/p' "$1/host.out")
+    if [ -n "$empty" ]; then
+        echo "$empty"
+        rc=1
+    fi
+    return "$rc"
+}
+
 if [ -n "$compare_only" ]; then
     failed=0
     for b in "${backends[@]}"; do
@@ -98,7 +112,7 @@ if [ -n "$compare_only" ]; then
         if [ ! -f "$OUT/$b/target.out" ] || [ ! -f "$OUT/$b/host.out" ]; then
             echo "FAIL no captured outputs in $OUT/$b"
             failed=1
-        elif ! bash "$LIB/compare.sh" "$OUT/$b/target.out" "$OUT/$b/host.out"; then
+        elif ! compare "$OUT/$b"; then
             failed=1
         fi
     done
@@ -231,7 +245,7 @@ run_backend() {
         *) reason+="${reason:+, }QEMU error (exit status $rc)" ;;
     esac
     # Also after a failed run: it shows how far the image came.
-    if ! bash "$LIB/compare.sh" "$dir/target.out" "$dir/host.out"; then
+    if ! compare "$dir"; then
         reason+="${reason:+, }output differs from the host's"
     fi
     echo "${reason:+FAIL }${reason:-PASS}" | tee "$dir/verdict"
