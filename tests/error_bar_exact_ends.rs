@@ -302,3 +302,37 @@ fn the_outermost_ends_touch_the_edges() {
         }
     }
 }
+
+/// An error too small to change the value in `f32` leaves the bounds of the data
+/// empty. Such an axis is drawn in the middle, not stretched over the plot.
+#[test]
+fn an_error_below_the_f32_steps_does_not_fill_the_plot() {
+    let data = in_steps(&[(0.0, 0.001)]);
+    let own = data.bounds().unwrap();
+    assert_eq!((own.min_y, own.max_y), (20.0, 20.0));
+    let mut target = Fills::default();
+    renderer().draw(&data, VIEWPORT, &mut target).unwrap();
+    assert_eq!(ends(&target), [[100; 4]]);
+}
+
+/// The exact ends that stand for the rounded bounds of the data are those of the
+/// same axis, also where x and y hold different values.
+#[test]
+fn bounds_of_the_data_are_exact_where_x_and_y_differ() {
+    let mut data = ErrorBarData::<8>::new();
+    for (v, e) in [(10.0, 9.55), (16.0, 9.55)] {
+        let e = (e * STEP) as f32;
+        let (x, y) = ((20.0 + v * STEP) as f32, (24.0 + v * STEP) as f32);
+        data.push(ErrorPoint::new(
+            Point2D::new(x, y),
+            ErrorValue::symmetric(e).with_x(e),
+        ))
+        .unwrap();
+    }
+    let mut target = Fills::default();
+    renderer().draw(&data, VIEWPORT, &mut target).unwrap();
+    let ends = ends(&target);
+    // The lowest ends in y and x, then the highest.
+    assert_eq!((ends[0][1], ends[0][2]), (200, 0));
+    assert_eq!((ends[1][0], ends[1][3]), (0, 200));
+}
