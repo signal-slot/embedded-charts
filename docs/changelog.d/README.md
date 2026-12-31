@@ -12,7 +12,8 @@ So fragments exist only for a short time, as the step in which a person can corr
 
 ## Write the entry in the commit message
 
-Put the entry at the end of the message body, before the trailers:
+Put the entry at the end of the message body, before the trailers.
+Two scripts read it: `scripts/changelog_entries.sh` in [release step 3](../CONTRIBUTING.md#-release-process), and `scripts/changelog_from_commits.sh`, which [makes fragments](#make-fragments-from-commit-messages).
 
 ```text
 fix: draw a pie slice of 0 degrees as nothing
@@ -25,10 +26,12 @@ Co-Authored-By: A Name <name@example.com>
 
 - For a breaking change, write `Changelog (breaking):` instead of `Changelog:`. A message can have both blocks.
 - Below that line, write only Markdown bullets, in the style described under [Entries](#entries).
-- Write that line exactly so, at the start of the line. The script warns of other capitals and of spaces in front, and does not read such a block.
-- Do not start a line of ordinary text with `Changelog:`. The script reads it as the start of a block.
-- The commit type gives the section: `feat` Added, `fix` Fixed, `perf` Performance, `docs` Documentation, any other type Changed.
-- To choose another section, name it at the end of the bold title: `- **Title (Security):** text`. The script takes the name out of the title. A breaking entry always goes to "Breaking changes".
+- Write that line exactly so, at the start of the line. Neither script reads a block whose line has other capitals or spaces in front. `changelog_from_commits.sh` warns of it.
+- Start the bullets below that line. Neither script reads `Changelog: text` on one line: `changelog_entries.sh` warns of it, and for `changelog_from_commits.sh` it is a fault.
+- Do not start a line of ordinary text with `Changelog:`. The scripts take it for the line that starts a block.
+- The commit type gives the section: `feat` Added, `fix` Fixed, `perf` Performance, any other type Changed. For `docs`, `changelog_from_commits.sh` uses Documentation, and `changelog_entries.sh` uses Changed.
+- For `changelog_from_commits.sh`, you can choose another section at the end of the bold title: `- **Title (Security):** text`. It takes the name out of the title. `changelog_entries.sh` leaves the name there and does not move the entry.
+- A breaking entry always goes to "Breaking changes".
 - If you want a heading of your own, make it the bold title of an entry in one of the seven [sections](#sections).
 
 ## Make fragments from commit messages
@@ -38,7 +41,7 @@ These steps are for correcting the entries as fragments. [Release step 3](../CON
 Work on the release branch, in a clone with the full history and the tags. Replace `v0.4.0` by the tag of the last release.
 
 1. `scripts/changelog_from_commits.sh missing v0.4.0..HEAD` prints the `feat`, `fix`, `perf` and breaking commits without an entry. Decide for each whether users must know of it. If so, write a fragment for it by hand. Commits from before this rule can have their entry in `docs/CHANGELOG.md` already. It also prints the breaking commits that have entries but no breaking one.
-2. `scripts/changelog_from_commits.sh write v0.4.0..HEAD` writes one fragment for each commit with an entry. It never overwrites a fragment, and it commits nothing.
+2. `scripts/changelog_from_commits.sh write v0.4.0..HEAD` writes one fragment for each commit with an entry. It never overwrites a fragment, and it commits nothing. If a commit of the range already has a fragment, it writes none.
 3. Read all fragments and correct them: the section, the text, and entries of commits that were reverted later. Move a breaking entry to `### Breaking changes` if its commit had only a plain `Changelog:` block. The script warns of such commits.
 4. `scripts/changelog_fragments.sh check`, then `preview`, then `assemble`.
 5. Review `docs/CHANGELOG.md` with `git diff` and commit it.
@@ -48,7 +51,7 @@ Work on the release branch, in a clone with the full history and the tags. Repla
 **If a title or text occurs twice**, `list` and `write` report it, and `write` still writes every entry. `check` fails on a repeated title until you decide.
 
 - Two commits of the range have it. The report names both, and says whether the text is the same or other. Normally keep the text of the later commit, and delete the other entry from its fragment. If they are two different changes, give one of them a new title.
-- The same text with other line breaks can get another title, if it has no bold title. `check` does not find that, so delete one of them.
+- The same text with other line breaks can get another title, if it has no bold title. `list` and `write` report it, and `check` refuses it, so delete one of them.
 - The title is already in `[Unreleased]`. The entry is a double, or it corrects the entry there. Delete a double from its fragment. For a correction, see [Correct an entry](#correct-an-entry).
 
 Bullets after other text below a block are not entries. The script names each one in a note; check that none of them is missing.
@@ -119,7 +122,9 @@ Other headings are not allowed. If you want a heading of your own, put its text 
 - A line that starts with three backticks counts as a code fence, however deeply it is indented, also inside an indented code block. To show such a line, do not use an indented code block. Use a fenced block, with `~~~` around the backticks.
 - The script copies an entry byte for byte. It drops only the blank lines after an entry.
 - Links are not changed. Write a relative link as it must be in `docs/CHANGELOG.md`, so relative to `docs/`.
-- End lines with LF, not CR LF.
+- End lines with LF, not CR LF. Save the file without a byte order mark.
+- Close every HTML comment in the entry that opens it.
+- Do not put a line that starts with spaces and `## ` outside a code block. It is a heading in the rendered changelog.
 
 ### Titles
 
@@ -130,13 +135,20 @@ A `.` or `:` at the end of the title and the amount of white space do not count.
 
 The title must say what changed. Do not use only a label such as `**Box plot:**`; write `**Box plot: a NaN median draws nothing.**`.
 
+`changelog_from_commits.sh` writes a bold title that goes over several lines on one line.
+
 A title must be new. It must not be the title of an entry in `[Unreleased]` or of another fragment entry.
+For an entry without a bold title, the whole text must be new too, so other line breaks do not make it a new entry.
+An HTML comment in `[Unreleased]` hides its titles; they do not count.
 Titles that already occur twice in `docs/CHANGELOG.md` are not a fault.
 An entry whose whole text already stands in a released section is refused, too.
 
 ### What `check` requires of the changelog
 
 With fragments present, `check`, `preview` and `assemble` also refuse:
+
+- a `docs/CHANGELOG.md` that is missing or empty, or has no `## [Unreleased]` heading;
+- an unclosed code block or HTML comment in `[Unreleased]`;
 
 - a `docs/CHANGELOG.md` that is not a regular file, for example a symbolic link;
 - a `docs/CHANGELOG.md` with CR LF line ends;
@@ -148,11 +160,11 @@ With fragments present, `check`, `preview` and `assemble` also refuse:
 In a commit message, put such a change under `Changelog (breaking):`. In a fragment, it stands under `### Breaking changes`, and `assemble` moves it under that heading in `[Unreleased]`.
 So a fragment meets the rule once it is gathered.
 For a release, [release step 3](../CONTRIBUTING.md#-release-process) brings the entries into the changelog; do not skip it.
-`changelog_from_commits.sh list` also shows the breaking changes of a range, and until they are gathered, those that are not yet in the changelog.
+`changelog_from_commits.sh list` shows the entries of the `Changelog (breaking):` blocks of a range under "Breaking changes", whether they are gathered or not. It does not move the entries of a plain block there, also when the commit is marked as breaking.
 
 ## Correct an entry
 
-- **The entry is only in a commit message:** do not rewrite the commit. Correct the text at release time, or give the corrected text in the `Changelog:` block of a later commit. Keep the title in the later commit, so that the script reports the two entries together.
+- **The entry is only in a commit message:** do not rewrite the commit. Correct the text at release time, or give the corrected text in the `Changelog:` block of a later commit. Keep the title in the later commit, so that `changelog_from_commits.sh` reports the two entries together.
 - **The entry is still a fragment:** edit that fragment. To remove the entry, delete it there. Delete the file if no entry is left.
 - **The entry is already in `docs/CHANGELOG.md`:** the change does not edit the file. It puts the full corrected entry, with the same title, into its commit message. On the release branch, the person who prepares the release replaces the old entry with it, and removes it from the fragment.
 - **An entry in `docs/CHANGELOG.md` must only be removed:** write a bullet in the commit message that says which one. The person removes the entry, and deletes the bullet from the fragment.
@@ -183,6 +195,8 @@ The exit status is 0 for success, 1 for a fault or a failure, and 2 for wrong us
 It creates a missing section at its place in the list above. It changes no existing line.
 Without fragments it does nothing, so you can run it again.
 
+While a directory `docs/.changelog-commits.XXXXXX` or `docs/.changelog-fragments.XXXXXX/before` exists, `assemble` refuses to run. `check` and `preview` still run.
+
 ### After a kill
 
 If `assemble` fails, or is stopped with Ctrl-C, it puts all files back.
@@ -194,3 +208,4 @@ It cannot do that after `kill -9` or a power loss. Then a directory `docs/.chang
 4. Look at `git status`, and run `assemble` again if fragments are left.
 
 If `changelog_from_commits.sh write` was killed, delete the directory `docs/.changelog-commits.XXXXXX` and the new fragments, and run it again.
+`write` does not check for that directory itself.
