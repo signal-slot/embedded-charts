@@ -208,8 +208,8 @@
 //! ## Real-time Animation
 //!
 //! ### Streaming Data (requires "animations" feature)
-//! A sliding window keeps the newest points. Charts draw a
-//! `StaticDataSeries<Point2D, 256>`, so copy the window into one before drawing:
+//! A sliding window keeps the newest points. Line, curve, bar, pie and scatter charts
+//! draw a `StaticDataSeries<Point2D, 256>`, so copy the window into one before drawing:
 //! ```rust
 //! # #[cfg(all(feature = "animations", feature = "line"))]
 //! # {
@@ -250,19 +250,25 @@
 //! `integer-math`) are selected at compile time. Enabling several is allowed, because
 //! cargo unifies features across a dependency graph; the highest-precedence one wins:
 //! `floating-point` > `libm-math` > `fixed-point` > `cordic-math` > `integer-math`.
-//! The `std` and `no_std` features enable `floating-point`, so to use another backend
-//! disable default features and don't enable `std`/`no_std`. With no backend enabled,
-//! a plain `f32` fallback is used. See [`config::math_backend`] for the active one.
+//! The `std`, `no_std`, `anti-aliasing`, `smooth-curves` and `capture` features enable
+//! `floating-point`, so to use another backend disable default features and don't
+//! enable any of them. With no backend enabled, a plain `f32` fallback is used. See
+//! [`config::math_backend`] for the active one.
 //!
 //! The crate is `no_std` whenever the `std` feature is off, so every backend builds
 //! for bare-metal targets. The `no_std` feature is only an alias that enables
 //! `floating-point`; it is not needed to get a `no_std` build. On an FPU-less MCU,
-//! pick a non-default backend like this (do not enable `std` or `no_std`):
+//! pick a non-default backend like this (do not enable a feature that enables
+//! `floating-point`):
 //!
 //! ```toml
 //! [dependencies]
 //! embedded-charts = { version = "0.4", default-features = false, features = ["basic-charts", "fixed-point"] }
 //! ```
+//!
+//! Version 0.4.0 on crates.io needs the `no_std` feature (and so `floating-point`) for
+//! a bare-metal build; the feature sets on this page without `std` or `no_std` build
+//! for bare metal only with a newer release.
 //!
 //! Items that need `alloc` (boxed custom scales) are available only with the
 //! `alloc` or `std` feature. The error types implement `core::error::Error` without
@@ -399,6 +405,7 @@
 //! - [`time`] - Time abstraction for animations
 //! - [`math`] - Mathematical operations abstraction
 //! - [`error`] - Error types and handling
+//! - [`config`] - Which features and math backend are active
 //! - [`prelude`] - Convenient re-exports for common usage
 //!
 //! The [`prelude`] lists the commonly used items; the full API reference is on
