@@ -129,22 +129,14 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
             target.bounding_box(),
             self.style.major.line.line_style.width,
         );
-
-        for pos in positions {
-            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
-
-            // Draw major grid lines
-            if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_straight_line(
-                    start,
-                    end,
-                    &self.style.major.line.line_style,
-                    target,
-                )?;
-            }
-        }
-
-        Ok(())
+        self.renderer.draw_lines(
+            self.orientation,
+            positions,
+            &[],
+            &self.style,
+            viewport,
+            target,
+        )
     }
 
     fn orientation(&self) -> GridOrientation {
@@ -292,21 +284,16 @@ where
 
         // For basic grid drawing without axis, fall back to linear spacing.
         // Iterate the positions instead of collecting them into a Vec.
-        for pos in SpacedPositions::new(viewport, self.orientation, self.pixel_spacing(viewport)) {
-            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
-
-            // Draw major grid lines
-            if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_straight_line(
-                    start,
-                    end,
-                    &self.style.major.line.line_style,
-                    target,
-                )?;
-            }
-        }
-
-        Ok(())
+        let spacing = self.pixel_spacing(viewport);
+        let positions = SpacedPositions::new(viewport, self.orientation, spacing);
+        self.renderer.draw_lines(
+            self.orientation,
+            positions,
+            &[],
+            &self.style,
+            viewport,
+            target,
+        )
     }
 
     fn orientation(&self) -> GridOrientation {
@@ -431,6 +418,47 @@ fn grid_line_ends(orientation: GridOrientation, pos: i32, viewport: Rectangle) -
             Point::new(pos, top_left.y),
             Point::new(pos, end(top_left.y, size.height)),
         ),
+    }
+}
+
+impl DefaultGridRenderer {
+    /// Draws the major line of `style` across the viewport at each of the
+    /// `spaced` and then of the `listed` positions.
+    ///
+    /// One copy for all kinds of grids: a program links every kind, whichever
+    /// it uses. `listed` points into the chart, so it must not be stored in a
+    /// struct: the compiler would no longer see which options of the chart are
+    /// off.
+    #[inline(never)]
+    fn draw_lines<C, D>(
+        &self,
+        orientation: GridOrientation,
+        mut spaced: SpacedPositions,
+        listed: &[i32],
+        style: &GridStyle<C>,
+        viewport: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        if !style.major.enabled || !style.visibility.major {
+            return Ok(());
+        }
+        let mut index = 0;
+        loop {
+            let pos = if let Some(pos) = spaced.next() {
+                pos
+            } else if let Some(&pos) = listed.get(index) {
+                index += 1;
+                pos
+            } else {
+                return Ok(());
+            };
+            let (start, end) = grid_line_ends(orientation, pos, viewport);
+            self.draw_straight_line(start, end, &style.major.line.line_style, target)?;
+        }
     }
 }
 
@@ -627,25 +655,16 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
             return Ok(());
         }
 
-        // By index: with a slice iterator Rust 1.88.0 links more code at
-        // opt-level "s".
-        let mut index = 0;
-        while let Some(&pos) = self.positions.as_slice().get(index) {
-            index += 1;
-            let (start, end) = grid_line_ends(self.orientation, pos, viewport);
-
-            // Draw grid lines
-            if self.style.major.enabled && self.style.visibility.major {
-                self.renderer.draw_straight_line(
-                    start,
-                    end,
-                    &self.style.major.line.line_style,
-                    target,
-                )?;
-            }
-        }
-
-        Ok(())
+        // A spacing of `u32::MAX` gives no position.
+        let none = SpacedPositions::new(viewport, self.orientation, u32::MAX);
+        self.renderer.draw_lines(
+            self.orientation,
+            none,
+            self.positions.as_slice(),
+            &self.style,
+            viewport,
+            target,
+        )
     }
 
     fn orientation(&self) -> GridOrientation {
