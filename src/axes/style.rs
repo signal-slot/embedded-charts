@@ -4,6 +4,39 @@ use crate::style::LineStyle;
 use embedded_graphics::prelude::*;
 
 /// Style configuration for an axis
+///
+/// [`new`](Self::new), [`minimal`](Self::minimal) and
+/// [`professional`](Self::professional) draw black labels, for a light
+/// background. On a dark one, black labels cannot be seen and cut gaps into the
+/// lines they cross: set the label color, or hide the labels. Set the line and
+/// tick colors too: `minimal` and `professional` draw the line and the major
+/// ticks in black, and on a one-bit display the red and blue of `new` turn into
+/// `Off` as well.
+///
+/// ```rust
+/// use embedded_charts::axes::{AxisStyle, LabelStyle, TickStyle};
+/// use embedded_charts::style::LineStyle;
+/// use embedded_graphics::pixelcolor::BinaryColor;
+///
+/// // Everything lit on a dark one-bit display
+/// let on = BinaryColor::On;
+/// let style = AxisStyle::minimal()
+///     .with_axis_line(LineStyle::solid(on))
+///     .with_major_ticks(TickStyle::new(on, 3))
+///     .with_labels(LabelStyle::new(on));
+/// assert_eq!(style.labels.color, on);
+/// ```
+///
+/// Labels need chart margins. For labels of up to `n` characters on a left y
+/// axis and a bottom x axis, these are enough:
+///
+/// - left: `label_offset + 3 * n` pixels
+/// - right: `3 * n` pixels, for the last x label
+/// - bottom: `label_offset + 2` pixels
+/// - top: 7 pixels, for the highest y label
+///
+/// The default margin of 10 pixels is too small for many y labels: with `new`,
+/// it cuts those of two characters or more.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AxisStyle<C: PixelColor> {
@@ -37,7 +70,10 @@ pub struct TickStyle<C: PixelColor> {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LabelStyle<C: PixelColor> {
-    /// Text color
+    /// Text color. Labels in the color of the background cannot be seen.
+    ///
+    /// `BinaryColor` has two colors: converted from RGB, a light color such as
+    /// yellow or mid grey becomes `On` and a dark one such as red or blue `Off`.
     pub color: C,
     /// Font size. Labels are always drawn in the 6x10 font; this value only
     /// counts in the axis's `required_space`.
@@ -122,6 +158,10 @@ where
     }
 
     /// Create a minimal style for small displays
+    ///
+    /// Its label offset of 4 pixels puts the labels of a bottom x axis across
+    /// the axis line. [`with_label_offset(11)`](Self::with_label_offset) puts
+    /// them below the line and the ticks.
     pub fn minimal() -> Self {
         Self {
             axis_line: LineStyle::solid(embedded_graphics::pixelcolor::Rgb565::BLACK.into()),

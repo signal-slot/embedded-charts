@@ -77,9 +77,10 @@ where
 
     /// Set the preferred number of ticks
     ///
-    /// The step between ticks is rounded up to 1, 2, 5 or 10 times a power of
-    /// ten, so fewer ticks can be drawn: 0 to 10 with a preference of 5 has
-    /// ticks at 0, 5 and 10.
+    /// This is not an exact number: an axis can have fewer or more ticks. The
+    /// step between ticks is 1, 2, 5 or 10 times a power of ten. 0 to 10 with a
+    /// preference of 5 has ticks at 0, 5 and 10. -45 to 45 with a preference of
+    /// 2 has five: -40, -20, 0, 20 and 40.
     pub fn tick_count(mut self, count: usize) -> Self {
         <LinearTickGenerator as TickGenerator<T>>::set_preferred_tick_count(
             &mut self.tick_generator,
