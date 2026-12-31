@@ -403,6 +403,11 @@ fn fraction_digits(fraction: f32, scale: u32) -> u32 {
 /// `value` rounded to `decimals` (0..=9) places. The integer part saturates
 /// to the `i32` range.
 fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
+    format_digits(value, decimals, false)
+}
+
+/// [`format_fixed`], with `trim` without the zeros at the end of the decimals.
+fn format_digits(value: f32, decimals: i32, trim: bool) -> heapless::String<16> {
     let magnitude = value.abs();
     let scale = power_of_ten(decimals) as u32;
     let mut integer = (value as i32).unsigned_abs();
@@ -413,10 +418,15 @@ fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
     }
 
     let negative = value < 0.0 && (integer > 0 || fraction > 0);
+    let mut places = decimals as usize;
+    while trim && places > 0 && fraction % 10 == 0 {
+        fraction /= 10;
+        places -= 1;
+    }
     let mut reversed = Digits::new();
-    push_digits(&mut reversed, fraction, decimals as usize);
-    push_digits(&mut reversed, integer, decimals as usize + 1);
-    write_digits(negative, &reversed, decimals as usize)
+    push_digits(&mut reversed, fraction, places);
+    push_digits(&mut reversed, integer, places + 1);
+    write_digits(negative, &reversed, places)
 }
 
 /// The digits of a number from the last to the first.
@@ -464,33 +474,25 @@ fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     while decimals < MAX_DECIMALS && value.abs() * power_of_ten(decimals) < limit {
         decimals += 1;
     }
-    let mut result = format_fixed(value, decimals);
-    if decimals > 0 {
-        while result.ends_with('0') {
-            result.pop();
-        }
-        if result.ends_with('.') {
-            result.pop();
-        }
-    }
-    result
+    format_digits(value, decimals, true)
 }
 
 /// `value` as `1e11` or `-2.5e-7`, for magnitudes that do not fit a plain
 /// decimal label. `value` must be finite and not zero.
 fn format_scientific(value: f32, limit: f32) -> heapless::String<16> {
     let (mantissa, mut exponent) = decade(value.abs());
-    let mut digits = format_trimmed(mantissa, limit);
+    let digits = format_trimmed(mantissa, limit);
+    let mut digits = digits.as_str();
     if digits == "10" {
         // Rounded up to the next decade
-        digits.pop();
+        digits = "1";
         exponent += 1;
     }
     let mut result = heapless::String::new();
     if value < 0.0 {
         let _ = result.push('-');
     }
-    let _ = result.push_str(digits.as_str());
+    let _ = result.push_str(digits);
     push_exponent(&mut result, exponent);
     result
 }
