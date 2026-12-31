@@ -1304,17 +1304,12 @@ where
         style: &LineChartStyle<C>,
         data: &[crate::data::point::Point2D],
         mapping: &Mapping,
-        viewport: Rectangle,
         aa: &crate::render::aa::AntiAlias<C>,
         target: &mut D,
     ) -> ChartResult<()>
     where
         D: DrawTarget<Color = C>,
     {
-        // The curve can swing past the data by more than the margins: cut
-        // it at the viewport. The rasteriser only visits the pixels of the
-        // target's bounding box, so it skips what lies outside.
-        let mut target = super::clip::clipped_to(target, viewport);
         // `draw` refuses more points, for all runs together, than this holds.
         let mut screen = heapless::Vec::<(f32, f32), 256>::new();
         if let Some(fill_color) = Self::fill_color(style) {
@@ -1327,22 +1322,14 @@ where
                 mapping,
                 fill_color,
                 aa,
-                &mut target,
+                target,
             );
         }
         let row = crate::render::aa::RowCoverage::new();
         for run in finite_runs(data).filter(|run| run.len() > 1) {
             let curve = Self::smoothed_curve(style, run)?;
             let mut line = mapping.cut_line(curve);
-            Self::draw_aa_pieces(
-                style,
-                &mut line,
-                &mut screen,
-                mapping,
-                aa,
-                &row,
-                &mut target,
-            )?;
+            Self::draw_aa_pieces(style, &mut line, &mut screen, mapping, aa, &row, target)?;
         }
         Ok(())
     }
@@ -1671,7 +1658,8 @@ where
     /// `points`, markers at `marker_points`, then the axes on top.
     ///
     /// The markers are mapped with the bounds of `points`, like the line.
-    /// Points that are not finite are gaps in all of them.
+    /// Points that are not finite are gaps in all of them. Nothing is drawn
+    /// outside `viewport`.
     pub(super) fn draw<D>(
         &self,
         points: &[crate::data::point::Point2D],
@@ -1702,6 +1690,11 @@ where
         {
             return Ok(());
         }
+
+        // Axis lines, ticks, labels, markers, wide strokes and smoothing
+        // overshoot can all reach past the viewport: cut everything there.
+        // Only now, as clipping overflows `i32` beyond the limit above.
+        let target = &mut target.clipped(&viewport);
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
@@ -1761,7 +1754,7 @@ where
             Self::draw_smoothed(self.style, points, &mapping, anti_alias.is_none(), target)?;
             #[cfg(feature = "anti-aliasing")]
             if let Some(aa) = anti_alias {
-                Self::draw_smoothed_aa(self.style, points, &mapping, viewport, aa, target)?;
+                Self::draw_smoothed_aa(self.style, points, &mapping, aa, target)?;
             }
         } else {
             if self.style.fill_area {

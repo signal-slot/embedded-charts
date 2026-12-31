@@ -209,10 +209,19 @@ impl Case {
         for &(x, y) in points {
             data.push(Point2D::new(x, y)).unwrap();
         }
+        // The chart cuts what leaves its viewport, such as ticks and markers
+        // at margins of 0. Grow the viewport and the margins alike: the plot
+        // stays where it is and they are drawn whole.
+        let grow = TICK_LENGTH;
+        let viewport = Rectangle::new(
+            self.viewport.top_left - Point::new_equal(grow as i32),
+            self.viewport.size + Size::new_equal(2 * grow),
+        );
+        let mut config = self.config();
+        let m = self.margins;
+        config.margins = Margins::new(m.top + grow, m.right + grow, m.bottom + grow, m.left + grow);
         let mut canvas = Canvas::default();
-        chart
-            .draw(&data, &self.config(), self.viewport, &mut canvas)
-            .unwrap();
+        chart.draw(&data, &config, viewport, &mut canvas).unwrap();
         canvas
     }
 
