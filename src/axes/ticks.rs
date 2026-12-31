@@ -59,7 +59,12 @@ impl LinearTickGenerator {
             (range / intervals).max(f32::from_bits(1))
         } else {
             // The limits are more than f32::MAX apart: halve them first
-            ((max.to_f32() / 2.0 - min.to_f32() / 2.0) / intervals * 2.0).min(f32::MAX)
+            let step = (max.to_f32() / 2.0 - min.to_f32() / 2.0) / intervals * 2.0;
+            if step.is_finite() {
+                step
+            } else {
+                f32::MAX
+            }
         };
 
         // A nice step in the decade of the rough step
