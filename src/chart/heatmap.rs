@@ -119,20 +119,7 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
     /// `None` if empty.
     /// Exactly at a position shared by several stops, the one added last wins.
     pub fn color_at(&self, t: f32) -> Option<C> {
-        self.color_at_clamped(clamp01(t))
-    }
-
-    /// [`color_at`](Self::color_at) for a `t` that is already in 0..=1.
-    fn color_at_clamped(&self, t: f32) -> Option<C> {
-        let first = self.stops.first()?;
-        let mut color = first.1;
-        for &(pos, c) in self.stops.iter() {
-            if pos > t {
-                break;
-            }
-            color = c;
-        }
-        Some(color)
+        stop_color(&self.stops, clamp01(t))
     }
 
     /// Linear blend between the surrounding stops, in integer RGB arithmetic.
@@ -176,6 +163,56 @@ impl<C: Copy, const N: usize> ColorRamp<C, N> {
         }
         Some(last.1)
     }
+}
+
+/// The rows of a grid whose rows have `cols` cells; none if `cols` is 0. The
+/// drawing code takes the cells as a slice, so that a program with heatmaps of
+/// several sizes links it once.
+fn rows_of(mut cells: &[f32], cols: usize) -> impl Iterator<Item = &[f32]> {
+    core::iter::from_fn(move || {
+        let (row, rest) = cells.split_at_checked(cols)?;
+        cells = rest;
+        (!row.is_empty()).then_some(row)
+    })
+}
+
+/// Smallest finite value, `None` if there is none.
+fn least(cells: &[f32]) -> Option<f32> {
+    cells
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(None, |m, v| match m {
+            Some(x) if x > v => Some(v),
+            None => Some(v),
+            least => least,
+        })
+}
+
+/// Largest finite value, `None` if there is none.
+fn greatest(cells: &[f32]) -> Option<f32> {
+    cells
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(None, |m, v| match m {
+            Some(x) if v > x => Some(v),
+            None => Some(v),
+            most => most,
+        })
+}
+
+/// The colour of the last stop at or below `t`, which is in 0..=1.
+fn stop_color<C: Copy>(stops: &[(f32, C)], t: f32) -> Option<C> {
+    let first = stops.first()?;
+    let mut color = first.1;
+    for &(pos, c) in stops.iter() {
+        if pos > t {
+            break;
+        }
+        color = c;
+    }
+    Some(color)
 }
 
 fn clamp01(v: f32) -> f32 {
@@ -296,32 +333,14 @@ impl<const COLS: usize, const ROWS: usize> HeatmapData<COLS, ROWS> {
     /// the grid has no finite value: it is empty, or every cell is NaN or
     /// infinite.
     pub fn min(&self) -> Option<f32> {
-        self.cells
-            .iter()
-            .flatten()
-            .copied()
-            .filter(|v| v.is_finite())
-            .fold(None, |m, v| match m {
-                Some(x) if x > v => Some(v),
-                None => Some(v),
-                least => least,
-            })
+        least(self.cells.as_flattened())
     }
 
     /// Largest finite value; NaN and both infinities are ignored. `None` if
     /// the grid has no finite value: it is empty, or every cell is NaN or
     /// infinite.
     pub fn max(&self) -> Option<f32> {
-        self.cells
-            .iter()
-            .flatten()
-            .copied()
-            .filter(|v| v.is_finite())
-            .fold(None, |m, v| match m {
-                Some(x) if v > x => Some(v),
-                None => Some(v),
-                most => most,
-            })
+        greatest(self.cells.as_flattened())
     }
 }
 
@@ -476,110 +495,140 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
     where
         D: DrawTarget<Color = C>,
     {
-        if let Some(bg) = self.style.background {
-            let (m, gap) = (self.style.margins, self.style.cell_gap);
-            let origin = Size::new(m.left, m.top);
-            // Without a value range the draw fails before the first cell.
-            let cell = self
-                .cell_size::<COLS, ROWS>(viewport)
-                .filter(|_| self.range.is_some() || data.min().is_some());
-            fill_background(target, data, viewport, origin, cell, gap, bg)
-                .map_err(|_| ChartError::RenderingError)?;
-        }
-        let Some(cell) = self.cell_size::<COLS, ROWS>(viewport) else {
-            return Ok(());
-        };
-        let ox = viewport.top_left.x as i64 + self.style.margins.left as i64;
-        let oy = viewport.top_left.y as i64 + self.style.margins.top as i64;
-        let step_x = cell.width as i64 + self.style.cell_gap as i64;
-        let step_y = cell.height as i64 + self.style.cell_gap as i64;
-        // Resolve the value range once: scanning the grid per cell would make
-        // a draw quadratic in the number of cells.
-        let (lo, hi) = match self.range {
-            Some(r) => r,
-            None => match (data.min(), data.max()) {
-                (Some(lo), Some(hi)) => (lo, hi),
-                _ => return Err(ChartError::InvalidConfiguration),
-            },
-        };
-        let scale = ValueScale::new(lo, hi);
-        // A border of width 0 draws nothing.
-        let border = self.style.border.filter(|&(_, width)| width > 0);
-        // It covers the cell if the borders of two opposite sides meet.
-        let covers = |width: u32| width >= cell.width.min(cell.height).div_ceil(2);
-        // Without a gap the borders of neighbours touch. If every cell is drawn,
-        // they are sent after the cells, as lines across the whole grid.
-        let lines = border.and_then(|(color, width)| {
-            if self.style.cell_gap != 0 || covers(width) {
-                return None;
-            }
-            // Every cell has a value and fits the i32 plane, and so does a line.
-            let side = |start: i64, len: u32, count: usize| {
-                let total = len as i64 * count as i64;
-                (total <= i32::MAX as i64
-                    && start >= i32::MIN as i64
-                    && start + total <= i32::MAX as i64)
-                    .then_some(total as u32)
-            };
-            let size = Size::new(side(ox, cell.width, COLS)?, side(oy, cell.height, ROWS)?);
-            if data.cells.iter().flatten().any(|v| v.is_nan()) {
-                return None;
-            }
-            let area = Rectangle::new(Point::new(ox as i32, oy as i32), size);
-            Some((area, color, width))
-        });
-        let mut next_y = oy;
-        for cells in data.cells.iter() {
-            let y = next_y;
-            next_y += step_y;
-            let mut next_x = ox;
-            for &value in cells.iter() {
-                let x = next_x;
-                next_x += step_x;
-                if value.is_nan() {
-                    continue;
-                }
-                // The normalised value is in 0..=1: no need to clamp again.
-                let Some(color) = self.ramp.color_at_clamped(scale.normalize(value)) else {
-                    return Err(ChartError::InvalidConfiguration);
-                };
-                // i64 position; skip cells that do not fit the i32 plane.
-                // A side above i32::MAX is skipped too: displays add it to
-                // the corner in i32.
-                let fits = |v: i64, len: u32| {
-                    len <= i32::MAX as u32
-                        && v >= i32::MIN as i64
-                        && v + len as i64 <= i32::MAX as i64
-                };
-                if !fits(x, cell.width) || !fits(y, cell.height) {
-                    continue;
-                }
-                let pos = Point::new(x as i32, y as i32);
-                let rect = Rectangle::new(pos, cell);
-                let drawn = match border {
-                    // What a fill-only style draws, without the border code.
-                    None => target.fill_solid(&rect, color),
-                    Some((bc, bw)) if covers(bw) => target.fill_solid(&rect, bc),
-                    Some((bc, bw)) => {
-                        let inner = Rectangle::new(
-                            pos + Size::new(bw, bw),
-                            Size::new(cell.width - 2 * bw, cell.height - 2 * bw),
-                        );
-                        match target.fill_solid(&inner, color) {
-                            Ok(()) if lines.is_none() => draw_cell_border(target, rect, bw, bc),
-                            filled => filled,
-                        }
-                    }
-                };
-                drawn.map_err(|_| ChartError::RenderingError)?;
-            }
-        }
-        if let Some((area, color, width)) = lines {
-            draw_border_lines(target, area, cell, width, color)
-                .map_err(|_| ChartError::RenderingError)?;
-        }
-        Ok(())
+        let style = &self.style;
+        draw_cells(
+            target,
+            data.cells.as_flattened(),
+            (COLS, ROWS),
+            self.cell_size::<COLS, ROWS>(viewport),
+            viewport,
+            &self.ramp.stops,
+            self.range,
+            style.cell_gap,
+            style.border,
+            style.background,
+            (style.margins.left, style.margins.top),
+        )
     }
+}
+
+/// [`HeatmapChart::draw`] for any grid size: `cols` x `rows` values, row by row,
+/// each drawn in the size `cell`.
+///
+/// It takes the parts of the chart by value, not the chart: if every heatmap of
+/// a program leaves an option out, the compiler can then leave out its code.
+#[allow(clippy::too_many_arguments)]
+fn draw_cells<D: DrawTarget>(
+    target: &mut D,
+    cells: &[f32],
+    (cols, rows): (usize, usize),
+    cell: Option<Size>,
+    viewport: Rectangle,
+    stops: &[(f32, D::Color)],
+    range: Option<(f32, f32)>,
+    gap: u32,
+    border: Option<(D::Color, u32)>,
+    background: Option<D::Color>,
+    (left, top): (u32, u32),
+) -> ChartResult<()> {
+    if let Some(bg) = background {
+        let origin = Size::new(left, top);
+        // Without a value range the draw fails before the first cell.
+        let cell = cell.filter(|_| range.is_some() || least(cells).is_some());
+        fill_background(target, cells, (cols, rows), viewport, origin, cell, gap, bg)
+            .map_err(|_| ChartError::RenderingError)?;
+    }
+    let Some(cell) = cell else {
+        return Ok(());
+    };
+    let ox = viewport.top_left.x as i64 + left as i64;
+    let oy = viewport.top_left.y as i64 + top as i64;
+    let step_x = cell.width as i64 + gap as i64;
+    let step_y = cell.height as i64 + gap as i64;
+    // Resolve the value range once: scanning the grid per cell would make
+    // a draw quadratic in the number of cells.
+    let (lo, hi) = match range {
+        Some(r) => r,
+        None => match (least(cells), greatest(cells)) {
+            (Some(lo), Some(hi)) => (lo, hi),
+            _ => return Err(ChartError::InvalidConfiguration),
+        },
+    };
+    let scale = ValueScale::new(lo, hi);
+    // A border of width 0 draws nothing.
+    let border = border.filter(|&(_, width)| width > 0);
+    // It covers the cell if the borders of two opposite sides meet.
+    let covers = |width: u32| width >= cell.width.min(cell.height).div_ceil(2);
+    // Without a gap the borders of neighbours touch. If every cell is drawn,
+    // they are sent after the cells, as lines across the whole grid.
+    let lines = border.and_then(|(color, width)| {
+        if gap != 0 || covers(width) {
+            return None;
+        }
+        // Every cell has a value and fits the i32 plane, and so does a line.
+        let side = |start: i64, len: u32, count: usize| {
+            let total = len as i64 * count as i64;
+            (total <= i32::MAX as i64
+                && start >= i32::MIN as i64
+                && start + total <= i32::MAX as i64)
+                .then_some(total as u32)
+        };
+        let size = Size::new(side(ox, cell.width, cols)?, side(oy, cell.height, rows)?);
+        if cells.iter().any(|v| v.is_nan()) {
+            return None;
+        }
+        let area = Rectangle::new(Point::new(ox as i32, oy as i32), size);
+        Some((area, color, width))
+    });
+    let mut next_y = oy;
+    for cells in rows_of(cells, cols) {
+        let y = next_y;
+        next_y += step_y;
+        let mut next_x = ox;
+        for &value in cells.iter() {
+            let x = next_x;
+            next_x += step_x;
+            if value.is_nan() {
+                continue;
+            }
+            // The normalised value is in 0..=1: no need to clamp again.
+            let Some(color) = stop_color(stops, scale.normalize(value)) else {
+                return Err(ChartError::InvalidConfiguration);
+            };
+            // i64 position; skip cells that do not fit the i32 plane.
+            // A side above i32::MAX is skipped too: displays add it to
+            // the corner in i32.
+            let fits = |v: i64, len: u32| {
+                len <= i32::MAX as u32 && v >= i32::MIN as i64 && v + len as i64 <= i32::MAX as i64
+            };
+            if !fits(x, cell.width) || !fits(y, cell.height) {
+                continue;
+            }
+            let pos = Point::new(x as i32, y as i32);
+            let rect = Rectangle::new(pos, cell);
+            let drawn = match border {
+                // What a fill-only style draws, without the border code.
+                None => target.fill_solid(&rect, color),
+                Some((bc, bw)) if covers(bw) => target.fill_solid(&rect, bc),
+                Some((bc, bw)) => {
+                    let inner = Rectangle::new(
+                        pos + Size::new(bw, bw),
+                        Size::new(cell.width - 2 * bw, cell.height - 2 * bw),
+                    );
+                    match target.fill_solid(&inner, color) {
+                        Ok(()) if lines.is_none() => draw_cell_border(target, rect, bw, bc),
+                        filled => filled,
+                    }
+                }
+            };
+            drawn.map_err(|_| ChartError::RenderingError)?;
+        }
+    }
+    if let Some((area, color, width)) = lines {
+        draw_border_lines(target, area, cell, width, color)
+            .map_err(|_| ChartError::RenderingError)?;
+    }
+    Ok(())
 }
 
 /// Fill the background of `viewport` where no cell will be drawn, or all of it
@@ -590,9 +639,11 @@ impl<C: PixelColor, const N: usize> HeatmapChart<C, N> {
 /// leaving out the code for borders and backgrounds that a chart does not have,
 /// and the stack it needs.
 #[inline(never)]
-fn fill_background<D: DrawTarget, const COLS: usize, const ROWS: usize>(
+#[allow(clippy::too_many_arguments)]
+fn fill_background<D: DrawTarget>(
     target: &mut D,
-    data: &HeatmapData<COLS, ROWS>,
+    cells: &[f32],
+    (cols, rows): (usize, usize),
     viewport: Rectangle,
     origin: Size,
     cell: Option<Size>,
@@ -612,11 +663,11 @@ fn fill_background<D: DrawTarget, const COLS: usize, const ROWS: usize>(
             origin,
             cell,
             gap,
-            cols: COLS as u32,
-            rows: ROWS as u32,
+            cols: cols as u32,
+            rows: rows as u32,
         };
-        if strips.pay_off(data) {
-            return strips.fill(data, color, target);
+        if strips.pay_off(cells) {
+            return strips.fill(cells, color, target);
         }
     }
     if width == 0 || height == 0 {
@@ -649,10 +700,7 @@ impl Strips {
 
     /// Whether [`fill`](Self::fill) saves at least 16 pixels for each call it
     /// takes more than one fill of the viewport.
-    fn pay_off<const COLS: usize, const ROWS: usize>(
-        &self,
-        data: &HeatmapData<COLS, ROWS>,
-    ) -> bool {
+    fn pay_off(&self, cells: &[f32]) -> bool {
         let (origin, grid, size) = (self.origin, self.grid(), self.viewport.size);
         let (inner_cols, inner_rows) = (self.cols as u64 - 1, self.rows as u64 - 1);
         let gap = self.gap as u64;
@@ -670,7 +718,7 @@ impl Strips {
         }
         let crossings = (inner_cols * gap) * (inner_rows * gap);
         let (mut drawn, mut joined) = (0u64, 0u64);
-        for cells in &data.cells {
+        for cells in rows_of(cells, self.cols as usize) {
             let mut missing = false;
             for value in cells {
                 match (value.is_nan(), missing) {
@@ -688,9 +736,9 @@ impl Strips {
 
     /// Fill the margins and the pixels left over, then the gaps as lines across
     /// the grid, then each run of NaN cells in a row.
-    fn fill<D: DrawTarget, const COLS: usize, const ROWS: usize>(
+    fn fill<D: DrawTarget>(
         &self,
-        data: &HeatmapData<COLS, ROWS>,
+        cells: &[f32],
         color: D::Color,
         target: &mut D,
     ) -> Result<(), D::Error> {
@@ -719,7 +767,7 @@ impl Strips {
             let x = origin.width + col * step_x - gap;
             fill(x, origin.height, gap, grid.height)?;
         }
-        for (row, cells) in (0..).zip(&data.cells) {
+        for (row, cells) in (0..).zip(rows_of(cells, self.cols as usize)) {
             let y = origin.height + row * step_y;
             let mut start = None;
             for (col, value) in (0..).zip(cells) {
