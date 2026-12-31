@@ -122,21 +122,25 @@ impl AxisValue for Shortened {
     }
 }
 
-/// The decimals of the step, -17, come from the decade of 1e17. One decade
-/// lower there, the labels get one more digit (`5.19e18`).
+/// The digits of the step come from the decade of 1e17, although `f32` rounds
+/// that power one decade low. The labels are the multiples of the step, also
+/// for a type that holds the step only roughly: its axis ends below 5.3e18, so
+/// the step is 5e16.
 #[test]
 fn labels_take_the_decimals_from_the_decade_of_1e17() {
-    let ticks = LinearTickGenerator::new(2).generate_ticks(
-        Shortened(52.0 * SHORT_STEP),
-        Shortened(53.0 * SHORT_STEP),
-        32,
+    fn labels<T: AxisValue>(min: T, max: T) -> Vec<String> {
+        LinearTickGenerator::new(2)
+            .generate_ticks(min, max, 32)
+            .iter()
+            .filter(|tick| tick.is_major)
+            .filter_map(|tick| tick.label.as_ref().map(|label| label.to_string()))
+            .collect()
+    }
+    assert_eq!(labels(5.2e18f32, 5.3e18), ["5.2e18", "5.3e18"]);
+    assert_eq!(
+        labels(Shortened(52.0 * SHORT_STEP), Shortened(53.0 * SHORT_STEP)),
+        ["5.2e18", "5.25e18"]
     );
-    let labels: Vec<&str> = ticks
-        .iter()
-        .filter(|tick| tick.is_major)
-        .filter_map(|tick| tick.label.as_deref())
-        .collect();
-    assert_eq!(labels, ["5.2e18", "5.3e18"]);
 }
 
 /// Records the areas of the solid fills.

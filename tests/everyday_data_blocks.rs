@@ -1264,8 +1264,8 @@ mod axes {
     }
 
     /// A day of raw Unix time on the x axis. Points and ticks are within 1 px:
-    /// 128 s are less than half a pixel here. A label shows an `f32`, not the
-    /// round number of its tick: up to 128 s (one step) from it.
+    /// 128 s are less than half a pixel here. The labels are the round numbers,
+    /// although `f32` holds neither of them.
     #[test]
     #[cfg_attr(
         not(any(
@@ -1285,15 +1285,11 @@ mod axes {
         let ys = (15.0, 27.0);
         check_positions(&data, xs, ys);
         assert_eq!(ticks(xs), [1_767_250_000.0, 1_767_300_000.0]);
-        // The multiples of 128 within 128 s of the two ticks.
         check_labels(
             &data,
             xs,
             ys,
-            (
-                &["1767249920|1767250048", "1767299968|1767300096"],
-                &["15", "20", "25"],
-            ),
+            (&["1767250000", "1767300000"], &["15", "20", "25"]),
         );
     }
 }

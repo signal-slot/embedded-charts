@@ -13,9 +13,8 @@ use std::fmt::Debug;
 /// Cases per test
 const CASES: usize = 20_000;
 
-/// Neighbouring `f32` ticks must read differently from this many `f32` steps
-/// apart. Closer ticks can still get the same label.
-const DISTINCT_STEPS: i64 = 7;
+/// See [`f32_labels_differ`]: just above the smallest normal `f32`
+const SMALLEST_DISTINCT: f32 = 1.2e-38;
 
 /// See [`f32_labels_read_back`]
 const NARROWEST_EXACT: f32 = 1e-36;
@@ -341,12 +340,17 @@ fn f32_labels_read_back(case: &Case<f32>, ticks: &[Tick<f32>]) -> Result<(), Str
     Ok(())
 }
 
-/// Neighbouring major ticks at least [`DISTINCT_STEPS`] apart have different
-/// labels.
-fn f32_labels_differ(_: &Case<f32>, ticks: &[Tick<f32>]) -> Result<(), String> {
+/// Neighbouring major ticks have different labels, however close they are.
+///
+/// Not required if both limits are below [`SMALLEST_DISTINCT`], where `f32`
+/// has fewer digits.
+fn f32_labels_differ(case: &Case<f32>, ticks: &[Tick<f32>]) -> Result<(), String> {
+    if case.min.abs().max(case.max.abs()) < SMALLEST_DISTINCT {
+        return Ok(());
+    }
     for pair in major_labels(ticks)?.windows(2) {
         let [(low, low_label), (high, high_label)] = [pair[0], pair[1]];
-        if ordinal(high) - ordinal(low) >= DISTINCT_STEPS && low_label == high_label {
+        if low_label == high_label {
             return Err(format!("{low:e} and {high:e} both read {low_label:?}"));
         }
     }

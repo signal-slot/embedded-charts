@@ -208,17 +208,39 @@ pub trait AxisValue: Copy + PartialOrd + core::fmt::Display {
     /// Format this value for display
     fn format(&self) -> heapless::String<16>;
 
-    /// Label of a tick at this value on an axis whose major step has
-    /// `decimals` decimals. Not public API: implement [`AxisValue::format`].
+    /// The value itself if the type holds whole numbers only. `f32` cannot
+    /// tell neighbouring ones apart from 2^24 on. Not part of the public API.
     #[doc(hidden)]
-    fn __tick_label(&self, decimals: i32) -> heapless::String<16> {
-        let label = self.format();
-        let number = self.to_f32();
-        if (decimals > 0 || has_exponent_label(number, decimals)) && label == number.format() {
-            number_label(number, decimals)
-        } else {
-            label
+    fn whole_value(self) -> Option<i32> {
+        None
+    }
+
+    /// The inverse of [`whole_value`](Self::whole_value). Not part of the
+    /// public API.
+    #[doc(hidden)]
+    fn from_whole_value(_value: i32) -> Option<Self> {
+        None
+    }
+
+    /// Whether [`format`](Self::format) writes the plain number, so that tick
+    /// labels need not find that out by formatting twice. Not part of the
+    /// public API.
+    #[doc(hidden)]
+    const PLAIN_NUMBER: bool = false;
+}
+
+/// `to - from`, rounded only once for whole numbers.
+pub(crate) fn distance<T: AxisValue>(from: T, to: T) -> f32 {
+    match (from.whole_value(), to.whole_value()) {
+        (Some(from), Some(to)) => {
+            let distance = to.abs_diff(from) as f32;
+            if to < from {
+                -distance
+            } else {
+                distance
+            }
         }
+        _ => to.to_f32() - from.to_f32(),
     }
 }
 
@@ -359,14 +381,6 @@ fn decade_step(nice_normalized: f32, exponent: i32) -> f32 {
 /// Most decimals a label can have; `10^9` is the largest power of ten in `u32`.
 const MAX_DECIMALS: i32 = 9;
 
-/// Decimals needed to write every multiple of `step`: 1 for 0.5, 2 for 0.05,
-/// 0 for 1 and -3 for 5000, whose multiples end in three zeros. `step` must
-/// be positive and finite.
-pub(crate) fn step_decimals(step: f32) -> i32 {
-    // The tolerance is for a step that f32 holds just below its decimal value
-    -decade(step * 1.001).1
-}
-
 /// The digits of `fraction` (in `0.0..1.0`) after the point, read as an
 /// integer and rounded: `fraction * scale`, 250 for 0.25 and a `scale` of
 /// 1000. `scale` is at most 10^9.
@@ -398,31 +412,43 @@ fn format_fixed(value: f32, decimals: i32) -> heapless::String<16> {
         integer = integer.saturating_add(1);
     }
 
-    // Digits from the last to the first, with the point in between
-    let mut reversed = heapless::Vec::<u8, 24>::new();
     let negative = value < 0.0 && (integer > 0 || fraction > 0);
-    for _ in 0..decimals {
-        let _ = reversed.push((fraction % 10) as u8 + b'0');
-        fraction /= 10;
+    let mut reversed = Digits::new();
+    push_digits(&mut reversed, fraction, decimals as usize);
+    push_digits(&mut reversed, integer, decimals as usize + 1);
+    write_digits(negative, &reversed, decimals as usize)
+}
+
+/// The digits of a number from the last to the first.
+type Digits = heapless::Vec<u8, 24>;
+
+/// Append the digits of `number`, with zeros up to a total length of `least`.
+fn push_digits(reversed: &mut Digits, mut number: u32, least: usize) {
+    while number > 0 || reversed.len() < least {
+        let _ = reversed.push((number % 10) as u8 + b'0');
+        number /= 10;
     }
-    if decimals > 0 {
-        let _ = reversed.push(b'.');
+}
+
+/// The digits as a number with `places` of them after the point.
+fn write_digits(negative: bool, reversed: &[u8], places: usize) -> heapless::String<16> {
+    let mut result = heapless::String::new();
+    if negative {
+        let _ = result.push('-');
     }
-    loop {
-        let _ = reversed.push((integer % 10) as u8 + b'0');
-        integer /= 10;
-        if integer == 0 {
-            break;
+    for (index, &digit) in reversed.iter().enumerate().rev() {
+        let _ = result.push(digit as char);
+        if index == places && places > 0 {
+            let _ = result.push('.');
         }
     }
-    if negative {
-        let _ = reversed.push(b'-');
-    }
-    let mut result = heapless::String::new();
-    for &c in reversed.iter().rev() {
-        let _ = result.push(c as char);
-    }
     result
+}
+
+/// Append `e` and the exponent.
+fn push_exponent(result: &mut heapless::String<16>, exponent: i32) {
+    let _ = result.push('e');
+    let _ = result.push_str(exponent.format().as_str());
 }
 
 /// Limit for [`format_significant`]: at most six significant digits.
@@ -438,11 +464,6 @@ fn format_trimmed(value: f32, limit: f32) -> heapless::String<16> {
     while decimals < MAX_DECIMALS && value.abs() * power_of_ten(decimals) < limit {
         decimals += 1;
     }
-    format_without_zeros(value, decimals)
-}
-
-/// `value` rounded to `decimals` (0..=9) places, without trailing zeros.
-fn format_without_zeros(value: f32, decimals: i32) -> heapless::String<16> {
     let mut result = format_fixed(value, decimals);
     if decimals > 0 {
         while result.ends_with('0') {
@@ -455,30 +476,11 @@ fn format_without_zeros(value: f32, decimals: i32) -> heapless::String<16> {
     result
 }
 
-/// Most decimals of the number before the `e`: `f32` has no more digits.
-const MAX_MANTISSA_DECIMALS: i32 = 8;
-
-/// How many digits a label in exponent form gets.
-#[derive(Clone, Copy)]
-enum Digits {
-    /// As many as [`format_trimmed`] gives for this limit
-    Limit(f32),
-    /// Down to the last digit of a tick step with this many
-    /// [`step_decimals`], so that neighbouring ticks differ
-    Step(i32),
-}
-
 /// `value` as `1e11` or `-2.5e-7`, for magnitudes that do not fit a plain
 /// decimal label. `value` must be finite and not zero.
-fn format_scientific(value: f32, digits: Digits) -> heapless::String<16> {
+fn format_scientific(value: f32, limit: f32) -> heapless::String<16> {
     let (mantissa, mut exponent) = decade(value.abs());
-    let mut digits = match digits {
-        Digits::Limit(limit) => format_trimmed(mantissa, limit),
-        Digits::Step(decimals) => format_without_zeros(
-            mantissa,
-            (exponent + decimals).clamp(0, MAX_MANTISSA_DECIMALS),
-        ),
-    };
+    let mut digits = format_trimmed(mantissa, limit);
     if digits == "10" {
         // Rounded up to the next decade
         digits.pop();
@@ -489,8 +491,7 @@ fn format_scientific(value: f32, digits: Digits) -> heapless::String<16> {
         let _ = result.push('-');
     }
     let _ = result.push_str(digits.as_str());
-    let _ = result.push('e');
-    let _ = result.push_str(exponent.format().as_str());
+    push_exponent(&mut result, exponent);
     result
 }
 
@@ -508,7 +509,7 @@ fn format_significant(value: f32, limit: f32) -> heapless::String<16> {
         return heapless::String::try_from(text).unwrap_or_default();
     }
     if magnitude >= 2_147_483_648.0 || (magnitude > 0.0 && magnitude < 1.0e-6) {
-        format_scientific(value, Digits::Limit(limit))
+        format_scientific(value, limit)
     } else {
         format_trimmed(value, limit)
     }
@@ -521,36 +522,117 @@ pub(crate) fn format_short(value: f32) -> heapless::String<16> {
     format_significant(value, TWO_DIGITS)
 }
 
-/// Label of the tick `value` on an axis whose major step has `decimals`
-/// [`step_decimals`], so that all labels of one axis line up (`0.0`, `0.5`,
-/// `1.0`) and neighbouring ticks never share a label.
-///
-/// Values from 2^31 and steps with more than nine decimals are written in
-/// exponent form with the digits the step needs: `3.454605e9` on an axis in
-/// steps of 5000, where six digits gave `3.45461e9` for two ticks.
-///
-/// Only labels that read like the plain number are changed; a type with its
-/// own [`AxisValue::format`] (a unit, a percentage) keeps its text.
-pub(crate) fn tick_label<T: AxisValue>(value: T, decimals: i32) -> heapless::String<16> {
-    value.__tick_label(decimals)
+/// Below this, `f32` holds every whole number. Ticks with a larger number are
+/// closer together than neighbouring `f32` values, or as close.
+pub(crate) const EXACT_NUMBERS: u32 = 1 << 24;
+
+/// Number of a tick that is not at its multiple of the step. No tick that is
+/// labelled by its number has this one.
+pub(crate) const NO_NUMBER: i32 = i32::MIN;
+
+/// A nice step in decimal: `digit / 10^decimals`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StepDigits {
+    /// 1, 2 or 5; 0 if the step is not a nice one, because the axis type
+    /// holds only a value beside it (0.25 for 0.2 in quarters)
+    digit: u32,
+    /// 2 for 0.05, 0 for 5 and -3 for 5000
+    decimals: i32,
 }
 
-/// Whether [`number_label`] writes `number` in exponent form.
-fn has_exponent_label(number: f32, decimals: i32) -> bool {
-    number != 0.0
-        && number.is_finite()
-        && (number.abs() >= 2_147_483_648.0 || decimals > MAX_DECIMALS)
-}
+impl StepDigits {
+    /// `step` must be positive and finite.
+    pub(crate) fn new(step: f32) -> Self {
+        let (normalized, exponent) = decade(step);
+        // f32 can hold a step just beside its decimal value: 0.99999994
+        let digit = (normalized + 0.5) as u32;
+        // Far enough for the rounding of `decade`
+        if (normalized - digit as f32).abs() > 2.0e-5 {
+            return Self {
+                digit: 0,
+                decimals: -exponent,
+            };
+        }
+        if digit >= 10 {
+            Self {
+                digit: 1,
+                decimals: -exponent - 1,
+            }
+        } else {
+            Self {
+                digit,
+                decimals: -exponent,
+            }
+        }
+    }
 
-/// [`tick_label`] of a plain number.
-fn number_label(number: f32, decimals: i32) -> heapless::String<16> {
-    if has_exponent_label(number, decimals) {
-        format_scientific(number, Digits::Step(decimals))
-    } else if (1..=MAX_DECIMALS).contains(&decimals) {
-        format_fixed(number, decimals)
-    } else {
-        // A whole step, or zero on an axis with tiny steps
-        number.format()
+    /// Label of the tick `value`, which is `number` steps from zero.
+    ///
+    /// The digits come from the number of the tick, so the label is exact
+    /// where `f32` is not: `1700001000`, not `1700001024`, and neighbouring
+    /// ticks never share a label. All labels of an axis line up (`0.0`,
+    /// `0.5`, `1.0`). Values from 2^31 and steps with more than nine decimals
+    /// are written in exponent form: `3.454605e9`.
+    ///
+    /// A tick without a number, or of a step that is not nice, is labelled
+    /// with its value.
+    ///
+    /// Only labels that read like the plain number are changed; a type with
+    /// its own [`AxisValue::format`] (a unit, a percentage) keeps its text.
+    pub(crate) fn tick_label<T: AxisValue>(self, value: T, number: i32) -> heapless::String<16> {
+        if T::PLAIN_NUMBER {
+            return if value.whole_value().is_some() {
+                // Always exact
+                value.format()
+            } else {
+                self.number_label(value.to_f32(), number)
+            };
+        }
+        let label = value.format();
+        let value = value.to_f32();
+        if label == value.format() {
+            self.number_label(value, number)
+        } else {
+            label
+        }
+    }
+
+    /// [`tick_label`](Self::tick_label) for a plain number.
+    fn number_label(self, value: f32, number: i32) -> heapless::String<16> {
+        // At most about 2^24 * 19 steps of at most 5, so this does not overflow
+        let units = number.unsigned_abs().saturating_mul(self.digit);
+        let mut reversed = Digits::new();
+        let numbered = self.digit != 0 && number != NO_NUMBER;
+        let exponent_form = value.abs() >= 2_147_483_648.0 || self.decimals > MAX_DECIMALS;
+        if exponent_form && !numbered {
+            return value.format();
+        }
+        if units != 0 && exponent_form {
+            // The point follows the first digit, and zeros at the end are
+            // left out
+            push_digits(&mut reversed, units, 1);
+            let first = reversed.len() - 1;
+            let zeros = reversed.iter().take_while(|&&digit| digit == b'0').count();
+            let mut result = write_digits(number < 0, &reversed[zeros..], first - zeros);
+            push_exponent(&mut result, first as i32 - self.decimals);
+            return result;
+        }
+        // Zero on an axis with tiny steps is `0`
+        let places = if self.decimals > MAX_DECIMALS {
+            0
+        } else {
+            self.decimals.max(0)
+        };
+        if !numbered || number.unsigned_abs() >= EXACT_NUMBERS {
+            // The tick is not at its multiple but at the f32 beside it
+            return format_fixed(value, places);
+        }
+        if units != 0 {
+            // The zeros of 5000
+            push_digits(&mut reversed, 0, (-self.decimals).max(0) as usize);
+        }
+        push_digits(&mut reversed, units, places as usize + 1);
+        write_digits(number < 0, &reversed, places as usize)
     }
 }
 
@@ -575,10 +657,7 @@ impl AxisValue for f32 {
         format_significant(*self, SIX_DIGITS)
     }
 
-    /// Without the comparison of the default, which an `f32` always passes.
-    fn __tick_label(&self, decimals: i32) -> heapless::String<16> {
-        number_label(*self, decimals)
-    }
+    const PLAIN_NUMBER: bool = true;
 }
 
 impl AxisValue for i32 {
@@ -591,6 +670,16 @@ impl AxisValue for i32 {
         // fixed-point backend and lose the fraction under integer-math.
         floor_f32(value + 0.5) as i32
     }
+
+    fn whole_value(self) -> Option<i32> {
+        Some(self)
+    }
+
+    fn from_whole_value(value: i32) -> Option<Self> {
+        Some(value)
+    }
+
+    const PLAIN_NUMBER: bool = true;
 
     fn nice_step(range: Self) -> Self {
         let result = nice_decade_step(range.unsigned_abs() as f32);
