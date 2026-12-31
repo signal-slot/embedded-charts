@@ -40,6 +40,15 @@
 #                  is computed, its symbols are drawn and its labels are drawn
 #                  with embedded-graphics' Text in FONT_6X10 (the library has no
 #                  renderer for it)
+#   dashboard      a line chart and a bar chart in the two panels of a 1x2
+#                  SimpleDashboard, one PanelTarget per panel, placed with
+#                  get_viewport
+#   dashboard-all  the program of dashboard, placed with get_all_viewports
+#   box-plot-range the box plot of box-plot with a fixed value_range
+#   box-plot-two   the groups of box-plot, drawn from a data set of capacity 4
+#                  and from one of capacity 8
+#   error-bar-two  the error bars of error-bar, drawn from a data set of
+#                  capacity 16 and from one of capacity 32
 #
 # line-axes, legend and compact-legend draw text, so they link the FONT_6X10
 # bitmap. Their labels or axis limits are read at run time too.
@@ -121,10 +130,12 @@ targets=(thumbv6m-none-eabi thumbv7em-none-eabihf)
 opts=(s z)
 programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter
     curve stacked-bar stacked-line heatmap box-plot error-bar line-aa
-    line-axes legend compact-legend)
+    line-axes legend compact-legend dashboard dashboard-all box-plot-range
+    box-plot-two error-bar-two)
 # The programs that need a library feature, as FEATURE:PROGRAM.
 feature_programs=(stacked-bars:stacked-bar stacked-lines:stacked-line
-    heatmap:heatmap box-plot:box-plot error-bars:error-bar anti-aliasing:line-aa)
+    heatmap:heatmap box-plot:box-plot error-bars:error-bar anti-aliasing:line-aa
+    box-plot:box-plot-range box-plot:box-plot-two error-bars:error-bar-two)
 max_names=()
 max_targets=()
 max_opts=()
@@ -824,6 +835,130 @@ program compact-legend <<'EOF'
         );
         at.y += side as i32;
     }
+EOF
+
+program dashboard <<'EOF'
+    use embedded_charts::dashboard::{GridPosition, PanelTarget, SimpleDashboard};
+    let Ok(line) = LineChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .build()
+    else {
+        loop {}
+    };
+    let Ok(bar) = BarChart::<BinaryColor>::builder()
+        .colors(&[BinaryColor::On])
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let dashboard = SimpleDashboard::new(1, 2, 4);
+    let left = dashboard.get_viewport(GridPosition::new(0, 0), common::viewport());
+    let right = dashboard.get_viewport(GridPosition::new(0, 1), common::viewport());
+    let mut panel = PanelTarget::new(&mut fb);
+    let _ = black_box(line.draw(&data, &config, left, &mut panel));
+    let _ = black_box(panel.finish());
+    let mut panel = PanelTarget::new(&mut fb);
+    let _ = black_box(bar.draw(&data, &config, right, &mut panel));
+    let _ = black_box(panel.finish());
+EOF
+
+program dashboard-all <<'EOF'
+    use embedded_charts::dashboard::{PanelTarget, SimpleDashboard};
+    let Ok(line) = LineChart::<BinaryColor>::builder()
+        .line_color(BinaryColor::On)
+        .line_width(1)
+        .build()
+    else {
+        loop {}
+    };
+    let Ok(bar) = BarChart::<BinaryColor>::builder()
+        .colors(&[BinaryColor::On])
+        .build()
+    else {
+        loop {}
+    };
+    let data = common::data();
+    let dashboard = SimpleDashboard::new(1, 2, 4);
+    let Ok(viewports) = dashboard.get_all_viewports::<2>(common::viewport(), 2) else {
+        loop {}
+    };
+    let &[left, right] = viewports.as_slice() else {
+        loop {}
+    };
+    let mut panel = PanelTarget::new(&mut fb);
+    let _ = black_box(line.draw(&data, &config, left, &mut panel));
+    let _ = black_box(panel.finish());
+    let mut panel = PanelTarget::new(&mut fb);
+    let _ = black_box(bar.draw(&data, &config, right, &mut panel));
+    let _ = black_box(panel.finish());
+EOF
+
+program box-plot-range <<'EOF'
+    let _ = &config; // Its draw call takes no configuration.
+    let Ok(boxes) = BoxPlotChart::<BinaryColor>::builder()
+        .box_color(BinaryColor::On)
+        .median_color(BinaryColor::Off)
+        .whisker_color(BinaryColor::On)
+        .value_range(2.0, 7.0)
+        .build()
+    else {
+        loop {}
+    };
+    let mut groups: BoxPlotData<4> = BoxPlotData::new();
+    for chunk in common::data().as_slice().chunks_exact(4) {
+        let mut samples = [0.0; 4];
+        for (sample, p) in samples.iter_mut().zip(chunk) {
+            *sample = p.y;
+        }
+        if let Ok(stats) = BoxPlotStats::from_samples(&mut samples) {
+            let _ = groups.push(stats);
+        }
+    }
+    let _ = black_box(boxes.draw(&groups, common::viewport(), &mut fb));
+EOF
+
+program box-plot-two <<'EOF'
+    let _ = &config; // Its draw call takes no configuration.
+    let Ok(boxes) = BoxPlotChart::<BinaryColor>::builder()
+        .box_color(BinaryColor::On)
+        .median_color(BinaryColor::Off)
+        .whisker_color(BinaryColor::On)
+        .build()
+    else {
+        loop {}
+    };
+    let mut groups: BoxPlotData<4> = BoxPlotData::new();
+    let mut more: BoxPlotData<8> = BoxPlotData::new();
+    for chunk in common::data().as_slice().chunks_exact(4) {
+        let mut samples = [0.0; 4];
+        for (sample, p) in samples.iter_mut().zip(chunk) {
+            *sample = p.y;
+        }
+        if let Ok(stats) = BoxPlotStats::from_samples(&mut samples) {
+            let _ = groups.push(stats);
+            let _ = more.push(stats);
+        }
+    }
+    let _ = black_box(boxes.draw(&groups, common::viewport(), &mut fb));
+    let _ = black_box(boxes.draw(&more, common::viewport(), &mut fb));
+EOF
+
+program error-bar-two <<'EOF'
+    let _ = &config; // Its draw call takes no configuration.
+    let bars = ErrorBarRenderer::<BinaryColor>::builder()
+        .color(BinaryColor::On)
+        .build();
+    let mut points: ErrorBarData<16> = ErrorBarData::new();
+    let mut more: ErrorBarData<32> = ErrorBarData::new();
+    for p in common::data().as_slice() {
+        let point = ErrorPoint::new(*p, ErrorValue::symmetric(1.0));
+        let _ = points.push(point);
+        let _ = more.push(point);
+    }
+    let _ = black_box(bars.draw(&points, common::viewport(), &mut fb));
+    let _ = black_box(bars.draw(&more, common::viewport(), &mut fb));
 EOF
 
 # Flags and profile overrides from the environment would change the sizes; an
