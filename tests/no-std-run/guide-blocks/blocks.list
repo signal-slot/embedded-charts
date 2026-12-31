@@ -53,6 +53,8 @@ src/lib.rs | Complete Example | 1 | line | -
 
 docs/MIGRATION.md | 1. The prelude is narrower | 1 | BEFORE | -
 docs/MIGRATION.md | 1. The prelude is narrower | 2 | - | -
+docs/MIGRATION.md | Name to path table | 1 | line | draw_line(&mut display)?;
+docs/MIGRATION.md | Traits to import for their methods | 1 | - | -
 docs/MIGRATION.md | `#[non_exhaustive]` enums: add a wildcard arm | 1 | BEFORE | -
 docs/MIGRATION.md | `#[non_exhaustive]` enums: add a wildcard arm | 2 | - | handle(ChartError::InvalidData);
 docs/MIGRATION.md | Removed error items and their replacements | 1 | BEFORE | -
@@ -66,3 +68,5 @@ docs/MIGRATION.md | Style and interpolation | 1 | - | -
 docs/MIGRATION.md | Grid | 1 | - | -
 docs/MIGRATION.md | Streaming | 1 | animations | -
 docs/MIGRATION.md | Layout and dashboard | 1 | - | -
+docs/MIGRATION.md | 6. The chart submodules are private | 1 | BEFORE | -
+docs/MIGRATION.md | 6. The chart submodules are private | 2 | bar | -

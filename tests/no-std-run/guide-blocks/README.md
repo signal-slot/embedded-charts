@@ -33,13 +33,9 @@ arguments, because those would decide the result.
 | 1 | a block does not link, or `blocks.list` and the guides disagree |
 | 2 | the check could not run, or a patch does not apply |
 
-**At `efd7eef` the status is 1**, and exactly these six blocks fail. With
-`--patched` the status is 0.
-
-| Block | Cause |
-|---|---|
-| `README.md:121`, `README.md:784` | `println!` needs `std` |
-| `docs/MIGRATION.md:311`, `:393`, `:422`, `:470` | rustdoc's hidden `# ` lines are visible in Markdown and do not compile when copied |
+The two blocks of `README.md` that call `println!` do not link, because it needs
+`std`; `patches/README.md.patch` corrects them. Do not hide lines with `# ` in
+the Markdown files: readers see them, and the block does not compile when copied.
 
 ## How a block is built
 
@@ -62,7 +58,7 @@ arguments, because those would decide the result.
 - **The image must have code.** A block whose linked image has no executable
   segment with bytes in the file counts as failed, `the image has no code`.
   Nothing in it was linked, so a missing allocator would not show either.
-- **Left out** are the four `BEFORE` entries, which show removed API. The line
+- **Left out** are the `BEFORE` entries, which show removed API. The line
   above such a block must be `Before:`, otherwise the check fails.
 
 Library versions come from the repository's `Cargo.lock`.
@@ -92,7 +88,6 @@ not apply.
 | File | Correction |
 |---|---|
 | `README.md` | Stand-ins replace `println!`. The feature list has `no_std` active instead of `std`. The installation manifest says that its default features need `std`. The two animation blocks name the `animations` feature. New flash sizes. |
-| `docs/MIGRATION.md` | The seven visible `# ` lines are deleted. Do not un-hide them instead: `tests/migration_examples.rs` skips them, so its copies would no longer match. |
 | `src/lib.rs` | Names the features `gauge` and `color-support`, and says that 0.4.0 from crates.io also needs `no_std` on bare metal. Drop that note at the next release. |
 | `examples/simple_{line,bar,pie}_chart.rs` | Say that they are host programs. |
 | `examples/memory_report.rs` | The "1KB budget" becomes 2KB. |
