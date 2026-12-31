@@ -14,7 +14,7 @@ A production-ready, high-performance chart library for embedded systems and reso
 - 📊 **Complete Chart Suite**: Line, bar, pie, donut, gauge, scatter, and smooth curve charts
 - 🌊 **Advanced Interpolation**: Cubic spline, Catmull-Rom, and Bezier curve smoothing
 - 🚀 **Real-time Streaming**: Live data updates with smooth animations and transitions
-- 🎨 **Professional Styling**: Themes, gradient fills, pattern fills, and customizable appearance
+- 🎨 **Professional Styling**: Themes, customizable appearance, and gradient and pattern fills for shapes drawn with `ChartRenderer` (no chart style takes one)
 - 📈 **Smart Data Handling**: Scale transforms (logarithmic, custom) you apply to your data, data aggregation, LTTB downsampling
 - 🏗️ **Dashboard Layouts**: Grid-based composition for multi-chart displays
 - 💾 **Memory Efficient**: Static allocation, configurable capacity, zero heap usage (without the optional `alloc` feature)
@@ -71,7 +71,7 @@ A production-ready, high-performance chart library for embedded systems and reso
     <tr>
       <td align="center">
         <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/v0.3.0/gradient_showcase.png" width="380" alt="Gradient Fills"/>
-        <br><b>Gradient Fills & Patterns</b><br><sub>Linear/radial gradients, pattern fills, optimized rendering</sub>
+        <br><b>Gradient Fills & Patterns</b><br><sub>Linear/radial gradients and pattern fills for <code>ChartRenderer</code> shapes, not a chart option</sub>
       </td>
       <td align="center">
         <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/v0.3.0/dashboard_layouts.gif" width="380" alt="Dashboard Layouts"/>
@@ -193,7 +193,7 @@ This README describes the unreleased version in this repository. The following d
 
 For the released version, see [docs.rs/embedded-charts/0.4.0](https://docs.rs/embedded-charts/0.4.0).
 
-Line, curve, bar, pie and scatter charts draw one `StaticDataSeries<Point2D, 256>` per draw call, and the gauge draws a `StaticDataSeries<Point2D, 1>`. Stacked charts, heatmaps and box plots have their own data types.
+Line, curve, bar, pie and scatter charts draw one `StaticDataSeries<Point2D, 256>` per draw call, and the gauge draws a `StaticDataSeries<Point2D, 1>`. Stacked charts, heatmaps, box plots and error bars have their own data types.
 
 ### Simple Line Chart (30 seconds to working chart)
 
@@ -345,6 +345,8 @@ fn handle_touch() {
 ```
 
 ### Gradient Fills Example
+
+`ChartRenderer` (`embedded_charts::render`) fills shapes with a gradient or a pattern. No chart style takes one; this example samples their colours and passes plain colours to a bar chart.
 
 ```rust,no_run
 use embedded_charts::prelude::*;
@@ -522,7 +524,7 @@ fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
 |------------|--------|--------------|
 | **Line Charts** | ✅ | One series per draw, markers, area filling, smooth animations |
 | **Smooth Curve Charts** | ✅ | Cubic spline, Catmull-Rom, Bezier interpolation, configurable tension |
-| **Bar Charts** | ✅ | Vertical/horizontal, stacked, gradient fills, pattern support |
+| **Bar Charts** | ✅ | Vertical/horizontal, stacked |
 | **Pie Charts** | ✅ | Full circles, custom colors, professional styling |
 | **Donut Charts** | ✅ | Percentage-based sizing, helper methods, hollow centre you can draw into |
 | **Gauge Charts** | ✅ | Semicircle/full, threshold zones, line or arrow needle |
@@ -535,7 +537,7 @@ fn draw_sensor_chart<D: DrawTarget<Color = Rgb565>>(
 |----------------|--------|-------------|
 | **Real-time Animation** | ✅ | Smooth transitions, easing functions, streaming data |
 | **Ring Buffer Streaming** | ✅ | High-performance circular buffers with chronological ordering |
-| **Gradient Fills** | ✅ | Linear/radial gradients, pattern fills, multi-stop support |
+| **Gradient Fills** | ✅ | Linear/radial gradients, pattern fills, multi-stop support, for shapes drawn with `ChartRenderer` (not a chart option) |
 | **Dashboard Layouts** | ✅ | Grid-based composition, flexible positioning, presets |
 | **Advanced Scales** | ✅ | Logarithmic and custom transforms you apply to your data (no chart accepts a scale), auto-tick generation |
 | **Data Aggregation** | ✅ | LTTB downsampling, statistical aggregation, memory-efficient |
@@ -835,23 +837,24 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 - Static RAM does not include stack or heap use at runtime.
 - On-board runtime RAM, stack depth and frame timings for the `examples/boards` crates are still open: no board was available to this project's automation.
 - The maintainer's separate on-board measurements on other boards are in [hardware/README.md](https://github.com/signal-slot/embedded-charts/blob/main/hardware/README.md).
-- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `77ce6f9` with `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+- Regenerate the table with `scripts/board_sizes.sh`. It needs `jq` and a size tool, for example `llvm-size` from `rustup component add llvm-tools`. Run at commit `98d5b42` with `rustc 1.101.0 (4fe83d837 2026-12-22)`.
 
 | example | target | opt-level | lto | embedded-charts features | flash (.text+.rodata) bytes | static RAM (.data+.bss) bytes | excluded (.vector_table+.boot2) bytes |
 |---|---|---|---|---|---:|---:|---:|
-| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 16008 | 4 | 448 |
-| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 27940 | 4 | 408 |
+| rp2040-st7789 | thumbv6m-none-eabi | s | true | no_std,line,bar,pie | 15776 | 4 | 448 |
+| stm32f4-ssd1306 | thumbv7em-none-eabihf | s | true | no_std,line,bar,pie | 22824 | 4 | 408 |
 
 ### Performance Optimization Tips
 
 1. **Choose appropriate math backend**:
-   - `integer-math`: Fastest, most constrained
-   - `fixed-point`: Good balance of speed and precision
-   - `floating-point`: Most features, moderate performance
+   - `floating-point` (default, micromath) or `libm-math`: `f32` maths
+   - `fixed-point`: `I16F16` numbers, limited range
+   - `integer-math`: `i32` scaled by 1000, limited range; chart data stays `f32`
+   - `cordic-math`: CORDIC trigonometry
    - If several are enabled, the highest-precedence one wins (see "Math backend selection")
 
 2. **Optimize data series size**:
-   - Use smallest capacity that meets your needs
+   - Charts always take a 256-point series (the gauge a 1-point one); size other series to your data
    - Consider sliding windows for continuous data
 
 3. **Minimize feature flags**:
@@ -877,7 +880,7 @@ These are **link-time sizes** per target, opt-level and feature set, read from t
 We welcome contributions! The library is actively maintained with:
 
 - ✅ **Test suite**: 87.6 % line coverage (`cargo llvm-cov --all-features`, doctests not counted; measured 2026-12-22 at commit `d47c9e2`)
-- ✅ **CI/CD pipeline**: the `Gate` workflow runs fmt, clippy, tests, MSRV, bare-metal builds and the sweeps below on every pull request and push to `main`; the `Nightly` workflow runs the examples, the math backends with `basic-charts` and `advanced-charts` and the other longer checks (see [docs/CI.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/CI.md)). CI does not test each chart with each math backend: `scripts/feature_sweep.sh --quick` (a blocking check whose logs are kept on failure) takes each feature alone, and each chart feature except `pie` with only one of `libm-math`, `fixed-point`, `integer-math` or `cordic-math`, in turn; it runs clippy and tests on the host and clippy for two thumb targets. The gate also runs `feature_pairs.sh --quick`, `no_alloc_check.sh`, `msrv_sweep.sh --quick`, `rustdoc_sweep.sh --quick`, `target_sweep.sh --quick` (no backend beside the chart features) and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#feature-combinations) to run them locally
+- ✅ **CI/CD pipeline**: the `Gate` workflow runs fmt, clippy, tests, MSRV, bare-metal builds and the sweeps below on every pull request and push to `main`; the `Nightly` workflow runs the examples, the math backends with `basic-charts` and `advanced-charts` and the other longer checks (see [docs/CI.md](https://github.com/signal-slot/embedded-charts/blob/main/docs/CI.md)). CI does not test each chart with each math backend: `scripts/feature_sweep.sh --quick` (run by `Nightly`, not on pull requests) takes each feature alone, and each chart feature except `pie` with only one of `libm-math`, `fixed-point`, `integer-math` or `cordic-math`, in turn; it runs clippy and tests on the host and clippy for two thumb targets. The `Gate` workflow also runs `feature_pairs.sh --quick`, `no_alloc_check.sh`, `msrv_sweep.sh --quick`, `rustdoc_sweep.sh --quick`, `target_sweep.sh --quick` (no backend beside the chart features) and `hardware_check.sh`. `scripts/check_sweep_coverage.sh` fails the run when a feature or a math backend in `Cargo.toml` is missing from the sweep. `backend_combos.sh` runs weekly. See the [Contributing Guide](https://github.com/signal-slot/embedded-charts/blob/main/docs/CONTRIBUTING.md#feature-combinations) to run them locally
 - ✅ **Documentation examples** with visual verification
 - ✅ **Performance benchmarks** for embedded targets
 
