@@ -59,7 +59,7 @@ const TARGET: usize = 64;
 type Series = StaticDataSeries<Point2D, N>;
 type Pipeline = StreamingDataPipeline<Point2D, N>;
 /// Capacity of the streaming-pipeline candidates: at 256 the pipeline is
-/// 27 KB by size alone (the `pipeline` row), so these use a small N.
+/// 18352 B by size alone (`pipeline256`), so these use a small N.
 const SN: usize = 16;
 type SmallPipeline = StreamingDataPipeline<Point2D, SN>;
 

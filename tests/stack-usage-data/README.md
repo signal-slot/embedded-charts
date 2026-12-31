@@ -196,6 +196,14 @@ Measured on the commit that adds this crate (main at `c20ee8d`), rustc
 `MultiStateAnimator<StaticDataSeries<Point2D, 256>, 3>` 6300,
 `ChartAnimator<f32>` 12.
 
+Those sizes are part of the baseline. These types have changed size since
+(measured on main at `11f471e`, rustc 1.101.0, `thumbv8m.main-none-eabi`);
+the other types above still have the size listed:
+`RingBuffer<Point2D, 256>` 2136, `SlidingWindowSeries<Point2D, 256>` 2096,
+`UnifiedStreamingBuffer<256>` 2160, `StreamingDataSource<256>` 2184,
+`StreamingDataPipeline<Point2D, 256>` 18352, `StreamingAnimator<Point2D>` 832,
+`StreamingDataSource<16>` 264, `StreamingDataPipeline<Point2D, 16>` 2992.
+
 The six candidate rows were added later (rustc 1.100.1, QEMU 8.2.2). Adding
 them moved `streambuffer` from 6416 to 6432 and `streamsource` from 6440 to
 6456 (LTO layout; the checks are unchanged).
