@@ -55,7 +55,7 @@ deterministic: the same inputs always give the same corners.
 | exit | meaning |
 |------|---------|
 | 0 | done (whatever the correlation; read it) |
-| 2 | error: bad arguments, unreadable image, degenerate corners, reference flat or fully ignored |
+| 2 | error: bad arguments, unreadable image, cut-off JPEG (no end-of-image marker), `--corners` outside the picture, on one line or crossed (not convex), reference flat or fully ignored, boot squares not found |
 
 ### What the numbers mean
 
@@ -69,7 +69,8 @@ which has moved since.
 **A high end correlation does not prove that the corners are right**, and
 neither does a PASS of `camera-compare`. In single synthetic examples (one
 rendered frame each, not a camera), a `line` fit that ended at 0.85 was 7.9 px
-wrong, and `bar` corners 8 px wrong still passed. The `line` and `bar`
+wrong, and in the study of 2026-12-24 M5Stack `bar` corners 8 px wrong still
+passed. The `line` and `bar`
 figures here and below were taken before `43e16b6` changed those two
 reference frames, so expect other values with today's. A low end value (below about 0.6)
 means one of these: the panel did not show the reference, the rough corners
@@ -220,9 +221,10 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
    M5Stack needs.) Flash the board and select a scenario whose frame you can
    render exactly (on the M5Stack, reset the board before the run, so no
    earlier chart stays on the panel). Use `line` or `pie`, not `bar`: the
-   bars leave part of the panel empty, so nothing holds some corners (in
-   single synthetic examples, `bar` fits were 5 to 8 px wrong at a
-   correlation of 0.97). `line` and `pie` leave large areas empty too and
+   bars leave part of the panel empty, so nothing holds some corners (the
+   M5Stack `bar` fit was 8 px wrong at a correlation of about 0.97 in the
+   study of 2026-12-24, synthetic picture without added damage). `line` and
+   `pie` leave large areas empty too and
    can be several px wrong, hence the checks below. A blank or one-colour
    panel cannot be calibrated this way. Render the matching 320x240
    reference with `../render`.
@@ -237,8 +239,11 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
    order. If the panel edge is invisible, estimate the corners from content
    at known panel positions. Remember the panel order: TL is panel pixel
    (0,0).
-4. **Refine.** For the M5Stack keep `--ignore 0,0,320,16`: the text in the
-   top strip differs from the reference.
+4. **Refine, twice.** Run the command once from rough corners with every
+   corner about 4 px outward and once with every corner about 4 px inward,
+   each run with its own `--save-warped` file. For the M5Stack keep
+   `--ignore 0,0,320,16`: the text in the top strip differs from the
+   reference.
 
        cargo run --release --locked -- \
            --capture still.jpg --reference ref.png \
@@ -246,10 +251,13 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
            --ignore 0,0,320,16 \
            --save-warped warped.png
 
-   Read the warnings on standard error (see "Warnings"). Look at
+   Accept the result only if neither run prints a warning about its corners
+   (see "Warnings") and the two `corners = [...]` lines agree within 1 px at
+   every corner. The tool's own second search does not replace the second run,
+   which starts somewhere else. Then look at
    `warped.png` next to `ref.png`: content must reach the same place at all
    four edges. A higher end correlation than the start does not show that it
-   does. If the two searches disagree or an edge is off, read better rough
+   does. If the result is not accepted or an edge is off, read better rough
    corners and run again, or adjust them by hand as in `../../CAMERA.md`
    "Calibration".
 5. **Check a second scenario.** Show a different frame, take another still,
