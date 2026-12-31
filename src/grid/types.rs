@@ -507,13 +507,45 @@ impl Iterator for SpacedPositions {
     }
 }
 
+/// The lines of a [`CustomGrid`], at most 64.
+///
+/// Not a `heapless::Vec`: that implements `Drop`, so every chart that can hold
+/// a grid would have to be dropped as well. The call for it hides from the
+/// compiler which options of the chart are off, and their code stays linked.
+#[derive(Clone)]
+struct LinePositions {
+    values: [i32; 64],
+    len: usize,
+}
+
+impl LinePositions {
+    const fn new() -> Self {
+        Self {
+            values: [0; 64],
+            len: 0,
+        }
+    }
+
+    // Inline: a call into this crate would hide the options in the same way.
+    #[inline]
+    fn as_slice(&self) -> &[i32] {
+        self.values.get(..self.len).unwrap_or_default()
+    }
+}
+
+impl core::fmt::Debug for LinePositions {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
 /// Custom grid with user-defined positions
 #[derive(Debug, Clone)]
 pub struct CustomGrid<C: PixelColor> {
     /// Grid orientation
     orientation: GridOrientation,
     /// Custom grid line positions (in screen coordinates)
-    positions: heapless::Vec<i32, 64>,
+    positions: LinePositions,
     /// Grid style
     style: GridStyle<C>,
     /// Whether the grid is visible
@@ -530,7 +562,7 @@ impl<C: PixelColor> CustomGrid<C> {
     {
         Self {
             orientation,
-            positions: heapless::Vec::new(),
+            positions: LinePositions::new(),
             style: GridStyle::default(),
             visible: true,
             renderer: DefaultGridRenderer,
@@ -555,9 +587,10 @@ impl<C: PixelColor> CustomGrid<C> {
 
     /// Add a grid line at the specified position
     pub fn add_line(&mut self, position: i32) -> Result<(), crate::error::DataError> {
-        self.positions
-            .push(position)
-            .map_err(|_| crate::error::DataError::BufferFull)
+        let free = self.positions.values.get_mut(self.positions.len);
+        *free.ok_or(crate::error::DataError::BufferFull)? = position;
+        self.positions.len += 1;
+        Ok(())
     }
 
     /// Add multiple grid lines
@@ -569,7 +602,7 @@ impl<C: PixelColor> CustomGrid<C> {
 
     /// Clear all grid lines
     pub fn clear_lines(&mut self) {
-        self.positions.clear();
+        self.positions.len = 0;
     }
 
     /// Set the grid style
@@ -597,7 +630,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
         // By index: with a slice iterator Rust 1.88.0 links more code at
         // opt-level "s".
         let mut index = 0;
-        while let Some(&pos) = self.positions.get(index) {
+        while let Some(&pos) = self.positions.as_slice().get(index) {
             index += 1;
             let (start, end) = grid_line_ends(self.orientation, pos, viewport);
 
@@ -636,24 +669,25 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
     }
 
     fn calculate_positions(&self, _viewport: Rectangle) -> heapless::Vec<i32, 64> {
-        self.positions.clone()
+        self.positions.as_slice().iter().copied().collect()
     }
 
     fn spacing(&self) -> f32 {
         // Calculate average spacing
-        if self.positions.len() < 2 {
+        let positions = self.positions.as_slice();
+        if positions.len() < 2 {
             return 1.0;
         }
 
         // u64: `b - a` and the sum of up to 63 differences overflow i32.
         let mut total_spacing = 0u64;
-        for window in self.positions.windows(2) {
+        for window in positions.windows(2) {
             if let [a, b] = window {
                 total_spacing += a.abs_diff(*b) as u64;
             }
         }
 
-        total_spacing as f32 / (self.positions.len() - 1) as f32
+        total_spacing as f32 / (positions.len() - 1) as f32
     }
 
     fn set_spacing(&mut self, _spacing: f32) {
