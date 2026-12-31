@@ -225,3 +225,25 @@ fn logarithmic_ranges_a_few_steps_wide_keep_their_order() {
         }
     }
 }
+
+#[test]
+fn logarithmic_scale_rejects_zero_and_negative_limits() {
+    for (min, max) in [(0.0, 10.0), (-0.0, 10.0), (-1.0, 10.0), (-5.0, -1.0)] {
+        for base in [10.0, 2.0, 0.5] {
+            assert_eq!(
+                LogarithmicScale::new(ScaleConfig::new(min, max), base).err(),
+                Some(ChartError::InvalidRange),
+                "{min}..{max} base {base}"
+            );
+        }
+    }
+}
+
+/// Only a range too wide for `f32` is halved: halving loses the last bit of
+/// the smallest numbers.
+#[test]
+fn the_narrowest_linear_range_keeps_its_middle() {
+    let tiny = f32::from_bits(1);
+    let scale = LinearScale::new(ScaleConfig::new(0.0, 2.0 * tiny)).unwrap();
+    assert_eq!(scale.transform(tiny), Ok(0.5));
+}
