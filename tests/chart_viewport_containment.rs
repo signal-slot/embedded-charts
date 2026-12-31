@@ -344,13 +344,11 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: points outside the axis range are drawn outside the plot (line.rs transform_point, draw_polyline)"]
     fn narrow_range_without_axis_decoration() {
         check(VIEW, 10, with_axes(NARROW, false));
     }
 
     #[test]
-    #[ignore = "known: the line leaves the viewport above and below (line.rs transform_point, draw_polyline)"]
     fn narrow_range_filled_area() {
         check(
             VIEW,
@@ -362,7 +360,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: points outside the axis range are drawn outside the plot (line.rs transform_point, draw_polyline)"]
     fn narrow_range_small_viewport() {
         check(SMALL, 5, with_axes(NARROW, false));
     }
@@ -587,13 +584,11 @@ mod bar {
     }
 
     #[test]
-    #[ignore = "known: the centred border stroke is not clipped (bar.rs draw_bar)"]
     fn border_wider_than_the_margin_vertical() {
         check(VIEW, 10, bordered(BarOrientation::Vertical, 31));
     }
 
     #[test]
-    #[ignore = "known: the centred border stroke is not clipped (bar.rs draw_bar)"]
     fn border_wider_than_the_margin_horizontal() {
         check(VIEW, 10, bordered(BarOrientation::Horizontal, 31));
     }
@@ -606,13 +601,11 @@ mod bar {
     }
 
     #[test]
-    #[ignore = "known: the centred border stroke is not clipped (bar.rs draw_bar)"]
     fn zero_margins_border_vertical() {
         check(VIEW, 0, bordered(BarOrientation::Vertical, 3));
     }
 
     #[test]
-    #[ignore = "known: the centred border stroke is not clipped (bar.rs draw_bar)"]
     fn zero_margins_border_horizontal() {
         check(VIEW, 0, bordered(BarOrientation::Horizontal, 3));
     }
@@ -899,7 +892,6 @@ mod scatter {
     }
 
     #[test]
-    #[ignore = "known: CollisionStrategy::Offset moves points out of the viewport (scatter.rs draw_with_collisions)"]
     fn small_viewport_collisions() {
         check(
             SMALL,

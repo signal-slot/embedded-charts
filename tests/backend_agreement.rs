@@ -34,9 +34,9 @@
 //!   measured by its distance to that slice, so a boundary angle that is off
 //!   shows as its arc length, largest at the rim.
 //!
-//! A case that is wrong today is `#[ignore = "known: ..."]`, only for the
-//! backends it fails under; the reason gives the deviation measured when it was
-//! added. A fix only has to remove the attribute.
+//! No case is ignored. One that is wrong under some backends gets
+//! `#[cfg_attr(..., ignore = "known: ...")]` for those alone, with the measured
+//! deviation in the reason.
 
 #![cfg(any(
     feature = "floating-point",
