@@ -15,7 +15,9 @@ pub struct GridBuilder<C: PixelColor> {
     vertical_grid: Option<GridContainer<C>>,
     style: GridStyle<C>,
     enabled: bool,
-    dashed: bool,
+    /// Whether a style setting was used; without one the grids have the same
+    /// default style as the system
+    styled: bool,
 }
 
 impl<C: PixelColor + 'static> GridBuilder<C>
@@ -29,7 +31,7 @@ where
             vertical_grid: None,
             style: GridStyle::default(),
             enabled: true,
-            dashed: false,
+            styled: false,
         }
     }
 
@@ -95,28 +97,27 @@ where
 
     /// Set the style of the grid system
     ///
-    /// [`GridSystem::draw`] does not use it: each grid draws with its own default
-    /// style. [`GridSystem::draw_with_axes`] uses its major line style. Only
-    /// [`dashed`](Self::dashed) hands the system style to the grids, and this
-    /// method undoes an earlier `dashed`.
+    /// The grids are drawn in it. It replaces what an earlier
+    /// [`dashed`](Self::dashed), [`visibility`](Self::visibility) or
+    /// [`major_grid`](Self::major_grid) set.
     pub fn style(mut self, style: GridStyle<C>) -> Self {
-        self.dashed = false;
+        self.styled = true;
         self.style = style;
         self
     }
 
-    /// Set the system style to [`GridStyle::professional`]; see
-    /// [`style`](Self::style) for what it affects
+    /// Set the system style to [`GridStyle::professional`], like
+    /// [`style`](Self::style)
     pub fn professional(mut self) -> Self {
-        self.dashed = false;
+        self.styled = true;
         self.style = GridStyle::professional();
         self
     }
 
-    /// Set the system style to [`GridStyle::minimal`]; see
-    /// [`style`](Self::style) for what it affects
+    /// Set the system style to [`GridStyle::minimal`], like
+    /// [`style`](Self::style)
     pub fn minimal(mut self) -> Self {
-        self.dashed = false;
+        self.styled = true;
         self.style = GridStyle::minimal();
         self
     }
@@ -124,13 +125,13 @@ where
     /// Use dashed grid styling
     pub fn dashed(mut self) -> Self {
         self.style = GridStyle::dashed();
-        self.dashed = true;
+        self.styled = true;
         self
     }
 
-    /// Set the visibility flags of the system style. They do not reach the grids,
-    /// except after [`dashed`](Self::dashed).
+    /// Set the visibility flags of the system style
     pub fn visibility(mut self, visibility: GridVisibility) -> Self {
+        self.styled = true;
         self.style.visibility = visibility;
         self
     }
@@ -143,46 +144,43 @@ where
 
     /// Set [`GridStyle::opacity`], which drawing does not use
     pub fn opacity(mut self, opacity: f32) -> Self {
+        self.styled = true;
         self.style.opacity = opacity.clamp(0.0, 1.0);
         self
     }
 
-    /// Set the major style of the system; see [`style`](Self::style) for what it
-    /// affects
+    /// Set the major style of the system, in which the grid lines are drawn
     pub fn major_grid(mut self, style: MajorGridStyle<C>) -> Self {
+        self.styled = true;
         self.style.major = style;
         self
     }
 
     /// Set the minor style of the system. Minor grid lines are not drawn.
     pub fn minor_grid(mut self, style: MinorGridStyle<C>) -> Self {
+        self.styled = true;
         self.style.minor = style;
         self
     }
 
     /// Build the grid system
-    pub fn build(self) -> GridSystem<C> {
-        let mut grid_system = GridSystem::new();
-        grid_system.style = self.style;
-        grid_system.enabled = self.enabled;
-
-        if let Some(mut horizontal) = self.horizontal_grid {
-            // The child grids draw with their own style, so the dashed style
-            // has to be handed down for the pattern to reach the renderer.
-            if self.dashed {
-                horizontal.set_style(grid_system.style.clone());
+    pub fn build(mut self) -> GridSystem<C> {
+        // The grids draw with the style they hold, so it is handed down. In
+        // place, because moving the grids once more takes a lot of stack.
+        if self.styled {
+            if let Some(ref mut grid) = self.horizontal_grid {
+                grid.inherit_style(&self.style);
             }
-            grid_system.horizontal = Some(horizontal);
-        }
-
-        if let Some(mut vertical) = self.vertical_grid {
-            if self.dashed {
-                vertical.set_style(grid_system.style.clone());
+            if let Some(ref mut grid) = self.vertical_grid {
+                grid.inherit_style(&self.style);
             }
-            grid_system.vertical = Some(vertical);
         }
-
-        grid_system
+        GridSystem {
+            horizontal: self.horizontal_grid,
+            vertical: self.vertical_grid,
+            style: self.style,
+            enabled: self.enabled,
+        }
     }
 }
 
@@ -200,7 +198,7 @@ where
 pub struct LinearGridBuilder<C: PixelColor> {
     orientation: GridOrientation,
     spacing: GridSpacing,
-    style: GridStyle<C>,
+    style: Option<GridStyle<C>>,
     visible: bool,
 }
 
@@ -213,7 +211,7 @@ where
         Self {
             orientation,
             spacing: GridSpacing::Auto,
-            style: GridStyle::default(),
+            style: None,
             visible: true,
         }
     }
@@ -257,7 +255,7 @@ where
 
     /// Set the grid style
     pub fn style(mut self, style: GridStyle<C>) -> Self {
-        self.style = style;
+        self.style = Some(style);
         self
     }
 
@@ -269,9 +267,11 @@ where
 
     /// Build the linear grid
     pub fn build(self) -> LinearGrid<C> {
-        LinearGrid::new(self.orientation, self.spacing)
-            .with_style(self.style)
-            .with_visibility(self.visible)
+        let grid = LinearGrid::new(self.orientation, self.spacing).with_visibility(self.visible);
+        match self.style {
+            Some(style) => grid.with_style(style),
+            None => grid,
+        }
     }
 }
 
@@ -283,7 +283,7 @@ where
     C: PixelColor,
 {
     orientation: GridOrientation,
-    style: GridStyle<C>,
+    style: Option<GridStyle<C>>,
     visible: bool,
     major_ticks_only: bool,
     _phantom: core::marker::PhantomData<T>,
@@ -301,7 +301,7 @@ where
     {
         Self {
             orientation,
-            style: GridStyle::default(),
+            style: None,
             visible: true,
             major_ticks_only: false,
             _phantom: core::marker::PhantomData,
@@ -326,7 +326,7 @@ where
 
     /// Set the grid style
     pub fn style(mut self, style: GridStyle<C>) -> Self {
-        self.style = style;
+        self.style = Some(style);
         self
     }
 
@@ -351,9 +351,12 @@ where
     where
         C: From<embedded_graphics::pixelcolor::Rgb565>,
     {
-        TickBasedGrid::new(self.orientation)
-            .with_style(self.style)
-            .with_major_ticks_only(self.major_ticks_only)
+        let grid =
+            TickBasedGrid::new(self.orientation).with_major_ticks_only(self.major_ticks_only);
+        match self.style {
+            Some(style) => grid.with_style(style),
+            None => grid,
+        }
     }
 }
 
@@ -362,7 +365,7 @@ where
 pub struct CustomGridBuilder<C: PixelColor> {
     orientation: GridOrientation,
     positions: heapless::Vec<i32, 64>,
-    style: GridStyle<C>,
+    style: Option<GridStyle<C>>,
     visible: bool,
 }
 
@@ -375,7 +378,7 @@ where
         Self {
             orientation,
             positions: heapless::Vec::new(),
-            style: GridStyle::default(),
+            style: None,
             visible: true,
         }
     }
@@ -433,7 +436,7 @@ where
 
     /// Set the grid style
     pub fn style(mut self, style: GridStyle<C>) -> Self {
-        self.style = style;
+        self.style = Some(style);
         self
     }
 
@@ -445,7 +448,10 @@ where
 
     /// Build the custom grid
     pub fn build(self) -> CustomGrid<C> {
-        let mut grid = CustomGrid::new(self.orientation).with_style(self.style);
+        let mut grid = CustomGrid::new(self.orientation);
+        if let Some(style) = self.style {
+            grid.set_style(style);
+        }
         grid.set_visible(self.visible);
 
         for &pos in self.positions.iter() {
@@ -461,11 +467,8 @@ pub mod presets {
     use super::*;
     use embedded_graphics::pixelcolor::Rgb565;
 
-    /// Create a grid system with horizontal and vertical grids and the professional
-    /// system style
-    ///
-    /// [`GridSystem::draw`] draws it with the default grid style; see
-    /// [`GridBuilder::style`].
+    /// Create a grid system with horizontal and vertical grids in the professional
+    /// style
     pub fn professional_grid() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_linear(GridSpacing::Auto)
@@ -474,11 +477,8 @@ pub mod presets {
             .build()
     }
 
-    /// Create a grid system with horizontal and vertical grids and the minimal
-    /// system style
-    ///
-    /// [`GridSystem::draw`] draws it with the default grid style; see
-    /// [`GridBuilder::style`].
+    /// Create a grid system with horizontal and vertical grids in the minimal
+    /// style
     pub fn minimal_grid() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_linear(GridSpacing::Auto)

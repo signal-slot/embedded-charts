@@ -1,7 +1,7 @@
 //! The order of `GridBuilder::dashed()` against the other builder calls.
 //!
-//! `build()` hands the dashed style down to the child grids, so `dashed()` may
-//! come before or after they are set, and `style()` undoes an earlier
+//! `build()` hands the system style down to the child grids, so `dashed()` may
+//! come before or after they are set, and `style()` replaces an earlier
 //! `dashed()`. All comparisons are of drawn pixels.
 
 #![cfg(feature = "line")]
@@ -112,16 +112,19 @@ fn dashed_before_or_after_the_grids_draws_the_same() {
 }
 
 #[test]
-fn style_after_dashed_undoes_it() {
-    let solid = render(&both(empty()).build());
-    // `GridSystem::draw` does not use the system style, so whatever `style()`
-    // is given, the grids draw with their default style again.
+fn style_after_dashed_replaces_it() {
+    // The grids draw in the last style given, whatever `dashed()` set before.
     for style in [GridStyle::new(), GridStyle::dashed(), red()] {
+        let expected = render(&both(empty()).style(style.clone()).build());
         let before_grids = render(&both(empty().dashed().style(style.clone())).build());
         let after_grids = render(&both(empty()).dashed().style(style).build());
-        assert!(before_grids == solid);
-        assert!(after_grids == solid);
+        assert!(before_grids == expected);
+        assert!(after_grids == expected);
     }
+    let undone = render(&both(empty()).dashed().style(GridStyle::new()).build());
+    assert!(undone == render(&both(empty()).build()));
+    let solid_red = render(&both(empty()).dashed().style(red()).build());
+    assert!(solid_red.px.iter().all(|&p| p == BG || p == Rgb565::RED));
 }
 
 #[test]
