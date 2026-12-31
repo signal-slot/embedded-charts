@@ -1,0 +1,1019 @@
+perf: draw stacked line outlines with half the arithmetic
+
+AnimatedStackedLineChart mapped each point of a layer up to four times and
+drew each outline segment with embedded-graphics' line iterator. Map each
+column once per layer and use it for the area, its lower edge and the
+outline. Walk the outline run by run with StrokeRuns, which gives the pixels
+of embedded-graphics' Line in the same order; a unit test compares the two.
+Leave out the middle line of a steep segment, which the area has already
+drawn in the same colour, and send a horizontal or vertical outline as one
+fill_solid. The finished pictures are unchanged.
+
+The outline of a segment now follows its area, so four test files that read
+the outline from the order or kind of the calls are changed:
+- everyday_data reads the vertices from the drawn pixels of each layer.
+- robustness_stacked compares the finished picture, area and outline, with
+  the area plus the line of embedded-graphics.
+- dashboard_panel_target_charts expects no draw_iter call from straight
+  stacked lines.
+- stacked_line_spans tells the layers apart by colour, counts a tall fill as
+  one call, and has lower limits.
+
+Changelog:
+- `AnimatedStackedLineChart` draws its outlines with about half the arithmetic and fewer single pixels, and sends horizontal and vertical outline segments as one `fill_solid` each; the finished picture is unchanged.
+
+diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
+index 6acdf79..c3ca5c5 100644
+--- a/src/chart/stacked.rs
++++ b/src/chart/stacked.rs
+@@ -5,6 +5,7 @@
+ 
+ #[cfg(feature = "animations")]
+ use crate::animation::Interpolatable;
++use crate::chart::axis_line::axis_line_rect;
+ #[cfg(feature = "animations")]
+ use crate::chart::traits::AnimatedChart;
+ use crate::chart::traits::{shortened_title, Chart, ChartConfig, Margins};
+@@ -14,7 +15,7 @@ use embedded_graphics::{
+     draw_target::DrawTarget,
+     pixelcolor::Rgb565,
+     prelude::*,
+-    primitives::{Line, PrimitiveStyle, Rectangle},
++    primitives::{PrimitiveStyle, Rectangle},
+ };
+ 
+ /// Drawing area inside `margins`, computed without overflow: margins that
+@@ -241,10 +242,14 @@ impl<T: Copy + Clone + DataPoint, const N: usize> StackedData<T, N> {
+ /// Add one value to a drawn running total: a NaN or infinite value adds
+ /// nothing, and the total stays finite.
+ fn add_to_total(total: f32, value: f32) -> f32 {
+-    if value.is_finite() {
+-        (total + value).clamp(f32::MIN, f32::MAX)
++    if !value.is_finite() {
++        return total;
++    }
++    let sum = total + value;
++    if sum.is_finite() {
++        sum
+     } else {
+-        total
++        f32::MAX.copysign(sum)
+     }
+ }
+ 
+@@ -261,18 +266,21 @@ impl<const N: usize> StackedData<crate::data::point::Point2D, N> {
+         Ok(())
+     }
+ 
+-    /// Cumulative value of `layer_idx` at `point_idx`: the sum of the y values
+-    /// of layers `0..=layer_idx`, added bottom-up in the same order (starting
+-    /// from `0.0`) as [`Self::calculate_cumulative`], so results are bit-identical
+-    /// for the data that accepts. Other data follows [`add_to_total`].
+-    fn cumulative_at(&self, layer_idx: usize, point_idx: usize) -> f32 {
+-        let mut cumulative_y = 0.0f32;
++    /// Running totals at `point_idx` below `layer_idx` and including it: the sums
++    /// of the y values of layers `0..layer_idx` and `0..=layer_idx`, added
++    /// bottom-up in the same order (starting from `0.0`) as
++    /// [`Self::calculate_cumulative`], so results are bit-identical for the data
++    /// that accepts. Other data follows [`add_to_total`].
++    fn totals_at(&self, layer_idx: usize, point_idx: usize) -> (f32, f32) {
++        let mut below = 0.0f32;
++        let mut total = 0.0f32;
+         for layer in self.layers.iter().take(layer_idx + 1) {
++            below = total;
+             if let Some(point) = layer.get(point_idx) {
+-                cumulative_y = add_to_total(cumulative_y, point.y());
++                total = add_to_total(total, point.y());
+             }
+         }
+-        cumulative_y
++        (below, total)
+     }
+ 
+     /// Largest running total of any layer at any point, the scaling reference of
+@@ -285,7 +293,9 @@ impl<const N: usize> StackedData<crate::data::point::Point2D, N> {
+             for layer in &self.layers {
+                 if let Some(point) = layer.get(point_idx) {
+                     total = add_to_total(total, point.y());
+-                    max = max.max(total);
++                    if total > max {
++                        max = total;
++                    }
+                 }
+             }
+         }
+@@ -985,58 +995,81 @@ where
+         let screen_x = |point_idx: usize| -> i32 {
+             draw_area.top_left.x + ((point_idx as f32 / x_span) * width_f32) as i32
+         };
+-        // Screen point of a layer's cumulative top edge at `point_idx`.
+-        let layer_point = |layer_idx: usize, point_idx: usize| -> Point {
+-            let cumulative_f32 = data.cumulative_at(layer_idx, point_idx);
++        let screen_y = |total: f32| -> i32 {
+             // Clamped into the draw area: negative stacks give the baseline.
+-            let scaled = (((cumulative_f32 / max_total) * height_f32) as i32)
++            let scaled = (((total / max_total) * height_f32) as i32)
+                 .clamp(0, draw_area.size.height as i32 - 1);
+-            let y = draw_area.top_left.y + draw_area.size.height as i32 - 1 - scaled;
+-            Point::new(screen_x(point_idx), y)
++            bottom_y - scaled
+         };
+ 
+         // Draw stacked areas from top to bottom
+         for layer_idx in (0..data.layer_count()).rev() {
+             let color = C::from(data.color(layer_idx).unwrap_or(Rgb565::BLUE));
+ 
+-            // Bottom boundary: the layer below, or the chart baseline.
+-            let bottom_point = |point_idx: usize| -> Point {
+-                if layer_idx > 0 {
+-                    layer_point(layer_idx - 1, point_idx)
++            // Screen points of one column: on the layer's top edge, and on its
++            // bottom boundary, the layer below or the chart baseline.
++            let column = |point_idx: usize| -> (Point, Point) {
++                let (below, total) = data.totals_at(layer_idx, point_idx);
++                let x = screen_x(point_idx);
++                let bottom = if layer_idx > 0 {
++                    screen_y(below)
+                 } else {
+-                    Point::new(screen_x(point_idx), bottom_y)
+-                }
++                    bottom_y
++                };
++                (Point::new(x, screen_y(total)), Point::new(x, bottom))
+             };
+ 
+-            // Fill the area between this layer and its bottom boundary, one
+-            // quadrilateral per segment.
+-            let mut top_start = layer_point(layer_idx, 0);
+-            let mut bottom_start = bottom_point(0);
++            // One quadrilateral per segment between this layer and its bottom
++            // boundary, followed by the segment's outline. Both have the layer's
++            // colour, so the fill of the next segment may cover the outline.
++            let (mut top_start, mut bottom_start) = column(0);
+             for point_idx in 1..data_point_count {
+-                let top_end = layer_point(layer_idx, point_idx);
+-                let bottom_end = bottom_point(point_idx);
++                let (top_end, bottom_end) = column(point_idx);
+                 self.draw_filled_quad(top_start, top_end, bottom_end, bottom_start, color, target)?;
++                self.draw_outline(top_start, top_end, color, target)?;
+                 top_start = top_end;
+                 bottom_start = bottom_end;
+             }
+-
+-            // Draw the outline for this layer
+-            let mut start = layer_point(layer_idx, 0);
+-            for point_idx in 1..data_point_count {
+-                let end = layer_point(layer_idx, point_idx);
+-                if let Some(width) = outline_width(start, end, self.line_width) {
+-                    Line::new(start, end)
+-                        .into_styled(PrimitiveStyle::with_stroke(color, width))
+-                        .draw(target)
+-                        .map_err(|_| ChartError::RenderingError)?;
+-                }
+-                start = end;
+-            }
+         }
+ 
+         Ok(())
+     }
+ 
++    /// Draw the outline of a filled segment from `start` to `end` with the pixels
++    /// of embedded-graphics' `Line`, less a middle line that the fill has drawn
++    /// in the same colour.
++    ///
++    /// Not inlined, so that its locals are off the stack while the segment is
++    /// filled.
++    #[inline(never)]
++    fn draw_outline<D>(&self, start: Point, end: Point, color: C, target: &mut D) -> ChartResult<()>
++    where
++        D: DrawTarget<Color = C>,
++    {
++        let Some(width) = outline_width(start, end, self.line_width) else {
++            return Ok(());
++        };
++        let drawn = if let Some(rect) = axis_line_rect(start, end, width) {
++            target.fill_solid(&rect, color)
++        } else {
++            let mut runs = StrokeRuns::new(start, end, width);
++            // The middle line comes first.
++            runs.next_parallel();
++            if middle_is_filled(start, end) && !runs.next_parallel() {
++                // There is no other line.
++                return Ok(());
++            }
++            let pixels = StrokePixels {
++                point: start,
++                step: runs.major,
++                count: 0,
++                runs: &mut runs,
++            };
++            target.draw_iter(pixels.map(|point| Pixel(point, color)))
++        };
++        drawn.map_err(|_| ChartError::RenderingError)
++    }
++
+     /// Fill the quadrilateral `p1`, `p2`, `p3`, `p4` with rectangles: the
+     /// union of the triangles on both sides of the diagonal `p1`-`p3`.
+     ///
+@@ -1255,6 +1288,19 @@ where
+     }
+ }
+ 
++/// Whether the pixels of the middle line of an outline from `a` to `b` are all
++/// filled already by the quadrilateral below it.
++///
++/// A fill holds the pixel where the outline crosses each row. A line at least as
++/// high as wide has one pixel per row, and that is the same one, unless the line
++/// runs exactly between two columns: the fill then takes the right one and
++/// embedded-graphics the one nearer to `a`. That happens in some row when the
++/// height has more factors of two than the width.
++fn middle_is_filled(a: Point, b: Point) -> bool {
++    let (width, height) = (a.x.abs_diff(b.x), a.y.abs_diff(b.y));
++    height > 0 && height >= width && height.trailing_zeros() <= width.trailing_zeros()
++}
++
+ /// Width to draw the outline from `a` to `b` with: `width`, halved until
+ /// embedded-graphics can compute the stroke in `i32`. `None` if there is
+ /// nothing to draw: the width is 0 or the line is too long for any width.
+@@ -1274,6 +1320,11 @@ fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
+     if major > ROOT {
+         return None;
+     }
++    // The thickness below ends under `2 * major * (sqrt(2) * width + 1)`, so
++    // short and thin strokes fit without following the steps.
++    if width > 0 && width <= 64 && major * (3 * width as i64 + 2) <= ROOT {
++        return Some(width);
++    }
+ 
+     // embedded-graphics draws a stroke as parallel lines, alternating between
+     // both sides, and adds `2 * major` or `2 * minor` to its thickness for
+@@ -1323,6 +1374,216 @@ fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
+     (width > 0).then_some(width as u32)
+ }
+ 
++/// One pixel along the longer and one along the shorter direction of `delta`.
++fn unit_steps(delta: Point) -> (Point, Point) {
++    let x = Point::new(if delta.x >= 0 { 1 } else { -1 }, 0);
++    let y = Point::new(0, if delta.y >= 0 { 1 } else { -1 });
++    if delta.y.abs() >= delta.x.abs() {
++        (y, x)
++    } else {
++        (x, y)
++    }
++}
++
++/// Where the next parallel line on one side of a stroke starts.
++#[derive(Clone, Copy)]
++struct Side {
++    start: Point,
++    /// Errors of the walk across the stroke, and of the parallel at `start`.
++    across: i32,
++    along: i32,
++}
++
++/// The pixels of a line with a width as runs in the line's longer direction:
++/// the same pixels in the same order as those of embedded-graphics' `Line` drawn
++/// with a stroke of that width.
++///
++/// The stroke is made of parallel lines from the middle outwards, alternating
++/// between both sides. Each is walked with Bresenham's algorithm, and so is the
++/// way across the stroke from one to the next.
++struct StrokeRuns {
++    /// Steps by one pixel in the longer and the shorter direction.
++    major: Point,
++    minor: Point,
++    across_major: Point,
++    across_minor: Point,
++    /// Length of the longer direction, the limit of all errors.
++    limit: i32,
++    /// Change of an error by a step in the longer direction; one in the shorter
++    /// direction takes `2 * limit`.
++    slope: i32,
++    /// An extra parallel fills the gap that a minor step across leaves. On this
++    /// side (left if `true`) it starts beside the pixel before that step.
++    mirror: bool,
++    /// The side on which the errors of extra parallels fall instead of rise.
++    flip: bool,
++    left: Side,
++    right: Side,
++    next_left: bool,
++    /// Twice the thickness reached, times the line's length, and the square at
++    /// which the stroke is wide enough.
++    thickness: i32,
++    enough: i32,
++    /// Pixels of a parallel; an extra one has one less.
++    length: u32,
++    /// Rest of the current parallel: its next pixel, the error there minus the
++    /// limit (above 0 a minor step comes first) and the number of pixels.
++    point: Point,
++    error: i32,
++    rest: u32,
++}
++
++impl StrokeRuns {
++    /// The line must have a length, and the width must come from
++    /// [`outline_width`], so that nothing overflows.
++    fn new(start: Point, end: Point, width: u32) -> Self {
++        let delta = end - start;
++        let (major, minor) = unit_steps(delta);
++        let (across_major, across_minor) = unit_steps(Point::new(delta.y, -delta.x));
++        let limit = delta.x.abs().max(delta.y.abs());
++        let slope = 2 * delta.x.abs().min(delta.y.abs());
++        let side = Side {
++            start,
++            across: 0,
++            along: 0,
++        };
++        let mut runs = Self {
++            major,
++            minor,
++            across_major,
++            across_minor,
++            limit,
++            slope,
++            mirror: if across_major.x != 0 {
++                across_major.x == across_minor.y
++            } else {
++                across_major.y == -across_minor.x
++            },
++            flip: across_minor == -major,
++            left: side,
++            right: side,
++            next_left: false,
++            thickness: limit + slope / 2,
++            enough: (2 * width as i32).pow(2) * (delta.x.pow(2) + delta.y.pow(2)),
++            length: limit as u32 + 1,
++            point: start,
++            error: 0,
++            rest: 0,
++        };
++        // The middle line is drawn from the right side.
++        runs.step_across(true);
++        runs
++    }
++
++    /// Move to the next parallel on one side: its first pixel, its error there
++    /// and whether it is an extra one.
++    fn step_across(&mut self, left: bool) -> (Point, i32, bool) {
++        let (limit, slope) = (self.limit, self.slope);
++        // The right side walks the same line backwards.
++        let (side, sign) = if left {
++            (&mut self.left, 1)
++        } else {
++            (&mut self.right, -1)
++        };
++        loop {
++            let mut point = side.start;
++            // An error at the limit is a minor step on the right side only.
++            if side.across * sign <= limit - i32::from(!left) {
++                side.start += self.across_major * sign;
++                side.across += slope * sign;
++                return (point, side.along, false);
++            }
++            side.start += self.across_minor * sign;
++            side.across -= 2 * limit * sign;
++            if self.mirror == left {
++                point += (self.across_minor - self.across_major) * sign;
++            }
++            if self.flip == left {
++                let along = side.along;
++                side.along -= slope;
++                if side.along <= -limit {
++                    side.along += 2 * limit;
++                    return (point, along, true);
++                }
++            } else {
++                side.along += slope;
++                if side.along > limit {
++                    side.along -= 2 * limit;
++                    return (point, side.along, true);
++                }
++            }
++        }
++    }
++
++    /// Start the next parallel; `false` if the stroke is wide enough.
++    fn next_parallel(&mut self) -> bool {
++        if self.thickness.pow(2) > self.enough {
++            return false;
++        }
++        let (point, error, extra) = self.step_across(self.next_left);
++        self.next_left = !self.next_left;
++        self.thickness += if extra { self.slope } else { 2 * self.limit };
++        self.point = point;
++        self.error = error - self.limit;
++        self.rest = self.length - u32::from(extra);
++        true
++    }
++
++    /// First pixel and number of pixels of the next run.
++    ///
++    /// Not inlined, so that the loop over the pixels stays small.
++    #[inline(never)]
++    fn next_run(&mut self) -> Option<(Point, u32)> {
++        while self.rest == 0 {
++            if !self.next_parallel() {
++                return None;
++            }
++        }
++        if self.error > 0 {
++            self.point += self.minor;
++            self.error -= 2 * self.limit;
++        }
++        let mut error = self.error;
++        let mut rest = self.rest;
++        loop {
++            rest -= 1;
++            error += self.slope;
++            if error > 0 || rest == 0 {
++                break;
++            }
++        }
++        let first = self.point;
++        let count = self.rest - rest;
++        self.point += self.major * count as i32;
++        self.error = error;
++        self.rest = rest;
++        Some((first, count))
++    }
++}
++
++/// The single pixels of [`StrokeRuns`], which are borrowed so that the compiler
++/// can keep these fields in registers.
++struct StrokePixels<'a> {
++    point: Point,
++    step: Point,
++    count: u32,
++    runs: &'a mut StrokeRuns,
++}
++
++impl Iterator for StrokePixels<'_> {
++    type Item = Point;
++
++    fn next(&mut self) -> Option<Point> {
++        if self.count == 0 {
++            (self.point, self.count) = self.runs.next_run()?;
++        }
++        self.count -= 1;
++        let point = self.point;
++        self.point += self.step;
++        Some(point)
++    }
++}
++
+ /// Builder for animated stacked line charts
+ #[derive(Debug)]
+ pub struct AnimatedStackedLineChartBuilder<C: PixelColor> {
+@@ -1536,6 +1797,35 @@ mod tests {
+         );
+     }
+ 
++    /// The same pixels in the same order, in all directions.
++    #[test]
++    fn stroke_runs_match_embedded_graphics() {
++        use embedded_graphics::primitives::Line;
++
++        let start = Point::new(3, -2);
++        for (dx, dy) in (-16..=16).flat_map(|x| (-16..=16).map(move |y| (x, y))) {
++            let end = start + Point::new(dx, dy);
++            if start == end {
++                continue;
++            }
++            for width in 1..=9 {
++                let style = PrimitiveStyle::with_stroke(Rgb565::RED, width);
++                let line = Line::new(start, end).into_styled(style);
++                let mut runs = StrokeRuns::new(start, end, width);
++                let pixels = StrokePixels {
++                    point: start,
++                    step: runs.major,
++                    count: 0,
++                    runs: &mut runs,
++                };
++                assert!(
++                    pixels.eq(line.pixels().map(|pixel| pixel.0)),
++                    "{dx}x{dy}, width {width}"
++                );
++            }
++        }
++    }
++
+     /// Every row of an edge is in one run, with the column of the rounded
+     /// quotient.
+     #[test]
+diff --git a/tests/dashboard_panel_target_charts.rs b/tests/dashboard_panel_target_charts.rs
+index 70a899e..2cbe26e 100644
+--- a/tests/dashboard_panel_target_charts.rs
++++ b/tests/dashboard_panel_target_charts.rs
+@@ -407,6 +407,21 @@ fn stacked_line_panels() {
+             }
+             let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
+             chart.set_line_width(width);
++            if shape != "step" {
++                // The chart fills a straight outline itself, so there is no run
++                // for the wrapper to remove, and it must not change the frame.
++                let mut direct = Display::new();
++                let config = ChartConfig::default();
++                chart.draw(&data, &config, panel(), &mut direct).unwrap();
++                assert!(direct.draw_iter.is_empty(), "width {width}");
++                let mut wrapped = Display::new();
++                let mut target = PanelTarget::new(&mut wrapped);
++                chart.draw(&data, &config, panel(), &mut target).unwrap();
++                target.finish().unwrap();
++                assert!(wrapped.draw_iter.is_empty(), "width {width}");
++                assert!(direct.frame == wrapped.frame, "width {width}");
++                continue;
++            }
+             let config = ChartConfig::default();
+             compare(
+                 &format!("stacked lines {shape}, width {width}"),
+diff --git a/tests/everyday_data.rs b/tests/everyday_data.rs
+index 3d1b992..56a4fd2 100644
+--- a/tests/everyday_data.rs
++++ b/tests/everyday_data.rs
+@@ -549,6 +549,7 @@ mod bar_checks {
+ mod stacked_checks {
+     use super::*;
+     use embedded_charts::chart::{traits::*, *};
++    use std::collections::HashSet;
+ 
+     const COLORS: [Rgb565; 2] = [LINE, UPPER];
+ 
+@@ -636,36 +637,116 @@ mod stacked_checks {
+         assert!(rects > 0, "no bars");
+     }
+ 
++    /// The pixels written in one layer's colour, also those that the layer
++    /// below covers later.
++    struct Layer {
++        color: Rgb565,
++        pixels: HashSet<Point>,
++    }
++
++    impl OriginDimensions for Layer {
++        fn size(&self) -> Size {
++            viewport().size
++        }
++    }
++
++    impl DrawTarget for Layer {
++        type Color = Rgb565;
++        type Error = core::convert::Infallible;
++
++        fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
++        where
++            I: IntoIterator<Item = Pixel<Rgb565>>,
++        {
++            let pixels = pixels.into_iter().filter(|pixel| pixel.1 == self.color);
++            self.pixels.extend(pixels.map(|pixel| pixel.0));
++            Ok(())
++        }
++    }
++
++    /// Distance of `p` from the straight line between `a` and `b`.
++    fn from_line(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
++        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
++        let along = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy);
++        let along = along.clamp(0.0, 1.0);
++        (p.0 - a.0 - along * dx).hypot(p.1 - a.1 - along * dy)
++    }
++
++    /// Distance of `p` from the area between two polylines with the same x
++    /// values; 0 inside.
++    fn from_area(p: (f64, f64), top: &Data, bottom: &Data) -> f64 {
++        let mut nearest = f64::INFINITY;
++        for (t, b) in top.windows(2).zip(bottom.windows(2)) {
++            let along = (p.0 - t[0].0) / (t[1].0 - t[0].0);
++            let above = t[0].1 + along * (t[1].1 - t[0].1) - p.1;
++            let below = b[0].1 + along * (b[1].1 - b[0].1) - p.1;
++            if (0.0..=1.0).contains(&along) && above * below <= 0.0 {
++                return 0.0;
++            }
++            nearest = nearest
++                .min(from_line(p, t[0], t[1]))
++                .min(from_line(p, b[0], b[1]));
++        }
++        nearest
++    }
++
+     /// x is the position of the point in its layer: the chart ignores the x
+     /// values.
++    ///
++    /// The positions are read from the pixels of each layer, not from the
++    /// calls: the outline is not sent where the area has drawn it already.
+     pub fn stacked_line(data: &Data) {
+         let chart = AnimatedStackedLineChart::builder()
+             .line_width(1)
+             .build()
+             .unwrap();
+-        let mut recorder = Recorder::default();
+-        chart
+-            .draw(
+-                &layers(data),
+-                &ChartConfig::default(),
+-                viewport(),
+-                &mut recorder,
+-            )
+-            .unwrap();
+ 
+-        let exact = rows(data, TOP + HEIGHT - 1.0);
+-        let segments = data.len() - 1;
+-        for (layer, color) in COLORS.iter().enumerate() {
+-            // The area is filled first; its outline is the last thing drawn
+-            // in the layer's colour.
+-            let calls = recorder.of(*color);
+-            let outline = vertices(&calls[calls.len() - segments..]);
+-            let expected: Vec<_> = exact[layer]
++        let base = TOP + HEIGHT - 1.0;
++        let segments = (data.len() - 1) as f64;
++        let mut bottom: Vec<_> = (0..data.len())
++            .map(|i| (LEFT + i as f64 / segments * (WIDTH - 1.0), base))
++            .collect();
++        for (layer, color) in COLORS.into_iter().enumerate() {
++            let mut drawn = Layer {
++                color,
++                pixels: HashSet::new(),
++            };
++            chart
++                .draw(
++                    &layers(data),
++                    &ChartConfig::default(),
++                    viewport(),
++                    &mut drawn,
++                )
++                .unwrap();
++            let top: Vec<_> = bottom
+                 .iter()
+-                .enumerate()
+-                .map(|(i, &y)| (LEFT + i as f64 / segments as f64 * (WIDTH - 1.0), y))
++                .zip(&rows(data, base)[layer])
++                .map(|(point, &y)| (point.0, y))
+                 .collect();
+-            assert_near(&format!("layer {layer}, vertex"), &outline, &expected);
++
++            // Nothing is drawn beside the exact area ...
++            for &p in &drawn.pixels {
++                let off = from_area(xy(p), &top, &bottom);
++                assert!(off <= TOL, "layer {layer}: {p:?} is {off:.2} px outside");
++            }
++            // ... and each vertex is on the edge of what is drawn: a pixel is
++            // drawn there, and the next one outwards is not.
++            for (i, &vertex) in top.iter().enumerate() {
++                let corner = Point::new(vertex.0 as i32 - 3, vertex.1 as i32 - 3);
++                let near = |p: Point, tolerance: f64| {
++                    (xy(p).0 - vertex.0).hypot(xy(p).1 - vertex.1) <= tolerance
++                };
++                let (drawn, empty): (Vec<_>, Vec<_>) = Rectangle::new(corner, Size::new(8, 8))
++                    .points()
++                    .partition(|p| drawn.pixels.contains(p));
++                assert!(
++                    drawn.iter().any(|&p| near(p, TOL))
++                        && empty.iter().any(|&p| near(p, TOL + 1.0)),
++                    "layer {layer}, vertex {i}: no edge is drawn at {vertex:?}"
++                );
++            }
++            bottom = top;
+         }
+     }
+ }
+diff --git a/tests/robustness_stacked.rs b/tests/robustness_stacked.rs
+index 65dfbbe..7a7d047 100644
+--- a/tests/robustness_stacked.rs
++++ b/tests/robustness_stacked.rs
+@@ -15,6 +15,7 @@ use embedded_graphics::{
+ };
+ use proptest::prelude::*;
+ use robustness_support::*;
++use std::{collections::BTreeMap, ops::Range};
+ 
+ type Data = StackedData<Point2D, 256>;
+ 
+@@ -394,26 +395,21 @@ fn clipping_target_stacked() {
+     });
+ }
+ 
+-/// Discards area fills and folds the outline pixels, in order, into a hash, so
+-/// that wide viewports stay cheap.
+-struct OutlineTarget {
+-    pixels: u64,
+-    hash: u64,
++/// Keeps the calls in the layer's colour and leaves the background out.
++/// Rectangles are not taken apart, so that wide viewports stay cheap.
++#[derive(Default)]
++struct LayerTarget {
++    fills: Vec<Rectangle>,
++    pixels: Vec<Point>,
+ }
+ 
+-impl OutlineTarget {
+-    fn new() -> Self {
+-        Self { pixels: 0, hash: 0 }
+-    }
+-}
+-
+-impl OriginDimensions for OutlineTarget {
++impl OriginDimensions for LayerTarget {
+     fn size(&self) -> Size {
+         Size::new(TARGET_SIZE, TARGET_SIZE)
+     }
+ }
+ 
+-impl DrawTarget for OutlineTarget {
++impl DrawTarget for LayerTarget {
+     type Color = Rgb565;
+     type Error = core::convert::Infallible;
+ 
+@@ -421,74 +417,113 @@ impl DrawTarget for OutlineTarget {
+     where
+         I: IntoIterator<Item = Pixel<Rgb565>>,
+     {
+-        for Pixel(p, _) in pixels {
+-            self.pixels += 1;
+-            for v in [p.x, p.y] {
+-                self.hash = (self.hash ^ v as u32 as u64)
+-                    .wrapping_mul(0x0000_0100_0000_01b3)
+-                    .rotate_left(23);
+-            }
+-        }
++        self.pixels.extend(pixels.into_iter().map(|pixel| pixel.0));
+         Ok(())
+     }
+ 
+-    fn fill_solid(&mut self, _: &Rectangle, _: Rgb565) -> Result<(), Self::Error> {
++    fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
++        if color == Rgb565::RED {
++            self.fills.push(*area);
++        }
+         Ok(())
+     }
+ }
+ 
+-/// Outline of one layer from corner to corner of a `size` viewport.
+-fn corner_outline(size: Size, rising: bool, line_width: u32) -> OutlineTarget {
++/// What one layer with two values draws.
++struct Drawn {
++    /// The filled area, which is drawn first.
++    area: Vec<Rectangle>,
++    /// The pixels of the outline, sent as pixels or as rectangles.
++    outline: Vec<Point>,
++}
++
++impl Drawn {
++    /// The pixels that `outline` adds to the area, sorted. Together with the
++    /// area they are the finished picture.
++    fn beside_area(&self, outline: &[Point]) -> Vec<(i32, i32)> {
++        let mut rows = BTreeMap::<i32, Vec<Range<i32>>>::new();
++        for area in &self.area {
++            for y in area.rows() {
++                rows.entry(y).or_default().push(area.columns());
++            }
++        }
++        let mut pixels: Vec<_> = outline.iter().map(|p| (p.y, p.x)).collect();
++        pixels.sort_unstable();
++        pixels.dedup();
++        pixels.retain(|(y, x)| {
++            !rows
++                .get(y)
++                .is_some_and(|spans| spans.iter().any(|span| span.contains(x)))
++        });
++        pixels
++    }
++}
++
++/// One layer from corner to corner of a `size` viewport.
++fn corner_outline(size: Size, rising: bool, line_width: u32) -> Drawn {
+     let (first, last) = if rising { (0.0, 1.0) } else { (1.0, 0.0) };
+     chart_outline(size, first, last, line_width)
+ }
+ 
+-/// Outline of one layer with two values in a `size` viewport.
+-fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> OutlineTarget {
++/// One layer with two values in a `size` viewport.
++fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> Drawn {
+     let data = build(&[vec![Point2D::new(0.0, first), Point2D::new(1.0, last)]]);
+-    let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
+-    chart.set_line_width(line_width);
+-    let mut target = OutlineTarget::new();
+-    chart
+-        .draw(
+-            &data,
+-            &clipping_config(),
+-            Rectangle::new(Point::zero(), size),
+-            &mut target,
+-        )
+-        .unwrap();
+-    target
++    let draw = |line_width| {
++        let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
++        chart.set_line_width(line_width);
++        let mut target = LayerTarget::default();
++        chart
++            .draw(
++                &data,
++                &clipping_config(),
++                Rectangle::new(Point::zero(), size),
++                &mut target,
++            )
++            .unwrap();
++        target
++    };
++    // Without a line there is the area alone.
++    let area = draw(0);
++    assert!(area.pixels.is_empty());
++    let LayerTarget { fills, mut pixels } = draw(line_width);
++    let outline = fills
++        .strip_prefix(&area.fills[..])
++        .expect("the outline does not change the area");
++    pixels.extend(outline.iter().flat_map(|rect| rect.points()));
++    Drawn {
++        area: area.fills,
++        outline: pixels,
++    }
+ }
+ 
+ /// A line drawn by embedded-graphics alone; `None` if it overflows. Only a
+ /// build with overflow checks can tell.
+-fn plain_outline(start: Point, end: Point, line_width: u32) -> Option<OutlineTarget> {
++fn plain_outline(start: Point, end: Point, line_width: u32) -> Option<Vec<Point>> {
+     std::panic::catch_unwind(|| {
+-        let mut target = OutlineTarget::new();
+         Line::new(start, end)
+             .into_styled(PrimitiveStyle::with_stroke(Rgb565::RED, line_width))
+-            .draw(&mut target)
+-            .unwrap();
+-        target
++            .pixels()
++            .map(|pixel| pixel.0)
++            .collect()
+     })
+     .ok()
+ }
+ 
+-/// Draws the outline, and checks that one embedded-graphics can draw is
+-/// unchanged.
++/// Draws the outline, and checks that the picture of one that
++/// embedded-graphics can draw is unchanged. The unit test
++/// `stroke_runs_match_embedded_graphics` compares pixels and their order.
+ fn check_outline(size: Size, rising: bool, line_width: u32) {
+     let drawn = corner_outline(size, rising, line_width);
+     if line_width == 0 {
+-        assert_eq!(drawn.pixels, 0);
++        assert_eq!(drawn.outline, []);
+     }
+     if cfg!(debug_assertions) {
+         let (right, bottom) = (size.width as i32 - 1, size.height as i32 - 1);
+         let (first, last) = if rising { (bottom, 0) } else { (0, bottom) };
+         let (start, end) = (Point::new(0, first), Point::new(right, last));
+         if let Some(plain) = plain_outline(start, end, line_width) {
+-            assert_eq!(
+-                (drawn.pixels, drawn.hash),
+-                (plain.pixels, plain.hash),
++            assert!(
++                drawn.beside_area(&drawn.outline) == drawn.beside_area(&plain),
+                 "{size:?}, rising {rising}, width {line_width}"
+             );
+         }
+@@ -501,7 +536,8 @@ fn check_outline(size: Size, rising: bool, line_width: u32) {
+ fn lines_thick_outline_on_large_viewport() {
+     for rising in [false, true] {
+         let drawn = corner_outline(Size::new(1200, 800), rising, 20);
+-        assert!(drawn.pixels > 1200, "{} pixels", drawn.pixels);
++        let pixels = drawn.outline.len();
++        assert!(pixels > 1200, "{pixels} pixels");
+     }
+ }
+ 
+@@ -510,9 +546,10 @@ fn lines_thick_outline_on_large_viewport() {
+ fn lines_outline_too_long_for_any_width() {
+     for width in [0, 1, 20, u32::MAX] {
+         let drawn = corner_outline(Size::new(1 << 30, 10), true, width);
+-        assert_eq!(drawn.pixels, 0);
++        assert_eq!(drawn.outline, []);
+     }
+-    assert!(corner_outline(Size::new(15_000, 1), true, 1).pixels > 0);
++    let drawn = corner_outline(Size::new(15_000, 1), true, 1);
++    assert!(!drawn.outline.is_empty());
+ }
+ 
+ // Regression: embedded-graphics measures a segment without length as one pixel
+@@ -531,9 +568,8 @@ fn lines_outline_without_length() {
+     ] {
+         let drawn = chart_outline(size, 1.0, 1.0, line_width);
+         let plain = plain_outline(Point::zero(), Point::zero(), drawn_width).unwrap();
+-        assert_eq!(
+-            (drawn.pixels, drawn.hash),
+-            (plain.pixels, plain.hash),
++        assert!(
++            drawn.beside_area(&drawn.outline) == drawn.beside_area(&plain),
+             "width {line_width}"
+         );
+     }
+diff --git a/tests/stacked_line_spans.rs b/tests/stacked_line_spans.rs
+index f13a129..efd9cee 100644
+--- a/tests/stacked_line_spans.rs
++++ b/tests/stacked_line_spans.rs
+@@ -30,23 +30,19 @@ type Span = (i32, i32, i32);
+ #[derive(Default)]
+ struct Recorder {
+     pixels: BTreeMap<(i32, i32), Rgb565>,
+-    /// The fills before each `draw_iter` call. The outline of a layer is drawn
+-    /// with `draw_iter` after its fills, so the first run of a layer holds the
+-    /// fills of all its segments.
++    /// The rows of the fills, one list per layer: each has its own colour.
+     fills: Vec<Vec<Span>>,
++    fill_color: Option<Rgb565>,
++    solid_calls: usize,
+     iter_calls: usize,
+     iter_pixels: usize,
+     solid_pixels: usize,
+ }
+ 
+ impl Recorder {
+-    fn solid_calls(&self) -> usize {
+-        self.fills.iter().map(Vec::len).sum()
+-    }
+-
+     /// Calls plus `draw_iter` pixels, as in `tests/chart_draw_call_counts.rs`.
+     fn window_setups(&self) -> usize {
+-        self.solid_calls() + self.iter_calls + self.iter_pixels
++        self.solid_calls + self.iter_calls + self.iter_pixels
+     }
+ 
+     fn total_pixels(&self) -> usize {
+@@ -86,7 +82,6 @@ impl DrawTarget for Recorder {
+         I: IntoIterator<Item = Pixel<Rgb565>>,
+     {
+         self.iter_calls += 1;
+-        self.fills.push(Vec::new());
+         for Pixel(p, c) in pixels {
+             self.iter_pixels += 1;
+             self.pixels.insert((p.x, p.y), c);
+@@ -97,7 +92,9 @@ impl DrawTarget for Recorder {
+     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
+         let x = area.top_left.x;
+         let end = x + area.size.width as i32 - 1;
+-        if self.fills.is_empty() {
++        self.solid_calls += 1;
++        if self.fill_color != Some(color) {
++            self.fill_color = Some(color);
+             self.fills.push(Vec::new());
+         }
+         // A taller fill counts as one span in each of its rows.
+@@ -118,6 +115,14 @@ fn viewport(x: i32, y: i32, width: u32, height: u32) -> Rectangle {
+ 
+ /// Draw without margins and background, so that every fill is a layer's.
+ fn draw(layers: &[Vec<f32>], viewport: Rectangle) -> Recorder {
++    draw_with(AnimatedStackedLineChart::new(), layers, viewport)
++}
++
++fn draw_with(
++    chart: AnimatedStackedLineChart<Rgb565>,
++    layers: &[Vec<f32>],
++    viewport: Rectangle,
++) -> Recorder {
+     let mut data = StackedData::<Point2D, 256>::new();
+     for (i, values) in layers.iter().enumerate() {
+         let mut series = StaticDataSeries::<Point2D, 256>::new();
+@@ -137,9 +142,7 @@ fn draw(layers: &[Vec<f32>], viewport: Rectangle) -> Recorder {
+         ..ChartConfig::default()
+     };
+     let mut target = Recorder::default();
+-    AnimatedStackedLineChart::<Rgb565>::new()
+-        .draw(&data, &config, viewport, &mut target)
+-        .unwrap();
++    chart.draw(&data, &config, viewport, &mut target).unwrap();
+     target
+ }
+ 
+@@ -308,14 +311,13 @@ fn the_picture_is_unchanged() {
+ }
+ 
+ /// The fills of a chart with two points, one list per layer: with one segment
+-/// per layer, each list holds the fills of one quadrilateral.
++/// per layer, each list holds the fills of one quadrilateral. The line has no
++/// width, because a flat outline is a fill too.
+ fn quads(layers: &[Vec<f32>], viewport: Rectangle) -> Vec<Vec<Span>> {
+     assert!(layers.iter().all(|values| values.len() == 2));
+-    let fills = draw(layers, viewport).fills;
+-    fills
+-        .into_iter()
+-        .filter(|spans| !spans.is_empty())
+-        .collect()
++    let mut chart = AnimatedStackedLineChart::new();
++    chart.set_line_width(0);
++    draw_with(chart, layers, viewport).fills
+ }
+ 
+ #[test]
+@@ -369,10 +371,10 @@ fn crossing_edges_use_two_spans_only_around_a_gap() {
+ #[test]
+ fn the_number_of_calls_is_limited() {
+     for (points, max_calls, max_setups, max_pixels) in
+-        [(10, 2_891, 6_180, 66_278), (100, 26_724, 55_759, 103_167)]
++        [(10, 1_247, 3_374, 65_188), (100, 2_219, 21_430, 93_411)]
+     {
+         let target = draw(&waves(3, points), viewport(0, 0, 320, 240));
+-        let calls = target.solid_calls() + target.iter_calls;
++        let calls = target.solid_calls + target.iter_calls;
+         let setups = target.window_setups();
+         let pixels = target.total_pixels();
+         eprintln!("{points} points: {calls} calls, {setups} window set-ups, {pixels} pixels");
