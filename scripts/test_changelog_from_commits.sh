@@ -619,6 +619,43 @@ link_cases() {
     done
 }
 
+# A title that an HTML comment hides is not in [Unreleased]: check does not
+# refuse it, so list and write must not call it a double either.
+comment_case() {
+    repo="$tmp/work-comment"
+    rm -rf "$repo"
+    new_repo "$repo"
+    cat > "$repo/docs/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+<!-- One line: <!-- -->
+<!--
+## Not a heading
+- **Hidden.** Text.
+```
+-->
+Code `<!--` opens nothing.
+
+### Fixed
+- **Shown.** Text. <!-- a note
+that ends here -->
+EOF
+    printf 'fix: a\n\nChangelog:\n- **Hidden.** New.\n- **Shown.** New.\n' | commit "$repo"
+    run "$repo" write v0.1.0..HEAD
+    exits comment-write 0
+    says comment-shown-title-is-reported "title already present in [Unreleased] (docs/CHANGELOG.md:14): Shown"
+    says comment-hidden-title-is-not-reported "already in [Unreleased]: 1;"
+    rc=0
+    bash "$gather" --root "$repo" check > "$tmp/out" 2> "$tmp/err" || rc=$?
+    exits comment-check 1
+    says comment-check-agrees "title already present in [Unreleased] (docs/CHANGELOG.md:14): Shown"
+    bad=0
+    [ "$(grep -c 'title already present' "$tmp/err")" -eq 1 ] || bad=1
+    verdict comment-check-refuses-one "$bad" "$(cat "$tmp/err")"
+}
+
 shallow_case() {
     local command
     repo="$tmp/work-shallow"
@@ -643,6 +680,7 @@ all_cases() {
     removal_case
     link_cases
     shallow_case
+    comment_case
 
     # --- Write, check and assemble -------------------------------------------
     repo="$tmp/work"

@@ -35,6 +35,7 @@ sweep_coverage() {
 # changelog-fragments.yml (path-limited)
 changelog_fragments() {
     scripts/test_changelog_fragments.sh
+    scripts/test_changelog_from_commits.sh
     scripts/changelog_fragments.sh check
 }
 
@@ -264,7 +265,8 @@ check "setup: toolchains and packages" setup
 
 check "fmt (ci.yml fmt)" fmt
 check "sweep coverage (features.yml sweep-coverage)" sweep_coverage
-if changed docs/CHANGELOG.md docs/changelog.d/ scripts/changelog_fragments.sh scripts/test_changelog_fragments.sh; then
+if changed docs/CHANGELOG.md docs/changelog.d/ scripts/changelog_fragments.sh scripts/test_changelog_fragments.sh \
+    scripts/changelog_from_commits.sh scripts/test_changelog_from_commits.sh; then
     check "changelog fragments (changelog-fragments.yml)" changelog_fragments
 else
     skip "changelog fragments (changelog-fragments.yml)" "no change to its paths"
