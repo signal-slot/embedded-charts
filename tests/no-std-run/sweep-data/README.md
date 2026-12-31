@@ -93,9 +93,16 @@ A NaN that the library computes from the finite inputs does count.
 
 - Rust targets `thumbv6m-none-eabi` and `riscv32imac-unknown-none-elf`
 - `qemu-system-arm`
-- `qemu-system-riscv32`, from `$QEMU_RISCV32` or `PATH`. Otherwise the check
-  unpacks Ubuntu's `qemu-system-misc` (57 MB, no root needed) into
-  `$CONNECTED_DEPS_DIR/qemu-system-misc`, or into `target/` without that
-  variable, and uses it again later.
+- `qemu-system-riscv32`
+
+The last one is taken from `$QEMU_RISCV32` (or `$QEMU_SYSTEM_RISCV32`),
+then `PATH`, then a copy unpacked in `$CONNECTED_DEPS_DIR/qemu-riscv32/root`
+(without that variable: in `target/`). One counts only if it runs and has the
+`virt` machine; a variable that names one that does not is an error. If none is
+there, the script unpacks the package into that directory, which needs no root
+(about 60 MB to download).
+Ubuntu 26.04 has the program in the package `qemu-system-riscv`, older
+releases such as 24.04 in `qemu-system-misc`.
+It asks for the first and then for the second.
 
 `QEMU_TIMEOUT` sets the seconds per run (default 60; a run takes about one).
