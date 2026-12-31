@@ -867,13 +867,11 @@ mod stacked {
         }
 
         #[test]
-        #[ignore = "known: AnimatedStackedLineChart draws nothing for a single point and returns Ok"]
         fn stacked_lines_draw_a_single_point_of_1_layer() {
             assert_single_point(1);
         }
 
         #[test]
-        #[ignore = "known: AnimatedStackedLineChart draws nothing for a single point and returns Ok"]
         fn stacked_lines_draw_a_single_point_of_8_layers() {
             assert_single_point(LAYERS);
         }
