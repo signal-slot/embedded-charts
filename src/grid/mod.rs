@@ -73,7 +73,8 @@ impl<C: PixelColor + 'static> GridContainer<C> {
         }
     }
 
-    /// Replace the style of the wrapped grid
+    /// Replace the style of the wrapped grid. It wins over the style of a
+    /// [`GridSystem`].
     pub fn set_style(&mut self, style: GridStyle<C>) {
         match self {
             GridContainer::Linear(grid) => grid.set_style(style),
@@ -90,6 +91,21 @@ impl<C: PixelColor + 'static> GridContainer<C> {
             GridContainer::TickBasedF32(grid) => grid.is_visible(),
             GridContainer::TickBasedI32(grid) => grid.is_visible(),
             GridContainer::Custom(grid) => grid.is_visible(),
+        }
+    }
+}
+
+impl<C: PixelColor> GridContainer<C> {
+    /// Take the style of the grid system, unless the wrapped grid has its own
+    fn inherit_style(&mut self, style: &GridStyle<C>) {
+        let inherited = match self {
+            GridContainer::Linear(grid) => grid.system_style(),
+            GridContainer::TickBasedF32(grid) => grid.system_style(),
+            GridContainer::TickBasedI32(grid) => grid.system_style(),
+            GridContainer::Custom(grid) => grid.system_style(),
+        };
+        if let Some(inherited) = inherited {
+            *inherited = style.clone();
         }
     }
 }
@@ -112,11 +128,17 @@ impl<C: PixelColor> GridSystem<C> {
 
     /// Replace the style of the grid system
     ///
-    /// [`draw`](Self::draw) does not use it: each grid draws with its own
-    /// style. [`draw_with_axes`](Self::draw_with_axes) uses its major line
-    /// style.
+    /// The grids are drawn in it, except a grid with a style of its own, which
+    /// keeps that. [`draw_with_axes`](Self::draw_with_axes) always uses the
+    /// style of the system.
     pub fn set_style(&mut self, style: GridStyle<C>) {
         self.style = style;
+        if let Some(ref mut grid) = self.horizontal {
+            grid.inherit_style(&self.style);
+        }
+        if let Some(ref mut grid) = self.vertical {
+            grid.inherit_style(&self.style);
+        }
     }
 }
 
@@ -140,12 +162,18 @@ where
     }
 
     /// Set the horizontal grid
-    pub fn set_horizontal_grid(&mut self, grid: GridContainer<C>) {
+    ///
+    /// It is drawn in the style of the system unless it has one of its own.
+    pub fn set_horizontal_grid(&mut self, mut grid: GridContainer<C>) {
+        grid.inherit_style(&self.style);
         self.horizontal = Some(grid);
     }
 
     /// Set the vertical grid
-    pub fn set_vertical_grid(&mut self, grid: GridContainer<C>) {
+    ///
+    /// It is drawn in the style of the system unless it has one of its own.
+    pub fn set_vertical_grid(&mut self, mut grid: GridContainer<C>) {
+        grid.inherit_style(&self.style);
         self.vertical = Some(grid);
     }
 

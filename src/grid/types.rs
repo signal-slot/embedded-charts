@@ -45,6 +45,8 @@ pub struct LinearGrid<C: PixelColor> {
     spacing: GridSpacing,
     /// Grid style
     style: GridStyle<C>,
+    /// Whether the style was set on this grid, and is not the grid system's
+    own_style: bool,
     /// Whether the grid is visible
     visible: bool,
     /// Grid renderer
@@ -61,6 +63,7 @@ impl<C: PixelColor> LinearGrid<C> {
             orientation,
             spacing,
             style: GridStyle::default(),
+            own_style: false,
             visible: true,
             renderer: DefaultGridRenderer,
         }
@@ -83,9 +86,17 @@ impl<C: PixelColor> LinearGrid<C> {
     }
 
     /// Set the grid style
+    ///
+    /// It wins over the style of a [`GridSystem`](crate::grid::GridSystem).
     pub fn with_style(mut self, style: GridStyle<C>) -> Self {
         self.style = style;
+        self.own_style = true;
         self
+    }
+
+    /// The style, if it is that of the grid system and not the grid's own
+    pub(crate) fn system_style(&mut self) -> Option<&mut GridStyle<C>> {
+        (!self.own_style).then_some(&mut self.style)
     }
 
     /// Set grid visibility
@@ -157,6 +168,7 @@ impl<C: PixelColor + 'static> Grid<C> for LinearGrid<C> {
 
     fn set_style(&mut self, style: GridStyle<C>) {
         self.style = style;
+        self.own_style = true;
     }
 
     fn calculate_positions(&self, viewport: Rectangle) -> heapless::Vec<i32, 64> {
@@ -192,6 +204,8 @@ where
     orientation: GridOrientation,
     /// Grid style
     style: GridStyle<C>,
+    /// Whether the style was set on this grid, and is not the grid system's
+    own_style: bool,
     /// Whether the grid is visible
     visible: bool,
     /// Whether to show only major tick grid lines
@@ -215,6 +229,7 @@ where
         Self {
             orientation,
             style: GridStyle::default(),
+            own_style: false,
             visible: true,
             major_ticks_only: false,
             renderer: DefaultGridRenderer,
@@ -239,9 +254,17 @@ where
     }
 
     /// Set the grid style
+    ///
+    /// It wins over the style of a [`GridSystem`](crate::grid::GridSystem).
     pub fn with_style(mut self, style: GridStyle<C>) -> Self {
         self.style = style;
+        self.own_style = true;
         self
+    }
+
+    /// The style, if it is that of the grid system and not the grid's own
+    pub(crate) fn system_style(&mut self) -> Option<&mut GridStyle<C>> {
+        (!self.own_style).then_some(&mut self.style)
     }
 
     /// Set whether to show only major tick grid lines
@@ -314,6 +337,7 @@ where
 
     fn set_style(&mut self, style: GridStyle<C>) {
         self.style = style;
+        self.own_style = true;
     }
 
     fn calculate_positions(&self, viewport: Rectangle) -> heapless::Vec<i32, 64> {
@@ -576,6 +600,8 @@ pub struct CustomGrid<C: PixelColor> {
     positions: LinePositions,
     /// Grid style
     style: GridStyle<C>,
+    /// Whether the style was set on this grid, and is not the grid system's
+    own_style: bool,
     /// Whether the grid is visible
     visible: bool,
     /// Grid renderer
@@ -592,6 +618,7 @@ impl<C: PixelColor> CustomGrid<C> {
             orientation,
             positions: LinePositions::new(),
             style: GridStyle::default(),
+            own_style: false,
             visible: true,
             renderer: DefaultGridRenderer,
         }
@@ -634,9 +661,17 @@ impl<C: PixelColor> CustomGrid<C> {
     }
 
     /// Set the grid style
+    ///
+    /// It wins over the style of a [`GridSystem`](crate::grid::GridSystem).
     pub fn with_style(mut self, style: GridStyle<C>) -> Self {
         self.style = style;
+        self.own_style = true;
         self
+    }
+
+    /// The style, if it is that of the grid system and not the grid's own
+    pub(crate) fn system_style(&mut self) -> Option<&mut GridStyle<C>> {
+        (!self.own_style).then_some(&mut self.style)
     }
 
     /// Add lines with builder pattern
@@ -685,6 +720,7 @@ impl<C: PixelColor + 'static> Grid<C> for CustomGrid<C> {
 
     fn set_style(&mut self, style: GridStyle<C>) {
         self.style = style;
+        self.own_style = true;
     }
 
     fn calculate_positions(&self, _viewport: Rectangle) -> heapless::Vec<i32, 64> {

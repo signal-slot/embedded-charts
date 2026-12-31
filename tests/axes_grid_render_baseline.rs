@@ -105,8 +105,7 @@ fn viewport() -> Rectangle {
 /// Note: every grid type in `src/grid/types.rs` draws only the major style
 /// (`draw_minor_line` is never called), so the minor colour does not appear in
 /// the output. It is set anyway so a change that starts drawing minor lines
-/// shows up here. `GridBuilder::style` is not forwarded to the grids either,
-/// so the style goes through `LinearGrid::with_style`.
+/// shows up here.
 fn grid(width: u32) -> GridSystem<Rgb565> {
     let style = || {
         GridStyle::new()
