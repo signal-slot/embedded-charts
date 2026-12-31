@@ -147,6 +147,13 @@ use embedded_graphics::{
 /// [`DataError::InsufficientData`](crate::error::DataError::InsufficientData)
 /// as a [`ChartError::DataError`] and draws nothing.
 ///
+/// # A Single Point
+///
+/// A series of one point has no segment. Without visible markers it is drawn
+/// as a square dot in the line colour, as wide as the line (at least one and
+/// at most 255 pixels), cut at the plot area. It is hidden outside a fixed
+/// range, like a line through it.
+///
 /// # Data Outside a Fixed Range
 ///
 /// The line and its area fill are cut off at the limits of the axes
@@ -255,6 +262,7 @@ pub struct LineChartStyle<C: PixelColor> {
     /// The curve has `(points - 1) * max(smooth_subdivisions, 1) + 1` points;
     /// with more than 256 of them `draw` returns
     /// [`ChartError::MemoryFull`]. Points that are not finite count too.
+    /// That is 32 points at the default 8 subdivisions.
     ///
     /// With `anti_alias`, `draw` also holds the curve's screen points on the
     /// stack (about 2.3 KiB with the row buffer), and every pixel gets the
@@ -1146,6 +1154,30 @@ where
         Ok(())
     }
 
+    /// Draw a square `width` pixels wide, at least one, around `centre`, as
+    /// far as it lies in `plot`.
+    ///
+    /// Takes values only: a reference into the chart or to its mapping given
+    /// to a function that is not inlined links unused code (see [`LineView`]).
+    #[inline(never)]
+    fn draw_dot<D>(
+        width: u32,
+        color: C,
+        centre: Point,
+        plot: Rectangle,
+        target: &mut D,
+    ) -> ChartResult<()>
+    where
+        D: DrawTarget<Color = C>,
+    {
+        let side = width.clamp(1, MAX_STROKE_WIDTH);
+        let half = Point::new_equal((side / 2) as i32);
+        let dot = Rectangle::new(centre - half, Size::new_equal(side));
+        target
+            .fill_solid(&dot.intersection(&plot), color)
+            .map_err(|_| ChartError::RenderingError)
+    }
+
     /// Draw the line through `points`, cut at the fixed ranges, segment by
     /// segment as the points arrive. A point that is not finite is a gap.
     fn draw_polyline<D, I>(
@@ -1760,6 +1792,16 @@ where
             } else {
                 let mut line = mapping.cut_line(points.iter().copied());
                 Self::draw_aa_line(self.style, &mut line, &mapping, aa, target)?;
+            }
+        }
+
+        // One point has no segment: without a marker on it, a dot shows it.
+        let marked = self.style.markers.as_ref().is_some_and(|m| m.visible);
+        if points.len() == 1 && !marked {
+            let at = mapping.fractions(&points[0]);
+            if in_range(at, mapping.cut) {
+                let (width, color) = (self.style.line_width, self.style.line_color);
+                Self::draw_dot(width, color, mapping.place(at), mapping.plot, target)?;
             }
         }
 
