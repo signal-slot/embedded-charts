@@ -176,8 +176,9 @@ order, eyeballed, +-20 px):
 - **Automatic detection:** `cargo run --release --locked -- --capture
   frdm-mcxa153-shield-2026-12-14.jpg --reference old-frame-0fa795b.png`
   (no corners) printed `screen not found: lit area is not a quad (fill 0.51)`
-  and `CAMCHECK ... screen=not-found verdict=FAIL`. The shield is not lit and
-  a 0.5 % panel is under the 2 % lit-area threshold anyway, so pass corners.
+  and `CAMCHECK ... screen=not-found verdict=FAIL`. The shield is not lit, and
+  its panel (about 1.5 % of the camera picture) is under the 2 % lit-area
+  threshold anyway, so pass corners.
   (To repeat it, run from `../compare` with `../fixtures/` before both file
   names.)
 - **Pending:** which camera corner is panel (0,0) and the exact corners are

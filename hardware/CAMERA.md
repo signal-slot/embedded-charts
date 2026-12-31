@@ -15,11 +15,13 @@ see can be checked too. The reference renderer and the compare tool live under
   started by `/etc/init.d/S96tailvision` and serves the MCP tools and an HTTP
   page. The capture helper it uses is `/usr/bin/cvi-still`.
 - It films a desk from above, with a wide field of view. Two screens are in
-  the frame, each small (about 1-2 % of the frame):
+  the frame, each small:
   - the **M5Stack Core Basic** (ILI9342C, 320x240, about 41x31 mm active
-    area), in the upper middle of the frame, rotated about 5.5 deg.
+    area), in the upper middle of the frame, rotated about 5.5 deg. Its panel
+    is about 0.6 % of the camera picture.
   - the **Waveshare 2.8" TFT shield on the FRDM-MCXA153** (ST7789,
-    320x240), below it and tilted more.
+    320x240), below it and tilted more. Its panel is about 1.5 % of the
+    picture.
     The firmware can now draw on it (cargo feature `shield` of
     `frdm-mcxa153`, see [frdm-mcxa153/SHIELD.md](frdm-mcxa153/SHIELD.md)),
     but this has not run on a board yet. When the stills were taken the
@@ -201,8 +203,10 @@ pictures (some of them drawn into real stills), not from a run on a lit board.
 Errors are in capture pixels, the largest of the four corners.
 
 **A chart frame does not fix the corners well.** The bar chart's bars fill
-only part of the panel, so nothing holds the other corners: the fit was 8 px
-wrong at a correlation of 0.98. The line and pie charts were 2 to 6 px wrong.
+only part of the panel, so nothing holds the other corners: on the M5Stack
+`bar` frame the fit was 8 px wrong at a correlation of about 0.97 (study of
+2026-12-24, synthetic picture without added damage). The line and pie charts
+of both screens were 2 to 6 px wrong in the same study.
 A high correlation does not prove that the corners are right. One below about
 0.6 means that something is wrong. The M5Stack Core Basic shows no pattern
 with four corner squares, so a chart frame has to be used there, with the
@@ -224,38 +228,52 @@ checks below.
 3. Read rough corners off this still. Do this again whenever the board or the
    camera has moved; do not start from the old corners then. Give them in
    panel order (top-left is the panel's pixel (0,0)).
-4. Fit twice with `camera-calibrate`, from rough corners offset in opposite
-   directions: for example, every corner about 4 px outward for one run and
-   about 4 px inward for the other. Give each run its own `--save-warped`
-   file (the command is for `line`, from the repository root; use `pie.png`
-   for `pie`, and `warped-b.png` in the second run):
+4. Fit twice with `camera-calibrate` (the program built in
+   `hardware/camera-check/calibrate`; `cargo run` below builds and starts it),
+   from rough corners offset in opposite directions: every corner about 4 px
+   outward for one run and about 4 px inward for the other. Give each run its
+   own `--save-warped` file (the command is for `line`, from the repository
+   root; use `pie.png` for `pie`, and `warped-b.png` in the second run):
 
    ```sh
-   cd hardware/camera-check/calibrate
-   cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/still.jpg" \
-     --reference "${TMPDIR:-/tmp}/refs/line.png" \
-     --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
-     --save-warped "${TMPDIR:-/tmp}/warped-a.png"
+   (cd hardware/camera-check/calibrate &&
+     cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/still.jpg" \
+       --reference "${TMPDIR:-/tmp}/refs/line.png" \
+       --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
+       --save-warped "${TMPDIR:-/tmp}/warped-a.png")
    ```
 
-   Trust the result only if the two `corners = [...]` lines agree within 1 px
-   at every corner. Expect that they do not, and that you need step 5: in a
-   synthetic rehearsal neither recommended frame met this rule (the two runs
-   differed by 10.2 px for `line` and 5.0 px for `pie`).
+   Accept the result only if neither run prints a warning about its corners
+   and the two `corners = [...]` lines agree within 1 px at every corner.
+   Otherwise go to step 5. Expect to need it: in a synthetic rehearsal neither
+   recommended frame met the 1 px rule (the two runs differed by 10.2 px for
+   `line` and 5.0 px for `pie`).
 
-   Also read standard error. `camera-calibrate` prints lines that start with
-   `camera-calibrate: warning:` when its corners are not trustworthy (see
-   [camera-check/calibrate/README.md](camera-check/calibrate/README.md)), and
-   `camera-compare` warns when detection leaves it with coarse corners, which
-   must not be saved. Neither changes the exit status. A run without a warning
-   does not replace the two-run check: one synthetic `pie` fit was 3.0 px
-   wrong with no warning.
-5. If they do not agree, combine the fit with the by-hand method, which looks
-   at all four edges of the straightened picture. Run `camera-compare` (in
-   `hardware/camera-check/compare`) with the same `--capture` and
-   `--reference`, `--corners` set to a fitted result, `--ignore 0,0,320,16`,
-   `--save-warped "${TMPDIR:-/tmp}/warped.png"` and
-   `--save-diff "${TMPDIR:-/tmp}/diff.png"`. Look at `warped.png`
+   Each run also makes a second search of its own, from the other side of its
+   result, and warns when the two differ by more than 1 px. That does not
+   replace the second run, which starts somewhere else. Neither check proves
+   the corners: one synthetic `pie` fit was 3.0 px wrong with no warning.
+   Warnings are lines on standard error that start with
+   `camera-calibrate: warning:` (see
+   [camera-check/calibrate/README.md](camera-check/calibrate/README.md)); they
+   do not change the exit status. `camera-compare` warns when detection leaves
+   it with coarse corners, which must not be saved.
+5. If the fit is not accepted, combine it with the by-hand method, which looks
+   at all four edges of the straightened picture. Run `camera-compare`, from
+   the repository root, with a fitted result as `--corners`:
+
+   ```sh
+   cargo build --release --locked --manifest-path hardware/camera-check/compare/Cargo.toml
+   hardware/camera-check/compare/target/release/camera-compare \
+     --capture "${TMPDIR:-/tmp}/still.jpg" \
+     --reference "${TMPDIR:-/tmp}/refs/line.png" \
+     --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
+     --save-warped "${TMPDIR:-/tmp}/warped.png" \
+     --save-diff "${TMPDIR:-/tmp}/diff.png"
+   ```
+
+   (With `CARGO_TARGET_DIR` set, the program is in its `release/` directory
+   instead.) Look at `warped.png`
    next to the reference on the left, right, top and bottom: content cut off
    at an edge means that edge must move outward, a margin wider than the
    reference's means inward. In `diff.png` red cells are missing (move toward
@@ -282,8 +300,8 @@ resolution capture pixels, camera order, good to about +-20 px):
 [camera-check/fixtures/README.md](camera-check/fixtures/README.md). The key is
 named `rough_corners` so that no tool reads it as a calibration. The
 shield is not lit in that still, so the exact corners and which corner is the
-panel's (0,0) are unknown. Automatic detection does not find it either (a
-0.5 % panel in the frame, dark).
+panel's (0,0) are unknown. Automatic detection does not find it either (dark,
+and about 1.5 % of the camera picture, under the 2 % minimum).
 
 **The exact calibration waits for a person to flash the board.** The shield
 image shows a boot pattern (white border, corner squares TL red, TR green,
@@ -292,8 +310,10 @@ BR blue, BL yellow); a person captures it and runs the tools, as in
 Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
 
 - [`camera-check/calibrate`](camera-check/calibrate/README.md) finds the
-  corners and the orientation from the squares. Use
-  `camera-calibrate --boot-pattern` **without `--reference`** (add `--region`
+  corners and the orientation from the squares. Build it (`cargo build
+  --release --locked` in `hardware/camera-check/calibrate`) and run
+  `hardware/camera-check/calibrate/target/release/camera-calibrate
+  --boot-pattern` **without `--reference`** (add `--region`
   around the lit shield if needed): it was within about 0.2 px on normal
   synthetic pictures. Do not refine that result against `boot.png` or a chart
   frame. Refining it against `boot.png` with `--ignore 0,0,320,16` made it
@@ -312,8 +332,9 @@ Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
   picture must reach all four edges of the panel. A PASS of `camera-compare`
   does not confirm a calibration (see "Redo it" above).
 - The result is a `corners = [...]` line under `[frdm-mcxa153]`, in panel
-  order, with the date. Then `camera-compare --calibration ... --screen
-  frdm-mcxa153` and [`camera-check/check.sh`](camera-check/check.sh) work for
+  order, with the date. Then
+  `hardware/camera-check/compare/target/release/camera-compare --calibration
+  ... --screen frdm-mcxa153` (built like the calibrate tool, in `compare/`) and [`camera-check/check.sh`](camera-check/check.sh) work for
   the shield. `check-selftest.sh` tests the script without hardware.
 - The camera moved by about (+50, +175) px between the M5Stack's calibration
   (2026-12-13) and the shield stills (2026-12-14). On the 2026-12-14 still
@@ -354,21 +375,36 @@ only) was also taken.
   project's resources. They showed Slint demo pages at about x 320..830,
   y 900..1290.
 
-Commands (`still1`/`still2` are the two fixtures, run from
-`hardware/camera-check`, tools built with `cargo build --release --locked`
-in `compare/` and `calibrate/`; shifted corners = the 2026-12-13 corners +
-(50, 175)):
+Commands, from the repository root (`still1`/`still2` are copies of the two
+fixtures; shifted corners = the 2026-12-13 corners + (50, 175); the last
+command takes a new still and so needs the camera). The programs are in each
+crate's `target/release/`, or in `$CARGO_TARGET_DIR/release/` when that is
+set:
 
 ```sh
-camera-calibrate --capture still1.jpg --reference fixtures/old-frame-0fa795b.png \
-  --corners 941.8,397.0,1095.0,381.2,1108.8,496.5,955.8,514.0
-camera-compare --capture still1.jpg --reference fixtures/old-frame-0fa795b.png \
-  --calibration fixtures/tailvision-02.toml --ignore 0,0,320,16
-camera-compare --capture still1.jpg --reference fixtures/old-frame-0fa795b.png \
-  --calibration shifted.toml --ignore 0,0,320,16   # corners = shifted ones
-# (the same for still2)
-./check.sh --no-show --refs $TMPDIR/refs-old old-frame-0fa795b
-# refs-old/old-frame-0fa795b.png = fixtures/old-frame-0fa795b.png
+(
+  cd hardware/camera-check || exit
+  cargo build --release --locked --manifest-path compare/Cargo.toml
+  cargo build --release --locked --manifest-path calibrate/Cargo.toml
+  calibrate=$PWD/calibrate/target/release/camera-calibrate
+  compare=$PWD/compare/target/release/camera-compare
+  d="${TMPDIR:-/tmp}/refit-2026-12-22"
+  mkdir -p "$d/refs-old"
+  cp fixtures/tailvision-02-2026-12-22.jpg "$d/still1.jpg"
+  cp fixtures/tailvision-02-2026-12-22-b.jpg "$d/still2.jpg"
+  cp fixtures/old-frame-0fa795b.png "$d/refs-old/"
+  shifted=941.8,397.0,1095.0,381.2,1108.8,496.5,955.8,514.0
+  echo "corners = [$shifted]" > "$d/shifted.toml"
+  for still in "$d/still1.jpg" "$d/still2.jpg"; do
+    "$calibrate" --capture "$still" --reference fixtures/old-frame-0fa795b.png \
+      --corners $shifted
+    for calibration in fixtures/tailvision-02.toml "$d/shifted.toml"; do
+      "$compare" --capture "$still" --reference fixtures/old-frame-0fa795b.png \
+        --calibration "$calibration" --ignore 0,0,320,16
+    done
+  done
+  ./check.sh --no-show --refs "$d/refs-old" old-frame-0fa795b
+)
 ```
 
 Output:
@@ -414,20 +450,23 @@ a ring of extra cells around bright content (the right frame scored only
 layout 0.70-0.76 with the old defaults). Details in
 [camera-check/compare/README.md](camera-check/compare/README.md).
 
-Commands (references from `cd hardware/camera-check/render && cargo run
---release --locked -- --out $TMPDIR/refs`, still taken 2026-12-13 16:39 UTC
-with the "Access" command into `$TMPDIR/cam/still.jpg`):
+Commands, from the repository root (still taken 2026-12-13 16:39 UTC with the
+"Access" command into `${TMPDIR:-/tmp}/cam/still.jpg`):
 
 ```sh
-cd hardware/camera-check/compare
-for r in boot line bar pie; do
-  cargo run --release --locked -q -- --capture $TMPDIR/cam/still.jpg \
-    --reference $TMPDIR/refs/$r.png \
+(cd hardware/camera-check/render &&
+  cargo run --release --locked -- --out "${TMPDIR:-/tmp}/refs")
+(
+  cd hardware/camera-check/compare || exit
+  for r in boot line bar pie; do
+    cargo run --release --locked -q -- --capture "${TMPDIR:-/tmp}/cam/still.jpg" \
+      --reference "${TMPDIR:-/tmp}/refs/$r.png" \
+      --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
+  done
+  cargo run --release --locked -q -- --capture "${TMPDIR:-/tmp}/cam/still.jpg" \
+    --reference ../fixtures/old-frame-0fa795b.png \
     --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
-done
-cargo run --release --locked -q -- --capture $TMPDIR/cam/still.jpg \
-  --reference ../fixtures/old-frame-0fa795b.png \
-  --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
+)
 ```
 
 Output (paths shortened to `$TMPDIR/...`):

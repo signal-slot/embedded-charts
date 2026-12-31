@@ -64,7 +64,7 @@ means from `--corners` or `--calibration`.
 |------|---------|
 | 0 | PASS |
 | 1 | FAIL, including `screen=not-found` |
-| 2 | error: bad arguments, unreadable image, reference not 320x240, degenerate corners |
+| 2 | error: bad arguments, unreadable image, cut-off JPEG (no end-of-image marker), reference not 320x240, corners (`--corners` or calibration file) outside the picture, on one line or crossed (not convex) |
 
 ## Calibration file
 
@@ -97,7 +97,7 @@ up as a `present=0/n` FAIL rather than `screen=not-found`).
 
 The detector wants the lit screen to cover `detect::MIN_AREA_FRACTION` = 2 %
 of the capture. On tailvision-02 the M5Stack panel is about 0.6 % and the
-FRDM-MCXA153 shield 1-2 % of the frame, so give the detector a hint:
+FRDM-MCXA153 shield about 1.5 %, so give the detector a hint:
 
     --min-area <fraction>    smallest lit screen, share of the whole capture
                              (default 0.02, unchanged)

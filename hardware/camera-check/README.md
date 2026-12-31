@@ -41,9 +41,10 @@ once and select every scenario by command afterwards. Never reflash to change
 a scenario.
 
 ```sh
-cd hardware/m5stack-core-basic
 . ~/export-esp.sh          # esp toolchain from espup (channel "esp")
-cargo run --release        # builds xtensa-esp32-none-elf, then `espflash flash --monitor`
+# builds xtensa-esp32-none-elf, then `espflash flash --monitor`
+(cd hardware/m5stack-core-basic &&
+  cargo run --release)
 ```
 
 The crate's `.cargo/config.toml` sets the target and the runner. `espflash`
@@ -193,8 +194,8 @@ about what the panel shows.
 
 ```sh
 . ~/export-esp.sh   # needed to build the M5Stack firmware (the first command)
-hardware/camera-check/check.sh --keep "$TMPDIR/keep" line bar pie
-hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "$TMPDIR/keep-frdm" line bar pie
+hardware/camera-check/check.sh --keep "${TMPDIR:-/tmp}/keep" line bar pie
+hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "${TMPDIR:-/tmp}/keep-frdm" line bar pie
 ```
 
 For each scenario `<s>`, open `<s>-warped.png` (the straightened capture) next
@@ -213,9 +214,9 @@ step 1) and run, with `x0,y0,x1,y1` replaced by the box around the lit shield
 in that still (Shield 6, step 2):
 
 ```sh
-cd hardware/camera-check/calibrate
-cargo run --release --locked -- --boot-pattern \
-  --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1
+(cd hardware/camera-check/calibrate &&
+  cargo run --release --locked -- --boot-pattern \
+    --capture "${TMPDIR:-/tmp}/frdm-boot.jpg" --region x0,y0,x1,y1)
 ```
 
 - Look at the corner squares on the panel or in the still: red top left, green
@@ -240,16 +241,17 @@ remedy: they also reject the good real pictures of 2026-12-13 in
 ## Capture and compare
 
 These steps run on the node that has `ssh` access to `tailvision-02` and a Rust
-toolchain. Scratch files go to `$TMPDIR` (any directory works; do not commit
-them). The camera method, resolution and calibration are recorded in
+toolchain. Scratch files go to `${TMPDIR:-/tmp}`, which is `$TMPDIR` or, where
+that is not set, `/tmp` (any directory works; do not commit them). The camera
+method, resolution and calibration are recorded in
 [`../CAMERA.md`](../CAMERA.md); if the commands below disagree with it, trust
 `CAMERA.md`.
 
 ### 1. Render the references (once per checkout)
 
 ```sh
-cd hardware/camera-check/render
-cargo run --release --locked -- --out "$TMPDIR/refs"
+(cd hardware/camera-check/render &&
+  cargo run --release --locked -- --out "${TMPDIR:-/tmp}/refs")
 ```
 
 This writes `boot.png`, `line.png`, `bar.png`, `pie.png` and the `k_*` frames
@@ -269,7 +271,7 @@ At the time of writing:
 ```sh
 ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-  > "$TMPDIR/still.jpg"
+  > "${TMPDIR:-/tmp}/still.jpg"
 ```
 
 It takes about 5 s and returns a 2304x1296 JPEG. Do not capture while a
@@ -278,11 +280,11 @@ tailvision MCP capture is running (same camera).
 ### 3. Compare the still with the reference of the scenario shown
 
 ```sh
-cd hardware/camera-check/compare
-cargo run --release --locked -- \
-  --capture "$TMPDIR/still.jpg" --reference "$TMPDIR/refs/line.png" \
-  --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16 \
-  --save-warped "$TMPDIR/warped.png" --save-diff "$TMPDIR/diff.png"
+(cd hardware/camera-check/compare &&
+  cargo run --release --locked -- \
+    --capture "${TMPDIR:-/tmp}/still.jpg" --reference "${TMPDIR:-/tmp}/refs/line.png" \
+    --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16 \
+    --save-warped "${TMPDIR:-/tmp}/warped.png" --save-diff "${TMPDIR:-/tmp}/diff.png")
 ```
 
 - `--calibration <file>` holds the panel's four corners in capture pixels
@@ -341,8 +343,10 @@ What the verdicts mean:
   scenario on the screen, or wrong corners); low `colour` with good layout means
   the colours are off (exposure, white balance, or the panel's colour order or
   inversion).
-- Exit status 2 is a usage or file error (bad path, not a 320x240 reference),
-  not a verdict.
+- Exit status 2 is a usage or file error, not a verdict: a bad path, a
+  reference that is not 320x240, a JPEG that is cut off (no end-of-image
+  marker), or corners that are outside the picture, on one line or crossed
+  (not convex).
 
 The `fnv` in the board's banner and `RUN` line tells you which frame the
 camera saw, but it is not comparable with the `REF` fnv (see below). The M5Stack
@@ -414,14 +418,14 @@ then, on the node (the board's console must be closed or left idle while a
 capture runs; the reference name equals the scenario name):
 
 ```sh
-cd hardware/camera-check/compare
 ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-  > "$TMPDIR/line.jpg"
-cargo run --release --locked -- --capture "$TMPDIR/line.jpg" \
-  --reference "$TMPDIR/refs/line.png" \
-  --calibration ../fixtures/tailvision-02.toml \
-  --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png"
+  > "${TMPDIR:-/tmp}/line.jpg"
+(cd hardware/camera-check/compare &&
+  cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/line.jpg" \
+    --reference "${TMPDIR:-/tmp}/refs/line.png" \
+    --calibration ../fixtures/tailvision-02.toml \
+    --ignore 0,0,320,16 --save-diff "${TMPDIR:-/tmp}/line-diff.png")
 ```
 
 The `CAMCHECK` line is the verdict. The command exits 0 on `verdict=PASS`, 1
@@ -554,8 +558,8 @@ the firmware; logical RGB565 colours, so the panel's colour order and
 inversion are not applied):
 
 ```sh
-cd hardware/camera-check/render
-cargo run --release --locked -- --screen frdm-mcxa153 --out "$TMPDIR/refs-frdm"
+(cd hardware/camera-check/render &&
+  cargo run --release --locked -- --screen frdm-mcxa153 --out "${TMPDIR:-/tmp}/refs-frdm")
 ```
 
 This writes `boot.png`, `line.png`, `bar.png`, `pie.png` (no `k_*` frames for
@@ -568,19 +572,19 @@ and before the next `scn`:
 ```sh
 ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-  > "$TMPDIR/frdm-line.jpg"
+  > "${TMPDIR:-/tmp}/frdm-line.jpg"
 ```
 
 Compare it with the scenario's reference, taking the corners from the
 `[frdm-mcxa153]` section of the calibration file and leaving out the strip:
 
 ```sh
-cd hardware/camera-check/compare
-cargo run --release --locked -- \
-  --capture "$TMPDIR/frdm-line.jpg" --reference "$TMPDIR/refs-frdm/line.png" \
-  --calibration ../fixtures/tailvision-02.toml --screen frdm-mcxa153 \
-  --ignore 0,0,320,16 \
-  --save-warped "$TMPDIR/frdm-warped.png" --save-diff "$TMPDIR/frdm-diff.png"
+(cd hardware/camera-check/compare &&
+  cargo run --release --locked -- \
+    --capture "${TMPDIR:-/tmp}/frdm-line.jpg" --reference "${TMPDIR:-/tmp}/refs-frdm/line.png" \
+    --calibration ../fixtures/tailvision-02.toml --screen frdm-mcxa153 \
+    --ignore 0,0,320,16 \
+    --save-warped "${TMPDIR:-/tmp}/frdm-warped.png" --save-diff "${TMPDIR:-/tmp}/frdm-diff.png")
 ```
 
 The verdict line and its fields are as for the M5Stack above. Corners in
@@ -643,7 +647,7 @@ since the M5Stack calibration, so those need a refit (see
    ```sh
    ssh root@tailvision-02 -- \
      'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-     > "$TMPDIR/frdm-boot.jpg"
+     > "${TMPDIR:-/tmp}/frdm-boot.jpg"
    ```
 
    Use fixed exposure: with automatic exposure the squares blow out to white.
@@ -657,21 +661,23 @@ since the M5Stack calibration, so those need a refit (see
    corners and the orientation from the four coloured squares:
 
    ```sh
-   cd hardware/camera-check/calibrate
-   cargo run --release --locked -- --boot-pattern \
-     --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1 \
-     --save-warped "$TMPDIR/frdm-boot-warped.png"
+   (cd hardware/camera-check/calibrate &&
+     cargo run --release --locked -- --boot-pattern \
+       --capture "${TMPDIR:-/tmp}/frdm-boot.jpg" --region x0,y0,x1,y1 \
+       --save-warped "${TMPDIR:-/tmp}/frdm-boot-warped.png")
    ```
 
    It prints the four squares, `orientation rotation=... mirrored=...`,
    which corner is the panel's (0,0) and the `corners = [...]` line. A
    mirrored result means the panel's MADCTL is wrong
    (SHIELD.md has the fix table), not that the calibration is wrong. Do not
-   add `--reference` to refine these corners: in a study with synthetic
-   pictures that made them worse in 139 of 161 runs.
+   add `--reference` to refine these corners. In a study with synthetic
+   pictures, refining against `boot.png` with `--ignore 0,0,320,16` made them
+   worse in 139 of 161 runs.
 
 3. Check the corners by eye. A refit against a chart frame is not a check: the
-   bar chart gave corners 2 to 4 px wrong (synthetic pictures).
+   shield's `bar` frame gave corners 2 to 4 px wrong from two opposite starts
+   (study of 2026-12-24, the frame drawn into a real still).
 
    - In the still, each of the four printed `square ... centre=(x, y)` points
      must lie on the real square of that colour.
@@ -692,7 +698,7 @@ since the M5Stack calibration, so those need a refit (see
    sleep 2
    ssh root@tailvision-02 -- \
      'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-     > "$TMPDIR/frdm-bar.jpg"
+     > "${TMPDIR:-/tmp}/frdm-bar.jpg"
    ```
 
    Run the compare of Shield 4 on this still (`frdm-bar.jpg` against
