@@ -5,7 +5,7 @@
 
 use embedded_charts::{
     chart::{
-        traits::{Chart, ChartConfig},
+        traits::{Chart, ChartConfig, Margins},
         ColorMapping, ColorMappingStrategy, PointShape, ScatterChart, SizeMapping, SizeScaling,
     },
     data::{point::Point2D, series::StaticDataSeries},
@@ -50,9 +50,12 @@ fn draw(chart: &ScatterChart<Rgb565>, points: &[(f32, f32)]) -> Vec<(Rectangle, 
     }
     let mut target = Squares::default();
     let viewport = Rectangle::new(Point::zero(), Size::new(SIDE, SIDE));
-    chart
-        .draw(&data, &ChartConfig::default(), viewport, &mut target)
-        .unwrap();
+    // Room for half of the largest marker: the chart is clipped to `viewport`.
+    let config = ChartConfig {
+        margins: Margins::all(256),
+        ..ChartConfig::default()
+    };
+    chart.draw(&data, &config, viewport, &mut target).unwrap();
     assert_eq!(target.0.len(), points.len());
     target.0
 }

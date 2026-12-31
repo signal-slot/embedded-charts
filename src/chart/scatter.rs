@@ -28,6 +28,9 @@ use heapless::Vec;
 /// effect when that stored config is the one passed to `draw`. If the margins
 /// leave a plot area of zero width or height, only the background is drawn.
 ///
+/// Nothing is drawn outside the viewport: markers, borders, connection lines,
+/// axes, labels and grid lines that reach past it are cut off there.
+///
 /// # Points without a place in the plot area
 ///
 /// A marker is left out if its x or y is NaN or infinite, or outside the range
@@ -1305,6 +1308,10 @@ where
         if chart_area.size.width == 0 || chart_area.size.height == 0 {
             return Ok(());
         }
+
+        // Markers, borders, connection lines, axes, labels and grid lines can
+        // all reach past the viewport: cut them off there.
+        let target = &mut super::clip::clipped_to(target, viewport);
 
         // Draw grid if present
         if let Some(ref grid) = self.grid {

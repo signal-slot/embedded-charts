@@ -90,6 +90,7 @@
 //!   on either side of the line, and `tests/aa_pie_scatter_variants_baseline.rs`
 //!   pins one cross.
 //! - A border is centred on the outline and lies on top of the fill.
+//! - Nothing is drawn outside the viewport.
 //! - Markers are drawn in data order.
 //! - `IndexBased` colours repeat, and left-out points count in the index.
 //! - `ValueBased` and `DistanceBased` colours change at equal steps, and a
@@ -986,6 +987,12 @@ impl Case {
             let ((low, high), _) = self.size_range(index);
             self.paint_marker(at, low, high, self.colors(index), &mut picture);
         }
+        // The chart is clipped to its viewport.
+        for p in self.large().points() {
+            if !self.viewport.contains(p) {
+                *picture.at(p.x, p.y) = 1 << 0;
+            }
+        }
 
         let shown = (0..self.points.len()).filter(|&i| self.is_shown(i)).count();
         seen.hidden += shown - accepted.len();
@@ -1494,8 +1501,9 @@ fn stars_fill_their_box_and_are_symmetric() {
             (case.shape, case.size, case.border) = (PointShape::Star, size, border);
             (case.sizes, case.colors, case.connection) = (None, None, None);
             case.collisions.enabled = false;
-            (case.background, case.margins) = (false, Margins::all(0));
-            case.viewport = Rectangle::new(at, Size::new_equal(1));
+            // A plot of one pixel at `at`, with room for the star around it.
+            (case.background, case.margins) = (false, Margins::all(20));
+            case.viewport = Rectangle::new(at - Point::new_equal(20), Size::new_equal(41));
 
             let display = case.draw(case.collisions, case.large());
             let what = format!("seed {SEED:#x}, size {size}, border {border:?}, at {at:?}");

@@ -80,10 +80,11 @@ fn draw(shape: PointShape, size: u32, border: Option<u32>, viewport: Rectangle) 
     target
 }
 
-/// Viewports around positive, mixed and negative positions.
+/// Viewports around positive, mixed and negative positions, large enough for
+/// the largest marker: the chart is clipped to them.
 fn viewports() -> [Rectangle; 3] {
-    [(700, 900), (-80, -60), (-1900, -1300)]
-        .map(|(x, y)| Rectangle::new(Point::new(x, y), Size::new(161, 121)))
+    [(700, 900), (-280, -260), (-1900, -1300)]
+        .map(|(x, y)| Rectangle::new(Point::new(x, y), Size::new(561, 521)))
 }
 
 /// The pixel the chart puts its only point on in `viewport`.
