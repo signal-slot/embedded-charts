@@ -213,6 +213,16 @@ fn x_bounds_skip_nan_points_at_the_oldest_end() {
 }
 
 #[test]
+fn evicting_a_nan_point_whose_x_equals_max_x_keeps_max_x() {
+    let mut buf = UnifiedStreamingBuffer::<3>::new();
+    push_check(&mut buf, 5.0, f32::NAN);
+    push_check(&mut buf, 1.0, 0.0);
+    push_check(&mut buf, 5.0, 0.0);
+    // evicts the first point, which was never part of the bounds
+    push_check(&mut buf, f32::NAN, f32::NAN);
+}
+
+#[test]
 fn x_bounds_after_auto_scale_was_off() {
     let mut buf = UnifiedStreamingBuffer::<8>::with_config(cfg(true));
     for i in 0..20 {
