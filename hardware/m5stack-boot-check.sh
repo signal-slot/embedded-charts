@@ -10,6 +10,9 @@
 #   - the largest line, bar and pie charts: name, kind, n, radius, ok and draw
 #     of each are compared with the reference;
 #   - k_line: `opt renderer tft` gives the same fnv as `opt renderer none`;
+#   - for a firmware built here, the commands of hardware/m5stack-kernels
+#     (commands.txt) run all 17 kernel variants twice each, and its compare.sh
+#     finds the checksums of all 17 in expected.txt there;
 #   - a line of 81 bytes is refused with `ERR line too long`, and the next
 #     command still answers. Any other ERR fails the check.
 # The references are built during the check from hardware/chart-bench and
@@ -21,9 +24,10 @@
 #
 # Without ELF the firmware is built first (cargo +esp build --release --locked),
 # and the checksums of `run 2` are compared with the host's, which
-# hardware/kernel-reference computes from the same commit. With ELF the two
-# checksums of a run only have to be equal: the program may come from another
-# commit.
+# hardware/kernel-reference computes from the same commit, and the 17 kernel
+# variants with the stored host values of hardware/m5stack-kernels. With ELF the
+# two checksums of a run only have to be equal, and the commands of commands.txt
+# are not sent: the program may come from another commit.
 # The default Rust toolchain is needed with and without ELF, the esp one only
 # without.
 #
@@ -276,8 +280,16 @@ trace_args=()
 if [ -n "${PIXEL_TRACE:-}" ]; then
     trace_args=(-trace memory_region_ops_write -D "$PIXEL_TRACE")
 fi
+# The commands that run all kernel variants. With ELF they are not sent.
+kernels=$here/m5stack-kernels
+kernel_commands=()
+if [ $# -eq 0 ]; then
+    mapfile -t kernel_commands <"$kernels/commands.txt"
+fi
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
-commands=15 # the number of `send` calls below, those of run_twice included
+# 15 is the number of `send` calls below outside the loop over kernel_commands,
+# those of run_twice included.
+commands=$((15 + ${#kernel_commands[@]}))
 timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
     "$qemu" -nographic -machine esp32 \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
@@ -417,6 +429,23 @@ run_twice tft
 [ "$fnv" = "$fnv_none" ] ||
     wrong "k_line: fnv=$fnv with renderer=tft, fnv=$fnv_none with renderer=none"
 
+# All kernel variants. commands.txt sets the renderer and platform it needs,
+# whatever is on by now, and leaves the defaults (none, native). Only its
+# answers are compared with expected.txt: the runs above would otherwise stand
+# in for a run that it lacks. compare.sh reads the backend from READY.
+if [ $# -eq 0 ]; then
+    log | grep 'READY board=' >"$tmp/all-kernels.log"
+    for c in "${kernel_commands[@]}"; do
+        send "$c"
+        if [ "$c" = 'run 2' ]; then
+            [ "$(grep -c '^RUN ' <<<"$answer")" = 2 ] || wrong "'run 2' did not print exactly 2 RUN lines"
+            has '^END n=2$' "'run 2' did not end with END n=2"
+        fi
+        printf '%s\n' "$answer" >>"$tmp/all-kernels.log"
+    done
+    no_restart
+fi
+
 # 81 bytes, one more than a command may have.
 printf -v long '%81s' ''
 send "${long// /x}" 'ERR line too long'
@@ -451,6 +480,16 @@ if [ "$rc" != 0 ] ||
     ! grep -qxF 'check m5stack-core-basic: 3 match, 0 bad (0 missing)' <<<"$report"; then
     wrong "line, bar and pie do not match the host reference"
 fi
+kernel_result=
+if [ $# -eq 0 ]; then
+    rc=0
+    report=$(bash "$kernels/compare.sh" "$tmp/all-kernels.log") || rc=$?
+    [ -z "$report" ] || printf '%s\n' "$report"
+    if [ "$rc" != 0 ] || ! grep -qxF 'kernels: 17 match, 0 bad (0 missing)' <<<"$report"; then
+        wrong "the kernel checksums differ from hardware/m5stack-kernels/expected.txt or a variant is missing"
+    fi
+    kernel_result='; 17 kernel variants match the host values'
+fi
 echo "OK: started, answered list, scn k_sqrt, run 2 and std; line, bar and pie match the host reference;" \
     "largest line, bar and pie match it; k_line has the same fnv with renderer tft and none;" \
-    "81 bytes refused and the next command answered (emulator, not a board)"
+    "81 bytes refused and the next command answered${kernel_result} (emulator, not a board)"

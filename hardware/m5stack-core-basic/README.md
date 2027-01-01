@@ -56,9 +56,12 @@ this directory:
 | 2 | a tool is missing, or the arguments are wrong |
 
 It also runs the standard line, bar and pie scenarios and compares them with
-the host reference. The header of the script says what it checks and lists its
-environment variables. The script downloads QEMU on x86_64 Linux only;
-elsewhere, set `QEMU_XTENSA` to Espressif's `qemu-system-xtensa`.
+the host reference. When it builds the firmware itself, it also runs all 17
+kernel variants and compares their checksums with the host values in
+[../m5stack-kernels](../m5stack-kernels/README.md). The header of the script
+says what it checks and lists its environment variables. The script downloads
+QEMU on x86_64 Linux only; elsewhere, set `QEMU_XTENSA` to Espressif's
+`qemu-system-xtensa`.
 
 A pass is not an on-board result, and the times printed in the emulator are not
 measurements.

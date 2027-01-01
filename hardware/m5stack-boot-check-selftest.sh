@@ -204,6 +204,13 @@ plant "$switches" 's/^    hash.bytes(&acc.to_le_bytes());/    #[cfg(target_arch 
 run_check fnv-esp32-only bash "$check"
 restore
 
+# k_cos with platform=math is a variant that only the kernel commands run: every
+# other comparison passes.
+expect fnv-k-cos-math 1 '^FAIL: the kernel checksums differ from hardware/m5stack-kernels/expected.txt'
+plant "$switches" 's/^        _ => scalar(s, Math::cos, hash),/        _ => scalar(s, |x| Math::cos(x) + 1.0, hash),/'
+run_check fnv-k-cos-math bash "$check"
+restore
+
 # ---------------------------------------- faults in one firmware, as ELFs
 # fault(n): is digit n set in this ELF? Volatile, so that it is read at run time.
 cat >>"$main" <<'RUST'
